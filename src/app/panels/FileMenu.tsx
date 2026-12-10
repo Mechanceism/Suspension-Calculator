@@ -94,7 +94,7 @@ export function FileMenu() {
           <div className="menu-head">Import from file</div>
           <button role="menuitem" onClick={run(() => pickImport('all'))} title="Replace the model and the tests">Model and tests</button>
           <button role="menuitem" onClick={run(() => pickImport('model'))} title="Replace the model, keep the current tests">Model only</button>
-          <button role="menuitem" onClick={run(() => pickImport('tests'))} title="Replace the current tests with those from a tests or project file">Tests only</button>
+          <button role="menuitem" onClick={run(() => pickImport('tests'))} title="Add tests from a tests or project file to the current ones, or replace them">Tests only</button>
           <button role="menuitem" onClick={run(() => tireInput.current?.click())} title="Use a fitted Magic Formula tire model (.tir file) for all four tires. Front and rear can differ: Optimize → Tire grip model">Tire (.tir)</button>
           <button role="menuitem" onClick={run(() => aeroInput.current?.click())} title="Aerodynamic characteristics: constant coefficients or a ride-height map (JSON or CSV, e.g. from a CFD tool)">Aero data</button>
           <div className="menu-sep" />
@@ -184,6 +184,8 @@ function ImportPrompt() {
     else if (part === 'aero') void importAeroFile(file);
     else void importParts(file, part);
   };
+  // Tests only: add them after the current tests instead (nothing is replaced, so nothing to save first).
+  const add = () => { close(); void importParts(file, 'tests', true); };
   const unsaved = part === 'settings' ? false : part === 'tire' || part === 'aero' ? parts.model : (part !== 'tests' && parts.model) || (part !== 'model' && parts.tests);
   const saveFirst = () => {
     if (part === 'settings') { exportSettings(); go(); return; }
@@ -209,7 +211,7 @@ function ImportPrompt() {
     <div className="modal-backdrop" onMouseDown={close}>
       <div className="modal" role="dialog" aria-label="Import" onMouseDown={(e) => e.stopPropagation()}>
         <h3>Import “{file.name}”</h3>
-        <p>This will replace {REPLACES[part]}.{unsaved ? ' You have unsaved changes there.' : ''}</p>
+        <p>{part === 'tests' ? 'Add these tests after your current tests, or replace your current tests with them.' : `This will replace ${REPLACES[part]}.`}{unsaved ? ' You have unsaved changes there.' : ''}</p>
         <p className="hint">
           {part === 'settings'
             ? 'Save / Save as export the current settings to a file first.'
@@ -219,7 +221,8 @@ function ImportPrompt() {
           <button onClick={close}>Cancel</button>
           <button onClick={saveFirst}>Save</button>
           <button onClick={saveAsFirst}>Save as</button>
-          <button className="primary" onClick={go}>Overwrite</button>
+          <button className={part === 'tests' ? undefined : 'primary'} onClick={go} title={part === 'tests' ? 'Replace your current tests with the imported ones' : undefined}>{part === 'tests' ? 'Replace' : 'Overwrite'}</button>
+          {part === 'tests' && <button className="primary" onClick={add} title="Keep your current tests and add the imported ones after them (a name already used gets a number)">Add to current</button>}
         </div>
       </div>
     </div>

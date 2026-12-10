@@ -7,7 +7,7 @@ import { useMemo } from 'react';
 import { CAR_PROFILES, carProfileDesign } from './carProfiles';
 import { useShallow } from 'zustand/react/shallow';
 import { useApp, defaultDesign, pickDesign } from './store';
-import { serializeProject, importProject, modelSnapshot, testsSnapshot, serializeTests, importTests } from './project';
+import { serializeProject, importProject, modelSnapshot, testsSnapshot, serializeTests, importTests, addedTests } from './project';
 import { saveLayout, getLayout, touchLayout } from './library';
 import { resetHistory } from './history';
 import { exportSettingsFile, applySettingsFile } from './settingsFile';
@@ -149,21 +149,22 @@ export function exportParts(part: Part): void {
 
 /**
  * Import model and tests, the model only (keeps the current tests), or the tests only (replace the
- * current tests). The user has already agreed to replace them (import prompt).
+ * current tests, or with `add` added after them — round 6). The user has already agreed (import prompt).
  */
-export async function importParts(file: File, part: Part): Promise<void> {
+export async function importParts(file: File, part: Part, add = false): Promise<void> {
   const s = useApp.getState();
   try {
     const data = JSON.parse(await file.text()) as unknown;
     if (part === 'tests') {
       const r = importTests(data);
       if (!r.tests.length) { s.notify(`No tests in ${file.name}.`, 'warn'); return; }
-      const incoming = r.tests.map((t) => ({ ...t, id: newTestId('test') }));
-      s.updateTests(() => incoming);
+      const incoming = addedTests(add ? s.tests : [], r.tests).map((t) => ({ ...t, id: newTestId('test') }));
+      s.updateTests((cur) => (add ? [...cur, ...incoming] : incoming));
       s.set('activeTestId', incoming[0]?.id ?? null);
       // Imported tests count as unsaved until saved / exported.
       s.markSaved(s.fileName, undefined, '');
-      s.notify(r.warnings.length ? `Imported ${incoming.length} test(s) with notes:\n${r.warnings.join('\n')}` : `Imported ${incoming.length} test(s), replacing the current tests.`, r.warnings.length ? 'warn' : 'info');
+      const how = add ? 'added after the current tests' : 'replacing the current tests';
+      s.notify(r.warnings.length ? `Imported ${incoming.length} test(s), ${how}, with notes:\n${r.warnings.join('\n')}` : `Imported ${incoming.length} test(s), ${how}.`, r.warnings.length ? 'warn' : 'info');
       return;
     }
     const r = importProject(data);

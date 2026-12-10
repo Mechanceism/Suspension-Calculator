@@ -122,7 +122,7 @@ export interface RideRun {
 }
 
 /** Where and why a run ended before the end of the test (did not finish). */
-export interface RideEnd { segment: number; t: number; why: 'offCourse' | 'spun' | 'rolledOver'; text: string }
+export interface RideEnd { segment: number; t: number; why: 'offCourse' | 'spun' | 'rolledOver' | 'stuck'; text: string }
 
 /**
  * Off course / spun (round 4, F25): with the driver steering, the run ends — did not finish — when the car's
@@ -553,7 +553,7 @@ export function rideOn(p: VehicleProblem, asm: AssembledVehicle, segments: TestS
   let rollMargin: { margin: number; t: number; speed: number; ay: number } | null = null;
   /** The road frame's last motion (frameVel): its change each step is taken out of the body's motion relative to it. */
   type FrameV = { heave: number; pitch: number; gc: number; gF: number; u: number };
-  type Fly = { z0: number; X: number; Vx: number };
+  type Fly = { z0: number; X: number; Vx: number; Xc: number; tilt: { front: number; rear: number }; push?: Record<CornerId, number> };
   let frameV: FrameV | null = null;
   /**
    * Round 6 — in the air: with no tire on the ground the car is a thrown body, so it is followed in the world (a
@@ -565,6 +565,48 @@ export function rideOn(p: VehicleProblem, asm: AssembledVehicle, segments: TestS
   let fly: Fly | null = null;
   /** The model's origin (front axle) above the ground at the design ride height, m. */
   const gy0 = -(in0.groundY ?? 0) / 1000;
+  /**
+   * In the air the body turns as far as it does (round 6: the mower rolled off a 45° slope at walking pace, pivoted
+   * on its rear wheels and turned past 90°, then was thrown up 2 m over the lip, tumbling): the center of mass goes
+   * on at its own horizontal speed Vx (drag, and the road's push where a tire bears on a slope) and the front axle
+   * O is placed from it by the pitch — O = C + (a cos θ − d sin θ) for O a ahead of and d below C — with each axle's
+   * ground looked up under it where the pitch puts it (the rear a wheelbase·cos θ behind), not at fixed distances.
+   * Each tire is round: its ground is where its circle first touches the road (on a lip's edge, or higher on a
+   * slope: r (1/cos γ − 1)), and the road pushes it along the line from there to its center — the push's forward
+   * part goes into the body as a force at the contact patch (so it pitches the body too: a slope's push, below the
+   * center of mass, holds the nose up) and into the center of mass's horizontal speed.
+   */
+  const cgAhead = -p.cg.z / 1000, cgAbove = p.cg.height / 1000 - gy0;
+  const oFromC = (pitch: number) => cgAhead * Math.cos(pitch) - cgAbove * Math.sin(pitch);
+  /** O's horizontal speed: the center of mass's less what the pitch rate swings it by. */
+  const vxO = (f: Fly) => f.Vx - (cgAhead * Math.sin(x[2]!) + cgAbove * Math.cos(x[2]!)) * v[2]!;
+  /** The rear axle's horizontal position in the air. */
+  const rearX = (f: Fly) => f.X - wb * Math.cos(x[2]!);
+  /** Each axle's tire loaded radius, m. */
+  const tireR = { front: Math.max(0.05, (asm.chars.FL.wheelCenter.y - asm.chars.FL.contactPoint.y) / 1000), rear: Math.max(0.05, (asm.chars.RL.wheelCenter.y - asm.chars.RL.contactPoint.y) / 1000) };
+  /**
+   * The ground a round tire of radius r centered over X meets (m, in the level frame: the height its bottom point would
+   * have touching it), and the forward share of the road's push per unit of its vertical part there.
+   */
+  const tireGround = (f: Fly, X: number, r: number) => {
+    let best = -Infinity, uBest = 0;
+    for (let j = 0; j <= 12; j++) {
+      const u = r * (j / 6 - 1);
+      const h = zAt(sOfX(X + u)) - f.z0 + Math.sqrt(Math.max(0, r * r - u * u)) - r;
+      if (h > best + 1e-9) { best = h; uBest = u; }
+    }
+    return { z: best, tilt: Math.max(-3, Math.min(3, -uBest / Math.max(0.2 * r, Math.sqrt(r * r - uBest * uBest)))) };
+  };
+  /** One step in the air: the center of mass on (drag, and the road's push on any tire bearing), O placed from it by the pitch. */
+  const flyStep = (f: Fly, h: number) => {
+    const push = {} as Record<CornerId, number>;
+    let sum = 0;
+    for (const id of CORNER_IDS) { push[id] = loads[id] > 0 ? loads[id] * (isFront(id) ? f.tilt.front : f.tilt.rear) : 0; sum += push[id]; }
+    f.push = push;
+    f.Vx = Math.max(0.5, f.Vx + (h * (sum - dragAt(f.Vx))) / p.mass);
+    f.Xc += f.Vx * h;
+    f.X = f.Xc + oFromC(x[2]!);
+  };
   /** Leave the road's frame at road distance S, speed u: the body's world position and velocity into the level frame. */
   const takeOff = (S: number, u: number) => {
     const gc = gradeAt(S), fv = frameVel(S, u);
@@ -577,7 +619,8 @@ export function rideOn(p: VehicleProblem, asm: AssembledVehicle, segments: TestS
     const z0 = zAt(S);
     x[0] = Oz - z0 - gy0; x[2] = x[2]! - gc; // pitch + = nose down: the world's is the frame's less its grade
     v[0] = Vz; v[2] = v[2]! + fv.pitch;
-    fly = { z0, X: Ox, Vx: Math.max(0.5, Vx) };
+    const VxC = Vx + (cgAhead * Math.sin(x[2]!) + cgAbove * Math.cos(x[2]!)) * v[2]!;
+    fly = { z0, X: Ox, Vx: Math.max(0.5, VxC), Xc: Ox - oFromC(x[2]!), tilt: { front: 0, rear: 0 } };
     frameV = null;
   };
   /** Back on the ground: the road distance under the front axle (O on the chord's normal there) and the speed along it. */
@@ -588,10 +631,11 @@ export function rideOn(p: VehicleProblem, asm: AssembledVehicle, segments: TestS
     for (let k = 0; k < 4; k++) { const g = gradeAt(S); S += (Ox - xAt(S)) * Math.cos(g) + (Oz - zAt(S)) * Math.sin(g); }
     const gc = gradeAt(S);
     const r = -(Ox - xAt(S)) * Math.sin(gc) + (Oz - zAt(S)) * Math.cos(gc);
-    const u = Math.max(0.5, f.Vx * Math.cos(gc) + v[0]! * Math.sin(gc));
+    const VxO = vxO(f);
+    const u = Math.max(0.5, VxO * Math.cos(gc) + v[0]! * Math.sin(gc));
     const fv = frameVel(S, u);
     x[0] = r - gy0; x[2] = x[2]! + gc;
-    v[0] = -f.Vx * Math.sin(gc) + v[0]! * Math.cos(gc) - fv.heave;
+    v[0] = -VxO * Math.sin(gc) + v[0]! * Math.cos(gc) - fv.heave;
     v[2] = v[2]! - fv.pitch;
     frameV = { ...fv, gc, gF: slopeAt(S), u };
     fly = null;
@@ -600,12 +644,11 @@ export function rideOn(p: VehicleProblem, asm: AssembledVehicle, segments: TestS
   /** In the air, the road and accelerations in the level frame: no grade, no tire forces to accelerate it; each wheel's ground under it. */
   const flightKin = <K extends { s: number; v: number; ground: Record<CornerId, number> }>(k: K, i: number): K => {
     const f = fly!;
-    const S = starts[i]! + k.s;
-    const zr = (Sx: number) => (zAt(Sx) - f.z0) * 1000;
-    const SF = sOfX(f.X), SR = sOfX(f.X - wb);
+    const gF = tireGround(f, f.X, tireR.front), gR = tireGround(f, rearX(f), tireR.rear);
+    f.tilt = { front: gF.tilt, rear: gR.tilt };
     const ground = {} as Record<CornerId, number>;
-    for (const id of CORNER_IDS) ground[id] = k.ground[id] + zr(isFront(id) ? SF : SR);
-    return { ...k, v: f.Vx, ay: 0, ax: 0, grade: 0, bank: 0, ground };
+    for (const id of CORNER_IDS) ground[id] = k.ground[id] + (isFront(id) ? gF.z : gR.z) * 1000;
+    return { ...k, v: Math.max(0.5, vxO(f)), ay: 0, ax: 0, grade: 0, bank: 0, ground };
   };
   /**
    * A run whose distance is set by time (no driver on the pedals): the distance it is ahead of that (m) — in the air
@@ -825,10 +868,18 @@ export function rideOn(p: VehicleProblem, asm: AssembledVehicle, segments: TestS
     const nSteps = Math.max(1, Math.ceil(T / dt));
     const h = T / nSteps;
     let lastS = 0;
-    // Driver speed control: the segment lasts until its distance is covered (at most a few times its nominal time).
+    // Driver speed control: the segment lasts until its distance is covered — however long that takes while the car
+    // keeps going (round 6: the mower, driven at its 9 km/h on a plan made for 60 mph, ran out of a few times the
+    // planned time 18 m before the lip and was put at the next segment's start). Held at the driver's crawl (0.5 m/s:
+    // it can't hold even that by itself) for 5 s, or not there at a crawl's pace: stuck, the run ends there.
     // Set speeds: the segment's planned time — unless a flight put the car ahead of or behind the plan (sShift), when
     // it lasts until the car reaches the segment's end (round 6: it ran 8 m past the end of the road and sat there).
-    const maxSteps = drv ? nSteps * 4 + Math.ceil(5 / h) : nSteps + Math.ceil(5 / h);
+    const maxSteps = drv ? Math.max(nSteps * 4, Math.ceil(sg.distance / 0.5 / h)) + Math.ceil(5 / h) : nSteps + Math.ceil(5 / h);
+    let crawl = 0, stuck: { why: 'stuck'; text: string } | null = null;
+    const stuckAt = (sNow: number, n: number) => {
+      if (stuck || !(crawl > 5 || n === maxSteps)) return;
+      stuck = { why: 'stuck', text: `Stuck: the car couldn't keep moving by itself (held at a crawl for ${crawl.toFixed(0)} s) ${Math.max(0, sNow).toFixed(1)} m into this segment's ${sg.distance.toFixed(1)} m` };
+    };
     const vLast = sg.plan && sg.plan.v.length ? sg.plan.v[sg.plan.v.length - 1]! : sg.v1;
     // The set speeds' road and accelerations (past the planned time, behind the plan: on at the end speed).
     const kinSet = (tt: number, shift: number) => {
@@ -849,12 +900,12 @@ export function rideOn(p: VehicleProblem, asm: AssembledVehicle, segments: TestS
       if (fly && drv) {
         // In the air (round 6): no grip — no drive, brakes or steering force; the car carries on as thrown, over
         // the ground at its own speed (drag only), and the road distance under its front axle follows from that.
-        fly.Vx = Math.max(0.5, fly.Vx - (h * dragAt(fly.Vx)) / p.mass);
-        fly.X += fly.Vx * h;
+        flyStep(fly, h);
         sDrv = sOfX(fly.X) - starts[i]!;
         uDrv = Math.max(0.5, fly.Vx / Math.max(Math.cos(slopeAt(starts[i]! + sDrv)), 0.05));
-        segEnd = sDrv >= sg.distance || n === maxSteps;
+        segEnd = sDrv >= sg.distance;
         if (segEnd) { tEnd = tt; sCarry = Math.max(0, sDrv - sg.distance); }
+        else stuckAt(sDrv, n);
         kin = kinFrom(i, Math.min(Math.max(0, sDrv), sg.distance), uDrv, 0, tt);
       } else if (drv) {
         // Target: the profile's speed here; command: the profile's acceleration plus a correction toward it.
@@ -990,18 +1041,21 @@ export function rideOn(p: VehicleProblem, asm: AssembledVehicle, segments: TestS
         if (!sg.coast && !hbOn && !llOn && Math.abs(Ft - want) > 0.02 * mass * G) held += h;
         const aSmooth = llOn ? 0 : (Ft + extra - drag - gradeF - rr) / mass;
         if (!llOn) {
-          uDrv = Math.max(0.5, uDrv + h * (aSmooth - bumpPush / mass));
+          const uFree = uDrv + h * (aSmooth - bumpPush / mass);
+          // (Only when the driver wants to go faster: not braking to a stop, not coasting.)
+          crawl = uFree < 0.5 && vT > 1 && !sg.coast ? crawl + h : 0;
+          uDrv = Math.max(0.5, uFree);
           sDrv += h * uDrv;
         }
         vMin = Math.min(vMin, uDrv);
-        segEnd = sDrv >= sg.distance || n === maxSteps;
+        segEnd = sDrv >= sg.distance;
         if (segEnd) { tEnd = tt; sCarry = Math.max(0, sDrv - sg.distance); }
+        else stuckAt(sDrv, n);
         kin = kinFrom(i, Math.min(sDrv, sg.distance), uDrv, aSmooth, tt);
       } else {
         if (fly) {
           // In the air (round 6): over the ground at its own speed, whatever the set speed.
-          fly.Vx = Math.max(0.5, fly.Vx - (h * dragAt(fly.Vx)) / p.mass);
-          fly.X += fly.Vx * h;
+          flyStep(fly, h);
           sShift = sOfX(fly.X) - starts[i]! - kinSet(tt, 0).s;
         }
         kin = kinSet(tt, sShift);
@@ -1025,8 +1079,15 @@ export function rideOn(p: VehicleProblem, asm: AssembledVehicle, segments: TestS
         ayH = (hf.sumFy / car!.mass + grav) / (G * Math.max(Math.cos(kin.bank), 0.1));
       }
       const input = inputAt(kin, ayH);
-      const fs = forceSetup(input);
+      let fs = forceSetup(input);
       const f = tireForcesFor(input, fs, loads, caps);
+      // In the air: no drive or brakes; the road's push on a tire bearing on a slope or an edge, at its contact patch,
+      // the body's inertia against it at its center of mass.
+      if (fly?.push) {
+        const aP = Object.values(fly.push).reduce((a, b) => a + b, 0) / p.mass;
+        fs = { ...fs, aZ: aP };
+        for (const id of CORNER_IDS) f[id] = { ...f[id], brake: 0, drive: fly.push[id], aZ: aP };
+      }
       if (hf) for (const id of CORNER_IDS) f[id] = { ...f[id], lateral: hf.fy[id] };
       const gdot = {} as Record<CornerId, number>;
       for (const id of CORNER_IDS) gdot[id] = (kin.ground[id] - groundPrev[id]) / 1000 / h;
@@ -1102,7 +1163,7 @@ export function rideOn(p: VehicleProblem, asm: AssembledVehicle, segments: TestS
         const frontOff = off(['FL', 'FR']), rearOff = off(['RL', 'RR']);
         const S = starts[i]! + kin.s;
         // (In the air, the road under each axle is straight below it.)
-        const sharp = fly ? Math.abs(slopeAt(sOfX(fly.X)) - slopeAt(sOfX(fly.X - wb))) > LEDGE : Math.abs(slopeAt(S) - slopeAt(S - wb)) > LEDGE;
+        const sharp = fly ? Math.abs(slopeAt(sOfX(fly.X)) - slopeAt(sOfX(rearX(fly)))) > LEDGE : Math.abs(slopeAt(S) - slopeAt(S - wb)) > LEDGE;
         const airborne = (frontOff && rearOff) || ((frontOff || rearOff) && sharp);
         // Back to the road's frame once both axles bear on the road, or a wheel is down with the body lying along the
         // road under it (not on a lip or nose-first with the other axle in the air).
@@ -1149,6 +1210,7 @@ export function rideOn(p: VehicleProblem, asm: AssembledVehicle, segments: TestS
       if (H) { maxPathError = Math.max(maxPathError, Math.abs(H.eY)); if (kin.v >= KINEMATIC_SPEED) maxSideslip = Math.max(maxSideslip, Math.abs(beta)); }
       // Off course or spun: this moment is checked and drawn, then the run ends (did not finish).
       if (H) gone = offCourseOf(H.eY, H.ePsi, offLimit);
+      if (!gone && stuck) gone = stuck;
       // Tipping (round 5): the whole car's CG (body and wheels) against the lines through the left and right contact
       // patches, in the road's plane; past one of them the car rolls over and the run ends.
       {
@@ -1163,6 +1225,19 @@ export function rideOn(p: VehicleProblem, asm: AssembledVehicle, segments: TestS
           const margin = Math.min(hi - cx, cx - lo) / half;
           if (!rollMargin || margin < rollMargin.margin) rollMargin = { margin, t: t0 + tt, speed: kin.v, ay: ayH ?? kin.ay };
           if (margin < 0 && !gone) gone = { why: 'rolledOver', text: `Rolled over: the car's CG passed over its ${cx > hi === (xL > xR) ? 'left' : 'right'} wheels' contact patches at ${(kin.v * 3.6).toFixed(0)} km/h, ${Math.abs(ayH ?? kin.ay).toFixed(2)} g lateral` };
+        }
+        // End over end (round 6: the mower off the drop, nose into the flat at the bottom, turned over its front wheels
+        // and went on tumbling): the CG, straight down (the road's grade tilts that), past the front or rear wheels'
+        // contact patches while they bear.
+        if (!gone) {
+          let cz = P.point(sp.cg).z * sp.mass, cy = P.point(sp.cg).y * sp.mass;
+          for (const id of CORNER_IDS) { const mu = byId[id].unsprungMass; cz += now.res[id].wheelCenter.z * mu; cy += now.res[id].wheelCenter.y * mu; }
+          cz /= m; cy /= m;
+          const tg = Math.tan(Math.max(-1.4, Math.min(1.4, -kin.grade)));
+          const axle = (a: CornerId, b: CornerId) => ({ z: (now.res[a].contact.z + now.res[b].contact.z) / 2, y: (now.res[a].contact.y + now.res[b].contact.y) / 2, bears: now.res[a].tireLoad > 1 || now.res[b].tireLoad > 1 });
+          const fa = axle('FL', 'FR'), ra = axle('RL', 'RR');
+          const over = fa.bears && cz + (cy - fa.y) * tg > fa.z ? 'front' : ra.bears && cz + (cy - ra.y) * tg < ra.z ? 'rear' : null;
+          if (over) gone = { why: 'rolledOver', text: `Flipped end over end: the car's CG passed over its ${over} wheels' contact patches at ${(kin.v * 3.6).toFixed(0)} km/h` };
         }
       }
       if (gone) { tEnd = tt; segEnd = true; }
@@ -1312,7 +1387,7 @@ export function rideOn(p: VehicleProblem, asm: AssembledVehicle, segments: TestS
     }
     if (gone) {
       ended = { segment: i, t: t0 + tEnd, why: gone.why, text: gone.text };
-      findings[i]!.push({ check: gone.why === 'rolledOver' ? 'rollover' : 'offCourse', severity: 'fail', t: ended.t, text: `${gone.text}: the run ended at ${ended.t.toFixed(1)} s (did not finish)` });
+      findings[i]!.push({ check: gone.why === 'rolledOver' ? 'rollover' : gone.why === 'stuck' ? 'speedNotReached' : 'offCourse', severity: 'fail', t: ended.t, text: `${gone.text}: the run ended at ${ended.t.toFixed(1)} s (did not finish)` });
       times[i] = tEnd;
       t0 += tEnd;
       stop = i;

@@ -37,8 +37,8 @@ describe('a flight drawn as the run has it', () => {
     const at = poseAt(pts, segStart, fr, t)!;
     let lo = 0;
     while (lo + 1 < fr.length && fr[lo + 1]!.t <= t) lo++;
-    const up = new THREE.Vector3(0, shownHeave(fr[lo]!) + at.shift, 0).applyEuler(new THREE.Euler(-at.grade, at.heading, -at.bank, 'YXZ'));
-    return at.pos.y + up.y;
+    const up = new THREE.Vector3(0, shownHeave(fr[lo]!), 0).applyEuler(new THREE.Euler(-at.grade, at.heading, -at.bank, 'YXZ'));
+    return at.pos.y + at.offset.y + up.y;
   };
   it('off the lip and down past the slope: no drop into the ground and snap back up between frames', () => {
     const tLip = fr.find((f) => f.segment === 1)!.t;
@@ -62,9 +62,9 @@ describe('a flight drawn as the run has it', () => {
       let lo = 0;
       while (lo + 1 < fr.length && fr[lo + 1]!.t <= t) lo++;
       const shown = shownHeave(fr[Math.max(0, lo - lag)]!);
-      const p = poseAt(pts, segStart, fr, t, false, shown)!;
-      const up = new THREE.Vector3(0, shown + p.shift, 0).applyEuler(new THREE.Euler(-p.grade, p.heading, -p.bank, 'YXZ'));
-      return p.pos.y + up.y;
+      const p = poseAt(pts, segStart, fr, t, false, { heave: shown, pitch: fr[Math.max(0, lo - lag)]!.ride!.pose.pitch })!;
+      const up = new THREE.Vector3(0, shown, 0).applyEuler(new THREE.Euler(-p.grade, p.heading, -p.bank, 'YXZ'));
+      return p.pos.y + p.offset.y + up.y;
     };
     for (const lag of [1, 2]) {
       let worst = 0;

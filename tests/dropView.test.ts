@@ -53,6 +53,26 @@ describe('a flight drawn as the run has it', () => {
       expect(worst).toBeLessThan(20);
     }
   });
+  it('with the drawn model a frame or two behind the playback time (the app redraws it later): still no jumps', () => {
+    // The body on screen has an older frame's heave (it is redrawn after the playback moves on); the placement on the
+    // road is matched to it, so the body's height doesn't flicker by the ~1 m the road falls between frames.
+    const tLip = fr.find((f) => f.segment === 1)!.t;
+    usePlayback.setState({ frames: fr, motion: 1 });
+    const at = (t: number, lag: number) => {
+      let lo = 0;
+      while (lo + 1 < fr.length && fr[lo + 1]!.t <= t) lo++;
+      const shown = shownHeave(fr[Math.max(0, lo - lag)]!);
+      const p = poseAt(pts, segStart, fr, t, false, shown)!;
+      const up = new THREE.Vector3(0, shown + p.shift, 0).applyEuler(new THREE.Euler(-p.grade, p.heading, -p.bank, 'YXZ'));
+      return p.pos.y + up.y;
+    };
+    for (const lag of [1, 2]) {
+      let worst = 0;
+      for (let t = tLip - 0.1; t < tLip + 0.6; t += 0.002) worst = Math.max(worst, Math.abs(at(t, lag) - at(t, 0)));
+      expect(worst).toBeLessThan(1e-6);
+    }
+    usePlayback.setState({ frames: [], motion: 1 });
+  });
   it('in the air the car is drawn at its height, not thrown higher by the motion factor', () => {
     const air = fr.filter((f) => (f.ride!.lift ?? 0) > 1000);
     expect(air.length).toBeGreaterThan(3);

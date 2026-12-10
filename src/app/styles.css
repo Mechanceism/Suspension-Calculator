@@ -721,5 +721,8 @@ tr.clickable:hover { background: var(--panel-2); }
 .optimize-menu-head .seg-switch { display: flex; gap: 6px; }
 .optimize-menu-body { overflow-y: auto; padding: 4px 10px 10px; }
 .optimize-menu-body .optimize-panel { padding: 0; }
+.optimize-corner { padding: 6px 0 2px; border-bottom: 1px solid var(--border); margin-bottom: 4px; }
+.optimize-corner .hint { margin: 4px 0 2px; }
+.corner-picker button.linked { border-style: dashed; }
 .opt-summary { margin: 4px 0 8px; }
 .opt-summary p { margin: 0 0 6px; }

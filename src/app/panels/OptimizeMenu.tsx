@@ -3,11 +3,13 @@
  * always on screen. Two tabs:
  *  - Whole car: the vehicle optimizer's goals, load cases, free coordinates, adjustments and limits — what Vehicle →
  *    Optimize runs with and what the Tests optimizer moves and stays within — plus the Tests optimizer's own options.
- *  - Corner: the active corner design's optimizer (Corner → Optimize).
- * The pages keep their run buttons and a "Settings…" link here.
+ *  - Corner: the active corner design's optimizer (Corner → Optimize), with a corner picker of its own.
+ * The pages keep their run buttons and a "Settings…" link here. It stays open while the car is worked on (a corner
+ * picked, the view turned): it closes with ✕, Esc, its button, or another top-bar menu opened.
  */
 import { useEffect, useRef } from 'react';
-import { useApp, rootOf } from '../store';
+import { useApp, rootOf, CORNER_NAMES } from '../store';
+import { CORNER_IDS } from '../../core/vehicle/vehicle';
 import { useOptimizeMenu } from '../optimizeMenuStore';
 import { CornerOptimizeSettings, VehicleOptimizeSettings } from './OptimizePanel';
 import { TestsOptimizerSettings } from './TestsPanels';
@@ -20,8 +22,12 @@ export function OptimizeMenu() {
 
   useEffect(() => {
     if (!open) return;
-    // Closes on a click outside it.
-    const out = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) close(); };
+    // Closes when another top-bar menu is opened — not on any click outside it (round 6, H3: picking a corner, or
+    // turning the view, to see what the settings do shut it).
+    const out = (e: MouseEvent) => {
+      const t = e.target as Element | null;
+      if (!ref.current?.contains(t) && t?.closest?.('.topbar .file-menu')) close();
+    };
     const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') close(); };
     window.addEventListener('mousedown', out);
     window.addEventListener('keydown', esc);
@@ -44,10 +50,32 @@ export function OptimizeMenu() {
             <button className="icon-btn" onClick={close} title="Close (Esc)">✕</button>
           </div>
           <div key={tab} className="optimize-menu-body">
-            {tab === 'vehicle' ? <VehicleOptimizeSettings extra={<TestsOptimizerSettings />} /> : <CornerOptimizeSettings />}
+            {tab === 'vehicle' ? <VehicleOptimizeSettings extra={<TestsOptimizerSettings />} /> : <><OptimizeCornerPicker /><CornerOptimizeSettings /></>}
           </div>
         </div>
       )}
+    </div>
+  );
+}
+
+/** The corner whose design's optimizer is shown (the app's active corner — the same as the Corner tab's picker). */
+export function OptimizeCornerPicker() {
+  const active = useApp((s) => s.activeCorner);
+  const links = useApp((s) => s.links);
+  const setActiveCorner = useApp((s) => s.setActiveCorner);
+  const root = rootOf(active, links);
+  const shared = CORNER_IDS.filter((id) => rootOf(id, links) === root);
+  return (
+    <div className="optimize-corner">
+      <div className="corner-picker" role="tablist" aria-label="Corner whose design is optimized">
+        {CORNER_IDS.map((id) => (
+          <button key={id} role="tab" aria-selected={id === active} className={id === active ? 'on' : rootOf(id, links) === root ? 'linked' : ''}
+            onClick={() => setActiveCorner(id)} title={CORNER_NAMES[id]}>{id}</button>
+        ))}
+      </div>
+      <p className="hint">
+        {shared.length > 1 ? <>{shared.join(', ')} share one design ({root}): its optimizer is the same for each.</> : <>{CORNER_NAMES[active]} has its own design.</>}
+      </p>
     </div>
   );
 }

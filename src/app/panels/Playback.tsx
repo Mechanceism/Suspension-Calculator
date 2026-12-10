@@ -59,12 +59,24 @@ export function rideViewOf(f: PlaybackFrame): RideView | undefined {
     const r0 = usePlayback.getState().frames[0]?.ride ?? f.ride;
     const x = (v: number, v0: number) => v0 + k * (v - v0);
     rv = k === 1 ? { pose: f.ride.pose, travel: f.ride.travel } : {
-      pose: { heave: x(f.ride.pose.heave, r0.pose.heave), roll: x(f.ride.pose.roll, r0.pose.roll), pitch: x(f.ride.pose.pitch, r0.pose.pitch) },
+      pose: { heave: shownHeave(f), roll: x(f.ride.pose.roll, r0.pose.roll), pitch: x(f.ride.pose.pitch, r0.pose.pitch) },
       travel: Object.fromEntries(Object.entries(f.ride.travel).map(([id, v]) => [id, x(v, r0.travel[id as keyof typeof r0.travel])])) as RideView['travel'],
     };
     m.set(f, rv);
   }
   return rv;
+}
+
+/**
+ * The heave the 3D car is drawn with for a frame (mm): × the motion factor about the run's first frame — except in
+ * the air, drawn as it is (round 6: the factor is for the suspension's small motions, not to throw the car higher).
+ */
+export function shownHeave(f: PlaybackFrame): number {
+  if (!f.ride) return 0;
+  if (f.ride.lift !== undefined) return f.ride.pose.heave;
+  const k = Math.max(1, usePlayback.getState().motion);
+  const h0 = (usePlayback.getState().frames[0]?.ride ?? f.ride).pose.heave;
+  return h0 + k * (f.ride.pose.heave - h0);
 }
 
 /** What posing the 3D car for a frame sets (the Vehicle view's sliders and road) — also a ghost car's pose (Compare). */

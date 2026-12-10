@@ -748,7 +748,11 @@ export interface PlaybackFrame {
   /** Brake fade modeled: rotor temperatures at this moment, °C. */
   brakeTemp?: AxleTemps;
   /** Ride over time (Phase B): the body pose, each travel (mm) and tire load (N) at this moment. */
-  ride?: { pose: ChassisPose; travel: Record<CornerId, number>; tireLoad: Record<CornerId, number> };
+  ride?: {
+    pose: ChassisPose; travel: Record<CornerId, number>; tireLoad: Record<CornerId, number>;
+    /** In the air (round 6): how far the pose's heave (mm) is the flight's height over the road, not the suspension's. */
+    lift?: number;
+  };
   /** Handling (Phase C): distance off the path (m, + left), sideslip (deg), yaw rate (rad/s), mean steer angle (deg), at full lock. */
   handling?: { pathError: number; sideslip: number; yawRate: number; steer: number; atLock: boolean; path: { x: number; y: number }; trailer?: { articulation: number; sway: number } };
 }

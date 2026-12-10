@@ -1250,6 +1250,7 @@ export function rideOn(p: VehicleProblem, asm: AssembledVehicle, segments: TestS
           pose: flyLift ? { ...now.pose, heave: now.pose.heave + flyLift } : now.pose,
           travel: Object.fromEntries(CORNER_IDS.map((id) => [id, now.res[id].travel])) as Record<CornerId, number>,
           tireLoad: Object.fromEntries(CORNER_IDS.map((id) => [id, now.res[id].tireLoad])) as Record<CornerId, number>,
+          ...(flyLift ? { lift: flyLift } : {}),
         },
       });
       if (gone) break;

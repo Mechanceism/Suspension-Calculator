@@ -1,0 +1,57 @@
+# Setup character: where the reference ranges come from
+
+Results → *Setup character* sets each axle's characteristics against the ranges typical for each kind of driving.
+Round 6 (H4) checked those ranges against published sources. This page shows, for each characteristic, which ranges
+rest on a source and which are judgment. The values themselves are in `src/core/vehicle/character.ts`
+(`DEFAULT_REFERENCES`), and the short notes the app shows on hover are in `REFERENCE_SOURCES`.
+
+**How much rests on sources.** Only a few numbers are published as typical values:
+
+- **Primary source** (read in full): ride frequency.
+- **Textbook values as quoted elsewhere:** KPI and roll-center height.
+- **Secondary sources** (setup guides, student design reports, forums, often in disagreement): caster, static camber, the
+  front roll-stiffness share and the anti-geometry.
+- **Judgment:** toe, camber gain and ride height, and the off-road, drag and towing columns for most rows.
+
+**The ranges are a guide, not a target.** The optimizer doesn't aim for them. It moves the free coordinates for its goals
+and the tests, within its *Limits*, so an optimized car can sit outside a kind's ranges and still be a good car of
+that kind.
+
+**Why an autocross-optimized car can fall outside the autocross ranges.** Before round 6, one kind, *Autocross / track*,
+covered both a road-based car at an autocross and a formula / high-downforce car. Its 2–3.5 Hz ride frequency fits
+high-downforce cars, not a non-aero autocross car (OptimumG: 1.5–2.0 Hz). It's now split in two: **Autocross
+(road-based car)** and **Circuit / formula** (Formula Student included). The default car (300 kg, ~3.1–3.3 Hz, low
+roll centers, 6° KPI) is a formula-style car. Its static camber and caster are inputs (0 until set), and the optimizer
+only moves them when they are freed as adjustments.
+
+## Sources and what they give
+
+| Characteristic | Source | What it says | Used for |
+|---|---|---|---|
+| Ride frequency | **OptimumG, *Tech Tip: Springs & Dampers, Part One*** (M. Giaraffa) — [PDF](https://optimumg.com/wp-content/uploads/2020/01/SpringsDampers_Tech_Tip_1.pdf) | "0.5 - 1.5 Hz for passenger cars; 1.5 - 2.0 Hz for sedan racecars and moderate downforce formula cars; 3.0 - 5.0+ Hz for high downforce racecars"; "A common split is 10 – 20% front to rear" (rear higher, for a flat ride); some race cars run the front higher | Road 0.9–1.5 / 1.0–1.7 Hz; autocross 1.5–2.2 / 1.5–2.4 Hz; circuit / formula 2–4 Hz |
+| Ride frequency (Formula Student) | A Formula Student suspension design report, via search excerpts (one of e.g. [ICMIME 2019](http://icmime-ruet.ac.bd/2019/DIR/Contents/Technical%20Papers/Applied%20Mechanics/AM-1.pdf), [ResearchGate](https://www.researchgate.net/publication/363196220_Design_of_suspension_system_for_formula_student_race_car); not read in full) | "a ride frequency of 2.5 Hz as in the case of most FSAE … vehicles" | Circuit / formula includes 2.5 Hz |
+| KPI | **Gillespie, *Fundamentals of Vehicle Dynamics*** (SAE 1992), as given in a course lecture — [IIT Hyderabad ME5670 L3](https://people.iith.ac.in/ashok/VD/VD_L3_2015.pdf) | "0-5 degrees for trucks and 10-15 degrees on passenger cars" | Road 10–15° (was 8–15°). Towing / utility left at 8–15° (light trucks with independent fronts, not heavy trucks) |
+| KPI, caster, roll center, camber (Formula Student) | Formula Student design guides, as summarized in search results (KTH thesis, A. Theander, *Design of a Suspension for a Formula Student Race Car*, TRITA-AVE-2004-26, not read in full) | KPI 0–8°, caster 3–7°, static camber adjustable 0 to −4°, front roll center 0–50 mm; one report: −1.5° front camber, 22 mm front roll center | Circuit / formula: KPI 0–8°, caster 3–8°, front roll center 0–50 mm, camber −3 to −0.5° |
+| Roll-center height | **Reimpell, Stoll, Betzler, *The Automotive Chassis: Engineering Principles*** (2nd ed.), as quoted in search results (the scanned book couldn't be read here) | Independent suspensions: h = 30 to 100 mm front, 60 to 130 mm rear | Road 30–100 / 60–130 mm (was 20–110 / 50–160) |
+| Caster | Steering guides, via search excerpts (e.g. [MotoIQ, *Ultimate Handling Guide* part 8](https://motoiq.com/the-ultimate-handling-guide-part-8-understanding-your-caster-king-pin-inclination-and-scrub/2/); not read in full) | Street vehicles about 3–6° (2–8° in some) | Road 3–7°; autocross (adjustable plates, more caster) 4–8° |
+| Camber, caster (drift) | Drift setup guides, via search excerpts ([MotoIQ, *Basic Drift Chassis Setup* part 3](https://motoiq.com/Basic-Drift-Chassis-Setup-Part-3), [Suspension Secrets](https://suspensionsecrets.co.uk/drift-car-set-up), [Scarles](https://scarles.co.nz/blogs/news/drift-car-alignment-what-do-toe-camber-and-caster-actually-do)) | Front camber −3 to −5° (−4 to −7° with little gain on lock); caster 5–12°, "as much as fits", ≈ 7° on most cars; rear camber about 0 (preferences vary); front toe 0 or some toe-out | Drift: front camber −5.5 to −2.5°, rear −1.5 to +0.5°, caster 6–12° |
+| Static camber (autocross) | Club practice (SCCA *Beyond the Build*, ch. 1; owner forums): varies a lot by car and tire; street-tire cars less | — | Autocross −3.5 to −1° front, −2.5 to −0.5° rear (judgment within that practice) |
+| Front roll-stiffness share | Rule of thumb from Milliken / OptimumG's "magic number" (front share of lateral load transfer ≈ static front weight % + 5 points), as reported on [Grassroots Motorsports](https://grassrootsmotorsports.com/forum/tech-tips/tire-lateral-load-transfer-distribution-tlltd/139846/page1) and [HP Academy](https://hpacademy.com/courses/suspension-tuning-and-optimization/lateral-load-transfer-basics-why-load-transfer-is-important) (which questions how much it matters); [OptimumG, *Magic Numbers*](https://optimumg.com/magic-numbers-2/) gives no typical value | For 45–55 % front weight: ~50–60 % | Circuit / formula 45–60 %, autocross 48–62 %. Road cars more (safe understeer): judgment |
+| Anti-dive / anti-squat | Setup guides and calculators, via search excerpts ([Suspension Secrets](https://suspensionsecrets.co.uk/anti-squat-dive-and-lift-geometry/) and others) — they disagree | Passenger anti-dive 20–40 % (one) or 5–15 % (another); anti-squat 50–75 % (one calculator), fast cars 40–70 %; drag cars 100 % and more (to 130 %+) | Road anti-dive 5–40 %, anti-squat 15–75 %; drag 80–140 %; the rest judgment |
+| Toe, camber gain, ride height | — | No usable typical values found. Formula Student camber-gain targets are given per degree of roll (≈ 0.6–0.8° / °), not per 100 mm of travel | Judgment |
+
+**Couldn't be read here** (blocked, or scanned / image-only PDFs): Tire Rack's alignment pages, SCCA's *Beyond the Build*
+article body, the Reimpell PDF, a University of Delaware FSAE report. The Reimpell and KTH values above come from
+search-result excerpts, not from the documents themselves.
+
+## Changes in round 6
+
+- New kind **Autocross (road-based car)**. *Autocross / track* is now **Circuit / formula** (same key: edited ranges
+  carry over).
+- Road: KPI 10–15°, roll centers 30–100 / 60–130 mm, ride frequency 0.9–1.5 / 1.0–1.7 Hz, caster 3–7°, anti-dive
+  5–40 %, anti-squat 15–75 %.
+- Circuit / formula: ride frequency 2–4 Hz, KPI 0–8°, caster 3–8°, front roll center 0–50 mm, rear 0–80 mm, static
+  camber −3 to −0.5° front, ride height from 25 mm, anti-squat 0–40 %, front roll share 45–60 %.
+- Drift: front camber −5.5 to −2.5°, rear −1.5 to +0.5°, caster 6–12°, rear ride frequency to 3 Hz.
+- Edited ranges: only your edits are kept in this browser now. Before, one edit saved the whole table and froze every
+  default. A saved round-5 table is carried over with only the ranges that differ from round 5's defaults.

@@ -71,21 +71,52 @@ export function characterValues(s: DesignState): Partial<Record<RowKey, number |
 }
 
 // The reference ranges: the defaults, with the user's edits kept in this browser (a guide, not part of a design).
-const KEY = 'susp.characterRefs';
-const load = (): References => {
-  try {
-    const raw = JSON.parse(localStorage.getItem(KEY) ?? 'null') as Partial<Record<string, Partial<Record<string, Range>>>> | null;
-    if (!raw) return DEFAULT_REFERENCES;
-    return Object.fromEntries(STYLES.map((st) => [st, Object.fromEntries(ROW_KEYS.map((k) => [k, raw[st]?.[k] ?? DEFAULT_REFERENCES[st][k]]).filter(([, r]) => r))])) as References;
-  } catch { return DEFAULT_REFERENCES; }
+// Round 6 (H4): only the edited ranges are kept (key v2) — round 5 kept the whole table once one was edited, which
+// froze every default; carried over, a range equal to round 5's default is dropped (the new default applies).
+const KEY = 'susp.characterRefs.v2';
+const KEY_R5 = 'susp.characterRefs';
+type Edits = Partial<Record<string, Partial<Record<string, Range>>>>;
+const same = (a?: Range, b?: Range) => !!a && !!b && a[0] === b[0] && a[1] === b[1];
+/** Round 5's defaults (only to tell its saved defaults from edits). */
+const R5: Record<string, Partial<Record<string, Range>>> = {
+  track: { 'front.staticCamber': [-3.5, -1.5], 'rear.staticCamber': [-2.5, -1], 'front.staticToe': [-0.15, 0], 'rear.staticToe': [0, 0.15], 'front.caster': [5, 9], 'front.kpi': [3, 10], 'front.camberGain': [-6, -2.5], 'rear.camberGain': [-5, -2], 'front.rollCenter': [0, 70], 'rear.rollCenter': [10, 90], 'front.rideHeight': [30, 110], 'rear.rideHeight': [30, 120], 'front.rideFrequency': [2, 3.5], 'rear.rideFrequency': [2, 3.6], 'car.rollShare': [45, 58], 'car.antiDive': [0, 30], 'car.antiSquat': [10, 50] },
+  road: { 'front.staticCamber': [-1, 0.2], 'rear.staticCamber': [-1.5, 0], 'front.staticToe': [0, 0.15], 'rear.staticToe': [0.05, 0.25], 'front.caster': [3, 7.5], 'front.kpi': [8, 15], 'front.camberGain': [-3, -0.5], 'rear.camberGain': [-3, -0.5], 'front.rollCenter': [20, 110], 'rear.rollCenter': [50, 160], 'front.rideHeight': [110, 170], 'rear.rideHeight': [110, 180], 'front.rideFrequency': [1, 1.5], 'rear.rideFrequency': [1.1, 1.7], 'car.rollShare': [55, 72], 'car.antiDive': [10, 40], 'car.antiSquat': [15, 60] },
+  drift: { 'front.staticCamber': [-5, -2], 'rear.staticCamber': [-1.5, 0], 'front.caster': [6.5, 12], 'rear.rideFrequency': [1.4, 2.8] },
 };
-export const useCharacterRefs = create<{ refs: References }>(() => ({ refs: load() }));
+/** The edits stored: from v2, else round 5's whole table less what was its default. */
+const loadEdits = (): Edits => {
+  try {
+    const v2 = JSON.parse(localStorage.getItem(KEY) ?? 'null') as Edits | null;
+    if (v2) return v2;
+    const r5 = JSON.parse(localStorage.getItem(KEY_R5) ?? 'null') as Edits | null;
+    if (!r5) return {};
+    const out: Edits = {};
+    for (const [st, rows] of Object.entries(r5)) for (const [k, r] of Object.entries(rows ?? {})) {
+      const def5 = R5[st]?.[k] ?? DEFAULT_REFERENCES[st as (typeof STYLES)[number]]?.[k as RowKey];
+      if (r && !same(r, def5)) (out[st] ??= {})[k] = r;
+    }
+    return out;
+  } catch { return {}; }
+};
+/** The defaults with the edits over them. */
+export function withEdits(edits: Edits): References {
+  return Object.fromEntries(STYLES.map((st) => [st, Object.fromEntries(ROW_KEYS.map((k) => [k, edits[st]?.[k] ?? DEFAULT_REFERENCES[st][k]]).filter(([, r]) => r))])) as References;
+}
+/** Only what differs from the defaults. */
+const editsOf = (refs: References): Edits => {
+  const out: Edits = {};
+  for (const st of STYLES) for (const k of ROW_KEYS) { const r = refs[st][k]; if (r && !same(r, DEFAULT_REFERENCES[st][k])) (out[st] ??= {})[k] = r; }
+  return out;
+};
+export const useCharacterRefs = create<{ refs: References }>(() => ({ refs: withEdits(loadEdits()) }));
 export function setReference(style: (typeof STYLES)[number], row: RowKey, range: Range | null) {
   const refs = { ...useCharacterRefs.getState().refs, [style]: { ...useCharacterRefs.getState().refs[style], [row]: range ?? DEFAULT_REFERENCES[style][row] } } as References;
   useCharacterRefs.setState({ refs });
-  try { localStorage.setItem(KEY, JSON.stringify(refs)); } catch { /* private window */ }
+  try { localStorage.setItem(KEY, JSON.stringify(editsOf(refs))); localStorage.removeItem(KEY_R5); } catch { /* private window */ }
 }
+/** (Tests: read the stored edits again.) */
+export const reloadReferences = () => useCharacterRefs.setState({ refs: withEdits(loadEdits()) });
 export function resetReferences() {
   useCharacterRefs.setState({ refs: DEFAULT_REFERENCES });
-  try { localStorage.removeItem(KEY); } catch { /* private window */ }
+  try { localStorage.removeItem(KEY); localStorage.removeItem(KEY_R5); } catch { /* private window */ }
 }

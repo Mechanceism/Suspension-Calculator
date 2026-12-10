@@ -4,13 +4,19 @@
  * autocross tests should land between those two.
  *
  * The reference ranges are typical published / workshop values, rounded and wide (a car of one kind can sit outside
- * one of its ranges and still be a good car of that kind); they are only a guide, and editable in the app.
+ * one of its ranges and still be a good car of that kind); they are only a guide, and editable in the app. The
+ * optimizer doesn't aim for them (its Limits are generic bounds; its goals, the tests).
  */
 
-export type Style = 'track' | 'road' | 'offroad' | 'drift' | 'drag' | 'towing';
-export const STYLES: Style[] = ['track', 'road', 'offroad', 'drift', 'drag', 'towing'];
+/**
+ * Round 6 (H4): "Autocross / track" split in two — a road-based car at an autocross (street / R-compound tires, no
+ * real aero) and a circuit / formula car (Formula Student included): their ride frequencies, KPI, caster and roll
+ * centers differ (OptimumG; Gillespie; Formula Student design guides). `track` keeps its key (edited ranges kept).
+ */
+export type Style = 'autocross' | 'track' | 'road' | 'offroad' | 'drift' | 'drag' | 'towing';
+export const STYLES: Style[] = ['autocross', 'track', 'road', 'offroad', 'drift', 'drag', 'towing'];
 export const STYLE_LABEL: Record<Style, string> = {
-  track: 'Autocross / track', road: 'Road car', offroad: 'Rally / off-road', drift: 'Drift', drag: 'Drag', towing: 'Towing / utility',
+  autocross: 'Autocross (road-based car)', track: 'Circuit / formula', road: 'Road car', offroad: 'Rally / off-road', drift: 'Drift', drag: 'Drag', towing: 'Towing / utility',
 };
 
 /** A characteristic: per axle (front / rear) or for the car. */
@@ -41,21 +47,27 @@ export type Range = [number, number];
 export type References = Record<Style, Partial<Record<RowKey, Range>>>;
 
 /**
- * Typical ranges, rounded and wide: the kind of values setup handbooks and guides give, written from general
- * knowledge — not checked item by item against sources. Editable in the app.
+ * Typical ranges, rounded and wide (round 6, H4: re-based on published values where they exist — see
+ * REFERENCE_SOURCES and docs/CHARACTER_SOURCES.md; the rest stay judgment, marked so). Editable in the app.
  */
 export const DEFAULT_REFERENCES: References = {
+  autocross: {
+    'front.staticCamber': [-3.5, -1], 'rear.staticCamber': [-2.5, -0.5], 'front.staticToe': [-0.15, 0.05], 'rear.staticToe': [0, 0.15],
+    'front.caster': [4, 8], 'front.kpi': [8, 15], 'front.camberGain': [-4, -1], 'rear.camberGain': [-3.5, -1],
+    'front.rollCenter': [0, 90], 'rear.rollCenter': [20, 120], 'front.rideHeight': [80, 140], 'rear.rideHeight': [80, 150],
+    'front.rideFrequency': [1.5, 2.2], 'rear.rideFrequency': [1.5, 2.4], 'car.rollShare': [48, 62], 'car.antiDive': [5, 40], 'car.antiSquat': [10, 60],
+  },
   track: {
-    'front.staticCamber': [-3.5, -1.5], 'rear.staticCamber': [-2.5, -1], 'front.staticToe': [-0.15, 0], 'rear.staticToe': [0, 0.15],
-    'front.caster': [5, 9], 'front.kpi': [3, 10], 'front.camberGain': [-6, -2.5], 'rear.camberGain': [-5, -2],
-    'front.rollCenter': [0, 70], 'rear.rollCenter': [10, 90], 'front.rideHeight': [30, 110], 'rear.rideHeight': [30, 120],
-    'front.rideFrequency': [2, 3.5], 'rear.rideFrequency': [2, 3.6], 'car.rollShare': [45, 58], 'car.antiDive': [0, 30], 'car.antiSquat': [10, 50],
+    'front.staticCamber': [-3, -0.5], 'rear.staticCamber': [-2.5, -0.5], 'front.staticToe': [-0.15, 0.05], 'rear.staticToe': [0, 0.15],
+    'front.caster': [3, 8], 'front.kpi': [0, 8], 'front.camberGain': [-6, -2], 'rear.camberGain': [-5, -1.5],
+    'front.rollCenter': [0, 50], 'rear.rollCenter': [0, 80], 'front.rideHeight': [25, 110], 'rear.rideHeight': [25, 120],
+    'front.rideFrequency': [2, 4], 'rear.rideFrequency': [2, 4], 'car.rollShare': [45, 60], 'car.antiDive': [0, 30], 'car.antiSquat': [0, 40],
   },
   road: {
     'front.staticCamber': [-1, 0.2], 'rear.staticCamber': [-1.5, 0], 'front.staticToe': [0, 0.15], 'rear.staticToe': [0.05, 0.25],
-    'front.caster': [3, 7.5], 'front.kpi': [8, 15], 'front.camberGain': [-3, -0.5], 'rear.camberGain': [-3, -0.5],
-    'front.rollCenter': [20, 110], 'rear.rollCenter': [50, 160], 'front.rideHeight': [110, 170], 'rear.rideHeight': [110, 180],
-    'front.rideFrequency': [1, 1.5], 'rear.rideFrequency': [1.1, 1.7], 'car.rollShare': [55, 72], 'car.antiDive': [10, 40], 'car.antiSquat': [15, 60],
+    'front.caster': [3, 7], 'front.kpi': [10, 15], 'front.camberGain': [-3, -0.5], 'rear.camberGain': [-3, -0.5],
+    'front.rollCenter': [30, 100], 'rear.rollCenter': [60, 130], 'front.rideHeight': [110, 170], 'rear.rideHeight': [110, 180],
+    'front.rideFrequency': [0.9, 1.5], 'rear.rideFrequency': [1, 1.7], 'car.rollShare': [55, 72], 'car.antiDive': [5, 40], 'car.antiSquat': [15, 75],
   },
   offroad: {
     'front.staticCamber': [-1.5, 0.5], 'rear.staticCamber': [-1, 0.5], 'front.staticToe': [-0.1, 0.15], 'rear.staticToe': [0, 0.2],
@@ -64,10 +76,10 @@ export const DEFAULT_REFERENCES: References = {
     'front.rideFrequency': [0.8, 1.6], 'rear.rideFrequency': [0.9, 1.7], 'car.rollShare': [48, 62], 'car.antiDive': [5, 40], 'car.antiSquat': [20, 70],
   },
   drift: {
-    'front.staticCamber': [-5, -2], 'rear.staticCamber': [-1.5, 0], 'front.staticToe': [-0.3, 0], 'rear.staticToe': [-0.05, 0.15],
-    'front.caster': [6.5, 12], 'front.kpi': [4, 12], 'front.camberGain': [-5, -1.5], 'rear.camberGain': [-3, -0.5],
+    'front.staticCamber': [-5.5, -2.5], 'rear.staticCamber': [-1.5, 0.5], 'front.staticToe': [-0.3, 0], 'rear.staticToe': [-0.05, 0.15],
+    'front.caster': [6, 12], 'front.kpi': [4, 12], 'front.camberGain': [-5, -1.5], 'rear.camberGain': [-3, -0.5],
     'front.rollCenter': [0, 80], 'rear.rollCenter': [20, 120], 'front.rideHeight': [70, 130], 'rear.rideHeight': [70, 140],
-    'front.rideFrequency': [1.6, 3], 'rear.rideFrequency': [1.4, 2.8], 'car.rollShare': [38, 52], 'car.antiDive': [0, 30], 'car.antiSquat': [20, 70],
+    'front.rideFrequency': [1.6, 3], 'rear.rideFrequency': [1.4, 3], 'car.rollShare': [38, 52], 'car.antiDive': [0, 30], 'car.antiSquat': [20, 70],
   },
   drag: {
     'front.staticCamber': [-0.5, 0.5], 'rear.staticCamber': [-0.25, 0.25], 'front.staticToe': [0, 0.1], 'rear.staticToe': [-0.05, 0.05],
@@ -81,6 +93,24 @@ export const DEFAULT_REFERENCES: References = {
     'front.rollCenter': [40, 160], 'rear.rollCenter': [80, 350], 'front.rideHeight': [150, 260], 'rear.rideHeight': [150, 280],
     'front.rideFrequency': [1.1, 1.6], 'rear.rideFrequency': [1.3, 2], 'car.rollShare': [55, 70], 'car.antiDive': [10, 40], 'car.antiSquat': [20, 70],
   },
+};
+
+/**
+ * Round 6 (H4): where each characteristic's ranges come from — a published source, a secondary one, or judgment.
+ * (The full list with links: docs/CHARACTER_SOURCES.md.)
+ */
+export const REFERENCE_SOURCES: Record<CharKey, string> = {
+  rideFrequency: 'Sourced: OptimumG, Springs & Dampers tech tip 1 — passenger cars 0.5–1.5 Hz, sedan race cars and moderate-downforce formula cars 1.5–2.0 Hz, high-downforce race cars 3.0–5.0+ Hz; the rear commonly 10–20 % above the front for a flat ride (race cars sometimes the front higher). Formula Student reports use ≈ 2.5 Hz. Off-road, drift, drag, towing: judgment.',
+  kpi: 'Sourced: Gillespie, Fundamentals of Vehicle Dynamics (via a course lecture) — passenger cars 10–15°, trucks 0–5°. Formula Student design guides: 0–8°. Others: judgment (road-based cars keep their road car\'s KPI).',
+  caster: 'Secondary: street cars about 3–6° (2–8° in some guides); Formula Student guides 3–7°; drift guides 5–12° ("as much as fits", ≈ 7° on most cars). Others: judgment.',
+  rollCenter: 'Sourced: Reimpell, The Automotive Chassis (as quoted) — independent suspensions 30–100 mm front, 60–130 mm rear. Formula Student guides: 0–50 mm front, kept low. Others: judgment.',
+  staticCamber: 'Secondary: Formula Student guides — adjustable 0 to −4°, ≈ −1.5° front; drift guides −3 to −5° front (−4 to −7° with little gain on lock), rear about 0. Autocross: club practice, varies a lot by car and tire. Road: factory specs. Others: judgment.',
+  staticToe: 'Judgment from setup guides: little or no front toe (some toe-out for turn-in), slight rear toe-in for stability; drift: front toe-out common.',
+  camberGain: 'Judgment (Formula Student targets are given per degree of roll, ≈ 0.6–0.8° per degree, not per 100 mm of travel).',
+  rideHeight: 'Judgment: the kind of car (Formula Student / formula cars 25–60 mm; lowered road cars 80–140 mm; road cars 110–180 mm; off-road far more).',
+  rollShare: 'Secondary rule of thumb (Milliken; OptimumG\'s "magic number"): the front share of lateral load transfer about 5 points above the static front weight share. These ranges assume about 45–55 % front weight; road cars more front for safe understeer. Judgment otherwise.',
+  antiDive: 'Secondary, and sources disagree: passenger cars 20–40 % in one guide, 5–15 % in another; race cars 0–30 %. Judgment.',
+  antiSquat: 'Secondary, sources disagree: passenger cars 50–75 % (one calculator), fast cars 40–70 %; drag cars 100 % and more (to 130 %+). Judgment.',
 };
 
 /** How far a value is outside a range, in range-widths: 0 inside, 1 a whole width outside. */

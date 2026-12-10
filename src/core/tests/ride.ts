@@ -32,7 +32,7 @@ import {
 import { solveLinear } from '../math/linalg';
 import { localPatch } from '../tire/geometry';
 import { tireForce } from '../tire/model';
-import { segmentLatG, roadEffective, G, type RoadState, gradeAlong, heightAlong } from './segments';
+import { segmentLatG, roadEffective, G, type RoadState, gradeAlong, heightAlong, horizAlong } from './segments';
 import { wheelHeights } from './road';
 import { aeroForces } from '../vehicle/aero';
 import { swayTrailer, newSwayState, coupleTrailer, stepTrailer, followTrailer, swayOf, type SwayState } from './trailerSway';
@@ -252,6 +252,19 @@ function tireRating(c: VehicleCorner): TireRating {
 }
 
 /** Vertical tire force vs wheel-center height above the ground and tilt, tabulated once per tire. */
+/**
+ * Round 6: the damping (N·s/m) of a tire bottomed on its rim — from 85 % of its section height, eased in over 5 mm, up to
+ * critical damping on its stiffness there with the corner's static load: a rim hit is close to inelastic.
+ */
+export function rimDamping(c: Pick<VehicleCorner, 'tire' | 'tireForceAt'>, h0: number, tilt: number, staticLoad: number): number {
+  const R = c.tire.profile.radius, rim = c.tire.profile.rimRadius;
+  if (!c.tireForceAt || !(R > rim) || !(staticLoad > 0)) return 0;
+  const over = R - h0 - 0.85 * (R - rim);
+  if (over <= 0) return 0;
+  const k = (c.tireForceAt(h0 - 1, tilt) - c.tireForceAt(h0, tilt)) * 1000; // N/m
+  return k > 0 ? Math.min(1, over / 5) * 2 * Math.sqrt((k * staticLoad) / G) : 0;
+}
+
 function tireTable(c: VehicleCorner): (h0: number, tilt: number) => number {
   const key = JSON.stringify([c.tire.profile, c.tire.model]);
   const hit = TABLES.get(key);
@@ -320,6 +333,9 @@ export function lostAcceleration(r: VehicleResult, mass: number): number {
   }
   return lost / mass;
 }
+
+/** Round 6: a change of grade between the axles past this (rad, ≈ 3°) with an axle off the ground is a ledge: the car flies. */
+const LEDGE = 0.05;
 
 /** One spell over the limit that loses this much speed (m/s, ≈ 1 km/h) fails; less is noted. */
 export const LOST_SPEED_FAIL = 1 / 3.6;
@@ -395,6 +411,30 @@ export function rideOn(p: VehicleProblem, asm: AssembledVehicle, segments: TestS
     const sg = segments[j];
     return sg ? gradeAlong(sg, S - starts[j]!) : 0;
   };
+  // The road's horizontal distance along the test (round 6): in the air the car moves over the ground, not along the road.
+  const xStart: number[] = [];
+  segments.reduce((X, sg) => { xStart.push(X); return X + horizAlong(sg, sg.distance); }, 0);
+  /** Horizontal distance (m) at road distance S. */
+  const xAt = (S: number) => {
+    if (S <= 0 || !segments.length) return S * Math.cos(segments[0]?.grade ?? 0);
+    let j = 0;
+    while (j < segments.length - 1 && S >= starts[j + 1]!) j++;
+    return xStart[j]! + horizAlong(segments[j]!, S - starts[j]!);
+  };
+  /** Road distance (m) at horizontal distance X (the inverse of xAt). */
+  const sOfX = (X: number) => {
+    if (X <= 0 || !segments.length) return X / Math.max(Math.cos(segments[0]?.grade ?? 0), 0.05);
+    let j = 0;
+    while (j < segments.length - 1 && X >= xStart[j + 1]!) j++;
+    const sg = segments[j]!;
+    let s = (X - xStart[j]!) / Math.max(Math.cos(sg.grade), 0.05);
+    for (let k = 0; k < 8; k++) {
+      const e = xStart[j]! + horizAlong(sg, s) - X;
+      if (Math.abs(e) < 1e-9) break;
+      s -= e / Math.max(Math.cos(gradeAlong(sg, s)), 0.05);
+    }
+    return starts[j]! + s;
+  };
   /**
    * The road frame's motion (round 5, the car isn't glued to the road): the model works in the frame of the line
    * between the road points under the two axles (its ground plane), so where the road's grade changes that frame
@@ -413,12 +453,12 @@ export function rideOn(p: VehicleProblem, asm: AssembledVehicle, segments: TestS
   };
 
   // The road and accelerations at time t.
-  const kinAt = (i: number, tt: number) => {
+  const kinAt = (i: number, tt: number, shift = 0) => {
     const sg = segments[i]!;
-    if (sg.plan && sg.plan.s.length > 1) { const q = planAtTime(sg.plan, tt); return kinFrom(i, q.s, q.v, q.a, tt); }
+    if (sg.plan && sg.plan.s.length > 1) { const q = planAtTime(sg.plan, tt); return kinFrom(i, q.s + shift, q.v, q.a, tt); }
     const T = durations[i]!;
     const a = (sg.v1 - sg.v0) / T;
-    return kinFrom(i, sg.v0 * tt + 0.5 * a * tt * tt, sg.v0 + a * tt, a, tt);
+    return kinFrom(i, sg.v0 * tt + 0.5 * a * tt * tt + shift, sg.v0 + a * tt, a, tt);
   };
   /** The road and accelerations at distance s along segment i, speed v, acceleration a (m/s²), tt s into it. */
   const kinFrom = (i: number, s: number, v: number, a: number, tt: number) => {
@@ -512,7 +552,68 @@ export function rideOn(p: VehicleProblem, asm: AssembledVehicle, segments: TestS
   let maxPathError = 0, maxSideslip = 0, maxSway = 0;
   let rollMargin: { margin: number; t: number; speed: number; ay: number } | null = null;
   /** The road frame's last motion (frameVel): its change each step is taken out of the body's motion relative to it. */
-  let frameV: { heave: number; pitch: number } | null = null;
+  type FrameV = { heave: number; pitch: number; gc: number; gF: number; u: number };
+  type Fly = { z0: number; X: number; Vx: number };
+  let frameV: FrameV | null = null;
+  /**
+   * Round 6 — in the air: with no tire on the ground the car is a thrown body, so it is followed in the world (a
+   * level frame at road height z0, m; its front axle's horizontal position X, m, and speed Vx, m/s), not in the
+   * road's frame — which would carry
+   * it along the road as the road falls away (down a steep drop it was dragged down the slope into it). Back on
+   * the ground, the road's frame again.
+   */
+  let fly: Fly | null = null;
+  /** The model's origin (front axle) above the ground at the design ride height, m. */
+  const gy0 = -(in0.groundY ?? 0) / 1000;
+  /** Leave the road's frame at road distance S, speed u: the body's world position and velocity into the level frame. */
+  const takeOff = (S: number, u: number) => {
+    const gc = gradeAt(S), fv = frameVel(S, u);
+    const r = gy0 + x[0]!;
+    const Ox = xAt(S) - r * Math.sin(gc), Oz = zAt(S) + r * Math.cos(gc);
+    // As the road's frame has it: the body moving along the chord at u, and normal to it at its own heave velocity
+    // plus the frame's (its point on the road, moving along the road at u).
+    const Vt = u, Vn = v[0]! + fv.heave;
+    const Vx = Vt * Math.cos(gc) - Vn * Math.sin(gc), Vz = Vt * Math.sin(gc) + Vn * Math.cos(gc);
+    const z0 = zAt(S);
+    x[0] = Oz - z0 - gy0; x[2] = x[2]! - gc; // pitch + = nose down: the world's is the frame's less its grade
+    v[0] = Vz; v[2] = v[2]! + fv.pitch;
+    fly = { z0, X: Ox, Vx: Math.max(0.5, Vx) };
+    frameV = null;
+  };
+  /** Back on the ground: the road distance under the front axle (O on the chord's normal there) and the speed along it. */
+  const land = (): { S: number; u: number } => {
+    const f = fly!;
+    const Ox = f.X, Oz = f.z0 + gy0 + x[0]!;
+    let S = sOfX(Ox);
+    for (let k = 0; k < 4; k++) { const g = gradeAt(S); S += (Ox - xAt(S)) * Math.cos(g) + (Oz - zAt(S)) * Math.sin(g); }
+    const gc = gradeAt(S);
+    const r = -(Ox - xAt(S)) * Math.sin(gc) + (Oz - zAt(S)) * Math.cos(gc);
+    const u = Math.max(0.5, f.Vx * Math.cos(gc) + v[0]! * Math.sin(gc));
+    const fv = frameVel(S, u);
+    x[0] = r - gy0; x[2] = x[2]! + gc;
+    v[0] = -f.Vx * Math.sin(gc) + v[0]! * Math.cos(gc) - fv.heave;
+    v[2] = v[2]! - fv.pitch;
+    frameV = { ...fv, gc, gF: slopeAt(S), u };
+    fly = null;
+    return { S, u };
+  };
+  /** In the air, the road and accelerations in the level frame: no grade, no tire forces to accelerate it; each wheel's ground under it. */
+  const flightKin = <K extends { s: number; v: number; ground: Record<CornerId, number> }>(k: K, i: number): K => {
+    const f = fly!;
+    const S = starts[i]! + k.s;
+    const zr = (Sx: number) => (zAt(Sx) - f.z0) * 1000;
+    const SF = sOfX(f.X), SR = sOfX(f.X - wb);
+    const ground = {} as Record<CornerId, number>;
+    for (const id of CORNER_IDS) ground[id] = k.ground[id] + zr(isFront(id) ? SF : SR);
+    return { ...k, v: f.Vx, ay: 0, ax: 0, grade: 0, bank: 0, ground };
+  };
+  /**
+   * A run whose distance is set by time (no driver on the pedals): the distance it is ahead of that (m) — in the air
+   * it goes its own way at its own speed, and from where it lands the run carries on.
+   */
+  let sShift = 0;
+  /** After a change of frame the ground's rate isn't taken across it (no false tire damping). */
+  let reground = false;
   /** Forces of the tires on the handling state; in the slow (kinematic) mode, what the motion needs. */
   const handlingNow = (u: number, grav: number): HandlingForces => {
     const wheels = wheelAngles(car!.table, H!.rack, H!.delta);
@@ -628,13 +729,17 @@ export function rideOn(p: VehicleProblem, asm: AssembledVehicle, segments: TestS
       const J = jac(wc);
       // Wheel-center vertical velocity, m/s: body motion at the wheel + travel(s).
       const vy = J[0][1] * vs[0]! + J[1][1] * vs[1]! + J[2][1] * vs[2]! + dwc.y * vs[3 + k]! + (dwcX ? dwcX.y * vs[3 + kp]! : 0);
-      const tireExtra = ride.tireDamping * (gdot[id] - vy);
+      // Round 6: a tire squashed onto its rim (past 85 % of its section height) hits like a rim, not a spring — damped
+      // critically on the stiffness there (the tire alone gave a hard landing back: the car bounced up and tumbled).
+      const cRim = rimDamping(c, cw0.wc.y - cw0.gY, cw0.axis.y, staticLoad[id]);
+      const cT = ride.tireDamping + cRim;
+      const tireExtra = cT * (gdot[id] - vy);
       const cw = tireExtra ? cornerWork(c, input, pose, f[id], shared, q(k), qo, tireExtra) : cw0;
       const dL = Number.isFinite(s.dL) ? s.dL : 0;
       const dLX = dwcX && Number.isFinite(sx.dLX ?? NaN) ? sx.dLX! : 0;
       const Ldot = dL * vs[3 + k]! + dLX * vs[3 + kp]!;
       const fd = c.damper ? damperForce(c.damper, Ldot) : 0;
-      diss += fd * Ldot + ride.tireDamping * (gdot[id] - vy) * (gdot[id] - vy);
+      diss += fd * Ldot + cT * (gdot[id] - vy) * (gdot[id] - vy);
       Q[3 + k]! += cw.work - dL * fd;
       if (dwcX) Q[3 + kp]! += cw.cross - dLX * fd;
       res[id] = cornerResult(c, input, f[id], q(k), status[id], cw);
@@ -656,7 +761,7 @@ export function rideOn(p: VehicleProblem, asm: AssembledVehicle, segments: TestS
       M[3 + k]![3 + k] = 1; Q[3 + k] = 0;
     });
     const acc = solveLinear(M, Q) ?? new Array<number>(7).fill(0);
-    return { acc, res, pose, diss };
+    return { acc, res, pose, diss, M };
   };
 
   let t0 = 0, nextFrame = 0;
@@ -678,7 +783,7 @@ export function rideOn(p: VehicleProblem, asm: AssembledVehicle, segments: TestS
     segment, frameCount: (resume?.frameCount ?? 0) + frames.length, frameDt,
     state: structuredClone({
       x, v, loads, caps, groundPrev, loadMean, status, tires, bumpPush, bumpWork, dissipated, push, kickMean, maxKick, H, TS, rtdot, yawNow,
-      maxPathError, maxSideslip, maxSway, t0, nextFrame, x2d, y2d, heading, uDrv, sCarry, liftTime, bumpStopTime, loadVarSum, accSum, metricCount, lastMetricT, lastFy, frameV, rollMargin, sty,
+      maxPathError, maxSideslip, maxSway, t0, nextFrame, x2d, y2d, heading, uDrv, sCarry, liftTime, bumpStopTime, loadVarSum, accSum, metricCount, lastMetricT, lastFy, frameV, rollMargin, sty, fly, sShift,
     }),
   });
   if (resume) {
@@ -687,7 +792,7 @@ export function rideOn(p: VehicleProblem, asm: AssembledVehicle, segments: TestS
       tires: typeof tires; bumpPush: number; bumpWork: number; dissipated: number; push: typeof push; kickMean: number; maxKick: number; H: HandlingState | null;
       TS: SwayState | null; rtdot: number; yawNow: number | undefined; maxPathError: number; maxSideslip: number; maxSway: number; t0: number; nextFrame: number;
       x2d: number; y2d: number; heading: number; uDrv: number; sCarry: number; liftTime: number; bumpStopTime: number; loadVarSum: number; accSum: number;
-      metricCount: number; lastMetricT: number; lastFy: Record<CornerId, number> | null; frameV?: { heave: number; pitch: number } | null; rollMargin?: { margin: number; t: number; speed: number; ay: number } | null;
+      metricCount: number; lastMetricT: number; lastFy: Record<CornerId, number> | null; frameV?: FrameV | null; fly?: Fly | null; sShift?: number; rollMargin?: { margin: number; t: number; speed: number; ay: number } | null;
       sty?: typeof sty;
     };
     x.splice(0, x.length, ...st.x); v.splice(0, v.length, ...st.v);
@@ -699,7 +804,9 @@ export function rideOn(p: VehicleProblem, asm: AssembledVehicle, segments: TestS
     t0 = st.t0; nextFrame = st.nextFrame; x2d = st.x2d; y2d = st.y2d; heading = st.heading; uDrv = st.uDrv; sCarry = st.sCarry;
     liftTime = st.liftTime; bumpStopTime = st.bumpStopTime; loadVarSum = st.loadVarSum; accSum = st.accSum; metricCount = st.metricCount; lastMetricT = st.lastMetricT;
     lastFy = st.lastFy;
-    frameV = st.frameV ?? null;
+    frameV = st.frameV && Number.isFinite(st.frameV.gc) ? st.frameV : null;
+    fly = st.fly ?? null;
+    sShift = st.sShift ?? 0;
     rollMargin = st.rollMargin ?? null;
     if (st.sty) sty = st.sty;
   }
@@ -730,7 +837,17 @@ export function rideOn(p: VehicleProblem, asm: AssembledVehicle, segments: TestS
     for (let n = 1; n <= maxSteps && !(drv && segEnd); n++) {
       const tt = n * h;
       let kin: ReturnType<typeof kinFrom>;
-      if (drv) {
+      if (fly && drv) {
+        // In the air (round 6): no grip — no drive, brakes or steering force; the car carries on as thrown, over
+        // the ground at its own speed (drag only), and the road distance under its front axle follows from that.
+        fly.Vx = Math.max(0.5, fly.Vx - (h * dragAt(fly.Vx)) / p.mass);
+        fly.X += fly.Vx * h;
+        sDrv = sOfX(fly.X) - starts[i]!;
+        uDrv = Math.max(0.5, fly.Vx / Math.max(Math.cos(slopeAt(starts[i]! + sDrv)), 0.05));
+        segEnd = sDrv >= sg.distance || n === maxSteps;
+        if (segEnd) { tEnd = tt; sCarry = Math.max(0, sDrv - sg.distance); }
+        kin = kinFrom(i, Math.min(Math.max(0, sDrv), sg.distance), uDrv, 0, tt);
+      } else if (drv) {
         // Target: the profile's speed here; command: the profile's acceleration plus a correction toward it.
         // The driver never aims above what the tires can corner (0.95 μ g R) here, or than they can still
         // brake down to it for a tighter bend up to 40 m ahead.
@@ -872,9 +989,17 @@ export function rideOn(p: VehicleProblem, asm: AssembledVehicle, segments: TestS
         if (segEnd) { tEnd = tt; sCarry = Math.max(0, sDrv - sg.distance); }
         kin = kinFrom(i, Math.min(sDrv, sg.distance), uDrv, aSmooth, tt);
       } else {
-        kin = kinAt(i, tt);
+        if (fly) {
+          // In the air (round 6): over the ground at its own speed, whatever the set speed.
+          fly.Vx = Math.max(0.5, fly.Vx - (h * dragAt(fly.Vx)) / p.mass);
+          fly.X += fly.Vx * h;
+          sShift = sOfX(fly.X) - starts[i]! - kinAt(i, tt).s;
+        }
+        kin = kinAt(i, tt, sShift);
         segEnd = n === nSteps;
       }
+      if (fly) kin = flightKin(kin, i);
+      if (reground) { groundPrev = { ...kin.ground }; reground = false; }
       // Handling: the tires' side forces now set the lateral acceleration the body feels.
       let hf: HandlingForces | null = null;
       let ayH: number | undefined;
@@ -897,10 +1022,17 @@ export function rideOn(p: VehicleProblem, asm: AssembledVehicle, segments: TestS
       // it down, keeping its pitch rate, and lands through its tires and suspension; into a dip it's pressed down.
       // (A smooth vertical curve gives the same gradually: the car goes light by u²/R. The frame's own rotation
       // terms — centrifugal, Coriolis — are left out: small, only while a change of grade is under the car.)
-      {
-        const fv = frameVel(starts[i]! + kin.s, kin.v);
-        if (frameV) { v[0] = v[0]! - (fv.heave - frameV.heave); v[2] = v[2]! - (fv.pitch - frameV.pitch); }
-        frameV = fv;
+      // Round 6: the body's velocity at the front axle in the world (the frame's point on the road moving along it at
+      // u, plus the body's own heave velocity normal to the chord) is split along the new chord — as the chord turns
+      // the car's speed along it turns with it (u·Δγ: over a sharp crest the car keeps going straight on).
+      if (!fly) {
+        const S = starts[i]! + kin.s;
+        const fv = frameVel(S, kin.v), gc = gradeAt(S), gF = slopeAt(S);
+        if (frameV) {
+          v[0] = v[0]! * Math.cos(gc - frameV.gc) + frameV.u * Math.sin(frameV.gF - gc) - kin.v * Math.sin(gF - gc);
+          v[2] = v[2]! - (fv.pitch - frameV.pitch);
+        }
+        frameV = { ...fv, gc, gF, u: kin.v };
       }
       // RK4 on (x, v).
       const deriv = (xs: number[], vs: number[]) => evaluate(input, fs, f, gdot, xs, vs).acc;
@@ -917,15 +1049,59 @@ export function rideOn(p: VehicleProblem, asm: AssembledVehicle, segments: TestS
         v[j] = v[j]! + (h / 6) * (a1[j]! + 2 * a2[j]! + 2 * a3[j]! + a4[j]!);
       }
       // Hard travel limits.
+      // Round 6: a wheel stopped at its limit is stopped by an impulse through the mass matrix — the body and the
+      // other wheels take their share of it (an inelastic hit) — not by zeroing its travel speed alone, which left
+      // the body's speed untouched and handed the wheel the body's speed into the tire: energy from nothing each
+      // step it stayed there (a hard landing bounced the car higher than it fell from).
+      const stops: number[] = [];
       CORNER_IDS.forEach((id, k) => {
         const c = byId[id];
         const qmm = x[3 + k]! * 1000;
         status[id] = 'ok';
-        if (qmm < c.table.lo) { x[3 + k] = c.table.lo / 1000; if (v[3 + k]! < 0) v[3 + k] = 0; status[id] = 'droop-limit'; }
-        else if (qmm > c.table.hi) { x[3 + k] = c.table.hi / 1000; if (v[3 + k]! > 0) v[3 + k] = 0; status[id] = 'bump-limit'; }
+        if (qmm < c.table.lo) { x[3 + k] = c.table.lo / 1000; if (v[3 + k]! < 0) stops.push(k); status[id] = 'droop-limit'; }
+        else if (qmm > c.table.hi) { x[3 + k] = c.table.hi / 1000; if (v[3 + k]! > 0) stops.push(k); status[id] = 'bump-limit'; }
       });
+      if (stops.length) {
+        const Mx = evaluate(input, fs, f, gdot, x, v).M;
+        for (let pass = 0; pass < 3; pass++) {
+          for (const k of stops) {
+            const q = v[3 + k]!;
+            if (status[CORNER_IDS[k]!] === 'droop-limit' ? q >= 0 : q <= 0) continue;
+            const e = new Array<number>(7).fill(0); e[3 + k] = 1;
+            const w = solveLinear(Mx, e);
+            if (!w || !(Math.abs(w[3 + k]!) > 1e-12)) { v[3 + k] = 0; continue; }
+            const lam = -q / w[3 + k]!;
+            for (let j = 0; j < 7; j++) v[j] = v[j]! + w[j]! * lam;
+          }
+        }
+      }
       if (!x.every(Number.isFinite)) return void findings[i]!.push({ check: 'noSolution', severity: 'fail', text: `The ride simulation became unstable at ${(t0 + tt).toFixed(2)} s` });
       const now = evaluate(input, fs, f, gdot, x, v);
+      // Round 6: every tire off the ground — a thrown body, followed in the world; one touching down — the road's frame again.
+      // (Drawn on the road under the car: the level frame's height above it now.)
+      const flyLift = fly ? (fly.z0 - zAt(starts[i]! + kin.s)) * 1000 : 0;
+      {
+        // An axle off the ground where the grade changes sharply under the car (over a ledge) is a thrown body too:
+        // the road frame would turn with the road as it falls away from under the front.
+        const off = (ids: CornerId[]) => ids.every((id) => !(now.res[id].tireLoad > 1));
+        const frontOff = off(['FL', 'FR']), rearOff = off(['RL', 'RR']);
+        const S = starts[i]! + kin.s;
+        // (In the air, the road under each axle is straight below it.)
+        const sharp = fly ? Math.abs(slopeAt(sOfX(fly.X)) - slopeAt(sOfX(fly.X - wb))) > LEDGE : Math.abs(slopeAt(S) - slopeAt(S - wb)) > LEDGE;
+        const airborne = (frontOff && rearOff) || ((frontOff || rearOff) && sharp);
+        // Back to the road's frame once both axles bear on the road, or a wheel is down with the body lying along the
+        // road under it (not on a lip or nose-first with the other axle in the air).
+        const bothDown = !frontOff && !rearOff;
+        const along = fly ? Math.abs(x[2]! + gradeAt(sOfX(fly.X))) < LEDGE : true;
+        if (!fly && airborne) { takeOff(S, kin.v); reground = true; }
+        else if (fly && (bothDown || (!(frontOff && rearOff) && along && !sharp))) {
+         
+          const L = land();
+          if (drv) { sDrv = Math.max(0, L.S - starts[i]!); uDrv = L.u; }
+          else sShift += L.S - (starts[i]! + kin.s);
+          reground = true;
+        }
+      }
       // The road's push on the tires climbing (or rolling off) a bump face: the load tilted with the road,
       // horizontal = load × road slope (= load × ground rise speed ÷ car speed), through the wheel center.
       const uNow = Math.max(kin.v, 0.5);
@@ -1061,14 +1237,17 @@ export function rideOn(p: VehicleProblem, asm: AssembledVehicle, segments: TestS
       // The car on the line it actually drives (handling) or on the path.
       const off = H?.eY ?? 0;
       frames.push({
-        t, segment: i, s: kin.s, speed: kin.v, ay, ax: kin.ax, grade: kin.grade, bank: kin.bank, groundOffset: offsets,
+        t, segment: i, s: kin.s, speed: kin.v, ay, ax: kin.ax, grade: kin.grade, bank: kin.bank,
+        groundOffset: flyLift ? Object.fromEntries(CORNER_IDS.map((id) => [id, kin.ground[id] + flyLift])) as Partial<Record<CornerId, number>> : offsets,
         pos: { x: x2d - off * Math.sin(heading), y: y2d + off * Math.cos(heading), z: 0 }, heading: heading + (H?.ePsi ?? 0),
         rack: H ? H.rack : steer?.rackUsed ?? 0, severity: worstSeverity(fnd),
         ...(H ? { handling: { pathError: H.eY, sideslip: beta, yawRate: H.r, steer: H.delta * DEG, atLock: H.atLock, path: { x: x2d, y: y2d }, ...(sw && TS ? { trailer: { articulation: TS.phi * DEG, sway: sw.sway * DEG } } : {}) } } : {}),
-        utilization: Object.fromEntries(CORNER_IDS.map((id) => [id, result.grip?.corners[id].utilization ?? NaN])) as Record<CornerId, number>,
+        // (A wheel off the ground has no grip to use a share of; a tire loaded far past the grip curves' range — a hard
+        // landing at ~10× its rating — has its grip fall to nothing there: both shown as none, not as 10¹¹ %.)
+        utilization: Object.fromEntries(CORNER_IDS.map((id) => { const u = result.grip?.corners[id].utilization ?? NaN; return [id, now.res[id].tireLoad > 25 && u < 100 ? u : NaN]; })) as Record<CornerId, number>,
         findings: fnd.filter((x) => x.severity !== 'pass').map((x) => x.text),
         ride: {
-          pose: now.pose,
+          pose: flyLift ? { ...now.pose, heave: now.pose.heave + flyLift } : now.pose,
           travel: Object.fromEntries(CORNER_IDS.map((id) => [id, now.res[id].travel])) as Record<CornerId, number>,
           tireLoad: Object.fromEntries(CORNER_IDS.map((id) => [id, now.res[id].tireLoad])) as Record<CornerId, number>,
         },

@@ -28,6 +28,9 @@ describe('grade over a hill: the slope between the axles', () => {
     const wb = p.wheelbase / 1000;
     let worst = 0;
     for (const f of run.frames) {
+      // (Round 6: over the sharp crest at 10 m/s it leaves the road for a moment — then it is placed in the world, not by the road's grade.)
+      const L = f.ride!.tireLoad;
+      if ((L.FL <= 1 && L.FR <= 1) || (L.RL <= 1 && L.RR <= 1)) continue;
       const S = starts[f.segment]! + f.s;
       // The car pivoted about its front axle (on the road at S) by the frame's grade: where its rear axle is.
       const rear = zAt(S) - wb * Math.sin(f.grade);

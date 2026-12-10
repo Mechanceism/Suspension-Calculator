@@ -3,7 +3,7 @@
  * make (straights and arcs, the same exact arcs as the playback frames and the track map), its height from
  * the grades, its bank, and the road under it (rough surface, bumps / potholes) across its width.
  */
-import { heightAlong, gradeAlong, type SegmentSpec } from './segments';
+import { heightAlong, gradeAlong, horizAlong, type SegmentSpec } from './segments';
 import { roadHeight } from './road';
 import type { PlaybackFrame } from './run';
 
@@ -41,12 +41,14 @@ export function course(segs: Pick<SegmentSpec, 'distance' | 'path' | 'radius' | 
       if (k === 0 && i > 0) continue; // the previous segment's end
       const sAlong = (d * k) / n;
       heading = h0 + curv * sAlong;
+      // Over the ground: the road's horizontal distance (a slope covers less ground than its length).
+      const hd = horizAlong(sg, sAlong), c = sAlong > 1e-9 ? hd / sAlong : Math.cos(sg.grade);
       if (curv) {
-        x = x0 + (Math.sin(heading) - Math.sin(h0)) / curv;
-        y = y0 - (Math.cos(heading) - Math.cos(h0)) / curv;
+        x = x0 + (c * (Math.sin(heading) - Math.sin(h0))) / curv;
+        y = y0 - (c * (Math.cos(heading) - Math.cos(h0))) / curv;
       } else {
-        x = x0 + sAlong * Math.cos(h0);
-        y = y0 + sAlong * Math.sin(h0);
+        x = x0 + hd * Math.cos(h0);
+        y = y0 + hd * Math.sin(h0);
       }
       z = z0 + heightAlong(sg, sAlong);
       out.push({ segment: i, s: sAlong, total: total + sAlong, x, y, z, heading, bank: sg.bank, grade: gradeAlong(sg, sAlong) });

@@ -50,7 +50,7 @@ const toScene = (x: number, y: number, z: number) => new THREE.Vector3(y * 1000,
  * Where a run is at time t on the course: between its frames. `onCenter`: the point of the track's center
  * line at the car's distance along (no offset from the line, no sideslip), for a camera that follows the track.
  */
-export function poseAt(points: CoursePoint[], segStart: number[], frames: PlaybackFrame[], t: number, onCenter = false): { pos: THREE.Vector3; heading: number; grade: number; bank: number } | null {
+export function poseAt(points: CoursePoint[], segStart: number[], frames: PlaybackFrame[], t: number, onCenter = false): { pos: THREE.Vector3; heading: number; grade: number; bank: number; heave: number } | null {
   if (!frames.length || !points.length) return null;
   let lo = 0, hi = frames.length - 1;
   while (lo < hi) { const m = (lo + hi + 1) >> 1; if (frames[m]!.t <= t) lo = m; else hi = m - 1; }
@@ -59,7 +59,9 @@ export function poseAt(points: CoursePoint[], segStart: number[], frames: Playba
   const strip = (f: PlaybackFrame) => (onCenter ? { ...f, handling: undefined } : f);
   const a = placeOnCourse(points, segStart, strip(fa)), b = placeOnCourse(points, segStart, strip(fb));
   const L = (p: number, q: number) => p + (q - p) * u;
-  return { pos: toScene(L(a.x, b.x), L(a.y, b.y), L(a.z, b.z)), heading: L(a.heading, b.heading), grade: L(a.grade, b.grade), bank: L(a.bank, b.bank) };
+  // The body's height over the road (mm, normal to it): in the air it is far above it (round 6: the chase camera follows it up).
+  const heave = onCenter ? 0 : L(fa.ride?.pose.heave ?? 0, fb.ride?.pose.heave ?? 0);
+  return { pos: toScene(L(a.x, b.x), L(a.y, b.y), L(a.z, b.z)), heading: L(a.heading, b.heading), grade: L(a.grade, b.grade), bank: L(a.bank, b.bank), heave };
 }
 
 /** The road: a ribbon across its width with the bank, grade and road heights; rough / bumpy parts shaded. */
@@ -102,7 +104,7 @@ function Road({ points, segs, halfWidth }: { points: CoursePoint[]; segs: Return
   );
 }
 
-type Pose = { pos: THREE.Vector3; heading: number; grade: number; bank: number };
+type Pose = { pos: THREE.Vector3; heading: number; grade: number; bank: number; /** The body's heave over the road, mm (the car's own pose). */ heave?: number };
 
 /**
  * The ground: a plain dark plane just below the course's lowest point with a 5 m grid on it (ordinary
@@ -438,7 +440,8 @@ export function CourseViewport({ model, test, ghosts = [], active = true }: {
   const halfBase = (model?.wheelbase ?? 1550) / 2;
   const followPose = useMemo(() => () => {
     const p = poseOf(tv.follow === 'track');
-    const back = new THREE.Vector3(0, 0, -halfBase).applyEuler(new THREE.Euler(-p.grade, p.heading, -p.bank, 'YXZ'));
+    // Following the car: up and down with its body too (over a jump it leaves the road).
+    const back = new THREE.Vector3(0, p.heave ?? 0, -halfBase).applyEuler(new THREE.Euler(-p.grade, p.heading, -p.bank, 'YXZ'));
     return { ...p, pos: p.pos.clone().add(back) };
   }, [poseOf, tv.follow, halfBase]);
   // The track's middle and size, and the ground just below its lowest point.

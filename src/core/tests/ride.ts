@@ -826,7 +826,16 @@ export function rideOn(p: VehicleProblem, asm: AssembledVehicle, segments: TestS
     const h = T / nSteps;
     let lastS = 0;
     // Driver speed control: the segment lasts until its distance is covered (at most a few times its nominal time).
-    const maxSteps = drv ? nSteps * 4 + Math.ceil(5 / h) : nSteps;
+    // Set speeds: the segment's planned time — unless a flight put the car ahead of or behind the plan (sShift), when
+    // it lasts until the car reaches the segment's end (round 6: it ran 8 m past the end of the road and sat there).
+    const maxSteps = drv ? nSteps * 4 + Math.ceil(5 / h) : nSteps + Math.ceil(5 / h);
+    const vLast = sg.plan && sg.plan.v.length ? sg.plan.v[sg.plan.v.length - 1]! : sg.v1;
+    // The set speeds' road and accelerations (past the planned time, behind the plan: on at the end speed).
+    const kinSet = (tt: number, shift: number) => {
+      if (!(tt > T + 1e-9)) return kinAt(i, tt, shift);
+      const kT = kinAt(i, T, shift);
+      return kinFrom(i, kT.s + vLast * (tt - T), vLast, 0, tt);
+    };
     const aProf = sg.distance > 0 ? (sg.v1 * sg.v1 - sg.v0 * sg.v0) / (2 * sg.distance) : 0;
     let sDrv = sCarry, segEnd = false, tEnd = T, lifted = 0, slowed = 0, held = 0, kickSeg = 0, kickT = 0, vMin = Infinity;
     // Driving and braking at once (round 5), by the driving style: how often and how long, for the segment's note.
@@ -834,7 +843,7 @@ export function rideOn(p: VehicleProblem, asm: AssembledVehicle, segments: TestS
     // The landing checks' peaks in this segment (round 5): tire pressure (share of its reference), tire load (× its
     // rating), the body's vertical acceleration (g) — each with where and when.
     const peak = { press: { r: 0, id: '' as CornerId | '', t: 0, kPa: 0 }, load: { r: 0, id: '' as CornerId | '', t: 0, N: 0 }, g: { v: 0, t: 0 } };
-    for (let n = 1; n <= maxSteps && !(drv && segEnd); n++) {
+    for (let n = 1; n <= maxSteps && !segEnd; n++) {
       const tt = n * h;
       let kin: ReturnType<typeof kinFrom>;
       if (fly && drv) {
@@ -993,10 +1002,16 @@ export function rideOn(p: VehicleProblem, asm: AssembledVehicle, segments: TestS
           // In the air (round 6): over the ground at its own speed, whatever the set speed.
           fly.Vx = Math.max(0.5, fly.Vx - (h * dragAt(fly.Vx)) / p.mass);
           fly.X += fly.Vx * h;
-          sShift = sOfX(fly.X) - starts[i]! - kinAt(i, tt).s;
+          sShift = sOfX(fly.X) - starts[i]! - kinSet(tt, 0).s;
         }
-        kin = kinAt(i, tt, sShift);
-        segEnd = n === nSteps;
+        kin = kinSet(tt, sShift);
+        const ahead = sShift > 1e-6, behind = sShift < -1e-6;
+        segEnd = ahead || behind ? (kin.s >= sg.distance && (ahead || n >= nSteps)) || n === maxSteps : n === nSteps;
+        if (segEnd && (ahead || behind)) {
+          tEnd = tt;
+          // The next segment starts at its plan's start, the car past it by what it ran over this one's end.
+          sShift = Math.max(0, kin.s - sg.distance);
+        }
       }
       if (fly) kin = flightKin(kin, i);
       if (reground) { groundPrev = { ...kin.ground }; reground = false; }
@@ -1315,8 +1330,8 @@ export function rideOn(p: VehicleProblem, asm: AssembledVehicle, segments: TestS
       if (sevNow !== 'pass') findings[i]!.push({ check: 'speedNotReached', severity: sevNow, text: `The driver ${why}: ${low}${(uDrv * 3.6).toFixed(0)} km/h at the end instead of ${(vEnd * 3.6).toFixed(0)} km/h${sg.plan ? ' (planned)' : ''}`, t: t0 + tEnd });
     }
     // (The line-lock before the launch isn't part of the run's time: the clock starts when the car leaves the line.)
-    times[i] = drv ? tEnd - tech.ll : T;
-    t0 += drv ? tEnd : T;
+    times[i] = drv ? tEnd - tech.ll : tEnd;
+    t0 += tEnd;
     const did: string[] = [];
     if (tech.hbPulls) did.push(`handbrake into ${tech.hbPulls === 1 ? 'the turn' : `${tech.hbPulls} turns`} (${tech.hbTime.toFixed(1)} s, the rear wheels braked to their grip${cut0(p) ? ', clutch in' : ''}) to start the slide`);
     if (tech.lfb > 0.05) did.push(`left-foot braking into the turns / crests (${tech.lfb.toFixed(1)} s, the throttle kept on)`);

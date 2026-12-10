@@ -73,6 +73,15 @@ describe('a flight drawn as the run has it', () => {
     }
     usePlayback.setState({ frames: [], motion: 1 });
   });
+  it('the run ends at the end of the road, not where the plan would have (the flight put the car ahead of it)', () => {
+    // Round 6 follow-up: with set speeds each segment lasted its planned time, so a car the flight carried ahead ran
+    // past the end of the road (8 m in the user's test) and was drawn sitting at the end, shaking.
+    const last = fr[fr.length - 1]!;
+    expect(last.segment).toBe(2);
+    expect(last.s).toBeLessThanOrEqual(60 + 0.5);
+    expect(last.s).toBeGreaterThan(59);
+    for (const f of fr) expect(f.s).toBeLessThanOrEqual(segs[f.segment]!.distance + 0.5);
+  });
   it('in the air the car is drawn at its height, not thrown higher by the motion factor', () => {
     const air = fr.filter((f) => (f.ride!.lift ?? 0) > 1000);
     expect(air.length).toBeGreaterThan(3);

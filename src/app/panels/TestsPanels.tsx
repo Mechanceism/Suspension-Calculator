@@ -27,8 +27,9 @@ import { RoadEditor } from './RoadEditor';
 import { PlaybackBar, SegmentMap } from './Playback';
 import { Section, fmt, FieldRows } from './FieldRows';
 import { fromDisplay, localNow, toDisplay, useDisplay } from '../units';
+import { openOptimizeSettings } from '../optimizeMenuStore';
 import { useLoop, optimizeTests, exploreRanges, acceptExploration, acceptSplit, setMaxWiden, isUnfixable, WIDEN_CHOICES, widenLabel, tuneSpringsDampers, setRateSettings, rateVars, setSizeBrakes, sizeBrakesFrom, testsInScope } from '../testOptimize';
-import { SearchSelect, SensitivityReport } from './SearchTools';
+import { SensitivityReport } from './SearchTools';
 import { EstimatedNote } from './SetupWizard';
 import { VEHICLE_GOAL_KINDS, VEHICLE_GOAL_META } from '../../core/optimize/vehicle';
 import { Local, Val } from './UnitText';
@@ -731,7 +732,7 @@ export function TestResults() {
         <h2>Test results</h2>
         <AllTests />
         <p className="muted">{run.running && (run.runningIds.includes(test.id) || run.testId === test.id) ? <><span className="spinner" /> Running…</> : 'Run the test (or Run all) to see whether it passes in every segment.'}</p>
-        <OptimizeSection test={test} onOpenOptimizer={() => openOptimizer(test)} />
+        <OptimizeSection test={test} />
       </section>
     );
   }
@@ -896,9 +897,9 @@ export function TestResults() {
           </div>
         </Section>
       )}
-      <OptimizeSection test={test} onOpenOptimizer={() => openOptimizer(test)} />
+      <OptimizeSection test={test} />
       <p className="hint">
-        Grip uses the Magic Formula tire model (generic coefficients or a .tir file: Vehicle → Optimize → Tire grip model). Steady states check each moment
+        Grip uses the Magic Formula tire model (generic coefficients or a .tir file: Optimize menu → Tire grip model). Steady states check each moment
         on the path; over time with a driver (Handling) the car can run wide or spin, and the playback shows the line it actually drove (grey: the path).
       </p>
     </section>
@@ -935,19 +936,47 @@ function SelectedStateBar() {
   );
 }
 
-/** Open Vehicle → Optimize with this test as the load cases. */
-function openOptimizer(test: TestDesign) {
-  const s = useApp.getState();
-  s.updateVehicleOptimizer((o) => ({
-    ...o, caseSource: test.id,
-    goals: { ...o.goals, testPass: { ...o.goals.testPass, on: true } },
-  }));
-  s.set('vehicleTab', 'optimize');
-  switchWorkspace('vehicle');
+/**
+ * Round 6 (H3): the Tests optimizer's own options, in the Optimize menu (Whole car): what the car is for, how far it
+ * may widen the ranges, how much a lap test's time counts.
+ */
+export function TestsOptimizerSettings() {
+  const loop = useLoop();
+  const vo = useApp((s) => s.vehicleOptimizer);
+  const useCase = useApp((s) => s.useCase);
+  const timeGoal = vo.goals.testTime;
+  const setTimeGoal = (patch: Partial<typeof timeGoal>) => useApp.getState().updateVehicleOptimizer((o) => ({ ...o, goals: { ...o.goals, testTime: { ...o.goals.testTime, ...patch } } }));
+  return (
+    <Section title="Tests optimizer">
+      <p className="hint">Tests → Optimize (until it passes / Improve / Preview wider ranges) moves the free coordinates and adjustments above, within the limits, for the tests' pass rules; the goals ticked above are kept too.</p>
+      <div className="jm-row" title="What the car is for: sets the tests (adds missing ones, turns the others off), their pass rules and what the optimizer counts. Also the setup wizard's first step.">
+        <span className="muted">Use case</span>
+        <select value={useCase ?? ''} disabled={loop.running} onChange={(e) => {
+          const id = e.target.value as UseCase;
+          if (id && window.confirm(`Set up for ${useCaseSpec(id)!.label}? ${useCaseSpec(id)!.hint}\n\nIts tests are added (if missing) and turned on, the other tests turned off (not deleted), and the optimizer's goals set.`)) applyUseCase(id);
+        }}>
+          <option value="" disabled>Choose…</option>
+          {USE_CASES.map((u) => <option key={u.id} value={u.id}>{u.label}</option>)}
+        </select>
+      </div>
+      <div className="jm-row" title="When the optimizer stops making progress inside your ranges, it widens them step by step (×2, ×3, ×4, ×5, ×10…) up to this, and keeps trying. Points it moves outside your ranges widen those ranges.">
+        <span className="muted">Max widening</span>
+        <select value={loop.maxWiden} onChange={(e) => setMaxWiden(Number(e.target.value))} disabled={loop.running}>
+          {WIDEN_CHOICES.map((v) => <option key={v} value={v}>{widenLabel(v)}</option>)}
+        </select>
+      </div>
+      <div className="jm-row" title="Lap tests (planned speeds) are scored on how long the car took as driven. The weight is how much time counts against the grip reserve — 0: time ignored; 1: 1 % faster ≈ 1 point; higher: time counts more. A Fail still rules a setup out (100 points); warnings cost nothing; of the ride only bump-stop time counts a little (bouncing and sliding show in the time).">
+        <span className="muted">Time weight</span>
+        <input className="value-input small" type="number" min={0} step={0.5} value={timeGoal.on ? timeGoal.weight.value : 1} disabled={loop.running}
+          onChange={(e) => { const v = Number(e.target.value); if (Number.isFinite(v) && v >= 0) setTimeGoal({ on: true, weight: { ...timeGoal.weight, text: String(v), value: v } }); }} />
+        <span className="muted small-text">lap tests · 0 = time ignored · 1: 1 % faster = 1 point</span>
+      </div>
+    </Section>
+  );
 }
 
 /** Optimize from here, for this test or every enabled test: until it passes, improve, explore wider ranges. */
-function OptimizeSection({ test, onOpenOptimizer }: { test: TestDesign; onOpenOptimizer: () => void }) {
+function OptimizeSection({ test }: { test: TestDesign }) {
   const loop = useLoop();
   const vo = useApp((s) => s.vehicleOptimizer);
   const tests = useApp((s) => s.tests);
@@ -957,7 +986,6 @@ function OptimizeSection({ test, onOpenOptimizer }: { test: TestDesign; onOpenOp
   const goals = VEHICLE_GOAL_KINDS.filter((k) => vo.goals[k].on && k !== 'testPass' && k !== 'testReserve' && k !== 'testTime').map((k) => VEHICLE_GOAL_META[k].short);
   // Speeds as maximums: score on time too (the Test time goal; its weight: how much time counts).
   const timeGoal = vo.goals.testTime;
-  const setTimeGoal = (patch: Partial<typeof timeGoal>) => useApp.getState().updateVehicleOptimizer((o) => ({ ...o, goals: { ...o.goals, testTime: { ...o.goals.testTime, ...patch } } }));
   const enabled = tests.filter((t) => t.enabled !== false);
   const inScope = loop.scope === 'all' ? enabled : [test];
   const runs = inScope.map((t) => results[t.id]?.result).filter((x): x is TestRun => !!x);
@@ -984,39 +1012,15 @@ function OptimizeSection({ test, onOpenOptimizer }: { test: TestDesign; onOpenOp
           </div>
         </div>
       )}
-      <div className="jm-row" title="What the car is for: sets the tests (adds missing ones, turns the others off), their pass rules and what the optimizer counts. Also the setup wizard's first step.">
-        <span className="muted">Use case</span>
-        <select value={useCase ?? ''} disabled={loop.running} onChange={(e) => {
-          const id = e.target.value as UseCase;
-          if (id && window.confirm(`Set up for ${useCaseSpec(id)!.label}? ${useCaseSpec(id)!.hint}\n\nIts tests are added (if missing) and turned on, the other tests turned off (not deleted), and the optimizer's goals set.`)) applyUseCase(id);
-        }}>
-          <option value="" disabled>Choose…</option>
-          {USE_CASES.map((u) => <option key={u.id} value={u.id}>{u.label}</option>)}
-        </select>
-      </div>
-      <div className="jm-row" title="When the optimizer stops making progress inside your ranges, it widens them step by step (×2, ×3, ×4, ×5, ×10…) up to this, and keeps trying. Points it moves outside your ranges widen those ranges.">
-        <span className="muted">Max widening</span>
-        <select value={loop.maxWiden} onChange={(e) => setMaxWiden(Number(e.target.value))} disabled={loop.running}>
-          {WIDEN_CHOICES.map((v) => <option key={v} value={v}>{widenLabel(v)}</option>)}
-        </select>
-      </div>
-      {inScope.some(plannedSpeeds) && (
-        <div className="jm-row" title="Lap tests (planned speeds) are scored on how long the car took as driven. The weight is how much time counts against the grip reserve — 0: time ignored; 1: 1 % faster ≈ 1 point; higher: time counts more. A Fail still rules a setup out (100 points); warnings cost nothing; of the ride only bump-stop time counts a little (bouncing and sliding show in the time).">
-          <span className="muted">Time weight</span>
-          <input className="value-input small" type="number" min={0} step={0.5} value={timeGoal.on ? timeGoal.weight.value : 1} disabled={loop.running}
-            onChange={(e) => { const v = Number(e.target.value); if (Number.isFinite(v) && v >= 0) setTimeGoal({ on: true, weight: { ...timeGoal.weight, text: String(v), value: v } }); }} />
-          <span className="muted small-text">0 = time ignored · 1: 1 % faster = 1 point</span>
-        </div>
-      )}
-      <div className="jm-row" title="Geometry rounds: local from your design, or wide (several starts from a design of experiments, keeping the best)">
-        <span className="muted">Search</span>
-        <SearchSelect value={vo.starts} onChange={(n) => useApp.getState().updateVehicleOptimizer((o) => ({ ...o, starts: n }))} />
-      </div>
-      <p className="small-text">
-        Free coordinates: <b>{free || 'none yet (you\'ll be asked to free all available)'}</b>
+      <p className="small-text opt-summary">
+        Free coordinates and adjustments: <b>{free || 'none yet (you\'ll be asked to free all available)'}</b>
         {goals.length ? <> · other goals kept: <b>{goals.join(', ')}</b></> : ' · no other goals'}
-        {' · '}<button className="link-btn" onClick={onOpenOptimizer}>edit in Vehicle → Optimize</button>
+        {' · '}use case: <b>{useCase ? useCaseSpec(useCase)?.label ?? useCase : 'none'}</b> · widening up to <b>{widenLabel(loop.maxWiden)}</b>
+        {inScope.some(plannedSpeeds) && <> · time weight <b>{timeGoal.on ? timeGoal.weight.value : 1}</b></>}
       </p>
+      <div className="jm-row">
+        <button className="chip" onClick={() => openOptimizeSettings('vehicle')} title="What the optimizer moves and how far, the goals it keeps, limits, use case: the Optimize menu (top bar)">⚙ Optimizer settings…</button>
+      </div>
       {!loop.running && (
         <div className="jm-row">
           {failing && fixable && <button className="wide-btn primary" disabled={busy || !inScope.length} onClick={() => void optimizeTests(loop.scope, test, 'pass')} title="Optimize, apply, re-run, until it passes; widens the ranges when it stops making progress">▶ Optimize until {many ? 'they pass' : 'it passes'}</button>}

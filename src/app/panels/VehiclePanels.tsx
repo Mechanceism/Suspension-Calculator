@@ -606,7 +606,7 @@ function ShimmyPanel() {
           <p>New parts: {line(rep.r.fresh)}</p>
           <p>Worn parts: {line(rep.r.worn)}</p>
           {rep.kick && <p className={rep.kick.worn.shimmies || rep.kick.fresh.shimmies ? 'bad-text' : 'muted'}>Kicked at {kmh(m.shimMaxSpeed.value)} (free play and wheel imbalance as set): {rep.kick.fresh.shimmies ? 'wobbles even with new parts' : rep.kick.worn.shimmies ? `wobbles with worn parts (${fmt(rep.kick.worn.late, 2)}° a second later)` : 'settles'}.</p>}
-          <p className="muted">Trail <Val v={rep.r.params.trail * 1000} unit="mm" digits={0} /> + pneumatic <Val v={rep.r.params.pneumaticTrail * 1000} unit="mm" digits={0} />{steer.pneumaticTrail.value > 0 ? '' : ' (estimated)'}, relaxation length <Val v={rep.r.params.relaxation * 1000} unit="mm" digits={0} />{vehicle.relaxation.value > 0 ? '' : ' (estimated)'}{rep.r.params.axle ? ', solid axle: tramp included' : ''}. Goal: Vehicle → Optimize → Shimmy margin.</p>
+          <p className="muted">Trail <Val v={rep.r.params.trail * 1000} unit="mm" digits={0} /> + pneumatic <Val v={rep.r.params.pneumaticTrail * 1000} unit="mm" digits={0} />{steer.pneumaticTrail.value > 0 ? '' : ' (estimated)'}, relaxation length <Val v={rep.r.params.relaxation * 1000} unit="mm" digits={0} />{vehicle.relaxation.value > 0 ? '' : ' (estimated)'}{rep.r.params.axle ? ', solid axle: tramp included' : ''}. Goal: Optimize menu → Whole car → Shimmy margin.</p>
         </div>
       )}
     </>
@@ -680,7 +680,7 @@ function GripSection({ grip }: { grip: GripSummary }) {
       </table>
       <p className="small-text">Axles (cornering): front {fmt(grip.axles.front * 100, 0)} % · rear {fmt(grip.axles.rear * 100, 0)} %</p>
       {grip.limits.map((l) => <p key={l.text} className="hint warn-text"><Local text={l.text} /></p>)}
-      <p className="hint">Tire grip: Magic Formula with generic coefficients (edit in Optimize → Tire grip model). Lean = inclination toward the turn: leaning into it adds camber thrust.</p>
+      <p className="hint">Tire grip: Magic Formula with generic coefficients (edit in the Optimize menu → Tire grip model). Lean = inclination toward the turn: leaning into it adds camber thrust.</p>
     </Section>
   );
 }

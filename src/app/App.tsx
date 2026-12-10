@@ -6,6 +6,7 @@ import { modelSnapshot, testsSnapshot } from './project';
 import { FileMenu, Notice } from './panels/FileMenu';
 import { ViewMenu } from './panels/ViewMenu';
 import { UnitsMenu } from './panels/UnitsMenu';
+import { OptimizeMenu } from './panels/OptimizeMenu';
 import { TestsSidebar as TestsSidebarRaw, TestResults as TestResultsRaw, TestViewBar as TestViewBarRaw, useActiveTest } from './panels/TestsPanels';
 import { CourseViewport, useTestView, setTestView } from './viewport/CourseView';
 
@@ -198,6 +199,7 @@ export function App() {
         <h1>Suspension Calculator</h1>
         <FileMenu />
         <ViewMenu />
+        <OptimizeMenu />
         <UnitsMenu />
         <div className="history-btns">
           <button className="menu-btn" onClick={undo} disabled={!canUndo} title="Undo (Ctrl+Z)">↶</button>

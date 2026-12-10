@@ -34,7 +34,7 @@ describe('setup character: matching', () => {
     const track = m.find((x) => x.style === 'track')!;
     expect(track).toMatchObject({ front: 1, rear: 1, car: 1, overall: 1, rows: ROW_KEYS.length });
     expect(Math.max(...m.filter((x) => x.style !== 'track').map((x) => x.overall!))).toBeLessThan(1);
-    expect(characterSummary(m)).toMatch(/^Closest to autocross \/ track \(100 %\)/);
+    expect(characterSummary(m)).toMatch(/^Closest to circuit \/ formula \(100 %\)/);
   });
 
   it('a car tuned half for rally, half for the track lands between them', () => {
@@ -48,7 +48,7 @@ describe('setup character: matching', () => {
     const ranked = [...m].sort((a, b) => b.overall! - a.overall!).map((x) => x.style);
     expect(ranked.slice(0, 2).sort()).toEqual(['offroad', 'track']);
     // The summary names the best one and the next.
-    expect(characterSummary(m)).toMatch(/autocross \/ track|rally \/ off-road/);
+    expect(characterSummary(m)).toMatch(/circuit \/ formula|rally \/ off-road/);
   });
 
   it('missing values leave their rows out (not steered: no caster or KPI)', () => {

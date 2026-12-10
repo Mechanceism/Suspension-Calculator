@@ -8,14 +8,14 @@ import { useApp } from '../store';
 import { modelSnapshot } from '../project';
 import { characterValues, useCharacterRefs, setReference, resetReferences } from '../character';
 import {
-  STYLES, STYLE_LABEL, CHAR_META, ROW_KEYS, styleMatches, characterSummary, outside,
+  STYLES, STYLE_LABEL, CHAR_META, ROW_KEYS, REFERENCE_SOURCES, styleMatches, characterSummary, outside,
   type RowKey, type Style, type Where, type CharKey, type Range,
 } from '../../core/vehicle/character';
 import type { Snapshot } from '../snapshots';
 import { Section, fmt } from './FieldRows';
 
 export const STYLE_COLOR: Record<Style, string> = {
-  track: '#e5484d', road: '#3e8ed0', offroad: '#b0793f', drift: '#a26be0', drag: '#e9a23b', towing: '#2fa58f',
+  autocross: '#9bd34a', track: '#e5484d', road: '#3e8ed0', offroad: '#b0793f', drift: '#a26be0', drag: '#e9a23b', towing: '#2fa58f',
 };
 const WHERE_LABEL: Record<Where, string> = { front: 'Front', rear: 'Rear', car: 'Car' };
 const pct = (x: number | null) => (x === null ? '—' : `${Math.round(x * 100)} %`);
@@ -68,7 +68,7 @@ export function CharacterPanel({ snap }: { snap: Snapshot | null }) {
   return (
     <section className="panel compare-panel">
       <h2>Setup character</h2>
-      <p className="hint">Each axle's characteristics and adjustments against the ranges typical for each kind of driving, and how well the car matches each: 100 % at the middle of a range, 50 % at its ends, 0 a whole range-width from the middle. A car tuned for two kinds should sit between them. The ranges are typical values, rounded and wide — a guide, not rules (edit them below).</p>
+      <p className="hint">Each axle's characteristics and adjustments against the ranges typical for each kind of driving, and how well the car matches each: 100 % at the middle of a range, 50 % at its ends, 0 a whole range-width from the middle. A car tuned for two kinds should sit between them. The ranges are typical values, rounded and wide — a guide, not rules (edit them below); hover a characteristic for where its ranges come from. The optimizer doesn't aim for them: it moves the free coordinates for its goals and the tests, within its Limits.</p>
       <p><b>Current design:</b> {characterSummary(ma)}{mb && <><br /><b>Snapshot “{snap!.name}”:</b> {characterSummary(mb)}</>}</p>
       <Section title="Match by kind of driving">
         <table className="opt-table char-match">
@@ -104,7 +104,9 @@ export function CharacterPanel({ snap }: { snap: Snapshot | null }) {
                     const fits = STYLES.filter((st) => refs[st][k] && va !== null && va !== undefined && Number.isFinite(va) && outside(va, refs[st][k]!) === 0);
                     return (
                       <Fragment key={k}>
-                        <tr title={m.hint} className="char-row">
+                        <tr title={`${m.hint}
+
+Ranges — ${REFERENCE_SOURCES[c]}`} className="char-row">
                           <td>{m.label} <span className="unit">{m.unit}</span></td>
                           <td className="num">{value(c, va)}</td>
                           {b && <td className="num">{value(c, b[k])}</td>}
@@ -125,7 +127,7 @@ export function CharacterPanel({ snap }: { snap: Snapshot | null }) {
         </table>
       </Section>
       <Section title="Reference ranges" open={false}>
-        <p className="hint">Typical values per kind of driving, rounded and wide — the kind of values setup guides give, not checked item by item against sources. Pick a kind and edit its ranges; kept in this browser for every design.</p>
+        <p className="hint">Typical values per kind of driving, rounded and wide: from published sources where there are any (ride frequency, KPI, roll-center height), from setup guides and judgment otherwise — hover a row for its sources (all of them: docs/CHARACTER_SOURCES.md). Pick a kind and edit its ranges; your edits are kept in this browser for every design.</p>
         <div className="jm-row">
           {STYLES.map((st) => (
             <button key={st} className={`chip${st === edit ? ' on' : ''}`} onClick={() => setEdit(st)}><span className="char-dot" style={{ background: STYLE_COLOR[st] }} />{STYLE_LABEL[st]}</button>

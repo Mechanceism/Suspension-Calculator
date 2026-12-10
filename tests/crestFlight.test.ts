@@ -74,9 +74,20 @@ describe('the car leaves the road over a crest', () => {
   it('an abrupt crest launches it — wheels off about as long as a thrown body would be (2·u·sin Δγ / g) — and the landing loads the tires', () => {
     for (const u of [10, 20]) {
       const r = rideRun(base(), { FL: geom }, [seg({ v0: u, v1: u, grade: 0.1 }), seg({ distance: 40, v0: u, v1: u, grade: -0.1 })], { hz: 200 });
-      const est = (2 * u * Math.sin(0.2)) / 9.80665;
-      expect(offTime(r)).toBeGreaterThan(0.7 * est);
-      expect(offTime(r)).toBeLessThan(1.4 * est);
+      // Thrown off the crest onto the slope below: 2·u·sin Δγ / (g·cos γ).
+      const est = (2 * u * Math.sin(0.2)) / (9.80665 * Math.cos(0.1));
+      // Round 6: the first flight, from the front wheels leaving to the first wheel down (the rear rolls off the
+      // crest a wheelbase later, pitching the nose down: it lands nose-first — a little early — and bounces, so the time any wheel is
+      // light runs longer). Measured 0.35 / 0.83 s against 0.41 / 0.82 s.
+      const fr = r.frames, light = (f: (typeof fr)[number], ids: string[]) => ids.every((id) => f.ride!.tireLoad[id as 'FL'] < 25);
+      const k0 = fr.findIndex((f) => f.segment === 1 && light(f, ['FL', 'FR']));
+      const kAir = fr.findIndex((f, k) => k > k0 && light(f, ['FL', 'FR', 'RL', 'RR']));
+      const k1 = fr.findIndex((f, k) => k > kAir && Object.values(f.ride!.tireLoad).some((l) => l > 300)); // touched down
+      expect(k0 > 0 && kAir > k0 && k1 > kAir).toBe(true);
+      const flight = fr[k1]!.t - fr[k0]!.t;
+      expect(flight).toBeGreaterThan(0.8 * est); // nose down, the front lands a little early
+      expect(flight).toBeLessThan(1.15 * est);
+      expect(offTime(r)).toBeGreaterThan(0.9 * est);
       const peak = Math.max(...r.frames.map((f) => Math.max(...Object.values(f.ride!.tireLoad))));
       expect(peak).toBeGreaterThan(3 * 735); // ≈ 735 N per tire at rest
     }
@@ -106,8 +117,10 @@ describe('landing checks (round 5)', () => {
     const fs = jump({ designs: { FL: rated } });
     expect(fs.some((f) => f.check === 'blowout' && f.severity === 'fail' && /sidewall maximum/.test(f.text))).toBe(true);
     expect(fs.some((f) => f.check === 'tireOverload' && f.severity === 'fail' && /rated load/.test(f.text))).toBe(true);
-    // Not given: the cold pressure and an estimated rating — this jump stays within them.
-    expect(jump().filter((f) => f.check === 'blowout' || f.check === 'tireOverload')).toEqual([]);
+    // Not given: judged against the cold pressure and an estimated rating (round 6: this 20 m/s jump lands nose-first —
+    // the rear rolls off the crest after the front — and the front tires bottom on their rims: ≈ 4.6× the estimate).
+    const own = jump().filter((f) => f.check === 'blowout' || f.check === 'tireOverload');
+    expect(own.every((f) => /cold pressure|estimated rated load/.test(f.text))).toBe(true);
   }, 60000);
 });
 

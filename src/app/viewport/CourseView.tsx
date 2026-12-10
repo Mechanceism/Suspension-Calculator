@@ -5,7 +5,7 @@
  * Several runs can be shown at once (`ghosts`: other frame sets drawn as see-through cars), so the compare
  * window (R9) can race a snapshot on the same course.
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { OrbitControls, OrthographicCamera, PerspectiveCamera } from '@react-three/drei';
 import * as THREE from 'three';
@@ -17,7 +17,7 @@ import type { PlaybackFrame } from '../../core/tests/run';
 import type { VehicleModel } from '../useVehicle';
 import { VehicleScene, GhostScene } from './VehicleView';
 import { COLORS } from './Scene';
-import { usePlayback } from '../panels/Playback';
+import { usePlayback, shownHeave, shownPitch } from '../panels/Playback';
 import { Line } from './primitives';
 import { between, ease, lastCamera, placeFor, recallView, rememberView, sweepStep, viewHeight } from './cameraMemory';
 import { FadeRoot, fadeIn, isLeaving } from './viewFade';
@@ -50,7 +50,7 @@ const toScene = (x: number, y: number, z: number) => new THREE.Vector3(y * 1000,
  * Where a run is at time t on the course: between its frames. `onCenter`: the point of the track's center
  * line at the car's distance along (no offset from the line, no sideslip), for a camera that follows the track.
  */
-export function poseAt(points: CoursePoint[], segStart: number[], frames: PlaybackFrame[], t: number, onCenter = false): { pos: THREE.Vector3; heading: number; grade: number; bank: number } | null {
+export function poseAt(points: CoursePoint[], segStart: number[], frames: PlaybackFrame[], t: number, onCenter = false, drawn?: Drawn): { pos: THREE.Vector3; heading: number; grade: number; bank: number; heave: number; offset: THREE.Vector3; world: number } | null {
   if (!frames.length || !points.length) return null;
   let lo = 0, hi = frames.length - 1;
   while (lo < hi) { const m = (lo + hi + 1) >> 1; if (frames[m]!.t <= t) lo = m; else hi = m - 1; }
@@ -59,8 +59,28 @@ export function poseAt(points: CoursePoint[], segStart: number[], frames: Playba
   const strip = (f: PlaybackFrame) => (onCenter ? { ...f, handling: undefined } : f);
   const a = placeOnCourse(points, segStart, strip(fa)), b = placeOnCourse(points, segStart, strip(fb));
   const L = (p: number, q: number) => p + (q - p) * u;
-  return { pos: toScene(L(a.x, b.x), L(a.y, b.y), L(a.z, b.z)), heading: L(a.heading, b.heading), grade: L(a.grade, b.grade), bank: L(a.bank, b.bank) };
+  // The body's height over the road (mm, normal to it): in the air it is far above it (round 6: the chase camera follows it up).
+  const ha = shownHeave(fa), hb = shownHeave(fb);
+  const heave = onCenter ? 0 : L(ha, hb);
+  // The car is drawn with the heave and pitch of the model on screen (drawn: the frame the app last drew, which can lag
+  // the playback time by a screen refresh or more; else the frame at or before t), but placed on the road between
+  // frames: moved by the difference too (round 6: off a drop the road falls ~1 m between frames under a flying car —
+  // placed on the falling road with an older frame's heave, it sank into the ground and snapped back up, flickering).
+  // Its pitch the same way: the world's (the body's on the road's grade) between frames, the car turned so that the
+  // pitch drawn comes to it (round 6: rolling down a slope the frames go between the road's frame — pitch along the
+  // slope — and the air's — the world's; between two, the road's grade and one frame's pitch put the mower in the hill).
+  const wa = shownPitch(fa) - fa.grade, wb = shownPitch(fb) - fb.grade;
+  const road = L(a.grade, b.grade), heading = L(a.heading, b.heading), bank = L(a.bank, b.bank);
+  const grade = onCenter ? road : (drawn?.pitch ?? shownPitch(fa)) - L(wa, wb);
+  // The heave is along the road's up (as the frames have it); the body is drawn at its own heave along the car's.
+  const up = (g: number, h: number) => new THREE.Vector3(0, h, 0).applyEuler(new THREE.Euler(-g, heading, -bank, 'YXZ'));
+  const offset = onCenter ? new THREE.Vector3() : up(road, heave).sub(up(grade, drawn?.heave ?? ha));
+  return { pos: toScene(L(a.x, b.x), L(a.y, b.y), L(a.z, b.z)), heading, grade, bank, heave, offset, world: onCenter ? -road : L(wa, wb) };
 }
+
+/** The heave (mm) and pitch (rad) of the body on screen. */
+export type Drawn = { heave: number; pitch: number };
+const drawnOf = (m: VehicleModel | null | undefined): Drawn | undefined => (m?.result ? { heave: m.result.pose.heave, pitch: m.result.pose.pitch } : undefined);
 
 /** The road: a ribbon across its width with the bank, grade and road heights; rough / bumpy parts shaded. */
 function Road({ points, segs, halfWidth }: { points: CoursePoint[]; segs: ReturnType<typeof segmentSpec>[]; halfWidth: (seg: number) => number }) {
@@ -102,7 +122,18 @@ function Road({ points, segs, halfWidth }: { points: CoursePoint[]; segs: Return
   );
 }
 
-type Pose = { pos: THREE.Vector3; heading: number; grade: number; bank: number };
+type Pose = {
+  pos: THREE.Vector3; heading: number; grade: number; bank: number;
+  /** The body's heave over the road, mm (the car's own pose). */ heave?: number;
+  /** Where to move the drawn car (scene, mm) so its body, drawn at its own heave, is where the run has it between frames. */ offset?: THREE.Vector3;
+  /** The car's pitch in the world (rad, + nose down), and how far a following camera is turned with it. */ world?: number; tilt?: number;
+};
+/** Place a car's group: on the road, turned with it, lifted by the heave since its posing frame. */
+function placeGroup(g: THREE.Group, at: Pose) {
+  g.rotation.set(-at.grade, at.heading, -at.bank, 'YXZ');
+  g.position.copy(at.pos);
+  if (at.offset) g.position.add(at.offset);
+}
 
 /**
  * The ground: a plain dark plane just below the course's lowest point with a 5 m grid on it (ordinary
@@ -143,13 +174,14 @@ function CourseGround({ center, low, span, bg }: { center: THREE.Vector3; low: n
 }
 
 /** The car placed on the course at the playback time (its own model, posed by the playback). */
-function CarOnCourse({ model, poseNow }: { model: VehicleModel | null; poseNow: () => Pose | null }) {
+function CarOnCourse({ model, poseNow, drawn }: { model: VehicleModel | null; poseNow: () => Pose | null; drawn: { current: Drawn | undefined } }) {
   const group = useRef<THREE.Group>(null);
+  // The heave of the body on screen, set when it is drawn (the placement on the road is matched to it each refresh).
+  useLayoutEffect(() => { drawn.current = drawnOf(model); }, [model, drawn]);
   useFrame(() => {
     const at = poseNow();
     if (!at || !group.current) return;
-    group.current.position.copy(at.pos);
-    group.current.rotation.set(-at.grade, at.heading, -at.bank, 'YXZ');
+    placeGroup(group.current, at);
   });
   if (!model?.result) return null;
   return (
@@ -165,11 +197,12 @@ function CarOnCourse({ model, poseNow }: { model: VehicleModel | null; poseNow: 
 /** Another run on the same course, from its frames: its own car drawn see-through (Compare: the snapshot, posed by its own run). */
 function GhostCar({ frames, points, segStart, model }: { frames: PlaybackFrame[]; points: CoursePoint[]; segStart: number[]; model?: VehicleModel | null }) {
   const group = useRef<THREE.Group>(null);
+  const drawn = useRef<Drawn | undefined>(undefined);
+  useLayoutEffect(() => { drawn.current = drawnOf(model); }, [model]);
   useFrame(() => {
-    const at = poseAt(points, segStart, frames, usePlayback.getState().t);
+    const at = poseAt(points, segStart, frames, usePlayback.getState().t, false, drawn.current);
     if (!at || !group.current) return;
-    group.current.position.copy(at.pos);
-    group.current.rotation.set(-at.grade, at.heading, -at.bank, 'YXZ');
+    placeGroup(group.current, at);
   });
   return (
     <group ref={group}>
@@ -180,13 +213,13 @@ function GhostCar({ frames, points, segStart, model }: { frames: PlaybackFrame[]
 
 /** The car's frame on the course: vehicle frame (ground at groundY) → scene. */
 function carMatrix(p: Pose, groundY: number, out = new THREE.Matrix4()): THREE.Matrix4 {
-  out.makeRotationFromEuler(new THREE.Euler(-p.grade, p.heading, -p.bank, 'YXZ')).setPosition(p.pos);
+  out.makeRotationFromEuler(new THREE.Euler(-p.grade, p.heading, -p.bank, 'YXZ')).setPosition(p.offset ? p.pos.clone().add(p.offset) : p.pos);
   return out.multiply(new THREE.Matrix4().makeTranslation(0, -groundY, 0));
 }
 
 /** A camera view: where it is, what it looks at, how much it shows there (visible height at the target, mm). */
 type View = { pos: THREE.Vector3; target: THREE.Vector3; height: number };
-const UP = new THREE.Vector3(0, 1, 0);
+const UP = new THREE.Vector3(0, 1, 0), ACROSS = new THREE.Vector3(1, 0, 0);
 /** This view's slot in the view stack (viewFade.ts). */
 const SLOT = 'testsDynamic';
 /** The default views' scale is set as for a 45° perspective camera at their distance. */
@@ -208,8 +241,10 @@ let freeAt: number | null = null;
  * where it was left; on opening, the camera starts where the last view's was around the car, at the same
  * scale (cameraMemory.ts), and sweeps from there. The car and the camera read the same pose each frame.
  */
-function CourseCamera({ active, mode, follow, followPose, carPose, carDistance, trackAt, length, groundY, size, reach, resetKey }: {
+function CourseCamera({ active, mode, follow, followPose, carPose, carDistance, trackAt, roadUnder, length, groundY, size, reach, resetKey }: {
   active: boolean; mode: CourseCamera; follow: CourseFollow; followPose: () => Pose | null; carPose: () => Pose | null;
+  /** The road's height (scene, mm) under a scene point near the car, or null off the course. */
+  roadUnder: (at: THREE.Vector3) => number | null;
   carDistance: () => number; trackAt: (d: number) => Pose | null; length: number; groundY: number; size: number;
   /** How far an orthographic camera stands back from what it looks at (clear of the whole course). */
   reach: number; resetKey: number;
@@ -221,11 +256,17 @@ function CourseCamera({ active, mode, follow, followPose, carPose, carDistance, 
   const controls = useRef<{ target: THREE.Vector3; update: () => void; enabled: boolean } | null>(null);
   const prev = useRef<Pose | null>(null);
   const key = `testsDynamic:${mode}`;
-  // What the camera goes round: the car (or the track by it), or the free pivot.
-  const pivot = (): Pose | null => (mode === 'free' ? trackAt(freeAt ?? carDistance()) : followPose());
-  // Views are kept in the pivot's own frame (turned with its heading).
-  const toWorld = (p: Pose, v: THREE.Vector3) => v.clone().applyAxisAngle(UP, p.heading).add(p.pos);
-  const toLocal = (p: Pose, v: THREE.Vector3) => v.clone().sub(p.pos).applyAxisAngle(UP, -p.heading);
+  // What the camera goes round: the car (or the track by it), or the free pivot. Following, it is turned with the car's
+  // pitch too (eased, at most ~57°: round 6 — down a 45° slope a camera kept level behind the car was behind the
+  // lip, which hid the car).
+  const tilt = useRef(0);
+  const pivot = (): Pose | null => {
+    const p = mode === 'free' ? trackAt(freeAt ?? carDistance()) : followPose();
+    return p ? { ...p, tilt: mode === 'free' ? 0 : tilt.current } : null;
+  };
+  // Views are kept in the pivot's own frame (turned with its heading and tilt).
+  const toWorld = (p: Pose, v: THREE.Vector3) => v.clone().applyAxisAngle(ACROSS, p.tilt ?? 0).applyAxisAngle(UP, p.heading).add(p.pos);
+  const toLocal = (p: Pose, v: THREE.Vector3) => v.clone().sub(p.pos).applyAxisAngle(UP, -p.heading).applyAxisAngle(ACROSS, -(p.tilt ?? 0));
   const local = (p: Pose, v: View): View => ({ pos: toLocal(p, v.pos), target: toLocal(p, v.target), height: v.height });
   const world = (p: Pose, v: View): View => ({ pos: toWorld(p, v.pos), target: toWorld(p, v.target), height: v.height });
   const view = (pos: THREE.Vector3, target: THREE.Vector3): View => ({ pos, target, height: 2 * pos.distanceTo(target) * TAN_HALF_45 });
@@ -352,6 +393,10 @@ function CourseCamera({ active, mode, follow, followPose, carPose, carDistance, 
       if (last) show(last);
       return;
     }
+    {
+      const w = mode === 'free' ? 0 : followPose()?.world ?? 0;
+      tilt.current += (Math.max(-1, Math.min(1, w)) - tilt.current) * Math.min(1, delta / 0.3);
+    }
     const p = pivot();
     if (!p) return;
     const a = anim.current;
@@ -368,6 +413,12 @@ function CourseCamera({ active, mode, follow, followPose, carPose, carDistance, 
       cam.position.copy(toWorld(p, toLocal(pr, cam.position)));
       c.target.copy(toWorld(p, toLocal(pr, c.target)));
       c.update();
+    }
+    // Never under the road (round 6: down a steep slope the camera, carried level behind the car, went into the hill
+    // behind it and the road hid the car).
+    if (!ortho) {
+      const ry = roadUnder(cam.position);
+      if (ry !== null && cam.position.y < ry + size * 0.25) { cam.position.y = ry + size * 0.25; c.update(); }
     }
     prev.current = { ...p, pos: p.pos.clone() };
     // Remember this camera (in its own frame; mid-sweep, where it is heading) and the camera around the car
@@ -408,8 +459,9 @@ export function CourseViewport({ model, test, ghosts = [], active = true }: {
   const frames = useMemo(() => (pbTest === test?.id ? pbFrames : []), [pbTest, pbFrames, test?.id]);
   // The pose now (playback time), shared by the car and the camera; at the start before Play.
   // No test chosen (no course): the car stands at the origin, so the cameras still have it to go round.
+  const drawnHeave = useRef<Drawn | undefined>(undefined);
   const poseOf = useMemo(() => (onCenter: boolean): Pose => {
-    const at = poseAt(points, segStart, frames, usePlayback.getState().t, onCenter);
+    const at = poseAt(points, segStart, frames, usePlayback.getState().t, onCenter, drawnHeave.current);
     if (at) return at;
     const p0 = points[0];
     return p0 ? { pos: toScene(p0.x, p0.y, p0.z), heading: p0.heading, grade: p0.grade, bank: p0.bank } : { pos: new THREE.Vector3(), heading: 0, grade: 0, bank: 0 };
@@ -426,6 +478,18 @@ export function CourseViewport({ model, test, ghosts = [], active = true }: {
     return Math.max(0, (segStart[f.segment] ?? 0) + f.s - (model?.wheelbase ?? 1550) / 2000);
   }, [frames, segStart, model?.wheelbase]);
   const length = points.length ? points[points.length - 1]!.total : 0;
+  // The road's height under a scene point: the course's point nearest it (top view) within 80 m of the car.
+  const roadUnder = useMemo(() => (at: THREE.Vector3): number | null => {
+    if (!points.length) return null;
+    const d = carDistance(), cx = at.z / 1000, cy = at.x / 1000;
+    let best = Infinity, z: number | null = null;
+    for (const q of points) {
+      if (q.total < d - 80 || q.total > d + 80) continue;
+      const e = (q.x - cx) ** 2 + (q.y - cy) ** 2;
+      if (e < best) { best = e; z = q.z * 1000; }
+    }
+    return z;
+  }, [points, carDistance]);
   const trackAt = useMemo(() => (d: number): Pose | null => {
     if (!points.length) return { pos: new THREE.Vector3(), heading: 0, grade: 0, bank: 0 };
     let seg = 0;
@@ -438,7 +502,8 @@ export function CourseViewport({ model, test, ghosts = [], active = true }: {
   const halfBase = (model?.wheelbase ?? 1550) / 2;
   const followPose = useMemo(() => () => {
     const p = poseOf(tv.follow === 'track');
-    const back = new THREE.Vector3(0, 0, -halfBase).applyEuler(new THREE.Euler(-p.grade, p.heading, -p.bank, 'YXZ'));
+    // Following the car: up and down with its body too (over a jump it leaves the road).
+    const back = new THREE.Vector3(0, p.heave ?? 0, -halfBase).applyEuler(new THREE.Euler(-p.grade, p.heading, -p.bank, 'YXZ'));
     return { ...p, pos: p.pos.clone().add(back) };
   }, [poseOf, tv.follow, halfBase]);
   // The track's middle and size, and the ground just below its lowest point.
@@ -488,12 +553,12 @@ export function CourseViewport({ model, test, ghosts = [], active = true }: {
         {points.length > 1 && <Road points={points} segs={segs} halfWidth={halfWidth} />}
         {pathLine.length > 1 && <Line points={pathLine} color="#8a93a3" lineWidth={1.5} dashed dashSize={1500} gapSize={1000} />}
         {driven.map((p, i) => <Line key={i} points={p.pts} color={SEV[p.sev] ?? '#ffffff'} lineWidth={2.5} />)}
-        <CarOnCourse model={model} poseNow={poseNow} />
+        <CarOnCourse model={model} poseNow={poseNow} drawn={drawnHeave} />
         {ghosts.map((g) => <GhostCar key={g.label} frames={g.frames} model={g.model} points={points} segStart={segStart} />)}
         {/* The ground just below the course's lowest point (it can't cut through the road), potholes included. */}
         {groundOn && <CourseGround center={extent.center} low={extent.low} span={extent.span} bg={bg} />}
         <FadeRoot viewKey={SLOT} />
-        <CourseCamera active={active} mode={tv.camera} follow={tv.follow} followPose={followPose} carPose={poseNow} carDistance={carDistance} trackAt={trackAt} length={length} groundY={model?.groundY ?? 0} size={size} reach={reach} resetKey={resetKey} />
+        <CourseCamera active={active} mode={tv.camera} follow={tv.follow} followPose={followPose} carPose={poseNow} carDistance={carDistance} trackAt={trackAt} roadUnder={roadUnder} length={length} groundY={model?.groundY ?? 0} size={size} reach={reach} resetKey={resetKey} />
       </Canvas>
       <div className="course-camera">
         <div className="cam-row">

@@ -127,7 +127,7 @@ export function LinkageEditor() {
         <span className="muted">(its points: Coilover in the parts below)</span>
       </div>
       <p className="hint small-text">
-        Click a joint's point in the view to move it with the X / Y / Z arrows. The Optimize tab can move them too (Free coordinates → Linkage points).
+        Click a joint's point in the view to move it with the X / Y / Z arrows. The corner optimizer can move them too (Optimize menu → Corner → Free coordinates → Linkage points).
         Steering: a rod (or joint) to the Steering rack steers the knuckle; without one the corner doesn&apos;t steer. The instant axis,
         roll center and steering axis (KPI, caster) come from how the knuckle actually moves.
       </p>

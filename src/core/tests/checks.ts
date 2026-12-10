@@ -203,12 +203,14 @@ export function classifyState(f: StateFacts, profile: CheckProfile): Finding[] {
     const reserve = (profile.nearLimit.threshold ?? 10) / 100;
     const near = CORNER_IDS.filter((id) => g.corners[id].utilization > 1 - reserve && g.corners[id].utilization <= 1);
     if (near.length) add('nearLimit', `${near.join(', ')} above ${pct(1 - reserve)} grip use (max ${pct(Math.max(...near.map((id) => g.corners[id].utilization)))})`, near);
+    // An axle in the air has no grip to be over (round 6: it showed as "Infinity %"): its lift is Wheels lift's to report.
+    const ax = { front: Number.isFinite(g.axles.front) ? g.axles.front : 0, rear: Number.isFinite(g.axles.rear) ? g.axles.rear : 0 };
     const uAllow = 1 + (profile.understeer.threshold ?? 0) / 100;
-    if (g.axles.front > uAllow) add('understeer', `Front axle at ${pct(g.axles.front)} of its grip: understeer, the car runs wide`, ['FL', 'FR']);
+    if (ax.front > uAllow) add('understeer', `Front axle at ${pct(ax.front)} of its grip: understeer, the car runs wide`, ['FL', 'FR']);
     const oAllow = 1 + (profile.oversteer.threshold ?? 0) / 100;
     const frontReserve = (profile.oversteer.threshold2 ?? 10) / 100;
-    if (g.axles.rear > oAllow) add('oversteer', `Rear axle at ${pct(g.axles.rear)} of its grip: oversteer, the rear slides`, ['RL', 'RR']);
-    else if (g.axles.rear > 1 && g.axles.front > 1 - frontReserve) add('oversteer', `Rear sliding (${pct(g.axles.rear)}) with too little front grip left to catch it (front at ${pct(g.axles.front)})`, ['RL', 'RR']);
+    if (ax.rear > oAllow) add('oversteer', `Rear axle at ${pct(ax.rear)} of its grip: oversteer, the rear slides`, ['RL', 'RR']);
+    else if (ax.rear > 1 && ax.front > 1 - frontReserve) add('oversteer', `Rear sliding (${pct(ax.rear)}) with too little front grip left to catch it (front at ${pct(ax.front)})`, ['RL', 'RR']);
     const wAllow = 1 + (profile.wheelspin.threshold ?? 0) / 100;
     const spin = CORNER_IDS.filter((id) => r.corners[id].driveForce > 0 && r.corners[id].driveForce / Math.max(g.corners[id].capacity, 1e-9) > wAllow);
     if (spin.length) add('wheelspin', `${spin.join(', ')} wheelspin: not enough traction`, spin);

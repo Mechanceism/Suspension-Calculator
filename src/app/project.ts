@@ -296,6 +296,17 @@ export function importTests(data: unknown): { tests: TestDesign[]; warnings: str
   return { tests: readTests(data.tests, warnings), warnings };
 }
 
+/** Tests to add after the current ones: a name already taken gets a number (“Drop Test (2)”). */
+export function addedTests<T extends { name: string }>(current: readonly { name: string }[], incoming: readonly T[]): T[] {
+  const taken = new Set(current.map((t) => t.name));
+  return incoming.map((t) => {
+    let name = t.name;
+    for (let n = 2; taken.has(name); n++) name = `${t.name} (${n})`;
+    taken.add(name);
+    return { ...t, name };
+  });
+}
+
 /**
  * Upgrades from formatVersion N to N + 1. Add one entry whenever the file layout changes.
  */

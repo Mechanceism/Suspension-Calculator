@@ -39,6 +39,7 @@ import { useDisplay } from '../units';
 import { TireGripFields } from './TireGripPanel';
 import { SearchSelect, SensitivityReport } from './SearchTools';
 import { Local, Val } from './UnitText';
+import { openOptimizeSettings, type OptimizeMenuTab } from '../optimizeMenuStore';
 
 const AXES = ['X', 'Y', 'Z'] as const;
 
@@ -366,6 +367,16 @@ const useProblemDeps = () => [
   useApp((s) => s.cornerLoadMode), useApp((s) => s.autoPreload), useApp((s) => s.tests), useApp((s) => s.steer), useApp((s) => s.steerCurve),
 ];
 
+/** A page's line about its optimizer's settings (goals on, free coordinates) and the way to them: the Optimize menu. */
+function SettingsSummary({ goals, free, tab }: { goals: string[]; free: number; tab: OptimizeMenuTab }) {
+  return (
+    <div className="opt-summary">
+      <p className="small-text">Goals: <b>{goals.length ? goals.join(', ') : 'none on'}</b> · free coordinates and adjustments: <b>{free || 'none'}</b></p>
+      <button className="chip" onClick={() => openOptimizeSettings(tab)} title="The optimizer's goals, free coordinates, ranges and limits: the Optimize menu (top bar)">⚙ Optimizer settings…</button>
+    </div>
+  );
+}
+
 // ---------------------------------------------------------------- corner optimizer
 
 function useSetup(): OptimizerSetup {
@@ -447,7 +458,7 @@ function LengthRanges({ setup, update }: { setup: OptimizerSetup; update: (fn: (
   );
 }
 
-export function OptimizePanel() {
+export function CornerOptimizeSettings() {
   const setup = useSetup();
   const update = useApp((s) => s.updateOptimizer);
   const geom = useApp((s) => s.geom);
@@ -459,10 +470,6 @@ export function OptimizePanel() {
   const interacting = useApp((s) => s.interacting);
   const root = useApp((s) => rootOf(s.activeCorner, s.links));
   const links = useApp((s) => s.links);
-  const optUndo = useApp((s) => s.optUndo);
-  const applyOptimized = useApp((s) => s.applyOptimized);
-  const undoOptimized = useApp((s) => s.undoOptimized);
-  const notify = useApp((s) => s.notify);
   const sharers = CORNER_IDS.filter((id) => rootOf(id, links) === root);
   const deps = useProblemDeps();
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -513,9 +520,9 @@ export function OptimizePanel() {
   return (
     <div className="inspector optimize-panel">
       <p className="hint">
-        Optimizes the <b>{root}</b> design{sharers.length > 1 ? ` (shared with ${sharers.filter((s) => s !== root).join(', ')})` : ''}: it moves only the
-        free coordinates, each within its range, to meet the goals. Locked values never move; locked arm dimensions are held.
-        Travel range <Val v={-Math.abs(droop)} unit="mm" digits={0} /> to +<Val v={Math.abs(bump)} unit="mm" digits={0} /> (motion bar). For goals across the whole car, use Optimize in the Vehicle view.
+        The <b>{root}</b> design{sharers.length > 1 ? ` (shared with ${sharers.filter((s) => s !== root).join(', ')})` : ''} (the active corner's): the
+        optimizer moves only the free coordinates, each within its range, to meet the goals. Locked values never move; locked arm dimensions are held.
+        Travel range <Val v={-Math.abs(droop)} unit="mm" digits={0} /> to +<Val v={Math.abs(bump)} unit="mm" digits={0} /> (motion bar). Run it from Corner → Optimize.
       </p>
       <CornerPresets />
       <Section title="Goals">
@@ -600,6 +607,33 @@ export function OptimizePanel() {
           </table>
         ) : null}</>} />
       <LengthRanges setup={setup} update={update} />
+    </div>
+  );
+}
+
+/** Corner → Optimize: run the corner optimizer (its settings: the Optimize menu, Corner tab). */
+export function OptimizePanel() {
+  const setup = useSetup();
+  const geom = useApp((s) => s.geom);
+  const root = useApp((s) => rootOf(s.activeCorner, s.links));
+  const links = useApp((s) => s.links);
+  const optUndo = useApp((s) => s.optUndo);
+  const applyOptimized = useApp((s) => s.applyOptimized);
+  const undoOptimized = useApp((s) => s.undoOptimized);
+  const notify = useApp((s) => s.notify);
+  const sharers = CORNER_IDS.filter((id) => rootOf(id, links) === root);
+  const deps = useProblemDeps();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const built = useMemo(() => buildProblem(useApp.getState()), deps);
+  return (
+    <div className="inspector optimize-panel">
+      <p className="hint">
+        Optimizes the <b>{root}</b> design{sharers.length > 1 ? ` (shared with ${sharers.filter((s) => s !== root).join(', ')})` : ''}: it moves the
+        free coordinates, each within its range, to meet the goals. For goals across the whole car, use Optimize in the Vehicle view.
+      </p>
+      <SettingsSummary
+        goals={GOAL_KINDS.filter((k) => setup.goals[k].on).map((k) => GOAL_META[k].short)}
+        free={Object.keys(setup.ranges).length} tab="corner" />
       <Section title="Run">
         <RunArea
           useRun={useCornerRun} blockers={built.blockers} meta={GOAL_META} current={geom}
@@ -638,7 +672,7 @@ export function OptimizePanel() {
               });
               useApp.getState().setCustom({ ...c0, joints });
             }
-            notify(`Optimized design applied to ${sharers.join(', ')}. Undo is in the Optimize tab.`);
+            notify(`Optimized design applied to ${sharers.join(', ')}. Undo is in Corner → Optimize.`);
           }}
           undo={{ available: !!optUndo && optUndo.root === root, run: undoOptimized }}
         />
@@ -800,27 +834,19 @@ function Adjustments({ roots, all, ranges, update }: {
   );
 }
 
-export function VehicleOptimizePanel() {
+export function VehicleOptimizeSettings({ extra }: { extra?: ReactNode }) {
   const o = useApp((s) => s.vehicleOptimizer);
   const update = useApp((s) => s.updateVehicleOptimizer);
   const tests = useApp((s) => s.tests);
   const links = useApp((s) => s.links);
   const locks = useApp((s) => s.locks);
   const interacting = useApp((s) => s.interacting);
-  const vehOptUndo = useApp((s) => s.vehOptUndo);
-  const applyVehicleOptimized = useApp((s) => s.applyVehicleOptimized);
-  const undoVehicleOptimized = useApp((s) => s.undoVehicleOptimized);
-  const notify = useApp((s) => s.notify);
   const deps = useProblemDeps();
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const built = useMemo(() => buildVehicleProblem(useApp.getState()), deps);
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const all = useMemo(() => mergedCorners(useApp.getState()), deps);
   const roots = designRoots({ links });
-  // A result goes stale only when the geometry it started from changes.
-  const geomNow = useApp((s) => s.geom);
-  const cornersNow = useApp((s) => s.corners);
-  const geometryKey = useMemo(() => ({}), [geomNow, cornersNow, links]);
 
   // "Now" values from the whole-car solve, debounced (one evaluation takes ~0.1–0.3 s).
   const [now, setNow] = useState<Partial<Record<VehicleGoalKind, number | null>> | null>(null);
@@ -874,17 +900,12 @@ export function VehicleOptimizePanel() {
   return (
     <div className="inspector optimize-panel">
       <p className="hint">
-        Optimizes every corner design together, judged by the whole-car solve in the load cases below.
+        Every corner design together, judged by the whole-car solve: the settings of Vehicle → Optimize, and what the Tests
+        optimizer moves, keeps and stays within (its goals are the tests' pass rules; the goals here are kept alongside).
         Designs: {roots.map((r) => `${r.root}${r.corners.length > 1 ? ` (${r.corners.join(', ')})` : ''}`).join(' · ')}.
-        Locked values never move; locked arm dimensions are held. Every step solves the whole car, so a run takes seconds to a minute.
+        Locked values never move; locked arm dimensions are held.
       </p>
       <VehiclePresets />
-      {o.goals.lltd.on && !roots.some((r) => r.corners.includes('RL') && !r.corners.includes('FL')) && (
-        <p className="hint warn-text">
-          Front and rear share one design, so the optimizer can't make them differ, and the front share of load transfer
-          (LLTD) depends on exactly that difference. Untick “Rear same dimensions as front” (Corner box) to optimize them separately.
-        </p>
-      )}
       <Section title="Load cases">
         <div className="jm-row">
           <span className="muted">Use</span>
@@ -955,9 +976,45 @@ export function VehicleOptimizePanel() {
       />
       <Adjustments roots={roots.map((r) => r.root)} all={all} ranges={o.ranges} update={(fn) => update((v) => ({ ...v, ranges: fn(v.ranges) }))} />
       <Limits />
-      <Section title="What matters most" open={false}>
-        <SensitivityReport build={() => buildVehicleProblem(useApp.getState())} current={geometryKey} what="the optimizer's miss" />
-      </Section>
+      {extra}
+    </div>
+  );
+}
+
+/** Vehicle → Optimize: run the vehicle optimizer (its settings: the Optimize menu, Whole car tab). */
+export function VehicleOptimizePanel() {
+  const o = useApp((s) => s.vehicleOptimizer);
+  const links = useApp((s) => s.links);
+  const vehOptUndo = useApp((s) => s.vehOptUndo);
+  const applyVehicleOptimized = useApp((s) => s.applyVehicleOptimized);
+  const undoVehicleOptimized = useApp((s) => s.undoVehicleOptimized);
+  const notify = useApp((s) => s.notify);
+  const tests = useApp((s) => s.tests);
+  const deps = useProblemDeps();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const built = useMemo(() => buildVehicleProblem(useApp.getState()), deps);
+  const roots = designRoots({ links });
+  // A result goes stale only when the geometry it started from changes.
+  const geomNow = useApp((s) => s.geom);
+  const cornersNow = useApp((s) => s.corners);
+  const geometryKey = useMemo(() => ({}), [geomNow, cornersNow, links]);
+  const cases = o.caseSource === 'all' ? 'all tests (by priority)' : o.caseSource && tests.some((t) => t.id === o.caseSource) ? `test “${tests.find((t) => t.id === o.caseSource)!.name}”` : 'the fixed cases';
+  return (
+    <div className="inspector optimize-panel">
+      <p className="hint">
+        Optimizes every corner design together, judged by the whole-car solve in the load cases (now: {cases}).
+        Designs: {roots.map((r) => `${r.root}${r.corners.length > 1 ? ` (${r.corners.join(', ')})` : ''}`).join(' · ')}.
+        Every step solves the whole car, so a run takes seconds to a minute.
+      </p>
+      <SettingsSummary
+        goals={VEHICLE_GOAL_KINDS.filter((k) => o.goals[k].on).map((k) => VEHICLE_GOAL_META[k].short)}
+        free={Object.keys(o.ranges).length} tab="vehicle" />
+      {o.goals.lltd.on && !roots.some((r) => r.corners.includes('RL') && !r.corners.includes('FL')) && (
+        <p className="hint warn-text">
+          Front and rear share one design, so the optimizer can't make them differ, and the front share of load transfer
+          (LLTD) depends on exactly that difference. Untick “Rear same dimensions as front” (Corner box) to optimize them separately.
+        </p>
+      )}
       <Section title="Run">
         <RunArea
           useRun={useVehicleRun} blockers={built.blockers} meta={VEHICLE_GOAL_META} current={geometryKey}
@@ -966,10 +1023,13 @@ export function VehicleOptimizePanel() {
           start={(onP) => runVehicleOptimizer(built.problem, onP)}
           onApply={(r) => {
             applyVehicleOptimized(r.variables.map((v) => vehUpdateOf(v, v.after)));
-            notify('Optimized geometry applied to the corner designs. Undo is in the Optimize tab.');
+            notify('Optimized geometry applied to the corner designs. Undo is in Vehicle → Optimize.');
           }}
           undo={{ available: !!vehOptUndo, run: undoVehicleOptimized }}
         />
+      </Section>
+      <Section title="What matters most" open={false}>
+        <SensitivityReport build={() => buildVehicleProblem(useApp.getState())} current={geometryKey} what="the optimizer's miss" />
       </Section>
     </div>
   );

@@ -78,6 +78,16 @@ export function heightAlong(s: Pick<SegmentSpec, 'grade' | 'gradeEnd' | 'distanc
   // ∫ sin(γ₀ + k·t) dt over the curve, then straight on at its end grade.
   return (Math.cos(s.grade) - Math.cos(s.grade + k * X)) / k + Math.max(0, x - s.distance) * Math.sin(s.gradeEnd ?? s.grade);
 }
+/**
+ * The horizontal distance covered from a segment's start to distance x along it (along the road), m: x·cos γ on
+ * one grade, ∫ cos(γ₀ + k·t) dt over a transition (round 6: a steep slope is drawn and flown over as steep as it is).
+ */
+export function horizAlong(s: Pick<SegmentSpec, 'grade' | 'gradeEnd' | 'distance'>, x: number): number {
+  const k = vertCurvature(s);
+  if (Math.abs(k) < 1e-12) return x * Math.cos(s.grade);
+  const X = Math.min(Math.max(0, x), s.distance);
+  return (Math.sin(s.grade + k * X) - Math.sin(s.grade)) / k + Math.max(0, x - s.distance) * Math.cos(s.gradeEnd ?? s.grade);
+}
 /** A segment's vertical curvature, 1/m (+ = a dip, − = a crest; 0 for one grade). */
 export function vertCurvature(s: Pick<SegmentSpec, 'grade' | 'gradeEnd' | 'distance'>): number {
   return s.gradeEnd === undefined || !(s.distance > 0) ? 0 : (s.gradeEnd - s.grade) / s.distance;
@@ -259,7 +269,7 @@ export interface TrackPoint { x: number; y: number; heading: number }
  * The track drawn from the segments alone (top view): straights and arcs of the turn radius, chained.
  * One polyline per segment, each starting where the previous one ended.
  */
-export function trackPath(segs: Pick<SegmentSpec, 'distance' | 'path' | 'radius'>[], maxStep = 2): TrackPoint[][] {
+export function trackPath(segs: (Pick<SegmentSpec, 'distance' | 'path' | 'radius'> & Partial<Pick<SegmentSpec, 'grade' | 'gradeEnd'>>)[], maxStep = 2): TrackPoint[][] {
   let x = 0, y = 0, heading = 0;
   return segs.map((s) => {
     const pts: TrackPoint[] = [{ x, y, heading }];
@@ -271,13 +281,16 @@ export function trackPath(segs: Pick<SegmentSpec, 'distance' | 'path' | 'radius'
     const x0 = x, y0 = y, h0 = heading;
     for (let i = 1; i <= n; i++) {
       const sAlong = (d * i) / n;
+      // Over the ground (round 6): a slope covers less ground than its length — as the 3D course draws it.
+      const g = { grade: s.grade ?? 0, gradeEnd: s.gradeEnd, distance: d };
+      const hd = horizAlong(g, sAlong), c = sAlong > 1e-9 ? hd / sAlong : Math.cos(g.grade);
       if (curv) {
         heading = h0 + curv * sAlong;
-        x = x0 + (Math.sin(heading) - Math.sin(h0)) / curv;
-        y = y0 - (Math.cos(heading) - Math.cos(h0)) / curv;
+        x = x0 + (c * (Math.sin(heading) - Math.sin(h0))) / curv;
+        y = y0 - (c * (Math.cos(heading) - Math.cos(h0))) / curv;
       } else {
-        x = x0 + sAlong * Math.cos(h0);
-        y = y0 + sAlong * Math.sin(h0);
+        x = x0 + hd * Math.cos(h0);
+        y = y0 + hd * Math.sin(h0);
       }
       pts.push({ x, y, heading });
     }

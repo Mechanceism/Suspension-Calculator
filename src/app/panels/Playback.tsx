@@ -14,7 +14,7 @@ import { CORNER_IDS } from '../../core/vehicle/vehicle';
 import { useApp } from '../store';
 import { buildVehicleProblem, runPlaybackJob } from '../optimizer';
 import { segmentSpec, plannedSpeeds, driverSpeedOf, type TestDesign } from '../tests';
-import { useRun } from './TestsPanels';
+import { useRun, startTestRun } from './TestsPanels';
 import { useDisplay } from '../units';
 import { fmt } from './FieldRows';
 import { Local, Val } from './UnitText';
@@ -59,12 +59,32 @@ export function rideViewOf(f: PlaybackFrame): RideView | undefined {
     const r0 = usePlayback.getState().frames[0]?.ride ?? f.ride;
     const x = (v: number, v0: number) => v0 + k * (v - v0);
     rv = k === 1 ? { pose: f.ride.pose, travel: f.ride.travel } : {
-      pose: { heave: x(f.ride.pose.heave, r0.pose.heave), roll: x(f.ride.pose.roll, r0.pose.roll), pitch: x(f.ride.pose.pitch, r0.pose.pitch) },
+      pose: { heave: shownHeave(f), roll: x(f.ride.pose.roll, r0.pose.roll), pitch: shownPitch(f) },
       travel: Object.fromEntries(Object.entries(f.ride.travel).map(([id, v]) => [id, x(v, r0.travel[id as keyof typeof r0.travel])])) as RideView['travel'],
     };
     m.set(f, rv);
   }
   return rv;
+}
+
+/**
+ * The heave the 3D car is drawn with for a frame (mm): × the motion factor about the run's first frame — except in
+ * the air, drawn as it is (round 6: the factor is for the suspension's small motions, not to throw the car higher).
+ */
+export function shownHeave(f: PlaybackFrame): number {
+  if (!f.ride) return 0;
+  if (f.ride.lift !== undefined) return f.ride.pose.heave;
+  const k = Math.max(1, usePlayback.getState().motion);
+  const h0 = (usePlayback.getState().frames[0]?.ride ?? f.ride).pose.heave;
+  return h0 + k * (f.ride.pose.heave - h0);
+}
+/** The pitch drawn for a frame (rad): × the motion factor about the first frame — not in the air (a flight's pitch is the world's). */
+export function shownPitch(f: PlaybackFrame): number {
+  if (!f.ride) return 0;
+  if (f.ride.lift !== undefined) return f.ride.pose.pitch;
+  const k = Math.max(1, usePlayback.getState().motion);
+  const p0 = (usePlayback.getState().frames[0]?.ride ?? f.ride).pose.pitch;
+  return p0 + k * (f.ride.pose.pitch - p0);
 }
 
 /** What posing the 3D car for a frame sets (the Vehicle view's sliders and road) — also a ghost car's pose (Compare). */
@@ -91,8 +111,17 @@ async function computeFrames(test: TestDesign) {
   usePlayback.setState({ computing: true, error: null, playing: false, testId: test.id, from: { geom: s.geom, corners: s.corners, test } });
   try {
     // The last run already drove the test over time: reuse it while the design is the same.
-    const last = useRun.getState().results[test.id];
-    const fresh = last && last.from.geom === s.geom && last.from.corners === s.corners && last.from.settings === s.settings && last.from.vehicle === s.vehicle;
+    let last = useRun.getState().results[test.id];
+    const isFresh = (e: typeof last) => !!e && e.from.geom === s.geom && e.from.corners === s.corners && e.from.settings === s.settings && e.from.vehicle === s.vehicle;
+    // Planned speeds (Maximums, Grip only) are the run's: without a run of this test as it is now, run it first
+    // (round 6: switched to Grip only and played, the mower was driven to the test's 60 mph set speeds as its plan —
+    // a plan from no run, or from the test as it was, isn't this test's).
+    if (plannedSpeeds(test) && !(isFresh(last) && (last!.test === undefined || last!.test === test))) {
+      const r = await startTestRun(test);
+      if (!r) { usePlayback.setState({ computing: false, error: useRun.getState().error }); return []; }
+      last = useRun.getState().results[test.id];
+    }
+    const fresh = isFresh(last);
     const handling = test.ride !== false && test.handling !== false;
     const reuse = test.ride !== false && fresh && (last.test === undefined || last.test === test) && last.result.ride?.frames.length && !!last.result.ride.frames[0]!.handling === handling ? last.result.ride.frames : null;
     const { problem } = buildVehicleProblem(s);

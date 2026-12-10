@@ -21,6 +21,7 @@ import { angleInput,
 } from '../store';
 import { importTireFile } from '../tireActions';
 import { switchWorkspace } from '../viewport/SafeHtml';
+import { openOptimizeSettings } from '../optimizeMenuStore';
 import { axleRoots, wizardKeys } from '../locks';
 import { ValueInput } from './ValueInput';
 import { fmt } from './FieldRows';
@@ -612,12 +613,12 @@ const GripStep: StepView = ({ apply }) => {
       <p>Now: front {tireFile ? <b>{tireFile.name}</b> : 'the generic model'}, rear {rear}.</p>
       <ul className="small-text">
         <li><b>A .tir file</b> (a fitted Magic Formula model of your tire, from the tire maker, a sim or published data): Import .tir.</li>
-        <li><b>Your own measurements</b> (slip angle, load, forces…): fit a model in Vehicle → Optimize → Tire grip model → <i>Fit a tire model to measured data</i>.</li>
+        <li><b>Your own measurements</b> (slip angle, load, forces…): fit a model in the Optimize menu (top bar) → Tire grip model → <i>Fit a tire model to measured data</i>.</li>
         <li><b>Neither yet:</b> use an estimate (the generic model) and come back later.</li>
       </ul>
       <div className="jm-row">
         <button className="chip" onClick={() => input.current?.click()}>Import .tir</button>
-        <button className="chip" onClick={() => { useWizard.setState({ open: false }); useApp.getState().set('vehicleTab', 'optimize'); switchWorkspace('vehicle'); }}>Fit from measured data</button>
+        <button className="chip" onClick={() => { useWizard.setState({ open: false }); openOptimizeSettings('vehicle'); }}>Fit from measured data</button>
         <input ref={input} type="file" accept=".tir,.TIR,.txt" hidden onChange={(e) => { const file = e.target.files?.[0]; if (file) void importTireFile(file, 'both'); e.target.value = ''; }} />
       </div>
       <div className="jm-row"><button className="wide-btn primary" disabled={!tireFile} onClick={() => apply(() => {})} title={tireFile ? '' : 'Load a .tir file first, or use an estimate'}>My tire model is loaded: next</button></div>

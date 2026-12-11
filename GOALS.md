@@ -43,6 +43,34 @@ Calculating and visualizing come first. **Later:** export to modeling software (
 ## Current status and handoff (2026-12-10)
 Read this first when picking the work up again; the details of each item are in the sections below and in [docs/MATH.md](docs/MATH.md).
 
+**Round 8 (2026-12-10, branch `feature/round-8`, from `feature/optimize-menu`): cleanup.** User: the app reads as an expert view — settings are hard to find, the Vehicle and Corner Inputs feel cluttered. Agreed: *More…* per section plus a settings search (no Simple / Expert switch); quick wins first.
+
+| # | Item | Status | Commit(s) |
+|---|---|---|---|
+| J1 | **No Corners section in Vehicle → Inputs** (the Corner page has the corner box: steers, powered, brake, links). | ⏳ | |
+| J2 | **Optimize menu beside the left panel**: its left edge follows the left panel's right edge (moves when it's resized), full height, so it never covers the sidebar. | ⏳ | |
+| J3 | **Inputs declutter**: sections closed with a one-line summary; the rarely changed values under *More…* (Vehicle: inertias, tire damping / relaxation, rolling resistance; Corner: the full X/Y/Z table, with the dimensions people know shown first); static corner weights (a result) to the results panel. | ⏳ | |
+| J4 | **Settings search** at the top of the sidebar: type a name (camber, ride height…), jump to the field on whichever page it is. | ⏳ | |
+| J5 | **Pass rules easy to find, each with an *ignore* tick** (user: often loses them; turning a few off shows what they're looking for). | ⏳ | |
+
+**Round 9 (agreed 2026-12-10, after round 8): key dimensions.** For the three kinds of user — designing a car from a few key numbers, modelling a car they have, or exploring from nothing — with varying amounts locked.
+
+| # | Item | Status |
+|---|---|---|
+| K1 | **Frame bottom, ride height, ground clearance, frame hits the ground.** Frame bottom = the lowest frame (chassis-side) mount minus an optional offset, at ride height. Ride height becomes the frame bottom above the ground (saved files converted on load so no car moves); ground clearance = the lowest of the frame bottom and the low suspension parts (says which). New test check *Frame hits the ground* (Fail by default; frame only — the parts are secondary): steady and over time, bumps, pitch / roll, crests and dips (the frame a straight rail between its front and rear bottom points, so high-centring counts). | ⏳ |
+| K2 | **Dimension variables in the optimizers**: one number moving a group of points together — frame width (upper and lower, each Known / Find / Not sure, optionally linked: same as, or offset from, the offset Known or Find; per corner, or the whole left-right distance when mirrored; rear its own unless it copies the front), track, wheelbase, ground clearance. Reported as the dimension. | ⏳ |
+| K3 | **Key dimensions page** (first tab of Vehicle's sidebar): a 2D front and side drawing (spec-sheet style) with every dimension the app knows; added ones bold in a list (Known = locked, Find it for me = free with a min–max, Not sure = estimated), the rest faint (click to add); suggestions per use case; *How to measure* per dimension; a status line (4 known · 2 to find · 5 estimated); *show in 3D*; *Find the best design* runs the optimizer. The page writes to locks / free values (no second copy). | ⏳ |
+| K4 | **Measure tool / held dimensions → Add as key dimension**, with a min–max while deciding (Find = kept within the range; it doesn't drive points). | ⏳ |
+| K5 | **Starting choice** on File → New and an empty project: Design a car (→ Key dimensions) / Model my car (→ setup wizard) / Just explore (a car profile, nothing locked). | ⏳ |
+
+**User notes for later (2026-12-10, after rounds 8–9):**
+1. Show the tires spinning.
+2. Show a tire's limits: its color graded toward red as it slips.
+3. Explain (and maybe rethink) the difference between playing a test for the first time and running it.
+4. While a test or the optimizer runs, show the tests running (even very fast) so the user sees what is happening.
+5. At what point would a neural net (with the goals / rewards already set up) find the best results faster than the current optimizers?
+6. Powertrain (gas / electric): the hp and torque curves as a real graph.
+
 **Round 7 (2026-12-10, branch `feature/optimize-menu`).** User: the optimizers have their own place now (the Optimize menu), so the Corner and Vehicle sidebars' Optimize tabs go; the run and *What matters most* go into the menu; the tire grip model and the free coordinates don't belong in it. Agreed: the menu keeps only settings that are universal and directly about optimizing (goals, load cases, limits, presets, search, the Tests optimizer's options); the Tests page keeps its own run (it uses the menu's values, and is part of what the tests are for).
 
 | # | Item | Status | Commit(s) |

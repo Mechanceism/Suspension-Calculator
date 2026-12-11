@@ -5,7 +5,7 @@ import { forceSetup, tireForcesFor, overlapNet, type CornerId, type TireCaps } f
 import { defaultDesign, type AppState } from '../src/app/store';
 import { buildVehicleProblem } from '../src/app/optimizer';
 import { TEST_PRESETS, segmentSpec, planOption, driverSpeedOf, styleOf, newSegment, type TestDesign } from '../src/app/tests';
-import { serializeProject, importProject } from '../src/app/project';
+import { serializeProject, importProject, FORMAT_VERSION } from '../src/app/project';
 
 // Round 5: driving and braking at once, by the driving style; brake-based traction control.
 const problem = (tc = false) => {
@@ -86,7 +86,7 @@ describe('the driving style in the ride', () => {
     const d = defaultDesign();
     const s0 = { ...d, brakes: { ...d.brakes, tc: true }, tests: [{ ...t, style: 'drift' as const }] };
     const file = JSON.parse(JSON.stringify(serializeProject(s0 as never, 'S')));
-    expect(file.formatVersion).toBe(53);
+    expect(file.formatVersion).toBe(FORMAT_VERSION);
     const back = importProject(file).design;
     expect(back.brakes.tc).toBe(true);
     expect(back.tests[0]!.style).toBe('drift');

@@ -9,7 +9,7 @@ import { segmentStates, type PathKind, type RoadState, type CarDims , racingLine
 import type { RoadSpec } from '../core/tests/road';
 import type { TestSegmentSpec } from '../core/tests/run';
 import type { SegmentPlan } from '../core/tests/plan';
-import { PROFILES, cloneProfile, type CheckProfile } from '../core/tests/checks';
+import { PROFILES, cloneProfile, effectiveChecks, type CheckProfile } from '../core/tests/checks';
 import type { Field } from './store';
 
 export interface TestSegment {
@@ -339,7 +339,8 @@ export function transitionGrades(test: Pick<TestDesign, 'segments'> | undefined,
 export function segmentSpec(s: TestSegment, test?: TestDesign): TestSegmentSpec {
   const tr = s.transition ? transitionGrades(test, s) : null;
   return {
-    checks: s.checks ?? test?.checks,
+    // Ignored rules count as Pass (round 8, J5).
+    checks: (s.checks ?? test?.checks) && effectiveChecks((s.checks ?? test?.checks)!),
     weight: rankWeight(s.rank, test?.segments.length ?? 1),
     name: s.name,
     distance: Math.max(s.distance.value, 0.01),

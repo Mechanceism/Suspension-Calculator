@@ -61,7 +61,7 @@ import {
 } from './store';
 
 export const FILE_FORMAT = 'suspension-calculator-project';
-export const FORMAT_VERSION = 53;
+export const FORMAT_VERSION = 54;
 export const APP_VERSION: string = pkg.version;
 
 type FieldJson = { text: string; value: number };
@@ -444,6 +444,8 @@ const MIGRATIONS: Record<number, (f: Json) => Json> = {
   51: (f) => ({ ...f, formatVersion: 52 }),
   // 52 → 53: driving styles (each test's, Auto: by its pass rules) and brake-based traction control (off).
   52: (f) => ({ ...f, formatVersion: 53 }),
+  // 53 → 54: a pass rule can be ignored for now (round 8, J5) — older files have none ignored.
+  53: (f) => ({ ...f, formatVersion: 54 }),
   39: (f) => ({ ...f, formatVersion: 40, ...(isObj(f.vehicle) && isObj(f.vehicle.fields) ? { vehicle: { ...f.vehicle, fields: { ...f.vehicle.fields, rollingResistance: { text: '0', value: 0 } } } } : {}) }),
   // 34 → 35: aero side force, roll sensitivity and balance shift off.
   34: (f) => ({ ...f, formatVersion: 35, ...(isObj(f.aero) && isObj(f.aero.fields) ? { aero: { ...f.aero, fields: { ...f.aero.fields, CsA: { text: '0', value: 0 }, sideCp: { text: '900', value: 900 }, rollSensF: { text: '0', value: 0 }, rollSensR: { text: '0', value: 0 }, yawBalance: { text: '0', value: 0 } } } } : {}) }),
@@ -460,6 +462,7 @@ function readChecks(raw: Json): CheckProfile {
       severity: CHECK_META[id].fixed ? out[id].severity : sev,
       ...(typeof c.threshold === 'number' ? { threshold: id === 'pathError' ? Math.round(laneShare(c.threshold) * 100) : c.threshold } : out[id].threshold !== undefined ? { threshold: out[id].threshold } : {}),
       ...(typeof c.threshold2 === 'number' ? { threshold2: c.threshold2 } : out[id].threshold2 !== undefined ? { threshold2: out[id].threshold2 } : {}),
+      ...(c.ignore === true && !CHECK_META[id].fixed ? { ignore: true } : {}),
     };
   }
   return out;

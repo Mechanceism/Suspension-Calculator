@@ -544,9 +544,18 @@ input[type='range']:disabled { opacity: 0.4; }
 .seg-editor { border: 1px solid var(--border); border-radius: 6px; padding: 6px; margin-top: 8px; }
 .checks-table td { padding: 1px 3px; }
 .checks-table select { font-size: 11px; }
-.checks-table tr.sev-fail td:first-child { color: #ff7b7b; }
-.checks-table tr.sev-warn td:first-child { color: #ffb703; }
-.checks-table tr.sev-pass td:first-child { color: var(--muted); }
+.checks-table tr.sev-fail td:nth-child(2) { color: #ff7b7b; }
+.checks-table tr.sev-warn td:nth-child(2) { color: #ffb703; }
+.checks-table tr.sev-pass td:nth-child(2) { color: var(--muted); }
+/* Pass rules (round 8, J5): easy to find, each rule can be ignored for now */
+.checks-table th { font-size: 10.5px; color: var(--muted); font-weight: 600; text-align: left; padding: 2px 3px; }
+.checks-table .ignore-cell { text-align: center; width: 1%; }
+.checks-table tr.ignored td:nth-child(n + 2) { opacity: 0.45; }
+.checks-table tr.ignored td:nth-child(2) { text-decoration: line-through; }
+.pass-rules { margin: 6px 0 10px; padding: 0 8px 0 10px; border-left: 3px solid var(--accent); background: rgba(91, 156, 245, 0.06); border-radius: 0 4px 4px 0; }
+.pass-rules > .section { border-top: none; }
+.rules-line { margin: 4px 0; }
+.rules-line .link-btn { color: var(--accent); }
 .finding.sev-fail { color: #ff7b7b; }
 .finding.sev-warn { color: #ffb703; }
 .test-table tr.sev-fail td { color: #ff7b7b; }

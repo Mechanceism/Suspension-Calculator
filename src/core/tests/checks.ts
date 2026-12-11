@@ -18,6 +18,8 @@ export interface CheckSetting {
   threshold?: number;
   /** Second threshold (oversteer: front reserve needed to catch the slide, %). */
   threshold2?: number;
+  /** Ignored for now (round 8, J5): counts as Pass; the severity is kept for when it's ticked back on. */
+  ignore?: boolean;
 }
 export type CheckProfile = Record<CheckId, CheckSetting>;
 
@@ -123,6 +125,27 @@ export const PROFILES: Record<BuiltinProfile, { label: string; checks: CheckProf
   drag: { label: 'Drag', checks: { ...base, wheelLift: { severity: 'pass' }, airborne: { severity: 'fail', threshold: 2 }, nearLimit: { severity: 'pass', threshold: 0 }, spin: { severity: 'fail', threshold: 6 } } },
 };
 /** A copy, with any check missing (profiles saved before it existed) taken from the default. */
+/** The rules as a run uses them: an ignored rule counts as Pass (the same object when none is ignored). */
+export function effectiveChecks(p: CheckProfile): CheckProfile {
+  if (!CHECK_IDS.some((id) => p[id]?.ignore)) return p;
+  const out = { ...p };
+  for (const id of CHECK_IDS) if (p[id]?.ignore) out[id] = { ...p[id], severity: 'pass' };
+  return out;
+}
+
+/** "12 Fail · 6 Warning · 2 ignored" (a rule set to Pass is neither). */
+export function rulesSummary(p: CheckProfile): string {
+  let fail = 0, warn = 0, ignored = 0;
+  for (const id of CHECK_IDS) {
+    const c = p[id];
+    if (!c) continue;
+    if (c.ignore) ignored++;
+    else if (c.severity === 'fail') fail++;
+    else if (c.severity === 'warn') warn++;
+  }
+  return `${fail} Fail · ${warn} Warning${ignored ? ` · ${ignored} ignored` : ''}`;
+}
+
 export const cloneProfile = (p: CheckProfile): CheckProfile => ({ ...(JSON.parse(JSON.stringify(base)) as CheckProfile), ...(JSON.parse(JSON.stringify(p)) as CheckProfile) });
 
 export interface Finding {

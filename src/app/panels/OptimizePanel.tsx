@@ -798,6 +798,8 @@ function Adjustments({ roots, all, ranges, update }: {
   for (const [root, axle] of [['FL', 'front'], ['RL', 'rear']] as const) {
     rows.push({ key: vehScalarKey(root, 'rideHeight'), label: `Ride height, ${axle}`, name: 'rideHeight', now: rideHeight.on ? rideHeight[axle].text : 'design' });
   }
+  // (Open at first when one is free; unticking the last mustn't fold it.)
+  const [startOpen] = useState(() => rows.some((x) => ranges[x.key]));
   const setBound = (key: string, which: 'lo' | 'hi', text: string) => update((r) => {
     const n = Number(text);
     return r[key] && Number.isFinite(n) ? { ...r, [key]: { ...r[key]!, [which]: { text, value: n } } } : r;
@@ -808,7 +810,7 @@ function Adjustments({ roots, all, ranges, update }: {
     return def ? { ...r, [key]: def } : r;
   });
   return (
-    <Section title="Adjustments" open={rows.some((x) => ranges[x.key])}>
+    <Section title="Adjustments" open={startOpen}>
       <p className="hint">What a mechanic sets without moving a pickup point: static camber and toe (the wheel's alignment at the design position — moving points changes how they change with travel, not these), tire pressure (gas tire model) and ride height (the spring preload). Free ones move with the points; locked ones (Locks tab) can't be freed.</p>
       <div className="jm-row">
         <button className="chip" onClick={() => update((r) => ({ ...r, ...adjustmentRanges(useApp.getState()) }))} title="Free every adjustment that isn't locked, with its default range">Free all</button>

@@ -3,6 +3,7 @@
  * track, wheelbase, ground clearance: each Known, Find (a range for the optimizer) or Not sure; the upper frame
  * width may instead follow the lower (same as, or an offset from it). Typing a value moves its points.
  */
+import { useState } from 'react';
 import type { CornerId } from '../../core/vehicle/vehicle';
 import type { KeyDim } from '../../core/optimize/keyDims';
 import { useApp } from '../store';
@@ -29,7 +30,9 @@ export function KeyDimensions({ roots }: { roots: CornerId[] }) {
   useApp((s) => s.geom); useApp((s) => s.corners); useApp((s) => s.vehicle); useApp((s) => s.rideHeight);
   const s = useApp.getState();
   const groups = roots.map((root) => ({ root, dims: dimsOf(s, root), mirror: isMirrored(s.links, root) })).filter((g) => g.dims.length);
-  const anySet = groups.some((g) => g.dims.some((d) => dimState(s, g.root, d) !== 'unsure'));
+  // Open at first when something is set; after that the user's open / closed stays (choosing Not sure for the
+  // last one mustn't fold it).
+  const [startOpen] = useState(() => groups.some((g) => g.dims.some((d) => dimState(s, g.root, d) !== 'unsure')));
 
   const row = (root: CornerId, d: KeyDim) => {
     const st = dimState(s, root, d);
@@ -82,7 +85,7 @@ export function KeyDimensions({ roots }: { roots: CornerId[] }) {
 
   if (!groups.length) return null;
   return (
-    <Section title="Key dimensions" open={anySet}>
+    <Section title="Key dimensions" open={startOpen}>
       <p className="hint">
         The numbers you design to. <b>Known</b>: the optimizer leaves it (locked). <b>Find</b>: the optimizer picks it within the range,
         moving its points together. <b>Not sure</b>: left as it is (its points free or not as they are). The upper frame width can

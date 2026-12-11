@@ -720,7 +720,12 @@ tr.clickable:hover { background: var(--panel-2); }
 .char-refs input { font-size: 11px; }
 
 /* Round 6 (H3): the Optimize menu — every optimizer setting, opened from the top bar. */
-.optimize-menu-panel { width: min(640px, 92vw); max-height: calc(100vh - 70px); display: flex; flex-direction: column; padding: 0; }
+/* Round 8 (J2): beside the left panel (its left edge follows the panel's, which can be resized), full height, so it
+   never covers the sidebar — the Locks tab's free values are edited next to it. */
+.optimize-menu-panel {
+  position: fixed; top: 46px; bottom: 8px; left: calc(var(--left-w, 330px) + 13px);
+  width: min(640px, calc(100vw - var(--left-w, 330px) - 21px)); display: flex; flex-direction: column; padding: 0;
+}
 .optimize-menu-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--border); }
 .optimize-menu-head .seg-switch { display: flex; gap: 6px; }
 .optimize-menu-body { overflow-y: auto; padding: 4px 10px 10px; }

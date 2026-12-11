@@ -194,7 +194,8 @@ export function App() {
   const [rightW, setRightW] = useState(320);
 
   return (
-    <div className="app" style={{ gridTemplateColumns: `${leftW}px 5px minmax(200px, 1fr) 5px ${rightW}px` }}>
+    // --left-w: the Optimize menu sits beside the left panel and follows its edge (round 8, J2).
+    <div className="app" style={{ gridTemplateColumns: `${leftW}px 5px minmax(200px, 1fr) 5px ${rightW}px`, ['--left-w' as string]: `${leftW}px` }}>
       <header className="topbar">
         <h1>Suspension Calculator</h1>
         <FileMenu />

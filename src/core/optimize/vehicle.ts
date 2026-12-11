@@ -27,6 +27,7 @@ import { TwistBeam } from '../suspension/twistBeam';
 import type { BrakeThermal } from '../vehicle/brakeThermal';
 import { lineThrough } from '../math/geom';
 import { frameRail, frameBottomY, type FrameRail } from '../vehicle/frame';
+import { keyDimOf, framePointsOf } from './keyDims';
 import {
   CORNER_IDS, isFront, isLeft, placement, poseFns, solveVehicle, staticCornerLoads, designGroundY, brakeOnChassis,
   type AxleShared, type BrakeMount, type CornerId, type DriveMount, type VehicleCorner, type VehicleResult, type ChassisPose, type DiffType, type VehicleInput, type DamperSpec,
@@ -272,6 +273,13 @@ export function problemAt(p: VehicleProblem, x: number[]): VehicleProblem {
       q = { ...q, designs: { ...q.designs, [v.root]: { ...d, model: { ...d.model, conditions: { ...d.model.conditions, setPressure: val } } } } };
     } else if (v.point === 'rideHeight') {
       q = { ...q, rideHeight: { ...q.rideHeight, [isFront(v.root) ? 'front' : 'rear']: val } };
+    } else if (v.point === 'dim:wheelbase' && val > 0) {
+      // Round 9, K2: the CG stays at the same share of the wheelbase (the weight split doesn't change).
+      q = { ...q, wheelbase: val, cg: { ...q.cg, z: p.wheelbase > 0 ? (q.cg.z * val) / p.wheelbase : q.cg.z } };
+    } else if (v.point === 'dim:groundClearance' && v.ref) {
+      // The lower axle's ride height, the rake kept.
+      const m = Math.min(v.ref.front, v.ref.rear);
+      q = { ...q, rideHeight: { front: val + v.ref.front - m, rear: val + v.ref.rear - m } };
     }
   });
   return q;
@@ -281,6 +289,8 @@ export function problemAt(p: VehicleProblem, x: number[]): VehicleProblem {
 export function vehicleVariableValue(p: VehicleProblem, v: VehicleVariable, designRide?: { front: number; rear: number }): number {
   if (v.point === 'tirePressure') { const m = p.designs[v.root]?.model; return m && m.kind === 'gas' ? m.conditions.setPressure : NaN; }
   if (v.point === 'rideHeight') return (isFront(v.root) ? p.rideHeight?.front ?? designRide?.front : p.rideHeight?.rear ?? designRide?.rear) ?? NaN;
+  if (v.point === 'dim:wheelbase') return p.wheelbase;
+  if (v.point === 'dim:groundClearance') return v.ref ? Math.min(v.ref.front, v.ref.rear) : NaN;
   return variableValue(p.designs[v.root]!.geometry, v);
 }
 
@@ -295,6 +305,8 @@ export function designRideHeight(p: VehicleProblem): { front: number; rear: numb
   return { front: -asm.groundY + frameBottomY(asm.frame, 'front'), rear: -asm.groundY + frameBottomY(asm.frame, 'rear') };
 }
 
+/** Each design's geometry at x (the point, camber / toe and dimension variables applied). */
+export const geometriesAt = (p: VehicleProblem, x: number[]) => geometriesFor(p, x);
 const geometriesFor = (p: VehicleProblem, x: number[]) => {
   const out: Partial<Record<CornerId, DoubleWishboneGeometry>> = {};
   for (const root of Object.keys(p.designs) as CornerId[]) {
@@ -952,26 +964,31 @@ export function packagingResiduals(p: VehicleProblem, geoms: Partial<Record<Corn
   const out: number[] = [];
   const seen = new Set<string>();
   for (const v of p.variables) {
-    const key = `${v.root}.${v.point}`;
-    if (seen.has(key) || v.point === 'wheelCenter') continue;
-    seen.add(key);
-    const g = geoms[v.root]!;
-    const pt = variablePoint(g, v.point);
-    if (!pt) continue;
-    const d = p.designs[v.root]!;
-    const c = g.wheel.center;
-    const a = g.wheel.spinAxis;
-    const al = Math.hypot(a.x, a.y, a.z) || 1;
-    const rel = { x: pt.x - c.x, y: pt.y - c.y, z: pt.z - c.z };
-    const axial = (rel.x * a.x + rel.y * a.y + rel.z * a.z) / al;
-    const radial = Math.sqrt(Math.max(0, rel.x ** 2 + rel.y ** 2 + rel.z ** 2 - axial ** 2));
-    const inAxial = d.profile.width / 2 + 10 - Math.abs(axial);
-    const inRadial = d.profile.radius + 10 - radial;
-    // Ball joints and tie-rod ends live inside the rim: only the tread band (outside the rim) is off limits.
-    const inTread = radial > d.profile.rimRadius;
-    if (inAxial > 0 && inRadial > 0 && inTread) out.push(Math.min(inAxial, inRadial));
-    const groundY = e.chars[v.root]?.contactPoint.y ?? -Infinity;
-    out.push(Math.max(0, groundY + 20 - pt.y));
+    // A dimension variable (K2): the frame points it moves.
+    const dim = keyDimOf(v.point);
+    const ids = dim ? framePointsOf(p.designs[v.root]!.geometry, dim) : [v.point];
+    for (const id of ids) {
+      const key = `${v.root}.${id}`;
+      if (seen.has(key) || id === 'wheelCenter') continue;
+      seen.add(key);
+      const g = geoms[v.root]!;
+      const pt = variablePoint(g, id);
+      if (!pt) continue;
+      const d = p.designs[v.root]!;
+      const c = g.wheel.center;
+      const a = g.wheel.spinAxis;
+      const al = Math.hypot(a.x, a.y, a.z) || 1;
+      const rel = { x: pt.x - c.x, y: pt.y - c.y, z: pt.z - c.z };
+      const axial = (rel.x * a.x + rel.y * a.y + rel.z * a.z) / al;
+      const radial = Math.sqrt(Math.max(0, rel.x ** 2 + rel.y ** 2 + rel.z ** 2 - axial ** 2));
+      const inAxial = d.profile.width / 2 + 10 - Math.abs(axial);
+      const inRadial = d.profile.radius + 10 - radial;
+      // Ball joints and tie-rod ends live inside the rim: only the tread band (outside the rim) is off limits.
+      const inTread = radial > d.profile.rimRadius;
+      if (inAxial > 0 && inRadial > 0 && inTread) out.push(Math.min(inAxial, inRadial));
+      const groundY = e.chars[v.root]?.contactPoint.y ?? -Infinity;
+      out.push(Math.max(0, groundY + 20 - pt.y));
+    }
   }
   return out;
 }

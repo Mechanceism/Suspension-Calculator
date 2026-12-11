@@ -30,10 +30,12 @@ import type { SuspensionKind, DoubleWishboneGeometry } from '../../core/suspensi
 import { lockKeys, pointAxisLocked } from '../locks';
 import { armMetrics } from '../../core/suspension/armGeometry';
 import {
-  buildProblem, buildVehicleProblem, runOptimizer, runVehicleOptimizer, vehUpdateOf, vehScalarKey, parseVehScalarKey, varKey, parseVarKey, vehVarKey, parseVehVarKey, customVarKey, parseCustomVarKey, customOfVariable,
+  buildProblem, buildVehicleProblem, runOptimizer, runVehicleOptimizer, vehUpdatesOf, vehVarLabel, vehScalarKey, parseVehScalarKey, varKey, parseVarKey, vehVarKey, parseVehVarKey, customVarKey, parseCustomVarKey, customOfVariable,
   pointKeyOf, designRoots, type RunHandle, type RunResult,
 } from '../optimizer';
 import { ValueInput } from './ValueInput';
+import { KeyDimensions } from './KeyDimensions';
+import { parseDimRangeKey, DIM_LABEL, CAR_DIMS } from '../keyDims';
 import { Section, FieldRows, fmt } from './FieldRows';
 import { useDisplay } from '../units';
 import { SearchSelect, SensitivityReport } from './SearchTools';
@@ -260,7 +262,9 @@ function RunArea({ useRun, blockers, notes, label, start, current, meta, onApply
   const stale = !!run.result && run.from !== current;
   const p = run.progress;
   const pct = (a: number, b: number) => (a > 0 ? `${fmt(100 * (1 - b / a), 1)}%` : '—');
-  const coordLabel = (v: Report['variables'][number]) => `${v.root ? `${v.root} ` : ''}${POINT_LABELS[pointKeyOf(v.point as HardpointId)]} ${AXES[v.axis]}`;
+  // (A whole-car result's other variables and key dimensions in words too.)
+  const coordLabel = (v: Report['variables'][number]) => (v.root ? vehVarLabel(v as never) : `${POINT_LABELS[pointKeyOf(v.point as HardpointId)]} ${AXES[v.axis]}`);
+  const unitOf = (v: Report['variables'][number]) => (v.point === 'staticCamber' || v.point === 'staticToe' ? '°' : v.point === 'tirePressure' ? 'kPa' : 'mm');
 
   return (
     <div className="opt-run">
@@ -306,11 +310,13 @@ function RunArea({ useRun, blockers, notes, label, start, current, meta, onApply
             <tbody>
               {run.result.variables.map((v) => (
                 <tr key={`${v.root ?? ''}.${v.point}.${v.axis}`}>
-                  <td className="nowrap"><button className="link-btn" onClick={() => highlight(pointKeyOf(v.point as HardpointId))}>{coordLabel(v)}</button></td>
-                  <td className="mono">{disp.text(fmt(v.before, 2), 'mm').text}</td>
-                  <td className="mono">{disp.text(fmt(v.after, 2), 'mm').text}</td>
+                  <td className="nowrap">{pointKeyOf(v.point as HardpointId)
+                    ? <button className="link-btn" onClick={() => highlight(pointKeyOf(v.point as HardpointId))}>{coordLabel(v)}</button>
+                    : coordLabel(v)}</td>
+                  <td className="mono">{disp.text(fmt(v.before, 2), unitOf(v)).text}</td>
+                  <td className="mono">{disp.text(fmt(v.after, 2), unitOf(v)).text}</td>
                   <td className="mono nowrap">
-                    {disp.text(fmt(v.after - v.before, 2), 'mm').text}
+                    {disp.text(fmt(v.after - v.before, 2), unitOf(v)).text}
                     {v.atLimit && <span className="warn-text" title="Stopped at its range limit: widen the range or free more coordinates for a better result"> ⚠ limit</span>}
                   </td>
                 </tr>
@@ -354,9 +360,10 @@ const holdLabel = (h: Hold & { root?: string }) => {
 };
 const MEASURE_SHORT: Record<string, string> = { distance: 'distance', dx: 'ΔX', dy: 'ΔY', dz: 'ΔZ', front: 'front-view angle', side: 'side-view angle', top: 'top-view angle', slope: 'slope' };
 
-const skippedNote = (skipped: string[], label: (k: string) => string, holds: (Hold & { root?: string })[]) => (
+const skippedNote = (skipped: string[], label: (k: string) => string, holds: (Hold & { root?: string })[], byDims: string[] = []) => (
   <>
     {skipped.length > 0 && <p className="hint">Skipped (locked): {skipped.map(label).join(', ')}</p>}
+    {byDims.length > 0 && <p className="hint">Set by a key dimension: {byDims.map(label).join(', ')}</p>}
     {holds.length > 0 && <p className="hint">Held (locked): {holds.map(holdLabel).join(', ')}</p>}
   </>
 );
@@ -368,6 +375,7 @@ const useProblemDeps = () => [
   useApp((s) => s.settings), useApp((s) => s.tire), useApp((s) => s.tireModel), useApp((s) => s.volumeChange), useApp((s) => s.spring),
   useApp((s) => s.damper), useApp((s) => s.bumpStop), useApp((s) => s.vehicle), useApp((s) => s.grip), useApp((s) => s.shared),
   useApp((s) => s.cornerLoadMode), useApp((s) => s.autoPreload), useApp((s) => s.tests), useApp((s) => s.steer), useApp((s) => s.steerCurve),
+  useApp((s) => s.frameLinks), useApp((s) => s.rideHeight),
 ];
 
 // ---------------------------------------------------------------- corner optimizer
@@ -990,6 +998,7 @@ export function VehicleFreeValues() {
         )}
       />
       <Adjustments roots={roots.map((r) => r.root)} all={all} ranges={o.ranges} update={(fn) => update((v) => ({ ...v, ranges: fn(v.ranges) }))} />
+      <KeyDimensions roots={roots.map((r) => r.root)} />
     </FreeValues>
   );
 }
@@ -1051,10 +1060,15 @@ export function VehicleOptimizeRun() {
         <RunArea
           useRun={useVehicleRun} blockers={built.blockers} meta={VEHICLE_GOAL_META} current={geometryKey}
           label="Optimize vehicle"
-          notes={skippedNote(built.skippedLocked, (k) => { const sv = parseVehScalarKey(k); if (sv) return `${sv.name === 'rideHeight' ? (sv.root === 'FL' ? 'front' : 'rear') : sv.root} ${ADJ_LABEL[sv.name].toLowerCase()}`; const v = parseVehVarKey(k)!; return `${v.root} ${POINT_LABELS[v.k]} ${AXES[v.axis]}`; }, built.problem.holds ?? [])}
+          notes={skippedNote(built.skippedLocked, (k) => {
+            const dk = parseDimRangeKey(k);
+            if (dk) return CAR_DIMS.includes(dk.dim) ? DIM_LABEL[dk.dim] : `${dk.root} ${DIM_LABEL[dk.dim]}`;
+            const sv = parseVehScalarKey(k); if (sv) return `${sv.name === 'rideHeight' ? (sv.root === 'FL' ? 'front' : 'rear') : sv.root} ${ADJ_LABEL[sv.name].toLowerCase()}`;
+            const v = parseVehVarKey(k)!; return `${v.root} ${POINT_LABELS[v.k]} ${AXES[v.axis]}`;
+          }, built.problem.holds ?? [], built.skippedDims)}
           start={(onP) => runVehicleOptimizer(built.problem, onP)}
           onApply={(r) => {
-            applyVehicleOptimized(r.variables.map((v) => vehUpdateOf(v, v.after)));
+            applyVehicleOptimized(vehUpdatesOf(built.problem, r.variables as never, r.variables.map((v) => v.after)));
             notify('Optimized geometry applied to the corner designs. Undo is in the Optimize menu (Whole car tab).');
           }}
           undo={{ available: !!vehOptUndo, run: undoVehicleOptimized }}

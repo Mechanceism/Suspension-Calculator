@@ -641,6 +641,8 @@ export interface AppState extends DesignState {
   setSharedField(axle: Axle, key: SharedFieldKey, text: string): void;
   setDropLink(axle: Axle, axis: 0 | 1 | 2, text: string): void;
   setVehicleField(key: VehicleKey, text: string): void;
+  /** Set coordinates of any design's points (one step; e.g. a key dimension's value or link). */
+  setDesignPoints(root: CornerId, updates: { key: PointKey; axis: 0 | 1 | 2; value: number }[]): void;
   toggleLock(key: string): void;
   /** Lock or unlock several keys at once (e.g. all three coordinates of a point). */
   setLocks(keys: string[], locked: boolean): void;
@@ -1286,6 +1288,11 @@ export interface DesignState {
    * design position. `offset`: how far the frame reaches below its lowest mount (mm; 0 = the mounts are its bottom).
    */
   rideHeight: { on: boolean; front: Field; rear: Field; offset: Field };
+  /**
+   * Round 9, K2: each design's upper frame width linked to its lower (keyDims.ts): the same, or an offset from it
+   * (mm, upper − lower; per corner, or left-to-right when the design is mirrored). Absent = not linked.
+   */
+  frameLinks: Partial<Record<CornerId, { kind: 'same' | 'offset'; offset: Field }>>;
   /** Brake hydraulics (off = the brakes are always strong enough). */
   brakes: BrakeSettings;
   /** Shimmy / death wobble inputs. */
@@ -1321,11 +1328,12 @@ export const workingDesign = (s: CornerDesign): CornerDesign => ({
 /** All corner designs with the working fields written back into the active corner's root. */
 /** What a vehicle-optimizer update writes: a point, or (round 5) a design's static camber / toe / tire pressure, an axle's ride height. */
 export type VehScalar = 'staticCamber' | 'staticToe' | 'tirePressure' | 'rideHeight';
-export type VehUpdateKey = PointKey | VehScalar;
+/** (Round 9, K2: 'wheelbase' — the wheelbase, the CG kept at its share of it.) */
+export type VehUpdateKey = PointKey | VehScalar | 'wheelbase';
 export const VEH_SCALARS: readonly VehScalar[] = ['staticCamber', 'staticToe', 'tirePressure', 'rideHeight'];
 export const isVehScalar = (k: string): k is VehScalar => (VEH_SCALARS as readonly string[]).includes(k);
 /** The vehicle optimizer's undo: each design's geometry and tire fields before, and the ride height. */
-export type VehOptUndo = { geoms: Partial<Record<CornerId, EditableGeometry>>; tires: Partial<Record<CornerId, Record<TireKey, Field>>>; rideHeight: DesignState['rideHeight'] };
+export type VehOptUndo = { geoms: Partial<Record<CornerId, EditableGeometry>>; tires: Partial<Record<CornerId, Record<TireKey, Field>>>; rideHeight: DesignState['rideHeight']; vehicle?: Record<VehicleKey, Field> };
 
 export function mergedCorners(s: DesignState): Record<CornerId, CornerDesign> {
   return { ...s.corners, [rootOf(s.activeCorner, s.links)]: workingDesign(s) };
@@ -1357,7 +1365,7 @@ export const pickDesign = (s: DesignState): DesignState => ({
   droop: s.droop, bump: s.bump, driver: s.driver,
   corners: s.corners, links: s.links, settings: s.settings, activeCorner: s.activeCorner,
   vehicle: s.vehicle, autoPreload: s.autoPreload, cornerLoadMode: s.cornerLoadMode, shared: s.shared, locks: s.locks, wizardLocks: s.wizardLocks, useCase: s.useCase,
-  optimizer: s.optimizer, vehicleOptimizer: s.vehicleOptimizer, grip: s.grip, tireGrip: s.tireGrip, tireFile: s.tireFile, tireFileRear: s.tireFileRear, setupStatus: s.setupStatus, aero: s.aero, powertrain: s.powertrain, rideHeight: s.rideHeight, brakes: s.brakes, shimmy: s.shimmy, tow: s.tow, dimensions: s.dimensions, tests: s.tests,
+  optimizer: s.optimizer, vehicleOptimizer: s.vehicleOptimizer, grip: s.grip, tireGrip: s.tireGrip, tireFile: s.tireFile, tireFileRear: s.tireFileRear, setupStatus: s.setupStatus, aero: s.aero, powertrain: s.powertrain, rideHeight: s.rideHeight, frameLinks: s.frameLinks, brakes: s.brakes, shimmy: s.shimmy, tow: s.tow, dimensions: s.dimensions, tests: s.tests,
 });
 
 /** The default layout (File → New). */
@@ -1445,6 +1453,7 @@ export function defaultDesign(presetId = 'C'): DesignState {
     aero: defaultAero(),
     powertrain: defaultPowertrain(),
     rideHeight: { on: false, front: field(100), rear: field(100), offset: field(0) },
+    frameLinks: {},
     brakes: defaultBrakes(),
     shimmy: defaultShimmy(),
     tow: defaultTow(),
@@ -1562,6 +1571,21 @@ export const useApp = create<AppState>((set, get) => ({
       }
     }
     set({ links, corners, locks, wizardLocks, optimizer, dimensions, ...corners[rootOf(s.activeCorner, links)] });
+  },
+  setDesignPoints: (root, updates) => {
+    if (!updates.length) return;
+    const s = get();
+    const isActive = root === rootOf(s.activeCorner, s.links);
+    const g0 = isActive ? s.geom : mergedCorners(s)[root].geom;
+    const points = { ...g0.points };
+    for (const u of updates) {
+      const triple = [...points[u.key]] as [Field, Field, Field];
+      triple[u.axis] = field(Number(u.value.toFixed(2)));
+      points[u.key] = triple;
+    }
+    const g1 = { ...g0, points };
+    if (isActive) set({ geom: g1, presetId: 'custom' });
+    else set({ corners: { ...s.corners, [root]: { ...s.corners[root], geom: g1 } }, presetId: 'custom' });
   },
   toggleLock: (key) => {
     const locks = { ...get().locks };
@@ -1752,10 +1776,10 @@ export const useApp = create<AppState>((set, get) => ({
     const s = get();
     const merged = mergedCorners(s);
     const activeRoot = rootOf(s.activeCorner, s.links);
-    const before: VehOptUndo = { geoms: {}, tires: {}, rideHeight: s.rideHeight };
+    const before: VehOptUndo = { geoms: {}, tires: {}, rideHeight: s.rideHeight, vehicle: s.vehicle };
     const corners = { ...s.corners };
     let working = s.geom, tire = s.tire, rideHeight = s.rideHeight;
-    const roots = new Set(updates.filter((u) => u.key !== 'rideHeight').map((u) => u.root));
+    const roots = new Set(updates.filter((u) => u.key !== 'rideHeight' && u.key !== 'wheelbase').map((u) => u.root));
     for (const root of roots) {
       const isActive = root === activeRoot;
       const g0 = isActive ? s.geom : merged[root].geom;
@@ -1768,7 +1792,7 @@ export const useApp = create<AppState>((set, get) => ({
       for (const u of updates.filter((x) => x.root === root)) {
         if (u.key === 'staticCamber' || u.key === 'staticToe') scalars[u.key] = field(Number(u.value.toFixed(3)), 'angle');
         else if (u.key === 'tirePressure') t1 = { ...t1, pressure: field(Number(u.value.toFixed(2)), 'pressure') };
-        else if (u.key !== 'rideHeight') {
+        else if (u.key !== 'rideHeight' && u.key !== 'wheelbase') {
           const triple = [...points[u.key]] as [Field, Field, Field];
           triple[u.axis] = field(Number(u.value.toFixed(2)));
           points[u.key] = triple;
@@ -1782,7 +1806,15 @@ export const useApp = create<AppState>((set, get) => ({
       const axle = isFront(u.root) ? 'front' : 'rear';
       rideHeight = { ...rideHeight, on: true, [axle]: field(Number(u.value.toFixed(1))) };
     }
-    set({ corners, geom: working, tire, rideHeight, presetId: 'custom', vehOptUndo: before });
+    // K2: the wheelbase, the CG at the same share of it.
+    let vehicle = s.vehicle;
+    for (const u of updates.filter((x) => x.key === 'wheelbase')) {
+      const wb = Number(u.value.toFixed(1));
+      if (!(wb > 0)) continue;
+      const share = vehicle.wheelbase.value > 0 ? wb / vehicle.wheelbase.value : 1;
+      vehicle = { ...vehicle, wheelbase: field(wb), cgZ: field(Number((vehicle.cgZ.value * share).toFixed(1))) };
+    }
+    set({ corners, geom: working, tire, rideHeight, vehicle, presetId: 'custom', vehOptUndo: before });
   },
   undoVehicleOptimized: () => {
     const s = get();
@@ -1797,7 +1829,7 @@ export const useApp = create<AppState>((set, get) => ({
       if (root === activeRoot) { working = snap.geoms[root]!; if (t) tire = t; }
       else corners[root] = { ...merged[root], geom: snap.geoms[root]!, ...(t ? { tire: t } : {}) };
     }
-    set({ corners, geom: working, tire, rideHeight: snap.rideHeight, presetId: 'custom', vehOptUndo: null });
+    set({ corners, geom: working, tire, rideHeight: snap.rideHeight, ...(snap.vehicle ? { vehicle: snap.vehicle } : {}), presetId: 'custom', vehOptUndo: null });
   },
   setCornerSetting: (id, key, value) => {
     const s = get();

@@ -20,6 +20,7 @@ import {
 activePointKeys, type ArmChoice, type SpringLayout, } from './store';
 import { componentDefs, ownersOf, POINT_LABELS } from './components';
 import type { SuspensionKind } from '../core/suspension/doubleWishbone';
+import { DIM_LABEL, type KeyDim } from '../core/optimize/keyDims';
 
 export type Locks = Record<string, true>;
 const AXES = ['x', 'y', 'z'] as const;
@@ -79,6 +80,8 @@ export function describeLock(key: string, links: CornerLinks): LockInfo {
         target: { workspace: 'corner', corner, selection: { kind: 'point', id: k } },
       };
     }
+    // Round 9, K2: a Known frame width (key dimension).
+    if (kind === 'dim') return { key, group, label: `${DIM_LABEL[parts[2] as KeyDim] ?? parts[2]} · key dimension`, target: { workspace: 'vehicle' } };
     if (kind === 'part') {
       const c = parts[2] as ComponentId;
       return { key, group, label: PART_LABELS[c] ?? c, target: { workspace: 'corner', corner, selection: { kind: 'component', id: c } } };
@@ -103,6 +106,8 @@ export function describeLock(key: string, links: CornerLinks): LockInfo {
     return { key, group, label, target: { workspace: 'corner', corner, selection: { kind: 'component', id: comp } } };
   }
   if (head === 'vehicle') {
+    // (Round 9, K2: a Known ground clearance.)
+    if (parts[1] === 'groundClearance') return { key, group: 'Vehicle', label: `${DIM_LABEL.groundClearance} · key dimension`, target: { workspace: 'vehicle' } };
     const k = parts[1] as keyof typeof VEHICLE_META;
     return { key, group: 'Vehicle', label: VEHICLE_META[k]?.label ?? k, target: { workspace: 'vehicle' } };
   }

@@ -16,6 +16,7 @@ import { patchGrip, DEFAULT_GRIP, type GripModel, type PatchGrip } from '../tire
 import { mfPeaks, DEFAULT_MF, type TireGrip } from '../tire/magicFormula';
 import { solveLoadedHeight, type TireForceModel } from '../tire/model';
 import type { TireProfile } from '../tire/geometry';
+import { dimensionMoves, geometryDimValue, keyDimOf } from './keyDims';
 import { DoubleWishbone, spinAxisFromCamberToe, type CornerState, type DoubleWishboneGeometry } from '../suspension/doubleWishbone';
 import { characteristics, deg, rad, type Characteristics } from '../suspension/characteristics';
 import { armMetrics } from '../suspension/armGeometry';
@@ -39,11 +40,13 @@ export type HardpointId =
   | `custom:${string}`
   /** Not points (axis 0): static camber and toe (deg), the tire's set pressure (kPa); the vehicle optimizer also
    * an axle's static ride height (mm; its root 'FL' = front, 'RL' = rear — round 5). */
-  | 'staticCamber' | 'staticToe' | 'tirePressure' | 'rideHeight';
+  | 'staticCamber' | 'staticToe' | 'tirePressure' | 'rideHeight'
+  /** Round 9, K2: a dimension variable (keyDims.ts): `dim:frameLower`, `dim:track`, `dim:wheelbase`… (axis 0). */
+  | `dim:${string}`;
 
 /** Variables that aren't point coordinates. */
 export const SCALAR_VARIABLES = ['staticCamber', 'staticToe', 'tirePressure', 'rideHeight'] as const;
-const isScalar = (id: string) => (SCALAR_VARIABLES as readonly string[]).includes(id);
+const isScalar = (id: string) => (SCALAR_VARIABLES as readonly string[]).includes(id) || id.startsWith('dim:');
 /** Static camber and toe of a geometry, deg (from its spin axis). */
 export const staticCamberToe = (g: DoubleWishboneGeometry) => {
   const a = g.wheel.spinAxis;
@@ -97,7 +100,15 @@ export const GOAL_META: Record<GoalKind, GoalMeta> = {
 export const GOAL_KINDS = Object.keys(GOAL_META) as GoalKind[];
 
 export interface Goal { kind: GoalKind; target: number; weight: number }
-export interface Variable { point: HardpointId; axis: 0 | 1 | 2; lo: number; hi: number }
+export interface Variable {
+  point: HardpointId; axis: 0 | 1 | 2; lo: number; hi: number;
+  /** Dimension variables (K2): frame width / track as the whole left-to-right distance (the design is mirrored). */
+  mirror?: boolean;
+  /** `dim:frameLower`: the upper frame width is linked to it, upper = lower + this offset (0 = the same). */
+  link?: number;
+  /** `dim:groundClearance`: the axles' ride heights it starts from (mm); the rake between them is kept. */
+  ref?: { front: number; rear: number };
+}
 /** Something the optimizer must keep: a locked arm dimension, or a held dimension between two points. */
 export type Hold =
   | { arm: 'uca' | 'lca'; which: 'length' | 'inclination' | 'planAngle' | 'frontViewAngle' }
@@ -176,6 +187,11 @@ export function withVariables(g: DoubleWishboneGeometry, vars: Variable[], x: nu
     if (!p) return;
     pts.set(v.point, vec3(v.axis === 0 ? x[i]! : p.x, v.axis === 1 ? x[i]! : p.y, v.axis === 2 ? x[i]! : p.z));
   });
+  // Dimension variables (K2): their x moves on top of the point variables.
+  for (const [id, dx] of dimensionMoves(g, vars, x)) {
+    const p = pts.get(id) ?? getPoint(g, id);
+    if (p) pts.set(id, vec3(p.x + dx, p.y, p.z));
+  }
   const P = (id: HardpointId) => pts.get(id) ?? getPoint(g, id)!;
   return {
     ...g,
@@ -197,7 +213,7 @@ export function withVariables(g: DoubleWishboneGeometry, vars: Variable[], x: nu
 }
 
 export const variableValue = (g: DoubleWishboneGeometry, v: Variable): number =>
-  v.point === 'staticCamber' ? staticCamberToe(g).camber : v.point === 'staticToe' ? staticCamberToe(g).toe : getPoint(g, v.point)?.[AXES[v.axis]] ?? NaN;
+  keyDimOf(v.point) ? geometryDimValue(g, keyDimOf(v.point)!, !!v.mirror) : v.point === 'staticCamber' ? staticCamberToe(g).camber : v.point === 'staticToe' ? staticCamberToe(g).toe : getPoint(g, v.point)?.[AXES[v.axis]] ?? NaN;
 
 /** A variable's value now, the tire pressure from the problem's tire. */
 const valueIn = (p: CornerProblem, v: Variable) => (v.point === 'tirePressure' ? p.tire?.pressure ?? NaN : variableValue(p.geometry, v));

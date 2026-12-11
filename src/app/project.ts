@@ -61,8 +61,10 @@ import {
   type DesignState, type CornerDesign, type Field, type CornerLinks, type CornerSettings, type SharedDesign, type Axle, centerLinkDefaults, type DamperCurveText,
 } from './store';
 
+import { KEY_DIMS } from '../core/optimize/keyDims';
+
 export const FILE_FORMAT = 'suspension-calculator-project';
-export const FORMAT_VERSION = 55;
+export const FORMAT_VERSION = 56;
 export const APP_VERSION: string = pkg.version;
 
 type FieldJson = { text: string; value: number };
@@ -139,6 +141,8 @@ export interface ProjectFile {
   aero?: { on: boolean; fields: Record<string, FieldJson>; file: AeroModel | null };
   /** Static ride height (format 48): set or not, front / rear (mm). */
   rideHeight?: { on: boolean; front: FieldJson; rear: FieldJson; offset?: FieldJson };
+  /** Format 56 (round 9, K2): each design's upper frame width linked to its lower (same / offset). */
+  frameLinks?: Record<string, { kind: 'same' | 'offset'; offset: FieldJson }>;
   /** Powertrain (format 45): none / electric / gas and its values. */
   powertrain?: { kind: 'none' | 'electric' | 'gas'; fields: Record<string, FieldJson> };
   brakes?: {
@@ -254,6 +258,7 @@ export function serializeProject(d: DesignState, name: string, include: { tests:
     aero: { on: d.aero.on, fields: mapFields(AERO_KEYS, d.aero), file: d.aero.file ? JSON.parse(JSON.stringify(d.aero.file)) as AeroModel : null },
     powertrain: { kind: d.powertrain.kind, fields: mapFields(PT_KEYS, d.powertrain) },
     rideHeight: { on: d.rideHeight.on, front: { ...d.rideHeight.front }, rear: { ...d.rideHeight.rear }, offset: { ...d.rideHeight.offset } },
+    frameLinks: Object.fromEntries(Object.entries(d.frameLinks).filter(([, l]) => l).map(([k, l]) => [k, { kind: l!.kind, offset: { ...l!.offset } }])),
     brakes: { on: d.brakes.on, ...(d.brakes.tc ? { tc: true } : {}), dualMc: d.brakes.dualMc, useBias: d.brakes.useBias, fields: mapFields(BRAKE_KEYS, d.brakes), fade: { on: d.brakes.fade, fields: mapFields(FADE_KEYS, d.brakes) },
       more: { drumF: d.brakes.drumF, drumR: d.brakes.drumR, detail: d.brakes.detail, allowDiscF: d.brakes.allowDiscF, allowDiscR: d.brakes.allowDiscR, fields: mapFields(BRAKE_MORE_KEYS, d.brakes) } },
     tow: { on: d.tow.on, fields: mapFields(TOW_KEYS, d.tow) },
@@ -450,6 +455,8 @@ const MIGRATIONS: Record<number, (f: Json) => Json> = {
   // 54 → 55: the ride height is the frame bottom's (round 9, K1), not the chassis reference's: a set one is
   // converted after reading (importProject), so no car moves; the frame offset (new) is 0.
   54: (f) => ({ ...f, formatVersion: 55 }),
+  // 55 → 56: key dimensions (round 9, K2) — upper frame width links (none) and dimension ranges (none).
+  55: (f) => ({ ...f, formatVersion: 56 }),
   39: (f) => ({ ...f, formatVersion: 40, ...(isObj(f.vehicle) && isObj(f.vehicle.fields) ? { vehicle: { ...f.vehicle, fields: { ...f.vehicle.fields, rollingResistance: { text: '0', value: 0 } } } } : {}) }),
   // 34 → 35: aero side force, roll sensitivity and balance shift off.
   34: (f) => ({ ...f, formatVersion: 35, ...(isObj(f.aero) && isObj(f.aero.fields) ? { aero: { ...f.aero, fields: { ...f.aero.fields, CsA: { text: '0', value: 0 }, sideCp: { text: '900', value: 900 }, rollSensF: { text: '0', value: 0 }, rollSensR: { text: '0', value: 0 }, yawBalance: { text: '0', value: 0 } } } } : {}) }),
@@ -623,6 +630,8 @@ function readVehicleOptimizer(raw: unknown, warnings: string[]): VehicleOptimize
     const [root, pk, ax] = k.split('.');
     // (Round 5: the adjustments' keys too — `FL.scalar.staticCamber` …; they were dropped on reading.)
     if ((CORNER_IDS as string[]).includes(root!) && pk === 'scalar') return ['staticCamber', 'staticToe', 'tirePressure', 'rideHeight'].includes(ax!);
+    // (Round 9, K2: key dimensions — `FL.dim.frameLower` …)
+    if ((CORNER_IDS as string[]).includes(root!) && pk === 'dim') return (KEY_DIMS as readonly string[]).includes(ax!);
     return (CORNER_IDS as string[]).includes(root!) && (POINT_KEYS as readonly string[]).includes(pk!) && AXIS_KEYS.includes(ax!);
   };
   const { ranges, goals } = readRangesGoals(raw, d.goals, valid, rf);
@@ -975,6 +984,14 @@ export function importProject(data: unknown): ImportResult {
       const num = (x: unknown, dflt: number) => (isObj(x) && typeof x.value === 'number' && Number.isFinite(x.value) ? { text: typeof x.text === 'string' ? x.text : String(x.value), value: x.value } : { text: String(dflt), value: dflt });
       return { on: r.on === true, front: num(r.front, 100), rear: num(r.rear, 100), offset: num(r.offset, 0) };
     })(),
+    // Upper frame width links came with format 56: older files have none, quietly.
+    frameLinks: Object.fromEntries(Object.entries(isObj(f.frameLinks) ? f.frameLinks : {})
+      .filter(([k, l]) => (CORNER_IDS as string[]).includes(k) && isObj(l) && (l.kind === 'same' || l.kind === 'offset'))
+      .map(([k, l]) => {
+        const o = (l as Json).offset;
+        const offset = isObj(o) && typeof o.value === 'number' && Number.isFinite(o.value) ? { text: typeof o.text === 'string' ? o.text : String(o.value), value: o.value } : { text: '0', value: 0 };
+        return [k, { kind: (l as Json).kind as 'same' | 'offset', offset }];
+      })),
     // The powertrain came with format 45: older files have none (only the tires limit the drive), quietly.
     powertrain: (() => {
       const a = isObj(f.powertrain) ? f.powertrain : {};

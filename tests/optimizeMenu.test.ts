@@ -1,14 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { useOptimizeMenu, openOptimizeSettings } from '../src/app/optimizeMenuStore';
-import { OptimizePanel, VehicleOptimizePanel, CornerOptimizeSettings, VehicleOptimizeSettings } from '../src/app/panels/OptimizePanel';
+import { useOptimizeMenu, openOptimizeSettings, toggleOptimizeMenu } from '../src/app/optimizeMenuStore';
+import { CornerOptimizeRun, VehicleOptimizeRun, VehicleWhatMatters, CornerOptimizeSettings, VehicleOptimizeSettings } from '../src/app/panels/OptimizePanel';
+import { VehicleSidebar } from '../src/app/panels/VehiclePanels';
 import { TestsOptimizerSettings } from '../src/app/panels/TestsPanels';
 import { OptimizeMenu, OptimizeCornerPicker } from '../src/app/panels/OptimizeMenu';
 import { useApp } from '../src/app/store';
 
-// Round 6 (H3): the optimizer settings in one place — the Optimize menu (top bar) — the pages keep their run buttons.
-const html = (c: Parameters<typeof createElement>[0], props: object = {}) => renderToStaticMarkup(createElement(c, props));
+// Round 6 (H3), round 7: the optimizers in one place — the Optimize menu (top bar): run first, then the settings.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const html = (c: (p: any) => ReturnType<typeof createElement> | null, props: object = {}) => renderToStaticMarkup(createElement(c, props));
 
 describe('the Optimize menu', () => {
   it('a page\'s "Optimizer settings…" opens it at that optimizer\'s tab', () => {
@@ -33,12 +35,33 @@ describe('the Optimize menu', () => {
     // Left and right share a design by default: said so.
     if (useApp.getState().links.frontPair) expect(h).toContain('share one design');
   });
-  it('the pages: a summary, the way to the settings and the run — not the settings themselves', () => {
-    for (const page of [OptimizePanel, VehicleOptimizePanel]) {
-      const h = html(page);
-      expect(h).toContain('Optimizer settings…');
+  it('each tab runs its optimizer: the run, its result and Apply / Undo are in the menu, not the sidebars', () => {
+    for (const run of [CornerOptimizeRun, VehicleOptimizeRun]) {
+      const h = html(run);
       expect(h).toContain('Run');
-      for (const s of ['Load cases', 'Free coordinates (', 'Limits (', 'Pick coordinates']) expect(h).not.toContain(s);
+      expect(h).toContain('Goals:');
+      for (const s of ['Load cases', 'Free coordinates (', 'Limits (', 'Pick coordinates', 'Optimizer settings…']) expect(h).not.toContain(s);
+    }
+    expect(html(VehicleWhatMatters)).toContain('What matters most');
+    // The Vehicle sidebar: Inputs and Locks only (the Corner sidebar likewise: Inspector, Inputs, Locks).
+    const side = html(VehicleSidebar, { model: null });
+    expect(side).toContain('>Locks');
+    expect(side).not.toContain('>Optimize<');
+  });
+  it("its button opens it at the page's tab, and keeps a tab picked by hand until the page changes", () => {
+    useOptimizeMenu.setState({ open: false, tab: 'vehicle', from: undefined });
+    toggleOptimizeMenu('corner');
+    expect(useOptimizeMenu.getState()).toMatchObject({ open: true, tab: 'corner' });
+    useOptimizeMenu.setState({ tab: 'vehicle' }); // picked by hand
+    toggleOptimizeMenu('corner');
+    expect(useOptimizeMenu.getState().open).toBe(false);
+    toggleOptimizeMenu('corner');
+    expect(useOptimizeMenu.getState()).toMatchObject({ open: true, tab: 'vehicle' });
+    toggleOptimizeMenu('corner');
+    for (const [w, tab] of [['vehicle', 'vehicle'], ['tests', 'vehicle'], ['corner', 'corner']] as const) {
+      toggleOptimizeMenu(w);
+      expect(useOptimizeMenu.getState()).toMatchObject({ open: true, tab });
+      toggleOptimizeMenu(w);
     }
   });
 });

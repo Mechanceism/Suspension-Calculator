@@ -17,7 +17,6 @@ import { useRun } from './TestsPanels';
 import { useConversion, toDisplay, fromDisplay, useDisplay } from '../units';
 import type { GripSummary, SlipState } from '../../core/vehicle/vehicle';
 import { LocksPanel } from './LocksPanel';
-import { VehicleOptimizePanel } from './OptimizePanel';
 import { CORNER_IDS, type CornerId } from '../../core/vehicle/vehicle';
 import { deg } from '../../core/suspension/characteristics';
 import { isOneAxle, SUSPENSION_LABELS } from '../../core/suspension/doubleWishbone';
@@ -147,10 +146,9 @@ export function CornerSetup({ compact = false }: { compact?: boolean }) {
 const VEHICLE_TABS = [
   { id: 'inputs', label: 'Inputs' },
   { id: 'locks', label: 'Locks' },
-  { id: 'optimize', label: 'Optimize' },
 ] as const;
 
-/** Vehicle workspace sidebar: inputs, locks, and the whole-vehicle optimizer. */
+/** Vehicle workspace sidebar: inputs and locks (the whole-vehicle optimizer: the Optimize menu). */
 export function VehicleSidebar({ model }: { model: VehicleModel | null }) {
   const tab = useApp((s) => s.vehicleTab);
   const set = useApp((s) => s.set);
@@ -167,7 +165,6 @@ export function VehicleSidebar({ model }: { model: VehicleModel | null }) {
       <div className="tab-body">
         {tab === 'inputs' && <VehicleInputs model={model} />}
         {tab === 'locks' && <LocksPanel />}
-        {tab === 'optimize' && <VehicleOptimizePanel />}
       </div>
     </>
   );

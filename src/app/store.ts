@@ -578,9 +578,9 @@ export interface AppState extends DesignState {
   steer: Record<SteerKey, Field>;
 
   selection: Selection;
-  leftTab: 'inspector' | 'browser' | 'table' | 'locks' | 'optimize';
+  leftTab: 'inspector' | 'browser' | 'table' | 'locks';
   /** Vehicle workspace sidebar tab. */
-  vehicleTab: 'inputs' | 'locks' | 'optimize';
+  vehicleTab: 'inputs' | 'locks';
   /** Road under the Vehicle view: grade (%, + uphill), bank (deg, + left side lower), bumps per wheel (mm). */
   roadGrade: number;
   /** Tests workspace: the test being edited, and the selected result state (segment, sample). */

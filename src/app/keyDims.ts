@@ -110,3 +110,103 @@ export function linkedUpper(s: AppState, root: CornerId, link: FrameLink) {
 
 /** Does this design's upper frame group exist (a link can be set)? */
 export const canLink = (s: AppState, root: CornerId) => { const f = frameGroups(toGeometry(mergedCorners(s)[root].geom)); return !!(f.lower && f.upper); };
+
+/** Round 9, K3: how to measure each dimension on a real car (the Key dimensions page). */
+export const DIM_MEASURE: Record<KeyDim, string> = {
+  frameLower: 'Car on level ground. Find the lower arm’s inner pivots (its front and rear bushes) on both sides. Drop a plumb line from the middle of each bush onto masking tape on the floor and mark it; the width is the distance across the car between the two sides’ marks (take the front and rear bushes’ average). For one corner on its own, measure from the car’s centerline instead.',
+  frameUpper: 'As the lower, at the upper arm’s inner pivots. On a strut (MacPherson) or where there is no upper arm, measure across the car between the strut top mounts’ centers (or the spring tops).',
+  frameOffset: 'The upper frame width minus the lower (negative when the upper pivots sit closer together).',
+  track: 'Wheels straight, car on level ground. Drop a plumb line from each hub’s center (or mark each tire tread’s center line on the floor) and measure across the axle between them. Tread center to tread center and hub to hub agree within a few mm unless there is a lot of camber.',
+  wheelbase: 'Wheels straight. Drop a plumb line from the front and rear hub centers on one side, mark the floor, and measure between the marks. Do both sides and take the average (they often differ by a few mm).',
+  groundClearance: 'Car at rest on level ground, loaded as it usually is (driver aboard, or the same weight). Measure from the ground up to the frame’s lowest point near the lower axle. The app keeps the difference between the front and rear ride heights (the rake) as it is.',
+};
+
+export interface DimItem { root: CornerId; d: KeyDim; key: string }
+
+/** Every key dimension the car offers: each design's own (frame widths, track), then the whole car's. */
+export function allDims(s: AppState): DimItem[] {
+  const roots = CORNER_IDS.filter((id) => rootOf(id, s.links) === id);
+  return roots.flatMap((root) => dimsOf(s, root).map((d) => ({ root, d, key: dimRangeKey(root, d) })));
+}
+
+/** Added to the page: listed by the user, or Known / Find / linked (those are set, so they count anyway). */
+export const isAdded = (s: AppState, root: CornerId, d: KeyDim) =>
+  s.keyDims.includes(dimRangeKey(root, d)) || dimState(s, root, d) !== 'unsure';
+
+/** The page's status line counts: known, to find, estimated (added but Not sure), linked, not added. */
+export function dimCounts(s: AppState) {
+  const n = { known: 0, find: 0, estimated: 0, linked: 0, notAdded: 0 };
+  for (const { root, d } of allDims(s)) {
+    const st = dimState(s, root, d);
+    if (st === 'known') n.known++;
+    else if (st === 'find') n.find++;
+    else if (st === 'linked') n.linked++;
+    else if (isAdded(s, root, d)) n.estimated++;
+    else n.notAdded++;
+  }
+  return n;
+}
+
+/** A suggested state for a dimension under a use case, and why. */
+export interface DimSuggestion { d: KeyDim; state: 'known' | 'find'; why: string }
+type UC = 'track' | 'road' | 'offroad' | 'drift' | 'towing' | 'drag';
+const FRAME_FIND: DimSuggestion[] = [
+  { d: 'frameLower', state: 'find', why: 'the arm lengths set the camber gain and roll center: let the optimizer place them' },
+  { d: 'frameUpper', state: 'find', why: 'with the lower, sets the camber curve' },
+];
+/** Round 9, K3: which dimensions to add for each use case (and the default, none chosen). */
+export const USE_CASE_DIMS: Record<UC | 'none', DimSuggestion[]> = {
+  none: [
+    { d: 'wheelbase', state: 'known', why: 'usually fixed by the chassis or the rules' },
+    { d: 'track', state: 'known', why: 'usually fixed by the chassis, the rules or the width you can have' },
+    ...FRAME_FIND,
+  ],
+  track: [
+    { d: 'track', state: 'known', why: 'set by the class rules or the widest you can run' },
+    { d: 'wheelbase', state: 'known', why: 'set by the chassis or the rules' },
+    { d: 'groundClearance', state: 'find', why: 'as low as the course allows lowers the CG; the optimizer trades it against travel' },
+    ...FRAME_FIND,
+  ],
+  road: [
+    { d: 'wheelbase', state: 'known', why: 'set by the body and cabin' },
+    { d: 'track', state: 'known', why: 'set by the body width' },
+    { d: 'groundClearance', state: 'known', why: 'speed bumps, driveways and snow: pick it and keep it' },
+    ...FRAME_FIND,
+  ],
+  offroad: [
+    { d: 'groundClearance', state: 'known', why: 'the obstacles you need to clear' },
+    { d: 'wheelbase', state: 'known', why: 'short for tight trails and breakover, long for stability' },
+    { d: 'track', state: 'find', why: 'wider is steadier on slopes, narrower fits the trail: let the optimizer weigh it' },
+    ...FRAME_FIND,
+  ],
+  drift: [
+    { d: 'track', state: 'known', why: 'set by the body and the wheels you run' },
+    { d: 'wheelbase', state: 'known', why: 'set by the chassis' },
+    { d: 'groundClearance', state: 'find', why: 'lower helps the transitions; the optimizer keeps enough travel' },
+    ...FRAME_FIND,
+  ],
+  towing: [
+    { d: 'wheelbase', state: 'known', why: 'set by the chassis; longer tows steadier' },
+    { d: 'track', state: 'known', why: 'set by the body width' },
+    { d: 'groundClearance', state: 'known', why: 'the hitch height and loaded sag decide it' },
+    ...FRAME_FIND,
+  ],
+  drag: [
+    { d: 'wheelbase', state: 'known', why: 'set by the chassis or the class' },
+    { d: 'track', state: 'known', why: 'set by the body and the tires' },
+    { d: 'groundClearance', state: 'find', why: 'the launch squat and weight transfer depend on it' },
+    ...FRAME_FIND,
+  ],
+};
+
+/** The points a frame width is measured at (their mean is the width; empty for the other dimensions). */
+export function framePointKeys(s: AppState, root: CornerId, d: KeyDim): PointKey[] {
+  if (d !== 'frameLower' && d !== 'frameUpper') return [];
+  const f = frameGroups(toGeometry(mergedCorners(s)[root].geom));
+  return (d === 'frameLower' ? f.lower : f.upper)?.points.map((id) => KEY_OF[id]).filter((k): k is PointKey => !!k) ?? [];
+}
+
+/** Short names for the drawing. */
+export const DIM_SHORT: Record<KeyDim, string> = {
+  frameLower: 'Lower frame', frameUpper: 'Upper frame', frameOffset: 'Offset', track: 'Track', wheelbase: 'Wheelbase', groundClearance: 'Clearance',
+};

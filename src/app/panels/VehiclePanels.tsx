@@ -1,4 +1,5 @@
 import { usePlayLoop } from '../playLoop';
+import { KeyDimensionsPage } from './KeyDimensionsPage';
 import { vehicleResultRows } from '../resultRows';
 import { steeringWheelAngle, inputForWheelAngle } from '../../core/tests/steer';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -146,11 +147,12 @@ export function CornerSetup({ compact = false }: { compact?: boolean }) {
 }
 
 const VEHICLE_TABS = [
+  { id: 'keydims', label: 'Key dimensions' },
   { id: 'inputs', label: 'Inputs' },
   { id: 'locks', label: 'Locks' },
 ] as const;
 
-/** Vehicle workspace sidebar: inputs, and locks with what the optimizer may move (the optimizer itself: the Optimize menu). */
+/** Vehicle workspace sidebar: key dimensions (round 9, K3), inputs, and locks with what the optimizer may move (the optimizer itself: the Optimize menu). */
 export function VehicleSidebar({ model }: { model: VehicleModel | null }) {
   const tab = useApp((s) => s.vehicleTab);
   const set = useApp((s) => s.set);
@@ -165,6 +167,7 @@ export function VehicleSidebar({ model }: { model: VehicleModel | null }) {
         ))}
       </nav>
       <div className="tab-body">
+        {tab === 'keydims' && <KeyDimensionsPage model={model} />}
         {tab === 'inputs' && <VehicleInputs model={model} />}
         {tab === 'locks' && <><LocksPanel /><VehicleFreeValues /></>}
       </div>

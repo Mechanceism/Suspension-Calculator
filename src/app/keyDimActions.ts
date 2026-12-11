@@ -8,6 +8,7 @@ import type { KeyDim } from '../core/optimize/keyDims';
 import { useApp, type Field } from './store';
 import { buildVehicleProblem } from './optimizer';
 import {
+  USE_CASE_DIMS, allDims, dimState,
   dimDefaultRange, dimRangeKey, dimSetMoves, dimStatePatch, dimValueNow, linkOffset, linkedUpper, rideNow, type FrameLink,
 } from './keyDims';
 
@@ -34,6 +35,7 @@ function applyLink(root: CornerId) {
 
 /** Choose a dimension's state; for the upper frame width also same as / offset from the lower. */
 export function chooseDim(root: CornerId, d: KeyDim, choice: DimChoice) {
+  if (choice !== 'unsure') addDim(root, d); // (set: it stays listed on the Key dimensions page)
   let s = useApp.getState();
   if (d === 'frameUpper') {
     const offsetKey = dimRangeKey(root, 'frameOffset');
@@ -120,4 +122,42 @@ export function setDimBound(key: string, which: 'lo' | 'hi', text: string) {
   const r = s.vehicleOptimizer.ranges[key];
   if (!r || !Number.isFinite(n)) return;
   useApp.setState({ vehicleOptimizer: { ...s.vehicleOptimizer, ranges: { ...s.vehicleOptimizer.ranges, [key]: { ...r, [which]: { text, value: n } } } } });
+}
+
+/** Round 9, K3: add a dimension to the Key dimensions page (Not sure until chosen). */
+export function addDim(root: CornerId, d: KeyDim) {
+  const s = useApp.getState();
+  const key = dimRangeKey(root, d);
+  if (!s.keyDims.includes(key)) useApp.setState({ keyDims: [...s.keyDims, key] });
+}
+
+/** Take a dimension off the page: it goes back to Not sure (unlocked, its range and any link dropped). */
+export function removeDim(root: CornerId, d: KeyDim) {
+  chooseDim(root, d, 'unsure');
+  const s = useApp.getState();
+  const key = dimRangeKey(root, d);
+  useApp.setState({ keyDims: s.keyDims.filter((k) => k !== key), ...(s.keyDimShown === key ? { keyDimShown: null } : {}) });
+}
+
+/** Draw a key dimension in the Vehicle view (again: hide it). */
+export function showDim(key: string | null) {
+  const s = useApp.getState();
+  useApp.setState({ keyDimShown: key && s.keyDimShown !== key ? key : null });
+}
+
+/**
+ * Apply a use case's suggestions to every design that offers them: each suggested dimension added and set Known
+ * or Find (Find with its default range). Returns how many changed.
+ */
+export function applySuggestions(id: keyof typeof USE_CASE_DIMS): number {
+  let n = 0;
+  for (const sg of USE_CASE_DIMS[id]) {
+    for (const it of allDims(useApp.getState()).filter((x) => x.d === sg.d)) {
+      const st = dimState(useApp.getState(), it.root, it.d);
+      if (st === sg.state || st === 'linked') continue;
+      chooseDim(it.root, it.d, sg.state);
+      n++;
+    }
+  }
+  return n;
 }

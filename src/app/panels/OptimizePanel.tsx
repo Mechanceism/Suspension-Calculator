@@ -40,6 +40,7 @@ import { Section, FieldRows, fmt } from './FieldRows';
 import { useDisplay } from '../units';
 import { SearchSelect, SensitivityReport } from './SearchTools';
 import { switchWorkspace } from '../viewport/SafeHtml';
+import { openOptimizeSettings } from '../optimizeMenuStore';
 
 const FREE_VALUES_ID = 'free-values';
 /** Go to a page's Locks tab, scrolled to its free values (from the Optimize menu, which stays open). */
@@ -229,12 +230,20 @@ interface RunState {
   from: unknown;
   error: string | null;
   handle: RunHandle<Report> | null;
+  /** Round 9, K3: a run asked for from elsewhere (Key dimensions → Find the best design): the run area starts it. */
+  startRequested?: boolean;
 }
 type RunStore = UseBoundStore<StoreApi<RunState>>;
 const makeRunStore = (): RunStore => create<RunState>(() => ({ running: false, progress: null, result: null, from: null, error: null, handle: null }));
 /** Run state lives outside the components so switching tabs doesn't lose a run. */
 export const useCornerRun = makeRunStore();
 export const useVehicleRun = makeRunStore();
+
+/** Round 9, K3: run the vehicle optimizer from another page — the Optimize menu opens at Whole car and starts it there. */
+export function requestVehicleRun() {
+  useVehicleRun.setState({ startRequested: true });
+  openOptimizeSettings('vehicle');
+}
 
 function RunArea({ useRun, blockers, notes, label, start, current, meta, onApply, undo, preview }: {
   useRun: RunStore;
@@ -259,6 +268,12 @@ function RunArea({ useRun, blockers, notes, label, start, current, meta, onApply
       .then(({ result }) => useRun.setState({ running: false, result, handle: null }))
       .catch((e: unknown) => useRun.setState({ running: false, error: e instanceof Error ? e.message : String(e), handle: null }));
   };
+  useEffect(() => {
+    if (!run.startRequested) return;
+    useRun.setState({ startRequested: false });
+    if (!run.running && !blockers.length) go();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [run.startRequested]);
   const stale = !!run.result && run.from !== current;
   const p = run.progress;
   const pct = (a: number, b: number) => (a > 0 ? `${fmt(100 * (1 - b / a), 1)}%` : '—');

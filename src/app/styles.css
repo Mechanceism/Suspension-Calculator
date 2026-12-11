@@ -772,3 +772,49 @@ tr.clickable:hover { background: var(--panel-2); }
 .corner-picker button.linked { border-style: dashed; }
 .opt-summary { margin: 4px 0 8px; }
 .opt-summary p { margin: 0 0 6px; }
+
+/* Round 9, K3: the Key dimensions page (Vehicle sidebar). */
+.kd-status { margin: 0 0 6px; font-size: 13px; }
+.kd-c-find { color: var(--accent); }
+.kd-c-est { color: var(--warn); }
+.kd-drawing { display: block; width: 100%; height: auto; margin: 6px 0 0; }
+.kd-drawing .kd-view { fill: var(--muted); font-size: 10px; }
+.kd-drawing .kd-body { fill: var(--panel-2); stroke: var(--border); }
+.kd-drawing .kd-tire { fill: #15181d; stroke: var(--muted); stroke-width: 1; }
+.kd-drawing .kd-arm { stroke: var(--muted); stroke-width: 1.5; }
+.kd-drawing .kd-pivot { fill: var(--muted); }
+.kd-drawing .kd-ground { stroke: var(--muted); stroke-width: 1; }
+.kd-drawing .kd-ext { stroke: var(--muted); stroke-width: 0.6; stroke-dasharray: 2 2; opacity: 0.6; }
+.kd-dim { cursor: pointer; color: var(--muted); opacity: 0.5; }
+.kd-dim line { stroke: currentColor; stroke-width: 1; }
+.kd-dim text { fill: currentColor; font-size: 10px; }
+.kd-dim .kd-hit { stroke: transparent; stroke-width: 12; }
+.kd-dim:hover { opacity: 0.9; }
+.kd-dim.known, .kd-dim.find, .kd-dim.est, .kd-dim.linked { opacity: 1; font-weight: 700; }
+.kd-dim.known { color: var(--text); }
+.kd-dim.find { color: var(--accent); }
+.kd-dim.est { color: var(--warn); }
+.kd-dim.linked { color: var(--text); font-style: italic; }
+.kd-dim.shown line { stroke-width: 2.2; }
+.kd-dim.shown text { text-decoration: underline; }
+span.kd-dim { cursor: default; }
+.kd-legend { margin: 2px 0 8px; color: var(--muted); }
+.kd-item { border: 1px solid var(--border); border-left-width: 3px; border-radius: 4px; padding: 6px 8px; margin: 6px 0; }
+.kd-item.known { border-left-color: var(--text); }
+.kd-item.find { border-left-color: var(--accent); }
+.kd-item.est { border-left-color: var(--warn); }
+.kd-item.linked { border-left-color: var(--muted); }
+.kd-item.shown { background: var(--panel-2); border-color: var(--ok); }
+.kd-line { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin: 2px 0; }
+.kd-name { font-weight: 700; flex: 1; }
+.kd-actions { display: flex; gap: 12px; margin-top: 4px; font-size: 12px; }
+.kd-actions .link-btn { color: var(--accent); }
+.kd-measure { margin: 4px 0 0; }
+.kd-add-list { display: flex; flex-wrap: wrap; gap: 4px; }
+.kd-add { opacity: 0.6; }
+.kd-add:hover { opacity: 1; }
+.kd-suggest { margin: 6px 0; padding-left: 18px; }
+.kd-suggest li { margin: 3px 0; }
+.kd-suggest li.done { opacity: 0.55; }
+.kd-suggest li.done::marker { content: '✓ '; }
+.kd-3d-label { border-color: #4cc38a; }

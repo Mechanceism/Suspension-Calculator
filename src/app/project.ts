@@ -64,7 +64,7 @@ import {
 import { KEY_DIMS } from '../core/optimize/keyDims';
 
 export const FILE_FORMAT = 'suspension-calculator-project';
-export const FORMAT_VERSION = 56;
+export const FORMAT_VERSION = 57;
 export const APP_VERSION: string = pkg.version;
 
 type FieldJson = { text: string; value: number };
@@ -143,6 +143,8 @@ export interface ProjectFile {
   rideHeight?: { on: boolean; front: FieldJson; rear: FieldJson; offset?: FieldJson };
   /** Format 56 (round 9, K2): each design's upper frame width linked to its lower (same / offset). */
   frameLinks?: Record<string, { kind: 'same' | 'offset'; offset: FieldJson }>;
+  /** Format 57 (round 9, K3): the key dimensions added on the Key dimensions page (range keys). */
+  keyDims?: string[];
   /** Powertrain (format 45): none / electric / gas and its values. */
   powertrain?: { kind: 'none' | 'electric' | 'gas'; fields: Record<string, FieldJson> };
   brakes?: {
@@ -259,6 +261,7 @@ export function serializeProject(d: DesignState, name: string, include: { tests:
     powertrain: { kind: d.powertrain.kind, fields: mapFields(PT_KEYS, d.powertrain) },
     rideHeight: { on: d.rideHeight.on, front: { ...d.rideHeight.front }, rear: { ...d.rideHeight.rear }, offset: { ...d.rideHeight.offset } },
     frameLinks: Object.fromEntries(Object.entries(d.frameLinks).filter(([, l]) => l).map(([k, l]) => [k, { kind: l!.kind, offset: { ...l!.offset } }])),
+    keyDims: [...d.keyDims],
     brakes: { on: d.brakes.on, ...(d.brakes.tc ? { tc: true } : {}), dualMc: d.brakes.dualMc, useBias: d.brakes.useBias, fields: mapFields(BRAKE_KEYS, d.brakes), fade: { on: d.brakes.fade, fields: mapFields(FADE_KEYS, d.brakes) },
       more: { drumF: d.brakes.drumF, drumR: d.brakes.drumR, detail: d.brakes.detail, allowDiscF: d.brakes.allowDiscF, allowDiscR: d.brakes.allowDiscR, fields: mapFields(BRAKE_MORE_KEYS, d.brakes) } },
     tow: { on: d.tow.on, fields: mapFields(TOW_KEYS, d.tow) },
@@ -457,6 +460,7 @@ const MIGRATIONS: Record<number, (f: Json) => Json> = {
   54: (f) => ({ ...f, formatVersion: 55 }),
   // 55 → 56: key dimensions (round 9, K2) — upper frame width links (none) and dimension ranges (none).
   55: (f) => ({ ...f, formatVersion: 56 }),
+  56: (f) => ({ ...f, formatVersion: 57 }),
   39: (f) => ({ ...f, formatVersion: 40, ...(isObj(f.vehicle) && isObj(f.vehicle.fields) ? { vehicle: { ...f.vehicle, fields: { ...f.vehicle.fields, rollingResistance: { text: '0', value: 0 } } } } : {}) }),
   // 34 → 35: aero side force, roll sensitivity and balance shift off.
   34: (f) => ({ ...f, formatVersion: 35, ...(isObj(f.aero) && isObj(f.aero.fields) ? { aero: { ...f.aero, fields: { ...f.aero.fields, CsA: { text: '0', value: 0 }, sideCp: { text: '900', value: 900 }, rollSensF: { text: '0', value: 0 }, rollSensR: { text: '0', value: 0 }, yawBalance: { text: '0', value: 0 } } } } : {}) }),
@@ -992,6 +996,11 @@ export function importProject(data: unknown): ImportResult {
         const offset = isObj(o) && typeof o.value === 'number' && Number.isFinite(o.value) ? { text: typeof o.text === 'string' ? o.text : String(o.value), value: o.value } : { text: '0', value: 0 };
         return [k, { kind: (l as Json).kind as 'same' | 'offset', offset }];
       })),
+    // Added key dimensions came with format 57: older files list none (Known / Find ones still show as added).
+    keyDims: (Array.isArray(f.keyDims) ? f.keyDims : []).filter((k): k is string => typeof k === 'string' && (() => {
+      const [root, mid, d] = k.split('.');
+      return (CORNER_IDS as string[]).includes(root!) && mid === 'dim' && (KEY_DIMS as readonly string[]).includes(d ?? '');
+    })()),
     // The powertrain came with format 45: older files have none (only the tires limit the drive), quietly.
     powertrain: (() => {
       const a = isObj(f.powertrain) ? f.powertrain : {};

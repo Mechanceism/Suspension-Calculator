@@ -580,7 +580,9 @@ export interface AppState extends DesignState {
   selection: Selection;
   leftTab: 'inspector' | 'browser' | 'table' | 'locks';
   /** Vehicle workspace sidebar tab. */
-  vehicleTab: 'inputs' | 'locks';
+  vehicleTab: 'keydims' | 'inputs' | 'locks';
+  /** Round 9, K3: the key dimension drawn in the Vehicle view (its range key; null: none). */
+  keyDimShown: string | null;
   /** Road under the Vehicle view: grade (%, + uphill), bank (deg, + left side lower), bumps per wheel (mm). */
   roadGrade: number;
   /** Tests workspace: the test being edited, and the selected result state (segment, sample). */
@@ -1293,6 +1295,12 @@ export interface DesignState {
    * (mm, upper − lower; per corner, or left-to-right when the design is mirrored). Absent = not linked.
    */
   frameLinks: Partial<Record<CornerId, { kind: 'same' | 'offset'; offset: Field }>>;
+  /**
+   * Round 9, K3: the key dimensions added on the Key dimensions page (their range keys, `FL.dim.track`), so a Not
+   * sure one stays listed. A Known or Find one counts as added anyway; its value and state live in the locks and
+   * the free ranges, not here.
+   */
+  keyDims: string[];
   /** Brake hydraulics (off = the brakes are always strong enough). */
   brakes: BrakeSettings;
   /** Shimmy / death wobble inputs. */
@@ -1365,7 +1373,7 @@ export const pickDesign = (s: DesignState): DesignState => ({
   droop: s.droop, bump: s.bump, driver: s.driver,
   corners: s.corners, links: s.links, settings: s.settings, activeCorner: s.activeCorner,
   vehicle: s.vehicle, autoPreload: s.autoPreload, cornerLoadMode: s.cornerLoadMode, shared: s.shared, locks: s.locks, wizardLocks: s.wizardLocks, useCase: s.useCase,
-  optimizer: s.optimizer, vehicleOptimizer: s.vehicleOptimizer, grip: s.grip, tireGrip: s.tireGrip, tireFile: s.tireFile, tireFileRear: s.tireFileRear, setupStatus: s.setupStatus, aero: s.aero, powertrain: s.powertrain, rideHeight: s.rideHeight, frameLinks: s.frameLinks, brakes: s.brakes, shimmy: s.shimmy, tow: s.tow, dimensions: s.dimensions, tests: s.tests,
+  optimizer: s.optimizer, vehicleOptimizer: s.vehicleOptimizer, grip: s.grip, tireGrip: s.tireGrip, tireFile: s.tireFile, tireFileRear: s.tireFileRear, setupStatus: s.setupStatus, aero: s.aero, powertrain: s.powertrain, rideHeight: s.rideHeight, frameLinks: s.frameLinks, keyDims: s.keyDims, brakes: s.brakes, shimmy: s.shimmy, tow: s.tow, dimensions: s.dimensions, tests: s.tests,
 });
 
 /** The default layout (File → New). */
@@ -1454,6 +1462,7 @@ export function defaultDesign(presetId = 'C'): DesignState {
     powertrain: defaultPowertrain(),
     rideHeight: { on: false, front: field(100), rear: field(100), offset: field(0) },
     frameLinks: {},
+    keyDims: [],
     brakes: defaultBrakes(),
     shimmy: defaultShimmy(),
     tow: defaultTow(),
@@ -1872,6 +1881,7 @@ export const useApp = create<AppState>((set, get) => ({
   selection: null,
   leftTab: 'inspector',
   vehicleTab: 'inputs',
+  keyDimShown: null,
   roadGrade: 0,
   activeTestId: null,
   testView: null,

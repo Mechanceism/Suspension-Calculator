@@ -37,6 +37,16 @@ import { ValueInput } from './ValueInput';
 import { Section, FieldRows, fmt } from './FieldRows';
 import { useDisplay } from '../units';
 import { SearchSelect, SensitivityReport } from './SearchTools';
+import { switchWorkspace } from '../viewport/SafeHtml';
+
+const FREE_VALUES_ID = 'free-values';
+/** Go to a page's Locks tab, scrolled to its free values (from the Optimize menu, which stays open). */
+export function goToFreeValues(workspace: 'corner' | 'vehicle'): void {
+  switchWorkspace(workspace);
+  const st = useApp.getState();
+  if (workspace === 'corner') st.set('leftTab', 'locks'); else st.set('vehicleTab', 'locks');
+  setTimeout(() => document.getElementById(FREE_VALUES_ID)?.scrollIntoView({ block: 'start', behavior: 'smooth' }), 50);
+}
 import { Local, Val } from './UnitText';
 
 const AXES = ['X', 'Y', 'Z'] as const;
@@ -141,7 +151,7 @@ function RangeTable({ entries, onRange, onRemove }: {
   onRemove: (key: string) => void;
 }) {
   const disp = useDisplay();
-  if (!entries.length) return <p className="muted">No free coordinates yet: pick some above or use a preset.</p>;
+  if (!entries.length) return <p className="muted">No free coordinates yet: pick some above, or use a preset (Optimize menu).</p>;
   return (
     <table className="opt-table">
       <thead><tr><th>Coordinate</th><th>Now</th><th>Min</th><th>Max</th><th /></tr></thead>
@@ -444,10 +454,6 @@ function LengthRanges({ setup, update }: { setup: OptimizerSetup; update: (fn: (
 export function CornerOptimizeSettings() {
   const setup = useSetup();
   const update = useApp((s) => s.updateOptimizer);
-  const geom = useApp((s) => s.geom);
-  const tirePr = useApp((s) => s.tire.pressure.value);
-  const gas = useApp((s) => s.tireModel === 'gas');
-  const locks = useApp((s) => s.locks);
   const droop = useApp((s) => s.droop);
   const bump = useApp((s) => s.bump);
   const interacting = useApp((s) => s.interacting);
@@ -469,36 +475,6 @@ export function CornerOptimizeSettings() {
 
   const setField = (k: 'rollAngle' | 'rackCheck' | 'keepClose' | 'rollLoadFactor', q: Quantity, text: string) =>
     update((o) => ({ ...o, [k]: parseField(text, q, o[k]) }));
-  const spec: CoordSpec = {
-    key: varKey,
-    value: (k, a) => geom.points[k][a].value,
-    locked: (k, a) => pointAxisLocked(locks, root, k, a, geom.damperArm, geom.kind, layoutOf(geom), geom.steerMechanism, geom.steeredAxle),
-    kind: geom.kind, layout: layoutOf(geom), steer: geom.steerMechanism,
-  };
-  const entries: RangeEntry[] = Object.keys(setup.ranges).map((key) => ({ key, v: parseVarKey(key) })).filter((e) => e.v)
-    .sort((a, b) => POINT_KEYS.indexOf(a.v!.k) - POINT_KEYS.indexOf(b.v!.k) || a.key.localeCompare(b.key))
-    .map(({ key, v }) => ({
-      key, k: v!.k, axis: v!.axis, label: `${POINT_LABELS[v!.k]} ${AXES[v!.axis]}`,
-      now: spec.value(v!.k, v!.axis), locked: spec.locked(v!.k, v!.axis), lo: setup.ranges[key]!.lo, hi: setup.ranges[key]!.hi,
-    } as RangeEntry));
-  // Setup values: static camber / toe, tire pressure.
-  const scalarNow = (k: string) => (k === 'staticCamber' ? geom.scalars.staticCamber.value : k === 'staticToe' ? geom.scalars.staticToe.value : tirePr);
-  for (const key of Object.keys(setup.ranges)) {
-    const k = key.startsWith('scalar.') ? key.slice(7) : null;
-    if (!k || !SCALAR_LABEL[k]) continue;
-    entries.push({ key, axis: 0, label: SCALAR_LABEL[k]!.label, now: scalarNow(k), locked: false, lo: setup.ranges[key]!.lo, hi: setup.ranges[key]!.hi });
-  }
-  // Custom linkage joint points.
-  const customPoint = (joint: string, which: 'p' | 'q') => { const j = geom.custom?.joints.find((x) => x.id === joint); return j ? (which === 'q' ? j.q : j.p) : undefined; };
-  if (geom.kind === 'custom') {
-    for (const key of Object.keys(setup.ranges)) {
-      const cv = parseCustomVarKey(key);
-      const j = cv && geom.custom?.joints.find((x) => x.id === cv.joint);
-      const v = cv && customPoint(cv.joint, cv.which);
-      if (!cv || !j || !v) continue;
-      entries.push({ key, axis: cv.axis, label: `${j.name}${j.kind === 'ball' ? '' : cv.which === 'p' ? ' (1)' : ' (2)'} ${AXES[cv.axis]}`, now: [v.x, v.y, v.z][cv.axis]!, locked: false, lo: setup.ranges[key]!.lo, hi: setup.ranges[key]!.hi });
-    }
-  }
 
   return (
     <div className="inspector optimize-panel">
@@ -536,6 +512,54 @@ export function CornerOptimizeSettings() {
           </tbody>
         </table>
       </Section>
+      <FreeLine count={Object.keys(setup.ranges).length + Object.keys(setup.lengthRanges ?? {}).length} what="Free coordinates, setup values and length ranges" workspace="corner" />
+    </div>
+  );
+}
+
+/** Round 7 (I3): what the corner optimizer may move — in Corner → Locks, under the locks (it isn't locked). */
+export function CornerFreeValues() {
+  const setup = useSetup();
+  const update = useApp((s) => s.updateOptimizer);
+  const geom = useApp((s) => s.geom);
+  const tirePr = useApp((s) => s.tire.pressure.value);
+  const gas = useApp((s) => s.tireModel === 'gas');
+  const locks = useApp((s) => s.locks);
+  const root = useApp((s) => rootOf(s.activeCorner, s.links));
+  const spec: CoordSpec = {
+    key: varKey,
+    value: (k, a) => geom.points[k][a].value,
+    locked: (k, a) => pointAxisLocked(locks, root, k, a, geom.damperArm, geom.kind, layoutOf(geom), geom.steerMechanism, geom.steeredAxle),
+    kind: geom.kind, layout: layoutOf(geom), steer: geom.steerMechanism,
+  };
+  const entries: RangeEntry[] = Object.keys(setup.ranges).map((key) => ({ key, v: parseVarKey(key) })).filter((e) => e.v)
+    .sort((a, b) => POINT_KEYS.indexOf(a.v!.k) - POINT_KEYS.indexOf(b.v!.k) || a.key.localeCompare(b.key))
+    .map(({ key, v }) => ({
+      key, k: v!.k, axis: v!.axis, label: `${POINT_LABELS[v!.k]} ${AXES[v!.axis]}`,
+      now: spec.value(v!.k, v!.axis), locked: spec.locked(v!.k, v!.axis), lo: setup.ranges[key]!.lo, hi: setup.ranges[key]!.hi,
+    } as RangeEntry));
+  // Setup values: static camber / toe, tire pressure.
+  const scalarNow = (k: string) => (k === 'staticCamber' ? geom.scalars.staticCamber.value : k === 'staticToe' ? geom.scalars.staticToe.value : tirePr);
+  for (const key of Object.keys(setup.ranges)) {
+    const k = key.startsWith('scalar.') ? key.slice(7) : null;
+    if (!k || !SCALAR_LABEL[k]) continue;
+    entries.push({ key, axis: 0, label: SCALAR_LABEL[k]!.label, now: scalarNow(k), locked: false, lo: setup.ranges[key]!.lo, hi: setup.ranges[key]!.hi });
+  }
+  // Custom linkage joint points.
+  const customPoint = (joint: string, which: 'p' | 'q') => { const j = geom.custom?.joints.find((x) => x.id === joint); return j ? (which === 'q' ? j.q : j.p) : undefined; };
+  if (geom.kind === 'custom') {
+    for (const key of Object.keys(setup.ranges)) {
+      const cv = parseCustomVarKey(key);
+      const j = cv && geom.custom?.joints.find((x) => x.id === cv.joint);
+      const v = cv && customPoint(cv.joint, cv.which);
+      if (!cv || !j || !v) continue;
+      entries.push({ key, axis: cv.axis, label: `${j.name}${j.kind === 'ball' ? '' : cv.which === 'p' ? ' (1)' : ' (2)'} ${AXES[cv.axis]}`, now: [v.x, v.y, v.z][cv.axis]!, locked: false, lo: setup.ranges[key]!.lo, hi: setup.ranges[key]!.hi });
+    }
+  }
+
+  return (
+    <FreeValues n={entries.length + Object.keys(setup.lengthRanges ?? {}).length}
+      hint={<>What the <b>{root}</b> design&apos;s optimizer (Optimize menu → Corner) may move, each within its range. Locked values can&apos;t be freed.</>}>
       <FreeCoordinates spec={spec} ranges={setup.ranges} entries={entries} update={(fn) => update((o) => ({ ...o, ranges: fn(o.ranges) }))}
         header={<><table className="opt-table">
           <thead><tr><th>Setup values</th><th /></tr></thead>
@@ -587,7 +611,7 @@ export function CornerOptimizeSettings() {
           </table>
         ) : null}</>} />
       <LengthRanges setup={setup} update={update} />
-    </div>
+    </FreeValues>
   );
 }
 
@@ -813,13 +837,10 @@ export function VehicleOptimizeSettings({ extra }: { extra?: ReactNode }) {
   const update = useApp((s) => s.updateVehicleOptimizer);
   const tests = useApp((s) => s.tests);
   const links = useApp((s) => s.links);
-  const locks = useApp((s) => s.locks);
   const interacting = useApp((s) => s.interacting);
   const deps = useProblemDeps();
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const built = useMemo(() => buildVehicleProblem(useApp.getState()), deps);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const all = useMemo(() => mergedCorners(useApp.getState()), deps);
   const roots = designRoots({ links });
 
   // "Now" values from the whole-car solve, debounced (one evaluation takes ~0.1–0.3 s).
@@ -849,27 +870,6 @@ export function VehicleOptimizeSettings({ extra }: { extra?: ReactNode }) {
     </td>
   );
   const combinedOn = !!(o.combinedLatG?.value && o.combinedBrakeG?.value);
-  const [pickRoot, setPickRoot] = useState<CornerId | null>(null);
-  const picked = pickRoot && roots.some((r) => r.root === pickRoot) ? pickRoot : roots[0]!.root;
-  const g = all[picked].geom;
-  const spec: CoordSpec = {
-    key: (k, a) => vehVarKey(picked, k, a),
-    value: (k, a) => g.points[k][a].value,
-    locked: (k, a) => pointAxisLocked(locks, picked, k, a, g.damperArm, g.kind, layoutOf(g), g.steerMechanism, g.steeredAxle),
-    kind: g.kind, layout: layoutOf(g), steer: g.steerMechanism,
-  };
-  const entries: RangeEntry[] = Object.keys(o.ranges).map((key) => ({ key, v: parseVehVarKey(key) })).filter((e) => e.v)
-    .sort((a, b) => a.v!.root.localeCompare(b.v!.root) || POINT_KEYS.indexOf(a.v!.k) - POINT_KEYS.indexOf(b.v!.k) || a.key.localeCompare(b.key))
-    .map(({ key, v }) => {
-      const d: CornerDesign = all[v!.root];
-      const live = roots.some((r) => r.root === v!.root);
-      return {
-        key, k: v!.k, axis: v!.axis, label: `${v!.root} ${POINT_LABELS[v!.k]} ${AXES[v!.axis]}`,
-        now: d.geom.points[v!.k][v!.axis].value,
-        locked: !live || pointAxisLocked(locks, v!.root, v!.k, v!.axis, d.geom.damperArm, d.geom.kind, layoutOf(d.geom), d.geom.steerMechanism, d.geom.steeredAxle),
-        lo: o.ranges[key]!.lo, hi: o.ranges[key]!.hi,
-      };
-    });
 
   return (
     <div className="inspector optimize-panel">
@@ -934,6 +934,50 @@ export function VehicleOptimizeSettings({ extra }: { extra?: ReactNode }) {
           </tbody>
         </table>
       </Section>
+      <FreeLine count={Object.keys(o.ranges).length} what="Free coordinates and adjustments" workspace="vehicle" />
+      <Limits />
+      {extra}
+    </div>
+  );
+}
+
+const onGoals = (g: string[]) => (g.length ? g.join(', ') : 'none on');
+
+/** Round 7 (I3): what the vehicle (and Tests) optimizer may move — in Vehicle → Locks, under the locks. */
+export function VehicleFreeValues() {
+  const o = useApp((s) => s.vehicleOptimizer);
+  const update = useApp((s) => s.updateVehicleOptimizer);
+  const links = useApp((s) => s.links);
+  const locks = useApp((s) => s.locks);
+  const deps = useProblemDeps();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const all = useMemo(() => mergedCorners(useApp.getState()), deps);
+  const roots = designRoots({ links });
+  const [pickRoot, setPickRoot] = useState<CornerId | null>(null);
+  const picked = pickRoot && roots.some((r) => r.root === pickRoot) ? pickRoot : roots[0]!.root;
+  const g = all[picked].geom;
+  const spec: CoordSpec = {
+    key: (k, a) => vehVarKey(picked, k, a),
+    value: (k, a) => g.points[k][a].value,
+    locked: (k, a) => pointAxisLocked(locks, picked, k, a, g.damperArm, g.kind, layoutOf(g), g.steerMechanism, g.steeredAxle),
+    kind: g.kind, layout: layoutOf(g), steer: g.steerMechanism,
+  };
+  const entries: RangeEntry[] = Object.keys(o.ranges).map((key) => ({ key, v: parseVehVarKey(key) })).filter((e) => e.v)
+    .sort((a, b) => a.v!.root.localeCompare(b.v!.root) || POINT_KEYS.indexOf(a.v!.k) - POINT_KEYS.indexOf(b.v!.k) || a.key.localeCompare(b.key))
+    .map(({ key, v }) => {
+      const d: CornerDesign = all[v!.root];
+      const live = roots.some((r) => r.root === v!.root);
+      return {
+        key, k: v!.k, axis: v!.axis, label: `${v!.root} ${POINT_LABELS[v!.k]} ${AXES[v!.axis]}`,
+        now: d.geom.points[v!.k][v!.axis].value,
+        locked: !live || pointAxisLocked(locks, v!.root, v!.k, v!.axis, d.geom.damperArm, d.geom.kind, layoutOf(d.geom), d.geom.steerMechanism, d.geom.steeredAxle),
+        lo: o.ranges[key]!.lo, hi: o.ranges[key]!.hi,
+      };
+    });
+
+  return (
+    <FreeValues n={Object.keys(o.ranges).length}
+      hint={<>What the whole-car optimizer and the Tests optimizer (Optimize menu → Whole car) may move, each within its range. Locked values can&apos;t be freed.</>}>
       <FreeCoordinates
         spec={spec} ranges={o.ranges} entries={entries} update={(fn) => update((v) => ({ ...v, ranges: fn(v.ranges) }))}
         header={roots.length > 1 && (
@@ -946,13 +990,32 @@ export function VehicleOptimizeSettings({ extra }: { extra?: ReactNode }) {
         )}
       />
       <Adjustments roots={roots.map((r) => r.root)} all={all} ranges={o.ranges} update={(fn) => update((v) => ({ ...v, ranges: fn(v.ranges) }))} />
-      <Limits />
-      {extra}
+    </FreeValues>
+  );
+}
+
+/** The free list's frame in the Locks tab: its own heading and look, so it doesn't read as more locks. */
+function FreeValues({ n, hint, children }: { n: number; hint: ReactNode; children: ReactNode }) {
+  return (
+    <div className="free-values" id={FREE_VALUES_ID}>
+      <div className="free-head">↔ Free for the optimizer <span className="muted">({n})</span></div>
+      <p className="hint">{hint}</p>
+      {children}
     </div>
   );
 }
 
-const onGoals = (g: string[]) => (g.length ? g.join(', ') : 'none on');
+/** The Optimize menu's line about the free values, with the way to them (the page's Locks tab). */
+function FreeLine({ count, what, workspace }: { count: number; what: string; workspace: 'corner' | 'vehicle' }) {
+  return (
+    <p className="small-text opt-summary free-line">
+      {what}: <b>{count || 'none'}</b> ·{' '}
+      <button className="link-btn" onClick={() => goToFreeValues(workspace)} title="Where they are picked: under the locks in that page's Locks tab">
+        edit in {workspace === 'corner' ? 'Corner' : 'Vehicle'} → Locks
+      </button>
+    </p>
+  );
+}
 
 /** The Optimize menu's Whole car tab, top: run the vehicle optimizer (its settings follow it in the menu). */
 export function VehicleOptimizeRun() {

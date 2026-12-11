@@ -387,7 +387,11 @@ input[type='range']:disabled { opacity: 0.4; }
   100% { background: transparent; box-shadow: 0 0 0 2px transparent; }
 }
 .flash, .flash > td { animation: lock-flash 1.8s ease-out; }
-.locks-panel { display: flex; flex-direction: column; gap: 8px; }
+.locks-panel { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px 4px; }
+/* Round 7 (I3): the free values sit under the locks, set apart (a different heading and accent) — they aren't locked. */
+.free-values { margin: 10px 0 16px; padding: 8px 12px 4px 10px; border-top: 1px solid var(--border); border-left: 3px solid var(--accent); }
+.free-values .free-head { font-weight: 600; color: var(--accent); }
+.free-values > .hint { margin: 4px 0 6px; }
 .locks-group ul { list-style: none; margin: 4px 0 0; padding: 0; }
 .locks-head { font-weight: 600; color: var(--text); border-bottom: 1px solid var(--border); padding-bottom: 2px; }
 .locks-group li { display: flex; align-items: center; gap: 2px; }

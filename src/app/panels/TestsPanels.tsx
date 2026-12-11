@@ -37,6 +37,7 @@ import { SHAPE_LABEL } from '../../core/tests/plan';
 import { setResultsSource } from '../fileActions';
 import { saveResult, type SavedResult } from '../savedResults';
 import { TireGripLink } from './TireGripPanel';
+import { goToFreeValues } from './OptimizePanel';
 
 const parse = (text: string, q: Quantity, prev: Field): Field => {
   const r = parseValue(text, q);
@@ -949,7 +950,7 @@ export function TestsOptimizerSettings() {
   const setTimeGoal = (patch: Partial<typeof timeGoal>) => useApp.getState().updateVehicleOptimizer((o) => ({ ...o, goals: { ...o.goals, testTime: { ...o.goals.testTime, ...patch } } }));
   return (
     <Section title="Tests optimizer">
-      <p className="hint">Tests → Optimize (until it passes / Improve / Preview wider ranges) moves the free coordinates and adjustments above, within the limits, for the tests' pass rules; the goals ticked above are kept too.</p>
+      <p className="hint">Tests → Optimize (until it passes / Improve / Preview wider ranges) moves the free coordinates and adjustments (Vehicle → Locks), within the limits, for the tests' pass rules; the goals ticked above are kept too.</p>
       <div className="jm-row" title="What the car is for: sets the tests (adds missing ones, turns the others off), their pass rules and what the optimizer counts. Also the setup wizard's first step.">
         <span className="muted">Use case</span>
         <select value={useCase ?? ''} disabled={loop.running} onChange={(e) => {
@@ -1014,7 +1015,7 @@ function OptimizeSection({ test }: { test: TestDesign }) {
         </div>
       )}
       <p className="small-text opt-summary">
-        Free coordinates and adjustments: <b>{free || 'none yet (you\'ll be asked to free all available)'}</b>
+        Free coordinates and adjustments (<button className="link-btn" onClick={() => goToFreeValues('vehicle')} title="Picked under the locks in Vehicle → Locks">Vehicle → Locks</button>): <b>{free || 'none yet (you\'ll be asked to free all available)'}</b>
         {goals.length ? <> · other goals kept: <b>{goals.join(', ')}</b></> : ' · no other goals'}
         {' · '}use case: <b>{useCase ? useCaseSpec(useCase)?.label ?? useCase : 'none'}</b> · widening up to <b>{widenLabel(loop.maxWiden)}</b>
         {inScope.some(plannedSpeeds) && <> · time weight <b>{timeGoal.on ? timeGoal.weight.value : 1}</b></>}

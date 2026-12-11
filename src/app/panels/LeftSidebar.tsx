@@ -8,6 +8,7 @@ import { SteeringPanel } from './SteeringPanel';
 import { CornerSetup } from './VehiclePanels';
 import { Section } from './FieldRows';
 import { LocksPanel } from './LocksPanel';
+import { CornerFreeValues } from './OptimizePanel';
 
 const TABS = [
   { id: 'inspector', label: 'Inspector' },
@@ -35,7 +36,7 @@ export function LeftSidebar({ model }: { model: Model }) {
       </nav>
       <div className="tab-body">
         {tab === 'inspector' && <Inspector model={model} />}
-        {tab === 'locks' && <LocksPanel />}
+        {tab === 'locks' && <><LocksPanel /><CornerFreeValues /></>}
         {tab === 'table' && (
           <>
             <Hardpoints />

@@ -190,6 +190,19 @@ kbd { background: var(--panel-2); border: 1px solid var(--border); border-radius
 .tree-row { gap: 7px; justify-content: flex-start; }
 .nowrap { white-space: nowrap; }
 
+/* Settings search (round 8, J4): pinned at the top of the left panel */
+.settings-search { position: sticky; top: 0; z-index: 20; padding: 8px 12px; background: var(--panel, #161a20); border-bottom: 1px solid var(--border); }
+.settings-search input { width: 100%; box-sizing: border-box; }
+.search-hits {
+  position: absolute; left: 12px; right: 12px; top: calc(100% - 4px); margin: 0; padding: 4px 0; list-style: none; max-height: 60vh; overflow-y: auto;
+  background: var(--panel, #161a20); border: 1px solid var(--border); border-radius: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+.search-hits li { padding: 5px 10px; cursor: pointer; display: flex; flex-direction: column; gap: 1px; }
+.search-hits li.on { background: rgba(110, 168, 254, 0.14); }
+.search-hits li.muted { cursor: default; }
+.search-hits .hit-where { color: var(--muted); font-size: 11px; }
+.search-hit { outline: 2px solid var(--accent); outline-offset: 1px; border-radius: 3px; background: rgba(110, 168, 254, 0.12); }
+
 /* Folding Inputs blocks and "More…" (round 8, J3) */
 .fold > summary { cursor: pointer; list-style: none; display: flex; align-items: baseline; gap: 10px; min-width: 0; }
 .fold > summary::-webkit-details-marker { display: none; }

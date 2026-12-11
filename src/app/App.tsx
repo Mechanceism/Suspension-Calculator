@@ -93,6 +93,7 @@ import { useCalm } from './playLoop';
 import { useVehicle } from './useVehicle';
 import { VehicleViewport } from './viewport/VehicleView';
 import { switchWorkspace } from './viewport/SafeHtml';
+import { SettingsSearch } from './panels/SettingsSearch';
 import { VehicleSidebar as VehicleSidebarLive, VehicleResults as VehicleResultsLive, VehicleMotionBar } from './panels/VehiclePanels';
 import { CompareSidebar, CompareResults, WithGhost, useCompareView, pickedRow, ghostFrames } from './panels/ComparePanels';
 import { useSnapshots } from './snapshots';
@@ -222,6 +223,7 @@ export function App() {
       {workspace === 'corner' ? (
         <>
           <aside className="left">
+            <SettingsSearch />
             <LeftSidebar model={panelModel} />
           </aside>
           <Splitter area="lsplit" width={leftW} setWidth={setLeftW} sign={1} />
@@ -249,7 +251,7 @@ export function App() {
         </>
       ) : workspace === 'tests' ? (
         <>
-          <aside className="left"><div className="tab-body"><TestsSidebar /></div></aside>
+          <aside className="left"><SettingsSearch /><div className="tab-body"><TestsSidebar /></div></aside>
           <Splitter area="lsplit" width={leftW} setWidth={setLeftW} sign={1} />
           <main className="center">
             <ViewStack corner={model} vehicle={vehicleShown} active={activeView} />
@@ -260,7 +262,7 @@ export function App() {
         </>
       ) : (
         <>
-          <aside className="left"><VehicleSidebar model={panelVehicle} /></aside>
+          <aside className="left"><SettingsSearch /><VehicleSidebar model={panelVehicle} /></aside>
           <Splitter area="lsplit" width={leftW} setWidth={setLeftW} sign={1} />
           <main className="center">
             <ViewStack corner={model} vehicle={vehicleShown} active={activeView} />

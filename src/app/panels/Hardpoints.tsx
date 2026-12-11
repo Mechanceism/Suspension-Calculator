@@ -48,8 +48,8 @@ export function Hardpoints() {
       <table className="hp-table scalars">
         <tbody>
           {SCALAR_KEYS.filter((k) => k === 'staticCamber' || k === 'staticToe').map((k) => (
-            <tr key={k}>
-              <td className="mono">{forCorner(active, SCALAR_META[k].name)}</td>
+            <tr key={k} title={forCorner(active, SCALAR_META[k].name)}>
+              <td>{SCALAR_META[k].label}</td>
               <td>
                 <ValueInput
                   field={geom.scalars[k]} unit={SCALAR_META[k].quantity === 'angle' ? 'deg' : 'mm'}

@@ -1,7 +1,8 @@
 import { useApp, layoutOf, rockerAllowed, toGeometry, DEFAULT_DAMPER_CURVE, type DamperCurveText, type SpringLayout, SPRING_KEYS, SPRING_META, DAMPER_KEYS, DAMPER_META, DAMPER_TWO_STAGE_KEYS, rootOf, type ArmChoice, type SpringKey } from '../store';
 import { lockKeys } from '../locks';
 import type { Model } from '../useModel';
-import { FieldRows, fmt } from './FieldRows';
+import { FieldRows, Fold, fmt } from './FieldRows';
+import { useDisplay } from '../units';
 import { useState } from 'react';
 import { dampingRatio, dampingForRatio } from '../../core/suspension/spring';
 import { damperForce, parseDamperCurve } from '../../core/vehicle/vehicle';
@@ -111,13 +112,14 @@ export function DamperFields({ model }: { model: Model }) {
 }
 
 export function SpringPanel({ model }: { model: Model }) {
+  const spring = useApp((s) => s.spring);
+  const disp = useDisplay();
   return (
-    <section className="panel">
-      <h2>Spring & load</h2>
+    <Fold title="Spring & load" summary={`${disp.format(spring.springRate.value, 'N/mm', 1)} · free ${disp.format(spring.freeLength.value, 'mm', 0)}`} id="corner-spring">
       <SpringFields />
       <h3 className="subhead">Damper & bump stop</h3>
       <DamperFields model={model} />
-    </section>
+    </Fold>
   );
 }
 

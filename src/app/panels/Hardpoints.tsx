@@ -5,6 +5,24 @@ import { lockKeys, pointAxisLocked } from '../locks';
 import { PRESET_LAYOUTS } from '../../examples/sampleLayouts';
 import { ValueInput, LockButton } from './ValueInput';
 import { UnitLabel } from './UnitText';
+import { switchWorkspace } from '../viewport/SafeHtml';
+import { Fold, More, FieldRows, fmt, derivedField } from './FieldRows';
+import { SUSPENSION_LABELS, isBeam } from '../../core/suspension/doubleWishbone';
+import { toGeometry } from '../store';
+import { armMetrics } from '../../core/suspension/armGeometry';
+
+/** The X/Y/Z table's More… (the setup wizard opens it). */
+export const POINT_TABLE_ID = 'corner-point-table';
+
+/** Corner → Inputs with the point table open and in view. */
+export function goToPointTable() {
+  switchWorkspace('corner');
+  useApp.getState().set('leftTab', 'table');
+  setTimeout(() => {
+    const d = document.getElementById(POINT_TABLE_ID) as HTMLDetailsElement | null;
+    if (d) { d.open = true; d.scrollIntoView({ block: 'start' }); }
+  }, 50);
+}
 
 export function Hardpoints() {
   const geom = useApp((s) => s.geom);
@@ -16,9 +34,9 @@ export function Hardpoints() {
   const locks = useApp((s) => s.locks);
   const root = useApp((s) => rootOf(s.activeCorner, s.links));
   const kind = geom.kind ?? 'doubleWishbone';
+  const summary = `${SUSPENSION_LABELS[kind]} · camber ${fmt(geom.scalars.staticCamber.value, 2)}° · toe ${fmt(geom.scalars.staticToe.value, 2)}°`;
   return (
-    <section className="panel">
-      <h2>Hardpoints</h2>
+    <Fold title="Hardpoints" summary={summary} open id="corner-hardpoints">
       <SuspensionTypeRow />
       <div className="row">
         <span className="muted">Preset</span>
@@ -27,6 +45,24 @@ export function Hardpoints() {
           {PRESET_LAYOUTS.map((l) => <option key={l.id} value={l.id}>{l.id}: {l.label}</option>)}
         </select>
       </div>
+      <table className="hp-table scalars">
+        <tbody>
+          {SCALAR_KEYS.filter((k) => k === 'staticCamber' || k === 'staticToe').map((k) => (
+            <tr key={k}>
+              <td className="mono">{forCorner(active, SCALAR_META[k].name)}</td>
+              <td>
+                <ValueInput
+                  field={geom.scalars[k]} unit={SCALAR_META[k].quantity === 'angle' ? 'deg' : 'mm'}
+                  onCommit={(t) => setScalar(k, t)} lockKey={lockKeys.field(root, 'scalar', k)}
+                />
+              </td>
+              <td className="muted"><UnitLabel unit={SCALAR_META[k].quantity === 'angle' ? '°' : 'mm'} /></td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <KnownDimensions />
+      <More label="All point coordinates (X / Y / Z)…" id={POINT_TABLE_ID}>
       <p className="hint">In <UnitLabel unit="mm" /> (Units menu) unless a unit is typed (e.g. <code>5in</code>, <code>1ft 2in</code>). Enter to apply.</p>
       <table className="hp-table">
         <thead>
@@ -46,23 +82,33 @@ export function Hardpoints() {
           ))}
         </tbody>
       </table>
-      <table className="hp-table scalars">
-        <tbody>
-          {SCALAR_KEYS.filter((k) => k === 'staticCamber' || k === 'staticToe').map((k) => (
-            <tr key={k}>
-              <td className="mono">{forCorner(active, SCALAR_META[k].name)}</td>
-              <td>
-                <ValueInput
-                  field={geom.scalars[k]} unit={SCALAR_META[k].quantity === 'angle' ? 'deg' : 'mm'}
-                  onCommit={(t) => setScalar(k, t)} lockKey={lockKeys.field(root, 'scalar', k)}
-                />
-              </td>
-              <td className="muted"><UnitLabel unit={SCALAR_META[k].quantity === 'angle' ? '°' : 'mm'} /></td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
       <p className="hint">Axes: X outboard, Y up (0 = frame bottom), Z forward.</p>
-    </section>
+      </More>
+    </Fold>
+  );
+}
+
+/**
+ * The dimensions people usually know (arm lengths), shown before the full coordinate table.
+ * Editing one moves the frame pivots, as in the arm's inspector.
+ */
+function KnownDimensions() {
+  const geom = useApp((s) => s.geom);
+  const setArmDerived = useApp((s) => s.setArmDerived);
+  const root = useApp((s) => rootOf(s.activeCorner, s.links));
+  const kind = geom.kind ?? 'doubleWishbone';
+  if (isBeam(kind)) return null;
+  const arms = (kind === 'doubleWishbone' ? ['uca', 'lca'] as const : kind === 'macpherson' || kind === 'singleArm' ? ['lca'] as const : []);
+  if (!arms.length) return null;
+  const g = toGeometry(geom);
+  return (
+    <>
+      <FieldRows rows={arms.map((arm) => ({
+        label: arm === 'uca' ? 'Upper arm length' : 'Lower arm length', field: derivedField(armMetrics(g[arm]).length, 2), unit: 'mm',
+        hint: 'Ball joint to the pivot axis. Moves the frame pivots; the ball joint stays put',
+        onCommit: (t: string) => setArmDerived(arm, 'length', t), lockKey: lockKeys.derived(root, arm, 'length'),
+      }))} />
+      <p className="hint">Click a part in the 3D view for all of its dimensions.</p>
+    </>
   );
 }

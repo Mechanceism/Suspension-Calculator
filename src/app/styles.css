@@ -190,6 +190,19 @@ kbd { background: var(--panel-2); border: 1px solid var(--border); border-radius
 .tree-row { gap: 7px; justify-content: flex-start; }
 .nowrap { white-space: nowrap; }
 
+/* Folding Inputs blocks and "More…" (round 8, J3) */
+.fold > summary { cursor: pointer; list-style: none; display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+.fold > summary::-webkit-details-marker { display: none; }
+.fold > summary > h2 { margin: 0; flex: none; }
+.fold > summary > h2::before { content: '▸ '; }
+.fold[open] > summary > h2::before { content: '▾ '; }
+.fold[open] > summary { margin-bottom: 8px; }
+.fold-sum { color: var(--muted); font-size: 11.5px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fold[open] > summary > .fold-sum { display: none; }
+.more { margin: 6px 0 4px; }
+.more > summary { cursor: pointer; color: var(--accent); font-size: 12px; margin: 2px 0 4px; }
+.more-body { padding-left: 2px; }
+
 /* Collapsible sections */
 .section { border-top: 1px solid var(--border); padding: 6px 0; }
 .section > summary {
@@ -197,8 +210,10 @@ kbd { background: var(--panel-2); border: 1px solid var(--border); border-radius
   font-size: 11.5px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); font-weight: 600; padding: 3px 0;
 }
 .section > summary::-webkit-details-marker { display: none; }
-.section > summary > span::before { content: '▸ '; }
-.section[open] > summary > span::before { content: '▾ '; }
+.section > summary > span:first-child::before { content: '▸ '; }
+.section[open] > summary > span:first-child::before { content: '▾ '; }
+/* The one-line summary beside a section's title (round 8, J3): plain text, not the title's caps. */
+.section > summary > span + span { text-transform: none; letter-spacing: 0; font-weight: 400; text-align: right; }
 .section-body { padding: 4px 0 2px; }
 
 .field-rows { width: 100%; border-collapse: collapse; margin-bottom: 4px; }

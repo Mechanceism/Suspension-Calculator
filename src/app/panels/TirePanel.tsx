@@ -4,6 +4,8 @@ import { lockKeys } from '../locks';
 import { ValueInput } from './ValueInput';
 import { UnitLabel } from './UnitText';
 import { TireGripLink, TireGripBadge } from './TireGripPanel';
+import { Fold } from './FieldRows';
+import { useDisplay } from '../units';
 
 const DIM_KEYS: ScalarKey[] = ['tireDiameter', 'tireWidth', 'rimDiameter', 'shoulderRadius'];
 
@@ -88,11 +90,13 @@ export function TireFields() {
 }
 
 export function TirePanel() {
+  const size = useApp((s) => s.tireSizeText);
+  const g = useApp((s) => s.geom.scalars);
+  const disp = useDisplay();
   return (
-    <section className="panel">
-      <h2>Tire</h2>
+    <Fold title="Tire" summary={size || `${disp.format(g.tireDiameter.value, 'mm', 0)} × ${disp.format(g.tireWidth.value, 'mm', 0)}`} id="corner-tire">
       <TireFields />
       <p className="hint">Grip (<TireGripBadge />): the Magic Formula, per axle, for the whole car — <TireGripLink>Vehicle → Inputs → Tire grip model</TireGripLink>.</p>
-    </section>
+    </Fold>
   );
 }

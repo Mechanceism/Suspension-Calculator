@@ -50,6 +50,29 @@ export function Section({ title, children, open = true, extra, id }: { title: st
   );
 }
 
+/**
+ * A left-panel block that folds to one line: its title and a short summary of what is set
+ * (round 8, J3: the Inputs tabs start tidy and still say what is in each block).
+ */
+export function Fold({ title, summary, open = false, id, children }: { title: string; summary?: ReactNode; open?: boolean; id?: string; children: ReactNode }) {
+  return (
+    <details className="panel fold" open={open} id={id}>
+      <summary><h2>{title}</h2>{summary !== undefined && <span className="fold-sum">{summary}</span>}</summary>
+      {children}
+    </details>
+  );
+}
+
+/** Values that are rarely changed, behind a closed "More…" (round 8, J3). */
+export function More({ label = 'More…', id, children }: { label?: string; id?: string; children: ReactNode }) {
+  return (
+    <details className="more" id={id}>
+      <summary>{label}</summary>
+      <div className="more-body">{children}</div>
+    </details>
+  );
+}
+
 export const fmt = (v: number | null | undefined, digits = 2) => {
   if (v === null || v === undefined || Number.isNaN(v)) return '—';
   if (!Number.isFinite(v)) return '∞';

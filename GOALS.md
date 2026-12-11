@@ -47,7 +47,7 @@ Read this first when picking the work up again; the details of each item are in 
 
 | # | Item | Status | Commit(s) |
 |---|---|---|---|
-| J1 | **No Corners section in Vehicle → Inputs** (the Corner page has the corner box: steers, powered, brake, links). | ⏳ | |
+| J1 | **No Corners section in Vehicle → Inputs** (the Corner page has the corner box: steers, powered, brake, links). `tests/inputsLayout.test.ts`; checked in the app (Vehicle → Inputs ends with *Shared components*). | ✅ | |
 | J2 | **Optimize menu beside the left panel**: its left edge follows the left panel's right edge (moves when it's resized), full height, so it never covers the sidebar. | ⏳ | |
 | J3 | **Inputs declutter**: sections closed with a one-line summary; the rarely changed values under *More…* (Vehicle: inertias, tire damping / relaxation, rolling resistance; Corner: the full X/Y/Z table, with the dimensions people know shown first); static corner weights (a result) to the results panel. | ⏳ | |
 | J4 | **Settings search** at the top of the sidebar: type a name (camber, ride height…), jump to the field on whichever page it is. | ⏳ | |

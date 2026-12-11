@@ -237,9 +237,6 @@ export function VehicleInputs({ model }: { model: VehicleModel | null }) {
         <SharedEditor axle="front" />
         <SharedEditor axle="rear" />
       </Section>
-      <Section title="Corners">
-        <CornerSetup />
-      </Section>
     </div>
   );
 }

@@ -40,6 +40,7 @@
  */
 import pkg from '../../package.json';
 import { readResults, type SavedResult } from './savedResults';
+import { designFrameRail } from './frame';
 import { rockerFromCoilover } from '../core/suspension/coilover';
 import { SUSPENSION_KINDS, SUSPENSION_LABELS, isOneAxle, type SuspensionKind } from '../core/suspension/doubleWishbone';
 import type { CustomLinkage, CustomJoint } from '../core/suspension/customLinkage';
@@ -61,7 +62,7 @@ import {
 } from './store';
 
 export const FILE_FORMAT = 'suspension-calculator-project';
-export const FORMAT_VERSION = 54;
+export const FORMAT_VERSION = 55;
 export const APP_VERSION: string = pkg.version;
 
 type FieldJson = { text: string; value: number };
@@ -137,7 +138,7 @@ export interface ProjectFile {
   /** Aerodynamics (format 16). */
   aero?: { on: boolean; fields: Record<string, FieldJson>; file: AeroModel | null };
   /** Static ride height (format 48): set or not, front / rear (mm). */
-  rideHeight?: { on: boolean; front: FieldJson; rear: FieldJson };
+  rideHeight?: { on: boolean; front: FieldJson; rear: FieldJson; offset?: FieldJson };
   /** Powertrain (format 45): none / electric / gas and its values. */
   powertrain?: { kind: 'none' | 'electric' | 'gas'; fields: Record<string, FieldJson> };
   brakes?: {
@@ -252,7 +253,7 @@ export function serializeProject(d: DesignState, name: string, include: { tests:
     ...(d.useCase ? { useCase: d.useCase } : {}),
     aero: { on: d.aero.on, fields: mapFields(AERO_KEYS, d.aero), file: d.aero.file ? JSON.parse(JSON.stringify(d.aero.file)) as AeroModel : null },
     powertrain: { kind: d.powertrain.kind, fields: mapFields(PT_KEYS, d.powertrain) },
-    rideHeight: { on: d.rideHeight.on, front: { ...d.rideHeight.front }, rear: { ...d.rideHeight.rear } },
+    rideHeight: { on: d.rideHeight.on, front: { ...d.rideHeight.front }, rear: { ...d.rideHeight.rear }, offset: { ...d.rideHeight.offset } },
     brakes: { on: d.brakes.on, ...(d.brakes.tc ? { tc: true } : {}), dualMc: d.brakes.dualMc, useBias: d.brakes.useBias, fields: mapFields(BRAKE_KEYS, d.brakes), fade: { on: d.brakes.fade, fields: mapFields(FADE_KEYS, d.brakes) },
       more: { drumF: d.brakes.drumF, drumR: d.brakes.drumR, detail: d.brakes.detail, allowDiscF: d.brakes.allowDiscF, allowDiscR: d.brakes.allowDiscR, fields: mapFields(BRAKE_MORE_KEYS, d.brakes) } },
     tow: { on: d.tow.on, fields: mapFields(TOW_KEYS, d.tow) },
@@ -446,6 +447,9 @@ const MIGRATIONS: Record<number, (f: Json) => Json> = {
   52: (f) => ({ ...f, formatVersion: 53 }),
   // 53 → 54: a pass rule can be ignored for now (round 8, J5) — older files have none ignored.
   53: (f) => ({ ...f, formatVersion: 54 }),
+  // 54 → 55: the ride height is the frame bottom's (round 9, K1), not the chassis reference's: a set one is
+  // converted after reading (importProject), so no car moves; the frame offset (new) is 0.
+  54: (f) => ({ ...f, formatVersion: 55 }),
   39: (f) => ({ ...f, formatVersion: 40, ...(isObj(f.vehicle) && isObj(f.vehicle.fields) ? { vehicle: { ...f.vehicle, fields: { ...f.vehicle.fields, rollingResistance: { text: '0', value: 0 } } } } : {}) }),
   // 34 → 35: aero side force, roll sensitivity and balance shift off.
   34: (f) => ({ ...f, formatVersion: 35, ...(isObj(f.aero) && isObj(f.aero.fields) ? { aero: { ...f.aero, fields: { ...f.aero.fields, CsA: { text: '0', value: 0 }, sideCp: { text: '900', value: 900 }, rollSensF: { text: '0', value: 0 }, rollSensR: { text: '0', value: 0 }, yawBalance: { text: '0', value: 0 } } } } : {}) }),
@@ -969,7 +973,7 @@ export function importProject(data: unknown): ImportResult {
     rideHeight: (() => {
       const r = isObj(f.rideHeight) ? f.rideHeight : {};
       const num = (x: unknown, dflt: number) => (isObj(x) && typeof x.value === 'number' && Number.isFinite(x.value) ? { text: typeof x.text === 'string' ? x.text : String(x.value), value: x.value } : { text: String(dflt), value: dflt });
-      return { on: r.on === true, front: num(r.front, 100), rear: num(r.rear, 100) };
+      return { on: r.on === true, front: num(r.front, 100), rear: num(r.rear, 100), offset: num(r.offset, 0) };
     })(),
     // The powertrain came with format 45: older files have none (only the tires limit the drive), quietly.
     powertrain: (() => {
@@ -1009,5 +1013,15 @@ export function importProject(data: unknown): ImportResult {
     tests: readTests(f.tests, warnings),
   };
   Object.assign(design, corners[rootOf(activeCorner, links)]);
+  // Before format 55 a set ride height was the chassis reference's (y = 0) above the ground: the same car is at
+  // that plus the frame bottom's height in the chassis frame (round 9, K1).
+  if (original < 55 && design.rideHeight.on) {
+    const rail = designFrameRail(design, 0);
+    if (rail) {
+      const conv = (fd: Field, y: number) => { const v = Math.round((fd.value + y) * 10) / 10; return { text: String(v), value: v }; };
+      design.rideHeight = { ...design.rideHeight, front: conv(design.rideHeight.front, rail.front.y), rear: conv(design.rideHeight.rear, rail.rear.y) };
+      warnings.push(`Ride height is now measured to the frame bottom (the lowest frame mount): ${design.rideHeight.front.value} mm front, ${design.rideHeight.rear.value} mm rear — the car sits where it did.`);
+    }
+  }
   return { design, name: typeof f.name === 'string' && f.name ? f.name : 'Imported layout', warnings, results: readResults(f.results) };
 }

@@ -26,6 +26,7 @@ import { SolidAxle, axleCharacteristics, type SolidAxleGeometry, type AxleState,
 import { TwistBeam } from '../suspension/twistBeam';
 import type { BrakeThermal } from '../vehicle/brakeThermal';
 import { lineThrough } from '../math/geom';
+import { frameRail, frameBottomY, type FrameRail } from '../vehicle/frame';
 import {
   CORNER_IDS, isFront, isLeft, placement, poseFns, solveVehicle, staticCornerLoads, designGroundY, brakeOnChassis,
   type AxleShared, type BrakeMount, type CornerId, type DriveMount, type VehicleCorner, type VehicleResult, type ChassisPose, type DiffType, type VehicleInput, type DamperSpec,
@@ -163,11 +164,13 @@ export interface VehicleProblem {
   /** Motor / engine through one gear (round 4, F5): limits the drive at each speed. Omit = none (only the tires limit it). */
   powertrain?: Powertrain;
   /**
-   * Static ride height (round 4, F21), mm: the chassis reference's height above the ground at the front / rear
-   * axle at rest. The spring preload is fitted so the car rests there (the suspension at some travel). Omit = at
-   * the design position.
+   * Static ride height (round 4, F21; round 9, K1: of the frame bottom), mm: the frame bottom's height above the
+   * ground at the front / rear axle at rest (frame.ts: the axle's lowest frame mount less `frameOffset`). The
+   * spring preload is fitted so the car rests there (the suspension at some travel). Omit = at the design position.
    */
   rideHeight?: { front?: number; rear?: number };
+  /** Round 9, K1: how far the frame reaches below its lowest mount, mm (0 = the mounts are its bottom). */
+  frameOffset?: number;
   mass: number;
   /** CG: x (+ left), height above ground, z (from the front axle, + forward). */
   cg: { x: number; height: number; z: number };
@@ -275,17 +278,21 @@ export function problemAt(p: VehicleProblem, x: number[]): VehicleProblem {
 }
 
 /** A variable's value in the problem as it is (points, camber / toe from the geometry; pressure, ride height). */
-export function vehicleVariableValue(p: VehicleProblem, v: VehicleVariable, designRide?: number): number {
+export function vehicleVariableValue(p: VehicleProblem, v: VehicleVariable, designRide?: { front: number; rear: number }): number {
   if (v.point === 'tirePressure') { const m = p.designs[v.root]?.model; return m && m.kind === 'gas' ? m.conditions.setPressure : NaN; }
-  if (v.point === 'rideHeight') return (isFront(v.root) ? p.rideHeight?.front : p.rideHeight?.rear) ?? designRide ?? NaN;
+  if (v.point === 'rideHeight') return (isFront(v.root) ? p.rideHeight?.front ?? designRide?.front : p.rideHeight?.rear ?? designRide?.rear) ?? NaN;
   return variableValue(p.designs[v.root]!.geometry, v);
 }
 
-/** The design ride height (mm: the car at its design position, −ground Y) — what a ride-height variable starts from when none is set. */
-export function designRideHeight(p: VehicleProblem): number {
+/**
+ * The design ride height per axle (mm: the frame bottom above the ground with the car at its design position,
+ * −ground Y + the frame bottom's Y) — what a ride-height variable starts from when none is set.
+ */
+export function designRideHeight(p: VehicleProblem): { front: number; rear: number } {
   const geoms = Object.fromEntries(Object.entries(p.designs).map(([r, d]) => [r, d!.geometry])) as Partial<Record<CornerId, DoubleWishboneGeometry>>;
   const asm = assembleVehicle({ ...p, rideHeight: undefined }, geoms);
-  return asm ? -asm.groundY : NaN;
+  if (!asm) return { front: NaN, rear: NaN };
+  return { front: -asm.groundY + frameBottomY(asm.frame, 'front'), rear: -asm.groundY + frameBottomY(asm.frame, 'rear') };
 }
 
 const geometriesFor = (p: VehicleProblem, x: number[]) => {
@@ -305,6 +312,8 @@ export interface AssembledVehicle {
   chars: Record<CornerId, Characteristics>;
   built: Map<CornerId, DoubleWishbone>;
   designState: Map<CornerId, ReturnType<DoubleWishbone['design']>>;
+  /** Round 9, K1: the frame's bottom rail (vehicle frame, design position); null when no frame mount is known. */
+  frame: FrameRail | null;
 }
 
 /** A solid-axle wheel's characteristics in its corner's frame (right wheel mirrored), for the rest of the car. */
@@ -388,7 +397,8 @@ export function assembleVehicle(p: VehicleProblem, geometries: Partial<Record<Co
     const ds = designState.get(p.roots[id])!;
     return { contactY: ds.points.contact.y, profile: d.profile, model: d.model, staticLoad: loads[id], tilt: ds.spinAxis.y };
   }));
-  const restTravel = (id: CornerId) => staticTravelFor(groundY, isFront(id) ? p.rideHeight?.front : p.rideHeight?.rear, p.droop, p.bump).travel;
+  const frame = frameRail(p, geometries);
+  const restTravel = (id: CornerId) => staticTravelFor(groundY, isFront(id) ? p.rideHeight?.front : p.rideHeight?.rear, p.droop, p.bump, frameBottomY(frame, isFront(id) ? 'front' : 'rear')).travel;
   const tables = new Map<string, CornerTable>();
   const corners: VehicleCorner[] = [];
   for (const id of CORNER_IDS) {
@@ -427,16 +437,17 @@ export function assembleVehicle(p: VehicleProblem, geometries: Partial<Record<Co
       ...(d.damping ? { damper: d.damping } : {}),
     });
   }
-  return { corners, groundY, cg: vec3(p.cg.x, groundY + p.cg.height, p.cg.z), chars, built, designState };
+  return { corners, groundY, cg: vec3(p.cg.x, groundY + p.cg.height, p.cg.z), chars, built, designState, frame };
 }
 
 /**
- * The suspension's travel at rest (mm, + bump) for a set ride height (the chassis reference above the ground at
- * that axle): the design ride height is −groundY, so the car sits (design − target) into its travel; kept
- * 2 mm inside the droop / bump limits (`clamped` says so). No target: 0 (the design position).
+ * The suspension's travel at rest (mm, + bump) for a set ride height (the frame bottom above the ground at that
+ * axle; `frameY` the frame bottom's height in the chassis frame, 0 = the chassis reference): the design ride
+ * height is −groundY + frameY, so the car sits (design − target) into its travel; kept 2 mm inside the droop /
+ * bump limits (`clamped` says so). No target: 0 (the design position).
  */
-export function staticTravelFor(groundY: number, target: number | undefined, droop: number, bump: number): { travel: number; clamped: boolean; design: number } {
-  const design = -groundY;
+export function staticTravelFor(groundY: number, target: number | undefined, droop: number, bump: number, frameY = 0): { travel: number; clamped: boolean; design: number } {
+  const design = -groundY + frameY;
   if (target === undefined || !Number.isFinite(target)) return { travel: 0, clamped: false, design };
   const want = design - target;
   const lo = -Math.abs(droop) + 2, hi = Math.abs(bump) - 2;

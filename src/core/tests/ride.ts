@@ -33,7 +33,8 @@ import { solveLinear } from '../math/linalg';
 import { localPatch } from '../tire/geometry';
 import { tireForce } from '../tire/model';
 import { segmentLatG, roadEffective, G, type RoadState, gradeAlong, heightAlong, horizAlong } from './segments';
-import { wheelHeights } from './road';
+import { wheelHeights, roadHeight } from './road';
+import { groundPlane } from '../vehicle/frame';
 import { aeroForces } from '../vehicle/aero';
 import { swayTrailer, newSwayState, coupleTrailer, stepTrailer, followTrailer, swayOf, type SwayState } from './trailerSway';
 import { classifyState, worstSeverity, PROFILES, laneShare, type Finding } from './checks';
@@ -43,7 +44,7 @@ import {
   KINEMATIC_SPEED, type HandlingState, type HandlingForces, type TireNow, type DriverSpec,
 } from './handling';
 import { planAt, planAtTime, planDuration } from './plan';
-import { stateFacts, slipDifference, dimsOf, powertrainForce, type PlaybackFrame, type TestSegmentSpec } from './run';
+import { stateFacts, frameFacts, slipDifference, dimsOf, powertrainForce, type PlaybackFrame, type TestSegmentSpec } from './run';
 import { steeringEffort } from '../suspension/steeringEffort';
 import { steeringLoads } from '../suspension/steering';
 import { characteristics } from '../suspension/characteristics';
@@ -372,7 +373,7 @@ export function rideOn(p: VehicleProblem, asm: AssembledVehicle, segments: TestS
   const gripTime = o.gripTime ?? 0.1;
   const handling = !!o.handling;
   // Driven by a driver, a moment at full lock (catching a slide) isn't a failure; running off the line is.
-  const INSTANT = new Set(['wheelLift', 'bumpStop', 'bottoming', 'rollover', 'noSolution', ...(handling ? ['pathError', 'spin', 'trailerSway'] : ['steerLimit'])]);
+  const INSTANT = new Set(['wheelLift', 'bumpStop', 'bottoming', 'frameGround', 'rollover', 'noSolution', ...(handling ? ['pathError', 'spin', 'trailerSway'] : ['steerLimit'])]);
   // Over the limit is judged by what it costs (round 4, F10): with the driver steering, a tire past its grip for
   // a moment (like a squeal) is noted; it fails only when the speed it loses — the drive / brake force the
   // tires can't deliver, in the direction the car is trying to go — reaches LOST_SPEED_FAIL in one spell. Its
@@ -477,6 +478,30 @@ export function rideOn(p: VehicleProblem, asm: AssembledVehicle, segments: TestS
     const ground = {} as Record<CornerId, number>;
     for (const id of CORNER_IDS) ground[id] = (sg.bumps?.[id] ?? 0) + wh[id];
     return { s, v, ...k, ground };
+  };
+  /**
+   * The ground under the frame (round 9, K1), world y (mm) at a point of the car's plan: the plane through the
+   * wheels' ground (as the solve has it), plus the road between them the wheels don't see — the course's
+   * height off the line between the axles' road points (a crest high-centres the frame, a dip doesn't reach
+   * it) and the rough surface / bumps under the frame rather than under the wheels.
+   */
+  const frameGroundAt = (i: number, k: { s: number; ground: Record<CornerId, number> }) => {
+    const sg = segments[i]!;
+    const wbmm = dims.wheelbase, htmm = dims.halfTrack;
+    const plane = groundPlane(asm.groundY, k.ground, wbmm, htmm);
+    const S = starts[i]! + k.s;
+    const zF = zAt(S), zR = zAt(S - wb);
+    const cosG = Math.cos(gradeAt(S));
+    const wh = sg.road ? wheelHeights(sg.road, k.s, wb, ht) : null;
+    const whPlane = wh ? groundPlane(0, wh, wbmm, htmm) : null;
+    return (x: number, z: number) => {
+      const u = wbmm > 0 ? Math.min(1, Math.max(0, -z / wbmm)) : 0;
+      const along = z / 1000;
+      const dev = (zAt(S + along) - (zF + (zR - zF) * u)) * 1000 * cosG;
+      const ss = k.s + along;
+      const rough = sg.road && whPlane ? (ss < 0 ? 0 : roadHeight(sg.road, ss, x / 1000)) - whPlane(x, z) : 0;
+      return plane(x, z) + dev + rough;
+    };
   };
   /** The handling model's yaw rate now (rad/s), once it runs. */
   let yawNow: number | undefined;
@@ -1297,7 +1322,7 @@ export function rideOn(p: VehicleProblem, asm: AssembledVehicle, segments: TestS
       if (sw) maxSway = Math.max(maxSway, sw.sway * DEG);
       const hd = H ? { pathError: H.eY, sideslip: kin.v >= KINEMATIC_SPEED ? beta : 0, atLock: H.atLock, carWidth, ...(sw && TS ? { sway: sw.sway * DEG, jackknife: sw.jackknife, articulation: TS.phi * DEG } : {}) } : undefined;
       const meant = techNow === 'll' ? ['wheelspin', 'lockup', 'absActive'] : techNow === 'hb' ? ['lockup', 'absActive'] : [];
-      const fnd = classifyState({ ...stateFacts(p, asm, st, result, steer), handling: hd }, checks).filter((x) => x.check !== 'beyondGrip' && !meant.includes(x.check));
+      const fnd = classifyState({ ...stateFacts(p, asm, st, result, steer), handling: hd, ...(asm.frame ? { frame: frameFacts(asm, now.pose, frameGroundAt(i, kin)) } : {}) }, checks).filter((x) => x.check !== 'beyondGrip' && !meant.includes(x.check));
       // What being over the limit costs now: the longitudinal part of the force the tires can't deliver, m/s².
       const lostAcc = lostAcceleration(result, p.mass);
       // Spells: a check that holds now continues (or starts) its spell; others end theirs.

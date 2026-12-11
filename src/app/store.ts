@@ -1281,8 +1281,11 @@ export interface DesignState {
   aero: AeroSettings;
   /** Motor / engine through one gear (none = only the tires limit the drive). */
   powertrain: PowertrainSettings;
-  /** Static ride height front / rear (mm, the chassis reference above the ground at each axle); off = at the design position. */
-  rideHeight: { on: boolean; front: Field; rear: Field };
+  /**
+   * Static ride height front / rear (mm, the frame bottom above the ground at each axle — round 9, K1); off = at the
+   * design position. `offset`: how far the frame reaches below its lowest mount (mm; 0 = the mounts are its bottom).
+   */
+  rideHeight: { on: boolean; front: Field; rear: Field; offset: Field };
   /** Brake hydraulics (off = the brakes are always strong enough). */
   brakes: BrakeSettings;
   /** Shimmy / death wobble inputs. */
@@ -1441,7 +1444,7 @@ export function defaultDesign(presetId = 'C'): DesignState {
     setupStatus: {},
     aero: defaultAero(),
     powertrain: defaultPowertrain(),
-    rideHeight: { on: false, front: field(100), rear: field(100) },
+    rideHeight: { on: false, front: field(100), rear: field(100), offset: field(0) },
     brakes: defaultBrakes(),
     shimmy: defaultShimmy(),
     tow: defaultTow(),

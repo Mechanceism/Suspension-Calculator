@@ -344,10 +344,10 @@ export function adjustmentRanges(s: AppState): Record<string, { lo: Field; hi: F
     }
   }
   // Ride height: about the set height, else where the car rests at its design position.
-  let design = NaN;
+  let design = { front: NaN, rear: NaN };
   try { design = designRideHeight(buildVehicleProblem(s).problem); } catch { /* no car yet */ }
   for (const [root, axle] of [['FL', 'front'], ['RL', 'rear']] as const) {
-    const v = s.rideHeight.on ? s.rideHeight[axle].value : design;
+    const v = s.rideHeight.on ? s.rideHeight[axle].value : design[axle];
     if (Number.isFinite(v)) out[vehScalarKey(root, 'rideHeight')] = { lo: f(v - 15, 1), hi: f(v + 15, 1) };
   }
   return out;

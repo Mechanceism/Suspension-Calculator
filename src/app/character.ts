@@ -57,8 +57,8 @@ export function characterValues(s: DesignState): Partial<Record<RowKey, number |
   try {
     const p = buildVehicleProblem(s as AppState).problem;
     const ride = s.rideHeight.on ? null : designRideHeight(p);
-    v['front.rideHeight'] = s.rideHeight.on ? s.rideHeight.front.value : ride;
-    v['rear.rideHeight'] = s.rideHeight.on ? s.rideHeight.rear.value : ride;
+    v['front.rideHeight'] = s.rideHeight.on ? s.rideHeight.front.value : ride!.front;
+    v['rear.rideHeight'] = s.rideHeight.on ? s.rideHeight.rear.value : ride!.rear;
     const geometries = Object.fromEntries(Object.entries(p.designs).map(([r, x]) => [r, x!.geometry]));
     const e = evaluateVehicle(p, geometries);
     if (e) {

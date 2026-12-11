@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { staticTravelFor, assembleVehicle, solveCase } from '../src/core/optimize/vehicle';
+import { staticTravelFor, assembleVehicle, solveCase, designRideHeight } from '../src/core/optimize/vehicle';
 import { defaultDesign, type AppState } from '../src/app/store';
 import { buildVehicleProblem } from '../src/app/optimizer';
 import { serializeProject, importProject } from '../src/app/project';
@@ -17,9 +17,10 @@ describe('static ride height', () => {
     const d = defaultDesign();
     const base = buildVehicleProblem(d as unknown as AppState).problem;
     const geoms = Object.fromEntries(Object.entries(base.designs).map(([r, x]) => [r, x!.geometry]));
-    const design = -assembleVehicle(base, geoms)!.groundY;
-    const p = buildVehicleProblem({ ...d, rideHeight: { on: true, front: { text: '', value: design - 15 }, rear: { text: '', value: design + 10 } } } as unknown as AppState).problem;
-    expect(p.rideHeight).toEqual({ front: design - 15, rear: design + 10 });
+    // Round 9, K1: the frame bottom's height above the ground (per axle).
+    const design = designRideHeight(base);
+    const p = buildVehicleProblem({ ...d, rideHeight: { on: true, front: { text: '', value: design.front - 15 }, rear: { text: '', value: design.rear + 10 }, offset: { text: '0', value: 0 } } } as unknown as AppState).problem;
+    expect(p.rideHeight).toEqual({ front: design.front - 15, rear: design.rear + 10 });
     const rest = solveCase(p, assembleVehicle(p, geoms)!, { name: 'rest', kind: 'lateral', g: 0, lateralG: 0, brakingG: 0, accelG: 0 })!;
     expect(rest.result.corners.FL.travel).toBeCloseTo(15, 0);
     expect(rest.result.corners.RL.travel).toBeCloseTo(-10, 0);
@@ -29,7 +30,7 @@ describe('static ride height', () => {
   }, 60000);
 
   it('saved with the project (format 48); older files rest at the design position', () => {
-    const d = { ...defaultDesign(), rideHeight: { on: true, front: { text: '90', value: 90 }, rear: { text: '95', value: 95 } } };
+    const d = { ...defaultDesign(), rideHeight: { on: true, front: { text: '90', value: 90 }, rear: { text: '95', value: 95 }, offset: { text: '5', value: 5 } } };
     const file = JSON.parse(JSON.stringify(serializeProject(d, 'R')));
     expect(importProject(file).design.rideHeight).toEqual(d.rideHeight);
     delete file.rideHeight;

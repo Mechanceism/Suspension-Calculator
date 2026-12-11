@@ -613,7 +613,7 @@ const GripStep: StepView = ({ apply }) => {
       <p>Now: front {tireFile ? <b>{tireFile.name}</b> : 'the generic model'}, rear {rear}.</p>
       <ul className="small-text">
         <li><b>A .tir file</b> (a fitted Magic Formula model of your tire, from the tire maker, a sim or published data): Import .tir.</li>
-        <li><b>Your own measurements</b> (slip angle, load, forces…): fit a model in the Optimize menu (top bar) → Tire grip model → <i>Fit a tire model to measured data</i>.</li>
+        <li><b>Your own measurements</b> (slip angle, load, forces…): fit a model in Vehicle → Inputs → Tire grip model → <i>Fit a tire model to measured data</i>.</li>
         <li><b>Neither yet:</b> use an estimate (the generic model) and come back later.</li>
       </ul>
       <div className="jm-row">

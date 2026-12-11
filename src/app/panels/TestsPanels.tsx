@@ -36,6 +36,7 @@ import { Local, Val } from './UnitText';
 import { SHAPE_LABEL } from '../../core/tests/plan';
 import { setResultsSource } from '../fileActions';
 import { saveResult, type SavedResult } from '../savedResults';
+import { TireGripLink } from './TireGripPanel';
 
 const parse = (text: string, q: Quantity, prev: Field): Field => {
   const r = parseValue(text, q);
@@ -899,7 +900,7 @@ export function TestResults() {
       )}
       <OptimizeSection test={test} />
       <p className="hint">
-        Grip uses the Magic Formula tire model (generic coefficients or a .tir file: Optimize menu → Tire grip model). Steady states check each moment
+        Grip uses the Magic Formula tire model (generic coefficients or a .tir file: <TireGripLink>Vehicle → Inputs → Tire grip model</TireGripLink>). Steady states check each moment
         on the path; over time with a driver (Handling) the car can run wide or spin, and the playback shows the line it actually drove (grey: the path).
       </p>
     </section>

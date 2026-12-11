@@ -36,7 +36,6 @@ import {
 import { ValueInput } from './ValueInput';
 import { Section, FieldRows, fmt } from './FieldRows';
 import { useDisplay } from '../units';
-import { TireGripFields } from './TireGripPanel';
 import { SearchSelect, SensitivityReport } from './SearchTools';
 import { Local, Val } from './UnitText';
 
@@ -202,11 +201,6 @@ function FreeCoordinates({ spec, ranges, entries, header, update }: {
         onRemove={(key) => update((r0) => { const r = { ...r0 }; delete r[key]; return r; })} />
     </Section>
   );
-}
-
-/** Tire grip model inputs (shared by both optimizers). */
-export function GripModelFields() {
-  return <TireGripFields />;
 }
 
 type Report = {
@@ -541,9 +535,6 @@ export function CornerOptimizeSettings() {
             </tr>
           </tbody>
         </table>
-      </Section>
-      <Section title="Tire grip model" open={false}>
-        <GripModelFields />
       </Section>
       <FreeCoordinates spec={spec} ranges={setup.ranges} entries={entries} update={(fn) => update((o) => ({ ...o, ranges: fn(o.ranges) }))}
         header={<><table className="opt-table">
@@ -942,9 +933,6 @@ export function VehicleOptimizeSettings({ extra }: { extra?: ReactNode }) {
             </tr>
           </tbody>
         </table>
-      </Section>
-      <Section title="Tire grip model" open={false}>
-        <GripModelFields />
       </Section>
       <FreeCoordinates
         spec={spec} ranges={o.ranges} entries={entries} update={(fn) => update((v) => ({ ...v, ranges: fn(v.ranges) }))}

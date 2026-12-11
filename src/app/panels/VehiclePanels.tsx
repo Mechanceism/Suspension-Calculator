@@ -30,6 +30,7 @@ import { ValueInput } from './ValueInput';
 import type { VehicleModel } from '../useVehicle';
 import { FieldRows, Section, fmt } from './FieldRows';
 import { Local, Val } from './UnitText';
+import { TireGripFields, TireGripLink, TireGripBadge, TIRE_GRIP_SECTION } from './TireGripPanel';
 
 const G = 9.80665;
 
@@ -188,6 +189,9 @@ export function VehicleInputs({ model }: { model: VehicleModel | null }) {
           onCommit: (t: string) => setVehicleField(k, t), lockKey: `vehicle.${k}`,
         }))} />
         <p className="hint">Corner unsprung masses are set per corner (Spring &amp; load). The CG is the whole car at static ride height.</p>
+      </Section>
+      <Section title="Tire grip model" open={false} id={TIRE_GRIP_SECTION} extra={<TireGripBadge />}>
+        <TireGripFields />
       </Section>
       <Section title="Aerodynamics" open={false} extra={<AeroBadge />}>
         <AeroPanel />
@@ -677,7 +681,7 @@ function GripSection({ grip }: { grip: GripSummary }) {
       </table>
       <p className="small-text">Axles (cornering): front {fmt(grip.axles.front * 100, 0)} % · rear {fmt(grip.axles.rear * 100, 0)} %</p>
       {grip.limits.map((l) => <p key={l.text} className="hint warn-text"><Local text={l.text} /></p>)}
-      <p className="hint">Tire grip: Magic Formula with generic coefficients (edit in the Optimize menu → Tire grip model). Lean = inclination toward the turn: leaning into it adds camber thrust.</p>
+      <p className="hint">Tire grip: Magic Formula with generic coefficients (edit in <TireGripLink>Inputs → Tire grip model</TireGripLink>). Lean = inclination toward the turn: leaning into it adds camber thrust.</p>
     </Section>
   );
 }

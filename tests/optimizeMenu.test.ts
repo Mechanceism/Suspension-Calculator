@@ -4,6 +4,8 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { useOptimizeMenu, openOptimizeSettings, toggleOptimizeMenu } from '../src/app/optimizeMenuStore';
 import { CornerOptimizeRun, VehicleOptimizeRun, VehicleWhatMatters, CornerOptimizeSettings, VehicleOptimizeSettings } from '../src/app/panels/OptimizePanel';
 import { VehicleSidebar } from '../src/app/panels/VehiclePanels';
+import { TirePanel } from '../src/app/panels/TirePanel';
+import { TIRE_GRIP_SECTION } from '../src/app/panels/TireGripPanel';
 import { TestsOptimizerSettings } from '../src/app/panels/TestsPanels';
 import { OptimizeMenu, OptimizeCornerPicker } from '../src/app/panels/OptimizeMenu';
 import { useApp } from '../src/app/store';
@@ -24,9 +26,11 @@ describe('the Optimize menu', () => {
     expect(html(OptimizeMenu)).toContain('>Optimize</button>');
     // Its tabs: the whole car's settings with the Tests optimizer's own, and the corner's.
     const m = html(VehicleOptimizeSettings, { extra: createElement(TestsOptimizerSettings) });
-    for (const s of ['Load cases', 'Goals', 'Free coordinates', 'Adjustments', 'Limits', 'Tests optimizer', 'Max widening', 'Use case', 'Time weight', 'Tire grip model']) expect(m).toContain(s);
+    for (const s of ['Load cases', 'Goals', 'Free coordinates', 'Adjustments', 'Limits', 'Tests optimizer', 'Max widening', 'Use case', 'Time weight']) expect(m).toContain(s);
     const c = html(CornerOptimizeSettings);
-    for (const s of ['Goals', 'Free coordinates', 'Length ranges', 'Tire grip model']) expect(c).toContain(s);
+    for (const s of ['Goals', 'Free coordinates', 'Length ranges']) expect(c).toContain(s);
+    // Round 7 (I2): the tire grip model is the car's, not the optimizer's — in neither tab.
+    for (const h of [m, c]) expect(h).not.toContain('Tire grip model');
   });
   it("the Corner tab picks its own corner (the app's active one) without leaving the menu", () => {
     const h = html(OptimizeCornerPicker);
@@ -63,5 +67,12 @@ describe('the Optimize menu', () => {
       expect(useOptimizeMenu.getState()).toMatchObject({ open: true, tab });
       toggleOptimizeMenu(w);
     }
+  });
+  it('the tire grip model: its own section in Vehicle → Inputs, linked from Corner → Inputs → Tire', () => {
+    const side = html(VehicleSidebar, { model: null });
+    expect(side).toContain(`id="${TIRE_GRIP_SECTION}"`);
+    expect(side).toMatch(/<summary><span>Tire grip model<\/span><span[^>]*>generic<\/span>/);
+    const tire = html(TirePanel);
+    expect(tire).toContain('Vehicle → Inputs → Tire grip model</button>');
   });
 });

@@ -3,6 +3,7 @@ import { useApp, SCALAR_META, TIRE_KEYS, TIRE_META, rootOf, type ScalarKey, type
 import { lockKeys } from '../locks';
 import { ValueInput } from './ValueInput';
 import { UnitLabel } from './UnitText';
+import { TireGripLink, TireGripBadge } from './TireGripPanel';
 
 const DIM_KEYS: ScalarKey[] = ['tireDiameter', 'tireWidth', 'rimDiameter', 'shoulderRadius'];
 
@@ -91,6 +92,7 @@ export function TirePanel() {
     <section className="panel">
       <h2>Tire</h2>
       <TireFields />
+      <p className="hint">Grip (<TireGripBadge />): the Magic Formula, per axle, for the whole car — <TireGripLink>Vehicle → Inputs → Tire grip model</TireGripLink>.</p>
     </section>
   );
 }

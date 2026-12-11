@@ -41,9 +41,9 @@ export function FieldRows({ rows }: { rows: Row[] }) {
 }
 
 /** Collapsible section used across the inspector and readouts. */
-export function Section({ title, children, open = true, extra }: { title: string; children: ReactNode; open?: boolean; extra?: ReactNode }) {
+export function Section({ title, children, open = true, extra, id }: { title: string; children: ReactNode; open?: boolean; extra?: ReactNode; id?: string }) {
   return (
-    <details className="section" open={open}>
+    <details className="section" open={open} id={id}>
       <summary><span>{title}</span>{extra}</summary>
       <div className="section-body">{children}</div>
     </details>

@@ -4,7 +4,7 @@
  * curves of force ÷ load vs slip angle and slip ratio, and what they mean at the nominal load (peak μ,
  * best lean, sliding share). The contact-patch pressure model below it only feeds the contact-area goal.
  */
-import { useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { mfLateral, mfLongitudinal, mfPeaks, mfPeakSlips, nominalLoad, type TireGrip } from '../../core/tire/magicFormula';
 import type { TirModel } from '../../core/tire/tir';
 import { useApp, MF_KEYS, MF_META, GRIP_META, type MFKey, type TireAxle } from '../store';
@@ -13,6 +13,36 @@ import { importTireFile, tirDimensions } from '../tireActions';
 import { TireFit } from './TireFitPanel';
 import { FieldRows, fmt } from './FieldRows';
 import { Local, Val } from './UnitText';
+import { switchWorkspace } from '../viewport/SafeHtml';
+
+/** Round 7 (I2): the tire grip model is the whole car's (per axle) — Vehicle → Inputs → *Tire grip model*. */
+export const TIRE_GRIP_SECTION = 'tire-grip-model';
+
+/** Go to Vehicle → Inputs → Tire grip model, opened and scrolled into view. */
+export function goToTireGripModel(): void {
+  switchWorkspace('vehicle');
+  useApp.getState().set('vehicleTab', 'inputs');
+  setTimeout(() => {
+    const el = document.getElementById(TIRE_GRIP_SECTION) as HTMLDetailsElement | null;
+    if (!el) return;
+    el.open = true;
+    el.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  }, 50);
+}
+
+/** A link to the tire grip model (from the pages that use it). */
+export function TireGripLink({ children = 'Tire grip model' }: { children?: ReactNode }) {
+  return <button className="link-btn" onClick={goToTireGripModel} title="Vehicle → Inputs → Tire grip model (Magic Formula, per axle, .tir files)">{children}</button>;
+}
+
+/** What the grip model is: generic, or the .tir file(s) — the section's badge. */
+export function TireGripBadge() {
+  const front = useApp((s) => s.tireFile);
+  const rear = useApp((s) => s.tireFileRear);
+  const f = front ? front.name : 'generic';
+  const text = rear === null ? f : `${f} / ${rear === 'simple' ? 'generic' : rear.name}`;
+  return <span className="muted small-text">{text}</span>;
+}
 
 const DEG = Math.PI / 180;
 const W = 280, H = 140, PAD = { l: 30, r: 8, t: 8, b: 22 };

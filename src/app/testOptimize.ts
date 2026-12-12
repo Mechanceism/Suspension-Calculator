@@ -164,6 +164,15 @@ export function sizeBrakesFrom(runs?: TestRun[]): BrakeSizing | null {
   if (Object.keys(z.patch).length) useApp.getState().setBrakes(z.patch);
   return z;
 }
+/** Round 10, L4k: the rate tuning's choices (its settings are in the Optimize menu). */
+export const RATE_SPREAD_CHOICES = [1.5, 2, 2.5, 4];
+export const RATE_BUDGET_CHOICES = [15, 30, 60, 100];
+
+/** What the rate tuning will do, in words (the Tests page's line under its Tune button). */
+export function rateTuningSummary(r: RateSettings): string {
+  const what = [r.springs && 'springs', r.dampers && 'dampers', r.bars && 'anti-roll bars'].filter(Boolean).join(', ') || 'nothing (none ticked)';
+  return `${what} · range ÷/× ${r.spread} · ${r.budget} tries${r.withLoop ? ' · also inside Optimize / Improve' : ''}`;
+}
 export function setRateSettings(patch: Partial<RateSettings>) {
   const rates = { ...useLoop.getState().rates, ...patch };
   useLoop.setState({ rates });

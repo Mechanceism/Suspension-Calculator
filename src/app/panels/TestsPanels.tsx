@@ -30,7 +30,7 @@ import { ScoreGraph } from './ScoreGraph';
 import { Section, fmt, FieldRows } from './FieldRows';
 import { fromDisplay, localNow, toDisplay, useDisplay } from '../units';
 import { openOptimizeSettings } from '../optimizeMenuStore';
-import { useLoop, optimizeTests, exploreRanges, acceptExploration, acceptSplit, setMaxWiden, isUnfixable, WIDEN_CHOICES, widenLabel, MIN_STEP_CHOICES, setMinStep, stepLabel, DRIVE_TRIES_CHOICES, setDriveTries, tuneSpringsDampers, setRateSettings, rateVars, setSizeBrakes, sizeBrakesFrom, testsInScope, answerLimitAsk } from '../testOptimize';
+import { useLoop, optimizeTests, exploreRanges, acceptExploration, acceptSplit, setMaxWiden, isUnfixable, WIDEN_CHOICES, widenLabel, MIN_STEP_CHOICES, setMinStep, stepLabel, DRIVE_TRIES_CHOICES, setDriveTries, tuneSpringsDampers, setRateSettings, rateVars, RATE_SPREAD_CHOICES, RATE_BUDGET_CHOICES, rateTuningSummary, setSizeBrakes, sizeBrakesFrom, testsInScope, answerLimitAsk } from '../testOptimize';
 import type { RoundProgress, LimitAsk } from '../testOptimize';
 import { SensitivityReport } from './SearchTools';
 import { EstimatedNote } from './SetupWizard';
@@ -1420,7 +1420,42 @@ function BrakeLadderBox({ busy }: { busy: boolean }) {
   );
 }
 
-/** Springs, dampers and anti-roll bars tuned on the ride over time (Bayesian optimization). */
+/**
+ * Round 10, L4k: the springs, dampers and anti-roll bars tuning's settings, in the Optimize menu (Whole car) next to
+ * the Tests optimizer's: what to tune, how far, how many tries, and whether Optimize / Improve tunes them too.
+ */
+export function RateTuningSettings() {
+  const loop = useLoop();
+  const r = loop.rates;
+  const n = rateVars(useApp.getState(), r).length;
+  return (
+    <Section title="Springs & dampers (ride over time)" id="rate-tuning-settings">
+      <div className="rate-tuning">
+        <p className="hint">Tests → Tune rates (and Optimize / Improve when ticked below) searches these on the ride over time, each try driving every test in scope; locked values (Vehicle → Locks) stay as they are. {n} rate{n === 1 ? '' : 's'} to tune now.</p>
+        <div className="jm-row" title="What to tune. Locked values (Locks tab) stay as they are.">
+          <label className="check-label"><input type="checkbox" checked={r.springs} disabled={loop.running} onChange={(e) => setRateSettings({ springs: e.target.checked })} /> springs</label>
+          <label className="check-label"><input type="checkbox" checked={r.dampers} disabled={loop.running} onChange={(e) => setRateSettings({ dampers: e.target.checked })} /> dampers</label>
+          <label className="check-label"><input type="checkbox" checked={r.bars} disabled={loop.running} onChange={(e) => setRateSettings({ bars: e.target.checked })} /> anti-roll bars</label>
+        </div>
+        <div className="jm-row">
+          <span className="muted" title="Each rate is searched from its value ÷ this to × this">Range ÷/×</span>
+          <select value={r.spread} disabled={loop.running} onChange={(e) => setRateSettings({ spread: Number(e.target.value) })}>
+            {RATE_SPREAD_CHOICES.map((v) => <option key={v} value={v}>{v}</option>)}
+          </select>
+          <span className="muted" title="Each try runs every test in scope, steady and over time">Tries</span>
+          <select value={r.budget} disabled={loop.running} onChange={(e) => setRateSettings({ budget: Number(e.target.value) })}>
+            {RATE_BUDGET_CHOICES.map((v) => <option key={v} value={v}>{v}</option>)}
+          </select>
+        </div>
+        <label className="check-label small-text" title="When the geometry rounds stop helping, or the remaining failures only show over time, tune the rates too">
+          <input type="checkbox" checked={r.withLoop} disabled={loop.running} onChange={(e) => setRateSettings({ withLoop: e.target.checked })} /> also inside Optimize until it passes / Improve
+        </label>
+      </div>
+    </Section>
+  );
+}
+
+/** Springs, dampers and anti-roll bars tuned on the ride over time (Bayesian optimization): its run; settings in the Optimize menu. */
 function RateTuning({ test, busy }: { test: TestDesign; busy: boolean }) {
   const loop = useLoop();
   const r = loop.rates;
@@ -1429,24 +1464,9 @@ function RateTuning({ test, busy }: { test: TestDesign; busy: boolean }) {
   return (
     <details className="tire-advanced rate-tuning" open>
       <summary>Springs &amp; dampers (ride over time)</summary>
-      <div className="jm-row" title="What to tune. Locked values (Locks tab) stay as they are.">
-        <label className="check-label"><input type="checkbox" checked={r.springs} onChange={(e) => setRateSettings({ springs: e.target.checked })} /> springs</label>
-        <label className="check-label"><input type="checkbox" checked={r.dampers} onChange={(e) => setRateSettings({ dampers: e.target.checked })} /> dampers</label>
-        <label className="check-label"><input type="checkbox" checked={r.bars} onChange={(e) => setRateSettings({ bars: e.target.checked })} /> anti-roll bars</label>
-      </div>
-      <div className="jm-row">
-        <span className="muted" title="Each rate is searched from its value ÷ this to × this">Range ÷/×</span>
-        <select value={r.spread} onChange={(e) => setRateSettings({ spread: Number(e.target.value) })}>
-          {[1.5, 2, 2.5, 4].map((v) => <option key={v} value={v}>{v}</option>)}
-        </select>
-        <span className="muted" title="Each try runs every test in scope, steady and over time">Tries</span>
-        <select value={r.budget} onChange={(e) => setRateSettings({ budget: Number(e.target.value) })}>
-          {[15, 30, 60, 100].map((v) => <option key={v} value={v}>{v}</option>)}
-        </select>
-      </div>
-      <label className="check-label small-text" title="When the geometry rounds stop helping, or the remaining failures only show over time, tune the rates too">
-        <input type="checkbox" checked={r.withLoop} onChange={(e) => setRateSettings({ withLoop: e.target.checked })} /> also inside Optimize until it passes / Improve
-      </label>
+      <p className="small-text opt-summary">Tunes <b>{rateTuningSummary(r)}</b>{' '}
+        <button className="link-btn" onClick={() => openOptimizeSettings('vehicle', 'rate-tuning-settings')} title="What to tune, the range, the tries, and whether Optimize / Improve tunes them too: the Optimize menu (top bar)">⚙ settings…</button>
+      </p>
       {!loop.running && (
         <div className="jm-row">
           <button className="wide-btn" disabled={busy || !n || rideOff} onClick={() => void tuneSpringsDampers(loop.scope, test)}

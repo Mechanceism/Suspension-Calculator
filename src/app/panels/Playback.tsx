@@ -39,12 +39,19 @@ interface PlaybackState {
   /** Round 10, L4e: runs stream into the playback as they compute — Run / Play (and Run all), and the optimize loop's runs. */
   liveOnRun: boolean;
   liveOnOptimize: boolean;
+  /**
+   * Compare (Tests): another run played alongside these frames (the snapshot's ghost car, on its own clock) that
+   * takes longer — the playback runs on to its end while `frames` are still these. Null: none.
+   */
+  alongside: { frames: PlaybackFrame[]; ghost: PlaybackFrame[]; end: number } | null;
 }
+/** Compare: the snapshot's car (its ghost), in the 3D views and on the track map — apart from the grip colors' yellow → red. */
+export const GHOST_COLOR = '#b48cff';
 const LIVE_KEY = { run: 'susp.liveRun', optimize: 'susp.liveOptimize' } as const;
 const loadLive = (which: keyof typeof LIVE_KEY) => { try { return localStorage.getItem(LIVE_KEY[which]) !== '0'; } catch { return true; } };
 export const usePlayback = create<PlaybackState>(() => ({
   testId: null, frames: [], computing: false, error: null, playing: false, t: 0, rate: 1, from: null, motion: 1, live: false, follow: false, liveTried: false,
-  liveOnRun: loadLive('run'), liveOnOptimize: loadLive('optimize'),
+  liveOnRun: loadLive('run'), liveOnOptimize: loadLive('optimize'), alongside: null,
 }));
 /** Round 10, L4e: turn the live view on / off for Run or for Optimize (remembered). */
 export function setLiveOn(which: 'run' | 'optimize', on: boolean) {
@@ -246,7 +253,7 @@ async function computeFrames(test: TestDesign): Promise<{ frames: PlaybackFrame[
 const SEV_COLOR: Record<string, string> = { pass: '#5cdc6a', warn: '#ffb703', fail: '#ff5c5c' };
 
 /** Top view of the track, colored by result, with the car. */
-function TrackMap({ frames, current }: { frames: PlaybackFrame[]; current: PlaybackFrame | undefined }) {
+function TrackMap({ frames, current, ghost }: { frames: PlaybackFrame[]; current: PlaybackFrame | undefined; ghost?: PlaybackFrame }) {
   const box = useMemo(() => {
     const xs = frames.map((f) => f.pos.x), ys = frames.map((f) => f.pos.y);
     const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
@@ -273,6 +280,13 @@ function TrackMap({ frames, current }: { frames: PlaybackFrame[]; current: Playb
   return (
     <svg className="track-map" viewBox={`0 0 ${W} ${H}`} aria-label="Track map: the line driven, colored by result (grey: the path)">
       {track}
+      {ghost && (
+        // Compare: the snapshot's car where its own run has it now.
+        <g transform={`translate(${px(ghost.pos.x)},${py(ghost.pos.y)}) rotate(${(-ghost.heading * 180) / Math.PI})`} opacity={0.9}>
+          <title>The snapshot's car (its own run)</title>
+          <polygon points="7,0 -5,-4 -5,4" fill={GHOST_COLOR} stroke="#16191e" strokeWidth={1} />
+        </g>
+      )}
       {current && (
         <g transform={`translate(${px(current.pos.x)},${py(current.pos.y)}) rotate(${(-current.heading * 180) / Math.PI})`}>
           <polygon points="7,0 -5,-4 -5,4" fill="#ffffff" stroke="#16191e" strokeWidth={1} />
@@ -299,7 +313,8 @@ export function PlaybackBar({ test }: { test: TestDesign | null }) {
   // 100 ms; restarting the clock each time lost the time between, so it played slower than real time).
   const lastTick = useRef<number | null>(null);
   const frames = pb.testId === test?.id ? pb.frames : [];
-  const total = frames.length ? frames[frames.length - 1]!.t : 0;
+  // (A run alongside that takes longer — Compare's ghost: on to its finish.)
+  const total = frames.length ? Math.max(frames[frames.length - 1]!.t, pb.alongside?.frames === frames ? pb.alongside.end : 0) : 0;
   const cur = frames.length ? frameAt(frames, pb.t) : undefined;
   const stale = useMemo(() => {
     const f = pb.from as { geom: unknown; corners: unknown; test?: unknown } | null;
@@ -386,7 +401,7 @@ export function PlaybackBar({ test }: { test: TestDesign | null }) {
 
   return (
     <div className="motion-bar playback-bar">
-      <TrackMap frames={frames} current={cur} />
+      <TrackMap frames={frames} current={cur} ghost={pb.alongside?.frames === frames ? frameAt(pb.alongside.ghost, pb.t) : undefined} />
       <div className="playback-main">
         <div className="jm-row">
           {pb.computing && !frames.length

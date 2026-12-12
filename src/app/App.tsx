@@ -101,7 +101,7 @@ import { VehicleSidebar as VehicleSidebarLive, VehicleResults as VehicleResultsL
 import { CompareSidebar, CompareResults, WithGhost, useCompareView, pickedRow, ghostFrames } from './panels/ComparePanels';
 import { useSnapshots, snapshotLabel } from './snapshots';
 import { useCompare } from './compare';
-import { PlaybackBar } from './panels/Playback';
+import { PlaybackBar, GHOST_COLOR } from './panels/Playback';
 import type { TestDesign } from './tests';
 import type { PlaybackFrame } from '../core/tests/run';
 import { installWorkspacePoses } from './workspacePose';
@@ -145,7 +145,7 @@ export function App() {
     const snap = useSnapshots.getState().list.find((x) => x.id === useSnapshots.getState().activeId);
     const wheelbase = snap?.design.vehicle.wheelbase.value;
     const gf = ghostFrames(row);
-    return { test: row ? (row.a ?? row.b)! : null, ghosts: row && gf.length ? [{ frames: gf, color: '#ffb703', label: snapshotLabel(snap ?? null), ...(wheelbase ? { wheelbase } : {}) }] : [] };
+    return { test: row ? (row.a ?? row.b)! : null, ghosts: row && gf.length ? [{ frames: gf, color: GHOST_COLOR, label: snapshotLabel(snap ?? null), ...(wheelbase ? { wheelbase } : {}) }] : [] };
   }, [compareTests, comparePicked, compareRuns, snapId]); // eslint-disable-line react-hooks/exhaustive-deps
   const dirty = useDirty();
 

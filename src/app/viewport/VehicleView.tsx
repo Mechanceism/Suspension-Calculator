@@ -27,6 +27,7 @@ import { FadeRoot } from './viewFade';
 import { COLORS, CustomDrawing } from './Scene';
 import { Joint, Seg, Polyline, Tri, Wheel, PatchMesh, Coilover, Arrow } from './primitives';
 import { tireColors, GRIP_STOPS, GRIP_OVER, LOAD_STOPS } from '../gripColors';
+import { GHOST_COLOR } from '../panels/Playback';
 
 /** Types with one axle under both wheels (solid axles, twist beam). */
 const AXLE_KINDS: string[] = ['beam4', 'beam3', 'beamWatts', 'beamLeaf', 'twistBeam'];
@@ -837,7 +838,7 @@ function vehicleTarget(model: VehicleModel | null): FocusTarget {
  * Another design's car drawn see-through over this one (Compare, R9): its own scene, every material made a
  * tinted, see-through copy (checked each frame, so parts rebuilt since are caught too). Not pickable.
  */
-const GHOST = new THREE.Color('#ffb703');
+const GHOST = new THREE.Color(GHOST_COLOR);
 export function GhostScene({ model }: { model: VehicleModel }) {
   const group = useRef<THREE.Group>(null);
   useFrame(() => {
@@ -849,8 +850,9 @@ export function GhostScene({ model }: { model: VehicleModel }) {
       if (old) (Array.isArray(old) ? old : [old]).forEach((m) => m.dispose());
       const ghost = (m: THREE.Material) => {
         const g = m.clone() as THREE.Material & { color?: THREE.Color };
-        g.transparent = true; g.opacity = 0.35; g.depthWrite = false;
-        if (g.color) g.color.lerp(GHOST, 0.6);
+        g.transparent = true; g.opacity = 0.45; g.depthWrite = false;
+        // (Mostly its own color: not to be taken for the current car's grip-colored tires.)
+        if (g.color) g.color.lerp(GHOST, 0.8);
         return g;
       };
       obj.material = Array.isArray(obj.material) ? obj.material.map(ghost) : ghost(obj.material);

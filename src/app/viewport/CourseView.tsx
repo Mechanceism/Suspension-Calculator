@@ -561,6 +561,13 @@ export function CourseViewport({ model, test, ghosts = [], active = true }: {
         <CourseCamera active={active} mode={tv.camera} follow={tv.follow} followPose={followPose} carPose={poseNow} carDistance={carDistance} trackAt={trackAt} roadUnder={roadUnder} length={length} groundY={model?.groundY ?? 0} size={size} reach={reach} resetKey={resetKey} />
       </Canvas>
       <GripKey model={model} />
+      {ghosts.length > 0 && (
+        // Compare: which car is which (each on its own run's clock, so apart where one is quicker).
+        <div className="course-legend">
+          <span><i style={{ background: '#e6edf3' }} />Current design</span>
+          {ghosts.map((g) => <span key={g.label} title="See-through, driven by its own run: ahead or behind where its times differ"><i style={{ background: g.color, opacity: 0.8 }} />{g.label}</span>)}
+        </div>
+      )}
       <div className="course-camera">
         <div className="cam-row">
           <button className="toggle" onClick={() => setTestView({ projection: projection === 'orthographic' ? 'perspective' : 'orthographic' })} title="Toggle projection (this view only; the other views have their own)">

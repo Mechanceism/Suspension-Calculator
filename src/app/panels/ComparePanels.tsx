@@ -48,8 +48,17 @@ export function pickRow(row: CompareTest) {
   const run = useCompare.getState().runs[runKey(row, 'A')] ?? (row.a ? currentResult(row.a.id) ?? undefined : undefined);
   const frames = run?.ride?.frames ?? [];
   const test = (row.a ?? row.b)!;
+  // Already loaded (the row picked again, or the panel drawn again as Play starts): the playback goes on where it is.
+  const p = usePlayback.getState();
+  // The snapshot's run plays alongside on its own clock: a slower one is played on to its finish.
+  const ghost = ghostFrames(row);
+  const alongside = frames.length && ghost.length ? { frames, ghost, end: ghost[ghost.length - 1]!.t } : null;
+  if (p.testId === test.id && p.frames === frames && frames.length) {
+    if (p.alongside?.frames !== frames || p.alongside.ghost !== ghost) usePlayback.setState({ alongside });
+    return;
+  }
   const s = useApp.getState();
-  usePlayback.setState({ testId: test.id, frames, t: 0, playing: false, error: null, computing: false, from: { geom: s.geom, corners: s.corners, test } });
+  usePlayback.setState({ testId: test.id, frames, t: 0, playing: false, alongside, error: null, computing: false, from: { geom: s.geom, corners: s.corners, test } });
   if (frames[0]) useApp.setState(framePatch(frames[0]));
 }
 /** The snapshot's frames for the picked row (its ghost car). */

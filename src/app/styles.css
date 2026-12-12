@@ -732,6 +732,10 @@ tr.clickable:hover { background: var(--panel-2); }
 /* Quick view buttons: a column at the top right, clear of the Static / Dynamic switch. */
 .view-buttons { flex-direction: column; align-items: flex-end; flex-wrap: nowrap; }
 .course-camera .cam-row { display: flex; gap: 4px; align-items: center; }
+/* Compare: which car is which in the course view (the snapshot's is see-through). */
+.course-legend { position: absolute; top: 10px; left: 10px; display: flex; flex-direction: column; gap: 2px; background: rgba(22, 25, 30, 0.7); padding: 4px 8px; border-radius: 6px; font-size: 12px; pointer-events: none; }
+.course-legend span { display: flex; align-items: center; gap: 6px; }
+.course-legend i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; }
 /* Compare tab (R9). */
 .snapshot-list { list-style: none; margin: 6px 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .snapshot-list li { display: flex; align-items: flex-start; gap: 6px; padding: 4px 6px; border: 1px solid var(--border); border-radius: 5px; }

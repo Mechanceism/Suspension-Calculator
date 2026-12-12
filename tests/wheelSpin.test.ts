@@ -91,3 +91,18 @@ describe('the wheels turn in a ride', () => {
     for (let k = 1; k < fr.length; k++) expect(fr[k]!.wheelRotation!.FL).toBeGreaterThanOrEqual(fr[k - 1]!.wheelRotation!.FL);
   }, 120000);
 });
+
+describe('the View menu switch (L5a)', () => {
+  it('Wheels turn in playback: on by default, saved and read back with the view settings', async () => {
+    const { useApp } = await import('../src/app/store');
+    const { exportSettingsFile, applySettingsFile } = await import('../src/app/settingsFile');
+    expect(useApp.getState().wheelSpin).toBe(true);
+    useApp.getState().set('wheelSpin', false);
+    const file = JSON.parse(JSON.stringify(exportSettingsFile()));
+    expect(file.view.wheelSpin).toBe(false);
+    useApp.getState().set('wheelSpin', true);
+    applySettingsFile(file);
+    expect(useApp.getState().wheelSpin).toBe(false);
+    useApp.getState().set('wheelSpin', true);
+  });
+});

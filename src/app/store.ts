@@ -553,6 +553,8 @@ export interface AppState extends DesignState {
   simpleTire: boolean;
   /** Shade the tires by their grip use (round 10, L2; View menu). */
   gripColors: boolean;
+  /** The wheels turn in playback, with spokes and tread marks (round 10, L5; View menu). */
+  wheelSpin: boolean;
   /** What the tire colours show (round 10, L2): grip use, or load against the tire's load at rest. */
   tireColorBy: 'grip' | 'load';
   ghosts: boolean;
@@ -1571,6 +1573,7 @@ export const useApp = create<AppState>((set, get) => ({
   trails: true,
   simpleTire: false,
   gripColors: true,
+  wheelSpin: true,
   tireColorBy: 'grip',
   ghosts: true,
   visibility: {

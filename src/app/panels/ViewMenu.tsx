@@ -57,6 +57,7 @@ export function ViewMenu() {
   const simpleTire = useApp((s) => s.simpleTire);
   const gripColors = useApp((s) => s.gripColors);
   const tireColorBy = useApp((s) => s.tireColorBy);
+  const wheelSpin = useApp((s) => s.wheelSpin);
   const set = useApp((s) => s.set);
   const focusOn = useApp((s) => s.focusOn);
 
@@ -91,6 +92,7 @@ export function ViewMenu() {
           <Row label="Camera follows focused part" color="#ffffff" checked={follow} onToggle={() => set('followFocus', !follow)} />
           <Row label="Plain cylinder tire (no shoulders)" color={COLORS.wheel} checked={simpleTire} onToggle={() => set('simpleTire', !simpleTire)} />
           <Row label="Tire colours (key at the view's bottom right)" color={tireColorBy === 'grip' ? GRIP_STOPS[2]!.color : LOAD_STOPS[0]!.color} checked={gripColors} onToggle={() => set('gripColors', !gripColors)} />
+          <Row label="Wheels turn in playback (spokes and tread marks)" color={COLORS.wheel} checked={wheelSpin} onToggle={() => set('wheelSpin', !wheelSpin)} />
           {gripColors && (
             <div className="view-row view-subrow">
               {(['grip', 'load'] as const).map((b) => (

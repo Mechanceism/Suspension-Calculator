@@ -135,7 +135,7 @@ export function useVehicle(enabled: boolean): VehicleModel | null {
   // The playback's pose (Tests, and Compare's test views).
   const rideView = useDesignApp((st) => (st.workspace === 'tests' || st.workspace === 'compare' ? st.rideView : null));
   // The playback's wheel angles (round 10, L5): a ghost car turns its wheels by its own run.
-  const spin = useDesignApp((st) => ((st.workspace === 'tests' || st.workspace === 'compare') && !st.testView ? st.spinView : null));
+  const spin = useDesignApp((st) => (st.wheelSpin && (st.workspace === 'tests' || st.workspace === 'compare') && !st.testView ? st.spinView : null));
   // Steering playing in the Vehicle view: the rack moves every frame, so the tables are made the playback way
   // (rounded rack, 21 points, the shared cache) — a 41-point table per frame made ▶ Steer lag (round 4).
   const steerPlay = useDesignApp((st) => !!st.playingSteer);

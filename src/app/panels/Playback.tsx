@@ -30,8 +30,12 @@ interface PlaybackState {
   from: unknown;
   /** Display only: body motion and wheel travel × this (to see small motions). */
   motion: number;
+  /** Round 10, L4: the frames are still coming in (a run of this test is working them out). */
+  live: boolean;
+  /** While live and not playing: the car is shown at the newest frame (it follows the run as it computes). */
+  follow: boolean;
 }
-export const usePlayback = create<PlaybackState>(() => ({ testId: null, frames: [], computing: false, error: null, playing: false, t: 0, rate: 1, from: null, motion: 1 }));
+export const usePlayback = create<PlaybackState>(() => ({ testId: null, frames: [], computing: false, error: null, playing: false, t: 0, rate: 1, from: null, motion: 1, live: false, follow: false }));
 
 export const frameAt = (frames: PlaybackFrame[], t: number) => {
   let lo = 0, hi = frames.length - 1;
@@ -122,32 +126,81 @@ export function runFrames(entry: RunEntry, test: TestDesign, s = useApp.getState
   return f?.length ? f : null;
 }
 
-/** Load a run's frames into the playback (from the start, not posing the car until played or scrubbed). */
+/**
+ * Load a run's frames into the playback (from the start, not posing the car until played or scrubbed). After the
+ * run streamed in (L4), it stays where it was: playing on, or at the newest frame it followed.
+ */
 function loadFrames(test: TestDesign, frames: PlaybackFrame[]) {
   const s = useApp.getState();
-  usePlayback.setState({ testId: test.id, frames, from: { geom: s.geom, corners: s.corners, test }, t: 0, playing: false, computing: false, error: null });
+  const p = usePlayback.getState();
+  const keep = p.live && p.testId === test.id;
+  const end = frames[frames.length - 1]?.t ?? 0;
+  usePlayback.setState({
+    testId: test.id, frames, from: { geom: s.geom, corners: s.corners, test }, computing: false, error: null, live: false, follow: false,
+    ...(keep ? { t: p.follow ? end : Math.min(p.t, end) } : { t: 0, playing: false }),
+  });
+  if (keep) { const f = frameAt(frames, usePlayback.getState().t); if (f) applyFrame(f); }
 }
 
-/** Play's frames: the last run's (Run = Play); without an up-to-date run, the test is run first (one calculation). */
-async function computeFrames(test: TestDesign) {
-  usePlayback.setState({ computing: true, error: null, playing: false, testId: test.id });
+/**
+ * Round 10, L4 — see the run while it computes: where a run of this test sends its frames as they're worked out
+ * (over time), when it is the test the playback shows (the active one); undefined for any other test.
+ * Not playing, the car follows the newest frame; playing, it plays on as they come (waiting at the newest).
+ */
+export function liveFramesFor(test: TestDesign): ((from: number, frames: PlaybackFrame[]) => void) | undefined {
+  const s = useApp.getState();
+  const shown = s.tests.find((t) => t.id === s.activeTestId) ?? s.tests[0];
+  if (shown?.id !== test.id) return undefined;
+  const from = { geom: s.geom, corners: s.corners, test };
+  let started = false;
+  return (at, fs) => {
+    const p = usePlayback.getState();
+    // Something else took the playback over since (another test, or a finished run's frames).
+    if (started && (p.testId !== test.id || !p.live)) return;
+    const frames = [...(started ? p.frames.slice(0, at) : []), ...fs];
+    const last = frames[frames.length - 1];
+    if (!last) return;
+    const follow = started ? p.follow : !p.playing;
+    started = true;
+    usePlayback.setState({ testId: test.id, frames, from, live: true, follow, error: null, ...(follow ? { t: last.t } : p.t > last.t ? { t: last.t } : {}) });
+    if (follow) applyFrame(last);
+  };
+}
+
+/** A run that streamed into the playback ended: its frames replace the live ones; stopped or failed, they go. */
+export function endLive(test: TestDesign, frames: PlaybackFrame[] | null | undefined) {
+  const p = usePlayback.getState();
+  if (!p.live || p.testId !== test.id) return;
+  if (frames?.length) loadFrames(test, frames);
+  else usePlayback.setState({ frames: [], live: false, follow: false, playing: false, t: 0 });
+}
+
+/**
+ * Play's frames: the last run's (Run = Play); without an up-to-date run, the test is run first (one calculation) —
+ * playing as its frames stream in (L4; over time — state to state they come at the end). `streamed`: they did, and
+ * the playback is already where it should be (playing on, or paused there).
+ */
+async function computeFrames(test: TestDesign): Promise<{ frames: PlaybackFrame[]; streamed: boolean }> {
+  const none = { frames: [], streamed: false };
+  let frames = runFrames(useRun.getState().results[test.id], test);
+  if (frames) return { frames, streamed: false };
+  usePlayback.setState({ computing: true, error: null, testId: test.id, frames: [], t: 0, playing: true, live: false, follow: false });
   try {
-    let frames = runFrames(useRun.getState().results[test.id], test);
+    const r = await startTestRun(test, { frames: true });
+    if (!r) { usePlayback.setState({ computing: false, playing: false, error: useRun.getState().error }); return none; }
+    frames = runFrames(useRun.getState().results[test.id], test);
     if (!frames) {
-      const r = await startTestRun(test, { frames: true });
-      if (!r) { usePlayback.setState({ computing: false, error: useRun.getState().error }); return []; }
-      frames = runFrames(useRun.getState().results[test.id], test);
+      usePlayback.setState({ computing: false, playing: false, frames: [], error: useRun.getState().results[test.id]?.result.ride?.error ?? 'The run has no frames to play (the geometry could not be assembled).' });
+      return none;
     }
-    if (!frames) {
-      usePlayback.setState({ computing: false, frames: [], error: useRun.getState().results[test.id]?.result.ride?.error ?? 'The run has no frames to play (the geometry could not be assembled).' });
-      return [];
-    }
-    loadFrames(test, frames);
-    applyFrame(frames[0]!);
-    return frames;
+    const p = usePlayback.getState();
+    const streamed = p.testId === test.id && p.frames === frames;
+    if (!streamed) { loadFrames(test, frames); applyFrame(frames[0]!); }
+    usePlayback.setState({ computing: false });
+    return { frames, streamed };
   } catch (e) {
-    usePlayback.setState({ computing: false, error: e instanceof Error ? e.message : String(e) });
-    return [];
+    usePlayback.setState({ computing: false, playing: false, error: e instanceof Error ? e.message : String(e) });
+    return none;
   }
 }
 
@@ -203,6 +256,9 @@ export function PlaybackBar({ test }: { test: TestDesign | null }) {
   const corners = useApp((s) => s.corners);
   const disp = useDisplay();
   const raf = useRef(0);
+  // When the animation last advanced: kept across the effect's restarts (a run streaming in brings new frames every
+  // 100 ms; restarting the clock each time lost the time between, so it played slower than real time).
+  const lastTick = useRef<number | null>(null);
   const frames = pb.testId === test?.id ? pb.frames : [];
   const total = frames.length ? frames[frames.length - 1]!.t : 0;
   const cur = frames.length ? frameAt(frames, pb.t) : undefined;
@@ -223,14 +279,16 @@ export function PlaybackBar({ test }: { test: TestDesign | null }) {
 
   // Animation: advance time; pose the car when the frame changes.
   useEffect(() => {
-    if (!pb.playing || !frames.length) return;
-    let last = performance.now();
+    if (!pb.playing) { lastTick.current = null; return; }
+    if (!frames.length) return;
+    let last = lastTick.current ?? performance.now();
     let lastFrame: PlaybackFrame | undefined;
     const tick = (now: number) => {
       const st = usePlayback.getState();
-      let t = st.t + ((now - last) / 1000) * st.rate;
-      last = now;
-      if (t >= total) { t = total; usePlayback.setState({ playing: false }); }
+      let t = st.t + (Math.max(0, now - last) / 1000) * st.rate;
+      last = lastTick.current = now;
+      // (At the newest frame of a run still streaming in: wait there for more.)
+      if (t >= total) { t = total; if (!st.live) usePlayback.setState({ playing: false }); }
       usePlayback.setState({ t });
       const f = frameAt(frames, t);
       if (f && f !== lastFrame) { lastFrame = f; applyFrame(f); }
@@ -241,10 +299,17 @@ export function PlaybackBar({ test }: { test: TestDesign | null }) {
   }, [pb.playing, frames, total]);
 
   const play = async () => {
-    if (!test || usePlayback.getState().computing) return;
+    if (!test) return;
+    // Paused while Play's run streams in: play on.
+    if (usePlayback.getState().computing) { if (frames.length) usePlayback.setState({ playing: true, follow: false }); return; }
     let fs = frames;
-    if (!fs.length || stale) fs = await computeFrames(test);
+    if (!fs.length || stale) {
+      const c = await computeFrames(test);
+      if (c.streamed) return;
+      fs = c.frames;
+    }
     if (!fs.length) return;
+    usePlayback.setState({ follow: false });
     const st = usePlayback.getState();
     if (st.t >= (fs[fs.length - 1]?.t ?? 0)) usePlayback.setState({ t: 0 });
     usePlayback.setState({ playing: true });
@@ -272,7 +337,7 @@ export function PlaybackBar({ test }: { test: TestDesign | null }) {
     return () => window.removeEventListener('keydown', onKey, true);
   }, []);
   const seek = (t: number) => {
-    usePlayback.setState({ t, playing: false });
+    usePlayback.setState({ t, playing: false, follow: false });
     const f = frameAt(frames, t);
     if (f) applyFrame(f);
   };
@@ -282,8 +347,10 @@ export function PlaybackBar({ test }: { test: TestDesign | null }) {
       <TrackMap frames={frames} current={cur} />
       <div className="playback-main">
         <div className="jm-row">
-          {!pb.playing
-            ? <button onClick={() => void play()} disabled={!test || pb.computing} title={`${frames.length && !stale ? 'Play the last run' : 'Run the test (results and playback in one go), then play it'} (Space)`}>{pb.computing ? <><span className="spinner" /> Running the test…</> : '▶ Play'}</button>
+          {pb.computing && !frames.length
+            ? <button disabled><span className="spinner" /> Running the test…</button>
+            : !pb.playing
+            ? <button onClick={() => void play()} disabled={!test} title={`${pb.live ? 'Play the run as it is worked out' : frames.length && !stale ? 'Play the last run' : 'Run the test (results and playback in one go), playing it as it goes'} (Space)`}>▶ Play</button>
             : <button onClick={() => usePlayback.setState({ playing: false })} title="Pause (Space)">❚❚ Pause</button>}
           <input type="range" min={0} max={total || 1} step={0.05} value={Math.min(pb.t, total)} disabled={!frames.length} onChange={(e) => seek(Number(e.target.value))} className="playback-slider" />
           <span className="mono small-text">{fmt(Math.min(pb.t, total), 1)} / {fmt(total, 1)} s</span>
@@ -297,6 +364,7 @@ export function PlaybackBar({ test }: { test: TestDesign | null }) {
         </div>
         {cur && test ? (
           <div className="small-text playback-hud">
+            {pb.live && <span className="muted" title="The run is still working the test out: the frames come in as it goes (a segment it has to drive again goes back)"><span className="spinner" /> running · </span>}
             <b>{cur.segment + 1}. {test.segments[cur.segment]?.name}</b> · {disp.format(cur.speed, 'm/s', 0)} · lateral {fmt(cur.ay, 2)} g · long. {fmt(cur.ax, 2)} g
             {cur.rack ? <> · rack <Val v={cur.rack} unit="mm" digits={1} /></> : ''}
             {cur.ride ? ` · roll ${fmt((cur.ride.pose.roll * 180) / Math.PI, 2)}° · pitch ${fmt((cur.ride.pose.pitch * 180) / Math.PI, 2)}°` : ''}

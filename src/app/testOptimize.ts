@@ -18,7 +18,7 @@ import type { DoubleWishboneGeometry } from '../core/suspension/doubleWishbone';
 import { variableValue } from '../core/optimize/corner';
 import { BOUND_META, type VehicleProblem, type ActiveBound } from '../core/optimize/vehicle';
 import type { CornerId } from '../core/vehicle/vehicle';
-import { layoutOf, useApp, mergedCorners, rootOf, pickDesign, OPT_DEFAULT_RANGE, POINT_KEYS, CORNER_NAMES, type Field, type RateUpdate, type AppState, type DamperKey, type DesignState, isVehScalar, type VehUpdateKey } from './store';
+import { layoutOf, useApp, vehicleOptimizedPatch, mergedCorners, rootOf, pickDesign, OPT_DEFAULT_RANGE, POINT_KEYS, CORNER_NAMES, type Field, type RateUpdate, type AppState, type DamperKey, type DesignState, isVehScalar, type VehUpdateKey } from './store';
 import { useSnapshots } from './snapshots';
 import { isOneAxle } from '../core/suspension/doubleWishbone';
 import { buildVehicleProblem, runVehicleOptimizer, runTestJob, runRatesJob, designRoots, vehVarKey, vehUpdatesOf, vehRangeKeyOf, vehVarRangeKey, vehVarLabel, vehScalarKey } from './optimizer';
@@ -68,6 +68,9 @@ export interface RateSettings {
 // Bars on by default (round 5): an axle's bar is tuned only when it has one (no bar, nothing added).
 const DEFAULT_RATES: RateSettings = { springs: true, dampers: true, bars: true, spread: 2.5, budget: 30, withLoop: true };
 
+/** A design the optimize loop scored: when (s from the start), its score (lower is better), whether the loop kept it. */
+export interface ScorePoint { t: number; score: number; kept: boolean }
+
 interface LoopState {
   running: boolean;
   mode: 'pass' | 'improve' | 'explore' | 'rates' | null;
@@ -89,6 +92,10 @@ interface LoopState {
   sizeBrakes: boolean;
   /** Drum axles whose drums ran out at the last sizing (the user may allow discs). */
   askDisc: ('front' | 'rear')[];
+  /** Round 10, L4: each design the loop scored (s since it began, its score, kept or not) — the score-over-time graph. */
+  trace: ScorePoint[];
+  /** When the loop began (performance.now()). */
+  startedAt: number;
   /**
    * After a run (round 4, F23): separating the front and rear designs was tried and helped — the design it
    * found (applied only if the user accepts), where the rear started from, and the times.
@@ -104,7 +111,7 @@ const loadRates = (): RateSettings => {
 };
 export const useLoop = create<LoopState>(() => ({
   running: false, mode: null, scope: 'test', maxWiden: loadWiden(), widen: 1, round: 0, log: [], outcome: null, explanation: [], exploration: null, cancel: null,
-  rates: loadRates(), rateProgress: null,
+  rates: loadRates(), rateProgress: null, trace: [], startedAt: 0,
   sizeBrakes: (() => { try { return localStorage.getItem('susp.sizeBrakes') === '1'; } catch { return false; } })(), askDisc: [],
 }));
 export function setSizeBrakes(on: boolean) {
@@ -138,6 +145,11 @@ export function setMaxWiden(v: number) {
 export const widenLabel = (v: number) => (v === 0 ? 'No limit' : v === 1 ? 'My ranges only' : `Up to ×${v}`);
 
 const log = (line: string) => useLoop.setState((s) => ({ log: [...s.log, line] }));
+/** Round 10, L4: a design scored by the loop, for the score-over-time graph (`kept`: the loop went on with it). */
+const trace = (score: number, kept: boolean) => {
+  if (!Number.isFinite(score)) return;
+  useLoop.setState((s) => ({ trace: [...s.trace, { t: (performance.now() - s.startedAt) / 1000, score, kept }] }));
+};
 const unfixable = coreUnfixable;
 /** A failure the optimizer can't fix by moving suspension points or changing rates. */
 export const isUnfixable = coreUnfixable;
@@ -500,10 +512,10 @@ export function offerLimits(
 interface SetRun { runs: { test: TestDesign; run: TestRun }[]; passed: boolean; score: number }
 
 /** Run the tests (several at once; the results show in the Tests panel); priority-weighted score. */
-async function runSet(tests: TestDesign[], mode: 'pass' | 'improve' | 'explore', isStopped: () => boolean): Promise<SetRun | null> {
+async function runSet(tests: TestDesign[], mode: 'pass' | 'improve' | 'explore', isStopped: () => boolean, state?: AppState): Promise<SetRun | null> {
   if (isStopped()) return null;
   const fresh = tests.map((t) => useApp.getState().tests.find((x) => x.id === t.id) ?? t);
-  const results = await runTestsTogether(fresh);
+  const results = await runTestsTogether(fresh, state ? { state } : {});
   if (isStopped()) return null;
   const runs: SetRun['runs'] = [];
   for (let i = 0; i < fresh.length; i++) {
@@ -644,12 +656,13 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
   let stopped = false;
   let currentCancel: (() => void) | null = null;
   const isStopped = () => stopped;
-  useLoop.setState({ running: true, mode, scope, widen: 1, round: 0, log: [], outcome: null, explanation: [], exploration: null, cancel: () => { stopped = true; currentCancel?.(); useRun.getState().cancel?.(); } });
+  useLoop.setState({ running: true, mode, scope, widen: 1, round: 0, log: [], outcome: null, explanation: [], exploration: null, trace: [], startedAt: performance.now(), cancel: () => { stopped = true; currentCancel?.(); useRun.getState().cancel?.(); } });
   timeRefs.clear(); // times count against where this optimizing began
   try {
     const first = await runSet(tests, mode, isStopped);
     if (!first) { useLoop.setState({ outcome: 'stopped' }); return; }
     let set: SetRun = first;
+    trace(set.score, true);
     const startScore = set.score;
     log(`Start: ${describe(set)} (score ${set.score.toFixed(2)})`);
     let slow = 0;
@@ -670,6 +683,7 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
       const next = await runSet(tests, mode, isStopped);
       if (!next) return false;
       set = next;
+      trace(set.score, true);
       return true;
     };
     await sizeAndRerun();
@@ -682,6 +696,7 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
       const next = await runSet(tests, mode, isStopped);
       if (!next) return false;
       // The tests as driven decide, as for a geometry round: worse, the rates are put back (round 4: kept before).
+      trace(next.score, !(next.score > set.score * 1.0005 + 1e-6));
       if (next.score > set.score * 1.0005 + 1e-6) {
         revertRates();
         log(`After springs & dampers: ${describe(next)} · score ${set.score.toFixed(2)} → ${next.score.toFixed(2)}: worse, put back`);
@@ -720,37 +735,34 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
       let undone = false;
       if (moved >= 0.05) {
         // F24: the move at the full step, ½ and ¼, each driven; the best kept (if better than not moving).
+        // Round 10, L4: each step is driven on a copy of the design (not applied), so the view keeps showing the
+        // best design so far; the step kept is applied after.
         const at = (f: number) => vehUpdatesOf(built.problem, result.variables, result.variables.map((v) => v.before + f * (v.after - v.before)));
         const ids = tests.map((t) => t.id);
         const kept = resultsOf(ids);
-        const undoBefore = useApp.getState().vehOptUndo;
-        let roundUndo: typeof undoBefore = null;
         let best: { f: number; set: SetRun; results: ReturnType<typeof resultsOf> } | null = null;
         const tried: string[] = [];
         for (const f of ROUND_STEPS) {
-          useApp.getState().applyVehicleOptimized(at(f));
-          roundUndo ??= useApp.getState().vehOptUndo;
-          const next = await runSet(tests, mode, isStopped);
+          const s0 = useApp.getState();
+          const next = await runSet(tests, mode, isStopped, { ...s0, ...vehicleOptimizedPatch(s0, at(f)) });
           if (!next) { useLoop.setState({ outcome: 'stopped' }); return; }
+          trace(next.score, false);
           tried.push(`${f === 1 ? 'full' : f === 0.5 ? '½' : '¼'} ${next.score.toFixed(2)}${next.runs.some((r) => r.run.time) ? ` (${next.runs.filter((r) => r.run.time).map((r) => `${r.run.time!.toFixed(2)} s`).join(' + ')})` : ''}`);
           if (!best || next.score < best.set.score) best = { f, set: next, results: resultsOf(ids) };
         }
         const steps = `steps tried: ${tried.join(', ')}`;
         if (!best || best.set.score > set.score * 1.0005 + 1e-6) {
-          // Worse at every step (the round's steady states improved, the runs didn't): undo it, the results
-          // shown back to the kept design's, and go on as if nothing moved (wider ranges next).
+          // Worse at every step (the round's steady states improved, the runs didn't): nothing applied, the
+          // results shown back to the kept design's, and go on as if nothing moved (wider ranges next).
           log(`Round ${round}: no step better · score ${set.score.toFixed(2)} → best ${best ? best.set.score.toFixed(2) : '—'}: undone (${steps})`);
-          // (Exactly the geometry from before the round: the trials' first apply kept it for its undo.)
-          useApp.setState({ vehOptUndo: roundUndo });
-          useApp.getState().undoVehicleOptimized();
-          useApp.setState({ vehOptUndo: undoBefore });
           restoreResults(kept);
           gain = 0;
           undone = true;
         } else {
-          const last = ROUND_STEPS[ROUND_STEPS.length - 1]!;
-          if (best.f !== last) { useApp.getState().applyVehicleOptimized(at(best.f)); restoreResults(best.results); }
-          useApp.setState({ vehOptUndo: roundUndo });
+          // (Its undo: the design from before the round.)
+          useApp.getState().applyVehicleOptimized(at(best.f));
+          restoreResults(best.results);
+          trace(best.set.score, true);
           if (k > 1) growRanges(at(best.f).map((u) => ({ key: vehRangeKeyOf(u), value: u.value })));
           gain = set.score > 0 ? (set.score - best.set.score) / set.score : 0;
           const step = best.f === 1 ? 'the full step' : best.f === 0.5 ? 'half the step' : 'a quarter of the step';

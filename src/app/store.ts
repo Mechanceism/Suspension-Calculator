@@ -1502,6 +1502,54 @@ const initialPreset = PRESET_LAYOUTS.some((l) => l.id === params.get('preset')) 
 
 const initialDesign = defaultDesign(initialPreset);
 
+/**
+ * The store change that applies the vehicle optimizer's moves (and keeps what they replaced for its undo) —
+ * pure, so the optimize loop can run a step on `{ ...s, ...patch }` without applying it (round 10, L4).
+ */
+export function vehicleOptimizedPatch(s: AppState, updates: { root: CornerId; key: VehUpdateKey; axis: 0 | 1 | 2; value: number }[]) {
+  const merged = mergedCorners(s);
+  const activeRoot = rootOf(s.activeCorner, s.links);
+  const before: VehOptUndo = { geoms: {}, tires: {}, rideHeight: s.rideHeight, vehicle: s.vehicle };
+  const corners = { ...s.corners };
+  let working = s.geom, tire = s.tire, rideHeight = s.rideHeight;
+  const roots = new Set(updates.filter((u) => u.key !== 'rideHeight' && u.key !== 'wheelbase').map((u) => u.root));
+  for (const root of roots) {
+    const isActive = root === activeRoot;
+    const g0 = isActive ? s.geom : merged[root].geom;
+    const t0 = isActive ? s.tire : merged[root].tire;
+    before.geoms[root] = g0;
+    before.tires[root] = t0;
+    const points = { ...g0.points };
+    const scalars = { ...g0.scalars };
+    let t1 = t0;
+    for (const u of updates.filter((x) => x.root === root)) {
+      if (u.key === 'staticCamber' || u.key === 'staticToe') scalars[u.key] = field(Number(u.value.toFixed(3)), 'angle');
+      else if (u.key === 'tirePressure') t1 = { ...t1, pressure: field(Number(u.value.toFixed(2)), 'pressure') };
+      else if (u.key !== 'rideHeight' && u.key !== 'wheelbase') {
+        const triple = [...points[u.key]] as [Field, Field, Field];
+        triple[u.axis] = field(Number(u.value.toFixed(2)));
+        points[u.key] = triple;
+      }
+    }
+    const g1 = { ...g0, points, scalars };
+    if (isActive) { working = g1; tire = t1; }
+    else corners[root] = { ...merged[root], geom: g1, tire: t1 };
+  }
+  for (const u of updates.filter((x) => x.key === 'rideHeight')) {
+    const axle = isFront(u.root) ? 'front' : 'rear';
+    rideHeight = { ...rideHeight, on: true, [axle]: field(Number(u.value.toFixed(1))) };
+  }
+  // K2: the wheelbase, the CG at the same share of it.
+  let vehicle = s.vehicle;
+  for (const u of updates.filter((x) => x.key === 'wheelbase')) {
+    const wb = Number(u.value.toFixed(1));
+    if (!(wb > 0)) continue;
+    const share = vehicle.wheelbase.value > 0 ? wb / vehicle.wheelbase.value : 1;
+    vehicle = { ...vehicle, wheelbase: field(wb), cgZ: field(Number((vehicle.cgZ.value * share).toFixed(1))) };
+  }
+  return { corners, geom: working, tire, rideHeight, vehicle, presetId: 'custom', vehOptUndo: before };
+}
+
 export const useApp = create<AppState>((set, get) => ({
   ...initialDesign,
   travel: num('travel', 0),
@@ -1817,50 +1865,7 @@ export const useApp = create<AppState>((set, get) => ({
     }
     set({ corners, spring, damper, shared, presetId: 'custom' });
   },
-  applyVehicleOptimized: (updates) => {
-    const s = get();
-    const merged = mergedCorners(s);
-    const activeRoot = rootOf(s.activeCorner, s.links);
-    const before: VehOptUndo = { geoms: {}, tires: {}, rideHeight: s.rideHeight, vehicle: s.vehicle };
-    const corners = { ...s.corners };
-    let working = s.geom, tire = s.tire, rideHeight = s.rideHeight;
-    const roots = new Set(updates.filter((u) => u.key !== 'rideHeight' && u.key !== 'wheelbase').map((u) => u.root));
-    for (const root of roots) {
-      const isActive = root === activeRoot;
-      const g0 = isActive ? s.geom : merged[root].geom;
-      const t0 = isActive ? s.tire : merged[root].tire;
-      before.geoms[root] = g0;
-      before.tires[root] = t0;
-      const points = { ...g0.points };
-      const scalars = { ...g0.scalars };
-      let t1 = t0;
-      for (const u of updates.filter((x) => x.root === root)) {
-        if (u.key === 'staticCamber' || u.key === 'staticToe') scalars[u.key] = field(Number(u.value.toFixed(3)), 'angle');
-        else if (u.key === 'tirePressure') t1 = { ...t1, pressure: field(Number(u.value.toFixed(2)), 'pressure') };
-        else if (u.key !== 'rideHeight' && u.key !== 'wheelbase') {
-          const triple = [...points[u.key]] as [Field, Field, Field];
-          triple[u.axis] = field(Number(u.value.toFixed(2)));
-          points[u.key] = triple;
-        }
-      }
-      const g1 = { ...g0, points, scalars };
-      if (isActive) { working = g1; tire = t1; }
-      else corners[root] = { ...merged[root], geom: g1, tire: t1 };
-    }
-    for (const u of updates.filter((x) => x.key === 'rideHeight')) {
-      const axle = isFront(u.root) ? 'front' : 'rear';
-      rideHeight = { ...rideHeight, on: true, [axle]: field(Number(u.value.toFixed(1))) };
-    }
-    // K2: the wheelbase, the CG at the same share of it.
-    let vehicle = s.vehicle;
-    for (const u of updates.filter((x) => x.key === 'wheelbase')) {
-      const wb = Number(u.value.toFixed(1));
-      if (!(wb > 0)) continue;
-      const share = vehicle.wheelbase.value > 0 ? wb / vehicle.wheelbase.value : 1;
-      vehicle = { ...vehicle, wheelbase: field(wb), cgZ: field(Number((vehicle.cgZ.value * share).toFixed(1))) };
-    }
-    set({ corners, geom: working, tire, rideHeight, vehicle, presetId: 'custom', vehOptUndo: before });
-  },
+  applyVehicleOptimized: (updates) => set(vehicleOptimizedPatch(get(), updates)),
   undoVehicleOptimized: () => {
     const s = get();
     const snap = s.vehOptUndo;

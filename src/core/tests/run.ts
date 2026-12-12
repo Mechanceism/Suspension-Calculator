@@ -108,6 +108,12 @@ export interface TestRunOptions {
    * Over time the ride's frames are the playback already. Off for the optimizers (they don't play).
    */
   frames?: boolean;
+  /**
+   * Over time: each frame as the ride records it, with its index in the run (round 10, L4: the playback shows the run
+   * while it computes). A ladder driving a segment again counts from an earlier index: what came after it is redone.
+   * (Not sent to the worker: the worker sets it to post the frames.)
+   */
+  onFrame?: (frame: PlaybackFrame, index: number) => void;
 }
 
 /** A segment's place on the ladder (TestRunOptions.plan.start): from a run's segment results. */
@@ -415,7 +421,7 @@ export function runTest(
   // up the ladder — the other ways of taking it, then lower grip targets (each about 15 % slower there) —
   // until it passes or the ladder ends.
   const gripTarget = Math.min(1, Math.max(0.3, opts.plan?.gripTarget ?? 0.95));
-  const rideOpts = { handling: !!opts.handling, driverSpeed: !!opts.handling && !!opts.driverSpeed };
+  const rideOpts = { handling: !!opts.handling, driverSpeed: !!opts.handling && !!opts.driverSpeed, ...(opts.onFrame ? { onFrame: opts.onFrame } : {}) };
   let planRide: ReturnType<typeof rideOn> | null = null;
   /**
    * Per segment: the way it is taken (rung of PLAN_SHAPES) and its grip target; once lowered, the lowest

@@ -88,6 +88,11 @@ export interface RideOptions {
   stopWhen?: (segment: number, findings: Finding[]) => boolean;
   /** Time between recorded frames, s (default from the test's length); a resumed run keeps its checkpoint's. */
   frameDt?: number;
+  /**
+   * Each frame as it is recorded, with its index in the whole run (a resumed run counts on from its checkpoint):
+   * round 10, L4 — the playback shows the run while it computes.
+   */
+  onFrame?: (frame: PlaybackFrame, index: number) => void;
 }
 
 /** The car's whole state at the start of a segment (opaque), to resume a ride from there. */
@@ -1368,6 +1373,7 @@ export function rideOn(p: VehicleProblem, asm: AssembledVehicle, segments: TestS
           ...(flyLift ? { lift: flyLift } : {}),
         },
       });
+      o.onFrame?.(frames[frames.length - 1]!, (resume?.frameCount ?? 0) + frames.length - 1);
       if (gone) break;
     }
     // One finding per check: when it first happened and how often.

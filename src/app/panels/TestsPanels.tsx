@@ -8,14 +8,14 @@ import { racingLineRadius } from '../../core/tests/segments';
  * Shares the one design with the Corner and Vehicle views: the center view shows the car in the
  * selected state, and "Show in Vehicle view" carries that state over.
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { create } from 'zustand';
 import { parseValue, type Quantity } from '../../core/units/units';
 import { CORNER_IDS, type CornerId } from '../../core/vehicle/vehicle';
 import { segmentLongG, segmentLatG, segmentDuration, type PathKind } from '../../core/tests/segments';
 import type { TestRun, StateResult } from '../../core/tests/run';
 import { CHECK_IDS, CHECK_META, PROFILES, cloneProfile, effectiveChecks, rulesSummary, type CheckProfile, type CheckId, type Severity, type BuiltinProfile, type Finding } from '../../core/tests/checks';
-import { useApp, BRAKE_MORE_META, type Field } from '../store';
+import { useApp, BRAKE_MORE_META, type Field, type AppState } from '../store';
 import { SEGMENT_PRESETS, TEST_PRESETS, newSegment, newTestId, planOption, plannedSpeeds, driverSpeedOf, topSpeedOf, segmentSpec, transitionGrades, isOff, OFF, styleOf, STYLE_LABEL, type TestDesign, type TestSegment } from '../tests';
 import { buildVehicleProblem, runTestJob, isCancelled } from '../optimizer';
 import { POOL_SIZE, runLimited } from '../workerPool';
@@ -25,7 +25,8 @@ import { switchWorkspace } from '../viewport/SafeHtml';
 import { carryPoseOver } from '../workspacePose';
 import { ValueInput } from './ValueInput';
 import { RoadEditor } from './RoadEditor';
-import { PlaybackBar, SegmentMap } from './Playback';
+import { PlaybackBar, SegmentMap, liveFramesFor, endLive } from './Playback';
+import { ScoreGraph } from './ScoreGraph';
 import { Section, fmt, FieldRows } from './FieldRows';
 import { fromDisplay, localNow, toDisplay, useDisplay } from '../units';
 import { openOptimizeSettings } from '../optimizeMenuStore';
@@ -129,42 +130,61 @@ export function showState(st: StateResult['state']) {
 const runOptionsOf = (test: TestDesign, frames: boolean) =>
   ({ onFail: test.onFail, speedLimits: true, ride: test.ride !== false, handling: test.ride !== false && test.handling !== false, driverSpeed: driverSpeedOf(test), ...planOption(test), ...(frames ? { frames: true } : {}) });
 
+/** How a run is asked for: see startTestRun. */
+export interface RunAsk {
+  /** Also the playback frames (round 10, L3: Run = Play): the Run buttons and Play ask for them, the optimizers don't. */
+  frames?: boolean;
+  /**
+   * The design to run (round 10, L4: the optimize loop tries a step without applying it, so the view keeps the best
+   * design so far); default the app's. Its results are stored against that design.
+   */
+  state?: AppState;
+}
+
 /**
- * Run a test in the worker (also used by the optimize loop). `frames` (round 10, L3: Run = Play): the run also works
- * out the playback frames, so Play replays it — the Run buttons and Play ask for them, the optimizers don't.
+ * Run a test in the worker (also used by the optimize loop). With `frames`, the run also works out the playback
+ * frames, so Play replays it; over time they stream into the playback as they're worked out (L4).
  */
-export function startTestRun(test: TestDesign, { frames = false }: { frames?: boolean } = {}) {
+export function startTestRun(test: TestDesign, { frames = false, state }: RunAsk = {}) {
   const run = useRun.getState();
   run.cancel?.();
-  const s = useApp.getState();
+  const s = state ?? useApp.getState();
   const { problem } = buildVehicleProblem(s);
-  const job = runTestJob(problem, test.segments.map((sg) => segmentSpec(sg, test)), runOptionsOf(test, frames));
+  const live = frames && !state ? liveFramesFor(test) : undefined;
+  const job = runTestJob(problem, test.segments.map((sg) => segmentSpec(sg, test)), runOptionsOf(test, frames), live);
   const from = designRef(s);
   useRun.setState({ running: true, testId: test.id, runningIds: [test.id], error: null, cancel: job.cancel });
   return job.done
     .then((result) => {
       useRun.setState((r) => ({ running: false, cancel: null, runningIds: [], results: { ...r.results, [test.id]: { result, from, test, ranAt: new Date().toISOString() } } }));
+      if (live) endLive(test, result.ride?.frames ?? result.frames);
       useApp.getState().set('testView', null);
       return result;
     })
-    .catch((e: unknown) => { useRun.setState({ running: false, runningIds: [], error: isCancelled(e) ? null : e instanceof Error ? e.message : String(e), cancel: null }); return null; });
+    .catch((e: unknown) => {
+      useRun.setState({ running: false, runningIds: [], error: isCancelled(e) ? null : e instanceof Error ? e.message : String(e), cancel: null });
+      if (live) endLive(test, null);
+      return null;
+    });
 }
 
 /**
  * Run several tests at once, each in its own worker (up to one per spare core); the results land in the
  * Tests panel as they finish. Answers in the tests' order (null = failed or stopped).
  */
-export async function runTestsTogether(tests: TestDesign[], { frames = false }: { frames?: boolean } = {}): Promise<(TestRun | null)[]> {
-  if (tests.length === 1) return [await startTestRun(tests[0]!, { frames })];
+export async function runTestsTogether(tests: TestDesign[], { frames = false, state }: RunAsk = {}): Promise<(TestRun | null)[]> {
+  if (tests.length === 1) return [await startTestRun(tests[0]!, { frames, ...(state ? { state } : {}) })];
   useRun.getState().cancel?.();
-  const s = useApp.getState();
+  const s = state ?? useApp.getState();
   const { problem } = buildVehicleProblem(s);
   const from = designRef(s);
   const stops = new Set<() => void>();
   let stopped = false, done = 0;
   useRun.setState({ running: true, testId: tests[0]?.id ?? null, runningIds: [], error: null, batch: { index: 0, total: tests.length }, cancel: () => { stopped = true; for (const f of [...stops]) f(); } });
   const out = await runLimited(tests, POOL_SIZE, async (test) => {
-    const job = runTestJob(problem, test.segments.map((sg) => segmentSpec(sg, test)), runOptionsOf(test, frames));
+    // (Only the test the playback shows streams into it.)
+    const live = frames && !state ? liveFramesFor(test) : undefined;
+    const job = runTestJob(problem, test.segments.map((sg) => segmentSpec(sg, test)), runOptionsOf(test, frames), live);
     useRun.setState((r) => ({ runningIds: [...r.runningIds, test.id] }));
     // Stopping ends the wait too (a terminated worker never answers).
     let stop = () => {};
@@ -173,9 +193,11 @@ export async function runTestsTogether(tests: TestDesign[], { frames = false }: 
     try {
       const result = await Promise.race([job.done, cancelled]);
       if (result) useRun.setState((r) => ({ results: { ...r.results, [test.id]: { result, from, test, ranAt: new Date().toISOString() } } }));
+      if (live) endLive(test, result ? result.ride?.frames ?? result.frames : null);
       return result;
     } catch (e) {
       if (!isCancelled(e)) useRun.setState({ error: e instanceof Error ? e.message : String(e) });
+      if (live) endLive(test, null);
       return null;
     } finally {
       stops.delete(stop);
@@ -1085,6 +1107,15 @@ function OptimizeSection({ test }: { test: TestDesign }) {
   const testRunning = useRun((s) => s.running);
   const busy = loop.running || testRunning;
   const many = loop.scope === 'all';
+  // The score graph's time so far, while the loop runs (once a second).
+  const [elapsed, setElapsed] = useState(0);
+  useEffect(() => {
+    if (!loop.running) return;
+    const tick = () => setElapsed((performance.now() - useLoop.getState().startedAt) / 1000);
+    tick();
+    const id = setInterval(tick, 1000);
+    return () => clearInterval(id);
+  }, [loop.running]);
   return (
     <Section title="Optimize">
       <div className="jm-row">
@@ -1131,6 +1162,7 @@ function OptimizeSection({ test }: { test: TestDesign }) {
           <button className="chip" onClick={() => loop.cancel?.()} title="Stop (rate tuning keeps the best found so far)">■ Stop</button>
         </div>
       )}
+      {(loop.mode === 'pass' || loop.mode === 'improve') && loop.trace.length > 0 && <ScoreGraph points={loop.trace} {...(loop.running ? { now: elapsed } : {})} />}
       {loop.log.length > 0 && <ol className="loop-log">{loop.log.map((l, i) => <li key={i} className="small-text"><Local text={l} /></li>)}</ol>}
       {loop.outcome === 'passed' && <p className="small-text ok-text">✓ Passes now. Each applied round can be undone (Ctrl+Z).</p>}
       {loop.outcome === 'improved' && <p className="small-text ok-text">Done improving. Each applied round can be undone (Ctrl+Z).</p>}

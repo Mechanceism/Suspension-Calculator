@@ -37,7 +37,7 @@ import { STATE_KEY } from './anchors';
 import { lockKeys, pointAxisLocked } from './locks';
 import { toSpec } from './heldDimensions';
 import type { SegmentSpec } from '../core/tests/segments';
-import type { TestRun, TestRunOptions } from '../core/tests/run';
+import type { TestRun, TestRunOptions, PlaybackFrame } from '../core/tests/run';
 import type { VehicleSensitivity } from '../core/optimize/vehicle';
 import { rateSteps, type RateVar, type RateTest, type RateProgress, type RateResult } from '../core/optimize/rates';
 import { runSteps } from '../core/optimize/leastSquares';
@@ -663,20 +663,25 @@ export function runRolloverJob(problem: VehicleProblem): { done: Promise<Rollove
   return { done, cancel: () => { worker.terminate(); stop(); } };
 }
 
-/** Run a test in the worker. Cancelling ends the wait (with JobCancelled) — it used to wait forever. */
-export function runTestJob(problem: VehicleProblem, segments: SegmentSpec[], opts: TestRunOptions): { done: Promise<TestRun>; cancel(): void } {
+/**
+ * Run a test in the worker. Cancelling ends the wait (with JobCancelled) — it used to wait forever.
+ * `onFrames` (round 10, L4): the run's frames over time as they're worked out — the frames from index `from` on
+ * (replacing any there were from there), about every 100 ms.
+ */
+export function runTestJob(problem: VehicleProblem, segments: SegmentSpec[], opts: TestRunOptions, onFrames?: (from: number, frames: PlaybackFrame[]) => void): { done: Promise<TestRun>; cancel(): void } {
   const worker = new Worker(new URL('./optimizer.worker.ts', import.meta.url), { type: 'module' });
   let stop = () => {};
   const done = new Promise<TestRun>((res, rej) => {
     stop = () => rej(new JobCancelled());
     worker.onmessage = (e: MessageEvent) => {
-      const m = e.data as { type: 'done'; result: TestRun } | { type: 'error'; message: string };
+      const m = e.data as { type: 'done'; result: TestRun } | { type: 'error'; message: string } | { type: 'frames'; from: number; frames: PlaybackFrame[] };
+      if (m.type === 'frames') { onFrames?.(m.from, m.frames); return; }
       worker.terminate();
       if (m.type === 'error') rej(new Error(m.message)); else res(m.result);
     };
     worker.onerror = (e) => { worker.terminate(); rej(new Error(e.message || 'Test worker failed')); };
   });
-  worker.postMessage({ kind: 'test', problem, segments, opts });
+  worker.postMessage({ kind: 'test', problem, segments, opts, ...(onFrames ? { stream: true } : {}) });
   return { done, cancel: () => { worker.terminate(); stop(); } };
 }
 

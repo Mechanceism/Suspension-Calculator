@@ -22,6 +22,7 @@ function step(span: number): number {
   const raw = span / 4, p = 10 ** Math.floor(Math.log10(raw)), m = raw / p;
   return (m < 1.5 ? 1 : m < 3 ? 2 : m < 7 ? 5 : 10) * p;
 }
+export const niceStep = step;
 
 /** A small line chart (one y axis, its unit in the title) with vertical marks, labelled dots and a hover readout. */
 export function LineChart({ title, series, xLabel, xDigits = 0, yDigits = 0, marks = [], dots = [], yFrom0 = true, ariaLabel }: {

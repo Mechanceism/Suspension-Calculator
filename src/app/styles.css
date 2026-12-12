@@ -858,6 +858,8 @@ span.kd-dim { cursor: default; }
 .pt-chart .pt-tip-text { fill: var(--text); font-size: 9px; }
 .pt-legend { display: inline-flex; gap: 10px; margin-left: 8px; color: var(--muted); font-weight: normal; }
 .pt-legend i { display: inline-block; width: 10px; height: 3px; border-radius: 2px; margin-right: 4px; vertical-align: middle; }
+.pt-legend i.dot { width: 7px; height: 7px; border-radius: 50%; }
+.score-graph { margin-top: 6px; }
 
 /* Tire grip-use key (round 10, L2): title; ramp bar (120 px: the ticks' scale) and red swatch; percent ticks.
    Drawn over the hint, which stops short of it. */

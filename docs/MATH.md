@@ -380,6 +380,8 @@ Tested on the kart on *Balanced* (both messages).
 
 **Car profiles keep the tests:** *New from car profile* replaces the model only (like importing a model): the tests stay, with their saved state.
 
+**Starting choice (round 9, K5; `src/app/startChoice.ts`):** no math. *File → New…* and an untitled start (preference on, no address options) offer Design a car / Model my car / Just explore; each replaces model *and* tests (a new project, saved as is: nothing to lose yet). *Just explore* is `carProfileDesign` with `locks` and `wizardLocks` emptied — unlike *New from car profile*, which keeps the profile's track / wheelbase locks and your tests.
+
 **Playback motion (display only):** the Tests playback bar's *Motion: real / ×2 / ×5 / ×10* exaggerates the body's heave, roll and pitch and the wheel travel about the run's starting pose, so small motions on a stiff car are visible; the results are unchanged. (The body motion over time was already used: on a stiff, light car like the kart it is a fraction of a degree.)
 
 ## Snapshots and compare (round 3, R9; `src/app/snapshots.ts`, `savedResults.ts`)

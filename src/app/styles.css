@@ -827,3 +827,15 @@ span.kd-dim { cursor: default; }
 .kd-suggest li.done { opacity: 0.55; }
 .kd-suggest li.done::marker { content: '✓ '; }
 .kd-3d-label { border-color: #4cc38a; }
+
+/* Starting choice (round 9, K5) */
+.modal.start-choice { width: min(640px, calc(100vw - 32px)); }
+.start-paths { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.start-path { display: flex; flex-direction: column; border: 1px solid var(--border); border-radius: 6px; padding: 10px; background: var(--panel-2); }
+.start-go { background: var(--accent); color: #0d1117; border: 1px solid var(--accent); border-radius: 4px; padding: 7px 10px; font-weight: 600; cursor: pointer; }
+.start-go:hover { filter: brightness(1.1); }
+.start-path .hint { flex: 1; }
+.start-profile select { max-width: 100%; }
+.start-actions { align-items: center; }
+.start-pref { margin-right: auto; color: var(--muted); font-size: 12px; }
+@media (max-width: 560px) { .start-paths { grid-template-columns: 1fr; } }

@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { useApp } from '../store';
 import { listLayouts, removeLayout, hasLayout, type LibraryEntry } from '../library';
-import { useDirtyParts, newLayout, newFromProfile, save, saveAs, openLayout, exportParts, importParts, exportSettings, importSettings, usePendingImport, setAfterSave, download, type Part } from '../fileActions';
+import { useDirtyParts, newFromProfile, save, saveAs, openLayout, exportParts, importParts, exportSettings, importSettings, usePendingImport, setAfterSave, download, type Part } from '../fileActions';
 import { exportSettingsFile } from '../settingsFile';
 import { importTireFile } from '../tireActions';
 import { openWizard } from './SetupWizard';
+import { openStartChoice } from '../startChoice';
 import { CAR_PROFILES } from '../carProfiles';
 import { importAeroFile } from './AeroPanel';
 import { Local, Val } from './UnitText';
@@ -52,7 +53,7 @@ export function FileMenu() {
       </span>
       {open && (
         <div className="menu" role="menu">
-          <button role="menuitem" onClick={run(() => newLayout(parts))}>New (default layout)</button>
+          <button role="menuitem" onClick={run(() => openStartChoice())} title="Start a project: design a car (Key dimensions), model your car (setup wizard) or explore a car profile">New…</button>
           <div className="menu-sub" onMouseEnter={() => setProfilesOpen(true)} onMouseLeave={() => setProfilesOpen(false)}>
             <button role="menuitem" aria-haspopup="menu" onClick={() => setProfilesOpen(!profilesOpen)} title="A whole car to start from: every corner's type and points, springs, dampers, tires and the vehicle inputs">New from car profile<span className="menu-arrow">▸</span></button>
             {profilesOpen && (

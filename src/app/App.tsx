@@ -81,6 +81,8 @@ function ViewStack({ corner, vehicle, active, ghost, course }: {
 import { HelpOverlay } from './panels/HelpOverlay';
 import { BusyIndicator } from './panels/BusyIndicator';
 import { SetupWizard } from './panels/SetupWizard';
+import { StartChoice } from './panels/StartChoice';
+import { openStartChoice, startsWithChoice } from './startChoice';
 import { initHistory, undo, redo, useHistory } from './history';
 import { initHeldDimensions } from './heldDimensions';
 import { save, useDirty } from './fileActions';
@@ -148,6 +150,8 @@ export function App() {
     if (s.savedSnapshot === null && s.fileName === null) s.markSaved(null, modelSnapshot(pickDesign(s)), testsSnapshot(s));
     initHistory();
     initHeldDimensions();
+    // Round 9, K5: an untitled start (no ?options in the address) asks what the project is for.
+    if (startsWithChoice(window.location.search, s.fileName)) openStartChoice(true);
   }, []);
   const [help, setHelp] = useState(false);
   const canUndo = useHistory((h) => h.canUndo);
@@ -219,6 +223,7 @@ export function App() {
       </header>
       {help && <HelpOverlay onClose={() => setHelp(false)} />}
       <SetupWizard />
+      <StartChoice />
       <Notice />
       {workspace === 'corner' ? (
         <>

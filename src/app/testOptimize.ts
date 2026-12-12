@@ -336,7 +336,7 @@ export async function tuneSpringsDampers(scope: Scope, active: TestDesign | null
     if (!inLoop) {
       // On its own: the tests as driven (with the ladder) decide, as in the loop — worse, the rates are put back.
       const base = lastRates ? scoreOfResults(tests, lastRates.results, mode) : null;
-      const runs = await runTestsTogether(tests.map((t) => useApp.getState().tests.find((q) => q.id === t.id)).filter((t): t is TestDesign => !!t));
+      const runs = await runTestsTogether(tests.map((t) => useApp.getState().tests.find((q) => q.id === t.id)).filter((t): t is TestDesign => !!t), { optimizing: true });
       if (improved && base !== null && runs.every(Boolean)) {
         const now = scoreOfRuns(tests, runs as TestRun[], mode);
         if (now > base * 1.0005 + 1e-6) { revertRates(); improved = false; log(`Springs & dampers: worse on the tests as driven (score ${base.toFixed(2)} → ${now.toFixed(2)}): put back.`); }
@@ -557,7 +557,7 @@ interface SetRun { runs: { test: TestDesign; run: TestRun }[]; passed: boolean; 
 async function runSet(tests: TestDesign[], mode: 'pass' | 'improve' | 'explore', isStopped: () => boolean, state?: AppState, onProgress?: (part: number) => void): Promise<SetRun | null> {
   if (isStopped()) return null;
   const fresh = tests.map((t) => useApp.getState().tests.find((x) => x.id === t.id) ?? t);
-  const results = await runTestsTogether(fresh, { ...(state ? { state } : {}), ...(onProgress ? { onProgress } : {}) });
+  const results = await runTestsTogether(fresh, { optimizing: true, ...(state ? { state } : {}), ...(onProgress ? { onProgress } : {}) });
   if (isStopped()) return null;
   const runs: SetRun['runs'] = [];
   for (let i = 0; i < fresh.length; i++) {

@@ -34,8 +34,23 @@ interface PlaybackState {
   live: boolean;
   /** While live and not playing: the car is shown at the newest frame (it follows the run as it computes). */
   follow: boolean;
+  /** Round 10, L4e: the live frames are of a design the optimize loop is trying (the car is drawn as the design kept so far). */
+  liveTried: boolean;
+  /** Round 10, L4e: runs stream into the playback as they compute — Run / Play (and Run all), and the optimize loop's runs. */
+  liveOnRun: boolean;
+  liveOnOptimize: boolean;
 }
-export const usePlayback = create<PlaybackState>(() => ({ testId: null, frames: [], computing: false, error: null, playing: false, t: 0, rate: 1, from: null, motion: 1, live: false, follow: false }));
+const LIVE_KEY = { run: 'susp.liveRun', optimize: 'susp.liveOptimize' } as const;
+const loadLive = (which: keyof typeof LIVE_KEY) => { try { return localStorage.getItem(LIVE_KEY[which]) !== '0'; } catch { return true; } };
+export const usePlayback = create<PlaybackState>(() => ({
+  testId: null, frames: [], computing: false, error: null, playing: false, t: 0, rate: 1, from: null, motion: 1, live: false, follow: false, liveTried: false,
+  liveOnRun: loadLive('run'), liveOnOptimize: loadLive('optimize'),
+}));
+/** Round 10, L4e: turn the live view on / off for Run or for Optimize (remembered). */
+export function setLiveOn(which: 'run' | 'optimize', on: boolean) {
+  usePlayback.setState(which === 'run' ? { liveOnRun: on } : { liveOnOptimize: on });
+  try { localStorage.setItem(LIVE_KEY[which], on ? '1' : '0'); } catch { /* private mode */ }
+}
 
 export const frameAt = (frames: PlaybackFrame[], t: number) => {
   let lo = 0, hi = frames.length - 1;
@@ -136,7 +151,8 @@ function loadFrames(test: TestDesign, frames: PlaybackFrame[]) {
   const keep = p.live && p.testId === test.id;
   const end = frames[frames.length - 1]?.t ?? 0;
   usePlayback.setState({
-    testId: test.id, frames, from: { geom: s.geom, corners: s.corners, test }, computing: false, error: null, live: false, follow: false,
+    // (Streamed in: of the design the run was of — an optimizer's try shows as an old run once it's done.)
+    testId: test.id, frames, from: keep ? p.from : { geom: s.geom, corners: s.corners, test }, computing: false, error: null, live: false, follow: false, liveTried: false,
     ...(keep ? { t: p.follow ? end : Math.min(p.t, end) } : { t: 0, playing: false }),
   });
   if (keep) { const f = frameAt(frames, usePlayback.getState().t); if (f) applyFrame(f); }
@@ -146,12 +162,13 @@ function loadFrames(test: TestDesign, frames: PlaybackFrame[]) {
  * Round 10, L4 — see the run while it computes: where a run of this test sends its frames as they're worked out
  * (over time), when it is the test the playback shows (the active one); undefined for any other test.
  * Not playing, the car follows the newest frame; playing, it plays on as they come (waiting at the newest).
+ * L4e: `design` — the design the run is of (an optimizer's try: `tried`); default the app's.
  */
-export function liveFramesFor(test: TestDesign): ((from: number, frames: PlaybackFrame[]) => void) | undefined {
+export function liveFramesFor(test: TestDesign, design?: { geom: unknown; corners: unknown }, tried = false): ((from: number, frames: PlaybackFrame[]) => void) | undefined {
   const s = useApp.getState();
   const shown = s.tests.find((t) => t.id === s.activeTestId) ?? s.tests[0];
   if (shown?.id !== test.id) return undefined;
-  const from = { geom: s.geom, corners: s.corners, test };
+  const from = { geom: (design ?? s).geom, corners: (design ?? s).corners, test };
   let started = false;
   return (at, fs) => {
     const p = usePlayback.getState();
@@ -162,7 +179,7 @@ export function liveFramesFor(test: TestDesign): ((from: number, frames: Playbac
     if (!last) return;
     const follow = started ? p.follow : !p.playing;
     started = true;
-    usePlayback.setState({ testId: test.id, frames, from, live: true, follow, error: null, ...(follow ? { t: last.t } : p.t > last.t ? { t: last.t } : {}) });
+    usePlayback.setState({ testId: test.id, frames, from, live: true, liveTried: tried, follow, error: null, ...(follow ? { t: last.t } : p.t > last.t ? { t: last.t } : {}) });
     if (follow) applyFrame(last);
   };
 }
@@ -172,7 +189,7 @@ export function endLive(test: TestDesign, frames: PlaybackFrame[] | null | undef
   const p = usePlayback.getState();
   if (!p.live || p.testId !== test.id) return;
   if (frames?.length) loadFrames(test, frames);
-  else usePlayback.setState({ frames: [], live: false, follow: false, playing: false, t: 0 });
+  else usePlayback.setState({ frames: [], live: false, liveTried: false, follow: false, playing: false, t: 0 });
 }
 
 /**
@@ -265,8 +282,9 @@ export function PlaybackBar({ test }: { test: TestDesign | null }) {
   const stale = useMemo(() => {
     const f = pb.from as { geom: unknown; corners: unknown; test?: unknown } | null;
     // The car or the test (segments, options) changed since the frames were computed.
-    return !!f && pb.testId === test?.id && (f.geom !== geom || f.corners !== corners || (f.test !== undefined && f.test !== test));
-  }, [pb.from, pb.testId, test, geom, corners]);
+    // (Not while live: a run is working them out now — an optimizer's try is of another design on purpose.)
+    return !pb.live && !!f && pb.testId === test?.id && (f.geom !== geom || f.corners !== corners || (f.test !== undefined && f.test !== test));
+  }, [pb.from, pb.testId, pb.live, test, geom, corners]);
   // Run = Play (round 10, L3): a finished run of this test (▶ Run test, Run all, ▶ in the list) brings its frames in,
   // so Play replays it rather than working it out again. (While Play itself is running the test, it loads them.)
   const entry = useRun((r) => (test ? r.results[test.id] : undefined));
@@ -304,6 +322,8 @@ export function PlaybackBar({ test }: { test: TestDesign | null }) {
     if (usePlayback.getState().computing) { if (frames.length) usePlayback.setState({ playing: true, follow: false }); return; }
     let fs = frames;
     if (!fs.length || stale) {
+      // (A run is going — the optimize loop's: Play plays what's there rather than stopping it to run again.)
+      if (useRun.getState().running) { if (fs.length) usePlayback.setState({ playing: true, follow: false }); return; }
       const c = await computeFrames(test);
       if (c.streamed) return;
       fs = c.frames;
@@ -361,10 +381,17 @@ export function PlaybackBar({ test }: { test: TestDesign | null }) {
             onChange={(e) => { usePlayback.setState({ motion: Number(e.target.value) }); const f = frames.length ? frameAt(frames, usePlayback.getState().t) : undefined; if (f) applyFrame(f); }}>
             {[1, 2, 5, 10].map((m) => <option key={m} value={m}>{m === 1 ? 'Motion: real' : `Motion ×${m}`}</option>)}
           </select>
+          <span className="live-opts small-text" title="Show the run in the playback while it computes (the test the playback shows). Off: the frames come at the end (Run), or not at all (Optimize).">
+            <span className="muted">Live:</span>
+            <label className="check-label"><input type="checkbox" checked={pb.liveOnRun} onChange={(e) => setLiveOn('run', e.target.checked)} /> Run</label>
+            <label className="check-label"><input type="checkbox" checked={pb.liveOnOptimize} onChange={(e) => setLiveOn('optimize', e.target.checked)} /> Optimize</label>
+          </span>
         </div>
         {cur && test ? (
           <div className="small-text playback-hud">
-            {pb.live && <span className="muted" title="The run is still working the test out: the frames come in as it goes (a segment it has to drive again goes back)"><span className="spinner" /> running · </span>}
+            {pb.live && (pb.liveTried
+              ? <span className="muted" title="The optimizer is driving a design it's trying: the frames come in as it goes. The car is drawn as the design kept so far, moving as the tried one does."><span className="spinner" /> optimizer trying a design · </span>
+              : <span className="muted" title="The run is still working the test out: the frames come in as it goes (a segment it has to drive again goes back)"><span className="spinner" /> running · </span>)}
             <b>{cur.segment + 1}. {test.segments[cur.segment]?.name}</b> · {disp.format(cur.speed, 'm/s', 0)} · lateral {fmt(cur.ay, 2)} g · long. {fmt(cur.ax, 2)} g
             {cur.rack ? <> · rack <Val v={cur.rack} unit="mm" digits={1} /></> : ''}
             {cur.ride ? ` · roll ${fmt((cur.ride.pose.roll * 180) / Math.PI, 2)}° · pitch ${fmt((cur.ride.pose.pitch * 180) / Math.PI, 2)}°` : ''}

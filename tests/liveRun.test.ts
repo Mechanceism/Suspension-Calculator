@@ -4,7 +4,9 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { runTest, type SegmentSpec, type VehicleProblem, type TireForceModel, type PlaybackFrame } from '../src/core';
 import { SAMPLE_LAYOUTS, SAMPLE_SPRING } from '../src/examples/sampleLayouts';
 import { useApp, vehicleOptimizedPatch } from '../src/app/store';
-import { usePlayback, liveFramesFor, endLive } from '../src/app/panels/Playback';
+import { usePlayback, liveFramesFor, endLive, setLiveOn } from '../src/app/panels/Playback';
+import { liveFor } from '../src/app/panels/TestsPanels';
+import type { AppState } from '../src/app/store';
 import { ScoreGraph } from '../src/app/panels/ScoreGraph';
 import type { TestDesign } from '../src/app/tests';
 
@@ -86,6 +88,36 @@ describe('See it while it computes (round 10, L4)', () => {
     endLive(test, null);
     expect(usePlayback.getState().frames).toEqual([]);
     expect(usePlayback.getState().playing).toBe(false);
+  });
+
+  it('L4e: Run and Optimize each have their own live switch; a tried design streams as such and ends as an old run', () => {
+    const test = { id: 'live-test', name: 'Live', segments: [] } as unknown as TestDesign;
+    useApp.setState({ tests: [test], activeTestId: test.id });
+    usePlayback.setState({ testId: null, frames: [], playing: false, live: false, follow: false, t: 0 });
+    setLiveOn('run', true); setLiveOn('optimize', true);
+    const tried = { ...useApp.getState(), geom: { ...useApp.getState().geom } } as AppState;
+    // Run / Play (with frames) streams; a run without frames (not Run) doesn't; the optimizer's runs do, a try too.
+    expect(liveFor(test, true, false, undefined)).toBeDefined();
+    expect(liveFor(test, false, false, undefined)).toBeUndefined();
+    expect(liveFor(test, false, true, undefined)).toBeDefined();
+    expect(liveFor(test, false, true, tried)).toBeDefined();
+    // Each switch on its own.
+    setLiveOn('optimize', false);
+    expect(liveFor(test, false, true, tried)).toBeUndefined();
+    expect(liveFor(test, true, false, undefined)).toBeDefined();
+    setLiveOn('run', false); setLiveOn('optimize', true);
+    expect(liveFor(test, true, false, undefined)).toBeUndefined();
+    expect(liveFor(test, false, true, tried)).toBeDefined();
+    expect(usePlayback.getState().liveOnRun).toBe(false);
+    setLiveOn('run', true);
+    // A tried design: marked as such while it streams; done, its frames are of that design (an old run now).
+    liveFor(test, false, true, tried)!(0, [frame(0), frame(0.1)]);
+    expect(usePlayback.getState().liveTried).toBe(true);
+    endLive(test, [frame(0), frame(0.1), frame(0.2)]);
+    const pb = usePlayback.getState();
+    expect(pb.liveTried).toBe(false);
+    expect((pb.from as { geom: unknown }).geom).toBe(tried.geom);
+    expect((pb.from as { geom: unknown }).geom).not.toBe(useApp.getState().geom);
   });
 
   it('a step the optimize loop tries is a copy of the design: working it out changes nothing', () => {

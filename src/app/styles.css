@@ -863,6 +863,8 @@ span.kd-dim { cursor: default; }
 .score-graph-head { display: flex; align-items: center; gap: 6px; }
 .score-view { margin-left: auto; display: inline-flex; gap: 4px; flex: none; }
 .score-graph .pt-off { opacity: 0.9; }
+.live-opts { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.live-opts .check-label { margin: 0; }
 .limit-ask { border-left: 3px solid var(--accent); padding: 4px 0 4px 8px; margin: 6px 0; font-size: 12px; }
 .limit-ask ul { list-style: none; margin: 4px 0; padding: 0; }
 .limit-ask li { margin: 2px 0; }

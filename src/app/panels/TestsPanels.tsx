@@ -25,7 +25,7 @@ import { switchWorkspace } from '../viewport/SafeHtml';
 import { carryPoseOver } from '../workspacePose';
 import { ValueInput } from './ValueInput';
 import { RoadEditor } from './RoadEditor';
-import { PlaybackBar, SegmentMap, liveFramesFor, endLive } from './Playback';
+import { PlaybackBar, SegmentMap, liveFramesFor, endLive, usePlayback } from './Playback';
 import { ScoreGraph } from './ScoreGraph';
 import { Section, fmt, FieldRows } from './FieldRows';
 import { fromDisplay, localNow, toDisplay, useDisplay } from '../units';
@@ -145,6 +145,18 @@ export interface RunAsk {
    * test's last driven time; with several tests, their mean. Not called when there's nothing to measure by.
    */
   onProgress?: (part: number) => void;
+  /**
+   * Round 10, L4e: a run of the optimize loop — it streams into the playback when *Live: Optimize* is on (the shown
+   * test only; its frames are worked out for that), where Run / Play stream with *Live: Run*.
+   */
+  optimizing?: boolean;
+}
+
+/** Where a run of this test streams its frames into the playback (L4 / L4e), or undefined (not live). */
+export function liveFor(test: TestDesign, frames: boolean, optimizing: boolean, state: AppState | undefined) {
+  const p = usePlayback.getState();
+  if (optimizing ? !p.liveOnOptimize : !frames || !p.liveOnRun || state) return undefined;
+  return liveFramesFor(test, state, optimizing && !!state);
 }
 
 /** The test's last driven time (s): its lap time, else its last frame's; undefined before it has run. */
@@ -174,13 +186,13 @@ export function frameStream(live: ((from: number, frames: PlaybackFrame[]) => vo
  * Run a test in the worker (also used by the optimize loop). With `frames`, the run also works out the playback
  * frames, so Play replays it; over time they stream into the playback as they're worked out (L4).
  */
-export function startTestRun(test: TestDesign, { frames = false, state, onProgress }: RunAsk = {}) {
+export function startTestRun(test: TestDesign, { frames = false, state, onProgress, optimizing = false }: RunAsk = {}) {
   const run = useRun.getState();
   run.cancel?.();
   const s = state ?? useApp.getState();
   const { problem } = buildVehicleProblem(s);
-  const live = frames && !state ? liveFramesFor(test) : undefined;
-  const job = runTestJob(problem, test.segments.map((sg) => segmentSpec(sg, test)), runOptionsOf(test, frames), frameStream(live, test, onProgress));
+  const live = liveFor(test, frames, optimizing, state);
+  const job = runTestJob(problem, test.segments.map((sg) => segmentSpec(sg, test)), runOptionsOf(test, frames || !!live), frameStream(live, test, onProgress));
   const from = designRef(s);
   useRun.setState({ running: true, testId: test.id, runningIds: [test.id], error: null, cancel: job.cancel });
   return job.done
@@ -201,8 +213,8 @@ export function startTestRun(test: TestDesign, { frames = false, state, onProgre
  * Run several tests at once, each in its own worker (up to one per spare core); the results land in the
  * Tests panel as they finish. Answers in the tests' order (null = failed or stopped).
  */
-export async function runTestsTogether(tests: TestDesign[], { frames = false, state, onProgress }: RunAsk = {}): Promise<(TestRun | null)[]> {
-  if (tests.length === 1) return [await startTestRun(tests[0]!, { frames, ...(state ? { state } : {}), ...(onProgress ? { onProgress } : {}) })];
+export async function runTestsTogether(tests: TestDesign[], { frames = false, state, onProgress, optimizing = false }: RunAsk = {}): Promise<(TestRun | null)[]> {
+  if (tests.length === 1) return [await startTestRun(tests[0]!, { frames, optimizing, ...(state ? { state } : {}), ...(onProgress ? { onProgress } : {}) })];
   const parts = tests.map(() => 0);
   const partOf = (i: number) => onProgress && ((p: number) => { parts[i] = p; onProgress(parts.reduce((a, b) => a + b, 0) / parts.length); });
   useRun.getState().cancel?.();
@@ -214,8 +226,8 @@ export async function runTestsTogether(tests: TestDesign[], { frames = false, st
   useRun.setState({ running: true, testId: tests[0]?.id ?? null, runningIds: [], error: null, batch: { index: 0, total: tests.length }, cancel: () => { stopped = true; for (const f of [...stops]) f(); } });
   const out = await runLimited(tests, POOL_SIZE, async (test) => {
     // (Only the test the playback shows streams into it.)
-    const live = frames && !state ? liveFramesFor(test) : undefined;
-    const job = runTestJob(problem, test.segments.map((sg) => segmentSpec(sg, test)), runOptionsOf(test, frames), frameStream(live, test, partOf(tests.indexOf(test))));
+    const live = liveFor(test, frames, optimizing, state);
+    const job = runTestJob(problem, test.segments.map((sg) => segmentSpec(sg, test)), runOptionsOf(test, frames || !!live), frameStream(live, test, partOf(tests.indexOf(test))));
     useRun.setState((r) => ({ runningIds: [...r.runningIds, test.id] }));
     // Stopping ends the wait too (a terminated worker never answers).
     let stop = () => {};

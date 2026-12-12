@@ -15,13 +15,21 @@
  *
  * The body's axes are the vehicle frame's (x left, y up, z forward, front axle at z = 0, mm in the corner tables);
  * its orientation R takes them to the world (a unit quaternion).
+ *
+ * M3c, the tires along the road (given a `WorldDrive`: each wheel's steer angle, drive force and brake): in the road's
+ * plane at each contact, the wheel's heading (its spin axis there, turned by its steer angle) and the contact's own
+ * velocity give the side force by the tire's Magic Formula (load, camber to the road, pressure) through its slip angle,
+ * and the drive and brake forces as asked, within the friction ellipse (the handling model's rules). Two small states per
+ * tire carry the low speeds: the side force follows the slip over a relaxation length (at rest a spring, so a car parked
+ * across a slope stays put), and the brake grips through a short stick-slip deflection (so a braked car stops and holds).
  */
 import type { VehicleProblem, AssembledVehicle } from '../optimize/vehicle';
 import { vehicleInputOf } from '../optimize/vehicle';
 import {
-  CORNER_IDS, placement, sprungProperties, solveVehicle, sharedForce, damperForce, isFront, NO_SHARED,
+  CORNER_IDS, placement, sprungProperties, solveVehicle, sharedForce, damperForce, isFront, isLeft, NO_SHARED, brakeOnChassis, tirePressure,
   type CornerId, type VehicleCorner, type VehicleResult,
 } from '../vehicle/vehicle';
+import { mfLateral, mfPeaks, DEFAULT_MF, type TireGrip } from '../tire/magicFormula';
 import { springForce } from '../suspension/spring';
 import { solveLinear } from '../math/linalg';
 import { G } from './segments';
@@ -41,6 +49,9 @@ export interface WorldState {
   v: V3;
   w: V3;
   qd: [number, number, number, number];
+  /** Each tire's side deflection, m (+ left: the slip angle it gives is atan(η / σ)), and its brake's stick deflection, m (M3c). */
+  eta: [number, number, number, number];
+  xi: [number, number, number, number];
 }
 
 /** One tire's contact now. */
@@ -57,6 +68,15 @@ export interface WorldTire {
   tilt: number;
   /** The road under it: segment (the lookup's hint). */
   segment: number;
+  /** Along the road (M3c; 0 without a WorldDrive): force forward along the wheel's heading and to its left, N; the slip angle the force sees (rad); the contact's speed along and across the wheel, m/s; camber to the road (rad, + top to the left); the tire's longitudinal peak, N; whether its forward force was held at the grip (wheelspin, lock-up, ABS). */
+  fx: number;
+  fy: number;
+  slip: number;
+  vx: number;
+  vy: number;
+  gamma: number;
+  capX: number;
+  atLimit: boolean;
 }
 
 export interface WorldEval {
@@ -66,10 +86,33 @@ export interface WorldEval {
   tires: Record<CornerId, WorldTire>;
   /** Each corner's spring force (N) and spring length (mm). */
   spring: Record<CornerId, { force: number; length: number }>;
+  /** The tire states' rates (η̇, ξ̇), m/s. */
+  rates: { eta: number[]; xi: number[] };
 }
 
-/** A force on a tire along the road (drive, brake, side; M3c), world, N, at its contact point; and whether it acts at the wheel center for the travel (inboard brake / chassis drive). */
-export type TireForce = (id: CornerId, t: WorldTire, st: WorldState) => { f: V3; atCenter?: V3 } | null;
+/**
+ * What the wheels are asked to do (M3c). Given (even empty), the tires push along the road too; without it only along
+ * its normal (M3b). Steer: each wheel's heading change, rad (+ = its front toward the left); drive: its forward force, N
+ * (− = engine braking); brake: the most braking force its brake can give, N (≥ 0; it opposes the wheel's rolling).
+ */
+export interface WorldDrive {
+  steer?: Partial<Record<CornerId, number>>;
+  drive?: Partial<Record<CornerId, number>>;
+  brake?: Partial<Record<CornerId, number>>;
+}
+
+/** Below this contact speed (m/s) the tire's low-speed damping comes in (full at rest), as the handling model's kinematic speed. */
+export const LOW_SPEED = 3;
+/** Shortest relaxation length (m), and per m/s of speed (s: the slip settles within two 2 ms steps at any speed). */
+const RELAX_MIN = 0.02, RELAX_PER_SPEED = 0.004;
+/** The brake's stick deflection before it slips, m. */
+const HOLD = 0.005;
+/** Damping ratio of the tire's rest stiffness at low speed (on the corner's static share of the mass). */
+const ZETA = 0.5;
+/** A tire off the road lets go of its deflections at this rate, 1/s. */
+const AIR_RATE = 50;
+/** The side deflection stops at this slip angle (rad, ≈ 40°: the handling model's limit). */
+const SLIP_LIMIT = 0.7;
 
 export interface WorldCar {
   corners: VehicleCorner[];
@@ -82,9 +125,9 @@ export interface WorldCar {
   steady: VehicleResult;
   /** At rest on the course at a distance from its start (the front axle over it; settled as on level ground, then turned with the road). */
   place(total: number): WorldState;
-  evaluate(st: WorldState, tf?: TireForce): WorldEval;
+  evaluate(st: WorldState, drive?: WorldDrive): WorldEval;
   /** One step of h seconds (RK4; wheels stopped at their travel limits by an impulse). */
-  step(st: WorldState, h: number, tf?: TireForce): WorldEval;
+  step(st: WorldState, h: number, drive?: WorldDrive): WorldEval;
   /** The whole car's center of mass (world, m) and its velocity. */
   centerOfMass(st: WorldState): { p: V3; v: V3 };
   /** Kinetic + gravity + spring + tire energy, J (for checks). */
@@ -142,6 +185,39 @@ const matMul = (A: number[][], B: number[][]) => A.map((r) => [0, 1, 2].map((j) 
 const AXES = [[0, 0, 1], [1, 0, 0], [0, 1, 0]];
 
 const PARTNER: Record<CornerId, CornerId> = { FL: 'FR', FR: 'FL', RL: 'RR', RR: 'RL' };
+
+type Peaks = { x: number; slideX: number; ky: number };
+const PEAKS = new Map<string, (fz: number, gamma: number) => Peaks>();
+/**
+ * A tire's longitudinal peak, its sliding share and its cornering stiffness by load and camber, tabulated once per tire
+ * (the Magic Formula's peak search is ≈ 20 µs a call, 16 calls a step): loads 0 … fzMax in 80 steps, camber ±0.2 rad in
+ * 0.025 steps, bilinear between (within 0.5 %); past fzMax (a hard landing) the Magic Formula itself.
+ */
+export function peaksTable(grip: TireGrip, pressure: number | undefined, fzMax: number): (fz: number, gamma: number) => Peaks {
+  const key = JSON.stringify([grip, pressure, Math.round(fzMax)]);
+  const hit = PEAKS.get(key);
+  if (hit) return hit;
+  const nf = 81, ng = 17, g0 = -0.2, dg = 0.025, df = fzMax / (nf - 1);
+  const data = new Float64Array(nf * ng * 3);
+  for (let i = 0; i < nf; i++) for (let j = 0; j < ng; j++) {
+    const pk = mfPeaks(grip, { fz: Math.max(i * df, 1e-3), gamma: g0 + j * dg, pressure });
+    data.set([pk.x, pk.slideX, pk.ky], (i * ng + j) * 3);
+  }
+  const fn = (fz: number, gamma: number): Peaks => {
+    if (fz > fzMax) { const pk = mfPeaks(grip, { fz, gamma, pressure }); return { x: pk.x, slideX: pk.slideX, ky: pk.ky }; }
+    const fi = Math.max(0, fz / df), fj = Math.min(ng - 1, Math.max(0, (gamma - g0) / dg));
+    const i = Math.min(nf - 2, Math.floor(fi)), j = Math.min(ng - 2, Math.floor(fj));
+    const a = fi - i, b = fj - j;
+    const v = (k: number) => {
+      const at = (ii: number, jj: number) => data[(ii * ng + jj) * 3 + k]!;
+      return (1 - a) * ((1 - b) * at(i, j) + b * at(i, j + 1)) + a * ((1 - b) * at(i + 1, j) + b * at(i + 1, j + 1));
+    };
+    return { x: Math.max(0, v(0)), slideX: Math.min(1, Math.max(0, v(1))), ky: Math.max(0, v(2)) };
+  };
+  if (PEAKS.size > 32) PEAKS.delete(PEAKS.keys().next().value!);
+  PEAKS.set(key, fn);
+  return fn;
+}
 const N_U = 10;
 
 export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceMap): WorldCar {
@@ -169,6 +245,13 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
   const tireRadius = Object.fromEntries(CORNER_IDS.map((id) => [id, byId[id].tire.profile.radius / 1000])) as Record<CornerId, number>;
   const lastContact = Object.fromEntries(CORNER_IDS.map((id) => [id, { n: [0, 0, 1] as V3, t: tireRadius[id] }])) as Record<CornerId, { n: V3; t: number }>;
   const status: Record<CornerId, 'ok' | 'droop' | 'bump'> = { FL: 'ok', FR: 'ok', RL: 'ok', RR: 'ok' };
+  // M3c: each tire's grip (its own, else the car's, else the default), pressure, lock (no ABS), mounts, relaxation.
+  const grip = Object.fromEntries(CORNER_IDS.map((id) => [id, byId[id].tire.grip ?? p.tireGrip ?? DEFAULT_MF])) as Record<CornerId, TireGrip>;
+  const pressure = Object.fromEntries(CORNER_IDS.map((id) => [id, tirePressure(byId[id].tire.model)])) as Record<CornerId, number | undefined>;
+  const locks = Object.fromEntries(CORNER_IDS.map((id) => [id, byId[id].abs === false])) as Record<CornerId, boolean>;
+  const relax = Math.max(0, (p.ride?.relaxation ?? 0) / 1000);
+  const fzTop = 5 * Math.max(...CORNER_IDS.map((id) => staticLoad[id]), 100);
+  const peaks = Object.fromEntries(CORNER_IDS.map((id) => [id, peaksTable(grip[id], pressure[id], fzTop)])) as Record<CornerId, (fz: number, gamma: number) => Peaks>;
 
   /** A corner's kinematics at the travels (mm), in the vehicle frame. */
   const sample = (id: CornerId, qmm: number, qpmm: number) => {
@@ -191,7 +274,7 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
     return Q;
   };
 
-  const evaluate = (st: WorldState, tf?: TireForce): WorldEval => {
+  const evaluate = (st: WorldState, drive?: WorldDrive): WorldEval => {
     const R = matOf(st.o);
     const M = Array.from({ length: N_U }, () => new Array<number>(N_U).fill(0));
     const Q = new Array<number>(N_U).fill(0);
@@ -241,6 +324,7 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
     for (let k = 0; k < 4; k++) Q[6 + k] += Qi[k]!;
     const tires = {} as Record<CornerId, WorldTire>;
     const spring = {} as Record<CornerId, { force: number; length: number }>;
+    const rates = { eta: [0, 0, 0, 0], xi: [0, 0, 0, 0] };
     CORNER_IDS.forEach((id, k) => {
       const c = byId[id];
       const kp = CORNER_IDS.indexOf(PARTNER[id]);
@@ -306,15 +390,70 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
         const cT = ride.tireDamping + rimDamping(c, h0, ct.tilt, staticLoad[id]);
         load = Math.max(0, f0 - cT * dot3(vWc, n));
       }
-      const tire: WorldTire = { load, normal: n, contact: ct.cp, wheelCenter: wc, axis, h0, tilt: ct.tilt, segment: sf.where.segment };
-      tires[id] = tire;
       const rCp = sub3(ct.cp, st.p);
       if (load > 0) force(scl3(n, load), rCp, colsCp);
-      const ex = tf?.(id, tire, st);
-      if (ex) {
-        // Along the road at the contact; for the travel at the wheel center when the torque goes to the chassis.
-        force(ex.f, rCp, ex.atCenter ? [] : colsCp);
-        if (ex.atCenter) for (const [kk, T] of colsWc) Q[6 + kk] += dot3(ex.atCenter, T);
+      // Camber to the road, + top to the left (the steady solve's inclination, signed per side).
+      const gamma = -Math.asin(Math.max(-1, Math.min(1, ct.tilt * (isLeft(id) ? 1 : -1))));
+      const tire: WorldTire = { load, normal: n, contact: ct.cp, wheelCenter: wc, axis, h0, tilt: ct.tilt, segment: sf.where.segment, fx: 0, fy: 0, slip: 0, vx: 0, vy: 0, gamma, capX: 0, atLimit: false };
+      tires[id] = tire;
+      if (drive) {
+        // The wheel's heading in the road's plane: its spin axis (to the left) flattened onto the plane, turned by its steer.
+        const aL = isLeft(id) ? axis : scl3(axis, -1);
+        const l0 = norm3(sub3(aL, scl3(n, dot3(aL, n))));
+        const f0 = crs3(l0, n);
+        const d = drive.steer?.[id] ?? 0;
+        const fw = add3(scl3(f0, Math.cos(d)), scl3(l0, Math.sin(d)));
+        const lw = crs3(n, fw);
+        // The contact's own velocity (the upright's point there), along and across the wheel.
+        let vCp = add3(st.v, crs3(w, rCp));
+        for (const [kk, T] of colsCp) vCp = add3(vCp, scl3(T, st.qd[kk]!));
+        const vx = dot3(vCp, fw), vy = dot3(vCp, lw), ax = Math.abs(vx);
+        const sigma = Math.max(relax, RELAX_MIN, ax * RELAX_PER_SPEED), hold = Math.max(HOLD, ax * RELAX_PER_SPEED);
+        const eta = st.eta[k]!, xi = st.xi[k]!;
+        tire.vx = vx; tire.vy = vy;
+        if (load > 0) {
+          // Side deflection: the slip it gives settles over the relaxation length (η̇ = −v_y − |v_x| η / σ: steady,
+          // η / σ = −v_y / |v_x|, the slip angle); the brake's stick deflection likewise over its hold (Dahl).
+          let de = -vy - (ax * eta) / sigma;
+          if (Math.abs(eta) >= sigma * Math.tan(SLIP_LIMIT) && de * eta > 0) de = 0;
+          const dx = vx - (ax * xi) / hold;
+          rates.eta[k] = de;
+          rates.xi[k] = dx;
+          const inp = { fz: load, gamma, pressure: pressure[id] };
+          const pk = peaks[id](load, gamma);
+          const low = Math.max(0, 1 - ax / LOW_SPEED), mC = staticLoad[id] / G;
+          const slip = Math.atan(eta / sigma);
+          // At low speed both deflections are damped on their own rates (zero while the tire slides steadily, so a rolling
+          // or sliding tire feels none of it): ζ = 0.5 on their stiffness at rest with the corner's static mass.
+          const lat = mfLateral(grip[id], slip, inp) + low * 2 * ZETA * Math.sqrt((Math.max(pk.ky, 0) / sigma) * mC) * de;
+          const B = Math.max(0, drive.brake?.[id] ?? 0), D = drive.drive?.[id] ?? 0;
+          const brakeF = B > 0 ? (-B * xi) / hold - low * 2 * ZETA * Math.sqrt((B / hold) * mC) * dx : 0;
+          const want = D + brakeF;
+          const capX = Math.max(pk.x, 0);
+          // Friction ellipse (the handling model's rules): within the grip the side force keeps √(1 − (F_x / peak)²) of
+          // itself; past it the forward force is held at the peak (ABS, traction) and 20 % of the side grip is left, a
+          // locked wheel (no ABS) braking while it rolls slides at the sliding share and has no side grip.
+          let scale = 1, side = 1, atLimit = false;
+          if (!(capX > 1e-6)) { scale = 0; side = 0; atLimit = want !== 0; }
+          else if (Math.abs(want) > capX) {
+            const braking = brakeF !== 0 && Math.sign(want) === Math.sign(brakeF);
+            const locked = locks[id] && braking && ax > 0.5;
+            scale = ((locked ? pk.slideX : 1) * capX) / Math.abs(want);
+            side = locked ? 0 : 0.2;
+            atLimit = true;
+          } else side = Math.sqrt(1 - (want / capX) ** 2);
+          const fy = lat * side;
+          // Brake force at the contact (outboard) or the wheel center (on the chassis), drive at the wheel center (chassis
+          // differential) or the contact (hub motor): for the travels; the body takes them all at the contact.
+          const c2 = byId[id];
+          force(scl3(lw, fy), rCp, colsCp);
+          if (brakeF) force(scl3(fw, brakeF * scale), rCp, brakeOnChassis(c2.brake) ? colsWc : colsCp);
+          if (D) force(scl3(fw, D * scale), rCp, c2.drive === 'hub' ? colsCp : colsWc);
+          Object.assign(tire, { fx: want * scale, fy, slip, capX, atLimit });
+        } else {
+          rates.eta[k] = -AIR_RATE * eta;
+          rates.xi[k] = -AIR_RATE * xi;
+        }
       }
     });
     // A rigid corner (no suspension) has no travel: its row and column drop out.
@@ -324,31 +463,32 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
       M[6 + k]![6 + k] = 1; Q[6 + k] = 0;
     });
     const acc = solveLinear(M, Q) ?? new Array<number>(N_U).fill(0);
-    return { acc, M, tires, spring };
+    return { acc, M, tires, spring, rates };
   };
 
   type Y = number[];
-  const pack = (st: WorldState): Y => [...st.p, ...st.o, ...st.q, ...st.v, ...st.w, ...st.qd];
+  const pack = (st: WorldState): Y => [...st.p, ...st.o, ...st.q, ...st.v, ...st.w, ...st.qd, ...st.eta, ...st.xi];
   const unpack = (y: Y): WorldState => ({
     p: [y[0]!, y[1]!, y[2]!], o: [y[3]!, y[4]!, y[5]!, y[6]!], q: [y[7]!, y[8]!, y[9]!, y[10]!],
     v: [y[11]!, y[12]!, y[13]!], w: [y[14]!, y[15]!, y[16]!], qd: [y[17]!, y[18]!, y[19]!, y[20]!],
+    eta: [y[21]!, y[22]!, y[23]!, y[24]!], xi: [y[25]!, y[26]!, y[27]!, y[28]!],
   });
-  const deriv = (y: Y, tf?: TireForce): { d: Y; e: WorldEval } => {
+  const deriv = (y: Y, drive?: WorldDrive): { d: Y; e: WorldEval } => {
     const st = unpack(y);
-    const e = evaluate(st, tf);
+    const e = evaluate(st, drive);
     const [qw, qx, qy, qz] = st.o, [wx, wy, wz] = st.w;
     // ȯ = ½ (0, ω) ⊗ o (ω in the world).
     const od = [(-wx * qx - wy * qy - wz * qz) / 2, (wx * qw + wy * qz - wz * qy) / 2, (wy * qw + wz * qx - wx * qz) / 2, (wz * qw + wx * qy - wy * qx) / 2];
-    return { d: [...st.v, ...od, ...st.qd, ...e.acc], e };
+    return { d: [...st.v, ...od, ...st.qd, ...e.acc, ...e.rates.eta, ...e.rates.xi], e };
   };
 
-  const step = (st: WorldState, h: number, tf?: TireForce): WorldEval => {
+  const step = (st: WorldState, h: number, drive?: WorldDrive): WorldEval => {
     const y = pack(st);
     const ax = (a: Y, b: Y, s: number) => a.map((ai, j) => ai + b[j]! * s);
-    const k1 = deriv(y, tf).d;
-    const k2 = deriv(ax(y, k1, h / 2), tf).d;
-    const k3 = deriv(ax(y, k2, h / 2), tf).d;
-    const k4 = deriv(ax(y, k3, h), tf).d;
+    const k1 = deriv(y, drive).d;
+    const k2 = deriv(ax(y, k1, h / 2), drive).d;
+    const k3 = deriv(ax(y, k2, h / 2), drive).d;
+    const k4 = deriv(ax(y, k3, h), drive).d;
     const yn = y.map((yi, j) => yi + (h / 6) * (k1[j]! + 2 * k2[j]! + 2 * k3[j]! + k4[j]!));
     const n = unpack(yn);
     const l = Math.hypot(...n.o);
@@ -364,7 +504,16 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
       if (qmm < c.table.lo) { n.q[k] = c.table.lo / 1000; status[id] = 'droop'; if (n.qd[k] < 0) stops.push(k); }
       else if (qmm > c.table.hi) { n.q[k] = c.table.hi / 1000; status[id] = 'bump'; if (n.qd[k] > 0) stops.push(k); }
     });
-    let e = evaluate(n, tf);
+    let e = evaluate(n, drive);
+    // The tire deflections stay within their limits (the side one at the slip limit, the brake's at its hold).
+    if (drive) {
+      CORNER_IDS.forEach((id, k) => {
+        const ax = Math.abs(e.tires[id].vx);
+        const eMax = Math.max(relax, RELAX_MIN, ax * RELAX_PER_SPEED) * Math.tan(SLIP_LIMIT), xMax = Math.max(HOLD, ax * RELAX_PER_SPEED);
+        n.eta[k] = Math.max(-eMax, Math.min(eMax, n.eta[k]));
+        n.xi[k] = Math.max(-xMax, Math.min(xMax, n.xi[k]));
+      });
+    }
     if (stops.length) {
       for (let pass = 0; pass < 3; pass++) {
         let u = [...n.v, ...n.w, ...n.qd];
@@ -379,7 +528,7 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
         }
         n.v = [u[0]!, u[1]!, u[2]!]; n.w = [u[3]!, u[4]!, u[5]!]; n.qd = [u[6]!, u[7]!, u[8]!, u[9]!];
       }
-      e = evaluate(n, tf);
+      e = evaluate(n, drive);
     }
     Object.assign(st, n);
     return e;
@@ -474,7 +623,7 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
     return {
       p: add3([c.x, c.y, a.z], up), o: quatOf(R),
       q: CORNER_IDS.map((id) => steady.corners[id].travel / 1000) as WorldState['q'],
-      v: [0, 0, 0], w: [0, 0, 0], qd: [0, 0, 0, 0],
+      v: [0, 0, 0], w: [0, 0, 0], qd: [0, 0, 0, 0], eta: [0, 0, 0, 0], xi: [0, 0, 0, 0],
     };
   };
 

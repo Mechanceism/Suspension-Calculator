@@ -1,6 +1,7 @@
 /**
  * Powertrain inputs (round 4, F5): none (only the tires limit the drive, as before), electric or gas, through one
- * gear. Shows what it gives the car: the push at a few speeds and the top speed (the redline or the drag).
+ * gear. Shows what it gives the car: the torque and power curves (round 10, L1), the push against speed with the
+ * drag, the push at a few speeds and the top speed (the redline or the drag).
  */
 import { useMemo } from 'react';
 import { useApp, PT_KEYS, PT_META, PT_GAS_ONLY, ELECTRIC_DEFAULTS, defaultPowertrain, type PowertrainSettings } from '../store';
@@ -9,6 +10,8 @@ import { assembleVehicle } from '../../core/optimize/vehicle';
 import { drivenRadius } from '../../core/tests/run';
 import { aeroForces } from '../../core/vehicle/aero';
 import { wheelDrive, topSpeed } from '../../core/vehicle/powertrain';
+import { torqueCurve, peakOf, pushCurve, curveStartRpm } from '../../core/vehicle/powertrainCurve';
+import { PowertrainCurves, PushChart, type ChartMark } from './PowertrainChart';
 import { formatValue } from '../../core/units/units';
 import { FieldRows, fmt } from './FieldRows';
 import { useDisplay } from '../units';
@@ -54,8 +57,25 @@ export function PowertrainPanel() {
     const rolling = (prob.rollingResistance ?? 0) * prob.mass * G;
     const top = topSpeed(p, r, dragArea, rolling);
     const speeds = [0, 0.25, 0.5, 0.75, 1].map((k) => k * top.v);
-    return { r, top, mass: prob.mass, dragArea, rows: speeds.map((v) => ({ v, ...wheelDrive(p, v, r), drag: dragArea * v * v + rolling })), powered: prob.settings && Object.values(prob.settings).some((c) => c.drive !== 'none') };
+    return {
+      r, top, mass: prob.mass, dragArea, rows: speeds.map((v) => ({ v, ...wheelDrive(p, v, r), drag: dragArea * v * v + rolling })), powered: prob.settings && Object.values(prob.settings).some((c) => c.drive !== 'none'),
+      push: pushCurve(p, r, dragArea, rolling, Math.max(top.v * 1.15, 1)),
+    };
   }, [pt, vehicle, corners, settings, aero]);
+  // The curves need only the powertrain itself.
+  const curves = useMemo(() => {
+    const p = powertrainOf({ powertrain: pt });
+    if (!p) return null;
+    const points = torqueCurve(p);
+    const marks: ChartMark[] = [];
+    if (p.kind === 'gas') {
+      const idle = curveStartRpm(p);
+      if (idle > 0) marks.push({ x: idle, label: 'idle' });
+      if (p.clutchRpm && p.clutchRpm > idle) marks.push({ x: p.clutchRpm, label: 'clutch' });
+    }
+    marks.push({ x: p.maxRpm, label: p.kind === 'gas' ? 'redline' : 'max' });
+    return { points, peakT: peakOf(points, 'torque'), peakP: peakOf(points, 'power'), marks };
+  }, [pt]);
   const keys = PT_KEYS.filter((k) => pt.kind === 'gas' || !PT_GAS_ONLY.includes(k));
   return (
     <>
@@ -67,6 +87,8 @@ export function PowertrainPanel() {
       {pt.kind !== 'none' && (
         <FieldRows rows={keys.map((k) => ({ label: PT_META[k].label, field: pt[k], unit: PT_META[k].unit, hint: PT_META[k].hint, onCommit: (t: string) => setField(k, t) }))} />
       )}
+      {curves && <PowertrainCurves {...curves} />}
+      {info && info.powered && <PushChart points={info.push} weight={info.mass * G} top={info.top.v} />}
       {info && !info.powered && <p className="hint">No corner is powered: the powertrain has nothing to drive (Corner box → Powered).</p>}
       {info && info.powered && (
         <>

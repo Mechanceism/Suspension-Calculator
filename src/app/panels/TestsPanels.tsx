@@ -8,27 +8,30 @@ import { racingLineRadius } from '../../core/tests/segments';
  * Shares the one design with the Corner and Vehicle views: the center view shows the car in the
  * selected state, and "Show in Vehicle view" carries that state over.
  */
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { create } from 'zustand';
 import { parseValue, type Quantity } from '../../core/units/units';
 import { CORNER_IDS, type CornerId } from '../../core/vehicle/vehicle';
 import { segmentLongG, segmentLatG, segmentDuration, type PathKind } from '../../core/tests/segments';
-import type { TestRun, StateResult } from '../../core/tests/run';
+import type { TestRun, StateResult, PlaybackFrame } from '../../core/tests/run';
 import { CHECK_IDS, CHECK_META, PROFILES, cloneProfile, effectiveChecks, rulesSummary, type CheckProfile, type CheckId, type Severity, type BuiltinProfile, type Finding } from '../../core/tests/checks';
-import { useApp, BRAKE_MORE_META, type Field } from '../store';
+import { useApp, BRAKE_MORE_META, type Field, type AppState } from '../store';
 import { SEGMENT_PRESETS, TEST_PRESETS, newSegment, newTestId, planOption, plannedSpeeds, driverSpeedOf, topSpeedOf, segmentSpec, transitionGrades, isOff, OFF, styleOf, STYLE_LABEL, type TestDesign, type TestSegment } from '../tests';
 import { buildVehicleProblem, runTestJob, isCancelled } from '../optimizer';
 import { POOL_SIZE, runLimited } from '../workerPool';
 import { useTireChoice, TIRE_CATALOG, rankTires, applyTire, currentTire, type TireAxleChoice } from '../tireChoice';
 import { useProfiles } from '../settings';
 import { switchWorkspace } from '../viewport/SafeHtml';
+import { carryPoseOver } from '../workspacePose';
 import { ValueInput } from './ValueInput';
 import { RoadEditor } from './RoadEditor';
-import { PlaybackBar, SegmentMap } from './Playback';
+import { PlaybackBar, SegmentMap, liveFramesFor, endLive, usePlayback, seekToState } from './Playback';
+import { ScoreGraph } from './ScoreGraph';
 import { Section, fmt, FieldRows } from './FieldRows';
 import { fromDisplay, localNow, toDisplay, useDisplay } from '../units';
 import { openOptimizeSettings } from '../optimizeMenuStore';
-import { useLoop, optimizeTests, exploreRanges, acceptExploration, acceptSplit, setMaxWiden, isUnfixable, WIDEN_CHOICES, widenLabel, tuneSpringsDampers, setRateSettings, rateVars, setSizeBrakes, sizeBrakesFrom, testsInScope } from '../testOptimize';
+import { useLoop, optimizeTests, exploreRanges, acceptExploration, acceptSplit, setMaxWiden, isUnfixable, WIDEN_CHOICES, widenLabel, MIN_STEP_CHOICES, setMinStep, stepLabel, DRIVE_TRIES_CHOICES, setDriveTries, tuneSpringsDampers, setRateSettings, rateVars, RATE_SPREAD_CHOICES, RATE_BUDGET_CHOICES, rateTuningSummary, setSizeBrakes, sizeBrakesFrom, testsInScope, answerLimitAsk } from '../testOptimize';
+import type { RoundProgress, LimitAsk } from '../testOptimize';
 import { SensitivityReport } from './SearchTools';
 import { EstimatedNote } from './SetupWizard';
 import { VEHICLE_GOAL_KINDS, VEHICLE_GOAL_META } from '../../core/optimize/vehicle';
@@ -120,41 +123,112 @@ export function showState(st: StateResult['state']) {
   s.set('wheelBumps', { FL: 0, FR: 0, RL: 0, RR: 0, ...st.groundOffset });
   s.set('rack', Number((st.rack ?? 0).toFixed(2)));
   s.set('rideView', null);
+  s.set('gripView', null);
+  s.set('loadView', null);
+  s.set('spinView', null);
 }
 
-/** Run a test in the worker (also used by the optimize loop). */
-export function startTestRun(test: TestDesign) {
+/** The run options for a test; `frames`: also the playback frames (Run = Play; not for the optimizers). */
+const runOptionsOf = (test: TestDesign, frames: boolean) =>
+  ({ onFail: test.onFail, speedLimits: true, ride: test.ride !== false, handling: test.ride !== false && test.handling !== false, driverSpeed: driverSpeedOf(test), ...planOption(test), ...(frames ? { frames: true } : {}) });
+
+/** How a run is asked for: see startTestRun. */
+export interface RunAsk {
+  /** Also the playback frames (round 10, L3: Run = Play): the Run buttons and Play ask for them, the optimizers don't. */
+  frames?: boolean;
+  /**
+   * The design to run (round 10, L4: the optimize loop tries a step without applying it, so the view keeps the best
+   * design so far); default the app's. Its results are stored against that design.
+   */
+  state?: AppState;
+  /**
+   * How far the run has got, 0–1 (round 10, L4b: the optimize loop's round progress): the newest frame's time ÷ the
+   * test's last driven time; with several tests, their mean. Not called when there's nothing to measure by.
+   */
+  onProgress?: (part: number) => void;
+  /**
+   * Round 10, L4e: a run of the optimize loop — it streams into the playback when *Live: Optimize* is on (the shown
+   * test only; its frames are worked out for that), where Run / Play stream with *Live: Run*.
+   */
+  optimizing?: boolean;
+}
+
+/** Where a run of this test streams its frames into the playback (L4 / L4e), or undefined (not live). */
+export function liveFor(test: TestDesign, frames: boolean, optimizing: boolean, state: AppState | undefined) {
+  const p = usePlayback.getState();
+  if (optimizing ? !p.liveOnOptimize : !frames || !p.liveOnRun || state) return undefined;
+  return liveFramesFor(test, state, optimizing && !!state);
+}
+
+/** The test's last driven time (s): its lap time, else its last frame's; undefined before it has run. */
+function lastDuration(test: TestDesign): number | undefined {
+  const r = useRun.getState().results[test.id]?.result;
+  const frames = r?.ride?.frames ?? r?.frames;
+  const t = r?.time ?? frames?.[frames.length - 1]?.t;
+  return t && t > 0 ? t : undefined;
+}
+
+/** The run's frame stream (playback and / or progress); undefined when neither wants it (no stream then). */
+export function frameStream(live: ((from: number, frames: PlaybackFrame[]) => void) | undefined, test: TestDesign, report?: (part: number) => void) {
+  const total = report ? lastDuration(test) : undefined;
+  if (!live && !total) return undefined;
+  // (A ladder rewind starts a segment again: the bar doesn't go back.)
+  let part = 0;
+  return (from: number, frames: PlaybackFrame[]) => {
+    live?.(from, frames);
+    const t = frames[frames.length - 1]?.t;
+    if (!total || t === undefined) return;
+    const next = Math.min(1, t / total);
+    if (next > part) { part = next; report!(part); }
+  };
+}
+
+/**
+ * Run a test in the worker (also used by the optimize loop). With `frames`, the run also works out the playback
+ * frames, so Play replays it; over time they stream into the playback as they're worked out (L4).
+ */
+export function startTestRun(test: TestDesign, { frames = false, state, onProgress, optimizing = false }: RunAsk = {}) {
   const run = useRun.getState();
   run.cancel?.();
-  const s = useApp.getState();
+  const s = state ?? useApp.getState();
   const { problem } = buildVehicleProblem(s);
-  const job = runTestJob(problem, test.segments.map((sg) => segmentSpec(sg, test)), { onFail: test.onFail, speedLimits: true, ride: test.ride !== false, handling: test.ride !== false && test.handling !== false, driverSpeed: driverSpeedOf(test), ...planOption(test) });
+  const live = liveFor(test, frames, optimizing, state);
+  const job = runTestJob(problem, test.segments.map((sg) => segmentSpec(sg, test)), runOptionsOf(test, frames || !!live), frameStream(live, test, onProgress));
   const from = designRef(s);
   useRun.setState({ running: true, testId: test.id, runningIds: [test.id], error: null, cancel: job.cancel });
   return job.done
     .then((result) => {
       useRun.setState((r) => ({ running: false, cancel: null, runningIds: [], results: { ...r.results, [test.id]: { result, from, test, ranAt: new Date().toISOString() } } }));
+      if (live) endLive(test, result.ride?.frames ?? result.frames);
       useApp.getState().set('testView', null);
       return result;
     })
-    .catch((e: unknown) => { useRun.setState({ running: false, runningIds: [], error: isCancelled(e) ? null : e instanceof Error ? e.message : String(e), cancel: null }); return null; });
+    .catch((e: unknown) => {
+      useRun.setState({ running: false, runningIds: [], error: isCancelled(e) ? null : e instanceof Error ? e.message : String(e), cancel: null });
+      if (live) endLive(test, null);
+      return null;
+    });
 }
 
 /**
  * Run several tests at once, each in its own worker (up to one per spare core); the results land in the
  * Tests panel as they finish. Answers in the tests' order (null = failed or stopped).
  */
-export async function runTestsTogether(tests: TestDesign[]): Promise<(TestRun | null)[]> {
-  if (tests.length === 1) return [await startTestRun(tests[0]!)];
+export async function runTestsTogether(tests: TestDesign[], { frames = false, state, onProgress, optimizing = false }: RunAsk = {}): Promise<(TestRun | null)[]> {
+  if (tests.length === 1) return [await startTestRun(tests[0]!, { frames, optimizing, ...(state ? { state } : {}), ...(onProgress ? { onProgress } : {}) })];
+  const parts = tests.map(() => 0);
+  const partOf = (i: number) => onProgress && ((p: number) => { parts[i] = p; onProgress(parts.reduce((a, b) => a + b, 0) / parts.length); });
   useRun.getState().cancel?.();
-  const s = useApp.getState();
+  const s = state ?? useApp.getState();
   const { problem } = buildVehicleProblem(s);
   const from = designRef(s);
   const stops = new Set<() => void>();
   let stopped = false, done = 0;
   useRun.setState({ running: true, testId: tests[0]?.id ?? null, runningIds: [], error: null, batch: { index: 0, total: tests.length }, cancel: () => { stopped = true; for (const f of [...stops]) f(); } });
   const out = await runLimited(tests, POOL_SIZE, async (test) => {
-    const job = runTestJob(problem, test.segments.map((sg) => segmentSpec(sg, test)), { onFail: test.onFail, speedLimits: true, ride: test.ride !== false, handling: test.ride !== false && test.handling !== false, driverSpeed: driverSpeedOf(test), ...planOption(test) });
+    // (Only the test the playback shows streams into it.)
+    const live = liveFor(test, frames, optimizing, state);
+    const job = runTestJob(problem, test.segments.map((sg) => segmentSpec(sg, test)), runOptionsOf(test, frames || !!live), frameStream(live, test, partOf(tests.indexOf(test))));
     useRun.setState((r) => ({ runningIds: [...r.runningIds, test.id] }));
     // Stopping ends the wait too (a terminated worker never answers).
     let stop = () => {};
@@ -163,9 +237,12 @@ export async function runTestsTogether(tests: TestDesign[]): Promise<(TestRun | 
     try {
       const result = await Promise.race([job.done, cancelled]);
       if (result) useRun.setState((r) => ({ results: { ...r.results, [test.id]: { result, from, test, ranAt: new Date().toISOString() } } }));
+      if (live) endLive(test, result ? result.ride?.frames ?? result.frames : null);
+      if (result) partOf(tests.indexOf(test))?.(1);
       return result;
     } catch (e) {
       if (!isCancelled(e)) useRun.setState({ error: e instanceof Error ? e.message : String(e) });
+      if (live) endLive(test, null);
       return null;
     } finally {
       stops.delete(stop);
@@ -176,6 +253,46 @@ export async function runTestsTogether(tests: TestDesign[]): Promise<(TestRun | 
   useRun.setState({ running: false, cancel: null, batch: null, runningIds: [] });
   useApp.getState().set('testView', null);
   return out.map((r) => r ?? null);
+}
+
+/**
+ * Round 10, L4i: drive several designs on the tests at once (the optimize loop's driving search): each design ×
+ * test is a job over the worker pool. Nothing is stored (the results shown stay the kept design's). The first
+ * design's run of the shown test streams into the playback when *Live: Optimize* is on. The runs per design, per
+ * test (null: failed or stopped); `setCancel` gets the stop.
+ */
+export async function runDesigns(states: AppState[], tests: TestDesign[], { onProgress, setCancel }: { onProgress?: (part: number) => void; setCancel?: (fn: (() => void) | null) => void } = {}): Promise<(TestRun | null)[][]> {
+  const out = states.map(() => tests.map((): TestRun | null => null));
+  const jobs = states.flatMap((state, d) => tests.map((test, t) => ({ d, t, test, state })));
+  if (!jobs.length) return out;
+  const problems = states.map((s) => buildVehicleProblem(s).problem);
+  const stops = new Set<() => void>();
+  let stopped = false, done = 0;
+  setCancel?.(() => { stopped = true; for (const f of [...stops]) f(); });
+  try {
+    await runLimited(jobs, POOL_SIZE, async ({ d, t, test, state }) => {
+      const live = d === 0 ? liveFor(test, false, true, state) : undefined;
+      const job = runTestJob(problems[d]!, test.segments.map((sg) => segmentSpec(sg, test)), runOptionsOf(test, !!live), frameStream(live, test));
+      let stop = () => {};
+      const cancelled = new Promise<null>((res) => { stop = () => { job.cancel(); res(null); }; });
+      stops.add(stop);
+      try {
+        const result = await Promise.race([job.done, cancelled]);
+        out[d]![t] = result;
+        if (live) endLive(test, result ? result.ride?.frames ?? result.frames : null);
+      } catch (e) {
+        if (live) endLive(test, null);
+        if (!isCancelled(e)) out[d]![t] = null;
+      } finally {
+        stops.delete(stop);
+        done++;
+        onProgress?.(done / jobs.length);
+      }
+    }, () => stopped);
+  } finally {
+    setCancel?.(null);
+  }
+  return out;
 }
 
 /** The latest results of these tests, as stored (to put back later with `restoreResults`). */
@@ -189,9 +306,15 @@ export function restoreResults(saved: ReturnType<typeof resultsOf>) {
   useRun.setState((r) => ({ results: { ...r.results, ...Object.fromEntries(Object.entries(saved).map(([id, e]) => [id, { ...e, from }])) } }));
 }
 
+/** Round 10, L4i: store runs as the tests' results on the design as it is now (a driving-search try, once applied). */
+export function storeRuns(tests: TestDesign[], runs: TestRun[]) {
+  const from = designRef(useApp.getState()), ranAt = new Date().toISOString();
+  useRun.setState((r) => ({ results: { ...r.results, ...Object.fromEntries(tests.map((test, i) => [test.id, { result: runs[i]!, from, test, ranAt }])) } }));
+}
+
 /** Run every enabled test (several at once). */
 export async function runAllTests() {
-  await runTestsTogether(useApp.getState().tests.filter((t) => t.enabled !== false));
+  await runTestsTogether(useApp.getState().tests.filter((t) => t.enabled !== false), { frames: true });
 }
 /** Stop the running test (and Run all). */
 export function stopRuns() {
@@ -558,7 +681,7 @@ function TestList({ tests, activeId }: { tests: TestDesign[]; activeId: string |
             <span className="muted small-text">{t.segments.length} segment{t.segments.length === 1 ? '' : 's'} · {t.profile === 'custom' ? 'custom rules' : PROFILES[t.profile as BuiltinProfile]?.label ?? t.profile.replace('user:', '')}{t.enabled === false ? ' · skipped' : ''}</span>
           </span>
           <span className="seg-tools" onClick={(e) => e.stopPropagation()}>
-            <button className="icon-btn" title="Run this test" disabled={running} onClick={() => { set('activeTestId', t.id); void startTestRun(t); }}>▶</button>
+            <button className="icon-btn" title="Run this test" disabled={running} onClick={() => { set('activeTestId', t.id); void startTestRun(t, { frames: true }); }}>▶</button>
             <RankSelect kind="test" rank={t.rank} n={tests.length} onChange={(r) => updateTest(t.id, (x) => ({ ...x, rank: r }))} />
             <button className="icon-btn" disabled={i === 0} onClick={() => move(i, i - 1)} title="Move up">↑</button>
             <button className="icon-btn" disabled={i === tests.length - 1} onClick={() => move(i, i + 1)} title="Move down">↓</button>
@@ -624,6 +747,15 @@ export function TestsSidebar() {
       ) : (
         <>
           <div className="locks-head test-head">Editing: {test.name}</div>
+          {/* Round 10, L3: the Run button at the top of the editor, not under the segments. */}
+          <div className="jm-row run-test-row">
+            {!run.running
+              ? <button className="wide-btn primary" disabled={loopRunning} onClick={() => void startTestRun(test, { frames: true })}
+                  title="Work out the results and the playback (▶ Play under the view replays this run)">▶ Run test</button>
+              : <button className="wide-btn" onClick={stopRuns}>■ Stop</button>}
+          </div>
+          {run.running && !run.batch && <p className="muted small-text run-line"><span className="spinner" /> Running {tests.find((t) => t.id === run.testId)?.name ?? 'the test'}…</p>}
+          {run.error && <p className="hint warn-text">Test failed to run: <Local text={run.error} /></p>}
           <PassRules test={test} />
           <table className="opt-table">
             <tbody>
@@ -716,13 +848,6 @@ export function TestsSidebar() {
               setSelSeg(seg.id);
             }}>+ Add segment</button>
           </div>
-          <div className="jm-row">
-            {!run.running
-              ? <button className="wide-btn primary" disabled={loopRunning} onClick={() => void startTestRun(test)}>▶ Run test</button>
-              : <button className="wide-btn" onClick={stopRuns}>■ Stop</button>}
-          </div>
-          {run.running && !run.batch && <p className="muted small-text run-line"><span className="spinner" /> Running {tests.find((t) => t.id === run.testId)?.name ?? 'the test'}…</p>}
-          {run.error && <p className="hint warn-text">Test failed to run: <Local text={run.error} /></p>}
           {sel && <SegmentEditor test={test} seg={sel} index={Math.max(0, selIndex)} wheelbase={wheelbase} />}
           <p className="hint">
             Order = the sequence the car drives; priority (tests A, B…; segments P1, P2…) = how much it counts when optimizing. Combine in one segment
@@ -763,7 +888,7 @@ function RulesLine({ test, ran }: { test: TestDesign; ran?: TestDesign }) {
       {changed && (
         <p className="hint warn-text">
           The pass rules changed since this run (findings from ignored rules are hidden): run again for the result with them.{' '}
-          <button className="chip" disabled={running} onClick={() => startTestRun(test)}>▶ Run again</button>
+          <button className="chip" disabled={running} onClick={() => startTestRun(test, { frames: true })}>▶ Run again</button>
         </p>
       )}
     </>
@@ -815,8 +940,11 @@ export function TestResults() {
   if (r.error) return <section className="panel"><h2>Test results</h2><AllTests /><p className="hint warn-text">{r.error}</p></section>;
 
   const pick = (seg: number, sample: number) => {
-    const st = r.states.filter((s) => s.state.segment === seg)[sample];
+    const inSeg = r.states.filter((s) => s.state.segment === seg);
+    const st = inSeg[sample];
     if (!st) return;
+    // The car goes to that place on the course (the playback's clock places it there), posed in the state.
+    seekToState(test.id, seg, inSeg.length > 1 ? sample / (inSeg.length - 1) : 0, st.state);
     set('testView', { segment: seg, sample });
     showState(st.state);
   };
@@ -967,7 +1095,7 @@ export function TestResults() {
             </>
           )}
           <div className="jm-row">
-            <button className="chip" onClick={() => { if (sel) showState(sel.state); switchWorkspace('vehicle'); }} title="Open the Vehicle view with this state (accelerations and bumps)">Show in Vehicle view</button>
+            <button className="chip" onClick={() => { if (sel) showState(sel.state); carryPoseOver(); switchWorkspace('vehicle'); }} title="Open the Vehicle view with this state (accelerations and bumps)">Show in Vehicle view</button>
             {segRes.speedLimit !== undefined && segRes.speedLimit > 0 && (
               <button className="chip" onClick={applyLimit} title="Set this segment's speeds to the fastest that passes">Apply speed limit</button>
             )}
@@ -1042,6 +1170,18 @@ export function TestsOptimizerSettings() {
           {WIDEN_CHOICES.map((v) => <option key={v} value={v}>{widenLabel(v)}</option>)}
         </select>
       </div>
+      <div className="jm-row" title="Each round's move is driven through the tests at full size, then half, a quarter… down to this; the best is kept (when better than not moving). Smaller steps take a drive each but can find a gain where the bigger ones make it worse.">
+        <span className="muted">Smallest step</span>
+        <select value={loop.minStep} onChange={(e) => setMinStep(Number(e.target.value))} disabled={loop.running}>
+          {MIN_STEP_CHOICES.map((v) => <option key={v} value={v}>{stepLabel(v)} of the move ({Math.round(Math.log2(1 / v)) + 1} drives a round)</option>)}
+        </select>
+      </div>
+      <div className="jm-row" title="After each round's steps, the optimizer also tries small changes around the kept design and drives them through the tests (several at once), keeping one when it really lowers the score. The changes get larger after a success and smaller after a miss. They stay within your ranges (as widened) and the characteristic limits. More tries find more but make each round longer.">
+        <span className="muted">Driving search</span>
+        <select value={loop.driveTries} onChange={(e) => setDriveTries(Number(e.target.value))} disabled={loop.running}>
+          {DRIVE_TRIES_CHOICES.map((v) => <option key={v} value={v}>{v ? `${v} tries a round` : 'Off'}</option>)}
+        </select>
+      </div>
       <div className="jm-row" title="Lap tests (planned speeds) are scored on how long the car took as driven. The weight is how much time counts against the grip reserve — 0: time ignored; 1: 1 % faster ≈ 1 point; higher: time counts more. A Fail still rules a setup out (100 points); warnings cost nothing; of the ride only bump-stop time counts a little (bouncing and sliding show in the time).">
         <span className="muted">Time weight</span>
         <input className="value-input small" type="number" min={0} step={0.5} value={timeGoal.on ? timeGoal.weight.value : 1} disabled={loop.running}
@@ -1073,6 +1213,15 @@ function OptimizeSection({ test }: { test: TestDesign }) {
   const testRunning = useRun((s) => s.running);
   const busy = loop.running || testRunning;
   const many = loop.scope === 'all';
+  // The score graph's time so far, while the loop runs (once a second).
+  const [elapsed, setElapsed] = useState(0);
+  useEffect(() => {
+    if (!loop.running) return;
+    const tick = () => setElapsed((performance.now() - useLoop.getState().startedAt) / 1000);
+    tick();
+    const id = setInterval(tick, 1000);
+    return () => clearInterval(id);
+  }, [loop.running]);
   return (
     <Section title="Optimize">
       <div className="jm-row">
@@ -1092,7 +1241,7 @@ function OptimizeSection({ test }: { test: TestDesign }) {
       <p className="small-text opt-summary">
         Free coordinates and adjustments (<button className="link-btn" onClick={() => goToFreeValues('vehicle')} title="Picked under the locks in Vehicle → Locks">Vehicle → Locks</button>): <b>{free || 'none yet (you\'ll be asked to free all available)'}</b>
         {goals.length ? <> · other goals kept: <b>{goals.join(', ')}</b></> : ' · no other goals'}
-        {' · '}use case: <b>{useCase ? useCaseSpec(useCase)?.label ?? useCase : 'none'}</b> · widening up to <b>{widenLabel(loop.maxWiden)}</b>
+        {' · '}use case: <b>{useCase ? useCaseSpec(useCase)?.label ?? useCase : 'none'}</b> · widening up to <b>{widenLabel(loop.maxWiden)}</b> · steps down to <b>{stepLabel(loop.minStep)}</b> · driving search <b>{loop.driveTries ? `${loop.driveTries} tries a round` : 'off'}</b>
         {inScope.some(plannedSpeeds) && <> · time weight <b>{timeGoal.on ? timeGoal.weight.value : 1}</b></>}
       </p>
       <div className="jm-row">
@@ -1119,6 +1268,9 @@ function OptimizeSection({ test }: { test: TestDesign }) {
           <button className="chip" onClick={() => loop.cancel?.()} title="Stop (rate tuning keeps the best found so far)">■ Stop</button>
         </div>
       )}
+      {loop.running && loop.roundProgress && <RoundBar progress={loop.roundProgress} />}
+      {loop.running && loop.limitAsk && <LimitAskBox ask={loop.limitAsk} />}
+      {(loop.mode === 'pass' || loop.mode === 'improve') && loop.trace.length > 0 && <ScoreGraph points={loop.trace} {...(loop.running ? { now: elapsed } : {})} />}
       {loop.log.length > 0 && <ol className="loop-log">{loop.log.map((l, i) => <li key={i} className="small-text"><Local text={l} /></li>)}</ol>}
       {loop.outcome === 'passed' && <p className="small-text ok-text">✓ Passes now. Each applied round can be undone (Ctrl+Z).</p>}
       {loop.outcome === 'improved' && <p className="small-text ok-text">Done improving. Each applied round can be undone (Ctrl+Z).</p>}
@@ -1269,7 +1421,42 @@ function BrakeLadderBox({ busy }: { busy: boolean }) {
   );
 }
 
-/** Springs, dampers and anti-roll bars tuned on the ride over time (Bayesian optimization). */
+/**
+ * Round 10, L4k: the springs, dampers and anti-roll bars tuning's settings, in the Optimize menu (Whole car) next to
+ * the Tests optimizer's: what to tune, how far, how many tries, and whether Optimize / Improve tunes them too.
+ */
+export function RateTuningSettings() {
+  const loop = useLoop();
+  const r = loop.rates;
+  const n = rateVars(useApp.getState(), r).length;
+  return (
+    <Section title="Springs & dampers (ride over time)" id="rate-tuning-settings">
+      <div className="rate-tuning">
+        <p className="hint">Tests → Tune rates (and Optimize / Improve when ticked below) searches these on the ride over time, each try driving every test in scope; locked values (Vehicle → Locks) stay as they are. {n} rate{n === 1 ? '' : 's'} to tune now.</p>
+        <div className="jm-row" title="What to tune. Locked values (Locks tab) stay as they are.">
+          <label className="check-label"><input type="checkbox" checked={r.springs} disabled={loop.running} onChange={(e) => setRateSettings({ springs: e.target.checked })} /> springs</label>
+          <label className="check-label"><input type="checkbox" checked={r.dampers} disabled={loop.running} onChange={(e) => setRateSettings({ dampers: e.target.checked })} /> dampers</label>
+          <label className="check-label"><input type="checkbox" checked={r.bars} disabled={loop.running} onChange={(e) => setRateSettings({ bars: e.target.checked })} /> anti-roll bars</label>
+        </div>
+        <div className="jm-row">
+          <span className="muted" title="Each rate is searched from its value ÷ this to × this">Range ÷/×</span>
+          <select value={r.spread} disabled={loop.running} onChange={(e) => setRateSettings({ spread: Number(e.target.value) })}>
+            {RATE_SPREAD_CHOICES.map((v) => <option key={v} value={v}>{v}</option>)}
+          </select>
+          <span className="muted" title="Each try runs every test in scope, steady and over time">Tries</span>
+          <select value={r.budget} disabled={loop.running} onChange={(e) => setRateSettings({ budget: Number(e.target.value) })}>
+            {RATE_BUDGET_CHOICES.map((v) => <option key={v} value={v}>{v}</option>)}
+          </select>
+        </div>
+        <label className="check-label small-text" title="When the geometry rounds stop helping, or the remaining failures only show over time, tune the rates too">
+          <input type="checkbox" checked={r.withLoop} disabled={loop.running} onChange={(e) => setRateSettings({ withLoop: e.target.checked })} /> also inside Optimize until it passes / Improve
+        </label>
+      </div>
+    </Section>
+  );
+}
+
+/** Springs, dampers and anti-roll bars tuned on the ride over time (Bayesian optimization): its run; settings in the Optimize menu. */
 function RateTuning({ test, busy }: { test: TestDesign; busy: boolean }) {
   const loop = useLoop();
   const r = loop.rates;
@@ -1278,24 +1465,9 @@ function RateTuning({ test, busy }: { test: TestDesign; busy: boolean }) {
   return (
     <details className="tire-advanced rate-tuning" open>
       <summary>Springs &amp; dampers (ride over time)</summary>
-      <div className="jm-row" title="What to tune. Locked values (Locks tab) stay as they are.">
-        <label className="check-label"><input type="checkbox" checked={r.springs} onChange={(e) => setRateSettings({ springs: e.target.checked })} /> springs</label>
-        <label className="check-label"><input type="checkbox" checked={r.dampers} onChange={(e) => setRateSettings({ dampers: e.target.checked })} /> dampers</label>
-        <label className="check-label"><input type="checkbox" checked={r.bars} onChange={(e) => setRateSettings({ bars: e.target.checked })} /> anti-roll bars</label>
-      </div>
-      <div className="jm-row">
-        <span className="muted" title="Each rate is searched from its value ÷ this to × this">Range ÷/×</span>
-        <select value={r.spread} onChange={(e) => setRateSettings({ spread: Number(e.target.value) })}>
-          {[1.5, 2, 2.5, 4].map((v) => <option key={v} value={v}>{v}</option>)}
-        </select>
-        <span className="muted" title="Each try runs every test in scope, steady and over time">Tries</span>
-        <select value={r.budget} onChange={(e) => setRateSettings({ budget: Number(e.target.value) })}>
-          {[15, 30, 60, 100].map((v) => <option key={v} value={v}>{v}</option>)}
-        </select>
-      </div>
-      <label className="check-label small-text" title="When the geometry rounds stop helping, or the remaining failures only show over time, tune the rates too">
-        <input type="checkbox" checked={r.withLoop} onChange={(e) => setRateSettings({ withLoop: e.target.checked })} /> also inside Optimize until it passes / Improve
-      </label>
+      <p className="small-text opt-summary">Tunes <b>{rateTuningSummary(r)}</b>{' '}
+        <button className="link-btn" onClick={() => openOptimizeSettings('vehicle', 'rate-tuning-settings')} title="What to tune, the range, the tries, and whether Optimize / Improve tunes them too: the Optimize menu (top bar)">⚙ settings…</button>
+      </p>
       {!loop.running && (
         <div className="jm-row">
           <button className="wide-btn" disabled={busy || !n || rideOff} onClick={() => void tuneSpringsDampers(loop.scope, test)}
@@ -1306,6 +1478,75 @@ function RateTuning({ test, busy }: { test: TestDesign; busy: boolean }) {
       )}
       {rideOff && <p className="hint">Turn on Ride over time for this test to tune on it.</p>}
     </details>
+  );
+}
+
+/**
+ * Round 10, L4d: the optimize loop reached limits — each one allowed (ticked, widened by a fifth of its span) or
+ * kept (unticked: the run stays within it from then on). The loop waits here.
+ */
+export function LimitAskBox({ ask, onLater }: { ask: LimitAsk; onLater?: () => void }) {
+  const [on, setOn] = useState(() => new Set(ask.items.map((i) => i.key)));
+  useEffect(() => { setOn(new Set(ask.items.map((i) => i.key))); }, [ask]);
+  const n = ask.items.length;
+  const flip = (k: string) => setOn((s) => { const t = new Set(s); if (t.has(k)) t.delete(k); else t.add(k); return t; });
+  return (
+    <div className="limit-ask" role="group" aria-label="Go past a limit?">
+      <b>The optimizer reached {n === 1 ? 'a limit' : `${n} limits`}.</b> Tick the ones it may go past (each by a fifth of its span); the unticked ones stay as they are for the rest of this run.
+      <ul>
+        {ask.items.map((i) => (
+          <li key={i.key}>
+            <label className="check-label small-text"><input type="checkbox" checked={on.has(i.key)} onChange={() => flip(i.key)} /> {i.text}</label>
+          </li>
+        ))}
+      </ul>
+      <div className="jm-row">
+        <button className="chip on" disabled={!on.size} onClick={() => answerLimitAsk(on)}>
+          {on.size === n ? (n === 1 ? 'Go past it' : 'Go past all') : `Go past the ${on.size} ticked`}
+        </button>
+        <button className="chip" onClick={() => answerLimitAsk(new Set())}>Keep {n === 1 ? 'it' : 'all'} within</button>
+        {n > 1 && <button className="link-btn small-text" onClick={() => setOn(on.size ? new Set() : new Set(ask.items.map((i) => i.key)))}>{on.size ? 'Untick all' : 'Tick all'}</button>}
+        {onLater && <button className="link-btn small-text limit-later" onClick={onLater} title="Close this to look at the design; the question stays in Tests → Optimize and the top bar (click it to come back)">Look at the design first</button>}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * (L4 review: the question was easy to miss) The optimize loop's limit question as a dialog over any workspace, until
+ * answered or put aside (*Look at the design first*: the box in Tests → Optimize and the top bar's pill stay). While
+ * it waits, the browser tab's title says so too.
+ */
+export function LimitAskDialog() {
+  const ask = useLoop((l) => (l.running ? l.limitAsk : null));
+  const later = useLoop((l) => l.limitAskLater);
+  useEffect(() => {
+    if (!ask) return;
+    const before = document.title;
+    document.title = `⏸ Waiting for you · ${before}`;
+    return () => { document.title = before; };
+  }, [ask]);
+  if (!ask || later) return null;
+  return (
+    <div className="modal-backdrop">
+      <div className="modal limit-ask-dialog" role="dialog" aria-label="The optimizer is waiting for you">
+        <h3><span className="pulse-dot" /> The optimizer is waiting for you</h3>
+        <LimitAskBox ask={ask} onLater={() => useLoop.setState({ limitAskLater: true })} />
+      </div>
+    </div>
+  );
+}
+
+/** Round 10, L4b: how far the optimize loop's round has got (the points' optimizer, then each step driven). */
+export function RoundBar({ progress }: { progress: RoundProgress }) {
+  const pct = Math.round(Math.min(1, Math.max(0, progress.part)) * 100);
+  return (
+    <div className="round-bar" title="This round: the points' optimizer, then each step driven through the tests">
+      <div className="round-bar-track" role="progressbar" aria-label="Round progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
+        <i style={{ width: `${pct}%` }} />
+      </div>
+      <span className="small-text muted">{progress.label}</span>
+    </div>
   );
 }
 

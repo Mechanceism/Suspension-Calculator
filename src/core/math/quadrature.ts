@@ -34,6 +34,20 @@ export function gaussLegendre(n: number): { x: number[]; w: number[] } {
 const GL = gaussLegendre(24);
 
 /**
+ * The cosine map's nodes and weights on [a, b] with half = (b − a)/2: s = a + half·COS_MAP.c[i], weight
+ * half·COS_MAP.k[i] (for hot loops that inline integrateCosineMap).
+ */
+export const COS_MAP = (() => {
+  const c = new Float64Array(GL.x.length), k = new Float64Array(GL.x.length);
+  for (let i = 0; i < GL.x.length; i++) {
+    const theta = (Math.PI / 2) * (GL.x[i]! + 1);
+    c[i] = 1 - Math.cos(theta);
+    k[i] = Math.sin(theta) * (Math.PI / 2) * GL.w[i]!;
+  }
+  return { c, k };
+})();
+
+/**
  * ∫ₐᵇ f(s) ds for several integrands at once, using the cosine map + 24-point Gauss–Legendre.
  * `f` writes its integrand values into `out` (length `count`).
  */

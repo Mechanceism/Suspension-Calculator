@@ -1,28 +1,34 @@
 /**
- * The Results tab (R9; "Compare" until round 5): the current design's results — its vehicles, its tests, its setup
- * character — on their own, or against a snapshot (another design: model, tests, results) when one is picked.
- * - Left: the snapshots (take, import, pick the one compared, remove), what to compare, and running it.
- * - Right: *Vehicles* — the Corner results of both (the active corner, at the current travel / steer), their
- *   curves overlaid, and the design values that differ; *Tests* — both models on both sets of tests (the
- *   scores side by side, with the snapshot's saved last run), and the whole car's results of both.
+ * The Results tab (R9; "Compare" until round 5): the results of the cars ticked — the current design and any others
+ * (snapshots, the base vehicle, car profiles), as many as wanted, or one alone — side by side, a column each.
+ * - Left: the cars (take, import, add, tick the ones compared, remove), what to compare, and running it.
+ * - Right: *Vehicles* — each car's Corner results (the active corner, at the current travel / steer), their curves
+ *   overlaid, and the design values that differ; *Tests* — every car on all their tests (the scores side by side,
+ *   with a snapshot's saved last run), and each whole car's results.
  *   Any row can be pinned (☆): pinned rows are listed first, so the ones that matter needn't be searched for.
+ * Round 10, L5e: the cars are ticked (they were one snapshot against the current design). The first ticked is the
+ * one driven in the 3D views, drawn solid; the others are drawn see-through in their colors, each on its own run.
  */
 import { Fragment, memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { create } from 'zustand';
-import { useApp, type DesignState } from '../store';
+import { useApp } from '../store';
 import { DesignOverride, withActiveCorner, type DesignOverrideValue } from '../designOverride';
 import { useModel, type Model } from '../useModel';
 import { useVehicle, type VehicleModel } from '../useVehicle';
 import { cornerResultRows, vehicleResultRows, type ResultRow } from '../resultRows';
-import { useSnapshots, takeSnapshot, importSnapshot, removeSnapshot, setActiveSnapshot, type Snapshot } from '../snapshots';
-import { useCompare, runCompare, runKey, designDifferences, compareTests, type CompareTest } from '../compare';
+import {
+  useSnapshots, takeSnapshot, importSnapshot, removeSnapshot, setShown, compareWithBase, compareWithProfile, snapshotOrigin, comparedCars, useComparedCars, carsKey,
+  CURRENT, CURRENT_COLOR, DEFAULT_CAR_ID, type ComparedCar,
+} from '../snapshots';
+import { CAR_PROFILES } from '../carProfiles';
+import { useCompare, runCompare, runKey, designDifferences, compareTests, testSets, type CompareTest } from '../compare';
 import { useRun, currentResult } from './TestsPanels';
 import { Section, fmt } from './FieldRows';
 import { CharacterPanel } from './CharacterPanel';
 import { Plots } from './Plots';
 import { useDisplay } from '../units';
 import type { TestRun, PlaybackFrame } from '../../core/tests/run';
-import { usePlayback, framePatch, frameAt } from './Playback';
+import { usePlayback, framePatch, frameAt, GHOST_COLOR, type PlaybackState } from './Playback';
 import type { SavedResult } from '../savedResults';
 import type { Severity } from '../../core/tests/checks';
 
@@ -32,27 +38,44 @@ export const useCompareView = create<{ mode: CompareMode; pins: string[]; onlyDi
 /** Vehicles: the cars at the Vehicle view's sliders (no playback pose). */
 export function setCompareMode(mode: CompareMode) {
   useCompareView.setState({ mode });
-  if (mode !== 'tests') { usePlayback.setState({ playing: false }); useApp.setState({ rideView: null }); }
+  if (mode !== 'tests') { usePlayback.setState({ playing: false }); useApp.setState({ rideView: null, gripView: null, loadView: null, spinView: null }); }
   else { const row = pickedRow(); if (row) pickRow(row); }
 }
-/** The row shown in the 3D views and played (Tests): its runs' frames, the current design's driven, the snapshot's as the ghost. */
+/** The tests the cars ticked are compared on (every car on each). */
+export const compareRows = (cars: ComparedCar[] = comparedCars()): CompareTest[] => compareTests(testSets(cars, useApp.getState().tests));
+/** The row shown in the 3D views and played (Tests). */
 export const pickedRow = (): CompareTest | null => {
-  const c = useCompare.getState();
-  // (Without a snapshot or a run here, the current design's own tests.)
-  const rows = c.rows.length ? c.rows : compareTests(useApp.getState().tests, []);
+  const rows = compareRows();
   return rows.find((r) => r.key === useCompareView.getState().picked) ?? rows[0] ?? null;
 };
+/**
+ * A car's run of a row: from Run here, or (the current design) the Tests tab's up-to-date result of its own copy of
+ * the test (if the design hasn't changed since).
+ */
+export const runOf = (row: CompareTest, car: ComparedCar): TestRun | undefined =>
+  useCompare.getState().runs[runKey(row, car.id)] ?? (car.id === CURRENT && row.tests[CURRENT] ? currentResult(row.tests[CURRENT]!.id) ?? undefined : undefined);
+/** A car's frames of a row (none before it is run). */
+export const carFrames = (row: CompareTest | null, car: ComparedCar): PlaybackFrame[] => (row ? runOf(row, car)?.ride?.frames ?? [] : []);
+const sameAlongside = (a: PlaybackState['alongside'], b: PlaybackState['alongside']) => a === b || (!!a && !!b && a.frames === b.frames && a.end === b.end && a.ghosts.length === b.ghosts.length
+  && a.ghosts.every((g, i) => g.frames === b.ghosts[i]!.frames && g.color === b.ghosts[i]!.color && g.label === b.ghosts[i]!.label));
+/** Show a row in the 3D views: the first car's run driven (the playback's frames), the others' played alongside. */
 export function pickRow(row: CompareTest) {
   useCompareView.setState({ picked: row.key });
-  const run = useCompare.getState().runs[runKey(row, 'A')] ?? (row.a ? currentResult(row.a.id) ?? undefined : undefined);
-  const frames = run?.ride?.frames ?? [];
-  const test = (row.a ?? row.b)!;
+  const [main, ...rest] = comparedCars();
+  const frames = main ? carFrames(row, main) : [];
+  // The others' runs play alongside, each on its own clock: a slower one is played on to its finish.
+  const ghosts = rest.flatMap((c) => { const f = carFrames(row, c); return f.length ? [{ frames: f, color: c.color, label: c.label }] : []; });
+  const alongside = frames.length && ghosts.length ? { frames, ghosts, end: Math.max(...ghosts.map((g) => g.frames[g.frames.length - 1]!.t)) } : null;
+  // Already loaded (the row picked again, or the panel drawn again as Play starts): the playback goes on where it is.
+  const p = usePlayback.getState();
+  if (p.testId === row.test.id && p.frames === frames && frames.length) {
+    if (!sameAlongside(p.alongside, alongside)) usePlayback.setState({ alongside });
+    return;
+  }
   const s = useApp.getState();
-  usePlayback.setState({ testId: test.id, frames, t: 0, playing: false, error: null, computing: false, from: { geom: s.geom, corners: s.corners, test } });
+  usePlayback.setState({ testId: row.test.id, frames, t: 0, playing: false, alongside, error: null, computing: false, from: { geom: s.geom, corners: s.corners, test: row.test } });
   if (frames[0]) useApp.setState(framePatch(frames[0]));
 }
-/** The snapshot's frames for the picked row (its ghost car). */
-export const ghostFrames = (row: CompareTest | null): PlaybackFrame[] => (row ? useCompare.getState().runs[runKey(row, 'B')]?.ride?.frames ?? [] : []);
 function togglePin(key: string) {
   const pins = useCompareView.getState().pins;
   const next = pins.includes(key) ? pins.filter((k) => k !== key) : [...pins, key];
@@ -61,105 +84,152 @@ function togglePin(key: string) {
 }
 
 const SEV_ICON: Record<Severity, string> = { pass: '✓', warn: '⚠', fail: '✗' };
-const when = (iso: string) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? '' : d.toLocaleString(); };
+/** A car's color mark (beside its name in the lists and tables, as in the 3D views). */
+const Swatch = ({ color }: { color: string }) => <i className="car-swatch" style={{ background: color }} />;
 
-/** Left: the snapshots and what to compare. */
+/** Left: the cars and what to compare. */
 export function CompareSidebar() {
-  const { list, activeId } = useSnapshots();
+  const { list, shown, currentOn } = useSnapshots();
+  const cars = useComparedCars();
   const mode = useCompareView((s) => s.mode);
   const input = useRef<HTMLInputElement>(null);
   const cmp = useCompare();
-  const active = list.find((x) => x.id === activeId) ?? null;
+  const opened = useApp((s) => s.opened);
   return (
     <div className="compare-side">
-      <Section title="Compare with a snapshot">
-        <p className="hint">Optional: another whole design — model, tests and their last results — to set beside the current one. Each is its own file; the list lasts while the page is open.</p>
+      <Section title="Cars compared">
+        <p className="hint">Tick the cars to see: the current design and any others — a snapshot (model, tests and their last results, each its own file), the base vehicle (the car the project started from), the app's default car, or a car profile — as many as wanted, a column each, or one alone. The first ticked is drawn solid in the 3D views, the others see-through in their colors. The list lasts while the page is open.</p>
         <div className="jm-row">
           <button className="wide-btn" onClick={() => takeSnapshot()} title="Save the current design (model, tests and their up-to-date results) as a file and add it here">Take snapshot</button>
           <button className="wide-btn" onClick={() => input.current?.click()} title="Any project file as a snapshot (the current design stays as it is)">Import…</button>
         </div>
+        <div className="jm-row">
+          <button className="wide-btn" disabled={!opened} onClick={() => compareWithBase()}
+            title={`The car this work started from${opened?.name ? ` (“${opened.name}”)` : ''}: the car the page started with or a new one (File → New), or a file's own saved base — saved in the project file, so saving, reloading and opening it again keep it. Opening a file that has none (saved before this) keeps the base you had, so an optimized car opened on a fresh page compares with the car you started with.`}>Base vehicle</button>
+          <select className="wide-btn" value="" onChange={(e) => { if (e.target.value) compareWithProfile(e.target.value); }} title="A car profile (as File → New from car profile makes it), run on the current tests">
+            <option value="" disabled>Car profile…</option>
+            <option value={DEFAULT_CAR_ID}>Default car (the app's starting car)</option>
+            {CAR_PROFILES.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
+          </select>
+        </div>
         <input ref={input} type="file" accept=".json,application/json" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) void importSnapshot(f); e.target.value = ''; }} />
-        {!list.length && <p className="muted small-text">No snapshots yet: the results are the current design's alone.</p>}
         <ul className="snapshot-list">
-          {list.length > 0 && (
-            <li className={activeId === null ? 'on' : ''}>
-              <label><input type="radio" name="snapshot" checked={activeId === null} onChange={() => setActiveSnapshot(null)} /> <span><b>None</b><br /><span className="muted small-text">the current design alone</span></span></label>
-            </li>
-          )}
-          {list.map((sn) => (
-            <li key={sn.id} className={sn.id === activeId ? 'on' : ''}>
-              <label title={sn.fileName}>
-                <input type="radio" name="snapshot" checked={sn.id === activeId} onChange={() => setActiveSnapshot(sn.id)} />
-                <span><b>{sn.name}</b><br /><span className="muted small-text">{sn.source === 'taken' ? 'taken' : 'imported'} {when(sn.takenAt)} · {sn.design.tests.length} test{sn.design.tests.length === 1 ? '' : 's'} · {Object.keys(sn.results).length} result{Object.keys(sn.results).length === 1 ? '' : 's'}</span></span>
-              </label>
-              <button className="icon-btn" title={`Remove “${sn.name}” from the list (its file stays)`} onClick={() => removeSnapshot(sn.id)}>✕</button>
-            </li>
-          ))}
+          <li className={currentOn ? 'on' : ''}>
+            <label title="The design being edited">
+              <input type="checkbox" checked={currentOn} onChange={(e) => setShown(CURRENT, e.target.checked)} />
+              <span><Swatch color={CURRENT_COLOR} /><b>Current design</b><br /><span className="muted small-text">the design being edited</span></span>
+            </label>
+          </li>
+          {list.map((sn) => {
+            const on = shown.includes(sn.id);
+            return (
+              <li key={sn.id} className={on ? 'on' : ''}>
+                <label title={sn.fileName || sn.name}>
+                  <input type="checkbox" checked={on} onChange={(e) => setShown(sn.id, e.target.checked)} />
+                  <span><Swatch color={sn.color ?? GHOST_COLOR} /><b>{sn.name}</b><br /><span className="muted small-text">{snapshotOrigin(sn)} · {sn.design.tests.length} test{sn.design.tests.length === 1 ? '' : 's'} · {Object.keys(sn.results).length} result{Object.keys(sn.results).length === 1 ? '' : 's'}</span></span>
+                </label>
+                <button className="icon-btn" title={`Remove “${sn.name}” from the list${sn.source === 'taken' || sn.source === 'imported' ? ' (its file stays)' : ''}`} onClick={() => removeSnapshot(sn.id)}>✕</button>
+              </li>
+            );
+          })}
         </ul>
+        {!list.length && <p className="muted small-text">Nothing else to compare with yet (above: take a snapshot, import one, or add the base vehicle or a car profile).</p>}
       </Section>
       <Section title="Show">
         <div className="jm-row" role="tablist">
-          <button className={`chip${mode === 'vehicles' ? ' on' : ''}`} onClick={() => setCompareMode('vehicles')} title="The two cars: the Corner results, their curves, and the design values that differ">Vehicles</button>
-          <button className={`chip${mode === 'tests' ? ' on' : ''}`} onClick={() => setCompareMode('tests')} title="Both cars on both sets of tests: the scores side by side, and the whole car's results">Tests</button>
-          <button className={`chip${mode === 'character' ? ' on' : ''}`} onClick={() => setCompareMode('character')} title="The setup's character: each axle's characteristics against the ranges typical for each kind of driving (no snapshot needed)">Character</button>
+          <button className={`chip${mode === 'vehicles' ? ' on' : ''}`} onClick={() => setCompareMode('vehicles')} title="The cars: the Corner results, their curves, and the design values that differ">Vehicles</button>
+          <button className={`chip${mode === 'tests' ? ' on' : ''}`} onClick={() => setCompareMode('tests')} title="Every car on all their tests: the scores side by side, and the whole car's results">Tests</button>
+          <button className={`chip${mode === 'character' ? ' on' : ''}`} onClick={() => setCompareMode('character')} title="The setup's character: each axle's characteristics against the ranges typical for each kind of driving (the current design, and the first other car ticked)">Character</button>
         </div>
         {mode === 'tests' && (
           <>
             {!cmp.running
-              ? (active
-                ? <button className="wide-btn primary" onClick={() => void runCompare(active)} title="Run the current design and the snapshot on every ticked test of both (a track both have runs once per design)">▶ Run both on both sets of tests</button>
-                : <button className="wide-btn primary" onClick={() => void runCompare(null)} title="Run the current design on every ticked test">▶ Run all tests</button>)
+              ? <button className="wide-btn primary" disabled={!cars.length} onClick={() => void runCompare(cars)}
+                  title={cars.length > 1 ? 'Run every car ticked on every enabled test any of them has (a track several have runs once per car)' : 'Run the car on every enabled test'}>
+                  {cars.length === 2 ? '▶ Run both on both sets of tests' : cars.length > 2 ? `▶ Run all ${cars.length} cars on all their tests` : '▶ Run all tests'}
+                </button>
               : <div className="jm-row"><span className="muted">Running {cmp.done} of {cmp.total}…</span><button className="wide-btn" onClick={() => cmp.cancel?.()}>Stop</button></div>}
             {cmp.error && <p className="hint warn-text">{cmp.error}</p>}
           </>
         )}
-        {!active && <p className="hint">The current design alone; take or import a snapshot (above) to see another design beside it.</p>}
+        {!cars.length && <p className="hint">Nothing ticked: tick a car above to see its results.</p>}
+        {cars.length === 1 && <p className="hint">{cars[0]!.snap ? `“${cars[0]!.label}”` : 'The current design'} alone; tick others above to see them beside it.</p>}
       </Section>
     </div>
   );
 }
 
-export interface SnapshotModels { corner: Model; vehicle: VehicleModel | null }
-
 /**
- * The snapshot's models, worked out by the same hooks with its design in place (the app's sliders kept; the
- * same active corner). Comparing tests, its car is posed by its own run at the playhead (its ghost).
- * Rendered once (App) and handed to the tables and the 3D views.
+ * A car's design as the model hooks should see it: the same active corner as the app; comparing tests, posed by
+ * its own run at the playhead. Each consumer works its models out itself under a DesignOverride — nothing is
+ * handed back up (an earlier hand-over through the App's state, repeated at every slider / playback tick, piled
+ * up into React's "maximum update depth" inside the play loop, which then stopped while still showing ❚❚).
  */
-/**
- * The snapshot's design as the model hooks should see it (null: none): the same active corner as the app;
- * comparing tests, posed by its own run at the playhead (its ghost). Each consumer works its models out
- * itself under a DesignOverride — nothing is handed back up (an earlier hand-over through the App's state,
- * repeated at every slider / playback tick, piled up into React's "maximum update depth" inside the play
- * loop, which then stopped while still showing ❚❚).
- */
-export function useSnapshotDesign(on = true): DesignOverrideValue | null {
-  const snap = useSnapshots((s) => (on ? s.list.find((x) => x.id === s.activeId) ?? null : null));
+function useCarDesign(car: ComparedCar): DesignOverrideValue | null {
+  const snap = car.snap;
   const activeCorner = useApp((s) => s.activeCorner);
   const mode = useCompareView((s) => s.mode);
   const picked = useCompareView((s) => s.picked);
   const runs = useCompare((s) => s.runs);
-  const t = usePlayback((s) => (on && mode === 'tests' ? s.t : 0));
+  const t = usePlayback((s) => (mode === 'tests' ? s.t : 0));
   const base = useMemo(() => (snap ? withActiveCorner(snap.design, activeCorner) : null), [snap, activeCorner]);
-  const frames = useMemo(() => (on && mode === 'tests' ? ghostFrames(pickedRow()) : []), [on, mode, picked, runs]); // eslint-disable-line react-hooks/exhaustive-deps
+  const frames = useMemo(() => (snap && mode === 'tests' ? carFrames(pickedRow(), car) : []), [snap, car, mode, picked, runs]); // eslint-disable-line react-hooks/exhaustive-deps
   const frame = frames.length ? frameAt(frames, t) : undefined;
   return useMemo(() => (base && frame ? { ...base, ...framePatch(frame) } : base), [base, frame]);
 }
 
-/** The snapshot's car for a 3D view (`on`: in Compare), drawn as its ghost; null otherwise. */
-export function WithGhost({ on, children }: { on: boolean; children: (ghost: VehicleModel | null) => ReactNode }) {
-  const value = useSnapshotDesign(on);
-  return <DesignOverride.Provider value={value}><GhostInner on={!!value}>{children}</GhostInner></DesignOverride.Provider>;
+/** One car compared and its models (the corner's only where asked for). */
+export interface CarModels { car: ComparedCar; corner: Model | null; vehicle: VehicleModel | null }
+type EachProps = {
+  cars: ComparedCar[]; on: boolean;
+  /** Work out each car's Corner model too (the tables), not only its whole car (the 3D views). */
+  withCorner?: boolean;
+  /** While playing, follow the playback 5 times a second (the tables), not every frame. */
+  slow?: boolean;
+  /** The current design's models (worked out by the App). */
+  current: { corner: Model | null; vehicle: VehicleModel | null };
+  children: (models: CarModels[]) => ReactNode;
+};
+/**
+ * Each car's models (none while `on` is off), worked out by the same hooks under its own design: one car a level,
+ * each level's DesignOverride inside the last (so nothing is handed up).
+ */
+export function EachCar(p: EachProps) { return <CarStep {...p} i={0} got={[]} />; }
+function CarStep(p: EachProps & { i: number; got: CarModels[] }) {
+  if (!p.on || p.i >= p.cars.length) return <CarsDone got={p.on ? p.got : []}>{p.children}</CarsDone>;
+  const car = p.cars[p.i]!;
+  if (!car.snap) return <CarStep {...p} i={p.i + 1} got={[...p.got, { car, ...p.current }]} />;
+  return <CarDesign car={car} withCorner={!!p.withCorner} slow={!!p.slow}>{(m) => <CarStep {...p} i={p.i + 1} got={[...p.got, { car, ...m }]} />}</CarDesign>;
 }
-function GhostInner({ on, children }: { on: boolean; children: (ghost: VehicleModel | null) => ReactNode }) {
-  const ghost = useVehicle(on);
-  return <>{children(on ? ghost : null)}</>;
+/** The cars' models handed on as the same list while none of them changed (so what they feed isn't drawn again). */
+function CarsDone({ got, children }: { got: CarModels[]; children: (models: CarModels[]) => ReactNode }) {
+  const kept = useRef(got);
+  const was = kept.current;
+  if (was.length !== got.length || got.some((m, i) => m.car !== was[i]!.car || m.corner !== was[i]!.corner || m.vehicle !== was[i]!.vehicle)) kept.current = got;
+  return <>{children(kept.current)}</>;
+}
+type ModelsOf = (m: { corner: Model | null; vehicle: VehicleModel | null }) => ReactNode;
+function CarDesign({ car, withCorner, slow, children }: { car: ComparedCar; withCorner: boolean; slow: boolean; children: ModelsOf }) {
+  const playing = usePlaying();
+  const value = useThrottled(useCarDesign(car), 200, slow && playing);
+  return <DesignOverride.Provider value={value}>{withCorner ? <CornerAndCar>{children}</CornerAndCar> : <CarOnly>{children}</CarOnly>}</DesignOverride.Provider>;
+}
+function CarOnly({ children }: { children: ModelsOf }) {
+  const vehicle = useVehicle(true);
+  return <>{children({ corner: null, vehicle })}</>;
+}
+function CornerAndCar({ children }: { children: ModelsOf }) {
+  const m = useModel();
+  const vehicle = useVehicle(true);
+  // useModel answers a new object each render: one per set of parts, so the tables redraw only when they change.
+  const corner = useMemo(() => m, [m.error, m.corner, m.sweep, m.current, m.steerSweep, m.damperLimits]); // eslint-disable-line react-hooks/exhaustive-deps
+  return <>{children({ corner, vehicle })}</>;
 }
 
 /**
  * A value that, while `on`, changes at most every `ms` (the last one shown after a pause). The tables follow the
  * playback a few times a second instead of every frame: in turns each frame costs more to work out, and the
- * panel recomputing the snapshot and redrawing all its rows each frame made the playback lag.
+ * panel recomputing the cars and redrawing all their rows each frame made the playback lag.
  */
 function useThrottled<T>(v: T, ms: number, on: boolean): T {
   const [shown, setShown] = useState(v);
@@ -181,114 +251,133 @@ const usePlaying = () => {
   return pb || app;
 };
 
-/** Right: the comparison (the snapshot's models worked out here; while playing, 5 times a second). */
+/** Right: the comparison (the cars' models worked out here; while playing, 5 times a second). */
 export function CompareResults({ corner, vehicle }: { corner: Model; vehicle: VehicleModel | null }) {
-  const snap = useSnapshots((s) => s.list.find((x) => x.id === s.activeId) ?? null);
+  const cars = useComparedCars();
   const playing = usePlaying();
-  const value = useThrottled(useSnapshotDesign(true), 200, playing);
   const cornerT = useThrottled(corner, 200, playing), vehicleT = useThrottled(vehicle, 200, playing);
-  const a = useMemo(() => ({ corner: cornerT, vehicle: vehicleT }), [cornerT, vehicleT]);
+  const current = useMemo(() => ({ corner: cornerT, vehicle: vehicleT }), [cornerT, vehicleT]);
   const mode = useCompareView((s) => s.mode);
-  // F29: the setup's character needs no snapshot (the snapshot's shown alongside when there is one).
-  if (mode === 'character') return <CharacterPanel snap={snap} />;
-  // No snapshot: the current design's results on their own.
-  if (!snap || !value) return <CompareBody a={a} b={null} snap={null} />;
-  return <DesignOverride.Provider value={value}><ResultsInner a={a} snap={snap} /></DesignOverride.Provider>;
-}
-function ResultsInner({ a, snap }: { a: { corner: Model; vehicle: VehicleModel | null }; snap: Snapshot }) {
-  const m = useModel();
-  const vehicle = useVehicle(true);
-  // useModel answers a new object each render: one per set of parts, so the body redraws only when they change.
-  const corner = useMemo(() => m, [m.error, m.corner, m.sweep, m.current, m.steerSweep, m.damperLimits]); // eslint-disable-line react-hooks/exhaustive-deps
-  const b = useMemo(() => ({ corner, vehicle }), [corner, vehicle]);
-  return <CompareBody a={a} b={b} snap={snap} />;
+  // F29: the setup's character is the current design's (the first other car ticked shown alongside).
+  if (mode === 'character') { const other = cars.find((c) => c.snap); return <CharacterPanel snap={other?.snap ?? null} {...(other ? { label: other.label } : {})} />; }
+  if (!cars.length) return <section className="panel compare-panel"><h2>Results</h2><p className="muted small-text">Nothing ticked: tick the current design or another car (left) to see its results.</p></section>;
+  return <EachCar cars={cars} on withCorner slow current={current}>{(models) => <CompareBody models={models} />}</EachCar>;
 }
 
-interface Pair { key: string; group: string; label: string; unit: string; digits: number; hint?: string; a?: ResultRow; b?: ResultRow }
-const pairRows = (prefix: string, as: ResultRow[], bs: ResultRow[]): Pair[] => {
-  const out = new Map<string, Pair>();
-  for (const [side, rows] of [['a', as], ['b', bs]] as const) {
+/** One result row of every car (a value each, by the cars' order). */
+interface Multi { key: string; group: string; label: string; unit: string; digits: number; hint?: string; vals: (ResultRow | undefined)[] }
+export const multiRows = (prefix: string, lists: ResultRow[][]): Multi[] => {
+  const out = new Map<string, Multi>();
+  lists.forEach((rows, i) => {
     for (const r of rows) {
       const key = `${prefix}|${r.group}|${r.label}`;
-      const p = out.get(key) ?? { key, group: r.group, label: r.label, unit: r.unit, digits: r.digits, ...(r.hint ? { hint: r.hint } : {}) };
-      p[side] = r;
+      const p = out.get(key) ?? { key, group: r.group, label: r.label, unit: r.unit, digits: r.digits, ...(r.hint ? { hint: r.hint } : {}), vals: lists.map(() => undefined) };
+      p.vals[i] = r;
       out.set(key, p);
     }
-  }
+  });
   return [...out.values()];
 };
-const differs = (p: Pair) => {
-  const a = p.a?.value, b = p.b?.value;
-  if (a === undefined || b === undefined || !Number.isFinite(a) || !Number.isFinite(b)) return (p.a?.text ?? String(a)) !== (p.b?.text ?? String(b));
-  return Math.abs(a - b) >= 0.5 * 10 ** -p.digits;
+const twoDiffer = (x: ResultRow | undefined, y: ResultRow | undefined, digits: number) => {
+  const a = x?.value, b = y?.value;
+  if (a === undefined || b === undefined || !Number.isFinite(a) || !Number.isFinite(b)) return (x?.text ?? String(a)) !== (y?.text ?? String(b));
+  return Math.abs(a - b) >= 0.5 * 10 ** -digits;
 };
+/** Any car's value differs from the first's. */
+export const differs = (p: Multi) => p.vals.some((v, i) => i > 0 && twoDiffer(p.vals[0], v, p.digits));
 
-const CompareBody = memo(function CompareBody({ a, b, snap }: { a: { corner: Model; vehicle: VehicleModel | null }; b: { corner: Model; vehicle: VehicleModel | null } | null; snap: Snapshot | null }) {
+const CompareBody = memo(function CompareBody({ models }: { models: CarModels[] }) {
   const mode = useCompareView((s) => s.mode);
-  const damperA = useApp((s) => s.damper);
+  const damper = useApp((s) => s.damper);
   const current = useApp((s) => s.corners), geom = useApp((s) => s.geom), links = useApp((s) => s.links);
   const activeCorner = useApp((s) => s.activeCorner);
-  const bDamper = snap ? withActiveCorner(snap.design, activeCorner).damper : null;
-  const cornerPairs = pairRows('corner', cornerResultRows(a.corner, { bump: damperA.bumpDamping.value, rebound: damperA.reboundDamping.value }), b && bDamper ? cornerResultRows(b.corner, { bump: bDamper.bumpDamping.value, rebound: bDamper.reboundDamping.value }) : []);
-  const vehiclePairs = pairRows('vehicle', vehicleResultRows(a.vehicle), b ? vehicleResultRows(b.vehicle) : []);
-  // The design values that differ (recomputed when either design changes).
-  const diffs = useMemo(() => (snap ? designDifferences(useApp.getState(), snap.design) : []), [snap, current, geom, links]); // eslint-disable-line react-hooks/exhaustive-deps
-  const single = !snap || !b;
+  const cars = useMemo(() => models.map((m) => m.car), [models]);
+  const damperOf = (car: ComparedCar) => (car.snap ? withActiveCorner(car.snap.design, activeCorner).damper : damper);
+  const cornerRows = multiRows('corner', models.map((m) => (m.corner ? cornerResultRows(m.corner, { bump: damperOf(m.car).bumpDamping.value, rebound: damperOf(m.car).reboundDamping.value }) : [])));
+  const vehicleRows = multiRows('vehicle', models.map((m) => vehicleResultRows(m.vehicle)));
+  // The design values that differ from the first car's (recomputed when a design changes).
+  const diffs = useMemo(() => designDiffRows(cars), [cars, current, geom, links]); // eslint-disable-line react-hooks/exhaustive-deps
+  const main = models[0]!;
   return (
     <section className="panel compare-panel">
       <h2>Results</h2>
-      <p className="small-text muted compare-who">{snap ? <>Current design · snapshot “{snap.name}” ({snap.source === 'taken' ? 'taken' : 'imported'} {when(snap.takenAt)})</> : 'Current design (no snapshot to compare with)'}</p>
+      <p className="small-text muted compare-who">
+        {models.map((m, i) => <Fragment key={m.car.id}>{i > 0 && ' · '}<span title={m.car.snap ? snapshotOrigin(m.car.snap) : 'The design being edited'}><Swatch color={m.car.color} />{m.car.snap ? `“${m.car.snap.name}”` : 'Current design'}</span></Fragment>)}
+        {models.length === 1 && ' (nothing else ticked)'}
+      </p>
       {mode === 'vehicles' ? (
         <>
-          <PairTable title={`Corner results (${activeCorner})`} pairs={cornerPairs} single={single} />
-          {snap && (
+          <MultiTable title={`Corner results (${activeCorner})`} rows={cornerRows} cars={cars} />
+          {cars.length > 1 && (
             <Section title={`Design values that differ (${diffs.length})`} open={diffs.length > 0 && diffs.length < 40}>
-              {diffs.length ? <DiffTable diffs={diffs} /> : <p className="muted small-text">The two models are the same.</p>}
+              {diffs.length ? <DiffTable diffs={diffs} cars={cars} /> : <p className="muted small-text">The models are the same.</p>}
             </Section>
           )}
-          <PairTable title="Vehicle results (the Vehicle view’s state)" pairs={vehiclePairs} single={single} />
-          <Plots model={a.corner} {...(b ? { other: b.corner } : {})} />
+          <MultiTable title="Vehicle results (the Vehicle view’s state)" rows={vehicleRows} cars={cars} />
+          {main.corner && <Plots model={main.corner} label={main.car.label} others={models.slice(1).flatMap((m) => (m.corner ? [{ model: m.corner, color: m.car.color, label: m.car.label }] : []))} />}
         </>
       ) : (
         <>
-          <TestScores snap={snap} />
-          <PairTable title="Vehicle results (the Vehicle view’s state)" pairs={vehiclePairs} single={single} />
+          <TestScores cars={cars} />
+          <MultiTable title="Vehicle results (the Vehicle view’s state)" rows={vehicleRows} cars={cars} />
         </>
       )}
     </section>
   );
 });
 
-/** Rows of both designs: pinned first, then by group; optionally only the ones that differ. */
-function PairTable({ title, pairs, single = false }: { title: string; pairs: Pair[]; single?: boolean }) {
+/** The design values in which any car differs from the first: each car's value (the first's where it is the same). */
+export function designDiffRows(cars: ComparedCar[]): { path: string; vals: string[] }[] {
+  if (cars.length < 2) return [];
+  const designOf = (c: ComparedCar) => (c.snap ? c.snap.design : useApp.getState());
+  const first = designOf(cars[0]!);
+  const per = cars.slice(1).map((c) => new Map(designDifferences(first, designOf(c)).map((d) => [d.path, d])));
+  const paths = [...new Set(per.flatMap((m) => [...m.keys()]))];
+  return paths.map((path) => {
+    const a = per.map((m) => m.get(path)).find((d) => d)!.a;
+    return { path, vals: [a, ...per.map((m) => m.get(path)?.b ?? a)] };
+  });
+}
+
+/** A car's column heading: its color mark and short name. */
+const CarHead = ({ car }: { car: ComparedCar }) => <th title={car.snap ? `“${car.snap.name}” (${snapshotOrigin(car.snap)})` : 'The design being edited'}><Swatch color={car.color} />{car.label}</th>;
+
+/**
+ * Rows of every car: pinned first, then by group; optionally only the ones that differ. Two cars: a Δ column (the
+ * first − the second); more: each other car's difference from the first under its value.
+ */
+function MultiTable({ title, rows, cars }: { title: string; rows: Multi[]; cars: ComparedCar[] }) {
   const pins = useCompareView((s) => s.pins);
   const onlyDiff = useCompareView((s) => s.onlyDiff);
   const d = useDisplay();
-  const pinned = pairs.filter((p) => pins.includes(p.key));
-  const rest = pairs.filter((p) => !pins.includes(p.key) && (single || !onlyDiff || differs(p)));
+  const single = cars.length < 2, two = cars.length === 2;
+  const pinned = rows.filter((p) => pins.includes(p.key));
+  const rest = rows.filter((p) => !pins.includes(p.key) && (single || !onlyDiff || differs(p)));
   const groups = [...new Set(rest.map((p) => p.group))];
   const cell = (r: ResultRow | undefined, unit: string, digits: number) => (r?.text ?? (r?.value === undefined || !Number.isFinite(r.value) ? '—' : d.text(fmt(r.value, digits), unit).text));
-  const delta = (p: Pair) => {
-    const x = p.a?.value, y = p.b?.value;
-    if (x === undefined || y === undefined || !Number.isFinite(x) || !Number.isFinite(y) || !differs(p)) return '';
-    const t = d.text(fmt(x - y, p.digits), p.unit).text;
-    return x - y > 0 ? `+${t}` : t;
+  const delta = (p: Multi, x?: ResultRow, y?: ResultRow) => {
+    const a = x?.value, b = y?.value;
+    if (a === undefined || b === undefined || !Number.isFinite(a) || !Number.isFinite(b) || !twoDiffer(x, y, p.digits)) return '';
+    const t = d.text(fmt(a - b, p.digits), p.unit).text;
+    return a - b > 0 ? `+${t}` : t;
   };
-  const Row = ({ p }: { p: Pair }) => (
+  const Row = ({ p }: { p: Multi }) => (
     <tr className={!single && differs(p) ? 'differs' : ''} title={p.hint}>
       <td><button className={`pin${pins.includes(p.key) ? ' on' : ''}`} onClick={() => togglePin(p.key)} title={pins.includes(p.key) ? 'Unpin' : 'Pin: listed first'}>{pins.includes(p.key) ? '★' : '☆'}</button></td>
       <td>{p.label}</td>
-      <td className="num">{cell(p.a, p.unit, p.digits)}</td>
-      {!single && <td className="num">{cell(p.b, p.unit, p.digits)}</td>}
-      {!single && <td className="num delta">{delta(p)}</td>}
+      {cars.map((c, i) => {
+        const dd = !two && i > 0 ? delta(p, p.vals[i], p.vals[0]) : '';
+        return <td key={c.id} className="num">{cell(p.vals[i], p.unit, p.digits)}{dd && <><br /><span className="delta small-text" title={`${c.label} − ${cars[0]!.label}`}>{dd}</span></>}</td>;
+      })}
+      {two && <td className="num delta">{delta(p, p.vals[0], p.vals[1])}</td>}
       <td className="unit">{d.conv(p.unit).unit}</td>
     </tr>
   );
   const head = single
-    ? <thead><tr><th /><th /><th>Current</th><th /></tr></thead>
-    : <thead><tr><th /><th /><th>Current</th><th>Snapshot</th><th title="Current − snapshot: negative = the current one is lower">Δ</th><th /></tr></thead>;
+    ? <thead><tr><th /><th /><th>{cars[0]?.label ?? 'Current'}</th><th /></tr></thead>
+    : <thead><tr><th /><th />{cars.map((c) => <CarHead key={c.id} car={c} />)}{two && <th title={`${cars[0]!.label} − ${cars[1]!.label}: negative = ${cars[0]!.label} is lower`}>Δ</th>}<th /></tr></thead>;
   return (
-    <Section title={title} extra={single ? undefined : <label className="small-text muted" title="Hide the rows that are the same in both"><input type="checkbox" checked={onlyDiff} onChange={() => useCompareView.setState({ onlyDiff: !onlyDiff })} /> only differences</label>}>
+    <Section title={title} extra={single ? undefined : <label className="small-text muted" title="Hide the rows that are the same for every car"><input type="checkbox" checked={onlyDiff} onChange={() => useCompareView.setState({ onlyDiff: !onlyDiff })} /> only differences</label>}>
       {pinned.length > 0 && (
         <table className="compare-table pinned">
           <caption>Pinned</caption>
@@ -308,15 +397,15 @@ function PairTable({ title, pairs, single = false }: { title: string; pairs: Pai
   );
 }
 
-function DiffTable({ diffs }: { diffs: { path: string; a: string; b: string }[] }) {
+function DiffTable({ diffs, cars }: { diffs: { path: string; vals: string[] }[]; cars: ComparedCar[] }) {
   const [filter, setFilter] = useState('');
   const shown = diffs.filter((x) => !filter || x.path.toLowerCase().includes(filter.toLowerCase()));
   return (
     <>
       {diffs.length > 8 && <input className="value-input" placeholder="Filter (e.g. FL, UCA, spring)" value={filter} onChange={(e) => setFilter(e.target.value)} />}
       <table className="compare-table diffs">
-        <thead><tr><th /><th>Current</th><th>Snapshot</th></tr></thead>
-        <tbody>{shown.slice(0, 300).map((x) => <tr key={x.path}><td className="small-text">{x.path}</td><td className="num">{x.a}</td><td className="num">{x.b}</td></tr>)}</tbody>
+        <thead><tr><th />{cars.map((c) => <CarHead key={c.id} car={c} />)}</tr></thead>
+        <tbody>{shown.slice(0, 300).map((x) => <tr key={x.path}><td className="small-text">{x.path}</td>{x.vals.map((v, i) => <td key={i} className={`num${i > 0 && v !== x.vals[0] ? ' delta' : ''}`}>{v}</td>)}</tr>)}</tbody>
       </table>
       {shown.length > 300 && <p className="muted small-text">…and {shown.length - 300} more (filter to narrow).</p>}
     </>
@@ -324,10 +413,10 @@ function DiffTable({ diffs }: { diffs: { path: string; a: string; b: string }[] 
 }
 
 /**
- * The test scores: both models on each row's test, and the snapshot's saved last run. Without a snapshot: the
- * current design's tests — its runs from here, or else its up-to-date results from the Tests tab.
+ * The test scores: every car on each row's test, and a snapshot's saved last run. The current design's runs are
+ * from here, or else its up-to-date results from the Tests tab.
  */
-function TestScores({ snap }: { snap: Snapshot | null }) {
+function TestScores({ cars }: { cars: ComparedCar[] }) {
   const cmp = useCompare();
   const pins = useCompareView((s) => s.pins);
   const [open, setOpen] = useState<string | null>(null);
@@ -336,54 +425,77 @@ function TestScores({ snap }: { snap: Snapshot | null }) {
   useRun((s) => s.results); // (re-render when the Tests tab's results change)
   // The playhead: the segment being driven (of the picked test).
   const playSeg = usePlayback((s) => (s.frames.length ? frameAt(s.frames, s.t)?.segment : undefined));
-  const fresh = cmp.snapshotId === (snap?.id ?? null) && cmp.rows.length > 0;
-  // When the runs are in, show the first test (or the one picked) in the 3D views.
-  const allIn = fresh && !cmp.running && cmp.rows.length > 0;
-  useEffect(() => { if (allIn) { const row = pickedRow(); if (row) pickRow(row); } }, [allIn, cmp.runs]); // eslint-disable-line react-hooks/exhaustive-deps
-  const rows = fresh ? cmp.rows : snap ? [] : compareTests(tests, []);
-  // Without a snapshot, a test not run here shows the Tests tab's result for it (if the design hasn't changed since).
-  const runA = (row: CompareTest): TestRun | undefined => cmp.runs[runKey(row, 'A')] ?? (!snap && row.a ? currentResult(row.a.id) ?? undefined : undefined);
-  const order = [...rows].sort((x, y) => Number(pins.includes(`test|${y.name}`)) - Number(pins.includes(`test|${x.name}`)));
+  const rows = useMemo(() => compareTests(testSets(cars, tests)), [cars, tests]);
+  const key = carsKey(cars);
+  const n = cars.length, two = n === 2;
+  const runs = rows.map((row) => cars.map((c) => runOf(row, c)));
+  const have = runs.some((rs) => rs.some((r) => r));
+  const missing = runs.some((rs) => rs.some((r) => !r));
+  // When the runs are in, show the first test (or the one picked) in the 3D views — again when other cars are ticked.
+  useEffect(() => { if (have && !cmp.running) { const row = pickedRow(); if (row) pickRow(row); } }, [have, cmp.running, cmp.runs, key]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Two cars, the second another design: its own results saved with it (its last run) in a column of its own; else in its cells' tip.
+  const lastRun = two && !!cars[1]!.snap;
+  const savedOf = (row: CompareTest, c: ComparedCar) => (c.snap && row.tests[c.id] ? c.snap.results[row.tests[c.id]!.id] : undefined);
+  const order = rows.map((row, i) => ({ row, rs: runs[i]! })).sort((x, y) => Number(pins.includes(`test|${y.row.name}`)) - Number(pins.includes(`test|${x.row.name}`)));
   // A run that went off course / spun didn't finish: no time (round 4, F25).
   const dnf = (r: TestRun | SavedResult) => r.segments.some((s) => s.findings.some((f) => f.check === 'offCourse' || (f.check === 'rollover' && f.text.startsWith('Rolled over'))));
-  const score = (r: TestRun | SavedResult | undefined) => (r ? <span className={`sev-text-${r.severity}`}>{SEV_ICON[r.severity]}{dnf(r) ? ' did not finish' : typeof r.time === 'number' ? ` ${r.time.toFixed(2)} s` : ''}</span> : <span className="muted">—</span>);
+  const scoreText = (r: TestRun | SavedResult) => `${SEV_ICON[r.severity]}${dnf(r) ? ' did not finish' : typeof r.time === 'number' ? ` ${r.time.toFixed(2)} s` : ''}`;
+  const score = (r: TestRun | SavedResult | undefined) => (r ? <span className={`sev-text-${r.severity}`}>{scoreText(r)}</span> : <span className="muted">—</span>);
+  const timeOf = (r: TestRun | undefined) => (r && !dnf(r) ? r.time : undefined);
   const dt = (x?: number, y?: number) => {
     if (typeof x !== 'number' || typeof y !== 'number') return '';
     const d = Math.abs(x - y) < 0.005 ? 0 : x - y;
     return `${d > 0 ? '+' : ''}${d.toFixed(2)} s`;
   };
+  const label = (id: string) => cars.find((c) => c.id === id)?.label ?? id;
+  const fromText = (row: CompareTest) => (row.from.length === n ? (two ? 'both' : 'all') : row.from.map(label).join(', '));
   return (
     <Section title="Test scores">
-      {!rows.length && <p className="muted small-text">{cmp.running ? 'Running…' : snap ? 'Run both on both sets of tests (left) to compare their scores.' : 'No enabled tests (Tests tab).'}</p>}
+      {!n && <p className="muted small-text">Nothing ticked: tick a car (left) to see its scores.</p>}
+      {n > 0 && !rows.length && <p className="muted small-text">{cmp.running ? 'Running…' : 'No enabled tests (Tests tab).'}</p>}
+      {rows.length > 0 && missing && !cmp.running && <p className="hint">{n > 1 ? 'Run the cars on their tests (left) to compare their scores.' : 'Run the tests (left) for the scores.'}</p>}
       {rows.length > 0 && (
         <table className="compare-table">
-          <thead>{snap
-            ? <tr><th /><th>Test</th><th>Current</th><th>Snapshot</th><th title="Current − snapshot: negative = the current one is lower">Δ time</th><th title="The snapshot's own results, saved with it (its last run)">Last run</th></tr>
-            : <tr><th /><th>Test</th><th>Result</th></tr>}</thead>
+          <thead><tr>
+            <th /><th>Test</th>
+            {n > 1 ? cars.map((c) => <CarHead key={c.id} car={c} />) : <th>Result</th>}
+            {two && <th title={`${cars[0]!.label} − ${cars[1]!.label}: negative = ${cars[0]!.label} is quicker`}>Δ time</th>}
+            {lastRun && <th title={`${cars[1]!.label}'s own results, saved with it (its last run)`}>Last run</th>}
+          </tr></thead>
           <tbody>
-            {order.map((row: CompareTest) => {
-              const ra = runA(row), rb = snap ? cmp.runs[runKey(row, 'B')] : undefined;
-              const saved = snap && row.b ? snap.results[row.b.id] : undefined;
+            {order.map(({ row, rs }) => {
+              const first = rs[0];
               const k = `test|${row.name}`;
+              const rowDiffers = rs.some((r, i) => i > 0 && r && first && (r.severity !== first.severity || Math.abs((r.time ?? 0) - (first.time ?? 0)) > 0.005));
               return (
                 <Fragment key={row.key}>
-                  <tr className={`${ra && rb && (ra.severity !== rb.severity || Math.abs((ra.time ?? 0) - (rb.time ?? 0)) > 0.005) ? 'differs' : ''}${picked === row.key ? ' picked' : ''}`}>
+                  <tr className={`${rowDiffers ? 'differs' : ''}${picked === row.key ? ' picked' : ''}`}>
                     <td><button className={`pin${pins.includes(k) ? ' on' : ''}`} onClick={() => togglePin(k)} title="Pin: listed first">{pins.includes(k) ? '★' : '☆'}</button></td>
-                    <td><button className="link-btn" onClick={() => { setOpen(open === row.key ? null : row.key); pickRow(row); }} title={`${row.from === 'both' ? 'A track both designs have' : row.from === 'A' ? 'The current design’s test' : 'The snapshot’s test'} — click for its segments; it is shown and played in the 3D views (the snapshot as the ghost)`}>{row.name}</button> {snap && <span className="muted small-text">{row.from === 'both' ? 'both' : row.from === 'A' ? 'current' : 'snapshot'}</span>}</td>
-                    <td className="num">{score(ra)}</td>
-                    {snap && <td className="num">{score(rb)}</td>}
-                    {snap && <td className="num delta">{dt(ra && !dnf(ra) ? ra.time : undefined, rb && !dnf(rb) ? rb.time : undefined)}</td>}
-                    {snap && <td className="num">{score(saved)}</td>}
+                    <td><button className="link-btn" onClick={() => { setOpen(open === row.key ? null : row.key); pickRow(row); }}
+                      title={`${n > 1 ? (row.from.length === n ? `A track ${two ? 'both' : 'all the'} designs have` : `${row.from.map(label).join(', ')}’s test`) + ' — ' : ''}click for its segments; it is shown and played in the 3D views${n > 1 ? ` (${cars[0]!.label} driven, the others see-through, each on its own run)` : ''}`}>{row.name}</button>
+                      {n > 1 && <> <span className="muted small-text">{fromText(row)}</span></>}</td>
+                    {cars.map((c, i) => {
+                      const saved = lastRun ? undefined : savedOf(row, c);
+                      const d = !two && i > 0 ? dt(timeOf(rs[i]), timeOf(first)) : '';
+                      return (
+                        <td key={c.id} className="num" title={saved ? `Its last run (saved with it): ${scoreText(saved)}` : undefined}>
+                          {score(rs[i])}{d && <><br /><span className="delta small-text" title={`${c.label} − ${cars[0]!.label}`}>{d}</span></>}
+                        </td>
+                      );
+                    })}
+                    {two && <td className="num delta">{dt(timeOf(first), timeOf(rs[1]))}</td>}
+                    {lastRun && <td className="num">{score(savedOf(row, cars[1]!))}</td>}
                   </tr>
-                  {(open === row.key || (open === null && picked === row.key)) && ra && (rb || !snap) && (
-                    <tr key={`${row.key}-segs`} className="segs"><td /><td colSpan={snap ? 5 : 2}>
+                  {(open === row.key || (open === null && picked === row.key)) && rs.some((r) => r) && (
+                    <tr key={`${row.key}-segs`} className="segs"><td /><td colSpan={1 + n + (two ? 1 : 0) + (lastRun ? 1 : 0)}>
                       <table className="compare-table inner">
-                        <thead><tr><th>Segment</th><th>{snap ? 'Current' : 'Result'}</th>{snap && <th>Snapshot</th>}</tr></thead>
+                        <thead><tr><th>Segment</th>{n > 1 ? cars.map((c) => <CarHead key={c.id} car={c} />) : <th>Result</th>}</tr></thead>
                         <tbody>
-                          {(row.a ?? row.b)!.segments.map((sg, i) => {
-                            const x = ra.segments[i], y = rb?.segments[i];
+                          {row.test.segments.map((sg, i) => {
+                            const ss = rs.map((r) => r?.segments[i]);
                             const cellOf = (s?: TestRun['segments'][number]) => (s ? <span className={`sev-text-${s.severity}`} title={s.findings.filter((f) => f.severity !== 'pass').map((f) => f.text).join('\n')}>{SEV_ICON[s.severity]}{typeof s.time === 'number' ? ` ${s.time.toFixed(2)} s` : ''} · {Math.round(s.maxUtilization * 100)} %</span> : '—');
-                            return <tr key={sg.id} className={`${x && y && x.severity !== y.severity ? 'differs' : ''}${picked === row.key && playSeg === i ? ' playing' : ''}`}><td className="small-text">{sg.name}</td><td className="num">{cellOf(x)}</td>{snap && <td className="num">{cellOf(y)}</td>}</tr>;
+                            const segDiffers = ss.some((s, j) => j > 0 && s && ss[0] && s.severity !== ss[0].severity);
+                            return <tr key={sg.id} className={`${segDiffers ? 'differs' : ''}${picked === row.key && playSeg === i ? ' playing' : ''}`}><td className="small-text">{sg.name}</td>{ss.map((s, j) => <td key={cars[j]!.id} className="num">{cellOf(s)}</td>)}</tr>;
                           })}
                         </tbody>
                       </table>

@@ -551,6 +551,12 @@ export interface AppState extends DesignState {
   trails: boolean;
   /** Draw the tire as a plain cylinder (the math still uses the shoulder radius). */
   simpleTire: boolean;
+  /** Shade the tires by their grip use (round 10, L2; View menu). */
+  gripColors: boolean;
+  /** The wheels turn in playback, with spokes and tread marks (round 10, L5; View menu). */
+  wheelSpin: boolean;
+  /** What the tire colours show (round 10, L2): grip use, or load against the tire's load at rest. */
+  tireColorBy: 'grip' | 'load';
   ghosts: boolean;
   visibility: Record<VisKey, boolean>;
   projection: 'orthographic' | 'perspective';
@@ -590,6 +596,12 @@ export interface AppState extends DesignState {
   testView: { segment: number; sample: number } | null;
   /** The car posed from the ride over time (playback): body pose and travels, no equilibrium solve. */
   rideView: { pose: ChassisPose; travel: Record<CornerId, number> } | null;
+  /** The playback frame's grip use per tire (round 10, L2: the tires' colours in playback match its numbers); null = the solved car's. */
+  gripView: Record<CornerId, number> | null;
+  /** The playback frame's tire loads (N) for the load colours; null when the frame has none. */
+  loadView: Record<CornerId, number> | null;
+  /** The playback frame's wheel angles (rad, + rolling forward; round 10, L5: the wheels turn); null = not turned. */
+  spinView: Record<CornerId, number> | null;
   /** Vehicle view: the car's speed, m/s (for aero). */
   vehicleSpeed: number;
   updateTests(fn: (t: TestDesign[]) => TestDesign[]): void;
@@ -615,6 +627,11 @@ export interface AppState extends DesignState {
   /** Snapshots of the model and tests parts at the last save / export (unsaved-change tracking). */
   savedSnapshot: string | null;
   savedTests: string | null;
+  /**
+   * Round 10, L4l: the car this work started from — the Results tab's "Base vehicle": the page's starting car, a new
+   * one (File → New), or a file's saved base; opening a file without one keeps it (L4n). A save doesn't change it.
+   */
+  opened: { design: DesignState; name: string | null; at: string } | null;
   /** A short message; `action` adds a button to it (e.g. "Add steering back"). */
   notice: { text: string; kind: 'info' | 'warn' | 'error'; action?: NoticeAction } | null;
   /** Corners whose steering was turned off because their type can't steer (offered back when it can again). */
@@ -707,7 +724,12 @@ export interface AppState extends DesignState {
   optUndo: { root: CornerId; geom: EditableGeometry } | null;
 
   /** Replace the whole design (File → New / Open / Import). */
-  applyDesign(design: DesignState, fileName: string | null, savedModel: string | null, savedTests?: string | null): void;
+  /** `base`: the base vehicle saved in the file (format 59); without one the design itself is the base. */
+  /**
+   * Put a design in place. `base` (Results' Base vehicle): the file's own (its car before it was changed); 'keep' — a
+   * file without one — keeps the session's base (the car it started from); none — a new car — is its own base.
+   */
+  applyDesign(design: DesignState, fileName: string | null, savedModel: string | null, savedTests?: string | null, base?: { design: DesignState; at: string } | 'keep'): void;
   /** Mark parts saved (undefined = leave that part as it is). */
   markSaved(fileName: string | null, model?: string, tests?: string): void;
   notify(text: string, kind?: 'info' | 'warn' | 'error', action?: NoticeAction): void;
@@ -1494,6 +1516,54 @@ const initialPreset = PRESET_LAYOUTS.some((l) => l.id === params.get('preset')) 
 
 const initialDesign = defaultDesign(initialPreset);
 
+/**
+ * The store change that applies the vehicle optimizer's moves (and keeps what they replaced for its undo) —
+ * pure, so the optimize loop can run a step on `{ ...s, ...patch }` without applying it (round 10, L4).
+ */
+export function vehicleOptimizedPatch(s: AppState, updates: { root: CornerId; key: VehUpdateKey; axis: 0 | 1 | 2; value: number }[]) {
+  const merged = mergedCorners(s);
+  const activeRoot = rootOf(s.activeCorner, s.links);
+  const before: VehOptUndo = { geoms: {}, tires: {}, rideHeight: s.rideHeight, vehicle: s.vehicle };
+  const corners = { ...s.corners };
+  let working = s.geom, tire = s.tire, rideHeight = s.rideHeight;
+  const roots = new Set(updates.filter((u) => u.key !== 'rideHeight' && u.key !== 'wheelbase').map((u) => u.root));
+  for (const root of roots) {
+    const isActive = root === activeRoot;
+    const g0 = isActive ? s.geom : merged[root].geom;
+    const t0 = isActive ? s.tire : merged[root].tire;
+    before.geoms[root] = g0;
+    before.tires[root] = t0;
+    const points = { ...g0.points };
+    const scalars = { ...g0.scalars };
+    let t1 = t0;
+    for (const u of updates.filter((x) => x.root === root)) {
+      if (u.key === 'staticCamber' || u.key === 'staticToe') scalars[u.key] = field(Number(u.value.toFixed(3)), 'angle');
+      else if (u.key === 'tirePressure') t1 = { ...t1, pressure: field(Number(u.value.toFixed(2)), 'pressure') };
+      else if (u.key !== 'rideHeight' && u.key !== 'wheelbase') {
+        const triple = [...points[u.key]] as [Field, Field, Field];
+        triple[u.axis] = field(Number(u.value.toFixed(2)));
+        points[u.key] = triple;
+      }
+    }
+    const g1 = { ...g0, points, scalars };
+    if (isActive) { working = g1; tire = t1; }
+    else corners[root] = { ...merged[root], geom: g1, tire: t1 };
+  }
+  for (const u of updates.filter((x) => x.key === 'rideHeight')) {
+    const axle = isFront(u.root) ? 'front' : 'rear';
+    rideHeight = { ...rideHeight, on: true, [axle]: field(Number(u.value.toFixed(1))) };
+  }
+  // K2: the wheelbase, the CG at the same share of it.
+  let vehicle = s.vehicle;
+  for (const u of updates.filter((x) => x.key === 'wheelbase')) {
+    const wb = Number(u.value.toFixed(1));
+    if (!(wb > 0)) continue;
+    const share = vehicle.wheelbase.value > 0 ? wb / vehicle.wheelbase.value : 1;
+    vehicle = { ...vehicle, wheelbase: field(wb), cgZ: field(Number((vehicle.cgZ.value * share).toFixed(1))) };
+  }
+  return { corners, geom: working, tire, rideHeight, vehicle, presetId: 'custom', vehOptUndo: before };
+}
+
 export const useApp = create<AppState>((set, get) => ({
   ...initialDesign,
   travel: num('travel', 0),
@@ -1502,6 +1572,9 @@ export const useApp = create<AppState>((set, get) => ({
   playingSteer: false,
   trails: true,
   simpleTire: false,
+  gripColors: true,
+  wheelSpin: true,
+  tireColorBy: 'grip',
   ghosts: true,
   visibility: {
     chassis: true, uca: true, lca: true, upright: true, tieRod: true, wheel: true, spring: true,
@@ -1522,6 +1595,7 @@ export const useApp = create<AppState>((set, get) => ({
   fileName: null,
   savedSnapshot: null,
   savedTests: null,
+  opened: null,
   notice: null,
   steerRemoved: [],
   saveAsOpen: false,
@@ -1807,50 +1881,7 @@ export const useApp = create<AppState>((set, get) => ({
     }
     set({ corners, spring, damper, shared, presetId: 'custom' });
   },
-  applyVehicleOptimized: (updates) => {
-    const s = get();
-    const merged = mergedCorners(s);
-    const activeRoot = rootOf(s.activeCorner, s.links);
-    const before: VehOptUndo = { geoms: {}, tires: {}, rideHeight: s.rideHeight, vehicle: s.vehicle };
-    const corners = { ...s.corners };
-    let working = s.geom, tire = s.tire, rideHeight = s.rideHeight;
-    const roots = new Set(updates.filter((u) => u.key !== 'rideHeight' && u.key !== 'wheelbase').map((u) => u.root));
-    for (const root of roots) {
-      const isActive = root === activeRoot;
-      const g0 = isActive ? s.geom : merged[root].geom;
-      const t0 = isActive ? s.tire : merged[root].tire;
-      before.geoms[root] = g0;
-      before.tires[root] = t0;
-      const points = { ...g0.points };
-      const scalars = { ...g0.scalars };
-      let t1 = t0;
-      for (const u of updates.filter((x) => x.root === root)) {
-        if (u.key === 'staticCamber' || u.key === 'staticToe') scalars[u.key] = field(Number(u.value.toFixed(3)), 'angle');
-        else if (u.key === 'tirePressure') t1 = { ...t1, pressure: field(Number(u.value.toFixed(2)), 'pressure') };
-        else if (u.key !== 'rideHeight' && u.key !== 'wheelbase') {
-          const triple = [...points[u.key]] as [Field, Field, Field];
-          triple[u.axis] = field(Number(u.value.toFixed(2)));
-          points[u.key] = triple;
-        }
-      }
-      const g1 = { ...g0, points, scalars };
-      if (isActive) { working = g1; tire = t1; }
-      else corners[root] = { ...merged[root], geom: g1, tire: t1 };
-    }
-    for (const u of updates.filter((x) => x.key === 'rideHeight')) {
-      const axle = isFront(u.root) ? 'front' : 'rear';
-      rideHeight = { ...rideHeight, on: true, [axle]: field(Number(u.value.toFixed(1))) };
-    }
-    // K2: the wheelbase, the CG at the same share of it.
-    let vehicle = s.vehicle;
-    for (const u of updates.filter((x) => x.key === 'wheelbase')) {
-      const wb = Number(u.value.toFixed(1));
-      if (!(wb > 0)) continue;
-      const share = vehicle.wheelbase.value > 0 ? wb / vehicle.wheelbase.value : 1;
-      vehicle = { ...vehicle, wheelbase: field(wb), cgZ: field(Number((vehicle.cgZ.value * share).toFixed(1))) };
-    }
-    set({ corners, geom: working, tire, rideHeight, vehicle, presetId: 'custom', vehOptUndo: before });
-  },
+  applyVehicleOptimized: (updates) => set(vehicleOptimizedPatch(get(), updates)),
   undoVehicleOptimized: () => {
     const s = get();
     const snap = s.vehOptUndo;
@@ -1890,8 +1921,11 @@ export const useApp = create<AppState>((set, get) => ({
     const v = get().vehicle;
     set({ vehicle: { ...v, [key]: parseField(text, VEHICLE_META[key].quantity, v[key]) } });
   },
-  applyDesign: (design, fileName, savedModel, savedTests = null) => set({
+  applyDesign: (design, fileName, savedModel, savedTests = null, base) => set({
     ...design, ...design.corners[rootOf(design.activeCorner, design.links)], fileName, savedSnapshot: savedModel, savedTests, tireSizeError: null,
+    // A kept base takes the opened design's tests (it's compared as a car; the tests are the work's).
+    opened: base === 'keep' ? (get().opened ? { ...get().opened!, design: { ...get().opened!.design, tests: design.tests } } : { design, name: fileName, at: new Date().toISOString() })
+      : base ? { design: base.design, name: fileName, at: base.at } : { design, name: fileName, at: new Date().toISOString() },
     travel: 0, rack: 0, loadFactor: 1, mode: 'kinematic', playing: false, playingSteer: false, steerRemoved: [],
     selection: null, measure: [], measureMode: false,
   }),
@@ -1912,6 +1946,9 @@ export const useApp = create<AppState>((set, get) => ({
   activeTestId: null,
   testView: null,
   rideView: null,
+  gripView: null,
+  spinView: null,
+  loadView: null,
   vehicleSpeed: 0,
   updateTests: (fn) => set({ tests: fn(get().tests) }),
   roadBank: 0,

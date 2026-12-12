@@ -2,7 +2,8 @@
  * Round 6 (H3), round 7: the Optimize menu (top bar) — the optimizers in one place, opened when needed rather than
  * always on screen. Two tabs, each its run (button, progress, result, Apply / Undo) first, then its settings:
  *  - Whole car: the vehicle optimizer — its goals, load cases, free coordinates, adjustments and limits (what the
- *    Tests optimizer moves and stays within too), the Tests optimizer's own options, and what matters most.
+ *    Tests optimizer moves and stays within too), the Tests optimizer's own options, the springs & dampers tuning's
+ *    (round 10, L4k), and what matters most.
  *  - Corner: the active corner design's optimizer, with a corner picker of its own.
  * It opens at the tab for the page you are on. It stays open while the car is worked on (a corner picked, the view
  * turned): it closes with ✕, Esc, its button, or another top-bar menu opened. A run goes on with it closed.
@@ -12,7 +13,7 @@ import { useApp, rootOf, CORNER_NAMES } from '../store';
 import { CORNER_IDS } from '../../core/vehicle/vehicle';
 import { useOptimizeMenu, toggleOptimizeMenu } from '../optimizeMenuStore';
 import { CornerOptimizeRun, CornerOptimizeSettings, VehicleOptimizeRun, VehicleOptimizeSettings, VehicleWhatMatters } from './OptimizePanel';
-import { TestsOptimizerSettings } from './TestsPanels';
+import { TestsOptimizerSettings, RateTuningSettings } from './TestsPanels';
 
 export function OptimizeMenu() {
   const { open, tab } = useOptimizeMenu();
@@ -52,7 +53,7 @@ export function OptimizeMenu() {
           </div>
           <div key={tab} className="optimize-menu-body">
             {tab === 'vehicle'
-              ? <><VehicleOptimizeRun /><VehicleOptimizeSettings extra={<TestsOptimizerSettings />} /><VehicleWhatMatters /></>
+              ? <><VehicleOptimizeRun /><VehicleOptimizeSettings extra={<><TestsOptimizerSettings /><RateTuningSettings /></>} /><VehicleWhatMatters /></>
               : <><OptimizeCornerPicker /><CornerOptimizeRun /><CornerOptimizeSettings /></>}
           </div>
         </div>

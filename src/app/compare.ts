@@ -1,8 +1,8 @@
 /**
- * Compare (R9): the current design (A) and a snapshot (B) run in the current app on both sets of tests —
- * model A / B on tests A / B, the four pairings — so the two are always comparable (the snapshot's saved
- * scores are shown beside them as its "last run"). A test both sets have (the same track: segments,
- * speeds, options) is run once per model.
+ * Compare (R9): the cars compared run in the current app on all their sets of tests — every car on every
+ * test any of them has — so they are always comparable (a snapshot's saved scores are shown beside them as
+ * its "last run"). A test several sets have (the same track: segments, speeds, options) is run once per car.
+ * Round 10, L5e: as many cars as are ticked — the current design and any snapshots, or only snapshots.
  */
 import { create } from 'zustand';
 import { useApp, pickDesign, type AppState, type DesignState } from './store';
@@ -12,17 +12,21 @@ import { POOL_SIZE, runLimited } from './workerPool';
 import { withDesign } from './designOverride';
 import { serializeProject } from './project';
 import type { TestRun } from '../core/tests/run';
-import type { Snapshot } from './snapshots';
+import { CURRENT, type ComparedCar } from './snapshots';
 
-export type Side = 'A' | 'B';
-/** One test row of the comparison: from tests A, tests B, or both (the same track). */
-export interface CompareTest { key: string; name: string; from: Side | 'both'; a?: TestDesign; b?: TestDesign }
+/**
+ * One test row of the comparison: the track, and each car's own copy of it (by car id) — the cars whose tests have
+ * it (`from`). Every car runs it as `test` (the first one's copy).
+ */
+export interface CompareTest { key: string; name: string; from: string[]; test: TestDesign; tests: Record<string, TestDesign> }
 
 /** What makes two tests the same track (not their id, name, rank or whether they are ticked). */
 const trackOf = (t: TestDesign) => {
   const { id: _i, name: _n, rank: _r, enabled: _e, segments, ...rest } = t;
   return canonical({ ...rest, segments: segments.map(({ id: _s, ...sg }) => sg) });
 };
+/** A short hash of a string (FNV-1a, 32 bits). */
+const hashOf = (s: string) => { let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193); } return (h >>> 0).toString(36); };
 /** JSON with the keys sorted (a test read back from a file may list them in another order); undefined left out. */
 function canonical(v: unknown): string {
   if (Array.isArray(v)) return `[${v.map(canonical).join(',')}]`;
@@ -30,22 +34,33 @@ function canonical(v: unknown): string {
   return JSON.stringify(v) ?? 'null';
 }
 
-/** The tests to compare on: the enabled tests of each design, one row for a track both have. */
-export function compareTests(testsA: TestDesign[], testsB: TestDesign[]): CompareTest[] {
-  const on = (ts: TestDesign[]) => ts.filter((t) => t.enabled !== false);
-  const rows: CompareTest[] = on(testsA).map((a) => ({ key: `A:${a.id}`, name: a.name, from: 'A' as const, a }));
-  for (const b of on(testsB)) {
-    const same = rows.find((r) => r.a && !r.b && trackOf(r.a) === trackOf(b));
-    if (same) { same.b = b; same.from = 'both'; if (same.name !== b.name) same.name = `${same.name} / ${b.name}`; }
-    else rows.push({ key: `B:${b.id}`, name: b.name, from: 'B', b });
+/** The tests to compare on: the enabled tests of each car's design (by car id, in order), one row for a track several have. */
+export function compareTests(sets: { id: string; tests: TestDesign[] }[]): CompareTest[] {
+  const rows: CompareTest[] = [];
+  const tracks = new Map<CompareTest, string>();
+  for (const { id, tests } of sets) {
+    for (const t of tests.filter((x) => x.enabled !== false)) {
+      const track = trackOf(t);
+      const same = rows.find((r) => !r.tests[id] && tracks.get(r) === track);
+      if (same) { same.tests[id] = t; same.from.push(id); if (!same.name.split(' / ').includes(t.name)) same.name = `${same.name} / ${t.name}`; continue; }
+      // Keyed by the track (and which copy of it, if a design has it twice), not the car whose it is first: the runs,
+      // pins and the row picked stay with it as other cars are ticked or unticked.
+      const h = hashOf(track);
+      const key = `${h}#${rows.filter((r) => r.key.startsWith(`${h}#`)).length}`;
+      const row: CompareTest = { key, name: t.name, from: [id], test: t, tests: { [id]: t } };
+      rows.push(row);
+      tracks.set(row, track);
+    }
   }
   return rows;
 }
+/** The cars' sets of tests: the current design's are the app's, and so are a car profile's (it has none of its own). */
+export const testSets = (cars: ComparedCar[], appTests: TestDesign[]) => cars.map((c) => ({ id: c.id, tests: c.snap && c.snap.source !== 'profile' ? c.snap.design.tests : appTests }));
 
 /** A design value that differs: where it is (readable path) and its text in each design. */
 export interface DesignDiff { path: string; a: string; b: string }
 /** Not the car: file bookkeeping, the optimizer setups, locks, the wizard, held dimensions, the sweep settings. */
-const NOT_THE_CAR = new Set(['format', 'formatVersion', 'appVersion', 'name', 'savedAt', 'units', 'activeCorner', 'optimizer', 'vehicleOptimizer', 'locks', 'wizardLocks', 'setupStatus', 'dimensions', 'motion', 'presetId', 'tests', 'results']);
+const NOT_THE_CAR = new Set(['format', 'formatVersion', 'appVersion', 'name', 'savedAt', 'units', 'activeCorner', 'optimizer', 'vehicleOptimizer', 'locks', 'wizardLocks', 'setupStatus', 'dimensions', 'motion', 'presetId', 'tests', 'results', 'base']);
 /** Containers left out of the paths (they only group values). */
 const SILENT = new Set(['fields']);
 
@@ -56,7 +71,8 @@ export function designDifferences(a: DesignState, b: DesignState): DesignDiff[] 
   const out: DesignDiff[] = [];
   const isField = (v: unknown): v is { text?: string; value?: number } => typeof v === 'object' && v !== null && !Array.isArray(v) && 'value' in v && ('text' in v || Object.keys(v).length <= 2);
   const show = (v: unknown): string => (v === undefined ? '—' : isField(v) ? (v.text?.trim() ? v.text : String(v.value)) : typeof v === 'object' && v !== null ? JSON.stringify(v).slice(0, 60) : String(v));
-  const same = (x: unknown, y: unknown) => (isField(x) && isField(y) ? x.value === y.value : JSON.stringify(x) === JSON.stringify(y));
+  // Object.is: a blank value (NaN, e.g. a rim width left to the tire size) is the same as another blank one.
+  const same = (x: unknown, y: unknown) => (isField(x) && isField(y) ? Object.is(x.value, y.value) || x.value === y.value : JSON.stringify(x) === JSON.stringify(y));
   const walk = (x: unknown, y: unknown, path: string[]) => {
     if (same(x, y)) return;
     const objs = typeof x === 'object' && x !== null && typeof y === 'object' && y !== null && !isField(x) && !isField(y) && Array.isArray(x) === Array.isArray(y);
@@ -72,12 +88,12 @@ export function designDifferences(a: DesignState, b: DesignState): DesignDiff[] 
 }
 
 interface CompareState {
-  /** The snapshot these runs are for (and the design A they ran on). */
-  snapshotId: string | null;
+  /** The cars these runs are for (carsKey), or null before any run. */
+  carsKey: string | null;
   running: boolean;
   done: number;
   total: number;
-  /** Runs by `${row key}|${model}`. */
+  /** Runs by `${row key}|${car id}`. */
   runs: Record<string, TestRun>;
   rows: CompareTest[];
   error: string | null;
@@ -85,37 +101,33 @@ interface CompareState {
   from: DesignState | null;
   cancel: (() => void) | null;
 }
-export const useCompare = create<CompareState>(() => ({ snapshotId: null, running: false, done: 0, total: 0, runs: {}, rows: [], error: null, from: null, cancel: null }));
-export const runKey = (row: CompareTest, model: Side) => `${row.key}|${model}`;
+export const useCompare = create<CompareState>(() => ({ carsKey: null, running: false, done: 0, total: 0, runs: {}, rows: [], error: null, from: null, cancel: null }));
+export const runKey = (row: CompareTest, car: string) => `${row.key}|${car}`;
 
-/** The app state with model B in place of the current one (the sliders and settings as they are). */
-const stateFor = (s: AppState, model: Side, snap: Snapshot): AppState => (model === 'A' ? s : withDesign(s, snap.design));
+/** The app state with a car's design in place of the current one (the sliders and settings as they are). */
+const stateFor = (s: AppState, car: ComparedCar): AppState => (car.snap ? withDesign(s, car.snap.design) : s);
 
-/**
- * Run both models on every row's test (its own copy for each side: a test both have runs as tests A's). Without a
- * snapshot (Results on its own): the current design on its own enabled tests.
- */
-export async function runCompare(snap: Snapshot | null): Promise<void> {
+/** Run every car compared on every row's test (the row's first copy). The current design alone: its own enabled tests. */
+export async function runCompare(cars: ComparedCar[]): Promise<void> {
   useCompare.getState().cancel?.();
   const s = useApp.getState();
-  const rows = compareTests(s.tests, snap?.design.tests ?? []);
-  const models: Side[] = snap ? ['A', 'B'] : ['A'];
-  const jobs = rows.flatMap((row) => models.map((model) => ({ row, model, test: (row.a ?? row.b)! })));
+  const rows = compareTests(testSets(cars, s.tests));
+  const jobs = rows.flatMap((row) => cars.map((car) => ({ row, car, test: row.test })));
   let stopped = false;
   const cancels = new Set<() => void>();
-  useCompare.setState({ snapshotId: snap?.id ?? null, running: true, done: 0, total: jobs.length, runs: {}, rows, error: null, from: pickDesign(s), cancel: () => { stopped = true; for (const c of cancels) c(); } });
-  const problems = { A: buildVehicleProblem(s).problem, B: snap ? buildVehicleProblem(stateFor(s, 'B', snap)).problem : null };
+  useCompare.setState({ carsKey: cars.map((c) => c.id).join('|'), running: true, done: 0, total: jobs.length, runs: {}, rows, error: null, from: pickDesign(s), cancel: () => { stopped = true; for (const c of cancels) c(); } });
+  const problems = Object.fromEntries(cars.map((car) => [car.id, buildVehicleProblem(stateFor(s, car)).problem]));
   try {
-    await runLimited(jobs, POOL_SIZE, async ({ row, model, test }) => {
-      const job = runTestJob(problems[model]!, test.segments.map((sg) => segmentSpec(sg, test)), {
+    await runLimited(jobs, POOL_SIZE, async ({ row, car, test }) => {
+      const job = runTestJob(problems[car.id]!, test.segments.map((sg) => segmentSpec(sg, test)), {
         onFail: test.onFail, speedLimits: true, ride: test.ride !== false, handling: test.ride !== false && test.handling !== false, driverSpeed: driverSpeedOf(test), ...planOption(test),
       });
       cancels.add(job.cancel);
       try {
         const r = await job.done;
-        if (!stopped) useCompare.setState((st) => ({ runs: { ...st.runs, [runKey(row, model)]: r }, done: st.done + 1 }));
+        if (!stopped) useCompare.setState((st) => ({ runs: { ...st.runs, [runKey(row, car.id)]: r }, done: st.done + 1 }));
       } catch (e) {
-        if (!stopped) useCompare.setState((st) => ({ error: `${test.name} (${model === 'A' ? 'current' : 'snapshot'}): ${e instanceof Error ? e.message : String(e)}`, done: st.done + 1 }));
+        if (!stopped) useCompare.setState((st) => ({ error: `${test.name} (${car.id === CURRENT ? 'current' : car.label}): ${e instanceof Error ? e.message : String(e)}`, done: st.done + 1 }));
       } finally { cancels.delete(job.cancel); }
     }, () => stopped);
   } finally {

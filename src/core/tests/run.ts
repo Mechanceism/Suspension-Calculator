@@ -20,6 +20,7 @@ import { shimmyKicks } from '../optimize/shimmyOf';
 import { aeroForces } from '../vehicle/aero';
 import { wheelDrive, rpmTopSpeed } from '../vehicle/powertrain';
 import { powerUse, type PowerUse } from './powerUse';
+import { WheelSpin, wheelGroundSpeeds } from './wheelSpin';
 
 export interface StateResult {
   state: RoadState;
@@ -102,6 +103,18 @@ export interface TestRunOptions {
      */
     start?: (PlanStart | null)[];
   };
+  /**
+   * Also record the playback frames when the test isn't driven over time (round 10, L3: Run = Play, one calculation):
+   * the test driven state to state as the run judged it (its planned speeds, or the speed the driver lifted to).
+   * Over time the ride's frames are the playback already. Off for the optimizers (they don't play).
+   */
+  frames?: boolean;
+  /**
+   * Over time: each frame as the ride records it, with its index in the run (round 10, L4: the playback shows the run
+   * while it computes). A ladder driving a segment again counts from an earlier index: what came after it is redone.
+   * (Not sent to the worker: the worker sets it to post the frames.)
+   */
+  onFrame?: (frame: PlaybackFrame, index: number) => void;
 }
 
 /** A segment's place on the ladder (TestRunOptions.plan.start): from a run's segment results. */
@@ -120,6 +133,8 @@ export interface TestRun {
   error?: string;
   /** The ride over time (Phase B) when asked for: frames for playback. */
   ride?: { frames: PlaybackFrame[]; metrics?: RideMeasures; error?: string };
+  /** Without the ride: the playback frames, state to state (TestRunOptions.frames). */
+  frames?: PlaybackFrame[];
   /**
    * Brake hydraulics: the most each axle's braking asks of its (faded) capacity over the steady states
    * (1 = the most pedal force; > 1 = too weak), and with the detailed hydraulics the longest pedal and the
@@ -407,7 +422,7 @@ export function runTest(
   // up the ladder — the other ways of taking it, then lower grip targets (each about 15 % slower there) —
   // until it passes or the ladder ends.
   const gripTarget = Math.min(1, Math.max(0.3, opts.plan?.gripTarget ?? 0.95));
-  const rideOpts = { handling: !!opts.handling, driverSpeed: !!opts.handling && !!opts.driverSpeed };
+  const rideOpts = { handling: !!opts.handling, driverSpeed: !!opts.handling && !!opts.driverSpeed, ...(opts.onFrame ? { onFrame: opts.onFrame } : {}) };
   let planRide: ReturnType<typeof rideOn> | null = null;
   /**
    * Per segment: the way it is taken (rung of PLAN_SHAPES) and its grip target; once lowered, the lowest
@@ -701,9 +716,20 @@ export function runTest(
     use.segments.forEach((u, i) => { segs[i]!.power = u; });
     power = use.total;
   }
+  // Run = Play (round 10, L3): the frames the playback shows, driven as this run judged the test.
+  let frames: PlaybackFrame[] | undefined;
+  if (opts.frames && !opts.ride) {
+    const driven = segments.map((sg, i) => {
+      const sr = segs[i];
+      if (sr?.plan) return { ...sg, plan: sr.plan };
+      const k = opts.onFail === 'lift' ? sr?.drivenScale ?? (sr?.lifted && sr.speedLimit && sr.speedLimit > 0 ? sr.speedLimit : 1) : 1;
+      return k < 1 ? { ...sg, v0: sg.v0 * k, v1: sg.v1 * k } : sg;
+    });
+    frames = playbackFrames(p, geometries, driven);
+  }
   const severity = worstSeverity(segs.flatMap((s) => s.findings));
   return {
-    ...(power ? { power } : {}),
+    ...(power ? { power } : {}), ...(frames ? { frames } : {}),
     severity, passed: severity !== 'fail', states, segments: segs, ...(ride ? { ride } : {}), ...(brakeUse ? { brakeUse } : {}), ...(shimmy ? { shimmy } : {}),
     ...(time !== undefined ? { time, plannedTime, driven: segs.some((s) => s.driven), distance: segments.reduce((a, sg) => a + sg.distance, 0) } : {}),
     ...(ended ? { ended } : {}),
@@ -752,9 +778,13 @@ export interface PlaybackFrame {
   rack: number;
   severity: Severity;
   utilization: Record<CornerId, number>;
+  /** Each tire's load (N) in a state-to-state frame (round 10, L2: tire colours by load); over time it's ride.tireLoad. */
+  tireLoad?: Record<CornerId, number>;
   findings: string[];
   /** Brake fade modeled: rotor temperatures at this moment, °C. */
   brakeTemp?: AxleTemps;
+  /** Round 10, L5: each wheel's angle (rad, + rolling forward), added up from the run's start: its own speed, so a locked one stops and a spinning one turns faster. */
+  wheelRotation?: Record<CornerId, number>;
   /** Ride over time (Phase B): the body pose, each travel (mm) and tire load (N) at this moment. */
   ride?: {
     pose: ChassisPose; travel: Record<CornerId, number>; tireLoad: Record<CornerId, number>;
@@ -786,6 +816,11 @@ export function playbackFrames(
   let guess: ChassisPose | undefined;
   const th = p.brakeLimit ? p.brakeThermal : undefined;
   let temp: AxleTemps | null = th ? { front: th.start, rear: th.start } : null;
+  // Round 10, L5: the wheels' angles, each wheel turning by its own speed from frame to frame.
+  const spin = new WheelSpin(segments[0]?.v0 ?? 0);
+  const push = powertrainForce(p, asm);
+  const radius = Object.fromEntries(CORNER_IDS.map((id) => [id, (asm.chars[id].wheelCenter.y - asm.chars[id].contactPoint.y) / 1000])) as Record<CornerId, number>;
+  let lastT = 0;
   segments.forEach((sg, i) => {
     const T = durations[i]!;
     if (!(T > 0)) return;
@@ -820,12 +855,22 @@ export function playbackFrames(
         brakeTemp = temp;
         temp = brakeStep(th, temp, force, v, Math.min(dt, T - tt));
       }
+      if (r.corners && r.grip) {
+        const gs = wheelGroundSpeeds(v, v * curv, dims.halfTrack / 1000);
+        const c = r.corners;
+        spin.step(t0 + tt - lastT, Object.fromEntries(CORNER_IDS.map((id) => [id, {
+          ground: gs[id], radius: radius[id], grip: r.grip!.corners[id], load: c[id].tireLoad, brake: c[id].brakeForce,
+        }])) as unknown as Parameters<WheelSpin['step']>[1], push);
+      } else spin.step(t0 + tt - lastT, Object.fromEntries(CORNER_IDS.map((id) => [id, { ground: v, radius: radius[id], load: 1e3, brake: 0 }])) as unknown as Parameters<WheelSpin['step']>[1]);
+      lastT = t0 + tt;
       frames.push({
         t: t0 + tt, segment: i, s: sAlong, speed: v, ay, ax, grade: gradeAlong(sg, sAlong), bank: sg.bank, groundOffset: ground,
         pos: { x, y, z }, heading, rack: r.steer?.rackUsed ?? 0, severity: r.severity,
         utilization: Object.fromEntries(CORNER_IDS.map((id) => [id, r.grip?.corners[id].utilization ?? NaN])) as Record<CornerId, number>,
+        ...(r.corners ? { tireLoad: Object.fromEntries(CORNER_IDS.map((id) => [id, r.corners![id].tireLoad])) as Record<CornerId, number> } : {}),
         findings: r.findings.filter((f) => f.severity !== 'pass').map((f) => f.text),
         ...(brakeTemp ? { brakeTemp } : {}),
+        wheelRotation: spin.snapshot(),
       });
     }
     t0 += T;

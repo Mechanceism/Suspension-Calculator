@@ -752,6 +752,31 @@ export function activeBounds(p: VehicleProblem, e: VehicleEval, start?: Map<stri
   return out;
 }
 
+/**
+ * Round 10, L4i: the driving search's guard. A design at x as far as the characteristic limits need it (the
+ * geometries and the static characteristics: no load case is solved), or null when it can't be assembled.
+ */
+function boundsEvalAt(p: VehicleProblem, x: number[]): { q: VehicleProblem; e: VehicleEval } | null {
+  const q = problemAt(p, x);
+  const geometries = geometriesFor(p, x);
+  const asm = assembleVehicle(q, geometries);
+  return asm ? { q, e: { geometries, cases: [], chars: asm.chars } } : null;
+}
+
+/**
+ * Round 10, L4i: a check whether a design (x) keeps within the characteristic limits, as the optimizer holds them: a
+ * limit already passed at the start (x0) is held to no worse than it was. False when it can't be assembled.
+ */
+export function boundsGuard(p: VehicleProblem, x0: number[]): (x: number[]) => boolean {
+  if (!p.bounds?.length) return () => true;
+  const s = boundsEvalAt(p, x0);
+  const start = s ? boundStartValues(p, x0, s.e) : undefined;
+  return (x) => {
+    const at = boundsEvalAt(p, x);
+    return !!at && boundResiduals(at.q, at.e, start).every((r) => !(r > 1e-9));
+  };
+}
+
 /** The bounded values at the start (x0), by `${root}.${kind}`. */
 function boundStartValues(p: VehicleProblem, x0: number[], start: VehicleEval | null): Map<string, number> {
   const m = new Map<string, number>();

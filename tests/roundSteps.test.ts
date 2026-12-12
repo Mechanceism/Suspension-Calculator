@@ -48,7 +48,7 @@ describe('optimizer rounds: the best of the full step, ½ and ¼ on the driven t
     (globalThis as unknown as { window: unknown }).window = Object.assign(globalThis, { location: { search: '' } });
     const { useApp, defaultDesign, mergedCorners, rootOf } = await import('../src/app/store');
     const { withUseCase } = await import('../src/app/useCases');
-    const { optimizeTests, useLoop, setMaxWiden, setRateSettings, ROUND_STEPS } = await import('../src/app/testOptimize');
+    const { optimizeTests, useLoop, setMaxWiden, setRateSettings, setDriveTries, ROUND_STEPS } = await import('../src/app/testOptimize');
     const { useRun } = await import('../src/app/panels/TestsPanels');
     const { pointKeyOf } = await import('../src/app/optimizer');
     expect(ROUND_STEPS).toEqual([1, 0.5, 0.25]);
@@ -56,6 +56,7 @@ describe('optimizer rounds: the best of the full step, ½ and ¼ on the driven t
     useApp.getState().applyDesign({ ...d0, ...withUseCase(d0, 'track') } as never, null, null);
     setMaxWiden(1);
     setRateSettings({ withLoop: false });
+    setDriveTries(0); // (the steps only: the driving search, L4i, has its own test)
     const active = useApp.getState().tests.find((t) => t.name === 'Autocross (simple)')!;
     await optimizeTests('test', active, 'improve');
     const log = useLoop.getState().log;

@@ -103,6 +103,78 @@ describe('slice-method contact patch', () => {
   });
 });
 
+/** The patch by the original method (sign changes on a 48-sample scan per profile piece, bisected), as a reference. */
+function scanPatch(p: TireProfile, h0: number, tilt: number) {
+  const cosG = Math.sqrt(1 - tilt * tilt);
+  const half = p.width / 2;
+  const re = Math.max(0, Math.min(p.shoulderRadius, half, p.radius - p.rimRadius));
+  const d = (s: number) => (h0 + s * tilt) / cosG;
+  const f = (s: number) => sliceRadius(p, s) - d(s);
+  // (A root exactly at a: the original's bisection walked away from it — 1.25 mm short at a tangent shoulder.)
+  const bis = (a: number, b: number) => { let fa = f(a); if (fa === 0) return a; for (let i = 0; i < 200 && b - a > 1e-12; i++) { const m = (a + b) / 2, fm = f(m); if ((fa < 0) === (fm < 0)) { a = m; fa = fm; } else b = m; } return (a + b) / 2; };
+  const breaks = [...new Set([-half, -(half - re), half - re, half])].sort((a, b) => a - b);
+  const iv: [number, number][] = [];
+  for (let k = 0; k + 1 < breaks.length; k++) {
+    const a = breaks[k]!, b = breaks[k + 1]!;
+    if (!(b > a)) continue;
+    let ps = a, pf = f(a), start: number | null = pf > 0 ? a : null;
+    for (let i = 1; i <= 48; i++) {
+      const s = a + ((b - a) * i) / 48, fs = f(s);
+      if ((pf > 0) !== (fs > 0)) { const r = bis(ps, s); if (fs > 0) start = r; else if (start !== null) { iv.push([start, r]); start = null; } }
+      ps = s; pf = fs;
+    }
+    if (start !== null) iv.push([start, b]);
+  }
+  let L = 0, A = 0;
+  for (const [a, b] of iv) {
+    const [iL, iA] = integrateCosineMap(a, b, 2, (s, out) => {
+      const R = sliceRadius(p, s), ds = d(s);
+      out[0] = Math.abs(ds) >= R ? 0 : 2 * Math.sqrt(R * R - ds * ds);
+      out[1] = ds >= R ? 0 : segment(R, ds);
+    });
+    L += iL!; A += iA!;
+  }
+  // Touching pieces count as one contact range (the scan splits at the profile's breakpoints).
+  return { area: L / cosG, volume: A, sMin: iv.length ? iv[0]![0] : 0, sMax: iv.length ? iv[iv.length - 1]![1] : 0, inContact: iv.length > 0 };
+}
+
+describe('contact intervals in closed form (round 10 speed-up)', () => {
+  const profiles: TireProfile[] = [sharp, rounded, { ...sharp, shoulderRadius: 100 }, { radius: 300, width: 250, shoulderRadius: 60, rimRadius: 200 }];
+  it('match the original scan-and-bisect method across heights, tilts and shoulders', () => {
+    let checked = 0;
+    for (const p of profiles) {
+      for (const tilt of [-0.25, -0.08, -0.01, 0, 0.003, 0.05, 0.2]) {
+        for (let dh = -40; dh <= 30; dh += 3.7) {
+          const h0 = p.radius - 20 + dh;
+          const ref = scanPatch(p, h0, tilt);
+          const got = localPatch(p, h0, tilt);
+          expect(got.inContact).toBe(ref.inContact);
+          if (!ref.inContact) continue;
+          checked++;
+          expect(got.area).toBeCloseTo(ref.area, 6);
+          expect(got.volume).toBeCloseTo(ref.volume, 5);
+          expect(got.sMin).toBeCloseTo(ref.sMin, 7);
+          expect(got.sMax).toBeCloseTo(ref.sMax, 7);
+        }
+      }
+    }
+    expect(checked).toBeGreaterThan(100);
+  });
+  it('without sampling gives the same area, volume and centroid (penetration and length left 0)', () => {
+    const a = localPatch(rounded, 240, 0.06), b = localPatch(rounded, 240, 0.06, false);
+    expect(b.area).toBe(a.area);
+    expect(b.volume).toBe(a.volume);
+    expect(b.centroidS).toBe(a.centroidS);
+    expect(a.penetration).toBeGreaterThan(0);
+    expect(b.penetration).toBe(0);
+    expect(b.length).toBe(0);
+  });
+  it('the cached air volume follows the profile values, not the object', () => {
+    expect(airVolume({ ...rounded })).toBe(airVolume(rounded));
+    expect(airVolume({ ...rounded, width: 210 })).toBeGreaterThan(airVolume(rounded));
+  });
+});
+
 describe('world contact patch', () => {
   const ground = { point: vec3(0, -100, 0), normal: vec3(0, 1, 0) };
   it('puts the centroid and outline on the ground plane, with camber-sense inclination', () => {

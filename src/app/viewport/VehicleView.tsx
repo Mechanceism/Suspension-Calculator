@@ -26,13 +26,15 @@ import { CameraRig, DevProjectBridge, ViewButtons, useMiddleDoubleClick, type Fo
 import { FadeRoot } from './viewFade';
 import { COLORS, CustomDrawing } from './Scene';
 import { Joint, Seg, Polyline, Tri, Wheel, PatchMesh, Coilover, Arrow } from './primitives';
+import { tireColors, GRIP_STOPS, GRIP_OVER, LOAD_STOPS } from '../gripColors';
+import { GHOST_COLOR } from '../panels/Playback';
 
 /** Types with one axle under both wheels (solid axles, twist beam). */
 const AXLE_KINDS: string[] = ['beam4', 'beam3', 'beamWatts', 'beamLeaf', 'twistBeam'];
 
 /** One corner drawn in the vehicle frame. Right corners are mirrored point-by-point (a negative
  *  scale on the group would flip the line quads' winding and cull them). */
-function CornerDrawing({ view, onOpen, active, wheelbase }: { view: VehicleCornerView; onOpen: () => void; active: boolean; wheelbase: number }) {
+function CornerDrawing({ view, onOpen, active, wheelbase, tint, spin }: { view: VehicleCornerView; onOpen: () => void; active: boolean; wheelbase: number; tint?: string | null; spin?: number }) {
   const simpleTire = useApp((s) => s.simpleTire);
   const vis = useApp((s) => s.visibility);
   const pl = placement(view.id, wheelbase);
@@ -74,8 +76,9 @@ function CornerDrawing({ view, onOpen, active, wheelbase }: { view: VehicleCorne
       {(vis.lca || vis.upright) && view.state.kind !== 'custom' && <Joint p={p.lcaOut} color={COLORS.lca} r={8} />}
       {vis.wheel && <Wheel
         center={p.wheelCenter} axis={axis} radius={view.profile.radius} width={view.profile.width}
-        rimRadius={view.profile.rimRadius} color={active ? '#ffffff' : COLORS.wheel} simple={simpleTire}
-        shoulder={simpleTire ? 0 : view.profile.shoulderRadius}
+        rimRadius={view.profile.rimRadius} color={active ? '#ffffff' : tint ?? COLORS.wheel} simple={simpleTire}
+        shoulder={simpleTire ? 0 : view.profile.shoulderRadius} {...(tint ? { fill: tint } : {})}
+        {...(spin !== undefined ? { spin: isLeft(view.id) ? spin : -spin } : {})}
       />}
     </group>
   );
@@ -220,11 +223,82 @@ function FrontArrow({ model }: { model: VehicleModel }) {
   );
 }
 
+/** The playback frame's grip uses and tire loads, in Tests / Compare while playing (not a picked state); else null. */
+function usePlaybackTires() {
+  const playback = useApp((s) => (s.workspace === 'tests' || s.workspace === 'compare') && !s.testView);
+  const use = useApp((s) => s.gripView);
+  const load = useApp((s) => s.loadView);
+  return useMemo(() => (playback && (use || load) ? { use, load } : null), [playback, use, load]);
+}
+
+/**
+ * The key to the tire colours (round 10, L2), at the viewport's bottom right: only while they're on and some tire has
+ * a colour. Its Grip / Load switch picks what they show (as the View menu does).
+ */
+export function GripKey({ model }: { model: VehicleModel | null }) {
+  const on = useApp((s) => s.gripColors);
+  const by = useApp((s) => s.tireColorBy);
+  const set = useApp((s) => s.set);
+  const frame = usePlaybackTires();
+  const shown = useMemo(() => (on ? tireColors(by, model, frame) : null), [on, by, model, frame]);
+  if (!on || !model) return null;
+  const sw = (
+    <span className="grip-key-switch">
+      {(['grip', 'load'] as const).map((b) => (
+        <button key={b} className={by === b ? 'on' : ''} onClick={() => set('tireColorBy', b)}
+          title={b === 'grip' ? 'Colour the tires by grip use' : 'Colour the tires by load against their load at rest (load transfer)'}>{b === 'grip' ? 'Grip' : 'Load'}</button>
+      ))}
+    </span>
+  );
+  if (!shown) {
+    // Nothing to colour by this (no grip model; no loads in this frame): keep the switch, say why.
+    return <div className="grip-key">{sw}<span className="grip-key-none">{by === 'grip' ? 'No grip use to show' : 'No tire loads to show'}</span></div>;
+  }
+  if (by === 'load') {
+    const [l0, l1, l2] = LOAD_STOPS;
+    return (
+      <div className="grip-key" title="Each tire's colour: its load against its load at rest (the car standing level). Blue: lighter (full blue at half or less, a lifted wheel), grey: as at rest, orange: heavier (full at 1½× and more).">
+        {sw}
+        <span className="grip-key-title">Tire load vs. at rest</span>
+        <span className="grip-key-bar wide" style={{ background: `linear-gradient(to right, ${l0!.color}, ${l1!.color}, ${l2!.color})` }} />
+        <span className="grip-key-ticks">
+          <span style={{ left: 0 }}>−50 %</span><span style={{ left: 74 }}>at rest</span><span style={{ left: 148, transform: 'translateX(-100%)' }}>+50 %</span>
+        </span>
+      </div>
+    );
+  }
+  const [g0, g1, g2] = GRIP_STOPS;
+  return (
+    <div className="grip-key" title="Each tire's colour: how much of its grip it uses. Red: past its grip — sliding, locked or spinning.">
+      {sw}
+      <span className="grip-key-title">Tire grip use · red = sliding</span>
+      <span className="grip-key-bar" style={{ background: `linear-gradient(to right, ${g0!.color} 0%, ${g1!.color} 60%, ${g2!.color} 90%, ${g2!.color} 100%)` }} />
+      <span className="grip-key-over" style={{ background: GRIP_OVER }} />
+      <span className="grip-key-ticks">
+        {[g0!, g1!, g2!].map((g) => <span key={g.at} style={{ left: g.at * 120 }}>{Math.round(g.at * 100)}</span>)}
+        <span style={{ left: 120 + 6 + 11 }}>100+ %</span>
+      </span>
+    </div>
+  );
+}
+
+function useTireTints(model: VehicleModel, allowed: boolean) {
+  const on = useApp((s) => s.gripColors) && allowed;
+  const by = useApp((s) => s.tireColorBy);
+  const frame = usePlaybackTires();
+  return useMemo(() => (on ? tireColors(by, model, frame) : null), [on, by, model, frame]);
+}
+
 /** The car (and its forces, markers). `ground`: its own ground grid (off when it sits on a course). */
-export function VehicleScene({ model, arrows, ground = true }: { model: VehicleModel; arrows: ForceArrow[]; ground?: boolean }) {
+export function VehicleScene({ model, arrows, ground = true, gripColors: gripAllowed = true }: {
+  model: VehicleModel; arrows: ForceArrow[]; ground?: boolean;
+  /** Shade the tires by grip use or load (when on in the View menu); off for a ghost car. */
+  gripColors?: boolean;
+}) {
   const setActiveCorner = useApp((s) => s.setActiveCorner);
   const activeCorner = useApp((s) => s.activeCorner);
   const vis = useApp((s) => s.visibility);
+  const tints = useTireTints(model, gripAllowed);
   const r = model.result;
   if (!r) return null;
   const pose = r.pose;
@@ -254,7 +328,7 @@ export function VehicleScene({ model, arrows, ground = true }: { model: VehicleM
         {CORNER_IDS.map((id) => {
           const v = model.corners[id];
           if (!v) return null;
-          return <CornerDrawing key={id} view={v} active={id === activeCorner} onOpen={() => open(id)} wheelbase={model.wheelbase} />;
+          return <CornerDrawing key={id} view={v} active={id === activeCorner} onOpen={() => open(id)} wheelbase={model.wheelbase} tint={tints?.[id]} {...(model.spin ? { spin: model.spin[id] } : {})} />;
         })}
       </group>
       {/* World-space results */}
@@ -764,9 +838,10 @@ function vehicleTarget(model: VehicleModel | null): FocusTarget {
  * Another design's car drawn see-through over this one (Compare, R9): its own scene, every material made a
  * tinted, see-through copy (checked each frame, so parts rebuilt since are caught too). Not pickable.
  */
-const GHOST = new THREE.Color('#ffb703');
-export function GhostScene({ model }: { model: VehicleModel }) {
+export function GhostScene({ model, color = GHOST_COLOR }: { model: VehicleModel; color?: string }) {
   const group = useRef<THREE.Group>(null);
+  // (A car keeps its color: drawn again under another, `key` it by its color.)
+  const tint = useMemo(() => new THREE.Color(color), [color]);
   useFrame(() => {
     group.current?.traverse((o) => {
       const obj = o as THREE.Object3D & { material?: THREE.Material | THREE.Material[] };
@@ -776,8 +851,9 @@ export function GhostScene({ model }: { model: VehicleModel }) {
       if (old) (Array.isArray(old) ? old : [old]).forEach((m) => m.dispose());
       const ghost = (m: THREE.Material) => {
         const g = m.clone() as THREE.Material & { color?: THREE.Color };
-        g.transparent = true; g.opacity = 0.35; g.depthWrite = false;
-        if (g.color) g.color.lerp(GHOST, 0.6);
+        g.transparent = true; g.opacity = 0.45; g.depthWrite = false;
+        // (Mostly its own color: not to be taken for the current car's grip-colored tires.)
+        if (g.color) g.color.lerp(tint, 0.8);
         return g;
       };
       obj.material = Array.isArray(obj.material) ? obj.material.map(ghost) : ghost(obj.material);
@@ -785,11 +861,11 @@ export function GhostScene({ model }: { model: VehicleModel }) {
       obj.raycast = () => {};
     });
   }, -1);
-  return <group ref={group}><VehicleScene model={model} arrows={[]} ground={false} /></group>;
+  return <group ref={group}><VehicleScene model={model} arrows={[]} ground={false} gripColors={false} /></group>;
 }
 
-/** `ghost` (Compare): another design's car, drawn see-through over this one. */
-export function VehicleViewport({ model, memoryKey = 'vehicle', active = true, ghost }: { model: VehicleModel | null; memoryKey?: string; active?: boolean; ghost?: VehicleModel | null }) {
+/** `ghosts` (Compare): other designs' cars, drawn see-through over this one, each in its own color. */
+export function VehicleViewport({ model, memoryKey = 'vehicle', active = true, ghosts = [] }: { model: VehicleModel | null; memoryKey?: string; active?: boolean; ghosts?: { model: VehicleModel | null; color: string; id: string }[] }) {
   const projection = useApp((s) => s.projection);
   const bg = useMemo(() => getComputedStyle(document.documentElement).getPropertyValue('--viewport-bg').trim() || '#16191e', []);
   const target = vehicleTarget(model);
@@ -820,7 +896,7 @@ export function VehicleViewport({ model, memoryKey = 'vehicle', active = true, g
         {/* Compare: the snapshot's car stands on the same ground as this one (each car's frame has its ground at its own
             groundY: a car whose tires sit lower or higher in its frame — e.g. moved wheel centers — would otherwise
             sink into the ground or float; round 4). */}
-        {ghost?.result && <group position={[0, (model?.groundY ?? ghost.groundY) - ghost.groundY, 0]}><GhostScene model={ghost} /></group>}
+        {ghosts.map(({ model: ghost, color, id }) => ghost?.result && <group key={`${id}|${color}`} position={[0, (model?.groundY ?? ghost.groundY) - ghost.groundY, 0]}><GhostScene model={ghost} color={color} /></group>)}
         <LabelSync labels={labels} layer={layer} />
       </Canvas>
       <div className="label-layer" ref={layer}>
@@ -828,6 +904,7 @@ export function VehicleViewport({ model, memoryKey = 'vehicle', active = true, g
       </div>
       <ViewButtons />
       <ForceToggles />
+      <GripKey model={model} />
       <div className="viewport-hint">Click a joint to move it (linked corners move mirrored) · 📏 Measure between any points · double-click a corner to edit it in the Corner view · arrows start where each force acts</div>
       {model?.error && <div className="viewport-error">{disp.local(model.error)}</div>}
     </div>

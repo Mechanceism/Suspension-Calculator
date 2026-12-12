@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { boundValues, activeBounds, evaluateVehicle, vehicleObjective, reportVehicle, BOUND_KINDS, BOUND_META, type VehicleProblem } from '../src/core/optimize/vehicle';
 import { useApp, defaultDesign, defaultBounds, type AppState } from '../src/app/store';
 import { buildVehicleProblem } from '../src/app/optimizer';
-import { offerLimits } from '../src/app/testOptimize';
+import { offerLimits, answerLimitAsk, useLoop, type LimitChoice, type LimitChooser } from '../src/app/testOptimize';
 import { serializeProject, importProject } from '../src/app/project';
 
 // F28 (round 5): bounds on the characteristics — generic, wide, the same for every car.
@@ -97,49 +97,81 @@ describe('characteristic bounds', () => {
 
 describe('asking at a limit mid-run', () => {
   const at = { atBounds: [{ root: 'FL' as const, kind: 'kpi' as const, side: 'max' as const, value: 20, bound: 20 }, { root: 'FR' as const, kind: 'kpi' as const, side: 'max' as const, value: 20.1, bound: 20 }], variables: [] };
-  const setConfirm = (fn: (m: string) => boolean) => { (globalThis as unknown as { window: unknown }).window = Object.assign(globalThis, { confirm: fn }); };
+  // Answers every question with the keys `pick` returns (all of them by default), recording what was asked.
+  const chooser = (asked: LimitChoice[][], pick: (items: LimitChoice[]) => string[] = (items) => items.map((i) => i.key)): LimitChooser =>
+    async (items) => { asked.push(items); return new Set(pick(items)); };
 
-  it('one question for the designs at the bound; yes widens it by a fifth of its span', () => {
+  it('one question for the designs at the bound; allowed widens it by a fifth of its span', async () => {
     useApp.getState().applyDesign(defaultDesign() as never, null, null);
-    const asked: string[] = [];
-    setConfirm((m) => { asked.push(m); return true; });
-    const line = offerLimits(at, new Set());
+    const asked: LimitChoice[][] = [];
+    const line = await offerLimits(at, new Set(), chooser(asked));
     expect(asked.length).toBe(1);
-    expect(asked[0]).toMatch(/KPI \(FL, FR\) reached its 20 ° maximum → allow up to 24 °/);
+    expect(asked[0]!.length).toBe(1);
+    expect(asked[0]![0]!.text).toMatch(/KPI \(FL, FR\) reached its 20 ° maximum → allow up to 24 °/);
     expect(line).toMatch(/^Limits widened/);
     expect(useApp.getState().vehicleOptimizer.bounds.kpi.max.value).toBe(24);
   });
 
-  it('no: kept, and not asked again in the run; box off: never asked', () => {
+  it('kept: not asked again in the run; box off: never asked', async () => {
     useApp.getState().applyDesign(defaultDesign() as never, null, null);
-    let n = 0;
-    setConfirm(() => { n++; return false; });
+    const asked: LimitChoice[][] = [];
+    const none = chooser(asked, () => []);
     const declined = new Set<string>();
-    expect(offerLimits(at, declined)).toMatch(/^Limits kept/);
-    expect(offerLimits(at, declined)).toBeNull();
-    expect(n).toBe(1);
+    expect(await offerLimits(at, declined, none)).toMatch(/^Limits kept/);
+    expect(await offerLimits(at, declined, none)).toBeNull();
+    expect(asked.length).toBe(1);
     expect(useApp.getState().vehicleOptimizer.bounds.kpi.max.value).toBe(20);
     useApp.getState().updateVehicleOptimizer((o) => ({ ...o, askLimits: false }));
-    expect(offerLimits(at, new Set())).toBeNull();
-    expect(n).toBe(1);
+    expect(await offerLimits(at, new Set(), none)).toBeNull();
+    expect(asked.length).toBe(1);
   });
 
-  it('a design held at its start value past a bound: said so, and widened from there', () => {
+  it('several at once: each allowed or kept on its own (L4d)', async () => {
     useApp.getState().applyDesign(defaultDesign() as never, null, null);
-    const asked: string[] = [];
-    setConfirm((m) => { asked.push(m); return true; });
-    offerLimits({ atBounds: [{ root: 'FL', kind: 'bumpSteer', side: 'max', value: 2.86, bound: 2.86, held: true, set: 2 }], variables: [] }, new Set());
-    expect(asked[0]).toMatch(/Bump steer \(FL\) is held at its start value 2.86 °\/100 mm \(past its 2 °\/100 mm maximum: no worse than it started\) → allow up to 3.66 °\/100 mm/);
+    useApp.getState().updateVehicleOptimizer((o) => ({ ...o, ranges: { 'FL.scalar.tirePressure': { lo: { text: '60', value: 60 }, hi: { text: '110', value: 110 } } } }));
+    const both = { atBounds: at.atBounds, variables: [{ root: 'FL', point: 'tirePressure', axis: 0, after: 110, atLimit: true }] };
+    const asked: LimitChoice[][] = [];
+    const declined = new Set<string>();
+    // Allow the tire pressure, keep the KPI.
+    const line = await offerLimits(both, declined, chooser(asked, (items) => items.filter((i) => i.key.startsWith('range.')).map((i) => i.key)));
+    expect(asked[0]!.map((i) => i.key)).toEqual(['bound.kpi.max', 'range.FL.scalar.tirePressure']);
+    expect(line).toMatch(/^Limits widened: Tire pressure \(FL\).*→ allow up to 120 kPa · kept: KPI \(FL, FR\) reached its 20 ° maximum$/);
+    expect(useApp.getState().vehicleOptimizer.ranges['FL.scalar.tirePressure']!.hi.value).toBe(120);
+    expect(useApp.getState().vehicleOptimizer.bounds.kpi.max.value).toBe(20);
+    expect([...declined]).toEqual(['bound.kpi.max']);
+    // Next time only the tire pressure (at its new end) is asked about.
+    await offerLimits({ atBounds: at.atBounds, variables: [{ root: 'FL', point: 'tirePressure', axis: 0, after: 120, atLimit: true }] }, declined, chooser(asked));
+    expect(asked[1]!.map((i) => i.key)).toEqual(['range.FL.scalar.tirePressure']);
+    expect(useApp.getState().vehicleOptimizer.ranges['FL.scalar.tirePressure']!.hi.value).toBe(132);
+  });
+
+  it('in the app the loop waits on the panel: the question is shown, the answer goes on', async () => {
+    useApp.getState().applyDesign(defaultDesign() as never, null, null);
+    useLoop.setState({ limitAskLater: true });
+    const pending = offerLimits(at, new Set());
+    expect(useLoop.getState().limitAsk?.items.map((i) => i.key)).toEqual(['bound.kpi.max']);
+    // A new question opens the dialog again (even if the last one was put aside).
+    expect(useLoop.getState().limitAskLater).toBe(false);
+    answerLimitAsk(new Set(['bound.kpi.max']));
+    expect(useLoop.getState().limitAsk).toBeNull();
+    expect(await pending).toMatch(/^Limits widened/);
+    expect(useApp.getState().vehicleOptimizer.bounds.kpi.max.value).toBe(24);
+  });
+
+  it('a design held at its start value past a bound: said so, and widened from there', async () => {
+    useApp.getState().applyDesign(defaultDesign() as never, null, null);
+    const asked: LimitChoice[][] = [];
+    await offerLimits({ atBounds: [{ root: 'FL', kind: 'bumpSteer', side: 'max', value: 2.86, bound: 2.86, held: true, set: 2 }], variables: [] }, new Set(), chooser(asked));
+    expect(asked[0]![0]!.text).toMatch(/Bump steer \(FL\) is held at its start value 2.86 °\/100 mm \(past its 2 °\/100 mm maximum: no worse than it started\) → allow up to 3.66 °\/100 mm/);
     expect(useApp.getState().vehicleOptimizer.bounds.bumpSteer.max.value).toBe(3.66);
   });
 
-  it('an adjustment stopped at its range end is offered too (its range widened)', () => {
+  it('an adjustment stopped at its range end is offered too (its range widened)', async () => {
     useApp.getState().applyDesign(defaultDesign() as never, null, null);
     useApp.getState().updateVehicleOptimizer((o) => ({ ...o, ranges: { 'FL.scalar.tirePressure': { lo: { text: '60', value: 60 }, hi: { text: '110', value: 110 } } } }));
-    const asked: string[] = [];
-    setConfirm((m) => { asked.push(m); return true; });
-    offerLimits({ variables: [{ root: 'FL', point: 'tirePressure', axis: 0, after: 110, atLimit: true }] }, new Set());
-    expect(asked[0]).toMatch(/Tire pressure \(FL\) reached its range end 110 kPa → allow up to 120 kPa/);
+    const asked: LimitChoice[][] = [];
+    await offerLimits({ variables: [{ root: 'FL', point: 'tirePressure', axis: 0, after: 110, atLimit: true }] }, new Set(), chooser(asked));
+    expect(asked[0]![0]!.text).toMatch(/Tire pressure \(FL\) reached its range end 110 kPa → allow up to 120 kPa/);
     expect(useApp.getState().vehicleOptimizer.ranges['FL.scalar.tirePressure']!.hi.value).toBe(120);
   });
 });

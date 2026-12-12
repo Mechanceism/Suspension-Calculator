@@ -6,15 +6,13 @@ import { rolloverStats } from '../core/vehicle/rollover';
 import { tuneRates, scoreTests, withRates, type RateVar, type RateTest } from '../core/optimize/rates';
 import type { PoolContext, PoolTask } from './workerPool';
 import { fitTire, type TireSample } from '../core/tire/fit';
-import { runTest, playbackFrames, withBrakeTemps, type TestRunOptions } from '../core/tests/run';
-import { rideRun } from '../core/tests/ride';
+import { runTest, type TestRunOptions, type PlaybackFrame } from '../core/tests/run';
 import type { SegmentSpec } from '../core/tests/segments';
 
 type Job =
   | { kind: 'corner'; problem: CornerProblem }
   | { kind: 'vehicle'; problem: VehicleProblem }
-  | { kind: 'test'; problem: VehicleProblem; segments: SegmentSpec[]; opts: TestRunOptions }
-  | { kind: 'playback'; problem: VehicleProblem; segments: SegmentSpec[]; ride?: boolean; handling?: boolean; driverSpeed?: boolean }
+  | { kind: 'test'; problem: VehicleProblem; segments: SegmentSpec[]; opts: TestRunOptions; stream?: boolean }
   | { kind: 'sensitivity'; problem: VehicleProblem; samples: number }
   | { kind: 'tirefit'; samples: TireSample[]; name: string; unloadedRadius?: number }
   | { kind: 'rates'; problem: VehicleProblem; tests: RateTest[]; vars: RateVar[]; budget: number; mode: 'pass' | 'improve' }
@@ -36,17 +34,31 @@ function poolTask(t: PoolTask): unknown {
   return pool.obj.residuals(t.x);
 }
 
+/**
+ * Round 10, L4: the frames of a test as they're worked out, posted at most every 100 ms — from the first one
+ * changed since the last post (a ladder driving a segment again goes back), so the page can show the run as it goes.
+ */
+function streamFrames(): NonNullable<TestRunOptions['onFrame']> {
+  const live: PlaybackFrame[] = [];
+  let dirty = Infinity, last = 0;
+  return (f, i) => {
+    live.length = Math.min(live.length, i);
+    live[i] = f;
+    dirty = Math.min(dirty, i);
+    const now = performance.now();
+    if (now - last < 100) return;
+    last = now;
+    self.postMessage({ type: 'frames', from: dirty, frames: live.slice(dirty) });
+    dirty = Infinity;
+  };
+}
+
 self.onmessage = (e: MessageEvent<Job | { kind: 'pool-init'; ctx: PoolContext } | { kind: 'pool-task'; task: PoolTask }>) => {
   try {
     const m = e.data;
     if (m.kind === 'pool-init') { pool = { ctx: m.ctx }; return; }
     if (m.kind === 'pool-task') { self.postMessage({ type: 'pool-result', result: poolTask(m.task) }); return; }
     const j = m;
-    if (j.kind === 'playback') {
-      const geometries = Object.fromEntries(Object.entries(j.problem.designs).map(([r, d]) => [r, d!.geometry]));
-      self.postMessage({ type: 'done', result: j.ride ? withBrakeTemps(j.problem, rideRun(j.problem, geometries, j.segments, { handling: !!j.handling, driverSpeed: !!j.driverSpeed }).frames) : playbackFrames(j.problem, geometries, j.segments) });
-      return;
-    }
     if (j.kind === 'tirefit') {
       const r = fitTire(j.samples, { name: j.name, ...(j.unloadedRadius ? { unloadedRadius: j.unloadedRadius } : {}) }, (stage, iteration) => { self.postMessage({ type: 'progress', info: { stage, iteration } }); });
       self.postMessage({ type: 'done', result: r });
@@ -70,7 +82,7 @@ self.onmessage = (e: MessageEvent<Job | { kind: 'pool-init'; ctx: PoolContext } 
     }
     if (j.kind === 'test') {
       const geometries = Object.fromEntries(Object.entries(j.problem.designs).map(([r, d]) => [r, d!.geometry]));
-      self.postMessage({ type: 'done', result: runTest(j.problem, geometries, j.segments, j.opts) });
+      self.postMessage({ type: 'done', result: runTest(j.problem, geometries, j.segments, j.stream ? { ...j.opts, onFrame: streamFrames() } : j.opts) });
       return;
     }
     const progress = (info: unknown) => { self.postMessage({ type: 'progress', info }); };

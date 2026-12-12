@@ -21,7 +21,12 @@ export function BusyIndicator() {
   let label: string | null = null;
   let stop: (() => void) | null = null;
   let where: 'tests' | 'vehicle' | 'corner' = 'tests';
-  if (loop.running && loop.rateProgress) {
+  let waiting = false;
+  if (loop.running && loop.limitAsk) {
+    label = `Waiting for you: go past ${loop.limitAsk.items.length === 1 ? 'a limit' : `${loop.limitAsk.items.length} limits`}?`;
+    waiting = true;
+    stop = () => loop.cancel?.();
+  } else if (loop.running && loop.rateProgress) {
     label = `Tuning springs & dampers · try ${loop.rateProgress.evaluation} of ${loop.rateProgress.budget}`;
     stop = () => loop.cancel?.();
   } else if (loop.running) {
@@ -50,8 +55,10 @@ export function BusyIndicator() {
   return (
     <>
       <div className="busy-strip" aria-hidden />
-      <span className="busy-pill" role="status" aria-live="polite" title={`Running in the ${where === 'tests' ? 'Tests' : where === 'vehicle' ? 'Vehicle' : 'Corner'} workspace`}>
-        <span className="spinner" /> {label}…
+      <span className={`busy-pill${waiting ? ' waiting' : ''}`} role="status" aria-live="polite" title={waiting ? 'The optimizer stopped to ask whether it may go past a limit: click to answer' : `Running in the ${where === 'tests' ? 'Tests' : where === 'vehicle' ? 'Vehicle' : 'Corner'} workspace`}>
+        {waiting
+          ? <button className="busy-answer" onClick={() => useLoop.setState({ limitAskLater: false })}><span className="pulse-dot" /> {label} Answer</button>
+          : <><span className="spinner" /> {label}…</>}
         {stop && <button className="busy-stop" onClick={stop} title="Stop">■</button>}
       </span>
     </>

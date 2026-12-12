@@ -9,9 +9,18 @@ import type { Workspace } from './store';
 export type OptimizeMenuTab = 'vehicle' | 'corner';
 export const useOptimizeMenu = create<{ open: boolean; tab: OptimizeMenuTab; from?: Workspace }>(() => ({ open: false, tab: 'vehicle' }));
 
-/** Open the Optimize menu at a tab (from a page's "Settings…" link). */
-export function openOptimizeSettings(tab: OptimizeMenuTab) {
+/** Open the Optimize menu at a tab (from a page's "Settings…" link); with `section`, scrolled to that section (its
+ * element id) and opened. */
+export function openOptimizeSettings(tab: OptimizeMenuTab, section?: string) {
   useOptimizeMenu.setState({ open: true, tab });
+  if (!section || typeof document === 'undefined') return;
+  // After the menu has rendered.
+  setTimeout(() => {
+    const el = document.getElementById(section);
+    if (!el) return;
+    if (el instanceof HTMLDetailsElement) el.open = true;
+    el.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  }, 50);
 }
 
 /** The menu's own button: it opens at the tab for the page you are on (Corner → the corner's, any other → the whole

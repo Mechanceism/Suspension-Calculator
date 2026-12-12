@@ -78,7 +78,7 @@ export function newFromProfile(id: string, dirty: boolean | { model: boolean; te
 export function saveAs(name: string): void {
   const s = useApp.getState();
   const design = pickDesign(s);
-  const file = serializeProject(design, name);
+  const file = serializeProject(design, name, { tests: true, base: s.opened });
   if (!saveLayout(file)) { s.notify('Could not save: browser storage is unavailable. Use Export instead.', 'error'); return; }
   const snap = currentSnapshots();
   s.markSaved(name, snap.model, snap.tests);
@@ -102,7 +102,7 @@ export function openLayout(name: string, dirty: boolean | { model: boolean; test
   if (!entry) { s.notify(`“${name}” is no longer in Recents.`, 'error'); return; }
   try {
     const r = importProject(entry.data);
-    s.applyDesign(r.design, name, modelSnapshot(r.design), testsSnapshot(r.design));
+    s.applyDesign(r.design, name, modelSnapshot(r.design), testsSnapshot(r.design), r.base ?? 'keep');
     resetHistory();
     touchLayout(name);
     s.notify(r.warnings.length ? `Opened “${name}” with notes:\n${r.warnings.join('\n')}` : `Opened “${name}”.`, r.warnings.length ? 'warn' : 'info');
@@ -136,10 +136,23 @@ export function exportParts(part: Part): void {
     s.notify(`Exported ${d.tests.length} test(s) to “${f}”.`);
     return;
   }
-  const file = serializeProject(d, name, { tests: part === 'all', ...(part === 'all' ? { results: currentResults() } : {}) });
+  const file = serializeProject(d, name, { tests: part === 'all', ...(part === 'all' ? { results: currentResults() } : {}), base: s.opened });
   const f = download(file, `${name}${part === 'model' ? ' model' : ''}.susp.json`);
   s.markSaved(s.fileName, snap.model, part === 'all' ? snap.tests : undefined);
   s.notify(`Exported ${part === 'all' ? 'model and tests' : 'the model'} to “${f}” (file format v${file.formatVersion}, app ${file.appVersion}).`);
+}
+
+/**
+ * The name an imported file goes by (round 10, L5c): its file name — the user may have renamed it — less the
+ * extensions and the suffix its export added; the name saved inside it when the file is still as exported
+ * (download names can't hold some characters).
+ */
+export function importedName(fileName: string, saved: string): string {
+  const base = fileName.replace(/\.susp(-tests)?\.json$/i, '').replace(/\.json$/i, '').trim();
+  const asDownloaded = saved.replace(/[\\/:*?"<>|]+/g, '_');
+  // (As exported: the model, the tests, or a snapshot taken at a time.)
+  if (base.startsWith(asDownloaded) && /^( model| tests| snapshot \d{4}-\d\d-\d\d \d\d\.\d\d)?$/.test(base.slice(asDownloaded.length))) return saved;
+  return base || saved;
 }
 
 /**
@@ -163,13 +176,14 @@ export async function importParts(file: File, part: Part, add = false): Promise<
       return;
     }
     const r = importProject(data);
+    const name = importedName(file.name, r.name);
     const keepTests = part === 'model';
     const design = keepTests ? { ...r.design, tests: s.tests } : r.design;
     // Imported parts count as unsaved in this browser until saved; kept tests keep their saved state.
-    s.applyDesign(design, r.name, null, keepTests ? s.savedTests : null);
+    s.applyDesign(design, name, null, keepTests ? s.savedTests : null, r.base ? { ...r.base, design: { ...r.base.design, tests: design.tests } } : 'keep');
     resetHistory();
     s.notify(
-      r.warnings.length ? `Imported “${r.name}” (${keepTests ? 'model only' : 'model and tests'}) with notes:\n${r.warnings.join('\n')}` : `Imported “${r.name}” (${keepTests ? 'model only, current tests kept' : 'model and tests'}). Save to add it to Recents.`,
+      r.warnings.length ? `Imported “${name}” (${keepTests ? 'model only' : 'model and tests'}) with notes:\n${r.warnings.join('\n')}` : `Imported “${name}” (${keepTests ? 'model only, current tests kept' : 'model and tests'}). Save to add it to Recents.`,
       r.warnings.length ? 'warn' : 'info',
     );
   } catch (e) {

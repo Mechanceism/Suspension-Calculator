@@ -1,6 +1,6 @@
 /**
  * How good a test run is, as one number (lower is better), for the optimizers:
- *   100 · (Fail findings geometry or setup can fix) + 10 · Σ grip use over 100 % (+ average grip use
+ *   100 · (Fail findings geometry or setup can fix, "can't settle" included) + 10 · Σ grip use over 100 % (+ average grip use
  *   when improving) + the ride measures (smooth, so a tuner can tell better from worse before anything
  *   passes or fails): 5 · bump-stop time (s) + 20 · tire-load variation
  *   + 0.2 · body vertical acceleration RMS (m/s²) + (handling) 2 · largest distance off the line (m)
@@ -10,7 +10,9 @@ import type { TestRun } from './run';
 import type { RideMeasures } from './ride';
 import type { Finding } from './checks';
 
-const UNFIXABLE = new Set(['beyondGrip', 'rollover', 'noSolution', 'steerLimit', 'brakeLimit']);
+// (Not "can't settle", round 10 L4a: a design that doesn't settle is one to move away from — scored as a fixable Fail,
+// it once cost nothing, and the optimize loop kept a design where 42 of 57 states didn't settle.)
+const UNFIXABLE = new Set(['beyondGrip', 'rollover', 'steerLimit', 'brakeLimit']);
 
 /** A failure no change of suspension points, springs or dampers can fix. */
 export const isUnfixable = (f: Pick<Finding, 'check' | 'text'>) =>

@@ -64,7 +64,7 @@ import {
 import { KEY_DIMS } from '../core/optimize/keyDims';
 
 export const FILE_FORMAT = 'suspension-calculator-project';
-export const FORMAT_VERSION = 58;
+export const FORMAT_VERSION = 59;
 export const APP_VERSION: string = pkg.version;
 
 type FieldJson = { text: string; value: number };
@@ -171,6 +171,12 @@ export interface ProjectFile {
   presetId?: string;
   /** A model-and-tests file: its tests' last results (scores only; savedResults.ts), by test id. */
   results?: Record<string, SavedResult>;
+  /**
+   * Format 59 (round 10, L4l fix): the base vehicle — the model the project started from (as first opened, started
+   * or imported), a model-only project file of its own; its savedAt is when that was. Absent when it is the model
+   * itself (nothing changed yet) or for files from before format 59.
+   */
+  base?: Record<string, unknown>;
 }
 
 interface OptimizerJson {
@@ -203,8 +209,11 @@ function cornerToJson(id: CornerId, c: CornerDesign): CornerJson {
   };
 }
 
-export function serializeProject(d: DesignState, name: string, include: { tests: boolean; results?: Record<string, SavedResult> } = { tests: true }): ProjectFile {
+export function serializeProject(d: DesignState, name: string, include: { tests: boolean; results?: Record<string, SavedResult>; base?: { design: DesignState; at: string } | null } = { tests: true }): ProjectFile {
   const corners = mergedCorners(d);
+  const base = include.base && modelSnapshot(include.base.design) !== modelSnapshot(d)
+    ? { ...(serializeProject(include.base.design, name, { tests: false }) as unknown as Record<string, unknown>), savedAt: include.base.at }
+    : null;
   return {
     format: FILE_FORMAT,
     formatVersion: FORMAT_VERSION,
@@ -276,6 +285,7 @@ export function serializeProject(d: DesignState, name: string, include: { tests:
     })),
     presetId: d.presetId,
     ...(include.tests && include.results && Object.keys(include.results).length ? { results: include.results } : {}),
+    ...(base ? { base } : {}),
   };
 }
 
@@ -465,6 +475,8 @@ const MIGRATIONS: Record<number, (f: Json) => Json> = {
   55: (f) => ({ ...f, formatVersion: 56 }),
   56: (f) => ({ ...f, formatVersion: 57 }),
   57: (f) => ({ ...f, formatVersion: 58 }),
+  // 58 → 59: the base vehicle saved with the project (older files: none, the file's own model is the base).
+  58: (f) => ({ ...f, formatVersion: 59 }),
   39: (f) => ({ ...f, formatVersion: 40, ...(isObj(f.vehicle) && isObj(f.vehicle.fields) ? { vehicle: { ...f.vehicle, fields: { ...f.vehicle.fields, rollingResistance: { text: '0', value: 0 } } } } : {}) }),
   // 34 → 35: aero side force, roll sensitivity and balance shift off.
   34: (f) => ({ ...f, formatVersion: 35, ...(isObj(f.aero) && isObj(f.aero.fields) ? { aero: { ...f.aero, fields: { ...f.aero.fields, CsA: { text: '0', value: 0 }, sideCp: { text: '900', value: 900 }, rollSensF: { text: '0', value: 0 }, rollSensR: { text: '0', value: 0 }, yawBalance: { text: '0', value: 0 } } } } : {}) }),
@@ -717,6 +729,8 @@ export interface ImportResult {
   warnings: string[];
   /** The file's saved test results (scores), by test id; empty when it has none. */
   results: Record<string, SavedResult>;
+  /** Format 59: the base vehicle saved with it (with the file's tests), and when it was opened or started. */
+  base?: { design: DesignState; at: string };
 }
 
 const isObj = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -1059,5 +1073,14 @@ export function importProject(data: unknown): ImportResult {
       warnings.push(`Ride height is now measured to the frame bottom (the lowest frame mount): ${design.rideHeight.front.value} mm front, ${design.rideHeight.rear.value} mm rear — the car sits where it did.`);
     }
   }
-  return { design, name: typeof f.name === 'string' && f.name ? f.name : 'Imported layout', warnings, results: readResults(f.results) };
+  return { design, name: typeof f.name === 'string' && f.name ? f.name : 'Imported layout', warnings, results: readResults(f.results), ...readBase(f.base, design) };
+}
+
+/** The base vehicle saved in a file (format 59), with the file's tests; none when it is missing or unreadable. */
+function readBase(raw: unknown, design: DesignState): { base?: { design: DesignState; at: string } } {
+  if (!isObj(raw)) return {};
+  try {
+    const b = importProject(raw);
+    return { base: { design: { ...b.design, tests: design.tests }, at: typeof raw.savedAt === 'string' ? raw.savedAt : '' } };
+  } catch { return {}; }
 }

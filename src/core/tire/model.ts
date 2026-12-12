@@ -62,6 +62,13 @@ export function tireForce(model: TireForceModel, profile: TireProfile, patch: Lo
   return { force, pressureGauge: gauge, airVolume: v2, volumeChangeRatio: (v2 - v1) / v1 };
 }
 
+/**
+ * Does the force model use the patch's sampled penetration (a stiffness tire, a carcass rate)? When not,
+ * localPatch(…, sampled = false) gives the same force cheaper — the vehicle solve's hot path.
+ */
+export const usesPenetration = (model: TireForceModel): boolean =>
+  model.kind === 'stiffness' || (model.carcassRate ?? 0) !== 0;
+
 /** Vertical tire stiffness at a load, N/mm (central difference on the back-solved height). */
 export function tireRate(model: TireForceModel, profile: TireProfile, tilt: number, load: number): number {
   const d = Math.max(load * 0.02, 1);

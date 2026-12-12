@@ -9,8 +9,8 @@
  * Round 10, L5e: the cars are ticked (they were one snapshot against the current design). The first ticked is the
  * one driven in the 3D views, drawn solid; the others are drawn see-through in their colors, each on its own run.
  */
-import { Fragment, memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { create } from 'zustand';
+import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { create, type StoreApi, type UseBoundStore } from 'zustand';
 import { useApp } from '../store';
 import { DesignOverride, withActiveCorner, type DesignOverrideValue } from '../designOverride';
 import { useModel, type Model } from '../useModel';
@@ -195,6 +195,29 @@ type EachProps = {
  * each level's DesignOverride inside the last (so nothing is handed up).
  */
 export function EachCar(p: EachProps) { return <CarStep {...p} i={0} got={[]} />; }
+
+/**
+ * Round 11 (M2): the cars' models handed to a store instead of to children, so what shows them (a 3D view) keeps its
+ * place in the tree whatever the number of cars. Under EachCar's nesting the view moved a level with each car, so
+ * every change of tab to or from Results rebuilt it (a new 3D context: the screen blank, then the fade).
+ */
+export type CarModelsStore = UseBoundStore<StoreApi<{ models: CarModels[] }>>;
+export const carModelsStore = (): CarModelsStore => create<{ models: CarModels[] }>(() => ({ models: [] }));
+export function useCarModelsStore(): CarModelsStore { return useState(carModelsStore)[0]; }
+/** EachCar, its models into `store` (the same list while none changed, so nothing loops). */
+export function EachCarTo({ store, ...p }: Omit<EachProps, 'children'> & { store: CarModelsStore }) {
+  return <EachCar {...p}>{(ms) => <HandOver store={store} models={ms} />}</EachCar>;
+}
+function HandOver({ store, models }: { store: CarModelsStore; models: CarModels[] }) {
+  // Before the paint: a tab shown with the last tab's cars would draw them for a frame.
+  useLayoutEffect(() => { if (store.getState().models !== models) store.setState({ models }); }, [store, models]);
+  return null;
+}
+/** The models EachCarTo handed over, to what shows them: its own place in the tree, beside EachCarTo. */
+export function CarsFrom({ store, children }: { store: CarModelsStore; children: (models: CarModels[]) => ReactNode }) {
+  const models = store((s) => s.models);
+  return <>{children(models)}</>;
+}
 function CarStep(p: EachProps & { i: number; got: CarModels[] }) {
   if (!p.on || p.i >= p.cars.length) return <CarsDone got={p.on ? p.got : []}>{p.children}</CarsDone>;
   const car = p.cars[p.i]!;

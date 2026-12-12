@@ -70,6 +70,9 @@ function ViewStack({ corner, vehicle, active, cars = [], course }: {
   // Drawn: shown, or fading out under the one shown (a ghost car stays in it until it's gone).
   const drawn = (k: ViewKey) => st(k) !== 'hidden';
   const current = useMemo(() => ({ corner: null, vehicle }), [vehicle]);
+  // Round 11 (M2): each view's cars worked out beside it (EachCarTo) and handed over (CarsFrom), so the view keeps its
+  // place — and its 3D context — when the number of cars changes (to and from Results).
+  const sVehicle = useCarModelsStore(), sStatic = useCarModelsStore(), sDynamic = useCarModelsStore();
   // Build the others a little after start, one at a time, so the first visit to each doesn't flash either.
   useEffect(() => {
     const timers = VIEW_KEYS.map((k, i) => window.setTimeout(() => setBuilt((b) => (b[k] ? b : { ...b, [k]: true })), 2500 + i * 700));
@@ -78,12 +81,21 @@ function ViewStack({ corner, vehicle, active, cars = [], course }: {
   return (
     <div className="viewport-stack">
       {built.corner && <Keep viewKey="corner" state={st('corner')}><Viewport model={corner} active={active === 'corner'} /></Keep>}
-      {built.vehicle && <Keep viewKey="vehicle" state={st('vehicle')}><EachCar cars={cars} on={cars.length > 0 && drawn('vehicle')} current={current}>{(ms) => <VehicleViewport model={ms[0]?.vehicle ?? vehicle} active={active === 'vehicle'} ghosts={ghostsOf(ms)} />}</EachCar></Keep>}
-      {built.testsStatic && <Keep viewKey="testsStatic" state={st('testsStatic')}><EachCar cars={cars} on={cars.length > 0 && drawn('testsStatic')} current={current}>{(ms) => <VehicleViewport model={ms[0]?.vehicle ?? vehicle} memoryKey="testsStatic" active={active === 'testsStatic'} ghosts={ghostsOf(ms)} />}</EachCar></Keep>}
-      {built.testsDynamic && <Keep viewKey="testsDynamic" state={st('testsDynamic')}><EachCar cars={cars} on={cars.length > 0 && !!course && drawn('testsDynamic')} current={current}>{(ms) => (
-        <CourseViewport model={ms[0]?.vehicle ?? vehicle} test={test} active={active === 'testsDynamic'} {...(ms[0] ? { mainLabel: ms[0].car.label } : {})}
-          ghosts={course?.ghosts.map((x) => ({ ...x, model: ms.find((m) => m.car.id === x.id)?.vehicle ?? null }))} />
-      )}</EachCar></Keep>}
+      {built.vehicle && <Keep viewKey="vehicle" state={st('vehicle')}>
+        <EachCarTo store={sVehicle} cars={cars} on={cars.length > 0 && drawn('vehicle')} current={current} />
+        <CarsFrom store={sVehicle}>{(ms) => <VehicleViewport model={ms[0]?.vehicle ?? vehicle} active={active === 'vehicle'} ghosts={ghostsOf(ms)} />}</CarsFrom>
+      </Keep>}
+      {built.testsStatic && <Keep viewKey="testsStatic" state={st('testsStatic')}>
+        <EachCarTo store={sStatic} cars={cars} on={cars.length > 0 && drawn('testsStatic')} current={current} />
+        <CarsFrom store={sStatic}>{(ms) => <VehicleViewport model={ms[0]?.vehicle ?? vehicle} memoryKey="testsStatic" active={active === 'testsStatic'} ghosts={ghostsOf(ms)} />}</CarsFrom>
+      </Keep>}
+      {built.testsDynamic && <Keep viewKey="testsDynamic" state={st('testsDynamic')}>
+        <EachCarTo store={sDynamic} cars={cars} on={cars.length > 0 && !!course && drawn('testsDynamic')} current={current} />
+        <CarsFrom store={sDynamic}>{(ms) => (
+          <CourseViewport model={ms[0]?.vehicle ?? vehicle} test={test} active={active === 'testsDynamic'} {...(ms[0] ? { mainLabel: ms[0].car.label } : {})}
+            ghosts={course?.ghosts.map((x) => ({ ...x, model: ms.find((m) => m.car.id === x.id)?.vehicle ?? null }))} />
+        )}</CarsFrom>
+      </Keep>}
       {(active === 'testsStatic' || active === 'testsDynamic') && <TestsViewSwitch />}
     </div>
   );
@@ -108,7 +120,7 @@ import { VehicleViewport } from './viewport/VehicleView';
 import { switchWorkspace } from './viewport/SafeHtml';
 import { SettingsSearch } from './panels/SettingsSearch';
 import { VehicleSidebar as VehicleSidebarLive, VehicleResults as VehicleResultsLive, VehicleMotionBar } from './panels/VehiclePanels';
-import { CompareSidebar, CompareResults, EachCar, useCompareView, pickedRow, carFrames, type CarModels } from './panels/ComparePanels';
+import { CompareSidebar, CompareResults, EachCarTo, CarsFrom, useCarModelsStore, useCompareView, pickedRow, carFrames, type CarModels } from './panels/ComparePanels';
 import { useComparedCars, type ComparedCar } from './snapshots';
 import { useCompare } from './compare';
 import { PlaybackBar } from './panels/Playback';

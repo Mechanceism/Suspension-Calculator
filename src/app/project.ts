@@ -40,6 +40,7 @@
  */
 import pkg from '../../package.json';
 import { readResults, type SavedResult } from './savedResults';
+import { designFrameRail } from './frame';
 import { rockerFromCoilover } from '../core/suspension/coilover';
 import { SUSPENSION_KINDS, SUSPENSION_LABELS, isOneAxle, type SuspensionKind } from '../core/suspension/doubleWishbone';
 import type { CustomLinkage, CustomJoint } from '../core/suspension/customLinkage';
@@ -60,8 +61,10 @@ import {
   type DesignState, type CornerDesign, type Field, type CornerLinks, type CornerSettings, type SharedDesign, type Axle, centerLinkDefaults, type DamperCurveText,
 } from './store';
 
+import { KEY_DIMS } from '../core/optimize/keyDims';
+
 export const FILE_FORMAT = 'suspension-calculator-project';
-export const FORMAT_VERSION = 53;
+export const FORMAT_VERSION = 58;
 export const APP_VERSION: string = pkg.version;
 
 type FieldJson = { text: string; value: number };
@@ -137,7 +140,11 @@ export interface ProjectFile {
   /** Aerodynamics (format 16). */
   aero?: { on: boolean; fields: Record<string, FieldJson>; file: AeroModel | null };
   /** Static ride height (format 48): set or not, front / rear (mm). */
-  rideHeight?: { on: boolean; front: FieldJson; rear: FieldJson };
+  rideHeight?: { on: boolean; front: FieldJson; rear: FieldJson; offset?: FieldJson };
+  /** Format 56 (round 9, K2): each design's upper frame width linked to its lower (same / offset). */
+  frameLinks?: Record<string, { kind: 'same' | 'offset'; offset: FieldJson }>;
+  /** Format 57 (round 9, K3): the key dimensions added on the Key dimensions page (range keys). */
+  keyDims?: string[];
   /** Powertrain (format 45): none / electric / gas and its values. */
   powertrain?: { kind: 'none' | 'electric' | 'gas'; fields: Record<string, FieldJson> };
   brakes?: {
@@ -159,7 +166,8 @@ export interface ProjectFile {
   /** Tests (chains of segments). */
   tests?: unknown[];
   /** Held dimensions (points named per corner, e.g. FL_UCA_Fwd). */
-  dimensions: { root: CornerId; a: string; b: string; measure: string; value: number; travel: number | null }[];
+  /** Format 58 (round 9, K4): role (find / watch; absent = held), key (on the Key dimensions page), lo / hi (Find). */
+  dimensions: { root: CornerId; a: string; b: string; measure: string; value: number; travel: number | null; role?: 'find' | 'watch'; key?: boolean; lo?: number; hi?: number }[];
   presetId?: string;
   /** A model-and-tests file: its tests' last results (scores only; savedResults.ts), by test id. */
   results?: Record<string, SavedResult>;
@@ -252,7 +260,9 @@ export function serializeProject(d: DesignState, name: string, include: { tests:
     ...(d.useCase ? { useCase: d.useCase } : {}),
     aero: { on: d.aero.on, fields: mapFields(AERO_KEYS, d.aero), file: d.aero.file ? JSON.parse(JSON.stringify(d.aero.file)) as AeroModel : null },
     powertrain: { kind: d.powertrain.kind, fields: mapFields(PT_KEYS, d.powertrain) },
-    rideHeight: { on: d.rideHeight.on, front: { ...d.rideHeight.front }, rear: { ...d.rideHeight.rear } },
+    rideHeight: { on: d.rideHeight.on, front: { ...d.rideHeight.front }, rear: { ...d.rideHeight.rear }, offset: { ...d.rideHeight.offset } },
+    frameLinks: Object.fromEntries(Object.entries(d.frameLinks).filter(([, l]) => l).map(([k, l]) => [k, { kind: l!.kind, offset: { ...l!.offset } }])),
+    keyDims: [...d.keyDims],
     brakes: { on: d.brakes.on, ...(d.brakes.tc ? { tc: true } : {}), dualMc: d.brakes.dualMc, useBias: d.brakes.useBias, fields: mapFields(BRAKE_KEYS, d.brakes), fade: { on: d.brakes.fade, fields: mapFields(FADE_KEYS, d.brakes) },
       more: { drumF: d.brakes.drumF, drumR: d.brakes.drumR, detail: d.brakes.detail, allowDiscF: d.brakes.allowDiscF, allowDiscR: d.brakes.allowDiscR, fields: mapFields(BRAKE_MORE_KEYS, d.brakes) } },
     tow: { on: d.tow.on, fields: mapFields(TOW_KEYS, d.tow) },
@@ -261,6 +271,8 @@ export function serializeProject(d: DesignState, name: string, include: { tests:
     dimensions: d.dimensions.map((x) => ({
       root: x.root, a: cornerParam(x.root, POINT_NAMES[x.a]), b: cornerParam(x.root, POINT_NAMES[x.b]),
       measure: x.measure, value: x.value, travel: x.travel,
+      ...(x.role ? { role: x.role } : {}), ...(x.key ? { key: true } : {}),
+      ...(x.lo !== undefined && x.hi !== undefined ? { lo: x.lo, hi: x.hi } : {}),
     })),
     presetId: d.presetId,
     ...(include.tests && include.results && Object.keys(include.results).length ? { results: include.results } : {}),
@@ -444,6 +456,15 @@ const MIGRATIONS: Record<number, (f: Json) => Json> = {
   51: (f) => ({ ...f, formatVersion: 52 }),
   // 52 → 53: driving styles (each test's, Auto: by its pass rules) and brake-based traction control (off).
   52: (f) => ({ ...f, formatVersion: 53 }),
+  // 53 → 54: a pass rule can be ignored for now (round 8, J5) — older files have none ignored.
+  53: (f) => ({ ...f, formatVersion: 54 }),
+  // 54 → 55: the ride height is the frame bottom's (round 9, K1), not the chassis reference's: a set one is
+  // converted after reading (importProject), so no car moves; the frame offset (new) is 0.
+  54: (f) => ({ ...f, formatVersion: 55 }),
+  // 55 → 56: key dimensions (round 9, K2) — upper frame width links (none) and dimension ranges (none).
+  55: (f) => ({ ...f, formatVersion: 56 }),
+  56: (f) => ({ ...f, formatVersion: 57 }),
+  57: (f) => ({ ...f, formatVersion: 58 }),
   39: (f) => ({ ...f, formatVersion: 40, ...(isObj(f.vehicle) && isObj(f.vehicle.fields) ? { vehicle: { ...f.vehicle, fields: { ...f.vehicle.fields, rollingResistance: { text: '0', value: 0 } } } } : {}) }),
   // 34 → 35: aero side force, roll sensitivity and balance shift off.
   34: (f) => ({ ...f, formatVersion: 35, ...(isObj(f.aero) && isObj(f.aero.fields) ? { aero: { ...f.aero, fields: { ...f.aero.fields, CsA: { text: '0', value: 0 }, sideCp: { text: '900', value: 900 }, rollSensF: { text: '0', value: 0 }, rollSensR: { text: '0', value: 0 }, yawBalance: { text: '0', value: 0 } } } } : {}) }),
@@ -460,6 +481,7 @@ function readChecks(raw: Json): CheckProfile {
       severity: CHECK_META[id].fixed ? out[id].severity : sev,
       ...(typeof c.threshold === 'number' ? { threshold: id === 'pathError' ? Math.round(laneShare(c.threshold) * 100) : c.threshold } : out[id].threshold !== undefined ? { threshold: out[id].threshold } : {}),
       ...(typeof c.threshold2 === 'number' ? { threshold2: c.threshold2 } : out[id].threshold2 !== undefined ? { threshold2: out[id].threshold2 } : {}),
+      ...(c.ignore === true && !CHECK_META[id].fixed ? { ignore: true } : {}),
     };
   }
   return out;
@@ -584,7 +606,13 @@ function readDimensions(raw: unknown, warnings: string[]): HeldDimension[] {
       warnings.push(`held dimension ${String(r.a)} → ${String(r.b)}: not understood, dropped`);
       continue;
     }
-    out.push({ id: newDimId(), root, a, b, measure: r.measure as HeldDimension['measure'], value: r.value, travel: typeof r.travel === 'number' ? r.travel : null });
+    // Format 58: measured key dimensions (older files: every one held, none on the page).
+    const role = r.role === 'find' || r.role === 'watch' ? r.role : undefined;
+    const range = typeof r.lo === 'number' && typeof r.hi === 'number' && Number.isFinite(r.lo) && Number.isFinite(r.hi) ? { lo: r.lo, hi: r.hi } : null;
+    out.push({
+      id: newDimId(), root, a, b, measure: r.measure as HeldDimension['measure'], value: r.value, travel: typeof r.travel === 'number' ? r.travel : null,
+      ...(role === 'find' && !range ? { role: 'watch' as const } : role ? { role } : {}), ...(r.key === true ? { key: true } : {}), ...(range ? range : {}),
+    });
   }
   return out;
 }
@@ -616,6 +644,8 @@ function readVehicleOptimizer(raw: unknown, warnings: string[]): VehicleOptimize
     const [root, pk, ax] = k.split('.');
     // (Round 5: the adjustments' keys too — `FL.scalar.staticCamber` …; they were dropped on reading.)
     if ((CORNER_IDS as string[]).includes(root!) && pk === 'scalar') return ['staticCamber', 'staticToe', 'tirePressure', 'rideHeight'].includes(ax!);
+    // (Round 9, K2: key dimensions — `FL.dim.frameLower` …)
+    if ((CORNER_IDS as string[]).includes(root!) && pk === 'dim') return (KEY_DIMS as readonly string[]).includes(ax!);
     return (CORNER_IDS as string[]).includes(root!) && (POINT_KEYS as readonly string[]).includes(pk!) && AXIS_KEYS.includes(ax!);
   };
   const { ranges, goals } = readRangesGoals(raw, d.goals, valid, rf);
@@ -966,8 +996,21 @@ export function importProject(data: unknown): ImportResult {
     rideHeight: (() => {
       const r = isObj(f.rideHeight) ? f.rideHeight : {};
       const num = (x: unknown, dflt: number) => (isObj(x) && typeof x.value === 'number' && Number.isFinite(x.value) ? { text: typeof x.text === 'string' ? x.text : String(x.value), value: x.value } : { text: String(dflt), value: dflt });
-      return { on: r.on === true, front: num(r.front, 100), rear: num(r.rear, 100) };
+      return { on: r.on === true, front: num(r.front, 100), rear: num(r.rear, 100), offset: num(r.offset, 0) };
     })(),
+    // Upper frame width links came with format 56: older files have none, quietly.
+    frameLinks: Object.fromEntries(Object.entries(isObj(f.frameLinks) ? f.frameLinks : {})
+      .filter(([k, l]) => (CORNER_IDS as string[]).includes(k) && isObj(l) && (l.kind === 'same' || l.kind === 'offset'))
+      .map(([k, l]) => {
+        const o = (l as Json).offset;
+        const offset = isObj(o) && typeof o.value === 'number' && Number.isFinite(o.value) ? { text: typeof o.text === 'string' ? o.text : String(o.value), value: o.value } : { text: '0', value: 0 };
+        return [k, { kind: (l as Json).kind as 'same' | 'offset', offset }];
+      })),
+    // Added key dimensions came with format 57: older files list none (Known / Find ones still show as added).
+    keyDims: (Array.isArray(f.keyDims) ? f.keyDims : []).filter((k): k is string => typeof k === 'string' && (() => {
+      const [root, mid, d] = k.split('.');
+      return (CORNER_IDS as string[]).includes(root!) && mid === 'dim' && (KEY_DIMS as readonly string[]).includes(d ?? '');
+    })()),
     // The powertrain came with format 45: older files have none (only the tires limit the drive), quietly.
     powertrain: (() => {
       const a = isObj(f.powertrain) ? f.powertrain : {};
@@ -1006,5 +1049,15 @@ export function importProject(data: unknown): ImportResult {
     tests: readTests(f.tests, warnings),
   };
   Object.assign(design, corners[rootOf(activeCorner, links)]);
+  // Before format 55 a set ride height was the chassis reference's (y = 0) above the ground: the same car is at
+  // that plus the frame bottom's height in the chassis frame (round 9, K1).
+  if (original < 55 && design.rideHeight.on) {
+    const rail = designFrameRail(design, 0);
+    if (rail) {
+      const conv = (fd: Field, y: number) => { const v = Math.round((fd.value + y) * 10) / 10; return { text: String(v), value: v }; };
+      design.rideHeight = { ...design.rideHeight, front: conv(design.rideHeight.front, rail.front.y), rear: conv(design.rideHeight.rear, rail.rear.y) };
+      warnings.push(`Ride height is now measured to the frame bottom (the lowest frame mount): ${design.rideHeight.front.value} mm front, ${design.rideHeight.rear.value} mm rear — the car sits where it did.`);
+    }
+  }
   return { design, name: typeof f.name === 'string' && f.name ? f.name : 'Imported layout', warnings, results: readResults(f.results) };
 }

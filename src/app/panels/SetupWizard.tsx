@@ -20,7 +20,7 @@ import { angleInput,
   type SetupStep, type CornerDesign, type TireAxle, type Field,
 } from '../store';
 import { importTireFile } from '../tireActions';
-import { switchWorkspace } from '../viewport/SafeHtml';
+import { goToPointTable } from './Hardpoints';
 import { openOptimizeSettings } from '../optimizeMenuStore';
 import { axleRoots, wizardKeys } from '../locks';
 import { ValueInput } from './ValueInput';
@@ -422,7 +422,7 @@ const PointsStep: StepView = ({ apply }) => (
     </p>
     <p className="hint">Tip: <b>Measure</b> (M) and the <b>Set dimension</b> panel help check lengths and angles against the car. Until then the sample layout&apos;s points are used.</p>
     <div className="jm-row">
-      <button className="wide-btn" onClick={() => { useWizard.setState({ open: false }); switchWorkspace('corner'); useApp.getState().set('leftTab', 'table'); }}>Open the point table (Corner → Inputs)</button>
+      <button className="wide-btn" onClick={() => { useWizard.setState({ open: false }); goToPointTable(); }}>Open the point table (Corner → Inputs)</button>
     </div>
     <div className="jm-row"><button className="wide-btn primary" onClick={() => apply(() => {})}>My points are entered: next</button></div>
   </>
@@ -613,7 +613,7 @@ const GripStep: StepView = ({ apply }) => {
       <p>Now: front {tireFile ? <b>{tireFile.name}</b> : 'the generic model'}, rear {rear}.</p>
       <ul className="small-text">
         <li><b>A .tir file</b> (a fitted Magic Formula model of your tire, from the tire maker, a sim or published data): Import .tir.</li>
-        <li><b>Your own measurements</b> (slip angle, load, forces…): fit a model in the Optimize menu (top bar) → Tire grip model → <i>Fit a tire model to measured data</i>.</li>
+        <li><b>Your own measurements</b> (slip angle, load, forces…): fit a model in Vehicle → Inputs → Tire grip model → <i>Fit a tire model to measured data</i>.</li>
         <li><b>Neither yet:</b> use an estimate (the generic model) and come back later.</li>
       </ul>
       <div className="jm-row">

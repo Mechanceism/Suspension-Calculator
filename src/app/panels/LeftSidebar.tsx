@@ -1,4 +1,4 @@
-import { useApp } from '../store';
+import { useApp, isHeld } from '../store';
 import type { Model } from '../useModel';
 import { Inspector } from './Inspector';
 import { Hardpoints } from './Hardpoints';
@@ -8,19 +8,18 @@ import { SteeringPanel } from './SteeringPanel';
 import { CornerSetup } from './VehiclePanels';
 import { Section } from './FieldRows';
 import { LocksPanel } from './LocksPanel';
-import { OptimizePanel } from './OptimizePanel';
+import { CornerFreeValues } from './OptimizePanel';
 
 const TABS = [
   { id: 'inspector', label: 'Inspector' },
   { id: 'table', label: 'Inputs' },
   { id: 'locks', label: 'Locks' },
-  { id: 'optimize', label: 'Optimize' },
 ] as const;
 
 export function LeftSidebar({ model }: { model: Model }) {
   const tab = useApp((s) => s.leftTab);
   const set = useApp((s) => s.set);
-  const nLocks = useApp((s) => Object.keys(s.locks).length + s.dimensions.length);
+  const nLocks = useApp((s) => Object.keys(s.locks).length + s.dimensions.filter(isHeld).length);
   return (
     <>
       <div className="corner-bar">
@@ -37,8 +36,7 @@ export function LeftSidebar({ model }: { model: Model }) {
       </nav>
       <div className="tab-body">
         {tab === 'inspector' && <Inspector model={model} />}
-        {tab === 'locks' && <LocksPanel />}
-        {tab === 'optimize' && <OptimizePanel />}
+        {tab === 'locks' && <><LocksPanel /><CornerFreeValues /></>}
         {tab === 'table' && (
           <>
             <Hardpoints />

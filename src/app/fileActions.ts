@@ -1,12 +1,12 @@
 /**
- * File menu actions: New, Save, Save as, Recents, and Export / Import in three parts: model and tests,
+ * File menu actions: New from car profile (New…: startChoice.ts), Save, Save as, Recents, and Export / Import in three parts: model and tests,
  * model only, tests only. Plus settings export / import (preferences, not the project).
  * Unsaved changes are tracked per part (model, tests) since the last save or export of that part.
  */
 import { useMemo } from 'react';
 import { CAR_PROFILES, carProfileDesign } from './carProfiles';
 import { useShallow } from 'zustand/react/shallow';
-import { useApp, defaultDesign, pickDesign } from './store';
+import { useApp, pickDesign } from './store';
 import { serializeProject, importProject, modelSnapshot, testsSnapshot, serializeTests, importTests, addedTests } from './project';
 import { saveLayout, getLayout, touchLayout } from './library';
 import { resetHistory } from './history';
@@ -49,7 +49,10 @@ export function useDirty(): boolean {
 }
 
 const partsText = (d: { model: boolean; tests: boolean }) => [d.model && 'the model', d.tests && 'the tests'].filter(Boolean).join(' and ');
-function confirmDiscard(dirty: boolean | { model: boolean; tests: boolean }, what: { model: boolean; tests: boolean } = { model: true, tests: true }): boolean {
+/** Unsaved changes: anything, or per part. */
+export type Dirty = boolean | { model: boolean; tests: boolean };
+/** Ask before unsaved changes (in the parts `what` replaces) are lost; true = go ahead. */
+export function confirmDiscard(dirty: Dirty, what: { model: boolean; tests: boolean } = { model: true, tests: true }): boolean {
   const d = typeof dirty === 'boolean' ? { model: dirty, tests: dirty } : dirty;
   const lose = { model: d.model && what.model, tests: d.tests && what.tests };
   if (!lose.model && !lose.tests) return true;
@@ -57,14 +60,6 @@ function confirmDiscard(dirty: boolean | { model: boolean; tests: boolean }, wha
 }
 
 const currentSnapshots = () => { const d = pickDesign(useApp.getState()); return { model: modelSnapshot(d), tests: testsSnapshot(d) }; };
-
-export function newLayout(dirty: boolean | { model: boolean; tests: boolean }): void {
-  if (!confirmDiscard(dirty)) return;
-  const d = defaultDesign();
-  useApp.getState().applyDesign(d, null, modelSnapshot(d), testsSnapshot(d));
-  resetHistory();
-  useApp.getState().notify('New layout (default sample C).');
-}
 
 /** File → New from car profile: a whole-car starting point (carProfiles.ts). */
 export function newFromProfile(id: string, dirty: boolean | { model: boolean; tests: boolean }): void {

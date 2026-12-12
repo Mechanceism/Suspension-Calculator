@@ -26,6 +26,8 @@ import { SolidAxle, axleCharacteristics, type SolidAxleGeometry, type AxleState,
 import { TwistBeam } from '../suspension/twistBeam';
 import type { BrakeThermal } from '../vehicle/brakeThermal';
 import { lineThrough } from '../math/geom';
+import { frameRail, frameBottomY, type FrameRail } from '../vehicle/frame';
+import { keyDimOf, framePointsOf } from './keyDims';
 import {
   CORNER_IDS, isFront, isLeft, placement, poseFns, solveVehicle, staticCornerLoads, designGroundY, brakeOnChassis,
   type AxleShared, type BrakeMount, type CornerId, type DriveMount, type VehicleCorner, type VehicleResult, type ChassisPose, type DiffType, type VehicleInput, type DamperSpec,
@@ -163,11 +165,13 @@ export interface VehicleProblem {
   /** Motor / engine through one gear (round 4, F5): limits the drive at each speed. Omit = none (only the tires limit it). */
   powertrain?: Powertrain;
   /**
-   * Static ride height (round 4, F21), mm: the chassis reference's height above the ground at the front / rear
-   * axle at rest. The spring preload is fitted so the car rests there (the suspension at some travel). Omit = at
-   * the design position.
+   * Static ride height (round 4, F21; round 9, K1: of the frame bottom), mm: the frame bottom's height above the
+   * ground at the front / rear axle at rest (frame.ts: the axle's lowest frame mount less `frameOffset`). The
+   * spring preload is fitted so the car rests there (the suspension at some travel). Omit = at the design position.
    */
   rideHeight?: { front?: number; rear?: number };
+  /** Round 9, K1: how far the frame reaches below its lowest mount, mm (0 = the mounts are its bottom). */
+  frameOffset?: number;
   mass: number;
   /** CG: x (+ left), height above ground, z (from the front axle, + forward). */
   cg: { x: number; height: number; z: number };
@@ -195,6 +199,11 @@ export interface VehicleProblem {
   bounds?: Bound[];
   variables: VehicleVariable[];
   holds?: VehicleHold[];
+  /**
+   * Round 9, K4: dimensions kept within a range (a measured key dimension set to Find): nothing inside it, a stiff
+   * wall outside (as the corner problem's ranges). They don't move points on their own.
+   */
+  ranges?: { root: CornerId; hold: Hold; lo: number; hi: number }[];
   /** Contact-patch pressure model (contact-area goal). */
   grip?: GripModel;
   /** Tire grip model (Magic Formula): grip, slip and pass / fail. */
@@ -269,25 +278,40 @@ export function problemAt(p: VehicleProblem, x: number[]): VehicleProblem {
       q = { ...q, designs: { ...q.designs, [v.root]: { ...d, model: { ...d.model, conditions: { ...d.model.conditions, setPressure: val } } } } };
     } else if (v.point === 'rideHeight') {
       q = { ...q, rideHeight: { ...q.rideHeight, [isFront(v.root) ? 'front' : 'rear']: val } };
+    } else if (v.point === 'dim:wheelbase' && val > 0) {
+      // Round 9, K2: the CG stays at the same share of the wheelbase (the weight split doesn't change).
+      q = { ...q, wheelbase: val, cg: { ...q.cg, z: p.wheelbase > 0 ? (q.cg.z * val) / p.wheelbase : q.cg.z } };
+    } else if (v.point === 'dim:groundClearance' && v.ref) {
+      // The lower axle's ride height, the rake kept.
+      const m = Math.min(v.ref.front, v.ref.rear);
+      q = { ...q, rideHeight: { front: val + v.ref.front - m, rear: val + v.ref.rear - m } };
     }
   });
   return q;
 }
 
 /** A variable's value in the problem as it is (points, camber / toe from the geometry; pressure, ride height). */
-export function vehicleVariableValue(p: VehicleProblem, v: VehicleVariable, designRide?: number): number {
+export function vehicleVariableValue(p: VehicleProblem, v: VehicleVariable, designRide?: { front: number; rear: number }): number {
   if (v.point === 'tirePressure') { const m = p.designs[v.root]?.model; return m && m.kind === 'gas' ? m.conditions.setPressure : NaN; }
-  if (v.point === 'rideHeight') return (isFront(v.root) ? p.rideHeight?.front : p.rideHeight?.rear) ?? designRide ?? NaN;
+  if (v.point === 'rideHeight') return (isFront(v.root) ? p.rideHeight?.front ?? designRide?.front : p.rideHeight?.rear ?? designRide?.rear) ?? NaN;
+  if (v.point === 'dim:wheelbase') return p.wheelbase;
+  if (v.point === 'dim:groundClearance') return v.ref ? Math.min(v.ref.front, v.ref.rear) : NaN;
   return variableValue(p.designs[v.root]!.geometry, v);
 }
 
-/** The design ride height (mm: the car at its design position, −ground Y) — what a ride-height variable starts from when none is set. */
-export function designRideHeight(p: VehicleProblem): number {
+/**
+ * The design ride height per axle (mm: the frame bottom above the ground with the car at its design position,
+ * −ground Y + the frame bottom's Y) — what a ride-height variable starts from when none is set.
+ */
+export function designRideHeight(p: VehicleProblem): { front: number; rear: number } {
   const geoms = Object.fromEntries(Object.entries(p.designs).map(([r, d]) => [r, d!.geometry])) as Partial<Record<CornerId, DoubleWishboneGeometry>>;
   const asm = assembleVehicle({ ...p, rideHeight: undefined }, geoms);
-  return asm ? -asm.groundY : NaN;
+  if (!asm) return { front: NaN, rear: NaN };
+  return { front: -asm.groundY + frameBottomY(asm.frame, 'front'), rear: -asm.groundY + frameBottomY(asm.frame, 'rear') };
 }
 
+/** Each design's geometry at x (the point, camber / toe and dimension variables applied). */
+export const geometriesAt = (p: VehicleProblem, x: number[]) => geometriesFor(p, x);
 const geometriesFor = (p: VehicleProblem, x: number[]) => {
   const out: Partial<Record<CornerId, DoubleWishboneGeometry>> = {};
   for (const root of Object.keys(p.designs) as CornerId[]) {
@@ -305,6 +329,8 @@ export interface AssembledVehicle {
   chars: Record<CornerId, Characteristics>;
   built: Map<CornerId, DoubleWishbone>;
   designState: Map<CornerId, ReturnType<DoubleWishbone['design']>>;
+  /** Round 9, K1: the frame's bottom rail (vehicle frame, design position); null when no frame mount is known. */
+  frame: FrameRail | null;
 }
 
 /** A solid-axle wheel's characteristics in its corner's frame (right wheel mirrored), for the rest of the car. */
@@ -388,7 +414,8 @@ export function assembleVehicle(p: VehicleProblem, geometries: Partial<Record<Co
     const ds = designState.get(p.roots[id])!;
     return { contactY: ds.points.contact.y, profile: d.profile, model: d.model, staticLoad: loads[id], tilt: ds.spinAxis.y };
   }));
-  const restTravel = (id: CornerId) => staticTravelFor(groundY, isFront(id) ? p.rideHeight?.front : p.rideHeight?.rear, p.droop, p.bump).travel;
+  const frame = frameRail(p, geometries);
+  const restTravel = (id: CornerId) => staticTravelFor(groundY, isFront(id) ? p.rideHeight?.front : p.rideHeight?.rear, p.droop, p.bump, frameBottomY(frame, isFront(id) ? 'front' : 'rear')).travel;
   const tables = new Map<string, CornerTable>();
   const corners: VehicleCorner[] = [];
   for (const id of CORNER_IDS) {
@@ -427,16 +454,17 @@ export function assembleVehicle(p: VehicleProblem, geometries: Partial<Record<Co
       ...(d.damping ? { damper: d.damping } : {}),
     });
   }
-  return { corners, groundY, cg: vec3(p.cg.x, groundY + p.cg.height, p.cg.z), chars, built, designState };
+  return { corners, groundY, cg: vec3(p.cg.x, groundY + p.cg.height, p.cg.z), chars, built, designState, frame };
 }
 
 /**
- * The suspension's travel at rest (mm, + bump) for a set ride height (the chassis reference above the ground at
- * that axle): the design ride height is −groundY, so the car sits (design − target) into its travel; kept
- * 2 mm inside the droop / bump limits (`clamped` says so). No target: 0 (the design position).
+ * The suspension's travel at rest (mm, + bump) for a set ride height (the frame bottom above the ground at that
+ * axle; `frameY` the frame bottom's height in the chassis frame, 0 = the chassis reference): the design ride
+ * height is −groundY + frameY, so the car sits (design − target) into its travel; kept 2 mm inside the droop /
+ * bump limits (`clamped` says so). No target: 0 (the design position).
  */
-export function staticTravelFor(groundY: number, target: number | undefined, droop: number, bump: number): { travel: number; clamped: boolean; design: number } {
-  const design = -groundY;
+export function staticTravelFor(groundY: number, target: number | undefined, droop: number, bump: number, frameY = 0): { travel: number; clamped: boolean; design: number } {
+  const design = -groundY + frameY;
   if (target === undefined || !Number.isFinite(target)) return { travel: 0, clamped: false, design };
   const want = design - target;
   const lo = -Math.abs(droop) + 2, hi = Math.abs(bump) - 2;
@@ -843,6 +871,10 @@ export function vehicleObjective(p: VehicleProblem) {
       for (const v of vehicleResiduals(goal, p, e, refs.get(goal.kind))) r.push(w * v);
     }
     for (const { h, v0 } of holds) r.push((holdValue(geoms[h.root]!, h) - v0) / 1e-3);
+    for (const { root, hold, lo: l, hi: hgh } of p.ranges ?? []) {
+      const v = holdValue(geoms[root]!, hold);
+      r.push(Number.isFinite(v) ? Math.max(0, Math.min(l, hgh) - v, v - Math.max(l, hgh)) / 1e-2 : 0);
+    }
     x.forEach((v, i) => r.push((keep * (v - x0[i]!)) / 10));
     r.push(...packagingResiduals(p, geoms, e));
     // F28: the characteristic bounds (a wall past each).
@@ -941,26 +973,31 @@ export function packagingResiduals(p: VehicleProblem, geoms: Partial<Record<Corn
   const out: number[] = [];
   const seen = new Set<string>();
   for (const v of p.variables) {
-    const key = `${v.root}.${v.point}`;
-    if (seen.has(key) || v.point === 'wheelCenter') continue;
-    seen.add(key);
-    const g = geoms[v.root]!;
-    const pt = variablePoint(g, v.point);
-    if (!pt) continue;
-    const d = p.designs[v.root]!;
-    const c = g.wheel.center;
-    const a = g.wheel.spinAxis;
-    const al = Math.hypot(a.x, a.y, a.z) || 1;
-    const rel = { x: pt.x - c.x, y: pt.y - c.y, z: pt.z - c.z };
-    const axial = (rel.x * a.x + rel.y * a.y + rel.z * a.z) / al;
-    const radial = Math.sqrt(Math.max(0, rel.x ** 2 + rel.y ** 2 + rel.z ** 2 - axial ** 2));
-    const inAxial = d.profile.width / 2 + 10 - Math.abs(axial);
-    const inRadial = d.profile.radius + 10 - radial;
-    // Ball joints and tie-rod ends live inside the rim: only the tread band (outside the rim) is off limits.
-    const inTread = radial > d.profile.rimRadius;
-    if (inAxial > 0 && inRadial > 0 && inTread) out.push(Math.min(inAxial, inRadial));
-    const groundY = e.chars[v.root]?.contactPoint.y ?? -Infinity;
-    out.push(Math.max(0, groundY + 20 - pt.y));
+    // A dimension variable (K2): the frame points it moves.
+    const dim = keyDimOf(v.point);
+    const ids = dim ? framePointsOf(p.designs[v.root]!.geometry, dim) : [v.point];
+    for (const id of ids) {
+      const key = `${v.root}.${id}`;
+      if (seen.has(key) || id === 'wheelCenter') continue;
+      seen.add(key);
+      const g = geoms[v.root]!;
+      const pt = variablePoint(g, id);
+      if (!pt) continue;
+      const d = p.designs[v.root]!;
+      const c = g.wheel.center;
+      const a = g.wheel.spinAxis;
+      const al = Math.hypot(a.x, a.y, a.z) || 1;
+      const rel = { x: pt.x - c.x, y: pt.y - c.y, z: pt.z - c.z };
+      const axial = (rel.x * a.x + rel.y * a.y + rel.z * a.z) / al;
+      const radial = Math.sqrt(Math.max(0, rel.x ** 2 + rel.y ** 2 + rel.z ** 2 - axial ** 2));
+      const inAxial = d.profile.width / 2 + 10 - Math.abs(axial);
+      const inRadial = d.profile.radius + 10 - radial;
+      // Ball joints and tie-rod ends live inside the rim: only the tread band (outside the rim) is off limits.
+      const inTread = radial > d.profile.rimRadius;
+      if (inAxial > 0 && inRadial > 0 && inTread) out.push(Math.min(inAxial, inRadial));
+      const groundY = e.chars[v.root]?.contactPoint.y ?? -Infinity;
+      out.push(Math.max(0, groundY + 20 - pt.y));
+    }
   }
   return out;
 }

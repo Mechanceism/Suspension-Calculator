@@ -8,12 +8,15 @@ import { brakeCapacity, type BrakeSystem, type BrakeCapacity, type BrakeAxle, ty
 import type { BrakeThermal } from '../core/vehicle/brakeThermal';
 import type { TrailerSpec } from '../core/vehicle/towing';
 import {
-  GOAL_KINDS, GOAL_META, reportCorner, variableValue,
+  GOAL_KINDS, GOAL_META, reportCorner, variableValue, getPoint,
   type CornerProblem, type CornerReport, type HardpointId, type ProgressInfo, type Variable, type Hold,
 } from '../core/optimize/corner';
 import {
   VEHICLE_GOAL_KINDS, VEHICLE_GOAL_META, reportVehicle, vehicleSteps, vehicleBounds, sensitivityPlan, sensitivityResult,
-  type SensitivitySample, type VehicleProblem, type VehicleReport, type VehicleVariable, type VehicleHold, type BoundKind, designRideHeight, vehicleVariableValue } from '../core/optimize/vehicle';
+  type SensitivitySample, type VehicleProblem, type VehicleReport, type VehicleVariable, type VehicleHold, type BoundKind, designRideHeight, vehicleVariableValue, geometriesAt } from '../core/optimize/vehicle';
+import { dimensionMoves, frameGroups, keyDimOf, offeredDims } from '../core/optimize/keyDims';
+import { CAR_DIMS, DIM_LABEL, dimRangeKey, dimState, isMirrored, parseDimRangeKey } from './keyDims';
+import { POINT_LABELS } from './components';
 import type { GripModel } from '../core/tire/grip';
 import type { MFCoeffs, TireGrip } from '../core/tire/magicFormula';
 import type { TirModel } from '../core/tire/tir';
@@ -29,7 +32,7 @@ import { inputPerRev } from '../core/tests/steer';
 import { ratioSpecOf, layoutOf,
   POINT_KEYS, rootOf, toGeometry, toProfile, toForceModel, mergedCorners, vehicleStaticLoads, defaultOptimizerSetup, GRIP_KEYS, MF_KEYS,
   DEFAULT_DAMPER_CURVE, type DamperCurveText, type AppState, type FadeKey, type PointKey, type OptimizerSetup, type SharedDesign, type GripKey, type MFKey, type Field, type DamperKey, type DamperMode,
-  type BrakeKey, type BrakeMoreKey, isVehScalar, type VehScalar, type VehUpdateKey } from './store';
+  type BrakeKey, type BrakeMoreKey, isVehScalar, type VehScalar, type VehUpdateKey, isHeld } from './store';
 import { STATE_KEY } from './anchors';
 import { lockKeys, pointAxisLocked } from './locks';
 import { toSpec } from './heldDimensions';
@@ -72,8 +75,60 @@ export function parseVehScalarKey(key: string): { root: CornerId; name: VehScala
 /** A vehicle optimizer result variable as a store update (a point, or one of the other variables). */
 export const vehUpdateOf = (v: { root?: CornerId; point: HardpointId | string; axis: 0 | 1 | 2 }, value: number): { root: CornerId; key: VehUpdateKey; axis: 0 | 1 | 2; value: number } =>
   ({ root: v.root!, key: isVehScalar(v.point) ? v.point : pointKeyOf(v.point as HardpointId), axis: v.axis, value });
-/** The range key of a vehicle variable. */
-export const vehRangeKeyOf = (u: { root: CornerId; key: VehUpdateKey; axis: 0 | 1 | 2 }) => (isVehScalar(u.key) ? vehScalarKey(u.root, u.key) : vehVarKey(u.root, u.key, u.axis));
+/** The range key of a vehicle update. */
+export const vehRangeKeyOf = (u: { root: CornerId; key: VehUpdateKey; axis: 0 | 1 | 2 }) =>
+  (u.key === 'wheelbase' ? dimRangeKey('FL', 'wheelbase') : isVehScalar(u.key) ? vehScalarKey(u.root, u.key) : vehVarKey(u.root, u.key, u.axis));
+/** The range key of a vehicle optimizer variable (a point's, another variable's, a key dimension's). */
+export function vehVarRangeKey(v: { root?: CornerId; point: HardpointId | string; axis: 0 | 1 | 2 }): string {
+  const d = keyDimOf(v.point);
+  return d ? dimRangeKey(v.root ?? 'FL', d) : vehRangeKeyOf(vehUpdateOf(v, 0));
+}
+const XYZ = ['X', 'Y', 'Z'] as const;
+const SCALAR_NAME: Record<VehScalar, string> = { staticCamber: 'static camber', staticToe: 'static toe', tirePressure: 'tire pressure', rideHeight: 'ride height' };
+/** A vehicle optimizer variable in words: `FL Upper arm, front pivot X`, `front ride height`, `FL Frame width, lower`, `Wheelbase`. */
+export function vehVarLabel(v: { root?: CornerId; point: HardpointId | string; axis: 0 | 1 | 2 }): string {
+  const d = keyDimOf(v.point);
+  if (d) return CAR_DIMS.includes(d) ? DIM_LABEL[d] : `${v.root} ${DIM_LABEL[d]}`;
+  if (isVehScalar(v.point)) return v.point === 'rideHeight' ? `${v.root === 'FL' ? 'front' : 'rear'} ride height` : `${v.root} ${SCALAR_NAME[v.point]}`;
+  return `${v.root ? `${v.root} ` : ''}${POINT_LABELS[pointKeyOf(v.point as HardpointId)]} ${XYZ[v.axis]}`;
+}
+/** A vehicle variable's unit. */
+export const vehVarUnit = (point: string) =>
+  (point === 'staticCamber' || point === 'staticToe' ? 'angle' : point === 'tirePressure' ? 'pressure' : 'length') as 'angle' | 'pressure' | 'length';
+
+/**
+ * A vehicle optimizer result (each variable at a value) as store updates. Round 9, K2: a key dimension becomes
+ * what it moves — the X of each point it sets (from the geometry at those values, after the points' own
+ * updates), the wheelbase, or both axles' ride heights (ground clearance, the rake kept).
+ */
+export function vehUpdatesOf(p: Pick<VehicleProblem, 'designs' | 'variables'>, vars: VehicleVariable[], values: number[]) {
+  type U = { root: CornerId; key: VehUpdateKey; axis: 0 | 1 | 2; value: number };
+  const out: U[] = [];
+  const dimRoots = new Set<CornerId>();
+  vars.forEach((v, i) => {
+    const d = keyDimOf(v.point), val = values[i]!;
+    if (!d) out.push(vehUpdateOf(v, val));
+    else if (d === 'wheelbase') out.push({ root: 'FL', key: 'wheelbase', axis: 0, value: val });
+    else if (d === 'groundClearance') {
+      if (!v.ref) return;
+      const m = Math.min(v.ref.front, v.ref.rear);
+      out.push({ root: 'FL', key: 'rideHeight', axis: 0, value: val + v.ref.front - m }, { root: 'RL', key: 'rideHeight', axis: 0, value: val + v.ref.rear - m });
+    } else dimRoots.add(v.root);
+  });
+  if (dimRoots.size) {
+    const q = { ...p, variables: vars } as VehicleProblem;
+    const geoms = geometriesAt(q, values);
+    for (const root of dimRoots) {
+      const idx = vars.map((v, i) => (v.root === root ? i : -1)).filter((i) => i >= 0);
+      const moves = dimensionMoves(p.designs[root]!.geometry, idx.map((i) => vars[i]!), idx.map((i) => values[i]!));
+      for (const id of moves.keys()) {
+        const pt = getPoint(geoms[root]!, id);
+        if (pt) out.push({ root, key: pointKeyOf(id), axis: 0, value: pt.x });
+      }
+    }
+  }
+  return out;
+}
 
 /** Vehicle optimizer keys carry the design (root corner): `FL.trInner.y`. */
 export const vehVarKey = (root: CornerId, k: PointKey, axis: 0 | 1 | 2) => `${root}.${varKey(k, axis)}`;
@@ -201,8 +256,8 @@ export const toAxleShared = (a: SharedDesign): AxleShared => ({
   heaveSpring: a.heaveSpring === 'wheelRate' ? { kind: 'wheelRate', rate: a.heaveRate.value } : { kind: 'none' },
 });
 
-const holdsFor = (s: AppState, root: CornerId): Hold[] => {
-  const out: Hold[] = s.dimensions.filter((d) => d.root === root).map((d) => ({ dimension: toSpec(d) }));
+export const holdsFor = (s: AppState, root: CornerId): Hold[] => {
+  const out: Hold[] = s.dimensions.filter((d) => d.root === root && isHeld(d)).map((d) => ({ dimension: toSpec(d) }));
   for (const arm of ['uca', 'lca'] as const) {
     for (const which of ['length', 'inclination', 'planAngle', 'frontViewAngle'] as const) {
       if (s.locks[lockKeys.derived(root, arm, which)]) out.push({ arm, which });
@@ -211,12 +266,19 @@ const holdsFor = (s: AppState, root: CornerId): Hold[] => {
   return out;
 };
 
+/** Round 9, K4: measured key dimensions set to Find — kept within their range (they don't drive points). */
+export const rangesFor = (s: AppState, root: CornerId): { hold: Hold; lo: number; hi: number }[] =>
+  s.dimensions.filter((d) => d.root === root && d.role === 'find' && Number.isFinite(d.lo) && Number.isFinite(d.hi))
+    .map((d) => ({ hold: { dimension: toSpec(d) }, lo: Math.min(d.lo!, d.hi!), hi: Math.max(d.lo!, d.hi!) }));
+
 export interface BuiltProblem<P> {
   problem: P;
   /** Free coordinates skipped because they're locked (or belong to a design that no longer exists). */
   skippedLocked: string[];
   /** Why it can't run yet (no goals, no variables…). */
   blockers: string[];
+  /** Round 9, K2 (vehicle): free values skipped because a key dimension sets them (its points' X, the ride heights). */
+  skippedDims?: string[];
 }
 
 export function buildProblem(s: AppState): BuiltProblem<CornerProblem> {
@@ -261,7 +323,7 @@ export function buildProblem(s: AppState): BuiltProblem<CornerProblem> {
       if (!r) return [];
       const hold: Hold = k === 'tieRod' ? { dimension: { a: 'trInner', b: 'trOuter', measure: 'distance', value: 0, travel: null } } : { arm: k, which: 'length' };
       return [{ hold, lo: r.lo.value, hi: r.hi.value }];
-    }),
+    }).concat(rangesFor(s, root)),
     tire: model ? { profile: toProfile(s.geom), model, staticLoad, rollLoadFactor: o.rollLoadFactor.value, grip: gripModelOf(s.grip), tireGrip: tireGripFor(s, s.activeCorner === 'FL' || s.activeCorner === 'FR' ? 'front' : 'rear'), pressure: tirePressure(model) } : undefined,
     ...(s.settings[s.activeCorner].steered && s.geom.kind !== 'twistBeam' ? { steering: effortSpecOf(s, staticLoad) } : {}),
   };
@@ -351,9 +413,50 @@ export function buildVehicleProblem(s: AppState, over: { caseSource?: string; pl
   }
   const variables: VehicleVariable[] = [];
   const skippedLocked: string[] = [];
+  // Round 9, K2: the key dimensions (keyDims.ts). A Find one is a variable; a Known, Find or linked frame width
+  // sets its frame points' X (and Find track the wheel center's), so their own X variables are skipped.
+  const skippedDims: string[] = [];
+  const setBy = new Set<string>();
+  const usedDims = new Set<string>();
+  const range = (key: string) => { const r = o.ranges[key]; if (r) usedDims.add(key); return r; };
+  for (const root of roots) {
+    const g = designs[root]!.geometry;
+    const mirror = isMirrored(s.links, root);
+    const groups = frameGroups(g);
+    const link = s.frameLinks[root];
+    const offsetKey = dimRangeKey(root, 'frameOffset');
+    const offsetFree = link?.kind === 'offset' && !!o.ranges[offsetKey];
+    for (const d of offeredDims(g)) {
+      if (d === 'frameOffset') continue;
+      const st = dimState(s, root, d);
+      if (st === 'unsure') continue;
+      const grp = d === 'frameLower' ? groups.lower : d === 'frameUpper' ? groups.upper : null;
+      if (grp) for (const id of grp.points) setBy.add(`${root}.${id}`);
+      if (st === 'linked') {
+        const r = offsetFree ? range(offsetKey) : null;
+        if (r) variables.push({ root, point: 'dim:frameOffset', axis: 0, lo: r.lo.value, hi: r.hi.value, mirror });
+        continue;
+      }
+      if (st !== 'find') continue;
+      const r = range(dimRangeKey(root, d))!;
+      if (d === 'track') setBy.add(`${root}.wheelCenter`);
+      const linkTo = d === 'frameLower' && link && !offsetFree ? { link: link.kind === 'same' ? 0 : link.offset.value } : {};
+      variables.push({ root, point: `dim:${d}`, axis: 0, lo: r.lo.value, hi: r.hi.value, mirror, ...linkTo });
+    }
+  }
+  const fl = rootOf('FL', s.links);
+  const carDim = (d: 'wheelbase' | 'groundClearance') => (roots.includes(fl) ? dimState(s, fl, d) : 'unsure');
+  const wb = carDim('wheelbase') === 'find' ? range(dimRangeKey(fl, 'wheelbase')) : null;
+  if (wb) variables.push({ root: 'FL', point: 'dim:wheelbase', axis: 0, lo: wb.lo.value, hi: wb.hi.value });
+  const gcState = carDim('groundClearance');
+  const gc = gcState === 'find' ? range(dimRangeKey(fl, 'groundClearance')) : null;
+  const clearance: VehicleVariable | null = gc ? { root: 'FL', point: 'dim:groundClearance', axis: 0, lo: gc.lo.value, hi: gc.hi.value } : null;
+  if (clearance) variables.push(clearance);
   for (const [key, r] of Object.entries(o.ranges)) {
+    if (parseDimRangeKey(key)) { if (!usedDims.has(key)) skippedLocked.push(key); continue; }
     // Round 5: a design's static camber / toe / tire pressure, an axle's ride height.
     const sv = parseVehScalarKey(key);
+    if (sv?.name === 'rideHeight' && gcState !== 'unsure') { skippedDims.push(key); continue; }
     if (sv) {
       const d = all[sv.root];
       const lock = sv.name === 'tirePressure' ? lockKeys.field(sv.root, 'tire', 'pressure') : sv.name === 'rideHeight' ? null : lockKeys.field(sv.root, 'scalar', sv.name);
@@ -364,10 +467,12 @@ export function buildVehicleProblem(s: AppState, over: { caseSource?: string; pl
     }
     const v = parseVehVarKey(key);
     if (!v) continue;
+    if (v.axis === 0 && setBy.has(`${v.root}.${STATE_KEY[v.k]}`)) { skippedDims.push(key); continue; }
     if (!roots.includes(v.root) || pointAxisLocked(s.locks, v.root, v.k, v.axis, all[v.root].geom.damperArm, all[v.root].geom.kind, layoutOf(all[v.root].geom), all[v.root].geom.steerMechanism, all[v.root].geom.steeredAxle)) { skippedLocked.push(key); continue; }
     variables.push({ root: v.root, point: STATE_KEY[v.k] as HardpointId, axis: v.axis, lo: r.lo.value, hi: r.hi.value });
   }
   const holds: VehicleHold[] = roots.flatMap((root) => holdsFor(s, root).map((h) => ({ ...h, root })));
+  const keptRanges = roots.flatMap((root) => rangesFor(s, root).map((r) => ({ ...r, root })));
   const goals = VEHICLE_GOAL_KINDS.filter((k) => o.goals[k].on).map((k) => ({ kind: k, target: o.goals[k].target.value, weight: o.goals[k].weight.value }));
   // F28: the characteristic bounds that are on.
   const bounds = Object.entries(o.bounds ?? {}).filter(([, b]) => b.on).map(([k, b]) => ({ kind: k as BoundKind, min: Math.min(b.min.value, b.max.value), max: Math.max(b.min.value, b.max.value) }));
@@ -408,9 +513,17 @@ export function buildVehicleProblem(s: AppState, over: { caseSource?: string; pl
     },
     states: o.caseSource && (o.caseSource === 'all' || s.tests.some((x) => x.id === o.caseSource))
       ? statesForTests(s.tests, o.caseSource, { wheelbase: v.wheelbase.value, halfTrack: Math.abs(toGeometry(all[rootOf('FL', s.links)].geom).wheel.center.x) }, over.plans) : undefined,
-    goals, variables, holds, aero: aeroOf(s), ...(powertrainOf(s) ? { powertrain: powertrainOf(s) } : {}),
-    ...(s.rideHeight?.on ? { rideHeight: { front: s.rideHeight.front.value, rear: s.rideHeight.rear.value } } : {}), grip: gripModelOf(s.grip), tireGrip: tireGripFor(s, 'front'), ...(s.tireFileRear ? { tireGripRear: tireGripFor(s, 'rear') } : {}), keepClose: Math.max(0, o.keepClose.value), starts: o.starts ?? 1,
+    goals, variables, holds, ...(keptRanges.length ? { ranges: keptRanges } : {}), aero: aeroOf(s), ...(powertrainOf(s) ? { powertrain: powertrainOf(s) } : {}),
+    ...(s.rideHeight?.on ? { rideHeight: { front: s.rideHeight.front.value, rear: s.rideHeight.rear.value } } : {}), frameOffset: s.rideHeight?.offset?.value ?? 0, grip: gripModelOf(s.grip), tireGrip: tireGripFor(s, 'front'), ...(s.tireFileRear ? { tireGripRear: tireGripFor(s, 'rear') } : {}), keepClose: Math.max(0, o.keepClose.value), starts: o.starts ?? 1,
   };
+  // Ground clearance moves both axles' ride heights from where they are (set, or the design position).
+  if (clearance) {
+    const rh = problem.rideHeight;
+    const dr = rh?.front !== undefined && rh?.rear !== undefined ? null : designRideHeight(problem);
+    const ref = { front: rh?.front ?? dr!.front, rear: rh?.rear ?? dr!.rear };
+    if (Number.isFinite(ref.front) && Number.isFinite(ref.rear)) clearance.ref = ref;
+    else { variables.splice(variables.indexOf(clearance), 1); skippedLocked.push(dimRangeKey(fl, 'groundClearance')); }
+  }
   const blockers: string[] = [];
   if (!goals.length) blockers.push('Turn on at least one goal.');
   if (!variables.length) blockers.push(skippedLocked.length ? 'Every free coordinate is locked.' : 'Add at least one free coordinate.');
@@ -420,7 +533,7 @@ export function buildVehicleProblem(s: AppState, over: { caseSource?: string; pl
   if (!problem.states?.length && !anyCase && goals.some((g) => !['geometry', 'limit'].includes(VEHICLE_GOAL_META[g.kind].uses))) {
     blockers.push('Turn on at least one load case (cornering, braking, accelerating or braking in a turn).');
   }
-  return { problem, skippedLocked, blockers };
+  return { problem, skippedLocked, blockers, skippedDims };
 }
 
 export type RunResult<R> = R & { status: string; iterations: number; cost0: number; cost: number };

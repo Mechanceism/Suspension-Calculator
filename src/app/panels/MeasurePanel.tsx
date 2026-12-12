@@ -15,10 +15,10 @@ import { characteristics } from '../../core/suspension/characteristics';
 import { vec3, type Vec3 } from '../../core/math/vec3';
 import { withDistance, withDelta, withViewAngle, type Mover } from '../../core/math/dimension';
 import { measureValue, isAngleMeasure, type DimMeasure } from '../../core/suspension/dimensions';
-import { layoutOf, useApp, rootOf, toGeometry, type AnchorId, type PointKey, type EditableGeometry, type HeldDimension } from '../store';
+import { layoutOf, useApp, rootOf, toGeometry, isHeld, type AnchorId, type PointKey, type EditableGeometry, type HeldDimension } from '../store';
 import { anchorLabel, anchorPosition, STATE_KEY } from '../anchors';
 import { pointAxisLocked } from '../locks';
-import { permanentAllowed, resolveActive, holdLabel, MEASURE_LABELS } from '../heldDimensions';
+import { permanentAllowed, resolveActive, holdLabel, keyDimSpan, MEASURE_LABELS } from '../heldDimensions';
 import type { Current } from '../useModel';
 import { ValueInput } from './ValueInput';
 import { derivedField } from './FieldRows';
@@ -63,6 +63,11 @@ const ROWS: { m: DimMeasure; label: string; hint?: string }[] = [
 
 type Mode = 'once' | 'hold' | 'permanent';
 
+const fmtRange = (d: { lo?: number; hi?: number; measure: DimMeasure }) => {
+  const f = (x: number) => (Math.round(x * 10) / 10).toString();
+  return `${f(Math.min(d.lo!, d.hi!))}–${f(Math.max(d.lo!, d.hi!))}${isAngleMeasure(d.measure) ? '°' : ' mm'}`;
+};
+
 export function MeasurePanel({ cur }: { cur: Current | null }) {
   const measure = useApp((s) => s.measure);
   const locks = useApp((s) => s.locks);
@@ -74,6 +79,7 @@ export function MeasurePanel({ cur }: { cur: Current | null }) {
   const setPointsAxis = useApp((s) => s.setPointsAxis);
   const holdDimension = useApp((s) => s.holdDimension);
   const removeDimension = useApp((s) => s.removeDimension);
+  const updateDimension = useApp((s) => s.updateDimension);
   const notify = useApp((s) => s.notify);
   const toggleMeasure = useApp((s) => s.toggleMeasure);
   const lenConv = useConversion('mm');
@@ -93,8 +99,17 @@ export function MeasurePanel({ cur }: { cur: Current | null }) {
   const movingId = mover === 'a' ? ia : mover === 'b' ? ib : null;
   const bothPoints = isPoint(ia) && isPoint(ib);
   const heldTravel: number | null = mode === 'permanent' ? null : useTravel ? t : 0;
-  const findHeld = (m: DimMeasure) => (bothPoints ? dims.find((d) => d.root === root && d.measure === m
+  /** This pair's entry for measure m: held (Known), or a measured key dimension to Find / Not sure (round 9, K4). */
+  const findDim = (m: DimMeasure) => (bothPoints ? dims.find((d) => d.root === root && d.measure === m
     && ((d.a === ia && d.b === ib) || (d.a === ib && d.b === ia))) : undefined);
+  /** ☆ → a key dimension (Find it for me, ±10 mm / ±2° around now); ★ → off the Key dimensions page. */
+  const toggleKey = (m: DimMeasure, v: number) => {
+    const d = findDim(m);
+    if (d?.key) { if (isHeld(d)) updateDimension(d.id, { key: undefined }); else removeDimension(d.id); return; }
+    if (d) { updateDimension(d.id, { key: true }); return; }
+    const span = keyDimSpan(m);
+    holdDimension({ root, a: ia as PointKey, b: ib as PointKey, measure: m, value: v, travel: useTravel ? t : 0, role: 'find', key: true, lo: v - span, hi: v + span });
+  };
   const permanentFor = (m: DimMeasure) => (bothPoints ? permanentAllowed(ia as PointKey, ib as PointKey, m, geom.damperArm, geom.kind, layoutOf(geom)) : { ok: false, why: 'Needs two joints' });
 
   const close = () => toggleMeasure();
@@ -104,7 +119,7 @@ export function MeasurePanel({ cur }: { cur: Current | null }) {
     if (!movingId || !isPoint(movingId) || !a || !b) return;
     const k = movingId;
     const lockedAxis = ([0, 1, 2] as const).filter((ax) => pointAxisLocked(locks, root, k, ax, geom.damperArm, geom.kind, layoutOf(geom), geom.steerMechanism, geom.steeredAxle));
-    const others = dims.filter((d) => d.root === root);
+    const others = dims.filter((d) => d.root === root && isHeld(d)); // (Find / Not sure ones don't drive points)
     const sharesPoint = others.some((d) => d.a === k || d.b === k);
     if (!useTravel && !sharesPoint) {
       // Static and no other held dimension on this point: exact geometric move.
@@ -197,19 +212,31 @@ export function MeasurePanel({ cur }: { cur: Current | null }) {
               <tbody>
                 {ROWS.map((row) => {
                   const v = measureValue(a, b, row.m);
-                  const held = findHeld(row.m);
+                  const entry = findDim(row.m);
+                  const held = entry && isHeld(entry) ? entry : undefined;
                   const bad = held && violations.includes(held.id);
+                  const outside = entry?.role === 'find' && entry.lo !== undefined && entry.hi !== undefined
+                    && (v < Math.min(entry.lo, entry.hi) - 1e-6 || v > Math.max(entry.lo, entry.hi) + 1e-6);
                   const unit = isAngleMeasure(row.m) ? '°' : 'mm';
                   return (
-                    <tr key={row.m} title={row.hint} className={held ? 'held' : ''}>
+                    <tr key={row.m} title={row.hint} className={held ? 'held' : entry?.role ? `kd-${entry.role}` : ''}>
                       <td>{row.label}</td>
                       <td className="num"><ValueInput field={derivedField(v, 3)} unit={unit} locked={!!held} onCommit={(tx) => onCommit(row.m, tx)} /></td>
                       <td className="unit">{isAngleMeasure(row.m) ? '°' : lenConv.unit}</td>
                       <td>
                         {bothPoints && (held
-                          ? <button className={`lock-btn on${bad ? ' bad' : ''}`} title={`Held ${holdLabel(held.travel)}${bad ? ' — not met!' : ''}. Click to release.`} onClick={() => removeDimension(held.id)}>🔒</button>
+                          ? <button className={`lock-btn on${bad ? ' bad' : ''}`} title={`Held ${holdLabel(held.travel)}${bad ? ' — not met!' : ''}. Click to release.${held.key ? ' (It stays on the Key dimensions page as Not sure.)' : ''}`}
+                              onClick={() => (held.key ? updateDimension(held.id, { role: 'watch' }) : removeDimension(held.id))}>🔒</button>
                           : <button className="lock-btn" title={`Hold the current value (${mode === 'permanent' ? 'permanent' : holdLabel(useTravel ? t : 0)})`}
                               onClick={() => { if (mode === 'permanent' && !permanentFor(row.m).ok) { notify(permanentFor(row.m).why, 'warn'); return; } holdDimension({ root, a: ia as PointKey, b: ib as PointKey, measure: row.m, value: v, travel: mode === 'permanent' ? null : useTravel ? t : 0 }); }}>🔓</button>)}
+                      </td>
+                      <td>
+                        {bothPoints && (
+                          <button className={`lock-btn key-btn${entry?.key ? ' on' : ''}${outside ? ' bad' : ''}`}
+                            title={!entry?.key ? 'Add as key dimension (Find it for me, kept within ±' + keyDimSpan(row.m) + (isAngleMeasure(row.m) ? '°' : ' mm') + ' of now; set it on the Key dimensions page)'
+                              : `Key dimension: ${entry.role === 'find' ? `Find it for me, kept within ${fmtRange(entry)}${outside ? ' — now outside!' : ''}` : entry.role === 'watch' ? 'Not sure' : 'Known (held)'}. Click to take it off the Key dimensions page.`}
+                            onClick={() => toggleKey(row.m, v)}>{entry?.key ? '★' : '☆'}</button>
+                        )}
                       </td>
                     </tr>
                   );
@@ -222,6 +249,7 @@ export function MeasurePanel({ cur }: { cur: Current | null }) {
               Type a value and press Enter: <b>{anchorLabel(movingId!)}</b> moves, the other stays.
               {mode !== 'once' && ' The value is then held (🔒) and kept when you edit other points.'}
               {' '}🔓 holds the current value. Held dimensions are listed in the Locks tab.
+              {bothPoints && ' ☆ adds it as a key dimension (Vehicle → Key dimensions).'}
             </p>
           )}
         </>

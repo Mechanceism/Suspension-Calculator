@@ -578,9 +578,11 @@ export interface AppState extends DesignState {
   steer: Record<SteerKey, Field>;
 
   selection: Selection;
-  leftTab: 'inspector' | 'browser' | 'table' | 'locks' | 'optimize';
+  leftTab: 'inspector' | 'browser' | 'table' | 'locks';
   /** Vehicle workspace sidebar tab. */
-  vehicleTab: 'inputs' | 'locks' | 'optimize';
+  vehicleTab: 'keydims' | 'inputs' | 'locks';
+  /** Round 9, K3: the key dimension drawn in the Vehicle view (its range key; null: none). */
+  keyDimShown: string | null;
   /** Road under the Vehicle view: grade (%, + uphill), bank (deg, + left side lower), bumps per wheel (mm). */
   roadGrade: number;
   /** Tests workspace: the test being edited, and the selected result state (segment, sample). */
@@ -641,6 +643,8 @@ export interface AppState extends DesignState {
   setSharedField(axle: Axle, key: SharedFieldKey, text: string): void;
   setDropLink(axle: Axle, axis: 0 | 1 | 2, text: string): void;
   setVehicleField(key: VehicleKey, text: string): void;
+  /** Set coordinates of any design's points (one step; e.g. a key dimension's value or link). */
+  setDesignPoints(root: CornerId, updates: { key: PointKey; axis: 0 | 1 | 2; value: number }[]): void;
   toggleLock(key: string): void;
   /** Lock or unlock several keys at once (e.g. all three coordinates of a point). */
   setLocks(keys: string[], locked: boolean): void;
@@ -695,6 +699,8 @@ export interface AppState extends DesignState {
   /** Hold a dimension (replaces one with the same points and measure). */
   holdDimension(d: Omit<HeldDimension, 'id'>): void;
   removeDimension(id: string): void;
+  /** Round 9, K4: change a measured dimension (its role, range, value or whether it's a key dimension). */
+  updateDimension(id: string, patch: Partial<Omit<HeldDimension, 'id'>>): void;
   /** Held dimensions that couldn't be met after the last edit (ids). */
   dimViolations: string[];
   /** Geometry before the last applied optimization (for Undo), with the corner it belongs to. */
@@ -1281,8 +1287,22 @@ export interface DesignState {
   aero: AeroSettings;
   /** Motor / engine through one gear (none = only the tires limit the drive). */
   powertrain: PowertrainSettings;
-  /** Static ride height front / rear (mm, the chassis reference above the ground at each axle); off = at the design position. */
-  rideHeight: { on: boolean; front: Field; rear: Field };
+  /**
+   * Static ride height front / rear (mm, the frame bottom above the ground at each axle — round 9, K1); off = at the
+   * design position. `offset`: how far the frame reaches below its lowest mount (mm; 0 = the mounts are its bottom).
+   */
+  rideHeight: { on: boolean; front: Field; rear: Field; offset: Field };
+  /**
+   * Round 9, K2: each design's upper frame width linked to its lower (keyDims.ts): the same, or an offset from it
+   * (mm, upper − lower; per corner, or left-to-right when the design is mirrored). Absent = not linked.
+   */
+  frameLinks: Partial<Record<CornerId, { kind: 'same' | 'offset'; offset: Field }>>;
+  /**
+   * Round 9, K3: the key dimensions added on the Key dimensions page (their range keys, `FL.dim.track`), so a Not
+   * sure one stays listed. A Known or Find one counts as added anyway; its value and state live in the locks and
+   * the free ranges, not here.
+   */
+  keyDims: string[];
   /** Brake hydraulics (off = the brakes are always strong enough). */
   brakes: BrakeSettings;
   /** Shimmy / death wobble inputs. */
@@ -1307,7 +1327,19 @@ export interface HeldDimension {
   /** mm or degrees. */
   value: number;
   travel: number | null;
+  /**
+   * Round 9, K4: a measured key dimension's state. Absent = held (Known: the enforcer keeps `value`). 'find' = kept
+   * within lo–hi by the optimizers (it doesn't drive points); 'watch' = Not sure (only shown).
+   */
+  role?: 'find' | 'watch';
+  /** Round 9, K4: listed on the Key dimensions page. */
+  key?: boolean;
+  /** The Find range (mm or degrees). */
+  lo?: number;
+  hi?: number;
 }
+/** Held (Known) — the ones the enforcer keeps and the optimizers hold exactly. */
+export const isHeld = (d: Pick<HeldDimension, 'role'>) => !d.role;
 
 /** The working (active corner) fields as a CornerDesign. */
 export const workingDesign = (s: CornerDesign): CornerDesign => ({
@@ -1318,11 +1350,12 @@ export const workingDesign = (s: CornerDesign): CornerDesign => ({
 /** All corner designs with the working fields written back into the active corner's root. */
 /** What a vehicle-optimizer update writes: a point, or (round 5) a design's static camber / toe / tire pressure, an axle's ride height. */
 export type VehScalar = 'staticCamber' | 'staticToe' | 'tirePressure' | 'rideHeight';
-export type VehUpdateKey = PointKey | VehScalar;
+/** (Round 9, K2: 'wheelbase' — the wheelbase, the CG kept at its share of it.) */
+export type VehUpdateKey = PointKey | VehScalar | 'wheelbase';
 export const VEH_SCALARS: readonly VehScalar[] = ['staticCamber', 'staticToe', 'tirePressure', 'rideHeight'];
 export const isVehScalar = (k: string): k is VehScalar => (VEH_SCALARS as readonly string[]).includes(k);
 /** The vehicle optimizer's undo: each design's geometry and tire fields before, and the ride height. */
-export type VehOptUndo = { geoms: Partial<Record<CornerId, EditableGeometry>>; tires: Partial<Record<CornerId, Record<TireKey, Field>>>; rideHeight: DesignState['rideHeight'] };
+export type VehOptUndo = { geoms: Partial<Record<CornerId, EditableGeometry>>; tires: Partial<Record<CornerId, Record<TireKey, Field>>>; rideHeight: DesignState['rideHeight']; vehicle?: Record<VehicleKey, Field> };
 
 export function mergedCorners(s: DesignState): Record<CornerId, CornerDesign> {
   return { ...s.corners, [rootOf(s.activeCorner, s.links)]: workingDesign(s) };
@@ -1354,7 +1387,7 @@ export const pickDesign = (s: DesignState): DesignState => ({
   droop: s.droop, bump: s.bump, driver: s.driver,
   corners: s.corners, links: s.links, settings: s.settings, activeCorner: s.activeCorner,
   vehicle: s.vehicle, autoPreload: s.autoPreload, cornerLoadMode: s.cornerLoadMode, shared: s.shared, locks: s.locks, wizardLocks: s.wizardLocks, useCase: s.useCase,
-  optimizer: s.optimizer, vehicleOptimizer: s.vehicleOptimizer, grip: s.grip, tireGrip: s.tireGrip, tireFile: s.tireFile, tireFileRear: s.tireFileRear, setupStatus: s.setupStatus, aero: s.aero, powertrain: s.powertrain, rideHeight: s.rideHeight, brakes: s.brakes, shimmy: s.shimmy, tow: s.tow, dimensions: s.dimensions, tests: s.tests,
+  optimizer: s.optimizer, vehicleOptimizer: s.vehicleOptimizer, grip: s.grip, tireGrip: s.tireGrip, tireFile: s.tireFile, tireFileRear: s.tireFileRear, setupStatus: s.setupStatus, aero: s.aero, powertrain: s.powertrain, rideHeight: s.rideHeight, frameLinks: s.frameLinks, keyDims: s.keyDims, brakes: s.brakes, shimmy: s.shimmy, tow: s.tow, dimensions: s.dimensions, tests: s.tests,
 });
 
 /** The default layout (File → New). */
@@ -1441,7 +1474,9 @@ export function defaultDesign(presetId = 'C'): DesignState {
     setupStatus: {},
     aero: defaultAero(),
     powertrain: defaultPowertrain(),
-    rideHeight: { on: false, front: field(100), rear: field(100) },
+    rideHeight: { on: false, front: field(100), rear: field(100), offset: field(0) },
+    frameLinks: {},
+    keyDims: [],
     brakes: defaultBrakes(),
     shimmy: defaultShimmy(),
     tow: defaultTow(),
@@ -1559,6 +1594,21 @@ export const useApp = create<AppState>((set, get) => ({
       }
     }
     set({ links, corners, locks, wizardLocks, optimizer, dimensions, ...corners[rootOf(s.activeCorner, links)] });
+  },
+  setDesignPoints: (root, updates) => {
+    if (!updates.length) return;
+    const s = get();
+    const isActive = root === rootOf(s.activeCorner, s.links);
+    const g0 = isActive ? s.geom : mergedCorners(s)[root].geom;
+    const points = { ...g0.points };
+    for (const u of updates) {
+      const triple = [...points[u.key]] as [Field, Field, Field];
+      triple[u.axis] = field(Number(u.value.toFixed(2)));
+      points[u.key] = triple;
+    }
+    const g1 = { ...g0, points };
+    if (isActive) set({ geom: g1, presetId: 'custom' });
+    else set({ corners: { ...s.corners, [root]: { ...s.corners[root], geom: g1 } }, presetId: 'custom' });
   },
   toggleLock: (key) => {
     const locks = { ...get().locks };
@@ -1713,10 +1763,22 @@ export const useApp = create<AppState>((set, get) => ({
   vehOptUndo: null,
   dimViolations: [],
   holdDimension: (d) => {
-    const rest = get().dimensions.filter((x) => !(x.root === d.root && x.measure === d.measure
-      && ((x.a === d.a && x.b === d.b) || (x.a === d.b && x.b === d.a))));
-    set({ dimensions: [...rest, { ...d, id: newDimId() }] });
+    const same = (x: HeldDimension) => x.root === d.root && x.measure === d.measure && ((x.a === d.a && x.b === d.b) || (x.a === d.b && x.b === d.a));
+    const old = get().dimensions.find(same);
+    const rest = get().dimensions.filter((x) => !same(x));
+    // (Holding a measured key dimension keeps it on the Key dimensions page, now Known.)
+    set({ dimensions: [...rest, { ...d, id: newDimId(), ...(old?.key && d.key === undefined ? { key: true } : {}) }] });
   },
+  updateDimension: (id, patch) => set({
+    dimensions: get().dimensions.map((d) => {
+      if (d.id !== id) return d;
+      const next: HeldDimension = { ...d, ...patch };
+      for (const k of ['role', 'key', 'lo', 'hi'] as const) if (next[k] === undefined) delete next[k];
+      return next;
+    }),
+    // (A Find / Not sure one is never a violation; the enforcer re-checks held ones.)
+    dimViolations: patch.role ? get().dimViolations.filter((v) => v !== id) : get().dimViolations,
+  }),
   removeDimension: (id) => set({ dimensions: get().dimensions.filter((d) => d.id !== id), dimViolations: get().dimViolations.filter((v) => v !== id) }),
   applyRateValues: (updates) => {
     const s = get();
@@ -1749,10 +1811,10 @@ export const useApp = create<AppState>((set, get) => ({
     const s = get();
     const merged = mergedCorners(s);
     const activeRoot = rootOf(s.activeCorner, s.links);
-    const before: VehOptUndo = { geoms: {}, tires: {}, rideHeight: s.rideHeight };
+    const before: VehOptUndo = { geoms: {}, tires: {}, rideHeight: s.rideHeight, vehicle: s.vehicle };
     const corners = { ...s.corners };
     let working = s.geom, tire = s.tire, rideHeight = s.rideHeight;
-    const roots = new Set(updates.filter((u) => u.key !== 'rideHeight').map((u) => u.root));
+    const roots = new Set(updates.filter((u) => u.key !== 'rideHeight' && u.key !== 'wheelbase').map((u) => u.root));
     for (const root of roots) {
       const isActive = root === activeRoot;
       const g0 = isActive ? s.geom : merged[root].geom;
@@ -1765,7 +1827,7 @@ export const useApp = create<AppState>((set, get) => ({
       for (const u of updates.filter((x) => x.root === root)) {
         if (u.key === 'staticCamber' || u.key === 'staticToe') scalars[u.key] = field(Number(u.value.toFixed(3)), 'angle');
         else if (u.key === 'tirePressure') t1 = { ...t1, pressure: field(Number(u.value.toFixed(2)), 'pressure') };
-        else if (u.key !== 'rideHeight') {
+        else if (u.key !== 'rideHeight' && u.key !== 'wheelbase') {
           const triple = [...points[u.key]] as [Field, Field, Field];
           triple[u.axis] = field(Number(u.value.toFixed(2)));
           points[u.key] = triple;
@@ -1779,7 +1841,15 @@ export const useApp = create<AppState>((set, get) => ({
       const axle = isFront(u.root) ? 'front' : 'rear';
       rideHeight = { ...rideHeight, on: true, [axle]: field(Number(u.value.toFixed(1))) };
     }
-    set({ corners, geom: working, tire, rideHeight, presetId: 'custom', vehOptUndo: before });
+    // K2: the wheelbase, the CG at the same share of it.
+    let vehicle = s.vehicle;
+    for (const u of updates.filter((x) => x.key === 'wheelbase')) {
+      const wb = Number(u.value.toFixed(1));
+      if (!(wb > 0)) continue;
+      const share = vehicle.wheelbase.value > 0 ? wb / vehicle.wheelbase.value : 1;
+      vehicle = { ...vehicle, wheelbase: field(wb), cgZ: field(Number((vehicle.cgZ.value * share).toFixed(1))) };
+    }
+    set({ corners, geom: working, tire, rideHeight, vehicle, presetId: 'custom', vehOptUndo: before });
   },
   undoVehicleOptimized: () => {
     const s = get();
@@ -1794,7 +1864,7 @@ export const useApp = create<AppState>((set, get) => ({
       if (root === activeRoot) { working = snap.geoms[root]!; if (t) tire = t; }
       else corners[root] = { ...merged[root], geom: snap.geoms[root]!, ...(t ? { tire: t } : {}) };
     }
-    set({ corners, geom: working, tire, rideHeight: snap.rideHeight, presetId: 'custom', vehOptUndo: null });
+    set({ corners, geom: working, tire, rideHeight: snap.rideHeight, ...(snap.vehicle ? { vehicle: snap.vehicle } : {}), presetId: 'custom', vehOptUndo: null });
   },
   setCornerSetting: (id, key, value) => {
     const s = get();
@@ -1837,6 +1907,7 @@ export const useApp = create<AppState>((set, get) => ({
   selection: null,
   leftTab: 'inspector',
   vehicleTab: 'inputs',
+  keyDimShown: null,
   roadGrade: 0,
   activeTestId: null,
   testView: null,

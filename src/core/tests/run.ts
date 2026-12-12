@@ -10,6 +10,7 @@ import { CORNER_IDS, type CornerId, type ChassisPose, type CornerStatus, type Gr
 import { segmentStates, segmentLatG, roadEffective, topSpeed, G, type RoadState, type SegmentSpec, type CarDims, gradeAlong, vertCurvature } from './segments';
 import { planDuration, planSpeeds, SHAPE_LABEL, LAUNCH_SPEED, type PlanCar, type PlanShape, type SegmentPlan } from './plan';
 import { wheelHeights } from './road';
+import { frameClearance, groundPlane, railPlace } from '../vehicle/frame';
 import { steerForTurn, type SteerNeed } from './steer';
 import { rideOn, joinRide, type RideMeasures, type RideEnd } from './ride';
 import { classifyState, fadeFindings, pedalFindings, worstSeverity, PROFILES, type CheckProfile, type Finding, type Severity } from './checks';
@@ -165,8 +166,15 @@ export function stateFacts(p: VehicleProblem, asm: AssembledVehicle, st: RoadSta
     weight: p.mass * G * st.gravityScale, brakeForce: p.mass * G * st.brakingG,
     requiredG: Math.hypot(st.lateralG, along) / Math.max(st.gravityScale, 1e-6),
     availableG: availableG(p, asm), steer,
+    ...(asm.frame && result?.converged ? { frame: frameFacts(asm, result.pose, groundPlane(asm.groundY, st.groundOffset, p.wheelbase, Math.abs(asm.chars.FL.contactPoint.x))) } : {}),
     ...(p.trailer ? { hitch: { load: result?.hitch ? -result.hitch.force.y : NaN, limit: p.trailer.tongueLimit ?? 0, share: p.trailer.tongueShare } } : {}),
   };
+}
+
+/** The frame's clearance to the ground (round 9, K1) at a pose, with the ground's height at a point of the car's plan. */
+export function frameFacts(asm: AssembledVehicle, pose: ChassisPose, groundAt: (x: number, z: number) => number): { clearance: number; where: string } {
+  const c = frameClearance(asm.frame!, pose, groundAt);
+  return { clearance: c.clearance, where: `${railPlace(c.share)} (${c.side})` };
 }
 
 /** Most the tires can give with the car at rest on level ground, g (cached per assembled car). */

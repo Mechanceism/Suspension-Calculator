@@ -20,6 +20,7 @@ import { STATE_KEY } from '../anchors';
 import { VehicleMoveGizmo, AxisGizmo } from './JointGizmo';
 import { SafeHtml as Html } from './SafeHtml';
 import { pointAxisLocked } from '../locks';
+import { DIM_LABEL, dimValueNow, framePointKeys, isMirrored, parseDimRangeKey } from '../keyDims';
 import type { VehicleModel, VehicleCornerView, AckermannAxle } from '../useVehicle';
 import { CameraRig, DevProjectBridge, ViewButtons, useMiddleDoubleClick, type FocusTarget } from './Viewport';
 import { FadeRoot } from './viewFade';
@@ -265,6 +266,7 @@ export function VehicleScene({ model, arrows, ground = true }: { model: VehicleM
       {vis.arb && <AntiRollBars model={model} />}
       {measureMode && <VehicleMeasurePicks model={model} />}
       <VehicleMeasure model={model} />
+      <KeyDimOverlay model={model} />
       {vis.cg && model.sprungCgWorld && <Joint p={model.sprungCgWorld} color="#ffffff" r={16} />}
       {vis.cg && model.unsprungCgWorld && <Joint p={model.unsprungCgWorld} color="#9aa4b2" r={12} />}
       {vis.cg && model.totalCgWorld && <Joint p={model.totalCgWorld} color="#ffd166" r={14} />}
@@ -517,6 +519,57 @@ function VehicleMeasure({ model }: { model: VehicleModel }) {
           <div>ΔX {disp.format(d.x, 'mm', 1)} · ΔY {disp.format(d.y, 'mm', 1)} · ΔZ {disp.format(d.z, 'mm', 1)}</div>
           <div className="muted">{anchorName(m[0]!)} → {anchorName(m[1]!)}</div>
         </div>
+      </Html>
+    </group>
+  );
+}
+
+/**
+ * Round 9, K3: the key dimension picked on the Key dimensions page (Show in 3D) drawn on the car — between the
+ * frame pivots' means (frame widths), the wheel centers (track), the contact patches (wheelbase), or from the
+ * ground up to the frame bottom at the lower axle (ground clearance); a design used on one side only from the
+ * car's centerline.
+ */
+function KeyDimOverlay({ model }: { model: VehicleModel }) {
+  const key = useApp((s) => (s.vehicleTab === 'keydims' ? s.keyDimShown : null)); // (only while the page is open)
+  useApp((s) => s.geom); useApp((s) => s.corners); useApp((s) => s.links);
+  const disp = useDisplay();
+  if (!key) return null;
+  const s = useApp.getState();
+  const it = parseDimRangeKey(key);
+  if (!it) return null;
+  const { root, dim: d } = it;
+  const left = (['FL', 'FR', 'RL', 'RR'] as const).find((c) => rootOf(c, s.links) === root) ?? root;
+  const other = ({ FL: 'FR', FR: 'FL', RL: 'RR', RR: 'RL' } as const)[left];
+  const mirror = isMirrored(s.links, root);
+  const meanOf = (c: CornerId, keys: string[]) => {
+    const p = keys.map((k) => vehicleAnchor(model, `${c}.${k}`)).filter((q): q is Vec3 => !!q);
+    return p.length ? scale(p.reduce((a, q) => add(a, q), vec3(0, 0, 0)), 1 / p.length) : null;
+  };
+  let a: Vec3 | null = null, b: Vec3 | null = null;
+  if (d === 'wheelbase') { a = vehicleAnchor(model, 'FL.contact'); b = vehicleAnchor(model, 'RL.contact'); }
+  else if (d === 'groundClearance') {
+    const r = model.rideHeight;
+    if (!Number.isFinite(r.front) || !Number.isFinite(r.rear)) return null;
+    const front = r.front <= r.rear;
+    const z = front ? 0 : -model.wheelbase;
+    a = vec3(0, model.groundY, z); b = vec3(0, model.groundY + (front ? r.front : r.rear), z);
+  } else {
+    const keys = d === 'track' ? ['wheelCenter'] : framePointKeys(s, root, d);
+    a = meanOf(left, keys); b = meanOf(other, keys);
+    if (a && b && !mirror) { const mid = scale(add(a, b), 0.5); b = a; a = mid; }
+  }
+  if (!a || !b) return null;
+  const value = d === 'groundClearance' ? Math.min(model.rideHeight.front, model.rideHeight.rear) : dimValueNow(s, root, d);
+  const mid = scale(add(a, b), 0.5);
+  const color = '#4cc38a';
+  return (
+    <group>
+      <Seg a={a} b={b} color={color} width={3} />
+      <Joint p={a} color={color} r={10} />
+      <Joint p={b} color={color} r={10} />
+      <Html position={[mid.x, mid.y, mid.z]} style={{ pointerEvents: 'none' }}>
+        <div className="measure-label kd-3d-label"><b>{DIM_LABEL[d]}</b> {disp.format(value, 'mm', 1)}</div>
       </Html>
     </group>
   );

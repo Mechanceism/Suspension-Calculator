@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import { useApp } from '../store';
 import { listLayouts, removeLayout, hasLayout, type LibraryEntry } from '../library';
-import { useDirtyParts, newLayout, newFromProfile, save, saveAs, openLayout, exportParts, importParts, exportSettings, importSettings, usePendingImport, setAfterSave, download, type Part } from '../fileActions';
+import { useDirtyParts, newFromProfile, save, saveAs, openLayout, exportParts, importParts, exportSettings, importSettings, usePendingImport, setAfterSave, download, type Part } from '../fileActions';
 import { exportSettingsFile } from '../settingsFile';
 import { importTireFile } from '../tireActions';
 import { openWizard } from './SetupWizard';
+import { openStartChoice } from '../startChoice';
 import { CAR_PROFILES } from '../carProfiles';
 import { importAeroFile } from './AeroPanel';
 import { Local, Val } from './UnitText';
@@ -52,7 +53,7 @@ export function FileMenu() {
       </span>
       {open && (
         <div className="menu" role="menu">
-          <button role="menuitem" onClick={run(() => newLayout(parts))}>New (default layout)</button>
+          <button role="menuitem" onClick={run(() => openStartChoice())} title="Start a project: design a car (Key dimensions), model your car (setup wizard) or explore a car profile">New…</button>
           <div className="menu-sub" onMouseEnter={() => setProfilesOpen(true)} onMouseLeave={() => setProfilesOpen(false)}>
             <button role="menuitem" aria-haspopup="menu" onClick={() => setProfilesOpen(!profilesOpen)} title="A whole car to start from: every corner's type and points, springs, dampers, tires and the vehicle inputs">New from car profile<span className="menu-arrow">▸</span></button>
             {profilesOpen && (
@@ -95,7 +96,7 @@ export function FileMenu() {
           <button role="menuitem" onClick={run(() => pickImport('all'))} title="Replace the model and the tests">Model and tests</button>
           <button role="menuitem" onClick={run(() => pickImport('model'))} title="Replace the model, keep the current tests">Model only</button>
           <button role="menuitem" onClick={run(() => pickImport('tests'))} title="Add tests from a tests or project file to the current ones, or replace them">Tests only</button>
-          <button role="menuitem" onClick={run(() => tireInput.current?.click())} title="Use a fitted Magic Formula tire model (.tir file) for all four tires. Front and rear can differ: Optimize menu → Tire grip model">Tire (.tir)</button>
+          <button role="menuitem" onClick={run(() => tireInput.current?.click())} title="Use a fitted Magic Formula tire model (.tir file) for all four tires. Front and rear can differ: Vehicle → Inputs → Tire grip model">Tire (.tir)</button>
           <button role="menuitem" onClick={run(() => aeroInput.current?.click())} title="Aerodynamic characteristics: constant coefficients or a ride-height map (JSON or CSV, e.g. from a CFD tool)">Aero data</button>
           <div className="menu-sep" />
           <div className="menu-head">Snapshots (to compare){snapshots ? <span className="muted"> · {snapshots} this session</span> : null}</div>

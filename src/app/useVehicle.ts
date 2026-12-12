@@ -11,7 +11,8 @@ import {
   toGeometry, toProfile, toForceModel, mergedCorners, rootOf, vehicleStaticLoads,
   type CornerDesign, type DesignState,
 } from './store';
-import { DoubleWishbone, type CornerState } from '../core/suspension/doubleWishbone';
+import { DoubleWishbone, type CornerState, type DoubleWishboneGeometry } from '../core/suspension/doubleWishbone';
+import { frameRail, frameBottomY, frameClearance, lowestPart, railPlace } from '../core/vehicle/frame';
 import { characteristics, type Characteristics } from '../core/suspension/characteristics';
 import { fitFreeLength } from '../core/suspension/spring';
 import { contactPatch, type ContactPatch, type TireProfile } from '../core/tire/geometry';
@@ -67,7 +68,13 @@ export interface VehicleModel {
   groundY: number;
   /** Roll centers in world coordinates (x, y) and height above ground. */
   rollCenters: { front: { x: number; y: number; h: number } | null; rear: { x: number; y: number; h: number } | null };
+  /** The frame bottom above the ground at each axle (round 9, K1: the static ride height's measure), mm. */
   rideHeight: { front: number; rear: number };
+  /**
+   * Ground clearance now (round 9, K1), mm: the lowest of the frame (its bottom rail) and the suspension's low parts
+   * (the wheel-side points keep their design height above the ground as the car settles), and which it is.
+   */
+  groundClearance: { value: number; what: string } | null;
   transfer: { front: AxleTransfer; rear: AxleTransfer; lltdFront: number };
   /** Roll stiffness per axle from this cornering state, N·m/deg (NaN without cornering), and roll per g. */
   rollStiffness: { front: number; rear: number };
@@ -196,7 +203,7 @@ export function useVehicle(enabled: boolean): VehicleModel | null {
     const wheelbase = v.wheelbase.value;
     const empty: VehicleModel = {
       error: setup.error, result: null, corners: {}, staticLoads: { FL: 0, FR: 0, RL: 0, RR: 0 }, groundY: 0,
-      rollCenters: { front: null, rear: null }, rideHeight: { front: NaN, rear: NaN },
+      rollCenters: { front: null, rear: null }, rideHeight: { front: NaN, rear: NaN }, groundClearance: null,
       transfer: { front: { total: 0, geometric: 0, elastic: 0 }, rear: { total: 0, geometric: 0, elastic: 0 }, lltdFront: NaN },
       rollStiffness: { front: NaN, rear: NaN }, rollGradient: NaN, ackermannLines: [],
       rolloverG: NaN, sprungCgWorld: null, unsprungCgWorld: null, totalCgWorld: null, wheelbase, accel: { lateral: 0, longitudinal: 0 }, frontLoadGain: NaN, antiDive: NaN, antiLift: NaN, antiSquat: NaN, antiLiftAccel: NaN,
@@ -217,7 +224,12 @@ export function useVehicle(enabled: boolean): VehicleModel | null {
         return { contactY: design.points.contact.y, profile: b.profile, model: b.model, staticLoad: staticLoads[id], tilt: design.spinAxis.y };
       }));
       const rideSet = rideSettings;
-      const restTravel = (id: CornerId) => staticTravelFor(groundY, rideSet?.on ? (isFront(id) ? rideSet.front.value : rideSet.rear.value) : undefined, s.droop, s.bump).travel;
+      // The frame's bottom (round 9, K1): the ride height is its height above the ground.
+      const roots = Object.fromEntries(CORNER_IDS.map((id) => [id, rootOf(id, s.links)])) as Record<CornerId, CornerId>;
+      const geoms = Object.fromEntries(CORNER_IDS.map((id) => [roots[id], setup.built.get(all[roots[id]])!.corner.geometry])) as Partial<Record<CornerId, DoubleWishboneGeometry>>;
+      const frame = frameRail({ roots, wheelbase, frameOffset: rideSet?.offset?.value ?? 0 }, geoms);
+      const low = lowestPart({ roots, wheelbase }, geoms);
+      const restTravel = (id: CornerId) => staticTravelFor(groundY, rideSet?.on ? (isFront(id) ? rideSet.front.value : rideSet.rear.value) : undefined, s.droop, s.bump, frameBottomY(frame, isFront(id) ? 'front' : 'rear')).travel;
       for (const id of CORNER_IDS) {
         const d = all[rootOf(id, s.links)];
         const b = setup.built.get(d)!;
@@ -373,7 +385,12 @@ export function useVehicle(enabled: boolean): VehicleModel | null {
       const rear = axle('RL', 'RR', rollCenters.rear);
       const trackF = res.corners.FL.contact.x - res.corners.FR.contact.x;
       const trackR = res.corners.RL.contact.x - res.corners.RR.contact.x;
-      const ride = (z: number) => P.point(vec3(0, 0, z)).y - groundY;
+      const ride = (axle: 'front' | 'rear') => P.point(vec3(0, frameBottomY(frame, axle), axle === 'front' ? 0 : -wheelbase)).y - groundY;
+      const frameNow = frame ? frameClearance(frame, res.pose, () => groundY) : null;
+      const lowNow = low ? low.y - groundY : Infinity;
+      const groundClearance = frameNow && frameNow.clearance <= lowNow
+        ? { value: frameNow.clearance, what: `frame bottom, ${railPlace(frameNow.share)}` }
+        : low ? { value: lowNow, what: `${low.corner} ${low.name}` } : null;
       // Classic anti-dive / anti-lift from the side-view IC: tan θ · (L / h) · axle brake share.
       // θ from the contact patch (outboard brake) or the wheel center (inboard brake).
       const antiOf = (ids: CornerId[], share: number, sign: number) => {
@@ -402,7 +419,7 @@ export function useVehicle(enabled: boolean): VehicleModel | null {
       return {
         error: res.converged ? (res.notes.length ? res.notes.join(' ') : null) : 'Vehicle solve did not fully converge — check corner travel ranges and loads.',
         result: res, corners: views, staticLoads, groundY, rollCenters,
-        rideHeight: { front: ride(0), rear: ride(-wheelbase) },
+        rideHeight: { front: ride('front'), rear: ride('rear') }, groundClearance,
         transfer: { front, rear, lltdFront: front.total + rear.total !== 0 ? front.total / (front.total + rear.total) : NaN },
         rollStiffness: Math.abs(lateralG) > 0.02
           ? { front: rollStiffness(front.elastic, trackF, (res.pose.roll * 180) / Math.PI), rear: rollStiffness(rear.elastic, trackR, (res.pose.roll * 180) / Math.PI) }

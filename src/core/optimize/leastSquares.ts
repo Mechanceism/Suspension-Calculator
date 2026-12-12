@@ -29,6 +29,16 @@ export interface LsqOptions {
    * points are evaluated in parallel; the result is the same as with one at a time.
    */
   parallel?: number;
+  /**
+   * Central differences (x ± step) for the Jacobian instead of forward ones: twice the evaluations, but no false
+   * slope where the true one is zero (a forward step picks up the curvature, step/2·f''). Default false.
+   */
+  central?: boolean;
+  /**
+   * Damping floor, as a share of the largest diagonal of JᵀJ: λ·(Aᵢᵢ + floor·max A) instead of λ·Aᵢᵢ, so a
+   * variable with almost no slope can still be held back by the damping. Default 0 (pure Marquardt scaling).
+   */
+  dampFloor?: number;
   /** Called after each iteration; return false to stop early. */
   onIteration?: (info: { iteration: number; cost: number; cost0: number; x: number[]; evaluations: number }) => boolean | void;
 }
@@ -113,13 +123,22 @@ export function* lsqSteps(x0: number[], lo: number[], hi: number[], opts: LsqOpt
       return xp[j] !== x[j] ? xp : null;
     });
     const rr = yield* evalMany(retry.filter((v): v is number[] => !!v));
-    let k = 0;
+    // Central differences: the other side too (inside the bounds), where the forward one could be evaluated.
+    const back = opts.central ? x.map((v, j) => {
+      if (!rf[j] || fwd[j]![j]! < v) return null;
+      const xm = x.slice(); xm[j] = clip(v - h, j);
+      return xm[j] !== v ? xm : null;
+    }) : [];
+    const rb = opts.central ? yield* evalMany(back.filter((v): v is number[] => !!v)) : [];
+    let k = 0, kb = 0;
     for (let j = 0; j < n; j++) {
       let xp = fwd[j]!, rp = rf[j]!;
       if (!rp && retry[j]) { xp = retry[j]!; rp = rr[k++]!; }
       if (!rp || rp.length !== m) continue;
-      const d = xp[j]! - x[j]!;
-      for (let i = 0; i < m; i++) J[i]![j] = (rp[i]! - r[i]!) / d;
+      let xm = x, rm = r;
+      if (back[j]) { const rbj = rb[kb++]; if (rbj && rbj.length === m) { xm = back[j]!; rm = rbj; } }
+      const d = xp[j]! - xm[j]!;
+      for (let i = 0; i < m; i++) J[i]![j] = (rp[i]! - rm[i]!) / d;
     }
     // Normal equations: g = Jᵀr, A = JᵀJ.
     const g = new Array<number>(n).fill(0);
@@ -136,6 +155,7 @@ export function* lsqSteps(x0: number[], lo: number[], hi: number[], opts: LsqOpt
     // Active set: on a bound and the descent direction (−g) points outward.
     const free = x.map((v, i) => !((v <= lo[i]! + 1e-12 && g[i]! > 0) || (v >= hi[i]! - 1e-12 && g[i]! < 0)));
     const idx = free.map((fr, i) => (fr ? i : -1)).filter((i) => i >= 0);
+    const floor = opts.dampFloor ? opts.dampFloor * Math.max(...idx.map((i) => A[i]![i]!), 0) : 0;
     if (!idx.length || Math.max(...idx.map((i) => Math.abs(g[i]!))) < 1e-12) { status = 'converged'; break; }
 
     // Damping trials, the same sequence as one at a time (λ ×4 after a rejected step, ×10 when the
@@ -147,7 +167,7 @@ export function* lsqSteps(x0: number[], lo: number[], hi: number[], opts: LsqOpt
       let lam = lambda;
       while (tries < 12 && cands.length < par) {
         tries++;
-        const Ar = idx.map((a) => idx.map((b) => A[a]![b]! + (a === b ? lam * (A[a]![a]! + 1e-9) : 0)));
+        const Ar = idx.map((a) => idx.map((b) => A[a]![b]! + (a === b ? lam * (A[a]![a]! + floor + 1e-9) : 0)));
         const d = solveLinear(Ar, idx.map((a) => -g[a]!));
         if (!d) { lam *= 10; continue; }
         const xn = x.slice();

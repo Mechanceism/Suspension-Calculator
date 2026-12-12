@@ -81,6 +81,8 @@ function ViewStack({ corner, vehicle, active, ghost, course }: {
 import { HelpOverlay } from './panels/HelpOverlay';
 import { BusyIndicator } from './panels/BusyIndicator';
 import { SetupWizard } from './panels/SetupWizard';
+import { StartChoice } from './panels/StartChoice';
+import { openStartChoice, startsWithChoice } from './startChoice';
 import { initHistory, undo, redo, useHistory } from './history';
 import { initHeldDimensions } from './heldDimensions';
 import { save, useDirty } from './fileActions';
@@ -93,6 +95,7 @@ import { useCalm } from './playLoop';
 import { useVehicle } from './useVehicle';
 import { VehicleViewport } from './viewport/VehicleView';
 import { switchWorkspace } from './viewport/SafeHtml';
+import { SettingsSearch } from './panels/SettingsSearch';
 import { VehicleSidebar as VehicleSidebarLive, VehicleResults as VehicleResultsLive, VehicleMotionBar } from './panels/VehiclePanels';
 import { CompareSidebar, CompareResults, WithGhost, useCompareView, pickedRow, ghostFrames } from './panels/ComparePanels';
 import { useSnapshots } from './snapshots';
@@ -147,6 +150,8 @@ export function App() {
     if (s.savedSnapshot === null && s.fileName === null) s.markSaved(null, modelSnapshot(pickDesign(s)), testsSnapshot(s));
     initHistory();
     initHeldDimensions();
+    // Round 9, K5: an untitled start (no ?options in the address) asks what the project is for.
+    if (startsWithChoice(window.location.search, s.fileName)) openStartChoice(true);
   }, []);
   const [help, setHelp] = useState(false);
   const canUndo = useHistory((h) => h.canUndo);
@@ -194,7 +199,8 @@ export function App() {
   const [rightW, setRightW] = useState(320);
 
   return (
-    <div className="app" style={{ gridTemplateColumns: `${leftW}px 5px minmax(200px, 1fr) 5px ${rightW}px` }}>
+    // --left-w: the Optimize menu sits beside the left panel and follows its edge (round 8, J2).
+    <div className="app" style={{ gridTemplateColumns: `${leftW}px 5px minmax(200px, 1fr) 5px ${rightW}px`, ['--left-w' as string]: `${leftW}px` }}>
       <header className="topbar">
         <h1>Suspension Calculator</h1>
         <FileMenu />
@@ -217,10 +223,12 @@ export function App() {
       </header>
       {help && <HelpOverlay onClose={() => setHelp(false)} />}
       <SetupWizard />
+      <StartChoice />
       <Notice />
       {workspace === 'corner' ? (
         <>
           <aside className="left">
+            <SettingsSearch />
             <LeftSidebar model={panelModel} />
           </aside>
           <Splitter area="lsplit" width={leftW} setWidth={setLeftW} sign={1} />
@@ -248,7 +256,7 @@ export function App() {
         </>
       ) : workspace === 'tests' ? (
         <>
-          <aside className="left"><div className="tab-body"><TestsSidebar /></div></aside>
+          <aside className="left"><SettingsSearch /><div className="tab-body"><TestsSidebar /></div></aside>
           <Splitter area="lsplit" width={leftW} setWidth={setLeftW} sign={1} />
           <main className="center">
             <ViewStack corner={model} vehicle={vehicleShown} active={activeView} />
@@ -259,7 +267,7 @@ export function App() {
         </>
       ) : (
         <>
-          <aside className="left"><VehicleSidebar model={panelVehicle} /></aside>
+          <aside className="left"><SettingsSearch /><VehicleSidebar model={panelVehicle} /></aside>
           <Splitter area="lsplit" width={leftW} setWidth={setLeftW} sign={1} />
           <main className="center">
             <ViewStack corner={model} vehicle={vehicleShown} active={activeView} />

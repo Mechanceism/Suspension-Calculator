@@ -14,7 +14,7 @@ import { parseValue, type Quantity } from '../../core/units/units';
 import { CORNER_IDS, type CornerId } from '../../core/vehicle/vehicle';
 import { segmentLongG, segmentLatG, segmentDuration, type PathKind } from '../../core/tests/segments';
 import type { TestRun, StateResult } from '../../core/tests/run';
-import { CHECK_IDS, CHECK_META, PROFILES, cloneProfile, type CheckProfile, type Severity, type BuiltinProfile, type Finding } from '../../core/tests/checks';
+import { CHECK_IDS, CHECK_META, PROFILES, cloneProfile, effectiveChecks, rulesSummary, type CheckProfile, type CheckId, type Severity, type BuiltinProfile, type Finding } from '../../core/tests/checks';
 import { useApp, BRAKE_MORE_META, type Field } from '../store';
 import { SEGMENT_PRESETS, TEST_PRESETS, newSegment, newTestId, planOption, plannedSpeeds, driverSpeedOf, topSpeedOf, segmentSpec, transitionGrades, isOff, OFF, styleOf, STYLE_LABEL, type TestDesign, type TestSegment } from '../tests';
 import { buildVehicleProblem, runTestJob, isCancelled } from '../optimizer';
@@ -36,6 +36,8 @@ import { Local, Val } from './UnitText';
 import { SHAPE_LABEL } from '../../core/tests/plan';
 import { setResultsSource } from '../fileActions';
 import { saveResult, type SavedResult } from '../savedResults';
+import { TireGripLink } from './TireGripPanel';
+import { goToFreeValues } from './OptimizePanel';
 
 const parse = (text: string, q: Quantity, prev: Field): Field => {
   const r = parseValue(text, q);
@@ -234,16 +236,32 @@ function ThresholdInput({ value, unit, onChange }: { value: number | undefined; 
   );
 }
 
-function ChecksTable({ checks, onChange }: { checks: CheckProfile; onChange: (c: CheckProfile) => void }) {
+export function ChecksTable({ checks, onChange }: { checks: CheckProfile; onChange: (c: CheckProfile) => void }) {
   const set = (id: keyof CheckProfile, patch: Partial<CheckProfile[keyof CheckProfile]>) => onChange({ ...checks, [id]: { ...checks[id], ...patch } });
+  const nIgnored = CHECK_IDS.filter((id) => checks[id]?.ignore).length;
   return (
+    <>
+    {nIgnored > 0 && (
+      <div className="jm-row">
+        <span className="muted small-text">{nIgnored} ignored</span>
+        <button className="chip" onClick={() => onChange(withoutIgnore(checks))}>Ignore none</button>
+      </div>
+    )}
     <table className="opt-table checks-table">
+      <thead>
+        <tr><th title="Ignore for now: counts as Pass; the severity is kept for when it's ticked back on">Ignore</th><th>Rule</th><th>Severity</th><th>Limit</th></tr>
+      </thead>
       <tbody>
         {CHECK_IDS.map((id) => {
           const m = CHECK_META[id];
           const c = checks[id];
           return (
-            <tr key={id} title={localNow(m.hint)} className={`sev-${c.severity}`}>
+            <tr key={id} title={localNow(m.hint)} className={`sev-${c.severity}${c.ignore ? ' ignored' : ''}`}>
+              <td className="ignore-cell">
+                <input type="checkbox" aria-label={`Ignore ${m.label}`} checked={!!c.ignore} disabled={m.fixed}
+                  title={m.fixed ? 'Always checked' : 'Ignore for now (counts as Pass; the severity is kept)'}
+                  onChange={(e) => set(id, { ignore: e.target.checked ? true : undefined })} />
+              </td>
               <td>{m.label}</td>
               <td>
                 <select value={c.severity} disabled={m.fixed} onChange={(e) => set(id, { severity: e.target.value as Severity })}>
@@ -267,24 +285,56 @@ function ChecksTable({ checks, onChange }: { checks: CheckProfile; onChange: (c:
         })}
       </tbody>
     </table>
+    </>
   );
 }
 
-function PassRules({ test }: { test: TestDesign }) {
+/** The rules without the Ignore ticks (a saved profile is the rules; the ticks are the test's view for now). */
+export const withoutIgnore = (c: CheckProfile): CheckProfile =>
+  Object.fromEntries(CHECK_IDS.map((id) => { const { ignore: _i, ...rest } = c[id]; void _i; return [id, rest]; })) as CheckProfile;
+/** Only Ignore ticks changed: the profile keeps its name. */
+export const onlyIgnoreChanged = (a: CheckProfile, b: CheckProfile) => JSON.stringify(withoutIgnore(a)) === JSON.stringify(withoutIgnore(b));
+/** Another profile picked: the ticks carry over. */
+export const keepIgnored = (from: CheckProfile, to: CheckProfile): CheckProfile =>
+  Object.fromEntries(CHECK_IDS.map((id) => [id, from[id]?.ignore && !CHECK_META[id].fixed ? { ...to[id], ignore: true } : to[id]])) as CheckProfile;
+
+/** The pass rules' block on the Tests page (the results link to it). */
+export const PASS_RULES_ID = 'pass-rules';
+/** Open the pass rules and bring them into view. */
+export function goToPassRules() {
+  const d = document.getElementById(PASS_RULES_ID) as HTMLDetailsElement | null;
+  if (d) { d.open = true; d.scrollIntoView({ block: 'start' }); }
+}
+
+/** What the rules compare on: the rules as a run uses them (the test's and each segment's own). */
+export const rulesKey = (t: TestDesign) => JSON.stringify([effectiveChecks(t.checks), t.segments.map((s) => (s.checks ? effectiveChecks(s.checks) : null))]);
+
+/** The checks a segment's rules ignore now (its own rules, else the test's). */
+export const ignoredChecks = (test: TestDesign, segment: number) => {
+  const c = test.segments[segment]?.checks ?? test.checks;
+  return new Set(CHECK_IDS.filter((id) => c[id]?.ignore));
+};
+
+const profileName = (test: TestDesign) => (test.profile === 'custom' ? 'custom' : PROFILES[test.profile as BuiltinProfile]?.label ?? test.profile.replace('user:', ''));
+
+// Round 8, J5: at the top of the test editor, its summary always in view, each rule with an Ignore tick.
+export function PassRules({ test }: { test: TestDesign }) {
   const saveProfile = useProfiles((s) => s.saveProfile);
   return (
-    <Section title="Pass rules" open={false} extra={<span className="muted small-text">{test.profile === 'custom' ? 'custom' : PROFILES[test.profile as BuiltinProfile]?.label ?? test.profile.replace('user:', '')}</span>}>
+    <div className="pass-rules">
+    <Section title="Pass rules" open={false} id={PASS_RULES_ID} extra={<span className="muted small-text">{profileName(test)} · {rulesSummary(test.checks)}</span>}>
       <div className="jm-row">
         <span className="muted">Profile</span>
-        <ProfilePicker value={test.profile} onPick={(name, checks) => { if (name && checks) updateTest(test.id, (t) => ({ ...t, profile: name, checks })); }} />
+        <ProfilePicker value={test.profile} onPick={(name, checks) => { if (name && checks) updateTest(test.id, (t) => ({ ...t, profile: name, checks: keepIgnored(t.checks, checks) })); }} />
         <button className="chip" onClick={() => {
           const name = prompt('Save these pass rules as a profile named:');
-          if (name?.trim()) { saveProfile({ name: name.trim(), checks: cloneProfile(test.checks) }); updateTest(test.id, (t) => ({ ...t, profile: `user:${name.trim()}` })); }
+          if (name?.trim()) { saveProfile({ name: name.trim(), checks: withoutIgnore(test.checks) }); updateTest(test.id, (t) => ({ ...t, profile: `user:${name.trim()}` })); }
         }} title="Keep these rules for other tests (saved in this browser; Settings export includes them)">Save as profile…</button>
       </div>
-      <ChecksTable checks={test.checks} onChange={(checks) => updateTest(test.id, (t) => ({ ...t, checks, profile: 'custom' }))} />
-      <p className="hint">Pass = ignored · Warning = reported, the test still passes · Fail. The optimizer must meet Fail rules and tries to reduce Warnings.</p>
+      <ChecksTable checks={test.checks} onChange={(checks) => updateTest(test.id, (t) => ({ ...t, checks, profile: onlyIgnoreChanged(t.checks, checks) ? t.profile : 'custom' }))} />
+      <p className="hint">Pass = never checked · Warning = reported, the test still passes · Fail. The optimizer must meet Fail rules and tries to reduce Warnings. <b>Ignore</b> turns a rule off for now (it counts as Pass) and keeps its severity for when you tick it back on — to see what you're looking for. A segment with its own rules has its own ticks.</p>
     </Section>
+    </div>
   );
 }
 
@@ -420,12 +470,12 @@ function SegmentEditor({ test, seg, index, wheelbase }: { test: TestDesign; seg:
           <tr>
             <td>Pass rules</td>
             <td colSpan={3}>
-              <ProfilePicker value={seg.profile} allowInherit onPick={(name, checks) => upd((s) => ({ ...s, profile: name, checks }))} />
+              <ProfilePicker value={seg.profile} allowInherit onPick={(name, checks) => upd((s) => ({ ...s, profile: name, checks: checks && s.checks ? keepIgnored(s.checks, checks) : checks }))} />
             </td>
           </tr>
         </tbody>
       </table>
-      {seg.checks && <ChecksTable checks={seg.checks} onChange={(checks) => upd((s) => ({ ...s, checks, profile: 'custom' }))} />}
+      {seg.checks && <ChecksTable checks={seg.checks} onChange={(checks) => upd((s) => ({ ...s, checks, profile: s.checks && onlyIgnoreChanged(s.checks, checks) ? s.profile : 'custom' }))} />}
       <p className="small-text seg-info">
         Accel {fmt(ax, 2)} g{ax < -0.01 ? ' (braking)' : ''} · lateral {fmt(Math.abs(ay0), 2)}{Math.abs(ay1 - ay0) > 0.005 ? `–${fmt(Math.abs(ay1), 2)}` : ''} g
         {Number.isFinite(dur) ? ` · ${fmt(dur, 1)} s` : ''}
@@ -574,6 +624,7 @@ export function TestsSidebar() {
       ) : (
         <>
           <div className="locks-head test-head">Editing: {test.name}</div>
+          <PassRules test={test} />
           <table className="opt-table">
             <tbody>
               <tr><td>Name</td><td><input className="value-input wide-text" value={test.name} onChange={(e) => updateTest(test.id, (t) => ({ ...t, name: e.target.value }))} /></td></tr>
@@ -651,7 +702,6 @@ export function TestsSidebar() {
               )}
             </tbody>
           </table>
-          <PassRules test={test} />
           <h3 className="subhead">Segments (in order)</h3>
           <SegmentMap test={test} selected={sel?.id ?? null} onSelect={setSelSeg} severities={severities} />
           <SegmentList test={test} selected={sel?.id ?? null} onSelect={setSelSeg} />
@@ -689,9 +739,35 @@ export function TestsSidebar() {
 const STATE_TEXT: Record<string, string> = { grip: 'grip', sliding: 'sliding', 'abs-limit': 'ABS limit', locked: 'locked', wheelspin: 'wheelspin' };
 
 /** The findings, their values in the display units (the core writes them in mm, m, km/h, N, …). */
-function Findings({ list }: { list: Finding[] }) {
+function Findings({ list, ignored }: { list: Finding[]; ignored?: Set<CheckId> }) {
   const disp = useDisplay();
-  return <>{list.map((f) => <div key={`${f.check}${f.text}`} className={`small-text finding sev-${f.severity}`}>{SEV_ICON[f.severity]} {disp.local(f.text)}</div>)}</>;
+  const shown = ignored?.size ? list.filter((f) => !ignored.has(f.check as CheckId)) : list;
+  const hidden = list.length - shown.length;
+  return (
+    <>
+      {shown.map((f) => <div key={`${f.check}${f.text}`} className={`small-text finding sev-${f.severity}`}>{SEV_ICON[f.severity]} {disp.local(f.text)}</div>)}
+      {hidden > 0 && <div className="small-text muted">{hidden} from ignored rules hidden</div>}
+    </>
+  );
+}
+
+/** The rules under the results: their summary, a link to them, and a note when they changed since the run. */
+function RulesLine({ test, ran }: { test: TestDesign; ran?: TestDesign }) {
+  const changed = !!ran && rulesKey(ran) !== rulesKey(test);
+  const running = useRun((s) => s.running);
+  return (
+    <>
+      <p className="small-text rules-line">
+        Pass rules: {profileName(test)} · {rulesSummary(test.checks)} · <button className="link-btn" onClick={goToPassRules}>edit / ignore…</button>
+      </p>
+      {changed && (
+        <p className="hint warn-text">
+          The pass rules changed since this run (findings from ignored rules are hidden): run again for the result with them.{' '}
+          <button className="chip" disabled={running} onClick={() => startTestRun(test)}>▶ Run again</button>
+        </p>
+      )}
+    </>
+  );
 }
 
 /** Every test's last result (after Run all), click to open one. */
@@ -768,6 +844,7 @@ export function TestResults() {
       </h2>
       <AllTests />
       <EstimatedNote />
+      <RulesLine test={test} ran={entry?.test} />
       {stale && <p className="hint warn-text">The design changed since this run: run again.</p>}
       {r.ended && (
         <p className="small-text warn-text" title="Over time the car went more than twice its width off the line, turned more than 90° from the path, or rolled over (its CG passed over its outside contact patches): the run ends there (the model and the driver mean nothing past it). Slower, or a car that holds the line better.">
@@ -818,7 +895,7 @@ export function TestResults() {
         return (
           <div key={s.index} className={`seg-fail sev-${s.severity}`}>
             <b>{s.index + 1}. {def?.name}</b>
-            <Findings list={s.findings} />
+            <Findings list={s.findings} ignored={ignoredChecks(test, s.index)} />
             {s.approach && (s.approach !== 'plan' || (s.gripTarget ?? 1) < (test.gripTarget ?? 0.95) - 1e-9) && (
               <div className="small-text">Taken: {SHAPE_LABEL[s.approach]} with the driver pushing to {fmt((s.gripTarget ?? 0.95) * 100, 0)} % of the grip.</div>
             )}
@@ -886,7 +963,7 @@ export function TestResults() {
                   </tbody>
                 </table>
               ) : <p className="hint warn-text">This state did not settle.</p>}
-              <Findings list={sel.findings} />
+              <Findings list={sel.findings} ignored={view ? ignoredChecks(test, view.segment) : undefined} />
             </>
           )}
           <div className="jm-row">
@@ -899,7 +976,7 @@ export function TestResults() {
       )}
       <OptimizeSection test={test} />
       <p className="hint">
-        Grip uses the Magic Formula tire model (generic coefficients or a .tir file: Optimize menu → Tire grip model). Steady states check each moment
+        Grip uses the Magic Formula tire model (generic coefficients or a .tir file: <TireGripLink>Vehicle → Inputs → Tire grip model</TireGripLink>). Steady states check each moment
         on the path; over time with a driver (Handling) the car can run wide or spin, and the playback shows the line it actually drove (grey: the path).
       </p>
     </section>
@@ -948,7 +1025,7 @@ export function TestsOptimizerSettings() {
   const setTimeGoal = (patch: Partial<typeof timeGoal>) => useApp.getState().updateVehicleOptimizer((o) => ({ ...o, goals: { ...o.goals, testTime: { ...o.goals.testTime, ...patch } } }));
   return (
     <Section title="Tests optimizer">
-      <p className="hint">Tests → Optimize (until it passes / Improve / Preview wider ranges) moves the free coordinates and adjustments above, within the limits, for the tests' pass rules; the goals ticked above are kept too.</p>
+      <p className="hint">Tests → Optimize (until it passes / Improve / Preview wider ranges) moves the free coordinates and adjustments (Vehicle → Locks), within the limits, for the tests' pass rules; the goals ticked above are kept too.</p>
       <div className="jm-row" title="What the car is for: sets the tests (adds missing ones, turns the others off), their pass rules and what the optimizer counts. Also the setup wizard's first step.">
         <span className="muted">Use case</span>
         <select value={useCase ?? ''} disabled={loop.running} onChange={(e) => {
@@ -1013,7 +1090,7 @@ function OptimizeSection({ test }: { test: TestDesign }) {
         </div>
       )}
       <p className="small-text opt-summary">
-        Free coordinates and adjustments: <b>{free || 'none yet (you\'ll be asked to free all available)'}</b>
+        Free coordinates and adjustments (<button className="link-btn" onClick={() => goToFreeValues('vehicle')} title="Picked under the locks in Vehicle → Locks">Vehicle → Locks</button>): <b>{free || 'none yet (you\'ll be asked to free all available)'}</b>
         {goals.length ? <> · other goals kept: <b>{goals.join(', ')}</b></> : ' · no other goals'}
         {' · '}use case: <b>{useCase ? useCaseSpec(useCase)?.label ?? useCase : 'none'}</b> · widening up to <b>{widenLabel(loop.maxWiden)}</b>
         {inScope.some(plannedSpeeds) && <> · time weight <b>{timeGoal.on ? timeGoal.weight.value : 1}</b></>}

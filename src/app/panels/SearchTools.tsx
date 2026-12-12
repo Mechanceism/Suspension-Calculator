@@ -7,12 +7,9 @@ import { useState } from 'react';
 import { create } from 'zustand';
 import type { VehicleProblem, VehicleSensitivity } from '../../core/optimize/vehicle';
 import { VEHICLE_GOAL_META } from '../../core/optimize/vehicle';
-import type { HardpointId } from '../../core/optimize/corner';
-import { POINT_LABELS } from '../components';
-import { pointKeyOf, runSensitivityJob, type BuiltProblem } from '../optimizer';
+import { runSensitivityJob, vehVarLabel, type BuiltProblem } from '../optimizer';
 import { fmt } from './FieldRows';
 
-const AXES = ['X', 'Y', 'Z'] as const;
 
 export const SEARCH_CHOICES = [
   { starts: 1, label: 'Local (from the current design)' },
@@ -33,10 +30,7 @@ export function SearchSelect({ value, onChange }: { value: number | undefined; o
 interface SensState { running: boolean; progress: string; result: VehicleSensitivity | null; labels: string[]; error: string | null; stop: (() => void) | null; from: unknown }
 const useSens = create<SensState>(() => ({ running: false, progress: '', result: null, labels: [], error: null, stop: null, from: null }));
 
-const varLabel = (p: VehicleProblem, i: number) => {
-  const v = p.variables[i]!;
-  return `${v.root} ${POINT_LABELS[pointKeyOf(v.point as HardpointId)]} ${AXES[v.axis]}`;
-};
+const varLabel = (p: VehicleProblem, i: number) => vehVarLabel(p.variables[i]!);
 
 /** "What matters most": run the DOE in the worker and show the ranked effects. */
 export function SensitivityReport({ build, current, what }: { build: () => BuiltProblem<VehicleProblem>; current: unknown; what: string }) {

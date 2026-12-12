@@ -41,11 +41,34 @@ export function FieldRows({ rows }: { rows: Row[] }) {
 }
 
 /** Collapsible section used across the inspector and readouts. */
-export function Section({ title, children, open = true, extra }: { title: string; children: ReactNode; open?: boolean; extra?: ReactNode }) {
+export function Section({ title, children, open = true, extra, id }: { title: string; children: ReactNode; open?: boolean; extra?: ReactNode; id?: string }) {
   return (
-    <details className="section" open={open}>
+    <details className="section" open={open} id={id}>
       <summary><span>{title}</span>{extra}</summary>
       <div className="section-body">{children}</div>
+    </details>
+  );
+}
+
+/**
+ * A left-panel block that folds to one line: its title and a short summary of what is set
+ * (round 8, J3: the Inputs tabs start tidy and still say what is in each block).
+ */
+export function Fold({ title, summary, open = false, id, children }: { title: string; summary?: ReactNode; open?: boolean; id?: string; children: ReactNode }) {
+  return (
+    <details className="panel fold" open={open} id={id}>
+      <summary><h2>{title}</h2>{summary !== undefined && <span className="fold-sum">{summary}</span>}</summary>
+      {children}
+    </details>
+  );
+}
+
+/** Values that are rarely changed, behind a closed "More…" (round 8, J3). */
+export function More({ label = 'More…', id, children }: { label?: string; id?: string; children: ReactNode }) {
+  return (
+    <details className="more" id={id}>
+      <summary>{label}</summary>
+      <div className="more-body">{children}</div>
     </details>
   );
 }

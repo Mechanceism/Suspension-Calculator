@@ -1,22 +1,23 @@
 /**
- * Round 6 (H3): the Optimize menu (top bar) — every optimizer setting in one place, opened when needed rather than
- * always on screen. Two tabs:
- *  - Whole car: the vehicle optimizer's goals, load cases, free coordinates, adjustments and limits — what Vehicle →
- *    Optimize runs with and what the Tests optimizer moves and stays within — plus the Tests optimizer's own options.
- *  - Corner: the active corner design's optimizer (Corner → Optimize), with a corner picker of its own.
- * The pages keep their run buttons and a "Settings…" link here. It stays open while the car is worked on (a corner
- * picked, the view turned): it closes with ✕, Esc, its button, or another top-bar menu opened.
+ * Round 6 (H3), round 7: the Optimize menu (top bar) — the optimizers in one place, opened when needed rather than
+ * always on screen. Two tabs, each its run (button, progress, result, Apply / Undo) first, then its settings:
+ *  - Whole car: the vehicle optimizer — its goals, load cases, free coordinates, adjustments and limits (what the
+ *    Tests optimizer moves and stays within too), the Tests optimizer's own options, and what matters most.
+ *  - Corner: the active corner design's optimizer, with a corner picker of its own.
+ * It opens at the tab for the page you are on. It stays open while the car is worked on (a corner picked, the view
+ * turned): it closes with ✕, Esc, its button, or another top-bar menu opened. A run goes on with it closed.
  */
 import { useEffect, useRef } from 'react';
 import { useApp, rootOf, CORNER_NAMES } from '../store';
 import { CORNER_IDS } from '../../core/vehicle/vehicle';
-import { useOptimizeMenu } from '../optimizeMenuStore';
-import { CornerOptimizeSettings, VehicleOptimizeSettings } from './OptimizePanel';
+import { useOptimizeMenu, toggleOptimizeMenu } from '../optimizeMenuStore';
+import { CornerOptimizeRun, CornerOptimizeSettings, VehicleOptimizeRun, VehicleOptimizeSettings, VehicleWhatMatters } from './OptimizePanel';
 import { TestsOptimizerSettings } from './TestsPanels';
 
 export function OptimizeMenu() {
   const { open, tab } = useOptimizeMenu();
   const root = useApp((s) => rootOf(s.activeCorner, s.links));
+  const workspace = useApp((s) => s.workspace);
   const ref = useRef<HTMLDivElement>(null);
   const close = () => useOptimizeMenu.setState({ open: false });
 
@@ -36,21 +37,23 @@ export function OptimizeMenu() {
 
   return (
     <div className="file-menu optimize-menu" ref={ref}>
-      <button className={`menu-btn${open ? ' on' : ''}`} onClick={() => useOptimizeMenu.setState({ open: !open })} aria-haspopup="dialog" aria-expanded={open}
-        title="The optimizers' settings: goals, what may move and how far, load cases, limits">Optimize</button>
+      <button className={`menu-btn${open ? ' on' : ''}`} onClick={() => toggleOptimizeMenu(workspace)} aria-haspopup="dialog" aria-expanded={open}
+        title="The optimizers: run them, and their settings (goals, what may move and how far, load cases, limits)">Optimize</button>
       {open && (
-        <div className="menu optimize-menu-panel" role="dialog" aria-label="Optimizer settings">
+        <div className="menu optimize-menu-panel" role="dialog" aria-label="Optimizers">
           <div className="optimize-menu-head">
             <nav className="seg-switch" role="tablist">
               <button role="tab" aria-selected={tab === 'vehicle'} className={`chip${tab === 'vehicle' ? ' on' : ''}`} onClick={() => useOptimizeMenu.setState({ tab: 'vehicle' })}
-                title="Vehicle → Optimize, and what the Tests optimizer moves and stays within">Whole car (Vehicle + Tests)</button>
+                title="Every corner design together, and what the Tests optimizer moves and stays within">Whole car (Vehicle + Tests)</button>
               <button role="tab" aria-selected={tab === 'corner'} className={`chip${tab === 'corner' ? ' on' : ''}`} onClick={() => useOptimizeMenu.setState({ tab: 'corner' })}
-                title="Corner → Optimize: the active corner's design on its own">Corner ({root} design)</button>
+                title="The active corner's design on its own">Corner ({root} design)</button>
             </nav>
             <button className="icon-btn" onClick={close} title="Close (Esc)">✕</button>
           </div>
           <div key={tab} className="optimize-menu-body">
-            {tab === 'vehicle' ? <VehicleOptimizeSettings extra={<TestsOptimizerSettings />} /> : <><OptimizeCornerPicker /><CornerOptimizeSettings /></>}
+            {tab === 'vehicle'
+              ? <><VehicleOptimizeRun /><VehicleOptimizeSettings extra={<TestsOptimizerSettings />} /><VehicleWhatMatters /></>
+              : <><OptimizeCornerPicker /><CornerOptimizeRun /><CornerOptimizeSettings /></>}
           </div>
         </div>
       )}

@@ -21,7 +21,9 @@ import type { CornerId } from '../core/vehicle/vehicle';
 import { layoutOf, useApp, mergedCorners, rootOf, pickDesign, OPT_DEFAULT_RANGE, POINT_KEYS, CORNER_NAMES, type Field, type RateUpdate, type AppState, type DamperKey, type DesignState, isVehScalar, type VehUpdateKey } from './store';
 import { useSnapshots } from './snapshots';
 import { isOneAxle } from '../core/suspension/doubleWishbone';
-import { buildVehicleProblem, runVehicleOptimizer, runTestJob, runRatesJob, designRoots, vehVarKey, pointKeyOf, vehUpdateOf, vehRangeKeyOf, vehScalarKey } from './optimizer';
+import { buildVehicleProblem, runVehicleOptimizer, runTestJob, runRatesJob, designRoots, vehVarKey, vehUpdatesOf, vehRangeKeyOf, vehVarRangeKey, vehVarLabel, vehScalarKey } from './optimizer';
+import { keyDimOf } from '../core/optimize/keyDims';
+import { DIM_LABEL } from './keyDims';
 import { testScore as coreTestScore, isUnfixable as coreUnfixable } from '../core/tests/score';
 import type { RateVar, RateTest, RateProgress } from '../core/optimize/rates';
 import { lockKeys } from './locks';
@@ -344,10 +346,10 @@ export function adjustmentRanges(s: AppState): Record<string, { lo: Field; hi: F
     }
   }
   // Ride height: about the set height, else where the car rests at its design position.
-  let design = NaN;
+  let design = { front: NaN, rear: NaN };
   try { design = designRideHeight(buildVehicleProblem(s).problem); } catch { /* no car yet */ }
   for (const [root, axle] of [['FL', 'front'], ['RL', 'rear']] as const) {
-    const v = s.rideHeight.on ? s.rideHeight[axle].value : design;
+    const v = s.rideHeight.on ? s.rideHeight[axle].value : design[axle];
     if (Number.isFinite(v)) out[vehScalarKey(root, 'rideHeight')] = { lo: f(v - 15, 1), hi: f(v + 15, 1) };
   }
   return out;
@@ -395,11 +397,11 @@ export function testsInScope(scope: Scope, active: TestDesign | null): TestDesig
   return active ? [active] : [];
 }
 
-/** The free ranges widened ×k about their centers (always containing the current value); points only — the adjustments (camber, toe, pressure, ride height) keep theirs. */
+/** The free ranges widened ×k about their centers (always containing the current value); points only — the adjustments (camber, toe, pressure, ride height) and key dimensions keep theirs. */
 function widened(p: VehicleProblem, k: number): VehicleProblem['variables'] {
   if (k <= 1) return p.variables;
   return p.variables.map((v) => {
-    if (isVehScalar(v.point)) return v;
+    if (isVehScalar(v.point) || keyDimOf(v.point)) return v;
     const now = variableValue(p.designs[v.root]!.geometry, v);
     const c = (v.lo + v.hi) / 2, half = (Math.abs(v.hi - v.lo) / 2) * k + 1;
     return { ...v, lo: Math.min(c - half, now), hi: Math.max(c + half, now) };
@@ -467,16 +469,18 @@ export function offerLimits(
     });
   }
   for (const x of result.variables) {
-    if (!x.atLimit || !isVehScalar(x.point)) continue;
-    const rk = vehRangeKeyOf(vehUpdateOf(x as never, x.after));
+    const dim = keyDimOf(x.point);
+    if (!x.atLimit || !(isVehScalar(x.point) || dim)) continue;
+    const rk = vehVarRangeKey(x as never);
     const r = o.ranges[rk];
     const key = `range.${rk}`;
     if (!r || declined.has(key) || items.some((i) => i.key === key)) continue;
     const lo = Math.min(r.lo.value, r.hi.value), hi = Math.max(r.lo.value, r.hi.value);
     const side: 'lo' | 'hi' = Math.abs(x.after - hi) <= Math.abs(x.after - lo) ? 'hi' : 'lo';
     const next = round2(side === 'hi' ? hi + 0.2 * (hi - lo) : lo - 0.2 * (hi - lo));
-    const [label, unit] = ADJ_NAME[x.point]!;
-    const who = x.point === 'rideHeight' ? (x.root === 'FL' ? 'front' : 'rear') : x.root;
+    // (Round 9, K2: a key dimension too.)
+    const [label, unit] = dim ? [DIM_LABEL[dim], 'mm'] : ADJ_NAME[x.point]!;
+    const who = dim === 'wheelbase' || dim === 'groundClearance' ? 'car' : x.point === 'rideHeight' ? (x.root === 'FL' ? 'front' : 'rear') : x.root;
     items.push({
       key,
       text: `${label} (${who}) reached its range end ${round2(side === 'hi' ? hi : lo)} ${unit} → allow ${side === 'hi' ? 'up to' : 'down to'} ${next} ${unit}`,
@@ -592,7 +596,7 @@ export async function offerSplit(scope: Scope, active: TestDesign | null, mode: 
         const { result } = await h.done;
         currentCancel = null;
         if (!stopped) {
-          useApp.getState().applyVehicleOptimized(result.variables.map((v) => vehUpdateOf(v, v.after)));
+          useApp.getState().applyVehicleOptimized(vehUpdatesOf(built.problem, result.variables, result.variables.map((v) => v.after)));
           const next = await runSet(tests, mode, isStopped);
           if (next) {
             const time = next.runs.reduce((a, r) => a + (r.run.time ?? 0), 0);
@@ -710,13 +714,13 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
       const { result } = await h.done;
       currentCancel = null;
       if (stopped) { useLoop.setState({ outcome: 'stopped' }); return; }
-      lastAtLimit = result.variables.filter((v) => v.atLimit).map((v) => `${v.root} ${v.point} ${'XYZ'[v.axis]}`);
+      lastAtLimit = result.variables.filter((v) => v.atLimit).map((v) => vehVarLabel(v));
       const moved = Math.max(0, ...result.variables.map((v) => Math.abs(v.after - v.before)));
       let gain = 0;
       let undone = false;
       if (moved >= 0.05) {
         // F24: the move at the full step, ½ and ¼, each driven; the best kept (if better than not moving).
-        const at = (f: number) => result.variables.map((v) => vehUpdateOf(v, v.before + f * (v.after - v.before)));
+        const at = (f: number) => vehUpdatesOf(built.problem, result.variables, result.variables.map((v) => v.before + f * (v.after - v.before)));
         const ids = tests.map((t) => t.id);
         const kept = resultsOf(ids);
         const undoBefore = useApp.getState().vehOptUndo;
@@ -792,7 +796,7 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
     } else if (widest > 1) {
       why.push(`Tried ranges up to ×${widest} without further progress: moving these points alone doesn't fix it.`);
     }
-    const locks = Object.keys(useApp.getState().locks).length + useApp.getState().dimensions.length;
+    const locks = Object.keys(useApp.getState().locks).length + useApp.getState().dimensions.filter((d) => !d.role).length;
     if (locks) why.push(`${locks} locked value(s) / held dimension(s) limit what can move.`);
     why.push('Other options: lower the speed in the failing segments (Apply speed limit), change the pass rules, or the setup (springs, anti-roll bars, tire pressure).');
     useLoop.setState({ outcome: 'stuck', explanation: why });
@@ -848,7 +852,7 @@ export async function exploreRanges(scope: Scope, active: TestDesign | null): Pr
     const moves = result.variables.map((v, i) => {
       const orig = p.variables[i]!;
       return {
-        key: vehRangeKeyOf(vehUpdateOf(v, v.after)), label: isVehScalar(v.point) ? `${v.root} ${v.point}` : `${v.root} ${pointKeyOf(v.point)} ${'XYZ'[v.axis]}`,
+        key: vehVarRangeKey(v), label: vehVarLabel(v),
         before: v.before, after: v.after, outside: v.after < Math.min(orig.lo, orig.hi) - 1e-6 || v.after > Math.max(orig.lo, orig.hi) + 1e-6,
       };
     }).filter((m) => Math.abs(m.after - m.before) > 0.05);
@@ -856,7 +860,7 @@ export async function exploreRanges(scope: Scope, active: TestDesign | null): Pr
     const exploration: Exploration = {
       before: before.score, after: afterScore, moves, testIds: tests.map((t) => t.id),
       candidate: { passed, severity: runsAfter.some((r) => r.severity === 'fail') ? 'fail' : runsAfter.some((r) => r.severity === 'warn') ? 'warn' : 'pass' },
-      updates: result.variables.map((v) => vehUpdateOf(v, v.after)),
+      updates: vehUpdatesOf(p, result.variables, result.variables.map((v) => v.after)),
     };
     useLoop.setState({ exploration, outcome: null });
     log(`Candidate: ${passed ? 'passes' : 'still fails'} · score ${exploration.before.toFixed(2)} → ${exploration.after.toFixed(2)} · ${moves.filter((m) => m.outside).length} move(s) outside your ranges.`);

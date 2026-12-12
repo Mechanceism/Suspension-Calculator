@@ -1,4 +1,5 @@
 import { usePlayLoop } from '../playLoop';
+import { KeyDimensionsPage } from './KeyDimensionsPage';
 import { vehicleResultRows } from '../resultRows';
 import { steeringWheelAngle, inputForWheelAngle } from '../../core/tests/steer';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -17,20 +18,22 @@ import { useRun } from './TestsPanels';
 import { useConversion, toDisplay, fromDisplay, useDisplay } from '../units';
 import type { GripSummary, SlipState } from '../../core/vehicle/vehicle';
 import { LocksPanel } from './LocksPanel';
-import { VehicleOptimizePanel } from './OptimizePanel';
+import { VehicleFreeValues } from './OptimizePanel';
 import { CORNER_IDS, type CornerId } from '../../core/vehicle/vehicle';
 import { deg } from '../../core/suspension/characteristics';
 import { isOneAxle, SUSPENSION_LABELS } from '../../core/suspension/doubleWishbone';
 import { angleInput, ratioSpecOf,
-  useApp, VEHICLE_KEYS, VEHICLE_META, CORNER_NAMES, SHARED_META, rootOf, resolvedCorner, canSteer,
+  useApp, VEHICLE_KEYS, VEHICLE_META, type VehicleKey, CORNER_NAMES, SHARED_META, rootOf, resolvedCorner, canSteer,
   type CornerLinks, type DiffType, type Axle, type SharedDesign,
   BRAKE_KEYS, BRAKE_META, FADE_KEYS, FADE_META, BRAKE_MORE_META, type BrakeMoreKey, SHIMMY_KEYS, SHIMMY_META, TOW_KEYS, TOW_META,
+  isHeld,
 } from '../store';
 import type { BrakeMount } from '../../core/vehicle/vehicle';
 import { ValueInput } from './ValueInput';
 import type { VehicleModel } from '../useVehicle';
-import { FieldRows, Section, fmt } from './FieldRows';
+import { FieldRows, Section, More, fmt } from './FieldRows';
 import { Local, Val } from './UnitText';
+import { TireGripFields, TireGripLink, TireGripBadge, TIRE_GRIP_SECTION } from './TireGripPanel';
 
 const G = 9.80665;
 
@@ -145,16 +148,16 @@ export function CornerSetup({ compact = false }: { compact?: boolean }) {
 }
 
 const VEHICLE_TABS = [
+  { id: 'keydims', label: 'Key dimensions' },
   { id: 'inputs', label: 'Inputs' },
   { id: 'locks', label: 'Locks' },
-  { id: 'optimize', label: 'Optimize' },
 ] as const;
 
-/** Vehicle workspace sidebar: inputs, locks, and the whole-vehicle optimizer. */
+/** Vehicle workspace sidebar: key dimensions (round 9, K3), inputs, and locks with what the optimizer may move (the optimizer itself: the Optimize menu). */
 export function VehicleSidebar({ model }: { model: VehicleModel | null }) {
   const tab = useApp((s) => s.vehicleTab);
   const set = useApp((s) => s.set);
-  const nLocks = useApp((s) => Object.keys(s.locks).length + s.dimensions.length);
+  const nLocks = useApp((s) => Object.keys(s.locks).length + s.dimensions.filter(isHeld).length);
   return (
     <>
       <nav className="tabs" role="tablist">
@@ -165,38 +168,53 @@ export function VehicleSidebar({ model }: { model: VehicleModel | null }) {
         ))}
       </nav>
       <div className="tab-body">
+        {tab === 'keydims' && <KeyDimensionsPage model={model} />}
         {tab === 'inputs' && <VehicleInputs model={model} />}
-        {tab === 'locks' && <LocksPanel />}
-        {tab === 'optimize' && <VehicleOptimizePanel />}
+        {tab === 'locks' && <><LocksPanel /><VehicleFreeValues /></>}
       </div>
     </>
   );
 }
+
+/** Vehicle values set once and seldom changed: under More… (round 8, J3). */
+const VEHICLE_MORE_KEYS: readonly VehicleKey[] = ['rollInertia', 'pitchInertia', 'yawInertia', 'tireDamping', 'relaxation', 'rollingResistance'];
+const VEHICLE_MAIN_KEYS = VEHICLE_KEYS.filter((k) => !VEHICLE_MORE_KEYS.includes(k));
 
 export function VehicleInputs({ model }: { model: VehicleModel | null }) {
   const vehicle = useApp((s) => s.vehicle);
   const setVehicleField = useApp((s) => s.setVehicleField);
   const autoPreload = useApp((s) => s.autoPreload);
   const set = useApp((s) => s.set);
-  const loads = model?.staticLoads;
-  const total = loads ? CORNER_IDS.reduce((a, id) => a + loads[id], 0) : 0;
+  const disp = useDisplay();
+  const rows = (keys: readonly VehicleKey[]) => keys.map((k) => ({
+    label: VEHICLE_META[k].label, field: vehicle[k], unit: VEHICLE_META[k].unit, hint: VEHICLE_META[k].hint,
+    onCommit: (t: string) => setVehicleField(k, t), lockKey: `vehicle.${k}`,
+  }));
   return (
     <div className="inspector">
       <div className="jm-row">
         <button className="wide-btn" onClick={() => openWizard()} title="Enter your car step by step: easy values first, measuring tools included (corner-scale CG, spring rate from a weight)">Setup wizard</button>
       </div>
-      <Section title="Vehicle">
-        <FieldRows rows={VEHICLE_KEYS.map((k) => ({
-          label: VEHICLE_META[k].label, field: vehicle[k], unit: VEHICLE_META[k].unit, hint: VEHICLE_META[k].hint,
-          onCommit: (t: string) => setVehicleField(k, t), lockKey: `vehicle.${k}`,
-        }))} />
+      <Section title="Vehicle" extra={<span className="muted small-text">{disp.format(vehicle.mass.value, 'kg', 0)} · wheelbase {disp.format(vehicle.wheelbase.value, 'mm', 0)}</span>}>
+        <FieldRows rows={rows(VEHICLE_MAIN_KEYS)} />
+        <More label="More… (inertias, tire damping, rolling resistance)">
+          <FieldRows rows={rows(VEHICLE_MORE_KEYS)} />
+        </More>
         <p className="hint">Corner unsprung masses are set per corner (Spring &amp; load). The CG is the whole car at static ride height.</p>
+      </Section>
+      <Section title="Tire grip model" open={false} id={TIRE_GRIP_SECTION} extra={<TireGripBadge />}>
+        <TireGripFields />
       </Section>
       <Section title="Aerodynamics" open={false} extra={<AeroBadge />}>
         <AeroPanel />
       </Section>
       <Section title="Static ride height" open={false} extra={<span className="muted small-text">{useApp.getState().rideHeight.on ? 'set' : 'design'}</span>}>
         <RideHeightPanel />
+        <label className="check-row">
+          <input type="checkbox" checked={autoPreload} onChange={() => set('autoPreload', !autoPreload)} />
+          Set spring preload per corner for design ride height
+        </label>
+        <p className="hint">Like adjusting each coilover's collar: each corner's free length is fitted to its static weight (the static corner weights are in the results). Off = use each corner's own free length.</p>
       </Section>
       <Section title="Powertrain" open={false} extra={<PowertrainBadge />}>
         <PowertrainPanel />
@@ -210,35 +228,37 @@ export function VehicleInputs({ model }: { model: VehicleModel | null }) {
       <Section title="Shimmy / death wobble" open={false}>
         <ShimmyPanel />
       </Section>
-      <Section title="Static corner weights (from CG)">
-        {loads && (
-          <>
-            <table className="corner-grid">
-              <tbody>
-                <tr><td>FL <b><Num text={fmt(loads.FL, 0)} unit="N" /></b> <UnitLabel unit="N" /></td><td>FR <b><Num text={fmt(loads.FR, 0)} unit="N" /></b> <UnitLabel unit="N" /></td></tr>
-                <tr><td>RL <b><Num text={fmt(loads.RL, 0)} unit="N" /></b> <UnitLabel unit="N" /></td><td>RR <b><Num text={fmt(loads.RR, 0)} unit="N" /></b> <UnitLabel unit="N" /></td></tr>
-              </tbody>
-            </table>
-            <p className="hint">
-              Front {fmt((100 * (loads.FL + loads.FR)) / total, 1)}% · Left {fmt((100 * (loads.FL + loads.RL)) / total, 1)}%
-              · Total <Num text={fmt(total / G, 1)} unit="kg" withUnit />
-            </p>
-          </>
-        )}
-        <label className="check-row">
-          <input type="checkbox" checked={autoPreload} onChange={() => set('autoPreload', !autoPreload)} />
-          Set spring preload per corner for design ride height
-        </label>
-        <p className="hint">Like adjusting each coilover's collar: each corner's free length is fitted to its static weight. Off = use each corner's own free length.</p>
-      </Section>
-      <Section title="Shared components (per axle)">
+      <Section title="Shared components (per axle)" open={false} extra={<SharedBadge />}>
         <SharedEditor axle="front" />
         <SharedEditor axle="rear" />
       </Section>
-      <Section title="Corners">
-        <CornerSetup />
-      </Section>
     </div>
+  );
+}
+
+/** "Front: anti-roll bar · Rear: none" for the closed Shared components section. */
+function SharedBadge() {
+  const shared = useApp((s) => s.shared);
+  const one = (sh: SharedDesign) => [sh.antiRollBar !== 'none' && 'anti-roll bar', sh.heaveSpring !== 'none' && 'heave spring'].filter(Boolean).join(' + ') || 'none';
+  return <span className="muted small-text">Front: {one(shared.front)} · Rear: {one(shared.rear)}</span>;
+}
+
+/** The static corner weights from the CG (a result; was in Vehicle → Inputs until round 8, J3). */
+export function StaticWeights({ loads }: { loads: Record<CornerId, number> }) {
+  const total = CORNER_IDS.reduce((a, id) => a + loads[id], 0);
+  return (
+    <Section title="Static corner weights (from CG)">
+      <table className="corner-grid">
+        <tbody>
+          <tr><td>FL <b><Num text={fmt(loads.FL, 0)} unit="N" /></b> <UnitLabel unit="N" /></td><td>FR <b><Num text={fmt(loads.FR, 0)} unit="N" /></b> <UnitLabel unit="N" /></td></tr>
+          <tr><td>RL <b><Num text={fmt(loads.RL, 0)} unit="N" /></b> <UnitLabel unit="N" /></td><td>RR <b><Num text={fmt(loads.RR, 0)} unit="N" /></b> <UnitLabel unit="N" /></td></tr>
+        </tbody>
+      </table>
+      <p className="hint">
+        Front {fmt((100 * (loads.FL + loads.FR)) / total, 1)}% · Left {fmt((100 * (loads.FL + loads.RL)) / total, 1)}%
+        · Total <Num text={fmt(total / G, 1)} unit="kg" withUnit />
+      </p>
+    </Section>
   );
 }
 
@@ -345,6 +365,7 @@ export function VehicleResults({ model }: { model: VehicleModel | null }) {
           </Section>
         ) : null;
       })}
+      <StaticWeights loads={model.staticLoads} />
       <Section title="Corners">
         <table className="corner-table">
           <thead><tr><th /><th>Load <UnitLabel unit="N" /></th><th>Δ static</th><th title="Longitudinal tire force: − braking, + drive">Long. <UnitLabel unit="N" /></th><th>Travel <UnitLabel unit="mm" /></th><th>Incl. °</th><th>Toe °</th></tr></thead>
@@ -680,7 +701,7 @@ function GripSection({ grip }: { grip: GripSummary }) {
       </table>
       <p className="small-text">Axles (cornering): front {fmt(grip.axles.front * 100, 0)} % · rear {fmt(grip.axles.rear * 100, 0)} %</p>
       {grip.limits.map((l) => <p key={l.text} className="hint warn-text"><Local text={l.text} /></p>)}
-      <p className="hint">Tire grip: Magic Formula with generic coefficients (edit in the Optimize menu → Tire grip model). Lean = inclination toward the turn: leaning into it adds camber thrust.</p>
+      <p className="hint">Tire grip: Magic Formula with generic coefficients (edit in <TireGripLink>Inputs → Tire grip model</TireGripLink>). Lean = inclination toward the turn: leaning into it adds camber thrust.</p>
     </Section>
   );
 }

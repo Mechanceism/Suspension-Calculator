@@ -26,16 +26,16 @@ describe('the optimizer\'s other variables', () => {
     const p = problemWith({ 'FL.scalar.tirePressure': { lo: 60, hi: 110 }, 'FL.scalar.rideHeight': { lo: 50, hi: 120 }, 'RL.scalar.rideHeight': { lo: 50, hi: 120 }, 'FL.scalar.staticCamber': { lo: -3, hi: 1 } });
     expect(p.variables.map((v) => v.point).sort()).toEqual(['rideHeight', 'rideHeight', 'staticCamber', 'tirePressure']);
     const design = designRideHeight(p);
-    expect(design).toBeGreaterThan(20);
+    expect(design.front).toBeGreaterThan(20);
     const x0 = p.variables.map((v) => vehicleVariableValue(p, v, design));
     const iP = p.variables.findIndex((v) => v.point === 'tirePressure'), iF = p.variables.findIndex((v) => v.point === 'rideHeight' && v.root === 'FL');
     const m = p.designs.FL!.model as Extract<VehicleProblem['designs']['FL'], object>['model'] & { kind: 'gas' };
     expect(x0[iP]).toBeCloseTo(m.conditions.setPressure, 9);
-    expect(x0[iF]).toBeCloseTo(design, 9);
-    const x = [...x0]; x[iP] = 100; x[iF] = design - 10;
+    expect(x0[iF]).toBeCloseTo(design.front, 9);
+    const x = [...x0]; x[iP] = 100; x[iF] = design.front - 10;
     const q = problemAt(p, x);
     expect((q.designs.FL!.model as typeof m).conditions.setPressure).toBe(100);
-    expect(q.rideHeight?.front).toBeCloseTo(design - 10, 9);
+    expect(q.rideHeight?.front).toBeCloseTo(design.front - 10, 9);
     expect(p.rideHeight?.front).toBeUndefined(); // the problem itself unchanged
   });
 

@@ -107,10 +107,20 @@ export function resolveDimensions(
     x.forEach((v, i) => r.push((v - x0[i]!) * 1e-3));
     return r;
   };
-  const lsq = boundedLeastSquares(residuals, x0, vars.map((v) => v.lo), vars.map((v) => v.hi), { maxIterations: 80, step: 1e-4, relTol: 1e-12, xTol: 1e-9 });
-  const geometry = withVariables(g, vars, lsq.x);
-  const moved = vars.map((v, i) => ({ point: v.point, axis: v.axis, value: lsq.x[i]! })).filter((m, i) => Math.abs(m.value - x0[i]!) > 1e-7);
-  return { geometry, moved, violated: check(geometry) };
+  const run = (opts: { central?: boolean; dampFloor?: number }) => {
+    const lsq = boundedLeastSquares(residuals, x0, vars.map((v) => v.lo), vars.map((v) => v.hi), { maxIterations: 80, step: 1e-4, relTol: 1e-12, xTol: 1e-9, ...opts });
+    const geometry = withVariables(g, vars, lsq.x);
+    const moved = vars.map((v, i) => ({ point: v.point, axis: v.axis, value: lsq.x[i]! })).filter((m, i) => Math.abs(m.value - x0[i]!) > 1e-7);
+    return { geometry, moved, violated: check(geometry) };
+  };
+  const first = run({});
+  if (!first.violated.length) return first;
+  // Not met: again with central differences and a damping floor. A point free on all three axes, lined up with the
+  // other along one, has zero slope on the other two; a forward difference reports a false one there, and the weak
+  // "move as little as possible" term let it become a huge step that was always rejected (nothing moved). (Only on
+  // a miss: central differences take ~1.6× as long, and the solve runs after every edit.)
+  const second = run({ central: true, dampFloor: 1e-6 });
+  return second.violated.length < first.violated.length ? second : first;
 }
 
 export const pointOf = (g: DoubleWishboneGeometry, id: HardpointId): Vec3 => getPoint(g, id) ?? vec3(NaN, NaN, NaN);

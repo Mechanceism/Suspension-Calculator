@@ -3,9 +3,10 @@
  * optimizer. Clicking an item goes to it: switches workspace / corner, selects the part or joint
  * (highlighting it in the viewport), opens the inspector and flashes the row that holds the setting.
  */
+import { useMemo } from 'react';
 import {
   useApp, mergedCorners, toGeometry, rootOf, VEHICLE_META, STEER_META, SHARED_META, SPRING_META, DAMPER_META, TIRE_META, SCALAR_META,
-  type DesignState, type PointKey,
+  type DesignState, type PointKey, isHeld,
 } from '../store';
 import { describeLock, flashLockRow, type LockInfo } from '../locks';
 import { armMetrics } from '../../core/suspension/armGeometry';
@@ -15,6 +16,8 @@ import type { CornerId } from '../../core/vehicle/vehicle';
 import { fmt } from './FieldRows';
 import { useDisplay } from '../units';
 import { dimensionLabel, holdLabel } from '../heldDimensions';
+import { geometryDimValue, type KeyDim } from '../../core/optimize/keyDims';
+import { isMirrored } from '../keyDims';
 import type { PointKey as PK } from '../store';
 
 const AXIS = { x: 0, y: 1, z: 2 } as const;
@@ -27,6 +30,8 @@ export function lockValue(s: DesignState, key: string): string {
     const t = f.text || fmt(f.value, 2);
     return unit && !/[a-z°%"']/i.test(t) ? `${t} ${unit}` : t;
   };
+  // (Round 9, K2: key dimensions — ground clearance is the lower axle's set ride height.)
+  if (p[0] === 'vehicle' && p[1] === 'groundClearance') return s.rideHeight.on ? `${fmt(Math.min(s.rideHeight.front.value, s.rideHeight.rear.value), 1)} mm` : '';
   if (p[0] === 'vehicle') return show(s.vehicle[p[1] as keyof typeof s.vehicle], VEHICLE_META[p[1] as keyof typeof VEHICLE_META]?.unit);
   if (p[0] === 'steer') return show(s.steer[p[1] as keyof typeof s.steer], STEER_META[p[1] as keyof typeof STEER_META]?.unit);
   if (p[0] === 'shared') {
@@ -39,6 +44,7 @@ export function lockValue(s: DesignState, key: string): string {
   switch (p[1]) {
     case 'point': return show(d.geom.points[p[2] as PointKey]?.[AXIS[p[3] as 'x']], 'mm');
     case 'part': return '';
+    case 'dim': { const v = geometryDimValue(toGeometry(d.geom), p[2] as KeyDim, isMirrored(s.links, p[0] as CornerId)); return Number.isFinite(v) ? `${fmt(v, 1)} mm` : ''; }
     case 'derived': {
       const m = armMetrics(toGeometry(d.geom)[p[2] as 'uca' | 'lca']);
       return p[3] === 'length' ? `${fmt(m.length, 1)} mm` : `${fmt(deg(p[3] === 'inclination' ? m.inclination : p[3] === 'planAngle' ? m.planAngle : m.frontViewAngle), 2)} °`;
@@ -93,7 +99,10 @@ export function LocksPanel({ compact = false }: { compact?: boolean }) {
   const clearLocks = useApp((s) => s.clearLocks);
   const state = useApp((s) => s);
   const items = Object.keys(locks).sort().map((k) => describeLock(k, links));
-  const dims = useApp((s) => s.dimensions);
+  const allDims = useApp((s) => s.dimensions);
+  // (Round 9, K4: measured key dimensions set to Find / Not sure aren't held — they're on the Key dimensions page.)
+  const dims = useMemo(() => allDims.filter(isHeld), [allDims]);
+  const updateDimension = useApp((s) => s.updateDimension);
   const violations = useApp((s) => s.dimViolations);
   const removeDimension = useApp((s) => s.removeDimension);
   const disp = useDisplay();
@@ -133,6 +142,9 @@ export function LocksPanel({ compact = false }: { compact?: boolean }) {
                     <span className="lock-label">{d.root} {dimensionLabel(d)} <span className="muted">· {holdLabel(d.travel)}</span></span>
                     <span className="lock-val mono">{v}</span>
                   </button>
+                  <button className={`icon-btn lock-key${d.key ? ' on' : ''}`}
+                    title={d.key ? 'On the Key dimensions page (click to take it off)' : 'Add as key dimension (lists it on the Key dimensions page)'}
+                    onClick={() => updateDimension(d.id, { key: d.key ? undefined : true })}>{d.key ? '★' : '☆'}</button>
                   <button className="icon-btn lock-x" title="Release this dimension" onClick={() => removeDimension(d.id)}>✕</button>
                 </li>
               );

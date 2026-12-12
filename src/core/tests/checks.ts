@@ -10,7 +10,7 @@ export type Severity = 'pass' | 'warn' | 'fail';
 
 export type CheckId =
   | 'nearLimit' | 'understeer' | 'oversteer' | 'wheelspin' | 'absActive' | 'lockup' | 'speedNotReached'
-  | 'bumpStop' | 'bottoming' | 'wheelLift' | 'rollover' | 'noSolution' | 'beyondGrip' | 'steerLimit' | 'pathError' | 'spin' | 'offCourse' | 'airborne' | 'blowout' | 'impact' | 'tireOverload' | 'brakeLimit' | 'brakeFade' | 'longPedal' | 'mcStroke' | 'kickback' | 'shimmy' | 'trailerSway' | 'hitchLoad' | 'lightTongue' | 'gripTarget';
+  | 'bumpStop' | 'bottoming' | 'frameGround' | 'wheelLift' | 'rollover' | 'noSolution' | 'beyondGrip' | 'steerLimit' | 'pathError' | 'spin' | 'offCourse' | 'airborne' | 'blowout' | 'impact' | 'tireOverload' | 'brakeLimit' | 'brakeFade' | 'longPedal' | 'mcStroke' | 'kickback' | 'shimmy' | 'trailerSway' | 'hitchLoad' | 'lightTongue' | 'gripTarget';
 
 export interface CheckSetting {
   severity: Severity;
@@ -18,6 +18,8 @@ export interface CheckSetting {
   threshold?: number;
   /** Second threshold (oversteer: front reserve needed to catch the slide, %). */
   threshold2?: number;
+  /** Ignored for now (round 8, J5): counts as Pass; the severity is kept for when it's ticked back on. */
+  ignore?: boolean;
 }
 export type CheckProfile = Record<CheckId, CheckSetting>;
 
@@ -40,6 +42,7 @@ export const CHECK_META: Record<CheckId, CheckMeta> = {
   speedNotReached: { label: 'Speed not reached', hint: "The car can't accelerate or brake as asked: no powered / braked wheels, or not enough grip." },
   bumpStop: { label: 'Bump-stop contact', hint: 'A suspension is on its bump stop.' },
   bottoming: { label: 'Bottoming / topping out', hint: 'A suspension reaches its travel limit.' },
+  frameGround: { label: 'Frame hits the ground', hint: 'The frame bottom (its lowest mount, less the frame offset; a straight rail between the axles, both sides) reaches the ground: over a bump or a crest (high-centred), in a dip, diving, squatting or rolling. The frame only: suspension parts reaching the ground first are at their limit too.' },
   wheelLift: { label: 'Wheel lift', hint: 'A tire unloads to (almost) nothing.' },
   rollover: { label: 'Rollover', hint: 'Cornering g beyond the rigid rollover threshold (half track ÷ CG height).', fixed: true },
   noSolution: { label: 'No solution', hint: "The car can't settle in this state.", fixed: true },
@@ -84,6 +87,8 @@ const base: CheckProfile = {
   speedNotReached: { severity: 'fail' },
   bumpStop: { severity: 'warn' },
   bottoming: { severity: 'fail' },
+  // Round 9, K1: the frame on the ground fails (every profile).
+  frameGround: { severity: 'fail' },
   wheelLift: { severity: 'warn' },
   rollover: { severity: 'fail' },
   noSolution: { severity: 'fail' },
@@ -122,6 +127,27 @@ export const PROFILES: Record<BuiltinProfile, { label: string; checks: CheckProf
   // Drag (round 4): the front lifting off the line is fine; the rear stepping out (sideslip) or leaving the lane is not.
   drag: { label: 'Drag', checks: { ...base, wheelLift: { severity: 'pass' }, airborne: { severity: 'fail', threshold: 2 }, nearLimit: { severity: 'pass', threshold: 0 }, spin: { severity: 'fail', threshold: 6 } } },
 };
+/** The rules as a run uses them: an ignored rule counts as Pass (the same object when none is ignored). */
+export function effectiveChecks(p: CheckProfile): CheckProfile {
+  if (!CHECK_IDS.some((id) => p[id]?.ignore)) return p;
+  const out = { ...p };
+  for (const id of CHECK_IDS) if (p[id]?.ignore) out[id] = { ...p[id], severity: 'pass' };
+  return out;
+}
+
+/** "12 Fail · 6 Warning · 2 ignored" (a rule set to Pass is neither). */
+export function rulesSummary(p: CheckProfile): string {
+  let fail = 0, warn = 0, ignored = 0;
+  for (const id of CHECK_IDS) {
+    const c = p[id];
+    if (!c) continue;
+    if (c.ignore) ignored++;
+    else if (c.severity === 'fail') fail++;
+    else if (c.severity === 'warn') warn++;
+  }
+  return `${fail} Fail · ${warn} Warning${ignored ? ` · ${ignored} ignored` : ''}`;
+}
+
 /** A copy, with any check missing (profiles saved before it existed) taken from the default. */
 export const cloneProfile = (p: CheckProfile): CheckProfile => ({ ...(JSON.parse(JSON.stringify(base)) as CheckProfile), ...(JSON.parse(JSON.stringify(p)) as CheckProfile) });
 
@@ -152,6 +178,8 @@ export interface StateFacts {
   steer?: SteerNeed | null;
   /** Handling over time (driver steering): distance off the path (m, + = left), sideslip (deg), steering at full lock. */
   handling?: { pathError: number; sideslip: number; atLock: boolean; sway?: number; jackknife?: boolean; articulation?: number; /** The car's width (track + tire width), m. */ carWidth?: number };
+  /** Round 9, K1: the frame's least clearance to the ground now (mm; < 0 = into it) and where. */
+  frame?: { clearance: number; where: string };
   /** Towing: the load on the hitch ball now (N), the hitch's rating (N, 0 = none) and the static tongue share (0–1). */
   hitch?: { load: number; limit: number; share: number };
 }
@@ -232,6 +260,7 @@ export function classifyState(f: StateFacts, profile: CheckProfile): Finding[] {
   }
   const onStop = CORNER_IDS.filter((id) => r.corners[id].onBumpStop);
   if (onStop.length) add('bumpStop', `${onStop.join(', ')} on the bump stop`, onStop);
+  if (f.frame && f.frame.clearance < 0) add('frameGround', `The frame hits the ground ${f.frame.where} (${(-f.frame.clearance).toFixed(0)} mm into it)`);
   const atLimit = CORNER_IDS.filter((id) => r.corners[id].status !== 'ok');
   if (atLimit.length) add('bottoming', `${atLimit.map((id) => `${id} ${r.corners[id].status === 'bump-limit' ? 'bottoms out' : 'tops out'}`).join(', ')}`, atLimit);
   const lifted = CORNER_IDS.filter((id) => r.corners[id].tireLoad < 25);

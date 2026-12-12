@@ -10,7 +10,7 @@ import { APP_VERSION } from './project';
 
 export const SETTINGS_FORMAT = 'suspension-calculator-settings';
 
-const VIEW_KEYS = ['visibility', 'simpleTire', 'trails', 'ghosts', 'followFocus', 'projection', 'forceVis', 'forceScale', 'forceValues', 'snapToGrid', 'gridSize', 'nudgeStep'] as const;
+const VIEW_KEYS = ['visibility', 'simpleTire', 'gripColors', 'trails', 'ghosts', 'followFocus', 'projection', 'forceVis', 'forceScale', 'forceValues', 'snapToGrid', 'gridSize', 'nudgeStep'] as const;
 
 export function exportSettingsFile() {
   const s = useApp.getState();
@@ -49,7 +49,7 @@ export function applySettingsFile(data: unknown): string[] {
       if (typeof v.visibility.markerLabels === 'boolean') vis.labels = v.visibility.markerLabels === true || v.visibility.labels === true;
       s.set('visibility', vis);
     }
-    for (const k of ['simpleTire', 'trails', 'ghosts', 'followFocus', 'forceValues', 'snapToGrid'] as const) if (typeof v[k] === 'boolean') s.set(k, v[k] as never);
+    for (const k of ['simpleTire', 'gripColors', 'trails', 'ghosts', 'followFocus', 'forceValues', 'snapToGrid'] as const) if (typeof v[k] === 'boolean') s.set(k, v[k] as never);
     for (const k of ['forceScale', 'gridSize', 'nudgeStep'] as const) if (typeof v[k] === 'number' && Number.isFinite(v[k])) s.set(k, v[k] as never);
     if (v.projection === 'orthographic' || v.projection === 'perspective') s.set('projection', v.projection);
     if (isObj(v.forceVis)) s.set('forceVis', { ...s.forceVis, ...Object.fromEntries(Object.entries(v.forceVis).filter(([k, b]) => k in s.forceVis && typeof b === 'boolean')) });

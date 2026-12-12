@@ -5,6 +5,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useApp, type VisKey, type ComponentId } from '../store';
 import { COLORS } from '../viewport/Scene';
+import { GRIP_STOPS } from '../gripColors';
 
 const COMPONENTS: { key: VisKey; label: string; color: string; select: ComponentId }[] = [
   { key: 'chassis', label: 'Chassis pivots, frame & rack', color: COLORS.chassis, select: 'chassis' },
@@ -54,6 +55,7 @@ export function ViewMenu() {
   const trails = useApp((s) => s.trails);
   const ghosts = useApp((s) => s.ghosts);
   const simpleTire = useApp((s) => s.simpleTire);
+  const gripColors = useApp((s) => s.gripColors);
   const set = useApp((s) => s.set);
   const focusOn = useApp((s) => s.focusOn);
 
@@ -87,6 +89,7 @@ export function ViewMenu() {
           <Row label="Ghost at travel limits (corner)" color="#ffffff" checked={ghosts} onToggle={() => set('ghosts', !ghosts)} />
           <Row label="Camera follows focused part" color="#ffffff" checked={follow} onToggle={() => set('followFocus', !follow)} />
           <Row label="Plain cylinder tire (no shoulders)" color={COLORS.wheel} checked={simpleTire} onToggle={() => set('simpleTire', !simpleTire)} />
+          <Row label="Tire colours by grip use (grey → yellow → orange, red past the grip)" color={GRIP_STOPS[2]!.color} checked={gripColors} onToggle={() => set('gripColors', !gripColors)} />
           <div className="menu-sep" />
           <button role="menuitem" onClick={() => { focusOn('corner'); setOpen(false); }}>Fit everything in view<kbd>double middle-click</kbd></button>
         </div>

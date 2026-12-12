@@ -551,6 +551,8 @@ export interface AppState extends DesignState {
   trails: boolean;
   /** Draw the tire as a plain cylinder (the math still uses the shoulder radius). */
   simpleTire: boolean;
+  /** Shade the tires by their grip use (round 10, L2; View menu). */
+  gripColors: boolean;
   ghosts: boolean;
   visibility: Record<VisKey, boolean>;
   projection: 'orthographic' | 'perspective';
@@ -590,6 +592,8 @@ export interface AppState extends DesignState {
   testView: { segment: number; sample: number } | null;
   /** The car posed from the ride over time (playback): body pose and travels, no equilibrium solve. */
   rideView: { pose: ChassisPose; travel: Record<CornerId, number> } | null;
+  /** The playback frame's grip use per tire (round 10, L2: the tires' colours in playback match its numbers); null = the solved car's. */
+  gripView: Record<CornerId, number> | null;
   /** Vehicle view: the car's speed, m/s (for aero). */
   vehicleSpeed: number;
   updateTests(fn: (t: TestDesign[]) => TestDesign[]): void;
@@ -1502,6 +1506,7 @@ export const useApp = create<AppState>((set, get) => ({
   playingSteer: false,
   trails: true,
   simpleTire: false,
+  gripColors: true,
   ghosts: true,
   visibility: {
     chassis: true, uca: true, lca: true, upright: true, tieRod: true, wheel: true, spring: true,
@@ -1912,6 +1917,7 @@ export const useApp = create<AppState>((set, get) => ({
   activeTestId: null,
   testView: null,
   rideView: null,
+  gripView: null,
   vehicleSpeed: 0,
   updateTests: (fn) => set({ tests: fn(get().tests) }),
   roadBank: 0,

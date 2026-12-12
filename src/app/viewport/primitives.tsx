@@ -170,11 +170,13 @@ function tireProfile(radius: number, width: number, shoulder: number, rimRadius:
 }
 
 /** Tire with rounded shoulders, aligned with the spin axis, plus center-plane and tread-edge circles. */
-export function Wheel({ center, axis, radius, width, color, ghost = false, shoulder = 0, rimRadius, simple = false }: {
+export function Wheel({ center, axis, radius, width, color, ghost = false, shoulder = 0, rimRadius, simple = false, fill }: {
   center: Vec3; axis: Vec3; radius: number; width: number; color: string; ghost?: boolean;
   shoulder?: number; rimRadius?: number;
   /** Plain open cylinder (tread only), less busy than the full tire. */
   simple?: boolean;
+  /** The tire's body colour, drawn stronger (round 10, L2: grip use); default: `color`, faint. */
+  fill?: string;
 }) {
   const quat = useMemo(
     () => new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(axis.x, axis.y, axis.z)),
@@ -198,7 +200,7 @@ export function Wheel({ center, axis, radius, width, color, ghost = false, shoul
     <group position={arr(center)} quaternion={quat}>
       {geometry && (
         <mesh geometry={geometry}>
-          <meshStandardMaterial color={color} transparent opacity={0.16} side={THREE.DoubleSide} depthWrite={false} />
+          <meshStandardMaterial color={fill ?? color} transparent opacity={fill ? 0.5 : 0.16} side={THREE.DoubleSide} depthWrite={false} />
         </mesh>
       )}
       <Line points={mid} color={color} lineWidth={ghost ? 1 : 1.5} transparent opacity={ghost ? 0.35 : 0.9} dashed={!ghost} dashSize={25} gapSize={15} />

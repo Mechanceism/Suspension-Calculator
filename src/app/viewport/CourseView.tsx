@@ -15,7 +15,7 @@ import { segmentSpec, type TestDesign } from '../tests';
 import { course, courseRoadHeight, placeOnCourse, type CoursePoint } from '../../core/tests/course';
 import type { PlaybackFrame } from '../../core/tests/run';
 import type { VehicleModel } from '../useVehicle';
-import { VehicleScene, GhostScene } from './VehicleView';
+import { VehicleScene, GhostScene, GripKey } from './VehicleView';
 import { COLORS } from './Scene';
 import { usePlayback, shownHeave, shownPitch } from '../panels/Playback';
 import { Line } from './primitives';
@@ -560,6 +560,7 @@ export function CourseViewport({ model, test, ghosts = [], active = true }: {
         <FadeRoot viewKey={SLOT} />
         <CourseCamera active={active} mode={tv.camera} follow={tv.follow} followPose={followPose} carPose={poseNow} carDistance={carDistance} trackAt={trackAt} roadUnder={roadUnder} length={length} groundY={model?.groundY ?? 0} size={size} reach={reach} resetKey={resetKey} />
       </Canvas>
+      <GripKey model={model} />
       <div className="course-camera">
         <div className="cam-row">
           <button className="toggle" onClick={() => setTestView({ projection: projection === 'orthographic' ? 'perspective' : 'orthographic' })} title="Toggle projection (this view only; the other views have their own)">

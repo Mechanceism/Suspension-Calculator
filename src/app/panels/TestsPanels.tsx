@@ -120,6 +120,7 @@ export function showState(st: StateResult['state']) {
   s.set('wheelBumps', { FL: 0, FR: 0, RL: 0, RR: 0, ...st.groundOffset });
   s.set('rack', Number((st.rack ?? 0).toFixed(2)));
   s.set('rideView', null);
+  s.set('gripView', null);
 }
 
 /** Run a test in the worker (also used by the optimize loop). */

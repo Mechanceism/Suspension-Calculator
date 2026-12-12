@@ -32,7 +32,7 @@ export const useCompareView = create<{ mode: CompareMode; pins: string[]; onlyDi
 /** Vehicles: the cars at the Vehicle view's sliders (no playback pose). */
 export function setCompareMode(mode: CompareMode) {
   useCompareView.setState({ mode });
-  if (mode !== 'tests') { usePlayback.setState({ playing: false }); useApp.setState({ rideView: null }); }
+  if (mode !== 'tests') { usePlayback.setState({ playing: false }); useApp.setState({ rideView: null, gripView: null }); }
   else { const row = pickedRow(); if (row) pickRow(row); }
 }
 /** The row shown in the 3D views and played (Tests): its runs' frames, the current design's driven, the snapshot's as the ghost. */

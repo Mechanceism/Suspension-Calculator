@@ -26,13 +26,14 @@ import { CameraRig, DevProjectBridge, ViewButtons, useMiddleDoubleClick, type Fo
 import { FadeRoot } from './viewFade';
 import { COLORS, CustomDrawing } from './Scene';
 import { Joint, Seg, Polyline, Tri, Wheel, PatchMesh, Coilover, Arrow } from './primitives';
+import { gripColorsFor, tireGripUse, GRIP_STOPS, GRIP_OVER } from '../gripColors';
 
 /** Types with one axle under both wheels (solid axles, twist beam). */
 const AXLE_KINDS: string[] = ['beam4', 'beam3', 'beamWatts', 'beamLeaf', 'twistBeam'];
 
 /** One corner drawn in the vehicle frame. Right corners are mirrored point-by-point (a negative
  *  scale on the group would flip the line quads' winding and cull them). */
-function CornerDrawing({ view, onOpen, active, wheelbase }: { view: VehicleCornerView; onOpen: () => void; active: boolean; wheelbase: number }) {
+function CornerDrawing({ view, onOpen, active, wheelbase, tint }: { view: VehicleCornerView; onOpen: () => void; active: boolean; wheelbase: number; tint?: string | null }) {
   const simpleTire = useApp((s) => s.simpleTire);
   const vis = useApp((s) => s.visibility);
   const pl = placement(view.id, wheelbase);
@@ -74,8 +75,8 @@ function CornerDrawing({ view, onOpen, active, wheelbase }: { view: VehicleCorne
       {(vis.lca || vis.upright) && view.state.kind !== 'custom' && <Joint p={p.lcaOut} color={COLORS.lca} r={8} />}
       {vis.wheel && <Wheel
         center={p.wheelCenter} axis={axis} radius={view.profile.radius} width={view.profile.width}
-        rimRadius={view.profile.rimRadius} color={active ? '#ffffff' : COLORS.wheel} simple={simpleTire}
-        shoulder={simpleTire ? 0 : view.profile.shoulderRadius}
+        rimRadius={view.profile.rimRadius} color={active ? '#ffffff' : tint ?? COLORS.wheel} simple={simpleTire}
+        shoulder={simpleTire ? 0 : view.profile.shoulderRadius} {...(tint ? { fill: tint } : {})}
       />}
     </group>
   );
@@ -220,11 +221,44 @@ function FrontArrow({ model }: { model: VehicleModel }) {
   );
 }
 
+/**
+ * The key to the tire colours (round 10, L2), at the viewport's bottom right: only while they're on and some tire has
+ * a grip use to show.
+ */
+export function GripKey({ model }: { model: VehicleModel | null }) {
+  const on = useApp((s) => s.gripColors);
+  const frame = useApp((s) => ((s.workspace === 'tests' || s.workspace === 'compare') && !s.testView ? s.gripView : null));
+  if (!on || !gripColorsFor(tireGripUse(model, frame))) return null;
+  const [g0, g1, g2] = GRIP_STOPS;
+  return (
+    <div className="grip-key" title="Each tire's colour: how much of its grip it uses (View menu → Tire colours by grip use). Red: past its grip — sliding, locked or spinning.">
+      <span className="grip-key-title">Tire grip use · red = sliding</span>
+      <span className="grip-key-bar" style={{ background: `linear-gradient(to right, ${g0!.color} 0%, ${g1!.color} 60%, ${g2!.color} 90%, ${g2!.color} 100%)` }} />
+      <span className="grip-key-over" style={{ background: GRIP_OVER }} />
+      <span className="grip-key-ticks">
+        {[g0!, g1!, g2!].map((g) => <span key={g.at} style={{ left: g.at * 120 }}>{Math.round(g.at * 100)}</span>)}
+        <span style={{ left: 120 + 6 + 11 }}>100+ %</span>
+      </span>
+    </div>
+  );
+}
+
+function useTireTints(model: VehicleModel, allowed: boolean) {
+  const on = useApp((s) => s.gripColors) && allowed;
+  const frame = useApp((s) => ((s.workspace === 'tests' || s.workspace === 'compare') && !s.testView ? s.gripView : null));
+  return useMemo(() => (on ? gripColorsFor(tireGripUse(model, frame)) : null), [on, model, frame]);
+}
+
 /** The car (and its forces, markers). `ground`: its own ground grid (off when it sits on a course). */
-export function VehicleScene({ model, arrows, ground = true }: { model: VehicleModel; arrows: ForceArrow[]; ground?: boolean }) {
+export function VehicleScene({ model, arrows, ground = true, gripColors: gripAllowed = true }: {
+  model: VehicleModel; arrows: ForceArrow[]; ground?: boolean;
+  /** Shade the tires by grip use (when on in the View menu); off for a ghost car. */
+  gripColors?: boolean;
+}) {
   const setActiveCorner = useApp((s) => s.setActiveCorner);
   const activeCorner = useApp((s) => s.activeCorner);
   const vis = useApp((s) => s.visibility);
+  const tints = useTireTints(model, gripAllowed);
   const r = model.result;
   if (!r) return null;
   const pose = r.pose;
@@ -254,7 +288,7 @@ export function VehicleScene({ model, arrows, ground = true }: { model: VehicleM
         {CORNER_IDS.map((id) => {
           const v = model.corners[id];
           if (!v) return null;
-          return <CornerDrawing key={id} view={v} active={id === activeCorner} onOpen={() => open(id)} wheelbase={model.wheelbase} />;
+          return <CornerDrawing key={id} view={v} active={id === activeCorner} onOpen={() => open(id)} wheelbase={model.wheelbase} tint={tints?.[id]} />;
         })}
       </group>
       {/* World-space results */}
@@ -785,7 +819,7 @@ export function GhostScene({ model }: { model: VehicleModel }) {
       obj.raycast = () => {};
     });
   }, -1);
-  return <group ref={group}><VehicleScene model={model} arrows={[]} ground={false} /></group>;
+  return <group ref={group}><VehicleScene model={model} arrows={[]} ground={false} gripColors={false} /></group>;
 }
 
 /** `ghost` (Compare): another design's car, drawn see-through over this one. */
@@ -828,6 +862,7 @@ export function VehicleViewport({ model, memoryKey = 'vehicle', active = true, g
       </div>
       <ViewButtons />
       <ForceToggles />
+      <GripKey model={model} />
       <div className="viewport-hint">Click a joint to move it (linked corners move mirrored) · 📏 Measure between any points · double-click a corner to edit it in the Corner view · arrows start where each force acts</div>
       {model?.error && <div className="viewport-error">{disp.local(model.error)}</div>}
     </div>

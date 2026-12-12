@@ -8,7 +8,7 @@
 import { useApp, type AppState } from './store';
 import { usePlayback } from './panels/Playback';
 
-const POSE_KEYS = ['lateralG', 'longitudinalG', 'roadGrade', 'roadBank', 'wheelBumps', 'rack', 'rideView', 'gripView', 'loadView', 'testView'] as const;
+const POSE_KEYS = ['lateralG', 'longitudinalG', 'roadGrade', 'roadBank', 'wheelBumps', 'rack', 'rideView', 'gripView', 'loadView', 'spinView', 'testView'] as const;
 type Pose = Pick<AppState, (typeof POSE_KEYS)[number]>;
 
 const isPlaybackSide = (w: AppState['workspace']) => w === 'tests' || w === 'compare';
@@ -40,7 +40,7 @@ export function installWorkspacePoses(): void {
       testPose = now;
       if (usePlayback.getState().playing) usePlayback.setState({ playing: false });
       // The design side never shows a playback frame's grip / loads.
-      if (carry || !designPose) useApp.setState({ gripView: null, loadView: null, testView: null, rideView: null });
+      if (carry || !designPose) useApp.setState({ gripView: null, loadView: null, spinView: null, testView: null, rideView: null });
       else useApp.setState(designPose);
     }
     carry = false;

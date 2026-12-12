@@ -119,6 +119,7 @@ export function framePatch(f: PlaybackFrame) {
     rideView: rv ?? null,
     gripView: f.utilization,
     loadView: f.ride?.tireLoad ?? f.tireLoad ?? null,
+    spinView: f.wheelRotation ?? null,
   };
 }
 /** Pose the 3D car for a frame, in one store update. */

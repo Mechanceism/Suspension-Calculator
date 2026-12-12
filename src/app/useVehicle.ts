@@ -105,6 +105,8 @@ export interface VehicleModel {
   wheelbase: number;
   /** Accelerations used in the solve, g (+ lateral = left turn, + longitudinal = accelerating). */
   accel: { lateral: number; longitudinal: number };
+  /** Round 10, L5: each wheel's angle in the playback frame (rad, + rolling forward); none: the wheels aren't turned. */
+  spin?: Record<CornerId, number>;
 }
 
 const pickVehicleInputs = (s: DesignState) => ({
@@ -132,6 +134,8 @@ export function useVehicle(enabled: boolean): VehicleModel | null {
   // The test playback's pose (ride over time) belongs to the Tests workspace only: elsewhere the car is solved.
   // The playback's pose (Tests, and Compare's test views).
   const rideView = useDesignApp((st) => (st.workspace === 'tests' || st.workspace === 'compare' ? st.rideView : null));
+  // The playback's wheel angles (round 10, L5): a ghost car turns its wheels by its own run.
+  const spin = useDesignApp((st) => ((st.workspace === 'tests' || st.workspace === 'compare') && !st.testView ? st.spinView : null));
   // Steering playing in the Vehicle view: the rack moves every frame, so the tables are made the playback way
   // (rounded rack, 21 points, the shared cache) — a 41-point table per frame made ▶ Steer lag (round 4).
   const steerPlay = useDesignApp((st) => !!st.playingSteer);
@@ -452,7 +456,7 @@ export function useVehicle(enabled: boolean): VehicleModel | null {
     }
   }
 
-  return result;
+  return useMemo(() => (result && spin ? { ...result, spin } : result), [result, spin]);
 }
 
 export { isFront };

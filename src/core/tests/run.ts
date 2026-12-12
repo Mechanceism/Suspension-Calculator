@@ -20,6 +20,7 @@ import { shimmyKicks } from '../optimize/shimmyOf';
 import { aeroForces } from '../vehicle/aero';
 import { wheelDrive, rpmTopSpeed } from '../vehicle/powertrain';
 import { powerUse, type PowerUse } from './powerUse';
+import { WheelSpin, wheelGroundSpeeds } from './wheelSpin';
 
 export interface StateResult {
   state: RoadState;
@@ -782,6 +783,8 @@ export interface PlaybackFrame {
   findings: string[];
   /** Brake fade modeled: rotor temperatures at this moment, °C. */
   brakeTemp?: AxleTemps;
+  /** Round 10, L5: each wheel's angle (rad, + rolling forward), added up from the run's start: its own speed, so a locked one stops and a spinning one turns faster. */
+  wheelRotation?: Record<CornerId, number>;
   /** Ride over time (Phase B): the body pose, each travel (mm) and tire load (N) at this moment. */
   ride?: {
     pose: ChassisPose; travel: Record<CornerId, number>; tireLoad: Record<CornerId, number>;
@@ -813,6 +816,11 @@ export function playbackFrames(
   let guess: ChassisPose | undefined;
   const th = p.brakeLimit ? p.brakeThermal : undefined;
   let temp: AxleTemps | null = th ? { front: th.start, rear: th.start } : null;
+  // Round 10, L5: the wheels' angles, each wheel turning by its own speed from frame to frame.
+  const spin = new WheelSpin(segments[0]?.v0 ?? 0);
+  const push = powertrainForce(p, asm);
+  const radius = Object.fromEntries(CORNER_IDS.map((id) => [id, (asm.chars[id].wheelCenter.y - asm.chars[id].contactPoint.y) / 1000])) as Record<CornerId, number>;
+  let lastT = 0;
   segments.forEach((sg, i) => {
     const T = durations[i]!;
     if (!(T > 0)) return;
@@ -847,6 +855,14 @@ export function playbackFrames(
         brakeTemp = temp;
         temp = brakeStep(th, temp, force, v, Math.min(dt, T - tt));
       }
+      if (r.corners && r.grip) {
+        const gs = wheelGroundSpeeds(v, v * curv, dims.halfTrack / 1000);
+        const c = r.corners;
+        spin.step(t0 + tt - lastT, Object.fromEntries(CORNER_IDS.map((id) => [id, {
+          ground: gs[id], radius: radius[id], grip: r.grip!.corners[id], load: c[id].tireLoad, brake: c[id].brakeForce,
+        }])) as unknown as Parameters<WheelSpin['step']>[1], push);
+      } else spin.step(t0 + tt - lastT, Object.fromEntries(CORNER_IDS.map((id) => [id, { ground: v, radius: radius[id], load: 1e3, brake: 0 }])) as unknown as Parameters<WheelSpin['step']>[1]);
+      lastT = t0 + tt;
       frames.push({
         t: t0 + tt, segment: i, s: sAlong, speed: v, ay, ax, grade: gradeAlong(sg, sAlong), bank: sg.bank, groundOffset: ground,
         pos: { x, y, z }, heading, rack: r.steer?.rackUsed ?? 0, severity: r.severity,
@@ -854,6 +870,7 @@ export function playbackFrames(
         ...(r.corners ? { tireLoad: Object.fromEntries(CORNER_IDS.map((id) => [id, r.corners![id].tireLoad])) as Record<CornerId, number> } : {}),
         findings: r.findings.filter((f) => f.severity !== 'pass').map((f) => f.text),
         ...(brakeTemp ? { brakeTemp } : {}),
+        wheelRotation: spin.snapshot(),
       });
     }
     t0 += T;

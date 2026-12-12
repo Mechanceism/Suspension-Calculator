@@ -50,6 +50,7 @@ import { steeringLoads } from '../suspension/steering';
 import { characteristics } from '../suspension/characteristics';
 import { inputPerRev } from './steer';
 import { vec3, sub, dot, cross, normalize } from '../math/vec3';
+import { WheelSpin, wheelGroundSpeeds } from './wheelSpin';
 
 export interface RideOptions {
   /** Time step, s (default 2 ms). */
@@ -550,6 +551,8 @@ export function rideOn(p: VehicleProblem, asm: AssembledVehicle, segments: TestS
   const dragAt = (u: number) => (p.aero && u > 0 ? aeroForces({ model: p.aero.model, rho: p.aero.rho, speed: u }, rh0, rh0).drag : 0);
   // The powertrain's push at a speed (F5), N; none = only the tires limit the drive.
   const ptForce = powertrainForce(p, asm);
+  // Round 10, L5: each wheel's angle over the run (for the playback), from its tire's state at each check.
+  const wheelSpin = new WheelSpin(segments[o.resume?.segment ?? 0]?.v0 ?? 0);
   let bumpPush = 0, bumpWork = 0, dissipated = 0;
   const push = { FL: 0, FR: 0, RL: 0, RR: 0 } as Record<CornerId, number>;
   // Kickback: each steered front corner's design state, its steering ratio and the forces' torque about
@@ -857,6 +860,7 @@ export function rideOn(p: VehicleProblem, asm: AssembledVehicle, segments: TestS
     state: structuredClone({
       x, v, loads, caps, groundPrev, loadMean, status, tires, bumpPush, bumpWork, dissipated, push, kickMean, maxKick, H, TS, rtdot, yawNow,
       maxPathError, maxSideslip, maxSway, t0, nextFrame, x2d, y2d, heading, uDrv, sCarry, liftTime, bumpStopTime, loadVarSum, accSum, metricCount, lastMetricT, lastFy, frameV, rollMargin, sty, fly, sShift,
+      wheels: { angle: wheelSpin.angle, tread: wheelSpin.tread },
     }),
   });
   if (resume) {
@@ -866,7 +870,7 @@ export function rideOn(p: VehicleProblem, asm: AssembledVehicle, segments: TestS
       TS: SwayState | null; rtdot: number; yawNow: number | undefined; maxPathError: number; maxSideslip: number; maxSway: number; t0: number; nextFrame: number;
       x2d: number; y2d: number; heading: number; uDrv: number; sCarry: number; liftTime: number; bumpStopTime: number; loadVarSum: number; accSum: number;
       metricCount: number; lastMetricT: number; lastFy: Record<CornerId, number> | null; frameV?: FrameV | null; fly?: Fly | null; sShift?: number; rollMargin?: { margin: number; t: number; speed: number; ay: number } | null;
-      sty?: typeof sty;
+      sty?: typeof sty; wheels?: { angle: WheelSpin['angle']; tread: WheelSpin['tread'] };
     };
     x.splice(0, x.length, ...st.x); v.splice(0, v.length, ...st.v);
     loads = st.loads; caps = st.caps; groundPrev = st.groundPrev; tires = st.tires;
@@ -882,6 +886,7 @@ export function rideOn(p: VehicleProblem, asm: AssembledVehicle, segments: TestS
     sShift = st.sShift ?? 0;
     rollMargin = st.rollMargin ?? null;
     if (st.sty) sty = st.sty;
+    if (st.wheels) { Object.assign(wheelSpin.angle, st.wheels.angle); Object.assign(wheelSpin.tread, st.wheels.tread); }
   }
   let ended: RideEnd | undefined;
   segments.forEach((sg, i) => {
@@ -1308,6 +1313,14 @@ export function rideOn(p: VehicleProblem, asm: AssembledVehicle, segments: TestS
         sprungMass: sp.mass, sprungCg: sp.cg, notes: fs.notes, unmet: fs.unmet, ...(fs.brakePedal ? { brakePedal: fs.brakePedal } : {}), ...(fs.hitch ? { hitch: fs.hitch } : {}),
       };
       result.grip = gripSummary(input, result, caps, fs.frontLatShare, fs.latTotal);
+      {
+        // The wheels turn on (L5): each by its ground speed (the inside of a turn slower) and its tire's state.
+        const ground = wheelGroundSpeeds(kin.v, H ? H.r : kin.v * curv, ht);
+        wheelSpin.step(dtm, Object.fromEntries(CORNER_IDS.map((id) => {
+          const c = now.res[id];
+          return [id, { ground: ground[id], radius: (c.wheelCenter.y - c.contact.y) / 1000, grip: result.grip!.corners[id], load: c.tireLoad, brake: c.brakeForce }];
+        })) as unknown as Parameters<WheelSpin['step']>[1], ptForce);
+      }
       if (H && hf && kin.v >= KINEMATIC_SPEED) {
         const fxs = Object.fromEntries(CORNER_IDS.map((id) => [id, now.res[id].longitudinalForce])) as Record<CornerId, number>;
         const fys = Object.fromEntries(CORNER_IDS.map((id) => [id, now.res[id].lateralForce])) as Record<CornerId, number>;
@@ -1366,6 +1379,7 @@ export function rideOn(p: VehicleProblem, asm: AssembledVehicle, segments: TestS
         // landing at ~10× its rating — has its grip fall to nothing there: both shown as none, not as 10¹¹ %.)
         utilization: Object.fromEntries(CORNER_IDS.map((id) => { const u = result.grip?.corners[id].utilization ?? NaN; return [id, now.res[id].tireLoad > 25 && u < 100 ? u : NaN]; })) as Record<CornerId, number>,
         findings: fnd.filter((x) => x.severity !== 'pass').map((x) => x.text),
+        wheelRotation: wheelSpin.snapshot(),
         ride: {
           pose: flyLift ? { ...now.pose, heave: now.pose.heave + flyLift } : now.pose,
           travel: Object.fromEntries(CORNER_IDS.map((id) => [id, now.res[id].travel])) as Record<CornerId, number>,

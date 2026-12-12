@@ -170,13 +170,18 @@ function tireProfile(radius: number, width: number, shoulder: number, rimRadius:
 }
 
 /** Tire with rounded shoulders, aligned with the spin axis, plus center-plane and tread-edge circles. */
-export function Wheel({ center, axis, radius, width, color, ghost = false, shoulder = 0, rimRadius, simple = false, fill }: {
+export function Wheel({ center, axis, radius, width, color, ghost = false, shoulder = 0, rimRadius, simple = false, fill, spin }: {
   center: Vec3; axis: Vec3; radius: number; width: number; color: string; ghost?: boolean;
   shoulder?: number; rimRadius?: number;
   /** Plain open cylinder (tread only), less busy than the full tire. */
   simple?: boolean;
   /** The tire's body colour, drawn stronger (round 10, L2: grip use); default: `color`, faint. */
   fill?: string;
+  /**
+   * Round 10, L5: the wheel turned this far about its axis (rad, right-handed about `axis`): drawn with spokes and
+   * tread marks so the turning shows. None: no spokes (a still wheel).
+   */
+  spin?: number;
 }) {
   const quat = useMemo(
     () => new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(axis.x, axis.y, axis.z)),
@@ -196,8 +201,25 @@ export function Wheel({ center, axis, radius, width, color, ghost = false, shoul
   const inner = useMemo(() => circlePoints(radius, -width / 2 + re), [radius, width, re]);
   const rimOut = useMemo(() => circlePoints(rim, width / 2), [rim, width]);
   const rimIn = useMemo(() => circlePoints(rim, -width / 2), [rim, width]);
+  const turning = spin !== undefined && !ghost;
+  // Spokes on the outer face (to the rim) and marks across the tread, turned with the wheel.
+  const marks = useMemo(() => {
+    if (!turning) return null;
+    const spokes: V3[][] = [], tread: V3[][] = [];
+    const hub = rim * 0.18, y = width / 2;
+    for (let k = 0; k < 5; k++) {
+      const a = (k * 2 * Math.PI) / 5;
+      spokes.push([[hub * Math.cos(a), y, hub * Math.sin(a)], [rim * Math.cos(a), y, rim * Math.sin(a)]]);
+    }
+    const r = radius * 1.003, half = Math.max(1, width / 2 - re);
+    for (let k = 0; k < 8; k++) {
+      const a = (k * 2 * Math.PI) / 8 + Math.PI / 8;
+      tread.push([[r * Math.cos(a), -half, r * Math.sin(a)], [r * Math.cos(a), half, r * Math.sin(a)]]);
+    }
+    return { spokes, tread };
+  }, [turning, rim, radius, width, re]);
   return (
-    <group position={arr(center)} quaternion={quat}>
+    <group position={arr(center)} quaternion={quat}><group rotation={[0, turning ? spin! : 0, 0]}>
       {geometry && (
         <mesh geometry={geometry}>
           <meshStandardMaterial color={fill ?? color} transparent opacity={fill ? 0.5 : 0.16} side={THREE.DoubleSide} depthWrite={false} />
@@ -208,7 +230,9 @@ export function Wheel({ center, axis, radius, width, color, ghost = false, shoul
       {!ghost && <Line points={inner} color={color} lineWidth={2} />}
       {!ghost && !simple && <Line points={rimOut} color={color} lineWidth={1} transparent opacity={0.45} />}
       {!ghost && !simple && <Line points={rimIn} color={color} lineWidth={1} transparent opacity={0.45} />}
-    </group>
+      {marks?.spokes.map((s, i) => <Line key={`s${i}`} points={s} color={color} lineWidth={2} />)}
+      {marks?.tread.map((s, i) => <Line key={`t${i}`} points={s} color={color} lineWidth={1.5} transparent opacity={0.8} />)}
+    </group></group>
   );
 }
 

@@ -125,6 +125,7 @@ export function showState(st: StateResult['state']) {
   s.set('rideView', null);
   s.set('gripView', null);
   s.set('loadView', null);
+  s.set('spinView', null);
 }
 
 /** The run options for a test; `frames`: also the playback frames (Run = Play; not for the optimizers). */

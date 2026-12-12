@@ -598,6 +598,8 @@ export interface AppState extends DesignState {
   gripView: Record<CornerId, number> | null;
   /** The playback frame's tire loads (N) for the load colours; null when the frame has none. */
   loadView: Record<CornerId, number> | null;
+  /** The playback frame's wheel angles (rad, + rolling forward; round 10, L5: the wheels turn); null = not turned. */
+  spinView: Record<CornerId, number> | null;
   /** Vehicle view: the car's speed, m/s (for aero). */
   vehicleSpeed: number;
   updateTests(fn: (t: TestDesign[]) => TestDesign[]): void;
@@ -1936,6 +1938,7 @@ export const useApp = create<AppState>((set, get) => ({
   testView: null,
   rideView: null,
   gripView: null,
+  spinView: null,
   loadView: null,
   vehicleSpeed: 0,
   updateTests: (fn) => set({ tests: fn(get().tests) }),

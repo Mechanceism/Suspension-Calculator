@@ -33,7 +33,7 @@ const AXLE_KINDS: string[] = ['beam4', 'beam3', 'beamWatts', 'beamLeaf', 'twistB
 
 /** One corner drawn in the vehicle frame. Right corners are mirrored point-by-point (a negative
  *  scale on the group would flip the line quads' winding and cull them). */
-function CornerDrawing({ view, onOpen, active, wheelbase, tint }: { view: VehicleCornerView; onOpen: () => void; active: boolean; wheelbase: number; tint?: string | null }) {
+function CornerDrawing({ view, onOpen, active, wheelbase, tint, spin }: { view: VehicleCornerView; onOpen: () => void; active: boolean; wheelbase: number; tint?: string | null; spin?: number }) {
   const simpleTire = useApp((s) => s.simpleTire);
   const vis = useApp((s) => s.visibility);
   const pl = placement(view.id, wheelbase);
@@ -77,6 +77,7 @@ function CornerDrawing({ view, onOpen, active, wheelbase, tint }: { view: Vehicl
         center={p.wheelCenter} axis={axis} radius={view.profile.radius} width={view.profile.width}
         rimRadius={view.profile.rimRadius} color={active ? '#ffffff' : tint ?? COLORS.wheel} simple={simpleTire}
         shoulder={simpleTire ? 0 : view.profile.shoulderRadius} {...(tint ? { fill: tint } : {})}
+        {...(spin !== undefined ? { spin: isLeft(view.id) ? spin : -spin } : {})}
       />}
     </group>
   );
@@ -326,7 +327,7 @@ export function VehicleScene({ model, arrows, ground = true, gripColors: gripAll
         {CORNER_IDS.map((id) => {
           const v = model.corners[id];
           if (!v) return null;
-          return <CornerDrawing key={id} view={v} active={id === activeCorner} onOpen={() => open(id)} wheelbase={model.wheelbase} tint={tints?.[id]} />;
+          return <CornerDrawing key={id} view={v} active={id === activeCorner} onOpen={() => open(id)} wheelbase={model.wheelbase} tint={tints?.[id]} {...(model.spin ? { spin: model.spin[id] } : {})} />;
         })}
       </group>
       {/* World-space results */}

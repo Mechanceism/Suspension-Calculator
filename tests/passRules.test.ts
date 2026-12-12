@@ -94,10 +94,12 @@ describe('the pass rules on the Tests page', () => {
     expect(renderToStaticMarkup(createElement(ChecksTable, { checks: defaultChecks(), onChange: () => {} }))).not.toContain('Ignore none');
   });
 
-  it('sit at the top of the test editor (before the test settings), and the results link to them', async () => {
+  it('sit at the top of the test editor (after the Run button, before the test settings), and the results link to them', async () => {
     const { readFileSync } = await import('node:fs');
     const src = readFileSync('src/app/panels/TestsPanels.tsx', 'utf8');
-    expect(src).toMatch(/Editing: \{test\.name\}<\/div>\s*<PassRules test=\{test\} \/>\s*<table className="opt-table">/);
+    // Round 10, L3: ▶ Run test comes first, right under "Editing:", then the pass rules.
+    const top = src.slice(src.indexOf('Editing: {test.name}'), src.indexOf('<table className="opt-table">'));
+    expect(top).toMatch(/run-test-row[\s\S]*▶ Run test[\s\S]*<PassRules test=\{test\} \/>\s*$/);
     expect(src.match(/<PassRules test=\{test\} \/>/g)).toHaveLength(1);
     expect(src).toContain('<RulesLine test={test} ran={entry?.test} />');
   });

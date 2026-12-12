@@ -628,7 +628,7 @@ export function acceptSplit() {
   if (!o) return;
   useApp.setState(o.state);
   useLoop.setState({ splitOffer: null });
-  void runTestsTogether(useApp.getState().tests.filter((t) => t.enabled !== false));
+  void runTestsTogether(useApp.getState().tests.filter((t) => t.enabled !== false), { frames: true });
 }
 
 async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 'pass' | 'improve'): Promise<void> {
@@ -881,6 +881,6 @@ export async function acceptExploration() {
   useLoop.setState({ exploration: null, log: [...useLoop.getState().log, 'Applied the candidate and widened those ranges.'] });
   for (const id of ex.testIds) {
     const t = useApp.getState().tests.find((x) => x.id === id);
-    if (t) await startTestRun(t);
+    if (t) await startTestRun(t, { frames: true });
   }
 }

@@ -125,13 +125,20 @@ export function showState(st: StateResult['state']) {
   s.set('loadView', null);
 }
 
-/** Run a test in the worker (also used by the optimize loop). */
-export function startTestRun(test: TestDesign) {
+/** The run options for a test; `frames`: also the playback frames (Run = Play; not for the optimizers). */
+const runOptionsOf = (test: TestDesign, frames: boolean) =>
+  ({ onFail: test.onFail, speedLimits: true, ride: test.ride !== false, handling: test.ride !== false && test.handling !== false, driverSpeed: driverSpeedOf(test), ...planOption(test), ...(frames ? { frames: true } : {}) });
+
+/**
+ * Run a test in the worker (also used by the optimize loop). `frames` (round 10, L3: Run = Play): the run also works
+ * out the playback frames, so Play replays it — the Run buttons and Play ask for them, the optimizers don't.
+ */
+export function startTestRun(test: TestDesign, { frames = false }: { frames?: boolean } = {}) {
   const run = useRun.getState();
   run.cancel?.();
   const s = useApp.getState();
   const { problem } = buildVehicleProblem(s);
-  const job = runTestJob(problem, test.segments.map((sg) => segmentSpec(sg, test)), { onFail: test.onFail, speedLimits: true, ride: test.ride !== false, handling: test.ride !== false && test.handling !== false, driverSpeed: driverSpeedOf(test), ...planOption(test) });
+  const job = runTestJob(problem, test.segments.map((sg) => segmentSpec(sg, test)), runOptionsOf(test, frames));
   const from = designRef(s);
   useRun.setState({ running: true, testId: test.id, runningIds: [test.id], error: null, cancel: job.cancel });
   return job.done
@@ -147,8 +154,8 @@ export function startTestRun(test: TestDesign) {
  * Run several tests at once, each in its own worker (up to one per spare core); the results land in the
  * Tests panel as they finish. Answers in the tests' order (null = failed or stopped).
  */
-export async function runTestsTogether(tests: TestDesign[]): Promise<(TestRun | null)[]> {
-  if (tests.length === 1) return [await startTestRun(tests[0]!)];
+export async function runTestsTogether(tests: TestDesign[], { frames = false }: { frames?: boolean } = {}): Promise<(TestRun | null)[]> {
+  if (tests.length === 1) return [await startTestRun(tests[0]!, { frames })];
   useRun.getState().cancel?.();
   const s = useApp.getState();
   const { problem } = buildVehicleProblem(s);
@@ -157,7 +164,7 @@ export async function runTestsTogether(tests: TestDesign[]): Promise<(TestRun | 
   let stopped = false, done = 0;
   useRun.setState({ running: true, testId: tests[0]?.id ?? null, runningIds: [], error: null, batch: { index: 0, total: tests.length }, cancel: () => { stopped = true; for (const f of [...stops]) f(); } });
   const out = await runLimited(tests, POOL_SIZE, async (test) => {
-    const job = runTestJob(problem, test.segments.map((sg) => segmentSpec(sg, test)), { onFail: test.onFail, speedLimits: true, ride: test.ride !== false, handling: test.ride !== false && test.handling !== false, driverSpeed: driverSpeedOf(test), ...planOption(test) });
+    const job = runTestJob(problem, test.segments.map((sg) => segmentSpec(sg, test)), runOptionsOf(test, frames));
     useRun.setState((r) => ({ runningIds: [...r.runningIds, test.id] }));
     // Stopping ends the wait too (a terminated worker never answers).
     let stop = () => {};
@@ -194,7 +201,7 @@ export function restoreResults(saved: ReturnType<typeof resultsOf>) {
 
 /** Run every enabled test (several at once). */
 export async function runAllTests() {
-  await runTestsTogether(useApp.getState().tests.filter((t) => t.enabled !== false));
+  await runTestsTogether(useApp.getState().tests.filter((t) => t.enabled !== false), { frames: true });
 }
 /** Stop the running test (and Run all). */
 export function stopRuns() {
@@ -561,7 +568,7 @@ function TestList({ tests, activeId }: { tests: TestDesign[]; activeId: string |
             <span className="muted small-text">{t.segments.length} segment{t.segments.length === 1 ? '' : 's'} · {t.profile === 'custom' ? 'custom rules' : PROFILES[t.profile as BuiltinProfile]?.label ?? t.profile.replace('user:', '')}{t.enabled === false ? ' · skipped' : ''}</span>
           </span>
           <span className="seg-tools" onClick={(e) => e.stopPropagation()}>
-            <button className="icon-btn" title="Run this test" disabled={running} onClick={() => { set('activeTestId', t.id); void startTestRun(t); }}>▶</button>
+            <button className="icon-btn" title="Run this test" disabled={running} onClick={() => { set('activeTestId', t.id); void startTestRun(t, { frames: true }); }}>▶</button>
             <RankSelect kind="test" rank={t.rank} n={tests.length} onChange={(r) => updateTest(t.id, (x) => ({ ...x, rank: r }))} />
             <button className="icon-btn" disabled={i === 0} onClick={() => move(i, i - 1)} title="Move up">↑</button>
             <button className="icon-btn" disabled={i === tests.length - 1} onClick={() => move(i, i + 1)} title="Move down">↓</button>
@@ -627,6 +634,15 @@ export function TestsSidebar() {
       ) : (
         <>
           <div className="locks-head test-head">Editing: {test.name}</div>
+          {/* Round 10, L3: the Run button at the top of the editor, not under the segments. */}
+          <div className="jm-row run-test-row">
+            {!run.running
+              ? <button className="wide-btn primary" disabled={loopRunning} onClick={() => void startTestRun(test, { frames: true })}
+                  title="Work out the results and the playback (▶ Play under the view replays this run)">▶ Run test</button>
+              : <button className="wide-btn" onClick={stopRuns}>■ Stop</button>}
+          </div>
+          {run.running && !run.batch && <p className="muted small-text run-line"><span className="spinner" /> Running {tests.find((t) => t.id === run.testId)?.name ?? 'the test'}…</p>}
+          {run.error && <p className="hint warn-text">Test failed to run: <Local text={run.error} /></p>}
           <PassRules test={test} />
           <table className="opt-table">
             <tbody>
@@ -719,13 +735,6 @@ export function TestsSidebar() {
               setSelSeg(seg.id);
             }}>+ Add segment</button>
           </div>
-          <div className="jm-row">
-            {!run.running
-              ? <button className="wide-btn primary" disabled={loopRunning} onClick={() => void startTestRun(test)}>▶ Run test</button>
-              : <button className="wide-btn" onClick={stopRuns}>■ Stop</button>}
-          </div>
-          {run.running && !run.batch && <p className="muted small-text run-line"><span className="spinner" /> Running {tests.find((t) => t.id === run.testId)?.name ?? 'the test'}…</p>}
-          {run.error && <p className="hint warn-text">Test failed to run: <Local text={run.error} /></p>}
           {sel && <SegmentEditor test={test} seg={sel} index={Math.max(0, selIndex)} wheelbase={wheelbase} />}
           <p className="hint">
             Order = the sequence the car drives; priority (tests A, B…; segments P1, P2…) = how much it counts when optimizing. Combine in one segment
@@ -766,7 +775,7 @@ function RulesLine({ test, ran }: { test: TestDesign; ran?: TestDesign }) {
       {changed && (
         <p className="hint warn-text">
           The pass rules changed since this run (findings from ignored rules are hidden): run again for the result with them.{' '}
-          <button className="chip" disabled={running} onClick={() => startTestRun(test)}>▶ Run again</button>
+          <button className="chip" disabled={running} onClick={() => startTestRun(test, { frames: true })}>▶ Run again</button>
         </p>
       )}
     </>

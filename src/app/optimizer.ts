@@ -37,7 +37,7 @@ import { STATE_KEY } from './anchors';
 import { lockKeys, pointAxisLocked } from './locks';
 import { toSpec } from './heldDimensions';
 import type { SegmentSpec } from '../core/tests/segments';
-import type { TestRun, TestRunOptions, PlaybackFrame } from '../core/tests/run';
+import type { TestRun, TestRunOptions } from '../core/tests/run';
 import type { VehicleSensitivity } from '../core/optimize/vehicle';
 import { rateSteps, type RateVar, type RateTest, type RateProgress, type RateResult } from '../core/optimize/rates';
 import { runSteps } from '../core/optimize/leastSquares';
@@ -677,23 +677,6 @@ export function runTestJob(problem: VehicleProblem, segments: SegmentSpec[], opt
     worker.onerror = (e) => { worker.terminate(); rej(new Error(e.message || 'Test worker failed')); };
   });
   worker.postMessage({ kind: 'test', problem, segments, opts });
-  return { done, cancel: () => { worker.terminate(); stop(); } };
-}
-
-/** Compute playback frames in the worker (`ride`: over time, Phase B, `handling`: steered by a driver, Phase C; otherwise steady states). */
-export function runPlaybackJob(problem: VehicleProblem, segments: SegmentSpec[], ride = false, handling = false, driverSpeed = false): { done: Promise<PlaybackFrame[]>; cancel(): void } {
-  const worker = new Worker(new URL('./optimizer.worker.ts', import.meta.url), { type: 'module' });
-  let stop = () => {};
-  const done = new Promise<PlaybackFrame[]>((res, rej) => {
-    stop = () => rej(new JobCancelled());
-    worker.onmessage = (e: MessageEvent) => {
-      const m = e.data as { type: 'done'; result: PlaybackFrame[] } | { type: 'error'; message: string };
-      worker.terminate();
-      if (m.type === 'error') rej(new Error(m.message)); else res(m.result);
-    };
-    worker.onerror = (e) => { worker.terminate(); rej(new Error(e.message || 'Playback worker failed')); };
-  });
-  worker.postMessage({ kind: 'playback', problem, segments, ride, handling, driverSpeed });
   return { done, cancel: () => { worker.terminate(); stop(); } };
 }
 

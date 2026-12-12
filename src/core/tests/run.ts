@@ -102,6 +102,12 @@ export interface TestRunOptions {
      */
     start?: (PlanStart | null)[];
   };
+  /**
+   * Also record the playback frames when the test isn't driven over time (round 10, L3: Run = Play, one calculation):
+   * the test driven state to state as the run judged it (its planned speeds, or the speed the driver lifted to).
+   * Over time the ride's frames are the playback already. Off for the optimizers (they don't play).
+   */
+  frames?: boolean;
 }
 
 /** A segment's place on the ladder (TestRunOptions.plan.start): from a run's segment results. */
@@ -120,6 +126,8 @@ export interface TestRun {
   error?: string;
   /** The ride over time (Phase B) when asked for: frames for playback. */
   ride?: { frames: PlaybackFrame[]; metrics?: RideMeasures; error?: string };
+  /** Without the ride: the playback frames, state to state (TestRunOptions.frames). */
+  frames?: PlaybackFrame[];
   /**
    * Brake hydraulics: the most each axle's braking asks of its (faded) capacity over the steady states
    * (1 = the most pedal force; > 1 = too weak), and with the detailed hydraulics the longest pedal and the
@@ -701,9 +709,20 @@ export function runTest(
     use.segments.forEach((u, i) => { segs[i]!.power = u; });
     power = use.total;
   }
+  // Run = Play (round 10, L3): the frames the playback shows, driven as this run judged the test.
+  let frames: PlaybackFrame[] | undefined;
+  if (opts.frames && !opts.ride) {
+    const driven = segments.map((sg, i) => {
+      const sr = segs[i];
+      if (sr?.plan) return { ...sg, plan: sr.plan };
+      const k = opts.onFail === 'lift' ? sr?.drivenScale ?? (sr?.lifted && sr.speedLimit && sr.speedLimit > 0 ? sr.speedLimit : 1) : 1;
+      return k < 1 ? { ...sg, v0: sg.v0 * k, v1: sg.v1 * k } : sg;
+    });
+    frames = playbackFrames(p, geometries, driven);
+  }
   const severity = worstSeverity(segs.flatMap((s) => s.findings));
   return {
-    ...(power ? { power } : {}),
+    ...(power ? { power } : {}), ...(frames ? { frames } : {}),
     severity, passed: severity !== 'fail', states, segments: segs, ...(ride ? { ride } : {}), ...(brakeUse ? { brakeUse } : {}), ...(shimmy ? { shimmy } : {}),
     ...(time !== undefined ? { time, plannedTime, driven: segs.some((s) => s.driven), distance: segments.reduce((a, sg) => a + sg.distance, 0) } : {}),
     ...(ended ? { ended } : {}),

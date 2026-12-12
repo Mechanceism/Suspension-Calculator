@@ -499,6 +499,15 @@ input[type='range']:disabled { opacity: 0.4; }
 .lock-item.bad { border-color: #ff5c5c; }
 .lock-btn.bad { outline: 2px solid #ff5c5c; border-radius: 4px; }
 .measure-rows tr.held td:first-child { color: #ffd60a; }
+/* Round 9, K4: measured key dimensions (Find = blue, Not sure = grey) */
+.dim-label.kd-find { background: #4ea8ff; }
+.dim-label.kd-watch { background: #9aa0a6; }
+.dim-label.kd-find.bad { background: #ff5c5c; }
+.measure-rows tr.kd-find td:first-child { color: #4ea8ff; }
+.measure-rows tr.kd-watch td:first-child { color: #9aa0a6; }
+.key-btn.on, .lock-key.on { color: #4ea8ff; opacity: 1; filter: none; }
+.lock-key { font-size: 13px; }
+.kd-warn { color: #ff5c5c; font-size: 11px; }
 .measure-close { margin-left: auto; }
 .hold-modes { flex-wrap: wrap; gap: 4px 10px; }
 .hold-modes label { display: inline-flex; align-items: center; gap: 3px; cursor: pointer; }

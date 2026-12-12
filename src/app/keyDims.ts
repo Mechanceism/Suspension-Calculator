@@ -144,6 +144,13 @@ export function dimCounts(s: AppState) {
     else if (isAdded(s, root, d)) n.estimated++;
     else n.notAdded++;
   }
+  // Round 9, K4: measured key dimensions (Measure tool → Add as key dimension).
+  for (const d of s.dimensions) {
+    if (!d.key) continue;
+    if (d.role === 'find') n.find++;
+    else if (d.role === 'watch') n.estimated++;
+    else n.known++;
+  }
   return n;
 }
 

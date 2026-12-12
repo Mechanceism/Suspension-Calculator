@@ -26,6 +26,7 @@ import { angleInput, ratioSpecOf,
   useApp, VEHICLE_KEYS, VEHICLE_META, type VehicleKey, CORNER_NAMES, SHARED_META, rootOf, resolvedCorner, canSteer,
   type CornerLinks, type DiffType, type Axle, type SharedDesign,
   BRAKE_KEYS, BRAKE_META, FADE_KEYS, FADE_META, BRAKE_MORE_META, type BrakeMoreKey, SHIMMY_KEYS, SHIMMY_META, TOW_KEYS, TOW_META,
+  isHeld,
 } from '../store';
 import type { BrakeMount } from '../../core/vehicle/vehicle';
 import { ValueInput } from './ValueInput';
@@ -156,7 +157,7 @@ const VEHICLE_TABS = [
 export function VehicleSidebar({ model }: { model: VehicleModel | null }) {
   const tab = useApp((s) => s.vehicleTab);
   const set = useApp((s) => s.set);
-  const nLocks = useApp((s) => Object.keys(s.locks).length + s.dimensions.length);
+  const nLocks = useApp((s) => Object.keys(s.locks).length + s.dimensions.filter(isHeld).length);
   return (
     <>
       <nav className="tabs" role="tablist">

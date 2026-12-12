@@ -11,7 +11,11 @@ import { useState, type ReactNode } from 'react';
 import { CORNER_IDS, type CornerId } from '../../core/vehicle/vehicle';
 import { frameGroups, type KeyDim } from '../../core/optimize/keyDims';
 import { getPoint, type HardpointId } from '../../core/optimize/corner';
-import { useApp, rootOf, mergedCorners, toGeometry, type AppState } from '../store';
+import { useApp, rootOf, mergedCorners, toGeometry, type AppState, type HeldDimension } from '../store';
+import { isAngleMeasure } from '../../core/suspension/dimensions';
+import { dimensionLabel, holdLabel, outsideRange } from '../heldDimensions';
+import { keyMeasures, measuredChoice, measuredNow, removeMeasured, setMeasuredBound, setMeasuredChoice, setMeasuredValue, type MeasuredChoice } from '../keyMeasureActions';
+import { goToDimension } from './LocksPanel';
 import type { VehicleModel } from '../useVehicle';
 import {
   CAR_DIMS, DIM_HINT, DIM_LABEL, DIM_MEASURE, DIM_SHORT, USE_CASE_DIMS, allDims, dimCounts, dimState, dimValueNow, isAdded, isMirrored, rideNow,
@@ -19,7 +23,7 @@ import {
 } from '../keyDims';
 import { addDim, applySuggestions, removeDim, showDim } from '../keyDimActions';
 import { USE_CASES } from '../useCases';
-import { DimChoiceSelect, DimNow, DimRange, hasRangeRow, r1, useDimSubscriptions } from './KeyDimensions';
+import { CHOICE_LABEL, DimChoiceSelect, DimNow, DimRange, NumBox, hasRangeRow, r1, useDimSubscriptions } from './KeyDimensions';
 import { requestVehicleRun } from './OptimizePanel';
 import { Section } from './FieldRows';
 
@@ -182,6 +186,65 @@ function DimCard({ s, it, look, shown }: { s: AppState; it: DimItem; look: DimLo
   );
 }
 
+const MEASURED_LOOK: Record<MeasuredChoice, DimLook> = { known: 'known', find: 'find', unsure: 'est' };
+
+/**
+ * Round 9, K4: a key dimension added from the Measure tool (or a held one): any two joints, any measure. Known =
+ * held at its value; Find it for me = the optimizers keep it within the range (it doesn't drive points); Not sure =
+ * only shown.
+ */
+function MeasuredCard({ s, d }: { s: AppState; d: HeldDimension }) {
+  const [measure, setMeasure] = useState(false);
+  const choice = measuredChoice(d);
+  const now = measuredNow(s, d);
+  const unit = isAngleMeasure(d.measure) ? '°' : 'mm';
+  const outside = outsideRange(d, now);
+  const bad = choice === 'known' && s.dimViolations.includes(d.id);
+  const shown = (d: HeldDimension) => d.root === rootOf(s.activeCorner, s.links) && s.measure.length >= 2
+    && ((s.measure[0] === d.a && s.measure[1] === d.b) || (s.measure[0] === d.b && s.measure[1] === d.a));
+  return (
+    <div className={`kd-item ${MEASURED_LOOK[choice]}${shown(d) ? ' shown' : ''}`} data-kd-measured={d.id}>
+      <div className="kd-line">
+        <span className="kd-name" title={`Measured between two joints of the ${d.root} design, ${holdLabel(d.travel)}`}>
+          {dimensionLabel(d)} <span className="muted">· {d.root}{d.travel ? ` · ${holdLabel(d.travel)}` : ''}</span>
+        </span>
+        <select value={choice} style={{ maxWidth: 130 }} onChange={(e) => setMeasuredChoice(d.id, e.target.value as MeasuredChoice)}
+          title="Known: held at its value · Find it for me: the optimizer keeps it within the range · Not sure: left as it is">
+          {(['known', 'find', 'unsure'] as const).map((c) => <option key={c} value={c}>{CHOICE_LABEL[c]}</option>)}
+        </select>
+      </div>
+      <div className="kd-line">
+        <span className="muted">now</span>
+        <NumBox value={now === null ? '' : r1(now)} width={80} onSet={(n) => setMeasuredValue(d.id, n)}
+          title={choice === 'known' ? 'Held at this value: type one to move the points' : 'Type a value to move the points'} /> {unit}
+        {bad && <span className="kd-warn" title="The held value can't be met with the points free to move">⚠ not met</span>}
+      </div>
+      {choice === 'find' && (
+        <div className="kd-line">
+          <span className="muted">range </span>
+          <NumBox value={d.lo === undefined ? '' : r1(d.lo)} width={64} onSet={(n) => setMeasuredBound(d.id, 'lo', n)} />
+          {' – '}
+          <NumBox value={d.hi === undefined ? '' : r1(d.hi)} width={64} onSet={(n) => setMeasuredBound(d.id, 'hi', n)} /> {unit}
+          {outside && <span className="kd-warn" title="The design is outside the range now: Find the best design brings it in">⚠ outside</span>}
+        </div>
+      )}
+      <div className="kd-actions">
+        <button className="link-btn" onClick={() => setMeasure(!measure)} aria-expanded={measure}>How to measure</button>
+        <button className="link-btn" onClick={() => goToDimension(d.root, d.a, d.b)}>Show in 3D</button>
+        <button className="link-btn" onClick={() => removeMeasured(d.id)}
+          title={choice === 'known' ? 'Take it off the list (it stays held: Locks → Held dimensions)' : 'Take it off the list (dropped)'}>Remove</button>
+      </div>
+      {measure && (
+        <p className="hint kd-measure">
+          {isAngleMeasure(d.measure)
+            ? 'With the car level at ride height, measure the angle between the two joint centres in that view (an angle finder on a straight edge held across both).'
+            : `Between the two joint centres${d.measure === 'distance' ? ', straight' : d.measure === 'dx' ? ', across the car only' : d.measure === 'dy' ? ', height only (from a level surface)' : ', along the car only'}, with the car at ride height${d.travel ? ` moved ${holdLabel(d.travel).replace('at ', 'to ')}` : ''}.`}
+        </p>
+      )}
+    </div>
+  );
+}
+
 /** Suggestions for a use case: which dimensions to set Known and which to let the optimizer find. */
 function Suggestions({ s }: { s: AppState }) {
   const useCase = useApp((x) => x.useCase);
@@ -221,6 +284,7 @@ function Suggestions({ s }: { s: AppState }) {
 export function KeyDimensionsPage({ model }: { model: VehicleModel | null }) {
   useDimSubscriptions();
   const shown = useApp((x) => x.keyDimShown);
+  useApp((x) => x.dimViolations); useApp((x) => x.measure); useApp((x) => x.activeCorner); // (the measured cards)
   const [view, setView] = useState<'front' | 'rear'>('front');
   const s = useApp.getState();
   const modelRide = model?.rideHeight && Number.isFinite(model.rideHeight.front) && Number.isFinite(model.rideHeight.rear) ? model.rideHeight : null;
@@ -228,6 +292,7 @@ export function KeyDimensionsPage({ model }: { model: VehicleModel | null }) {
   const items = allDims(s);
   if (!items.length) return <div className="inspector"><p className="hint">This car has no key dimensions to set (its suspension types offer none).</p></div>;
   const n = dimCounts(s);
+  const measured = keyMeasures(s);
   const added = items.filter((it) => isAdded(s, it.root, it.d));
   const rest = items.filter((it) => !isAdded(s, it.root, it.d));
   const rootF = rootOf('FL', s.links), rootR = rootOf('RL', s.links);
@@ -277,6 +342,15 @@ export function KeyDimensionsPage({ model }: { model: VehicleModel | null }) {
       <Section title={`Your key dimensions (${added.length})`}>
         {!added.length && <p className="hint">None yet: click a faint dimension in the drawing or below, or use the suggestions.</p>}
         {added.map((it) => <DimCard key={it.key} s={s} it={it} look={lookOf(s, it.root, it.d)} shown={shown === it.key} />)}
+      </Section>
+      <Section title={`Measured (${measured.length})`} open={measured.length > 0}>
+        {!measured.length && (
+          <p className="hint">
+            Any dimension between two joints can be a key dimension: in the Corner view, pick two joints with the Measure
+            tool and click ☆ next to a value (or ☆ on a held dimension in Locks).
+          </p>
+        )}
+        {measured.map((d) => <MeasuredCard key={d.id} s={s} d={d} />)}
       </Section>
       {rest.length > 0 && (
         <Section title={`Not added (${rest.length})`}>

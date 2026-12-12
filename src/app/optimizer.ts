@@ -32,7 +32,7 @@ import { inputPerRev } from '../core/tests/steer';
 import { ratioSpecOf, layoutOf,
   POINT_KEYS, rootOf, toGeometry, toProfile, toForceModel, mergedCorners, vehicleStaticLoads, defaultOptimizerSetup, GRIP_KEYS, MF_KEYS,
   DEFAULT_DAMPER_CURVE, type DamperCurveText, type AppState, type FadeKey, type PointKey, type OptimizerSetup, type SharedDesign, type GripKey, type MFKey, type Field, type DamperKey, type DamperMode,
-  type BrakeKey, type BrakeMoreKey, isVehScalar, type VehScalar, type VehUpdateKey } from './store';
+  type BrakeKey, type BrakeMoreKey, isVehScalar, type VehScalar, type VehUpdateKey, isHeld } from './store';
 import { STATE_KEY } from './anchors';
 import { lockKeys, pointAxisLocked } from './locks';
 import { toSpec } from './heldDimensions';
@@ -256,8 +256,8 @@ export const toAxleShared = (a: SharedDesign): AxleShared => ({
   heaveSpring: a.heaveSpring === 'wheelRate' ? { kind: 'wheelRate', rate: a.heaveRate.value } : { kind: 'none' },
 });
 
-const holdsFor = (s: AppState, root: CornerId): Hold[] => {
-  const out: Hold[] = s.dimensions.filter((d) => d.root === root).map((d) => ({ dimension: toSpec(d) }));
+export const holdsFor = (s: AppState, root: CornerId): Hold[] => {
+  const out: Hold[] = s.dimensions.filter((d) => d.root === root && isHeld(d)).map((d) => ({ dimension: toSpec(d) }));
   for (const arm of ['uca', 'lca'] as const) {
     for (const which of ['length', 'inclination', 'planAngle', 'frontViewAngle'] as const) {
       if (s.locks[lockKeys.derived(root, arm, which)]) out.push({ arm, which });
@@ -265,6 +265,11 @@ const holdsFor = (s: AppState, root: CornerId): Hold[] => {
   }
   return out;
 };
+
+/** Round 9, K4: measured key dimensions set to Find — kept within their range (they don't drive points). */
+export const rangesFor = (s: AppState, root: CornerId): { hold: Hold; lo: number; hi: number }[] =>
+  s.dimensions.filter((d) => d.root === root && d.role === 'find' && Number.isFinite(d.lo) && Number.isFinite(d.hi))
+    .map((d) => ({ hold: { dimension: toSpec(d) }, lo: Math.min(d.lo!, d.hi!), hi: Math.max(d.lo!, d.hi!) }));
 
 export interface BuiltProblem<P> {
   problem: P;
@@ -318,7 +323,7 @@ export function buildProblem(s: AppState): BuiltProblem<CornerProblem> {
       if (!r) return [];
       const hold: Hold = k === 'tieRod' ? { dimension: { a: 'trInner', b: 'trOuter', measure: 'distance', value: 0, travel: null } } : { arm: k, which: 'length' };
       return [{ hold, lo: r.lo.value, hi: r.hi.value }];
-    }),
+    }).concat(rangesFor(s, root)),
     tire: model ? { profile: toProfile(s.geom), model, staticLoad, rollLoadFactor: o.rollLoadFactor.value, grip: gripModelOf(s.grip), tireGrip: tireGripFor(s, s.activeCorner === 'FL' || s.activeCorner === 'FR' ? 'front' : 'rear'), pressure: tirePressure(model) } : undefined,
     ...(s.settings[s.activeCorner].steered && s.geom.kind !== 'twistBeam' ? { steering: effortSpecOf(s, staticLoad) } : {}),
   };
@@ -467,6 +472,7 @@ export function buildVehicleProblem(s: AppState, over: { caseSource?: string; pl
     variables.push({ root: v.root, point: STATE_KEY[v.k] as HardpointId, axis: v.axis, lo: r.lo.value, hi: r.hi.value });
   }
   const holds: VehicleHold[] = roots.flatMap((root) => holdsFor(s, root).map((h) => ({ ...h, root })));
+  const keptRanges = roots.flatMap((root) => rangesFor(s, root).map((r) => ({ ...r, root })));
   const goals = VEHICLE_GOAL_KINDS.filter((k) => o.goals[k].on).map((k) => ({ kind: k, target: o.goals[k].target.value, weight: o.goals[k].weight.value }));
   // F28: the characteristic bounds that are on.
   const bounds = Object.entries(o.bounds ?? {}).filter(([, b]) => b.on).map(([k, b]) => ({ kind: k as BoundKind, min: Math.min(b.min.value, b.max.value), max: Math.max(b.min.value, b.max.value) }));
@@ -507,7 +513,7 @@ export function buildVehicleProblem(s: AppState, over: { caseSource?: string; pl
     },
     states: o.caseSource && (o.caseSource === 'all' || s.tests.some((x) => x.id === o.caseSource))
       ? statesForTests(s.tests, o.caseSource, { wheelbase: v.wheelbase.value, halfTrack: Math.abs(toGeometry(all[rootOf('FL', s.links)].geom).wheel.center.x) }, over.plans) : undefined,
-    goals, variables, holds, aero: aeroOf(s), ...(powertrainOf(s) ? { powertrain: powertrainOf(s) } : {}),
+    goals, variables, holds, ...(keptRanges.length ? { ranges: keptRanges } : {}), aero: aeroOf(s), ...(powertrainOf(s) ? { powertrain: powertrainOf(s) } : {}),
     ...(s.rideHeight?.on ? { rideHeight: { front: s.rideHeight.front.value, rear: s.rideHeight.rear.value } } : {}), frameOffset: s.rideHeight?.offset?.value ?? 0, grip: gripModelOf(s.grip), tireGrip: tireGripFor(s, 'front'), ...(s.tireFileRear ? { tireGripRear: tireGripFor(s, 'rear') } : {}), keepClose: Math.max(0, o.keepClose.value), starts: o.starts ?? 1,
   };
   // Ground clearance moves both axles' ride heights from where they are (set, or the design position).

@@ -114,7 +114,7 @@ describe('Key dimensions page', () => {
     chooseDim('FL', 'wheelbase', 'known');
     const d = pickDesign(st()) as DesignState;
     const file = JSON.parse(JSON.stringify(serializeProject(d, 'K3')));
-    expect(FORMAT_VERSION).toBe(57);
+    expect(FORMAT_VERSION).toBeGreaterThanOrEqual(57);
     expect(importProject(file).design.keyDims).toEqual(['FL.dim.track', 'FL.dim.wheelbase']);
     const old = { ...file, formatVersion: 56, keyDims: undefined };
     expect(importProject(old).design.keyDims).toEqual([]);

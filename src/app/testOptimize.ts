@@ -796,7 +796,7 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
     } else if (widest > 1) {
       why.push(`Tried ranges up to ×${widest} without further progress: moving these points alone doesn't fix it.`);
     }
-    const locks = Object.keys(useApp.getState().locks).length + useApp.getState().dimensions.length;
+    const locks = Object.keys(useApp.getState().locks).length + useApp.getState().dimensions.filter((d) => !d.role).length;
     if (locks) why.push(`${locks} locked value(s) / held dimension(s) limit what can move.`);
     why.push('Other options: lower the speed in the failing segments (Apply speed limit), change the pass rules, or the setup (springs, anti-roll bars, tire pressure).');
     useLoop.setState({ outcome: 'stuck', explanation: why });

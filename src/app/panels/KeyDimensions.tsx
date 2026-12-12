@@ -28,7 +28,7 @@ export const CHOICE_LABEL: Record<DimChoice, string> = { known: 'Known', find: '
 /** Re-render on anything a key dimension reads (the pieces read the state through getState). */
 export function useDimSubscriptions() {
   useApp((s) => s.locks); useApp((s) => s.vehicleOptimizer); useApp((s) => s.frameLinks); useApp((s) => s.links);
-  useApp((s) => s.geom); useApp((s) => s.corners); useApp((s) => s.vehicle); useApp((s) => s.rideHeight); useApp((s) => s.keyDims);
+  useApp((s) => s.geom); useApp((s) => s.corners); useApp((s) => s.vehicle); useApp((s) => s.rideHeight); useApp((s) => s.keyDims); useApp((s) => s.dimensions);
 }
 
 /** A dimension's choice now (the upper frame width's link shown as its kind). */

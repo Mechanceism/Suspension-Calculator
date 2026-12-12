@@ -1,4 +1,4 @@
-import { useApp } from '../store';
+import { useApp, isHeld } from '../store';
 import type { Model } from '../useModel';
 import { Inspector } from './Inspector';
 import { Hardpoints } from './Hardpoints';
@@ -19,7 +19,7 @@ const TABS = [
 export function LeftSidebar({ model }: { model: Model }) {
   const tab = useApp((s) => s.leftTab);
   const set = useApp((s) => s.set);
-  const nLocks = useApp((s) => Object.keys(s.locks).length + s.dimensions.length);
+  const nLocks = useApp((s) => Object.keys(s.locks).length + s.dimensions.filter(isHeld).length);
   return (
     <>
       <div className="corner-bar">

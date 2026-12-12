@@ -3,9 +3,10 @@
  * optimizer. Clicking an item goes to it: switches workspace / corner, selects the part or joint
  * (highlighting it in the viewport), opens the inspector and flashes the row that holds the setting.
  */
+import { useMemo } from 'react';
 import {
   useApp, mergedCorners, toGeometry, rootOf, VEHICLE_META, STEER_META, SHARED_META, SPRING_META, DAMPER_META, TIRE_META, SCALAR_META,
-  type DesignState, type PointKey,
+  type DesignState, type PointKey, isHeld,
 } from '../store';
 import { describeLock, flashLockRow, type LockInfo } from '../locks';
 import { armMetrics } from '../../core/suspension/armGeometry';
@@ -98,7 +99,10 @@ export function LocksPanel({ compact = false }: { compact?: boolean }) {
   const clearLocks = useApp((s) => s.clearLocks);
   const state = useApp((s) => s);
   const items = Object.keys(locks).sort().map((k) => describeLock(k, links));
-  const dims = useApp((s) => s.dimensions);
+  const allDims = useApp((s) => s.dimensions);
+  // (Round 9, K4: measured key dimensions set to Find / Not sure aren't held — they're on the Key dimensions page.)
+  const dims = useMemo(() => allDims.filter(isHeld), [allDims]);
+  const updateDimension = useApp((s) => s.updateDimension);
   const violations = useApp((s) => s.dimViolations);
   const removeDimension = useApp((s) => s.removeDimension);
   const disp = useDisplay();
@@ -138,6 +142,9 @@ export function LocksPanel({ compact = false }: { compact?: boolean }) {
                     <span className="lock-label">{d.root} {dimensionLabel(d)} <span className="muted">· {holdLabel(d.travel)}</span></span>
                     <span className="lock-val mono">{v}</span>
                   </button>
+                  <button className={`icon-btn lock-key${d.key ? ' on' : ''}`}
+                    title={d.key ? 'On the Key dimensions page (click to take it off)' : 'Add as key dimension (lists it on the Key dimensions page)'}
+                    onClick={() => updateDimension(d.id, { key: d.key ? undefined : true })}>{d.key ? '★' : '☆'}</button>
                   <button className="icon-btn lock-x" title="Release this dimension" onClick={() => removeDimension(d.id)}>✕</button>
                 </li>
               );

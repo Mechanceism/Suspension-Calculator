@@ -6,9 +6,9 @@
  * in held dimensions move as little as possible so every held dimension is met. While dragging,
  * this waits until the drag ends.
  */
-import { resolveDimensions, type DimensionSpec, type DimMeasure } from '../core/suspension/dimensions';
+import { resolveDimensions, dimensionValue, type DimensionSpec, type DimMeasure } from '../core/suspension/dimensions';
 import type { HardpointId } from '../core/optimize/corner';
-import { layoutOf, useApp, rootOf, toGeometry, POINT_KEYS, type HeldDimension, type PointKey, type EditableGeometry, type Field, type ArmChoice } from './store';
+import { layoutOf, useApp, rootOf, toGeometry, POINT_KEYS, isHeld, type HeldDimension, type PointKey, type EditableGeometry, type Field, type ArmChoice } from './store';
 import { STATE_KEY } from './anchors';
 import { pointAxisLocked } from './locks';
 import { componentDefs, POINT_LABELS } from './components';
@@ -25,6 +25,13 @@ export const MEASURE_LABELS: Record<DimMeasure, string> = {
 
 export const dimensionLabel = (d: Pick<HeldDimension, 'a' | 'b' | 'measure'>) => `${POINT_LABELS[d.a]} → ${POINT_LABELS[d.b]} ${MEASURE_LABELS[d.measure]}`;
 export const holdLabel = (travel: number | null) => (travel === null ? 'permanent' : travel === 0 ? 'at ride height' : `at ${localNow(`${travel} mm`)} travel`);
+/** Round 9, K4: a dimension's value in this design (at its travel; null = can't be evaluated). */
+export const dimensionNow = (geom: EditableGeometry, d: HeldDimension): number | null => dimensionValue(toGeometry(geom), toSpec(d));
+/** Round 9, K4: outside its Find range? */
+export const outsideRange = (d: Pick<HeldDimension, 'role' | 'lo' | 'hi'>, v: number | null) =>
+  d.role === 'find' && v !== null && d.lo !== undefined && d.hi !== undefined && (v < Math.min(d.lo, d.hi) - 1e-6 || v > Math.max(d.lo, d.hi) + 1e-6);
+/** Round 9, K4: a new measured key dimension's Find range is now ± this (mm, or degrees for an angle). */
+export const keyDimSpan = (m: DimMeasure) => (m === 'front' || m === 'side' || m === 'top' || m === 'slope' ? 2 : 10);
 
 /** Rigid parts (points that keep their distances through travel). The chassis never moves in the corner frame. */
 function rigidGroups(damperArm: ArmChoice, kind: SuspensionKind = 'doubleWishbone', layout: 'coilover' | 'rocker' = 'coilover'): { chassis: PointKey[]; moving: PointKey[][] } {
@@ -87,7 +94,7 @@ export function initHeldDimensions(): void {
     // A different design came into the working fields (corner switch, links): just take it as the baseline.
     if (keyOf(s) !== baseKey) { baseKey = keyOf(s); baseline = s.geom; return; }
     const root = rootOf(s.activeCorner, s.links);
-    const dims = s.dimensions.filter((d) => d.root === root);
+    const dims = s.dimensions.filter((d) => d.root === root && isHeld(d)); // (Find / Not sure ones don't drive points)
     if (!dims.length) { baseline = s.geom; if (s.dimViolations.length) useApp.setState({ dimViolations: [] }); return; }
     const base = baseline ?? s.geom;
     const changed = (k: PointKey, axis: 0 | 1 | 2) => base.points[k][axis].value !== s.geom.points[k][axis].value;

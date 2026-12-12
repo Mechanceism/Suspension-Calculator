@@ -699,6 +699,8 @@ export interface AppState extends DesignState {
   /** Hold a dimension (replaces one with the same points and measure). */
   holdDimension(d: Omit<HeldDimension, 'id'>): void;
   removeDimension(id: string): void;
+  /** Round 9, K4: change a measured dimension (its role, range, value or whether it's a key dimension). */
+  updateDimension(id: string, patch: Partial<Omit<HeldDimension, 'id'>>): void;
   /** Held dimensions that couldn't be met after the last edit (ids). */
   dimViolations: string[];
   /** Geometry before the last applied optimization (for Undo), with the corner it belongs to. */
@@ -1325,7 +1327,19 @@ export interface HeldDimension {
   /** mm or degrees. */
   value: number;
   travel: number | null;
+  /**
+   * Round 9, K4: a measured key dimension's state. Absent = held (Known: the enforcer keeps `value`). 'find' = kept
+   * within lo–hi by the optimizers (it doesn't drive points); 'watch' = Not sure (only shown).
+   */
+  role?: 'find' | 'watch';
+  /** Round 9, K4: listed on the Key dimensions page. */
+  key?: boolean;
+  /** The Find range (mm or degrees). */
+  lo?: number;
+  hi?: number;
 }
+/** Held (Known) — the ones the enforcer keeps and the optimizers hold exactly. */
+export const isHeld = (d: Pick<HeldDimension, 'role'>) => !d.role;
 
 /** The working (active corner) fields as a CornerDesign. */
 export const workingDesign = (s: CornerDesign): CornerDesign => ({
@@ -1749,10 +1763,22 @@ export const useApp = create<AppState>((set, get) => ({
   vehOptUndo: null,
   dimViolations: [],
   holdDimension: (d) => {
-    const rest = get().dimensions.filter((x) => !(x.root === d.root && x.measure === d.measure
-      && ((x.a === d.a && x.b === d.b) || (x.a === d.b && x.b === d.a))));
-    set({ dimensions: [...rest, { ...d, id: newDimId() }] });
+    const same = (x: HeldDimension) => x.root === d.root && x.measure === d.measure && ((x.a === d.a && x.b === d.b) || (x.a === d.b && x.b === d.a));
+    const old = get().dimensions.find(same);
+    const rest = get().dimensions.filter((x) => !same(x));
+    // (Holding a measured key dimension keeps it on the Key dimensions page, now Known.)
+    set({ dimensions: [...rest, { ...d, id: newDimId(), ...(old?.key && d.key === undefined ? { key: true } : {}) }] });
   },
+  updateDimension: (id, patch) => set({
+    dimensions: get().dimensions.map((d) => {
+      if (d.id !== id) return d;
+      const next: HeldDimension = { ...d, ...patch };
+      for (const k of ['role', 'key', 'lo', 'hi'] as const) if (next[k] === undefined) delete next[k];
+      return next;
+    }),
+    // (A Find / Not sure one is never a violation; the enforcer re-checks held ones.)
+    dimViolations: patch.role ? get().dimViolations.filter((v) => v !== id) : get().dimViolations,
+  }),
   removeDimension: (id) => set({ dimensions: get().dimensions.filter((d) => d.id !== id), dimViolations: get().dimViolations.filter((v) => v !== id) }),
   applyRateValues: (updates) => {
     const s = get();

@@ -375,11 +375,19 @@ const holdLabel = (h: Hold & { root?: string }) => {
 };
 const MEASURE_SHORT: Record<string, string> = { distance: 'distance', dx: 'ΔX', dy: 'ΔY', dz: 'ΔZ', front: 'front-view angle', side: 'side-view angle', top: 'top-view angle', slope: 'slope' };
 
-const skippedNote = (skipped: string[], label: (k: string) => string, holds: (Hold & { root?: string })[], byDims: string[] = []) => (
+const ANGLE_MEASURES = new Set(['front', 'side', 'top', 'slope']);
+type KeptRange = { hold: Hold; lo: number; hi: number; root?: string };
+const keptLabel = (r: KeptRange) => {
+  const deg = 'dimension' in r.hold && ANGLE_MEASURES.has(r.hold.dimension.measure);
+  const f = (v: number) => (Math.round(v * 10) / 10).toString();
+  return `${holdLabel({ ...r.hold, root: r.root })} ${f(r.lo)}–${f(r.hi)}${deg ? '°' : ' mm'}`;
+};
+const skippedNote = (skipped: string[], label: (k: string) => string, holds: (Hold & { root?: string })[], byDims: string[] = [], kept: KeptRange[] = []) => (
   <>
     {skipped.length > 0 && <p className="hint">Skipped (locked): {skipped.map(label).join(', ')}</p>}
     {byDims.length > 0 && <p className="hint">Set by a key dimension: {byDims.map(label).join(', ')}</p>}
     {holds.length > 0 && <p className="hint">Held (locked): {holds.map(holdLabel).join(', ')}</p>}
+    {kept.length > 0 && <p className="hint">Kept within (key dimensions to find): {kept.map(keptLabel).join(', ')}</p>}
   </>
 );
 
@@ -390,7 +398,7 @@ const useProblemDeps = () => [
   useApp((s) => s.settings), useApp((s) => s.tire), useApp((s) => s.tireModel), useApp((s) => s.volumeChange), useApp((s) => s.spring),
   useApp((s) => s.damper), useApp((s) => s.bumpStop), useApp((s) => s.vehicle), useApp((s) => s.grip), useApp((s) => s.shared),
   useApp((s) => s.cornerLoadMode), useApp((s) => s.autoPreload), useApp((s) => s.tests), useApp((s) => s.steer), useApp((s) => s.steerCurve),
-  useApp((s) => s.frameLinks), useApp((s) => s.rideHeight),
+  useApp((s) => s.frameLinks), useApp((s) => s.rideHeight), useApp((s) => s.dimensions),
 ];
 
 // ---------------------------------------------------------------- corner optimizer
@@ -663,7 +671,7 @@ export function CornerOptimizeRun() {
             if (k.startsWith('scalar.')) return SCALAR_LABEL[k.slice(7) as keyof typeof SCALAR_LABEL]?.label ?? k;
             const v = parseVarKey(k);
             return v ? `${POINT_LABELS[v.k]} ${AXES[v.axis]}` : k;
-          }, built.problem.holds ?? [])}
+          }, built.problem.holds ?? [], [], (built.problem.ranges ?? []).filter((r) => 'dimension' in r.hold))}
           start={(onP) => runOptimizer(built.problem, onP)}
           preview={(r) => (r as unknown as { geometry?: DoubleWishboneGeometry }).geometry ?? null}
           onApply={(r) => {
@@ -1082,7 +1090,7 @@ export function VehicleOptimizeRun() {
             if (dk) return CAR_DIMS.includes(dk.dim) ? DIM_LABEL[dk.dim] : `${dk.root} ${DIM_LABEL[dk.dim]}`;
             const sv = parseVehScalarKey(k); if (sv) return `${sv.name === 'rideHeight' ? (sv.root === 'FL' ? 'front' : 'rear') : sv.root} ${ADJ_LABEL[sv.name].toLowerCase()}`;
             const v = parseVehVarKey(k)!; return `${v.root} ${POINT_LABELS[v.k]} ${AXES[v.axis]}`;
-          }, built.problem.holds ?? [], built.skippedDims)}
+          }, built.problem.holds ?? [], built.skippedDims, built.problem.ranges ?? [])}
           start={(onP) => runVehicleOptimizer(built.problem, onP)}
           onApply={(r) => {
             applyVehicleOptimized(vehUpdatesOf(built.problem, r.variables as never, r.variables.map((v) => v.after)));

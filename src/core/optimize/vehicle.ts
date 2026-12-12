@@ -199,6 +199,11 @@ export interface VehicleProblem {
   bounds?: Bound[];
   variables: VehicleVariable[];
   holds?: VehicleHold[];
+  /**
+   * Round 9, K4: dimensions kept within a range (a measured key dimension set to Find): nothing inside it, a stiff
+   * wall outside (as the corner problem's ranges). They don't move points on their own.
+   */
+  ranges?: { root: CornerId; hold: Hold; lo: number; hi: number }[];
   /** Contact-patch pressure model (contact-area goal). */
   grip?: GripModel;
   /** Tire grip model (Magic Formula): grip, slip and pass / fail. */
@@ -866,6 +871,10 @@ export function vehicleObjective(p: VehicleProblem) {
       for (const v of vehicleResiduals(goal, p, e, refs.get(goal.kind))) r.push(w * v);
     }
     for (const { h, v0 } of holds) r.push((holdValue(geoms[h.root]!, h) - v0) / 1e-3);
+    for (const { root, hold, lo: l, hi: hgh } of p.ranges ?? []) {
+      const v = holdValue(geoms[root]!, hold);
+      r.push(Number.isFinite(v) ? Math.max(0, Math.min(l, hgh) - v, v - Math.max(l, hgh)) / 1e-2 : 0);
+    }
     x.forEach((v, i) => r.push((keep * (v - x0[i]!)) / 10));
     r.push(...packagingResiduals(p, geoms, e));
     // F28: the characteristic bounds (a wall past each).

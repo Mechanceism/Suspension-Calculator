@@ -64,7 +64,7 @@ import {
 import { KEY_DIMS } from '../core/optimize/keyDims';
 
 export const FILE_FORMAT = 'suspension-calculator-project';
-export const FORMAT_VERSION = 57;
+export const FORMAT_VERSION = 58;
 export const APP_VERSION: string = pkg.version;
 
 type FieldJson = { text: string; value: number };
@@ -166,7 +166,8 @@ export interface ProjectFile {
   /** Tests (chains of segments). */
   tests?: unknown[];
   /** Held dimensions (points named per corner, e.g. FL_UCA_Fwd). */
-  dimensions: { root: CornerId; a: string; b: string; measure: string; value: number; travel: number | null }[];
+  /** Format 58 (round 9, K4): role (find / watch; absent = held), key (on the Key dimensions page), lo / hi (Find). */
+  dimensions: { root: CornerId; a: string; b: string; measure: string; value: number; travel: number | null; role?: 'find' | 'watch'; key?: boolean; lo?: number; hi?: number }[];
   presetId?: string;
   /** A model-and-tests file: its tests' last results (scores only; savedResults.ts), by test id. */
   results?: Record<string, SavedResult>;
@@ -270,6 +271,8 @@ export function serializeProject(d: DesignState, name: string, include: { tests:
     dimensions: d.dimensions.map((x) => ({
       root: x.root, a: cornerParam(x.root, POINT_NAMES[x.a]), b: cornerParam(x.root, POINT_NAMES[x.b]),
       measure: x.measure, value: x.value, travel: x.travel,
+      ...(x.role ? { role: x.role } : {}), ...(x.key ? { key: true } : {}),
+      ...(x.lo !== undefined && x.hi !== undefined ? { lo: x.lo, hi: x.hi } : {}),
     })),
     presetId: d.presetId,
     ...(include.tests && include.results && Object.keys(include.results).length ? { results: include.results } : {}),
@@ -461,6 +464,7 @@ const MIGRATIONS: Record<number, (f: Json) => Json> = {
   // 55 → 56: key dimensions (round 9, K2) — upper frame width links (none) and dimension ranges (none).
   55: (f) => ({ ...f, formatVersion: 56 }),
   56: (f) => ({ ...f, formatVersion: 57 }),
+  57: (f) => ({ ...f, formatVersion: 58 }),
   39: (f) => ({ ...f, formatVersion: 40, ...(isObj(f.vehicle) && isObj(f.vehicle.fields) ? { vehicle: { ...f.vehicle, fields: { ...f.vehicle.fields, rollingResistance: { text: '0', value: 0 } } } } : {}) }),
   // 34 → 35: aero side force, roll sensitivity and balance shift off.
   34: (f) => ({ ...f, formatVersion: 35, ...(isObj(f.aero) && isObj(f.aero.fields) ? { aero: { ...f.aero, fields: { ...f.aero.fields, CsA: { text: '0', value: 0 }, sideCp: { text: '900', value: 900 }, rollSensF: { text: '0', value: 0 }, rollSensR: { text: '0', value: 0 }, yawBalance: { text: '0', value: 0 } } } } : {}) }),
@@ -602,7 +606,13 @@ function readDimensions(raw: unknown, warnings: string[]): HeldDimension[] {
       warnings.push(`held dimension ${String(r.a)} → ${String(r.b)}: not understood, dropped`);
       continue;
     }
-    out.push({ id: newDimId(), root, a, b, measure: r.measure as HeldDimension['measure'], value: r.value, travel: typeof r.travel === 'number' ? r.travel : null });
+    // Format 58: measured key dimensions (older files: every one held, none on the page).
+    const role = r.role === 'find' || r.role === 'watch' ? r.role : undefined;
+    const range = typeof r.lo === 'number' && typeof r.hi === 'number' && Number.isFinite(r.lo) && Number.isFinite(r.hi) ? { lo: r.lo, hi: r.hi } : null;
+    out.push({
+      id: newDimId(), root, a, b, measure: r.measure as HeldDimension['measure'], value: r.value, travel: typeof r.travel === 'number' ? r.travel : null,
+      ...(role === 'find' && !range ? { role: 'watch' as const } : role ? { role } : {}), ...(r.key === true ? { key: true } : {}), ...(range ? range : {}),
+    });
   }
   return out;
 }

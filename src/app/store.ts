@@ -553,6 +553,8 @@ export interface AppState extends DesignState {
   simpleTire: boolean;
   /** Shade the tires by their grip use (round 10, L2; View menu). */
   gripColors: boolean;
+  /** What the tire colours show (round 10, L2): grip use, or load against the tire's load at rest. */
+  tireColorBy: 'grip' | 'load';
   ghosts: boolean;
   visibility: Record<VisKey, boolean>;
   projection: 'orthographic' | 'perspective';
@@ -594,6 +596,8 @@ export interface AppState extends DesignState {
   rideView: { pose: ChassisPose; travel: Record<CornerId, number> } | null;
   /** The playback frame's grip use per tire (round 10, L2: the tires' colours in playback match its numbers); null = the solved car's. */
   gripView: Record<CornerId, number> | null;
+  /** The playback frame's tire loads (N) for the load colours; null when the frame has none. */
+  loadView: Record<CornerId, number> | null;
   /** Vehicle view: the car's speed, m/s (for aero). */
   vehicleSpeed: number;
   updateTests(fn: (t: TestDesign[]) => TestDesign[]): void;
@@ -1507,6 +1511,7 @@ export const useApp = create<AppState>((set, get) => ({
   trails: true,
   simpleTire: false,
   gripColors: true,
+  tireColorBy: 'grip',
   ghosts: true,
   visibility: {
     chassis: true, uca: true, lca: true, upright: true, tieRod: true, wheel: true, spring: true,
@@ -1918,6 +1923,7 @@ export const useApp = create<AppState>((set, get) => ({
   testView: null,
   rideView: null,
   gripView: null,
+  loadView: null,
   vehicleSpeed: 0,
   updateTests: (fn) => set({ tests: fn(get().tests) }),
   roadBank: 0,

@@ -103,6 +103,10 @@ import { useCompare } from './compare';
 import { PlaybackBar } from './panels/Playback';
 import type { TestDesign } from './tests';
 import type { PlaybackFrame } from '../core/tests/run';
+import { installWorkspacePoses } from './workspacePose';
+
+// Tests / Results keep their own pose of the car apart from the Corner / Vehicle views'.
+installWorkspacePoses();
 
 // The side panels redraw only when the model they're given changes: during a motion play App hands them a
 // snapshot about four times a second (useCalm) while the 3D view and the motion bar get every step.

@@ -459,6 +459,8 @@ input[type='range']:disabled { opacity: 0.4; }
 .view-row { display: flex; align-items: center; justify-content: space-between; padding: 1px 6px 1px 10px; }
 .view-row:hover { background: var(--panel-2); }
 .view-row label { display: flex; align-items: center; gap: 7px; cursor: pointer; flex: 1; padding: 3px 0; }
+.view-subrow { flex-direction: column; align-items: stretch; padding-left: 32px; }
+.view-subrow label { padding: 1px 0; font-size: 12px; color: var(--muted); }
 
 /* Units menu */
 .units-menu { min-width: 300px; padding: 6px 0; }
@@ -864,7 +866,13 @@ span.kd-dim { cursor: default; }
   column-gap: 6px; row-gap: 3px; background: rgba(22, 25, 30, 0.9); border: 1px solid var(--border); border-radius: 6px;
   padding: 5px 12px 2px 9px; font-size: 11px; color: var(--muted);
 }
-.grip-key-title { grid-column: 1 / 3; }
+.grip-key-title, .grip-key-switch, .grip-key-none { grid-column: 1 / 3; }
+.grip-key-switch { display: flex; gap: 3px; margin-bottom: 1px; }
+.grip-key-switch button {
+  flex: 1; font-size: 11px; padding: 1px 6px; border-radius: 4px; background: transparent; border: 1px solid var(--border); color: var(--muted); cursor: pointer;
+}
+.grip-key-switch button.on { color: var(--text, #e6e8eb); border-color: var(--accent, #4c9aff); background: rgba(76, 154, 255, 0.15); }
+.grip-key-bar.wide { grid-column: 1 / 3; }
 .grip-key-bar, .grip-key-over { height: 8px; border-radius: 2px; }
 .grip-key-ticks { grid-column: 1 / 3; position: relative; height: 13px; }
 .grip-key-ticks span { position: absolute; top: 0; transform: translateX(-50%); white-space: nowrap; }

@@ -22,6 +22,7 @@ import { POOL_SIZE, runLimited } from '../workerPool';
 import { useTireChoice, TIRE_CATALOG, rankTires, applyTire, currentTire, type TireAxleChoice } from '../tireChoice';
 import { useProfiles } from '../settings';
 import { switchWorkspace } from '../viewport/SafeHtml';
+import { carryPoseOver } from '../workspacePose';
 import { ValueInput } from './ValueInput';
 import { RoadEditor } from './RoadEditor';
 import { PlaybackBar, SegmentMap } from './Playback';
@@ -121,6 +122,7 @@ export function showState(st: StateResult['state']) {
   s.set('rack', Number((st.rack ?? 0).toFixed(2)));
   s.set('rideView', null);
   s.set('gripView', null);
+  s.set('loadView', null);
 }
 
 /** Run a test in the worker (also used by the optimize loop). */
@@ -968,7 +970,7 @@ export function TestResults() {
             </>
           )}
           <div className="jm-row">
-            <button className="chip" onClick={() => { if (sel) showState(sel.state); switchWorkspace('vehicle'); }} title="Open the Vehicle view with this state (accelerations and bumps)">Show in Vehicle view</button>
+            <button className="chip" onClick={() => { if (sel) showState(sel.state); carryPoseOver(); switchWorkspace('vehicle'); }} title="Open the Vehicle view with this state (accelerations and bumps)">Show in Vehicle view</button>
             {segRes.speedLimit !== undefined && segRes.speedLimit > 0 && (
               <button className="chip" onClick={applyLimit} title="Set this segment's speeds to the fastest that passes">Apply speed limit</button>
             )}

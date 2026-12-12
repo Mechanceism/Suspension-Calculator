@@ -752,6 +752,8 @@ export interface PlaybackFrame {
   rack: number;
   severity: Severity;
   utilization: Record<CornerId, number>;
+  /** Each tire's load (N) in a state-to-state frame (round 10, L2: tire colours by load); over time it's ride.tireLoad. */
+  tireLoad?: Record<CornerId, number>;
   findings: string[];
   /** Brake fade modeled: rotor temperatures at this moment, °C. */
   brakeTemp?: AxleTemps;
@@ -824,6 +826,7 @@ export function playbackFrames(
         t: t0 + tt, segment: i, s: sAlong, speed: v, ay, ax, grade: gradeAlong(sg, sAlong), bank: sg.bank, groundOffset: ground,
         pos: { x, y, z }, heading, rack: r.steer?.rackUsed ?? 0, severity: r.severity,
         utilization: Object.fromEntries(CORNER_IDS.map((id) => [id, r.grip?.corners[id].utilization ?? NaN])) as Record<CornerId, number>,
+        ...(r.corners ? { tireLoad: Object.fromEntries(CORNER_IDS.map((id) => [id, r.corners![id].tireLoad])) as Record<CornerId, number> } : {}),
         findings: r.findings.filter((f) => f.severity !== 'pass').map((f) => f.text),
         ...(brakeTemp ? { brakeTemp } : {}),
       });

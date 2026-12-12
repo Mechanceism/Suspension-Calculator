@@ -26,7 +26,7 @@ import { CameraRig, DevProjectBridge, ViewButtons, useMiddleDoubleClick, type Fo
 import { FadeRoot } from './viewFade';
 import { COLORS, CustomDrawing } from './Scene';
 import { Joint, Seg, Polyline, Tri, Wheel, PatchMesh, Coilover, Arrow } from './primitives';
-import { gripColorsFor, tireGripUse, GRIP_STOPS, GRIP_OVER } from '../gripColors';
+import { tireColors, GRIP_STOPS, GRIP_OVER, LOAD_STOPS } from '../gripColors';
 
 /** Types with one axle under both wheels (solid axles, twist beam). */
 const AXLE_KINDS: string[] = ['beam4', 'beam3', 'beamWatts', 'beamLeaf', 'twistBeam'];
@@ -221,17 +221,54 @@ function FrontArrow({ model }: { model: VehicleModel }) {
   );
 }
 
+/** The playback frame's grip uses and tire loads, in Tests / Compare while playing (not a picked state); else null. */
+function usePlaybackTires() {
+  const playback = useApp((s) => (s.workspace === 'tests' || s.workspace === 'compare') && !s.testView);
+  const use = useApp((s) => s.gripView);
+  const load = useApp((s) => s.loadView);
+  return useMemo(() => (playback && (use || load) ? { use, load } : null), [playback, use, load]);
+}
+
 /**
  * The key to the tire colours (round 10, L2), at the viewport's bottom right: only while they're on and some tire has
- * a grip use to show.
+ * a colour. Its Grip / Load switch picks what they show (as the View menu does).
  */
 export function GripKey({ model }: { model: VehicleModel | null }) {
   const on = useApp((s) => s.gripColors);
-  const frame = useApp((s) => ((s.workspace === 'tests' || s.workspace === 'compare') && !s.testView ? s.gripView : null));
-  if (!on || !gripColorsFor(tireGripUse(model, frame))) return null;
+  const by = useApp((s) => s.tireColorBy);
+  const set = useApp((s) => s.set);
+  const frame = usePlaybackTires();
+  const shown = useMemo(() => (on ? tireColors(by, model, frame) : null), [on, by, model, frame]);
+  if (!on || !model) return null;
+  const sw = (
+    <span className="grip-key-switch">
+      {(['grip', 'load'] as const).map((b) => (
+        <button key={b} className={by === b ? 'on' : ''} onClick={() => set('tireColorBy', b)}
+          title={b === 'grip' ? 'Colour the tires by grip use' : 'Colour the tires by load against their load at rest (load transfer)'}>{b === 'grip' ? 'Grip' : 'Load'}</button>
+      ))}
+    </span>
+  );
+  if (!shown) {
+    // Nothing to colour by this (no grip model; no loads in this frame): keep the switch, say why.
+    return <div className="grip-key">{sw}<span className="grip-key-none">{by === 'grip' ? 'No grip use to show' : 'No tire loads to show'}</span></div>;
+  }
+  if (by === 'load') {
+    const [l0, l1, l2] = LOAD_STOPS;
+    return (
+      <div className="grip-key" title="Each tire's colour: its load against its load at rest (the car standing level). Blue: lighter (full blue at half or less, a lifted wheel), grey: as at rest, orange: heavier (full at 1½× and more).">
+        {sw}
+        <span className="grip-key-title">Tire load vs. at rest</span>
+        <span className="grip-key-bar wide" style={{ background: `linear-gradient(to right, ${l0!.color}, ${l1!.color}, ${l2!.color})` }} />
+        <span className="grip-key-ticks">
+          <span style={{ left: 0 }}>−50 %</span><span style={{ left: 74 }}>at rest</span><span style={{ left: 148, transform: 'translateX(-100%)' }}>+50 %</span>
+        </span>
+      </div>
+    );
+  }
   const [g0, g1, g2] = GRIP_STOPS;
   return (
-    <div className="grip-key" title="Each tire's colour: how much of its grip it uses (View menu → Tire colours by grip use). Red: past its grip — sliding, locked or spinning.">
+    <div className="grip-key" title="Each tire's colour: how much of its grip it uses. Red: past its grip — sliding, locked or spinning.">
+      {sw}
       <span className="grip-key-title">Tire grip use · red = sliding</span>
       <span className="grip-key-bar" style={{ background: `linear-gradient(to right, ${g0!.color} 0%, ${g1!.color} 60%, ${g2!.color} 90%, ${g2!.color} 100%)` }} />
       <span className="grip-key-over" style={{ background: GRIP_OVER }} />
@@ -245,14 +282,15 @@ export function GripKey({ model }: { model: VehicleModel | null }) {
 
 function useTireTints(model: VehicleModel, allowed: boolean) {
   const on = useApp((s) => s.gripColors) && allowed;
-  const frame = useApp((s) => ((s.workspace === 'tests' || s.workspace === 'compare') && !s.testView ? s.gripView : null));
-  return useMemo(() => (on ? gripColorsFor(tireGripUse(model, frame)) : null), [on, model, frame]);
+  const by = useApp((s) => s.tireColorBy);
+  const frame = usePlaybackTires();
+  return useMemo(() => (on ? tireColors(by, model, frame) : null), [on, by, model, frame]);
 }
 
 /** The car (and its forces, markers). `ground`: its own ground grid (off when it sits on a course). */
 export function VehicleScene({ model, arrows, ground = true, gripColors: gripAllowed = true }: {
   model: VehicleModel; arrows: ForceArrow[]; ground?: boolean;
-  /** Shade the tires by grip use (when on in the View menu); off for a ghost car. */
+  /** Shade the tires by grip use or load (when on in the View menu); off for a ghost car. */
   gripColors?: boolean;
 }) {
   const setActiveCorner = useApp((s) => s.setActiveCorner);

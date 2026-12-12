@@ -25,7 +25,7 @@ import { switchWorkspace } from '../viewport/SafeHtml';
 import { carryPoseOver } from '../workspacePose';
 import { ValueInput } from './ValueInput';
 import { RoadEditor } from './RoadEditor';
-import { PlaybackBar, SegmentMap, liveFramesFor, endLive, usePlayback } from './Playback';
+import { PlaybackBar, SegmentMap, liveFramesFor, endLive, usePlayback, seekToState } from './Playback';
 import { ScoreGraph } from './ScoreGraph';
 import { Section, fmt, FieldRows } from './FieldRows';
 import { fromDisplay, localNow, toDisplay, useDisplay } from '../units';
@@ -893,8 +893,11 @@ export function TestResults() {
   if (r.error) return <section className="panel"><h2>Test results</h2><AllTests /><p className="hint warn-text">{r.error}</p></section>;
 
   const pick = (seg: number, sample: number) => {
-    const st = r.states.filter((s) => s.state.segment === seg)[sample];
+    const inSeg = r.states.filter((s) => s.state.segment === seg);
+    const st = inSeg[sample];
     if (!st) return;
+    // The car goes to that place on the course (the playback's clock places it there), posed in the state.
+    seekToState(test.id, seg, inSeg.length > 1 ? sample / (inSeg.length - 1) : 0, st.state);
     set('testView', { segment: seg, sample });
     showState(st.state);
   };
@@ -1403,7 +1406,7 @@ function RateTuning({ test, busy }: { test: TestDesign; busy: boolean }) {
  * Round 10, L4d: the optimize loop reached limits — each one allowed (ticked, widened by a fifth of its span) or
  * kept (unticked: the run stays within it from then on). The loop waits here.
  */
-export function LimitAskBox({ ask }: { ask: LimitAsk }) {
+export function LimitAskBox({ ask, onLater }: { ask: LimitAsk; onLater?: () => void }) {
   const [on, setOn] = useState(() => new Set(ask.items.map((i) => i.key)));
   useEffect(() => { setOn(new Set(ask.items.map((i) => i.key))); }, [ask]);
   const n = ask.items.length;
@@ -1424,6 +1427,32 @@ export function LimitAskBox({ ask }: { ask: LimitAsk }) {
         </button>
         <button className="chip" onClick={() => answerLimitAsk(new Set())}>Keep {n === 1 ? 'it' : 'all'} within</button>
         {n > 1 && <button className="link-btn small-text" onClick={() => setOn(on.size ? new Set() : new Set(ask.items.map((i) => i.key)))}>{on.size ? 'Untick all' : 'Tick all'}</button>}
+        {onLater && <button className="link-btn small-text limit-later" onClick={onLater} title="Close this to look at the design; the question stays in Tests → Optimize and the top bar (click it to come back)">Look at the design first</button>}
+      </div>
+    </div>
+  );
+}
+
+/**
+ * (L4 review: the question was easy to miss) The optimize loop's limit question as a dialog over any workspace, until
+ * answered or put aside (*Look at the design first*: the box in Tests → Optimize and the top bar's pill stay). While
+ * it waits, the browser tab's title says so too.
+ */
+export function LimitAskDialog() {
+  const ask = useLoop((l) => (l.running ? l.limitAsk : null));
+  const later = useLoop((l) => l.limitAskLater);
+  useEffect(() => {
+    if (!ask) return;
+    const before = document.title;
+    document.title = `⏸ Waiting for you · ${before}`;
+    return () => { document.title = before; };
+  }, [ask]);
+  if (!ask || later) return null;
+  return (
+    <div className="modal-backdrop">
+      <div className="modal limit-ask-dialog" role="dialog" aria-label="The optimizer is waiting for you">
+        <h3><span className="pulse-dot" /> The optimizer is waiting for you</h3>
+        <LimitAskBox ask={ask} onLater={() => useLoop.setState({ limitAskLater: true })} />
       </div>
     </div>
   );

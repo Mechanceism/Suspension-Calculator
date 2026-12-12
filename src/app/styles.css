@@ -617,6 +617,16 @@ input[type='range']:disabled { opacity: 0.4; }
   border: 1px solid rgba(91, 156, 245, 0.5); border-radius: 12px; background: rgba(91, 156, 245, 0.12);
   color: var(--text); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
+.busy-pill.waiting { border-color: var(--warn, #e6b450); background: rgba(230, 180, 80, 0.16); animation: wait-glow 1.4s ease-in-out infinite; }
+.busy-answer { background: none; border: none; color: var(--text); font: inherit; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; padding: 0; }
+.busy-answer:hover { text-decoration: underline; }
+@keyframes wait-glow { 0%, 100% { box-shadow: 0 0 0 0 rgba(230, 180, 80, 0); } 50% { box-shadow: 0 0 0 4px rgba(230, 180, 80, 0.35); } }
+.pulse-dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--warn, #e6b450); flex: none; animation: pulse-dot 1.4s ease-in-out infinite; }
+@keyframes pulse-dot { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+.modal.limit-ask-dialog { width: min(560px, calc(100vw - 32px)); border-color: var(--warn, #e6b450); }
+.modal.limit-ask-dialog h3 { display: flex; align-items: center; gap: 8px; }
+.limit-ask-dialog .limit-ask { border-left: none; padding-left: 0; margin: 0; font-size: 13px; }
+.limit-later { margin-left: auto; }
 .busy-stop { background: none; border: 1px solid var(--border); border-radius: 10px; padding: 0 7px; cursor: pointer; color: var(--bad); font-size: 11px; }
 .busy-stop:hover { border-color: var(--bad); }
 .busy-strip {

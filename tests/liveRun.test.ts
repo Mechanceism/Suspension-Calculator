@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { runTest, type SegmentSpec, type VehicleProblem, type TireForceModel, type PlaybackFrame } from '../src/core';
 import { SAMPLE_LAYOUTS, SAMPLE_SPRING } from '../src/examples/sampleLayouts';
 import { useApp, vehicleOptimizedPatch } from '../src/app/store';
-import { usePlayback, liveFramesFor, endLive, setLiveOn } from '../src/app/panels/Playback';
+import { usePlayback, liveFramesFor, endLive, setLiveOn, seekToState } from '../src/app/panels/Playback';
 import { liveFor } from '../src/app/panels/TestsPanels';
 import type { AppState } from '../src/app/store';
 import { ScoreGraph } from '../src/app/panels/ScoreGraph';
@@ -118,6 +118,26 @@ describe('See it while it computes (round 10, L4)', () => {
     expect(pb.liveTried).toBe(false);
     expect((pb.from as { geom: unknown }).geom).toBe(tried.geom);
     expect((pb.from as { geom: unknown }).geom).not.toBe(useApp.getState().geom);
+  });
+
+  it('a segment or state picked in the results puts the car there on the course (the playback moves to it)', () => {
+    // Segment 0: 0–0.4 s; segment 1 (a corner): lateral g building to 0.9 and back.
+    const fr = (t: number, segment: number, s: number, ay: number) => ({ ...frame(t), segment, s, ay });
+    const frames = [fr(0, 0, 0, 0), fr(0.2, 0, 2, 0), fr(0.4, 0, 4, 0), fr(0.6, 1, 0, 0.2), fr(0.8, 1, 2, 0.6), fr(1.0, 1, 4, 0.9), fr(1.2, 1, 6, 0.9), fr(1.4, 1, 8, 0.5)];
+    usePlayback.setState({ testId: 'seek', frames, t: 0, playing: true, live: false, follow: false });
+    // By its place along the segment.
+    expect(seekToState('seek', 1, 0, { ay: 0.9, ax: 0, at: 2.1 })).toBe(true);
+    expect(usePlayback.getState().t).toBe(0.8);
+    expect(usePlayback.getState().playing).toBe(false);
+    // No place: where it was driven most like the state (mid-corner, not the turn-in) — the later of two for a later sample.
+    seekToState('seek', 1, 0, { ay: 0.9, ax: 0 });
+    expect(usePlayback.getState().t).toBe(1.0);
+    seekToState('seek', 1, 1, { ay: 0.9, ax: 0 });
+    expect(usePlayback.getState().t).toBe(1.2);
+    // Another test's frames, or none of that segment: not moved.
+    expect(seekToState('other', 1, 0, { ay: 0, ax: 0 })).toBe(false);
+    expect(seekToState('seek', 5, 0, { ay: 0, ax: 0 })).toBe(false);
+    expect(usePlayback.getState().t).toBe(1.2);
   });
 
   it('a step the optimize loop tries is a copy of the design: working it out changes nothing', () => {

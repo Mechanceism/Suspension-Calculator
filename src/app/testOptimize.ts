@@ -114,6 +114,8 @@ interface LoopState {
   roundProgress: RoundProgress | null;
   /** Round 10, L4d: the limits the loop is waiting on the user to allow or keep (one tick each); null when not asking. */
   limitAsk: LimitAsk | null;
+  /** (L4 review) The user put the question aside to look at the design first: the dialog is closed, the panel's box stays. */
+  limitAskLater: boolean;
   /**
    * After a run (round 4, F23): separating the front and rear designs was tried and helped — the design it
    * found (applied only if the user accepts), where the rear started from, and the times.
@@ -129,7 +131,7 @@ const loadRates = (): RateSettings => {
 };
 export const useLoop = create<LoopState>(() => ({
   running: false, mode: null, scope: 'test', maxWiden: loadWiden(), widen: 1, round: 0, log: [], outcome: null, explanation: [], exploration: null, cancel: null,
-  rates: loadRates(), rateProgress: null, trace: [], startedAt: 0, roundProgress: null, limitAsk: null,
+  rates: loadRates(), rateProgress: null, trace: [], startedAt: 0, roundProgress: null, limitAsk: null, limitAskLater: false,
   sizeBrakes: (() => { try { return localStorage.getItem('susp.sizeBrakes') === '1'; } catch { return false; } })(), askDisc: [],
 }));
 export function setSizeBrakes(on: boolean) {
@@ -468,13 +470,13 @@ let limitAnswer: ((keys: Set<string>) => void) | null = null;
 const askInPanel: LimitChooser = (items) => new Promise((resolve) => {
   limitAnswer?.(new Set());
   limitAnswer = resolve;
-  useLoop.setState({ limitAsk: { items } });
+  useLoop.setState({ limitAsk: { items }, limitAskLater: false });
 });
 /** The user's answer: the keys to go past (the rest are kept within for the rest of the run). */
 export function answerLimitAsk(keys: Set<string>) {
   const r = limitAnswer;
   limitAnswer = null;
-  useLoop.setState({ limitAsk: null });
+  useLoop.setState({ limitAsk: null, limitAskLater: false });
   r?.(keys);
 }
 

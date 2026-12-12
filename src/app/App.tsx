@@ -82,6 +82,7 @@ import { HelpOverlay } from './panels/HelpOverlay';
 import { BusyIndicator } from './panels/BusyIndicator';
 import { SetupWizard } from './panels/SetupWizard';
 import { StartChoice } from './panels/StartChoice';
+import { LimitAskDialog } from './panels/TestsPanels';
 import { openStartChoice, startsWithChoice } from './startChoice';
 import { initHistory, undo, redo, useHistory } from './history';
 import { initHeldDimensions } from './heldDimensions';
@@ -228,6 +229,7 @@ export function App() {
       {help && <HelpOverlay onClose={() => setHelp(false)} />}
       <SetupWizard />
       <StartChoice />
+      <LimitAskDialog />
       <Notice />
       {workspace === 'corner' ? (
         <>

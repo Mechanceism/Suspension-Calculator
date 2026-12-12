@@ -147,8 +147,11 @@ describe('asking at a limit mid-run', () => {
 
   it('in the app the loop waits on the panel: the question is shown, the answer goes on', async () => {
     useApp.getState().applyDesign(defaultDesign() as never, null, null);
+    useLoop.setState({ limitAskLater: true });
     const pending = offerLimits(at, new Set());
     expect(useLoop.getState().limitAsk?.items.map((i) => i.key)).toEqual(['bound.kpi.max']);
+    // A new question opens the dialog again (even if the last one was put aside).
+    expect(useLoop.getState().limitAskLater).toBe(false);
     answerLimitAsk(new Set(['bound.kpi.max']));
     expect(useLoop.getState().limitAsk).toBeNull();
     expect(await pending).toMatch(/^Limits widened/);

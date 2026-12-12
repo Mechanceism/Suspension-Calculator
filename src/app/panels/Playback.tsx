@@ -184,6 +184,27 @@ export function liveFramesFor(test: TestDesign, design?: { geom: unknown; corner
   };
 }
 
+/**
+ * Round 10 (L4 review): a segment or state picked in the results — the car goes there on the course: the playback
+ * moves (paused) to the frame of that segment at the state's place along it (`at`, m); else the one driven most like
+ * the state (its lateral / longitudinal g), nearest its share of the way through (`part`, 0–1: the sample's place
+ * among the segment's samples) — mid-corner for a corner's state, not where it turns in. The car keeps the state's
+ * pose. False: no frames of this test to place it by (not run yet).
+ */
+export function seekToState(testId: string, segment: number, part: number, state: { ay: number; ax: number; at?: number }): boolean {
+  const p = usePlayback.getState();
+  if (p.testId !== testId || p.live) return false;
+  const inSeg = p.frames.filter((f) => f.segment === segment);
+  if (!inSeg.length) return false;
+  const at = state.at;
+  const cost = (f: PlaybackFrame, i: number) => Math.abs(f.ay - state.ay) + Math.abs(f.ax - state.ax) + 0.1 * Math.abs(i / Math.max(1, inSeg.length - 1) - part);
+  const f = at !== undefined
+    ? inSeg.reduce((a, b) => (Math.abs(b.s - at) < Math.abs(a.s - at) ? b : a))
+    : inSeg.reduce((best, f, i) => (cost(f, i) < cost(best.f, best.i) ? { f, i } : best), { f: inSeg[0]!, i: 0 }).f;
+  usePlayback.setState({ t: f.t, playing: false, follow: false });
+  return true;
+}
+
 /** A run that streamed into the playback ended: its frames replace the live ones; stopped or failed, they go. */
 export function endLive(test: TestDesign, frames: PlaybackFrame[] | null | undefined) {
   const p = usePlayback.getState();

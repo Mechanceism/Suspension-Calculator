@@ -11,7 +11,7 @@ import {
   STYLES, STYLE_LABEL, CHAR_META, ROW_KEYS, REFERENCE_SOURCES, styleMatches, characterSummary, outside,
   type RowKey, type Style, type Where, type CharKey, type Range,
 } from '../../core/vehicle/character';
-import type { Snapshot } from '../snapshots';
+import { CompareLabel, type Snapshot } from '../snapshots';
 import { Section, fmt } from './FieldRows';
 
 export const STYLE_COLOR: Record<Style, string> = {
@@ -69,7 +69,7 @@ export function CharacterPanel({ snap }: { snap: Snapshot | null }) {
     <section className="panel compare-panel">
       <h2>Setup character</h2>
       <p className="hint">Each axle's characteristics and adjustments against the ranges typical for each kind of driving, and how well the car matches each: 100 % at the middle of a range, 50 % at its ends, 0 a whole range-width from the middle. A car tuned for two kinds should sit between them. The ranges are typical values, rounded and wide — a guide, not rules (edit them below); hover a characteristic for where its ranges come from. The optimizer doesn't aim for them: it moves the free coordinates for its goals and the tests, within its Limits.</p>
-      <p><b>Current design:</b> {characterSummary(ma)}{mb && <><br /><b>Snapshot “{snap!.name}”:</b> {characterSummary(mb)}</>}</p>
+      <p><b>Current design:</b> {characterSummary(ma)}{mb && <><br /><b>“{snap!.name}”:</b> {characterSummary(mb)}</>}</p>
       <Section title="Match by kind of driving">
         <table className="opt-table char-match">
           <thead><tr><th>Kind</th><th>Front</th><th>Rear</th><th>Car</th><th>Overall</th>{mb && <th title="The snapshot's overall match">Snap.</th>}</tr></thead>
@@ -90,7 +90,7 @@ export function CharacterPanel({ snap }: { snap: Snapshot | null }) {
       <Section title="Characteristics">
         <p className="hint">Under each: the typical range of each kind as a band (colors as above; hover for the numbers), the current value ┃ and the snapshot's ┆.</p>
         <table className="opt-table char-rows">
-          <thead><tr><th>Characteristic</th><th className="num">Current</th>{b && <th className="num">Snapshot</th>}</tr></thead>
+          <thead><tr><th>Characteristic</th><th className="num">Current</th>{b && <th className="num"><CompareLabel /></th>}</tr></thead>
           <tbody>
             {(['front', 'rear', 'car'] as Where[]).map((w) => {
               const rs = rows.filter((k) => k.startsWith(`${w}.`));

@@ -14,7 +14,8 @@ import { DesignOverride, withActiveCorner, type DesignOverrideValue } from '../d
 import { useModel, type Model } from '../useModel';
 import { useVehicle, type VehicleModel } from '../useVehicle';
 import { cornerResultRows, vehicleResultRows, type ResultRow } from '../resultRows';
-import { useSnapshots, takeSnapshot, importSnapshot, removeSnapshot, setActiveSnapshot, type Snapshot } from '../snapshots';
+import { useSnapshots, takeSnapshot, importSnapshot, removeSnapshot, setActiveSnapshot, compareWithBase, compareWithProfile, snapshotOrigin, CompareLabel, type Snapshot } from '../snapshots';
+import { CAR_PROFILES } from '../carProfiles';
 import { useCompare, runCompare, runKey, designDifferences, compareTests, type CompareTest } from '../compare';
 import { useRun, currentResult } from './TestsPanels';
 import { Section, fmt } from './FieldRows';
@@ -61,7 +62,6 @@ function togglePin(key: string) {
 }
 
 const SEV_ICON: Record<Severity, string> = { pass: '✓', warn: '⚠', fail: '✗' };
-const when = (iso: string) => { const d = new Date(iso); return Number.isNaN(d.getTime()) ? '' : d.toLocaleString(); };
 
 /** Left: the snapshots and what to compare. */
 export function CompareSidebar() {
@@ -70,16 +70,25 @@ export function CompareSidebar() {
   const input = useRef<HTMLInputElement>(null);
   const cmp = useCompare();
   const active = list.find((x) => x.id === activeId) ?? null;
+  const opened = useApp((s) => s.opened);
   return (
     <div className="compare-side">
-      <Section title="Compare with a snapshot">
-        <p className="hint">Optional: another whole design — model, tests and their last results — to set beside the current one. Each is its own file; the list lasts while the page is open.</p>
+      <Section title="Compare with">
+        <p className="hint">Optional: another whole design to set beside the current one — a snapshot (model, tests and their last results, each its own file), the base vehicle (as you opened it), or a car profile. The list lasts while the page is open.</p>
         <div className="jm-row">
           <button className="wide-btn" onClick={() => takeSnapshot()} title="Save the current design (model, tests and their up-to-date results) as a file and add it here">Take snapshot</button>
           <button className="wide-btn" onClick={() => input.current?.click()} title="Any project file as a snapshot (the current design stays as it is)">Import…</button>
         </div>
+        <div className="jm-row">
+          <button className="wide-btn" disabled={!opened} onClick={() => compareWithBase()}
+            title={`The design as it was opened, started or imported${opened?.name ? ` (“${opened.name}”)` : ''}, with its tests then — before the changes since (a save doesn't change it)`}>Base vehicle</button>
+          <select className="wide-btn" value="" onChange={(e) => { if (e.target.value) compareWithProfile(e.target.value); }} title="A car profile (as File → New from car profile makes it), run on the current tests">
+            <option value="" disabled>Car profile…</option>
+            {CAR_PROFILES.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
+          </select>
+        </div>
         <input ref={input} type="file" accept=".json,application/json" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) void importSnapshot(f); e.target.value = ''; }} />
-        {!list.length && <p className="muted small-text">No snapshots yet: the results are the current design's alone.</p>}
+        {!list.length && <p className="muted small-text">Nothing to compare with yet: the results are the current design's alone.</p>}
         <ul className="snapshot-list">
           {list.length > 0 && (
             <li className={activeId === null ? 'on' : ''}>
@@ -88,11 +97,11 @@ export function CompareSidebar() {
           )}
           {list.map((sn) => (
             <li key={sn.id} className={sn.id === activeId ? 'on' : ''}>
-              <label title={sn.fileName}>
+              <label title={sn.fileName || sn.name}>
                 <input type="radio" name="snapshot" checked={sn.id === activeId} onChange={() => setActiveSnapshot(sn.id)} />
-                <span><b>{sn.name}</b><br /><span className="muted small-text">{sn.source === 'taken' ? 'taken' : 'imported'} {when(sn.takenAt)} · {sn.design.tests.length} test{sn.design.tests.length === 1 ? '' : 's'} · {Object.keys(sn.results).length} result{Object.keys(sn.results).length === 1 ? '' : 's'}</span></span>
+                <span><b>{sn.name}</b><br /><span className="muted small-text">{snapshotOrigin(sn)} · {sn.design.tests.length} test{sn.design.tests.length === 1 ? '' : 's'} · {Object.keys(sn.results).length} result{Object.keys(sn.results).length === 1 ? '' : 's'}</span></span>
               </label>
-              <button className="icon-btn" title={`Remove “${sn.name}” from the list (its file stays)`} onClick={() => removeSnapshot(sn.id)}>✕</button>
+              <button className="icon-btn" title={`Remove “${sn.name}” from the list${sn.source === 'taken' || sn.source === 'imported' ? ' (its file stays)' : ''}`} onClick={() => removeSnapshot(sn.id)}>✕</button>
             </li>
           ))}
         </ul>
@@ -113,7 +122,7 @@ export function CompareSidebar() {
             {cmp.error && <p className="hint warn-text">{cmp.error}</p>}
           </>
         )}
-        {!active && <p className="hint">The current design alone; take or import a snapshot (above) to see another design beside it.</p>}
+        {!active && <p className="hint">The current design alone; pick another (above: a snapshot, the base vehicle or a car profile) to see it beside it.</p>}
       </Section>
     </div>
   );
@@ -237,7 +246,7 @@ const CompareBody = memo(function CompareBody({ a, b, snap }: { a: { corner: Mod
   return (
     <section className="panel compare-panel">
       <h2>Results</h2>
-      <p className="small-text muted compare-who">{snap ? <>Current design · snapshot “{snap.name}” ({snap.source === 'taken' ? 'taken' : 'imported'} {when(snap.takenAt)})</> : 'Current design (no snapshot to compare with)'}</p>
+      <p className="small-text muted compare-who">{snap ? <>Current design · {snap.source === 'base' || snap.source === 'profile' ? '' : 'snapshot '}“{snap.name}” ({snapshotOrigin(snap)})</> : 'Current design (nothing to compare with)'}</p>
       {mode === 'vehicles' ? (
         <>
           <PairTable title={`Corner results (${activeCorner})`} pairs={cornerPairs} single={single} />
@@ -286,7 +295,7 @@ function PairTable({ title, pairs, single = false }: { title: string; pairs: Pai
   );
   const head = single
     ? <thead><tr><th /><th /><th>Current</th><th /></tr></thead>
-    : <thead><tr><th /><th /><th>Current</th><th>Snapshot</th><th title="Current − snapshot: negative = the current one is lower">Δ</th><th /></tr></thead>;
+    : <thead><tr><th /><th /><th>Current</th><th><CompareLabel /></th><th title="Current − the other: negative = the current one is lower">Δ</th><th /></tr></thead>;
   return (
     <Section title={title} extra={single ? undefined : <label className="small-text muted" title="Hide the rows that are the same in both"><input type="checkbox" checked={onlyDiff} onChange={() => useCompareView.setState({ onlyDiff: !onlyDiff })} /> only differences</label>}>
       {pinned.length > 0 && (
@@ -315,7 +324,7 @@ function DiffTable({ diffs }: { diffs: { path: string; a: string; b: string }[] 
     <>
       {diffs.length > 8 && <input className="value-input" placeholder="Filter (e.g. FL, UCA, spring)" value={filter} onChange={(e) => setFilter(e.target.value)} />}
       <table className="compare-table diffs">
-        <thead><tr><th /><th>Current</th><th>Snapshot</th></tr></thead>
+        <thead><tr><th /><th>Current</th><th><CompareLabel /></th></tr></thead>
         <tbody>{shown.slice(0, 300).map((x) => <tr key={x.path}><td className="small-text">{x.path}</td><td className="num">{x.a}</td><td className="num">{x.b}</td></tr>)}</tbody>
       </table>
       {shown.length > 300 && <p className="muted small-text">…and {shown.length - 300} more (filter to narrow).</p>}
@@ -358,7 +367,7 @@ function TestScores({ snap }: { snap: Snapshot | null }) {
       {rows.length > 0 && (
         <table className="compare-table">
           <thead>{snap
-            ? <tr><th /><th>Test</th><th>Current</th><th>Snapshot</th><th title="Current − snapshot: negative = the current one is lower">Δ time</th><th title="The snapshot's own results, saved with it (its last run)">Last run</th></tr>
+            ? <tr><th /><th>Test</th><th>Current</th><th><CompareLabel /></th><th title="Current − the other: negative = the current one is lower">Δ time</th><th title="The snapshot's own results, saved with it (its last run)">Last run</th></tr>
             : <tr><th /><th>Test</th><th>Result</th></tr>}</thead>
           <tbody>
             {order.map((row: CompareTest) => {
@@ -378,7 +387,7 @@ function TestScores({ snap }: { snap: Snapshot | null }) {
                   {(open === row.key || (open === null && picked === row.key)) && ra && (rb || !snap) && (
                     <tr key={`${row.key}-segs`} className="segs"><td /><td colSpan={snap ? 5 : 2}>
                       <table className="compare-table inner">
-                        <thead><tr><th>Segment</th><th>{snap ? 'Current' : 'Result'}</th>{snap && <th>Snapshot</th>}</tr></thead>
+                        <thead><tr><th>Segment</th><th>{snap ? 'Current' : 'Result'}</th>{snap && <th><CompareLabel /></th>}</tr></thead>
                         <tbody>
                           {(row.a ?? row.b)!.segments.map((sg, i) => {
                             const x = ra.segments[i], y = rb?.segments[i];

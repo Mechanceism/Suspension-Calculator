@@ -623,6 +623,11 @@ export interface AppState extends DesignState {
   /** Snapshots of the model and tests parts at the last save / export (unsaved-change tracking). */
   savedSnapshot: string | null;
   savedTests: string | null;
+  /**
+   * Round 10, L4l: the design as it was opened, started or imported (File) — the Results tab's "Base vehicle". A
+   * save doesn't change it (an optimized car saved over its file still compares with how it was opened).
+   */
+  opened: { design: DesignState; name: string | null; at: string } | null;
   /** A short message; `action` adds a button to it (e.g. "Add steering back"). */
   notice: { text: string; kind: 'info' | 'warn' | 'error'; action?: NoticeAction } | null;
   /** Corners whose steering was turned off because their type can't steer (offered back when it can again). */
@@ -1580,6 +1585,7 @@ export const useApp = create<AppState>((set, get) => ({
   fileName: null,
   savedSnapshot: null,
   savedTests: null,
+  opened: null,
   notice: null,
   steerRemoved: [],
   saveAsOpen: false,
@@ -1907,6 +1913,7 @@ export const useApp = create<AppState>((set, get) => ({
   },
   applyDesign: (design, fileName, savedModel, savedTests = null) => set({
     ...design, ...design.corners[rootOf(design.activeCorner, design.links)], fileName, savedSnapshot: savedModel, savedTests, tireSizeError: null,
+    opened: { design, name: fileName, at: new Date().toISOString() },
     travel: 0, rack: 0, loadFactor: 1, mode: 'kinematic', playing: false, playingSteer: false, steerRemoved: [],
     selection: null, measure: [], measureMode: false,
   }),

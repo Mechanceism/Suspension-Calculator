@@ -99,7 +99,7 @@ import { switchWorkspace } from './viewport/SafeHtml';
 import { SettingsSearch } from './panels/SettingsSearch';
 import { VehicleSidebar as VehicleSidebarLive, VehicleResults as VehicleResultsLive, VehicleMotionBar } from './panels/VehiclePanels';
 import { CompareSidebar, CompareResults, WithGhost, useCompareView, pickedRow, ghostFrames } from './panels/ComparePanels';
-import { useSnapshots } from './snapshots';
+import { useSnapshots, snapshotLabel } from './snapshots';
 import { useCompare } from './compare';
 import { PlaybackBar } from './panels/Playback';
 import type { TestDesign } from './tests';
@@ -145,7 +145,7 @@ export function App() {
     const snap = useSnapshots.getState().list.find((x) => x.id === useSnapshots.getState().activeId);
     const wheelbase = snap?.design.vehicle.wheelbase.value;
     const gf = ghostFrames(row);
-    return { test: row ? (row.a ?? row.b)! : null, ghosts: row && gf.length ? [{ frames: gf, color: '#ffb703', label: 'Snapshot', ...(wheelbase ? { wheelbase } : {}) }] : [] };
+    return { test: row ? (row.a ?? row.b)! : null, ghosts: row && gf.length ? [{ frames: gf, color: '#ffb703', label: snapshotLabel(snap ?? null), ...(wheelbase ? { wheelbase } : {}) }] : [] };
   }, [compareTests, comparePicked, compareRuns, snapId]); // eslint-disable-line react-hooks/exhaustive-deps
   const dirty = useDirty();
 
@@ -153,6 +153,8 @@ export function App() {
   useEffect(() => {
     const s = useApp.getState();
     if (s.savedSnapshot === null && s.fileName === null) s.markSaved(null, modelSnapshot(pickDesign(s)), testsSnapshot(s));
+    // The design the page started with is the base vehicle (Results) until another is opened (round 10, L4l).
+    if (!s.opened) useApp.setState({ opened: { design: pickDesign(s), name: s.fileName, at: new Date().toISOString() } });
     initHistory();
     initHeldDimensions();
     // Round 9, K5: an untitled start (no ?options in the address) asks what the project is for.

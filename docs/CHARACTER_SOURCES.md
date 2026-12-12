@@ -13,6 +13,11 @@ rest on a source and which are judgment. The values themselves are in `src/core/
   front roll-stiffness share and the anti-geometry.
 - **Judgment:** toe, camber gain and ride height, and the off-road, drag and towing columns for most rows.
 
+**Estimates are kept, marked ≈** (round 11, M1). A ballpark is better than no reference, so the judged ranges stay,
+and the app marks each one with ≈ (a hatched band; ≈ in its hover line, before its *within* dot and in the range
+editor). Which defaults count as sourced is `SOURCED` in `src/core/vehicle/character.ts`, following the *Used for*
+column below; a range you edit is yours and loses its ≈.
+
 **The ranges are a guide, not a target.** The optimizer doesn't aim for them. It moves the free coordinates for its goals
 and the tests, within its *Limits*, so an optimized car can sit outside a kind's ranges and still be a good car of
 that kind.

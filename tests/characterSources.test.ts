@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from 'vitest';
-import { DEFAULT_REFERENCES, REFERENCE_SOURCES, CHAR_KEYS, STYLES, STYLE_LABEL, styleMatches, type Range } from '../src/core/vehicle/character';
+import { DEFAULT_REFERENCES, REFERENCE_SOURCES, CHAR_KEYS, STYLES, STYLE_LABEL, SOURCED, isEstimate, styleMatches, type Range } from '../src/core/vehicle/character';
 import { characterValues, useCharacterRefs, setReference, resetReferences, reloadReferences } from '../src/app/character';
 import { defaultDesign, type DesignState } from '../src/app/store';
 
@@ -59,5 +59,38 @@ describe('edited ranges are kept, the rest follow the defaults', () => {
     setReference('road', 'front.caster', [4, 6]);
     expect(JSON.parse(store.get('susp.characterRefs.v2')!)).toEqual({ track: { 'front.caster': [6, 8] }, road: { 'front.caster': [4, 6] } });
     expect(store.has('susp.characterRefs')).toBe(false);
+  });
+});
+
+// Round 11 (M1, user: "a ballpark is better than absolutely no reference", with ≈ on the estimates): each kind's
+// range says whether it rests on a source (docs/CHARACTER_SOURCES.md) or is an estimate.
+describe('estimated ranges (≈)', () => {
+  it('every sourced row has a default range', () => {
+    for (const st of STYLES) for (const row of SOURCED[st]) expect(DEFAULT_REFERENCES[st][row], `${st} ${row}`).toBeDefined();
+  });
+  it('the published ones are not estimates: ride frequency (OptimumG), road KPI (Gillespie), road roll centers (Reimpell), Formula Student front', () => {
+    for (const st of ['road', 'autocross', 'track'] as const) {
+      expect(isEstimate(st, 'front.rideFrequency')).toBe(false);
+      expect(isEstimate(st, 'rear.rideFrequency')).toBe(false);
+    }
+    expect(isEstimate('road', 'front.kpi')).toBe(false);
+    expect(isEstimate('road', 'front.rollCenter')).toBe(false);
+    expect(isEstimate('road', 'rear.rollCenter')).toBe(false);
+    expect(isEstimate('track', 'front.kpi')).toBe(false);
+    expect(isEstimate('track', 'front.rollCenter')).toBe(false);
+    expect(isEstimate('drag', 'car.antiSquat')).toBe(false);
+  });
+  it('toe, camber gain and ride height have no published values: estimates for every kind; so are the off-road and towing columns', () => {
+    for (const st of STYLES) for (const row of ['front.staticToe', 'rear.staticToe', 'front.camberGain', 'rear.camberGain', 'front.rideHeight', 'rear.rideHeight'] as const) {
+      expect(isEstimate(st, row), `${st} ${row}`).toBe(true);
+    }
+    for (const st of ['offroad', 'towing'] as const) for (const row of Object.keys(DEFAULT_REFERENCES[st]) as (keyof typeof DEFAULT_REFERENCES.road)[]) expect(isEstimate(st, row)).toBe(true);
+    expect(isEstimate('road', 'car.rollShare')).toBe(true);
+    expect(isEstimate('track', 'rear.rollCenter')).toBe(true);
+  });
+  it('a range the user edited is theirs: no ≈; set back to the default, it is an estimate again', () => {
+    expect(isEstimate('road', 'front.camberGain', [-2, -1])).toBe(false);
+    expect(isEstimate('road', 'front.camberGain', DEFAULT_REFERENCES.road['front.camberGain'])).toBe(true);
+    expect(isEstimate('road', 'front.camberGain', null)).toBe(true);
   });
 });

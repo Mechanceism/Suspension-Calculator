@@ -113,6 +113,32 @@ export const REFERENCE_SOURCES: Record<CharKey, string> = {
   antiSquat: 'Secondary, sources disagree: passenger cars 50–75 % (one calculator), fast cars 40–70 %; drag cars 100 % and more (to 130 %+). Judgment.',
 };
 
+/**
+ * Round 11 (M1): the default ranges that rest on a source (published, a textbook as quoted, or setup guides /
+ * design reports — docs/CHARACTER_SOURCES.md, "Used for"); every other default range is an estimate (judgment),
+ * shown with ≈ in the app. A ballpark is kept rather than no reference at all (user).
+ */
+export const SOURCED: Record<Style, RowKey[]> = {
+  autocross: ['front.rideFrequency', 'rear.rideFrequency', 'car.rollShare'],
+  track: ['front.rideFrequency', 'rear.rideFrequency', 'front.kpi', 'front.caster', 'front.rollCenter', 'front.staticCamber', 'car.rollShare'],
+  road: ['front.rideFrequency', 'rear.rideFrequency', 'front.kpi', 'front.caster', 'front.rollCenter', 'rear.rollCenter', 'car.antiDive', 'car.antiSquat'],
+  offroad: [],
+  drift: ['front.staticCamber', 'rear.staticCamber', 'front.caster'],
+  drag: ['car.antiSquat'],
+  towing: [],
+};
+
+/**
+ * A kind's range for a row is an estimate: no source behind its default, and not edited (a range the user set is
+ * theirs, not ours). `range`: the range in use (the defaults with the user's edits); left out = the default.
+ */
+export function isEstimate(style: Style, row: RowKey, range?: Range | null): boolean {
+  if (SOURCED[style].includes(row)) return false;
+  const d = DEFAULT_REFERENCES[style][row];
+  if (!d) return false;
+  return !range || (range[0] === d[0] && range[1] === d[1]);
+}
+
 /** How far a value is outside a range, in range-widths: 0 inside, 1 a whole width outside. */
 export function outside(v: number, [lo, hi]: Range): number {
   const a = Math.min(lo, hi), b = Math.max(lo, hi);

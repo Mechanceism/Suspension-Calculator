@@ -8,7 +8,7 @@ import { useApp } from '../store';
 import { modelSnapshot } from '../project';
 import { characterValues, useCharacterRefs, setReference, resetReferences } from '../character';
 import {
-  STYLES, STYLE_LABEL, CHAR_META, ROW_KEYS, REFERENCE_SOURCES, styleMatches, characterSummary, outside,
+  STYLES, STYLE_LABEL, CHAR_META, ROW_KEYS, REFERENCE_SOURCES, styleMatches, characterSummary, outside, isEstimate,
   type RowKey, type Style, type Where, type CharKey, type Range,
 } from '../../core/vehicle/character';
 import type { Snapshot } from '../snapshots';
@@ -32,7 +32,13 @@ function useCurrentValues() {
   return v;
 }
 
-/** A row's strip: each kind's range as a band on one scale, the current value (solid) and the snapshot's (dashed). */
+/** Round 11 (M1): an estimated range's mark, and what hovering it says. */
+const APPROX_TITLE = 'Estimate: no published value was found for this range (a ballpark, better than no reference).';
+
+/**
+ * A row's strip: each kind's range as a band on one scale (an estimated one hatched), the current value (solid) and
+ * the snapshot's (dashed).
+ */
 function Strip({ row, a, b }: { row: RowKey; a: number | null | undefined; b: number | null | undefined }) {
   const refs = useCharacterRefs((s) => s.refs);
   const ranges = STYLES.map((st) => [st, refs[st][row]] as const).filter((x): x is readonly [Style, Range] => !!x[1]);
@@ -44,10 +50,16 @@ function Strip({ row, a, b }: { row: RowKey; a: number | null | undefined; b: nu
   const at = (x: number) => `${(100 * (x - lo)) / (hi - lo)}%`;
   const H = 4, gap = 1;
   return (
-    <div className="char-strip" style={{ height: ranges.length * (H + gap) + 2 }} title={ranges.map(([st, r]) => `${STYLE_LABEL[st]}: ${r[0]} … ${r[1]}`).join('\n')}>
-      {ranges.map(([st, r], i) => (
-        <div key={st} className="char-band" style={{ left: at(Math.min(...r)), width: `calc(${at(Math.max(...r))} - ${at(Math.min(...r))})`, top: 1 + i * (H + gap), height: H, background: STYLE_COLOR[st] }} />
-      ))}
+    <div className="char-strip" style={{ height: ranges.length * (H + gap) + 2 }} title={ranges.map(([st, r]) => `${isEstimate(st, row, r) ? '≈ ' : ''}${STYLE_LABEL[st]}: ${r[0]} … ${r[1]}${isEstimate(st, row, r) ? ' (estimate)' : ''}`).join('\n')}>
+      {ranges.map(([st, r], i) => {
+        const est = isEstimate(st, row, r);
+        return (
+          <div key={st} className={`char-band${est ? ' est' : ''}`} style={{
+            left: at(Math.min(...r)), width: `calc(${at(Math.max(...r))} - ${at(Math.min(...r))})`, top: 1 + i * (H + gap), height: H,
+            background: est ? `repeating-linear-gradient(135deg, ${STYLE_COLOR[st]} 0 3px, transparent 3px 5px)` : STYLE_COLOR[st],
+          }} />
+        );
+      })}
       {b !== null && b !== undefined && Number.isFinite(b) && <div className="char-mark snap" style={{ left: at(b) }} />}
       {a !== null && a !== undefined && Number.isFinite(a) && <div className="char-mark" style={{ left: at(a) }} />}
     </div>
@@ -89,7 +101,7 @@ export function CharacterPanel({ snap, label = 'Snapshot' }: { snap: Snapshot | 
         </table>
       </Section>
       <Section title="Characteristics">
-        <p className="hint">Under each: the typical range of each kind as a band (colors as above; hover for the numbers), the current value ┃ and the snapshot's ┆.</p>
+        <p className="hint">Under each: the typical range of each kind as a band (colors as above; hover for the numbers), the current value ┃ and the snapshot's ┆. <span className="char-approx">≈</span> and a hatched band: an estimate — no published value was found, so it's a ballpark (a row marked ≈ has only estimates).</p>
         <table className="opt-table char-rows">
           <thead><tr><th>Characteristic</th><th className="num">Current</th>{b && <th className="num">{label}</th>}</tr></thead>
           <tbody>
@@ -103,19 +115,24 @@ export function CharacterPanel({ snap, label = 'Snapshot' }: { snap: Snapshot | 
                     const c = k.split('.')[1] as CharKey, m = CHAR_META[c];
                     const va = a[k];
                     const fits = STYLES.filter((st) => refs[st][k] && va !== null && va !== undefined && Number.isFinite(va) && outside(va, refs[st][k]!) === 0);
+                    // Every kind's range here an estimate: ≈ on the row itself.
+                    const allEst = STYLES.every((st) => !refs[st][k] || isEstimate(st, k, refs[st][k]));
                     return (
                       <Fragment key={k}>
                         <tr title={`${m.hint}
 
 Ranges — ${REFERENCE_SOURCES[c]}`} className="char-row">
-                          <td>{m.label} <span className="unit">{m.unit}</span></td>
+                          <td>{m.label} <span className="unit">{m.unit}</span>{allEst && <span className="char-approx" title={`Every kind's range for this row is an estimate: no published values were found.`}> ≈</span>}</td>
                           <td className="num">{value(c, va)}</td>
                           {b && <td className="num">{value(c, b[k])}</td>}
                         </tr>
                         <tr className="char-strip-row">
                           <td colSpan={b ? 3 : 2}>
                             <Strip row={k} a={va} b={b?.[k]} />
-                            <span className="small-text muted char-fits">within: {fits.length ? fits.map((st) => <span key={st} className="char-dot" title={STYLE_LABEL[st]} style={{ background: STYLE_COLOR[st] }} />) : 'none'}</span>
+                            <span className="small-text muted char-fits">within: {fits.length ? fits.map((st) => {
+                              const est = isEstimate(st, k, refs[st][k]);
+                              return <span key={st} className="nowrap" title={`${STYLE_LABEL[st]}${est ? ' (≈ an estimated range)' : ''}`}>{est && <span className="char-approx">≈</span>}<span className="char-dot" style={{ background: STYLE_COLOR[st] }} /></span>;
+                            }) : 'none'}</span>
                           </td>
                         </tr>
                       </Fragment>
@@ -128,14 +145,14 @@ Ranges — ${REFERENCE_SOURCES[c]}`} className="char-row">
         </table>
       </Section>
       <Section title="Reference ranges" open={false}>
-        <p className="hint">Typical values per kind of driving, rounded and wide: from published sources where there are any (ride frequency, KPI, roll-center height), from setup guides and judgment otherwise — hover a row for its sources (all of them: docs/CHARACTER_SOURCES.md). Pick a kind and edit its ranges; your edits are kept in this browser for every design.</p>
+        <p className="hint">Typical values per kind of driving, rounded and wide: from published sources where there are any (ride frequency, KPI, roll-center height), from setup guides and judgment otherwise — hover a row for its sources (all of them: docs/CHARACTER_SOURCES.md). ≈: an estimate (a range you edit is yours: no ≈). Pick a kind and edit its ranges; your edits are kept in this browser for every design.</p>
         <div className="jm-row">
           {STYLES.map((st) => (
             <button key={st} className={`chip${st === edit ? ' on' : ''}`} onClick={() => setEdit(st)}><span className="char-dot" style={{ background: STYLE_COLOR[st] }} />{STYLE_LABEL[st]}</button>
           ))}
         </div>
         <table className="opt-table char-refs">
-          <thead><tr><th>{STYLE_LABEL[edit]}</th><th>Min</th><th>Max</th></tr></thead>
+          <thead><tr><th>{STYLE_LABEL[edit]}</th><th>Min</th><th>Max</th><th title={APPROX_TITLE}>≈</th></tr></thead>
           <tbody>
             {ROW_KEYS.map((k) => {
               const [w, c] = k.split('.') as [Where, CharKey];
@@ -151,6 +168,7 @@ Ranges — ${REFERENCE_SOURCES[c]}`} className="char-row">
                   <td>{WHERE_LABEL[w]} {/^[A-Z]{2,}/.test(CHAR_META[c].label) ? CHAR_META[c].label : CHAR_META[c].label.toLowerCase()} <span className="unit">{CHAR_META[c].unit}</span></td>
                   <td><input key={`${r?.[0]}`} type="number" style={{ width: 62 }} defaultValue={r?.[0]} onBlur={(e) => set(0, e.target.value)} /></td>
                   <td><input key={`${r?.[1]}`} type="number" style={{ width: 62 }} defaultValue={r?.[1]} onBlur={(e) => set(1, e.target.value)} /></td>
+                  <td className="char-approx">{isEstimate(edit, k, r) && <span title={APPROX_TITLE}>≈</span>}</td>
                 </tr>
               );
             })}

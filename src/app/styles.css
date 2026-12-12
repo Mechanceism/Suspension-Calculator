@@ -911,3 +911,6 @@ span.kd-dim { cursor: default; }
 .car-swatch { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 4px; vertical-align: baseline; }
 /* (Several cars: a table wider than the panel scrolls sideways rather than running off its edge.) */
 .compare-panel .section-body { overflow-x: auto; }
+/* Round 11 (M1): an estimated reference range */
+.char-band.est { opacity: 0.9; outline: 1px solid color-mix(in srgb, var(--muted) 35%, transparent); }
+.char-approx { color: var(--muted); font-weight: 600; }

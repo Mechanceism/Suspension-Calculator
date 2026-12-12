@@ -43,7 +43,7 @@ Calculating and visualizing come first. **Later:** export to modeling software (
 ## Current status and handoff (2026-12-11)
 Read this first when picking the work up again; the details of each item are in the sections below and in [docs/MATH.md](docs/MATH.md).
 
-**Rounds 7, 8 and 9 are merged to main (2026-12-11)** from `feature/round-8` (which carries round 7's `feature/optimize-menu`; both branches deleted). File format 58, 652 tests. **Now: round 10** (the user's notes for later, discussed and agreed; table below) on `feature/round-10`.
+**Rounds 7, 8 and 9 are merged to main (2026-12-11)** from `feature/round-8` (which carries round 7's `feature/optimize-menu`; both branches deleted). File format 58, 652 tests. **Round 10** (the user's notes for later, discussed and agreed; table below) on `feature/round-10`: **all items done (L0–L5, 2026-12-12), pushed, not merged** — merge when the user asks. File format 59, 717 tests.
 
 *Numbering:* rounds 8 and 9 were planned as one list of nine steps, J1–J9, then split: J1–J4 stayed round 8 (cleanup) and J5–J9 became round 9's K1–K5 (key dimensions). The user's pass-rules note, made when the rounds were agreed, was added to round 8 as J5; K4b was found during K4.
 

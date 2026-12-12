@@ -43,9 +43,20 @@ Calculating and visualizing come first. **Later:** export to modeling software (
 ## Current status and handoff (2026-12-11)
 Read this first when picking the work up again; the details of each item are in the sections below and in [docs/MATH.md](docs/MATH.md).
 
-**Rounds 7, 8 and 9 are merged to main (2026-12-11)** from `feature/round-8` (which carries round 7's `feature/optimize-menu`). File format 58, 652 tests. **Next: the user's six notes for later** (below the round 9 table) — to be looked at and discussed first, none started.
+**Rounds 7, 8 and 9 are merged to main (2026-12-11)** from `feature/round-8` (which carries round 7's `feature/optimize-menu`; both branches deleted). File format 58, 652 tests. **Now: round 10** (the user's notes for later, discussed and agreed; table below) on `feature/round-10`.
 
 *Numbering:* rounds 8 and 9 were planned as one list of nine steps, J1–J9, then split: J1–J4 stayed round 8 (cleanup) and J5–J9 became round 9's K1–K5 (key dimensions). The user's pass-rules note, made when the rounds were agreed, was added to round 8 as J5; K4b was found during K4.
+
+**Round 10 (agreed 2026-12-11, branch `feature/round-10`): the user's notes for later.** Discussed first; the user's answers: (1) spinning — realistic, the backwards-looking spin at speed is fine; (2) grip colours — yes; (3) Play and Run the same — yes; (4) show the run while it computes — yes; (5) the user asked whether *Improve* on *Autocross (complex)* with the default car should take minutes in round 1 — measured: round 1 hadn't finished after 7 min (≈ 30 min estimated); 96 % of the time was the tire contact patch, recomputed ~500 times per steady state; fixed as L0; (6) the graph — yes. Also: the test's Run button near the top of the test editor, not under the segments. Order as suggested.
+
+| # | Item | Status |
+|---|---|---|
+| L0 | **Optimizer speed-up** (note 5): the tire patch's contact range in closed form (was a scan + bisection), the force skips the patch's length / penetration samples when it doesn't use them, the air volume cached. One objective evaluation 5.5 s → 0.5 s; round 1 of *Improve* on *Autocross (complex)* 7+ min (unfinished) → 3.4 min; one test run 7.4 s → 5 s. Same forces (the old scan was 1.25 mm short at an exactly tangent shoulder). | ✅ |
+| L1 | **Powertrain graph** (note 6): torque and power against rpm in the Powertrain section (peak torque, peak power, idle, redline marked; updates as you edit). | ⏳ |
+| L2 | **Tire grip-use colours** (note 2): the tires shade grey → yellow → orange with grip use, red at 100 % (sliding), in the Vehicle view and in test playback; a key and an on/off in the View menu. | ⏳ |
+| L3 | **Run = Play** (note 3) **and the Run button at the top**: Run works out the results and the playback frames together (one calculation); Play replays the last run (runs it first when needed). ▶ Run test near the top of the test editor. | ⏳ |
+| L4 | **See it while it computes** (note 4): a test's frames stream into the playback as they're worked out; the optimizer shows the best design so far in the view, with a score-over-time graph. | ⏳ |
+| L5 | **Tires spinning** (note 1): each wheel turns by its own speed (stored per frame; locked or spinning wheels show it), spokes / tread marks so the turning shows; realistic (no cap). | ⏳ |
 
 **Round 8 (2026-12-10, branch `feature/round-8`, from `feature/optimize-menu`; merged to main 2026-12-11): cleanup.** User: the app reads as an expert view — settings are hard to find, the Vehicle and Corner Inputs feel cluttered. Agreed: *More…* per section plus a settings search (no Simple / Expert switch); quick wins first.
 

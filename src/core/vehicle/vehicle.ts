@@ -18,7 +18,7 @@ import { type Vec3, vec3, add, sub, cross } from '../math/vec3';
 import { illinois } from '../math/roots';
 import { solveLinear } from '../math/linalg';
 import { localPatch, type TireProfile } from '../tire/geometry';
-import { tireForce, solveLoadedHeight, type TireForceModel } from '../tire/model';
+import { tireForce, solveLoadedHeight, usesPenetration, type TireForceModel } from '../tire/model';
 import { springForce, type SpringSpec } from '../suspension/spring';
 import type { CornerSampleAt } from './cornerTable';
 import type { AxleTable, AxleSampleAt } from './axleTable';
@@ -460,7 +460,7 @@ export function cornerWork(
     const f0 = c.tireForceAt(h0, axis.y);
     ft = f0 > 0 ? Math.max(0, f0 + tireExtra) : 0;
   } else {
-    const patch = localPatch(c.tire.profile, h0, axis.y);
+    const patch = localPatch(c.tire.profile, h0, axis.y, usesPenetration(c.tire.model));
     ft = patch.inContact ? Math.max(0, tireForce(c.tire.model, c.tire.profile, patch).force + tireExtra) : 0;
   }
   const fs = Number.isFinite(s.L) ? springForce(c.spring, s.L) : 0;

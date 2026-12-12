@@ -13,7 +13,7 @@
  * No case split between "rectangle" (γ = 0) and "ellipse" (γ ≠ 0) patches is needed.
  */
 import { type Vec3, add, scale, dot, cross, normalize, addScaled } from '../math/vec3';
-import { integrateCosineMap, bisect } from '../math/quadrature';
+import { integrateCosineMap, COS_MAP } from '../math/quadrature';
 
 export interface TireProfile {
   /** Outer (unloaded) radius, mm. */
@@ -75,49 +75,69 @@ const NO_CONTACT: LocalPatch = {
  * Patch in tire-local terms.
  * @param h0   height of the wheel center above the ground plane (along the ground normal), mm
  * @param tilt n·a = sin γ: the axle's component along the ground normal (0 = axle parallel to ground)
+ * @param sampled also sample the patch length, penetration and bottoming (false: those stay 0 / false)
  */
-export function localPatch(p: TireProfile, h0: number, tilt: number): LocalPatch {
+export function localPatch(p: TireProfile, h0: number, tilt: number, sampled = true): LocalPatch {
   const sinG = Math.max(-0.999999, Math.min(0.999999, tilt));
   const cosG = Math.sqrt(1 - sinG * sinG);
   const half = p.width / 2;
-  const d = (s: number) => (h0 + s * sinG) / cosG;
-  const f = (s: number) => sliceRadius(p, s) - d(s); // > 0 where the slice touches the ground
-
-  // Contact intervals: split at profile breakpoints, then find sign changes of f.
   const re = effectiveShoulder(p);
-  const breaks = [...new Set([-half, -(half - re), half - re, half])].sort((a, b) => a - b);
-  const intervals: [number, number][] = [];
-  const N = 48;
-  for (let k = 0; k + 1 < breaks.length; k++) {
-    const a = breaks[k]!;
-    const b = breaks[k + 1]!;
-    if (!(b > a)) continue;
-    let prevS = a;
-    let prevF = f(a);
-    let start = prevF > 0 ? a : null;
-    for (let i = 1; i <= N; i++) {
-      const s = a + ((b - a) * i) / N;
-      const fs = f(s);
-      if ((prevF > 0) !== (fs > 0)) {
-        const root = bisect(f, prevS, s, 1e-12);
-        if (fs > 0) start = root;
-        else if (start !== null) { intervals.push([start, root]); start = null; }
+  const flat = half - re;
+  const R0 = p.radius;
+  // Slice radius with the shoulder hoisted (the hot path: this runs for every tire force in a vehicle solve).
+  const rad = (s: number) => {
+    const a = Math.abs(s);
+    if (a > half) return 0;
+    if (a <= flat) return R0;
+    const u = a - flat;
+    return R0 - re + Math.sqrt(Math.max(0, re * re - u * u));
+  };
+  const d = (s: number) => (h0 + s * sinG) / cosG;
+  const f = (s: number) => rad(s) - d(s); // > 0 where the slice touches the ground
+
+  // Contact intervals: f's roots in closed form on each piece of the profile (the flat tread is a line, each
+  // shoulder a circle arc, d(s) a line), then f's sign between consecutive candidates.
+  const cuts: number[] = [-half, half];
+  if (flat > 0) cuts.push(-flat, flat);
+  const beta = sinG / cosG;
+  if (flat > 0 && Math.abs(sinG) > 1e-15) { const s = (R0 * cosG - h0) / sinG; if (s > -flat && s < flat) cuts.push(s); }
+  if (re > 0) {
+    for (const side of [1, -1]) {
+      // s = side·(flat + u), u ∈ [0, re]: √(re² − u²) = α + b·u, with α, b from d(s) − (R − re).
+      const alpha = (h0 + side * flat * sinG) / cosG - (R0 - re);
+      const b = side * beta;
+      const A = 1 + b * b, B = 2 * alpha * b, C = alpha * alpha - re * re;
+      const disc = B * B - 4 * A * C;
+      if (disc < 0) continue;
+      const sq = Math.sqrt(disc);
+      for (const u of [(-B - sq) / (2 * A), (-B + sq) / (2 * A)]) {
+        if (u > 0 && u < re && alpha + b * u >= -1e-9) cuts.push(side * (flat + u));
       }
-      prevS = s; prevF = fs;
     }
-    if (start !== null) intervals.push([start, b]);
+  }
+  cuts.sort((x, y) => x - y);
+  const intervals: [number, number][] = [];
+  for (let k = 0; k + 1 < cuts.length; k++) {
+    const a = cuts[k]!, b = cuts[k + 1]!;
+    if (!(b - a > 1e-12)) continue;
+    // (Each piece integrated on its own, as before: the integrand has a kink where the shoulder starts.)
+    if (f((a + b) / 2) > 0) intervals.push([a, b]);
   }
   if (intervals.length === 0) return NO_CONTACT;
 
   let sumL = 0, sumA = 0, sumLs = 0, sumLd = 0;
+  // (integrateCosineMap inlined: this is the vehicle solve's innermost loop.)
+  const { c: mapC, k: mapK } = COS_MAP;
   for (const [a, b] of intervals) {
-    const [iL, iA, iLs, iLd] = integrateCosineMap(a, b, 4, (s, out) => {
-      const R = sliceRadius(p, s);
+    const halfAB = (b - a) / 2;
+    for (let i = 0; i < mapC.length; i++) {
+      const s = a + halfAB * mapC[i]!;
+      const jac = halfAB * mapK[i]!;
+      const R = rad(s);
       const ds = d(s);
       const L = chord(R, ds);
-      out[0] = L; out[1] = segment(R, ds); out[2] = L * s; out[3] = L * ds;
-    });
-    sumL += iL!; sumA += iA!; sumLs += iLs!; sumLd += iLd!;
+      sumL += L * jac; sumA += segment(R, ds) * jac; sumLs += L * s * jac; sumLd += L * ds * jac;
+    }
   }
 
   // Patch length, penetration and bottoming from samples across the contact range.
@@ -126,9 +146,10 @@ export function localPatch(p: TireProfile, h0: number, tilt: number): LocalPatch
   let length = 0;
   let penetration = 0;
   let bottomedOut = false;
-  for (let i = 0; i <= 64; i++) {
+  // (Skipped for a force that needs only the area and volume: `sampled` false leaves these 0 / false.)
+  for (let i = 0; sampled && i <= 64; i++) {
     const s = sMin + ((sMax - sMin) * i) / 64;
-    const R = sliceRadius(p, s);
+    const R = rad(s);
     length = Math.max(length, chord(R, d(s)));
     penetration = Math.max(penetration, R * cosG - (h0 + s * sinG));
     if (d(s) < p.rimRadius) bottomedOut = true;
@@ -225,6 +246,19 @@ export function patchSamples(
 
 /** Air volume of the tire (annulus between rim and tread, following the shoulder profile), mm³. */
 export function airVolume(p: TireProfile): number {
+  const key = `${p.radius},${p.width},${p.shoulderRadius},${p.rimRadius}`;
+  const hit = AIR_VOLUMES.get(key);
+  if (hit !== undefined) return hit;
+  const v = computeAirVolume(p);
+  if (AIR_VOLUMES.size > 64) AIR_VOLUMES.delete(AIR_VOLUMES.keys().next().value!);
+  AIR_VOLUMES.set(key, v);
+  return v;
+}
+
+/** Air volumes by profile (a tire force needs it every call; a profile has few distinct values). */
+const AIR_VOLUMES = new Map<string, number>();
+
+function computeAirVolume(p: TireProfile): number {
   const half = p.width / 2;
   const re = effectiveShoulder(p);
   const pieces: [number, number][] = [[-half, -(half - re)], [-(half - re), half - re], [half - re, half]];

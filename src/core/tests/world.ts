@@ -22,6 +22,11 @@
  * and the drive and brake forces as asked, within the friction ellipse (the handling model's rules). Two small states per
  * tire carry the low speeds: the side force follows the slip over a relaxation length (at rest a spring, so a car parked
  * across a slope stays put), and the brake grips through a short stick-slip deflection (so a braked car stops and holds).
+ *
+ * M3c2, the tire on the road's own shape (the surface decides): on smooth road the tire stands on an effective plane (the
+ * tangent plane, or across a grade change the plane through the road under its footprint) and its force comes from its
+ * table; where rough surface or a bump / pothole is in reach the patch follows the real road (roadPatch: the slices cut
+ * by the road under them), so a tire straddles a ridge, bridges a short pothole, and an edge ahead pushes it back.
  */
 import type { VehicleProblem, AssembledVehicle } from '../optimize/vehicle';
 import { vehicleInputOf } from '../optimize/vehicle';
@@ -34,7 +39,9 @@ import { springForce } from '../suspension/spring';
 import { solveLinear } from '../math/linalg';
 import { G } from './segments';
 import { tireTable, rimDamping } from './tireTable';
-import { surfaceAt, centerAt, type SurfaceMap } from './surface';
+import { surfaceAt, centerAt, bumpsNear, type SurfaceMap, type Footprint } from './surface';
+import { roadPatch } from '../tire/geometry';
+import { tireForce, solveLoadedHeight } from '../tire/model';
 
 export type V3 = [number, number, number];
 
@@ -68,6 +75,8 @@ export interface WorldTire {
   tilt: number;
   /** The road under it: segment (the lookup's hint). */
   segment: number;
+  /** M3c2: the patch follows the road's own shape (rough surface, a bump / pothole in reach); false: on an effective plane. On the road's shape `normal` is the force's direction (leaning back from an edge ahead) and h0 the height on flat ground that squashes the tire as deep. */
+  follows: boolean;
   /** Along the road (M3c; 0 without a WorldDrive): force forward along the wheel's heading and to its left, N; the slip angle the force sees (rad); the contact's speed along and across the wheel, m/s; camber to the road (rad, + top to the left); the tire's longitudinal peak, N; whether its forward force was held at the grip (wheelspin, lock-up, ABS). */
   fx: number;
   fy: number;
@@ -252,6 +261,13 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
   const relax = Math.max(0, (p.ride?.relaxation ?? 0) / 1000);
   const fzTop = 5 * Math.max(...CORNER_IDS.map((id) => staticLoad[id]), 100);
   const peaks = Object.fromEntries(CORNER_IDS.map((id) => [id, peaksTable(grip[id], pressure[id], fzTop)])) as Record<CornerId, (fz: number, gamma: number) => Peaks>;
+  // M3c2: each tire's footprint for the road under it: half its patch's length at its static load, and its radius (how far
+  // ahead / behind the road can reach it).
+  const foot = Object.fromEntries(CORNER_IDS.map((id) => {
+    const t = byId[id].tire;
+    const half = solveLoadedHeight(t.model, t.profile, 0, staticLoad[id]).patch.length / 2000;
+    return [id, { half: Math.max(half, 0.02), reach: t.profile.radius / 1000 }];
+  })) as Record<CornerId, Footprint>;
 
   /** A corner's kinematics at the travels (mm), in the vehicle frame. */
   const sample = (id: CornerId, qmm: number, qpmm: number) => {
@@ -375,26 +391,51 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
       };
       const last = lastContact[id];
       const guess = add3(wc, scl3(norm3(add3(scl3(last.n, -1), scl3(axis, dot3(last.n, axis)))), last.t));
-      const sf = surfaceAt(map, guess[0], guess[1], hints[id]);
+      const sf = surfaceAt(map, guess[0], guess[1], hints[id], foot[id]);
       hints[id] = sf.where.segment;
-      const n: V3 = [sf.normal.x, sf.normal.y, sf.normal.z];
-      const ct = contactOn(n, sf.z, guess);
+      // M3c2: the effective plane under the footprint (the road without its rough surface and bumps).
+      const n: V3 = [sf.base.normal.x, sf.base.normal.y, sf.base.normal.z];
+      const ct = contactOn(n, sf.base.z, guess);
       lastContact[id] = { n, t: Math.min(Math.max(ct.t, 0), 2 * tireRadius[id]) };
-      const h0 = ct.h * 1000;
-      const f0 = c.tireForceAt!(h0, ct.tilt);
+      let h0 = ct.h * 1000, f0 = c.tireForceAt!(h0, ct.tilt), dir = n, cp = ct.cp;
+      const follows = !!sf.rough;
+      if (sf.rough) {
+        // The road's own shape: the slices cut by the road over the plane (its rise along the normal under each point, the
+        // ground point found from the located one without a new lookup). The force is the table's on the plane plus what the
+        // rise changes (the patch on the road less the same slices on the plane: on flat road exactly the table's).
+        const prof = c.tire.profile;
+        const dn = norm3(add3(scl3(n, -1), scl3(axis, ct.tilt)));
+        const e = crs3(dn, axis);
+        const ch = Math.cos(sf.where.heading), sh = Math.sin(sf.where.heading);
+        const rise = (s: number, x: number, d: number) => {
+          const gx = wc[0] + (s * axis[0] + x * e[0] + d * dn[0]) / 1000 - guess[0], gy = wc[1] + (s * axis[1] + x * e[1] + d * dn[1]) / 1000 - guess[1];
+          return bumpsNear(map, sf.where, gx * ch + gy * sh, -gx * sh + gy * ch) * 1000 * n[2];
+        };
+        const rp = roadPatch(prof, h0, ct.tilt, rise, sf.rough.up * 1000 * n[2] + 2, (sf.rough.fine * 1000) / 6);
+        const fr = (pt: typeof rp.patch) => (pt.inContact ? tireForce(c.tire.model, prof, pt).force : 0);
+        f0 = rp.patch.inContact ? Math.max(0, f0 + fr(rp.patch) - fr(rp.flat)) : 0;
+        if (rp.patch.inContact) {
+          // Leaning back from the plane's normal, in the wheel's plane, by the buried outline; at the buried part's center.
+          const cosG = Math.sqrt(Math.max(1e-12, 1 - ct.tilt * ct.tilt));
+          const inPlane = norm3(add3(scl3(e, -rp.lean), scl3(dn, -1)));
+          dir = norm3(add3(scl3(inPlane, cosG), scl3(axis, ct.tilt)));
+          cp = add3(wc, add3(scl3(e, rp.x / 1000), scl3(dn, rp.y / 1000)));
+          h0 -= rp.patch.penetration - rp.flat.penetration;
+        }
+      }
       let load = 0;
       if (f0 > 0) {
         // Tire damping on the rate it closes on the road (the road's own rise under a moving wheel included: v·n).
         let vWc = add3(st.v, crs3(w, rWc));
         for (const [kk, T] of colsWc) vWc = add3(vWc, scl3(T, st.qd[kk]!));
         const cT = ride.tireDamping + rimDamping(c, h0, ct.tilt, staticLoad[id]);
-        load = Math.max(0, f0 - cT * dot3(vWc, n));
+        load = Math.max(0, f0 - cT * dot3(vWc, dir));
       }
-      const rCp = sub3(ct.cp, st.p);
-      if (load > 0) force(scl3(n, load), rCp, colsCp);
+      const rCp = sub3(cp, st.p);
+      if (load > 0) force(scl3(dir, load), rCp, colsCp);
       // Camber to the road, + top to the left (the steady solve's inclination, signed per side).
       const gamma = -Math.asin(Math.max(-1, Math.min(1, ct.tilt * (isLeft(id) ? 1 : -1))));
-      const tire: WorldTire = { load, normal: n, contact: ct.cp, wheelCenter: wc, axis, h0, tilt: ct.tilt, segment: sf.where.segment, fx: 0, fy: 0, slip: 0, vx: 0, vy: 0, gamma, capX: 0, atLimit: false };
+      const tire: WorldTire = { load, normal: dir, contact: cp, wheelCenter: wc, axis, h0, tilt: ct.tilt, segment: sf.where.segment, follows, fx: 0, fy: 0, slip: 0, vx: 0, vy: 0, gamma, capX: 0, atLimit: false };
       tires[id] = tire;
       if (drive) {
         // The wheel's heading in the road's plane: its spin axis (to the left) flattened onto the plane, turned by its steer.
@@ -584,7 +625,8 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
       const Qi = internal(st.q.map((q) => q * sMid));
       for (let k = 0; k < 4; k++) E -= (Qi[k]! * st.q[k]!) / n;
     }
-    // Tires: ∫ of the force over how far each is squashed (from just touching, by its table).
+    // Tires: ∫ of the force over how far each is squashed (from just touching, by its table; on the road's own shape at the
+    // height on flat ground that squashes it as deep).
     const e = evaluate({ ...st, v: [0, 0, 0], w: [0, 0, 0], qd: [0, 0, 0, 0] });
     for (const id of CORNER_IDS) {
       const t = e.tires[id];
@@ -619,7 +661,7 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
     const Rroad = matMul(Rz, matMul(Ry, Rx));
     const R = matMul(Rroad, matMul(AXES, Rpose));
     const up = mul(matMul(Rroad, AXES), { x: 0, y: (steady.pose.heave - in0.groundY) / 1000, z: 0 });
-    for (const id of CORNER_IDS) { hints[id] = c.segment; lastContact[id] = { n: [a.normal.x, a.normal.y, a.normal.z], t: tireRadius[id] }; }
+    for (const id of CORNER_IDS) { hints[id] = c.segment; lastContact[id] = { n: [a.base.normal.x, a.base.normal.y, a.base.normal.z], t: tireRadius[id] }; }
     return {
       p: add3([c.x, c.y, a.z], up), o: quatOf(R),
       q: CORNER_IDS.map((id) => steady.corners[id].travel / 1000) as WorldState['q'],

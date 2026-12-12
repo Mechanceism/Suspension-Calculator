@@ -52,6 +52,10 @@ export interface SurfacePoint {
   /** Its surface normal (unit, z up). */
   normal: { x: number; y: number; z: number };
   where: CourseWhere;
+  /** Round 11, M3c2 (with a footprint): the road under a tire without its rough surface and bumps / potholes — height (m) and normal. */
+  base: { z: number; normal: { x: number; y: number; z: number } };
+  /** Round 11, M3c2 (with a footprint): rough surface or bumps / potholes within reach, the most they rise above `base` (m) and their shortest shape (m); null on smooth road. */
+  rough: { up: number; fine: number } | null;
 }
 
 const BANK_EASE = 4;
@@ -212,48 +216,131 @@ function bankAt(m: SurfaceMap, i: number, s: number): number {
   return b;
 }
 
-/** The road's height (m) at a ground point, and where it is. */
-export function roadZ(m: SurfaceMap, x: number, y: number, hint = 0): { z: number; where: CourseWhere } {
+/** The road's height (m) at a ground point, and where it is; `bumps`: the rough surface's and bumps' / potholes' share of it (m). */
+export function roadZ(m: SurfaceMap, x: number, y: number, hint = 0): { z: number; where: CourseWhere; bumps: number } {
   const w = locate(m, x, y, hint);
   const p = m.pieces[w.segment];
-  if (!p) return { z: 0, where: w };
+  if (!p) return { z: 0, where: w, bumps: 0 };
   // Centerline height: the segment's rise (straight on at its grade before the start / past the end).
   const zc = w.s < 0 ? p.z0 + w.s * Math.sin(p.sg.grade) : p.z0 + heightAlong(p.sg, w.s);
   // Across: the bank tilts it (+ = left lower); the rough surface and bumps / potholes by the distance across it.
   const across = w.lateral / Math.max(Math.cos(w.bank), 0.05);
   const onRoad = w.s >= 0 && w.s <= p.sg.distance;
   const bumps = onRoad && p.sg.road ? roadHeight(p.sg.road, w.s, across) / 1000 : 0;
-  return { z: zc - w.lateral * Math.tan(w.bank) + bumps, where: w };
+  return { z: zc - w.lateral * Math.tan(w.bank) + bumps, where: w, bumps };
+}
+
+/** A road distance s along segment i moved onto the segment it falls in (before the start / past the end: the first / last). */
+function onSegment(m: SurfaceMap, i: number, s: number): { i: number; s: number } {
+  const ps = m.pieces;
+  while (s < 0 && i > 0) { i--; s += ps[i]!.d; }
+  while (s > ps[i]!.d && i < ps.length - 1) { s -= ps[i]!.d; i++; }
+  return { i, s };
+}
+
+/** The road's height without its rough surface and bumps (m), at road distance s along segment i (any: it moves on across the joins) and `lateral` off the centerline. */
+function baseZ(m: SurfaceMap, i0: number, s0: number, lateral: number): number {
+  const { i, s } = onSegment(m, i0, s0);
+  const p = m.pieces[i]!;
+  const zc = s < 0 ? p.z0 + s * Math.sin(p.sg.grade) : p.z0 + heightAlong(p.sg, s);
+  return zc - lateral * Math.tan(bankAt(m, i, s));
 }
 
 /**
- * The road's height and surface normal at a ground point. `hint`: the segment found last time. The slope comes from
- * the road itself — its grade along, the bank (and its easing) across, a distance along stretched by 1 / (1 − κ n)
- * off the centerline of a turn — and the rough surface's and bumps' own slope over ±5 mm: one lookup.
+ * The rough surface's and bumps' / potholes' height (m, vertical) at a ground point offset from a located one by `along`
+ * (m, over the ground along the centerline's heading there) and `across` (m, + = left) — for points under a tire, without a
+ * new lookup: the distance along the road from the offset over the ground (1 / (cos γ (1 − κ_h n)) of road a metre, as in
+ * surfaceAt), across it by the bank; it moves on across the joins.
  */
-export function surfaceAt(m: SurfaceMap, x: number, y: number, hint = 0): SurfacePoint {
-  const c = roadZ(m, x, y, hint);
-  const w = c.where, p = m.pieces[w.segment];
-  if (!p) return { z: c.z, normal: { x: 0, y: 0, z: 1 }, where: w };
-  const e = 0.005;
-  const cb = Math.max(Math.cos(w.bank), 0.05);
-  // Height by road distance along (s) and horizontal distance across (n).
-  const db = (bankAt(m, w.segment, w.s + e) - bankAt(m, w.segment, w.s - e)) / (2 * e);
-  let dzds = Math.sin(w.grade) - (w.lateral * db) / (cb * cb);
-  let dzdn = -Math.tan(w.bank);
-  const road = p.sg.road;
-  if (road && w.s >= 0 && w.s <= p.sg.distance && (road.rough || road.features?.length)) {
-    const across = w.lateral / cb;
-    dzds += (roadHeight(road, w.s + e, across) - roadHeight(road, w.s - e, across)) / (2 * e) / 1000;
-    dzdn += (roadHeight(road, w.s, across + e) - roadHeight(road, w.s, across - e)) / (2 * e) / 1000 / cb;
+export function bumpsNear(m: SurfaceMap, w: CourseWhere, along: number, across: number): number {
+  if (!m.pieces.length) return 0;
+  const cg = Math.max(Math.cos(w.grade), 0.05);
+  const ds = along / (cg * Math.max(1 - (w.curvature / cg) * w.lateral, 0.05));
+  const { i, s } = onSegment(m, w.segment, w.s + ds);
+  const sg = m.pieces[i]!.sg;
+  if (!sg.road || !(s >= 0 && s <= sg.distance)) return 0;
+  return roadHeight(sg.road, s, (w.lateral + across) / Math.max(Math.cos(w.bank), 0.05)) / 1000;
+}
+
+/**
+ * Round 11, M3c2: is there rough surface or a bump / pothole within `reach` (m along the road) of a located point — the
+ * tire follows the real road there — the most it can rise above the road without them (m; rough surface's largest
+ * height plus every bump's there) and its shortest shape (m: the rough surface's feature size, the shortest bump's or
+ * pothole's length). Null on smooth road.
+ */
+function roughWithin(m: SurfaceMap, w: CourseWhere, reach: number): { up: number; fine: number } | null {
+  const ps = m.pieces;
+  if (!ps.length) return null;
+  const at = ps[w.segment]!.total0 + w.s;
+  let up = -1, fine = Infinity;
+  for (const p of ps) {
+    if (p.total0 > at + reach) break;
+    const lo = at - reach - p.total0, hi = at + reach - p.total0;
+    const r = p.sg.road;
+    if (!r || hi < 0 || lo > p.sg.distance) continue;
+    if (r.rough && r.rough.maxHeight > 0 && r.rough.scale > 0) { up = Math.max(up, 0) + r.rough.maxHeight; fine = Math.min(fine, r.rough.scale); }
+    for (const f of r.features ?? []) {
+      if (f.length > 0 && f.at <= hi && f.at + f.length >= lo) { up = Math.max(up, 0) + (f.kind === 'bump' ? f.height : 0); fine = Math.min(fine, f.length); }
+    }
   }
+  return up < 0 ? null : { up: up / 1000, fine };
+}
+
+/** The unit normal of a road sloping dz/ds along (per road distance) and dz/dn across (per metre over the ground) at a located point. */
+function normalOf(w: CourseWhere, dzds: number, dzdn: number): { x: number; y: number; z: number } {
   // Over the ground: a metre along the heading is 1 / (cos γ (1 − κ_h n)) of road (κ_h = κ / cos γ, the turn's plan curvature).
   const cg = Math.max(Math.cos(w.grade), 0.05);
   const gAlong = dzds / (cg * Math.max(1 - (w.curvature / cg) * w.lateral, 0.05));
   const ch = Math.cos(w.heading), sh = Math.sin(w.heading);
   const gx = gAlong * ch - dzdn * sh, gy = gAlong * sh + dzdn * ch;
   const k = 1 / Math.sqrt(1 + gx * gx + gy * gy);
-  return { z: c.z, normal: { x: -gx * k, y: -gy * k, z: k }, where: w };
+  return { x: -gx * k, y: -gy * k, z: k };
+}
+
+/** A tire's footprint for surfaceAt: half its length (m) and how far from its center the road can reach it (m). */
+export interface Footprint { half: number; reach: number }
+
+/**
+ * The road's height and surface normal at a ground point. `hint`: the segment found last time. The slope comes from
+ * the road itself — its grade along, the bank (and its easing) across, a distance along stretched by 1 / (1 − κ n)
+ * off the centerline of a turn — and the rough surface's and bumps' own slope over ±5 mm: one lookup.
+ *
+ * Round 11, M3c2, for a tire (`foot`): `base`, the road without its rough surface and bumps as the footprint sees it —
+ * the tangent plane, but within half a footprint of a join where the grade changes (a kink) the plane through the road's
+ * heights half a footprint either side and under its center (a tire's patch rests on both sides of a kink); and `rough`,
+ * whether rough surface or bumps / potholes are within reach (the tire then follows the real road).
+ */
+export function surfaceAt(m: SurfaceMap, x: number, y: number, hint = 0, foot?: Footprint): SurfacePoint {
+  const c = roadZ(m, x, y, hint);
+  const w = c.where, p = m.pieces[w.segment];
+  if (!p) return { z: c.z, normal: { x: 0, y: 0, z: 1 }, where: w, base: { z: c.z, normal: { x: 0, y: 0, z: 1 } }, rough: null };
+  const e = 0.005;
+  const cb = Math.max(Math.cos(w.bank), 0.05);
+  // Height by road distance along (s) and horizontal distance across (n).
+  const db = (bankAt(m, w.segment, w.s + e) - bankAt(m, w.segment, w.s - e)) / (2 * e);
+  const dzds0 = Math.sin(w.grade) - (w.lateral * db) / (cb * cb);
+  const dzdn0 = -Math.tan(w.bank);
+  let dzds = dzds0, dzdn = dzdn0;
+  const road = p.sg.road;
+  if (road && w.s >= 0 && w.s <= p.sg.distance && (road.rough || road.features?.length)) {
+    const across = w.lateral / cb;
+    dzds += (roadHeight(road, w.s + e, across) - roadHeight(road, w.s - e, across)) / (2 * e) / 1000;
+    dzdn += (roadHeight(road, w.s, across + e) - roadHeight(road, w.s, across - e)) / (2 * e) / 1000 / cb;
+  }
+  const normal = normalOf(w, dzds, dzdn);
+  let base = { z: c.z - c.bumps, normal: c.bumps === 0 && dzds === dzds0 && dzdn === dzdn0 ? normal : normalOf(w, dzds0, dzdn0) };
+  let rough: { up: number; fine: number } | null = null;
+  if (foot) {
+    const a = foot.half, N = m.pieces.length;
+    // A kink: the grade at a join is not the next segment's (a grade change from one to the next).
+    const kink = (j: number) => j > 0 && j < N && Math.abs(gradeOf(m.pieces[j - 1]!, m.pieces[j - 1]!.d) - gradeOf(m.pieces[j]!, 0)) > 1e-9;
+    if (a > 0 && ((w.s - a < 0 && kink(w.segment)) || (w.s + a > p.d && kink(w.segment + 1)))) {
+      const zm = baseZ(m, w.segment, w.s - a, w.lateral), zp = baseZ(m, w.segment, w.s + a, w.lateral);
+      base = { z: (zm + (c.z - c.bumps) + zp) / 3, normal: normalOf(w, (zp - zm) / (2 * a), dzdn0) };
+    }
+    rough = roughWithin(m, w, foot.reach);
+  }
+  return { z: c.z, normal, where: w, base, rough };
 }
 
 /** The centerline's ground point and height at a distance from the course start (for placing a car on it). */

@@ -262,6 +262,26 @@ export function driverCommand(car: HandlingCar, st: HandlingState, u: number, ka
   return Math.atan(car.L * kappa) + st.K * ((u * u * kappa - grav) / G);
 }
 
+/** The driver's hands: the steering's lag and rate limit toward the command, the rack stopped at full lock (the driver
+ * asks at most 0.1 rad past it, so a need beyond it shows). Sets delta, rack, atLock, want and cmd (the rack the command
+ * needs). Shared by the handling model and the world driver (round 11, M3d). */
+export function steerStep(t: SteerTable, st: Pick<HandlingState, 'delta' | 'rack' | 'cmd' | 'atLock' | 'want'>, cmd: number, h: number, d: DriverSpec = {}) {
+  const rate = d.rate ?? 0.9, lag = d.lag ?? 0.05;
+  if (!t.ideal && !t.none) {
+    const lockL = effAt(t, t.limit, 0), lockR = effAt(t, -t.limit, 0);
+    const hi = Math.max(lockL, lockR) + 0.1, lo = Math.min(lockL, lockR) - 0.1;
+    cmd = Math.max(lo, Math.min(hi, cmd));
+  }
+  const want = (cmd - st.delta) / lag;
+  const next = st.delta + h * Math.max(-rate, Math.min(rate, want));
+  const rk = rackFor(t, next);
+  st.want = cmd;
+  st.cmd = t.ideal ? NaN : rackFor(t, cmd).needed;
+  st.rack = rk.rack;
+  st.atLock = rk.atLock;
+  st.delta = effAt(t, rk.rack, next);
+}
+
 /**
  * Advance the planar state by h with the forces at its start (semi-implicit: velocities first, then the
  * path errors with the new velocities). Returns the derivatives used.
@@ -269,22 +289,7 @@ export function driverCommand(car: HandlingCar, st: HandlingState, u: number, ka
 export function stepHandling(
   car: HandlingCar, st: HandlingState, u: number, kappa: number, f: HandlingForces, grav: number, cmd: number, h: number, d: DriverSpec = {},
 ) {
-  // Steering: lag and rate limit toward the command, the rack stops at full lock.
-  const rate = d.rate ?? 0.9, lag = d.lag ?? 0.05;
-  // The driver can't steer past full lock (asks at most a little more, so a need beyond it shows).
-  if (!car.table.ideal && !car.table.none) {
-    const lockL = effAt(car.table, car.table.limit, 0), lockR = effAt(car.table, -car.table.limit, 0);
-    const hi = Math.max(lockL, lockR) + 0.1, lo = Math.min(lockL, lockR) - 0.1;
-    cmd = Math.max(lo, Math.min(hi, cmd));
-  }
-  const want = (cmd - st.delta) / lag;
-  const next = st.delta + h * Math.max(-rate, Math.min(rate, want));
-  const rk = rackFor(car.table, next);
-  st.want = cmd;
-  st.cmd = car.table.ideal ? NaN : rackFor(car.table, cmd).needed;
-  st.rack = rk.rack;
-  st.atLock = rk.atLock;
-  st.delta = effAt(car.table, rk.rack, next);
+  steerStep(car.table, st, cmd, h, d);
   if (u < KINEMATIC_SPEED) {
     // Kinematic bicycle: no slip at the rear axle.
     st.r = (u * Math.tan(st.delta)) / car.L;

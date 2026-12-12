@@ -839,6 +839,42 @@ The ride above works in the frame of the road under the car and switches to a le
       - Over a 40 mm × 0.3 m bump at 3 m/s, the force leans back past 0.2 and the car slows.
     - Switching to the road's shape on flat road changes nothing. Onto a 10 % grade at 3 m/s, the load changes by under 100 N per 1 ms step.
     - A second on a rough course: every step on the road's shape, speed held within 0.5 m/s, in reasonable time.
+- **The driver in the world** (M3d, `worldDriver.ts`). Each step the driver finds the car on the course with the surface lookup and sends the wheels a `WorldDrive`. The world car has no speed or distance state of its own for the driver any more.
+  - **Where the car is:**
+    - The front axle's ground point gives the segment, the distance along it and from the start (how far the car has come; the old model's front-axle distance).
+    - The CG gives the offset from the line eY (+ left) and the heading error ψ_e: the body's heading less the line's there.
+    - The CG's velocity gives the speed forward u and to the left v, horizontal.
+  - **Steering:** the handling driver's law, now from the CG. The look-ahead is D = max(5, 0.7 u) m. With χ = ψ_e + atan2(v, u), the error is e = y_path(D) − (eY + D sin χ), where y_path is `pathOffset` over the course's curvature. The command is δ = atan(L · 2e/D²) + K (u² · 2e/D² − g_bank)/g.
+    - It goes through the hands (`steerStep`, shared with the handling model): 0.05 s lag, 0.9 rad/s rate, full lock (asking at most 0.1 rad past it).
+    - Then to each wheel by the steering kinematics (the steer table); without steering data both fronts take δ.
+    - The first command is taken at once, so the car starts on its line.
+    - The understeer K is learned as in rideOn: above 0.15 g of the tires' side force (Σ F_y / m g), K moves toward (mean front slip − mean rear slip) / a_y with a 1 s time constant, kept within −0.05…0.15.
+  - **Pedals** (the pedal driver as in rideOn, on the car's own speed):
+    - The set speed is the segment's plan at the front axle's distance, or its v0 → v1 profile.
+    - The target is the set speed, capped by every curved piece of the course up to 40 m ahead: v ≤ √(0.95 μ g / |κ| + 2 a_b d), where d is the exact distance to the piece's start. (rideOn sampled every 2 m, so its target moved in steps.)
+    - The braking a_b the driver counts on is 0.8 of what the brake bias allows with the load moving forward. A car biased away from its grip brakes below μ g. The limit is the smaller of β a ≤ μ (W_f + a h/L) and (1 − β) a ≤ μ (W_r − a h/L), with loads as shares of the weight, and never more than μ.
+    - The push asked is m (a_T + 1.5 (v_T − u)) + m g sin(grade) + the resistances the model applies (none yet). a_T is the plan's acceleration; down a braking curve for a bend ahead, it is −a_b.
+      - Without that feed-forward, the 1.5 / s correction lags a falling target by a / 1.5. Into a 15 m bend the plan didn't slow for, the car came in at 17 m/s against 12.
+    - Running wide (over 0.25 m to the outside) it lifts or brakes, as before.
+    - The push is held within what each tire has left along the road after its side force, capX √(1 − (F_y / capY)²), from the last step. The tires now also report their side peak, `capY`.
+      - Per axle the limit follows its differential or brakes; across the axles, the drive split or brake bias (rideOn's rule). The powertrain limits it too.
+    - It is shared out to the wheels across the axles by the split or bias. Within an axle:
+      - Equally: open differential, or brakes without ABS.
+      - By each wheel's grip left: limited-slip, locked or hub motors, brake traction control, ABS.
+  - **Driving styles** go straight to the wheels:
+    - Drift: for 0.5 s into each turn, the rears are braked at twice their grip (they let go) and their drive is cut.
+    - Drag: at the launch, the front brakes are held at their grip while the driven rears push up to the front brakes' hold, for 1.5 s.
+    - Rally: braking into a turn or a crest, 30 % of the braking goes on as drive, and the brakes get that much more.
+  - **Hold exactly:** a stiff speed control, m (a_set + 8 (v_set − u)) + grade + resistances. It has no grip estimate and no style, and the tires give what they can.
+  - The run's bookkeeping stays with rideOn (M3e): crawling or stuck, the segment's notes (`DriverNote`: target, push asked and held, lifted, slowed, technique).
+  - **Tested** (`worldDriver.test.ts`):
+    - A 40 m turn at 12 m/s with the steering kinematics: within 0.15 m of the line, 0.08 m steady (the handling driver allows 0.1). Speed within 0.08 m/s; the tires' cornering drag is not in the driver's sums. The inner wheel steers more. The lookup's distance matches what the speed covered (1 %).
+    - Braking 15 → 7 m/s and back to 12: within 0.2 m/s of the set speed, 0.01 held exactly, no tire at its limit.
+    - A 15 m bend the plan doesn't slow for, approached at 20 m/s: entered at 11–12.3 m/s, within 0.6 m of the line.
+    - An S-bend of 30 m radii at 14 m/s: within 0.5 m, back on the line after.
+    - Up a 10 % grade: speed within 0.02 m/s, 0.002 held exactly.
+    - A launch to 20 m/s: the pedal driver held back (under 0.2 s at a tire's limit); held exactly, the tires spin (over 0.5 s at the limit). Both reach 10 m/s in 2 s.
+    - The styles: the handbrake for 0.5 s with both rears at their limit; the line-lock for 1.5 s (under 5 cm of creep) then the launch; left-foot braking with the rears driven and braked at once.
 
 ## Tests, Phase C: handling over time ✅ (`src/core/tests/handling.ts`)
 With *Handling* on (per test, default on with the ride), a driver steers the car along the path during the ride over time (Phase B) and each tire's side force comes from its own slip angle, so the car can run wide, cut in, slide and spin instead of following the path by definition.

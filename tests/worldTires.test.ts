@@ -175,7 +175,7 @@ describe('the tires along the road in the world frame (round 11, M3c)', () => {
     const t = peaksTable(DEFAULT_MF, 83, 4000);
     const err = (fz: number, gm: number) => {
       const a = t(fz, gm), b = mfPeaks(DEFAULT_MF, { fz, gamma: gm, pressure: 83 });
-      return Math.max(Math.abs(a.x / b.x - 1), Math.abs(a.ky / b.ky - 1), Math.abs(a.slideX - b.slideX));
+      return Math.max(Math.abs(a.x / b.x - 1), Math.abs(a.ky / b.ky - 1), Math.abs(a.y / b.y - 1), Math.abs(a.slideX - b.slideX));
     };
     let inside = 0, past = 0;
     for (let gm = -0.18; gm < 0.18; gm += 0.031) {

@@ -85,6 +85,8 @@ export interface WorldTire {
   vy: number;
   gamma: number;
   capX: number;
+  /** Its side peak, N (M3d: what's left of its grip along the road for the driver is capX √(1 − (fy / capY)²)). */
+  capY: number;
   atLimit: boolean;
 }
 
@@ -195,10 +197,10 @@ const AXES = [[0, 0, 1], [1, 0, 0], [0, 1, 0]];
 
 const PARTNER: Record<CornerId, CornerId> = { FL: 'FR', FR: 'FL', RL: 'RR', RR: 'RL' };
 
-type Peaks = { x: number; slideX: number; ky: number };
+type Peaks = { x: number; slideX: number; ky: number; y: number };
 const PEAKS = new Map<string, (fz: number, gamma: number) => Peaks>();
 /**
- * A tire's longitudinal peak, its sliding share and its cornering stiffness by load and camber, tabulated once per tire
+ * A tire's longitudinal peak, its sliding share, its cornering stiffness and its side peak by load and camber, tabulated once per tire
  * (the Magic Formula's peak search is ≈ 20 µs a call, 16 calls a step): loads 0 … fzMax in 80 steps, camber ±0.2 rad in
  * 0.025 steps, bilinear between (within 0.5 %); past fzMax (a hard landing) the Magic Formula itself.
  */
@@ -207,21 +209,21 @@ export function peaksTable(grip: TireGrip, pressure: number | undefined, fzMax: 
   const hit = PEAKS.get(key);
   if (hit) return hit;
   const nf = 81, ng = 17, g0 = -0.2, dg = 0.025, df = fzMax / (nf - 1);
-  const data = new Float64Array(nf * ng * 3);
+  const data = new Float64Array(nf * ng * 4);
   for (let i = 0; i < nf; i++) for (let j = 0; j < ng; j++) {
     const pk = mfPeaks(grip, { fz: Math.max(i * df, 1e-3), gamma: g0 + j * dg, pressure });
-    data.set([pk.x, pk.slideX, pk.ky], (i * ng + j) * 3);
+    data.set([pk.x, pk.slideX, pk.ky, pk.y], (i * ng + j) * 4);
   }
   const fn = (fz: number, gamma: number): Peaks => {
-    if (fz > fzMax) { const pk = mfPeaks(grip, { fz, gamma, pressure }); return { x: pk.x, slideX: pk.slideX, ky: pk.ky }; }
+    if (fz > fzMax) { const pk = mfPeaks(grip, { fz, gamma, pressure }); return { x: pk.x, slideX: pk.slideX, ky: pk.ky, y: pk.y }; }
     const fi = Math.max(0, fz / df), fj = Math.min(ng - 1, Math.max(0, (gamma - g0) / dg));
     const i = Math.min(nf - 2, Math.floor(fi)), j = Math.min(ng - 2, Math.floor(fj));
     const a = fi - i, b = fj - j;
     const v = (k: number) => {
-      const at = (ii: number, jj: number) => data[(ii * ng + jj) * 3 + k]!;
+      const at = (ii: number, jj: number) => data[(ii * ng + jj) * 4 + k]!;
       return (1 - a) * ((1 - b) * at(i, j) + b * at(i, j + 1)) + a * ((1 - b) * at(i + 1, j) + b * at(i + 1, j + 1));
     };
-    return { x: Math.max(0, v(0)), slideX: Math.min(1, Math.max(0, v(1))), ky: Math.max(0, v(2)) };
+    return { x: Math.max(0, v(0)), slideX: Math.min(1, Math.max(0, v(1))), ky: Math.max(0, v(2)), y: Math.max(0, v(3)) };
   };
   if (PEAKS.size > 32) PEAKS.delete(PEAKS.keys().next().value!);
   PEAKS.set(key, fn);
@@ -435,7 +437,7 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
       if (load > 0) force(scl3(dir, load), rCp, colsCp);
       // Camber to the road, + top to the left (the steady solve's inclination, signed per side).
       const gamma = -Math.asin(Math.max(-1, Math.min(1, ct.tilt * (isLeft(id) ? 1 : -1))));
-      const tire: WorldTire = { load, normal: dir, contact: cp, wheelCenter: wc, axis, h0, tilt: ct.tilt, segment: sf.where.segment, follows, fx: 0, fy: 0, slip: 0, vx: 0, vy: 0, gamma, capX: 0, atLimit: false };
+      const tire: WorldTire = { load, normal: dir, contact: cp, wheelCenter: wc, axis, h0, tilt: ct.tilt, segment: sf.where.segment, follows, fx: 0, fy: 0, slip: 0, vx: 0, vy: 0, gamma, capX: 0, capY: 0, atLimit: false };
       tires[id] = tire;
       if (drive) {
         // The wheel's heading in the road's plane: its spin axis (to the left) flattened onto the plane, turned by its steer.
@@ -490,7 +492,7 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
           force(scl3(lw, fy), rCp, colsCp);
           if (brakeF) force(scl3(fw, brakeF * scale), rCp, brakeOnChassis(c2.brake) ? colsWc : colsCp);
           if (D) force(scl3(fw, D * scale), rCp, c2.drive === 'hub' ? colsCp : colsWc);
-          Object.assign(tire, { fx: want * scale, fy, slip, capX, atLimit });
+          Object.assign(tire, { fx: want * scale, fy, slip, capX, capY: Math.max(pk.y, 0), atLimit });
         } else {
           rates.eta[k] = -AIR_RATE * eta;
           rates.xi[k] = -AIR_RATE * xi;

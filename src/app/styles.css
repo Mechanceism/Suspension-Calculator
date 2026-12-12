@@ -860,6 +860,9 @@ span.kd-dim { cursor: default; }
 .pt-legend i { display: inline-block; width: 10px; height: 3px; border-radius: 2px; margin-right: 4px; vertical-align: middle; }
 .pt-legend i.dot { width: 7px; height: 7px; border-radius: 50%; }
 .score-graph { margin-top: 6px; }
+.score-graph-head { display: flex; align-items: center; gap: 6px; }
+.score-view { margin-left: auto; display: inline-flex; gap: 4px; flex: none; }
+.score-graph .pt-off { opacity: 0.9; }
 .round-bar { display: flex; flex-direction: column; gap: 3px; margin: 2px 0 6px; }
 .round-bar-track { height: 6px; border-radius: 3px; background: var(--panel-2); border: 1px solid var(--border); overflow: hidden; }
 .round-bar-track i { display: block; height: 100%; background: var(--accent); border-radius: 3px; transition: width 0.25s ease-out; }

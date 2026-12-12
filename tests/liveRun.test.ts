@@ -106,7 +106,9 @@ describe('See it while it computes (round 10, L4)', () => {
     ], now: 100 }));
     expect(html).toContain('Design kept');
     expect(html).toContain('best 4.20 · 5 designs driven');
-    expect(html.match(/<circle/g)).toHaveLength(5);
+    // (Kept view, the default: the tried design at 6 is past the kept line's scale, a mark at the edge — L4c.)
+    expect(html.match(/<circle/g)).toHaveLength(4);
+    expect(html.match(/class="pt-off"/g)).toHaveLength(1);
     expect(html).toMatch(/class="pt-line" d="M[^"]*H[^"]*V[^"]*H/);
   });
 });

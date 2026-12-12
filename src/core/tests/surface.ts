@@ -226,16 +226,34 @@ export function roadZ(m: SurfaceMap, x: number, y: number, hint = 0): { z: numbe
   return { z: zc - w.lateral * Math.tan(w.bank) + bumps, where: w };
 }
 
-/** The road's height and surface normal at a ground point. `hint`: the segment found last time. */
+/**
+ * The road's height and surface normal at a ground point. `hint`: the segment found last time. The slope comes from
+ * the road itself — its grade along, the bank (and its easing) across, a distance along stretched by 1 / (1 − κ n)
+ * off the centerline of a turn — and the rough surface's and bumps' own slope over ±5 mm: one lookup.
+ */
 export function surfaceAt(m: SurfaceMap, x: number, y: number, hint = 0): SurfacePoint {
   const c = roadZ(m, x, y, hint);
+  const w = c.where, p = m.pieces[w.segment];
+  if (!p) return { z: c.z, normal: { x: 0, y: 0, z: 1 }, where: w };
   const e = 0.005;
-  const seg = c.where.segment;
-  const zx1 = roadZ(m, x + e, y, seg).z, zx0 = roadZ(m, x - e, y, seg).z;
-  const zy1 = roadZ(m, x, y + e, seg).z, zy0 = roadZ(m, x, y - e, seg).z;
-  const gx = (zx1 - zx0) / (2 * e), gy = (zy1 - zy0) / (2 * e);
+  const cb = Math.max(Math.cos(w.bank), 0.05);
+  // Height by road distance along (s) and horizontal distance across (n).
+  const db = (bankAt(m, w.segment, w.s + e) - bankAt(m, w.segment, w.s - e)) / (2 * e);
+  let dzds = Math.sin(w.grade) - (w.lateral * db) / (cb * cb);
+  let dzdn = -Math.tan(w.bank);
+  const road = p.sg.road;
+  if (road && w.s >= 0 && w.s <= p.sg.distance && (road.rough || road.features?.length)) {
+    const across = w.lateral / cb;
+    dzds += (roadHeight(road, w.s + e, across) - roadHeight(road, w.s - e, across)) / (2 * e) / 1000;
+    dzdn += (roadHeight(road, w.s, across + e) - roadHeight(road, w.s, across - e)) / (2 * e) / 1000 / cb;
+  }
+  // Over the ground: a metre along the heading is 1 / (cos γ (1 − κ_h n)) of road (κ_h = κ / cos γ, the turn's plan curvature).
+  const cg = Math.max(Math.cos(w.grade), 0.05);
+  const gAlong = dzds / (cg * Math.max(1 - (w.curvature / cg) * w.lateral, 0.05));
+  const ch = Math.cos(w.heading), sh = Math.sin(w.heading);
+  const gx = gAlong * ch - dzdn * sh, gy = gAlong * sh + dzdn * ch;
   const k = 1 / Math.sqrt(1 + gx * gx + gy * gy);
-  return { z: c.z, normal: { x: -gx * k, y: -gy * k, z: k }, where: c.where };
+  return { z: c.z, normal: { x: -gx * k, y: -gy * k, z: k }, where: w };
 }
 
 /** The centerline's ground point and height at a distance from the course start (for placing a car on it). */

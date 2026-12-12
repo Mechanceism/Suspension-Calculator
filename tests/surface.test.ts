@@ -129,6 +129,26 @@ describe('the road in the world (round 11, M3a)', () => {
     expect(w.total).toBeCloseTo(50, 6);
   });
 
+  it('the normal from the road slopes matches the finite differences of the height (arcs, grade changes, bank easing, rough road)', () => {
+    const road = { rough: { seed: 3, maxHeight: 25, scale: 1.2, coverage: 1 }, features: [{ kind: 'bump' as const, at: 4, length: 1.5, height: 50, side: 'both' as const }] };
+    const sgs = [...mixed.slice(0, 2), seg({ distance: 20, path: 'right', radius: 15, bank: -10 * deg, road }), ...mixed.slice(2)];
+    const m = surfaceMap(sgs);
+    let worst = 0;
+    for (let d = 0.3; d < m.length; d += 0.71) {
+      for (const n of [-1.3, 0, 0.9]) {
+        const c = centerAt(m, d);
+        const x = c.x - n * Math.sin(c.heading), y = c.y + n * Math.cos(c.heading);
+        const sp = surfaceAt(m, x, y, c.segment);
+        const e = 1e-4, seg0 = sp.where.segment;
+        const gx = (roadZ(m, x + e, y, seg0).z - roadZ(m, x - e, y, seg0).z) / (2 * e);
+        const gy = (roadZ(m, x, y + e, seg0).z - roadZ(m, x, y - e, seg0).z) / (2 * e);
+        const k = 1 / Math.sqrt(1 + gx * gx + gy * gy);
+        worst = Math.max(worst, Math.hypot(sp.normal.x + gx * k, sp.normal.y + gy * k, sp.normal.z - k));
+      }
+    }
+    expect(worst).toBeLessThan(2e-3);
+  });
+
   it('places a distance on the centerline where the lookup finds it again', () => {
     const m = surfaceMap(mixed);
     let hint = 0;

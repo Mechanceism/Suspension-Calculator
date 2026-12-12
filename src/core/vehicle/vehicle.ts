@@ -399,7 +399,7 @@ const partner = (id: CornerId): CornerId => ({ FL: 'FR', FR: 'FL', RL: 'RR', RR:
  * partner corner's travel held at `qOther`. Energy-based so left and right get equal and opposite
  * (anti-roll bar) or equal (heave spring) shares.
  */
-function sharedForce(c: VehicleCorner, partnerC: VehicleCorner | undefined, axle: AxleShared, q: number, qOther: number): number {
+export function sharedForce(c: VehicleCorner, partnerC: VehicleCorner | undefined, axle: AxleShared, q: number, qOther: number): number {
   let f = 0;
   const arb = axle.antiRollBar;
   if (arb.kind === 'wheelRate') f -= arb.rate * (q - qOther);

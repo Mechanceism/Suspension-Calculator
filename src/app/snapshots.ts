@@ -9,7 +9,7 @@
 import { create } from 'zustand';
 import { useApp, pickDesign, defaultDesign, type DesignState } from './store';
 import { serializeProject, importProject } from './project';
-import { currentResults, download } from './fileActions';
+import { currentResults, download, importedName } from './fileActions';
 import type { SavedResult } from './savedResults';
 import { CAR_PROFILES, carProfileDesign } from './carProfiles';
 
@@ -68,8 +68,9 @@ export async function importSnapshot(file: File): Promise<Snapshot | null> {
   try {
     const data = JSON.parse(await file.text()) as Record<string, unknown>;
     const r = importProject(data);
-    const sn = add({ name: r.name, fileName: file.name, takenAt: typeof data.savedAt === 'string' ? data.savedAt : new Date().toISOString(), design: r.design, results: r.results, source: 'imported' });
-    s.notify(r.warnings.length ? `Imported “${r.name}” as a snapshot with notes:\n${r.warnings.join('\n')}` : `Imported “${r.name}” as a snapshot. Compare it in the Results tab.`, r.warnings.length ? 'warn' : 'info');
+    const name = importedName(file.name, r.name);
+    const sn = add({ name, fileName: file.name, takenAt: typeof data.savedAt === 'string' ? data.savedAt : new Date().toISOString(), design: r.design, results: r.results, source: 'imported' });
+    s.notify(r.warnings.length ? `Imported “${name}” as a snapshot with notes:\n${r.warnings.join('\n')}` : `Imported “${name}” as a snapshot. Compare it in the Results tab.`, r.warnings.length ? 'warn' : 'info');
     return sn;
   } catch (e) {
     s.notify(`Could not import ${file.name} as a snapshot: ${e instanceof Error ? e.message : String(e)}`, 'error');

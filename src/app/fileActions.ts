@@ -143,6 +143,19 @@ export function exportParts(part: Part): void {
 }
 
 /**
+ * The name an imported file goes by (round 10, L5c): its file name — the user may have renamed it — less the
+ * extensions and the suffix its export added; the name saved inside it when the file is still as exported
+ * (download names can't hold some characters).
+ */
+export function importedName(fileName: string, saved: string): string {
+  const base = fileName.replace(/\.susp(-tests)?\.json$/i, '').replace(/\.json$/i, '').trim();
+  const asDownloaded = saved.replace(/[\\/:*?"<>|]+/g, '_');
+  // (As exported: the model, the tests, or a snapshot taken at a time.)
+  if (base.startsWith(asDownloaded) && /^( model| tests| snapshot \d{4}-\d\d-\d\d \d\d\.\d\d)?$/.test(base.slice(asDownloaded.length))) return saved;
+  return base || saved;
+}
+
+/**
  * Import model and tests, the model only (keeps the current tests), or the tests only (replace the
  * current tests, or with `add` added after them — round 6). The user has already agreed (import prompt).
  */
@@ -163,13 +176,14 @@ export async function importParts(file: File, part: Part, add = false): Promise<
       return;
     }
     const r = importProject(data);
+    const name = importedName(file.name, r.name);
     const keepTests = part === 'model';
     const design = keepTests ? { ...r.design, tests: s.tests } : r.design;
     // Imported parts count as unsaved in this browser until saved; kept tests keep their saved state.
-    s.applyDesign(design, r.name, null, keepTests ? s.savedTests : null, r.base ? { ...r.base, design: { ...r.base.design, tests: design.tests } } : 'keep');
+    s.applyDesign(design, name, null, keepTests ? s.savedTests : null, r.base ? { ...r.base, design: { ...r.base.design, tests: design.tests } } : 'keep');
     resetHistory();
     s.notify(
-      r.warnings.length ? `Imported “${r.name}” (${keepTests ? 'model only' : 'model and tests'}) with notes:\n${r.warnings.join('\n')}` : `Imported “${r.name}” (${keepTests ? 'model only, current tests kept' : 'model and tests'}). Save to add it to Recents.`,
+      r.warnings.length ? `Imported “${name}” (${keepTests ? 'model only' : 'model and tests'}) with notes:\n${r.warnings.join('\n')}` : `Imported “${name}” (${keepTests ? 'model only, current tests kept' : 'model and tests'}). Save to add it to Recents.`,
       r.warnings.length ? 'warn' : 'info',
     );
   } catch (e) {

@@ -112,6 +112,8 @@ interface LoopState {
   startedAt: number;
   /** Round 10, L4b: how far the round has got (0–1) and what it's doing; null between rounds. */
   roundProgress: RoundProgress | null;
+  /** Round 10, L4d: the limits the loop is waiting on the user to allow or keep (one tick each); null when not asking. */
+  limitAsk: LimitAsk | null;
   /**
    * After a run (round 4, F23): separating the front and rear designs was tried and helped — the design it
    * found (applied only if the user accepts), where the rear started from, and the times.
@@ -127,7 +129,7 @@ const loadRates = (): RateSettings => {
 };
 export const useLoop = create<LoopState>(() => ({
   running: false, mode: null, scope: 'test', maxWiden: loadWiden(), widen: 1, round: 0, log: [], outcome: null, explanation: [], exploration: null, cancel: null,
-  rates: loadRates(), rateProgress: null, trace: [], startedAt: 0, roundProgress: null,
+  rates: loadRates(), rateProgress: null, trace: [], startedAt: 0, roundProgress: null, limitAsk: null,
   sizeBrakes: (() => { try { return localStorage.getItem('susp.sizeBrakes') === '1'; } catch { return false; } })(), askDisc: [],
 }));
 export function setSizeBrakes(on: boolean) {
@@ -455,16 +457,39 @@ function growRanges(moves: { key: string; value: number }[]) {
 const ADJ_NAME: Record<string, [string, string]> = { staticCamber: ['Static camber', '°'], staticToe: ['Static toe', '°'], tirePressure: ['Tire pressure', 'kPa'], rideHeight: ['Ride height', 'mm'] };
 const round2 = (x: number) => Number(x.toFixed(2));
 
+/** Round 10, L4d: one limit the loop offers to go past. */
+export interface LimitChoice { key: string; text: string }
+export interface LimitAsk { items: LimitChoice[] }
+/** Picks which of the offered limits to go past (their keys); an empty set keeps them all. */
+export type LimitChooser = (items: LimitChoice[]) => Promise<Set<string>>;
+
+let limitAnswer: ((keys: Set<string>) => void) | null = null;
+/** The in-panel question: shown in Tests → Optimize, answered by {@link answerLimitAsk}. */
+const askInPanel: LimitChooser = (items) => new Promise((resolve) => {
+  limitAnswer?.(new Set());
+  limitAnswer = resolve;
+  useLoop.setState({ limitAsk: { items } });
+});
+/** The user's answer: the keys to go past (the rest are kept within for the rest of the run). */
+export function answerLimitAsk(keys: Set<string>) {
+  const r = limitAnswer;
+  limitAnswer = null;
+  useLoop.setState({ limitAsk: null });
+  r?.(keys);
+}
+
 /**
  * F28 (round 5): after a round, the characteristic bounds its result reached — and the adjustments (camber, toe,
- * pressure, ride height) stopped at their range ends — are offered past: one question for all of them, each
- * widened by a fifth of its span on yes. A no is remembered for the rest of the run; with "Ask before going past
- * a limit" off nothing is asked and the run stays within. Returns the log line (null: nothing new to ask).
+ * pressure, ride height) stopped at their range ends — are offered past, each widened by a fifth of its span when
+ * allowed. Round 10, L4d: one question listing them all, each allowed or kept on its own (the loop waits for the
+ * answer). A kept one is remembered for the rest of the run; with "Ask before going past a limit" off nothing is
+ * asked and the run stays within. Resolves to the log line (null: nothing new to ask).
  */
-export function offerLimits(
+export async function offerLimits(
   result: { atBounds?: ActiveBound[]; variables: { root: string; point: string; axis: number; after: number; atLimit: boolean }[] },
   declined: Set<string>,
-): string | null {
+  choose: LimitChooser = askInPanel,
+): Promise<string | null> {
   const o = useApp.getState().vehicleOptimizer;
   if (!o.askLimits) return null;
   type Item = { key: string; text: string; apply: (v: typeof o) => typeof o };
@@ -516,13 +541,14 @@ export function offerLimits(
     });
   }
   if (!items.length) return null;
-  const yes = window.confirm(`The optimizer reached ${items.length === 1 ? 'a limit' : `${items.length} limits`}:\n\n${items.map((i) => `• ${i.text}`).join('\n')}\n\nLet it go past ${items.length === 1 ? 'it' : 'them'}? (Cancel keeps it within ${items.length === 1 ? 'this limit' : 'these limits'} for the rest of this run.)`);
-  if (yes) {
-    useApp.getState().updateVehicleOptimizer((v) => items.reduce((acc, i) => i.apply(acc), v));
-    return `Limits widened: ${items.map((i) => i.text).join('; ')}`;
-  }
-  for (const i of items) declined.add(i.key);
-  return `Limits kept: ${items.map((i) => i.text.split(' → ')[0]).join('; ')}`;
+  const chosen = await choose(items.map(({ key, text }) => ({ key, text })));
+  const go = items.filter((i) => chosen.has(i.key)), keep = items.filter((i) => !chosen.has(i.key));
+  if (go.length) useApp.getState().updateVehicleOptimizer((v) => go.reduce((acc, i) => i.apply(acc), v));
+  for (const i of keep) declined.add(i.key);
+  const kept = keep.map((i) => i.text.split(' → ')[0]).join('; ');
+  return go.length
+    ? `Limits widened: ${go.map((i) => i.text).join('; ')}${keep.length ? ` · kept: ${kept}` : ''}`
+    : `Limits kept: ${kept}`;
 }
 
 interface SetRun { runs: { test: TestDesign; run: TestRun }[]; passed: boolean; score: number }
@@ -599,7 +625,7 @@ export async function offerSplit(scope: Scope, active: TestDesign | null, mode: 
   const results = useRun.getState().results;
   let stopped = false;
   let currentCancel: (() => void) | null = null;
-  useLoop.setState({ running: true, cancel: () => { stopped = true; currentCancel?.(); useRun.getState().cancel?.(); } });
+  useLoop.setState({ running: true, cancel: () => { stopped = true; currentCancel?.(); useRun.getState().cancel?.(); answerLimitAsk(new Set()); } });
   const isStopped = () => stopped;
   // (The undo step too: the tries apply moves, and Undo must still go back to before the optimize run.)
   const undo0 = s0.vehOptUndo;
@@ -672,7 +698,7 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
   let stopped = false;
   let currentCancel: (() => void) | null = null;
   const isStopped = () => stopped;
-  useLoop.setState({ running: true, mode, scope, widen: 1, round: 0, log: [], outcome: null, explanation: [], exploration: null, trace: [], startedAt: performance.now(), roundProgress: null, cancel: () => { stopped = true; currentCancel?.(); useRun.getState().cancel?.(); } });
+  useLoop.setState({ running: true, mode, scope, widen: 1, round: 0, log: [], outcome: null, explanation: [], exploration: null, trace: [], startedAt: performance.now(), roundProgress: null, cancel: () => { stopped = true; currentCancel?.(); useRun.getState().cancel?.(); answerLimitAsk(new Set()); } });
   timeRefs.clear(); // times count against where this optimizing began
   try {
     const first = await runSet(tests, mode, isStopped);
@@ -810,7 +836,11 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
       slow = moved < 0.05 || undone ? 2 : gain < 0.01 ? slow + 1 : 0;
       // F28: at a characteristic limit (or an adjustment's range end): ask whether to go past it.
       useLoop.setState({ roundProgress: null });
-      const offered = offerLimits(result, declinedLimits);
+      const asked = performance.now();
+      const offered = await offerLimits(result, declinedLimits);
+      // The time spent answering isn't the loop's: the score graph's clock skips it.
+      useLoop.setState((s) => ({ startedAt: s.startedAt + (performance.now() - asked) }));
+      if (stopped) { useLoop.setState({ outcome: 'stopped' }); return; }
       if (offered) {
         log(offered);
         if (offered.startsWith('Limits widened')) slow = 0;
@@ -849,7 +879,7 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
   } catch (e) {
     useLoop.setState({ outcome: 'error', explanation: [e instanceof Error ? e.message : String(e)] });
   } finally {
-    useLoop.setState({ running: false, cancel: null, roundProgress: null });
+    useLoop.setState({ running: false, cancel: null, roundProgress: null, limitAsk: null });
   }
 }
 
@@ -913,7 +943,7 @@ export async function exploreRanges(scope: Scope, active: TestDesign | null): Pr
   } catch (e) {
     useLoop.setState({ outcome: 'error', explanation: [e instanceof Error ? e.message : String(e)] });
   } finally {
-    useLoop.setState({ running: false, cancel: null, roundProgress: null });
+    useLoop.setState({ running: false, cancel: null, roundProgress: null, limitAsk: null });
   }
 }
 

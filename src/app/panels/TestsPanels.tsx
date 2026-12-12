@@ -30,8 +30,8 @@ import { ScoreGraph } from './ScoreGraph';
 import { Section, fmt, FieldRows } from './FieldRows';
 import { fromDisplay, localNow, toDisplay, useDisplay } from '../units';
 import { openOptimizeSettings } from '../optimizeMenuStore';
-import { useLoop, optimizeTests, exploreRanges, acceptExploration, acceptSplit, setMaxWiden, isUnfixable, WIDEN_CHOICES, widenLabel, tuneSpringsDampers, setRateSettings, rateVars, setSizeBrakes, sizeBrakesFrom, testsInScope } from '../testOptimize';
-import type { RoundProgress } from '../testOptimize';
+import { useLoop, optimizeTests, exploreRanges, acceptExploration, acceptSplit, setMaxWiden, isUnfixable, WIDEN_CHOICES, widenLabel, tuneSpringsDampers, setRateSettings, rateVars, setSizeBrakes, sizeBrakesFrom, testsInScope, answerLimitAsk } from '../testOptimize';
+import type { RoundProgress, LimitAsk } from '../testOptimize';
 import { SensitivityReport } from './SearchTools';
 import { EstimatedNote } from './SetupWizard';
 import { VEHICLE_GOAL_KINDS, VEHICLE_GOAL_META } from '../../core/optimize/vehicle';
@@ -1195,6 +1195,7 @@ function OptimizeSection({ test }: { test: TestDesign }) {
         </div>
       )}
       {loop.running && loop.roundProgress && <RoundBar progress={loop.roundProgress} />}
+      {loop.running && loop.limitAsk && <LimitAskBox ask={loop.limitAsk} />}
       {(loop.mode === 'pass' || loop.mode === 'improve') && loop.trace.length > 0 && <ScoreGraph points={loop.trace} {...(loop.running ? { now: elapsed } : {})} />}
       {loop.log.length > 0 && <ol className="loop-log">{loop.log.map((l, i) => <li key={i} className="small-text"><Local text={l} /></li>)}</ol>}
       {loop.outcome === 'passed' && <p className="small-text ok-text">✓ Passes now. Each applied round can be undone (Ctrl+Z).</p>}
@@ -1383,6 +1384,36 @@ function RateTuning({ test, busy }: { test: TestDesign; busy: boolean }) {
       )}
       {rideOff && <p className="hint">Turn on Ride over time for this test to tune on it.</p>}
     </details>
+  );
+}
+
+/**
+ * Round 10, L4d: the optimize loop reached limits — each one allowed (ticked, widened by a fifth of its span) or
+ * kept (unticked: the run stays within it from then on). The loop waits here.
+ */
+export function LimitAskBox({ ask }: { ask: LimitAsk }) {
+  const [on, setOn] = useState(() => new Set(ask.items.map((i) => i.key)));
+  useEffect(() => { setOn(new Set(ask.items.map((i) => i.key))); }, [ask]);
+  const n = ask.items.length;
+  const flip = (k: string) => setOn((s) => { const t = new Set(s); if (t.has(k)) t.delete(k); else t.add(k); return t; });
+  return (
+    <div className="limit-ask" role="group" aria-label="Go past a limit?">
+      <b>The optimizer reached {n === 1 ? 'a limit' : `${n} limits`}.</b> Tick the ones it may go past (each by a fifth of its span); the unticked ones stay as they are for the rest of this run.
+      <ul>
+        {ask.items.map((i) => (
+          <li key={i.key}>
+            <label className="check-label small-text"><input type="checkbox" checked={on.has(i.key)} onChange={() => flip(i.key)} /> {i.text}</label>
+          </li>
+        ))}
+      </ul>
+      <div className="jm-row">
+        <button className="chip on" disabled={!on.size} onClick={() => answerLimitAsk(on)}>
+          {on.size === n ? (n === 1 ? 'Go past it' : 'Go past all') : `Go past the ${on.size} ticked`}
+        </button>
+        <button className="chip" onClick={() => answerLimitAsk(new Set())}>Keep {n === 1 ? 'it' : 'all'} within</button>
+        {n > 1 && <button className="link-btn small-text" onClick={() => setOn(on.size ? new Set() : new Set(ask.items.map((i) => i.key)))}>{on.size ? 'Untick all' : 'Tick all'}</button>}
+      </div>
+    </div>
   );
 }
 

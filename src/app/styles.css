@@ -863,6 +863,11 @@ span.kd-dim { cursor: default; }
 .score-graph-head { display: flex; align-items: center; gap: 6px; }
 .score-view { margin-left: auto; display: inline-flex; gap: 4px; flex: none; }
 .score-graph .pt-off { opacity: 0.9; }
+.limit-ask { border-left: 3px solid var(--accent); padding: 4px 0 4px 8px; margin: 6px 0; font-size: 12px; }
+.limit-ask ul { list-style: none; margin: 4px 0; padding: 0; }
+.limit-ask li { margin: 2px 0; }
+.limit-ask li label { display: flex; align-items: flex-start; gap: 6px; }
+.limit-ask li input { margin: 2px 0 0; flex: none; }
 .round-bar { display: flex; flex-direction: column; gap: 3px; margin: 2px 0 6px; }
 .round-bar-track { height: 6px; border-radius: 3px; background: var(--panel-2); border: 1px solid var(--border); overflow: hidden; }
 .round-bar-track i { display: block; height: 100%; background: var(--accent); border-radius: 3px; transition: width 0.25s ease-out; }

@@ -21,7 +21,10 @@ export function BusyIndicator() {
   let label: string | null = null;
   let stop: (() => void) | null = null;
   let where: 'tests' | 'vehicle' | 'corner' = 'tests';
-  if (loop.running && loop.rateProgress) {
+  if (loop.running && loop.limitAsk) {
+    label = `Optimizer waiting (Tests → Optimize): go past ${loop.limitAsk.items.length === 1 ? 'a limit' : `${loop.limitAsk.items.length} limits`}?`;
+    stop = () => loop.cancel?.();
+  } else if (loop.running && loop.rateProgress) {
     label = `Tuning springs & dampers · try ${loop.rateProgress.evaluation} of ${loop.rateProgress.budget}`;
     stop = () => loop.cancel?.();
   } else if (loop.running) {
@@ -51,7 +54,7 @@ export function BusyIndicator() {
     <>
       <div className="busy-strip" aria-hidden />
       <span className="busy-pill" role="status" aria-live="polite" title={`Running in the ${where === 'tests' ? 'Tests' : where === 'vehicle' ? 'Vehicle' : 'Corner'} workspace`}>
-        <span className="spinner" /> {label}…
+        <span className="spinner" /> {label}{label.endsWith('?') ? '' : '…'}
         {stop && <button className="busy-stop" onClick={stop} title="Stop">■</button>}
       </span>
     </>

@@ -1,0 +1,267 @@
+/**
+ * The road in the world (round 11, M3a; docs/MATH.md § Tests, the road in the world): where a point of the
+ * ground plane (x, y, m — the course's top view: heading 0 = +x, + = left) is on the course — which segment,
+ * how far along it, how far off its centerline — and the road's height and surface normal there.
+ *
+ * The course is the one drawn (course.ts): straights and arcs of the segments' radius, each segment's grades
+ * (a transition's changing evenly) and bank (+ = the left side lower), its rough surface and bumps / potholes
+ * across its width. Before the start and past the end the road goes straight on at the first / last grade.
+ * Where the bank changes from one segment to the next it eases over up to 4 m across the join (a step would be
+ * a ledge under the outer wheels).
+ *
+ * A lookup starts from the segment found last time (`hint`), so a car on a course that passes near itself
+ * stays on the part it is driving; the others are searched only when that fails.
+ */
+import { gradeAlong, heightAlong, type SegmentSpec } from './segments';
+import { roadHeight } from './road';
+
+export type SurfaceSegment = Pick<SegmentSpec, 'distance' | 'path' | 'radius' | 'grade' | 'gradeEnd' | 'bank' | 'road'>;
+
+interface Piece {
+  sg: SurfaceSegment;
+  /** Start: top view (m), height (m), heading (rad), distance from the course start (m). */
+  x0: number; y0: number; z0: number; h0: number; total0: number;
+  /** Curvature per road distance, 1/m (+ = left: a turn's angle is its distance / radius, as the course is drawn); length along the road, m. */
+  c: number; d: number;
+}
+
+export interface SurfaceMap {
+  pieces: Piece[];
+  /** The whole course's length along the road, m. */
+  length: number;
+}
+
+/** Where a ground point is on the course. */
+export interface CourseWhere {
+  segment: number;
+  /** Along the segment and from the course start, m (negative before the start; past its distance after the end). */
+  s: number;
+  total: number;
+  /** Off the centerline, m, horizontal (+ = left). */
+  lateral: number;
+  /** The centerline's heading there (rad), its grade (rad, + = uphill), the bank (rad, + = left lower), curvature (1/m along the road, + = left). */
+  heading: number;
+  grade: number;
+  bank: number;
+  curvature: number;
+}
+
+export interface SurfacePoint {
+  /** The road's height, m. */
+  z: number;
+  /** Its surface normal (unit, z up). */
+  normal: { x: number; y: number; z: number };
+  where: CourseWhere;
+}
+
+const BANK_EASE = 4;
+
+/** The course laid out once: each segment's start, heading and curvature. */
+export function surfaceMap(segs: SurfaceSegment[]): SurfaceMap {
+  const pieces: Piece[] = [];
+  let x = 0, y = 0, z = 0, h = 0, total = 0;
+  for (const sg of segs) {
+    const d = Math.max(0, sg.distance);
+    const c = sg.path === 'straight' ? 0 : (sg.path === 'left' ? 1 : -1) / Math.max(sg.radius, 0.1);
+    pieces.push({ sg, x0: x, y0: y, z0: z, h0: h, total0: total, c, d });
+    const e = plan(pieces[pieces.length - 1]!, d);
+    x = e.x; y = e.y; h = e.h;
+    z += heightAlong(sg, d);
+    total += d;
+  }
+  return { pieces, length: total };
+}
+
+/** ∫₀ˢ cos(a + b·t) dt and ∫₀ˢ sin(a + b·t) dt. */
+const iCos = (a: number, b: number, s: number) => (Math.abs(b * s) < 1e-9 ? s * Math.cos(a) - (b * s * s * Math.sin(a)) / 2 : (Math.sin(a + b * s) - Math.sin(a)) / b);
+const iSin = (a: number, b: number, s: number) => (Math.abs(b * s) < 1e-9 ? s * Math.sin(a) + (b * s * s * Math.cos(a)) / 2 : (Math.cos(a) - Math.cos(a + b * s)) / b);
+
+/**
+ * The centerline's top-view point and heading at road distance s along a piece: heading h₀ + c·s, over the
+ * ground at cos(grade) of the road's length — ∫ cos γ(t)·(cos h(t), sin h(t)) dt, exact (both change evenly).
+ * Outside [0, d] the piece goes on at its end grades, still turning (for the lookup's search only).
+ */
+function plan(p: Piece, s: number): { x: number; y: number; h: number } {
+  const g0 = p.sg.grade, k = p.sg.gradeEnd !== undefined && p.d > 0 ? (p.sg.gradeEnd - g0) / p.d : 0;
+  const part = (x: number, y: number, h: number, gA: number, gk: number, L: number) => ({
+    x: x + (iCos(gA - h, gk - p.c, L) + iCos(gA + h, gk + p.c, L)) / 2,
+    y: y + (iSin(h + gA, p.c + gk, L) + iSin(h - gA, p.c - gk, L)) / 2,
+    h: h + p.c * L,
+  });
+  if (s <= p.d || k === 0) return part(p.x0, p.y0, p.h0, g0, s < 0 ? 0 : k, s);
+  const e = part(p.x0, p.y0, p.h0, g0, k, p.d);
+  return part(e.x, e.y, e.h, g0 + k * p.d, 0, s - p.d);
+}
+
+const wrap = (a: number) => a - 2 * Math.PI * Math.round(a / (2 * Math.PI));
+const gradeOf = (p: Piece, s: number) => gradeAlong(p.sg, Math.min(Math.max(s, 0), p.d));
+
+/** A point's road distance along a piece (the nearest centerline point; Newton from the arc's circle) and its offset from it. */
+function project(p: Piece, x: number, y: number): { s: number; n: number } {
+  let s: number;
+  if (Math.abs(p.c) < 1e-12) {
+    s = ((x - p.x0) * Math.cos(p.h0) + (y - p.y0) * Math.sin(p.h0)) / Math.max(Math.cos(p.sg.grade), 0.05);
+  } else {
+    // The circle at the mean grade: plan radius cos γ / |c|.
+    const cg = Math.max(Math.cos(gradeOf(p, p.d / 2)), 0.05);
+    const cx = p.x0 - (cg * Math.sin(p.h0)) / p.c, cy = p.y0 + (cg * Math.cos(p.h0)) / p.c;
+    const px = x - cx, py = y - cy;
+    const h = p.c > 0 ? Math.atan2(px, -py) : Math.atan2(-px, py);
+    const mid = p.h0 + (p.c * p.d) / 2;
+    s = p.d / 2 + wrap(h - mid) / p.c;
+  }
+  let n = 0;
+  for (let k = 0; k < 8; k++) {
+    const q = plan(p, s);
+    const dx = x - q.x, dy = y - q.y;
+    const a = dx * Math.cos(q.h) + dy * Math.sin(q.h);
+    n = -dx * Math.sin(q.h) + dy * Math.cos(q.h);
+    if (Math.abs(a) < 1e-10) break;
+    const den = Math.cos(gradeOf(p, s)) - p.c * n;
+    if (!(Math.abs(den) > 1e-6)) break;
+    s += a / den;
+  }
+  return { s, n };
+}
+
+type Hit = { i: number; s: number; n: number; ext?: boolean };
+
+/**
+ * Which segment a ground point is on: the one it projects inside (nearest the centerline) — the hint's and its
+ * neighbours first; else the nearest end of any (before the start / past the end the road goes straight on).
+ */
+function pick(m: SurfaceMap, x: number, y: number, hint: number): Hit {
+  const ps = m.pieces;
+  const N = ps.length;
+  const h0 = Math.min(Math.max(0, Math.round(hint) || 0), N - 1);
+  const tol = 1e-7;
+  const inside = (i: number): Hit | null => {
+    const p = ps[i]!;
+    const pr = project(p, x, y);
+    const inner = Math.abs(p.c) < 1e-12 || Math.sign(p.c) * pr.n < Math.cos(gradeOf(p, pr.s)) / Math.abs(p.c);
+    return pr.s >= -tol && pr.s <= p.d + tol && inner ? { i, ...pr } : null;
+  };
+  // The course's two ends go straight on along their tangents (s past the end: by the road's length at its grade).
+  const tangent = (i: number, atEnd: boolean): Hit | null => {
+    const p = ps[i]!;
+    const e = plan(p, atEnd ? p.d : 0);
+    const dx = x - e.x, dy = y - e.y;
+    const a = dx * Math.cos(e.h) + dy * Math.sin(e.h);
+    if (atEnd ? !(a > tol) : !(a < -tol)) return null;
+    const cg = Math.max(Math.cos(atEnd ? p.sg.gradeEnd ?? p.sg.grade : p.sg.grade), 0.05);
+    return { i, s: atEnd ? p.d + a / cg : a / cg, n: -dx * Math.sin(e.h) + dy * Math.cos(e.h), ext: true };
+  };
+  let best: Hit | null = null;
+  const consider = (i: number) => {
+    for (const c of [inside(i), i === 0 ? tangent(0, false) : null, i === N - 1 ? tangent(N - 1, true) : null]) {
+      if (c && (!best || Math.abs(c.n) < Math.abs(best.n) - 1e-9)) best = c;
+    }
+  };
+  // Near the hint: the hint's segment, then outward. Accept the first ring that has one.
+  for (let r = 0; r <= 2 && !best; r++) {
+    if (r === 0) consider(h0);
+    else { if (h0 - r >= 0) consider(h0 - r); if (h0 + r < N) consider(h0 + r); }
+  }
+  if (best) return best;
+  for (let i = 0; i < N; i++) consider(i);
+  if (best) return best;
+  // Outside every segment (off to one side of a join, or past an arc's centre): the nearest segment end.
+  let near: Hit & { dist: number } = { i: 0, s: 0, n: 0, dist: Infinity };
+  ps.forEach((p, i) => {
+    for (const s of [0, p.d]) {
+      const e = plan(p, s);
+      const dist = Math.hypot(x - e.x, y - e.y);
+      if (dist < near.dist - 1e-9) near = { i, s, n: -(x - e.x) * Math.sin(e.h) + (y - e.y) * Math.cos(e.h), dist };
+    }
+  });
+  return near;
+}
+
+/** Where a ground point is on the course. `hint`: the segment found last time. */
+export function locate(m: SurfaceMap, x: number, y: number, hint = 0): CourseWhere {
+  if (!m.pieces.length) return { segment: 0, s: x, total: x, lateral: y, heading: 0, grade: 0, bank: 0, curvature: 0 };
+  const { i, s, n, ext } = pick(m, x, y, hint);
+  const p = m.pieces[i]!;
+  // Past the course's ends the centerline goes straight on.
+  const heading = ext ? plan(p, s < 0 ? 0 : p.d).h : plan(p, Math.min(Math.max(s, 0), p.d)).h;
+  return { segment: i, s, total: p.total0 + s, lateral: n, heading, grade: gradeOf(p, s), bank: bankAt(m, i, s), curvature: ext ? 0 : p.c };
+}
+
+/** The bank at distance s along segment i, eased across the joins. */
+function bankAt(m: SurfaceMap, i: number, s: number): number {
+  const ps = m.pieces;
+  const p = ps[i]!;
+  const b = p.sg.bank ?? 0;
+  const ease = (a: number, bNext: number, dA: number, dB: number, u: number) => {
+    // u: distance past the join (− before it); half-length: up to 2 m, at most half of either segment.
+    const half = Math.min(BANK_EASE / 2, dA / 2, dB / 2);
+    if (!(half > 0) || Math.abs(u) >= half) return null;
+    return a + ((bNext - a) * (u + half)) / (2 * half);
+  };
+  const d = Math.max(0, p.sg.distance);
+  if (i > 0) {
+    const q = ps[i - 1]!;
+    const e = ease(q.sg.bank ?? 0, b, Math.max(0, q.sg.distance), d, s);
+    if (e !== null) return e;
+  }
+  if (i < ps.length - 1) {
+    const q = ps[i + 1]!;
+    const e = ease(b, q.sg.bank ?? 0, d, Math.max(0, q.sg.distance), s - d);
+    if (e !== null) return e;
+  }
+  return b;
+}
+
+/** The road's height (m) at a ground point, and where it is. */
+export function roadZ(m: SurfaceMap, x: number, y: number, hint = 0): { z: number; where: CourseWhere } {
+  const w = locate(m, x, y, hint);
+  const p = m.pieces[w.segment];
+  if (!p) return { z: 0, where: w };
+  // Centerline height: the segment's rise (straight on at its grade before the start / past the end).
+  const zc = w.s < 0 ? p.z0 + w.s * Math.sin(p.sg.grade) : p.z0 + heightAlong(p.sg, w.s);
+  // Across: the bank tilts it (+ = left lower); the rough surface and bumps / potholes by the distance across it.
+  const across = w.lateral / Math.max(Math.cos(w.bank), 0.05);
+  const onRoad = w.s >= 0 && w.s <= p.sg.distance;
+  const bumps = onRoad && p.sg.road ? roadHeight(p.sg.road, w.s, across) / 1000 : 0;
+  return { z: zc - w.lateral * Math.tan(w.bank) + bumps, where: w };
+}
+
+/** The road's height and surface normal at a ground point. `hint`: the segment found last time. */
+export function surfaceAt(m: SurfaceMap, x: number, y: number, hint = 0): SurfacePoint {
+  const c = roadZ(m, x, y, hint);
+  const e = 0.005;
+  const seg = c.where.segment;
+  const zx1 = roadZ(m, x + e, y, seg).z, zx0 = roadZ(m, x - e, y, seg).z;
+  const zy1 = roadZ(m, x, y + e, seg).z, zy0 = roadZ(m, x, y - e, seg).z;
+  const gx = (zx1 - zx0) / (2 * e), gy = (zy1 - zy0) / (2 * e);
+  const k = 1 / Math.sqrt(1 + gx * gx + gy * gy);
+  return { z: c.z, normal: { x: -gx * k, y: -gy * k, z: k }, where: c.where };
+}
+
+/** The centerline's ground point and height at a distance from the course start (for placing a car on it). */
+export function centerAt(m: SurfaceMap, total: number): { x: number; y: number; z: number; heading: number; segment: number; s: number } {
+  const ps = m.pieces;
+  if (!ps.length) return { x: total, y: 0, z: 0, heading: 0, segment: 0, s: total };
+  let i = 0;
+  while (i < ps.length - 1 && total >= ps[i + 1]!.total0) i++;
+  const p = ps[i]!;
+  const s = total - p.total0;
+  const z = s < 0 ? p.z0 + s * Math.sin(p.sg.grade) : p.z0 + heightAlong(p.sg, s);
+  // Before the start / past the end: straight on along the tangent at the end's grade.
+  const ext = s < 0 ? 0 : s > p.d && i === ps.length - 1 ? p.d : null;
+  if (ext !== null) {
+    const e = plan(p, ext);
+    const r = (s - ext) * Math.cos(gradeOf(p, s));
+    return { x: e.x + r * Math.cos(e.h), y: e.y + r * Math.sin(e.h), z, heading: e.h, segment: i, s };
+  }
+  const e = plan(p, s);
+  return { x: e.x, y: e.y, z, heading: e.h, segment: i, s };
+}
+
+/** The centerline's ground point and heading at distance s along segment i (0 ≤ s ≤ its distance). */
+export function centerOn(m: SurfaceMap, i: number, s: number): { x: number; y: number; heading: number } {
+  const p = m.pieces[i];
+  if (!p) return { x: s, y: 0, heading: 0 };
+  const e = plan(p, Math.min(Math.max(s, 0), p.d));
+  return { x: e.x, y: e.y, heading: e.h };
+}

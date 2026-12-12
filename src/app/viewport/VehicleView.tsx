@@ -838,9 +838,10 @@ function vehicleTarget(model: VehicleModel | null): FocusTarget {
  * Another design's car drawn see-through over this one (Compare, R9): its own scene, every material made a
  * tinted, see-through copy (checked each frame, so parts rebuilt since are caught too). Not pickable.
  */
-const GHOST = new THREE.Color(GHOST_COLOR);
-export function GhostScene({ model }: { model: VehicleModel }) {
+export function GhostScene({ model, color = GHOST_COLOR }: { model: VehicleModel; color?: string }) {
   const group = useRef<THREE.Group>(null);
+  // (A car keeps its color: drawn again under another, `key` it by its color.)
+  const tint = useMemo(() => new THREE.Color(color), [color]);
   useFrame(() => {
     group.current?.traverse((o) => {
       const obj = o as THREE.Object3D & { material?: THREE.Material | THREE.Material[] };
@@ -852,7 +853,7 @@ export function GhostScene({ model }: { model: VehicleModel }) {
         const g = m.clone() as THREE.Material & { color?: THREE.Color };
         g.transparent = true; g.opacity = 0.45; g.depthWrite = false;
         // (Mostly its own color: not to be taken for the current car's grip-colored tires.)
-        if (g.color) g.color.lerp(GHOST, 0.8);
+        if (g.color) g.color.lerp(tint, 0.8);
         return g;
       };
       obj.material = Array.isArray(obj.material) ? obj.material.map(ghost) : ghost(obj.material);
@@ -863,8 +864,8 @@ export function GhostScene({ model }: { model: VehicleModel }) {
   return <group ref={group}><VehicleScene model={model} arrows={[]} ground={false} gripColors={false} /></group>;
 }
 
-/** `ghost` (Compare): another design's car, drawn see-through over this one. */
-export function VehicleViewport({ model, memoryKey = 'vehicle', active = true, ghost }: { model: VehicleModel | null; memoryKey?: string; active?: boolean; ghost?: VehicleModel | null }) {
+/** `ghosts` (Compare): other designs' cars, drawn see-through over this one, each in its own color. */
+export function VehicleViewport({ model, memoryKey = 'vehicle', active = true, ghosts = [] }: { model: VehicleModel | null; memoryKey?: string; active?: boolean; ghosts?: { model: VehicleModel | null; color: string; id: string }[] }) {
   const projection = useApp((s) => s.projection);
   const bg = useMemo(() => getComputedStyle(document.documentElement).getPropertyValue('--viewport-bg').trim() || '#16191e', []);
   const target = vehicleTarget(model);
@@ -895,7 +896,7 @@ export function VehicleViewport({ model, memoryKey = 'vehicle', active = true, g
         {/* Compare: the snapshot's car stands on the same ground as this one (each car's frame has its ground at its own
             groundY: a car whose tires sit lower or higher in its frame — e.g. moved wheel centers — would otherwise
             sink into the ground or float; round 4). */}
-        {ghost?.result && <group position={[0, (model?.groundY ?? ghost.groundY) - ghost.groundY, 0]}><GhostScene model={ghost} /></group>}
+        {ghosts.map(({ model: ghost, color, id }) => ghost?.result && <group key={`${id}|${color}`} position={[0, (model?.groundY ?? ghost.groundY) - ghost.groundY, 0]}><GhostScene model={ghost} color={color} /></group>)}
         <LabelSync labels={labels} layer={layer} />
       </Canvas>
       <div className="label-layer" ref={layer}>

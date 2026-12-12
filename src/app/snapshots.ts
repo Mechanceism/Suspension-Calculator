@@ -2,10 +2,11 @@
  * Snapshots (R9): other designs to compare the current one with. A snapshot is a whole design — the model,
  * its tests and their last results (scores) — kept as its own model-and-tests file, not inside the current
  * project. Take one (File → Take snapshot: the current design is downloaded as a file and added to the
- * list) or import any project file as one. The list lasts while the page is open; one of them is the one
- * compared (Compare tab). Round 10, L4l: the base vehicle (the design as opened) and the car profiles can be
- * added too, without a file.
+ * list) or import any project file as one. The list lasts while the page is open. Round 10, L4l: the base
+ * vehicle (the design as opened) and the car profiles can be added too, without a file. Round 10, L5e: the
+ * Results compare the cars ticked — the current design and any of the list, as many as wanted (a column each).
  */
+import { useMemo } from 'react';
 import { create } from 'zustand';
 import { useApp, pickDesign, defaultDesign, type DesignState } from './store';
 import { serializeProject, importProject } from './project';
@@ -29,19 +30,37 @@ export interface Snapshot {
   source: 'taken' | 'imported' | 'base' | 'profile';
   /** A car profile's id (source 'profile'). */
   profileId?: string;
+  /** Its car's color in the 3D views and on the track map (given when added; kept, so ticking others never repaints it). */
+  color?: string;
 }
 
 interface SnapshotState {
   list: Snapshot[];
-  /** The snapshot compared with the current design. */
-  activeId: string | null;
+  /** The ones ticked to compare (ids; shown in the list's order). */
+  shown: string[];
+  /** The current design ticked too (by default; untick it to look at others alone). */
+  currentOn: boolean;
 }
-export const useSnapshots = create<SnapshotState>(() => ({ list: [], activeId: null }));
+export const useSnapshots = create<SnapshotState>(() => ({ list: [], shown: [], currentOn: true }));
+
+/** The current design's id among the cars compared, and its color (it is drawn as itself; this marks it in the lists). */
+export const CURRENT = 'current';
+export const CURRENT_COLOR = '#e6edf3';
+/**
+ * The cars' colors in the 3D views and on the track map (the current design is drawn as itself), each given the
+ * first one the list isn't using — apart from the grip colors' yellow → red.
+ */
+export const CAR_COLORS = ['#b48cff', '#4dd4c6', '#f78fb3', '#7aa2ff', '#c3e88d', '#e0a3ff'];
+/** One of the cars compared: the current design (snap null) or one of the list. */
+export interface ComparedCar { id: string; label: string; color: string; snap: Snapshot | null }
 
 let counter = 0;
 const add = (sn: Omit<Snapshot, 'id'>): Snapshot => {
-  const full = { ...sn, id: `snap-${Date.now().toString(36)}-${(counter++).toString(36)}` };
-  useSnapshots.setState((st) => ({ list: [...st.list, full], activeId: full.id }));
+  const used = useSnapshots.getState().list.map((x) => x.color);
+  const color = CAR_COLORS.find((c) => !used.includes(c)) ?? CAR_COLORS[useSnapshots.getState().list.length % CAR_COLORS.length]!;
+  const full = { ...sn, color, id: `snap-${Date.now().toString(36)}-${(counter++).toString(36)}` };
+  // (Added to compare it: ticked.)
+  useSnapshots.setState((st) => ({ list: [...st.list, full], shown: [...st.shown, full.id] }));
   return full;
 };
 
@@ -86,7 +105,7 @@ export function compareWithBase(): Snapshot | null {
   const s = useApp.getState();
   const o = s.opened;
   if (!o) return null;
-  useSnapshots.setState((st) => ({ list: st.list.filter((x) => x.source !== 'base') }));
+  useSnapshots.setState((st) => ({ list: st.list.filter((x) => x.source !== 'base'), shown: st.shown.filter((id) => st.list.some((x) => x.id === id && x.source !== 'base')) }));
   return add({ name: `Base vehicle${o.name ? ` (${o.name})` : ''}`, fileName: o.name ?? '', takenAt: o.at, design: o.design, results: {}, source: 'base' });
 }
 
@@ -101,21 +120,34 @@ export function compareWithProfile(id: string): Snapshot | null {
   const p = id === DEFAULT_CAR_ID ? { label: 'Default car' } : CAR_PROFILES.find((c) => c.id === id);
   if (!p) return null;
   const had = useSnapshots.getState().list.find((x) => x.source === 'profile' && x.profileId === id);
-  if (had) { setActiveSnapshot(had.id); return had; }
+  if (had) { setShown(had.id, true); return had; }
   const design = id === DEFAULT_CAR_ID ? defaultDesign() : carProfileDesign(id);
   return add({ name: p.label, fileName: '', takenAt: new Date().toISOString(), design: { ...design, tests: [] }, results: {}, source: 'profile', profileId: id });
 }
 
-/** The compared design's short name, for table columns and the ghost car: Base, the profile's name, or Snapshot. */
+/** A design's short name, for table columns and its car: Base, the profile's name, or its own name. */
 export function snapshotLabel(sn: Snapshot | null): string {
-  if (sn?.source === 'base') return 'Base';
-  if (sn?.source === 'profile') return sn.name.split(' (')[0]!;
-  return 'Snapshot';
+  if (!sn) return 'Current';
+  if (sn.source === 'base') return 'Base';
+  if (sn.source === 'profile') return sn.name.split(' (')[0]!;
+  return sn.name || 'Snapshot';
 }
-/** The compared design's short name (follows the one picked). */
-export function CompareLabel() {
-  return useSnapshots((st) => snapshotLabel(st.list.find((x) => x.id === st.activeId) ?? null));
+
+/** The cars compared, in order: the current design (when ticked), then the list's ticked ones; labels made unique. */
+export function comparedCars(st: Pick<SnapshotState, 'list' | 'shown' | 'currentOn'> = useSnapshots.getState()): ComparedCar[] {
+  const cars: ComparedCar[] = st.currentOn ? [{ id: CURRENT, label: 'Current', color: CURRENT_COLOR, snap: null }] : [];
+  st.list.forEach((sn, i) => { if (st.shown.includes(sn.id)) cars.push({ id: sn.id, label: snapshotLabel(sn), color: sn.color ?? CAR_COLORS[i % CAR_COLORS.length]!, snap: sn }); });
+  const seen = new Map<string, number>();
+  for (const c of cars) { const n = (seen.get(c.label) ?? 0) + 1; seen.set(c.label, n); if (n > 1) c.label = `${c.label} ${n}`; }
+  return cars;
 }
+/** The cars compared, following the ticks (a stable list while they don't change). */
+export function useComparedCars(): ComparedCar[] {
+  const list = useSnapshots((st) => st.list), shown = useSnapshots((st) => st.shown), currentOn = useSnapshots((st) => st.currentOn);
+  return useMemo(() => comparedCars({ list, shown, currentOn }), [list, shown, currentOn]);
+}
+/** The cars compared, as a key (runs are for one set of cars). */
+export const carsKey = (cars: ComparedCar[]) => cars.map((c) => c.id).join('|');
 
 /** Where a snapshot came from, in words (the Results list and heading). */
 export function snapshotOrigin(sn: Snapshot): string {
@@ -130,10 +162,12 @@ export function snapshotOrigin(sn: Snapshot): string {
 }
 
 export function removeSnapshot(id: string) {
-  useSnapshots.setState((st) => {
-    const list = st.list.filter((x) => x.id !== id);
-    return { list, activeId: st.activeId === id ? (list[list.length - 1]?.id ?? null) : st.activeId };
-  });
+  useSnapshots.setState((st) => ({ list: st.list.filter((x) => x.id !== id), shown: st.shown.filter((x) => x !== id) }));
 }
-export const setActiveSnapshot = (id: string | null) => useSnapshots.setState({ activeId: id });
-export const activeSnapshot = (): Snapshot | null => { const st = useSnapshots.getState(); return st.list.find((x) => x.id === st.activeId) ?? null; };
+/** Tick (or untick) one of the list, or the current design (CURRENT), to compare. */
+export function setShown(id: string, on: boolean) {
+  if (id === CURRENT) { useSnapshots.setState({ currentOn: on }); return; }
+  useSnapshots.setState((st) => ({ shown: on ? (st.shown.includes(id) ? st.shown : [...st.shown, id]) : st.shown.filter((x) => x !== id) }));
+}
+/** The first of the list ticked (the one design compared where only one is: the character's, the optimizer's split), or null. */
+export const activeSnapshot = (): Snapshot | null => comparedCars().find((c) => c.snap)?.snap ?? null;

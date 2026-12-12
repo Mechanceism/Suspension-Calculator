@@ -18,7 +18,7 @@ import { useDisplay } from '../units';
 import { fmt } from './FieldRows';
 import { Local, Val } from './UnitText';
 
-interface PlaybackState {
+export interface PlaybackState {
   testId: string | null;
   frames: PlaybackFrame[];
   computing: boolean;
@@ -40,12 +40,14 @@ interface PlaybackState {
   liveOnRun: boolean;
   liveOnOptimize: boolean;
   /**
-   * Compare (Tests): another run played alongside these frames (the snapshot's ghost car, on its own clock) that
-   * takes longer — the playback runs on to its end while `frames` are still these. Null: none.
+   * Compare (Tests): other runs played alongside these frames (the other cars compared, as ghosts, each on its own
+   * clock) — the playback runs on to the end of the longest while `frames` are still these. Null: none.
    */
-  alongside: { frames: PlaybackFrame[]; ghost: PlaybackFrame[]; end: number } | null;
+  alongside: { frames: PlaybackFrame[]; ghosts: AlongsideRun[]; end: number } | null;
 }
-/** Compare: the snapshot's car (its ghost), in the 3D views and on the track map — apart from the grip colors' yellow → red. */
+/** Compare: one of the other cars' runs, played alongside (its ghost car; its color and name). */
+export interface AlongsideRun { frames: PlaybackFrame[]; color: string; label: string }
+/** Compare: a ghost car's default color (the first snapshot's), in the 3D views and on the track map — apart from the grip colors' yellow → red. */
 export const GHOST_COLOR = '#b48cff';
 const LIVE_KEY = { run: 'susp.liveRun', optimize: 'susp.liveOptimize' } as const;
 const loadLive = (which: keyof typeof LIVE_KEY) => { try { return localStorage.getItem(LIVE_KEY[which]) !== '0'; } catch { return true; } };
@@ -253,7 +255,7 @@ async function computeFrames(test: TestDesign): Promise<{ frames: PlaybackFrame[
 const SEV_COLOR: Record<string, string> = { pass: '#5cdc6a', warn: '#ffb703', fail: '#ff5c5c' };
 
 /** Top view of the track, colored by result, with the car. */
-function TrackMap({ frames, current, ghost }: { frames: PlaybackFrame[]; current: PlaybackFrame | undefined; ghost?: PlaybackFrame }) {
+function TrackMap({ frames, current, ghosts = [] }: { frames: PlaybackFrame[]; current: PlaybackFrame | undefined; ghosts?: { frame: PlaybackFrame; color: string; label: string }[] }) {
   const box = useMemo(() => {
     const xs = frames.map((f) => f.pos.x), ys = frames.map((f) => f.pos.y);
     const minX = Math.min(...xs), maxX = Math.max(...xs), minY = Math.min(...ys), maxY = Math.max(...ys);
@@ -280,13 +282,13 @@ function TrackMap({ frames, current, ghost }: { frames: PlaybackFrame[]; current
   return (
     <svg className="track-map" viewBox={`0 0 ${W} ${H}`} aria-label="Track map: the line driven, colored by result (grey: the path)">
       {track}
-      {ghost && (
-        // Compare: the snapshot's car where its own run has it now.
-        <g transform={`translate(${px(ghost.pos.x)},${py(ghost.pos.y)}) rotate(${(-ghost.heading * 180) / Math.PI})`} opacity={0.9}>
-          <title>The snapshot's car (its own run)</title>
-          <polygon points="7,0 -5,-4 -5,4" fill={GHOST_COLOR} stroke="#16191e" strokeWidth={1} />
+      {ghosts.map(({ frame: ghost, color, label }) => (
+        // Compare: another car where its own run has it now.
+        <g key={label} transform={`translate(${px(ghost.pos.x)},${py(ghost.pos.y)}) rotate(${(-ghost.heading * 180) / Math.PI})`} opacity={0.9}>
+          <title>{label}'s car (its own run)</title>
+          <polygon points="7,0 -5,-4 -5,4" fill={color} stroke="#16191e" strokeWidth={1} />
         </g>
-      )}
+      ))}
       {current && (
         <g transform={`translate(${px(current.pos.x)},${py(current.pos.y)}) rotate(${(-current.heading * 180) / Math.PI})`}>
           <polygon points="7,0 -5,-4 -5,4" fill="#ffffff" stroke="#16191e" strokeWidth={1} />
@@ -303,7 +305,11 @@ function TrackMap({ frames, current, ghost }: { frames: PlaybackFrame[]; current
   );
 }
 
-export function PlaybackBar({ test }: { test: TestDesign | null }) {
+/**
+ * `compare` (Results): the frames are the compare runs' (picked there), maybe of another design than the current
+ * one — Play only plays them (it never works the current design's test out), and the Tests tab's runs aren't brought in.
+ */
+export function PlaybackBar({ test, compare = false }: { test: TestDesign | null; compare?: boolean }) {
   const pb = usePlayback();
   const geom = useApp((s) => s.geom);
   const corners = useApp((s) => s.corners);
@@ -326,11 +332,11 @@ export function PlaybackBar({ test }: { test: TestDesign | null }) {
   // so Play replays it rather than working it out again. (While Play itself is running the test, it loads them.)
   const entry = useRun((r) => (test ? r.results[test.id] : undefined));
   useEffect(() => {
-    if (!test || !entry) return;
+    if (!test || !entry || compare) return;
     const f = runFrames(entry, test);
     const p = usePlayback.getState();
     if (f && !p.computing && !(p.testId === test.id && p.frames === f)) loadFrames(test, f);
-  }, [entry, test]);
+  }, [entry, test, compare]);
 
   // Animation: advance time; pose the car when the frame changes.
   useEffect(() => {
@@ -358,7 +364,8 @@ export function PlaybackBar({ test }: { test: TestDesign | null }) {
     // Paused while Play's run streams in: play on.
     if (usePlayback.getState().computing) { if (frames.length) usePlayback.setState({ playing: true, follow: false }); return; }
     let fs = frames;
-    if (!fs.length || stale) {
+    if (compare) { if (!fs.length) return; }
+    else if (!fs.length || stale) {
       // (A run is going — the optimize loop's: Play plays what's there rather than stopping it to run again.)
       if (useRun.getState().running) { if (fs.length) usePlayback.setState({ playing: true, follow: false }); return; }
       const c = await computeFrames(test);
@@ -401,13 +408,13 @@ export function PlaybackBar({ test }: { test: TestDesign | null }) {
 
   return (
     <div className="motion-bar playback-bar">
-      <TrackMap frames={frames} current={cur} ghost={pb.alongside?.frames === frames ? frameAt(pb.alongside.ghost, pb.t) : undefined} />
+      <TrackMap frames={frames} current={cur} ghosts={pb.alongside?.frames === frames ? pb.alongside.ghosts.flatMap((g) => { const frame = frameAt(g.frames, pb.t); return frame ? [{ frame, color: g.color, label: g.label }] : []; }) : []} />
       <div className="playback-main">
         <div className="jm-row">
           {pb.computing && !frames.length
             ? <button disabled><span className="spinner" /> Running the test…</button>
             : !pb.playing
-            ? <button onClick={() => void play()} disabled={!test} title={`${pb.live ? 'Play the run as it is worked out' : frames.length && !stale ? 'Play the last run' : 'Run the test (results and playback in one go), playing it as it goes'} (Space)`}>▶ Play</button>
+            ? <button onClick={() => void play()} disabled={!test || (compare && !frames.length)} title={compare && !frames.length ? 'Run the cars on the tests first (left)' : `${pb.live ? 'Play the run as it is worked out' : frames.length && !stale ? 'Play the last run' : 'Run the test (results and playback in one go), playing it as it goes'} (Space)`}>▶ Play</button>
             : <button onClick={() => usePlayback.setState({ playing: false })} title="Pause (Space)">❚❚ Pause</button>}
           <input type="range" min={0} max={total || 1} step={0.05} value={Math.min(pb.t, total)} disabled={!frames.length} onChange={(e) => seek(Number(e.target.value))} className="playback-slider" />
           <span className="mono small-text">{fmt(Math.min(pb.t, total), 1)} / {fmt(total, 1)} s</span>

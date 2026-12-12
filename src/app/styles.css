@@ -907,3 +907,7 @@ span.kd-dim { cursor: default; }
 .grip-key-ticks span { position: absolute; top: 0; transform: translateX(-50%); white-space: nowrap; }
 .grip-key-ticks span:first-child { transform: none; }
 .viewport-hint { max-width: calc(100% - 230px); }
+/* Round 10, L5e: a car's color mark beside its name (Results' list and columns), as it is drawn in the 3D views. */
+.car-swatch { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 4px; vertical-align: baseline; }
+/* (Several cars: a table wider than the panel scrolls sideways rather than running off its edge.) */
+.compare-panel .section-body { overflow-x: auto; }

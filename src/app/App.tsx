@@ -38,6 +38,9 @@ const Keep = memo(function Keep({ viewKey, state, children }: { viewKey: string;
   return <div ref={ref} className={`view-slot${state === 'active' ? '' : ` ${state}`}`} aria-hidden={state !== 'active'}>{children}</div>;
 }, (a, b) => a.state === 'hidden' && b.state === 'hidden');
 
+/** The other cars compared, for a 3D view: see-through over the first, each in its color. */
+const ghostsOf = (ms: CarModels[]) => ms.slice(1).map((m) => ({ model: m.vehicle, color: m.car.color, id: m.car.id }));
+
 type ViewKey = 'corner' | 'vehicle' | 'testsStatic' | 'testsDynamic';
 const VIEW_KEYS: ViewKey[] = ['corner', 'vehicle', 'testsStatic', 'testsDynamic'];
 
@@ -46,12 +49,15 @@ const VIEW_KEYS: ViewKey[] = ['corner', 'vehicle', 'testsStatic', 'testsDynamic'
  * start). A view shown fades in over the last one with its camera's sweep (viewFade.ts); the last one is drawn
  * underneath until then.
  */
-function ViewStack({ corner, vehicle, active, ghost, course }: {
+function ViewStack({ corner, vehicle, active, cars = [], course }: {
   corner: ReturnType<typeof useModel>; vehicle: ReturnType<typeof useVehicle>; active: ViewKey;
-  /** Compare: the snapshot's car, see-through over the current one (Vehicle and Tests static views). */
-  ghost?: boolean;
-  /** Compare: the course to show (the picked test) and the snapshot's run on it, as a ghost car. */
-  course?: { test: TestDesign | null; ghosts: { frames: PlaybackFrame[]; color: string; label: string; wheelbase?: number }[] };
+  /**
+   * Results (L5e): the cars ticked — the first drawn as the car (the current design, or another when that's
+   * unticked), the others see-through over it in their colors (Vehicle and Tests views).
+   */
+  cars?: ComparedCar[];
+  /** Results: the course to show (the picked test) and the other cars' runs on it, as see-through cars. */
+  course?: { test: TestDesign | null; ghosts: { id: string; frames: PlaybackFrame[]; color: string; label: string; wheelbase?: number }[] };
 }) {
   const activeTest = useActiveTest();
   const test = course ? course.test : activeTest;
@@ -63,6 +69,7 @@ function ViewStack({ corner, vehicle, active, ghost, course }: {
   const st = (k: ViewKey): SlotState => (k === active ? 'active' : leaving.includes(k) ? 'leaving' : 'hidden');
   // Drawn: shown, or fading out under the one shown (a ghost car stays in it until it's gone).
   const drawn = (k: ViewKey) => st(k) !== 'hidden';
+  const current = useMemo(() => ({ corner: null, vehicle }), [vehicle]);
   // Build the others a little after start, one at a time, so the first visit to each doesn't flash either.
   useEffect(() => {
     const timers = VIEW_KEYS.map((k, i) => window.setTimeout(() => setBuilt((b) => (b[k] ? b : { ...b, [k]: true })), 2500 + i * 700));
@@ -71,9 +78,12 @@ function ViewStack({ corner, vehicle, active, ghost, course }: {
   return (
     <div className="viewport-stack">
       {built.corner && <Keep viewKey="corner" state={st('corner')}><Viewport model={corner} active={active === 'corner'} /></Keep>}
-      {built.vehicle && <Keep viewKey="vehicle" state={st('vehicle')}><WithGhost on={!!ghost && drawn('vehicle')}>{(g) => <VehicleViewport model={vehicle} active={active === 'vehicle'} ghost={g} />}</WithGhost></Keep>}
-      {built.testsStatic && <Keep viewKey="testsStatic" state={st('testsStatic')}><WithGhost on={!!ghost && drawn('testsStatic')}>{(g) => <VehicleViewport model={vehicle} memoryKey="testsStatic" active={active === 'testsStatic'} ghost={g} />}</WithGhost></Keep>}
-      {built.testsDynamic && <Keep viewKey="testsDynamic" state={st('testsDynamic')}><WithGhost on={!!ghost && !!course && drawn('testsDynamic')}>{(g) => <CourseViewport model={vehicle} test={test} ghosts={course?.ghosts.map((x) => ({ ...x, model: g }))} active={active === 'testsDynamic'} />}</WithGhost></Keep>}
+      {built.vehicle && <Keep viewKey="vehicle" state={st('vehicle')}><EachCar cars={cars} on={cars.length > 0 && drawn('vehicle')} current={current}>{(ms) => <VehicleViewport model={ms[0]?.vehicle ?? vehicle} active={active === 'vehicle'} ghosts={ghostsOf(ms)} />}</EachCar></Keep>}
+      {built.testsStatic && <Keep viewKey="testsStatic" state={st('testsStatic')}><EachCar cars={cars} on={cars.length > 0 && drawn('testsStatic')} current={current}>{(ms) => <VehicleViewport model={ms[0]?.vehicle ?? vehicle} memoryKey="testsStatic" active={active === 'testsStatic'} ghosts={ghostsOf(ms)} />}</EachCar></Keep>}
+      {built.testsDynamic && <Keep viewKey="testsDynamic" state={st('testsDynamic')}><EachCar cars={cars} on={cars.length > 0 && !!course && drawn('testsDynamic')} current={current}>{(ms) => (
+        <CourseViewport model={ms[0]?.vehicle ?? vehicle} test={test} active={active === 'testsDynamic'} {...(ms[0] ? { mainLabel: ms[0].car.label } : {})}
+          ghosts={course?.ghosts.map((x) => ({ ...x, model: ms.find((m) => m.car.id === x.id)?.vehicle ?? null }))} />
+      )}</EachCar></Keep>}
       {(active === 'testsStatic' || active === 'testsDynamic') && <TestsViewSwitch />}
     </div>
   );
@@ -98,10 +108,10 @@ import { VehicleViewport } from './viewport/VehicleView';
 import { switchWorkspace } from './viewport/SafeHtml';
 import { SettingsSearch } from './panels/SettingsSearch';
 import { VehicleSidebar as VehicleSidebarLive, VehicleResults as VehicleResultsLive, VehicleMotionBar } from './panels/VehiclePanels';
-import { CompareSidebar, CompareResults, WithGhost, useCompareView, pickedRow, ghostFrames } from './panels/ComparePanels';
-import { useSnapshots, snapshotLabel } from './snapshots';
+import { CompareSidebar, CompareResults, EachCar, useCompareView, pickedRow, carFrames, type CarModels } from './panels/ComparePanels';
+import { useComparedCars, type ComparedCar } from './snapshots';
 import { useCompare } from './compare';
-import { PlaybackBar, GHOST_COLOR } from './panels/Playback';
+import { PlaybackBar } from './panels/Playback';
 import type { TestDesign } from './tests';
 import type { PlaybackFrame } from '../core/tests/run';
 import { installWorkspacePoses } from './workspacePose';
@@ -136,17 +146,20 @@ export function App() {
   const compareMode = useCompareView((s) => s.mode);
   const comparePicked = useCompareView((s) => s.picked);
   const compareRuns = useCompare((s) => s.runs);
-  const snapId = useSnapshots((s) => s.activeId);
+  const cars = useComparedCars();
   const compareTests = workspace === 'compare' && compareMode === 'tests';
   const activeView: ViewKey = workspace === 'tests' || compareTests ? (testMode === 'static' ? 'testsStatic' : 'testsDynamic') : workspace === 'compare' ? 'vehicle' : workspace;
   const course = useMemo(() => {
     if (!compareTests) return undefined;
     const row = pickedRow();
-    const snap = useSnapshots.getState().list.find((x) => x.id === useSnapshots.getState().activeId);
-    const wheelbase = snap?.design.vehicle.wheelbase.value;
-    const gf = ghostFrames(row);
-    return { test: row ? (row.a ?? row.b)! : null, ghosts: row && gf.length ? [{ frames: gf, color: GHOST_COLOR, label: snapshotLabel(snap ?? null), ...(wheelbase ? { wheelbase } : {}) }] : [] };
-  }, [compareTests, comparePicked, compareRuns, snapId]); // eslint-disable-line react-hooks/exhaustive-deps
+    // (The first car is driven by the playback; the others alongside, each by its own run.)
+    const ghosts = cars.slice(1).flatMap((c) => {
+      const frames = carFrames(row, c);
+      const wheelbase = c.snap?.design.vehicle.wheelbase.value;
+      return frames.length ? [{ id: c.id, frames, color: c.color, label: c.label, ...(wheelbase ? { wheelbase } : {}) }] : [];
+    });
+    return { test: row?.test ?? null, ghosts };
+  }, [compareTests, comparePicked, compareRuns, cars]); // eslint-disable-line react-hooks/exhaustive-deps
   const dirty = useDirty();
 
   // The startup layout counts as "saved" (nothing to lose yet).
@@ -225,7 +238,7 @@ export function App() {
           <button role="tab" aria-selected={workspace === 'compare'} className={workspace === 'compare' ? 'on' : ''} onClick={() => setWorkspace('compare')} title="The current design's results — vehicles, tests, setup character — on their own, or beside a snapshot (another design: File → Take snapshot / Import snapshot)">Results</button>
         </nav>
         <BusyIndicator />
-        <span className="muted topbar-note">{workspace === 'corner' ? 'Chassis fixed · one corner' : workspace === 'vehicle' ? 'Whole car · quasi-static' : workspace === 'compare' ? (snapId ? 'Results · current vs a snapshot' : 'Results · current design') : 'Tests · steady states + ride over time'}</span>
+        <span className="muted topbar-note">{workspace === 'corner' ? 'Chassis fixed · one corner' : workspace === 'vehicle' ? 'Whole car · quasi-static' : workspace === 'compare' ? (cars.length > 1 ? `Results · ${cars.length} cars compared` : cars.length ? `Results · ${cars[0]!.snap ? cars[0]!.label : 'current design'}` : 'Results · nothing ticked') : 'Tests · steady states + ride over time'}</span>
         <button className="menu-btn help-btn" onClick={() => setHelp(true)} title="Keyboard & mouse help (?)">?</button>
       </header>
       {help && <HelpOverlay onClose={() => setHelp(false)} />}
@@ -256,8 +269,8 @@ export function App() {
           <Splitter area="lsplit" width={leftW} setWidth={setLeftW} sign={1} />
           <main className="center">
             {/* The 3D views first, in the same place as in the other workspaces (else they're rebuilt: a black flash). */}
-            <ViewStack corner={model} vehicle={vehicleShown} active={activeView} ghost={workspace === 'compare'} course={course} />
-            {compareTests ? <PlaybackBar test={course?.test ?? null} /> : <VehicleMotionBar />}
+            <ViewStack corner={model} vehicle={vehicleShown} active={activeView} cars={cars} course={course} />
+            {compareTests ? <PlaybackBar test={course?.test ?? null} compare /> : <VehicleMotionBar />}
           </main>
           <Splitter area="rsplit" width={rightW} setWidth={setRightW} sign={-1} />
           <aside className="right"><CompareResults corner={model} vehicle={vehicle} /></aside>

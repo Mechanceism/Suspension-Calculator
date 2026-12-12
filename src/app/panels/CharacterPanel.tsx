@@ -11,7 +11,7 @@ import {
   STYLES, STYLE_LABEL, CHAR_META, ROW_KEYS, REFERENCE_SOURCES, styleMatches, characterSummary, outside,
   type RowKey, type Style, type Where, type CharKey, type Range,
 } from '../../core/vehicle/character';
-import { CompareLabel, type Snapshot } from '../snapshots';
+import type { Snapshot } from '../snapshots';
 import { Section, fmt } from './FieldRows';
 
 export const STYLE_COLOR: Record<Style, string> = {
@@ -56,7 +56,8 @@ function Strip({ row, a, b }: { row: RowKey; a: number | null | undefined; b: nu
 
 const value = (k: CharKey, v: number | null | undefined) => (v === null || v === undefined || !Number.isFinite(v) ? '—' : fmt(v, CHAR_META[k].digits));
 
-export function CharacterPanel({ snap }: { snap: Snapshot | null }) {
+/** `snap` (Results): the first other design ticked, beside the current one (`label`: its short name). */
+export function CharacterPanel({ snap, label = 'Snapshot' }: { snap: Snapshot | null; label?: string }) {
   const refs = useCharacterRefs((s) => s.refs);
   const [edit, setEdit] = useState<Style>('track');
   const a = useCurrentValues();
@@ -90,7 +91,7 @@ export function CharacterPanel({ snap }: { snap: Snapshot | null }) {
       <Section title="Characteristics">
         <p className="hint">Under each: the typical range of each kind as a band (colors as above; hover for the numbers), the current value ┃ and the snapshot's ┆.</p>
         <table className="opt-table char-rows">
-          <thead><tr><th>Characteristic</th><th className="num">Current</th>{b && <th className="num"><CompareLabel /></th>}</tr></thead>
+          <thead><tr><th>Characteristic</th><th className="num">Current</th>{b && <th className="num">{label}</th>}</tr></thead>
           <tbody>
             {(['front', 'rear', 'car'] as Where[]).map((w) => {
               const rs = rows.filter((k) => k.startsWith(`${w}.`));

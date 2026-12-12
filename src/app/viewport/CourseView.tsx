@@ -213,7 +213,7 @@ function CarOnCourse({ model, poseNow, drawn }: { model: VehicleModel | null; po
 }
 
 /** Another run on the same course, from its frames: its own car drawn see-through (Compare: the snapshot, posed by its own run). */
-function GhostCar({ frames, points, segStart, model }: { frames: PlaybackFrame[]; points: CoursePoint[]; segStart: number[]; model?: VehicleModel | null }) {
+function GhostCar({ frames, points, segStart, model, color }: { frames: PlaybackFrame[]; points: CoursePoint[]; segStart: number[]; model?: VehicleModel | null; color: string }) {
   const group = useRef<THREE.Group>(null);
   const drawn = useRef<Drawn | undefined>(undefined);
   useLayoutEffect(() => { drawn.current = drawnOf(model); }, [model]);
@@ -224,7 +224,7 @@ function GhostCar({ frames, points, segStart, model }: { frames: PlaybackFrame[]
   });
   return (
     <group ref={group}>
-      {model?.result && <group position={[0, -model.groundY, 0]}><GhostScene model={model} /></group>}
+      {model?.result && <group position={[0, -model.groundY, 0]}><GhostScene model={model} color={color} /></group>}
     </group>
   );
 }
@@ -476,8 +476,10 @@ function CourseCamera({ active, mode, follow, focus, spread, followPose, carPose
     maxDistance={size * 40} minDistance={size * 0.3} minZoom={vh / (size * 60)} maxZoom={vh / (size * 0.4)} />;
 }
 
-export function CourseViewport({ model, test, ghosts = [], active = true }: {
+export function CourseViewport({ model, test, ghosts = [], active = true, mainLabel = 'Current' }: {
   model: VehicleModel | null; test: TestDesign | null; ghosts?: { frames: PlaybackFrame[]; color: string; label: string; wheelbase?: number; model?: VehicleModel | null }[]; active?: boolean;
+  /** The car driven (Results, L5e: the first of the cars compared — the current design, or a snapshot when that's unticked). */
+  mainLabel?: string;
 }) {
   const tv = useTestView();
   // Round 10, L5d: with other cars on the course, the one in focus (or the middle of them all).
@@ -627,7 +629,7 @@ export function CourseViewport({ model, test, ghosts = [], active = true }: {
         {pathLine.length > 1 && <Line points={pathLine} color="#8a93a3" lineWidth={1.5} dashed dashSize={1500} gapSize={1000} />}
         {driven.map((p, i) => <Line key={i} points={p.pts} color={SEV[p.sev] ?? '#ffffff'} lineWidth={2.5} />)}
         <CarOnCourse model={model} poseNow={poseNow} drawn={drawnHeave} />
-        {ghosts.map((g) => <GhostCar key={g.label} frames={g.frames} model={g.model} points={points} segStart={segStart} />)}
+        {ghosts.map((g) => <GhostCar key={`${g.label}|${g.color}`} frames={g.frames} model={g.model} color={g.color} points={points} segStart={segStart} />)}
         {/* The ground just below the course's lowest point (it can't cut through the road), potholes included. */}
         {groundOn && <CourseGround center={extent.center} low={extent.low} span={extent.span} bg={bg} />}
         <FadeRoot viewKey={SLOT} />
@@ -637,7 +639,7 @@ export function CourseViewport({ model, test, ghosts = [], active = true }: {
       {ghosts.length > 0 && (
         // Compare: which car is which (each on its own run's clock, so apart where one is quicker).
         <div className="course-legend">
-          <span><i style={{ background: '#e6edf3' }} />Current design</span>
+          <span><i style={{ background: '#e6edf3' }} />{mainLabel === 'Current' ? 'Current design' : mainLabel}</span>
           {ghosts.map((g) => <span key={g.label} title="See-through, driven by its own run: ahead or behind where its times differ"><i style={{ background: g.color, opacity: 0.8 }} />{g.label}</span>)}
         </div>
       )}
@@ -668,8 +670,8 @@ export function CourseViewport({ model, test, ghosts = [], active = true }: {
           <span className="muted small-text" title="Which car chase and overhead go round">Focus</span>
           {['current', ...ghosts.map((g) => g.label), 'between'].map((f) => (
             <button key={f} className={`chip${focus === f ? ' on' : ''}`} disabled={tv.camera === 'free'}
-              title={f === 'current' ? 'The current design\u2019s car' : f === 'between' ? 'The middle of the cars, the camera drawn back to keep them all in view as they part (scroll still zooms)' : `${f}\u2019s car`}
-              onClick={() => setTestView({ focus: f })}>{f === 'current' ? 'Current' : f === 'between' ? 'Between' : f}</button>
+              title={f === 'current' ? (mainLabel === 'Current' ? 'The current design\u2019s car' : `${mainLabel}\u2019s car (drawn solid)`) : f === 'between' ? 'The middle of the cars, the camera drawn back to keep them all in view as they part (scroll still zooms)' : `${f}\u2019s car`}
+              onClick={() => setTestView({ focus: f })}>{f === 'current' ? mainLabel : f === 'between' ? 'Between' : f}</button>
           ))}
           </div>
         )}

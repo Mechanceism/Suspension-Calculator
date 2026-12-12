@@ -19,7 +19,7 @@ import { variableValue } from '../core/optimize/corner';
 import { BOUND_META, type VehicleProblem, type ActiveBound } from '../core/optimize/vehicle';
 import type { CornerId } from '../core/vehicle/vehicle';
 import { layoutOf, useApp, vehicleOptimizedPatch, mergedCorners, rootOf, pickDesign, OPT_DEFAULT_RANGE, POINT_KEYS, CORNER_NAMES, type Field, type RateUpdate, type AppState, type DamperKey, type DesignState, isVehScalar, type VehUpdateKey } from './store';
-import { useSnapshots } from './snapshots';
+import { useSnapshots, activeSnapshot } from './snapshots';
 import { isOneAxle } from '../core/suspension/doubleWishbone';
 import { buildVehicleProblem, runVehicleOptimizer, runTestJob, runRatesJob, designRoots, vehVarKey, vehUpdatesOf, vehRangeKeyOf, vehVarRangeKey, vehVarLabel, vehScalarKey } from './optimizer';
 import { keyDimOf } from '../core/optimize/keyDims';
@@ -681,7 +681,7 @@ export async function offerSplit(scope: Scope, active: TestDesign | null, mode: 
     if (!base) return;
     const tried: { state: DesignState; from: 'current' | 'snapshot'; score: number; time: number }[] = [];
     const snaps = useSnapshots.getState().list;
-    const snap = snaps.find((x) => x.id === useSnapshots.getState().activeId) ?? snaps[snaps.length - 1];
+    const snap = activeSnapshot() ?? snaps[snaps.length - 1];
     const starts: { from: 'current' | 'snapshot'; rear?: DesignState['corners'][CornerId] }[] = [{ from: 'current' }];
     if (snap) starts.push({ from: 'snapshot', rear: mergedCorners(snap.design)[rootOf('RL', snap.design.links)] });
     for (const st of starts) {

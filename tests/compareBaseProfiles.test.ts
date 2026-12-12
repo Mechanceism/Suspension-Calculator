@@ -2,16 +2,17 @@
 // not only with snapshots taken or imported.
 import { describe, it, expect, beforeEach } from 'vitest';
 import { useApp, pickDesign, defaultDesign } from '../src/app/store';
-import { useSnapshots, compareWithBase, compareWithProfile, snapshotOrigin, removeSnapshot, DEFAULT_CAR_ID } from '../src/app/snapshots';
+import { useSnapshots, compareWithBase, compareWithProfile, snapshotOrigin, removeSnapshot, setShown, comparedCars, DEFAULT_CAR_ID } from '../src/app/snapshots';
 import { CAR_PROFILES } from '../src/app/carProfiles';
-import { compareTests, designDifferences } from '../src/app/compare';
+import { compareTests, testSets, designDifferences } from '../src/app/compare';
 import { modelSnapshot, testsSnapshot, serializeProject, importProject } from '../src/app/project';
 import { TEST_PRESETS } from '../src/app/tests';
 
 const preset = (label: string, id: string) => ({ ...TEST_PRESETS.find((x) => x.label.startsWith(label))!.make(), id });
 
 describe('compare with the base vehicle and car profiles (L4l)', () => {
-  beforeEach(() => { useSnapshots.setState({ list: [], activeId: null }); });
+  beforeEach(() => { useSnapshots.setState({ list: [], shown: [], currentOn: true }); });
+  const rowsFrom = () => compareTests(testSets(comparedCars(), useApp.getState().tests)).map((r) => r.from.length);
 
   it('the base vehicle is the design as opened: edits and saves since do not change it', () => {
     const d = { ...defaultDesign(), tests: [preset('Balanced', 't1')] };
@@ -26,10 +27,10 @@ describe('compare with the base vehicle and car profiles (L4l)', () => {
     expect(sn.source).toBe('base');
     expect(sn.name).toBe('Base vehicle (Base car)');
     expect(sn.design.vehicle.mass.text).toBe(mass0);
-    expect(useSnapshots.getState().activeId).toBe(sn.id);
+    expect(useSnapshots.getState().shown).toEqual([sn.id]);
     expect(designDifferences(useApp.getState(), sn.design)).toEqual([{ path: 'vehicle › mass', a: '999', b: mass0 }]);
     // Its tests then: the same track, so one row run by both.
-    expect(compareTests(useApp.getState().tests, sn.design.tests).map((r) => r.from)).toEqual(['both']);
+    expect(rowsFrom()).toEqual([2]);
     expect(snapshotOrigin(sn)).toMatch(/^the car this started from/);
   });
 
@@ -52,14 +53,17 @@ describe('compare with the base vehicle and car profiles (L4l)', () => {
     expect(sn.source).toBe('profile');
     expect(sn.name).toBe(CAR_PROFILES[1]!.label);
     expect(sn.design.tests).toEqual([]);
-    expect(compareTests(useApp.getState().tests, sn.design.tests).map((r) => r.from)).toEqual(['A']);
+    // (It runs on the current tests: the same track, one row run by both.)
+    expect(rowsFrom()).toEqual([2]);
     expect(snapshotOrigin(sn)).toBe('car profile');
-    // Picking it again makes it the compared one rather than adding a copy.
+    // Picking it again ticks it again rather than adding a copy.
     compareWithProfile(CAR_PROFILES[0]!.id);
+    setShown(sn.id, false);
     expect(compareWithProfile(id)!.id).toBe(sn.id);
-    expect(useSnapshots.getState().activeId).toBe(sn.id);
+    expect(useSnapshots.getState().shown).toContain(sn.id);
     expect(useSnapshots.getState().list).toHaveLength(2);
     removeSnapshot(sn.id);
+    expect(useSnapshots.getState().shown).not.toContain(sn.id);
     expect(compareWithProfile('no-such')).toBeNull();
   });
 

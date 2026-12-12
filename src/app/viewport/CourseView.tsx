@@ -34,9 +34,14 @@ interface TestViewState {
   widthFactor: number;
   /** This view's own projection (the other views share the app's): perspective by default. */
   projection: 'perspective' | 'orthographic';
+  /**
+   * Round 10, L5d — with other cars on the course (Results): which one chase and overhead go round: `current` (the
+   * current design's), another car by its label, or `between` (the middle of them all, the camera drawn back to see them).
+   */
+  focus: string;
 }
 const load = (): Partial<TestViewState> => { try { return JSON.parse(localStorage.getItem('susp.testView') ?? '{}') as Partial<TestViewState>; } catch { return {}; } };
-export const useTestView = create<TestViewState>(() => ({ mode: 'static', camera: 'chase', follow: 'vehicle', widthFactor: 1.5, projection: 'perspective', ...load() }));
+export const useTestView = create<TestViewState>(() => ({ mode: 'static', camera: 'chase', follow: 'vehicle', widthFactor: 1.5, projection: 'perspective', focus: 'current', ...load() }));
 export function setTestView(patch: Partial<TestViewState>) {
   useTestView.setState(patch);
   try { localStorage.setItem('susp.testView', JSON.stringify(useTestView.getState())); } catch { /* private mode */ }
@@ -122,12 +127,25 @@ function Road({ points, segs, halfWidth }: { points: CoursePoint[]; segs: Return
   );
 }
 
-type Pose = {
+export type Pose = {
   pos: THREE.Vector3; heading: number; grade: number; bank: number;
   /** The body's heave over the road, mm (the car's own pose). */ heave?: number;
   /** Where to move the drawn car (scene, mm) so its body, drawn at its own heave, is where the run has it between frames. */ offset?: THREE.Vector3;
   /** The car's pitch in the world (rad, + nose down), and how far a following camera is turned with it. */ world?: number; tilt?: number;
 };
+/** Round 10, L5d: the focus asked for, if it is there (a car by its label, or between them), else the current car. */
+export const focusIn = (asked: string, others: string[]): string => (others.length && (asked === 'between' || others.includes(asked)) ? asked : 'current');
+/** The middle of several cars (the camera's pivot between them): their mean place, heading, grade, bank and pitch. */
+export function middleOfCars(on: Pose[]): Pose | null {
+  const n = on.length;
+  if (!n) return null;
+  const mean = (f: (p: Pose) => number) => on.reduce((a, p) => a + f(p), 0) / n;
+  return {
+    pos: on.reduce((a, p) => a.add(p.pos), new THREE.Vector3()).divideScalar(n),
+    heading: Math.atan2(mean((p) => Math.sin(p.heading)), mean((p) => Math.cos(p.heading))),
+    grade: mean((p) => p.grade), bank: mean((p) => p.bank), world: mean((p) => p.world ?? 0),
+  };
+}
 /** Place a car's group: on the road, turned with it, lifted by the heave since its posing frame. */
 function placeGroup(g: THREE.Group, at: Pose) {
   g.rotation.set(-at.grade, at.heading, -at.bank, 'YXZ');
@@ -241,8 +259,10 @@ let freeAt: number | null = null;
  * where it was left; on opening, the camera starts where the last view's was around the car, at the same
  * scale (cameraMemory.ts), and sweeps from there. The car and the camera read the same pose each frame.
  */
-function CourseCamera({ active, mode, follow, followPose, carPose, carDistance, trackAt, roadUnder, length, groundY, size, reach, resetKey }: {
+function CourseCamera({ active, mode, follow, focus, spread, followPose, carPose, carDistance, trackAt, roadUnder, length, groundY, size, reach, resetKey }: {
   active: boolean; mode: CourseCamera; follow: CourseFollow; followPose: () => Pose | null; carPose: () => Pose | null;
+  /** What is followed (a change sweeps the camera over), and how far apart the cars followed are (mm; 0: one car). */
+  focus: string; spread: () => number;
   /** The road's height (scene, mm) under a scene point near the car, or null off the course. */
   roadUnder: (at: THREE.Vector3) => number | null;
   carDistance: () => number; trackAt: (d: number) => Pose | null; length: number; groundY: number; size: number;
@@ -288,6 +308,26 @@ function CourseCamera({ active, mode, follow, followPose, carPose, carDistance, 
   // A sweep under way: from a view (in the pivot's frame) to this camera's own.
   // Its progress goes by frame time capped at 50 ms a frame, so a stalled frame slows it rather than jumping.
   const anim = useRef<{ from: View; dest: View; u: number } | null>(null);
+  // Following several cars (between): the camera drawn back by this factor so they all stay in view — over the scale
+  // the user left it at, which is what scrolling changes (eased, so it widens and closes smoothly as they part).
+  const fitK = useRef(1);
+  const fit = (delta: number) => {
+    const c = controls.current!;
+    const apart = spread();
+    if (!apart && fitK.current === 1) return;
+    const off = cam.position.clone().sub(c.target);
+    const o = cam as THREE.OrthographicCamera;
+    // The user's scale: the distance (or zoom) without the fit.
+    const base = ortho ? o.zoom * fitK.current : off.length() / fitK.current;
+    // What sees all of them, with a car's size to spare: the visible height (orthographic) or distance (45° view).
+    const span = apart + size * 1.2;
+    const want = apart ? Math.max(1, ortho ? base / (vh / span) : span / 2 / TAN_HALF_45 / Math.max(base, 1)) : 1;
+    const k = fitK.current + (want - fitK.current) * Math.min(1, delta / 0.4);
+    fitK.current = Math.abs(k - 1) < 1e-3 && !apart ? 1 : k;
+    if (ortho) { o.zoom = base / fitK.current; o.updateProjectionMatrix(); }
+    else cam.position.copy(c.target).add(off.setLength(base * fitK.current));
+    c.update();
+  };
   const opened = useRef(false);
   const lastMode = useRef(mode);
   const sweepTo = (dest: View) => {
@@ -323,7 +363,7 @@ function CourseCamera({ active, mode, follow, followPose, carPose, carDistance, 
     prev.current = pivot();
     const mem = recallView(key);
     sweepTo(mem ? { pos: mem.pos, target: mem.target, height: mem.height ?? view(mem.pos, mem.target).height } : home());
-  }, [mode, follow, active]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [mode, follow, focus, active]); // eslint-disable-line react-hooks/exhaustive-deps
   // The button clicked again: back to the default (free: back to the car).
   const firstReset = useRef(resetKey);
   useEffect(() => {
@@ -403,6 +443,7 @@ function CourseCamera({ active, mode, follow, followPose, carPose, carDistance, 
     if (a) {
       // Sweep: the target slides across, the camera orbits round it, the scale eases (log); the view fades in with it.
       a.u = Math.min(1, a.u + sweepStep(delta));
+      fitK.current = 1;
       show(between(world(p, a.from), world(p, a.dest), ease(a.u)) as View);
       fadeIn(SLOT, a.u);
       if (a.u >= 1) { anim.current = null; c.enabled = true; }
@@ -413,6 +454,7 @@ function CourseCamera({ active, mode, follow, followPose, carPose, carDistance, 
       cam.position.copy(toWorld(p, toLocal(pr, cam.position)));
       c.target.copy(toWorld(p, toLocal(pr, c.target)));
       c.update();
+      if (mode !== 'free') fit(delta);
     }
     // Never under the road (round 6: down a steep slope the camera, carried level behind the car, went into the hill
     // behind it and the road hid the car).
@@ -438,6 +480,9 @@ export function CourseViewport({ model, test, ghosts = [], active = true }: {
   model: VehicleModel | null; test: TestDesign | null; ghosts?: { frames: PlaybackFrame[]; color: string; label: string; wheelbase?: number; model?: VehicleModel | null }[]; active?: boolean;
 }) {
   const tv = useTestView();
+  // Round 10, L5d: with other cars on the course, the one in focus (or the middle of them all).
+  const focus = focusIn(tv.focus, ghosts.map((g) => g.label));
+  const ghostKey = ghosts.map((g) => g.label).join('|');
   // Only the frames (not the playback time: that is read each frame, so the view doesn't re-render per tick).
   const pbFrames = usePlayback((st) => st.frames), pbTest = usePlayback((st) => st.testId);
   const [resetKey, setResetKey] = useState(0);
@@ -468,15 +513,23 @@ export function CourseViewport({ model, test, ghosts = [], active = true }: {
   }, [points, segStart, frames]);
   const poseNow = useMemo(() => () => poseOf(false), [poseOf]);
   // The car's distance from the start now (m), and a point of the track's center line at a distance (the free pivot).
-  const carDistance = useMemo(() => () => {
-    if (!frames.length) return 0;
+  const distanceOf = useMemo(() => (fs: PlaybackFrame[], wheelbase: number) => {
+    if (!fs.length) return 0;
     const t = usePlayback.getState().t;
-    let lo = 0, hi = frames.length - 1;
-    while (lo < hi) { const m = (lo + hi + 1) >> 1; if (frames[m]!.t <= t) lo = m; else hi = m - 1; }
-    const f = frames[lo]!;
+    let lo = 0, hi = fs.length - 1;
+    while (lo < hi) { const m = (lo + hi + 1) >> 1; if (fs[m]!.t <= t) lo = m; else hi = m - 1; }
+    const f = fs[lo]!;
     // (The middle of the car, as chase / overhead follow: half a wheelbase behind the front axle.)
-    return Math.max(0, (segStart[f.segment] ?? 0) + f.s - (model?.wheelbase ?? 1550) / 2000);
-  }, [frames, segStart, model?.wheelbase]);
+    return Math.max(0, (segStart[f.segment] ?? 0) + f.s - wheelbase / 2000);
+  }, [segStart]);
+  // (Of the car in focus — L5d: or the middle of them all.)
+  const carDistance = useMemo(() => () => {
+    const own = distanceOf(frames, model?.wheelbase ?? 1550);
+    if (focus === 'current' || !ghosts.length) return own;
+    const ds = ghosts.map((g) => distanceOf(g.frames, g.wheelbase ?? model?.wheelbase ?? 1550));
+    if (focus === 'between') return [own, ...ds].reduce((a, b) => a + b, 0) / (ds.length + 1);
+    return ds[ghosts.findIndex((g) => g.label === focus)] ?? own;
+  }, [frames, distanceOf, model?.wheelbase, focus, ghostKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const length = points.length ? points[points.length - 1]!.total : 0;
   // The road's height under a scene point: the course's point nearest it (top view) within 80 m of the car.
   const roadUnder = useMemo(() => (at: THREE.Vector3): number | null => {
@@ -500,12 +553,32 @@ export function CourseViewport({ model, test, ghosts = [], active = true }: {
   // Chase / overhead go round the middle of the car (half a wheelbase behind the front axle, which the frames
   // place; in the car's own frame the front axle is at z = 0, the rear at −wheelbase), not its front axle.
   const halfBase = (model?.wheelbase ?? 1550) / 2;
-  const followPose = useMemo(() => () => {
-    const p = poseOf(tv.follow === 'track');
-    // Following the car: up and down with its body too (over a jump it leaves the road).
-    const back = new THREE.Vector3(0, p.heave ?? 0, -halfBase).applyEuler(new THREE.Euler(-p.grade, p.heading, -p.bank, 'YXZ'));
+  // Following a car: up and down with its body too (over a jump it leaves the road).
+  const middleOf = (p: Pose, half: number): Pose => {
+    const back = new THREE.Vector3(0, p.heave ?? 0, -half).applyEuler(new THREE.Euler(-p.grade, p.heading, -p.bank, 'YXZ'));
     return { ...p, pos: p.pos.clone().add(back) };
-  }, [poseOf, tv.follow, halfBase]);
+  };
+  // (Read each frame by the camera: the ghosts' list is new every render, so these are too.)
+  const others = ghosts.map((g) => ({ frames: g.frames, half: (g.wheelbase ?? model?.wheelbase ?? 1550) / 2 }));
+  /** Each car's middle now: the current design's first, then the others (null: not on the course). */
+  const carsNow = useMemo(() => (onCenter: boolean): (Pose | null)[] => {
+    const t = usePlayback.getState().t;
+    return [middleOf(poseOf(onCenter), halfBase), ...others.map((g) => { const p = poseAt(points, segStart, g.frames, t, onCenter); return p ? middleOf(p, g.half) : null; })];
+  }, [poseOf, halfBase, others, points, segStart]); // eslint-disable-line react-hooks/exhaustive-deps
+  const followPose = useMemo(() => () => {
+    const cars = carsNow(tv.follow === 'track');
+    if (focus === 'current') return cars[0]!;
+    if (focus !== 'between') return cars[1 + ghosts.findIndex((g) => g.label === focus)] ?? cars[0]!;
+    return middleOfCars(cars.filter((p): p is Pose => !!p)) ?? cars[0]!;
+  }, [carsNow, tv.follow, focus, ghostKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  /** Between: how far apart the cars are (mm, the farthest two); else 0. */
+  const spread = useMemo(() => () => {
+    if (focus !== 'between') return 0;
+    const on = carsNow(true).filter((p): p is Pose => !!p);
+    let far = 0;
+    for (let i = 0; i < on.length; i++) for (let j = i + 1; j < on.length; j++) far = Math.max(far, on[i]!.pos.distanceTo(on[j]!.pos));
+    return far;
+  }, [carsNow, focus]);
   // The track's middle and size, and the ground just below its lowest point.
   const extent = useMemo(() => {
     if (!points.length) return { center: new THREE.Vector3(), span: 20000, low: 0 };
@@ -558,7 +631,7 @@ export function CourseViewport({ model, test, ghosts = [], active = true }: {
         {/* The ground just below the course's lowest point (it can't cut through the road), potholes included. */}
         {groundOn && <CourseGround center={extent.center} low={extent.low} span={extent.span} bg={bg} />}
         <FadeRoot viewKey={SLOT} />
-        <CourseCamera active={active} mode={tv.camera} follow={tv.follow} followPose={followPose} carPose={poseNow} carDistance={carDistance} trackAt={trackAt} roadUnder={roadUnder} length={length} groundY={model?.groundY ?? 0} size={size} reach={reach} resetKey={resetKey} />
+        <CourseCamera active={active} mode={tv.camera} follow={tv.follow} focus={focus} spread={spread} followPose={followPose} carPose={poseNow} carDistance={carDistance} trackAt={trackAt} roadUnder={roadUnder} length={length} groundY={model?.groundY ?? 0} size={size} reach={reach} resetKey={resetKey} />
       </Canvas>
       <GripKey model={model} />
       {ghosts.length > 0 && (
@@ -589,6 +662,17 @@ export function CourseViewport({ model, test, ghosts = [], active = true }: {
             onClick={() => setTestView({ follow: f })}>{f === 'vehicle' ? 'Vehicle' : 'Track'}</button>
         ))}
         </div>
+        {ghosts.length > 0 && (
+          // Round 10, L5d: which car chase and overhead go round, or the middle of them (drawn back to see them all).
+          <div className="cam-row">
+          <span className="muted small-text" title="Which car chase and overhead go round">Focus</span>
+          {['current', ...ghosts.map((g) => g.label), 'between'].map((f) => (
+            <button key={f} className={`chip${focus === f ? ' on' : ''}`} disabled={tv.camera === 'free'}
+              title={f === 'current' ? 'The current design\u2019s car' : f === 'between' ? 'The middle of the cars, the camera drawn back to keep them all in view as they part (scroll still zooms)' : `${f}\u2019s car`}
+              onClick={() => setTestView({ focus: f })}>{f === 'current' ? 'Current' : f === 'between' ? 'Between' : f}</button>
+          ))}
+          </div>
+        )}
         <div className="cam-row">
         <span className="muted small-text" title="Road width where a segment has no track width of its own">Road</span>
         <select value={tv.widthFactor} onChange={(e) => setTestView({ widthFactor: Number(e.target.value) })} title="Road width: a share of the car's overall width (a segment's own track width wins)">

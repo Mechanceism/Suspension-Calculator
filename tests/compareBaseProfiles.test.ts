@@ -30,7 +30,7 @@ describe('compare with the base vehicle and car profiles (L4l)', () => {
     expect(designDifferences(useApp.getState(), sn.design)).toEqual([{ path: 'vehicle › mass', a: '999', b: mass0 }]);
     // Its tests then: the same track, so one row run by both.
     expect(compareTests(useApp.getState().tests, sn.design.tests).map((r) => r.from)).toEqual(['both']);
-    expect(snapshotOrigin(sn)).toMatch(/^as opened/);
+    expect(snapshotOrigin(sn)).toMatch(/^the car this started from/);
   });
 
   it('adding the base again replaces the earlier entry; opening another design makes that the base', () => {
@@ -90,12 +90,36 @@ describe('compare with the base vehicle and car profiles (L4l)', () => {
     expect(again.base.vehicle.fields.mass.text).toBe(d.vehicle.mass.text);
   });
 
-  it('no base is written while the car is unchanged; older files have none (their own model is the base)', () => {
+  it('no base is written while the car is unchanged; older files have none', () => {
     const d = defaultDesign();
     const file = JSON.parse(JSON.stringify(serializeProject(d, 'x', { tests: true, base: { design: d, at: 'then' } })));
     expect(file.base).toBeUndefined();
     const old = { ...file, formatVersion: 58 };
     expect(importProject(old).base).toBeUndefined();
+  });
+
+  // The user's case (L4n): "if i load the save first and click compare from base they are the same vehicle". Their
+  // optimized car was saved before files kept a base: on a fresh page, opening it keeps the page's starting car as the
+  // base (as importing it for comparison shows them different), with the opened file's tests.
+  it('opening a file without a saved base keeps the base the page started with (File → Import)', async () => {
+    const start = defaultDesign();
+    useApp.getState().applyDesign(start, null, modelSnapshot(start), testsSnapshot(start)); // the fresh page
+    const optimized = { ...defaultDesign(), vehicle: { ...start.vehicle, mass: { text: '412', value: 412 } }, tests: [preset('Balanced', 't1')] };
+    const file = { ...JSON.parse(JSON.stringify(serializeProject(optimized, 'Base 10076 to 327', { tests: true }))), formatVersion: 58 };
+    expect(file.base).toBeUndefined();
+    const { importParts } = await import('../src/app/fileActions');
+    await importParts(new File([JSON.stringify(file)], 'Base 10076 to 327.susp.json'), 'all');
+    expect(useApp.getState().vehicle.mass.text).toBe('412');
+    const sn = compareWithBase()!;
+    expect(sn.design.vehicle.mass.text).toBe(start.vehicle.mass.text);
+    expect(designDifferences(useApp.getState(), sn.design)).toEqual([{ path: 'vehicle › mass', a: '412', b: start.vehicle.mass.text }]);
+    expect(sn.design.tests.map((t) => t.id)).toEqual(['t1']);
+    // Saved now, the file carries that base, so it's kept from here on.
+    const saved = JSON.parse(JSON.stringify(serializeProject(pickDesign(useApp.getState()), 'x', { tests: true, base: useApp.getState().opened })));
+    expect(saved.base.vehicle.fields.mass.text).toBe(start.vehicle.mass.text);
+    // A new car (File → New) is its own base.
+    useApp.getState().applyDesign(optimized, null, null);
+    expect(compareWithBase()!.design.vehicle.mass.text).toBe('412');
   });
 
   it("the default car is the app's starting car, on the current tests", () => {

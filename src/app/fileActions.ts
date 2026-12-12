@@ -102,7 +102,7 @@ export function openLayout(name: string, dirty: boolean | { model: boolean; test
   if (!entry) { s.notify(`“${name}” is no longer in Recents.`, 'error'); return; }
   try {
     const r = importProject(entry.data);
-    s.applyDesign(r.design, name, modelSnapshot(r.design), testsSnapshot(r.design), r.base);
+    s.applyDesign(r.design, name, modelSnapshot(r.design), testsSnapshot(r.design), r.base ?? 'keep');
     resetHistory();
     touchLayout(name);
     s.notify(r.warnings.length ? `Opened “${name}” with notes:\n${r.warnings.join('\n')}` : `Opened “${name}”.`, r.warnings.length ? 'warn' : 'info');
@@ -166,7 +166,7 @@ export async function importParts(file: File, part: Part, add = false): Promise<
     const keepTests = part === 'model';
     const design = keepTests ? { ...r.design, tests: s.tests } : r.design;
     // Imported parts count as unsaved in this browser until saved; kept tests keep their saved state.
-    s.applyDesign(design, r.name, null, keepTests ? s.savedTests : null, r.base && { ...r.base, design: { ...r.base.design, tests: design.tests } });
+    s.applyDesign(design, r.name, null, keepTests ? s.savedTests : null, r.base ? { ...r.base, design: { ...r.base.design, tests: design.tests } } : 'keep');
     resetHistory();
     s.notify(
       r.warnings.length ? `Imported “${r.name}” (${keepTests ? 'model only' : 'model and tests'}) with notes:\n${r.warnings.join('\n')}` : `Imported “${r.name}” (${keepTests ? 'model only, current tests kept' : 'model and tests'}). Save to add it to Recents.`,

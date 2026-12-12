@@ -123,7 +123,7 @@ export function snapshotOrigin(sn: Snapshot): string {
   switch (sn.source) {
     case 'taken': return `taken${t}`;
     case 'imported': return `imported${t}`;
-    case 'base': return `as opened${t}`;
+    case 'base': return `the car this started from${t}`;
     case 'profile': return sn.profileId === DEFAULT_CAR_ID ? "the app's starting car" : 'car profile';
   }
 }

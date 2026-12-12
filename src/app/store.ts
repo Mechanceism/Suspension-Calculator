@@ -626,8 +626,8 @@ export interface AppState extends DesignState {
   savedSnapshot: string | null;
   savedTests: string | null;
   /**
-   * Round 10, L4l: the design as it was opened, started or imported (File) — the Results tab's "Base vehicle". A
-   * save doesn't change it (an optimized car saved over its file still compares with how it was opened).
+   * Round 10, L4l: the car this work started from — the Results tab's "Base vehicle": the page's starting car, a new
+   * one (File → New), or a file's saved base; opening a file without one keeps it (L4n). A save doesn't change it.
    */
   opened: { design: DesignState; name: string | null; at: string } | null;
   /** A short message; `action` adds a button to it (e.g. "Add steering back"). */
@@ -723,7 +723,11 @@ export interface AppState extends DesignState {
 
   /** Replace the whole design (File → New / Open / Import). */
   /** `base`: the base vehicle saved in the file (format 59); without one the design itself is the base. */
-  applyDesign(design: DesignState, fileName: string | null, savedModel: string | null, savedTests?: string | null, base?: { design: DesignState; at: string }): void;
+  /**
+   * Put a design in place. `base` (Results' Base vehicle): the file's own (its car before it was changed); 'keep' — a
+   * file without one — keeps the session's base (the car it started from); none — a new car — is its own base.
+   */
+  applyDesign(design: DesignState, fileName: string | null, savedModel: string | null, savedTests?: string | null, base?: { design: DesignState; at: string } | 'keep'): void;
   /** Mark parts saved (undefined = leave that part as it is). */
   markSaved(fileName: string | null, model?: string, tests?: string): void;
   notify(text: string, kind?: 'info' | 'warn' | 'error', action?: NoticeAction): void;
@@ -1916,7 +1920,9 @@ export const useApp = create<AppState>((set, get) => ({
   },
   applyDesign: (design, fileName, savedModel, savedTests = null, base) => set({
     ...design, ...design.corners[rootOf(design.activeCorner, design.links)], fileName, savedSnapshot: savedModel, savedTests, tireSizeError: null,
-    opened: base ? { design: base.design, name: fileName, at: base.at } : { design, name: fileName, at: new Date().toISOString() },
+    // A kept base takes the opened design's tests (it's compared as a car; the tests are the work's).
+    opened: base === 'keep' ? (get().opened ? { ...get().opened!, design: { ...get().opened!.design, tests: design.tests } } : { design, name: fileName, at: new Date().toISOString() })
+      : base ? { design: base.design, name: fileName, at: base.at } : { design, name: fileName, at: new Date().toISOString() },
     travel: 0, rack: 0, loadFactor: 1, mode: 'kinematic', playing: false, playingSteer: false, steerRemoved: [],
     selection: null, measure: [], measureMode: false,
   }),

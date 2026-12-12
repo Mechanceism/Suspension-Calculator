@@ -81,7 +81,7 @@ export function CompareSidebar() {
         </div>
         <div className="jm-row">
           <button className="wide-btn" disabled={!opened} onClick={() => compareWithBase()}
-            title={`The car this project started from${opened?.name ? ` (“${opened.name}”)` : ''}: as first opened, started or imported — saved in the project file, so saving, reloading and opening it again keep it. Files saved before this have none: their own model is the base (for one started from the app's default car, pick Default car under Car profile).`}>Base vehicle</button>
+            title={`The car this work started from${opened?.name ? ` (“${opened.name}”)` : ''}: the car the page started with or a new one (File → New), or a file's own saved base — saved in the project file, so saving, reloading and opening it again keep it. Opening a file that has none (saved before this) keeps the base you had, so an optimized car opened on a fresh page compares with the car you started with.`}>Base vehicle</button>
           <select className="wide-btn" value="" onChange={(e) => { if (e.target.value) compareWithProfile(e.target.value); }} title="A car profile (as File → New from car profile makes it), run on the current tests">
             <option value="" disabled>Car profile…</option>
             <option value={DEFAULT_CAR_ID}>Default car (the app's starting car)</option>

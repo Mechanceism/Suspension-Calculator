@@ -51,7 +51,7 @@ Read this first when picking the work up again; the details of each item are in 
 
 | # | Item | Status |
 |---|---|---|
-| M1 | **Estimated ranges marked ≈** (note 4). `SOURCED` (core/vehicle/character.ts) lists per kind the rows whose default range rests on a source (docs/CHARACTER_SOURCES.md, *Used for*); `isEstimate` = not sourced and still the default (an edited range is the user's). Results → Setup character: an estimated band hatched, ≈ in its hover line and before its *within* dot, ≈ after a row's name when all its ranges are estimates (toe, camber gain, ride height), an ≈ column in the range editor; the hints say what ≈ means. 4 tests. | ✅ |
+| M1 | **Estimated ranges marked ≈** (note 4). `SOURCED` (core/vehicle/character.ts) lists per kind the rows whose default range rests on a source (docs/CHARACTER_SOURCES.md, *Used for*); `isEstimate` = not sourced and still the default (an edited range is the user's). Results → Setup character: an estimated band hatched, ≈ in its hover line and before its *within* dot, ≈ after a row's name when all its ranges are estimates (toe, camber gain, ride height), an ≈ column in the range editor; the hints say what ≈ means. 4 tests. | ✅ 18f85b1 |
 | M2 | **No flash leaving Results** (note 1). In Results the 3D view sits inside one wrapper per ticked car (EachCar, L5e), elsewhere none: when that depth changes React rebuilds the view and its 3D context (blank until it's up), then the fade plays. Planned: the main car's view at a fixed place, the other cars' models worked out beside it and handed over through a small store (not App state). | next |
 | M3 | Ride frame (note 3): to decide. | — |
 | M4 | Breaking and the driver (note 2): to confirm. | — |

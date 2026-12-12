@@ -13,7 +13,7 @@ import { create } from 'zustand';
 import { parseValue, type Quantity } from '../../core/units/units';
 import { CORNER_IDS, type CornerId } from '../../core/vehicle/vehicle';
 import { segmentLongG, segmentLatG, segmentDuration, type PathKind } from '../../core/tests/segments';
-import type { TestRun, StateResult } from '../../core/tests/run';
+import type { TestRun, StateResult, PlaybackFrame } from '../../core/tests/run';
 import { CHECK_IDS, CHECK_META, PROFILES, cloneProfile, effectiveChecks, rulesSummary, type CheckProfile, type CheckId, type Severity, type BuiltinProfile, type Finding } from '../../core/tests/checks';
 import { useApp, BRAKE_MORE_META, type Field, type AppState } from '../store';
 import { SEGMENT_PRESETS, TEST_PRESETS, newSegment, newTestId, planOption, plannedSpeeds, driverSpeedOf, topSpeedOf, segmentSpec, transitionGrades, isOff, OFF, styleOf, STYLE_LABEL, type TestDesign, type TestSegment } from '../tests';
@@ -31,6 +31,7 @@ import { Section, fmt, FieldRows } from './FieldRows';
 import { fromDisplay, localNow, toDisplay, useDisplay } from '../units';
 import { openOptimizeSettings } from '../optimizeMenuStore';
 import { useLoop, optimizeTests, exploreRanges, acceptExploration, acceptSplit, setMaxWiden, isUnfixable, WIDEN_CHOICES, widenLabel, tuneSpringsDampers, setRateSettings, rateVars, setSizeBrakes, sizeBrakesFrom, testsInScope } from '../testOptimize';
+import type { RoundProgress } from '../testOptimize';
 import { SensitivityReport } from './SearchTools';
 import { EstimatedNote } from './SetupWizard';
 import { VEHICLE_GOAL_KINDS, VEHICLE_GOAL_META } from '../../core/optimize/vehicle';
@@ -139,19 +140,47 @@ export interface RunAsk {
    * design so far); default the app's. Its results are stored against that design.
    */
   state?: AppState;
+  /**
+   * How far the run has got, 0–1 (round 10, L4b: the optimize loop's round progress): the newest frame's time ÷ the
+   * test's last driven time; with several tests, their mean. Not called when there's nothing to measure by.
+   */
+  onProgress?: (part: number) => void;
+}
+
+/** The test's last driven time (s): its lap time, else its last frame's; undefined before it has run. */
+function lastDuration(test: TestDesign): number | undefined {
+  const r = useRun.getState().results[test.id]?.result;
+  const frames = r?.ride?.frames ?? r?.frames;
+  const t = r?.time ?? frames?.[frames.length - 1]?.t;
+  return t && t > 0 ? t : undefined;
+}
+
+/** The run's frame stream (playback and / or progress); undefined when neither wants it (no stream then). */
+export function frameStream(live: ((from: number, frames: PlaybackFrame[]) => void) | undefined, test: TestDesign, report?: (part: number) => void) {
+  const total = report ? lastDuration(test) : undefined;
+  if (!live && !total) return undefined;
+  // (A ladder rewind starts a segment again: the bar doesn't go back.)
+  let part = 0;
+  return (from: number, frames: PlaybackFrame[]) => {
+    live?.(from, frames);
+    const t = frames[frames.length - 1]?.t;
+    if (!total || t === undefined) return;
+    const next = Math.min(1, t / total);
+    if (next > part) { part = next; report!(part); }
+  };
 }
 
 /**
  * Run a test in the worker (also used by the optimize loop). With `frames`, the run also works out the playback
  * frames, so Play replays it; over time they stream into the playback as they're worked out (L4).
  */
-export function startTestRun(test: TestDesign, { frames = false, state }: RunAsk = {}) {
+export function startTestRun(test: TestDesign, { frames = false, state, onProgress }: RunAsk = {}) {
   const run = useRun.getState();
   run.cancel?.();
   const s = state ?? useApp.getState();
   const { problem } = buildVehicleProblem(s);
   const live = frames && !state ? liveFramesFor(test) : undefined;
-  const job = runTestJob(problem, test.segments.map((sg) => segmentSpec(sg, test)), runOptionsOf(test, frames), live);
+  const job = runTestJob(problem, test.segments.map((sg) => segmentSpec(sg, test)), runOptionsOf(test, frames), frameStream(live, test, onProgress));
   const from = designRef(s);
   useRun.setState({ running: true, testId: test.id, runningIds: [test.id], error: null, cancel: job.cancel });
   return job.done
@@ -172,8 +201,10 @@ export function startTestRun(test: TestDesign, { frames = false, state }: RunAsk
  * Run several tests at once, each in its own worker (up to one per spare core); the results land in the
  * Tests panel as they finish. Answers in the tests' order (null = failed or stopped).
  */
-export async function runTestsTogether(tests: TestDesign[], { frames = false, state }: RunAsk = {}): Promise<(TestRun | null)[]> {
-  if (tests.length === 1) return [await startTestRun(tests[0]!, { frames, ...(state ? { state } : {}) })];
+export async function runTestsTogether(tests: TestDesign[], { frames = false, state, onProgress }: RunAsk = {}): Promise<(TestRun | null)[]> {
+  if (tests.length === 1) return [await startTestRun(tests[0]!, { frames, ...(state ? { state } : {}), ...(onProgress ? { onProgress } : {}) })];
+  const parts = tests.map(() => 0);
+  const partOf = (i: number) => onProgress && ((p: number) => { parts[i] = p; onProgress(parts.reduce((a, b) => a + b, 0) / parts.length); });
   useRun.getState().cancel?.();
   const s = state ?? useApp.getState();
   const { problem } = buildVehicleProblem(s);
@@ -184,7 +215,7 @@ export async function runTestsTogether(tests: TestDesign[], { frames = false, st
   const out = await runLimited(tests, POOL_SIZE, async (test) => {
     // (Only the test the playback shows streams into it.)
     const live = frames && !state ? liveFramesFor(test) : undefined;
-    const job = runTestJob(problem, test.segments.map((sg) => segmentSpec(sg, test)), runOptionsOf(test, frames), live);
+    const job = runTestJob(problem, test.segments.map((sg) => segmentSpec(sg, test)), runOptionsOf(test, frames), frameStream(live, test, partOf(tests.indexOf(test))));
     useRun.setState((r) => ({ runningIds: [...r.runningIds, test.id] }));
     // Stopping ends the wait too (a terminated worker never answers).
     let stop = () => {};
@@ -194,6 +225,7 @@ export async function runTestsTogether(tests: TestDesign[], { frames = false, st
       const result = await Promise.race([job.done, cancelled]);
       if (result) useRun.setState((r) => ({ results: { ...r.results, [test.id]: { result, from, test, ranAt: new Date().toISOString() } } }));
       if (live) endLive(test, result ? result.ride?.frames ?? result.frames : null);
+      if (result) partOf(tests.indexOf(test))?.(1);
       return result;
     } catch (e) {
       if (!isCancelled(e)) useRun.setState({ error: e instanceof Error ? e.message : String(e) });
@@ -1162,6 +1194,7 @@ function OptimizeSection({ test }: { test: TestDesign }) {
           <button className="chip" onClick={() => loop.cancel?.()} title="Stop (rate tuning keeps the best found so far)">■ Stop</button>
         </div>
       )}
+      {loop.running && loop.roundProgress && <RoundBar progress={loop.roundProgress} />}
       {(loop.mode === 'pass' || loop.mode === 'improve') && loop.trace.length > 0 && <ScoreGraph points={loop.trace} {...(loop.running ? { now: elapsed } : {})} />}
       {loop.log.length > 0 && <ol className="loop-log">{loop.log.map((l, i) => <li key={i} className="small-text"><Local text={l} /></li>)}</ol>}
       {loop.outcome === 'passed' && <p className="small-text ok-text">✓ Passes now. Each applied round can be undone (Ctrl+Z).</p>}
@@ -1350,6 +1383,19 @@ function RateTuning({ test, busy }: { test: TestDesign; busy: boolean }) {
       )}
       {rideOff && <p className="hint">Turn on Ride over time for this test to tune on it.</p>}
     </details>
+  );
+}
+
+/** Round 10, L4b: how far the optimize loop's round has got (the points' optimizer, then each step driven). */
+export function RoundBar({ progress }: { progress: RoundProgress }) {
+  const pct = Math.round(Math.min(1, Math.max(0, progress.part)) * 100);
+  return (
+    <div className="round-bar" title="This round: the points' optimizer, then each step driven through the tests">
+      <div className="round-bar-track" role="progressbar" aria-label="Round progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct}>
+        <i style={{ width: `${pct}%` }} />
+      </div>
+      <span className="small-text muted">{progress.label}</span>
+    </div>
   );
 }
 

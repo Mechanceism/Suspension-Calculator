@@ -94,6 +94,8 @@ interface LoopState {
   scope: Scope;
   /** Maximum range widening (× the user's ranges; 0 = no limit). */
   maxWiden: number;
+  /** Round 10, L4h: the smallest share of a round's move driven (the steps go 1, ½, ¼… down to it). */
+  minStep: number;
   /** Widening in use this round. */
   widen: number;
   round: number;
@@ -129,8 +131,11 @@ const loadWiden = (): number => {
 const loadRates = (): RateSettings => {
   try { return { ...DEFAULT_RATES, ...(JSON.parse(localStorage.getItem('susp.rates') ?? '{}') as Partial<RateSettings>) }; } catch { return { ...DEFAULT_RATES }; }
 };
+const loadMinStep = (): number => {
+  try { const v = Number(localStorage.getItem('susp.minStep')); return MIN_STEP_CHOICES.includes(v) ? v : 0.25; } catch { return 0.25; }
+};
 export const useLoop = create<LoopState>(() => ({
-  running: false, mode: null, scope: 'test', maxWiden: loadWiden(), widen: 1, round: 0, log: [], outcome: null, explanation: [], exploration: null, cancel: null,
+  running: false, mode: null, scope: 'test', maxWiden: loadWiden(), minStep: loadMinStep(), widen: 1, round: 0, log: [], outcome: null, explanation: [], exploration: null, cancel: null,
   rates: loadRates(), rateProgress: null, trace: [], startedAt: 0, roundProgress: null, limitAsk: null, limitAskLater: false,
   sizeBrakes: (() => { try { return localStorage.getItem('susp.sizeBrakes') === '1'; } catch { return false; } })(), askDisc: [],
 }));
@@ -161,6 +166,20 @@ export function setRateSettings(patch: Partial<RateSettings>) {
 export function setMaxWiden(v: number) {
   useLoop.setState({ maxWiden: v });
   try { localStorage.setItem('susp.maxWiden', String(v)); } catch { /* private mode */ }
+}
+/** Round 10, L4h: the smallest step choices (the share of the round's move). */
+export const MIN_STEP_CHOICES = [0.5, 0.25, 0.125, 0.0625];
+export function setMinStep(v: number) {
+  useLoop.setState({ minStep: v });
+  try { localStorage.setItem('susp.minStep', String(v)); } catch { /* private mode */ }
+}
+/** A step's share as written: full, ½, ¼, ⅛, 1/16. */
+export const stepLabel = (f: number) => (f === 1 ? 'full' : f === 0.5 ? '½' : f === 0.25 ? '¼' : f === 0.125 ? '⅛' : `1/${Math.round(1 / f)}`);
+/** The steps a round drives: the full move, then halving down to the smallest (at least the full and ½). */
+export function roundSteps(minStep: number): number[] {
+  const out = [1];
+  while (out[out.length - 1]! / 2 >= Math.min(0.5, minStep) - 1e-9) out.push(out[out.length - 1]! / 2);
+  return out;
 }
 export const widenLabel = (v: number) => (v === 0 ? 'No limit' : v === 1 ? 'My ranges only' : `Up to ×${v}`);
 
@@ -589,6 +608,7 @@ const MAX_ROUNDS = 40;
  * Last the smallest: a design ends up as it was tried last least often.
  */
 export const ROUND_STEPS = [1, 0.5, 0.25];
+// (Round 10, L4h: the default; the user picks the smallest — roundSteps(useLoop.minStep).)
 
 /**
  * Optimize, then — when the rear copies the front's design — try separating them (offerSplit) and offer it if
@@ -796,15 +816,16 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
         const kept = resultsOf(ids);
         let best: { f: number; set: SetRun; results: ReturnType<typeof resultsOf> } | null = null;
         const tried: string[] = [];
-        for (const [i, f] of ROUND_STEPS.entries()) {
+        const STEPS = roundSteps(useLoop.getState().minStep);
+        for (const [i, f] of STEPS.entries()) {
           const s0 = useApp.getState();
-          const label = `Driving the ${f === 1 ? 'full' : f === 0.5 ? '½' : '¼'} step (${i + 1} of ${ROUND_STEPS.length})`;
-          const at_ = (part: number) => roundPart(optShare, { step: i, of: ROUND_STEPS.length, part });
+          const label = `Driving the ${stepLabel(f)} step (${i + 1} of ${STEPS.length})`;
+          const at_ = (part: number) => roundPart(optShare, { step: i, of: STEPS.length, part });
           show(at_(0), `${label}…`);
           const next = await runSet(tests, mode, isStopped, { ...s0, ...vehicleOptimizedPatch(s0, at(f)) }, (part) => show(at_(part), `${label} · ${Math.round(part * 100)} %`));
           if (!next) { useLoop.setState({ outcome: 'stopped' }); return; }
           trace(next.score, false);
-          tried.push(`${f === 1 ? 'full' : f === 0.5 ? '½' : '¼'} ${next.score.toFixed(2)}${next.runs.some((r) => r.run.time) ? ` (${next.runs.filter((r) => r.run.time).map((r) => `${r.run.time!.toFixed(2)} s`).join(' + ')})` : ''}`);
+          tried.push(`${stepLabel(f)} ${next.score.toFixed(2)}${next.runs.some((r) => r.run.time) ? ` (${next.runs.filter((r) => r.run.time).map((r) => `${r.run.time!.toFixed(2)} s`).join(' + ')})` : ''}`);
           if (!best || next.score < best.set.score) best = { f, set: next, results: resultsOf(ids) };
         }
         // (The next round's bar: the optimizer's share as measured.)
@@ -826,7 +847,7 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
           trace(best.set.score, true);
           if (k > 1) growRanges(at(best.f).map((u) => ({ key: vehRangeKeyOf(u), value: u.value })));
           gain = set.score > 0 ? (set.score - best.set.score) / set.score : 0;
-          const step = best.f === 1 ? 'the full step' : best.f === 0.5 ? 'half the step' : 'a quarter of the step';
+          const step = best.f === 1 ? 'the full step' : best.f === 0.5 ? 'half the step' : best.f === 0.25 ? 'a quarter of the step' : best.f === 0.125 ? 'an eighth of the step' : `${stepLabel(best.f)} of the step`;
           log(`Round ${round}: ${describe(best.set)} · score ${set.score.toFixed(2)} → ${best.set.score.toFixed(2)} (${(gain * 100).toFixed(1)}% better) with ${step} · largest move ${(moved * best.f).toFixed(1)} mm (${steps})`);
           set = best.set;
           await sizeAndRerun();

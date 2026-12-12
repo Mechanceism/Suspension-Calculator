@@ -30,7 +30,7 @@ import { ScoreGraph } from './ScoreGraph';
 import { Section, fmt, FieldRows } from './FieldRows';
 import { fromDisplay, localNow, toDisplay, useDisplay } from '../units';
 import { openOptimizeSettings } from '../optimizeMenuStore';
-import { useLoop, optimizeTests, exploreRanges, acceptExploration, acceptSplit, setMaxWiden, isUnfixable, WIDEN_CHOICES, widenLabel, MIN_STEP_CHOICES, setMinStep, stepLabel, tuneSpringsDampers, setRateSettings, rateVars, setSizeBrakes, sizeBrakesFrom, testsInScope, answerLimitAsk } from '../testOptimize';
+import { useLoop, optimizeTests, exploreRanges, acceptExploration, acceptSplit, setMaxWiden, isUnfixable, WIDEN_CHOICES, widenLabel, MIN_STEP_CHOICES, setMinStep, stepLabel, DRIVE_TRIES_CHOICES, setDriveTries, tuneSpringsDampers, setRateSettings, rateVars, setSizeBrakes, sizeBrakesFrom, testsInScope, answerLimitAsk } from '../testOptimize';
 import type { RoundProgress, LimitAsk } from '../testOptimize';
 import { SensitivityReport } from './SearchTools';
 import { EstimatedNote } from './SetupWizard';
@@ -254,6 +254,46 @@ export async function runTestsTogether(tests: TestDesign[], { frames = false, st
   return out.map((r) => r ?? null);
 }
 
+/**
+ * Round 10, L4i: drive several designs on the tests at once (the optimize loop's driving search): each design ×
+ * test is a job over the worker pool. Nothing is stored (the results shown stay the kept design's). The first
+ * design's run of the shown test streams into the playback when *Live: Optimize* is on. The runs per design, per
+ * test (null: failed or stopped); `setCancel` gets the stop.
+ */
+export async function runDesigns(states: AppState[], tests: TestDesign[], { onProgress, setCancel }: { onProgress?: (part: number) => void; setCancel?: (fn: (() => void) | null) => void } = {}): Promise<(TestRun | null)[][]> {
+  const out = states.map(() => tests.map((): TestRun | null => null));
+  const jobs = states.flatMap((state, d) => tests.map((test, t) => ({ d, t, test, state })));
+  if (!jobs.length) return out;
+  const problems = states.map((s) => buildVehicleProblem(s).problem);
+  const stops = new Set<() => void>();
+  let stopped = false, done = 0;
+  setCancel?.(() => { stopped = true; for (const f of [...stops]) f(); });
+  try {
+    await runLimited(jobs, POOL_SIZE, async ({ d, t, test, state }) => {
+      const live = d === 0 ? liveFor(test, false, true, state) : undefined;
+      const job = runTestJob(problems[d]!, test.segments.map((sg) => segmentSpec(sg, test)), runOptionsOf(test, !!live), frameStream(live, test));
+      let stop = () => {};
+      const cancelled = new Promise<null>((res) => { stop = () => { job.cancel(); res(null); }; });
+      stops.add(stop);
+      try {
+        const result = await Promise.race([job.done, cancelled]);
+        out[d]![t] = result;
+        if (live) endLive(test, result ? result.ride?.frames ?? result.frames : null);
+      } catch (e) {
+        if (live) endLive(test, null);
+        if (!isCancelled(e)) out[d]![t] = null;
+      } finally {
+        stops.delete(stop);
+        done++;
+        onProgress?.(done / jobs.length);
+      }
+    }, () => stopped);
+  } finally {
+    setCancel?.(null);
+  }
+  return out;
+}
+
 /** The latest results of these tests, as stored (to put back later with `restoreResults`). */
 export const resultsOf = (ids: string[]) => Object.fromEntries(ids.map((id) => [id, useRun.getState().results[id]]).filter(([, e]) => e)) as Record<string, NonNullable<ReturnType<typeof useRun.getState>['results'][string]>>;
 /**
@@ -263,6 +303,12 @@ export const resultsOf = (ids: string[]) => Object.fromEntries(ids.map((id) => [
 export function restoreResults(saved: ReturnType<typeof resultsOf>) {
   const from = designRef(useApp.getState());
   useRun.setState((r) => ({ results: { ...r.results, ...Object.fromEntries(Object.entries(saved).map(([id, e]) => [id, { ...e, from }])) } }));
+}
+
+/** Round 10, L4i: store runs as the tests' results on the design as it is now (a driving-search try, once applied). */
+export function storeRuns(tests: TestDesign[], runs: TestRun[]) {
+  const from = designRef(useApp.getState()), ranAt = new Date().toISOString();
+  useRun.setState((r) => ({ results: { ...r.results, ...Object.fromEntries(tests.map((test, i) => [test.id, { result: runs[i]!, from, test, ranAt }])) } }));
 }
 
 /** Run every enabled test (several at once). */
@@ -1129,6 +1175,12 @@ export function TestsOptimizerSettings() {
           {MIN_STEP_CHOICES.map((v) => <option key={v} value={v}>{stepLabel(v)} of the move ({Math.round(Math.log2(1 / v)) + 1} drives a round)</option>)}
         </select>
       </div>
+      <div className="jm-row" title="After each round's steps, the optimizer also tries small changes around the kept design and drives them through the tests (several at once), keeping one when it really lowers the score. The changes get larger after a success and smaller after a miss. They stay within your ranges (as widened) and the characteristic limits. More tries find more but make each round longer.">
+        <span className="muted">Driving search</span>
+        <select value={loop.driveTries} onChange={(e) => setDriveTries(Number(e.target.value))} disabled={loop.running}>
+          {DRIVE_TRIES_CHOICES.map((v) => <option key={v} value={v}>{v ? `${v} tries a round` : 'Off'}</option>)}
+        </select>
+      </div>
       <div className="jm-row" title="Lap tests (planned speeds) are scored on how long the car took as driven. The weight is how much time counts against the grip reserve — 0: time ignored; 1: 1 % faster ≈ 1 point; higher: time counts more. A Fail still rules a setup out (100 points); warnings cost nothing; of the ride only bump-stop time counts a little (bouncing and sliding show in the time).">
         <span className="muted">Time weight</span>
         <input className="value-input small" type="number" min={0} step={0.5} value={timeGoal.on ? timeGoal.weight.value : 1} disabled={loop.running}
@@ -1188,7 +1240,7 @@ function OptimizeSection({ test }: { test: TestDesign }) {
       <p className="small-text opt-summary">
         Free coordinates and adjustments (<button className="link-btn" onClick={() => goToFreeValues('vehicle')} title="Picked under the locks in Vehicle → Locks">Vehicle → Locks</button>): <b>{free || 'none yet (you\'ll be asked to free all available)'}</b>
         {goals.length ? <> · other goals kept: <b>{goals.join(', ')}</b></> : ' · no other goals'}
-        {' · '}use case: <b>{useCase ? useCaseSpec(useCase)?.label ?? useCase : 'none'}</b> · widening up to <b>{widenLabel(loop.maxWiden)}</b> · steps down to <b>{stepLabel(loop.minStep)}</b>
+        {' · '}use case: <b>{useCase ? useCaseSpec(useCase)?.label ?? useCase : 'none'}</b> · widening up to <b>{widenLabel(loop.maxWiden)}</b> · steps down to <b>{stepLabel(loop.minStep)}</b> · driving search <b>{loop.driveTries ? `${loop.driveTries} tries a round` : 'off'}</b>
         {inScope.some(plannedSpeeds) && <> · time weight <b>{timeGoal.on ? timeGoal.weight.value : 1}</b></>}
       </p>
       <div className="jm-row">

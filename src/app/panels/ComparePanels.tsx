@@ -14,7 +14,7 @@ import { DesignOverride, withActiveCorner, type DesignOverrideValue } from '../d
 import { useModel, type Model } from '../useModel';
 import { useVehicle, type VehicleModel } from '../useVehicle';
 import { cornerResultRows, vehicleResultRows, type ResultRow } from '../resultRows';
-import { useSnapshots, takeSnapshot, importSnapshot, removeSnapshot, setActiveSnapshot, compareWithBase, compareWithProfile, snapshotOrigin, CompareLabel, type Snapshot } from '../snapshots';
+import { useSnapshots, takeSnapshot, importSnapshot, removeSnapshot, setActiveSnapshot, compareWithBase, compareWithProfile, snapshotOrigin, CompareLabel, DEFAULT_CAR_ID, type Snapshot } from '../snapshots';
 import { CAR_PROFILES } from '../carProfiles';
 import { useCompare, runCompare, runKey, designDifferences, compareTests, type CompareTest } from '../compare';
 import { useRun, currentResult } from './TestsPanels';
@@ -74,16 +74,17 @@ export function CompareSidebar() {
   return (
     <div className="compare-side">
       <Section title="Compare with">
-        <p className="hint">Optional: another whole design to set beside the current one — a snapshot (model, tests and their last results, each its own file), the base vehicle (as you opened it), or a car profile. The list lasts while the page is open.</p>
+        <p className="hint">Optional: another whole design to set beside the current one — a snapshot (model, tests and their last results, each its own file), the base vehicle (the car the project started from), the app's default car, or a car profile. The list lasts while the page is open.</p>
         <div className="jm-row">
           <button className="wide-btn" onClick={() => takeSnapshot()} title="Save the current design (model, tests and their up-to-date results) as a file and add it here">Take snapshot</button>
           <button className="wide-btn" onClick={() => input.current?.click()} title="Any project file as a snapshot (the current design stays as it is)">Import…</button>
         </div>
         <div className="jm-row">
           <button className="wide-btn" disabled={!opened} onClick={() => compareWithBase()}
-            title={`The design as it was opened, started or imported${opened?.name ? ` (“${opened.name}”)` : ''}, with its tests then — before the changes since (a save doesn't change it)`}>Base vehicle</button>
+            title={`The car this project started from${opened?.name ? ` (“${opened.name}”)` : ''}: as first opened, started or imported — saved in the project file, so saving, reloading and opening it again keep it. Files saved before this have none: their own model is the base (for one started from the app's default car, pick Default car under Car profile).`}>Base vehicle</button>
           <select className="wide-btn" value="" onChange={(e) => { if (e.target.value) compareWithProfile(e.target.value); }} title="A car profile (as File → New from car profile makes it), run on the current tests">
             <option value="" disabled>Car profile…</option>
+            <option value={DEFAULT_CAR_ID}>Default car (the app's starting car)</option>
             {CAR_PROFILES.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
           </select>
         </div>

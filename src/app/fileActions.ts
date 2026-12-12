@@ -78,7 +78,7 @@ export function newFromProfile(id: string, dirty: boolean | { model: boolean; te
 export function saveAs(name: string): void {
   const s = useApp.getState();
   const design = pickDesign(s);
-  const file = serializeProject(design, name);
+  const file = serializeProject(design, name, { tests: true, base: s.opened });
   if (!saveLayout(file)) { s.notify('Could not save: browser storage is unavailable. Use Export instead.', 'error'); return; }
   const snap = currentSnapshots();
   s.markSaved(name, snap.model, snap.tests);
@@ -102,7 +102,7 @@ export function openLayout(name: string, dirty: boolean | { model: boolean; test
   if (!entry) { s.notify(`“${name}” is no longer in Recents.`, 'error'); return; }
   try {
     const r = importProject(entry.data);
-    s.applyDesign(r.design, name, modelSnapshot(r.design), testsSnapshot(r.design));
+    s.applyDesign(r.design, name, modelSnapshot(r.design), testsSnapshot(r.design), r.base);
     resetHistory();
     touchLayout(name);
     s.notify(r.warnings.length ? `Opened “${name}” with notes:\n${r.warnings.join('\n')}` : `Opened “${name}”.`, r.warnings.length ? 'warn' : 'info');
@@ -136,7 +136,7 @@ export function exportParts(part: Part): void {
     s.notify(`Exported ${d.tests.length} test(s) to “${f}”.`);
     return;
   }
-  const file = serializeProject(d, name, { tests: part === 'all', ...(part === 'all' ? { results: currentResults() } : {}) });
+  const file = serializeProject(d, name, { tests: part === 'all', ...(part === 'all' ? { results: currentResults() } : {}), base: s.opened });
   const f = download(file, `${name}${part === 'model' ? ' model' : ''}.susp.json`);
   s.markSaved(s.fileName, snap.model, part === 'all' ? snap.tests : undefined);
   s.notify(`Exported ${part === 'all' ? 'model and tests' : 'the model'} to “${f}” (file format v${file.formatVersion}, app ${file.appVersion}).`);
@@ -166,7 +166,7 @@ export async function importParts(file: File, part: Part, add = false): Promise<
     const keepTests = part === 'model';
     const design = keepTests ? { ...r.design, tests: s.tests } : r.design;
     // Imported parts count as unsaved in this browser until saved; kept tests keep their saved state.
-    s.applyDesign(design, r.name, null, keepTests ? s.savedTests : null);
+    s.applyDesign(design, r.name, null, keepTests ? s.savedTests : null, r.base && { ...r.base, design: { ...r.base.design, tests: design.tests } });
     resetHistory();
     s.notify(
       r.warnings.length ? `Imported “${r.name}” (${keepTests ? 'model only' : 'model and tests'}) with notes:\n${r.warnings.join('\n')}` : `Imported “${r.name}” (${keepTests ? 'model only, current tests kept' : 'model and tests'}). Save to add it to Recents.`,

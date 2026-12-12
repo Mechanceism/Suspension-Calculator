@@ -45,7 +45,7 @@ export function compareTests(testsA: TestDesign[], testsB: TestDesign[]): Compar
 /** A design value that differs: where it is (readable path) and its text in each design. */
 export interface DesignDiff { path: string; a: string; b: string }
 /** Not the car: file bookkeeping, the optimizer setups, locks, the wizard, held dimensions, the sweep settings. */
-const NOT_THE_CAR = new Set(['format', 'formatVersion', 'appVersion', 'name', 'savedAt', 'units', 'activeCorner', 'optimizer', 'vehicleOptimizer', 'locks', 'wizardLocks', 'setupStatus', 'dimensions', 'motion', 'presetId', 'tests', 'results']);
+const NOT_THE_CAR = new Set(['format', 'formatVersion', 'appVersion', 'name', 'savedAt', 'units', 'activeCorner', 'optimizer', 'vehicleOptimizer', 'locks', 'wizardLocks', 'setupStatus', 'dimensions', 'motion', 'presetId', 'tests', 'results', 'base']);
 /** Containers left out of the paths (they only group values). */
 const SILENT = new Set(['fields']);
 
@@ -56,7 +56,8 @@ export function designDifferences(a: DesignState, b: DesignState): DesignDiff[] 
   const out: DesignDiff[] = [];
   const isField = (v: unknown): v is { text?: string; value?: number } => typeof v === 'object' && v !== null && !Array.isArray(v) && 'value' in v && ('text' in v || Object.keys(v).length <= 2);
   const show = (v: unknown): string => (v === undefined ? '—' : isField(v) ? (v.text?.trim() ? v.text : String(v.value)) : typeof v === 'object' && v !== null ? JSON.stringify(v).slice(0, 60) : String(v));
-  const same = (x: unknown, y: unknown) => (isField(x) && isField(y) ? x.value === y.value : JSON.stringify(x) === JSON.stringify(y));
+  // Object.is: a blank value (NaN, e.g. a rim width left to the tire size) is the same as another blank one.
+  const same = (x: unknown, y: unknown) => (isField(x) && isField(y) ? Object.is(x.value, y.value) || x.value === y.value : JSON.stringify(x) === JSON.stringify(y));
   const walk = (x: unknown, y: unknown, path: string[]) => {
     if (same(x, y)) return;
     const objs = typeof x === 'object' && x !== null && typeof y === 'object' && y !== null && !isField(x) && !isField(y) && Array.isArray(x) === Array.isArray(y);

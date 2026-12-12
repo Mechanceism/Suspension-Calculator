@@ -2,10 +2,10 @@
 // not only with snapshots taken or imported.
 import { describe, it, expect, beforeEach } from 'vitest';
 import { useApp, pickDesign, defaultDesign } from '../src/app/store';
-import { useSnapshots, compareWithBase, compareWithProfile, snapshotOrigin, removeSnapshot } from '../src/app/snapshots';
+import { useSnapshots, compareWithBase, compareWithProfile, snapshotOrigin, removeSnapshot, DEFAULT_CAR_ID } from '../src/app/snapshots';
 import { CAR_PROFILES } from '../src/app/carProfiles';
 import { compareTests, designDifferences } from '../src/app/compare';
-import { modelSnapshot, testsSnapshot } from '../src/app/project';
+import { modelSnapshot, testsSnapshot, serializeProject, importProject } from '../src/app/project';
 import { TEST_PRESETS } from '../src/app/tests';
 
 const preset = (label: string, id: string) => ({ ...TEST_PRESETS.find((x) => x.label.startsWith(label))!.make(), id });
@@ -61,5 +61,59 @@ describe('compare with the base vehicle and car profiles (L4l)', () => {
     expect(useSnapshots.getState().list).toHaveLength(2);
     removeSnapshot(sn.id);
     expect(compareWithProfile('no-such')).toBeNull();
+  });
+
+  // The user's case: a car optimized, saved, and the page reloaded / the file opened again. The base is saved in the
+  // project file (format 59), so it survives that.
+  it('the base vehicle is saved in the project file and comes back when the file is opened', () => {
+    const d = { ...defaultDesign(), tests: [preset('Balanced', 't1')] };
+    useApp.getState().applyDesign(d, null, modelSnapshot(d), testsSnapshot(d));
+    const at = useApp.getState().opened!.at;
+    useApp.setState({ vehicle: { ...useApp.getState().vehicle, mass: { text: '999', value: 999 } } });
+    const file = JSON.parse(JSON.stringify(serializeProject(pickDesign(useApp.getState()), 'Optimized', { tests: true, base: useApp.getState().opened })));
+    expect(file.formatVersion).toBe(59);
+    expect(file.base.vehicle.fields.mass.text).toBe(d.vehicle.mass.text);
+    expect(file.base.savedAt).toBe(at);
+    expect(file.base.tests).toBeUndefined();
+
+    // A fresh page: something else open, then the saved file opened.
+    useApp.getState().applyDesign(defaultDesign(), null, null);
+    const r = importProject(file);
+    expect(r.design.vehicle.mass.text).toBe('999');
+    useApp.getState().applyDesign(r.design, 'Optimized', modelSnapshot(r.design), testsSnapshot(r.design), r.base);
+    const sn = compareWithBase()!;
+    expect(sn.design.vehicle.mass.text).toBe(d.vehicle.mass.text);
+    expect(sn.takenAt).toBe(at);
+    expect(sn.design.tests.map((t) => t.id)).toEqual(['t1']);
+    // Saved again, the base is still the first one.
+    const again = JSON.parse(JSON.stringify(serializeProject(pickDesign(useApp.getState()), 'Optimized', { tests: true, base: useApp.getState().opened })));
+    expect(again.base.vehicle.fields.mass.text).toBe(d.vehicle.mass.text);
+  });
+
+  it('no base is written while the car is unchanged; older files have none (their own model is the base)', () => {
+    const d = defaultDesign();
+    const file = JSON.parse(JSON.stringify(serializeProject(d, 'x', { tests: true, base: { design: d, at: 'then' } })));
+    expect(file.base).toBeUndefined();
+    const old = { ...file, formatVersion: 58 };
+    expect(importProject(old).base).toBeUndefined();
+  });
+
+  it("the default car is the app's starting car, on the current tests", () => {
+    useApp.getState().applyDesign({ ...defaultDesign(), tests: [preset('Balanced', 't1')] }, null, null);
+    useApp.setState({ vehicle: { ...useApp.getState().vehicle, mass: { text: '999', value: 999 } } });
+    const sn = compareWithProfile(DEFAULT_CAR_ID)!;
+    expect(sn.name).toBe('Default car');
+    expect(sn.design.tests).toEqual([]);
+    expect(designDifferences(defaultDesign(), sn.design)).toEqual([]);
+    expect(designDifferences(useApp.getState(), sn.design).map((x) => x.path)).toEqual(['vehicle › mass']);
+    expect(snapshotOrigin(sn)).toBe("the app's starting car");
+  });
+});
+
+describe('design differences', () => {
+  it('a blank value (NaN) in both designs is not a difference', () => {
+    const d = defaultDesign();
+    const blank = (x: typeof d) => ({ ...x, corners: Object.fromEntries(Object.entries(x.corners).map(([k, c]) => [k, { ...c, geom: { ...c.geom, scalars: { ...c.geom.scalars, rimWidth: { text: '', value: NaN } } } }])) }) as typeof d;
+    expect(designDifferences(blank(d), blank(d))).toEqual([]);
   });
 });

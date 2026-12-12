@@ -720,7 +720,8 @@ export interface AppState extends DesignState {
   optUndo: { root: CornerId; geom: EditableGeometry } | null;
 
   /** Replace the whole design (File → New / Open / Import). */
-  applyDesign(design: DesignState, fileName: string | null, savedModel: string | null, savedTests?: string | null): void;
+  /** `base`: the base vehicle saved in the file (format 59); without one the design itself is the base. */
+  applyDesign(design: DesignState, fileName: string | null, savedModel: string | null, savedTests?: string | null, base?: { design: DesignState; at: string }): void;
   /** Mark parts saved (undefined = leave that part as it is). */
   markSaved(fileName: string | null, model?: string, tests?: string): void;
   notify(text: string, kind?: 'info' | 'warn' | 'error', action?: NoticeAction): void;
@@ -1911,9 +1912,9 @@ export const useApp = create<AppState>((set, get) => ({
     const v = get().vehicle;
     set({ vehicle: { ...v, [key]: parseField(text, VEHICLE_META[key].quantity, v[key]) } });
   },
-  applyDesign: (design, fileName, savedModel, savedTests = null) => set({
+  applyDesign: (design, fileName, savedModel, savedTests = null, base) => set({
     ...design, ...design.corners[rootOf(design.activeCorner, design.links)], fileName, savedSnapshot: savedModel, savedTests, tireSizeError: null,
-    opened: { design, name: fileName, at: new Date().toISOString() },
+    opened: base ? { design: base.design, name: fileName, at: base.at } : { design, name: fileName, at: new Date().toISOString() },
     travel: 0, rack: 0, loadFactor: 1, mode: 'kinematic', playing: false, playingSteer: false, steerRemoved: [],
     selection: null, measure: [], measureMode: false,
   }),

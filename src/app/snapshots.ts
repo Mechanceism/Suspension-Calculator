@@ -7,7 +7,7 @@
  * added too, without a file.
  */
 import { create } from 'zustand';
-import { useApp, pickDesign, type DesignState } from './store';
+import { useApp, pickDesign, defaultDesign, type DesignState } from './store';
 import { serializeProject, importProject } from './project';
 import { currentResults, download } from './fileActions';
 import type { SavedResult } from './savedResults';
@@ -89,13 +89,20 @@ export function compareWithBase(): Snapshot | null {
   return add({ name: `Base vehicle${o.name ? ` (${o.name})` : ''}`, fileName: o.name ?? '', takenAt: o.at, design: o.design, results: {}, source: 'base' });
 }
 
-/** A car profile (as File → New from car profile makes it), with no tests of its own: it runs on the current tests. */
+/** The app's own starting car (an untitled start, File → New… → Design a car): the Results' "Default car". */
+export const DEFAULT_CAR_ID = 'default';
+
+/**
+ * A car profile (as File → New from car profile makes it) or the default car (DEFAULT_CAR_ID), with no tests of its
+ * own: it runs on the current tests.
+ */
 export function compareWithProfile(id: string): Snapshot | null {
-  const p = CAR_PROFILES.find((c) => c.id === id);
+  const p = id === DEFAULT_CAR_ID ? { label: 'Default car' } : CAR_PROFILES.find((c) => c.id === id);
   if (!p) return null;
   const had = useSnapshots.getState().list.find((x) => x.source === 'profile' && x.profileId === id);
   if (had) { setActiveSnapshot(had.id); return had; }
-  return add({ name: p.label, fileName: '', takenAt: new Date().toISOString(), design: { ...carProfileDesign(id), tests: [] }, results: {}, source: 'profile', profileId: id });
+  const design = id === DEFAULT_CAR_ID ? defaultDesign() : carProfileDesign(id);
+  return add({ name: p.label, fileName: '', takenAt: new Date().toISOString(), design: { ...design, tests: [] }, results: {}, source: 'profile', profileId: id });
 }
 
 /** The compared design's short name, for table columns and the ghost car: Base, the profile's name, or Snapshot. */
@@ -117,7 +124,7 @@ export function snapshotOrigin(sn: Snapshot): string {
     case 'taken': return `taken${t}`;
     case 'imported': return `imported${t}`;
     case 'base': return `as opened${t}`;
-    case 'profile': return 'car profile';
+    case 'profile': return sn.profileId === DEFAULT_CAR_ID ? "the app's starting car" : 'car profile';
   }
 }
 

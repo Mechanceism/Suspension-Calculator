@@ -932,13 +932,33 @@ export function vehicleAt(input: VehicleInput, pose: ChassisPose, travel: Record
 export function solveVehicle(input: VehicleInput, options: VehicleSolveOptions = {}): VehicleResult {
   const r = solveVehicleOnce(input, options);
   const acc = Math.abs(input.lateralG) + Math.abs(input.brakingG ?? 0) + Math.abs(input.accelG ?? 0);
-  if (r.converged && !liftedUnexpectedly(input, r)) return r;
-  const viaAcc = acc < 1e-9 ? null : rampAccelerations(input, options, r);
+  const settled = (x: VehicleResult) => x.converged && !liftedUnexpectedly(input, x);
+  if (settled(r)) return r;
+  // From the car at rest (round 10, L4a): the design pose (heave 0) can be far from where the car sits — a car
+  // that sits 35 mm lower, at 1 g, had its steps run away from there (the body jacked up 150–250 mm on its
+  // inside wheels' droop: "can't settle" on 45 of 59 states), and from the rest pose every one settled.
+  const rest = restPose(input, options);
+  if (rest) {
+    const fromRest = solveVehicleOnce(input, { ...options, guess: rest });
+    if (settled(fromRest)) return fromRest;
+  }
+  const viaAcc = acc < 1e-9 ? null : rampAccelerations(input, options, r, rest);
   if (viaAcc) return viaAcc;
   // (Also when it settled with an axle or a side off the ground that a rigid car would keep loaded.)
-  const viaGround = rampGround(input, options);
+  const viaGround = rampGround(input, options, rest);
   if (viaGround) return viaGround;
   return r;
+}
+
+/** Where the car sits at rest on level ground (no accelerations), from the design pose; null if it doesn't settle there either. */
+function restPose(input: VehicleInput, options: VehicleSolveOptions): ChassisPose | null {
+  const acc = Math.abs(input.lateralG) + Math.abs(input.brakingG ?? 0) + Math.abs(input.accelG ?? 0);
+  const level = !input.groundOffset || !CORNER_IDS.some((id) => Math.abs(input.groundOffset![id] ?? 0) > 1e-9);
+  // (The input is the rest case already, solved from the design pose: nothing new to start from.)
+  if (acc < 1e-9 && level && !options.guess) return null;
+  const { guess: _g, cornerGuess: _c, ...rest } = options;
+  const at = solveVehicleOnce({ ...input, lateralG: 0, brakingG: 0, accelG: 0, groundOffset: undefined }, rest);
+  return at.converged ? at.pose : null;
 }
 
 /**
@@ -949,10 +969,10 @@ export function solveVehicle(input: VehicleInput, options: VehicleSolveOptions =
  * pose. Only when the direct solve failed (or found such a far balance); null when the ramp doesn't settle
  * either, or settles there too.
  */
-function rampGround(input: VehicleInput, options: VehicleSolveOptions): VehicleResult | null {
+function rampGround(input: VehicleInput, options: VehicleSolveOptions, start?: ChassisPose | null): VehicleResult | null {
   const go = input.groundOffset;
   if (!go || !CORNER_IDS.some((id) => Math.abs(go[id] ?? 0) > 1e-9)) return null;
-  let pose: ChassisPose | undefined = undefined;
+  let pose: ChassisPose | undefined = start ?? undefined;
   let cornerGuess: Partial<Record<CornerId, number>> | undefined;
   let last: VehicleResult | null = null;
   const n = 8;
@@ -969,11 +989,11 @@ function rampGround(input: VehicleInput, options: VehicleSolveOptions): VehicleR
 }
 
 /** Load continuation (see solveVehicle); null when it does no better than the direct answer `r`. */
-function rampAccelerations(input: VehicleInput, options: VehicleSolveOptions, r: VehicleResult): VehicleResult | null {
+function rampAccelerations(input: VehicleInput, options: VehicleSolveOptions, r: VehicleResult, start?: ChassisPose | null): VehicleResult | null {
   // Load continuation: ramp the accelerations up from rest, each step starting from the last. From rest
   // the solver can otherwise land on the far, unstable balance (e.g. a "stoppie" on the front wheels)
-  // or stall. The direct answer is kept when the ramp does no better.
-  let pose: ChassisPose | undefined = undefined;
+  // or stall. The direct answer is kept when the ramp does no better. (From the rest pose when there is one.)
+  let pose: ChassisPose | undefined = start ?? undefined;
   let cornerGuess: Partial<Record<CornerId, number>> | undefined;
   let last: VehicleResult | null = null;
   const n = 6;

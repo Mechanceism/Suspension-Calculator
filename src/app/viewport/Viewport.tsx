@@ -14,7 +14,7 @@ import { FadeRoot, fadeIn, isLeaving } from './viewFade';
 import { Local } from '../panels/UnitText';
 
 /** Camera azimuth (about +Y, from +Z toward +X) and polar (from +Y) for each standard view. */
-const VIEWS: Record<ViewName, { azimuth: number; polar: number; label: string }> = {
+export const VIEWS: Record<ViewName, { azimuth: number; polar: number; label: string }> = {
   front: { azimuth: 0, polar: Math.PI / 2, label: 'Front' },
   rear: { azimuth: Math.PI, polar: Math.PI / 2, label: 'Rear' },
   outboard: { azimuth: Math.PI / 2, polar: Math.PI / 2, label: 'Outboard' },

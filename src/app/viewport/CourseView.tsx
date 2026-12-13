@@ -23,27 +23,36 @@ import { worldPlacement } from './worldPose';
 import { TrailerOnCourse } from './TrailerView';
 import { Line } from './primitives';
 import { between, ease, lastCamera, placeFor, recallView, rememberView, sweepStep, viewHeight } from './cameraMemory';
+import { VIEWS } from './Viewport';
+import type { ViewName } from '../store';
 import { FadeRoot, fadeIn, isLeaving } from './viewFade';
 
-export type CourseCamera = 'chase' | 'overhead' | 'free';
+/** Chase follows the car (any view round it: behind, Top, Front…); free is unlocked from it on the track. (Overhead, before: chase's Top.) */
+export type CourseCamera = 'chase' | 'free';
 export type CourseFollow = 'vehicle' | 'track';
 interface TestViewState {
   /** Static: the car in place; Dynamic: driving the course. */
   mode: 'static' | 'dynamic';
   camera: CourseCamera;
-  /** Chase / overhead follow the car itself, or the point of the track's center line nearest it. */
+  /** Chase follows the car itself, or the point of the track's center line nearest it. */
   follow: CourseFollow;
   /** Road width as a share of the car's overall width (where a segment has no track width of its own). */
   widthFactor: number;
   /** This view's own projection (the other views share the app's): perspective by default. */
   projection: 'perspective' | 'orthographic';
   /**
-   * Round 10, L5d — with other cars on the course (Results): which one chase and overhead go round: `current` (the
+   * Round 10, L5d — with other cars on the course (Results): which one chase goes round: `current` (the
    * current design's), another car by its label, or `between` (the middle of them all, the camera drawn back to see them).
    */
   focus: string;
 }
-const load = (): Partial<TestViewState> => { try { return JSON.parse(localStorage.getItem('susp.testView') ?? '{}') as Partial<TestViewState>; } catch { return {}; } };
+const load = (): Partial<TestViewState> => {
+  try {
+    const s = JSON.parse(localStorage.getItem('susp.testView') ?? '{}') as Partial<TestViewState>;
+    // (A saved overhead camera is chase now: its Top view.)
+    return (s.camera as string) === 'overhead' ? { ...s, camera: 'chase' } : s;
+  } catch { return {}; }
+};
 export const useTestView = create<TestViewState>(() => ({ mode: 'static', camera: 'chase', follow: 'vehicle', widthFactor: 1.5, projection: 'perspective', focus: 'current', ...load() }));
 export function setTestView(patch: Partial<TestViewState>) {
   useTestView.setState(patch);
@@ -129,7 +138,8 @@ function Road({ points, segs, halfWidth }: { points: CoursePoint[]; segs: Return
   }, [points, segs, halfWidth]);
   return (
     <mesh geometry={geo} receiveShadow>
-      <meshStandardMaterial vertexColors side={THREE.DoubleSide} roughness={0.95} fog={false} />
+      {/* Its top face only (it faces up): from below, the car is seen through it, as in the Vehicle view. */}
+      <meshStandardMaterial vertexColors side={THREE.FrontSide} roughness={0.95} fog={false} />
     </mesh>
   );
 }
@@ -252,21 +262,29 @@ const TAN_HALF_45 = Math.tan(Math.PI / 8);
 
 /** Where the free camera's pivot is along the track (m from the start); kept while the page is open. */
 let freeAt: number | null = null;
+/** Chase following the track: how far the pivot has been panned along it from the car (m; + ahead). */
+let trackAhead = 0;
+
+/** A view asked for by the buttons: a standard one round the followed frame (as in the Vehicle view), or fit (the default distance, the pan undone). */
+export type CourseViewRequest = { n: number; view: ViewName | 'fit' };
 
 /**
- * Cameras. All three orbit around a point that carries them along and turns them with it (drag to look
- * round, scroll to zoom); clicking the active button again sweeps the camera back to its default.
- * - **Chase** (behind and above) and **overhead** (straight down) follow the car, or the point of the track's
- *   center line nearest it (steadier: the car's wander off the line and its sideslip don't swing the view).
+ * Cameras. Both orbit around a point that carries them along and turns them with it (drag to orbit all the
+ * way round, above and below, scroll to zoom); clicking the active button again sweeps the camera back to its default.
+ * - **Chase** (behind and above by default; the view buttons put it in front, to a side, on top, below…)
+ *   follows the car, or the point of the track's center line nearest it (steadier: the car's wander off the
+ *   line and its sideslip don't swing the view). Right-drag (or Shift + drag) pans: following the car, in the
+ *   car's own frame (the camera keeps moving with it, aimed off its middle); following the track, along the
+ *   track from the car (the pivot slides along the course ahead of or behind it, turning with the road) and across.
  * - **Free** unlocks the camera from the car where it is: it then orbits a pivot on the track's center line
  *   (where the car was), and right-drag (or Shift + drag) slides that pivot along the track like grabbing
- *   the ground, so the view "scrolls" along the course, turning with it as chase does.
+ *   the ground (and across it), so the view "scrolls" along the course, turning with it as chase does.
  * Perspective (by default) or orthographic: this view's own setting, apart from the other views'. Every change of camera sweeps
  * smoothly (orbiting round the target, not cutting through it, the scale eased); each camera remembers
  * where it was left; on opening, the camera starts where the last view's was around the car, at the same
  * scale (cameraMemory.ts), and sweeps from there. The car and the camera read the same pose each frame.
  */
-function CourseCamera({ active, mode, follow, focus, spread, followPose, carPose, carDistance, trackAt, roadUnder, length, groundY, size, reach, resetKey }: {
+function CourseCamera({ active, mode, follow, focus, spread, followPose, carPose, carDistance, trackAt, roadUnder, length, groundY, size, reach, resetKey, viewRequest }: {
   active: boolean; mode: CourseCamera; follow: CourseFollow; followPose: () => Pose | null; carPose: () => Pose | null;
   /** What is followed (a change sweeps the camera over), and how far apart the cars followed are (mm; 0: one car). */
   focus: string; spread: () => number;
@@ -274,7 +292,7 @@ function CourseCamera({ active, mode, follow, focus, spread, followPose, carPose
   roadUnder: (at: THREE.Vector3) => number | null;
   carDistance: () => number; trackAt: (d: number) => Pose | null; length: number; groundY: number; size: number;
   /** How far an orthographic camera stands back from what it looks at (clear of the whole course). */
-  reach: number; resetKey: number;
+  reach: number; resetKey: number; viewRequest: CourseViewRequest;
 }) {
   const cam = useThree((st) => st.camera);
   const gl = useThree((st) => st.gl);
@@ -287,8 +305,14 @@ function CourseCamera({ active, mode, follow, focus, spread, followPose, carPose
   // pitch too (eased, at most ~57°: round 6 — down a 45° slope a camera kept level behind the car was behind the
   // lip, which hid the car).
   const tilt = useRef(0);
+  const alongTrack = mode === 'free' || follow === 'track';
   const pivot = (): Pose | null => {
-    const p = mode === 'free' ? trackAt(freeAt ?? carDistance()) : followPose();
+    let p = mode === 'free' ? trackAt(freeAt ?? carDistance()) : followPose();
+    if (p && mode !== 'free' && follow === 'track' && trackAhead !== 0) {
+      // Panned along the track: the followed point moved by the track's own move and turn over that distance.
+      const d = carDistance(), a = trackAt(d), b = trackAt(Math.max(0, Math.min(length, d + trackAhead)));
+      if (a && b) p = { ...p, pos: p.pos.clone().add(b.pos).sub(a.pos), heading: p.heading + b.heading - a.heading };
+    }
     return p ? { ...p, tilt: mode === 'free' ? 0 : tilt.current } : null;
   };
   // Views are kept in the pivot's own frame (turned with its heading and tilt).
@@ -299,9 +323,21 @@ function CourseCamera({ active, mode, follow, focus, spread, followPose, carPose
   const view = (pos: THREE.Vector3, target: THREE.Vector3): View => ({ pos, target, height: 2 * pos.distanceTo(target) * TAN_HALF_45 });
   const home = (): View => (mode === 'chase'
     ? view(new THREE.Vector3(0, size * 0.9, -size * 2.2), new THREE.Vector3(0, size * 0.25, 0))
-    : mode === 'overhead'
-      ? view(new THREE.Vector3(0, size * 2.4, -size * 0.02), new THREE.Vector3())
-      : view(new THREE.Vector3(size * 2.2, size * 2.4, -size * 3.2), new THREE.Vector3()));
+    : view(new THREE.Vector3(size * 2.2, size * 2.4, -size * 3.2), new THREE.Vector3()));
+  // A standard view round the pivot (the Vehicle view's directions, in the followed frame: Z forward, X left), or
+  // fit (the direction kept): aimed at the car's middle at the default distance.
+  const standard = (asked: ViewName | 'fit', p: Pose): View => {
+    const at = new THREE.Vector3(0, size * 0.2, 0);
+    let dir: THREE.Vector3;
+    if (asked === 'fit') {
+      const now = local(p, current());
+      dir = now.pos.clone().sub(now.target).normalize();
+    } else {
+      const v = VIEWS[asked];
+      dir = new THREE.Vector3(Math.sin(v.polar) * Math.sin(v.azimuth), Math.cos(v.polar), Math.sin(v.polar) * Math.cos(v.azimuth));
+    }
+    return view(at.clone().addScaledVector(dir, size * 2.4), at);
+  };
   // The camera now, and showing a view with this camera (its direction; its scale as a distance or a zoom).
   const current = (): View => ({ pos: cam.position.clone(), target: controls.current!.target.clone(), height: viewHeight(cam, cam.position, controls.current!.target, vh) });
   const show = (v: View) => {
@@ -337,6 +373,7 @@ function CourseCamera({ active, mode, follow, focus, spread, followPose, carPose
   };
   const opened = useRef(false);
   const lastMode = useRef(mode);
+  const lastFollow = useRef(follow);
   const sweepTo = (dest: View) => {
     const c = controls.current;
     const p = pivot();
@@ -345,14 +382,17 @@ function CourseCamera({ active, mode, follow, focus, spread, followPose, carPose
     c.enabled = false;
   };
   // Opening: start from the last view's camera around the car (same scale), then sweep to this camera's own.
-  // Changing to chase / overhead (or what they follow): sweep to where that camera was left (or its default).
+  // Changing to chase (or what it follows): sweep to where that camera was left (or its default).
   // Changing to free: unlock where the camera is (its pivot: the track where the car is now).
   useEffect(() => {
     const c = controls.current, car = carPose();
     if (!active) { opened.current = false; anim.current = null; if (c) c.enabled = true; return; }
     if (!c) return;
     const switchedToFree = opened.current && mode === 'free' && lastMode.current !== 'free';
+    // (A pan along the track is from the car it follows: undone when what's followed changes.)
+    if (lastMode.current !== mode || lastFollow.current !== follow) trackAhead = 0;
     lastMode.current = mode;
+    lastFollow.current = follow;
     if (switchedToFree) {
       anim.current = null; c.enabled = true;
       freeAt = carDistance();
@@ -376,12 +416,23 @@ function CourseCamera({ active, mode, follow, focus, spread, followPose, carPose
   useEffect(() => {
     if (resetKey === firstReset.current) return;
     if (mode === 'free') { const c = controls.current, p0 = pivot(); freeAt = carDistance(); const p1 = pivot(); if (c && p0 && p1) { prev.current = p1; cam.position.copy(toWorld(p1, toLocal(p0, cam.position))); c.target.copy(toWorld(p1, toLocal(p0, c.target))); } }
+    trackAhead = 0;
     sweepTo(home());
   }, [resetKey]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  // Free: right-drag (or Shift + drag) slides the pivot along the track, like grabbing the ground.
+  // A view button (or Fit): sweep to that view round the car (free: round its pivot), the pan undone.
+  const firstView = useRef(viewRequest.n);
   useEffect(() => {
-    if (mode !== 'free' || !active) return;
+    if (viewRequest.n === firstView.current || !active) return;
+    trackAhead = 0;
+    const p = pivot();
+    if (p) sweepTo(standard(viewRequest.view, p));
+  }, [viewRequest.n]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Free, and chase following the track: right-drag (or Shift + drag) slides the pivot along the track, like grabbing
+  // the ground (free: where it stands; chase: how far from the car), and the rest of the drag pans across the screen.
+  // (Chase following the car pans with the orbit controls' own right-drag, carried in the car's frame.)
+  useEffect(() => {
+    if (!alongTrack || !active) return;
     const el = gl.domElement;
     let last: { x: number; y: number } | null = null;
     const toPx = (v: THREE.Vector3, r: DOMRect) => { const q = v.clone().project(cam); return new THREE.Vector2(((q.x + 1) / 2) * r.width, ((1 - q.y) / 2) * r.height); };
@@ -395,15 +446,42 @@ function CourseCamera({ active, mode, follow, focus, spread, followPose, carPose
       if (!last) return;
       const dx = e.clientX - last.x, dy = e.clientY - last.y;
       last = { x: e.clientX, y: e.clientY };
-      const d0 = freeAt ?? 0, a = trackAt(d0), b = trackAt(Math.min(length, d0 + 1)) ?? a, b2 = trackAt(Math.max(0, d0 - 1)) ?? a;
-      if (!a || !b || !b2) return;
+      const free = mode === 'free';
+      const car = free ? 0 : carDistance();
+      const d0 = free ? freeAt ?? 0 : Math.max(0, Math.min(length, car + trackAhead));
+      const a = trackAt(d0), c = controls.current;
+      if (!a || !c) return;
       const r = el.getBoundingClientRect();
-      // The track's direction on screen (pixels per metre along it); dragging along it moves the other way.
-      const v = toPx(b.pos, r).sub(toPx(b2.pos, r)).multiplyScalar(0.5);
-      const len2 = Math.max(v.lengthSq(), 4);
-      const ds = -(dx * v.x + dy * v.y) / len2;
-      const step = Math.max(-5, Math.min(5, ds)); // at most 5 m per move (the track seen end-on)
-      freeAt = Math.max(0, Math.min(length, d0 + step));
+      // The track's directions on screen at what the camera looks at (pixels per metre): along it and across it (to the left).
+      const heading = a.heading;
+      const T =new THREE.Vector3(Math.sin(heading), 0, Math.cos(heading)), N = new THREE.Vector3(Math.cos(heading), 0, -Math.sin(heading));
+      const perM = (w: THREE.Vector3) => toPx(c.target.clone().addScaledVector(w, 500), r).sub(toPx(c.target.clone().addScaledVector(w, -500), r));
+      const vT = perM(T), vN = perM(N);
+      const det = vT.x * vN.y - vT.y * vN.x;
+      let da = 0, dn = 0, rx = dx, ry = dy;
+      if (vT.lengthSq() >= 4 && vN.lengthSq() >= 4 && Math.abs(det) > 0.2 * vT.length() * vN.length()) {
+        // Grab the ground: the point under the cursor follows it (the pivot moves the other way), along and across the track.
+        da = -(dx * vN.y - dy * vN.x) / det;
+        dn = -(vT.x * dy - vT.y * dx) / det;
+        rx = 0; ry = 0;
+      } else if (vT.lengthSq() >= 4) {
+        // The ground seen edge-on (a side view): along the track as it shows, the rest of the drag pans in the screen's plane.
+        const k = (dx * vT.x + dy * vT.y) / vT.lengthSq();
+        da = -k; rx = dx - k * vT.x; ry = dy - k * vT.y;
+      }
+      const step = Math.max(-5, Math.min(5, da)); // at most 5 m per move
+      const d1 = Math.max(0, Math.min(length, d0 + step));
+      if (free) freeAt = d1; else trackAhead = d1 - car;
+      const shift = N.clone().multiplyScalar(Math.max(-5, Math.min(5, dn)) * 1000);
+      if (rx * rx + ry * ry > 1e-6) {
+        const perPx = viewHeight(cam, cam.position, c.target, vh) / Math.max(1, r.height);
+        const right = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 0), upv = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 1);
+        shift.add(right.multiplyScalar(-rx * perPx)).add(upv.multiplyScalar(ry * perPx));
+      }
+      if (shift.lengthSq() < 1e-6) return;
+      cam.position.add(shift);
+      c.target.add(shift);
+      c.update();
     };
     const up = (e: PointerEvent) => { if (last) { last = null; try { el.releasePointerCapture(e.pointerId); } catch { /* gone */ } } };
     const menu = (e: Event) => e.preventDefault();
@@ -417,12 +495,12 @@ function CourseCamera({ active, mode, follow, focus, spread, followPose, carPose
       el.removeEventListener('pointerup', up);
       el.removeEventListener('contextmenu', menu);
     };
-  }, [mode, active, gl, cam, trackAt, length]);
+  }, [mode, alongTrack, active, gl, cam, trackAt, length, carDistance, vh]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Dev only: lets automated UI checks read the camera (window.__courseCam).
   useEffect(() => {
     if (!import.meta.env.DEV) return;
-    (window as unknown as { __courseCam?: () => unknown }).__courseCam = () => ({ pos: cam.position.toArray(), target: controls.current?.target.toArray(), car: carPose()?.pos.toArray(), freeAt, anim: !!anim.current, ortho, height: controls.current ? current().height : null });
+    (window as unknown as { __courseCam?: () => unknown }).__courseCam = () => ({ pos: cam.position.toArray(), target: controls.current?.target.toArray(), car: carPose()?.pos.toArray(), freeAt, trackAhead, anim: !!anim.current, ortho, height: controls.current ? current().height : null });
   });
   const inv = useMemo(() => new THREE.Matrix4(), []);
   // The last view's camera around the car (the same scale), as a view here.
@@ -464,8 +542,10 @@ function CourseCamera({ active, mode, follow, focus, spread, followPose, carPose
       if (mode !== 'free') fit(delta);
     }
     // Never under the road (round 6: down a steep slope the camera, carried level behind the car, went into the hill
-    // behind it and the road hid the car).
-    if (!ortho) {
+    // behind it and the road hid the car), while it looks from above: orbited below the car (its frame's horizon),
+    // it goes under on purpose (the road is drawn from above only, so the car is seen through it).
+    const above = toLocal(p, cam.position).y > toLocal(p, c.target).y;
+    if (!ortho && above) {
       const ry = roadUnder(cam.position);
       if (ry !== null && cam.position.y < ry + size * 0.25) { cam.position.y = ry + size * 0.25; c.update(); }
     }
@@ -479,7 +559,8 @@ function CourseCamera({ active, mode, follow, focus, spread, followPose, carPose
       rememberView(key, now, (v) => v.applyMatrix4(inv), anim.current ? anim.current.dest : local(p, now));
     }
   });
-  return <OrbitControls ref={controls as never} makeDefault enableDamping={false} enablePan={false}
+  // (Panning: the controls' own following the car — the carry above keeps it in the car's frame; along the track, the drag above.)
+  return <OrbitControls ref={controls as never} makeDefault enableDamping={false} enablePan={!alongTrack}
     maxDistance={size * 40} minDistance={size * 0.3} minZoom={vh / (size * 60)} maxZoom={vh / (size * 0.4)} />;
 }
 
@@ -495,6 +576,8 @@ export function CourseViewport({ model, test, ghosts = [], active = true, mainLa
   // Only the frames (not the playback time: that is read each frame, so the view doesn't re-render per tick).
   const pbFrames = usePlayback((st) => st.frames), pbTest = usePlayback((st) => st.testId);
   const [resetKey, setResetKey] = useState(0);
+  const [viewRequest, setViewRequest] = useState<CourseViewRequest>({ n: 0, view: 'fit' });
+  const askView = (view: ViewName | 'fit') => setViewRequest((r) => ({ n: r.n + 1, view }));
   const segs = useMemo(() => (test ? test.segments.map((sg) => segmentSpec(sg, test)) : []), [test]);
   const points = useMemo(() => course(segs), [segs]);
   const segStart = useMemo(() => { const o: number[] = []; segs.reduce((a, sg) => { o.push(a); return a + sg.distance; }, 0); return o; }, [segs]);
@@ -528,7 +611,7 @@ export function CourseViewport({ model, test, ghosts = [], active = true, mainLa
     let lo = 0, hi = fs.length - 1;
     while (lo < hi) { const m = (lo + hi + 1) >> 1; if (fs[m]!.t <= t) lo = m; else hi = m - 1; }
     const f = fs[lo]!;
-    // (The middle of the car, as chase / overhead follow: half a wheelbase behind the front axle.)
+    // (The middle of the car, as chase follows: half a wheelbase behind the front axle.)
     return Math.max(0, (segStart[f.segment] ?? 0) + f.s - wheelbase / 2000);
   }, [segStart]);
   // (Of the car in focus — L5d: or the middle of them all.)
@@ -559,7 +642,7 @@ export function CourseViewport({ model, test, ghosts = [], active = true, mainLa
     const q = placeOnCourse(points, segStart, { segment: seg, s: d - (segStart[seg] ?? 0), grade: 0, bank: 0, handling: undefined });
     return { pos: toScene(q.x, q.y, q.z), heading: q.heading, grade: 0, bank: 0 };
   }, [points, segStart]);
-  // Chase / overhead go round the middle of the car (half a wheelbase behind the front axle, which the frames
+  // Chase goes round the middle of the car (half a wheelbase behind the front axle, which the frames
   // place; in the car's own frame the front axle is at z = 0, the rear at −wheelbase), not its front axle.
   const halfBase = (model?.wheelbase ?? 1550) / 2;
   // Following a car: up and down with its body too (over a jump it leaves the road).
@@ -650,7 +733,7 @@ export function CourseViewport({ model, test, ghosts = [], active = true, mainLa
         {/* The ground just below the course's lowest point (it can't cut through the road), potholes included. */}
         {groundOn && <CourseGround center={extent.center} low={extent.low} span={extent.span} bg={bg} />}
         <FadeRoot viewKey={SLOT} />
-        <CourseCamera active={active} mode={tv.camera} follow={tv.follow} focus={focus} spread={spread} followPose={followPose} carPose={poseNow} carDistance={carDistance} trackAt={trackAt} roadUnder={roadUnder} length={length} groundY={model?.groundY ?? 0} size={size} reach={reach} resetKey={resetKey} />
+        <CourseCamera active={active} mode={tv.camera} follow={tv.follow} focus={focus} spread={spread} followPose={followPose} carPose={poseNow} carDistance={carDistance} trackAt={trackAt} roadUnder={roadUnder} length={length} groundY={model?.groundY ?? 0} size={size} reach={reach} resetKey={resetKey} viewRequest={viewRequest} />
       </Canvas>
       <GripKey model={model} />
       {ghosts.length > 0 && (
@@ -660,31 +743,27 @@ export function CourseViewport({ model, test, ghosts = [], active = true, mainLa
           {ghosts.map((g) => <span key={g.label} title="See-through, driven by its own run: ahead or behind where its times differ"><i style={{ background: g.color, opacity: 0.8 }} />{g.label}</span>)}
         </div>
       )}
+      <div className="course-controls">
       <div className="course-camera">
         <div className="cam-row">
-          <button className="toggle" onClick={() => setTestView({ projection: projection === 'orthographic' ? 'perspective' : 'orthographic' })} title="Toggle projection (this view only; the other views have their own)">
-            {projection === 'orthographic' ? 'Ortho' : 'Persp'}
-          </button>
-        </div>
-        <div className="cam-row">
-        {(['chase', 'overhead', 'free'] as const).map((c) => (
+        {(['chase', 'free'] as const).map((c) => (
           <button key={c} className={`chip${tv.camera === c ? ' on' : ''}`}
-            title={c === 'chase' ? 'Behind and above, following; drag to orbit round, scroll to zoom. Click again to get back behind' : c === 'overhead' ? 'Straight down, following; drag to orbit, scroll to zoom. Click again to look straight down again' : 'Unlock from the car where the camera is: drag to look round, right-drag (or Shift + drag) to slide along the track, scroll to zoom. Click again to go back to the car'}
-            onClick={() => { if (c === tv.camera) setResetKey((k) => k + 1); else setTestView({ camera: c }); }}>{c === 'chase' ? 'Chase' : c === 'overhead' ? 'Overhead' : 'Free'}</button>
+            title={c === 'chase' ? 'Follow the car: drag to orbit all the way round, right-drag (or Shift + drag) to pan, scroll to zoom; the view buttons put the camera in front, to a side, on top, below\u2026 Click again to get back behind' : 'Unlock from the car where the camera is: drag to look round, right-drag (or Shift + drag) to slide along the track and across it, scroll to zoom. Click again to go back to the car'}
+            onClick={() => { if (c === tv.camera) setResetKey((k) => k + 1); else setTestView({ camera: c }); }}>{c === 'chase' ? 'Chase' : 'Free'}</button>
         ))}
         </div>
         <div className="cam-row">
-        <span className="muted small-text" title="What chase and overhead follow">Follow</span>
+        <span className="muted small-text" title="What chase follows">Follow</span>
         {(['vehicle', 'track'] as const).map((f) => (
           <button key={f} className={`chip${tv.follow === f ? ' on' : ''}`} disabled={tv.camera === 'free'}
-            title={f === 'vehicle' ? 'Follow the car itself' : 'Follow the point of the track\u2019s center line nearest the car (steadier: the car\u2019s wander off the line and its sideslip don\u2019t swing the view)'}
+            title={f === 'vehicle' ? 'Follow the car itself; right-drag pans in the car\u2019s own frame (the camera keeps moving with it)' : 'Follow the point of the track\u2019s center line nearest the car (steadier: the car\u2019s wander off the line and its sideslip don\u2019t swing the view); right-drag slides the view along the track from the car, and across it'}
             onClick={() => setTestView({ follow: f })}>{f === 'vehicle' ? 'Vehicle' : 'Track'}</button>
         ))}
         </div>
         {ghosts.length > 0 && (
-          // Round 10, L5d: which car chase and overhead go round, or the middle of them (drawn back to see them all).
+          // Round 10, L5d: which car chase goes round, or the middle of them (drawn back to see them all).
           <div className="cam-row">
-          <span className="muted small-text" title="Which car chase and overhead go round">Focus</span>
+          <span className="muted small-text" title="Which car chase goes round">Focus</span>
           {['current', ...ghosts.map((g) => g.label), 'between'].map((f) => (
             <button key={f} className={`chip${focus === f ? ' on' : ''}`} disabled={tv.camera === 'free'}
               title={f === 'current' ? (mainLabel === 'Current' ? 'The current design\u2019s car' : `${mainLabel}\u2019s car (drawn solid)`) : f === 'between' ? 'The middle of the cars, the camera drawn back to keep them all in view as they part (scroll still zooms)' : `${f}\u2019s car`}
@@ -699,6 +778,17 @@ export function CourseViewport({ model, test, ghosts = [], active = true, mainLa
           <option value={2}>200 % of the car</option>
         </select>
         </div>
+      </div>
+      {/* The Vehicle view's quick views, round the car followed (free: round its pivot on the track). */}
+      <div className="view-buttons">
+        {(Object.keys(VIEWS) as ViewName[]).map((v) => (
+          <button key={v} onClick={() => askView(v)} title={`${VIEWS[v].label}, round the ${tv.camera === 'free' ? 'pivot' : tv.follow === 'track' ? 'track by the car' : 'car'} (the pan undone)`}>{VIEWS[v].label}</button>
+        ))}
+        <button className="toggle" onClick={() => setTestView({ projection: projection === 'orthographic' ? 'perspective' : 'orthographic' })} title="Toggle projection (this view only; the other views have their own)">
+          {projection === 'orthographic' ? 'Ortho' : 'Persp'}
+        </button>
+        <button onClick={() => askView('fit')} title="Back to the car's middle at the default distance, looking from where the camera is (the pan undone)">⤢ Fit</button>
+      </div>
       </div>
       {!frames.length && <div className="viewport-hint">▶ Play (or Space) drives the car through the course.</div>}
     </div>

@@ -491,6 +491,9 @@ input[type='range']:disabled { opacity: 0.4; }
 .help-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 4px 24px; }
 .help-grid td { padding: 3px 8px 3px 0; vertical-align: top; }
 .help-grid kbd { white-space: nowrap; }
+/* (The key column as narrow as its keys, the descriptions taking the rest.) */
+.help-grid table { width: 100%; }
+.help-grid td:first-child { width: 1%; white-space: nowrap; }
 
 /* Held dimensions */
 .dim-label {

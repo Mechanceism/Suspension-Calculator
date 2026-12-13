@@ -7,7 +7,7 @@ const SECTIONS: { title: string; rows: [string, string][] }[] = [
     rows: [
       ['Drag', 'Orbit'],
       ['Right-drag', 'Pan'],
-      ['Scroll the wheel, or hold the wheel (middle button) and drag', 'Zoom'],
+      ['Scroll / middle-drag', 'Zoom: scroll the wheel, or hold the wheel (middle button) and drag'],
       ['Double middle-click / ⤢ Fit', 'Fit everything in view'],
       ['Front / Rear / … buttons', 'Standard views'],
       ['View menu', 'Show / hide parts in every view'],
@@ -27,9 +27,9 @@ const SECTIONS: { title: string; rows: [string, string][] }[] = [
   {
     title: 'Measure & set',
     rows: [
-      ['M, or 📏 Measure at the top right of a view', 'The measure tool: click any two points'],
-      ['📏 beside a two-point part in the Inspector (tie rod, coilover, link…)', 'Measure that part, and set its length or angles'],
-      ['📏 Measure / set dimension from here (a joint’s Inspector)', 'Measure from that joint: click a second point'],
+      ['M / 📏 Measure', 'The measure tool (top right of a view): click any two points'],
+      ['📏 beside a part', 'In the Inspector, by a two-point part (tie rod, coilover, link…): measure it, and set its length or angles'],
+      ['📏 … from here', 'In a joint’s Inspector, Measure / set dimension from here: measure from that joint, click a second point'],
       ['Set dimension panel', 'Type a distance, ΔX/ΔY/ΔZ or a view angle to move one point'],
     ],
   },

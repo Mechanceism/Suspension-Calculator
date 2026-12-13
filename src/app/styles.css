@@ -924,3 +924,10 @@ span.kd-dim { cursor: default; }
 /* Round 11 (M1): an estimated reference range */
 .char-band.est { opacity: 0.9; outline: 1px solid color-mix(in srgb, var(--muted) 35%, transparent); }
 .char-approx { color: var(--muted); font-weight: 600; }
+/* Results: the reference car's column and the buttons that order the cars (round 12, N4). */
+.compare-table th.car-ref { color: var(--text); }
+.ref-badge { margin-left: 4px; padding: 0 4px; border-radius: 3px; border: 1px solid var(--accent, #58a6ff); color: var(--accent, #58a6ff); font-size: 10px; }
+.car-move { display: inline-flex; gap: 1px; margin-left: 4px; vertical-align: middle; }
+.car-move button { padding: 0 3px; font-size: 9px; line-height: 13px; min-width: 0; background: transparent; border: 1px solid var(--border, #30363d); color: var(--muted); border-radius: 3px; cursor: pointer; }
+.car-move button:disabled { opacity: 0.3; cursor: default; }
+.car-move button:not(:disabled):hover { color: var(--text); }

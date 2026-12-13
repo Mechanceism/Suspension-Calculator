@@ -6,7 +6,7 @@
 import { linkageShape } from './linkageShape';
 import type { CornerPoints } from '../../core/suspension/doubleWishbone';
 import { useDisplay } from '../units';
-import { useMemo, useRef, useState, type RefObject } from 'react';
+import { useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { Grid, OrthographicCamera, PerspectiveCamera } from '@react-three/drei';
 import { switchWorkspace } from './SafeHtml';
@@ -32,9 +32,24 @@ import { GHOST_COLOR } from '../panels/Playback';
 /** Types with one axle under both wheels (solid axles, twist beam). */
 const AXLE_KINDS: string[] = ['beam4', 'beam3', 'beamWatts', 'beamLeaf', 'twistBeam'];
 
+/**
+ * A part of the car, for the dynamic view's Locked camera: named (`part:FL:lca`) with its points as drawn this render
+ * (vehicle frame, in the posed chassis), so the camera can ride with it; clickable while a part is being picked.
+ */
+export type PartPick = (key: string) => void;
+function PartGroup({ name, pts, pick, children }: { name?: string | undefined; pts?: Vec3[]; pick?: PartPick | undefined; children: ReactNode }) {
+  const on = pick && name ? {
+    onClick: (e: { stopPropagation: () => void }) => { e.stopPropagation(); pick(name); },
+    onPointerOver: (e: { stopPropagation: () => void }) => { e.stopPropagation(); document.body.style.cursor = 'pointer'; },
+    onPointerOut: () => { document.body.style.cursor = ''; },
+  } : {};
+  return <group {...(name ? { name: `part:${name}`, userData: { pts: pts ?? [] } } : {})} {...on}>{children}</group>;
+}
+
 /** One corner drawn in the vehicle frame. Right corners are mirrored point-by-point (a negative
- *  scale on the group would flip the line quads' winding and cull them). */
-function CornerDrawing({ view, onOpen, active, wheelbase, tint, spin, hubName }: { view: VehicleCornerView; onOpen: () => void; active: boolean; wheelbase: number; tint?: string | null; spin?: number; hubName?: string }) {
+ *  scale on the group would flip the line quads' winding and cull them). `tags`: name its parts (the main car on a course);
+ *  `pickPart`: clicking a part picks it (the Locked camera's *Select on vehicle*). */
+function CornerDrawing({ view, onOpen, active, wheelbase, tint, spin, hubName, tags = false, pickPart }: { view: VehicleCornerView; onOpen: () => void; active: boolean; wheelbase: number; tint?: string | null; spin?: number; hubName?: string; tags?: boolean; pickPart?: PartPick | undefined }) {
   const simpleTire = useApp((s) => s.simpleTire);
   const vis = useApp((s) => s.visibility);
   const pl = placement(view.id, wheelbase);
@@ -50,37 +65,62 @@ function CornerDrawing({ view, onOpen, active, wheelbase, tint, spin, hubName }:
   const axis = pl.dir(view.state.spinAxis);
   const foot = closestPointOnLine(lineThrough(sh.axis[0], sh.axis[1]), p.wheelCenter);
   const w = active ? 3.5 : 2.5;
+  // A part's name (only when tagged) and its group: an arm's triangle is one rigid part; links are one part each.
+  const nm = (key: string) => (tags ? `${view.id}:${key}` : undefined);
+  const arm = (k: 'uca' | 'lca', tri: [Vec3, Vec3, Vec3] | null, segs: [Vec3, Vec3][], color: string, out: ReactNode) => (
+    tri ? (
+      <PartGroup name={nm(k)} pts={[...tri]} pick={pickPart}>
+        <Tri a={tri[0]} b={tri[1]} c={tri[2]} color={color} opacity={0.22} />
+        {segs.map(([a, b], i) => <Seg key={i} a={a} b={b} color={color} width={w} />)}
+        {out}
+      </PartGroup>
+    ) : (
+      <>
+        {segs.map(([a, b], i) => <PartGroup key={i} name={nm(`${k}${i}`)} pts={[a, b]} pick={pickPart}><Seg a={a} b={b} color={color} width={w} /></PartGroup>)}
+        {out && <PartGroup name={nm('hub')} pick={pickPart}>{out}</PartGroup>}
+      </>
+    )
+  );
   return (
     <group
-      onDoubleClick={(e) => { e.stopPropagation(); onOpen(); }}
+      {...(pickPart ? {} : { onDoubleClick: (e: { stopPropagation: () => void }) => { e.stopPropagation(); onOpen(); } })}
       onPointerOver={(e) => { e.stopPropagation(); document.body.style.cursor = 'pointer'; }}
       onPointerOut={() => { document.body.style.cursor = ''; }}
     >
-      {vis.uca && sh.ucaTri && <Tri a={sh.ucaTri[0]} b={sh.ucaTri[1]} c={sh.ucaTri[2]} color={COLORS.uca} opacity={0.22} />}
-      {vis.uca && sh.uca.map(([a, b], i) => <Seg key={i} a={a} b={b} color={COLORS.uca} width={w} />)}
-      {vis.lca && sh.lcaTri && <Tri a={sh.lcaTri[0]} b={sh.lcaTri[1]} c={sh.lcaTri[2]} color={COLORS.lca} opacity={0.22} />}
-      {vis.lca && sh.lca.map(([a, b], i) => <Seg key={i} a={a} b={b} color={COLORS.lca} width={w} />)}
-      {vis.upright && <Polyline pts={sh.upright} color={COLORS.upright} width={w} />}
-      {vis.upright && <Seg a={foot} b={p.wheelCenter} color={COLORS.upright} width={w} />}
+      {vis.uca && arm('uca', sh.ucaTri, sh.uca, COLORS.uca, (vis.uca || vis.upright) && view.state.kind !== 'macpherson' && view.state.kind !== 'custom' ? <Joint p={p.ucaOut} color={COLORS.uca} r={8} /> : null)}
+      {!vis.uca && (vis.upright) && view.state.kind !== 'macpherson' && view.state.kind !== 'custom' && <Joint p={p.ucaOut} color={COLORS.uca} r={8} />}
+      {vis.lca && arm('lca', sh.lcaTri, sh.lca, COLORS.lca, (vis.lca || vis.upright) && view.state.kind !== 'custom' ? <Joint p={p.lcaOut} color={COLORS.lca} r={8} /> : null)}
+      {!vis.lca && vis.upright && view.state.kind !== 'custom' && <Joint p={p.lcaOut} color={COLORS.lca} r={8} />}
+      {vis.upright && (
+        // The upright and the wheel's hub are one body: picking either locks to the hub.
+        <PartGroup name={nm('hub')} pick={pickPart}>
+          <Polyline pts={sh.upright} color={COLORS.upright} width={w} />
+          <Seg a={foot} b={p.wheelCenter} color={COLORS.upright} width={w} />
+        </PartGroup>
+      )}
       {view.state.kind === 'custom' && raw.customJoints && <CustomDrawing p={{ ...p, customJoints: raw.customJoints.map((j) => ({ ...j, pts: j.pts.map((q) => pl.point(q)) })) }} width={w} />}
-      {vis.tieRod && (!oneAxle && view.state.kind !== 'custom' || (!!p.crossTieRod && isLeft(view.id))) && <Seg a={p.trInner} b={p.trOuter} color={COLORS.tieRod} width={w} />}
-      {vis.tieRod && p.crossTieRod && isLeft(view.id) && <Seg a={p.crossTieRod[0]} b={p.crossTieRod[1]} color={COLORS.tieRod} width={w} />}
-      {vis.spring && p.damperChassis && p.damperArm && <Coilover a={p.damperChassis} b={p.damperArm} color={COLORS.spring} radius={22} coils={7} />}
+      {vis.tieRod && (!oneAxle && view.state.kind !== 'custom' || (!!p.crossTieRod && isLeft(view.id))) && (
+        <PartGroup name={nm('tieRod')} pts={[p.trInner, p.trOuter]} pick={pickPart}><Seg a={p.trInner} b={p.trOuter} color={COLORS.tieRod} width={w} /></PartGroup>
+      )}
+      {vis.tieRod && p.crossTieRod && isLeft(view.id) && (
+        <PartGroup name={nm('crossTieRod')} pts={[p.crossTieRod[0], p.crossTieRod[1]]} pick={pickPart}><Seg a={p.crossTieRod[0]} b={p.crossTieRod[1]} color={COLORS.tieRod} width={w} /></PartGroup>
+      )}
+      {vis.spring && p.damperChassis && p.damperArm && (
+        <PartGroup name={nm('spring')} pts={[p.damperChassis, p.damperArm]} pick={pickPart}><Coilover a={p.damperChassis} b={p.damperArm} color={COLORS.spring} radius={22} coils={7} /></PartGroup>
+      )}
       {vis.spring && p.rockerPivot1 && p.rockerPivot2 && p.pushrodUpper && p.pushrodLower && p.damperArm && (
         <>
-          <Polyline pts={[p.rockerPivot1, p.pushrodUpper, p.damperArm, p.rockerPivot1]} color={COLORS.spring} width={w} />
-          <Seg a={p.pushrodLower} b={p.pushrodUpper} color={COLORS.tieRod} width={w} />
+          <PartGroup name={nm('rocker')} pts={[p.rockerPivot1, p.pushrodUpper, p.damperArm]} pick={pickPart}><Polyline pts={[p.rockerPivot1, p.pushrodUpper, p.damperArm, p.rockerPivot1]} color={COLORS.spring} width={w} /></PartGroup>
+          <PartGroup name={nm('pushrod')} pts={[p.pushrodLower, p.pushrodUpper]} pick={pickPart}><Seg a={p.pushrodLower} b={p.pushrodUpper} color={COLORS.tieRod} width={w} /></PartGroup>
         </>
       )}
-      {(vis.uca || vis.upright) && view.state.kind !== 'macpherson' && view.state.kind !== 'custom' && <Joint p={p.ucaOut} color={COLORS.uca} r={8} />}
-      {(vis.lca || vis.upright) && view.state.kind !== 'custom' && <Joint p={p.lcaOut} color={COLORS.lca} r={8} />}
-      {vis.wheel && <Wheel
+      {vis.wheel && <PartGroup name={nm('hub')} pick={pickPart}><Wheel
         center={p.wheelCenter} axis={axis} radius={view.profile.radius} width={view.profile.width}
         rimRadius={view.profile.rimRadius} color={active ? '#ffffff' : tint ?? COLORS.wheel} simple={simpleTire}
         shoulder={simpleTire ? 0 : view.profile.shoulderRadius} {...(tint ? { fill: tint } : {})}
         {...(spin !== undefined ? { spin: isLeft(view.id) ? spin : -spin } : {})}
         {...(hubName ? { name: hubName } : {})}
-      />}
+      /></PartGroup>}
     </group>
   );
 }
@@ -291,10 +331,14 @@ function useTireTints(model: VehicleModel, allowed: boolean) {
 }
 
 /** The car (and its forces, markers). `ground`: its own ground grid (off when it sits on a course). */
-export function VehicleScene({ model, arrows, ground = true, gripColors: gripAllowed = true, lockTags = false }: {
+export function VehicleScene({ model, arrows, ground = true, gripColors: gripAllowed = true, lockTags = false, editable = true, pickPart }: {
   model: VehicleModel; arrows: ForceArrow[]; ground?: boolean;
   /** Name the chassis and the hubs (`lock:frame`, `lock:hub:FL`…) for the dynamic view's Locked camera: the main car only. */
   lockTags?: boolean;
+  /** Joints can be selected and moved (the Vehicle tab); off in Tests and Results, which only show the car (measuring still works). */
+  editable?: boolean;
+  /** Picking a part for the Locked camera: a click on a part (its key: `frame`, `FL:lca`, `FL:hub`…) picks it. */
+  pickPart?: PartPick | undefined;
   /** Shade the tires by grip use or load (when on in the View menu); off for a ghost car. */
   gripColors?: boolean;
 }) {
@@ -325,13 +369,13 @@ export function VehicleScene({ model, arrows, ground = true, gripColors: gripAll
       {vis.ground && ground && <FrontArrow model={model} />}
       {/* Chassis (everything sprung) moves with the solved pose. */}
       <group ref={frame} position={[0, pose.heave, 0]} rotation={euler} {...(lockTags ? { name: 'lock:frame' } : {})}>
-        {vis.chassis && <Frame model={model} />}
+        {vis.chassis && <PartGroup name={lockTags ? 'frame' : undefined} pick={pickPart}><Frame model={model} /></PartGroup>}
         {vis.ackermann && <AckermannLines model={model} frame={frame} />}
-        <VehiclePoints model={model} frame={frame} />
+        <VehiclePoints model={model} frame={frame} editable={editable} />
         {CORNER_IDS.map((id) => {
           const v = model.corners[id];
           if (!v) return null;
-          return <CornerDrawing key={id} view={v} active={id === activeCorner} onOpen={() => open(id)} wheelbase={model.wheelbase} tint={tints?.[id]} {...(model.spin ? { spin: model.spin[id] } : {})} {...(lockTags ? { hubName: `lock:hub:${id}` } : {})} />;
+          return <CornerDrawing key={id} view={v} active={id === activeCorner} onOpen={() => open(id)} wheelbase={model.wheelbase} tint={tints?.[id]} {...(model.spin ? { spin: model.spin[id] } : {})} {...(lockTags ? { hubName: `lock:hub:${id}` } : {})} tags={lockTags} pickPart={pickPart} />;
         })}
       </group>
       {/* World-space results */}
@@ -653,14 +697,18 @@ function KeyDimOverlay({ model }: { model: VehicleModel }) {
 }
 
 /** A clickable point in the vehicle view: selects it for moving, or adds it to the measurement. */
-function VPick({ p, color, r, onPick }: { p: Vec3; color: string; r: number; onPick: () => void }) {
+function VPick({ p, color, r, onPick }: { p: Vec3; color: string; r: number; onPick?: () => void }) {
   const [hover, setHover] = useState(false);
+  // (No onPick: drawn only — Tests and Results show the car, they don't edit it.)
+  const on = onPick ? {
+    onClick: (e: { stopPropagation: () => void }) => { e.stopPropagation(); onPick(); },
+    onPointerOver: (e: { stopPropagation: () => void }) => { e.stopPropagation(); setHover(true); document.body.style.cursor = 'pointer'; },
+    onPointerOut: () => { setHover(false); document.body.style.cursor = ''; },
+  } : {};
   return (
     <mesh
       position={[p.x, p.y, p.z]}
-      onClick={(e) => { e.stopPropagation(); onPick(); }}
-      onPointerOver={(e) => { e.stopPropagation(); setHover(true); document.body.style.cursor = 'pointer'; }}
-      onPointerOut={() => { setHover(false); document.body.style.cursor = ''; }}
+      {...on}
     >
       <sphereGeometry args={[hover ? r * 1.4 : r, 14, 10]} />
       <meshBasicMaterial color={hover ? '#ffffff' : color} depthTest={false} transparent opacity={0.9} />
@@ -672,7 +720,7 @@ function VPick({ p, color, r, onPick }: { p: Vec3; color: string; r: number; onP
  * Every corner's hardpoints, pickable (in the posed chassis frame): click to make that corner active and
  * select the point; the gizmo then moves it. With 📏 Measure on, clicks pick measure points instead.
  */
-function VehiclePoints({ model, frame }: { model: VehicleModel; frame: RefObject<THREE.Group | null> }) {
+function VehiclePoints({ model, frame, editable }: { model: VehicleModel; frame: RefObject<THREE.Group | null>; editable: boolean }) {
   const measureMode = useApp((s) => s.measureMode);
   const selection = useApp((s) => s.selection);
   const active = useApp((s) => s.activeCorner);
@@ -686,7 +734,8 @@ function VehiclePoints({ model, frame }: { model: VehicleModel; frame: RefObject
     if (s.activeCorner !== id) s.setActiveCorner(id);
     useApp.getState().select({ kind: 'point', id: key });
   };
-  const sel = !measureMode && selection?.kind === 'point' ? selection.id : null;
+  // (Not editable — Tests and Results: the joints are shown and measured, never selected or moved: that is the Corner and Vehicle tabs' work.)
+  const sel = editable && !measureMode && selection?.kind === 'point' ? selection.id : null;
   const v = model.corners[active];
   const selAt = sel && v ? (v.state.points[STATE_KEY[sel]] as Vec3 | undefined) : undefined;
   const mirrored = !isLeft(active);
@@ -701,7 +750,7 @@ function VehiclePoints({ model, frame }: { model: VehicleModel; frame: RefObject
         return keys.map((k) => {
           const q = cv.state.points[STATE_KEY[k]] as Vec3 | undefined;
           if (!q || (k === 'wheelCenter' && !vis.wheel)) return null;
-          return <VPick key={`${id}-${k}`} p={pl.point(q)} color={id === active ? '#ffd166' : '#8a93a3'} r={id === active ? 8 : 6} onPick={() => pick(id, k)} />;
+          return <VPick key={`${id}-${k}`} p={pl.point(q)} color={id === active ? '#ffd166' : '#8a93a3'} r={id === active ? 8 : 6} {...(editable || measureMode ? { onPick: () => pick(id, k) } : {})} />;
         });
       })}
       {sel && selAt && (
@@ -874,7 +923,7 @@ export function GhostScene({ model, color = GHOST_COLOR }: { model: VehicleModel
 }
 
 /** `ghosts` (Compare): other designs' cars, drawn see-through over this one, each in its own color. */
-export function VehicleViewport({ model, memoryKey = 'vehicle', active = true, ghosts = [] }: { model: VehicleModel | null; memoryKey?: string; active?: boolean; ghosts?: { model: VehicleModel | null; color: string; id: string }[] }) {
+export function VehicleViewport({ model, memoryKey = 'vehicle', active = true, ghosts = [], editable = true }: { model: VehicleModel | null; memoryKey?: string; active?: boolean; ghosts?: { model: VehicleModel | null; color: string; id: string }[]; editable?: boolean }) {
   const projection = useApp((s) => s.projection);
   const bg = useMemo(() => getComputedStyle(document.documentElement).getPropertyValue('--viewport-bg').trim() || '#16191e', []);
   const target = vehicleTarget(model);
@@ -901,7 +950,7 @@ export function VehicleViewport({ model, memoryKey = 'vehicle', active = true, g
         <CameraRig target={target} memoryKey={memoryKey} fallbackKey={memoryKey === 'vehicle' ? 'testsStatic' : 'vehicle'} active={active} />
         <FadeRoot viewKey={memoryKey} />
         <DevProjectBridge />
-        {model && <VehicleScene model={model} arrows={arrows} />}
+        {model && <VehicleScene model={model} arrows={arrows} editable={editable} />}
         {/* Compare: the snapshot's car stands on the same ground as this one (each car's frame has its ground at its own
             groundY: a car whose tires sit lower or higher in its frame — e.g. moved wheel centers — would otherwise
             sink into the ground or float; round 4). */}
@@ -914,7 +963,7 @@ export function VehicleViewport({ model, memoryKey = 'vehicle', active = true, g
       <ViewButtons />
       <ForceToggles />
       <GripKey model={model} />
-      <div className="viewport-hint">Click a joint to move it (linked corners move mirrored) · 📏 Measure between any points · double-click a corner to edit it in the Corner view · arrows start where each force acts</div>
+      <div className="viewport-hint">{editable ? 'Click a joint to move it (linked corners move mirrored) · ' : ''}📏 Measure between any points · double-click a corner to edit it in the Corner view · arrows start where each force acts</div>
       {model?.error && <div className="viewport-error">{disp.local(model.error)}</div>}
     </div>
   );

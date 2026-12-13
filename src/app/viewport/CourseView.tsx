@@ -34,9 +34,21 @@ import { FadeRoot, fadeIn, isLeaving } from './viewFade';
  */
 export type CourseCamera = 'chase' | 'locked' | 'free';
 export type CourseFollow = 'vehicle' | 'track';
-/** What the locked camera rides with: the frame (the sprung body), or a wheel's hub (its upright: travel, steer, camber; not the spin). */
-export type CourseLock = 'frame' | CornerId;
-export const COURSE_LOCKS: CourseLock[] = ['frame', 'FL', 'FR', 'RL', 'RR'];
+/**
+ * What the locked camera rides with: `frame` (the sprung body, by default), or a part picked on the car (*Select on
+ * vehicle*): `FL:hub` (the wheel and its upright: travel, steer, camber; not the spin), `FL:lca` / `FL:uca` (an arm),
+ * `FL:lca0`… (a link), `FL:tieRod`, `FL:crossTieRod`, `FL:spring` (the coilover), `FL:rocker`, `FL:pushrod`.
+ */
+export type CourseLock = string;
+const PART_NAMES: Record<string, string> = { hub: 'wheel and upright', uca: 'upper arm', lca: 'lower arm', tieRod: 'tie rod', crossTieRod: 'cross tie rod', spring: 'coilover', rocker: 'rocker', pushrod: 'pushrod' };
+/** A lock's name for people: *Frame*, *FL lower arm*, *RL lower link 2*… */
+export function lockLabel(key: CourseLock): string {
+  if (key === 'frame') return 'Frame';
+  const [corner, part = ''] = key.split(':');
+  const link = /^(uca|lca)(\d+)$/.exec(part);
+  return `${corner} ${link ? `${link[1] === 'uca' ? 'upper' : 'lower'} link ${Number(link[2]) + 1}` : PART_NAMES[part] ?? part}`;
+}
+const isLock = (k: unknown): k is CourseLock => typeof k === 'string' && (k === 'frame' || /^(FL|FR|RL|RR):\w+$/.test(k));
 interface TestViewState {
   /** Static: the car in place; Dynamic: driving the course. */
   mode: 'static' | 'dynamic';
@@ -58,8 +70,9 @@ interface TestViewState {
 const load = (): Partial<TestViewState> => {
   try {
     const s = JSON.parse(localStorage.getItem('susp.testView') ?? '{}') as Partial<TestViewState>;
-    // (A saved overhead camera is chase now: its Top view.)
-    return (s.camera as string) === 'overhead' ? { ...s, camera: 'chase' } : s;
+    // (A saved overhead camera is chase now: its Top view. A lock to a corner, before parts could be picked, is its hub.)
+    const lock = /^(FL|FR|RL|RR)$/.test(String(s.lockTo)) ? `${String(s.lockTo)}:hub` : isLock(s.lockTo) ? s.lockTo : 'frame';
+    return { ...((s.camera as string) === 'overhead' ? { ...s, camera: 'chase' as const } : s), lockTo: lock };
   } catch { return {}; }
 };
 export const useTestView = create<TestViewState>(() => ({ mode: 'static', camera: 'chase', follow: 'vehicle', lockTo: 'frame', widthFactor: 1.5, projection: 'perspective', focus: 'current', ...load() }));
@@ -219,7 +232,7 @@ function CourseGround({ center, low, span, bg }: { center: THREE.Vector3; low: n
 }
 
 /** The car placed on the course at the playback time (its own model, posed by the playback). */
-function CarOnCourse({ model, poseNow, drawn }: { model: VehicleModel | null; poseNow: () => Pose | null; drawn: { current: Drawn | undefined } }) {
+function CarOnCourse({ model, poseNow, drawn, pickPart }: { model: VehicleModel | null; poseNow: () => Pose | null; drawn: { current: Drawn | undefined }; pickPart?: ((key: string) => void) | undefined }) {
   const group = useRef<THREE.Group>(null);
   // The heave of the body on screen, set when it is drawn (the placement on the road is matched to it each refresh).
   useLayoutEffect(() => { drawn.current = drawnOf(model); }, [model, drawn]);
@@ -233,7 +246,7 @@ function CarOnCourse({ model, poseNow, drawn }: { model: VehicleModel | null; po
     <group ref={group}>
       {/* The car's own frame has the ground at groundY: lift it onto the road. */}
       <group position={[0, -model.groundY, 0]}>
-        <VehicleScene model={model} arrows={[]} ground={false} lockTags />
+        <VehicleScene model={model} arrows={[]} ground={false} lockTags editable={false} pickPart={pickPart} />
       </group>
     </group>
   );
@@ -274,6 +287,22 @@ const TAN_HALF_45 = Math.tan(Math.PI / 8);
 let freeAt: number | null = null;
 /** Chase following the track: how far the pivot has been panned along it from the car (m; + ahead). */
 let trackAhead = 0;
+
+/**
+ * A part's turn from its points (world): along its first two, and across the plane of its first three (a rigid
+ * triangle: an arm, a rocker); a two-point part (a link, the coilover) is completed with `ref`'s up (the frame's: its
+ * turn about its own length is the frame's). Too few points: `ref`.
+ */
+export function frameFromPoints(w: THREE.Vector3[], ref: THREE.Quaternion): THREE.Quaternion {
+  const up = new THREE.Vector3(0, 1, 0).applyQuaternion(ref);
+  let x: THREE.Vector3 | null = null, z: THREE.Vector3 | null = null;
+  if (w.length >= 2) { const d = w[1]!.clone().sub(w[0]!); if (d.lengthSq() > 1e-6) x = d.normalize(); }
+  if (x && w.length >= 3) { const n = x.clone().cross(w[2]!.clone().sub(w[0]!)); if (n.lengthSq() > 1e-6) z = n.normalize(); }
+  if (x && !z) { const n = x.clone().cross(up); if (n.lengthSq() > 1e-6) z = n.normalize(); }
+  if (!x || !z) return ref.clone();
+  const y = z.clone().cross(x);
+  return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z));
+}
 
 /** A view asked for by the buttons: a standard one round the followed frame (as in the Vehicle view), or fit (the default distance, the pan undone). */
 export type CourseViewRequest = { n: number; view: ViewName | 'fit' };
@@ -323,6 +352,8 @@ function CourseCamera({ active, mode, follow, lockTo, focus, spread, followPose,
   // Locked: the part drawn (found by its name in the scene), and a hub's turn against the frame's when it was locked.
   const lockObj = useRef<THREE.Object3D | null>(null);
   const hubRef = useRef<THREE.Quaternion | null>(null);
+  // (A picked part's size: its points' reach from their middle, mm, for its fitted views.)
+  const partReach = useRef(0);
   const inScene = (o: THREE.Object3D) => { let x = o; while (x.parent) x = x.parent; return x === scene; };
   const partNow = (name: string): { pos: THREE.Vector3; quat: THREE.Quaternion; o: THREE.Object3D } | null => {
     let o = name === lockObj.current?.name ? lockObj.current : null;
@@ -334,17 +365,27 @@ function CourseCamera({ active, mode, follow, lockTo, focus, spread, followPose,
     o.matrixWorld.decompose(pos, quat, new THREE.Vector3());
     return { pos, quat, o };
   };
+  const isHub = lockTo.endsWith(':hub');
+  const lockName = lockTo === 'frame' ? 'lock:frame' : isHub ? `lock:hub:${lockTo.split(':')[0]}` : `part:${lockTo}`;
   const lockedPose = (): Pose | null => {
-    const name = lockTo === 'frame' ? 'lock:frame' : `lock:hub:${lockTo}`;
-    const at = partNow(name);
+    const at = partNow(lockName);
     if (!at) return null;
     lockObj.current = at.o;
-    if (lockTo !== 'frame') {
-      // A hub's frame: its turn since it was locked, from the frame's turn then (so its views look along the car).
-      if (!hubRef.current) { const f = partNow('lock:frame'); hubRef.current = f ? at.quat.clone().invert().multiply(f.quat) : new THREE.Quaternion(); }
-      at.quat.multiply(hubRef.current);
+    if (lockTo === 'frame') return { pos: at.pos, heading: 0, grade: 0, bank: 0, quat: at.quat };
+    const f = partNow('lock:frame');
+    let { pos, quat } = at;
+    const pts = at.o.userData.pts as { x: number; y: number; z: number }[] | undefined;
+    if (!isHub && pts?.length) {
+      // A part drawn as lines: its frame from its points as drawn (in the world), its place their middle.
+      const w = pts.map((q) => new THREE.Vector3(q.x, q.y, q.z).applyMatrix4(at.o.matrixWorld));
+      pos = w.reduce((a, q) => a.add(q), new THREE.Vector3()).divideScalar(w.length);
+      partReach.current = Math.max(...w.map((q) => q.distanceTo(pos)));
+      quat = frameFromPoints(w, f?.quat ?? new THREE.Quaternion());
     }
-    return { pos: at.pos, heading: 0, grade: 0, bank: 0, quat: at.quat };
+    // Its turn since it was locked, from the frame's turn then (so its views still look along the car).
+    if (!hubRef.current) hubRef.current = quat.clone().invert().multiply(f?.quat ?? new THREE.Quaternion());
+    quat = quat.clone().multiply(hubRef.current);
+    return { pos, heading: 0, grade: 0, bank: 0, quat };
   };
   // What the camera goes round: the car (or the track by it), or the free pivot. Following, it is turned with the car's
   // pitch too (eased, at most ~57°: round 6 — down a 45° slope a camera kept level behind the car was behind the
@@ -378,7 +419,8 @@ function CourseCamera({ active, mode, follow, lockTo, focus, spread, followPose,
   // narrower side), aimed at the sphere's middle.
   // (Locked: the frame's sphere in its own coordinates, or a hub's wheel round its center.)
   const sphereNow = (): { center: THREE.Vector3; radius: number } | null =>
-    (mode !== 'locked' ? fitSphere : lockTo === 'frame' ? frameSphere : { center: new THREE.Vector3(), radius: hubRadius * 1.6 });
+    (mode !== 'locked' ? fitSphere : lockTo === 'frame' ? frameSphere
+      : { center: new THREE.Vector3(), radius: isHub ? hubRadius * 1.6 : Math.max(200, partReach.current * 1.4) });
   const fitted = (dir: THREE.Vector3): View => {
     const sp = sphereNow();
     const at = sp ? sp.center.clone() : new THREE.Vector3(0, size * 0.2, 0);
@@ -391,7 +433,7 @@ function CourseCamera({ active, mode, follow, lockTo, focus, spread, followPose,
     return new THREE.Vector3(Math.sin(v.polar) * Math.sin(v.azimuth), Math.cos(v.polar), Math.sin(v.polar) * Math.cos(v.azimuth));
   };
   // A right hub's outboard side is −X: its Iso mirrored.
-  const isoOutboard = () => { const d = dirOf('iso'); if (lockTo === 'FR' || lockTo === 'RR') d.x = -d.x; return d; };
+  const isoOutboard = () => { const d = dirOf('iso'); if (lockTo.startsWith('FR') || lockTo.startsWith('RR')) d.x = -d.x; return d; };
   const standard = (asked: ViewName | 'fit', p: Pose): View => {
     if (asked !== 'fit') return fitted(dirOf(asked));
     const now = local(p, current());
@@ -561,7 +603,19 @@ function CourseCamera({ active, mode, follow, lockTo, focus, spread, followPose,
   // Dev only: lets automated UI checks read the camera (window.__courseCam).
   useEffect(() => {
     if (!import.meta.env.DEV) return;
-    (window as unknown as { __courseCam?: () => unknown }).__courseCam = () => ({ pos: cam.position.toArray(), target: controls.current?.target.toArray(), car: carPose()?.pos.toArray(), freeAt, trackAhead, anim: !!anim.current, ortho, height: controls.current ? current().height : null,
+    const w = window as unknown as { __courseCam?: () => unknown; __partOnScreen?: (key: string) => number[] | null };
+    // (Where on the canvas, in pixels, a part's first line is: halfway along it, to click it.)
+    w.__partOnScreen = (key) => {
+      const o = scene.getObjectByName(`part:${key}`);
+      const pts = o?.userData.pts as { x: number; y: number; z: number }[] | undefined;
+      if (!o || !pts || pts.length < 2) return null;
+      o.updateWorldMatrix(true, false);
+      const a = new THREE.Vector3(pts[0]!.x, pts[0]!.y, pts[0]!.z), b = new THREE.Vector3(pts[pts.length - 1]!.x, pts[pts.length - 1]!.y, pts[pts.length - 1]!.z);
+      const s = a.add(b).multiplyScalar(0.5).applyMatrix4(o.matrixWorld).project(cam);
+      const r = gl.domElement.getBoundingClientRect();
+      return [r.left + (s.x + 1) / 2 * r.width, r.top + (1 - s.y) / 2 * r.height];
+    };
+    w.__courseCam = () => ({ pos: cam.position.toArray(), target: controls.current?.target.toArray(), car: carPose()?.pos.toArray(), freeAt, trackAhead, anim: !!anim.current, ortho, height: controls.current ? current().height : null,
       // (Locked: the camera in the part's frame, and the part's place on screen: both still while the car moves.)
       ...(() => { const p = mode === 'locked' ? lockedPose() : null; if (!p) return {}; const s = p.pos.clone().project(cam); return { partLocal: toLocal(p, cam.position).toArray(), partScreen: [s.x, s.y], up: cam.up.toArray() }; })() });
   });
@@ -793,15 +847,27 @@ export function CourseViewport({ model, test, ghosts = [], active = true, mainLa
     const t = vehicleTarget(model, false);
     return t ? { center: new THREE.Vector3(t.center.x, t.center.y, t.center.z), radius: t.radius } : null;
   }, [model]);
-  const lockTo: CourseLock = COURSE_LOCKS.includes(tv.lockTo) ? tv.lockTo : 'frame';
-  const hubRadius = (lockTo !== 'frame' ? model?.corners[lockTo]?.profile.radius : undefined) ?? 300;
+  const lockTo: CourseLock = isLock(tv.lockTo) ? tv.lockTo : 'frame';
+  const hubRadius = (lockTo !== 'frame' ? model?.corners[lockTo.split(':')[0] as CornerId]?.profile.radius : undefined) ?? 300;
+  // Select on vehicle: the next click on a part of the car locks the camera to it (Esc or Cancel: no change).
+  const [picking, setPicking] = useState(false);
+  useEffect(() => { if (tv.camera !== 'locked' || !active) setPicking(false); }, [tv.camera, active]);
+  useEffect(() => {
+    if (!picking) return;
+    const k = (e: KeyboardEvent) => { if (e.key === 'Escape') setPicking(false); };
+    window.addEventListener('keydown', k);
+    return () => window.removeEventListener('keydown', k);
+  }, [picking]);
+  const pickPart = useMemo(() => (picking ? (key: string) => { setTestView({ lockTo: key }); setPicking(false); document.body.style.cursor = ''; } : undefined), [picking]);
   // Perspective (default) or orthographic, this view's own setting; an orthographic camera stands this far back (clear of the course).
   const projection = tv.projection === 'orthographic' ? 'orthographic' : 'perspective';
   const reach = extent.span * 1.5 + 100000;
   return (
     <div className="viewport">
       {/* A logarithmic depth buffer: the road, the ground and the car stay apart from 10 mm to kilometres away. */}
-      <Canvas key={projection} dpr={[1, 2]} style={{ position: 'absolute', inset: 0 }} gl={{ logarithmicDepthBuffer: true }} frameloop={active ? 'always' : 'never'}>
+      <Canvas key={projection} dpr={[1, 2]} style={{ position: 'absolute', inset: 0 }} gl={{ logarithmicDepthBuffer: true }} frameloop={active ? 'always' : 'never'}
+        // (A thin line's clicks — picking a part — within 6 px of it.)
+        raycaster={{ params: { Mesh: {}, Line: { threshold: 1 }, LOD: {}, Points: { threshold: 1 }, Sprite: {}, Line2: { threshold: 6 } } as THREE.RaycasterParameters }}>
         <color attach="background" args={[bg]} />
         {projection === 'orthographic'
           ? <OrthographicCamera makeDefault position={[0, size, -size * 2]} zoom={0.2} near={1} far={reach * 4} />
@@ -811,7 +877,7 @@ export function CourseViewport({ model, test, ghosts = [], active = true, mainLa
         {points.length > 1 && <Road points={points} segs={segs} halfWidth={halfWidth} />}
         {pathLine.length > 1 && <Line points={pathLine} color="#8a93a3" lineWidth={1.5} dashed dashSize={1500} gapSize={1000} />}
         {driven.map((p, i) => <Line key={i} points={p.pts} color={SEV[p.sev] ?? '#ffffff'} lineWidth={2.5} />)}
-        <CarOnCourse model={model} poseNow={poseNow} drawn={drawnHeave} />
+        <CarOnCourse model={model} poseNow={poseNow} drawn={drawnHeave} pickPart={pickPart} />
         {/* Towing (round 11, M3f): the trailer from the run's world frames. */}
         <TrailerOnCourse frames={frames} />
         {ghosts.map((g) => <GhostCar key={`${g.label}|${g.color}`} frames={g.frames} model={g.model} color={g.color} points={points} segStart={segStart} />)}
@@ -842,9 +908,12 @@ export function CourseViewport({ model, test, ghosts = [], active = true, mainLa
         </div>
         <div className="cam-row">
         <span className="muted small-text" title="What the locked camera rides with">Lock to</span>
-        <select value={lockTo} disabled={tv.camera !== 'locked'} onChange={(e) => setTestView({ lockTo: e.target.value as CourseLock })}
-          title="What the locked camera rides with: the frame (the sprung body: its heave, roll and pitch), or a wheel's hub (its upright: travel, steer and camber; not the tire's spin)">
-          {COURSE_LOCKS.map((l) => <option key={l} value={l}>{l === 'frame' ? 'Frame' : `${l} wheel hub`}</option>)}
+        <select value={picking ? 'pick' : lockTo} disabled={tv.camera !== 'locked'}
+          onChange={(e) => { if (e.target.value === 'pick') setPicking(true); else { setPicking(false); setTestView({ lockTo: e.target.value }); } }}
+          title="What the locked camera rides with: the frame (the sprung body: its heave, roll and pitch), or a part you click on the car (an arm, a link, the tie rod, the coilover, the wheel and its upright…)">
+          <option value="frame">Frame</option>
+          {lockTo !== 'frame' && <option value={lockTo}>{lockLabel(lockTo)}</option>}
+          <option value="pick">Select on vehicle…</option>
         </select>
         </div>
         <div className="cam-row">
@@ -877,7 +946,7 @@ export function CourseViewport({ model, test, ghosts = [], active = true, mainLa
       {/* The Vehicle view's quick views, round the car followed (free: round its pivot on the track). */}
       <div className="view-buttons">
         {(Object.keys(VIEWS) as ViewName[]).map((v) => (
-          <button key={v} onClick={() => askView(v)} title={`${VIEWS[v].label}, round the ${tv.camera === 'free' ? 'pivot' : tv.camera === 'locked' ? (lockTo === 'frame' ? 'frame' : `${lockTo} hub`) : tv.follow === 'track' ? 'track by the car' : 'car'} (the pan undone)`}>{VIEWS[v].label}</button>
+          <button key={v} onClick={() => askView(v)} title={`${VIEWS[v].label}, round the ${tv.camera === 'free' ? 'pivot' : tv.camera === 'locked' ? lockLabel(lockTo) : tv.follow === 'track' ? 'track by the car' : 'car'} (the pan undone)`}>{VIEWS[v].label}</button>
         ))}
         <button className="toggle" onClick={() => setTestView({ projection: projection === 'orthographic' ? 'perspective' : 'orthographic' })} title="Toggle projection (this view only; the other views have their own)">
           {projection === 'orthographic' ? 'Ortho' : 'Persp'}
@@ -885,6 +954,12 @@ export function CourseViewport({ model, test, ghosts = [], active = true, mainLa
         <button onClick={() => askView('fit')} title="Back to the car's middle at the default distance, looking from where the camera is (the pan undone)">⤢ Fit</button>
       </div>
       </div>
+      {picking && (
+        <div className="viewport-banner">
+          Click a part of the car to lock the camera to it (the frame, an arm, a link, the tie rod, the coilover, a wheel…)
+          <button className="banner-btn" onClick={() => setPicking(false)} title="Keep the lock as it was (Esc)">Cancel</button>
+        </div>
+      )}
       {!frames.length && <div className="viewport-hint">▶ Play (or Space) drives the car through the course.</div>}
     </div>
   );

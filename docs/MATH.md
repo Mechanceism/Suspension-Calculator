@@ -875,6 +875,27 @@ The ride above works in the frame of the road under the car and switches to a le
     - Up a 10 % grade: speed within 0.02 m/s, 0.002 held exactly.
     - A launch to 20 m/s: the pedal driver held back (under 0.2 s at a tire's limit); held exactly, the tires spin (over 0.5 s at the limit). Both reach 10 m/s in 2 s.
     - The styles: the handbrake for 0.5 s with both rears at their limit; the line-lock for 1.5 s (under 5 cm of creep) then the launch; left-foot braking with the rears driven and braked at once.
+- **The world state as the checks see it** (M3e1, `world.ts`).
+  - **The air**, given a `WorldDrive` (aero.ts's forces, from the body's own motion):
+    - The air speed is the sprung CG's speed (no wind). Drag acts against that motion at the drag height above the design ground, under the CG.
+    - Lift / downforce acts along the body's up axis at each axle. The ride heights are the body origin's height over the road under the axle (the plane through its two tires' ground, at their mean normal), so an aero map sees rake and ride height as the body moves.
+    - The side force opposes the sideslip (the CG's velocity to the left over its speed forward), at its center of pressure (*sideCp* behind the front axle, default 0.6 L). Behind the CG it turns the nose into the motion.
+    - Roll sensitivity uses the body's roll to the road; yaw balance uses the sideslip.
+  - **Rolling resistance:** each rolling tire is pushed back with crr × its load along its heading, faded through rest by tanh(v_x / 0.3 m/s). It acts on the upright at the wheel center: an unbraked wheel turns the patch's force into one at its axle.
+  - **Read back as the steady solve's result** (`result`), for the checks:
+    - The frame is the road's plane under the car: through the four contacts' ground (the effective plane, without the rough surface) at their mean normal. Its left is the body's left laid in that plane, so the body has no yaw to it, and its forward is left × up. The design ground sits at y = groundY under the body origin.
+    - The pose (heave, roll, pitch) is the body's in that frame, R = Rz(roll)·Rx(pitch) as `poseFns`. Each corner's contact, wheel center and spin axis are in that frame, and its ground height is the contact's.
+    - Travel, the travel-limit status, the spring force and length, the bump stop and the anti-roll bar / heave spring force are the corner's own.
+    - Load is the tire's load. The side force is the one the tire gives. Drive and brake are as asked (before the grip holds them), as the steady solve reports them, so a wheel asked past its grip shows as wheelspin, ABS or lock-up.
+    - Grip: `capacities` and `gripSummary` on those forces, then the handling model's rule. A tire past its peak slip angle slides (its force can't pass the peak, so the force alone wouldn't show it), and the axles' use is taken from the forces the tires give.
+    - The aero forces of the moment go with it.
+  - **Tested** (`worldResult.test.ts`):
+    - At rest, on the course and on a straight after a turn (heading 2 rad): the steady solve's pose, travels, loads, springs, camber, contacts and wheel centers (0.3 mm, 0.5 %, 0.0002 rad). Every tire is gripping.
+    - A steady turn at 0.28 g: the steady solve's at that lateral acceleration, to the same tolerances. The side forces sum to the steady solve's (0.5 %); each tire's is within 6 % (the steady solve shares them by load, the world tire by its own slip). Axle grip use is within 0.01 and slip angles within 0.05°.
+    - Coasting from 30 m/s with CdA 0.9 m² and crr 0.015: the speed follows m u̇ = −(½ ρ CdA u² + crr m g) to 0.1 % over 4 s. Without them it holds its speed.
+    - Downforce at 30 m/s: the lift is ½ ρ u² ClA at each axle. With the drag at the ground, each axle's tires gain its downforce. The body sits lower by its ride heights, as the steady solve with the same aero (0.5 mm, loads 2 %).
+    - The side force: −q CsA β°, against the sideslip, and it turns the nose into the motion.
+    - Braking at 5 kN a wheel: with ABS every tire reads at the ABS limit; without it, locked.
 
 ## Tests, Phase C: handling over time ✅ (`src/core/tests/handling.ts`)
 With *Handling* on (per test, default on with the ride), a driver steers the car along the path during the ride over time (Phase B) and each tire's side force comes from its own slip angle, so the car can run wide, cut in, slide and spin instead of following the path by definition.

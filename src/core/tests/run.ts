@@ -15,7 +15,7 @@ import { steerForTurn, type SteerNeed } from './steer';
 import { joinRide, type RideMeasures, type RideEnd, type RideOptions, type RideRun } from './ride';
 import { rideWorld } from './rideWorld';
 import type { TrailerSize } from './world';
-import { classifyState, fadeFindings, pedalFindings, worstSeverity, PROFILES, type CheckProfile, type Finding, type Severity } from './checks';
+import { classifyState, fadeFindings, pedalFindings, worstSeverity, slowsFor, PROFILES, CHECK_META, type CheckProfile, type CheckId, type Finding, type Severity } from './checks';
 import { brakeStep, padFactors, type AxleTemps } from '../vehicle/brakeThermal';
 import { pedalTravel } from '../vehicle/brakes';
 import { shimmyKicks } from '../optimize/shimmyOf';
@@ -354,7 +354,13 @@ export function powertrainForce(p: VehicleProblem, asm: AssembledVehicle): ((v: 
  */
 export const PLAN_SHAPES: PlanShape[] = ['brakeIn', 'coastIn', 'hold', 'accelIn'];
 /** Failures over time that taking a segment another way or slower can cure. */
-const PLAN_HELPS = new Set(['understeer', 'oversteer', 'pathError', 'spin', 'offCourse', 'airborne', 'wheelLift', 'rollover', 'trailerSway', 'nearLimit', 'lockup', 'wheelspin', 'steerLimit', 'speedNotReached']);
+// Round 11 (the user, 2026-12-13): the rules' *Slows* ticks decide (checks.ts § slowsFor; by default these:
+// understeer, oversteer, off the line, spin, off course, wheels on the ground, wheel lift, rolled over, trailer sway, near
+// the limit, lock-up, wheelspin, steering lock, speed not reached).
+/** The checks among a segment's Fails the driver slows down for (its rules' *Slows* ticks). */
+const slowingFor = (rules: CheckProfile, fs: Finding[]) => fs.filter((f) => f.severity === 'fail' && slowsFor(rules, f.check)).map((f) => f.check);
+/** Its Fails that keep the driver's speed (a break, the driver hurt: found, not avoided), unless ticked to slow for. */
+const holdingFor = (rules: CheckProfile, fs: Finding[]) => [...new Set(fs.filter((f) => f.severity === 'fail' && CHECK_META[f.check]?.holds && !slowsFor(rules, f.check)).map((f) => f.check))];
 
 /** Failures over time that driving slower can cure (Driver lifts). */
 const LIFT_HELPS = new Set(['understeer', 'oversteer', 'pathError', 'spin', 'offCourse', 'wheelLift', 'rollover', 'trailerSway', 'nearLimit']);
@@ -456,8 +462,9 @@ export function runTest(
     const car = planCar = planCarOf(p, asm, gripTarget, segments.filter((sg) => sg.path !== 'straight' && !(sg.latG !== null && sg.latG !== undefined && Number.isFinite(sg.latG))).map((sg) => sg.radius));
     if (car) {
       const base = segments;
-      // The pass rules that want 3 or more wheels on the ground: the plan keeps them down over crests (round 5).
-      const wheelsDown = base.map((sg) => { const a = (sg.checks ?? PROFILES.default.checks).airborne ?? PROFILES.default.checks.airborne; return !!a && a.severity !== 'pass' && (a.threshold ?? 3) >= 3; });
+      // The pass rules that want 3 or more wheels on the ground: the plan keeps them down over crests (round 5) — when the
+      // driver slows down for it (its Slows tick).
+      const wheelsDown = base.map((sg) => { const c = sg.checks ?? PROFILES.default.checks, a = c.airborne ?? PROFILES.default.checks.airborne; return !!a && a.severity !== 'pass' && (a.threshold ?? 3) >= 3 && slowsFor(c, 'airborne'); });
       tries = base.map((_, i) => {
         const s0 = opts.plan?.start?.[i];
         if (!s0 || !(s0.target > 0)) return { shape: -1, target: gripTarget };
@@ -469,8 +476,17 @@ export function runTest(
           { ...(opts.plan?.gripOnly ? { gripOnly: { ...opts.plan.gripOnly, capped: tries.map((t) => !!t?.capped) } } : {}), wheelsDown });
         return base.map((sg, i) => ({ ...sg, plan: pl.plans[i]! }));
       };
-      const fails = (fs: Finding[]) => fs.some((f) => f.severity === 'fail' && PLAN_HELPS.has(f.check));
-      const steadyBad = (i: number) => fails(steadyOf(i, segments[i]!).flatMap((r) => r.findings));
+      const rulesOf = (i: number) => base[i]!.checks ?? PROFILES.default.checks;
+      const steadyFs = (i: number) => steadyOf(i, segments[i]!).flatMap((r) => r.findings);
+      /**
+       * Segment i should be taken slower (or another way): a Fail it slows down for, steady or over time (`fs`) — unless a
+       * Fail that holds the speed is there too (a break, the driver hurt: the user wants to know it happens, 2026-12-13),
+       * and the run didn't end in it (then nothing after it is driven).
+       */
+      const slower = (i: number, fs: Finding[], ended = false): boolean => {
+        const rules = rulesOf(i);
+        return slowingFor(rules, [...steadyFs(i), ...fs]).length > 0 && (ended || !holdingFor(rules, fs).length);
+      };
       /** Segment i up the ladder one rung (`fs`: what it fails for now); false at its end. */
       const climb = (i: number, fs: Finding[] = []): boolean => {
         const sg = segments[i]!, t = tries[i]!;
@@ -498,7 +514,7 @@ export function runTest(
         // Every way failed: a lower grip target, slow enough to take about 15 % off its lowest speed — unless
         // slowing doesn't cure it: failing for the same checks after two lowerings in a row, it goes back to the
         // target where that began (no slower than does any good) and is reported failing there.
-        const why = [...new Set([...fs, ...steadyOf(i, sg).flatMap((r) => r.findings)].filter((f) => f.severity === 'fail' && PLAN_HELPS.has(f.check)).map((f) => f.check))].sort().join(',');
+        const why = [...new Set(slowingFor(rulesOf(i), [...fs, ...steadyOf(i, sg).flatMap((r) => r.findings)]))].sort().join(',');
         if (why !== t.why) { t.why = why; t.whySince = t.target; t.same = 0; } else t.same = (t.same ?? 0) + 1;
         if ((t.same ?? 0) >= 2 || (t.lowerings ?? 0) >= 4 || t.target <= 0.2 + 1e-9) {
           t.done = true;
@@ -534,7 +550,7 @@ export function runTest(
         // Steady states only: every failing segment up a rung at once, then plan again.
         for (let iter = 0; ladder && iter <= PLAN_SHAPES.length + 12; iter++) {
           let changed = false;
-          segments.forEach((_, i) => { if (steadyBad(i) && climb(i)) changed = true; });
+          segments.forEach((_, i) => { if (slower(i, []) && climb(i)) changed = true; });
           if (!changed) break;
           segments = build();
         }
@@ -546,14 +562,14 @@ export function runTest(
         const n = segments.length;
         // Driving on stops at the first segment that fails and can still climb (no use driving past it).
         const canClimb = (k: number) => !tries[k]!.done && (tries[k]!.passAt !== undefined || tries[k]!.target > 0.2 + 1e-9);
-        const stopWhen = ladder ? (k: number, fs: Finding[]) => ((fails(fs) || steadyBad(k)) ? canClimb(k) : canRaise(k)) : undefined;
+        const stopWhen = ladder ? (k: number, fs: Finding[]) => (slower(k, fs) ? canClimb(k) : canRaise(k)) : undefined;
         let run = ride1(segments, { ...rideOpts, ...(stopWhen ? { stopWhen } : {}) });
         const frameDt = run.frameDt;
         let valid = (run.last ?? n - 1) + 1; // segments whose ride results are up to date: [0, valid)
         for (let guard = 0; ladder && guard < 40 * n; guard++) {
           let i = -1;
           for (let k = 0; k < valid; k++) {
-            if (steadyBad(k) || fails(run.findings[k] ?? [])) { if (climb(k, run.findings[k])) { i = k; break; } }
+            if (slower(k, run.findings[k] ?? [], run.ended?.segment === k)) { if (climb(k, run.findings[k])) { i = k; break; } }
             else if (canRaise(k)) { raise(k); i = k; break; }
           }
           if (i < 0) {
@@ -625,7 +641,10 @@ export function runTest(
     let rr = planRide ?? ride1(driven(), rideOpts);
     if (lift) {
       for (let k = 0; k < 6; k++) {
-        const bad = rr.findings.map((fs) => fs.some((f) => f.severity === 'fail' && LIFT_HELPS.has(f.check)));
+        const bad = rr.findings.map((fs, i) => {
+          const rules = segments[i]?.checks ?? PROFILES.default.checks;
+          return slowingFor(rules, fs).some((c) => LIFT_HELPS.has(c)) && (rr.ended?.segment === i || !holdingFor(rules, fs).length);
+        });
         let changed = false;
         bad.forEach((b, i) => { if (b && scale[i]! > 0.3) { scale[i] = scale[i]! * 0.88; changed = true; } });
         if (!changed) break;
@@ -705,6 +724,13 @@ export function runTest(
         const still = !sr.passed ? `; even at ${pct(t.target)} it still fails there` : '';
         text = `Had to lower the driver's push to ${pct(t.target)} of the grip (from ${pct(gripTarget)}): at ${pct(gripTarget)} ${sg.v0 < LAUNCH_SPEED ? 'it failed over time (from a standstill only its own plan applies)' : `every way of taking it (${(['plan', 'brakeIn', 'coastIn', 'hold', 'accelIn'] as PlanShape[]).map((x) => SHAPE_LABEL[x]).join(', ')}) failed over time`}${still}${tried}`;
       } else if (tried && !sr.passed) text = `Slowing down doesn't cure it: it fails with the driver pushing to ${pct(t.target)} of the grip${tried}`;
+      // Kept at its speed by a break or the driver hurt (found, not avoided), where it fails what the driver slows for.
+      const by = opts.plan?.ladder !== false && ended?.segment !== i ? holdingFor(checks, sr.findings) : [];
+      const why = by.length ? [...new Set(slowingFor(checks, sr.findings))] : [];
+      if (why.length) {
+        const names = (ids: CheckId[]) => ids.map((x) => CHECK_META[x].label).join(', ');
+        text = `${text ? `${text}. ` : ''}The driver kept the speed here (pushing to ${pct(t.target)} of the grip): ${names(by)} failed, and the driver doesn't slow down to avoid that (its Slows tick), so it fails ${names(why)} too`;
+      }
       if (text && sev !== 'pass') {
         sr.findings = dedupe([...sr.findings, { check: 'gripTarget', severity: sev, text }]);
         sr.severity = worstSeverity(sr.findings);

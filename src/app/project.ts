@@ -497,6 +497,7 @@ function readChecks(raw: Json): CheckProfile {
       ...(typeof c.threshold2 === 'number' ? { threshold2: c.threshold2 } : out[id].threshold2 !== undefined ? { threshold2: out[id].threshold2 } : {}),
       ...(c.ignore === true && !CHECK_META[id].fixed ? { ignore: true } : {}),
       ...(c.noBreak === true && CHECK_META[id].breaks ? { noBreak: true } : {}),
+      ...(typeof c.slows === 'boolean' && !CHECK_META[id].noSlow && c.slows !== !!CHECK_META[id].slows ? { slows: c.slows } : {}),
     };
   }
   return out;

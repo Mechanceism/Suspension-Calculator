@@ -14,7 +14,7 @@ import { parseValue, type Quantity } from '../../core/units/units';
 import { CORNER_IDS, type CornerId } from '../../core/vehicle/vehicle';
 import { segmentLongG, segmentLatG, segmentDuration, type PathKind } from '../../core/tests/segments';
 import type { TestRun, StateResult, PlaybackFrame } from '../../core/tests/run';
-import { CHECK_IDS, CHECK_META, PROFILES, cloneProfile, effectiveChecks, rulesSummary, type CheckProfile, type CheckId, type Severity, type BuiltinProfile, type Finding } from '../../core/tests/checks';
+import { CHECK_IDS, CHECK_META, PROFILES, cloneProfile, effectiveChecks, rulesSummary, slowsFor, type CheckProfile, type CheckId, type Severity, type BuiltinProfile, type Finding } from '../../core/tests/checks';
 import { useApp, BRAKE_MORE_META, type Field, type AppState } from '../store';
 import { SEGMENT_PRESETS, TEST_PRESETS, newSegment, newTestId, planOption, plannedSpeeds, driverSpeedOf, topSpeedOf, segmentSpec, transitionGrades, isOff, OFF, styleOf, STYLE_LABEL, type TestDesign, type TestSegment } from '../tests';
 import { buildVehicleProblem, runTestJob, isCancelled } from '../optimizer';
@@ -359,6 +359,9 @@ function ThresholdInput({ value, unit, onChange }: { value: number | undefined; 
   );
 }
 
+/** Round 11 (the user, 2026-12-13): the *Slows* column. */
+const SLOWS_HINT = 'Driver slows: with speeds as maximums, the driver may slow down (or take the segment another way) to cure this rule\'s Fail. Unticked, the driver drives on at the speed and the Fail is reported. A break (Part overloaded) or the driver hurt (Driver injury) keeps the speed even when the segment fails something the driver slows for, unless that rule is ticked here; a run that ends (off course, spun, rolled over) still slows down.';
+
 export function ChecksTable({ checks, onChange }: { checks: CheckProfile; onChange: (c: CheckProfile) => void }) {
   const set = (id: keyof CheckProfile, patch: Partial<CheckProfile[keyof CheckProfile]>) => onChange({ ...checks, [id]: { ...checks[id], ...patch } });
   const nIgnored = CHECK_IDS.filter((id) => checks[id]?.ignore).length;
@@ -372,7 +375,7 @@ export function ChecksTable({ checks, onChange }: { checks: CheckProfile; onChan
     )}
     <table className="opt-table checks-table">
       <thead>
-        <tr><th title="Ignore for now: counts as Pass; the severity is kept for when it's ticked back on">Ignore</th><th>Rule</th><th>Severity</th><th>Limit</th></tr>
+        <tr><th title="Ignore for now: counts as Pass; the severity is kept for when it's ticked back on">Ignore</th><th>Rule</th><th title={SLOWS_HINT}>Slows</th><th>Severity</th><th>Limit</th></tr>
       </thead>
       <tbody>
         {CHECK_IDS.map((id) => {
@@ -391,6 +394,13 @@ export function ChecksTable({ checks, onChange }: { checks: CheckProfile; onChan
                   <label className="small-text nowrap" style={{ display: 'block' }} title="Ticked: a part past its own rating breaks (a Fail); it's mended and the run goes on, so one run finds every break. Unticked: it's noted as overloaded with this rule's severity.">
                     <input type="checkbox" checked={!c.noBreak} onChange={(e) => set(id, { noBreak: e.target.checked ? undefined : true })} /> breaks
                   </label>
+                )}
+              </td>
+              <td className="ignore-cell">
+                {!m.noSlow && (
+                  <input type="checkbox" aria-label={`The driver slows down for ${m.label}`} checked={slowsFor(checks, id)}
+                    title={m.holds ? `${SLOWS_HINT} Unticked (the default here), its Fail keeps the driver's speed in that segment: it's found, not avoided.` : SLOWS_HINT}
+                    onChange={(e) => set(id, { slows: e.target.checked === !!m.slows ? undefined : e.target.checked })} />
                 )}
               </td>
               <td>

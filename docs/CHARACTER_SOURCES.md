@@ -61,7 +61,7 @@ search-result excerpts, not from the documents themselves.
 - Edited ranges: only your edits are kept in this browser now. Before, one edit saved the whole table and froze every
   default. A saved round-5 table is carried over with only the ranges that differ from round 5's defaults.
 
-## Breaking (round 11, M4a)
+## Breaking (round 11, M4a and M4b)
 
 Not a setup range, but the same question: where the pass rule **Part overloaded**'s defaults come from (a corner's
 force at its tire as a multiple of its static load: breaks at 4.5×, warns at 3×).
@@ -100,3 +100,9 @@ studies of young volunteers. The rule fails past the medium limits (about 5 % ri
 One choice is made here, not in the TM: the seat's acceleration is its felt one (what an accelerometer on the seat
 reads, its acceleration less gravity), so the driver at rest carries 1 g. The TM uses "the measured acceleration, per
 axis, of the seat at the critical point". The seat's place is an input, at the CG by default.
+
+## Drop height (round 11, M4d)
+
+The drop height (Vehicle results → Body) adds no values of its own: each drop is judged by the Default pass rules,
+so by the *Part overloaded* and *Driver injury* values above (4.5× per corner and per part, the 5 % limits). The
+search's steps (from 10 cm, to 3 m at most, to 1 cm) are choices of resolution, not sourced values.

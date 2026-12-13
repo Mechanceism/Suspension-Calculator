@@ -5,6 +5,8 @@
  */
 import { deg } from '../core/suspension/characteristics';
 import type { RolloverStats } from '../core/vehicle/rollover';
+import type { DropResult, DropOutcome } from '../core/tests/drop';
+import { injuryDirection } from '../core/tests/injury';
 import { dampingRatio } from '../core/suspension/spring';
 import { CORNER_IDS } from '../core/vehicle/vehicle';
 import type { Model } from './useModel';
@@ -98,9 +100,28 @@ export function cornerResultRows(model: Model, damper: { bump: number; rebound: 
   return rows;
 }
 
+const DROP_HINT = 'The highest flat drop with nothing broken and the driver unhurt: the car held level in its rest pose, raised this much over level ground and let go from a standstill (its wheels drop toward their droop as it falls). Judged as a test run judges it, by the Default pass rules: Part overloaded (past 4.5× a corner’s static load at its tire, its parts each against their own rating) and Driver injury (about 5 % risk). Found by dropping it from heights in turn, to 1 cm, up to 3 m';
+/** What fails in a drop: the first part that broke, or the driver. */
+export function dropFailText(d: DropOutcome): string {
+  if (d.broke) return `${d.broke.id} ${d.broke.part ?? 'corner'} breaks (${d.broke.ratio.toFixed(2)}× its rating; ${d.broke.r.toFixed(2)}× the static load at its tire)`;
+  if (d.hurt) return `driver injury: thrown ${injuryDirection(d.hurt.axis, d.hurt.dr)} (a dynamic response of ${Math.abs(d.hurt.dr).toFixed(1)}, past ${Math.abs(d.hurt.limit).toFixed(1)})`;
+  return d.unstable ? 'the simulation became unstable' : 'nothing';
+}
+/** Round 11, M4d: the drop height rows. */
+export function dropRows(B: string, drop: DropResult | null | 'pending'): ResultRow[] {
+  if (drop === 'pending') return [{ ...r(B, 'Drop height', undefined, 0, 'mm', 'Working out…'), text: '…' }];
+  if (!drop) return [];
+  if ('why' in drop) return [{ ...r(B, 'Drop height', undefined, 0, 'mm', DROP_HINT), text: `not found: ${drop.why}` }];
+  return [
+    r(B, drop.above ? 'Drop height (nothing fails up to the most tried)' : 'Drop height', drop.height * 1000, 0, 'mm', DROP_HINT),
+    r(B, 'Drop height: lands at', drop.at.landing * 3.6, 1, 'km/h', 'The body’s speed down as its first tire touches, dropped from the drop height'),
+    ...(drop.past ? [{ ...r(B, 'Drop height: what fails above it', undefined, 0, '', `Dropped from ${Math.round(drop.past.height * 1000)} mm (landing at ${(drop.past.landing * 3.6).toFixed(1)} km/h), the first thing to fail`), text: dropFailText(drop.past) }] : []),
+  ];
+}
+
 /** The whole car's results (Vehicle results), the corners' loads, travels, inclinations and toes included. */
-/** `rollover`: the rollover stats (Vehicle results, worked out in a worker: 'pending' meanwhile); absent: no rollover rows. */
-export function vehicleResultRows(model: VehicleModel | null, rollover?: RolloverStats | null | 'pending'): ResultRow[] {
+/** `rollover`: the rollover stats (Vehicle results, worked out in a worker: 'pending' meanwhile); absent: no rollover rows. `drop`: the drop height (round 11, M4d), the same way. */
+export function vehicleResultRows(model: VehicleModel | null, rollover?: RolloverStats | null | 'pending', drop?: DropResult | null | 'pending'): ResultRow[] {
   const res = model?.result;
   if (!model || !res) return [];
   const t = model.transfer;
@@ -133,6 +154,7 @@ export function vehicleResultRows(model: VehicleModel | null, rollover?: Rollove
       r(B, 'Tipping angle', rollover.tippingAngle, 1, '°', 'Roll of the whole car (about the outside contact patches) at which its CG is over them: atan(half track ÷ CG height)'),
       r(B, 'Trip speed', rollover.tripSpeed * 3.6, 1, 'km/h', 'Least sideways speed that tips it over when its tires are stopped at once (a curb, soft ground): the energy to lift the CG over the outside contact patches, with the roll inertia about them'),
     ] : []),
+    ...(drop === undefined ? [] : dropRows(B, drop)),
     ...model.ackermannLines.map((a) => {
       const row = r(B, `Ackermann lines cross, ${a.axle}`, a.cross && a.lines.length >= 2 ? (a.axle === 'front' ? a.cross.z - a.target.z : a.target.z - a.cross.z) : undefined, 0, 'mm',
         `Top view: lines from each steered wheel's steering axis through its steering arm's outer joint (View → Ackermann lines). Distance of their crossing past (+) or short of (−) the ${a.target.label.toLowerCase()}, where classic 100 % Ackermann puts it. Parallel = parallel steer. Drag the crossing or a line's handle in the Vehicle view to move the outer tie-rod joints. A rule for near straight ahead: Ackermann % in the Corner view shows what the linkage really does.`);

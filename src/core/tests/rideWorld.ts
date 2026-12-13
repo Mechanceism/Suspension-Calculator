@@ -56,7 +56,7 @@ const add3 = (a: V3, b: V3): V3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
 const mid = (a: V3, b: V3): V3 => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2];
 const crs3 = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 /** A vector turned by a unit quaternion (w, x, y, z), or back (`inv`). */
-function turn(o: readonly number[], v: V3, inv = false): V3 {
+export function turn(o: readonly number[], v: V3, inv = false): V3 {
   const w = o[0]!, q: V3 = inv ? [-o[1]!, -o[2]!, -o[3]!] : [o[1]!, o[2]!, o[3]!];
   const t = scl3(crs3(q, v), 2);
   return add3(add3(v, scl3(t, w)), crs3(q, t));

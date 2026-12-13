@@ -4,6 +4,7 @@
  */
 import { blendCurves, parseDamperCurve } from '../core/vehicle/vehicle';
 import type { RolloverStats } from '../core/vehicle/rollover';
+import type { DropResult } from '../core/tests/drop';
 import { brakeCapacity, type BrakeSystem, type BrakeCapacity, type BrakeAxle, type BrakeDetail, type WheelRoom } from '../core/vehicle/brakes';
 import type { BrakeThermal } from '../core/vehicle/brakeThermal';
 import type { TrailerSpec } from '../core/vehicle/towing';
@@ -646,22 +647,28 @@ export class JobCancelled extends Error {
 }
 export const isCancelled = (e: unknown) => e instanceof JobCancelled;
 
-/** Rollover stats in the worker (round 5: a dozen whole-car solves, too slow for the view's own update). */
-export function runRolloverJob(problem: VehicleProblem): { done: Promise<RolloverStats | null>; cancel(): void } {
+/** One worker job with one answer (no progress), cancellable. */
+function runOneJob<T>(job: { kind: string; problem: VehicleProblem }, name: string): { done: Promise<T | null>; cancel(): void } {
   const worker = new Worker(new URL('./optimizer.worker.ts', import.meta.url), { type: 'module' });
   let stop = () => {};
-  const done = new Promise<RolloverStats | null>((res, rej) => {
+  const done = new Promise<T | null>((res, rej) => {
     stop = () => rej(new JobCancelled());
     worker.onmessage = (e: MessageEvent) => {
-      const m = e.data as { type: 'done'; result: RolloverStats | null } | { type: 'error'; message: string };
+      const m = e.data as { type: 'done'; result: T | null } | { type: 'error'; message: string };
       worker.terminate();
       if (m.type === 'error') rej(new Error(m.message)); else res(m.result);
     };
-    worker.onerror = (e) => { worker.terminate(); rej(new Error(e.message || 'Rollover worker failed')); };
+    worker.onerror = (e) => { worker.terminate(); rej(new Error(e.message || `${name} worker failed`)); };
   });
-  worker.postMessage({ kind: 'rollover', problem });
+  worker.postMessage(job);
   return { done, cancel: () => { worker.terminate(); stop(); } };
 }
+
+/** Rollover stats in the worker (round 5: a dozen whole-car solves, too slow for the view's own update). */
+export const runRolloverJob = (problem: VehicleProblem) => runOneJob<RolloverStats>({ kind: 'rollover', problem }, 'Rollover');
+
+/** Round 11, M4d: the drop height in the worker (the car dropped from heights in turn: about 0.5–3 s). */
+export const runDropJob = (problem: VehicleProblem) => runOneJob<DropResult>({ kind: 'drop', problem }, 'Drop height');
 
 /**
  * Run a test in the worker. Cancelling ends the wait (with JobCancelled) — it used to wait forever.

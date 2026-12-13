@@ -98,7 +98,7 @@ export interface RideRun {
 }
 
 /** Where and why a run ended before the end of the test (did not finish). */
-export interface RideEnd { segment: number; t: number; why: 'offCourse' | 'spun' | 'rolledOver' | 'stuck' | 'broke'; text: string }
+export interface RideEnd { segment: number; t: number; why: 'offCourse' | 'spun' | 'rolledOver' | 'stuck'; text: string }
 
 /**
  * Off course / spun (round 4, F25): with the driver steering, the run ends — did not finish — when the car's
@@ -385,7 +385,7 @@ export function kickbackFinding(checks: CheckProfile, kick: number, t: number, o
 }
 
 /** The run ended (did not finish): its finding. */
-export const endFinding = (e: RideEnd): Finding => ({ check: e.why === 'rolledOver' ? 'rollover' : e.why === 'stuck' ? 'speedNotReached' : e.why === 'broke' ? 'partOverload' : 'offCourse', severity: 'fail', t: e.t, text: `${e.text}: the run ended at ${e.t.toFixed(1)} s (did not finish)` });
+export const endFinding = (e: RideEnd): Finding => ({ check: e.why === 'rolledOver' ? 'rollover' : e.why === 'stuck' ? 'speedNotReached' : 'offCourse', severity: 'fail', t: e.t, text: `${e.text}: the run ended at ${e.t.toFixed(1)} s (did not finish)` });
 
 /** A multiple for a message: 4.5, 3 (no trailing zeros). */
 export const fmtX = (x: number) => String(Number(x.toFixed(2)));
@@ -395,18 +395,16 @@ export const reachedX = (r: number, limit: number) => (Number(r.toFixed(1)) === 
 
 /**
  * Part overloaded (round 11, M4a), at a segment's end when nothing broke: the highest force at a tire as a multiple of its
- * corner's static load (`part`). Past the rule's limit with parts set not to break: noted with the rule's severity; above
- * its second threshold: a Warning.
+ * corner's static load (`part`). Above its second threshold: a Warning; past the corner's rating with every part within
+ * its own (`over`): it held, a Warning. Past the rating with a part past its own (or, `over` not given, a corner without
+ * parts of its own): broken, as `brokeFindings`.
  */
 export function partFinding(po: CheckSetting, part: { r: number; id: CornerId; t: number }, out: Finding[], over?: PartOver | null): void {
   if (po.severity === 'pass' || !(part.r > 0)) return;
   const limit = po.threshold ?? 4.5, warn = po.threshold2 ?? 3;
   // Not given: a corner without parts of its own (its rating decides).
   const o = over === undefined ? (part.r > limit ? { ...part, ratio: part.r / limit, worst: null } : null) : over;
-  if (o && o.ratio > 1) {
-    out.push({ check: 'partOverload', severity: po.severity, corners: [o.id], t: o.t, text: `${o.id}${o.worst ? ` ${o.worst.part}` : ''} overloaded: the force at its tire reached ${reachedX(o.r, limit)}× its static load, past its rating (${fmtX(limit)}×), at ${o.t.toFixed(1)} s${worstNote(o.worst)} (parts set not to break: the run went on)` });
-    return;
-  }
+  if (o && o.ratio > 1) return brokeFindings(po, [{ id: o.id, part: o.worst?.part ?? null, t: o.t, r: o.r, ratio: o.worst?.ratio ?? o.ratio, again: [] }], out);
   const x = `${reachedX(part.r, part.r > limit ? limit : warn)}× its static load`;
   // Past the corner's rating, every part within its own: it held.
   if (part.r > limit) out.push({ check: 'partOverload', severity: 'warn', corners: [part.id], t: part.t, text: `${part.id} loaded hard: the force at its tire reached ${x} at ${part.t.toFixed(1)} s, past its rating (${fmtX(limit)}×), but none of its parts past their own${o?.worst ? ` (the most, its ${o.worst.part}: ${o.worst.ratio.toFixed(2)}×)` : ''}: it held` });
@@ -436,11 +434,47 @@ export function injuryFinding(set: CheckSetting, med: InjuryPeak | null, low: In
 export interface WorstPart { part: string; ratio: number }
 /** Round 11, M4b: a corner past its rating, checked part by part: its force (× static) then, when, the furthest a part went past its own (× it; a corner without parts: its force ÷ its rating) and which. */
 export interface PartOver { r: number; id: CornerId; t: number; ratio: number; worst: WorstPart | null }
-const worstNote = (w: WorstPart | null) => (w ? `; that part reached ${w.ratio.toFixed(2)}× its own rating, the most of the corner's parts` : '');
 
-/** The break's text: the corner (and its part furthest past its own rating, when its parts are known). */
-export const brokeText = (b: { r: number; id: CornerId }, limit: number, worst: WorstPart | null) =>
-  `${b.id}${worst ? ` ${worst.part}` : ''} broke: the force at its tire reached ${reachedX(b.r, limit)}× its static load (it breaks at ${fmtX(limit)}×)${worstNote(worst)}`;
+/**
+ * Round 11 (the user, 2026-12-13): a part that broke over a segment. A break doesn't end the run: the part is mended and
+ * the run goes on, so one run finds every break. `part`: null for a corner without parts of its own (a solid axle, the
+ * twist beam: its rating decides). `t`: when it first broke; `r`, `ratio`: the most the force at its tire reached (× its
+ * static load) and the part (× its own rating; a corner without parts: × the corner's); `again`: when it broke again (each
+ * later spell of its corner past its rating).
+ */
+export interface Broken { id: CornerId; part: string | null; t: number; r: number; ratio: number; again: number[] }
+
+/** The times a corner broke again (to 0.1 s, each once), at most 5 listed. */
+const againNote = (a: string[]) => {
+  if (!a.length) return '';
+  return `, again at ${a.slice(0, 5).join(', ')} s${a.length > 5 ? ` and ${a.length - 5} more time${a.length > 6 ? 's' : ''}` : ''}`;
+};
+
+/**
+ * The segment's breaks, one finding per corner in the order they first broke: a Fail, when it broke (and again), its
+ * parts that broke (the furthest past its own rating first; one that first broke later: from when), the most the force at
+ * its tire reached. Each part mended, the run went on. With parts set not to break (*breaks* unticked): noted as
+ * overloaded with the rule's severity.
+ */
+export function brokeFindings(po: CheckSetting, broken: Broken[], out: Finding[]): void {
+  if (po.severity === 'pass') return;
+  const limit = po.threshold ?? 4.5;
+  const byCorner = new Map<CornerId, Broken[]>();
+  for (const b of broken) byCorner.set(b.id, [...(byCorner.get(b.id) ?? []), b]);
+  const corners = [...byCorner.values()].map((bs) => ({ bs, t: Math.min(...bs.map((b) => b.t)) })).sort((x, y) => x.t - y.t);
+  for (const { bs, t } of corners) {
+    const id = bs[0]!.id, at = t.toFixed(1);
+    const again = [...new Set(bs.flatMap((b) => [b.t, ...b.again]).map((x) => x.toFixed(1)))].filter((x) => x !== at).sort((x, y) => Number(x) - Number(y));
+    const r = Math.max(...bs.map((b) => b.r));
+    const parts = bs.filter((b) => b.part).sort((x, y) => y.ratio - x.ratio)
+      .map((b, k) => `${b.part} ${b.ratio.toFixed(2)}×${k ? '' : ' its own rating'}${b.t.toFixed(1) !== at ? ` (from ${b.t.toFixed(1)} s)` : ''}`);
+    const which = parts.length ? `${parts.join(' · ')}; ` : '';
+    const force = `the force at its tire reached ${reachedX(r, limit)}× its static load`;
+    out.push(po.noBreak
+      ? { check: 'partOverload', severity: po.severity, corners: [id], t, text: `${id} overloaded at ${at} s${againNote(again)}: ${which}${force}, past its rating (${fmtX(limit)}×) (parts set not to break)` }
+      : { check: 'partOverload', severity: 'fail', corners: [id], t, text: `${id} broke at ${at} s${againNote(again)}: ${which}${force} (it breaks at ${fmtX(limit)}×); mended${again.length ? ' each time' : ''}, the run went on` });
+  }
+}
 
 /** Stuck: held at a crawl for this long, s (or not there in the time allowed); `back`: it rolled back (the world model: nothing holds it at a crawl). */
 export const stuckText = (crawl: number, sNow: number, distance: number, back = false) => `Stuck: the car couldn't keep moving by itself (${back ? 'it rolled back' : `held at a crawl for ${crawl.toFixed(0)} s`}) ${Math.max(0, sNow).toFixed(1)} m into this segment's ${distance.toFixed(1)} m`;

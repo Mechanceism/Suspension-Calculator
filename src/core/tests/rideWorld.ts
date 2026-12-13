@@ -42,7 +42,7 @@ import { newSwayState, swayOf } from './trailerSway';
 import { newSpine, spineStep, dynamicResponse, riskCriterion, type SpineState } from './injury';
 import { worldDriver, type CarOnCourse, type DriverNote } from './worldDriver';
 import {
-  instantChecks, spellBook, landingPeaks, kickbackOf, kickbackFinding, endFinding, partFinding, injuryFinding, type InjuryPeak, brokeText, stuckText, type PartOver, speedNote, techniqueText, driverSteerNeed,
+  instantChecks, spellBook, landingPeaks, kickbackOf, kickbackFinding, endFinding, partFinding, brokeFindings, type Broken, type WorstPart, injuryFinding, type InjuryPeak, stuckText, type PartOver, speedNote, techniqueText, driverSteerNeed,
   offCourseLimit, offCourseOf, lostAcceleration,
   type RideOptions, type RideRun, type RideCheckpoint, type RideEnd, type RideMeasures,
 } from './ride';
@@ -70,7 +70,7 @@ export interface PartMoment { fx: number; fy: number; load: number; travel: numb
  * cases at the design position, × the rating's safety factor limit ÷ 3), or null: no parts known (solid axles, the twist
  * beam) or the linkage doesn't solve there.
  */
-export function worstPart(p: VehicleProblem, asm: AssembledVehicle, id: CornerId, at: PartMoment, staticLoad: number, limit: number): { part: string; ratio: number } | null {
+export function worstPart(p: VehicleProblem, asm: AssembledVehicle, id: CornerId, at: PartMoment, staticLoad: number, limit: number): (WorstPart & { past: WorstPart[] }) | null {
   const c = asm.built.get(p.roots[id]);
   const rated = c?.partRatings();
   if (!c || !rated || !rated.size) return null;
@@ -81,15 +81,17 @@ export function worstPart(p: VehicleProblem, asm: AssembledVehicle, id: CornerId
   const f = c.partForces(s, [tireForceInCorner(s.spinAxis, isLeft(id), at.fx, at.fy, at.load)])?.[0];
   if (!f) return null;
   const k = (Math.max(staticLoad, 1) * limit) / 3, top = Math.max(...rated.values());
-  let best: { part: string; ratio: number } | null = null;
+  let best: WorstPart | null = null;
+  const past: WorstPart[] = [];
   for (const { part, force } of f) {
     const r0 = rated.get(part);
     // A part the rated cases barely load (e.g. a tie rod with no bump steer) has no rating to judge it by.
     if (!r0 || r0 < 0.02 * top) continue;
     const ratio = force / (r0 * k);
     if (!best || ratio > best.ratio) best = { part, ratio };
+    if (ratio > 1) past.push({ part, ratio });
   }
-  return best;
+  return best ? { ...best, past } : null;
 }
 
 /** A test over time on a car from its design (assembled here): `rideWorld`, or the error if the geometry can't be assembled. */
@@ -226,7 +228,16 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
     // M4b: past the corner's rating, part by part (each against its own rating): the furthest past, and when it was. Each
     // corner's spell past its rating is checked at each new high and at least every 10 ms (a check solves the linkage).
     let over: PartOver | null = null;
-    const spell = Object.fromEntries(CORNER_IDS.map((id) => [id, { max: 0, last: -Infinity }])) as Record<CornerId, { max: number; last: number }>;
+    const spell = Object.fromEntries(CORNER_IDS.map((id) => [id, { max: 0, last: -Infinity, n: 0 }])) as Record<CornerId, { max: number; last: number; n: number }>;
+    // The user (2026-12-13): a part past its own rating breaks, is mended and the run goes on: every part that broke this
+    // segment, when it first did and again (a later spell of its corner past its rating: `spell` the last one it broke in).
+    const broken = new Map<string, Broken & { spell: number }>();
+    const sawBreak = (id: CornerId, part: string | null, ratio: number, r: number, t: number, n: number) => {
+      const key = `${id} ${part ?? ''}`, b = broken.get(key);
+      if (!b) return void broken.set(key, { id, part, t, r, ratio, again: [], spell: n });
+      if (b.spell !== n) { b.again.push(t); b.spell = n; }
+      b.r = Math.max(b.r, r); b.ratio = Math.max(b.ratio, ratio);
+    };
     // M4c: the driver's most injury risk this segment, against the limits for about 5 % and 0.5 % risk.
     const inj = (checks.driverInjury ?? PROFILES.default.checks.driverInjury)!;
     let injMed: InjuryPeak | null = null, injLow: InjuryPeak | null = null;
@@ -238,7 +249,6 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
     const toStop = (sg.plan && sg.plan.s.length > 1 ? planAt(sg.plan, sg.distance).v : sg.v1) < 0.1;
     const maxSteps = Math.max(nSteps * 4, Math.ceil(sg.distance / 0.5 / h)) + Math.ceil(5 / h);
     let gone: { why: RideEnd['why']; text: string } | null = null;
-    let brokeAt: PartOver | null = null;
     let crawl = 0, nextCheck = t0, tEnd = T, segEnd = false;
     let lifted = 0, slowed = 0, held = 0, vMin = Infinity, kickSeg = 0, kickT = 0, uNow = 0;
     const tech = { hbPulls: 0, hbTime: 0, lfb: 0, ll: 0 };
@@ -268,14 +278,16 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
           if (r > part.r) part = { r, id, t };
           const sp = spell[id];
           if (!(r > breakAt)) { sp.max = 0; continue; }
+          if (sp.max === 0) sp.n++;
           if (!(r > sp.max) && t - sp.last < 0.01) continue;
           sp.max = Math.max(sp.max, r); sp.last = t;
           const worst = worstPart(p, asm, id, { fx: T.fx, fy: T.fy, load: T.load, travel: st.q[k]! * 1000, rack: driver.st.rack }, staticLoad[id], breakAt);
           // A corner without parts of its own (solid axles, the twist beam): its own rating decides.
           const ratio = worst ? worst.ratio : r / breakAt;
-          if (!over || ratio > over.ratio) over = { r, id, t, ratio, worst };
+          if (!over || ratio > over.ratio) over = { r, id, t, ratio, worst: worst ? { part: worst.part, ratio: worst.ratio } : null };
+          const past: { part: string | null; ratio: number }[] = worst ? worst.past : ratio > 1 ? [{ part: null, ratio }] : [];
+          for (const w of past) sawBreak(id, w.part, w.ratio, r, t, sp.n);
         }
-        if (!po.noBreak && over && over.ratio > 1 && !brokeAt) brokeAt = over;
       }
       const note = cmd.note;
       const on: CarOnCourse = driver.locate(st);
@@ -369,7 +381,6 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
         }
         if (!gone && bodyUp(st)[2] < 0) gone = { why: 'rolledOver', text: `Rolled over: the car is upside down at ${(uNow * 3.6).toFixed(0)} km/h` };
       }
-      if (brokeAt && !gone) gone = { why: 'broke', text: brokeText(brokeAt, breakAt, brokeAt.worst) };
       if (gone) { tEnd = tt; segEnd = true; }
       const isFrame = !(t + 1e-9 < nextFrame && !segEnd);
       const isCheck = isFrame || t + 1e-9 >= nextCheck;
@@ -456,7 +467,7 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
     }
     spells.report(findings[i]!, handling);
     peak.judge(checks, findings[i]!);
-    if (rated && !brokeAt) partFinding(po, part, findings[i]!, over);
+    if (rated) { if (broken.size) brokeFindings(po, [...broken.values()], findings[i]!); else partFinding(po, part, findings[i]!, over); }
     injuryFinding(inj, injMed, injLow, findings[i]!);
     maxKick = Math.max(maxKick, kickSeg);
     kickbackFinding(checks, kickSeg, kickT, findings[i]!);

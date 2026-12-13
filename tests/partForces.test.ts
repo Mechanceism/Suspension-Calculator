@@ -3,7 +3,8 @@ import { DoubleWishbone, rockerFromCoilover, customFromWishbone, assembleVehicle
 import { vec3, sub, dot, distance, type Vec3 } from '../src/core/math/vec3';
 import { partsOf, RATED_CASES, tireForceInCorner } from '../src/core/suspension/partForces';
 import { worstPart } from '../src/core/tests/rideWorld';
-import { brokeText } from '../src/core/tests/ride';
+import { brokeFindings } from '../src/core/tests/ride';
+import type { Finding } from '../src/core';
 import { SAMPLE_LAYOUTS, SAMPLE_SPRING, SAMPLE_MACPHERSON, SAMPLE_MULTILINK, SAMPLE_SWING_ARM, SAMPLE_TRAILING_ARM, SAMPLE_BEAM4, SAMPLE_TWIST_BEAM } from '../src/examples/sampleLayouts';
 
 // Round 11, M4b: the force in each part of a corner from its joints (Jᵀλ = −f), the coilover holding the wheel; each part
@@ -116,8 +117,10 @@ describe('the part that broke (round 11, M4b)', () => {
     const asm = assembleVehicle(p, { FL: SAMPLE_BEAM4 });
     expect(asm).not.toBeNull();
     expect(worstPart(p, asm!, 'FL', { fx: 0, fy: 0, load: 5000, travel: 0, rack: 0 }, 700, 4.5)).toBeNull();
-    expect(brokeText({ r: 4.61, id: 'RL' }, 4.5, null)).toBe('RL broke: the force at its tire reached 4.6× its static load (it breaks at 4.5×)');
-    expect(brokeText({ r: 4.61, id: 'RL' }, 4.5, { part: 'lower arm, rear leg', ratio: 1.034 }))
-      .toBe("RL lower arm, rear leg broke: the force at its tire reached 4.6× its static load (it breaks at 4.5×); that part reached 1.03× its own rating, the most of the corner's parts");
+    const po = { severity: 'warn' as const, threshold: 4.5, threshold2: 3 };
+    const text = (b: Parameters<typeof brokeFindings>[1]) => { const out: Finding[] = []; brokeFindings(po, b, out); return out.map((f) => f.text); };
+    expect(text([{ id: 'RL', part: null, t: 3.04, r: 4.61, ratio: 1.02, again: [] }])).toEqual(['RL broke at 3.0 s: the force at its tire reached 4.6× its static load (it breaks at 4.5×); mended, the run went on']);
+    expect(text([{ id: 'RL', part: 'lower arm, rear leg', t: 3.04, r: 4.61, ratio: 1.034, again: [] }]))
+      .toEqual(['RL broke at 3.0 s: lower arm, rear leg 1.03× its own rating; the force at its tire reached 4.6× its static load (it breaks at 4.5×); mended, the run went on']);
   });
 });

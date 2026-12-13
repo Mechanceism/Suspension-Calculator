@@ -388,7 +388,7 @@ export function ChecksTable({ checks, onChange }: { checks: CheckProfile; onChan
               <td>
                 {m.label}
                 {m.breaks && (
-                  <label className="small-text nowrap" style={{ display: 'block' }} title="Ticked: past the limit the part breaks and the run ends there (did not finish, a Fail). Unticked: it's noted with this rule's severity and the run goes on.">
+                  <label className="small-text nowrap" style={{ display: 'block' }} title="Ticked: a part past its own rating breaks (a Fail); it's mended and the run goes on, so one run finds every break. Unticked: it's noted as overloaded with this rule's severity.">
                     <input type="checkbox" checked={!c.noBreak} onChange={(e) => set(id, { noBreak: e.target.checked ? undefined : true })} /> breaks
                   </label>
                 )}
@@ -761,7 +761,6 @@ export function TestsSidebar() {
                   title="Work out the results and the playback (▶ Play under the view replays this run)">▶ Run test</button>
               : <button className="wide-btn" onClick={stopRuns}>■ Stop</button>}
           </div>
-          {!run.running && <RerunWithoutBreaking test={test} wide />}
           {run.running && !run.batch && <p className="muted small-text run-line"><span className="spinner" /> Running {tests.find((t) => t.id === run.testId)?.name ?? 'the test'}…</p>}
           {run.error && <p className="hint warn-text">Test failed to run: <Local text={run.error} /></p>}
           <PassRules test={test} />
@@ -924,29 +923,6 @@ function AllTests() {
   );
 }
 
-/** Round 11, M4a: parts set not to break on this test (its rules and its segments' own), then run again. */
-function rerunWithoutBreaking(test: TestDesign) {
-  const off = (c: CheckProfile): CheckProfile => ({ ...c, partOverload: { ...(c.partOverload ?? PROFILES.default.checks.partOverload), noBreak: true } });
-  updateTest(test.id, (t) => ({
-    ...t, checks: off(t.checks), profile: 'custom',
-    segments: t.segments.map((s) => (s.checks ? { ...s, checks: off(s.checks), profile: 'custom' } : s)),
-  }));
-  const now = useApp.getState().tests.find((t) => t.id === test.id);
-  if (now) void startTestRun(now, { frames: true });
-}
-
-/** Round 11, M4a: the rerun, shown when this test's last run ended on a break (under Run test, and in the segment that broke). */
-function RerunWithoutBreaking({ test, wide = false }: { test: TestDesign; wide?: boolean }) {
-  const ended = useRun((s) => s.results[test.id]?.result?.ended);
-  if (ended?.why !== 'broke') return null;
-  return (
-    <button className={wide ? 'wide-btn' : 'chip'} onClick={() => rerunWithoutBreaking(test)}
-      title="A part broke and the run ended: untick “breaks” on Part overloaded (this test's rules and its segments' own) and run again: an overload is then noted and the run goes on">
-      Rerun without breaking
-    </button>
-  );
-}
-
 export function TestResults() {
   const run = useRun();
   const test = useActiveTest();
@@ -1005,7 +981,7 @@ export function TestResults() {
       <EstimatedNote />
       <RulesLine test={test} ran={entry?.test} />
       {stale && <p className="hint warn-text">The design changed since this run: run again.</p>}
-      {r.ended && r.ended.why !== 'broke' && (
+      {r.ended && (
         <p className="small-text warn-text" title="Over time the car went more than twice its width off the line, turned more than 90° from the path, or rolled over (its CG passed over its outside contact patches): the run ends there (the model and the driver mean nothing past it). Slower, or a car that holds the line better.">
           <b>Did not finish</b>: {r.ended.text} in segment {r.ended.segment + 1} ({test.segments[r.ended.segment]?.name ?? ''}); the run ended at {fmt(r.ended.t, 1)} s. The segments after it weren't driven.
         </p>
@@ -1055,12 +1031,6 @@ export function TestResults() {
           <div key={s.index} className={`seg-fail sev-${s.severity}`}>
             <b>{s.index + 1}. {def?.name}</b>
             <Findings list={s.findings} ignored={ignoredChecks(test, s.index)} />
-            {r.ended?.why === 'broke' && r.ended.segment === s.index && (
-              <div className="small-text warn-text broke-line" title="A part broke: the force at a tire passed Part overloaded's limit (× its static load): the run ends there (did not finish, a Fail). A softer landing (more travel, firmer bump damping), a lower speed — or rerun without breaking to see the rest of the run.">
-                <b>Did not finish</b>: the segments after this one weren't driven.
-                {!run.running && <>{' '}<RerunWithoutBreaking test={test} /></>}
-              </div>
-            )}
             {s.approach && (s.approach !== 'plan' || (s.gripTarget ?? 1) < (test.gripTarget ?? 0.95) - 1e-9) && (
               <div className="small-text">Taken: {SHAPE_LABEL[s.approach]} with the driver pushing to {fmt((s.gripTarget ?? 0.95) * 100, 0)} % of the grip.</div>
             )}

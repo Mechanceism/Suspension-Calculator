@@ -1,0 +1,334 @@
+/**
+ * Round 11, M3e2: the run on the world model.
+ *
+ * `rideWorld` drives a test as `rideOn` does and returns the same `RideRun`, but on the 3D world model (world.ts): the car
+ * is a body moving over the course (surface.ts), its tires on the road under them, driven by the world driver
+ * (worldDriver.ts). What the old model had to stitch together — the road frame turning under the car, taking off and
+ * landing, the planar handling model beside the ride — is one motion here.
+ *
+ * Each step (2 ms) the driver reads the car on the course and asks the wheels for steer, drive and brake; the car steps
+ * on (RK4). A segment ends when the front axle passes its end (the lookup's distance along the course). Every check
+ * (10 ms) the state is read back as the steady solve's result (`car.result`, in the road's plane under the car) and
+ * judged by the same rules and spells as `rideOn` (ride.ts: instantChecks, spellBook, landingPeaks, kickback, the
+ * segment notes). The driver always steers (the car only follows a turn if its wheels are steered); with `handling` off
+ * (the user, 2026-12-12) the driving checks — off the line, sideslip, spin, full lock — aren't reported and the run
+ * doesn't end off course. Without `driverSpeed` the set speeds are held exactly (the driver's stiff speed control).
+ *
+ * Not here yet (M3e3 / M3f): towing (the old model runs it), the steady bumps under single corners (`SegmentSpec.bumps`).
+ */
+import { vehicleInputOf, type VehicleProblem, type AssembledVehicle } from '../optimize/vehicle';
+import { CORNER_IDS, forceSetup, type CornerId, type CornerResult, type VehicleCorner } from '../vehicle/vehicle';
+import { aeroForces } from '../vehicle/aero';
+import { roadEffective, G, type RoadState } from './segments';
+import { classifyState, worstSeverity, PROFILES, laneShare, type Finding } from './checks';
+import { steerForTurn } from './steer';
+import { KINEMATIC_SPEED } from './handling';
+import { planDuration } from './plan';
+import { stateFacts, frameFacts, slipDifference, dimsOf, powertrainForce, type PlaybackFrame, type TestSegmentSpec } from './run';
+import { WheelSpin, wheelGroundSpeeds } from './wheelSpin';
+import { surfaceMap, roadZ, centerAt } from './surface';
+import { worldCar, type WorldEval, type WorldState, type V3 } from './world';
+import { worldDriver, type CarOnCourse, type DriverNote } from './worldDriver';
+import {
+  instantChecks, spellBook, landingPeaks, kickbackOf, kickbackFinding, endFinding, stuckText, speedNote, techniqueText, driverSteerNeed,
+  offCourseLimit, offCourseOf, lostAcceleration,
+  type RideOptions, type RideRun, type RideCheckpoint, type RideEnd, type RideMeasures,
+} from './ride';
+
+const DEG = 180 / Math.PI;
+const NO_METRICS: RideMeasures = { liftTime: 0, bumpStopTime: 0, loadVariation: 0, heaveAccRms: 0, duration: 0 };
+const dot3 = (a: V3, b: V3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const sub3 = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const mid = (a: V3, b: V3): V3 => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2];
+
+/** The run on the world model (as rideOn, the same options and result). */
+export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: TestSegmentSpec[], o: RideOptions = {}): RideRun {
+  const dt = o.dt ?? 0.002;
+  const dims = dimsOf(p, asm);
+  const carWidth = (2 * dims.halfTrack + Math.max(0, ...asm.corners.map((c) => c.tire.profile.width))) / 1000;
+  const ht = dims.halfTrack / 1000;
+  const durations = segments.map((sg) => { if (sg.plan && sg.plan.s.length > 1) return planDuration(sg.plan); const v = (sg.v0 + sg.v1) / 2; return v > 0 ? sg.distance / v : 0; });
+  const total = durations.reduce((a, b) => a + b, 0);
+  const maxFrames = o.maxFrames ?? 1500;
+  const resume = o.resume && o.resume.segment > 0 && o.resume.segment < segments.length ? o.resume : undefined;
+  const frameDt = resume?.frameDt ?? o.frameDt ?? Math.max(1 / (o.hz ?? 25), total / maxFrames);
+  const from = resume?.segment ?? 0;
+  let stop = Math.min(segments.length - 1, o.stopAfter ?? segments.length - 1);
+  const checkpoints: (RideCheckpoint | undefined)[] = [];
+  const findings: Finding[][] = segments.map(() => []);
+  const frames: PlaybackFrame[] = [];
+  const checkDt = o.checkEvery ?? 0.01;
+  const gripTime = o.gripTime ?? 0.1;
+  const handling = !!o.handling;
+  const drv = handling && !!o.driverSpeed;
+  const INSTANT = instantChecks(handling);
+  if (!(total > 0)) return { frames, findings, metrics: { ...NO_METRICS }, frameDt };
+  const starts: number[] = [];
+  segments.reduce((a, sg) => { starts.push(a); return a + sg.distance; }, 0);
+
+  const map = surfaceMap(segments);
+  const car = worldCar(p, asm, map);
+  const mass = car.totalMass;
+  const byId = Object.fromEntries(car.corners.map((c) => [c.id, c])) as Record<CornerId, VehicleCorner>;
+  const canDrive = car.corners.some((c) => c.drive !== 'none');
+  // The resistances the driver expects: drag at the design ride height and rolling resistance.
+  const crr = Math.max(0, p.rollingResistance ?? 0);
+  const rh0 = { front: -asm.groundY, rear: -asm.groundY };
+  const dragAt = (u: number) => (p.aero && u > 0 ? aeroForces({ model: p.aero.model, rho: p.aero.rho, speed: u }, rh0, rh0).drag : 0);
+  const driver = worldDriver(car, p, asm, map, segments, { ...o.driver, exact: !drv, resist: (u) => dragAt(u) + crr * mass * G });
+  const ptForce = powertrainForce(p, asm);
+  const L = Math.max(p.wheelbase, 1) / 1000;
+  const kickback = kickbackOf(p, asm);
+
+  // The car at the course start (the front axle over it), moving along the road at the first segment's speed.
+  const st: WorldState = car.place(0);
+  {
+    const c = centerAt(map, 0), g = segments[0]?.grade ?? 0, u0 = segments[0]?.v0 ?? 0;
+    st.v = [u0 * Math.cos(c.heading) * Math.cos(g), u0 * Math.sin(c.heading) * Math.cos(g), u0 * Math.sin(g)];
+  }
+  let last: WorldEval | null = null;
+  const staticLoad = { ...car.staticLoad };
+  const loadMean = { ...staticLoad };
+  let liftTime = 0, bumpStopTime = 0, loadVarSum = 0, accSum = 0, metricCount = 0, lastMetricT = 0;
+  let bumpWork = 0, dissipated = 0, kickMean = NaN, maxKick = 0, maxPathError = 0, maxSideslip = 0;
+  let rollMargin: { margin: number; t: number; speed: number; ay: number } | null = null;
+  let t0 = 0, nextFrame = 0;
+  const wheelSpin = new WheelSpin(segments[from]?.v0 ?? 0);
+  const times: (number | undefined)[] = segments.map(() => undefined);
+  const technique: (string | undefined)[] = segments.map(() => undefined);
+
+  const save = (segment: number): RideCheckpoint => ({
+    segment, frameCount: (resume?.frameCount ?? 0) + frames.length, frameDt,
+    state: structuredClone({
+      st, last, driver: driver.st, memory: car.memory(), loadMean, liftTime, bumpStopTime, loadVarSum, accSum, metricCount, lastMetricT,
+      bumpWork, dissipated, kickMean, maxKick, maxPathError, maxSideslip, rollMargin, t0, nextFrame,
+      wheels: { angle: wheelSpin.angle, tread: wheelSpin.tread },
+    }),
+  });
+  if (resume) {
+    const r = structuredClone(resume.state) as ReturnType<typeof save>['state'] & {
+      st: WorldState; last: WorldEval | null; driver: typeof driver.st; memory: unknown; loadMean: typeof loadMean; liftTime: number; bumpStopTime: number;
+      loadVarSum: number; accSum: number; metricCount: number; lastMetricT: number; bumpWork: number; dissipated: number; kickMean: number; maxKick: number;
+      maxPathError: number; maxSideslip: number; rollMargin: typeof rollMargin; t0: number; nextFrame: number; wheels: { angle: WheelSpin['angle']; tread: WheelSpin['tread'] };
+    };
+    Object.assign(st, r.st);
+    last = r.last;
+    Object.assign(driver.st, r.driver);
+    car.recall(r.memory);
+    Object.assign(loadMean, r.loadMean);
+    ({ liftTime, bumpStopTime, loadVarSum, accSum, metricCount, lastMetricT, bumpWork, dissipated, kickMean, maxKick, maxPathError, maxSideslip, rollMargin, t0, nextFrame } = r);
+    Object.assign(wheelSpin.angle, r.wheels.angle); Object.assign(wheelSpin.tread, r.wheels.tread);
+  }
+
+  let ended: RideEnd | undefined;
+  segments.forEach((sg, i) => {
+    if (i < from || i > stop || ended) return;
+    checkpoints[i] = save(i);
+    const T = durations[i]!;
+    if (!(T > 0)) return;
+    const checks = sg.checks ?? PROFILES.default.checks;
+    const offLimit = offCourseLimit(carWidth, laneShare(checks.pathError?.threshold));
+    const spells = spellBook(INSTANT, gripTime);
+    const peak = landingPeaks(byId);
+    const nSteps = Math.max(1, Math.ceil(T / dt));
+    const h = T / nSteps;
+    // The segment lasts until the front axle passes its end — however long that takes while the car keeps going; held at
+    // a crawl (0.5 m/s) for 5 s, or not there at a crawl's pace: stuck, the run ends there.
+    const maxSteps = Math.max(nSteps * 4, Math.ceil(sg.distance / 0.5 / h)) + Math.ceil(5 / h);
+    let gone: { why: RideEnd['why']; text: string } | null = null;
+    let crawl = 0, nextCheck = t0, tEnd = T, segEnd = false;
+    let lifted = 0, slowed = 0, held = 0, vMin = Infinity, kickSeg = 0, kickT = 0, uNow = 0;
+    const tech = { hbPulls: 0, hbTime: 0, lfb: 0, ll: 0 };
+    let techPrev: DriverNote['tech'] = null;
+    for (let n = 1; n <= maxSteps && !segEnd; n++) {
+      const tt = n * h;
+      const t = t0 + tt;
+      const cmd = driver.command(st, last, h);
+      const e = car.step(st, h, cmd.drive);
+      last = e;
+      if (![...st.p, ...st.o, ...st.q].every(Number.isFinite)) return void findings[i]!.push({ check: 'noSolution', severity: 'fail', text: `The ride simulation became unstable at ${t.toFixed(2)} s` });
+      const note = cmd.note;
+      const on: CarOnCourse = driver.locate(st);
+      const sNow = on.total - starts[i]!;
+      uNow = on.u;
+      // What the driver did (the segment's notes) and the driving style's techniques.
+      if (note.lifted) lifted += h;
+      if (note.slowed) slowed += h;
+      if (note.held) held += h;
+      if (note.tech === 'hb') { if (techPrev !== 'hb') tech.hbPulls++; tech.hbTime += h; }
+      if (note.tech === 'lfb') tech.lfb += h;
+      if (note.tech === 'll') tech.ll += h;
+      techPrev = note.tech;
+      vMin = Math.min(vMin, uNow);
+      // (Only when the driver wants to go faster: not braking to a stop, not coasting, not the line-lock.)
+      const wants = note.target > 1 && !sg.coast && note.tech !== 'll';
+      crawl = uNow < 0.5 && wants ? crawl + h : 0;
+      segEnd = sNow >= sg.distance;
+      if (segEnd) tEnd = tt;
+      else if (crawl > 5 || n === maxSteps || (wants && uNow < -0.5)) gone = { why: 'stuck', text: stuckText(crawl, sNow, sg.distance, uNow < -0.5) };
+
+      // The road's push on the tires climbing (or rolling off) a bump face — each tire's load along the road, from its
+      // contact's normal tilted to the road's plane under the car — what it took from the forward motion, the heat.
+      const fr = car.roadFrame(st, e);
+      const push = {} as Record<CornerId, number>;
+      for (const id of CORNER_IDS) {
+        push[id] = e.tires[id].load * dot3(e.tires[id].normal, fr.fwd);
+        bumpWork -= push[id] * Math.max(uNow, 0) * h;
+      }
+      dissipated += e.diss * h;
+      if (kickback.count) {
+        const res = Object.fromEntries(CORNER_IDS.map((id) => [id, { tireLoad: e.tires[id].load, lateralForce: e.tires[id].fy, longitudinalForce: e.tires[id].driveAsk + e.tires[id].brakeAsk }])) as unknown as Record<CornerId, CornerResult>;
+        const Tk = kickback.torque(res, push);
+        kickMean = Number.isFinite(kickMean) ? kickMean + (Tk - kickMean) * Math.min(1, h / 0.3) : Tk;
+        const kick = Math.abs(Tk - kickMean);
+        if (kick > kickSeg) { kickSeg = kick; kickT = t; }
+      }
+
+      // The lateral and longitudinal g the tires give (as rideOn has them: the side force with the bank's share of gravity).
+      const w = on.where;
+      const grav = G * Math.sin(w.bank) * Math.cos(w.grade);
+      const sumFy = CORNER_IDS.reduce((a, id) => a + e.tires[id].fy, 0);
+      const sumFx = CORNER_IDS.reduce((a, id) => a + e.tires[id].fx + e.tires[id].roll, 0);
+      const ay = (sumFy / mass + grav) / (G * Math.max(Math.cos(w.bank), 0.1));
+      const ax = (sumFx - (e.aero?.drag ?? 0)) / (mass * G) - Math.sin(w.grade);
+      const beta = Math.atan2(on.v, Math.max(uNow, 0.5)) * DEG;
+      if (handling) { maxPathError = Math.max(maxPathError, Math.abs(on.eY)); if (uNow >= KINEMATIC_SPEED) maxSideslip = Math.max(maxSideslip, Math.abs(beta)); }
+      if (handling && !gone) gone = offCourseOf(on.eY, on.ePsi, offLimit);
+
+      // Tipping (round 5), on the body's real attitude: the whole car's CG straight down (gravity's way) against the lines
+      // through its left and right contact patches; past one of them it rolls over. End over end: past the front or rear
+      // wheels' contacts while they bear. Upside down is rolled over whatever the contacts.
+      {
+        const cg = car.centerOfMass(st).p;
+        const hd = car.attitude(st).heading;
+        const fwdH: V3 = [Math.cos(hd), Math.sin(hd), 0], leftH: V3 = [-Math.sin(hd), Math.cos(hd), 0];
+        const T4 = e.tires;
+        const xL = dot3(mid(T4.FL.contact, T4.RL.contact), leftH), xR = dot3(mid(T4.FR.contact, T4.RR.contact), leftH), cx = dot3(cg, leftH);
+        const half = Math.abs(xL - xR) / 2;
+        if (half > 1e-3) {
+          const lo = Math.min(xL, xR), hi = Math.max(xL, xR);
+          const margin = Math.min(hi - cx, cx - lo) / half;
+          if (!rollMargin || margin < rollMargin.margin) rollMargin = { margin, t, speed: uNow, ay };
+          if (margin < 0 && !gone) gone = { why: 'rolledOver', text: `Rolled over: the car's CG passed over its ${cx > hi === (xL > xR) ? 'left' : 'right'} wheels' contact patches at ${(uNow * 3.6).toFixed(0)} km/h, ${Math.abs(ay).toFixed(2)} g lateral` };
+        }
+        if (!gone) {
+          const bears = (a: CornerId, b: CornerId) => T4[a].load > 1 || T4[b].load > 1;
+          const over = bears('FL', 'FR') && dot3(sub3(cg, mid(T4.FL.contact, T4.FR.contact)), fwdH) > 0 ? 'front'
+            : bears('RL', 'RR') && dot3(sub3(cg, mid(T4.RL.contact, T4.RR.contact)), fwdH) < 0 ? 'rear' : null;
+          if (over) gone = { why: 'rolledOver', text: `Flipped end over end: the car's CG passed over its ${over} wheels' contact patches at ${(uNow * 3.6).toFixed(0)} km/h` };
+        }
+        if (!gone && bodyUp(st)[2] < 0) gone = { why: 'rolledOver', text: `Rolled over: the car is upside down at ${(uNow * 3.6).toFixed(0)} km/h` };
+      }
+      if (gone) { tEnd = tt; segEnd = true; }
+      const isFrame = !(t + 1e-9 < nextFrame && !segEnd);
+      const isCheck = isFrame || t + 1e-9 >= nextCheck;
+      if (!isCheck) continue;
+
+      // The state as the checks see it: the forces the steady model would set up for these accelerations (the notes, what
+      // can't be met, the brake pedal), the world state read back.
+      const eff = roadEffective(ay, ax, w.grade, w.bank);
+      const input = vehicleInputOf(p, asm, { lateralG: eff.lateralG, brakingG: eff.brakingG, accelG: eff.accelG, gravityScale: eff.gravityScale, speed: uNow });
+      const fs = forceSetup({ ...input, corners: car.corners });
+      const result = car.result(st, e, { notes: fs.notes, unmet: fs.unmet });
+      if (fs.brakePedal) result.brakePedal = fs.brakePedal;
+      // Ride measures, accumulated at each check (the body's acceleration along the road's normal).
+      const aV = dot3([e.acc[0]!, e.acc[1]!, e.acc[2]!], fr.up);
+      const dtm = t - lastMetricT;
+      lastMetricT = t;
+      const loads = {} as Record<CornerId, number>;
+      for (const id of CORNER_IDS) {
+        const fz = e.tires[id].load;
+        loads[id] = fz;
+        if (fz < 25) liftTime += dtm;
+        if (result.corners[id].onBumpStop) bumpStopTime += dtm;
+        loadMean[id] += (fz - loadMean[id]) * Math.min(1, dtm / 0.5);
+        loadVarSum += ((fz - loadMean[id]) / Math.max(staticLoad[id], 1)) ** 2;
+      }
+      accSum += aV * aV;
+      metricCount++;
+      peak.note(t, Math.abs(aV) / G, loads);
+      nextCheck = t + checkDt;
+      if (isFrame) nextFrame = t + frameDt;
+      // The wheels turn on (round 10, L5): each by its ground speed and its tire's state.
+      const yawRate = st.w[2];
+      {
+        const ground = wheelGroundSpeeds(uNow, yawRate, ht);
+        wheelSpin.step(dtm, Object.fromEntries(CORNER_IDS.map((id) => {
+          const c = result.corners[id];
+          return [id, { ground: ground[id], radius: (c.wheelCenter.y - c.contact.y) / 1000, grip: result.grip!.corners[id], load: c.tireLoad, brake: c.brakeForce }];
+        })) as unknown as Parameters<WheelSpin['step']>[1], ptForce);
+      }
+      const offsets = Object.fromEntries(CORNER_IDS.map((id) => [id, result.corners[id].contact.y - asm.groundY]).filter(([, d]) => Math.abs(d as number) > 1e-6)) as Partial<Record<CornerId, number>>;
+      const rs: RoadState = { name: `${i + 1}@${t.toFixed(2)}s`, segment: i, speed: uNow, ay, ax, at: sNow, ...eff, groundOffset: offsets, grade: w.grade, bank: w.bank };
+      // Steering: what the driver steers (handling), or what the turn needs (as rideOn: the slip difference quantized).
+      const ds = driver.st;
+      const steer = handling ? driverSteerNeed(p, driver.table, L, { cmd: ds.cmd, rack: ds.rack, want: ds.want, eY: on.eY }, sg.path === 'straight', w.curvature)
+        : p.steering && sg.path !== 'straight'
+          ? steerForTurn(asm.built, p.roots, p.steering, p.wheelbase, sg.path, sg.radius, Math.round(slipDifference(result) / 8.7e-4) * 8.7e-4) : null;
+      rs.rack = steer?.rackUsed ?? 0;
+      const hdf = handling ? { pathError: on.eY, sideslip: uNow >= KINEMATIC_SPEED ? beta : 0, atLock: ds.atLock, carWidth } : undefined;
+      const meant = note.tech === 'll' ? ['wheelspin', 'lockup', 'absActive'] : note.tech === 'hb' ? ['lockup', 'absActive'] : [];
+      // The frame's ground: the road under each point of the car's plan, as a height in the road frame (mm).
+      const groundAt = (x: number, z: number) => {
+        const W: V3 = [fr.O[0] + (fr.left[0] * x + fr.fwd[0] * z) / 1000, fr.O[1] + (fr.left[1] * x + fr.fwd[1] * z) / 1000, fr.O[2] + (fr.left[2] * x + fr.fwd[2] * z) / 1000];
+        return asm.groundY + (roadZ(map, W[0], W[1], on.segment).z - W[2]) * fr.up[2] * 1000;
+      };
+      const fnd = classifyState({ ...stateFacts(p, asm, rs, result, steer), handling: hdf, ...(asm.frame ? { frame: frameFacts(asm, result.pose, groundAt) } : {}) }, checks)
+        .filter((x) => x.check !== 'beyondGrip' && !meant.includes(x.check));
+      spells.see(fnd, t, lostAcceleration(result, p.mass), checkDt);
+      if (!isFrame) continue;
+      const travel = {} as Record<CornerId, number>;
+      for (const id of CORNER_IDS) travel[id] = result.corners[id].travel;
+      const att = car.attitude(st);
+      const path = centerAt(map, on.total);
+      frames.push({
+        t, segment: i, s: sNow, speed: uNow, ay, ax, grade: w.grade, bank: w.bank, groundOffset: offsets,
+        pos: { x: fr.O[0], y: fr.O[1], z: fr.O[2] }, heading: att.heading,
+        rack: steer?.rackUsed ?? ds.rack, severity: worstSeverity(fnd),
+        ...(handling ? { handling: { pathError: on.eY, sideslip: beta, yawRate, steer: ds.delta * DEG, atLock: ds.atLock, path: { x: path.x, y: path.y } } } : {}),
+        utilization: Object.fromEntries(CORNER_IDS.map((id) => { const u = result.grip?.corners[id].utilization ?? NaN; return [id, loads[id] > 25 && u < 100 ? u : NaN]; })) as Record<CornerId, number>,
+        findings: fnd.filter((x) => x.severity !== 'pass').map((x) => x.text),
+        wheelRotation: wheelSpin.snapshot(),
+        ride: { pose: result.pose, travel, tireLoad: loads },
+        world: { p: [...st.p], o: [...st.o] },
+      });
+      o.onFrame?.(frames[frames.length - 1]!, (resume?.frameCount ?? 0) + frames.length - 1);
+      if (gone) break;
+    }
+    spells.report(findings[i]!, handling);
+    peak.judge(checks, findings[i]!);
+    maxKick = Math.max(maxKick, kickSeg);
+    kickbackFinding(checks, kickSeg, kickT, findings[i]!);
+    if (gone) {
+      ended = { segment: i, t: t0 + tEnd, why: gone.why, text: gone.text };
+      findings[i]!.push(endFinding(ended));
+      times[i] = tEnd;
+      t0 += tEnd;
+      stop = i;
+      return;
+    }
+    if (drv) { const nt = speedNote(sg, checks, { lifted, slowed, held, uEnd: uNow, vMin, canDrive, t: t0 + tEnd }); if (nt) findings[i]!.push(nt); }
+    // (The line-lock before the launch isn't part of the run's time: the clock starts when the car leaves the line.)
+    times[i] = tEnd - tech.ll;
+    t0 += tEnd;
+    technique[i] = techniqueText(tech, p);
+    if (i < stop && o.stopWhen?.(i, findings[i]!)) stop = i;
+  });
+  if (!ended) checkpoints[stop + 1] = save(stop + 1);
+  const nAcc = Math.max(1, metricCount);
+  const metrics: RideMeasures = {
+    liftTime, bumpStopTime, duration: total,
+    loadVariation: Math.sqrt(loadVarSum / Math.max(1, metricCount * 4)),
+    heaveAccRms: Math.sqrt(accSum / nAcc),
+    ...(handling ? { maxPathError, maxSideslip } : {}),
+    ...(rollMargin ? { rollMargin } : {}),
+    bumpWork, dissipated, ...(kickback.count ? { maxKickback: maxKick } : {}),
+  };
+  return { frames, findings, metrics, checkpoints, frameDt, last: stop, times, technique, ...(ended ? { ended } : {}) };
+}
+
+/** The body's up axis in the world (unit). */
+function bodyUp(st: WorldState): V3 {
+  const [w, x, y, z] = st.o;
+  return [2 * (x * y - w * z), 1 - 2 * (x * x + z * z), 2 * (y * z + w * x)];
+}

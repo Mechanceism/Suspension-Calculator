@@ -114,7 +114,12 @@ export interface WorldEval {
   rates: { eta: number[]; xi: number[] };
   /** M3e1: the aero forces now, N (drag against the motion; lift + up along the body, − = downforce; side + to the body's left); null without aero or at rest. */
   aero: { drag: number; liftF: number; liftR: number; side: number } | null;
+  /** M3e2: the power the dampers and the tires' damping turn into heat now, W. */
+  diss: number;
 }
+
+/** M3e2: the road's plane under the car (through the four contacts' ground, at their mean normal): the body origin's foot on it and its axes (world, unit; forward along the body's heading in it). */
+export interface RoadFrame { O: V3; left: V3; up: V3; fwd: V3; /** The body origin's height above it, m. */ h: number }
 
 /**
  * What the wheels are asked to do (M3c). Given (even empty), the tires push along the road too; without it only along
@@ -172,6 +177,11 @@ export interface WorldCar {
    * drive and brake asked); the grip as the driven car uses it (a tire past its peak slip slides).
    */
   result(st: WorldState, e: WorldEval, o?: { notes?: string[]; unmet?: VehicleResult['unmet'] }): VehicleResult;
+  /** M3e2: the frame `result` reads the state in. */
+  roadFrame(st: WorldState, e: WorldEval): RoadFrame;
+  /** M3e2: the road lookups' guesses (each wheel's segment and last contact) to save with a state, and to restore them (resuming a run). */
+  memory(): unknown;
+  recall(m: unknown): void;
 }
 
 // ── small vector helpers (arrays, for speed) ──
@@ -372,6 +382,7 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
     const tires = {} as Record<CornerId, WorldTire>;
     const spring = {} as Record<CornerId, { force: number; length: number }>;
     const rates = { eta: [0, 0, 0, 0], xi: [0, 0, 0, 0] };
+    let diss = 0;
     CORNER_IDS.forEach((id, k) => {
       const c = byId[id];
       const kp = CORNER_IDS.indexOf(PARTNER[id]);
@@ -406,7 +417,9 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
       // Damper along the travel(s).
       if (!rigid) {
         const dL = Number.isFinite(s.dL) ? s.dL : 0, dLX = DwcX && Number.isFinite(s.dLX ?? NaN) ? s.dLX! : 0;
-        const fd = c.damper ? damperForce(c.damper, dL * st.qd[k]! + dLX * st.qd[kp]!) : 0;
+        const Ld = dL * st.qd[k]! + dLX * st.qd[kp]!;
+        const fd = c.damper ? damperForce(c.damper, Ld) : 0;
+        diss += fd * Ld;
         Q[6 + k] -= dL * fd;
         if (dLX) Q[6 + kp] -= dLX * fd;
       }
@@ -460,7 +473,9 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
         let vWc = add3(st.v, crs3(w, rWc));
         for (const [kk, T] of colsWc) vWc = add3(vWc, scl3(T, st.qd[kk]!));
         const cT = ride.tireDamping + rimDamping(c, h0, ct.tilt, staticLoad[id]);
-        load = Math.max(0, f0 - cT * dot3(vWc, dir));
+        const close = dot3(vWc, dir);
+        load = Math.max(0, f0 - cT * close);
+        diss += cT * close * close;
       }
       const rCp = sub3(cp, st.p);
       if (load > 0) force(scl3(dir, load), rCp, colsCp);
@@ -563,7 +578,7 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
       M[6 + k]![6 + k] = 1; Q[6 + k] = 0;
     });
     const acc = solveLinear(M, Q) ?? new Array<number>(N_U).fill(0);
-    return { acc, M, tires, spring, rates, aero };
+    return { acc, M, tires, spring, rates, aero, diss };
   };
 
   type Y = number[];
@@ -729,18 +744,30 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
   };
 
   const inGrip = { ...in0, tireGrip: in0.tireGrip ?? DEFAULT_MF };
-  const result = (st: WorldState, e: WorldEval, o: { notes?: string[]; unmet?: VehicleResult['unmet'] } = {}): VehicleResult => {
-    const R = matOf(st.o);
-    // The road frame under the car: the plane through the contacts' ground at their mean normal; its left the body's
-    // left laid in it (so the body has no yaw to it), its forward left × up; the body origin's foot on it.
+  /**
+   * The road frame under the car: the plane through the contacts' ground at their mean normal; its left the body's left
+   * laid in it (so the body has no yaw to it), its forward left × up; the body origin's foot on it.
+   */
+  const roadFrame = (st: WorldState, e: WorldEval): RoadFrame => {
     let c: V3 = [0, 0, 0], nn: V3 = [0, 0, 0];
     for (const id of CORNER_IDS) { c = add3(c, scl3(e.tires[id].plane, 0.25)); nn = add3(nn, e.tires[id].normal); }
     const up = norm3(nn);
-    const bl = mul(R, { x: 1, y: 0, z: 0 });
+    const bl = mul(matOf(st.o), { x: 1, y: 0, z: 0 });
     const left = norm3(sub3(bl, scl3(up, dot3(bl, up))));
     const fwd = crs3(left, up);
     const h = dot3(sub3(st.p, c), up);
-    const O = sub3(st.p, scl3(up, h));
+    return { O: sub3(st.p, scl3(up, h)), left, up, fwd, h };
+  };
+  const memory = () => structuredClone({ hints, lastContact });
+  const recall = (m: unknown) => {
+    const x = m as { hints: typeof hints; lastContact: typeof lastContact };
+    Object.assign(hints, structuredClone(x.hints));
+    Object.assign(lastContact, structuredClone(x.lastContact));
+  };
+  const result = (st: WorldState, e: WorldEval, o: { notes?: string[]; unmet?: VehicleResult['unmet'] } = {}): VehicleResult => {
+    const R = matOf(st.o);
+    const { O, left, up, fwd, h } = roadFrame(st, e);
+    const bl = mul(R, { x: 1, y: 0, z: 0 });
     const vec = (a: V3) => ({ x: dot3(a, left), y: dot3(a, up), z: dot3(a, fwd) });
     const pt = (a: V3) => { const d = vec(sub3(a, O)); return { x: d.x * 1000, y: d.y * 1000 + in0.groundY, z: d.z * 1000 }; };
     // Pose: R to the frame = Rz(roll)·Rx(pitch) (vehicle.ts poseFns).
@@ -785,5 +812,5 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
     return out;
   };
 
-  return { corners, sprung: { mass: sp.mass, cg: sp.cg, inertia }, totalMass, staticLoad, steady, place, evaluate, step, centerOfMass, energy, angularMomentum, attitude, result };
+  return { corners, sprung: { mass: sp.mass, cg: sp.cg, inertia }, totalMass, staticLoad, steady, place, evaluate, step, centerOfMass, energy, angularMomentum, attitude, result, roadFrame, memory, recall };
 }

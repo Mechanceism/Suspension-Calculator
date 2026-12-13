@@ -38,11 +38,11 @@ import { wheelHeights, roadHeight } from './road';
 import { groundPlane } from '../vehicle/frame';
 import { aeroForces } from '../vehicle/aero';
 import { swayTrailer, newSwayState, coupleTrailer, stepTrailer, followTrailer, swayOf, type SwayState } from './trailerSway';
-import { classifyState, worstSeverity, PROFILES, laneShare, type Finding } from './checks';
+import { classifyState, worstSeverity, PROFILES, laneShare, type Finding, type CheckProfile } from './checks';
 import { steerForTurn, steeringWheelAngle, type SteerNeed } from './steer';
 import {
   handlingCar, handlingForces, stepHandling, driverCommand, wheelAngles, rackFor, effAt, kinematicForces, slipUse, handlingGrip,
-  KINEMATIC_SPEED, type HandlingState, type HandlingForces, type TireNow, type DriverSpec,
+  KINEMATIC_SPEED, type HandlingState, type HandlingForces, type TireNow, type DriverSpec, type SteerTable,
 } from './handling';
 import { planAt, planAtTime, planDuration } from './plan';
 import { stateFacts, frameFacts, slipDifference, dimsOf, powertrainForce, type PlaybackFrame, type TestSegmentSpec } from './run';
@@ -223,9 +223,9 @@ const DEFAULT_RIDE = { rollInertia: 35, pitchInertia: 100, tireDamping: 100 };
  * cold set pressure) and its rated load (the sidewall's when given, else its load at 15 % of its section height
  * squashed at the set pressure).
  */
-interface TireRating { pressureAt: ((load: number) => number) | null; refPressure: number; ratedLoad: number }
+export interface TireRating { pressureAt: ((load: number) => number) | null; refPressure: number; ratedLoad: number }
 const RATINGS = new Map<string, TireRating>();
-function tireRating(c: VehicleCorner): TireRating {
+export function tireRating(c: VehicleCorner): TireRating {
   const key = JSON.stringify([c.tire.profile, c.tire.model]);
   const hit = RATINGS.get(key);
   if (hit) return hit;
@@ -299,6 +299,196 @@ const LEDGE = 0.05;
 /** One spell over the limit that loses this much speed (m/s, ≈ 1 km/h) fails; less is noted. */
 export const LOST_SPEED_FAIL = 1 / 3.6;
 
+// ── Round 11, M3e2: what rideOn and rideWorld judge alike ──
+
+/** The checks that count at once; the rest only once they last `gripTime`. Driven by a driver, a moment at full lock (catching a slide) isn't a failure; running off the line is. */
+export const instantChecks = (handling: boolean) => new Set(['wheelLift', 'bumpStop', 'bottoming', 'frameGround', 'rollover', 'noSolution', ...(handling ? ['pathError', 'spin', 'trailerSway'] : ['steerLimit'])]);
+/**
+ * Over the limit is judged by what it costs (round 4, F10): with the driver steering, a tire past its grip for a moment
+ * (like a squeal) is noted; it fails only when the speed it loses — the drive / brake force the tires can't deliver, in
+ * the direction the car is trying to go — reaches LOST_SPEED_FAIL in one spell. Its sideways part shows as running off
+ * the line (Off the line fails).
+ */
+const OVER_LIMIT = new Set(['understeer', 'oversteer', 'wheelspin', 'lockup', 'absActive']);
+
+/** A segment's spells of each check: a check that holds now continues (or starts) its spell, the others end theirs. */
+export function spellBook(instant: Set<string>, gripTime: number) {
+  /** Per check: when the current spell began, whether it was reported, how many spells counted, the speed lost. */
+  const spells = new Map<string, { since: number; first: Finding; reported: boolean; count: number; countedThis?: boolean; firstT?: number; lost: number; worst: number }>();
+  return {
+    /** The findings at time t; `lostAcc`: what being over the limit costs now (m/s², lostAcceleration). */
+    see(fnd: Finding[], t: number, lostAcc: number, checkDt: number) {
+      const now = new Set<string>();
+      for (const x of fnd) {
+        now.add(x.check);
+        let sp = spells.get(x.check);
+        if (!sp) {
+          sp = { since: t, first: x, reported: false, count: 0, lost: 0, worst: 0 };
+          spells.set(x.check, sp);
+        } else if (sp.since < 0) {
+          sp.since = t;
+          sp.countedThis = false;
+          sp.lost = 0;
+        }
+        sp.lost += lostAcc * checkDt;
+        sp.worst = Math.max(sp.worst, sp.lost);
+        const lasted = t - sp.since + checkDt;
+        if (lasted + 1e-9 >= (instant.has(x.check) ? 0 : gripTime) && sp.since >= 0 && !sp.countedThis) {
+          sp.count++;
+          sp.countedThis = true;
+          if (!sp.reported) { sp.reported = true; sp.first = x; sp.firstT = sp.since; }
+        }
+      }
+      for (const [k, sp] of spells) if (!now.has(k) && sp.since >= 0) { sp.since = -1; sp.countedThis = false; }
+    },
+    /** One finding per check: when it first happened and how often (over the limit with a driver: what it cost). */
+    report(out: Finding[], handling: boolean) {
+      for (const sp of spells.values()) {
+        if (!sp.reported) continue;
+        const x = sp.first;
+        const ft = sp.firstT ?? 0;
+        const at = ` (at ${ft.toFixed(1)} s${sp.count > 1 ? `, ${sp.count} times` : ''})`;
+        if (handling && OVER_LIMIT.has(x.check)) {
+          const kmh = sp.worst * 3.6;
+          const cost = kmh >= 0.05 ? `costs ≈ ${kmh.toFixed(1)} km/h of speed` : 'costs no speed';
+          const brief = sp.worst < LOST_SPEED_FAIL;
+          out.push({ ...x, severity: brief && x.severity === 'fail' ? 'warn' : x.severity, t: ft, text: `${x.text}${at}: ${brief ? `brief, ${cost} (like a tire squeal: noted)` : cost}` });
+        } else out.push({ ...x, t: ft, text: `${x.text}${at}` });
+      }
+    },
+  };
+}
+
+/**
+ * The landing checks' peaks over a segment (round 5): tire pressure (share of its reference), tire load (× its rating), the
+ * body's vertical acceleration (g) — each with where and when; judged at the segment's end: a Warning above the second
+ * threshold, the rule's severity above the first.
+ */
+export function landingPeaks(byId: Record<CornerId, VehicleCorner>) {
+  const peak = { press: { r: 0, id: '' as CornerId | '', t: 0, kPa: 0 }, load: { r: 0, id: '' as CornerId | '', t: 0, N: 0 }, g: { v: 0, t: 0 } };
+  return {
+    /** At time t: the body's vertical acceleration (g) and each tire's load (N). */
+    note(t: number, gv: number, loads: Record<CornerId, number>) {
+      if (gv > peak.g.v) peak.g = { v: gv, t };
+      for (const id of CORNER_IDS) {
+        const rt = tireRating(byId[id]);
+        const load = loads[id];
+        if (rt.ratedLoad > 0 && load / rt.ratedLoad > peak.load.r) peak.load = { r: load / rt.ratedLoad, id, t, N: load };
+        if (rt.pressureAt && rt.refPressure > 0) {
+          const kPa = rt.pressureAt(load);
+          if (kPa / rt.refPressure > peak.press.r) peak.press = { r: kPa / rt.refPressure, id, t, kPa };
+        }
+      }
+    },
+    judge(checks: CheckProfile, out: Finding[]) {
+      const judge = (id: 'blowout' | 'impact' | 'tireOverload', value: number, text: (lvl: string) => string, t: number, limits?: { fail: number; warn: number }) => {
+        const cs = checks[id] ?? PROFILES.default.checks[id];
+        if (!cs || cs.severity === 'pass') return;
+        const fail = limits?.fail ?? cs.threshold ?? Infinity, warn = limits?.warn ?? cs.threshold2 ?? Infinity;
+        if (value > fail) out.push({ check: id, severity: cs.severity, text: text('over the limit'), t });
+        else if (value > warn) out.push({ check: id, severity: 'warn', text: text('high'), t });
+      };
+      const pr = peak.press;
+      if (pr.id) {
+        const rt = tireRating(byId[pr.id]);
+        const given = byId[pr.id].tire.model.kind === 'gas' && !!(byId[pr.id].tire.model as { maxPressure?: number }).maxPressure;
+        // With the sidewall maximum given: past it, it blows out (a Warning within 10 % of it); else the shares over the cold pressure.
+        const pct = (pr.r - 1) * 100;
+        judge('blowout', pct, (lvl) => `Tire pressure ${lvl}: ${pr.id} reaches ${pr.kPa.toFixed(0)} kPa, ${pct >= 0 ? `${pct.toFixed(0)} % over` : `${(-pct).toFixed(0)} % under`} its ${given ? 'sidewall maximum' : 'cold pressure'} (${rt.refPressure.toFixed(0)} kPa) at ${pr.t.toFixed(1)} s${lvl === 'over the limit' ? ': it blows out' : ''}`, pr.t, given ? { fail: 0, warn: -10 } : undefined);
+      }
+      judge('impact', peak.g.v, (lvl) => `Impact ${lvl}: the body's vertical acceleration reaches ${peak.g.v.toFixed(1)} g at ${peak.g.t.toFixed(1)} s`, peak.g.t);
+      const ld = peak.load;
+      if (ld.id) { const lid = ld.id; judge('tireOverload', ld.r, (lvl) => `Tire load ${lvl}: ${lid} carries ${(ld.N / 1000).toFixed(1)} kN, ${ld.r.toFixed(1)} × its ${(byId[lid].tire.model.ratedLoad ?? 0) > 0 ? 'rated' : 'estimated rated'} load at ${ld.t.toFixed(1)} s`, ld.t); }
+    },
+  };
+}
+
+/**
+ * Kickback: each steered front corner's design state, its steering ratio and the forces' torque about its steering axis
+ * (brake / drive at the contact through the scrub radius, side force through the trail, load through the axis's tilt,
+ * and the bump's push through the wheel center: the kingpin offset there). Net at the steering wheel: left − right (each
+ * corner's + turns its wheel's front outboard). `torque`: N·m at the steering wheel from the corners' results and each
+ * one's push along the road (N, + forward).
+ */
+export function kickbackOf(p: VehicleProblem, asm: AssembledVehicle) {
+  const kickers = p.steering ? (['FL', 'FR'] as const).filter((id) => p.steering!.steered[id]).flatMap((id) => {
+    const corner = asm.built.get(p.roots[id]);
+    if (!corner) return [];
+    const st0 = corner.solve({ travel: 0 });
+    if (st0.solve.status !== 'converged') return [];
+    const eff = steeringEffort(corner, st0, { cFactor: inputPerRev(0, p.steering!), mu: 1, load: 1, lateralG: 0, pneumaticTrail: 0 });
+    return eff ? [{ id, st0, ratio: eff.ratio, contact: characteristics(st0).contactPoint }] : [];
+  }) : [];
+  const torque = (res: Record<CornerId, CornerResult>, push: Record<CornerId, number>) => {
+    let t = 0;
+    for (const k of kickers) {
+      const r = res[k.id];
+      const side = isLeft(k.id) ? 1 : -1;
+      const pt = k.st0.points;
+      const u = normalize(sub(pt.steerUpper, pt.steerLower));
+      const contactT = steeringLoads(k.st0, k.contact, { vertical: r.tireLoad, lateral: side * r.lateralForce, longitudinal: r.longitudinalForce, pneumaticTrail: p.pneumaticTrail ?? 0 }, vec3(1, 0, 0), 1).axisTorque;
+      const pushT = dot(u, cross(sub(pt.wheelCenter, pt.steerLower), vec3(0, 0, push[k.id])));
+      t += side * (contactT + pushT) * k.ratio / 1000; // N·m at the steering wheel
+    }
+    return t;
+  };
+  return { count: kickers.length, torque };
+}
+
+/** Kickback over a segment: its biggest jolt (N·m) at time t, judged. */
+export function kickbackFinding(checks: CheckProfile, kick: number, t: number, out: Finding[]) {
+  const kc = checks.kickback ?? PROFILES.default.checks.kickback;
+  if (kc && kc.severity !== 'pass' && kick > (kc.threshold ?? 5)) out.push({ check: 'kickback', severity: kc.severity, text: `Kickback: a ${kick.toFixed(1)} N·m jolt at the steering wheel (bump / braking forces through the scrub radius and the kingpin offset) at ${t.toFixed(1)} s`, t });
+}
+
+/** The run ended (did not finish): its finding. */
+export const endFinding = (e: RideEnd): Finding => ({ check: e.why === 'rolledOver' ? 'rollover' : e.why === 'stuck' ? 'speedNotReached' : 'offCourse', severity: 'fail', t: e.t, text: `${e.text}: the run ended at ${e.t.toFixed(1)} s (did not finish)` });
+
+/** Stuck: held at a crawl for this long, s (or not there in the time allowed); `back`: it rolled back (the world model: nothing holds it at a crawl). */
+export const stuckText = (crawl: number, sNow: number, distance: number, back = false) => `Stuck: the car couldn't keep moving by itself (${back ? 'it rolled back' : `held at a crawl for ${crawl.toFixed(0)} s`}) ${Math.max(0, sNow).toFixed(1)} m into this segment's ${distance.toFixed(1)} m`;
+
+/**
+ * The pedal driver lifted, or the tires / pedals couldn't hold the speed, and the car ended well short of it: the note
+ * (null: none). `lifted`, `slowed`, `held`: how long (s); `uEnd`, `vMin`: its speed at the end and its least (m/s).
+ */
+export function speedNote(sg: TestSegmentSpec, checks: CheckProfile, d: { lifted: number; slowed: number; held: number; uEnd: number; vMin: number; canDrive: boolean; t: number }): Finding | null {
+  const vEnd = sg.plan && sg.plan.v.length ? sg.plan.v[sg.plan.v.length - 1]! : sg.v1;
+  if (sg.coast || !(d.lifted > 0 || d.slowed > 0 || d.held > 0.2) || !(d.uEnd < vEnd - 0.5)) return null;
+  const sev = (checks.speedNotReached ?? PROFILES.default.checks.speedNotReached).severity;
+  // (Not the "Driver lifts" option: the pedal driver slows down by itself when the car runs wide.)
+  const why = d.lifted > 0 ? `slowed down to stay on the line (for ${d.lifted.toFixed(1)} s)` : d.slowed > 0 ? 'slowed for the turn (the tires cannot take it at the set speed)' : `couldn't hold the speed (${!d.canDrive ? 'no powered wheels against drag, grade and rolling resistance' : 'not enough grip or brakes'})`;
+  const low = Number.isFinite(d.vMin) && d.vMin < d.uEnd - 0.5 ? `down to ${(d.vMin * 3.6).toFixed(0)} km/h, ` : '';
+  // Planned speeds: being slower than the plan is noted — the driven time shows what it cost.
+  const sevNow = sg.plan && sev === 'fail' ? 'warn' : sev;
+  if (sevNow === 'pass') return null;
+  return { check: 'speedNotReached', severity: sevNow, text: `The driver ${why}: ${low}${(d.uEnd * 3.6).toFixed(0)} km/h at the end instead of ${(vEnd * 3.6).toFixed(0)} km/h${sg.plan ? ' (planned)' : ''}`, t: d.t };
+}
+
+/** What the driver did with both pedals (or the handbrake) in a segment, by the driving style (undefined: nothing). */
+export function techniqueText(tech: { hbPulls: number; hbTime: number; lfb: number; ll: number }, p: VehicleProblem): string | undefined {
+  const did: string[] = [];
+  if (tech.hbPulls) did.push(`handbrake into ${tech.hbPulls === 1 ? 'the turn' : `${tech.hbPulls} turns`} (${tech.hbTime.toFixed(1)} s, the rear wheels braked to their grip${cut0(p) ? ', clutch in' : ''}) to start the slide`);
+  if (tech.lfb > 0.05) did.push(`left-foot braking into the turns / crests (${tech.lfb.toFixed(1)} s, the throttle kept on)`);
+  if (tech.ll > 0.05) did.push(`line-lock burnout before the launch (${tech.ll.toFixed(1)} s, the front brakes holding the car while the rears spun; not timed — tire temperature isn't modeled)`);
+  return did.length ? did.join('; ') : undefined;
+}
+
+/** The driver's steering as a steering need (for the Steering lock check and the display): the hands' state on a steer table. */
+export function driverSteerNeed(p: VehicleProblem, tb: SteerTable, L: number, hs: { cmd: number; rack: number; want: number; eY: number }, straight: boolean, kappa: number): SteerNeed | null {
+  if (tb.ideal || (tb.none && straight)) return null;
+  const lockEff = Math.abs(effAt(tb, Math.sign(hs.cmd || hs.rack || 1) * tb.limit, 0));
+  const wheel = hs.want;
+  const turn = Math.atan(L * kappa);
+  // Mostly steering back toward the line (well off it, and most of the angle isn't the turn's).
+  const recovering = Math.abs(hs.eY) > 0.5 && Math.abs(wheel - turn) > Math.abs(turn);
+  return {
+    rack: hs.cmd, rackUsed: hs.rack, wheelAngle: wheel * DEG, slip: (wheel - turn) * DEG, maxAngle: lockEff * DEG,
+    steeringWheel: p.steering && p.steering.cFactor > 0 ? steeringWheelAngle(hs.cmd, p.steering) : NaN,
+    limit: tb.limit, over: tb.none || Math.abs(hs.cmd) > tb.limit + 1e-6, none: tb.none,
+    ...(recovering ? { offLine: hs.eY, turnAngle: turn * DEG } : {}),
+  };
+}
+
 /** The ride on an already assembled car. */
 export function rideOn(p: VehicleProblem, asm: AssembledVehicle, segments: TestSegmentSpec[], o: RideOptions = {}): RideRun {
   const dt = o.dt ?? 0.002;
@@ -330,13 +520,7 @@ export function rideOn(p: VehicleProblem, asm: AssembledVehicle, segments: TestS
   const checkDt = o.checkEvery ?? 0.01;
   const gripTime = o.gripTime ?? 0.1;
   const handling = !!o.handling;
-  // Driven by a driver, a moment at full lock (catching a slide) isn't a failure; running off the line is.
-  const INSTANT = new Set(['wheelLift', 'bumpStop', 'bottoming', 'frameGround', 'rollover', 'noSolution', ...(handling ? ['pathError', 'spin', 'trailerSway'] : ['steerLimit'])]);
-  // Over the limit is judged by what it costs (round 4, F10): with the driver steering, a tire past its grip for
-  // a moment (like a squeal) is noted; it fails only when the speed it loses — the drive / brake force the
-  // tires can't deliver, in the direction the car is trying to go — reaches LOST_SPEED_FAIL in one spell. Its
-  // sideways part shows as running off the line (Off the line fails).
-  const OVER_LIMIT = new Set(['understeer', 'oversteer', 'wheelspin', 'lockup', 'absActive']);
+  const INSTANT = instantChecks(handling);
   if (!(total > 0)) return { frames, findings, metrics: { ...NO_METRICS }, frameDt };
   // The path's curvature at a distance along the whole test (1/m, + = left); past the end, the last segment's.
   const starts: number[] = [];
@@ -507,31 +691,7 @@ export function rideOn(p: VehicleProblem, asm: AssembledVehicle, segments: TestS
   const wheelSpin = new WheelSpin(segments[o.resume?.segment ?? 0]?.v0 ?? 0);
   let bumpPush = 0, bumpWork = 0, dissipated = 0;
   const push = { FL: 0, FR: 0, RL: 0, RR: 0 } as Record<CornerId, number>;
-  // Kickback: each steered front corner's design state, its steering ratio and the forces' torque about
-  // its steering axis (brake / drive at the contact through the scrub radius, side force through the
-  // trail, load through the axis's tilt, and the bump's push through the wheel center: the kingpin offset
-  // there). Net at the steering wheel: left − right (each corner's + turns its wheel's front outboard).
-  const kickers = p.steering ? (['FL', 'FR'] as const).filter((id) => p.steering!.steered[id]).flatMap((id) => {
-    const corner = asm.built.get(p.roots[id]);
-    if (!corner) return [];
-    const st0 = corner.solve({ travel: 0 });
-    if (st0.solve.status !== 'converged') return [];
-    const eff = steeringEffort(corner, st0, { cFactor: inputPerRev(0, p.steering!), mu: 1, load: 1, lateralG: 0, pneumaticTrail: 0 });
-    return eff ? [{ id, st0, ratio: eff.ratio, contact: characteristics(st0).contactPoint }] : [];
-  }) : [];
-  const kickTorque = (res: Record<CornerId, CornerResult>) => {
-    let t = 0;
-    for (const k of kickers) {
-      const r = res[k.id];
-      const side = isLeft(k.id) ? 1 : -1;
-      const pt = k.st0.points;
-      const u = normalize(sub(pt.steerUpper, pt.steerLower));
-      const contactT = steeringLoads(k.st0, k.contact, { vertical: r.tireLoad, lateral: side * r.lateralForce, longitudinal: r.longitudinalForce, pneumaticTrail: p.pneumaticTrail ?? 0 }, vec3(1, 0, 0), 1).axisTorque;
-      const pushT = dot(u, cross(sub(pt.wheelCenter, pt.steerLower), vec3(0, 0, push[k.id])));
-      t += side * (contactT + pushT) * k.ratio / 1000; // N·m at the steering wheel
-    }
-    return t;
-  };
+  const kickback = kickbackOf(p, asm);
   let kickMean = NaN, maxKick = 0;
   let H: HandlingState | null = null;
   let maxPathError = 0, maxSideslip = 0, maxSway = 0;
@@ -849,8 +1009,7 @@ export function rideOn(p: VehicleProblem, asm: AssembledVehicle, segments: TestS
     const checks = sg.checks ?? PROFILES.default.checks;
     const offLimit = offCourseLimit(carWidth, laneShare(checks.pathError?.threshold));
     let gone: { why: RideEnd['why']; text: string } | null = null;
-    /** Per check: when the current spell began, whether it was reported, how many spells counted. */
-    const spells = new Map<string, { since: number; first: Finding; reported: boolean; count: number; countedThis?: boolean; firstT?: number; lost: number; worst: number }>();
+    const spells = spellBook(INSTANT, gripTime);
     let nextCheck = t0;
     const nSteps = Math.max(1, Math.ceil(T / dt));
     const h = T / nSteps;
@@ -865,7 +1024,7 @@ export function rideOn(p: VehicleProblem, asm: AssembledVehicle, segments: TestS
     let crawl = 0, stuck: { why: 'stuck'; text: string } | null = null;
     const stuckAt = (sNow: number, n: number) => {
       if (stuck || !(crawl > 5 || n === maxSteps)) return;
-      stuck = { why: 'stuck', text: `Stuck: the car couldn't keep moving by itself (held at a crawl for ${crawl.toFixed(0)} s) ${Math.max(0, sNow).toFixed(1)} m into this segment's ${sg.distance.toFixed(1)} m` };
+      stuck = { why: 'stuck', text: stuckText(crawl, sNow, sg.distance) };
     };
     const vLast = sg.plan && sg.plan.v.length ? sg.plan.v[sg.plan.v.length - 1]! : sg.v1;
     // The set speeds' road and accelerations (past the planned time, behind the plan: on at the end speed).
@@ -878,9 +1037,8 @@ export function rideOn(p: VehicleProblem, asm: AssembledVehicle, segments: TestS
     let sDrv = sCarry, segEnd = false, tEnd = T, lifted = 0, slowed = 0, held = 0, kickSeg = 0, kickT = 0, vMin = Infinity;
     // Driving and braking at once (round 5), by the driving style: how often and how long, for the segment's note.
     const tech = { hbPulls: 0, hbTime: 0, lfb: 0, ll: 0 };
-    // The landing checks' peaks in this segment (round 5): tire pressure (share of its reference), tire load (× its
-    // rating), the body's vertical acceleration (g) — each with where and when.
-    const peak = { press: { r: 0, id: '' as CornerId | '', t: 0, kPa: 0 }, load: { r: 0, id: '' as CornerId | '', t: 0, N: 0 }, g: { v: 0, t: 0 } };
+    // The landing checks' peaks in this segment (round 5).
+    const peak = landingPeaks(byId);
     for (let n = 1; n <= maxSteps && !segEnd; n++) {
       const tt = n * h;
       let kin: ReturnType<typeof kinFrom>;
@@ -1175,8 +1333,8 @@ export function rideOn(p: VehicleProblem, asm: AssembledVehicle, segments: TestS
         bumpWork += now.res[id].tireLoad * gdot[id] * h;
       }
       dissipated += (now.diss ?? 0) * h;
-      if (kickers.length) {
-        const T = kickTorque(now.res);
+      if (kickback.count) {
+        const T = kickback.torque(now.res, push);
         kickMean = Number.isFinite(kickMean) ? kickMean + (T - kickMean) * Math.min(1, h / 0.3) : T;
         const kick = Math.abs(T - kickMean);
         if (kick > kickSeg) { kickSeg = kick; kickT = t0 + tt; }
@@ -1244,19 +1402,7 @@ export function rideOn(p: VehicleProblem, asm: AssembledVehicle, segments: TestS
       accSum += (now.acc[0] ?? 0) ** 2;
       metricCount++;
       // Landings and big hits (round 5).
-      {
-        const gv = Math.abs(now.acc[0] ?? 0) / G;
-        if (gv > peak.g.v) peak.g = { v: gv, t };
-        for (const id of CORNER_IDS) {
-          const rt = tireRating(byId[id]);
-          const load = now.res[id].tireLoad;
-          if (rt.ratedLoad > 0 && load / rt.ratedLoad > peak.load.r) peak.load = { r: load / rt.ratedLoad, id, t, N: load };
-          if (rt.pressureAt && rt.refPressure > 0) {
-            const kPa = rt.pressureAt(load);
-            if (kPa / rt.refPressure > peak.press.r) peak.press = { r: kPa / rt.refPressure, id, t, kPa };
-          }
-        }
-      }
+      peak.note(t, Math.abs(now.acc[0] ?? 0) / G, loads);
       nextCheck = t + checkDt;
       if (isFrame) nextFrame = t + frameDt;
       // Check this moment (and record a frame).
@@ -1295,29 +1441,7 @@ export function rideOn(p: VehicleProblem, asm: AssembledVehicle, segments: TestS
       const fnd = classifyState({ ...stateFacts(p, asm, st, result, steer), handling: hd, ...(asm.frame ? { frame: frameFacts(asm, now.pose, frameGroundAt(i, kin)) } : {}) }, checks).filter((x) => x.check !== 'beyondGrip' && !meant.includes(x.check));
       // What being over the limit costs now: the longitudinal part of the force the tires can't deliver, m/s².
       const lostAcc = lostAcceleration(result, p.mass);
-      // Spells: a check that holds now continues (or starts) its spell; others end theirs.
-      const now2 = new Set<string>();
-      for (const x of fnd) {
-        now2.add(x.check);
-        let sp2 = spells.get(x.check);
-        if (!sp2) {
-          sp2 = { since: t, first: x, reported: false, count: 0, lost: 0, worst: 0 };
-          spells.set(x.check, sp2);
-        } else if (sp2.since < 0) {
-          sp2.since = t;
-          sp2.countedThis = false;
-          sp2.lost = 0;
-        }
-        sp2.lost += lostAcc * checkDt;
-        sp2.worst = Math.max(sp2.worst, sp2.lost);
-        const lasted = t - sp2.since + checkDt;
-        if (lasted + 1e-9 >= (INSTANT.has(x.check) ? 0 : gripTime) && sp2.since >= 0 && !sp2.countedThis) {
-          sp2.count++;
-          sp2.countedThis = true;
-          if (!sp2.reported) { sp2.reported = true; sp2.first = x; sp2.firstT = sp2.since; }
-        }
-      }
-      for (const [k, sp2] of spells) if (!now2.has(k) && sp2.since >= 0) { sp2.since = -1; sp2.countedThis = false; }
+      spells.see(fnd, t, lostAcc, checkDt);
       if (!isFrame) continue;
       // The car on the line it actually drives (handling) or on the path.
       const off = H?.eY ?? 0;
@@ -1343,72 +1467,26 @@ export function rideOn(p: VehicleProblem, asm: AssembledVehicle, segments: TestS
       if (gone) break;
     }
     // One finding per check: when it first happened and how often.
-    for (const sp2 of spells.values()) {
-      if (!sp2.reported) continue;
-      const x = sp2.first;
-      const ft = sp2.firstT ?? 0;
-      const at = ` (at ${ft.toFixed(1)} s${sp2.count > 1 ? `, ${sp2.count} times` : ''})`;
-      if (handling && OVER_LIMIT.has(x.check)) {
-        const kmh = sp2.worst * 3.6;
-        const cost = kmh >= 0.05 ? `costs ≈ ${kmh.toFixed(1)} km/h of speed` : 'costs no speed';
-        const brief = sp2.worst < LOST_SPEED_FAIL;
-        findings[i]!.push({ ...x, severity: brief && x.severity === 'fail' ? 'warn' : x.severity, t: ft, text: `${x.text}${at}: ${brief ? `brief, ${cost} (like a tire squeal: noted)` : cost}` });
-      } else findings[i]!.push({ ...x, t: ft, text: `${x.text}${at}` });
-    }
+    spells.report(findings[i]!, handling);
     // Landings and big hits (round 5): a Warning above the second threshold, the rule's severity above the first.
-    {
-      const judge = (id: 'blowout' | 'impact' | 'tireOverload', value: number, text: (lvl: string) => string, t: number, limits?: { fail: number; warn: number }) => {
-        const cs = checks[id] ?? PROFILES.default.checks[id];
-        if (!cs || cs.severity === 'pass') return;
-        const fail = limits?.fail ?? cs.threshold ?? Infinity, warn = limits?.warn ?? cs.threshold2 ?? Infinity;
-        if (value > fail) findings[i]!.push({ check: id, severity: cs.severity, text: text('over the limit'), t });
-        else if (value > warn) findings[i]!.push({ check: id, severity: 'warn', text: text('high'), t });
-      };
-      const pr = peak.press;
-      if (pr.id) {
-        const rt = tireRating(byId[pr.id]);
-        const given = byId[pr.id].tire.model.kind === 'gas' && !!(byId[pr.id].tire.model as { maxPressure?: number }).maxPressure;
-        // With the sidewall maximum given: past it, it blows out (a Warning within 10 % of it); else the shares over the cold pressure.
-        const pct = (pr.r - 1) * 100;
-        judge('blowout', pct, (lvl) => `Tire pressure ${lvl}: ${pr.id} reaches ${pr.kPa.toFixed(0)} kPa, ${pct >= 0 ? `${pct.toFixed(0)} % over` : `${(-pct).toFixed(0)} % under`} its ${given ? 'sidewall maximum' : 'cold pressure'} (${rt.refPressure.toFixed(0)} kPa) at ${pr.t.toFixed(1)} s${lvl === 'over the limit' ? ': it blows out' : ''}`, pr.t, given ? { fail: 0, warn: -10 } : undefined);
-      }
-      judge('impact', peak.g.v, (lvl) => `Impact ${lvl}: the body's vertical acceleration reaches ${peak.g.v.toFixed(1)} g at ${peak.g.t.toFixed(1)} s`, peak.g.t);
-      const ld = peak.load;
-      if (ld.id) { const lid = ld.id; judge('tireOverload', ld.r, (lvl) => `Tire load ${lvl}: ${lid} carries ${(ld.N / 1000).toFixed(1)} kN, ${ld.r.toFixed(1)} × its ${(byId[lid].tire.model.ratedLoad ?? 0) > 0 ? 'rated' : 'estimated rated'} load at ${ld.t.toFixed(1)} s`, ld.t); }
-    }
+    peak.judge(checks, findings[i]!);
     // Kickback: a jolt at the steering wheel above the limit.
     maxKick = Math.max(maxKick, kickSeg);
-    {
-      const kc = checks.kickback ?? PROFILES.default.checks.kickback;
-      if (kc && kc.severity !== 'pass' && kickSeg > (kc.threshold ?? 5)) findings[i]!.push({ check: 'kickback', severity: kc.severity, text: `Kickback: a ${kickSeg.toFixed(1)} N·m jolt at the steering wheel (bump / braking forces through the scrub radius and the kingpin offset) at ${kickT.toFixed(1)} s`, t: kickT });
-    }
+    kickbackFinding(checks, kickSeg, kickT, findings[i]!);
     if (gone) {
       ended = { segment: i, t: t0 + tEnd, why: gone.why, text: gone.text };
-      findings[i]!.push({ check: gone.why === 'rolledOver' ? 'rollover' : gone.why === 'stuck' ? 'speedNotReached' : 'offCourse', severity: 'fail', t: ended.t, text: `${gone.text}: the run ended at ${ended.t.toFixed(1)} s (did not finish)` });
+      findings[i]!.push(endFinding(ended));
       times[i] = tEnd;
       t0 += tEnd;
       stop = i;
       return;
     }
     // The driver lifted, or the tires / pedals couldn't hold the speed, and the car ended well short of it: say so.
-    const vEnd = sg.plan && sg.plan.v.length ? sg.plan.v[sg.plan.v.length - 1]! : sg.v1;
-    if (drv && !sg.coast && (lifted > 0 || slowed > 0 || held > 0.2) && uDrv < vEnd - 0.5) {
-      const sev = (checks.speedNotReached ?? PROFILES.default.checks.speedNotReached).severity;
-      // (Not the "Driver lifts" option: the pedal driver slows down by itself when the car runs wide.)
-      const why = lifted > 0 ? `slowed down to stay on the line (for ${lifted.toFixed(1)} s)` : slowed > 0 ? 'slowed for the turn (the tires cannot take it at the set speed)' : `couldn't hold the speed (${!canDrive ? 'no powered wheels against drag, grade and rolling resistance' : 'not enough grip or brakes'})`;
-      const low = Number.isFinite(vMin) && vMin < uDrv - 0.5 ? `down to ${(vMin * 3.6).toFixed(0)} km/h, ` : '';
-      // Planned speeds: being slower than the plan is noted — the driven time shows what it cost.
-      const sevNow = sg.plan && sev === 'fail' ? 'warn' : sev;
-      if (sevNow !== 'pass') findings[i]!.push({ check: 'speedNotReached', severity: sevNow, text: `The driver ${why}: ${low}${(uDrv * 3.6).toFixed(0)} km/h at the end instead of ${(vEnd * 3.6).toFixed(0)} km/h${sg.plan ? ' (planned)' : ''}`, t: t0 + tEnd });
-    }
+    if (drv) { const nt = speedNote(sg, checks, { lifted, slowed, held, uEnd: uDrv, vMin, canDrive, t: t0 + tEnd }); if (nt) findings[i]!.push(nt); }
     // (The line-lock before the launch isn't part of the run's time: the clock starts when the car leaves the line.)
     times[i] = drv ? tEnd - tech.ll : tEnd;
     t0 += tEnd;
-    const did: string[] = [];
-    if (tech.hbPulls) did.push(`handbrake into ${tech.hbPulls === 1 ? 'the turn' : `${tech.hbPulls} turns`} (${tech.hbTime.toFixed(1)} s, the rear wheels braked to their grip${cut0(p) ? ', clutch in' : ''}) to start the slide`);
-    if (tech.lfb > 0.05) did.push(`left-foot braking into the turns / crests (${tech.lfb.toFixed(1)} s, the throttle kept on)`);
-    if (tech.ll > 0.05) did.push(`line-lock burnout before the launch (${tech.ll.toFixed(1)} s, the front brakes holding the car while the rears spun; not timed — tire temperature isn't modeled)`);
-    if (did.length) technique[i] = did.join('; ');
+    technique[i] = techniqueText(tech, p);
     if (i < stop && o.stopWhen?.(i, findings[i]!)) stop = i;
   });
   // (No state to resume from after a run that ended: the car is off the course.)
@@ -1421,24 +1499,12 @@ export function rideOn(p: VehicleProblem, asm: AssembledVehicle, segments: TestS
     ...(H ? { maxPathError, maxSideslip } : {}),
     ...(rollMargin ? { rollMargin } : {}),
     ...(TS ? { maxSway } : {}),
-    bumpWork, dissipated, ...(kickers.length ? { maxKickback: maxKick } : {}),
+    bumpWork, dissipated, ...(kickback.count ? { maxKickback: maxKick } : {}),
   };
   return { frames, findings, metrics, checkpoints, frameDt, last: stop, times, technique, ...(ended ? { ended } : {}) };
 
   /** The driver's steering as a steering need (for the Steering lock check and the display). */
   function handlingSteer(hs: HandlingState, straight: boolean, kappa: number): SteerNeed | null {
-    const tb = car!.table;
-    if (tb.ideal || (tb.none && straight)) return null;
-    const lockEff = Math.abs(effAt(tb, Math.sign(hs.cmd || hs.rack || 1) * tb.limit, 0));
-    const wheel = hs.want;
-    const turn = Math.atan(car!.L * kappa);
-    // Mostly steering back toward the line (well off it, and most of the angle isn't the turn's).
-    const recovering = Math.abs(hs.eY) > 0.5 && Math.abs(wheel - turn) > Math.abs(turn);
-    return {
-      rack: hs.cmd, rackUsed: hs.rack, wheelAngle: wheel * DEG, slip: (wheel - turn) * DEG, maxAngle: lockEff * DEG,
-      steeringWheel: p.steering && p.steering.cFactor > 0 ? steeringWheelAngle(hs.cmd, p.steering) : NaN,
-      limit: tb.limit, over: tb.none || Math.abs(hs.cmd) > tb.limit + 1e-6, none: tb.none,
-      ...(recovering ? { offLine: hs.eY, turnAngle: turn * DEG } : {}),
-    };
+    return driverSteerNeed(p, car!.table, car!.L, hs, straight, kappa);
   }
 }

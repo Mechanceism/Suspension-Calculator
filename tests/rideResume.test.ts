@@ -34,5 +34,6 @@ describe('ride over time resumed from a segment', () => {
     // A run resumed from that one's end carries on exactly as the full run.
     const tail = rideRun(p, geoms, specs, { ...o, resume: part.checkpoints![k + 2]! });
     expect(joinRide(joinRide(full, part, k), tail, k + 2).frames).toEqual(full.frames);
-  }, 120000);
+  // (≈ 75 s alone; beside the world model's runs in the full suite it needs more.)
+  }, 240000);
 });

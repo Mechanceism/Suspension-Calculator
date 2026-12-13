@@ -791,6 +791,8 @@ export interface PlaybackFrame {
     /** In the air (round 6): how far the pose's heave (mm) is the flight's height over the road, not the suspension's. */
     lift?: number;
   };
+  /** Round 11, M3e2 (the world model): the body origin's world position (m; x, y level, z up) and orientation (unit quaternion w, x, y, z: the vehicle frame to the world). */
+  world?: { p: [number, number, number]; o: [number, number, number, number] };
   /** Handling (Phase C): distance off the path (m, + left), sideslip (deg), yaw rate (rad/s), mean steer angle (deg), at full lock. */
   handling?: { pathError: number; sideslip: number; yawRate: number; steer: number; atLock: boolean; path: { x: number; y: number }; trailer?: { articulation: number; sway: number } };
 }

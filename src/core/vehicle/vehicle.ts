@@ -602,6 +602,8 @@ export interface VehicleSolveOptions {
   guess?: ChassisPose;
   cornerGuess?: Partial<Record<CornerId, number>>;
   maxIterations?: number;
+  /** Internal (`levelHeave`): find only the heave that carries the car, roll and pitch held at the guess's, by bisection. */
+  heaveOnly?: boolean;
 }
 
 /**
@@ -954,11 +956,27 @@ export function solveVehicle(input: VehicleInput, options: VehicleSolveOptions =
 function restPose(input: VehicleInput, options: VehicleSolveOptions): ChassisPose | null {
   const acc = Math.abs(input.lateralG) + Math.abs(input.brakingG ?? 0) + Math.abs(input.accelG ?? 0);
   const level = !input.groundOffset || !CORNER_IDS.some((id) => Math.abs(input.groundOffset![id] ?? 0) > 1e-9);
-  // (The input is the rest case already, solved from the design pose: nothing new to start from.)
-  if (acc < 1e-9 && level && !options.guess) return null;
   const { guess: _g, cornerGuess: _c, ...rest } = options;
-  const at = solveVehicleOnce({ ...input, lateralG: 0, brakingG: 0, accelG: 0, groundOffset: undefined }, rest);
-  return at.converged ? at.pose : null;
+  const restIn = { ...input, lateralG: 0, brakingG: 0, accelG: 0, groundOffset: undefined };
+  const settled = (x: VehicleResult) => x.converged && !liftedUnexpectedly(restIn, x);
+  // (The rest case itself, solved from the design pose already: straight to the level start.)
+  if (acc >= 1e-9 || !level || options.guess) {
+    const at = solveVehicleOnce(restIn, rest);
+    if (settled(at)) return at.pose;
+  }
+  // From the heave that carries the car level (the solid-axle examples, whose springs reach their free length about 36 mm
+  // below the design ride height: the first Newton step overshot into where no spring pushes, the forces there don't
+  // change with the pose, and the steps wandered to a "stoppie" on the front wheels, pitched 67°).
+  const heave = levelHeave(restIn, rest);
+  if (heave === null) return null;
+  const from = solveVehicleOnce(restIn, { ...rest, guess: { heave, roll: 0, pitch: 0 } });
+  return settled(from) ? from.pose : null;
+}
+
+/** The heave (mm) at which the car, level, is carried by its tires (bisection on the vertical force, which falls as the body rises); null if not bracketed. */
+function levelHeave(input: VehicleInput, options: VehicleSolveOptions): number | null {
+  const r = solveVehicleOnce(input, { ...options, guess: { heave: 0, roll: 0, pitch: 0 }, heaveOnly: true });
+  return r.converged ? r.pose.heave : null;
 }
 
 /**
@@ -1070,6 +1088,16 @@ function solveVehicleOnce(input: VehicleInput, options: VehicleSolveOptions = {}
   let pose: ChassisPose = options.guess ?? { heave: 0, roll: 0, pitch: 0 };
   let cur = evaluate(pose);
   const norm = (r: number[]) => Math.hypot(r[0]! / Math.max(W, 1), r[1]! / Math.max(W, 1), r[2]! / Math.max(W, 1));
+  if (options.heaveOnly) {
+    // The vertical force (tires − weight) falls as the body rises: bracket a sign change in 25 mm steps, then bisect.
+    const fAt = (h: number) => { pose = { ...pose, heave: h }; cur = evaluate(pose); return cur.res[0]; };
+    let a = NaN, b = NaN;
+    for (let h = -300; h < 400; h += 25) { if (fAt(h) > 0 && fAt(h + 25) <= 0) { a = h; b = h + 25; break; } }
+    if (Number.isNaN(a)) return { pose, corners: cur.corners, converged: false, iterations: 0, residual: cur.res, sprungMass: sp.mass, sprungCg: sp.cg, notes, unmet };
+    for (let k = 0; k < 40 && b - a > 1e-6; k++) { const m = (a + b) / 2; if (fAt(m) > 0) a = m; else b = m; }
+    fAt((a + b) / 2);
+    return { pose, corners: cur.corners, converged: true, iterations: 40, residual: cur.res, sprungMass: sp.mass, sprungCg: sp.cg, notes, unmet };
+  }
   const tolN = 1e-7;
   let it = 0;
   const maxIt = options.maxIterations ?? 40;

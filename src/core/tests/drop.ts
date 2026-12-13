@@ -115,14 +115,20 @@ export function dropOnce(p: VehicleProblem, asm: AssembledVehicle, car: WorldCar
   return out;
 }
 
+/** Why a car can't be dropped (a corner carries under 5 % of a quarter of its weight at rest: a tire's force can't be rated against its static load), or null. */
+export function notOnAllFour(staticLoad: Record<CornerId, number>, totalMass: number): string | null {
+  const each = (totalMass * G) / 4;
+  const light = CORNER_IDS.filter((id) => !(staticLoad[id] > 0.05 * each));
+  return light.length ? `${light.join(', ')} carr${light.length > 1 ? 'y' : 'ies'} almost no load at rest: the car doesn't rest on all four tires` : null;
+}
+
 /** The drop height of a car (assembled). */
 export function dropHeight(p: VehicleProblem, asm: AssembledVehicle, o: DropOptions = {}): DropResult {
   // The car alone (a trailer would hang from the ball).
   const q: VehicleProblem = p.trailer ? { ...p, trailer: undefined } : p;
   const car = worldCar(q, asm, FLAT);
-  const each = (car.totalMass * G) / 4;
-  const light = CORNER_IDS.filter((id) => !(car.staticLoad[id] > 0.05 * each));
-  if (light.length) return { why: `${light.join(', ')} carr${light.length > 1 ? 'y' : 'ies'} almost no load at rest: the car doesn't rest on all four tires` };
+  const why = notOnAllFour(car.staticLoad, car.totalMass);
+  if (why) return { why };
   const top = o.top ?? 3, res = o.res ?? 0.01;
   const ok = (H: number) => !failed(dropOnce(q, asm, car, H, { ...o, stopAtFail: true }));
   let lo = 0, hi = NaN;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dropHeight, dropHeightOf, dropOnce, type DropHeight } from '../src/core/tests/drop';
+import { dropHeight, dropHeightOf, dropOnce, notOnAllFour, type DropHeight } from '../src/core/tests/drop';
 import { worldCar } from '../src/core/tests/world';
 import { surfaceMap } from '../src/core/tests/surface';
 import { assembleVehicle } from '../src/core/optimize/vehicle';
@@ -57,10 +57,15 @@ describe('the drop height (round 11, M4d)', () => {
   });
 
   it('a car that doesn\'t rest on all four tires has none; the rows say so, or give the height and what fails above it', () => {
+    // (The 4-link example rested on its front tires only until the rest-pose fix after M4d: now it has a height.)
     const { p, geoms } = carOf('A4');
     const d = dropHeightOf(p, geoms);
-    expect(d).toEqual({ why: 'RL, RR carry almost no load at rest: the car doesn\'t rest on all four tires' });
-    expect(dropRows('Body', d)).toMatchObject([{ label: 'Drop height', text: `not found: ${(d as { why: string }).why}` }]);
+    expect('why' in d!).toBe(false);
+    expect((d as DropHeight).height).toBeGreaterThan(0.02);
+    const why = notOnAllFour({ FL: 3000, FR: 3000, RL: 50, RR: 0 }, 1200);
+    expect(why).toBe('RL, RR carry almost no load at rest: the car doesn\'t rest on all four tires');
+    expect(notOnAllFour({ FL: 3000, FR: 3000, RL: 2900, RR: 2900 }, 1200)).toBeNull();
+    expect(dropRows('Body', { why: why! })).toMatchObject([{ label: 'Drop height', text: `not found: ${why}` }]);
     expect(dropRows('Body', 'pending')).toMatchObject([{ label: 'Drop height', text: '…' }]);
     expect(dropRows('Body', null)).toEqual([]);
     const o = { height: 0.2, landing: 1.8, broke: null, hurt: null, peak: { r: 4.4, id: 'FL' as const }, beta: 0.3 };

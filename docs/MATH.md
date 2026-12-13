@@ -1063,7 +1063,7 @@ The bullets below record how it was built, step by step (GOALS round 11, M3a–M
     A 4 ms step would halve the cost, but it changes the result (the Oval's driven time), so the step stays at 2 ms.
   - **The test suite** used to run in Vitest's vmThreads pool, because the default pools failed to start on this machine. They work in Vitest 5. Code in a vm context runs the numeric code about 15× slower: 10 s of rough road took 37 s there and 2.5 s in the default pool. The suite now runs in the default pool: all 801 tests in about 60 s. The ride's speed test is now 10 s of rough road within 15 s (it was two minutes).
 
-## Tests: breaking (round 11, M4; `rideWorld.ts`, `checks.ts`, `suspension/partForces.ts`)
+## Tests: breaking and the driver (round 11, M4; `rideWorld.ts`, `checks.ts`, `suspension/partForces.ts`, `tests/injury.ts`)
 Before round 11 a crash only went into the tires and the bump stops: nothing broke. The user's answers (2026-12-12): a break **ends the run** (a Fail: the test did not finish); a rating per corner first, then part by part (M4b); *Part overloaded* a Warning and driver injury a Fail, as separate rules (M4c).
 
 - **A rating per corner** (M4a). Each 2 ms step of the ride, each corner's force at its tire against its static load:
@@ -1103,6 +1103,30 @@ Before round 11 a crash only went into the tires and the bump stops: nothing bro
   - A part past its own rating is *overloaded* and named; past the corner's rating with every part within its own, a Warning (*it held*).
 - **The presets** (the default car): the Rally stage breaks the RL lower ball joint in segment 8 (*Tight right*; 4.7× at its tire, 1.01× the joint's own rating) and does not finish. FL goes past its rating there first (4.6×, mostly up but turning) with every part within its own: it holds. Hills (4.0×), Pothole while braking in a turn (4.4×) and the Rally stage's earlier segments get *loaded hard* Warnings. The other presets note nothing.
 - **Tests that check landings, flights and held blocks** (the crest and drop landings, the mower's tumble, a block under one wheel, the soft-damper tuning) now run with the rule at *Pass*: what they check happens after the moment the car would break.
+- **Driver injury** (M4c; `tests/injury.ts`). A seat in the car (Vehicle → Inputs → More: *Driver's seat ahead of the CG* and *above the CG*, mm; 0, 0 = at the CG; saved since file format 60), and on it Brinkley's dynamic response model as NASA uses it for crew seats (Somers, Gohmert & Brinkley, NASA/TM-2013-217380-REV1, 2017; sources: docs/CHARACTER_SOURCES.md, *Driver injury*). Along each of the seat's axes (x forward, y to the left, z up) the driver is a spring and damper on the seat:
+
+  δ̈ + 2 ζ ωn δ̇ + ωn² δ = A(t),  DR = ωn² δ / g
+
+  where A is the seat's felt acceleration along that axis, δ the body's compression toward the seat, and ωn and ζ change with δ's sign (the TM's Table 8: x 62.8 rad/s and 0.2 pushed back into the seat, 56.0 and 0.04 thrown forward into the belts; y 58.0 and 0.07; z 52.9 and 0.224 down into the seat, 47.1 and 0.24 up out of it). The three directions together:
+
+  β(t) = √((DR_x / DR_x,lim)² + (DR_y / DR_y,lim)² + (DR_z / DR_z,lim)²)
+
+  against the limits for a level of risk (Table 9, each by DR's sign). Its most over a segment ≤ 1 is within that risk (Table 7: low ≈ 0.5 %, medium ≈ 5 %, high ≈ 50 %).
+  - **The seat's acceleration.** The seat's velocity in the world (v + ω × r, r the seat from the body origin) is taken before and after each 2 ms step: A = Δv / h less gravity, turned into the body's axes. So at rest the spine carries 1 g (DR_z = 1), in the air nothing, and a hard stop at a travel limit (an impulse in the world model) is kept whole. A is held through the step, and the model's step is exact for that (the damped spring's own solution). The model starts settled under the first step's A and carries on across segments (and in a resumed run's checkpoint).
+  - **The rule *Driver injury*** (`driverInjury`, a **Fail**). Past the medium (5 %) limits × *fails at* (1), it is noted with the rule's severity (*Driver injury: thrown down into the seat (the spine compressed) at 2.3 s, a dynamic response of 19.8 (the limit for about 5 % risk of injury: 18.0); all directions together 1.10× their limits*). Otherwise, past the low (0.5 %) limits × *warn at* (1), it is a Warning (*Driver shaken hard: …*). The message names the direction that gives the most of β. At *Pass* nothing is judged. The model still runs then: it only reads the run, and nothing else changes.
+  - **Not included**: the seat's cushion and the belts' slack (Brinkley's ζ of 0.04 thrown forward is a belted occupant's poor coupling), the head and neck, and the driver bracing. The limits come from fit, young military volunteers and pilots: a car's driver may be less tolerant.
+- **Checked** (tests/driverInjury.test.ts):
+  - At rest, DR = 1.
+  - A step of A overshoots by e^(−ζπ/√(1−ζ²)) with the sign's ωn and ζ (to 0.05).
+  - A 10 ms pulse gives the same response at 2 ms and 0.1 ms steps.
+  - β = 1 at DR_z = 18 (5 %).
+  - The finding's texts and thresholds.
+  - On the crest jump, the landing is the hardest moment (past 1.5, within the limits).
+  - It fails past a low threshold.
+  - The run is the same with the rule at *Pass*.
+  - A seat ahead of the CG reads differently from one behind it.
+  - The seat in the app, in the problem and in the file (a format 59 file puts it at the CG).
+- **The presets** (the default car, the seat at the CG): no driver findings. The most is the Rally stage's landing in segment 8 (DR_z 2.7, 0.15× the 5 % limits); Hills reaches 2.0 across the car; the rest stay at or under 1.4 (1 is the driver at rest).
 
 ## Tests, Phase C: handling over time ✅ (`src/core/tests/handling.ts`)
 *The planar handling model was removed in round 11, M3f2: the world model's tires give the side forces. Kept for the record; `handling.ts` now holds the steering table, the hands (`steerStep`), the path preview and the grip rule.*

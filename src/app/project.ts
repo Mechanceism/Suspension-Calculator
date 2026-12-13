@@ -64,7 +64,7 @@ import {
 import { KEY_DIMS } from '../core/optimize/keyDims';
 
 export const FILE_FORMAT = 'suspension-calculator-project';
-export const FORMAT_VERSION = 59;
+export const FORMAT_VERSION = 60;
 export const APP_VERSION: string = pkg.version;
 
 type FieldJson = { text: string; value: number };
@@ -477,6 +477,8 @@ const MIGRATIONS: Record<number, (f: Json) => Json> = {
   57: (f) => ({ ...f, formatVersion: 58 }),
   // 58 → 59: the base vehicle saved with the project (older files: none, the file's own model is the base).
   58: (f) => ({ ...f, formatVersion: 59 }),
+  // 59 → 60: the driver's seat (round 11, M4c), at the CG.
+  59: (f) => ({ ...f, formatVersion: 60, ...(isObj(f.vehicle) && isObj(f.vehicle.fields) ? { vehicle: { ...f.vehicle, fields: { ...f.vehicle.fields, seatAhead: { text: '0', value: 0 }, seatAbove: { text: '0', value: 0 } } } } : {}) }),
   39: (f) => ({ ...f, formatVersion: 40, ...(isObj(f.vehicle) && isObj(f.vehicle.fields) ? { vehicle: { ...f.vehicle, fields: { ...f.vehicle.fields, rollingResistance: { text: '0', value: 0 } } } } : {}) }),
   // 34 → 35: aero side force, roll sensitivity and balance shift off.
   34: (f) => ({ ...f, formatVersion: 35, ...(isObj(f.aero) && isObj(f.aero.fields) ? { aero: { ...f.aero, fields: { ...f.aero.fields, CsA: { text: '0', value: 0 }, sideCp: { text: '900', value: 900 }, rollSensF: { text: '0', value: 0 }, rollSensR: { text: '0', value: 0 }, yawBalance: { text: '0', value: 0 } } } } : {}) }),

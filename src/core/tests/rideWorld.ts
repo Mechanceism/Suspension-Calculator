@@ -39,9 +39,10 @@ import { WheelSpin, wheelGroundSpeeds } from './wheelSpin';
 import { surfaceMap, roadZ, centerAt } from './surface';
 import { worldCar, type WorldEval, type WorldState, type V3 } from './world';
 import { newSwayState, swayOf } from './trailerSway';
+import { newSpine, spineStep, dynamicResponse, riskCriterion, type SpineState } from './injury';
 import { worldDriver, type CarOnCourse, type DriverNote } from './worldDriver';
 import {
-  instantChecks, spellBook, landingPeaks, kickbackOf, kickbackFinding, endFinding, partFinding, brokeText, stuckText, type PartOver, speedNote, techniqueText, driverSteerNeed,
+  instantChecks, spellBook, landingPeaks, kickbackOf, kickbackFinding, endFinding, partFinding, injuryFinding, type InjuryPeak, brokeText, stuckText, type PartOver, speedNote, techniqueText, driverSteerNeed,
   offCourseLimit, offCourseOf, lostAcceleration,
   type RideOptions, type RideRun, type RideCheckpoint, type RideEnd, type RideMeasures,
 } from './ride';
@@ -53,6 +54,13 @@ const sub3 = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const scl3 = (a: V3, s: number): V3 => [a[0] * s, a[1] * s, a[2] * s];
 const add3 = (a: V3, b: V3): V3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
 const mid = (a: V3, b: V3): V3 => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2];
+const crs3 = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+/** A vector turned by a unit quaternion (w, x, y, z), or back (`inv`). */
+function turn(o: readonly number[], v: V3, inv = false): V3 {
+  const w = o[0]!, q: V3 = inv ? [-o[1]!, -o[2]!, -o[3]!] : [o[1]!, o[2]!, o[3]!];
+  const t = scl3(crs3(q, v), 2);
+  return add3(add3(v, scl3(t, w)), crs3(q, t));
+}
 
 /** Round 11, M4b: a corner at a moment: its tire's force (along its heading, to its left, its load; N), travel (mm) and the rack (mm). */
 export interface PartMoment { fx: number; fy: number; load: number; travel: number; rack: number }
@@ -132,6 +140,11 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
   const ptForce = powertrainForce(p, asm);
   const L = Math.max(p.wheelbase, 1) / 1000;
   const kickback = kickbackOf(p, asm);
+  // Round 11, M4c: the driver on the seat (Brinkley's model), driven by the seat's felt acceleration in its own axes: the
+  // change of its velocity over each step (a hard stop's impulse kept whole) less gravity. The seat in the body (m).
+  const seatB: V3 = [p.cg.x / 1000, (asm.groundY + p.cg.height + (p.seat?.above ?? 0)) / 1000, (p.cg.z + (p.seat?.ahead ?? 0)) / 1000];
+  const seatVel = (s: WorldState): V3 => add3(s.v, crs3(s.w, turn(s.o, seatB)));
+  const spine: SpineState = newSpine();
 
   // The car at the course start (the front axle over it), moving along the road at the first segment's speed.
   const st: WorldState = car.place(0);
@@ -158,7 +171,7 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
     state: structuredClone({
       st, last, driver: driver.st, memory: car.memory(), loadMean, liftTime, bumpStopTime, loadVarSum, accSum, metricCount, lastMetricT,
       bumpWork, dissipated, kickMean, maxKick, maxPathError, maxSideslip, rollMargin, t0, nextFrame, TS, maxSway,
-      wheels: { angle: wheelSpin.angle, tread: wheelSpin.tread },
+      wheels: { angle: wheelSpin.angle, tread: wheelSpin.tread }, spine,
     }),
   });
   if (resume) {
@@ -166,7 +179,7 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
       st: WorldState; last: WorldEval | null; driver: typeof driver.st; memory: unknown; loadMean: typeof loadMean; liftTime: number; bumpStopTime: number;
       loadVarSum: number; accSum: number; metricCount: number; lastMetricT: number; bumpWork: number; dissipated: number; kickMean: number; maxKick: number;
       maxPathError: number; maxSideslip: number; rollMargin: typeof rollMargin; t0: number; nextFrame: number; wheels: { angle: WheelSpin['angle']; tread: WheelSpin['tread'] };
-      TS: typeof TS; maxSway: number;
+      TS: typeof TS; maxSway: number; spine: SpineState;
     };
     Object.assign(st, r.st);
     last = r.last;
@@ -175,6 +188,7 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
     Object.assign(loadMean, r.loadMean);
     ({ liftTime, bumpStopTime, loadVarSum, accSum, metricCount, lastMetricT, bumpWork, dissipated, kickMean, maxKick, maxPathError, maxSideslip, rollMargin, t0, nextFrame, maxSway } = r);
     if (TS && r.TS) Object.assign(TS, r.TS);
+    Object.assign(spine, r.spine);
     Object.assign(wheelSpin.angle, r.wheels.angle); Object.assign(wheelSpin.tread, r.wheels.tread);
   }
 
@@ -213,6 +227,9 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
     // corner's spell past its rating is checked at each new high and at least every 10 ms (a check solves the linkage).
     let over: PartOver | null = null;
     const spell = Object.fromEntries(CORNER_IDS.map((id) => [id, { max: 0, last: -Infinity }])) as Record<CornerId, { max: number; last: number }>;
+    // M4c: the driver's most injury risk this segment, against the limits for about 5 % and 0.5 % risk.
+    const inj = (checks.driverInjury ?? PROFILES.default.checks.driverInjury)!;
+    let injMed: InjuryPeak | null = null, injLow: InjuryPeak | null = null;
     const nSteps = Math.max(1, Math.ceil(T / dt));
     const h = T / nSteps;
     // The segment lasts until the front axle passes its end — however long that takes while the car keeps going; held at
@@ -231,9 +248,19 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
       const t = t0 + tt;
       if (easing && kEase < 1) kEase = easeHold(sEase);
       const cmd = driver.command(st, last, h);
+      const vSeat = seatVel(st);
       const e = car.step(st, h, cmd.drive);
       last = e;
       if (![...st.p, ...st.o, ...st.q].every(Number.isFinite)) return void findings[i]!.push({ check: 'noSolution', severity: 'fail', text: `The ride simulation became unstable at ${t.toFixed(2)} s` });
+      {
+        const f = turn(st.o, add3(scl3(sub3(seatVel(st), vSeat), 1 / h), [0, 0, G]), true);
+        spineStep(spine, [f[2], f[0], f[1]], h);
+        if (inj.severity !== 'pass') {
+          const dr = dynamicResponse(spine), m = riskCriterion(dr, 'medium'), l = riskCriterion(dr, 'low');
+          if (!injMed || m.beta > injMed.beta) injMed = { ...m, t };
+          if (!injLow || l.beta > injLow.beta) injLow = { ...l, t };
+        }
+      }
       if (rated) {
         for (let k = 0; k < CORNER_IDS.length; k++) {
           const id = CORNER_IDS[k]!, T = e.tires[id];
@@ -430,6 +457,7 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
     spells.report(findings[i]!, handling);
     peak.judge(checks, findings[i]!);
     if (rated && !brokeAt) partFinding(po, part, findings[i]!, over);
+    injuryFinding(inj, injMed, injLow, findings[i]!);
     maxKick = Math.max(maxKick, kickSeg);
     kickbackFinding(checks, kickSeg, kickT, findings[i]!);
     if (gone) {

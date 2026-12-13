@@ -10,7 +10,7 @@ export type Severity = 'pass' | 'warn' | 'fail';
 
 export type CheckId =
   | 'nearLimit' | 'understeer' | 'oversteer' | 'wheelspin' | 'absActive' | 'lockup' | 'speedNotReached'
-  | 'bumpStop' | 'bottoming' | 'frameGround' | 'wheelLift' | 'rollover' | 'noSolution' | 'beyondGrip' | 'steerLimit' | 'pathError' | 'spin' | 'offCourse' | 'airborne' | 'blowout' | 'impact' | 'tireOverload' | 'brakeLimit' | 'brakeFade' | 'longPedal' | 'mcStroke' | 'kickback' | 'shimmy' | 'trailerSway' | 'hitchLoad' | 'lightTongue' | 'gripTarget' | 'partOverload';
+  | 'bumpStop' | 'bottoming' | 'frameGround' | 'wheelLift' | 'rollover' | 'noSolution' | 'beyondGrip' | 'steerLimit' | 'pathError' | 'spin' | 'offCourse' | 'airborne' | 'blowout' | 'impact' | 'tireOverload' | 'brakeLimit' | 'brakeFade' | 'longPedal' | 'mcStroke' | 'kickback' | 'shimmy' | 'trailerSway' | 'hitchLoad' | 'lightTongue' | 'gripTarget' | 'partOverload' | 'driverInjury';
 
 export interface CheckSetting {
   severity: Severity;
@@ -68,6 +68,7 @@ export const CHECK_META: Record<CheckId, CheckMeta> = {
   blowout: { label: 'Tire pressure spike', hint: 'Over time (round 5): a tire squashed on a landing or a big hit, its air pressure rises; with its sidewall maximum given (Tire → Max pressure) it blows out past it (a Warning within 10 % of it); otherwise the thresholds are shares over its cold set pressure — a Warning above the second, a blowout above the first. Gas-model tires only.', threshold: { label: 'blows out at', unit: '% over' }, threshold2: { label: 'warn at', unit: '% over' } },
   impact: { label: 'Landing / impact (body)', hint: 'Over time (round 5): the body\'s largest vertical acceleration (a landing, a big hit), in g — a Warning above the second threshold, this rule\'s severity above the first.', threshold: { label: 'limit', unit: 'g' }, threshold2: { label: 'warn at', unit: 'g' } },
   partOverload: { label: 'Part overloaded', hint: 'Over time (round 11): each corner\'s force at its tire (its load, side and drive / brake forces together) as a multiple of its static load. Past the limit the corner breaks and the run ends there (did not finish: a Fail), unless *breaks* is unticked — then it\'s noted with this rule\'s severity and the run goes on. Above the second threshold it\'s a Warning. The limit is an estimate: the common "1-2-3" design loads put an extreme bump at 3 g, and suspension parts are typically designed with a safety factor of about 1.5 on it (4.5×).', threshold: { label: 'breaks at', unit: '× static' }, threshold2: { label: 'warn at', unit: '× static' }, breaks: true },
+  driverInjury: { label: 'Driver injury', hint: 'Over time (round 11): the driver on the seat (Vehicle → Inputs → More: where the seat is) as Brinkley\'s model, the one NASA uses for crew seats: along each direction (up and down, along the car, across it) the body is a spring and damper driven by the seat\'s motion, and its dynamic response is held against the limits for a risk of injury, the three directions together (β = √Σ (response ÷ limit)²). A Fail past the limits for about 5 % risk (up and down, into the seat: 18, the axis best backed by data, from USAF ejection seats\' spinal injuries), a Warning past those for about 0.5 %. The thresholds scale the limits.', threshold: { label: 'fails at', unit: '× 5 % limits' }, threshold2: { label: 'warn at', unit: '× 0.5 % limits' } },
   tireOverload: { label: 'Tire overload', hint: 'Over time (round 5): a tire\'s largest load as a multiple of its rated load (Tire → Load rating; when not given, estimated as its load at 15 % of its section height squashed at the set pressure) — a Warning above the second threshold, this rule\'s severity above the first.', threshold: { label: 'limit', unit: '× rated' }, threshold2: { label: 'warn at', unit: '× rated' } },
   offCourse: { label: 'Off course / spun', hint: 'Driving over time with the driver steering: the car went more than twice its width off the line (and at least one width past the lane), or turned more than 90° from the path (across it or backwards). The run ends there: the test did not finish.', fixed: true },
 };
@@ -122,6 +123,8 @@ const base: CheckProfile = {
   gripTarget: { severity: 'warn' },
   // A part's strength is an estimate (round 11, M4a): a Warning; a break still ends the run (did not finish, a Fail).
   partOverload: { severity: 'warn', threshold: 4.5, threshold2: 3 },
+  // The driver hurt (round 11, M4c): a Fail, past the limits of about 5 % risk of injury; a Warning past those of 0.5 %.
+  driverInjury: { severity: 'fail', threshold: 1, threshold2: 1 },
 };
 
 export type BuiltinProfile = 'default' | 'street' | 'track' | 'drift' | 'offroad' | 'drag';

@@ -75,3 +75,28 @@ Both are estimates for a whole corner. Since M4b each part is rated against the 
 3 g up, 2 g braking with 1 g up, 1 g cornering (each way) with 1 g up — the 1 g up on the braking and cornering cases
 is judgment (the corner's own weight on it while braking or cornering) — × the safety factor; the part furthest past
 its own rating is named. The rule is a Warning by default for that reason, and its limits are editable.
+
+## Driver injury (round 11, M4c)
+
+Where the pass rule **Driver injury**'s model and limits come from: Somers, Gohmert and Brinkley, *Application of the
+Brinkley Dynamic Response Criterion to Spacecraft Transient Dynamic Events*, NASA/TM-2013-217380-REV1 (2017),
+[NTRS 20170005913](https://ntrs.nasa.gov/citations/20170005913): its Equations 2–4 and Tables 7–9. NASA's lunar
+transient acceleration white paper ([NTRS 20205003915](https://ntrs.nasa.gov/citations/20205003915)) uses the same.
+
+| Axis | Direction (the TM's) | ωn (rad/s) | ζ | Low (≈ 0.5 %) | Medium (≈ 5 %) | High (≈ 50 %) |
+|---|---|---|---|---|---|---|
+| x | eyeballs in: pushed back into the seat | 62.8 | 0.2 | 35 | 40 | 46 |
+| x | eyeballs out: forward into the belts | 56.0 | 0.04 | −28 | −35 | −46 |
+| y | eyeballs left or right: sideways | 58.0 | 0.07 | ±15 | ±20 | ±30 |
+| z | eyeballs down: into the seat | 52.9 | 0.224 | 15.2 | 18.0 | 22.8 |
+| z | eyeballs up: out of the seat | 47.1 | 0.24 | −13.4 | −16.5 | −20.4 |
+
+Table 7's risks are approximate ("Because statistical uncertainty remains for many of the BDRC axes, the probability of
+injury is provided as a relative scale"). The +z axis (the Dynamic Response Index) is the best validated: its risk
+comes from operational USAF ejection seats' thoracolumbar spinal injuries. The other axes' limits rest on fewer, smaller
+studies of young volunteers. The rule fails past the medium limits (about 5 % risk) and warns past the low ones (about
+0.5 %); its two thresholds scale them.
+
+One choice is made here, not in the TM: the seat's acceleration is its felt one (what an accelerometer on the seat
+reads, its acceleration less gravity), so the driver at rest carries 1 g. The TM uses "the measured acceleration, per
+axis, of the seat at the critical point". The seat's place is an input, at the CG by default.

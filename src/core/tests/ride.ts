@@ -11,6 +11,7 @@ import { CORNER_IDS, isLeft, type CornerId, type CornerResult, type VehicleCorne
 import { localPatch } from '../tire/geometry';
 import { tireForce } from '../tire/model';
 import { PROFILES, type Finding, type CheckProfile, type CheckSetting } from './checks';
+import { injuryDirection, type Axis } from './injury';
 import { steeringWheelAngle, type SteerNeed } from './steer';
 import { effAt, type DriverSpec, type SteerTable } from './handling';
 import type { PlaybackFrame, TestSegmentSpec } from './run';
@@ -410,6 +411,25 @@ export function partFinding(po: CheckSetting, part: { r: number; id: CornerId; t
   // Past the corner's rating, every part within its own: it held.
   if (part.r > limit) out.push({ check: 'partOverload', severity: 'warn', corners: [part.id], t: part.t, text: `${part.id} loaded hard: the force at its tire reached ${x} at ${part.t.toFixed(1)} s, past its rating (${fmtX(limit)}×), but none of its parts past their own${o?.worst ? ` (the most, its ${o.worst.part}: ${o.worst.ratio.toFixed(2)}×)` : ''}: it held` });
   else if (part.r > warn) out.push({ check: 'partOverload', severity: 'warn', corners: [part.id], t: part.t, text: `${part.id} loaded hard: the force at its tire reached ${x} at ${part.t.toFixed(1)} s (warn at ${fmtX(warn)}×, it breaks at ${fmtX(limit)}×)` });
+}
+
+/** Round 11, M4c: the driver's most injury risk over a segment (β against a risk level's limits) and when; its top direction. */
+export interface InjuryPeak { beta: number; axis: Axis; dr: number; limit: number; t: number }
+
+/**
+ * Driver injury (round 11, M4c), at a segment's end: past the limits for about 5 % risk (× the rule's threshold) with the
+ * rule's severity; else past those for about 0.5 % (× its second threshold) a Warning. `med` and `low`: the most β against
+ * each level's limits.
+ */
+export function injuryFinding(set: CheckSetting, med: InjuryPeak | null, low: InjuryPeak | null, out: Finding[]): void {
+  if (set.severity === 'pass') return;
+  const fAt = set.threshold ?? 1, wAt = set.threshold2 ?? 1;
+  const dr = (m: InjuryPeak) => `thrown ${injuryDirection(m.axis, m.dr)} at ${m.t.toFixed(1)} s, a dynamic response of ${Math.abs(m.dr).toFixed(1)}`;
+  if (med && med.beta > fAt) {
+    out.push({ check: 'driverInjury', severity: set.severity, t: med.t, text: `Driver injury: ${dr(med)} (the limit for about 5 % risk of injury: ${Math.abs(med.limit).toFixed(1)}${fAt !== 1 ? `, failing at ${fmtX(fAt)}× it` : ''}); all directions together ${med.beta.toFixed(2)}× their limits` });
+  } else if (low && low.beta > wAt) {
+    out.push({ check: 'driverInjury', severity: 'warn', t: low.t, text: `Driver shaken hard: ${dr(low)}, past ${Math.abs(low.limit).toFixed(1)} (about 0.5 % risk of injury; all directions together ${low.beta.toFixed(2)}× those limits${med ? `, ${med.beta.toFixed(2)}× the 5 % ones` : ''})` });
+  }
 }
 
 /** Round 11, M4b: the corner's part furthest past its own rating, and how far (its force ÷ its rating). */

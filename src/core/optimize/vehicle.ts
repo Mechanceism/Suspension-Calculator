@@ -175,6 +175,8 @@ export interface VehicleProblem {
   mass: number;
   /** CG: x (+ left), height above ground, z (from the front axle, + forward). */
   cg: { x: number; height: number; z: number };
+  /** Round 11, M4c: the driver's seat (where the spine meets it) from the CG, mm: ahead (+ forward) and above. Omit = at the CG. */
+  seat?: { ahead: number; above: number };
   wheelbase: number;
   /** Front shares, 0–1. */
   brakeBias: number;

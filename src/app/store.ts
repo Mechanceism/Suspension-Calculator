@@ -1405,6 +1405,32 @@ export function vehicleStaticLoads(
 }
 
 /** The design part of the app state (what a file saves). */
+/** The other corner of a corner's axle. */
+export const AXLE_PARTNER = { FL: 'FR', FR: 'FL', RL: 'RR', RR: 'RL' } as const satisfies Record<CornerId, CornerId>;
+
+/**
+ * Round 12, N2: a corner setting set, with what belongs to the axle set on both of its corners. An axle has one
+ * differential (until N2 each corner kept its own and the axle used its left corner's, so the right side could show
+ * another), and a brake before the differential is the axle's too: both corners take it — and leave it — together.
+ */
+export function axleSettings<K extends keyof CornerSettings>(settings: Record<CornerId, CornerSettings>, id: CornerId, key: K, value: CornerSettings[K]): Record<CornerId, CornerSettings> {
+  const next = { ...settings, [id]: { ...settings[id], [key]: value } };
+  const p = AXLE_PARTNER[id];
+  const both = key === 'diff' || (key === 'brake' && (value === 'driveline' || settings[p].brake === 'driveline'));
+  return both ? { ...next, [p]: { ...settings[p], [key]: value } } : next;
+}
+
+/** N2: settings read from a file with each axle's differential (and a brake before it) as its left corner's — the one the model used. */
+export function oneDiffPerAxle(settings: Record<CornerId, CornerSettings>): Record<CornerId, CornerSettings> {
+  const out = { ...settings };
+  for (const [l, r] of [['FL', 'FR'], ['RL', 'RR']] as const) {
+    const L = out[l], R = out[r];
+    const brake = L.brake === 'driveline' ? 'driveline' : R.brake === 'driveline' ? L.brake : R.brake;
+    if (R.diff !== L.diff || brake !== R.brake) out[r] = { ...R, diff: L.diff, brake };
+  }
+  return out;
+}
+
 export const pickDesign = (s: DesignState): DesignState => ({
   presetId: s.presetId, geom: s.geom, spring: s.spring, damper: s.damper, bumpStop: s.bumpStop, damperMode: s.damperMode, ...(s.damperCurve ? { damperCurve: s.damperCurve } : {}), steer: s.steer, steerSaved: s.steerSaved,
   tireModel: s.tireModel, tire: s.tire, volumeChange: s.volumeChange, tireSizeText: s.tireSizeText,
@@ -1906,7 +1932,7 @@ export const useApp = create<AppState>((set, get) => ({
       s.notify(`${CORNER_NAMES[id]} is a twist beam, which doesn't steer (the hub is fixed to the trailing arm: no knuckle or tie rod). Choose a type that steers for it first.`, 'warn');
       return;
     }
-    set({ settings: { ...s.settings, [id]: { ...s.settings[id], [key]: value } }, ...(key === 'steered' && !value && id === s.activeCorner ? { rack: 0 } : {}) });
+    set({ settings: axleSettings(s.settings, id, key, value), ...(key === 'steered' && !value && id === s.activeCorner ? { rack: 0 } : {}) });
     if (key !== 'steered' || !value) return;
     // A steered corner needs a type that steers: a solid axle gets its knuckles, a twist beam can't.
     const root = rootOf(id, s.links);

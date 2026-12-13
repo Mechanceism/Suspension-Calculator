@@ -101,7 +101,7 @@ export function CornerSetup({ compact = false }: { compact?: boolean }) {
           <span className="muted">Differential</span>
           <select
             value={settings[active].diff} onChange={(e) => setCornerSetting(active, 'diff', e.target.value as DiffType)}
-            title="Open: equal torque to both wheels (the weaker tire limits the axle). Locked: both wheels turn together (force follows grip). Limited-slip: in between (up to 2.5× torque bias). The axle uses its left corner's setting."
+            title="Open: equal torque to both wheels (the weaker tire limits the axle). Locked: both wheels turn together (force follows grip). Limited-slip: in between (up to 2.5× torque bias). One differential per axle: set here, both sides of the axle take it."
           >
             <option value="open">Open</option>
             <option value="lsd">Limited-slip</option>
@@ -113,11 +113,8 @@ export function CornerSetup({ compact = false }: { compact?: boolean }) {
         <span className="muted">Brake</span>
         <select
           value={settings[active].brake} onChange={(e) => {
-            // A brake before the differential is the axle's: both of its corners take it (and leave it) together.
-            const v = e.target.value as BrakeMount;
-            const partner = ({ FL: 'FR', FR: 'FL', RL: 'RR', RR: 'RL' } as const)[active];
-            setCornerSetting(active, 'brake', v);
-            if (v === 'driveline' || settings[partner].brake === 'driveline') setCornerSetting(partner, 'brake', v);
+            // (A brake before the differential is the axle's: the store sets both of its corners — N2.)
+            setCornerSetting(active, 'brake', e.target.value as BrakeMount);
           }}
           title="Outboard: brake torque goes into the upright (force acts at the contact patch). Inboard: into the chassis (force acts at the wheel center). Both are a brake at each corner: without ABS both wheels of an axle get the same force, and the differential ties the sides — open: separate (the lighter wheel locks first, a wheel in the air locks harmlessly); locked: the two sides' braking added together; limited-slip: together up to its bias, then separate. Before the differential (a transaxle brake, e.g. a riding mower's): one brake for the axle, shared as the differential shares the drive — open: the easier wheel limits it (a wheel in the air spins backwards and the other gets almost nothing); locked: both sides combined."
         >

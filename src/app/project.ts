@@ -54,7 +54,7 @@ import { parseAero, type AeroModel } from '../core/vehicle/aero';
 import {
   defaultDesign, mergedCorners, layoutOf, rootOf, POINT_KEYS, POINT_NAMES, SCALAR_KEYS, SCALAR_META, SPRING_KEYS, SPRING_META,
   DAMPER_KEYS, DAMPER_META, STEER_KEYS, STEER_META, MECH_STEER_KEYS, TIRE_KEYS, TIRE_META, VEHICLE_KEYS, VEHICLE_META,
-  DEFAULT_LINKS, DEFAULT_SETTINGS, SHARED_META, defaultShared, defaultOptimizerSetup, defaultVehicleOptimizerSetup, defaultGrip, GRIP_KEYS, GRIP_META,
+  DEFAULT_LINKS, DEFAULT_SETTINGS, oneDiffPerAxle, SHARED_META, defaultShared, defaultOptimizerSetup, defaultVehicleOptimizerSetup, defaultGrip, GRIP_KEYS, GRIP_META,
   defaultTireGrip, MF_KEYS, MF_META, RIDE_KEYS, DAMPER_TWO_STAGE_KEYS, SETUP_STEPS, AERO_KEYS, AERO_META, defaultAero, PT_KEYS, PT_META, defaultPowertrain, type PowertrainSettings, BRAKE_KEYS, BRAKE_META, FADE_KEYS, FADE_META, BRAKE_MORE_KEYS, BRAKE_MORE_META, SHIMMY_KEYS, SHIMMY_META, defaultShimmy, defaultBrakes, TOW_KEYS, TOW_META, defaultTow,
   type VehicleOptimizerSetup, type HeldDimension, newDimId,
   type OptimizerSetup,
@@ -945,7 +945,7 @@ export function importProject(data: unknown): ImportResult {
     warnings.push(`The ${name} ${SUSPENSION_LABELS[(from === 'left' ? kl : kr)!].toLowerCase()} is one axle under both wheels: its left and right corners now share the ${from} corner's design.`);
   }
   const settingsRaw = isObj(f.settings) ? f.settings : {};
-  const settings = Object.fromEntries(CORNER_IDS.map((id) => {
+  const settingsRead = (Object.fromEntries(CORNER_IDS.map((id) => {
     const r = isObj(settingsRaw[id]) ? settingsRaw[id] as Json : {};
     return [id, {
       steered: typeof r.steered === 'boolean' ? r.steered : DEFAULT_SETTINGS[id].steered,
@@ -955,7 +955,12 @@ export function importProject(data: unknown): ImportResult {
       abs: typeof r.abs === 'boolean' ? r.abs : true,
       diff: r.diff === 'locked' || r.diff === 'lsd' ? r.diff : 'open',
     }];
-  })) as Record<CornerId, CornerSettings>;
+  })) as Record<CornerId, CornerSettings>);
+  // N2: one differential per axle (and a brake before it): its left corner's, the one the model used.
+  const settings = oneDiffPerAxle(settingsRead);
+  for (const [l, r, name] of [['FL', 'FR', 'front'], ['RL', 'RR', 'rear']] as const) {
+    if (settingsRead[r].diff !== settings[r].diff) warnings.push(`The ${name} axle had a different differential on each side: one differential per axle now, the left side's (${settings[l].diff === 'lsd' ? 'limited-slip' : settings[l].diff}), as the model used.`);
+  }
   const activeCorner = (CORNER_IDS as string[]).includes(String(f.activeCorner)) ? f.activeCorner as CornerId : 'FL';
   const vehicleRaw = isObj(f.vehicle) ? f.vehicle : {};
   const motion = isObj(f.motion) ? f.motion : {};

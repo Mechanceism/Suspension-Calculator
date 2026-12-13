@@ -14,6 +14,7 @@ import { frameClearance, groundPlane, railPlace } from '../vehicle/frame';
 import { steerForTurn, type SteerNeed } from './steer';
 import { rideOn, joinRide, type RideMeasures, type RideEnd, type RideOptions, type RideRun } from './ride';
 import { rideWorld } from './rideWorld';
+import type { TrailerSize } from './world';
 import { classifyState, fadeFindings, pedalFindings, worstSeverity, PROFILES, type CheckProfile, type Finding, type Severity } from './checks';
 import { brakeStep, padFactors, type AxleTemps } from '../vehicle/brakeThermal';
 import { pedalTravel } from '../vehicle/brakes';
@@ -803,7 +804,11 @@ export interface PlaybackFrame {
     lift?: number;
   };
   /** Round 11, M3e2 (the world model): the body origin's world position (m; x, y level, z up) and orientation (unit quaternion w, x, y, z: the vehicle frame to the world). */
-  world?: { p: [number, number, number]; o: [number, number, number, number] };
+  world?: {
+    p: [number, number, number]; o: [number, number, number, number];
+    /** M3f: towing, the trailer: its hitch ball's world position (m), its orientation (unit quaternion w, x, y, z: its frame — x left, y up, z forward, from the ball — to the world) and its shape (m). */
+    trailer?: { hitch: [number, number, number]; o: [number, number, number, number]; size: TrailerSize };
+  };
   /** Handling (Phase C): distance off the path (m, + left), sideslip (deg), yaw rate (rad/s), mean steer angle (deg), at full lock. */
   handling?: { pathError: number; sideslip: number; yawRate: number; steer: number; atLock: boolean; path: { x: number; y: number }; trailer?: { articulation: number; sway: number } };
 }

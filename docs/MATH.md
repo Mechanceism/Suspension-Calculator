@@ -998,7 +998,11 @@ The ride above works in the frame of the road under the car and switches to a le
 
     The world trailer's tires sit lower and pitch with it, and its roll and pitch now load them unevenly, so near its limit it lets go sooner. Well inside it the two agree within 5 %.
   - **In a slow turn** (R 40 m at 4.5 m/s) it sits at −5.31°, against the geometric −5.59° (sin φ + c_r κ cos φ = −L_t κ).
-  - **Not yet:** the trailer isn't drawn in the 3D view (the track map and HUD show it, as before). The old model (`model: 'road'`) still has the planar sway model; both go in M3f2.
+  - **Drawn in 3D** (M3f1b, the user, 2026-12-12; `TrailerView.tsx`, `worldPose.ts`). Each frame of a towed run carries the trailer's place (`world.trailer`: its hitch ball in the world, its orientation, and its shape: hitch to axle, the ball's height, its track, its CG's height over the ball). Between frames the ball moves along a line and the turn is slerped, as the car's body; the ball is a point of the body, so the trailer hangs on the drawn car (the body is placed on its true world position at any motion factor).
+    - **The shape** (`trailerParts`): a plain open box. Its wheels (radius 0.7 × the ball's height, 150–330 mm) stand at the axle with their bottoms at the model's tire ground points (the ball's height down, hitch to axle back, the track apart). The box sits between the wheels (over them on a track under 0.86 m), its floor at the ball's height or just above the axle, from 0.35 to 1.15 × hitch to axle back, its sides as high as puts their middle at the CG's height (0.3–2.2 m). An A-frame from the coupler to the box's front corners, fenders over the wheels, a receiver bar on the car forward from the ball (turned with the car's body).
+    - Its body turns red while it sways more than 5° (as on the track map). A ghost run's trailer (Results) is drawn see-through in its color.
+    - **The chase camera** stands back far enough to see over it: the view's size is at least 0.8 × (the ball's distance from the body origin + 1.15 × hitch to axle).
+  - The old model (`model: 'road'`) still has the planar sway model; it goes in M3f2.
   - **Tested** (`worldTrailer.test.ts`):
     - At rest: the hitch carries τ m_t g (within 5 %), each trailer tire (1 − τ) m_t g / 2, the car's tires the car and the tongue (1 %), each car tire within 2 % of its static load, and nothing moves.
     - Coasting with no drive from a bounce: the energy plus what the dampers took stays within 1 J of the start.
@@ -1007,6 +1011,7 @@ The ride above works in the frame of the road under the car and switches to a le
     - The slow turn's articulation within 10 % of the kinematic one.
     - Braking at 3 m/s² without trailer brakes, the trailer pushes the car with about m_t a (450–750 N); with its brakes taking all its share, under 100 N.
     - `rideSwap.test.ts`: towing runs on the world model, its frames all carry the world pose.
+    - Drawn in 3D: every frame carries the trailer and its shape; the drawn wheels' bottoms on the road within 15 mm through a straight and a 30 m turn; the ball fixed in the car's frame (10⁻⁶ mm); in the turn the trailer turned from the car.
 
 ## Tests, Phase C: handling over time ✅ (`src/core/tests/handling.ts`)
 With *Handling* on (per test, default on with the ride), a driver steers the car along the path during the ride over time (Phase B) and each tire's side force comes from its own slip angle, so the car can run wide, cut in, slide and spin instead of following the path by definition.

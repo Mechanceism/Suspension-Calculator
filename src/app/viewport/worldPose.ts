@@ -87,3 +87,63 @@ export function worldPlacement(a: PlaybackFrame, b: PlaybackFrame, u: number, ne
   const fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(turn);
   return { pos, heading, grade: -e.x, bank: -e.z, world: -Math.asin(Math.max(-1, Math.min(1, fwd.y))) };
 }
+
+/**
+ * Round 11, M3f: the trailer between two world frames (u: 0 at a, 1 at b): its hitch ball (scene, mm; between the frames'
+ * along a line) and its turn in scene axes (slerp), and the car body's turn (for the receiver on the car). Null if
+ * either frame has no trailer.
+ */
+export function trailerPlacement(a: PlaybackFrame, b: PlaybackFrame, u: number): { pos: THREE.Vector3; turn: THREE.Quaternion; car: THREE.Quaternion } | null {
+  const ta = a.world?.trailer, tb = b.world?.trailer;
+  if (!ta || !tb) return null;
+  const L = (p: number, q: number) => p + (q - p) * u;
+  return {
+    pos: toScene(L(ta.hitch[0], tb.hitch[0]), L(ta.hitch[1], tb.hitch[1]), L(ta.hitch[2], tb.hitch[2])),
+    turn: bodyQuaternion(ta.o).slerp(bodyQuaternion(tb.o), u),
+    car: bodyQuaternion(a.world!.o).slerp(bodyQuaternion(b.world!.o), u),
+  };
+}
+
+type P3 = [number, number, number];
+/** A part of the drawn trailer, in its frame (m; x left, y up, z forward, from the ball): a box (center, size), a bar (from, to, thickness), a wheel (center, radius, width; axle along x) or a ball. */
+export type TrailerPart =
+  | { kind: 'box'; what: 'body' | 'metal'; at: P3; size: P3 }
+  | { kind: 'bar'; what: 'metal'; from: P3; to: P3; thick: number }
+  | { kind: 'wheel'; at: P3; radius: number; width: number }
+  | { kind: 'ball'; at: P3; radius: number };
+
+/**
+ * Round 11, M3f: a plain open box trailer drawn from the run's shape of it (`size`, m). Its wheels stand on the ground at
+ * the axle (hitch to axle back, the ball's height down, the track apart); the box sits between them (or over them, on a
+ * narrow track), its floor at the ball's height (above the axle), from 0.35 to 1.15 of hitch to axle back, its sides as
+ * high as puts its middle at the CG's height; an A-frame from the coupler to the box; fenders over the wheels.
+ */
+export function trailerParts(size: { length: number; hitchHeight: number; track: number; cgUp: number }): TrailerPart[] {
+  const { length: Lt, hitchHeight: hh, track } = size;
+  const r = Math.min(0.33, Math.max(0.15, 0.7 * hh)), tw = 0.16;
+  const axleY = -hh + r;
+  const between = track - tw - 0.1 >= 0.6;
+  const width = between ? track - tw - 0.1 : track + tw + 0.1;
+  const floor = between ? Math.max(0, axleY + 0.08) : axleY + r + 0.06;
+  const zf = -0.35 * Lt, zr = -1.15 * Lt, len = zf - zr, zm = (zf + zr) / 2;
+  const wall = Math.min(2.2, Math.max(0.3, 2 * (size.cgUp - floor)));
+  const t = 0.03, yw = floor + wall / 2;
+  const parts: TrailerPart[] = [
+    { kind: 'box', what: 'body', at: [0, floor - 0.025, zm], size: [width, 0.05, len] },
+    { kind: 'box', what: 'body', at: [width / 2 - t / 2, yw, zm], size: [t, wall, len] },
+    { kind: 'box', what: 'body', at: [-width / 2 + t / 2, yw, zm], size: [t, wall, len] },
+    { kind: 'box', what: 'body', at: [0, yw, zf - t / 2], size: [width, wall, t] },
+    { kind: 'box', what: 'body', at: [0, yw, zr + t / 2], size: [width, wall, t] },
+    // The A-frame: from the coupler to the box's front corners (under its floor).
+    { kind: 'bar', what: 'metal', from: [0, 0, -0.2], to: [width / 2 - 0.05, floor - 0.06, zf], thick: 0.06 },
+    { kind: 'bar', what: 'metal', from: [0, 0, -0.2], to: [-width / 2 + 0.05, floor - 0.06, zf], thick: 0.06 },
+    { kind: 'box', what: 'metal', at: [0, 0.02, -0.12], size: [0.08, 0.07, 0.24] },
+    { kind: 'ball', at: [0, 0, 0], radius: 0.025 },
+    { kind: 'bar', what: 'metal', from: [track / 2, axleY, -Lt], to: [-track / 2, axleY, -Lt], thick: 0.05 },
+  ];
+  for (const s of [1, -1]) {
+    parts.push({ kind: 'wheel', at: [(s * track) / 2, axleY, -Lt], radius: r, width: tw });
+    if (between) parts.push({ kind: 'box', what: 'body', at: [(s * track) / 2, axleY + r + 0.05, -Lt], size: [tw + 0.06, 0.02, 2 * r + 0.15] });
+  }
+  return parts;
+}

@@ -318,6 +318,7 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
       const travel = {} as Record<CornerId, number>;
       for (const id of CORNER_IDS) travel[id] = result.corners[id].travel;
       const att = car.attitude(st);
+      const trailerNow = car.trailerAt(st);
       const path = centerAt(map, on.total);
       // (Counted on as the course's heading is, not wrapped at half a turn: playback turns the car between frames.)
       const heading = att.heading + 2 * Math.PI * Math.round((path.heading - att.heading) / (2 * Math.PI));
@@ -332,7 +333,7 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
         // In the air (no tire on the road), a flight: the pose's heave over the road is its height, not the suspension's
         // (playback draws it as it is, not × the motion factor).
         ride: { pose: result.pose, travel, tireLoad: loads, ...(CORNER_IDS.every((id) => !(loads[id] > 0)) ? { lift: Math.max(0, result.pose.heave - car.steady.pose.heave) } : {}) },
-        world: { p: [...st.p], o: [...st.o] },
+        world: { p: [...st.p], o: [...st.o], ...(trailerNow ? { trailer: { hitch: trailerNow.hitch, o: trailerNow.o, size: car.trailer!.size } } : {}) },
       });
       o.onFrame?.(frames[frames.length - 1]!, (resume?.frameCount ?? 0) + frames.length - 1);
       if (gone) break;

@@ -20,6 +20,7 @@ import { VehicleScene, GhostScene, GripKey } from './VehicleView';
 import { COLORS } from './Scene';
 import { usePlayback, shownHeave, shownPitch, truePoseOf } from '../panels/Playback';
 import { worldPlacement } from './worldPose';
+import { TrailerOnCourse } from './TrailerView';
 import { Line } from './primitives';
 import { between, ease, lastCamera, placeFor, recallView, rememberView, sweepStep, viewHeight } from './cameraMemory';
 import { FadeRoot, fadeIn, isLeaving } from './viewFade';
@@ -617,7 +618,14 @@ export function CourseViewport({ model, test, ghosts = [], active = true, mainLa
     }
     return pieces.filter((p) => p.pts.length > 1);
   }, [frames, points, segStart]);
-  const size = Math.max(2500, (model?.wheelbase ?? 1550) * 1.6);
+  // Towing (M3f): back far enough to see over the trailer (its rear 1.15 × hitch to axle behind the ball).
+  const towed = useMemo(() => {
+    const f = frames.find((x) => x.world?.trailer);
+    if (!f) return 0;
+    const { hitch, size: ts } = f.world!.trailer!, p = f.world!.p;
+    return (Math.hypot(hitch[0] - p[0], hitch[1] - p[1]) + 1.15 * ts.length) * 1000;
+  }, [frames]);
+  const size = Math.max(2500, (model?.wheelbase ?? 1550) * 1.6, towed * 0.8);
   // Perspective (default) or orthographic, this view's own setting; an orthographic camera stands this far back (clear of the course).
   const projection = tv.projection === 'orthographic' ? 'orthographic' : 'perspective';
   const reach = extent.span * 1.5 + 100000;
@@ -635,7 +643,10 @@ export function CourseViewport({ model, test, ghosts = [], active = true, mainLa
         {pathLine.length > 1 && <Line points={pathLine} color="#8a93a3" lineWidth={1.5} dashed dashSize={1500} gapSize={1000} />}
         {driven.map((p, i) => <Line key={i} points={p.pts} color={SEV[p.sev] ?? '#ffffff'} lineWidth={2.5} />)}
         <CarOnCourse model={model} poseNow={poseNow} drawn={drawnHeave} />
+        {/* Towing (round 11, M3f): the trailer from the run's world frames. */}
+        <TrailerOnCourse frames={frames} />
         {ghosts.map((g) => <GhostCar key={`${g.label}|${g.color}`} frames={g.frames} model={g.model} color={g.color} points={points} segStart={segStart} />)}
+        {ghosts.map((g) => <TrailerOnCourse key={`t|${g.label}|${g.color}`} frames={g.frames} color={g.color} />)}
         {/* The ground just below the course's lowest point (it can't cut through the road), potholes included. */}
         {groundOn && <CourseGround center={extent.center} low={extent.low} span={extent.span} bg={bg} />}
         <FadeRoot viewKey={SLOT} />

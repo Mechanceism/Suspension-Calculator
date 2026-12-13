@@ -4,7 +4,9 @@ import type { TrailerSpec } from '../src/core/vehicle/towing';
 import { rideWorld } from '../src/core/tests/rideWorld';
 import { rideOn } from '../src/core/tests/ride';
 import { worldCar, type V3 } from '../src/core/tests/world';
-import { surfaceMap } from '../src/core/tests/surface';
+import { surfaceMap, roadZ } from '../src/core/tests/surface';
+import * as THREE from 'three';
+import { bodyQuaternion, trailerPlacement, trailerParts } from '../src/app/viewport/worldPose';
 import { SAMPLE_LAYOUTS, SAMPLE_SPRING } from '../src/examples/sampleLayouts';
 
 // Round 11, M3f: the trailer as a second body of the world model (world.ts), towed by the trailer-sway tests' car.
@@ -118,4 +120,40 @@ describe('the trailer on the world model (round 11, M3f)', () => {
     expect(none.push).toBeLessThan(750);
     expect(Math.abs(all.push)).toBeLessThan(100);
   }, 120000);
+  it('drawn in 3D: every frame carries it, the drawn wheels stand on the road, the ball stays on the car', () => {
+    const p = base({ trailer: trailer(0.12) });
+    const segs = [seg('straight', 0, 15, 8), seg('left', 30, 20, 8)];
+    const r = rideWorld(p, assembleVehicle(p, { FL: geom })!, segs, { handling: true });
+    const map = surfaceMap(segs);
+    expect(r.frames.length).toBeGreaterThan(20);
+    expect(r.frames.every((f) => f.world?.trailer)).toBe(true);
+    const size = r.frames[0]!.world!.trailer!.size;
+    expect(size.length).toBeCloseTo(3, 6);
+    expect(size.hitchHeight).toBeCloseTo(0.45, 6);
+    expect(size.cgUp).toBeCloseTo(0.25, 6);
+    const wheels = trailerParts(size).filter((x) => x.kind === 'wheel');
+    expect(wheels.length).toBe(2);
+    const fromScene = (v: THREE.Vector3): V3 => [v.z / 1000, v.x / 1000, v.y / 1000];
+    let ball0: THREE.Vector3 | null = null;
+    for (const [i, f] of r.frames.entries()) {
+      const g = r.frames[Math.min(i + 1, r.frames.length - 1)]!;
+      const at = trailerPlacement(f, g, 0.5)!;
+      // The wheels' bottoms (their centers less their radius, along the trailer's up) on the road, within 15 mm.
+      for (const w of wheels) {
+        if (w.kind !== 'wheel') continue;
+        const bottom = new THREE.Vector3(w.at[0] * 1000, (w.at[1] - w.radius) * 1000, w.at[2] * 1000).applyQuaternion(at.turn).add(at.pos);
+        const q = fromScene(bottom);
+        expect(Math.abs(q[2] - roadZ(map, q[0], q[1]).z)).toBeLessThan(0.015);
+      }
+      // The ball in the car's frame doesn't move (it is the car's hitch point).
+      const tr = f.world!.trailer!, wp = f.world!.p;
+      const ball = new THREE.Vector3(tr.hitch[1] - wp[1], tr.hitch[2] - wp[2], tr.hitch[0] - wp[0]).applyQuaternion(bodyQuaternion(f.world!.o).invert());
+      ball0 ??= ball;
+      expect(ball.distanceTo(ball0)).toBeLessThan(1e-6);
+    }
+    // In the turn the trailer is turned from the car (it follows, inside).
+    const last = r.frames.at(-1)!;
+    const art = trailerPlacement(last, last, 0)!;
+    expect(art.turn.angleTo(art.car)).toBeGreaterThan(0.05);
+  }, 240000);
 });

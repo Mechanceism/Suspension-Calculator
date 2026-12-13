@@ -131,6 +131,9 @@ export interface WorldEval {
   trailer: TrailerEval | null;
 }
 
+/** M3f: the trailer's shape for drawing it (m): hitch to axle, the ball's height over the ground, its track, its CG's height over the ball. */
+export interface TrailerSize { length: number; hitchHeight: number; track: number; cgUp: number }
+
 /** M3f: the trailer at an evaluation. */
 export interface TrailerEval {
   /** The hitch ball (world, m), its velocity (m/s), and the trailer's force on the car there (world, N). */
@@ -211,8 +214,14 @@ export interface WorldCar {
   result(st: WorldState, e: WorldEval, o?: { notes?: string[]; unmet?: VehicleResult['unmet'] }): VehicleResult;
   /** M3e2: the frame `result` reads the state in. */
   roadFrame(st: WorldState, e: WorldEval): RoadFrame;
-  /** M3f: towing, the trailer's mass (kg), the share of its own braking its brakes give, hitch to axle (m); null without one. */
-  trailer: { mass: number; brakeShare: number; hitchToAxle: number } | null;
+  /**
+   * M3f: towing, the trailer's mass (kg), the share of its own braking its brakes give, hitch to axle (m); null without one.
+   * For drawing it (M3f, in its own frame from the ball, m): `size` — hitch to axle, the ball's height over the ground, its
+   * track, its CG's height over the ball.
+   */
+  trailer: { mass: number; brakeShare: number; hitchToAxle: number; size: TrailerSize } | null;
+  /** M3f: the trailer's place in a state (its hitch ball in the world, m, and its orientation), for drawing it; null without one. */
+  trailerAt(st: WorldState): { hitch: V3; o: Quat } | null;
   /** M3e2: the road lookups' guesses (each wheel's segment and last contact) to save with a state, and to restore them (resuming a run). */
   memory(): unknown;
   recall(m: unknown): void;
@@ -1050,6 +1059,7 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
     return out;
   };
 
-  const trailerInfo = tr ? { mass: tr.m, brakeShare: tr.beta, hitchToAxle: tr.Lt } : null;
-  return { corners, sprung: { mass: sp.mass, cg: sp.cg, inertia }, totalMass, staticLoad, steady, place, evaluate, step, centerOfMass, energy, angularMomentum, attitude, result, roadFrame, memory, recall, hold, trailer: trailerInfo };
+  const trailerInfo = tr ? { mass: tr.m, brakeShare: tr.beta, hitchToAxle: tr.Lt, size: { length: tr.Lt, hitchHeight: tr.hh, track: -2 * tr.wheels[1]!.x, cgUp: tr.cg.y } } : null;
+  const trailerAt = (st: WorldState) => (tr && st.trailer ? { hitch: add3(st.p, mul(matOf(st.o), tr.hitch)), o: [...st.trailer.o] as Quat } : null);
+  return { corners, sprung: { mass: sp.mass, cg: sp.cg, inertia }, totalMass, staticLoad, steady, place, evaluate, step, centerOfMass, energy, angularMomentum, attitude, result, roadFrame, memory, recall, hold, trailer: trailerInfo, trailerAt };
 }

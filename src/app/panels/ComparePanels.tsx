@@ -281,8 +281,8 @@ export function CompareResults({ corner, vehicle }: { corner: Model; vehicle: Ve
   const cornerT = useThrottled(corner, 200, playing), vehicleT = useThrottled(vehicle, 200, playing);
   const current = useMemo(() => ({ corner: cornerT, vehicle: vehicleT }), [cornerT, vehicleT]);
   const mode = useCompareView((s) => s.mode);
-  // F29: the setup's character is the current design's (the first other car ticked shown alongside).
-  if (mode === 'character') { const other = cars.find((c) => c.snap); return <CharacterPanel snap={other?.snap ?? null} {...(other ? { label: other.label } : {})} />; }
+  // F29 / N5: the setup's character of every car ticked, each in its color.
+  if (mode === 'character') return <CharacterPanel cars={cars} />;
   if (!cars.length) return <section className="panel compare-panel"><h2>Results</h2><p className="muted small-text">Nothing ticked: tick the current design or another car (left) to see its results.</p></section>;
   return <EachCar cars={cars} on withCorner slow current={current}>{(models) => <CompareBody models={models} />}</EachCar>;
 }

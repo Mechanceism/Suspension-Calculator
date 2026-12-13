@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { assembleVehicle, type VehicleProblem, type TireForceModel, type SegmentSpec, type PlaybackFrame } from '../src/core';
-import { rideOn, joinRide, type RideRun, type RideOptions } from '../src/core/tests/ride';
+import { joinRide, type RideRun, type RideOptions } from '../src/core/tests/ride';
 import { rideWorld } from '../src/core/tests/rideWorld';
 import { SAMPLE_LAYOUTS, SAMPLE_SPRING } from '../src/examples/sampleLayouts';
 
@@ -19,101 +19,89 @@ const base = (over: Partial<VehicleProblem> = {}): VehicleProblem => ({
   ...over,
 } as VehicleProblem);
 const S = (distance: number, v0: number, v1: number, path = 'straight', radius = 0, extra: Partial<SegmentSpec> = {}) => ({ distance, path, radius, grade: 0, bank: 0, v0, v1, ...extra }) as SegmentSpec;
-const both = (segs: SegmentSpec[], o: RideOptions = {}, p = base()) => {
-  const asm = assembleVehicle(p, { FL: geom })!;
-  return { old: rideOn(p, asm, segs, o), world: rideWorld(p, asm, segs, o), p, asm };
-};
+// (M3f2: these runs were checked against the old road-frame model, `rideOn`, until it was removed; how closely they
+// agreed is in docs/MATH.md. Now they are checked against what the course asks.)
+const run = (segs: SegmentSpec[], o: RideOptions = {}, p = base()) => rideWorld(p, assembleVehicle(p, { FL: geom })!, segs, o);
+const G = 9.80665;
 const checks = (r: RideRun) => r.findings.map((f) => f.map((x) => x.check).sort());
 const IDS = ['FL', 'FR', 'RL', 'RR'] as const;
 
 describe('the run on the world model (round 11, M3e2)', () => {
-  it('drives simple courses as rideOn does: a straight, a turn with the driver steering, braking on the pedals', () => {
-    const cases: [SegmentSpec[], RideOptions][] = [
-      [[S(30, 15, 15)], {}],
-      [[S(15, 12, 12), S(60, 12, 12, 'left', 25)], { handling: true }],
-      [[S(20, 15, 15), S(30, 15, 5)], { handling: true, driverSpeed: true }],
-    ];
-    for (const [segs, o] of cases) {
-      const { old, world } = both(segs, o);
-      expect(world.error).toBeUndefined();
-      expect(world.ended).toBeUndefined();
-      // The same (no) findings, the segments' times within 0.5 %.
-      expect(checks(world)).toEqual(checks(old));
-      segs.forEach((_, i) => expect(Math.abs(world.times![i]! / old.times![i]! - 1)).toBeLessThan(0.005));
-      // At the end: the same body pose, travels and loads, speed and lateral g.
-      const a = old.frames.at(-1)!, b = world.frames.at(-1)!;
-      expect(Math.abs(b.ride!.pose.roll - a.ride!.pose.roll)).toBeLessThan(2e-4);
-      expect(Math.abs(b.ride!.pose.pitch - a.ride!.pose.pitch)).toBeLessThan(2e-4);
-      expect(Math.abs(b.ride!.pose.heave - a.ride!.pose.heave)).toBeLessThan(0.2);
-      for (const id of IDS) {
-        expect(Math.abs(b.ride!.travel[id] - a.ride!.travel[id])).toBeLessThan(0.1);
-        expect(Math.abs(b.ride!.tireLoad[id] / a.ride!.tireLoad[id] - 1)).toBeLessThan(0.005);
-      }
-      expect(Math.abs(b.speed - a.speed)).toBeLessThan(0.05);
-      expect(Math.abs(b.ay - a.ay)).toBeLessThan(0.005);
-      // On the same place on the course, heading the same way (within the slip the world car turns with).
-      expect(Math.hypot(b.pos.x - a.pos.x, b.pos.y - a.pos.y)).toBeLessThan(0.05);
-      expect(Math.abs(b.heading - a.heading)).toBeLessThan(0.04);
-      if (o.handling) expect(Math.abs(world.metrics.maxPathError! - old.metrics.maxPathError!)).toBeLessThan(0.03);
-    }
+  it('drives simple courses: a straight, a turn with the driver steering, braking on the pedals', () => {
+    // A straight at 15 m/s: nothing found, 2 s, the speed held, level.
+    const st = run([S(30, 15, 15)]);
+    expect(st.error).toBeUndefined();
+    expect(st.ended).toBeUndefined();
+    expect(checks(st)).toEqual([[]]);
+    expect(Math.abs(st.times![0]! / 2 - 1)).toBeLessThan(0.005);
+    const a = st.frames.at(-1)!;
+    expect(Math.abs(a.speed - 15)).toBeLessThan(0.05);
+    expect(Math.abs(a.ride!.pose.roll)).toBeLessThan(1e-3);
+    // A 25 m left turn at 12 m/s, steered: its lateral g, on the line, the turn at its distance ÷ speed.
+    const turn = run([S(15, 12, 12), S(60, 12, 12, 'left', 25)], { handling: true });
+    expect(turn.ended).toBeUndefined();
+    expect(checks(turn)).toEqual([[], []]);
+    const b = turn.frames.at(-1)!;
+    expect(Math.abs(b.ay / (144 / 25 / G) - 1)).toBeLessThan(0.03);
+    expect(turn.metrics.maxPathError!).toBeLessThan(0.3); // 0.22 m (the driver settling into the turn)
+    expect(Math.abs(turn.times![1]! / 5 - 1)).toBeLessThan(0.01);
+    // Braking 15 → 5 m/s over 30 m on the pedals: at 5 m/s at the end, in about 30 m ÷ 10 m/s.
+    const br = run([S(20, 15, 15), S(30, 15, 5)], { handling: true, driverSpeed: true });
+    expect(br.ended).toBeUndefined();
+    expect(Math.abs(br.frames.at(-1)!.speed - 5)).toBeLessThan(0.2);
+    expect(Math.abs(br.times![1]! / 3 - 1)).toBeLessThan(0.05);
   });
 
-  it('a rough road and a crest jump: the same checks; in the air on its own motion (no flight model)', () => {
-    const rough = both([S(40, 14, 14, 'straight', 0, { road: { rough: { seed: 7, maxHeight: 40, scale: 1.5, coverage: 1 } } })]);
-    expect(checks(rough.world)).toEqual(checks(rough.old));
-    expect(Math.abs(rough.world.metrics.liftTime / rough.old.metrics.liftTime - 1)).toBeLessThan(0.05);
-    expect(Math.abs(rough.world.metrics.loadVariation / rough.old.metrics.loadVariation - 1)).toBeLessThan(0.05);
-    expect(Math.abs(rough.world.metrics.heaveAccRms / rough.old.metrics.heaveAccRms - 1)).toBeLessThan(0.1);
-    // Over the crest (+14° to −14°) at 72 km/h the car flies (≈ 1.5 s) and lands: wheel lift, airborne, as the old model.
-    const crest = both([S(20, 20, 20, 'straight', 0, { grade: 0.25 }), S(90, 20, 20, 'straight', 0, { grade: -0.25 })], { handling: true });
-    // The landing (≈ 30 m down the slope) is hard: both models find the same landing checks. (Besides: the old model's
-    // planar driver loses the line as it lands, Off the line; the world car's steering takes the landing's jolt, Kickback.)
+  it('a rough road and a crest jump: the checks; in the air on its own motion (no flight model)', () => {
+    const rough = run([S(40, 14, 14, 'straight', 0, { road: { rough: { seed: 7, maxHeight: 40, scale: 1.5, coverage: 1 } } })]);
+    expect(rough.ended).toBeUndefined();
+    expect(rough.metrics.liftTime).toBeGreaterThan(0);
+    expect(rough.metrics.loadVariation).toBeGreaterThan(0.1);
+    expect(rough.metrics.heaveAccRms).toBeGreaterThan(0.5);
+    // Over the crest (+14° to −14°) at 72 km/h the car flies (≈ 1.5 s) and lands: wheel lift, airborne.
+    const crest = run([S(20, 20, 20, 'straight', 0, { grade: 0.25 }), S(90, 20, 20, 'straight', 0, { grade: -0.25 })], { handling: true });
+    // The landing (≈ 30 m down the slope) is hard.
     const landing = ['airborne', 'blowout', 'bottoming', 'frameGround', 'impact', 'tireOverload', 'wheelLift'];
-    for (const r of [crest.world, crest.old]) expect(checks(r)[1]).toEqual(expect.arrayContaining(landing));
+    expect(checks(crest)[1]).toEqual(expect.arrayContaining(landing));
     // All four tires off the road at some frame, then back on it.
-    const air = crest.world.frames.findIndex((f) => IDS.every((id) => f.ride!.tireLoad[id] === 0));
+    const air = crest.frames.findIndex((f) => IDS.every((id) => f.ride!.tireLoad[id] === 0));
     expect(air).toBeGreaterThan(0);
-    // Lands (front first, as the old model: the rear tires kick off the crest's edge and the car turns nose-down in the
-    // air) and drives on.
-    const back = crest.world.frames.findIndex((f, k) => k > air && IDS.some((id) => f.ride!.tireLoad[id] > 300));
+    // Lands front first (the rear tires kick off the crest's edge and the car turns nose-down in the air) and drives on.
+    const back = crest.frames.findIndex((f, k) => k > air && IDS.some((id) => f.ride!.tireLoad[id] > 300));
     expect(back).toBeGreaterThan(air);
-    expect(crest.world.frames[back]!.ride!.tireLoad.FL).toBeGreaterThan(300);
+    expect(crest.frames[back]!.ride!.tireLoad.FL).toBeGreaterThan(300);
     // What follows a landing this hard (≈ 40° nose-down to the slope) is chaotic: landing on its nose and braking downhill on
-    // the fronts alone it may go over (as here, since round 11's crest contact; a milder ±0.20 crest spun off the course
-    // before it too). The run goes on past the landing.
-    const end = crest.world.ended;
-    if (end) expect(end.t).toBeGreaterThan(crest.world.frames[back]!.t + 0.5);
+    // the fronts alone it may go over. The run goes on past the landing.
+    const end = crest.ended;
+    if (end) expect(end.t).toBeGreaterThan(crest.frames[back]!.t + 0.5);
   });
 
-  it('rolls over as rideOn does; stuck when it can\'t climb (it rolls back)', () => {
-    const roll = both([S(10, 14, 14), S(40, 14, 14, 'left', 15)], { handling: true }, base({ cg: { x: 0, height: 900, z: -0.47 * 1550 } } as Partial<VehicleProblem>));
-    expect(roll.world.ended?.why).toBe('rolledOver');
-    expect(roll.old.ended?.why).toBe('rolledOver');
-    expect(roll.world.ended!.segment).toBe(1);
-    expect(roll.world.metrics.rollMargin!.margin).toBeLessThan(0);
-    expect(roll.world.findings[1]!.some((f) => f.check === 'rollover' && f.severity === 'fail')).toBe(true);
-    // No powered wheels up a 20 % grade: the old model holds it at a crawl, the world car rolls back; both stuck.
-    const stuck = both([S(30, 5, 5, 'straight', 0, { grade: 0.2 })], { handling: true, driverSpeed: true }, base({ settings: driven(false) } as Partial<VehicleProblem>));
-    expect(stuck.old.ended?.why).toBe('stuck');
-    expect(stuck.world.ended?.why).toBe('stuck');
-    expect(stuck.world.ended!.text).toContain('rolled back');
-    expect(stuck.world.findings[0]!.some((f) => f.check === 'speedNotReached' && f.severity === 'fail')).toBe(true);
+  it('rolls over; stuck when it can\'t climb (it rolls back)', () => {
+    const roll = run([S(10, 14, 14), S(40, 14, 14, 'left', 15)], { handling: true }, base({ cg: { x: 0, height: 900, z: -0.47 * 1550 } } as Partial<VehicleProblem>));
+    expect(roll.ended?.why).toBe('rolledOver');
+    expect(roll.ended!.segment).toBe(1);
+    expect(roll.metrics.rollMargin!.margin).toBeLessThan(0);
+    expect(roll.findings[1]!.some((f) => f.check === 'rollover' && f.severity === 'fail')).toBe(true);
+    // No powered wheels up a 20 % grade: the car rolls back; stuck.
+    const stuck = run([S(30, 5, 5, 'straight', 0, { grade: 0.2 })], { handling: true, driverSpeed: true }, base({ settings: driven(false) } as Partial<VehicleProblem>));
+    expect(stuck.ended?.why).toBe('stuck');
+    expect(stuck.ended!.text).toContain('rolled back');
+    expect(stuck.findings[0]!.some((f) => f.check === 'speedNotReached' && f.severity === 'fail')).toBe(true);
   });
 
   it('not steered by a driver: the world driver still steers, the driving checks aren\'t reported, the run isn\'t ended off course', () => {
-    // Within the grip: it follows the turn as the old model's path does.
-    const ok = both([S(15, 12, 12), S(60, 12, 12, 'left', 25)]);
-    expect(checks(ok.world)).toEqual(checks(ok.old));
-    const a = ok.old.frames.at(-1)!, b = ok.world.frames.at(-1)!;
+    // Within the grip: it ends where the car steered by a driver does.
+    const ok = run([S(15, 12, 12), S(60, 12, 12, 'left', 25)]);
+    const steered = run([S(15, 12, 12), S(60, 12, 12, 'left', 25)], { handling: true });
+    expect(checks(ok)).toEqual([[], []]);
+    const a = steered.frames.at(-1)!, b = ok.frames.at(-1)!;
     expect(Math.hypot(b.pos.x - a.pos.x, b.pos.y - a.pos.y)).toBeLessThan(0.3);
     expect(b.handling).toBeUndefined();
-    expect(ok.world.metrics.maxPathError).toBeUndefined();
-    // 2.2 g asked of the path: the old model forces it and rolls over; the world car's tires give what they can, so it
-    // slides wide (understeer) and drives on.
-    const far = both([S(10, 18, 18), S(40, 18, 18, 'left', 15)]);
-    expect(far.old.ended?.why).toBe('rolledOver');
-    expect(far.world.ended).toBeUndefined();
-    const found = checks(far.world).flat();
+    expect(ok.metrics.maxPathError).toBeUndefined();
+    // 2.2 g asked of the path: the tires give what they can, so it slides wide (understeer) and drives on.
+    const far = run([S(10, 18, 18), S(40, 18, 18, 'left', 15)]);
+    expect(far.ended).toBeUndefined();
+    const found = checks(far).flat();
     expect(found).toContain('understeer');
     for (const c of ['pathError', 'spin', 'offCourse']) expect(found).not.toContain(c);
   });

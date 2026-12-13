@@ -31,58 +31,20 @@ describe('a flight drawn as the run has it', () => {
   // The app's playback rate (24 frames a second): ~1.1 m of road between frames at 60 mph.
   const r = rideRun(base(), { FL: geom }, segs, { hz: 24, handling: true });
   const fr = r.frames;
-  const pts = course(segs);
-  const segStart = [0, 30, 36.096];
-  // The front axle's height (mm) as drawn: the road point, lifted by the drawn heave along the car's up.
-  const drawn = (t: number, motion: number) => {
-    usePlayback.setState({ frames: fr, motion });
-    const at = poseAt(pts, segStart, fr, t)!;
-    let lo = 0;
-    while (lo + 1 < fr.length && fr[lo + 1]!.t <= t) lo++;
-    const up = new THREE.Vector3(0, shownHeave(fr[lo]!), 0).applyEuler(new THREE.Euler(-at.grade, at.heading, -at.bank, 'YXZ'));
-    return at.pos.y + at.offset.y + up.y;
-  };
-  it('off the lip and down past the slope: no drop into the ground and snap back up between frames', () => {
-    const tLip = fr.find((f) => f.segment === 1)!.t;
-    for (const motion of [1, 3]) {
-      let prev = drawn(tLip - 0.1, motion), worst = 0;
-      for (let t = tLip - 0.1; t < tLip + 0.6; t += 0.002) {
-        const z = drawn(t, motion);
-        worst = Math.max(worst, Math.abs(z - prev));
-        prev = z;
-      }
-      // Falling at most ~6 m/s here: ≤ 12 mm in 2 ms (it jumped ~1 m at each frame).
-      expect(worst).toBeLessThan(20);
-    }
-  });
-  it('with the drawn model a frame or two behind the playback time (the app redraws it later): still no jumps', () => {
-    // The body on screen has an older frame's heave (it is redrawn after the playback moves on); the placement on the
-    // road is matched to it, so the body's height doesn't flicker by the ~1 m the road falls between frames.
-    const tLip = fr.find((f) => f.segment === 1)!.t;
-    usePlayback.setState({ frames: fr, motion: 1 });
-    const at = (t: number, lag: number) => {
-      let lo = 0;
-      while (lo + 1 < fr.length && fr[lo + 1]!.t <= t) lo++;
-      const shown = shownHeave(fr[Math.max(0, lo - lag)]!);
-      const p = poseAt(pts, segStart, fr, t, false, { heave: shown, pitch: fr[Math.max(0, lo - lag)]!.ride!.pose.pitch })!;
-      const up = new THREE.Vector3(0, shown, 0).applyEuler(new THREE.Euler(-p.grade, p.heading, -p.bank, 'YXZ'));
-      return p.pos.y + p.offset.y + up.y;
-    };
-    for (const lag of [1, 2]) {
-      let worst = 0;
-      for (let t = tLip - 0.1; t < tLip + 0.6; t += 0.002) worst = Math.max(worst, Math.abs(at(t, lag) - at(t, 0)));
-      expect(worst).toBeLessThan(1e-6);
-    }
-    usePlayback.setState({ frames: [], motion: 1 });
-  });
+  // (M3f2: two tests here drew this flight on the road's frame, the old road-frame model's runs; runs are all on the world
+  // model now, drawn from the body's world pose: the round-11 tests below. The road's frame draws only steady runs.)
   it('the run ends at the end of the road, not where the plan would have (the flight put the car ahead of it)', () => {
     // Round 6 follow-up: with set speeds each segment lasted its planned time, so a car the flight carried ahead ran
-    // past the end of the road (8 m in the user's test) and was drawn sitting at the end, shaking.
-    const last = fr[fr.length - 1]!;
+    // past the end of the road (8 m in the user's test) and was drawn sitting at the end, shaking. (With the speeds held,
+    // the world car lands nose first, slides on its nose with the rears up and spins at 4 s: on the pedals it drives on.)
+    for (const f of fr) expect(f.s).toBeLessThanOrEqual(segs[f.segment]!.distance + 0.5);
+    const fin = rideRun(base(), { FL: geom }, segs, { hz: 24, handling: true, driverSpeed: true });
+    expect(fin.ended).toBeUndefined();
+    const last = fin.frames[fin.frames.length - 1]!;
     expect(last.segment).toBe(2);
     expect(last.s).toBeLessThanOrEqual(60 + 0.5);
     expect(last.s).toBeGreaterThan(59);
-    for (const f of fr) expect(f.s).toBeLessThanOrEqual(segs[f.segment]!.distance + 0.5);
+    for (const f of fin.frames) expect(f.s).toBeLessThanOrEqual(segs[f.segment]!.distance + 0.5);
   });
   it('in the air the car is drawn at its height, not thrown higher by the motion factor', () => {
     const air = fr.filter((f) => (f.ride!.lift ?? 0) > 1000);

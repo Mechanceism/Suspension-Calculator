@@ -1,7 +1,8 @@
 /**
  * Round 11, M3e2: the run on the world model.
  *
- * `rideWorld` drives a test as `rideOn` does and returns the same `RideRun`, but on the 3D world model (world.ts): the car
+ * `rideWorld` drives a test and returns its `RideRun` on the 3D world model (world.ts; since M3f2 the only one, the old
+ * road-frame model `rideOn` removed; `rideRun` here assembles the car and calls it): the car
  * is a body moving over the course (surface.ts), its tires on the road under them, driven by the world driver
  * (worldDriver.ts). What the old model had to stitch together — the road frame turning under the car, taking off and
  * landing, the planar handling model beside the ride — is one motion here.
@@ -9,7 +10,7 @@
  * Each step (2 ms) the driver reads the car on the course and asks the wheels for steer, drive and brake; the car steps
  * on (RK4). A segment ends when the front axle passes its end (the lookup's distance along the course). Every check
  * (10 ms) the state is read back as the steady solve's result (`car.result`, in the road's plane under the car) and
- * judged by the same rules and spells as `rideOn` (ride.ts: instantChecks, spellBook, landingPeaks, kickback, the
+ * judged by the rules and spells the old model used too (ride.ts: instantChecks, spellBook, landingPeaks, kickback, the
  * segment notes). The driver always steers (the car only follows a turn if its wheels are steered); with `handling` off
  * (the user, 2026-12-12) the driving checks — off the line, sideslip, spin, full lock — aren't reported and the run
  * doesn't end off course. Without `driverSpeed` the set speeds are held exactly (the driver's stiff speed control).
@@ -22,10 +23,11 @@
  * slipping sideways: ψ̇_k = v_hitch · n_k / L_t), the slow part of the difference taken off by a 1 s low pass, as the old
  * sway model (trailerSway.ts) — and the hitch's load from the trailer's force on the car.
  */
-import { vehicleInputOf, type VehicleProblem, type AssembledVehicle } from '../optimize/vehicle';
+import { assembleVehicle, vehicleInputOf, type VehicleProblem, type AssembledVehicle } from '../optimize/vehicle';
+import type { DoubleWishboneGeometry } from '../suspension/doubleWishbone';
 import { CORNER_IDS, forceSetup, type CornerId, type CornerResult, type VehicleCorner } from '../vehicle/vehicle';
 import { aeroForces } from '../vehicle/aero';
-import { roadEffective, G, type RoadState } from './segments';
+import { roadEffective, speedAlong, G, type RoadState } from './segments';
 import { classifyState, worstSeverity, PROFILES, laneShare, type Finding } from './checks';
 import { steerForTurn } from './steer';
 import { KINEMATIC_SPEED } from './handling';
@@ -50,7 +52,16 @@ const scl3 = (a: V3, s: number): V3 => [a[0] * s, a[1] * s, a[2] * s];
 const add3 = (a: V3, b: V3): V3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
 const mid = (a: V3, b: V3): V3 => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2];
 
-/** The run on the world model (as rideOn, the same options and result). */
+/** A test over time on a car from its design (assembled here): `rideWorld`, or the error if the geometry can't be assembled. */
+export function rideRun(
+  p: VehicleProblem, geometries: Partial<Record<CornerId, DoubleWishboneGeometry>>, segments: TestSegmentSpec[], o: RideOptions = {},
+): RideRun {
+  const asm = assembleVehicle(p, geometries);
+  if (!asm) return { frames: [], findings: segments.map(() => []), metrics: { ...NO_METRICS }, error: 'The suspension geometry cannot be assembled.' };
+  return rideWorld(p, asm, segments, o);
+}
+
+/** The run on the world model. */
 export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: TestSegmentSpec[], o: RideOptions = {}): RideRun {
   const dt = o.dt ?? 0.002;
   const dims = dimsOf(p, asm);
@@ -178,8 +189,10 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
       if (note.tech === 'll') tech.ll += h;
       techPrev = note.tech;
       vMin = Math.min(vMin, uNow);
-      // (Only when the driver wants to go faster: not braking to a stop, not coasting, not the line-lock.)
-      const wants = note.target > 1 && !sg.coast && note.tech !== 'll';
+      // (Only when the driver wants to go faster: not braking to a stop, not coasting, not the line-lock. The speed asked 2 m
+      // on counts too: from a standstill the plan's speed where the car is, 0, asks nothing — a car that can't pull away
+      // went on to the step limit, 85 s for 40 m, before it was stuck.)
+      const wants = Math.max(note.target, speedAlong(sg, sNow + 2)) > 1 && !sg.coast && note.tech !== 'll';
       crawl = uNow < 0.5 && wants ? crawl + h : 0;
       segEnd = sNow >= sg.distance || (toStop && sNow >= sg.distance - 1 && Math.abs(uNow) < 0.05);
       if (segEnd) tEnd = tt;
@@ -202,7 +215,7 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
         if (kick > kickSeg) { kickSeg = kick; kickT = t; }
       }
 
-      // The lateral and longitudinal g the tires give (as rideOn has them: the side force with the bank's share of gravity).
+      // The lateral and longitudinal g the tires give (as the old model had them: the side force with the bank's share of gravity).
       const w = on.where;
       const grav = G * Math.sin(w.bank) * Math.cos(w.grade);
       // (Towing: with the trailer's pull and side force at the hitch.)
@@ -295,7 +308,7 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
       }
       const offsets = Object.fromEntries(CORNER_IDS.map((id) => [id, result.corners[id].contact.y - asm.groundY]).filter(([, d]) => Math.abs(d as number) > 1e-6)) as Partial<Record<CornerId, number>>;
       const rs: RoadState = { name: `${i + 1}@${t.toFixed(2)}s`, segment: i, speed: uNow, ay, ax, at: sNow, ...eff, groundOffset: offsets, grade: w.grade, bank: w.bank };
-      // Steering: what the driver steers (handling), or what the turn needs (as rideOn: the slip difference quantized).
+      // Steering: what the driver steers (handling), or what the turn needs (as the old model: the slip difference quantized).
       const ds = driver.st;
       const steer = handling ? driverSteerNeed(p, driver.table, L, { cmd: ds.cmd, rack: ds.rack, want: ds.want, eY: on.eY }, sg.path === 'straight', w.curvature)
         : p.steering && sg.path !== 'straight'

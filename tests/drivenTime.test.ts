@@ -35,8 +35,9 @@ describe('the driven time', () => {
     const planned = rideRun(base(), geoms, segs, { handling: true });
     expect(grippy.times?.[0]).toBeGreaterThan(0);
     expect(slick.times![0]!).toBeGreaterThan(grippy.times![0]! + 0.1);
-    // Without the pedal driver the segment takes the plan's time, whatever the tires.
-    expect(planned.times![0]!).toBeCloseTo(2 * 40 / 25, 1);
+    // Without the pedal driver the speeds are held as set: about the plan's time. (M3f2: the old road-frame model took the
+    // plan's 3.2 s exactly; the world car holds them by its own tires' push, 3.6 s.)
+    expect(Math.abs(planned.times![0]! / (2 * 40 / 25) - 1)).toBeLessThan(0.15);
   }, 120000);
 
   it('planned speeds always use the pedal driver (with the driver steering over time); set speeds only when ticked', () => {

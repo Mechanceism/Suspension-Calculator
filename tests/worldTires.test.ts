@@ -3,8 +3,7 @@ import { assembleVehicle, type VehicleProblem, type TireForceModel } from '../sr
 import { worldCar, peaksTable, type WorldState, type WorldDrive } from '../src/core/tests/world';
 import { mfPeaks, DEFAULT_MF } from '../src/core/tire/magicFormula';
 import { vehicleInputOf } from '../src/core/optimize/vehicle';
-import { solveVehicle, tirePressure } from '../src/core/vehicle/vehicle';
-import { handlingCar, handlingForces, type HandlingState, type TireNow } from '../src/core/tests/handling';
+import { solveVehicle } from '../src/core/vehicle/vehicle';
 import { surfaceMap, type SurfaceSegment } from '../src/core/tests/surface';
 import { SAMPLE_LAYOUTS, SAMPLE_SPRING } from '../src/examples/sampleLayouts';
 
@@ -147,28 +146,14 @@ describe('the tires along the road in the world frame (round 11, M3c)', () => {
     const att = c.attitude(st);
     expect(att.roll / turn.pose.roll).toBeCloseTo(1, 1);
     for (const id of IDS) expect(e.tires[id].load / turn.corners[id].tireLoad).toBeCloseTo(1, 1);
-    // The handling model at the same speed, yaw rate and tire loads: the steer and sideslip it needs.
-    const hc = handlingCar(p, asm, Object.fromEntries(asm.corners.map((cc) => [cc.id, tirePressure(cc.tire.model)])) as never);
-    const tires = Object.fromEntries(IDS.map((id) => [id, { fz: e.tires[id].load, gammaLeft: e.tires[id].gamma, fx: e.tires[id].fx }])) as Record<(typeof IDS)[number], TireNow>;
-    const res = (d: number, v: number) => {
-      const H = { v, r, eY: 0, ePsi: 0, delta: d, rack: 0, cmd: 0, atLock: false, want: d, K: 0 } as HandlingState;
-      const f = handlingForces(hc, H, u, tires, { FL: d, FR: d, RL: 0, RR: 0 });
-      return [f.sumFy - c.totalMass * u * r, f.mz];
-    };
-    let d = delta * 0.9, v = 0;
-    for (let it = 0; it < 30; it++) {
-      const f0 = res(d, v), fa = res(d + 1e-5, v), fb = res(d, v + 1e-5);
-      const J = [[(fa[0]! - f0[0]!) / 1e-5, (fb[0]! - f0[0]!) / 1e-5], [(fa[1]! - f0[1]!) / 1e-5, (fb[1]! - f0[1]!) / 1e-5]];
-      const det = J[0]![0]! * J[1]![1]! - J[0]![1]! * J[1]![0]!;
-      d -= (J[1]![1]! * f0[0]! - J[0]![1]! * f0[1]!) / det;
-      v -= (-J[1]![0]! * f0[0]! + J[0]![0]! * f0[1]!) / det;
-    }
-    expect(d / delta).toBeCloseTo(1, 1);
-    // Sideslip at the CG: the handling model's v / u against the world's.
+    // The tires' side forces carry the turn (m u r), and the car slides a little at its CG (M3f2: the old planar handling
+    // model it was checked against — the steer and sideslip it needed, within 10 % and 0.003 — is gone).
+    const sumFy = IDS.reduce((acc, id) => acc + e.tires[id].fy, 0);
+    expect(sumFy / (c.totalMass * u * r)).toBeCloseTo(1, 1);
     const vc = c.centerOfMass(st).v;
     const fwd = [Math.cos(att.heading), Math.sin(att.heading)];
     const vy = -vc[0] * fwd[1]! + vc[1] * fwd[0]!;
-    expect(Math.abs(vy / u - v / u)).toBeLessThan(0.003);
+    expect(Math.abs(vy / u)).toBeLessThan(0.05);
   });
 
   it('the tabulated tire peaks match the Magic Formula itself (to 0.5 %; past its top load, the formula itself)', () => {

@@ -2,7 +2,6 @@ import { describe, it, expect } from 'vitest';
 import { assembleVehicle, DEFAULT_MF, type VehicleProblem, type TireForceModel, type SegmentSpec } from '../src/core';
 import type { TrailerSpec } from '../src/core/vehicle/towing';
 import { rideWorld } from '../src/core/tests/rideWorld';
-import { rideOn } from '../src/core/tests/ride';
 import { worldCar, type V3 } from '../src/core/tests/world';
 import { surfaceMap, roadZ } from '../src/core/tests/surface';
 import * as THREE from 'three';
@@ -29,10 +28,11 @@ const seg = (path: 'left' | 'right' | 'straight', radius: number, distance: numb
 const G = 9.80665;
 const trailer = (tongueShare: number, mass = 200, brakeShare = 0): TrailerSpec => ({ mass, tongueShare, hitchHeight: 450, hitchBehindRear: 900, hitchToAxle: 3000, cgHeight: 700, brakeShare, yawRadius: 1200 });
 const sBend = (v: number) => [seg('straight', 0, 30, v), seg('left', 150, 25, v), seg('right', 150, 25, v), seg('straight', 0, 200, v)];
+// The S-bend on the world model, with the old planar sway model's peak sway for it (MATH: Trailer sway; that model is gone, M3f2).
 const both = (tau: number, v: number) => {
   const p = base({ trailer: trailer(tau) });
   const asm = assembleVehicle(p, { FL: geom })!;
-  return { world: rideWorld(p, asm, sBend(v), { handling: true }), old: rideOn(p, asm, sBend(v), { handling: true }) };
+  return { world: rideWorld(p, asm, sBend(v), { handling: true }), old: { metrics: { maxSway: v === 15 ? 1.41 : 4.52 } } };
 };
 const dot = (a: V3, b: V3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const IDS = ['FL', 'FR', 'RL', 'RR'] as const;

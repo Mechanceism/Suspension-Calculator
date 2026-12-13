@@ -8,7 +8,7 @@
  *  - steers: a look-ahead point D = max(5, 0.7 u) m along where the car is going, back onto the line's offset there
  *    (pathOffset over the course's curvature), the learned understeer on top, through the hands' lag, rate limit and
  *    full lock (steerStep), to each wheel by the steering kinematics (the steer table);
- *  - works the pedals (the pedal driver as in rideOn, on the car's own speed now, not a speed state of its own): the
+ *  - works the pedals (the pedal driver as in the old model, rideOn, on the car's own speed now, not a speed state of its own): the
  *    target speed is the segment's plan (or its v0 → v1 profile), lowered so the tires can corner a bend up to 40 m
  *    ahead; the push asked is the target's acceleration plus 1.5 / s × the speed error, plus the grade and the
  *    resistances; lifting when running wide; within what is left of the tires' grip after their side force (per axle
@@ -217,7 +217,7 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
    * The most push (drive) or braking the car can put down now: per axle as it shares it (an open differential gives
    * both wheels the same push, the lighter one sets it; limited-slip up to 3.5 × the lighter; locked / hub motors each
    * its own; braking with ABS each its own, a brake before an open differential 2 × the easier, separate brakes until
-   * the first loaded wheel is at its limit), across the axles by the drive split / brake bias (rideOn's rule).
+   * the first loaded wheel is at its limit), across the axles by the drive split / brake bias (the old model's rule).
    */
   const along = (which: 'drive' | 'brake', T: Record<CornerId, WorldTire>, cut: CornerId[] = []) => {
     const axle = (front: boolean) => {
@@ -281,7 +281,7 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
     const T = (last ?? car.evaluate(s, {})).tires;
     const u = on.u, w = on.where;
     const grav = G * Math.sin(w.bank) * Math.cos(w.grade);
-    // The understeer the driver learns (as in rideOn): the front slip over the rear's per g of the tires' side force.
+    // The understeer the driver learns (as in the old model): the front slip over the rear's per g of the tires' side force.
     if (last && !st.fresh && u >= KINEMATIC_SPEED) {
       const ayT = CORNER_IDS.reduce((a, id) => a + T[id].fy, 0) / (mass * G);
       if (Math.abs(ayT) > 0.15) {

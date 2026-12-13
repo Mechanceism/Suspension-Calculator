@@ -1,9 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import * as THREE from 'three';
 import { assembleVehicle, type VehicleProblem, type TireForceModel, type SegmentSpec, type TrailerSpec } from '../src/core';
-import { rideOn } from '../src/core/tests/ride';
 import { rideWorld } from '../src/core/tests/rideWorld';
-import { runTest, rideModelOf } from '../src/core/tests/run';
+import { runTest } from '../src/core/tests/run';
 import { roadAngles, poseMatrix, bodyQuaternion } from '../src/app/viewport/worldPose';
 import { SAMPLE_LAYOUTS, SAMPLE_SPRING } from '../src/examples/sampleLayouts';
 
@@ -22,22 +21,16 @@ const base = (over: Partial<VehicleProblem> = {}): VehicleProblem => ({
   ...over,
 } as VehicleProblem);
 const S = (distance: number, v0: number, v1: number, path = 'straight', radius = 0, extra: Partial<SegmentSpec> = {}) => ({ distance, path, radius, grade: 0, bank: 0, v0, v1, ...extra }) as SegmentSpec;
-const IDS = ['FL', 'FR', 'RL', 'RR'] as const;
 const toScene = (x: number, y: number, z: number) => new THREE.Vector3(y * 1000, z * 1000, x * 1000);
 
 describe('the swap to the world model (round 11, M3e3)', () => {
-  it('runs a test on the world model (towing too, M3f); the old model when asked for', () => {
+  it('runs a test on the world model (towing too, M3f); the old model is gone (M3f2)', () => {
     const segs = [S(20, 12, 12)];
     const run = runTest(base(), { FL: geom }, segs, { onFail: 'report', ride: true });
     expect(run.ride?.frames.every((f) => !!f.world)).toBe(true);
-    const old = runTest(base(), { FL: geom }, segs, { onFail: 'report', ride: true, model: 'road' });
-    expect(old.ride?.frames.some((f) => !!f.world)).toBe(false);
-    // The same checks and (steady) results on a plain straight.
-    expect(run.segments.map((s) => s.findings.map((f) => f.check).sort())).toEqual(old.segments.map((s) => s.findings.map((f) => f.check).sort()));
+    // Nothing found on a plain straight.
+    expect(run.segments.map((s) => s.findings.map((f) => f.check))).toEqual([[]]);
     const trailer: TrailerSpec = { mass: 300, tongueShare: 0.1, hitchHeight: 450, hitchBehindRear: 900, hitchToAxle: 3000, cgHeight: 600, brakeShare: 0 };
-    expect(rideModelOf(base({ trailer }))).toBe('world');
-    expect(rideModelOf(base())).toBe('world');
-    expect(rideModelOf(base(), 'road')).toBe('road');
     const towed = runTest(base({ trailer }), { FL: geom }, segs, { onFail: 'report', ride: true });
     expect(towed.ride?.frames.every((f) => !!f.world)).toBe(true);
   }, 120000);
@@ -72,28 +65,25 @@ describe('the swap to the world model (round 11, M3e3)', () => {
     expect(last.heading).toBeGreaterThan(1.2);
   }, 120000);
 
-  it('holds a segment\'s bumps under single wheels as the old model does', () => {
+  it('holds a segment\'s bumps under single wheels', () => {
     const p = base();
     const asm = assembleVehicle(p, { FL: geom })!;
     const segs = [S(10, 10, 10), S(30, 10, 10, 'straight', 0, { bumps: { FL: 40, RR: -20 } })];
-    const old = rideOn(p, asm, segs, {}), world = rideWorld(p, asm, segs, {});
+    const world = rideWorld(p, asm, segs, {});
     expect(world.error).toBeUndefined();
-    const fo = old.frames[old.frames.length - 1]!, fw = world.frames[world.frames.length - 1]!;
+    const fw = world.frames[world.frames.length - 1]!;
     expect(fw.groundOffset.FL).toBeCloseTo(40, 0);
     expect(fw.groundOffset.RR).toBeCloseTo(-20, 0);
     expect(fw.groundOffset.FR ?? 0).toBeCloseTo(0, 0);
-    for (const id of IDS) {
-      expect(Math.abs(fw.ride!.travel[id] - fo.ride!.travel[id])).toBeLessThan(1);
-      expect(Math.abs(fw.ride!.tireLoad[id] - fo.ride!.tireLoad[id]) / fo.ride!.tireLoad[id]).toBeLessThan(0.02);
-    }
-    expect(Math.abs(fw.ride!.pose.roll - fo.ride!.pose.roll)).toBeLessThan(5e-4);
-    expect(Math.abs(fw.ride!.pose.pitch - fo.ride!.pose.pitch)).toBeLessThan(5e-4);
-    // The same checks, but for the step onto the block: the old model's tire damper takes the 40 mm step within a 2 ms step as
-    // the road rising at 20 m/s (≈ 2 kN more: 7.2 kN, an overload and a kickback); the world tire is damped by its own closing
-    // speed, its load the tire curve's 40 mm deeper (5.4 kN).
-    const cs = (r: typeof old) => r.findings.map((f) => f.map((x) => x.check).sort());
-    expect(cs(world)).toEqual(cs(old).map((f) => f.filter((c) => c !== 'tireOverload' && c !== 'kickback')));
-    expect(cs(old)[1]).toEqual(['kickback', 'tireOverload', 'wheelLift']);
+    // FL up 40, RR down 20: 20 mm of warp, so the FL–RR diagonal carries more.
+    const load = fw.ride!.tireLoad, travel = fw.ride!.travel;
+    expect(load.FL).toBeGreaterThan(load.FR * 1.1);
+    expect(load.FL + load.RR).toBeGreaterThan(1.1 * (load.FR + load.RL));
+    expect(travel.FL).toBeGreaterThan(travel.FR);
+    // The checks: only the step onto the block lifts a wheel. (The old road-frame model also found a tire overload and a
+    // kickback, its tire damper taking the 40 mm step within a 2 ms step; the world tire is damped by its own closing speed.)
+    const cs = (r: typeof world) => r.findings.map((f) => f.map((x) => x.check).sort());
+    expect(cs(world)).toEqual([[], ['wheelLift']]);
   }, 120000);
 
   it('held exactly, eases across steps in the set speeds (the old model jumped) and ends a stop once the car has stopped', () => {

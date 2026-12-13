@@ -45,12 +45,16 @@ describe.each([['the driver on the pedals', true], ['the speeds held as set', fa
   const lip = fr.findIndex((f) => f.segment === 1);
   const touch = fr.findIndex((f, k) => k > lip && f.segment === 2 && down(f));
   const atStatic = Math.max(...Object.values(fr[0]!.ride!.tireLoad));
+  // Off the lip at 26.8 m/s on the pedals; with the speeds held the world driver brakes before the drop to meet the flat's
+  // 17.9 m/s (it can't brake in the air), off the lip at 19.7 m/s (round 11, M3f2: the old model held 26.8 to the lip).
+  const u0 = fr[lip + 5]!.speed;
   it('in the air: its own speed over the ground, carried past the slope (no wheel driven into it)', () => {
     expect(lip).toBeGreaterThan(0);
     expect(touch).toBeGreaterThan(lip);
     const air = fr.slice(lip + 5, touch);
     expect(air.length).toBeGreaterThan(20);
-    for (const f of air) expect(f.speed).toBeCloseTo(26.8, 0);
+    expect(u0).toBeGreaterThan(driverSpeed ? 26.5 : 19);
+    for (const f of air) expect(f.speed).toBeCloseTo(u0, 1);
     // Until it lands nothing loads a tire much (the rear rolls off the lip): before, the rear hit the slope at 40+ kN.
     const worst = Math.max(...fr.slice(lip, touch).map((f) => Math.max(...Object.values(f.ride!.tireLoad))));
     expect(worst).toBeLessThan(3 * atStatic);
@@ -60,8 +64,8 @@ describe.each([['the driver on the pedals', true], ['the speeds held as set', fa
     const S = (f.segment === 2 ? 30 + LEN : 30) + f.s;
     const X = 30 + LEN * Math.cos(DROP) + (S - 30 - LEN);
     const tFall = Math.sqrt((2 * LEN * Math.sin(-DROP)) / 9.80665);
-    expect(X - 30).toBeGreaterThan(0.85 * 26.8 * tFall);
-    expect(X - 30).toBeLessThan(1.15 * 26.8 * tFall);
+    expect(X - 30).toBeGreaterThan(0.85 * u0 * tFall);
+    expect(X - 30).toBeLessThan(1.15 * u0 * tFall);
     expect(S).toBeGreaterThan(30 + LEN);
   });
   it('a hard landing doesn\'t throw it higher than it fell from (the travel limit takes energy, not gives it)', () => {

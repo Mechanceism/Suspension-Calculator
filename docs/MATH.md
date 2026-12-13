@@ -673,6 +673,8 @@ Off by default. On (Vehicle → Inputs → *Towing*): a trailer on a ball hitch 
 - **Tongue weight checks** (pass rules): *Hitch overloaded* (Fail) when the load on the hitch ball, V above (static tongue weight plus braking / accelerating / bumps), exceeds the hitch's rating (Towing → *Hitch rating*, kg; 0 = none); *Light tongue* (Warning) when the static tongue share is below 10 % (adjustable: a trailer then tends to sway). Checked in every state and over time. Tested: a rating just above the static load passes cruising and fails braking; 5 % tongue warns. Format 33.
 
 ### Trailer sway ✅ (`src/core/tests/trailerSway.ts`)
+*Removed in round 11, M3f2: the trailer is now a second body in the world model (M3f1, below). Kept for the record; `trailerSway.ts` now only reads the sway and the jackknife from the articulation.*
+
 In tests with *Ride over time* and *Handling* (the driver steering), the trailer is a second yawing body on the hitch ball with its own axle and tires. Car frame (x forward, y left); articulation φ = trailer heading − car heading; r_t = r + φ̇. The hitch is c behind the car's CG, the trailer's CG d = L_t·(1 − τ) behind the hitch, its axle L_t. Unknowns: v̇, ṙ, ṙ_t and F (the hitch's side force on the trailer, along its left axis n = (−sin φ, cos φ)). The pull along its axis e = (cos φ, sin φ) is F_t = m_t·a_x, less the trailer brakes' share when braking.
 
     car lateral       m (v̇ + u r) = ΣF_y + m g_bank − F cos φ − F_t sin φ
@@ -754,6 +756,8 @@ Set dimension (Measure tool) moves one point; the other is fixed. With d = B −
 - Tested: rack travel grows with tighter turns and flips sign left / right, too tight a turn and no steered wheels fail Steering lock, a 90° arc ends R across and R ahead, every built-in test settles in every state, CG front/rear split, equal grip use within an axle, uphill drive force = m·g·sin θ, bump loading, understeer at 1.6 g, ABS limit vs lock-up, open vs locked diff in a powered turn, segment kinematics, a failing turn's speed limit and the lifted re-run passing.
 
 ## Tests, Phase B: ride over time ✅ (`src/core/tests/ride.ts`)
+*Replaced in round 11 by the ride in one world frame (below); the road-frame model (`rideOn`) was removed in M3f2. Kept for the record; `ride.ts` now holds the run's shared bookkeeping (checks, spells, landing peaks, kickback, the end and stuck texts, the speed note).*
+
 The whole car driven through a test as a dynamic system with 7 degrees of freedom: body heave h, roll φ, pitch θ (the steady solve's pose) and each corner's wheel travel q.
 
     M(x)·ẍ = Q(x, ẋ, t)
@@ -1002,7 +1006,7 @@ The ride above works in the frame of the road under the car and switches to a le
     - **The shape** (`trailerParts`): a plain open box. Its wheels (radius 0.7 × the ball's height, 150–330 mm) stand at the axle with their bottoms at the model's tire ground points (the ball's height down, hitch to axle back, the track apart). The box sits between the wheels (over them on a track under 0.86 m), its floor at the ball's height or just above the axle, from 0.35 to 1.15 × hitch to axle back, its sides as high as puts their middle at the CG's height (0.3–2.2 m). An A-frame from the coupler to the box's front corners, fenders over the wheels, a receiver bar on the car forward from the ball (turned with the car's body).
     - Its body turns red while it sways more than 5° (as on the track map). A ghost run's trailer (Results) is drawn see-through in its color.
     - **The chase camera** stands back far enough to see over it: the view's size is at least 0.8 × (the ball's distance from the body origin + 1.15 × hitch to axle).
-  - The old model (`model: 'road'`) still has the planar sway model; it goes in M3f2.
+  - The old model's planar sway model went with it in M3f2 (below).
   - **Tested** (`worldTrailer.test.ts`):
     - At rest: the hitch carries τ m_t g (within 5 %), each trailer tire (1 − τ) m_t g / 2, the car's tires the car and the tongue (1 %), each car tire within 2 % of its static load, and nothing moves.
     - Coasting with no drive from a bounce: the energy plus what the dampers took stays within 1 J of the start.
@@ -1012,8 +1016,28 @@ The ride above works in the frame of the road under the car and switches to a le
     - Braking at 3 m/s² without trailer brakes, the trailer pushes the car with about m_t a (450–750 N); with its brakes taking all its share, under 100 N.
     - `rideSwap.test.ts`: towing runs on the world model, its frames all carry the world pose.
     - Drawn in 3D: every frame carries the trailer and its shape; the drawn wheels' bottoms on the road within 15 mm through a straight and a 30 m turn; the ball fixed in the car's frame (10⁻⁶ mm); in the turn the trailer turned from the car.
+- **The old model removed** (M3f2, the user, 2026-12-12). The world model is the only ride model. Gone: `rideOn` and its flight code (the road-frame ride), the planar handling model, the planar sway model, and `model: 'road'` with `rideModelOf`. The run is `rideRun` (rideWorld.ts, exported from the core); what both models shared stays in ride.ts, handling.ts and trailerSway.ts. Runs without the ride over time (steady states) are unchanged.
+  - **Stuck from a standstill:** the world car counts as stuck rolling back only when the driver wants to go faster (not braking to a stop, coasting or on the line-lock). From a standstill the plan's speed where the car is is 0, so it asked nothing, and a car that can't pull away ran to the step limit (85 s for 40 m) before it was stuck. The speed asked 2 m on now counts too; it ends stuck in under 10 s.
+  - **Tests re-baselined** (the ones that compared with or ran on the old model):
+    - `rideWorld.test.ts`: each simple course is checked on its own. A straight (2 s at 15 m/s). The 25 m turn at 12 m/s: lateral acceleration u²/R within 3 %, the largest path error 0.22 m (under 0.3), the time within 1 %. Braking 15 → 5 m/s: ends near 5 m/s, the time within 5 %. The rough road lifts wheels and its load variation and heave acceleration are counted. Crest, roll-over and stuck check the world run alone; not steered, the 25 m turn ends where the steered run does.
+    - `rideSwap.test.ts`: frames carry the world pose (towing too). Held bumps {FL 40, RR −20} load the FL–RR diagonal (more than 1.1× the other), FL over FR, and its travel more.
+    - The bumps' energy (`speedFromForces.test.ts`): the kinetic energy lost (211 J) matches what was dissipated (208 J) within 5 %. The bumps' work (each tire's push along the road times the speed, 30 J) undercounts it.
+    - Driver messages: the steering-lock and speed-note texts are tested as units; the world kart's spin is kept.
+    - Over the limit: the spells as a unit (a brief spell is noted, a costly one fails with the speed it costs, one shorter than the grip time gives nothing); the world run's only over-limit findings are noted warnings.
+    - The ladder's start (`rateTuner.test.ts`): the drag strip on the default car, where the world car spins at its top end and the ladder steps down. Of the presets on the default, road, FSAE and supercar profiles, Autocross (simple) and Balanced need no ladder on the world model.
+    - The drop (the user's drop, set speeds held): the world driver brakes before the drop to meet its set speed and leaves the lip at 19.7 m/s; it lands nose first, slides on its nose with the rears up and spins at about 4 s. The landing is checked against the speed at the lip. The end of the road: no frame past its end; with the pedal driver it stops at the end.
+    - The crest jump's landing impact is 6.7 g: a fail by default, a warning on a lenient rule (8 g).
+    - The mower on its 45° drop flips over its nose 1.7 m down the face; its speed there is under the free fall's from the lip.
+    - Grades and crests: on the mid-slopes the body's slope (2(wz − xy) from the quaternion) within 0.005 of the grade; over the crest the rears are off the road for under 0.3 s, and the rear loads come back within 2 %.
+    - The two-stage damper: the digressive one's heave acceleration RMS under 0.95× the linear one's (2.40 against 2.71 m/s²).
+    - The time with the speeds held within 15 % of the plan's 3.2 s (3.63 s).
+    - The locked axle (the kart on Autocross (complex), set speeds held): sideslip under 15° (11°). It still leaves the course in segment 5; with the pedal driver it slides to 55°.
+    - Resuming uses the default car (the kart spins out). 10 s of rough road takes about 37 s alone and 75 s beside the rest of the suite; its limit is two minutes until M3g.
+    - The drift: the old model's bigger slide is gone with it.
 
 ## Tests, Phase C: handling over time ✅ (`src/core/tests/handling.ts`)
+*The planar handling model was removed in round 11, M3f2: the world model's tires give the side forces. Kept for the record; `handling.ts` now holds the steering table, the hands (`steerStep`), the path preview and the grip rule.*
+
 With *Handling* on (per test, default on with the ride), a driver steers the car along the path during the ride over time (Phase B) and each tire's side force comes from its own slip angle, so the car can run wide, cut in, slide and spin instead of following the path by definition.
 
 **Planar states** (on top of Phase B's 7): lateral velocity v (+ left), yaw rate r, distance off the path e_y (+ left), heading error to the path e_ψ, and the steering. The forward speed u follows the test's speed profile.

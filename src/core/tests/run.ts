@@ -12,7 +12,7 @@ import { planDuration, planSpeeds, SHAPE_LABEL, LAUNCH_SPEED, type PlanCar, type
 import { wheelHeights } from './road';
 import { frameClearance, groundPlane, railPlace } from '../vehicle/frame';
 import { steerForTurn, type SteerNeed } from './steer';
-import { rideOn, joinRide, type RideMeasures, type RideEnd, type RideOptions, type RideRun } from './ride';
+import { joinRide, type RideMeasures, type RideEnd, type RideOptions, type RideRun } from './ride';
 import { rideWorld } from './rideWorld';
 import type { TrailerSize } from './world';
 import { classifyState, fadeFindings, pedalFindings, worstSeverity, PROFILES, type CheckProfile, type Finding, type Severity } from './checks';
@@ -117,15 +117,7 @@ export interface TestRunOptions {
    * (Not sent to the worker: the worker sets it to post the frames.)
    */
   onFrame?: (frame: PlaybackFrame, index: number) => void;
-  /**
-   * Round 11, M3e3: the model that drives the test over time — the 3D world model (`rideWorld`, the default) or the old
-   * road-frame model (`rideOn`; kept to compare with until M3f).
-   */
-  model?: 'world' | 'road';
 }
-
-/** The model a test is driven on over time (M3e3): the world model (towing too, M3f), unless asked for the old one. */
-export const rideModelOf = (_p: VehicleProblem, model?: 'world' | 'road'): 'world' | 'road' => (model === 'road' ? 'road' : 'world');
 
 /** A segment's place on the ladder (TestRunOptions.plan.start): from a run's segment results. */
 export interface PlanStart { shape: PlanShape; target: number; capped?: boolean }
@@ -433,8 +425,7 @@ export function runTest(
   // until it passes or the ladder ends.
   const gripTarget = Math.min(1, Math.max(0.3, opts.plan?.gripTarget ?? 0.95));
   const rideOpts = { handling: !!opts.handling, driverSpeed: !!opts.handling && !!opts.driverSpeed, ...(opts.onFrame ? { onFrame: opts.onFrame } : {}) };
-  const rideBy = rideModelOf(p, opts.model) === 'world' ? rideWorld : rideOn;
-  const ride1 = (segs: TestSegmentSpec[], o: RideOptions): RideRun => rideBy(p, asm, segs, o);
+  const ride1 = (segs: TestSegmentSpec[], o: RideOptions): RideRun => rideWorld(p, asm, segs, o);
   let planRide: RideRun | null = null;
   /**
    * Per segment: the way it is taken (rung of PLAN_SHAPES) and its grip target; once lowered, the lowest

@@ -35,13 +35,14 @@ describe('the springs and dampers tuner', () => {
     const { TEST_PRESETS, segmentSpec, planOption, driverSpeedOf } = await import('../src/app/tests');
     const p = buildVehicleProblem(defaultDesign() as never).problem;
     const geoms = Object.fromEntries(Object.entries(p.designs).map(([r, d]) => [r, d!.geometry]));
-    const t = { ...TEST_PRESETS.find((x) => x.label.startsWith('Autocross (simple)'))!.make(), id: 'a' };
+    // The drag strip: at 95 % of its grip the car spins at the top end and the ladder steps down (M3f2: on the old
+    // model it was Autocross (simple)'s hairpin; on the world model the presets other than the drag strip need no ladder).
+    const t = { ...TEST_PRESETS.find((x) => x.label.startsWith('Drag strip'))!.make(), id: 'a' };
     const specs = t.segments.map((s) => segmentSpec(s, t as never));
-    // On the old model (M3e3): there the ladder lowers the hairpin's push; on the world model this run needs no ladder.
-    const opts = { onFail: 'report' as const, ride: true, handling: true, driverSpeed: driverSpeedOf(t as never), model: 'road' as const };
+    const opts = { onFail: 'report' as const, ride: true, handling: true, driverSpeed: driverSpeedOf(t as never) };
     const po = planOption(t as never);
     const full = runTest(p, geoms, specs, { ...opts, ...po });
-    // The ladder lowered some segment's push (the hairpin), else this check means nothing.
+    // The ladder lowered some segment's push, else this check means nothing.
     expect(full.segments.some((s) => (s.gripTarget ?? 1) < 0.95 - 1e-9)).toBe(true);
     const once = runTest(p, geoms, specs, { ...opts, plan: { ...po.plan!, ladder: false } });
     const started = runTest(p, geoms, specs, { ...opts, plan: { ...po.plan!, ladder: false, start: planStartOf(full) } });

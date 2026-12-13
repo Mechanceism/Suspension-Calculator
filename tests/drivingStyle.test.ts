@@ -124,11 +124,9 @@ describe('the driving style in the ride', () => {
     const rally = runIt(p, { ...t0, style: 'rally' });
     expect(drift.segments.map((s) => s.technique).join(' ')).toMatch(/handbrake into the turn \(0\.\d s, the rear wheels braked to their grip, clutch in\)/);
     // On the world model the handbrake locks the rears past their grip (the rear slides) but the driver catches it at once:
-    // no more sideslip than without (1.6° vs 2.5°; a driver who holds a slide is not done yet). The old model's slides.
+    // no more sideslip than without (1.6° vs 2.5°; a driver who holds a slide is not done yet). (M3f2: on the old road-frame
+    // model the drift slid more than driven tidily; that check is gone with it.)
     expect(drift.segments.flatMap((s) => s.findings).some((f) => f.check === 'oversteer' && /Rear axle at 2\d\d% of its grip/.test(f.text))).toBe(true);
-    const onRoad = (t: TestDesign) => runTest(p, geoms(p) as never, t.segments.map((s) => segmentSpec(s, t)),
-      { onFail: 'report', speedLimits: true, ride: true, handling: true, driverSpeed: driverSpeedOf(t), ...planOption(t), model: 'road' });
-    expect(onRoad({ ...t0, style: 'drift' }).ride!.metrics!.maxSideslip!).toBeGreaterThan(onRoad({ ...t0, style: 'none' }).ride!.metrics!.maxSideslip! + 1);
     expect(rally.segments.map((s) => s.technique).join(' ')).toMatch(/left-foot braking into the turns/);
     expect(none.segments.every((s) => !s.technique)).toBe(true);
   }, 240000);

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import * as THREE from 'three';
-import { assembleVehicle, type VehicleProblem, type TireForceModel, type SegmentSpec, type TrailerSpec } from '../src/core';
+import { assembleVehicle, PROFILES, type TestSegmentSpec, type VehicleProblem, type TireForceModel, type SegmentSpec, type TrailerSpec } from '../src/core';
 import { rideWorld } from '../src/core/tests/rideWorld';
 import { runTest } from '../src/core/tests/run';
 import { roadAngles, poseMatrix, bodyQuaternion } from '../src/app/viewport/worldPose';
@@ -20,7 +20,7 @@ const base = (over: Partial<VehicleProblem> = {}): VehicleProblem => ({
   steering: { steered: { FL: true, FR: true }, rackLimit: 30, cFactor: 75 },
   ...over,
 } as VehicleProblem);
-const S = (distance: number, v0: number, v1: number, path = 'straight', radius = 0, extra: Partial<SegmentSpec> = {}) => ({ distance, path, radius, grade: 0, bank: 0, v0, v1, ...extra }) as SegmentSpec;
+const S = (distance: number, v0: number, v1: number, path = 'straight', radius = 0, extra: Partial<TestSegmentSpec> = {}) => ({ distance, path, radius, grade: 0, bank: 0, v0, v1, ...extra }) as SegmentSpec;
 const toScene = (x: number, y: number, z: number) => new THREE.Vector3(y * 1000, z * 1000, x * 1000);
 
 describe('the swap to the world model (round 11, M3e3)', () => {
@@ -68,7 +68,9 @@ describe('the swap to the world model (round 11, M3e3)', () => {
   it('holds a segment\'s bumps under single wheels', () => {
     const p = base();
     const asm = assembleVehicle(p, { FL: geom })!;
-    const segs = [S(10, 10, 10), S(30, 10, 10, 'straight', 0, { bumps: { FL: 40, RR: -20 } })];
+    // (Its parts set not to break, round 11 M4a: onto a 40 mm block at 36 km/h FL's tire reaches ≈ 5× its static load.)
+    const unbroken = { ...PROFILES.default.checks, partOverload: { severity: 'pass' as const } };
+    const segs = [S(10, 10, 10, 'straight', 0, { checks: unbroken }), S(30, 10, 10, 'straight', 0, { bumps: { FL: 40, RR: -20 }, checks: unbroken })];
     const world = rideWorld(p, asm, segs, {});
     expect(world.error).toBeUndefined();
     const fw = world.frames[world.frames.length - 1]!;

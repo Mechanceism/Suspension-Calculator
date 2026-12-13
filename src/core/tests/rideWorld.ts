@@ -16,7 +16,8 @@
  * doesn't end off course. Without `driverSpeed` the set speeds are held exactly (the driver's stiff speed control).
  *
  * A segment's held bumps (`SegmentSpec.bumps`: a block or a hole under single wheels, the whole segment) raise the road under
- * those tires from the segment's start (M3e3, `car.hold`), as the old model's ground offsets.
+ * those tires from the segment's start (M3e3, `car.hold`), as the old model's ground offsets. Round 11, M4a: each eases on
+ * over its tire's patch length and the reach at which its tread first meets the edge (the tire envelopes a step edge).
  *
  * Towing (M3f): the trailer is a body of the world model (world.ts); the run reads its articulation (its heading against
  * the car's, in the road's plane) and its sway — against a kinematic trailer driven by the same hitch (its axle never
@@ -39,7 +40,7 @@ import { worldCar, type WorldEval, type WorldState, type V3 } from './world';
 import { newSwayState, swayOf } from './trailerSway';
 import { worldDriver, type CarOnCourse, type DriverNote } from './worldDriver';
 import {
-  instantChecks, spellBook, landingPeaks, kickbackOf, kickbackFinding, endFinding, stuckText, speedNote, techniqueText, driverSteerNeed,
+  instantChecks, spellBook, landingPeaks, kickbackOf, kickbackFinding, endFinding, partFinding, fmtX, reachedX, stuckText, speedNote, techniqueText, driverSteerNeed,
   offCourseLimit, offCourseOf, lostAcceleration,
   type RideOptions, type RideRun, type RideCheckpoint, type RideEnd, type RideMeasures,
 } from './ride';
@@ -152,11 +153,31 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
     checkpoints[i] = save(i);
     const T = durations[i]!;
     if (!(T > 0)) return;
-    car.hold(sg.bumps ?? {});
+    // Round 11, M4a: a held block / hole eases on (and the last one off) as the car rolls into the segment, as a tire
+    // envelopes a step edge (Schmeitz's tandem cam): over its patch length and the reach √(2·R·h) at which its tread first
+    // meets an edge h high — not a step in one 2 ms step.
+    const holdFrom = (i > 0 ? segments[i - 1]!.bumps : undefined) ?? {}, holdTo = sg.bumps ?? {};
+    const easing = CORNER_IDS.some((id) => (holdFrom[id] ?? 0) !== (holdTo[id] ?? 0));
+    const easeHold = (s: number) => {
+      let k = 1;
+      car.hold(Object.fromEntries(CORNER_IDS.map((id) => {
+        const a = holdFrom[id] ?? 0, b = holdTo[id] ?? 0, fp = car.footprint[id];
+        const kc = Math.min(1, Math.max(0, s) / (fp.length + Math.sqrt((2 * fp.radius * Math.abs(b - a)) / 1000)));
+        k = Math.min(k, kc);
+        return [id, a + (b - a) * kc];
+      })));
+      return k;
+    };
+    let sEase = 0, kEase = easeHold(easing ? 0 : Infinity);
     const checks = sg.checks ?? PROFILES.default.checks;
     const offLimit = offCourseLimit(carWidth, laneShare(checks.pathError?.threshold));
     const spells = spellBook(INSTANT, gripTime);
     const peak = landingPeaks(byId);
+    // Round 11, M4a: each corner's force at its tire against its rating (× its static load); past it the corner breaks.
+    const po = (checks.partOverload ?? PROFILES.default.checks.partOverload)!;
+    const rated = po.severity !== 'pass';
+    const breakAt = po.threshold ?? 4.5;
+    let part = { r: 0, id: 'FL' as CornerId, t: 0 };
     const nSteps = Math.max(1, Math.ceil(T / dt));
     const h = T / nSteps;
     // The segment lasts until the front axle passes its end — however long that takes while the car keeps going; held at
@@ -165,6 +186,7 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
     const toStop = (sg.plan && sg.plan.s.length > 1 ? planAt(sg.plan, sg.distance).v : sg.v1) < 0.1;
     const maxSteps = Math.max(nSteps * 4, Math.ceil(sg.distance / 0.5 / h)) + Math.ceil(5 / h);
     let gone: { why: RideEnd['why']; text: string } | null = null;
+    let brokeAt: { r: number; id: CornerId; t: number } | null = null;
     let crawl = 0, nextCheck = t0, tEnd = T, segEnd = false;
     let lifted = 0, slowed = 0, held = 0, vMin = Infinity, kickSeg = 0, kickT = 0, uNow = 0;
     const tech = { hbPulls: 0, hbTime: 0, lfb: 0, ll: 0 };
@@ -172,13 +194,23 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
     for (let n = 1; n <= maxSteps && !segEnd; n++) {
       const tt = n * h;
       const t = t0 + tt;
+      if (easing && kEase < 1) kEase = easeHold(sEase);
       const cmd = driver.command(st, last, h);
       const e = car.step(st, h, cmd.drive);
       last = e;
       if (![...st.p, ...st.o, ...st.q].every(Number.isFinite)) return void findings[i]!.push({ check: 'noSolution', severity: 'fail', text: `The ride simulation became unstable at ${t.toFixed(2)} s` });
+      if (rated) {
+        for (const id of CORNER_IDS) {
+          const T = e.tires[id];
+          const r = Math.sqrt(T.load * T.load + T.fx * T.fx + T.fy * T.fy) / Math.max(staticLoad[id], 1);
+          if (r > part.r) part = { r, id, t };
+        }
+        if (!po.noBreak && part.r > breakAt && !brokeAt) brokeAt = { ...part, t };
+      }
       const note = cmd.note;
       const on: CarOnCourse = driver.locate(st);
       const sNow = on.total - starts[i]!;
+      sEase = sNow;
       uNow = on.u;
       // What the driver did (the segment's notes) and the driving style's techniques.
       if (note.lifted) lifted += h;
@@ -267,6 +299,7 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
         }
         if (!gone && bodyUp(st)[2] < 0) gone = { why: 'rolledOver', text: `Rolled over: the car is upside down at ${(uNow * 3.6).toFixed(0)} km/h` };
       }
+      if (brokeAt && !gone) gone = { why: 'broke', text: `${brokeAt.id} broke: the force at its tire reached ${reachedX(brokeAt.r, breakAt)}× its static load (it breaks at ${fmtX(breakAt)}×)` };
       if (gone) { tEnd = tt; segEnd = true; }
       const isFrame = !(t + 1e-9 < nextFrame && !segEnd);
       const isCheck = isFrame || t + 1e-9 >= nextCheck;
@@ -353,6 +386,7 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
     }
     spells.report(findings[i]!, handling);
     peak.judge(checks, findings[i]!);
+    if (rated && !brokeAt) partFinding(po, part, findings[i]!);
     maxKick = Math.max(maxKick, kickSeg);
     kickbackFinding(checks, kickSeg, kickT, findings[i]!);
     if (gone) {

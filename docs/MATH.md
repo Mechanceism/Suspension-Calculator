@@ -1063,6 +1063,33 @@ The bullets below record how it was built, step by step (GOALS round 11, M3a–M
     A 4 ms step would halve the cost, but it changes the result (the Oval's driven time), so the step stays at 2 ms.
   - **The test suite** used to run in Vitest's vmThreads pool, because the default pools failed to start on this machine. They work in Vitest 5. Code in a vm context runs the numeric code about 15× slower: 10 s of rough road took 37 s there and 2.5 s in the default pool. The suite now runs in the default pool: all 801 tests in about 60 s. The ride's speed test is now 10 s of rough road within 15 s (it was two minutes).
 
+## Tests: breaking (round 11, M4; `rideWorld.ts`, `checks.ts`)
+Before round 11 a crash only went into the tires and the bump stops: nothing broke. The user's answers (2026-12-12): a break **ends the run** (a Fail: the test did not finish); a rating per corner first, then part by part (M4b); *Part overloaded* a Warning and driver injury a Fail, as separate rules (M4c).
+
+- **A rating per corner** (M4a). Each 2 ms step of the ride, each corner's force at its tire against its static load:
+
+  r = √(F_z² + F_x² + F_y²) / F_z,static
+
+  where F_z is the tire's load, F_x its drive / brake force and F_y its side force (N), and F_z,static the corner's load with the car at rest. The new pass rule **Part overloaded** (`partOverload`) rates it:
+  - **Limit 4.5×** (*breaks at*). The OEM "1-2-3" load cases put an extreme bump at 3 g vertical at the contact patch (with 2 g braking and 1 g cornering), and a safety factor of about 1.5 on that gives 4.5× (sources: docs/CHARACTER_SOURCES.md, *Breaking*). Past it the corner **breaks**: the run ends at that step (`RideEnd.why = 'broke'`, *FL broke: the force at its tire reached 4.6× its static load (it breaks at 4.5×)*), as a Fail whatever the rule's severity, and the segments after it are not reached.
+  - **Warn at 3×** (the second threshold). The highest force in a segment past it is a Warning (*FL loaded hard: … at 9.2 s*), noted at the segment's end.
+  - **Severity Warning** by default (a part's strength here is an estimate). At *Pass* the force isn't rated at all.
+  - **The *breaks* tick** (on by default; `noBreak` when unticked, saved with the test). Unticked, a force past the limit doesn't end the run: it's noted with the rule's severity (*… past its rating (4.5×), at 31.1 s (parts set not to break: the run went on)*). After a break the results offer **Rerun without breaking**, which unticks it on the test's rules and on every segment's own rules, and runs the test again.
+  - A multiple that rounds to the limit is shown to 2 decimals (4.52×, not "4.5× past 4.5×").
+- **A held block eases on** (M4a). A segment's held bumps (a block or a hole under single wheels) used to step the ground under the tire by the whole height in one 2 ms step: an infinitely fast rise, which spiked the tire's force (a 25 mm block from a standstill read 5.7× the static load; a 40 mm block at 36 km/h, 6.7×). A rolling tire meets a step edge gradually: its tread first touches an edge h high at √(2·R·h) ahead of the axle, and its patch then rides over it (Schmeitz's tandem-cam enveloping model spreads a step over about the patch length and that reach). The held height now eases linearly from the previous segment's to the new one's over
+
+  L = l_patch + √(2 · R · |Δh|)
+
+  of the car's travel into the segment, where l_patch is the tire's patch length at its static load and R its radius (the world car's `footprint`). On the 300 kg test car a 25 mm block (l_patch ≈ 0.06 m) eases on over ≈ 0.17 m.
+- **Checked** (tests/partOverload.test.ts):
+  - The jump off a +10 % → −10 % crest at 72 km/h breaks a front corner on landing (past 4.5×). The run ends there, one *Part overloaded* Fail, and no frames after it.
+  - With *breaks* unticked, the same jump drives on and notes the overload with the rule's severity (Warning; Fail with the rule a Fail). At *Pass*, nothing.
+  - A smooth straight at 54 km/h notes nothing. With *warn at* 0.9× it notes one Warning.
+  - The rule's tick is in the rules table and is saved with the project.
+  - A 25 mm block eases on over more than 0.14 m and less than 0.2 m.
+- **The presets** (the default car): the Rally stage breaks FL at 4.6× in segment 8 (*Tight right*) and does not finish. Hills (4.0×), Pothole while braking in a turn (4.4×) and the Rally stage's earlier segments get *loaded hard* Warnings. The other presets note nothing.
+- **Tests that check landings, flights and held blocks** (the crest and drop landings, the mower's tumble, a block under one wheel, the soft-damper tuning) now run with the rule at *Pass*: what they check happens after the moment the car would break.
+
 ## Tests, Phase C: handling over time ✅ (`src/core/tests/handling.ts`)
 *The planar handling model was removed in round 11, M3f2: the world model's tires give the side forces. Kept for the record; `handling.ts` now holds the steering table, the hands (`steerStep`), the path preview and the grip rule.*
 

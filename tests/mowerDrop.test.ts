@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { rideRun, type SegmentSpec } from '../src/core';
+import { rideRun, PROFILES, type SegmentSpec, type TestSegmentSpec } from '../src/core';
 import { carProfileDesign } from '../src/app/carProfiles';
 import type { AppState } from '../src/app/store';
 import { buildVehicleProblem } from '../src/app/optimizer';
@@ -11,7 +11,9 @@ import { buildVehicleProblem } from '../src/app/optimizer';
 // at the contact patch (along the slope too); a car whose CG goes over its front or rear wheels ends the run.
 const mower = () => buildVehicleProblem(carProfileDesign('mower') as unknown as AppState).problem;
 const geomsOf = (p: ReturnType<typeof mower>) => Object.fromEntries(Object.entries(p.designs).map(([r, d]) => [r, d!.geometry]));
-const seg = (o: Partial<SegmentSpec>): SegmentSpec => ({ distance: 20, v0: 2.5, v1: 2.5, path: 'straight', radius: 0, grade: 0, bank: 0, ...o });
+// (Its parts set not to break, round 11 M4a: the tumble is the test.)
+const UNBROKEN = { ...PROFILES.default.checks, partOverload: { severity: 'pass' as const } };
+const seg = (o: Partial<TestSegmentSpec>): TestSegmentSpec => ({ distance: 20, v0: 2.5, v1: 2.5, path: 'straight', radius: 0, grade: 0, bank: 0, checks: UNBROKEN, ...o });
 const S45 = Math.SQRT1_2;
 
 describe('the mower rolls off a 45° slope at walking pace', () => {

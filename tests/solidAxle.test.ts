@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { SolidAxle, axleCharacteristics, mirroredLinks, vec3, type SolidAxleGeometry } from '../src/core';
+import { SolidAxle, axleCharacteristics, mirroredLinks, vec3, PROFILES, type SolidAxleGeometry } from '../src/core';
 
 const D = 180 / Math.PI;
 // Ground at y = 0, wheel radius 300: left wheel center at (650, 300, 0).
@@ -98,7 +98,9 @@ describe('solid axle on the car', () => {
     const fr = characteristics(new DoubleWishbone(C).design()).rollCenterHeight!;
     expect(asm.chars.RL.rollCenterHeight!).toBeGreaterThan(fr);
     // A bump under one rear wheel moves the other rear wheel's load too (shared axle).
-    const bump = (side: 'RL' | 'RR') => rideRun(p as never, { FL: C }, [{ distance: 12, v0: 10, v1: 10, path: 'straight', radius: 0, grade: 0, bank: 0, bumps: { [side]: 25 } }], {});
+    // (Its parts set not to break, round 11 M4a: onto a 25 mm block at 36 km/h the tire passes its rating.)
+    const UNBROKEN = { ...PROFILES.default.checks, partOverload: { severity: 'pass' as const } };
+    const bump = (side: 'RL' | 'RR') => rideRun(p as never, { FL: C }, [{ distance: 12, v0: 10, v1: 10, path: 'straight', radius: 0, grade: 0, bank: 0, bumps: { [side]: 25 }, checks: UNBROKEN }], {});
     const r = bump('RL');
     expect(r.error).toBeUndefined();
     const lastF = r.frames.at(-1)!;

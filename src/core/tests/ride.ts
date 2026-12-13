@@ -10,7 +10,7 @@ import type { VehicleProblem, AssembledVehicle } from '../optimize/vehicle';
 import { CORNER_IDS, isLeft, type CornerId, type CornerResult, type VehicleCorner, type VehicleResult } from '../vehicle/vehicle';
 import { localPatch } from '../tire/geometry';
 import { tireForce } from '../tire/model';
-import { PROFILES, type Finding, type CheckProfile } from './checks';
+import { PROFILES, type Finding, type CheckProfile, type CheckSetting } from './checks';
 import { steeringWheelAngle, type SteerNeed } from './steer';
 import { effAt, type DriverSpec, type SteerTable } from './handling';
 import type { PlaybackFrame, TestSegmentSpec } from './run';
@@ -97,7 +97,7 @@ export interface RideRun {
 }
 
 /** Where and why a run ended before the end of the test (did not finish). */
-export interface RideEnd { segment: number; t: number; why: 'offCourse' | 'spun' | 'rolledOver' | 'stuck'; text: string }
+export interface RideEnd { segment: number; t: number; why: 'offCourse' | 'spun' | 'rolledOver' | 'stuck' | 'broke'; text: string }
 
 /**
  * Off course / spun (round 4, F25): with the driver steering, the run ends — did not finish — when the car's
@@ -384,7 +384,26 @@ export function kickbackFinding(checks: CheckProfile, kick: number, t: number, o
 }
 
 /** The run ended (did not finish): its finding. */
-export const endFinding = (e: RideEnd): Finding => ({ check: e.why === 'rolledOver' ? 'rollover' : e.why === 'stuck' ? 'speedNotReached' : 'offCourse', severity: 'fail', t: e.t, text: `${e.text}: the run ended at ${e.t.toFixed(1)} s (did not finish)` });
+export const endFinding = (e: RideEnd): Finding => ({ check: e.why === 'rolledOver' ? 'rollover' : e.why === 'stuck' ? 'speedNotReached' : e.why === 'broke' ? 'partOverload' : 'offCourse', severity: 'fail', t: e.t, text: `${e.text}: the run ended at ${e.t.toFixed(1)} s (did not finish)` });
+
+/** A multiple for a message: 4.5, 3 (no trailing zeros). */
+export const fmtX = (x: number) => String(Number(x.toFixed(2)));
+
+/** A multiple reached, against a limit: to 1 decimal, or 2 where 1 would read as the limit itself (4.52 past 4.5). */
+export const reachedX = (r: number, limit: number) => (Number(r.toFixed(1)) === Number(limit.toFixed(2)) ? r.toFixed(2) : r.toFixed(1));
+
+/**
+ * Part overloaded (round 11, M4a), at a segment's end when nothing broke: the highest force at a tire as a multiple of its
+ * corner's static load (`part`). Past the rule's limit with parts set not to break: noted with the rule's severity; above
+ * its second threshold: a Warning.
+ */
+export function partFinding(po: CheckSetting, part: { r: number; id: CornerId; t: number }, out: Finding[]): void {
+  if (po.severity === 'pass' || !(part.r > 0)) return;
+  const limit = po.threshold ?? 4.5, warn = po.threshold2 ?? 3;
+  const x = `${reachedX(part.r, part.r > limit ? limit : warn)}× its static load`;
+  if (part.r > limit) out.push({ check: 'partOverload', severity: po.severity, corners: [part.id], t: part.t, text: `${part.id} overloaded: the force at its tire reached ${x}, past its rating (${fmtX(limit)}×), at ${part.t.toFixed(1)} s (parts set not to break: the run went on)` });
+  else if (part.r > warn) out.push({ check: 'partOverload', severity: 'warn', corners: [part.id], t: part.t, text: `${part.id} loaded hard: the force at its tire reached ${x} at ${part.t.toFixed(1)} s (warn at ${fmtX(warn)}×, it breaks at ${fmtX(limit)}×)` });
+}
 
 /** Stuck: held at a crawl for this long, s (or not there in the time allowed); `back`: it rolled back (the world model: nothing holds it at a crawl). */
 export const stuckText = (crawl: number, sNow: number, distance: number, back = false) => `Stuck: the car couldn't keep moving by itself (${back ? 'it rolled back' : `held at a crawl for ${crawl.toFixed(0)} s`}) ${Math.max(0, sNow).toFixed(1)} m into this segment's ${distance.toFixed(1)} m`;

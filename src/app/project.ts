@@ -494,6 +494,7 @@ function readChecks(raw: Json): CheckProfile {
       ...(typeof c.threshold === 'number' ? { threshold: id === 'pathError' ? Math.round(laneShare(c.threshold) * 100) : c.threshold } : out[id].threshold !== undefined ? { threshold: out[id].threshold } : {}),
       ...(typeof c.threshold2 === 'number' ? { threshold2: c.threshold2 } : out[id].threshold2 !== undefined ? { threshold2: out[id].threshold2 } : {}),
       ...(c.ignore === true && !CHECK_META[id].fixed ? { ignore: true } : {}),
+      ...(c.noBreak === true && CHECK_META[id].breaks ? { noBreak: true } : {}),
     };
   }
   return out;

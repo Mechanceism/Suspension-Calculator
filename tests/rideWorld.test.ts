@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { assembleVehicle, type VehicleProblem, type TireForceModel, type SegmentSpec, type PlaybackFrame } from '../src/core';
+import { assembleVehicle, PROFILES, type TestSegmentSpec, type VehicleProblem, type TireForceModel, type SegmentSpec, type PlaybackFrame } from '../src/core';
 import { joinRide, type RideRun, type RideOptions } from '../src/core/tests/ride';
 import { rideWorld } from '../src/core/tests/rideWorld';
 import { SAMPLE_LAYOUTS, SAMPLE_SPRING } from '../src/examples/sampleLayouts';
@@ -18,7 +18,7 @@ const base = (over: Partial<VehicleProblem> = {}): VehicleProblem => ({
   steering: { steered: { FL: true, FR: true }, rackLimit: 30, cFactor: 75 },
   ...over,
 } as VehicleProblem);
-const S = (distance: number, v0: number, v1: number, path = 'straight', radius = 0, extra: Partial<SegmentSpec> = {}) => ({ distance, path, radius, grade: 0, bank: 0, v0, v1, ...extra }) as SegmentSpec;
+const S = (distance: number, v0: number, v1: number, path = 'straight', radius = 0, extra: Partial<TestSegmentSpec> = {}) => ({ distance, path, radius, grade: 0, bank: 0, v0, v1, ...extra }) as SegmentSpec;
 // (M3f2: these runs were checked against the old road-frame model, `rideOn`, until it was removed; how closely they
 // agreed is in docs/MATH.md. Now they are checked against what the course asks.)
 const run = (segs: SegmentSpec[], o: RideOptions = {}, p = base()) => rideWorld(p, assembleVehicle(p, { FL: geom })!, segs, o);
@@ -59,7 +59,10 @@ describe('the run on the world model (round 11, M3e2)', () => {
     expect(rough.metrics.loadVariation).toBeGreaterThan(0.1);
     expect(rough.metrics.heaveAccRms).toBeGreaterThan(0.5);
     // Over the crest (+14° to −14°) at 72 km/h the car flies (≈ 1.5 s) and lands: wheel lift, airborne.
-    const crest = run([S(20, 20, 20, 'straight', 0, { grade: 0.25 }), S(90, 20, 20, 'straight', 0, { grade: -0.25 })], { handling: true });
+    // (Its parts set not to break, round 11 M4a: the landing loads its tires past their rating, and the landing checks are
+    // about the whole landing.)
+    const unbroken = { ...PROFILES.default.checks, partOverload: { severity: 'pass' as const } };
+    const crest = run([S(20, 20, 20, 'straight', 0, { grade: 0.25, checks: unbroken }), S(90, 20, 20, 'straight', 0, { grade: -0.25, checks: unbroken })], { handling: true });
     // The landing (≈ 30 m down the slope) is hard.
     const landing = ['airborne', 'blowout', 'bottoming', 'frameGround', 'impact', 'tireOverload', 'wheelLift'];
     expect(checks(crest)[1]).toEqual(expect.arrayContaining(landing));

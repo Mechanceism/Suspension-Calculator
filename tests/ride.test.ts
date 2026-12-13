@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { assembleVehicle, solveCase, rideRun, damperForce, type VehicleProblem, type TireForceModel, type SegmentSpec } from '../src/core';
+import { assembleVehicle, solveCase, rideRun, damperForce, PROFILES, type TestSegmentSpec, type VehicleProblem, type TireForceModel, type SegmentSpec } from '../src/core';
 import { defaultDesign } from '../src/app/store';
 import { serializeProject, importProject } from '../src/app/project';
 import { damperOf } from '../src/app/optimizer';
@@ -93,7 +93,8 @@ describe('ride over time (Phase B)', () => {
   it('tuning springs and dampers on the ride (Bayesian optimization) improves on dampers that are far too soft', async () => {
     const { tuneRates, scoreTests } = await import('../src/core');
     const p = base({}, des(150, 250));
-    const bumpy: SegmentSpec = { ...straight(12, 15), road: { rough: { seed: 4, maxHeight: 25, scale: 1.2, coverage: 0.8 }, features: [] } };
+    // (Its parts set not to break, round 11 M4a: far too soft, it breaks on this road — the tuning is the test.)
+    const bumpy: TestSegmentSpec = { ...straight(12, 15), road: { rough: { seed: 4, maxHeight: 25, scale: 1.2, coverage: 0.8 }, features: [] }, checks: { ...PROFILES.default.checks, partOverload: { severity: 'pass' } } };
     const tests = [{ segments: [bumpy], weight: 1, onFail: 'report' as const }];
     const vars = [
       { kind: 'bump' as const, root: 'FL' as const, lo: 100, hi: 6000, value: 150, label: 'bump' },

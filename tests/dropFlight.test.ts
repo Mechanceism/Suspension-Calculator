@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { rideRun, DEFAULT_MF, type VehicleProblem, type TireForceModel, type SegmentSpec } from '../src/core';
+import { rideRun, DEFAULT_MF, PROFILES, type TestSegmentSpec, type VehicleProblem, type TireForceModel, type SegmentSpec } from '../src/core';
 import { horizAlong, heightAlong } from '../src/core/tests/segments';
 import { course } from '../src/core/tests/course';
 import { SAMPLE_LAYOUTS, SAMPLE_SPRING } from '../src/examples/sampleLayouts';
@@ -19,7 +19,9 @@ const base = (): VehicleProblem => ({
   ride: { rollInertia: 35, pitchInertia: 100, tireDamping: 100 },
   tireGrip: DEFAULT_MF,
 });
-const seg = (o: Partial<SegmentSpec>): SegmentSpec => ({ distance: 30, v0: 20, v1: 20, path: 'straight', radius: 0, grade: 0, bank: 0, ...o });
+// (Its parts set not to break, round 11 M4a: the landing off 4.3 m loads its tires past their rating — the flight is the test.)
+const UNBROKEN = { ...PROFILES.default.checks, partOverload: { severity: 'pass' as const } };
+const seg = (o: Partial<TestSegmentSpec>): TestSegmentSpec => ({ distance: 30, v0: 20, v1: 20, path: 'straight', radius: 0, grade: 0, bank: 0, checks: UNBROKEN, ...o });
 const DROP = Math.atan(-1); // −100 %: 45° down
 const LEN = 6.096; // 20 ft: 4.31 m down
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import * as THREE from 'three';
-import { rideRun, assembleVehicle, DEFAULT_MF, type VehicleProblem, type TireForceModel, type SegmentSpec } from '../src/core';
+import { rideRun, assembleVehicle, DEFAULT_MF, PROFILES, type TestSegmentSpec, type VehicleProblem, type TireForceModel, type SegmentSpec } from '../src/core';
 import { rideWorld } from '../src/core/tests/rideWorld';
 import { course } from '../src/core/tests/course';
 import { SAMPLE_LAYOUTS, SAMPLE_SPRING } from '../src/examples/sampleLayouts';
@@ -24,7 +24,9 @@ const base = (): VehicleProblem => ({
   ride: { rollInertia: 35, pitchInertia: 100, tireDamping: 100 },
   tireGrip: DEFAULT_MF,
 });
-const seg = (o: Partial<SegmentSpec>): SegmentSpec => ({ distance: 30, v0: 20, v1: 20, path: 'straight', radius: 0, grade: 0, bank: 0, ...o });
+// (Its parts set not to break, round 11 M4a: the landing off 4.3 m loads its tires past their rating — the drawing is the test.)
+const UNBROKEN = { ...PROFILES.default.checks, partOverload: { severity: 'pass' as const } };
+const seg = (o: Partial<TestSegmentSpec>): TestSegmentSpec => ({ distance: 30, v0: 20, v1: 20, path: 'straight', radius: 0, grade: 0, bank: 0, checks: UNBROKEN, ...o });
 
 describe('a flight drawn as the run has it', () => {
   const segs = [seg({ distance: 30, v0: 26.8, v1: 26.8 }), { ...seg({ distance: 6.096, v0: 26.8, v1: 26.8, grade: Math.atan(-1) }), coast: true } as SegmentSpec, seg({ distance: 60, v0: 17.9, v1: 17.9 })];

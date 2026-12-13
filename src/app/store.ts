@@ -1182,7 +1182,29 @@ export interface VehicleOptimizerSetup {
   bounds: Record<BoundKind, { on: boolean; min: Field; max: Field }>;
   /** F28: at a bound mid-run, ask whether to go past it (off: stay within). */
   askLimits: boolean;
+  /**
+   * Round 12, N6: the optimize loop's settings (Optimize menu), saved with the project. None (a new project, a file
+   * saved before format 62): the settings in use stay, and are what a save writes.
+   */
+  loop?: LoopSettings;
 }
+
+/** Springs / dampers / bars tuned on the ride (Bayesian optimization). */
+export interface RateSettings {
+  springs: boolean;
+  dampers: boolean;
+  bars: boolean;
+  /** Search range: current value ÷ spread … × spread. */
+  spread: number;
+  /** Tests per tuning (each runs every test in scope, steady and over time). */
+  budget: number;
+  /** Also tune them inside Optimize until it passes / Improve (when geometry alone stops helping). */
+  withLoop: boolean;
+}
+/** Round 12, N6: the optimize loop's settings (see `useLoop`). */
+export interface LoopSettings { maxWiden: number; minStep: number; driveTries: number; rates: RateSettings; sizeBrakes: boolean }
+/** The loop's settings in use (registered by the loop's module): what a project without its own saves. */
+export const loopInUse: { get: () => LoopSettings | undefined } = { get: () => undefined };
 
 export const defaultBounds = (): VehicleOptimizerSetup['bounds'] =>
   Object.fromEntries(BOUND_KINDS.map((k) => [k, { on: true, min: field(BOUND_META[k].min, 'ratio'), max: field(BOUND_META[k].max, 'ratio') }])) as VehicleOptimizerSetup['bounds'];

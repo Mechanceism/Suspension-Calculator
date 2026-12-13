@@ -56,7 +56,7 @@ import {
   DAMPER_KEYS, DAMPER_META, STEER_KEYS, STEER_META, MECH_STEER_KEYS, TIRE_KEYS, TIRE_META, VEHICLE_KEYS, VEHICLE_META,
   DEFAULT_LINKS, DEFAULT_SETTINGS, oneDiffPerAxle, SHARED_META, defaultShared, defaultOptimizerSetup, defaultVehicleOptimizerSetup, defaultGrip, GRIP_KEYS, GRIP_META,
   defaultTireGrip, MF_KEYS, MF_META, RIDE_KEYS, DAMPER_TWO_STAGE_KEYS, SETUP_STEPS, AERO_KEYS, AERO_META, defaultAero, PT_KEYS, PT_META, defaultPowertrain, type PowertrainSettings, BRAKE_KEYS, BRAKE_META, FADE_KEYS, FADE_META, BRAKE_MORE_KEYS, BRAKE_MORE_META, SHIMMY_KEYS, SHIMMY_META, defaultShimmy, defaultBrakes, TOW_KEYS, TOW_META, defaultTow,
-  type VehicleOptimizerSetup, type HeldDimension, newDimId,
+  type VehicleOptimizerSetup, type HeldDimension, newDimId, loopInUse, type LoopSettings,
   type OptimizerSetup, type GoalSetting,
   type DesignState, type CornerDesign, type Field, type CornerLinks, type CornerSettings, type SharedDesign, type Axle, centerLinkDefaults, type DamperCurveText,
 } from './store';
@@ -65,7 +65,7 @@ import { KEY_DIMS } from '../core/optimize/keyDims';
 import { LOWER_LIMIT_GOALS } from '../core/optimize/corner';
 
 export const FILE_FORMAT = 'suspension-calculator-project';
-export const FORMAT_VERSION = 61;
+export const FORMAT_VERSION = 62;
 export const APP_VERSION: string = pkg.version;
 
 type FieldJson = { text: string; value: number };
@@ -131,6 +131,8 @@ export interface ProjectFile {
     combinedLatG?: FieldJson; combinedBrakeG?: FieldJson; caseWeights?: Record<string, number>;
     /** F28 (format 52): characteristic bounds and asking at them. */
     bounds?: Record<string, { on: boolean; min: FieldJson; max: FieldJson }>; askLimits?: boolean;
+    /** Round 12, N6 (format 62): the optimize loop's settings. */
+    loop?: LoopSettings;
   };
   /** Contact-patch pressure model (contact-area goal). */
   grip: Record<string, FieldJson>;
@@ -261,6 +263,7 @@ export function serializeProject(d: DesignState, name: string, include: { tests:
       ...(d.vehicleOptimizer.caseWeights ? { caseWeights: { ...d.vehicleOptimizer.caseWeights } } : {}),
       bounds: Object.fromEntries(Object.entries(d.vehicleOptimizer.bounds ?? {}).map(([k, b]) => [k, { on: b.on, min: fj(b.min), max: fj(b.max) }])),
       askLimits: d.vehicleOptimizer.askLimits !== false,
+      ...loopJson(d.vehicleOptimizer.loop ?? loopInUse.get()),
     },
     grip: mapFields(GRIP_KEYS, d.grip),
     tireGrip: mapFields(MF_KEYS, d.tireGrip),
@@ -483,6 +486,9 @@ const MIGRATIONS: Record<number, (f: Json) => Json> = {
   // 60 → 61: goal ranges and lower limits (round 12, N3). Older files: targets as they were; the steering effort at
   // speed gets its default lower limit (no `lo` in the file — the reader's default).
   60: (f) => ({ ...f, formatVersion: 61 }),
+  // 61 → 62: the optimize loop's settings saved with the project (round 12, N6). Older files have none: the settings in
+  // use stay.
+  61: (f) => ({ ...f, formatVersion: 62 }),
   39: (f) => ({ ...f, formatVersion: 40, ...(isObj(f.vehicle) && isObj(f.vehicle.fields) ? { vehicle: { ...f.vehicle, fields: { ...f.vehicle.fields, rollingResistance: { text: '0', value: 0 } } } } : {}) }),
   // 34 → 35: aero side force, roll sensitivity and balance shift off.
   34: (f) => ({ ...f, formatVersion: 35, ...(isObj(f.aero) && isObj(f.aero.fields) ? { aero: { ...f.aero, fields: { ...f.aero.fields, CsA: { text: '0', value: 0 }, sideCp: { text: '900', value: 900 }, rollSensF: { text: '0', value: 0 }, rollSensR: { text: '0', value: 0 }, yawBalance: { text: '0', value: 0 } } } } : {}) }),
@@ -702,7 +708,27 @@ function readVehicleOptimizer(raw: unknown, warnings: string[]): VehicleOptimize
       return [k, b ? { on: b.on !== false, min: rf(b.min, 'ratio', d.bounds[k].min, `${k} bound min`), max: rf(b.max, 'ratio', d.bounds[k].max, `${k} bound max`) } : d.bounds[k]];
     })) as VehicleOptimizerSetup['bounds'],
     askLimits: raw.askLimits !== false,
+    ...readLoop(raw.loop),
   };
+}
+
+/** The loop's settings as saved (none known: none written). */
+const loopJson = (l: LoopSettings | undefined): { loop?: LoopSettings } => (l ? { loop: { ...l, rates: { ...l.rates } } } : {});
+/** The loop's settings read back: each value that reads (a number, a yes / no), the others left to the ones in use. */
+function readLoop(raw: unknown): { loop?: LoopSettings } {
+  if (!isObj(raw)) return {};
+  const cur = loopInUse.get();
+  const num = (x: unknown, fb: number | undefined) => (typeof x === 'number' && Number.isFinite(x) && x >= 0 ? x : fb);
+  const r = isObj(raw.rates) ? raw.rates : {};
+  const bool = (x: unknown, fb: boolean | undefined) => (typeof x === 'boolean' ? x : fb);
+  const rates = {
+    springs: bool(r.springs, cur?.rates.springs) ?? true, dampers: bool(r.dampers, cur?.rates.dampers) ?? true, bars: bool(r.bars, cur?.rates.bars) ?? true,
+    spread: num(r.spread, cur?.rates.spread) ?? 2.5, budget: num(r.budget, cur?.rates.budget) ?? 30, withLoop: bool(r.withLoop, cur?.rates.withLoop) ?? true,
+  };
+  return { loop: {
+    maxWiden: num(raw.maxWiden, cur?.maxWiden) ?? 5, minStep: num(raw.minStep, cur?.minStep) ?? 0.25, driveTries: num(raw.driveTries, cur?.driveTries) ?? 16,
+    rates, sizeBrakes: bool(raw.sizeBrakes, cur?.sizeBrakes) ?? false,
+  } };
 }
 
 const AXIS_KEYS = ['x', 'y', 'z'];

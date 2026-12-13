@@ -18,6 +18,7 @@ import type { DoubleWishboneGeometry } from '../core/suspension/doubleWishbone';
 import { variableValue } from '../core/optimize/corner';
 import { BOUND_META, type VehicleProblem, type ActiveBound } from '../core/optimize/vehicle';
 import type { CornerId } from '../core/vehicle/vehicle';
+import { loopInUse, type LoopSettings, type RateSettings } from './store';
 import { layoutOf, useApp, vehicleOptimizedPatch, mergedCorners, rootOf, pickDesign, OPT_DEFAULT_RANGE, POINT_KEYS, CORNER_NAMES, type Field, type RateUpdate, type AppState, type DamperKey, type DesignState, isVehScalar, type VehUpdateKey } from './store';
 import { useSnapshots, activeSnapshot } from './snapshots';
 import { isOneAxle } from '../core/suspension/doubleWishbone';
@@ -53,19 +54,12 @@ export interface Exploration {
 export const WIDEN_STEPS = [1, 2, 3, 4, 5, 10, 20, 50, 100, 1000];
 /** Choices for the maximum widening (0 = no limit). */
 export const WIDEN_CHOICES = [1, 2, 3, 4, 5, 10, 0];
+/** Round 10, L4h: the smallest step choices (the share of the round's move). */
+export const MIN_STEP_CHOICES = [0.5, 0.25, 0.125, 0.0625];
+/** Round 10, L4i: the driving search's tries per round (0 = off). */
+export const DRIVE_TRIES_CHOICES = [0, 8, 16, 32, 64];
 
-/** Springs / dampers / bars tuned on the ride (Bayesian optimization). */
-export interface RateSettings {
-  springs: boolean;
-  dampers: boolean;
-  bars: boolean;
-  /** Search range: current value ÷ spread … × spread. */
-  spread: number;
-  /** Tests per tuning (each runs every test in scope, steady and over time). */
-  budget: number;
-  /** Also tune them inside Optimize until it passes / Improve (when geometry alone stops helping). */
-  withLoop: boolean;
-}
+export type { RateSettings } from './store';
 // Bars on by default (round 5): an axle's bar is tuned only when it has one (no bar, nothing added).
 const DEFAULT_RATES: RateSettings = { springs: true, dampers: true, bars: true, spread: 2.5, budget: 30, withLoop: true };
 
@@ -145,10 +139,47 @@ export const useLoop = create<LoopState>(() => ({
   rates: loadRates(), rateProgress: null, trace: [], startedAt: 0, roundProgress: null, limitAsk: null, limitAskLater: false,
   sizeBrakes: (() => { try { return localStorage.getItem('susp.sizeBrakes') === '1'; } catch { return false; } })(), askDisc: [],
 }));
-export function setSizeBrakes(on: boolean) {
-  useLoop.setState({ sizeBrakes: on });
-  try { localStorage.setItem('susp.sizeBrakes', on ? '1' : '0'); } catch { /* private mode */ }
+
+/** The loop's settings in use. */
+export const loopSettingsOf = (l: Pick<LoopState, 'maxWiden' | 'minStep' | 'driveTries' | 'rates' | 'sizeBrakes'>): LoopSettings =>
+  ({ maxWiden: l.maxWiden, minStep: l.minStep, driveTries: l.driveTries, rates: { ...l.rates }, sizeBrakes: l.sizeBrakes });
+loopInUse.get = () => loopSettingsOf(useLoop.getState());
+/**
+ * Round 12, N6: a project's own loop settings put in use (a file opened, undo / redo); one off the menu's choices
+ * keeps the one in use. The browser's (localStorage: what a new page starts with) are left as they are.
+ */
+export function applyLoopSettings(s: LoopSettings) {
+  const l = useLoop.getState();
+  const pick = (v: number, choices: number[], cur: number) => (choices.includes(v) ? v : cur);
+  const next = {
+    maxWiden: pick(s.maxWiden, WIDEN_CHOICES, l.maxWiden), minStep: pick(s.minStep, MIN_STEP_CHOICES, l.minStep), driveTries: pick(s.driveTries, DRIVE_TRIES_CHOICES, l.driveTries),
+    rates: { ...l.rates, ...s.rates }, sizeBrakes: s.sizeBrakes,
+  };
+  if (JSON.stringify(loopSettingsOf(next)) !== JSON.stringify(loopSettingsOf(l))) useLoop.setState(next);
 }
+/**
+ * A design put in place with its own settings: in use. One without (a new project, an older file): the ones in use
+ * written into it — the file it saves is the same, so no unsaved change and no undo step, but undo back to it then
+ * puts these back.
+ */
+const fillLoop = () => {
+  const o = useApp.getState().vehicleOptimizer;
+  if (o && !o.loop) useApp.setState({ vehicleOptimizer: { ...o, loop: loopSettingsOf(useLoop.getState()) } });
+};
+useApp.subscribe((s, prev) => {
+  const lp = s.vehicleOptimizer?.loop;
+  if (!lp) fillLoop();
+  else if (lp !== prev.vehicleOptimizer?.loop) applyLoopSettings(lp);
+});
+fillLoop();
+/** A setting changed in the menu: in use, saved with the project (so it's an unsaved change), and this browser's default. */
+function changeLoop(patch: Partial<LoopSettings>, key: string, stored: string) {
+  useLoop.setState(patch);
+  const loop = loopSettingsOf(useLoop.getState());
+  useApp.getState().updateVehicleOptimizer((o) => ({ ...o, loop }));
+  try { localStorage.setItem(key, stored); } catch { /* private mode */ }
+}
+export function setSizeBrakes(on: boolean) { changeLoop({ sizeBrakes: on }, 'susp.sizeBrakes', on ? '1' : '0'); }
 
 /**
  * Size the brakes (the ladder) from test runs and apply it; returns what changed (empty: nothing).
@@ -175,25 +206,11 @@ export function rateTuningSummary(r: RateSettings): string {
 }
 export function setRateSettings(patch: Partial<RateSettings>) {
   const rates = { ...useLoop.getState().rates, ...patch };
-  useLoop.setState({ rates });
-  try { localStorage.setItem('susp.rates', JSON.stringify(rates)); } catch { /* private mode */ }
+  changeLoop({ rates }, 'susp.rates', JSON.stringify(rates));
 }
-export function setMaxWiden(v: number) {
-  useLoop.setState({ maxWiden: v });
-  try { localStorage.setItem('susp.maxWiden', String(v)); } catch { /* private mode */ }
-}
-/** Round 10, L4h: the smallest step choices (the share of the round's move). */
-export const MIN_STEP_CHOICES = [0.5, 0.25, 0.125, 0.0625];
-export function setMinStep(v: number) {
-  useLoop.setState({ minStep: v });
-  try { localStorage.setItem('susp.minStep', String(v)); } catch { /* private mode */ }
-}
-/** Round 10, L4i: the driving search's tries per round (0 = off). */
-export const DRIVE_TRIES_CHOICES = [0, 8, 16, 32, 64];
-export function setDriveTries(v: number) {
-  useLoop.setState({ driveTries: v });
-  try { localStorage.setItem('susp.driveTries', String(v)); } catch { /* private mode */ }
-}
+export function setMaxWiden(v: number) { changeLoop({ maxWiden: v }, 'susp.maxWiden', String(v)); }
+export function setMinStep(v: number) { changeLoop({ minStep: v }, 'susp.minStep', String(v)); }
+export function setDriveTries(v: number) { changeLoop({ driveTries: v }, 'susp.driveTries', String(v)); }
 /** The driving search's designs driven at once: the pool's workers shared by the tests (at least 2: a mirrored pair). */
 export const searchBatch = (tests: number) => Math.max(2, Math.floor(POOL_SIZE / Math.max(1, tests)));
 /** A step's share as written: full, ½, ¼, ⅛, 1/16. */

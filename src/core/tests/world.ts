@@ -46,7 +46,7 @@ import { springForce } from '../suspension/spring';
 import { solveLinear } from '../math/linalg';
 import { G } from './segments';
 import { tireTable, rimDamping } from './tireTable';
-import { surfaceAt, centerAt, bumpsNear, type SurfaceMap, type Footprint } from './surface';
+import { surfaceAt, centerAt, bumpsNear, crestNear, type SurfaceMap, type Footprint } from './surface';
 import { roadPatch } from '../tire/geometry';
 import { tireForce, solveLoadedHeight } from '../tire/model';
 
@@ -101,6 +101,8 @@ export interface WorldTire {
   roll: number;
   /** M3e1: the contact on the effective plane (the road without its rough surface and bumps), world, m: the ground for ride heights. */
   plane: V3;
+  /** Round 11: on a join where the grade changes — its footprint spanning it, or on a crest's / ledge's edge: its normal is the plane through both sides' or the edge's push, not the road's on either side. */
+  edge: boolean;
 }
 
 export interface WorldEval {
@@ -445,10 +447,34 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
       const sf = surfaceAt(map, guess[0], guess[1], hints[id], foot[id]);
       hints[id] = sf.where.segment;
       // M3c2: the effective plane under the footprint (the road without its rough surface and bumps).
-      const n: V3 = [sf.base.normal.x, sf.base.normal.y, sf.base.normal.z];
-      const ct = contactOn(n, sf.base.z + held[id], guess);
+      let n: V3 = [sf.base.normal.x, sf.base.normal.y, sf.base.normal.z];
+      let ct = contactOn(n, sf.base.z + held[id], guess);
       // (The road itself under a held block / hole: the ground for the road frame and the ride heights.)
-      const onRoad = held[id] !== 0 ? contactOn(n, sf.base.z, guess).cp : ct.cp;
+      let onRoad = held[id] !== 0 ? contactOn(n, sf.base.z, guess).cp : ct.cp;
+      // Over a crest or a ledge's lip (the road falling away past a join within the tire's reach): the contact on this
+      // side's plane can fall across the join, onto the plane's extension — above the road there, in the air. Then the
+      // other side's plane if the contact on it is on it, else the join's edge itself: pressing on the tire as a plane
+      // square to the line from it to the wheel center would.
+      const cr = crestNear(map, sf.where, 2 * tireRadius[id], foot[id].half);
+      let edge = !!sf.kink;
+      if (cr) {
+        const across = (q: V3) => (dot3(sub3(q, cr.at), cr.fwd) > 0) !== (cr.side === 1);
+        if (across(ct.cp)) {
+          const so = surfaceAt(map, ct.cp[0], ct.cp[1], cr.other);
+          const no: V3 = [so.base.normal.x, so.base.normal.y, so.base.normal.z];
+          const at: V3 = [ct.cp[0], ct.cp[1], 0];
+          const co = contactOn(no, so.base.z + held[id], at);
+          if (across(co.cp)) {
+            n = no; ct = co;
+            onRoad = held[id] !== 0 ? contactOn(no, so.base.z, at).cp : co.cp;
+          } else {
+            const da = dot3(cr.dir, axis);
+            const E = add3(cr.at, scl3(cr.dir, Math.abs(da) > 0.1 ? dot3(sub3(wc, cr.at), axis) / da : 0));
+            n = norm3(sub3(wc, E)); ct = contactOn(n, E[2] + held[id], E); edge = true;
+            onRoad = held[id] !== 0 ? contactOn(n, E[2], E).cp : ct.cp;
+          }
+        }
+      }
       lastContact[id] = { n, t: Math.min(Math.max(ct.t, 0), 2 * tireRadius[id]) };
       let h0 = ct.h * 1000, f0 = c.tireForceAt!(h0, ct.tilt), dir = n, cp = ct.cp;
       const follows = !!sf.rough;
@@ -490,7 +516,7 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
       if (load > 0) force(scl3(dir, load), rCp, colsCp);
       // Camber to the road, + top to the left (the steady solve's inclination, signed per side).
       const gamma = -Math.asin(Math.max(-1, Math.min(1, ct.tilt * (isLeft(id) ? 1 : -1))));
-      const tire: WorldTire = { load, normal: dir, contact: cp, wheelCenter: wc, axis, h0, tilt: ct.tilt, segment: sf.where.segment, follows, fx: 0, fy: 0, slip: 0, vx: 0, vy: 0, gamma, capX: 0, capY: 0, atLimit: false, driveAsk: 0, brakeAsk: 0, roll: 0, plane: onRoad };
+      const tire: WorldTire = { load, normal: dir, contact: cp, wheelCenter: wc, axis, h0, tilt: ct.tilt, segment: sf.where.segment, follows, fx: 0, fy: 0, slip: 0, vx: 0, vy: 0, gamma, capX: 0, capY: 0, atLimit: false, driveAsk: 0, brakeAsk: 0, roll: 0, plane: onRoad, edge };
       tires[id] = tire;
       if (drive) {
         // The wheel's heading in the road's plane: its spin axis (to the left) flattened onto the plane, turned by its steer.
@@ -756,10 +782,27 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
   /**
    * The road frame under the car: the plane through the contacts' ground at their mean normal; its left the body's left
    * laid in it (so the body has no yaw to it), its forward left × up; the body origin's foot on it.
+   *
+   * Only the tires on the road count (the user's drop test: rolling off a ledge, the fronts' ground was the drop's face
+   * below them, and the plane through all four leaned halfway down it under the rears still on the flat). With none on
+   * it, in the air, the road under the middle of the car (its wheel centers' mean) is the frame.
    */
   const roadFrame = (st: WorldState, e: WorldEval): RoadFrame => {
     let c: V3 = [0, 0, 0], nn: V3 = [0, 0, 0];
-    for (const id of CORNER_IDS) { c = add3(c, scl3(e.tires[id].plane, 0.25)); nn = add3(nn, e.tires[id].normal); }
+    const on = CORNER_IDS.filter((id) => e.tires[id].load > 0);
+    if (on.length) {
+      // (A tire on a join where the grade changes — over it or on a crest's edge: its ground point counts, its normal only
+      // if all on the road are so: the user's drop test, the fronts over the lip leaned the frame under the rears on the flat.)
+      const flat = on.filter((id) => !e.tires[id].edge);
+      for (const id of on) c = add3(c, scl3(e.tires[id].plane, 1 / on.length));
+      for (const id of flat.length ? flat : on) nn = add3(nn, e.tires[id].normal);
+    } else {
+      let m: V3 = [0, 0, 0];
+      for (const id of CORNER_IDS) m = add3(m, scl3(e.tires[id].wheelCenter, 0.25));
+      const sf = surfaceAt(map, m[0], m[1], e.tires.FL.segment);
+      c = [m[0], m[1], sf.base.z];
+      nn = [sf.base.normal.x, sf.base.normal.y, sf.base.normal.z];
+    }
     const up = norm3(nn);
     const bl = mul(matOf(st.o), { x: 1, y: 0, z: 0 });
     const left = norm3(sub3(bl, scl3(up, dot3(bl, up))));

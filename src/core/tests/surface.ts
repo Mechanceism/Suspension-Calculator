@@ -57,6 +57,8 @@ export interface SurfacePoint {
   base: { z: number; normal: { x: number; y: number; z: number } };
   /** Round 11, M3c2 (with a footprint): rough surface or bumps / potholes within reach, the most they rise above `base` (m) and their shortest shape (m); null on smooth road. */
   rough: { up: number; fine: number } | null;
+  /** Round 11 (with a footprint): the footprint spans a join where the grade changes — `base` the plane through both sides. */
+  kink?: boolean;
 }
 
 /** The shortest bank ease (m), and its runoff: the rise of the road 1 m out from the centerline per metre along (1 cm per m). */
@@ -334,6 +336,7 @@ export function surfaceAt(m: SurfaceMap, x: number, y: number, hint = 0, foot?: 
   const normal = normalOf(w, dzds, dzdn);
   let base = { z: c.z - c.bumps, normal: c.bumps === 0 && dzds === dzds0 && dzdn === dzdn0 ? normal : normalOf(w, dzds0, dzdn0) };
   let rough: { up: number; fine: number } | null = null;
+  let spans = false;
   if (foot) {
     const a = foot.half, N = m.pieces.length;
     // A kink: the grade at a join is not the next segment's (a grade change from one to the next).
@@ -341,10 +344,11 @@ export function surfaceAt(m: SurfaceMap, x: number, y: number, hint = 0, foot?: 
     if (a > 0 && ((w.s - a < 0 && kink(w.segment)) || (w.s + a > p.d && kink(w.segment + 1)))) {
       const zm = baseZ(m, w.segment, w.s - a, w.lateral), zp = baseZ(m, w.segment, w.s + a, w.lateral);
       base = { z: (zm + (c.z - c.bumps) + zp) / 3, normal: normalOf(w, (zp - zm) / (2 * a), dzdn0) };
+      spans = true;
     }
     rough = roughWithin(m, w, foot.reach);
   }
-  return { z: c.z, normal, where: w, base, rough };
+  return { z: c.z, normal, where: w, base, rough, ...(spans ? { kink: true } : {}) };
 }
 
 /** The centerline's ground point and height at a distance from the course start (for placing a car on it). */
@@ -373,4 +377,37 @@ export function centerOn(m: SurfaceMap, i: number, s: number): { x: number; y: n
   if (!p) return { x: s, y: 0, heading: 0 };
   const e = plan(p, Math.min(Math.max(s, 0), p.d));
   return { x: e.x, y: e.y, heading: e.h };
+}
+
+/** A join of the road where it falls away past it (a crest, a ledge's lip), across the road at a point's offset from the centerline. */
+export interface CrestJoin {
+  /** The join's line: a point on it (world, m) and its direction (unit, to the left). */
+  at: [number, number, number];
+  dir: [number, number, number];
+  /** The road's forward there (level, unit). */
+  fwd: [number, number, number];
+  /** The side of it the located point is on (+1: past it) and the segment on the other side. */
+  side: 1 | -1;
+  other: number;
+}
+
+/**
+ * Round 11 (the user's drop test): a located point's join within `reach` (m along the road) where the grade falls (the
+ * grade after it lower than before: a crest, a ledge's lip) — not within `skip` of it, where surfaceAt's plane for a
+ * footprint already spans the join. A tire's contact on one side's plane can fall across such a join onto that plane's
+ * extension, which there is above the road: in the air (just past a 45° lip the drop's face extended back over the edge
+ * pressed on the front tires with ~5 kN).
+ */
+export function crestNear(m: SurfaceMap, w: CourseWhere, reach: number, skip: number): CrestJoin | null {
+  const ps = m.pieces, p = ps[w.segment];
+  if (!p || w.s < 0 || w.s > p.d) return null;
+  const crest = (j: number) => j > 0 && j < ps.length && gradeOf(ps[j]!, 0) < gradeOf(ps[j - 1]!, ps[j - 1]!.d) - 1e-9;
+  let j = -1, side: 1 | -1 = 1;
+  if (w.s >= skip && w.s < reach && crest(w.segment)) j = w.segment;
+  else if (p.d - w.s >= skip && p.d - w.s < reach && crest(w.segment + 1)) { j = w.segment + 1; side = -1; }
+  if (j < 0) return null;
+  const c = centerOn(m, j, 0), L = w.lateral;
+  const sh = Math.sin(c.heading), ch = Math.cos(c.heading), tb = Math.tan(bankAt(m, j, 0));
+  const k = 1 / Math.sqrt(1 + tb * tb);
+  return { at: [c.x - L * sh, c.y + L * ch, baseZ(m, j, 0, L)], dir: [-sh * k, ch * k, -tb * k], fwd: [ch, sh, 0], side, other: side === 1 ? j - 1 : j };
 }

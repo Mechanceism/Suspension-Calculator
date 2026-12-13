@@ -297,7 +297,9 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
         utilization: Object.fromEntries(CORNER_IDS.map((id) => { const u = result.grip?.corners[id].utilization ?? NaN; return [id, loads[id] > 25 && u < 100 ? u : NaN]; })) as Record<CornerId, number>,
         findings: fnd.filter((x) => x.severity !== 'pass').map((x) => x.text),
         wheelRotation: wheelSpin.snapshot(),
-        ride: { pose: result.pose, travel, tireLoad: loads },
+        // In the air (no tire on the road), a flight: the pose's heave over the road is its height, not the suspension's
+        // (playback draws it as it is, not × the motion factor).
+        ride: { pose: result.pose, travel, tireLoad: loads, ...(CORNER_IDS.every((id) => !(loads[id] > 0)) ? { lift: Math.max(0, result.pose.heave - car.steady.pose.heave) } : {}) },
         world: { p: [...st.p], o: [...st.o] },
       });
       o.onFrame?.(frames[frames.length - 1]!, (resume?.frameCount ?? 0) + frames.length - 1);

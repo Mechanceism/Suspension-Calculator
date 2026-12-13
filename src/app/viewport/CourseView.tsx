@@ -16,7 +16,7 @@ import { course, courseRoadHeight, placeOnCourse, type CoursePoint } from '../..
 import type { PlaybackFrame } from '../../core/tests/run';
 import type { ChassisPose } from '../../core/vehicle/vehicle';
 import type { VehicleModel } from '../useVehicle';
-import { VehicleScene, GhostScene, GripKey } from './VehicleView';
+import { VehicleScene, GhostScene, GripKey, vehicleTarget } from './VehicleView';
 import { COLORS } from './Scene';
 import { usePlayback, shownHeave, shownPitch, truePoseOf } from '../panels/Playback';
 import { worldPlacement } from './worldPose';
@@ -284,7 +284,7 @@ export type CourseViewRequest = { n: number; view: ViewName | 'fit' };
  * where it was left; on opening, the camera starts where the last view's was around the car, at the same
  * scale (cameraMemory.ts), and sweeps from there. The car and the camera read the same pose each frame.
  */
-function CourseCamera({ active, mode, follow, focus, spread, followPose, carPose, carDistance, trackAt, roadUnder, length, groundY, size, reach, resetKey, viewRequest }: {
+function CourseCamera({ active, mode, follow, focus, spread, followPose, carPose, carDistance, trackAt, roadUnder, length, groundY, size, reach, resetKey, viewRequest, fitSphere }: {
   active: boolean; mode: CourseCamera; follow: CourseFollow; followPose: () => Pose | null; carPose: () => Pose | null;
   /** What is followed (a change sweeps the camera over), and how far apart the cars followed are (mm; 0: one car). */
   focus: string; spread: () => number;
@@ -293,10 +293,13 @@ function CourseCamera({ active, mode, follow, focus, spread, followPose, carPose
   carDistance: () => number; trackAt: (d: number) => Pose | null; length: number; groundY: number; size: number;
   /** How far an orthographic camera stands back from what it looks at (clear of the whole course). */
   reach: number; resetKey: number; viewRequest: CourseViewRequest;
+  /** The car's sphere as the Vehicle view fits it, in the followed frame (its middle at road level), for the quick views; null: none. */
+  fitSphere: { center: THREE.Vector3; radius: number } | null;
 }) {
   const cam = useThree((st) => st.camera);
   const gl = useThree((st) => st.gl);
   const vh = useThree((st) => st.size.height);
+  const vw = useThree((st) => st.size.width);
   const ortho = (cam as THREE.OrthographicCamera).isOrthographicCamera === true;
   const controls = useRef<{ target: THREE.Vector3; update: () => void; enabled: boolean } | null>(null);
   const prev = useRef<Pose | null>(null);
@@ -325,9 +328,13 @@ function CourseCamera({ active, mode, follow, focus, spread, followPose, carPose
     ? view(new THREE.Vector3(0, size * 0.9, -size * 2.2), new THREE.Vector3(0, size * 0.25, 0))
     : view(new THREE.Vector3(size * 2.2, size * 2.4, -size * 3.2), new THREE.Vector3()));
   // A standard view round the pivot (the Vehicle view's directions, in the followed frame: Z forward, X left), or
-  // fit (the direction kept): aimed at the car's middle at the default distance.
+  // fit (the direction kept): fitted to the car as the Vehicle view fits it (its sphere × 1.15 filling the view's
+  // narrower side), aimed at the sphere's middle.
   const standard = (asked: ViewName | 'fit', p: Pose): View => {
-    const at = new THREE.Vector3(0, size * 0.2, 0);
+    const at = fitSphere ? fitSphere.center.clone() : new THREE.Vector3(0, size * 0.2, 0);
+    const r = (fitSphere?.radius ?? size * 0.5) * 1.15;
+    const half = Math.atan(Math.tan(Math.PI / 8) * Math.min(1, vw / Math.max(1, vh)));
+    const dist = r / Math.sin(half);
     let dir: THREE.Vector3;
     if (asked === 'fit') {
       const now = local(p, current());
@@ -336,7 +343,7 @@ function CourseCamera({ active, mode, follow, focus, spread, followPose, carPose
       const v = VIEWS[asked];
       dir = new THREE.Vector3(Math.sin(v.polar) * Math.sin(v.azimuth), Math.cos(v.polar), Math.sin(v.polar) * Math.cos(v.azimuth));
     }
-    return view(at.clone().addScaledVector(dir, size * 2.4), at);
+    return view(at.clone().addScaledVector(dir, dist), at);
   };
   // The camera now, and showing a view with this camera (its direction; its scale as a distance or a zoom).
   const current = (): View => ({ pos: cam.position.clone(), target: controls.current!.target.clone(), height: viewHeight(cam, cam.position, controls.current!.target, vh) });
@@ -543,8 +550,10 @@ function CourseCamera({ active, mode, follow, focus, spread, followPose, carPose
     }
     // Never under the road (round 6: down a steep slope the camera, carried level behind the car, went into the hill
     // behind it and the road hid the car), while it looks from above: orbited below the car (its frame's horizon),
-    // it goes under on purpose (the road is drawn from above only, so the car is seen through it).
-    const above = toLocal(p, cam.position).y > toLocal(p, c.target).y;
+    // it goes under on purpose (the road is drawn from above only, so the car is seen through it). Only looking down by
+    // more than 5°: a level view (Front, Outboard…) stays level (lifted, it looked down at the car).
+    const off = toLocal(p, cam.position).sub(toLocal(p, c.target));
+    const above = off.y > off.length() * Math.sin((5 * Math.PI) / 180);
     if (!ortho && above) {
       const ry = roadUnder(cam.position);
       if (ry !== null && cam.position.y < ry + size * 0.25) { cam.position.y = ry + size * 0.25; c.update(); }
@@ -709,6 +718,13 @@ export function CourseViewport({ model, test, ghosts = [], active = true, mainLa
     return (Math.hypot(hitch[0] - p[0], hitch[1] - p[1]) + 1.15 * ts.length) * 1000;
   }, [frames]);
   const size = Math.max(2500, (model?.wheelbase ?? 1550) * 1.6, towed * 0.8);
+  // The quick views fit the car as the Vehicle view does: its sphere moved into the followed frame (the car's frame has
+  // the front axle at z = 0 and the ground at groundY; the followed point is half a wheelbase back, on the road).
+  const fitSphere = useMemo(() => {
+    const t = vehicleTarget(model, false); // (no front arrow drawn here)
+    if (!t || !model) return null;
+    return { center: new THREE.Vector3(t.center.x, t.center.y - model.groundY, t.center.z + model.wheelbase / 2), radius: t.radius };
+  }, [model]);
   // Perspective (default) or orthographic, this view's own setting; an orthographic camera stands this far back (clear of the course).
   const projection = tv.projection === 'orthographic' ? 'orthographic' : 'perspective';
   const reach = extent.span * 1.5 + 100000;
@@ -733,7 +749,7 @@ export function CourseViewport({ model, test, ghosts = [], active = true, mainLa
         {/* The ground just below the course's lowest point (it can't cut through the road), potholes included. */}
         {groundOn && <CourseGround center={extent.center} low={extent.low} span={extent.span} bg={bg} />}
         <FadeRoot viewKey={SLOT} />
-        <CourseCamera active={active} mode={tv.camera} follow={tv.follow} focus={focus} spread={spread} followPose={followPose} carPose={poseNow} carDistance={carDistance} trackAt={trackAt} roadUnder={roadUnder} length={length} groundY={model?.groundY ?? 0} size={size} reach={reach} resetKey={resetKey} viewRequest={viewRequest} />
+        <CourseCamera active={active} mode={tv.camera} follow={tv.follow} focus={focus} spread={spread} followPose={followPose} carPose={poseNow} carDistance={carDistance} trackAt={trackAt} roadUnder={roadUnder} length={length} groundY={model?.groundY ?? 0} size={size} reach={reach} resetKey={resetKey} viewRequest={viewRequest} fitSphere={fitSphere} />
       </Canvas>
       <GripKey model={model} />
       {ghosts.length > 0 && (

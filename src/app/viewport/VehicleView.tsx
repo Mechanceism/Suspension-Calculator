@@ -819,17 +819,23 @@ function LabelSync({ labels, layer }: { labels: OverlayLabel[]; layer: RefObject
   return null;
 }
 
-function vehicleTarget(model: VehicleModel | null): FocusTarget {
+/** The car's sphere to fit in view: its wheels, and the front arrow's tip (`arrow`, drawn in this view; the dynamic view has none: the tires' fronts and backs instead). */
+export function vehicleTarget(model: VehicleModel | null, arrow = true): FocusTarget {
   if (!model?.result) return null;
   const box = new THREE.Box3();
   for (const id of CORNER_IDS) {
     const c = model.result.corners[id];
     box.expandByPoint(new THREE.Vector3(c.contact.x, c.contact.y, c.contact.z));
     box.expandByPoint(new THREE.Vector3(c.wheelCenter.x, c.wheelCenter.y + 300, c.wheelCenter.z));
+    // Without the arrow (which reaches past the front tires): the tires' fronts and backs.
+    const tr = c.wheelCenter.y - c.contact.y;
+    if (!arrow) for (const dz of [tr, -tr]) box.expandByPoint(new THREE.Vector3(c.wheelCenter.x, c.wheelCenter.y, c.wheelCenter.z + dz));
   }
   // The front arrow's tip in view too.
-  const tip = frontArrow(model)[3]!;
-  box.expandByPoint(new THREE.Vector3(0, tip.y, tip.z));
+  if (arrow) {
+    const tip = frontArrow(model)[3]!;
+    box.expandByPoint(new THREE.Vector3(0, tip.y, tip.z));
+  }
   const s = box.getBoundingSphere(new THREE.Sphere());
   return { center: vec3(s.center.x, s.center.y, s.center.z), radius: s.radius };
 }

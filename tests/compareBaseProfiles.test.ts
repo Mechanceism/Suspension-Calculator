@@ -5,7 +5,7 @@ import { useApp, pickDesign, defaultDesign } from '../src/app/store';
 import { useSnapshots, compareWithBase, compareWithProfile, snapshotOrigin, removeSnapshot, setShown, comparedCars, DEFAULT_CAR_ID } from '../src/app/snapshots';
 import { CAR_PROFILES } from '../src/app/carProfiles';
 import { compareTests, testSets, designDifferences } from '../src/app/compare';
-import { modelSnapshot, testsSnapshot, serializeProject, importProject } from '../src/app/project';
+import { modelSnapshot, testsSnapshot, serializeProject, importProject, FORMAT_VERSION } from '../src/app/project';
 import { TEST_PRESETS } from '../src/app/tests';
 
 const preset = (label: string, id: string) => ({ ...TEST_PRESETS.find((x) => x.label.startsWith(label))!.make(), id });
@@ -75,7 +75,7 @@ describe('compare with the base vehicle and car profiles (L4l)', () => {
     const at = useApp.getState().opened!.at;
     useApp.setState({ vehicle: { ...useApp.getState().vehicle, mass: { text: '999', value: 999 } } });
     const file = JSON.parse(JSON.stringify(serializeProject(pickDesign(useApp.getState()), 'Optimized', { tests: true, base: useApp.getState().opened })));
-    expect(file.formatVersion).toBe(60);
+    expect(file.formatVersion).toBe(FORMAT_VERSION);
     expect(file.base.vehicle.fields.mass.text).toBe(d.vehicle.mass.text);
     expect(file.base.savedAt).toBe(at);
     expect(file.base.tests).toBeUndefined();

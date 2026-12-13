@@ -1231,6 +1231,8 @@ Tested: every corner solves at full droop, ride height and full bump; the tire s
 | Parking effort (limit) | max(0, steering-wheel torque to turn both front wheels at standstill − limit), § Steering effort | 0.5 N·m |
 | Effort at speed (limit) | max(0, steering-wheel torque to hold both front wheels at the *Effort check* lateral g − limit) | 0.2 N·m |
 | Scrub radius limit | max(0, \|scrub radius\| − limit) | 1 mm |
+| *A range* (round 12, N3; roll inclination, RC height, KPI, caster, scrub, trail, anti angle, Ackermann, motion ratio; whole car: outside inclination, roll gradient, LLTD, roll stiffness, brake pitch, anti-dive, anti-squat) | value − lo below the range, value − hi above it, 0 inside (the target unused) | the goal's |
+| *A lower limit* (N3; parking effort, effort at speed — default 2 N·m at speed, none parking) | max(0, value − limit, lower limit − value) | the goal's |
 | Prefer small changes | √w·Δx/10 mm per variable (default w = 0.01) | — |
 
 Tested: moving the tie-rod joints' X reaches an Ackermann target of 60 % within 5 %; moving the upper pivots' heights reaches a caster gain of 2°/100 mm; a front anti-roll bar raises the front roll-stiffness share by more than 10 points.

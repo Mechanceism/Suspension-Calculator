@@ -928,7 +928,18 @@ export const FORCE_META: Record<ForceKey, { label: string; color: string; hint: 
 };
 
 /** One optimizer goal: on/off, target (in the goal's unit) and weight. */
-export interface GoalSetting { on: boolean; target: Field; weight: Field }
+/**
+ * A goal's settings. Round 12, N3: `range` — a range (`lo`–`hi`) instead of the target, for the goals that allow it;
+ * a limit's lower limit `lo` (steering effort; absent = none).
+ */
+export interface GoalSetting { on: boolean; target: Field; weight: Field; lo?: Field; hi?: Field; range?: boolean }
+
+/** N3: the default lower limit of the steering effort at speed (N·m): not so light that a hair steers the car. */
+export const EFFORT_FLOOR = 2;
+/** N3: a goal's default settings: its target, weight 1; effort at speed with its lower limit. */
+const defaultGoal = (kind: string, target: number): GoalSetting => ({
+  on: false, target: field(target, 'ratio'), weight: field(1, 'ratio'), ...(kind === 'steeringEffort' ? { lo: field(EFFORT_FLOOR, 'ratio') } : {}),
+});
 
 /** Optimizer setup for one corner design (keyed by its root corner). */
 export interface OptimizerSetup {
@@ -1181,7 +1192,7 @@ export function defaultVehicleOptimizerSetup(): VehicleOptimizerSetup {
     bounds: defaultBounds(),
     askLimits: true,
     ranges: {},
-    goals: Object.fromEntries(VEHICLE_GOAL_KINDS.map((k) => [k, { on: false, target: field(VEHICLE_GOAL_META[k].target, 'ratio'), weight: field(1, 'ratio') }])) as Record<VehicleGoalKind, GoalSetting>,
+    goals: Object.fromEntries(VEHICLE_GOAL_KINDS.map((k) => [k, defaultGoal(k, VEHICLE_GOAL_META[k].target)])) as Record<VehicleGoalKind, GoalSetting>,
     lateralG: field(1, 'ratio'),
     brakingG: field(1, 'ratio'),
     accelG: field(0, 'ratio'),
@@ -1244,7 +1255,7 @@ export const newDimId = () => `dim-${Date.now().toString(36)}-${(dimCounter++).t
 export function defaultOptimizerSetup(): OptimizerSetup {
   return {
     ranges: {},
-    goals: Object.fromEntries(GOAL_KINDS.map((k) => [k, { on: false, target: field(GOAL_META[k].target, 'ratio'), weight: field(1, 'ratio') }])) as Record<GoalKind, GoalSetting>,
+    goals: Object.fromEntries(GOAL_KINDS.map((k) => [k, defaultGoal(k, GOAL_META[k].target)])) as Record<GoalKind, GoalSetting>,
     rollAngle: field(2, 'angle'),
     rackCheck: field(0),
     keepClose: field(0.01, 'ratio'),

@@ -99,7 +99,27 @@ export const GOAL_META: Record<GoalKind, GoalMeta> = {
 };
 export const GOAL_KINDS = Object.keys(GOAL_META) as GoalKind[];
 
-export interface Goal { kind: GoalKind; target: number; weight: number }
+/**
+ * A goal: its target and weight. Round 12, N3: a range instead — `lo` and `hi` both given: only a value outside
+ * them counts (the target unused); a limit goal (a maximum) can have a lower limit `lo` too (e.g. steering effort
+ * at speed: not so light that a hair steers the car).
+ */
+export interface Goal { kind: GoalKind; target: number; weight: number; lo?: number; hi?: number }
+
+/** N3: the goals that can be a range instead of a target (one value each, not a curve). */
+export const CORNER_RANGE_GOALS: readonly GoalKind[] = ['rollCamber', 'rollCenter', 'kpi', 'caster', 'scrubRadius', 'trail', 'antiAngle', 'ackermann', 'motionRatio'];
+/** N3: the limits (maximums) that can have a lower limit too. */
+export const LOWER_LIMIT_GOALS: readonly string[] = ['steeringEffort', 'parkingEffort'];
+
+/**
+ * N3: how far a value misses its goal — outside a range (lo and hi both given: 0 inside it), or from the target.
+ */
+export function goalMiss(v: number, target: number, lo?: number, hi?: number): number {
+  if (lo !== undefined && hi !== undefined) return v < lo ? v - lo : v > hi ? v - hi : 0;
+  return v - target;
+}
+/** N3: a limit's excess: above it, or below its lower limit when it has one. */
+export const limitMiss = (v: number, max: number, lo?: number) => Math.max(0, v - max, lo !== undefined ? lo - v : 0);
 export interface Variable {
   point: HardpointId; axis: 0 | 1 | 2; lo: number; hi: number;
   /** Dimension variables (K2): frame width / track as the whole left-to-right distance (the design is mirrored). */
@@ -423,7 +443,7 @@ export function cornerGoalResiduals(goal: Goal, s: CornerSamples, ref?: number |
     // A maximum: nothing below it, the excess above it (a goal that doesn't apply here adds nothing).
     const v = goalValue(goal.kind, s, goal.target);
     if (v === null) return [];
-    return [Number.isFinite(v) ? Math.max(0, v - goal.target) / tol : BAD];
+    return [Number.isFinite(v) ? limitMiss(v, goal.target, goal.lo) / tol : BAD];
   }
   switch (goal.kind) {
     case 'bumpSteer': {
@@ -445,7 +465,7 @@ export function cornerGoalResiduals(goal: Goal, s: CornerSamples, ref?: number |
     }
     default: {
       const v = goalValue(goal.kind, s, goal.target);
-      return [v === null || !Number.isFinite(v) ? BAD : (v - goal.target) / tol];
+      return [v === null || !Number.isFinite(v) ? BAD : goalMiss(v, goal.target, goal.lo, goal.hi) / tol];
     }
   }
 }
@@ -456,7 +476,7 @@ export function holdValue(g: DoubleWishboneGeometry, h: Hold): number {
   return h.which === 'length' ? m.length : deg(h.which === 'inclination' ? m.inclination : h.which === 'planAngle' ? m.planAngle : m.frontViewAngle);
 }
 
-export interface GoalReport { kind: GoalKind; target: number; before: number | null; after: number | null }
+export interface GoalReport { kind: GoalKind; target: number; before: number | null; after: number | null; lo?: number; hi?: number }
 
 export interface CornerReport {
   geometry: DoubleWishboneGeometry;
@@ -487,7 +507,7 @@ export function reportCorner(p: CornerProblem, x: number[]): CornerReport {
       return { ...v, before: b, after: a, atLimit: onLimit && Math.abs(a - b) > 1e-6 };
     }),
     goals: p.goals.map((g) => ({
-      kind: g.kind, target: g.target,
+      kind: g.kind, target: g.target, ...(g.lo !== undefined ? { lo: g.lo } : {}), ...(g.hi !== undefined ? { hi: g.hi } : {}),
       before: before ? goalValue(g.kind, before, g.target) : null,
       after: after ? goalValue(g.kind, after, g.target) : null,
     })),

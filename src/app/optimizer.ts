@@ -9,11 +9,11 @@ import { brakeCapacity, type BrakeSystem, type BrakeCapacity, type BrakeAxle, ty
 import type { BrakeThermal } from '../core/vehicle/brakeThermal';
 import type { TrailerSpec } from '../core/vehicle/towing';
 import {
-  GOAL_KINDS, GOAL_META, reportCorner, variableValue, getPoint,
+  GOAL_KINDS, GOAL_META, reportCorner, variableValue, getPoint, CORNER_RANGE_GOALS, LOWER_LIMIT_GOALS,
   type CornerProblem, type CornerReport, type HardpointId, type ProgressInfo, type Variable, type Hold,
 } from '../core/optimize/corner';
 import {
-  VEHICLE_GOAL_KINDS, VEHICLE_GOAL_META, reportVehicle, vehicleSteps, vehicleBounds, sensitivityPlan, sensitivityResult,
+  VEHICLE_GOAL_KINDS, VEHICLE_GOAL_META, VEHICLE_RANGE_GOALS, reportVehicle, vehicleSteps, vehicleBounds, sensitivityPlan, sensitivityResult,
   type SensitivitySample, type VehicleProblem, type VehicleReport, type VehicleVariable, type VehicleHold, type BoundKind, designRideHeight, vehicleVariableValue, geometriesAt } from '../core/optimize/vehicle';
 import { dimensionMoves, frameGroups, keyDimOf, offeredDims } from '../core/optimize/keyDims';
 import { CAR_DIMS, DIM_LABEL, dimRangeKey, dimState, isMirrored, parseDimRangeKey } from './keyDims';
@@ -33,7 +33,7 @@ import { inputPerRev } from '../core/tests/steer';
 import { ratioSpecOf, layoutOf,
   POINT_KEYS, rootOf, toGeometry, toProfile, toForceModel, mergedCorners, vehicleStaticLoads, defaultOptimizerSetup, GRIP_KEYS, MF_KEYS,
   DEFAULT_DAMPER_CURVE, type DamperCurveText, type AppState, type FadeKey, type PointKey, type OptimizerSetup, type SharedDesign, type GripKey, type MFKey, type Field, type DamperKey, type DamperMode,
-  type BrakeKey, type BrakeMoreKey, isVehScalar, type VehScalar, type VehUpdateKey, isHeld } from './store';
+  type BrakeKey, type BrakeMoreKey, isVehScalar, type VehScalar, type VehUpdateKey, isHeld, type GoalSetting } from './store';
 import { STATE_KEY } from './anchors';
 import { lockKeys, pointAxisLocked } from './locks';
 import { toSpec } from './heldDimensions';
@@ -309,7 +309,7 @@ export function buildProblem(s: AppState): BuiltProblem<CornerProblem> {
     if (pointAxisLocked(s.locks, root, v.k, v.axis, s.geom.damperArm, s.geom.kind, layoutOf(s.geom), s.geom.steerMechanism, s.geom.steeredAxle)) { skippedLocked.push(key); continue; }
     variables.push({ point: STATE_KEY[v.k] as HardpointId, axis: v.axis, lo: r.lo.value, hi: r.hi.value });
   }
-  const goals = GOAL_KINDS.filter((k) => o.goals[k].on).map((k) => ({ kind: k, target: o.goals[k].target.value, weight: o.goals[k].weight.value }));
+  const goals = GOAL_KINDS.filter((k) => o.goals[k].on).map((k) => ({ kind: k, target: o.goals[k].target.value, weight: o.goals[k].weight.value, ...goalBand(k, o.goals[k], CORNER_RANGE_GOALS) }));
   const rack = Math.abs(o.rackCheck.value);
   const model = toForceModel(s.tireModel, s.tire, s.volumeChange);
   const staticLoad = s.cornerLoadMode === 'vehicle'
@@ -474,7 +474,7 @@ export function buildVehicleProblem(s: AppState, over: { caseSource?: string; pl
   }
   const holds: VehicleHold[] = roots.flatMap((root) => holdsFor(s, root).map((h) => ({ ...h, root })));
   const keptRanges = roots.flatMap((root) => rangesFor(s, root).map((r) => ({ ...r, root })));
-  const goals = VEHICLE_GOAL_KINDS.filter((k) => o.goals[k].on).map((k) => ({ kind: k, target: o.goals[k].target.value, weight: o.goals[k].weight.value }));
+  const goals = VEHICLE_GOAL_KINDS.filter((k) => o.goals[k].on).map((k) => ({ kind: k, target: o.goals[k].target.value, weight: o.goals[k].weight.value, ...goalBand(k, o.goals[k], VEHICLE_RANGE_GOALS) }));
   // F28: the characteristic bounds that are on.
   const bounds = Object.entries(o.bounds ?? {}).filter(([, b]) => b.on).map(([k, b]) => ({ kind: k as BoundKind, min: Math.min(b.min.value, b.max.value), max: Math.max(b.min.value, b.max.value) }));
   const v = s.vehicle;
@@ -736,3 +736,13 @@ export function runRatesJob(problem: VehicleProblem, tests: RateTest[], vars: Ra
 /** Fit a tire model to measured data, in the worker. */
 export const runTireFitJob = (samples: TireSample[], name: string, onProgress: (p: { stage: string; iteration: number }) => void, unloadedRadius?: number) =>
   progressJob<TireFitResult, { stage: string; iteration: number }>({ kind: 'tirefit', samples, name, ...(unloadedRadius ? { unloadedRadius } : {}) }, onProgress);
+
+/**
+ * Round 12, N3: a goal's range or lower limit, for the optimizer: a limit's lower limit (when set), or a range
+ * (when chosen, for a goal that allows it; its ends in order). Nothing else: the target.
+ */
+export function goalBand(kind: string, g: GoalSetting, rangeKinds: readonly string[]): { lo?: number; hi?: number } {
+  if (LOWER_LIMIT_GOALS.includes(kind)) return g.lo && Number.isFinite(g.lo.value) ? { lo: g.lo.value } : {};
+  if (g.range && rangeKinds.includes(kind) && g.lo && g.hi) return { lo: Math.min(g.lo.value, g.hi.value), hi: Math.max(g.lo.value, g.hi.value) };
+  return {};
+}

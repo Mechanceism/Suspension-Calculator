@@ -439,6 +439,10 @@ input[type='range']:disabled { opacity: 0.4; }
 .opt-table td { padding: 2px 3px; vertical-align: middle; }
 .opt-table tr.off td { opacity: 0.55; }
 .opt-table .unit { color: var(--muted); font-size: 11px; }
+/* N3: a goal's range / lower limit: its boxes on one line; ↔ switches a goal between a target and a range. */
+.goal-band { display: inline-flex; align-items: center; gap: 2px; white-space: nowrap; }
+.goal-range-btn { padding: 0 4px; font-size: 11px; opacity: 0.6; }
+.goal-range-btn.on { opacity: 1; color: var(--accent); }
 .axis-chip { min-width: 28px; padding: 1px 6px; }
 .axis-chip.locked { border-color: #ffd60a66; color: #ffd60a; }
 .axis-chip:disabled { cursor: not-allowed; }

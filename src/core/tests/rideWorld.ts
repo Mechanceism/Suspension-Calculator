@@ -15,8 +15,12 @@
  * doesn't end off course. Without `driverSpeed` the set speeds are held exactly (the driver's stiff speed control).
  *
  * A segment's held bumps (`SegmentSpec.bumps`: a block or a hole under single wheels, the whole segment) raise the road under
- * those tires from the segment's start (M3e3, `car.hold`), as the old model's ground offsets. Towing isn't here yet: runTest
- * runs a towing car on the old model until M3f.
+ * those tires from the segment's start (M3e3, `car.hold`), as the old model's ground offsets.
+ *
+ * Towing (M3f): the trailer is a body of the world model (world.ts); the run reads its articulation (its heading against
+ * the car's, in the road's plane) and its sway — against a kinematic trailer driven by the same hitch (its axle never
+ * slipping sideways: ψ̇_k = v_hitch · n_k / L_t), the slow part of the difference taken off by a 1 s low pass, as the old
+ * sway model (trailerSway.ts) — and the hitch's load from the trailer's force on the car.
  */
 import { vehicleInputOf, type VehicleProblem, type AssembledVehicle } from '../optimize/vehicle';
 import { CORNER_IDS, forceSetup, type CornerId, type CornerResult, type VehicleCorner } from '../vehicle/vehicle';
@@ -30,6 +34,7 @@ import { stateFacts, frameFacts, slipDifference, dimsOf, powertrainForce, type P
 import { WheelSpin, wheelGroundSpeeds } from './wheelSpin';
 import { surfaceMap, roadZ, centerAt } from './surface';
 import { worldCar, type WorldEval, type WorldState, type V3 } from './world';
+import { newSwayState, swayOf } from './trailerSway';
 import { worldDriver, type CarOnCourse, type DriverNote } from './worldDriver';
 import {
   instantChecks, spellBook, landingPeaks, kickbackOf, kickbackFinding, endFinding, stuckText, speedNote, techniqueText, driverSteerNeed,
@@ -41,6 +46,8 @@ const DEG = 180 / Math.PI;
 const NO_METRICS: RideMeasures = { liftTime: 0, bumpStopTime: 0, loadVariation: 0, heaveAccRms: 0, duration: 0 };
 const dot3 = (a: V3, b: V3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const sub3 = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const scl3 = (a: V3, s: number): V3 => [a[0] * s, a[1] * s, a[2] * s];
+const add3 = (a: V3, b: V3): V3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
 const mid = (a: V3, b: V3): V3 => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2];
 
 /** The run on the world model (as rideOn, the same options and result). */
@@ -77,7 +84,8 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
   const crr = Math.max(0, p.rollingResistance ?? 0);
   const rh0 = { front: -asm.groundY, rear: -asm.groundY };
   const dragAt = (u: number) => (p.aero && u > 0 ? aeroForces({ model: p.aero.model, rho: p.aero.rho, speed: u }, rh0, rh0).drag : 0);
-  const driver = worldDriver(car, p, asm, map, segments, { ...o.driver, exact: !drv, resist: (u) => dragAt(u) + crr * mass * G });
+  const pulled = mass + (car.trailer?.mass ?? 0);
+  const driver = worldDriver(car, p, asm, map, segments, { ...o.driver, exact: !drv, resist: (u) => dragAt(u) + crr * pulled * G });
   const ptForce = powertrainForce(p, asm);
   const L = Math.max(p.wheelbase, 1) / 1000;
   const kickback = kickbackOf(p, asm);
@@ -94,6 +102,9 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
   let liftTime = 0, bumpStopTime = 0, loadVarSum = 0, accSum = 0, metricCount = 0, lastMetricT = 0;
   let bumpWork = 0, dissipated = 0, kickMean = NaN, maxKick = 0, maxPathError = 0, maxSideslip = 0;
   let rollMargin: { margin: number; t: number; speed: number; ay: number } | null = null;
+  // Towing: the trailer's sway against the kinematic one (articulation φ, the kinematic φ_k, the low-passed difference), the most.
+  const TS = car.trailer ? newSwayState() : null;
+  let maxSway = 0;
   let t0 = 0, nextFrame = 0;
   const wheelSpin = new WheelSpin(segments[from]?.v0 ?? 0);
   const times: (number | undefined)[] = segments.map(() => undefined);
@@ -103,7 +114,7 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
     segment, frameCount: (resume?.frameCount ?? 0) + frames.length, frameDt,
     state: structuredClone({
       st, last, driver: driver.st, memory: car.memory(), loadMean, liftTime, bumpStopTime, loadVarSum, accSum, metricCount, lastMetricT,
-      bumpWork, dissipated, kickMean, maxKick, maxPathError, maxSideslip, rollMargin, t0, nextFrame,
+      bumpWork, dissipated, kickMean, maxKick, maxPathError, maxSideslip, rollMargin, t0, nextFrame, TS, maxSway,
       wheels: { angle: wheelSpin.angle, tread: wheelSpin.tread },
     }),
   });
@@ -112,13 +123,15 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
       st: WorldState; last: WorldEval | null; driver: typeof driver.st; memory: unknown; loadMean: typeof loadMean; liftTime: number; bumpStopTime: number;
       loadVarSum: number; accSum: number; metricCount: number; lastMetricT: number; bumpWork: number; dissipated: number; kickMean: number; maxKick: number;
       maxPathError: number; maxSideslip: number; rollMargin: typeof rollMargin; t0: number; nextFrame: number; wheels: { angle: WheelSpin['angle']; tread: WheelSpin['tread'] };
+      TS: typeof TS; maxSway: number;
     };
     Object.assign(st, r.st);
     last = r.last;
     Object.assign(driver.st, r.driver);
     car.recall(r.memory);
     Object.assign(loadMean, r.loadMean);
-    ({ liftTime, bumpStopTime, loadVarSum, accSum, metricCount, lastMetricT, bumpWork, dissipated, kickMean, maxKick, maxPathError, maxSideslip, rollMargin, t0, nextFrame } = r);
+    ({ liftTime, bumpStopTime, loadVarSum, accSum, metricCount, lastMetricT, bumpWork, dissipated, kickMean, maxKick, maxPathError, maxSideslip, rollMargin, t0, nextFrame, maxSway } = r);
+    if (TS && r.TS) Object.assign(TS, r.TS);
     Object.assign(wheelSpin.angle, r.wheels.angle); Object.assign(wheelSpin.tread, r.wheels.tread);
   }
 
@@ -192,13 +205,30 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
       // The lateral and longitudinal g the tires give (as rideOn has them: the side force with the bank's share of gravity).
       const w = on.where;
       const grav = G * Math.sin(w.bank) * Math.cos(w.grade);
-      const sumFy = CORNER_IDS.reduce((a, id) => a + e.tires[id].fy, 0);
-      const sumFx = CORNER_IDS.reduce((a, id) => a + e.tires[id].fx + e.tires[id].roll, 0);
+      // (Towing: with the trailer's pull and side force at the hitch.)
+      const hF = e.trailer?.force;
+      const sumFy = CORNER_IDS.reduce((a, id) => a + e.tires[id].fy, 0) + (hF ? dot3(hF, fr.left) : 0);
+      const sumFx = CORNER_IDS.reduce((a, id) => a + e.tires[id].fx + e.tires[id].roll, 0) + (hF ? dot3(hF, fr.fwd) : 0);
       const ay = (sumFy / mass + grav) / (G * Math.max(Math.cos(w.bank), 0.1));
       const ax = (sumFx - (e.aero?.drag ?? 0)) / (mass * G) - Math.sin(w.grade);
       const beta = Math.atan2(on.v, Math.max(uNow, 0.5)) * DEG;
       if (handling) { maxPathError = Math.max(maxPathError, Math.abs(on.eY)); if (uNow >= KINEMATIC_SPEED) maxSideslip = Math.max(maxSideslip, Math.abs(beta)); }
       if (handling && !gone) gone = offCourseOf(on.eY, on.ePsi, offLimit);
+      // Towing: the articulation in the road's plane, and the kinematic trailer driven by the same hitch (followed at walking
+      // pace, where tire slip means nothing).
+      if (TS && e.trailer && car.trailer) {
+        const tf = e.trailer.fwd;
+        TS.phi = Math.atan2(dot3(tf, fr.left), dot3(tf, fr.fwd));
+        const r = dot3(st.w, fr.up);
+        if (uNow >= KINEMATIC_SPEED) {
+          const nk = add3(scl3(fr.fwd, -Math.sin(TS.phiK)), scl3(fr.left, Math.cos(TS.phiK)));
+          TS.phiK += h * (dot3(e.trailer.hitchV, nk) / car.trailer.hitchToAxle - r);
+          TS.devLP += (TS.phi - TS.phiK - TS.devLP) * Math.min(1, h / 1.0);
+        } else {
+          TS.phiK = TS.phi;
+          TS.devLP += (0 - TS.devLP) * Math.min(1, h / 1.0);
+        }
+      }
 
       // Tipping (round 5), on the body's real attitude: the whole car's CG straight down (gravity's way) against the lines
       // through its left and right contact patches; past one of them it rolls over. End over end: past the front or rear
@@ -271,7 +301,9 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
         : p.steering && sg.path !== 'straight'
           ? steerForTurn(asm.built, p.roots, p.steering, p.wheelbase, sg.path, sg.radius, Math.round(slipDifference(result) / 8.7e-4) * 8.7e-4) : null;
       rs.rack = steer?.rackUsed ?? 0;
-      const hdf = handling ? { pathError: on.eY, sideslip: uNow >= KINEMATIC_SPEED ? beta : 0, atLock: ds.atLock, carWidth } : undefined;
+      const sw = TS ? swayOf(TS) : null;
+      if (sw && handling) maxSway = Math.max(maxSway, sw.sway * DEG);
+      const hdf = handling ? { pathError: on.eY, sideslip: uNow >= KINEMATIC_SPEED ? beta : 0, atLock: ds.atLock, carWidth, ...(sw && TS ? { sway: sw.sway * DEG, jackknife: sw.jackknife, articulation: TS.phi * DEG } : {}) } : undefined;
       // (The burnout's spinning rears are the rear axle at its grip on the world tires too: not a slide.)
       const meant = note.tech === 'll' ? ['wheelspin', 'lockup', 'absActive', 'oversteer'] : note.tech === 'hb' ? ['lockup', 'absActive'] : [];
       // The frame's ground: the road under each point of the car's plan, as a height in the road frame (mm).
@@ -293,7 +325,7 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
         t, segment: i, s: sNow, speed: uNow, ay, ax, grade: w.grade, bank: w.bank, groundOffset: offsets,
         pos: { x: fr.O[0], y: fr.O[1], z: fr.O[2] }, heading,
         rack: steer?.rackUsed ?? ds.rack, severity: worstSeverity(fnd),
-        ...(handling ? { handling: { pathError: on.eY, sideslip: beta, yawRate, steer: ds.delta * DEG, atLock: ds.atLock, path: { x: path.x, y: path.y } } } : {}),
+        ...(handling ? { handling: { pathError: on.eY, sideslip: beta, yawRate, steer: ds.delta * DEG, atLock: ds.atLock, path: { x: path.x, y: path.y }, ...(sw && TS ? { trailer: { articulation: TS.phi * DEG, sway: sw.sway * DEG } } : {}) } } : {}),
         utilization: Object.fromEntries(CORNER_IDS.map((id) => { const u = result.grip?.corners[id].utilization ?? NaN; return [id, loads[id] > 25 && u < 100 ? u : NaN]; })) as Record<CornerId, number>,
         findings: fnd.filter((x) => x.severity !== 'pass').map((x) => x.text),
         wheelRotation: wheelSpin.snapshot(),
@@ -331,6 +363,7 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
     loadVariation: Math.sqrt(loadVarSum / Math.max(1, metricCount * 4)),
     heaveAccRms: Math.sqrt(accSum / nAcc),
     ...(handling ? { maxPathError, maxSideslip } : {}),
+    ...(TS && handling ? { maxSway } : {}),
     ...(rollMargin ? { rollMargin } : {}),
     bumpWork, dissipated, ...(kickback.count ? { maxKickback: maxKick } : {}),
   };

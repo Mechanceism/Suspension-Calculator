@@ -695,6 +695,7 @@ In tests with *Ride over time* and *Handling* (the driver steering), the trailer
   - less tongue weight or more speed sways more;
   - a negative tongue weight at 25 m/s fails *Trailer sway* and jackknifes.
 - **In the browser:** the HUD and the track map show the trailer.
+- **Over time on the world model** (M3f1) the trailer is a 3D body on the hitch with its own tires (*The trailer as a second body*, in the ride's world-frame section); this planar model is the old model's (`model: 'road'`), and the sway and jackknife are measured the same way on both.
 
 ## Aerodynamics ✅ (`src/core/vehicle/aero.ts`)
 Off by default (negligible for slow cars). On: forces on the **body**, never through the tires, at the car's speed V (tests: each moment's speed; Vehicle view: the *Speed* slider) and air density ρ (from altitude and temperature: standard-atmosphere pressure, dry air).
@@ -903,7 +904,7 @@ The ride above works in the frame of the road under the car and switches to a le
   - **Stuck** as `rideOn` (5 s below 0.5 m/s, or out of steps), and also when the car wants to go forward but rolls back faster than 0.5 m/s: the world car on a grade it can't climb rolls back down instead of standing still ("it rolled back").
   - **Frames** carry the world pose: the body origin's world position and its orientation quaternion (`world`). Each frame's position is the origin's foot on the road and its heading the body's. The ride pose, travels and loads are from the read-back result, and the path is the centerline at the lookup's distance.
   - **Checkpoints and resuming:** the world state, the driver's state, the car's lookup memory (hints, last contacts) and the run's tallies are copied at each segment's end. Resuming from one runs the rest exactly as before.
-  - **Not here yet:** towing (the old model until M3f) and a segment's steady per-corner bumps (`SegmentSpec.bumps`; on the world road a bump is a shape on the surface instead).
+  - **Not here yet:** towing (until M3f1, below: now on the world model) and a segment's steady per-corner bumps (`SegmentSpec.bumps`; on the world road a bump is a shape on the surface instead).
   - **Differences from `rideOn`, explained:**
     - **Braking** rings the pitch more (heave acceleration RMS 0.19 vs 0.05 m/s² on a 15 → 5 m/s stop; dissipated 0.62 vs 0.19 J). The world tires have longitudinal compliance, the old model's had none.
     - **A crest jump** (a +25 % grade into −25 % at 20 m/s): both report the same landing checks (airborne, blowout, bottoming, frame ground, impact, overload, wheel lift). The old model adds *off the line* (its flight code), the world model adds *kickback* from the landing. The old flight code dissipated 14 kJ against the world model's 0.1 kJ. The world car lands front-first and pivots on the front wheels for about a second (its CG behind the front contacts).
@@ -915,9 +916,9 @@ The ride above works in the frame of the road under the car and switches to a le
     - A 900 mm CG on a 15 m turn at 14 m/s: both models roll over (roll margin below zero, a roll-over fail). With no driven wheels on a 20 % grade: both get stuck, and the world model's text says it rolled back. The set speed isn't reached (a fail).
     - Not steered by a driver: the 25 m turn gives the same checks, within 0.3 m, with no handling in the frames and no path error. The 15 m turn at 18 m/s gives understeer, but no off the line, spin or off course, and the run isn't ended.
     - Resuming: frames are streamed as recorded, and each segment leaves a checkpoint. Resuming from the first checkpoint gives the same tail (time, distance, loads) exactly, and `joinRide` keeps the times and checks. The world quaternion is a unit one. The origin's world height over the road matches the pose's heave (1 cm).
-- **The swap** (M3e3). `runTest` now runs the ride on the world model (`rideWorld`). Towing stays on the old model until M3f, and `model: 'road'` asks for the old model (`rideModelOf`).
+- **The swap** (M3e3). `runTest` now runs the ride on the world model (`rideWorld`). Towing stayed on the old model until M3f1 (below), and `model: 'road'` asks for the old model (`rideModelOf`).
   - **Held bumps:** a segment's steady per-corner bumps (`SegmentSpec.bumps`, mm) are held under single wheels by `car.hold`. Each tire meets the road that much higher (or lower), and its tire plane stays the road's.
-  - **Playback** places the car from the world pose (`worldPose.ts`). The body's rotation in the scene is S·R(o), where S maps the world (x, y level, z up) to the scene. The road frame under the car is that rotation times the ride pose's transpose (R = Rz(roll)·Rx(pitch)). Between frames it is interpolated (slerp) and read back as heading, grade and bank, with the heading kept within half a turn of the course's. The position is the world position. A frame without a world pose (towing, the old model) is placed as before.
+  - **Playback** places the car from the world pose (`worldPose.ts`). The body's rotation in the scene is S·R(o), where S maps the world (x, y level, z up) to the scene. The road frame under the car is that rotation times the ride pose's transpose (R = Rz(roll)·Rx(pitch)). Between frames it is interpolated (slerp) and read back as heading, grade and bank, with the heading kept within half a turn of the course's. The position is the world position. A frame without a world pose (the old model) is placed as before.
   - **Steps in the set speeds, held exactly:** the old model's speed jumped where a segment's set speed differs from the last one's; a car can't. The stiff speed control now eases across a step:
     - Before a step down within 200 m, it brakes at the driver's braking rate (aBrake), so the next segment starts at its set speed.
     - After a step up, it speeds up at aDrive: 0.8 of what the driven wheels can push at the grip. That is μ W_r / (1 − μ h / L) for the rears, μ W_f / (1 + μ h / L) for the fronts, μ for all four. Speeding up at the braking rate (0.69 g) spun a rear wheel on the Rally stage leaving a turn, and the car ran 1.3 m off the line.
@@ -960,7 +961,7 @@ The ride above works in the frame of the road under the car and switches to a le
     - Drag: the two runs are compared at the same push. Drift: as above.
     - The presets over time: the default car stays on the line on all of them (the oval's bank ease and the Rally stage's step-up fixed). Its time limit is 600 s; the world model is slower (M3g).
   - **Tested** (`rideSwap.test.ts`, `surface.test.ts`):
-    - The frames have a world pose by default; on the old model or towing they don't, with the same checks on a straight.
+    - The frames have a world pose by default (towing too since M3f1); on the old model they don't, with the same checks on a straight.
     - Playback on a graded (0.06), banked (0.12), left R30 turn: the body origin within 1 mm of the world position, its rotation within 10⁻⁶, and the grade and bank read back.
     - Held bumps {FL 40, RR −20}: the old model's travels, loads, roll and pitch, and its checks but for the step's overload and kickback.
     - Steps and a stop: 14 → 7 → 14 m/s and a stop. It comes into the slow segment at 7 m/s (within 0.3), is never above 14.2, and speeds up at 0.2–0.75 g without wheelspin. It stops within 1 m of the end, not stuck.
@@ -976,6 +977,36 @@ The ride above works in the frame of the road under the car and switches to a le
   - **The crest jump** (`rideWorld.test.ts`, ±14° at 72 km/h, the test car) still flies, lands front first and takes the same landing checks. The run now ends in a flip 1.2 s after the landing: landing about 40° nose-down to the slope, it rides on its fronts and brakes downhill on them alone, and goes over. The old run was at 55° and still turning at that moment, and a milder ±11° crest spun off the course before this change too, so what follows a landing that hard is chaotic. The test now asks only that the run go on past the landing.
   - **Unchanged:** the presets give the same times and findings (as the app runs them).
   - **Tested** (`dropView.test.ts`, the user's drop on the default car): rolling off the lip the frame is the flat under the rears (within 0.02 rad), the rears drawn on it (within 5 mm), and the fronts' ground below it; no load spike on the fronts at the lip (under 1.5× their load before); in the air the frame is the road under the car and the flight is drawn at its height; between frames the drawn body is within 1 mm and 10⁻⁶ rad of the world path, with the 3D car's pose 0–2 frames behind, and moves under 60 mm in 2 ms.
+- **The trailer as a second body** (M3f1, `world.ts`). Towing now runs on the world model too. The trailer is a rigid body on the hitch ball: it has its own three turns (a unit quaternion o_t and angular velocity ω_t), and its place follows from the car's (the ball is a point of the body). The generalized speeds gain ω_t: 13 of them with a trailer, 10 without.
+  - **Its shape** (its own frame, from the ball, m; design: `towing.ts`): the CG L_t (1 − τ) back, so its axle carries (1 − τ) of its weight and the hitch τ, and up by its CG height over the ball's. Its tires' ground points L_t back and the ball's height down, at the car's rear track apart. Inertia about its CG: yaw and pitch m_t k² (k its yaw radius of gyration, default 0.45 L_t), roll m_t (0.35 track)².
+  - **Kane's equations with it:** a point of the trailer at ρ from the ball (world) moves at v + ω × r_H + ω_t × ρ, where r_H is the ball from the body's origin. So its partial velocities are J = [I | −[r_H]× | 0 | −[ρ]×] (along v, ω, the travels, ω_t). Its mass adds m_t JᵀJ at its CG to the mass matrix, and its inertia R_t I_t R_tᵀ to the ω_t block. A force F at a trailer point adds (F, r_H × F, 0, ρ × F) to the generalized forces. The velocity terms are −m_t (ω × (ω × r_H) + ω_t × (ω_t × ρ_cg)) and the gyroscopic −ω_t × (I ω_t).
+  - **Its tires:** each a spring and damper along the road's normal, pressed by T_SAG = 40 mm at its static load F_z0 = m_t g (1 − τ) / 2. Load = k_z s − c_z (v_P · n), with s = T_SAG + (z_road − z_P) n_z, k_z = F_z0 / T_SAG, and c_z at a damping ratio of 0.3. No load when s ≤ 0.
+    - Side force: the old sway model's tire, μ F_z tanh(C α / μ F_z) with μ = 0.9 and C = 7 F_z / rad. The slip α comes through a relaxation length (as the car's tires, the side deflection η), with damping on its rate at low speed.
+    - Along it: the trailer's brakes (half the asked force each) and rolling resistance (crr F_z), times tanh(v_x / 0.3). Capped at μ F_z, with the side force taking what's left of the grip.
+  - **The hitch's force on the car** is read back from the solved accelerations: −(m_t a_cg − (its tires' forces + its weight)). It isn't an input: the sway, the jackknife and the push under braking come out of the trailer's own motion.
+  - **The driver** pulls both: its accelerations are set on the car plus the trailer (m + m_t). Under braking the trailer's brakes take β m_t of the braking mass (β its brake share), and the car's brakes the rest. The driver's braking rate is scaled so the car's brakes still reach their grip.
+  - **The run** (`rideWorld`): the car's side and forward accelerations count the hitch's force. Sway and the jackknife come from the articulation (trailer heading − car heading, in the road's plane) against a kinematic trailer and its 1 s low pass, as in the old model (`trailerSway.ts`). That gives the frames' `handling.trailer` (articulation, sway), the *Trailer sway* rule, and the run's largest sway. Checkpoints keep the sway state.
+  - **Against the old (planar) sway model** (the S-bend: 30 m straight, left R150 25 m, right R150 25 m, 200 m straight; the test car with a 200 kg trailer, L_t 3 m, k 1.2 m):
+
+    | Case | World | Old |
+    |---|---|---|
+    | τ 0.12, 15 m/s | 1.44° | 1.41° |
+    | τ 0.12, 22 m/s | 4.73° | 4.52° |
+    | τ 0.02, 22 m/s | 24.9°, jackknife | 21.3° |
+    | τ 0.12, 25 m/s | 28.6°, jackknife (the swing grows) | 10.0° (fails too) |
+    | τ −0.05, 25 m/s | jackknife | jackknife |
+
+    The world trailer's tires sit lower and pitch with it, and its roll and pitch now load them unevenly, so near its limit it lets go sooner. Well inside it the two agree within 5 %.
+  - **In a slow turn** (R 40 m at 4.5 m/s) it sits at −5.31°, against the geometric −5.59° (sin φ + c_r κ cos φ = −L_t κ).
+  - **Not yet:** the trailer isn't drawn in the 3D view (the track map and HUD show it, as before). The old model (`model: 'road'`) still has the planar sway model; both go in M3f2.
+  - **Tested** (`worldTrailer.test.ts`):
+    - At rest: the hitch carries τ m_t g (within 5 %), each trailer tire (1 − τ) m_t g / 2, the car's tires the car and the tongue (1 %), each car tire within 2 % of its static load, and nothing moves.
+    - Coasting with no drive from a bounce: the energy plus what the dampers took stays within 1 J of the start.
+    - The S-bend: at 15 m/s under 2.5° and settled, with no *Trailer sway*; at 15 and 22 m/s within 15 % of the old model's; more at 22 m/s, more again with 2 % tongue, which fails *Trailer sway*.
+    - A −5 % tongue at 25 m/s jackknifes (over 30°) and fails.
+    - The slow turn's articulation within 10 % of the kinematic one.
+    - Braking at 3 m/s² without trailer brakes, the trailer pushes the car with about m_t a (450–750 N); with its brakes taking all its share, under 100 N.
+    - `rideSwap.test.ts`: towing runs on the world model, its frames all carry the world pose.
 
 ## Tests, Phase C: handling over time ✅ (`src/core/tests/handling.ts`)
 With *Handling* on (per test, default on with the ride), a driver steers the car along the path during the ride over time (Phase B) and each tire's side force comes from its own slip angle, so the car can run wide, cut in, slide and spin instead of following the path by definition.

@@ -118,13 +118,13 @@ export interface TestRunOptions {
   onFrame?: (frame: PlaybackFrame, index: number) => void;
   /**
    * Round 11, M3e3: the model that drives the test over time — the 3D world model (`rideWorld`, the default) or the old
-   * road-frame model (`rideOn`; kept to compare with until M3f). A towing car always runs on the old model until M3f.
+   * road-frame model (`rideOn`; kept to compare with until M3f).
    */
   model?: 'world' | 'road';
 }
 
-/** The model a test is driven on over time (M3e3): the world model, except towing (the old model until M3f) or when asked for the old one. */
-export const rideModelOf = (p: VehicleProblem, model?: 'world' | 'road'): 'world' | 'road' => (p.trailer || model === 'road' ? 'road' : 'world');
+/** The model a test is driven on over time (M3e3): the world model (towing too, M3f), unless asked for the old one. */
+export const rideModelOf = (_p: VehicleProblem, model?: 'world' | 'road'): 'world' | 'road' => (model === 'road' ? 'road' : 'world');
 
 /** A segment's place on the ladder (TestRunOptions.plan.start): from a run's segment results. */
 export interface PlanStart { shape: PlanShape; target: number; capped?: boolean }

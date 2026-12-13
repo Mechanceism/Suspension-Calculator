@@ -110,6 +110,11 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
   const table = steerTable(p, asm);
   const L = Math.max(p.wheelbase, 1) / 1000;
   const mass = car.totalMass;
+  // M3f, towing: the mass the car pulls (with the trailer's), and the share of the braking the trailer's brakes take (their
+  // share of its own: an electric brake controller set to match).
+  const tm = car.trailer?.mass ?? 0;
+  const pulled = mass + tm;
+  const tShare = car.trailer ? (car.trailer.brakeShare * tm) / pulled : 0;
   const byId = Object.fromEntries(car.corners.map((c) => [c.id, c])) as Record<CornerId, VehicleCorner>;
   const drives = (id: CornerId) => (byId[id].drive ?? 'none') !== 'none';
   const brakes = (id: CornerId) => (byId[id].brake ?? 'none') !== 'none';
@@ -131,7 +136,7 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
     const lim = [fronts ? (b - muEst * hl > 1e-6 ? (muEst * Wf) / (b - muEst * hl) : Infinity) : Infinity,
       rears ? (muEst * (1 - Wf)) / (1 - b + muEst * hl) : Infinity];
     const a = fronts && rears ? Math.min(muEst, ...lim) : fronts ? (muEst * Wf) / (1 - muEst * hl) : rears ? (muEst * (1 - Wf)) / (1 + muEst * hl) : 0;
-    return 0.8 * Math.max(0.05, Math.min(muEst, a)) * G;
+    return (0.8 * Math.max(0.05, Math.min(muEst, a)) * G * mass) / (pulled - tShare * pulled);
   })();
   /** Held exactly, speeding up across a step (M3e3): 0.8 of the most the driven wheels can push at the grip (the rears μ (W_r + a h / L), the fronts μ (W_f − a h / L)). */
   const aDrive = (() => {
@@ -139,7 +144,7 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
     const hl = Math.max(0, p.cg.height) / Math.max(p.wheelbase, 1);
     const fronts = FRONTS.some(drives), rears = REARS.some(drives);
     const a = fronts && rears ? muEst : rears ? (muEst * (1 - Wf)) / Math.max(1 - muEst * hl, 0.2) : fronts ? (muEst * Wf) / (1 + muEst * hl) : 0;
-    return 0.8 * Math.max(0.05, Math.min(muEst, a)) * G;
+    return (0.8 * Math.max(0.05, Math.min(muEst, a)) * G * mass) / pulled;
   })();
   // The set speeds at each segment's start and end (its plan, or v0 / v1), where each starts along the course.
   const setAt = (sg: (typeof segments)[number], end: boolean) => (sg.plan && sg.plan.s.length > 1 ? planAt(sg.plan, end ? sg.distance : 0).v : end ? sg.v1 : sg.v0);
@@ -248,6 +253,8 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
   };
 
   /** A push (drive) or braking force F ≥ 0 shared out to the wheels: across the axles by the split / bias, within one as it would be. */
+  /** Towing: what the trailer's brakes give of a braking force (none driving). */
+  const trailerBraking = (Ft: number) => (tShare > 0 && Ft < 0 ? { trailerBrake: -Ft * tShare } : {});
   const shareOut = (F: number, which: 'drive' | 'brake', T: Record<CornerId, WorldTire>, cut: CornerId[] = [], out: Partial<Record<CornerId, number>> = {}) => {
     if (!(F > 0)) return out;
     const has = (id: CornerId) => (which === 'drive' ? drives(id) : brakes(id)) && !cut.includes(id);
@@ -306,7 +313,7 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
     const vSet = planned ? Math.max(0.1, planned.v) : Math.sqrt(Math.max(0.01, sg.v0 * sg.v0 + 2 * aProf * sIn));
     const aSet = planned ? planned.a : aProf;
     const gNow = slopeAt(on.total);
-    const gradeF = mass * G * Math.sin(gNow), res = resist(Math.max(u, 0));
+    const gradeF = pulled * G * Math.sin(gNow), res = resist(Math.max(u, 0));
     note.set = vSet;
     const brake: Partial<Record<CornerId, number>> = {};
     let driveF: Partial<Record<CornerId, number>> = {};
@@ -315,11 +322,11 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
       const cap = stepCap(i, on.total, sIn);
       const vX = Math.min(vSet, cap.v), aX = cap.v < vSet ? cap.a : aSet;
       note.target = vX;
-      const Ft = mass * (aX + 8 * (vX - u)) + gradeF + res;
+      const Ft = pulled * (aX + 8 * (vX - u)) + gradeF + res;
       note.force = Ft;
       if (Ft > 0 && canDrive) shareOut(Ft, 'drive', T, [], driveF);
-      else if (Ft < 0 && canBrake) shareOut(-Ft, 'brake', T, [], brake);
-      return { drive: { steer, drive: driveF, brake }, on, note };
+      else if (Ft < 0 && canBrake) shareOut(-Ft * (1 - tShare), 'brake', T, [], brake);
+      return { drive: { steer, drive: driveF, brake, ...trailerBraking(Ft) }, on, note };
     }
     // Never aiming above what the tires can corner (0.95 μ g / κ) here, or than they can still brake down to for a
     // tighter bend up to 40 m ahead (to its exact start: the course's pieces, not samples, so the target falls smoothly);
@@ -343,7 +350,7 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
     const kNow = kappaAt(on.total);
     const wide = Math.abs(kNow) > 1e-6 ? -Math.sign(kNow) * on.eY : 0;
     if (wide > 0.25) { aCmd = Math.min(aCmd, -G * Math.min(0.5, 0.15 + (wide - 0.25))); note.lifted = true; }
-    let Ft = sg.coast ? 0 : mass * aCmd + gradeF + res;
+    let Ft = sg.coast ? 0 : pulled * aCmd + gradeF + res;
 
     // The driving styles.
     const kAhead = kappaAt(on.total + 0.3 * Math.max(u, 0));
@@ -361,7 +368,7 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
       && (st.sty.ll > 0 || (on.segment === 0 && on.s <= 0.5 && u <= 0.5));
     if (llOn && st.sty.ll <= 0) st.sty.ll = 1.5;
     const driveMax = canDrive ? Math.min(along('drive', T, cut), power ? power(Math.max(u, 0)) : Infinity) : 0;
-    const brakeMax = canBrake ? along('brake', T) : 0;
+    const brakeMax = canBrake ? along('brake', T) / (1 - tShare) : 0;
     const want = Ft;
     Ft = Math.max(-brakeMax, Math.min(driveMax, Ft));
     note.force = Ft;
@@ -395,9 +402,9 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
         if (turnSoon || crestSoon) extra = Math.min(0.3 * -Ft, driveMax);
         if (extra > 0) { note.tech = 'lfb'; driveF = shareOut(extra, 'drive', T); }
       }
-      shareOut(-Ft + extra, 'brake', T, [], brake);
+      shareOut(-Ft * (1 - tShare) + extra, 'brake', T, [], brake);
     }
-    return { drive: { steer, drive: driveF, brake }, on, note };
+    return { drive: { steer, drive: driveF, brake, ...trailerBraking(Ft) }, on, note };
   };
 
   return { st, table, locate: onCourse, command };

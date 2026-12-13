@@ -26,7 +26,7 @@ const IDS = ['FL', 'FR', 'RL', 'RR'] as const;
 const toScene = (x: number, y: number, z: number) => new THREE.Vector3(y * 1000, z * 1000, x * 1000);
 
 describe('the swap to the world model (round 11, M3e3)', () => {
-  it('runs a test on the world model; towing, or the old model asked for, on the old one', () => {
+  it('runs a test on the world model (towing too, M3f); the old model when asked for', () => {
     const segs = [S(20, 12, 12)];
     const run = runTest(base(), { FL: geom }, segs, { onFail: 'report', ride: true });
     expect(run.ride?.frames.every((f) => !!f.world)).toBe(true);
@@ -35,11 +35,11 @@ describe('the swap to the world model (round 11, M3e3)', () => {
     // The same checks and (steady) results on a plain straight.
     expect(run.segments.map((s) => s.findings.map((f) => f.check).sort())).toEqual(old.segments.map((s) => s.findings.map((f) => f.check).sort()));
     const trailer: TrailerSpec = { mass: 300, tongueShare: 0.1, hitchHeight: 450, hitchBehindRear: 900, hitchToAxle: 3000, cgHeight: 600, brakeShare: 0 };
-    expect(rideModelOf(base({ trailer }))).toBe('road');
+    expect(rideModelOf(base({ trailer }))).toBe('world');
     expect(rideModelOf(base())).toBe('world');
     expect(rideModelOf(base(), 'road')).toBe('road');
     const towed = runTest(base({ trailer }), { FL: geom }, segs, { onFail: 'report', ride: true });
-    expect(towed.ride?.frames.some((f) => !!f.world)).toBe(false);
+    expect(towed.ride?.frames.every((f) => !!f.world)).toBe(true);
   }, 120000);
 
   it('playback places the body where the world model has it (a graded, banked turn)', () => {

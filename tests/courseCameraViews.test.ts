@@ -16,6 +16,20 @@ describe('the dynamic view\'s cameras', () => {
     localStorage.removeItem('susp.testView');
   });
 
+  it('locked rides with the frame by default, or a wheel\'s hub; the choice is kept', async () => {
+    store.clear();
+    vi.resetModules();
+    let m = await import('../src/app/viewport/CourseView');
+    expect(m.useTestView.getState().lockTo).toBe('frame');
+    expect(m.COURSE_LOCKS).toEqual(['frame', 'FL', 'FR', 'RL', 'RR']);
+    m.setTestView({ camera: 'locked', lockTo: 'RR' });
+    vi.resetModules();
+    m = await import('../src/app/viewport/CourseView');
+    expect(m.useTestView.getState().camera).toBe('locked');
+    expect(m.useTestView.getState().lockTo).toBe('RR');
+    store.clear();
+  });
+
   it('the quick views are the Vehicle view\'s: Top looks straight down with the front at the top, Bottom straight up', async () => {
     const { VIEWS } = await import('../src/app/viewport/Viewport');
     expect(Object.values(VIEWS).map((v) => v.label)).toEqual(['Front', 'Rear', 'Outboard', 'Inboard', 'Top', 'Bottom', 'Iso']);

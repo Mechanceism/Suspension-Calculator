@@ -34,7 +34,7 @@ const AXLE_KINDS: string[] = ['beam4', 'beam3', 'beamWatts', 'beamLeaf', 'twistB
 
 /** One corner drawn in the vehicle frame. Right corners are mirrored point-by-point (a negative
  *  scale on the group would flip the line quads' winding and cull them). */
-function CornerDrawing({ view, onOpen, active, wheelbase, tint, spin }: { view: VehicleCornerView; onOpen: () => void; active: boolean; wheelbase: number; tint?: string | null; spin?: number }) {
+function CornerDrawing({ view, onOpen, active, wheelbase, tint, spin, hubName }: { view: VehicleCornerView; onOpen: () => void; active: boolean; wheelbase: number; tint?: string | null; spin?: number; hubName?: string }) {
   const simpleTire = useApp((s) => s.simpleTire);
   const vis = useApp((s) => s.visibility);
   const pl = placement(view.id, wheelbase);
@@ -79,6 +79,7 @@ function CornerDrawing({ view, onOpen, active, wheelbase, tint, spin }: { view: 
         rimRadius={view.profile.rimRadius} color={active ? '#ffffff' : tint ?? COLORS.wheel} simple={simpleTire}
         shoulder={simpleTire ? 0 : view.profile.shoulderRadius} {...(tint ? { fill: tint } : {})}
         {...(spin !== undefined ? { spin: isLeft(view.id) ? spin : -spin } : {})}
+        {...(hubName ? { name: hubName } : {})}
       />}
     </group>
   );
@@ -290,8 +291,10 @@ function useTireTints(model: VehicleModel, allowed: boolean) {
 }
 
 /** The car (and its forces, markers). `ground`: its own ground grid (off when it sits on a course). */
-export function VehicleScene({ model, arrows, ground = true, gripColors: gripAllowed = true }: {
+export function VehicleScene({ model, arrows, ground = true, gripColors: gripAllowed = true, lockTags = false }: {
   model: VehicleModel; arrows: ForceArrow[]; ground?: boolean;
+  /** Name the chassis and the hubs (`lock:frame`, `lock:hub:FL`…) for the dynamic view's Locked camera: the main car only. */
+  lockTags?: boolean;
   /** Shade the tires by grip use or load (when on in the View menu); off for a ghost car. */
   gripColors?: boolean;
 }) {
@@ -321,14 +324,14 @@ export function VehicleScene({ model, arrows, ground = true, gripColors: gripAll
       )}
       {vis.ground && ground && <FrontArrow model={model} />}
       {/* Chassis (everything sprung) moves with the solved pose. */}
-      <group ref={frame} position={[0, pose.heave, 0]} rotation={euler}>
+      <group ref={frame} position={[0, pose.heave, 0]} rotation={euler} {...(lockTags ? { name: 'lock:frame' } : {})}>
         {vis.chassis && <Frame model={model} />}
         {vis.ackermann && <AckermannLines model={model} frame={frame} />}
         <VehiclePoints model={model} frame={frame} />
         {CORNER_IDS.map((id) => {
           const v = model.corners[id];
           if (!v) return null;
-          return <CornerDrawing key={id} view={v} active={id === activeCorner} onOpen={() => open(id)} wheelbase={model.wheelbase} tint={tints?.[id]} {...(model.spin ? { spin: model.spin[id] } : {})} />;
+          return <CornerDrawing key={id} view={v} active={id === activeCorner} onOpen={() => open(id)} wheelbase={model.wheelbase} tint={tints?.[id]} {...(model.spin ? { spin: model.spin[id] } : {})} {...(lockTags ? { hubName: `lock:hub:${id}` } : {})} />;
         })}
       </group>
       {/* World-space results */}

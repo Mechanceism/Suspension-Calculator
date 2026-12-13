@@ -182,6 +182,12 @@ export interface WorldCar {
   /** M3e2: the road lookups' guesses (each wheel's segment and last contact) to save with a state, and to restore them (resuming a run). */
   memory(): unknown;
   recall(m: unknown): void;
+  /**
+   * M3e3: the ground held raised under single wheels (mm; a segment's `bumps`: a block or a hole under one wheel for the
+   * whole segment, as the old model's ground offsets). Each tire meets its road raised by that much; the road frame and
+   * the ride heights keep the road itself (so the result reads it as the corner's ground offset).
+   */
+  hold(offsets: Partial<Record<CornerId, number>>): void;
 }
 
 // ── small vector helpers (arrays, for speed) ──
@@ -289,6 +295,7 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
   const hints: Record<CornerId, number> = { FL: 0, FR: 0, RL: 0, RR: 0 };
   /** Where each corner's contact was at the last evaluation: the road normal and the distance from the wheel center (m), the guess for the next lookup. */
   const tireRadius = Object.fromEntries(CORNER_IDS.map((id) => [id, byId[id].tire.profile.radius / 1000])) as Record<CornerId, number>;
+  const held: Record<CornerId, number> = { FL: 0, FR: 0, RL: 0, RR: 0 };
   const lastContact = Object.fromEntries(CORNER_IDS.map((id) => [id, { n: [0, 0, 1] as V3, t: tireRadius[id] }])) as Record<CornerId, { n: V3; t: number }>;
   const status: Record<CornerId, 'ok' | 'droop' | 'bump'> = { FL: 'ok', FR: 'ok', RL: 'ok', RR: 'ok' };
   // M3c: each tire's grip (its own, else the car's, else the default), pressure, lock (no ABS), mounts, relaxation.
@@ -439,7 +446,9 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
       hints[id] = sf.where.segment;
       // M3c2: the effective plane under the footprint (the road without its rough surface and bumps).
       const n: V3 = [sf.base.normal.x, sf.base.normal.y, sf.base.normal.z];
-      const ct = contactOn(n, sf.base.z, guess);
+      const ct = contactOn(n, sf.base.z + held[id], guess);
+      // (The road itself under a held block / hole: the ground for the road frame and the ride heights.)
+      const onRoad = held[id] !== 0 ? contactOn(n, sf.base.z, guess).cp : ct.cp;
       lastContact[id] = { n, t: Math.min(Math.max(ct.t, 0), 2 * tireRadius[id]) };
       let h0 = ct.h * 1000, f0 = c.tireForceAt!(h0, ct.tilt), dir = n, cp = ct.cp;
       const follows = !!sf.rough;
@@ -481,7 +490,7 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
       if (load > 0) force(scl3(dir, load), rCp, colsCp);
       // Camber to the road, + top to the left (the steady solve's inclination, signed per side).
       const gamma = -Math.asin(Math.max(-1, Math.min(1, ct.tilt * (isLeft(id) ? 1 : -1))));
-      const tire: WorldTire = { load, normal: dir, contact: cp, wheelCenter: wc, axis, h0, tilt: ct.tilt, segment: sf.where.segment, follows, fx: 0, fy: 0, slip: 0, vx: 0, vy: 0, gamma, capX: 0, capY: 0, atLimit: false, driveAsk: 0, brakeAsk: 0, roll: 0, plane: ct.cp };
+      const tire: WorldTire = { load, normal: dir, contact: cp, wheelCenter: wc, axis, h0, tilt: ct.tilt, segment: sf.where.segment, follows, fx: 0, fy: 0, slip: 0, vx: 0, vy: 0, gamma, capX: 0, capY: 0, atLimit: false, driveAsk: 0, brakeAsk: 0, roll: 0, plane: onRoad };
       tires[id] = tire;
       if (drive) {
         // The wheel's heading in the road's plane: its spin axis (to the left) flattened onto the plane, turned by its steer.
@@ -759,6 +768,7 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
     return { O: sub3(st.p, scl3(up, h)), left, up, fwd, h };
   };
   const memory = () => structuredClone({ hints, lastContact });
+  const hold = (offsets: Partial<Record<CornerId, number>>) => { for (const id of CORNER_IDS) held[id] = (offsets[id] ?? 0) / 1000; };
   const recall = (m: unknown) => {
     const x = m as { hints: typeof hints; lastContact: typeof lastContact };
     Object.assign(hints, structuredClone(x.hints));
@@ -812,5 +822,5 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
     return out;
   };
 
-  return { corners, sprung: { mass: sp.mass, cg: sp.cg, inertia }, totalMass, staticLoad, steady, place, evaluate, step, centerOfMass, energy, angularMomentum, attitude, result, roadFrame, memory, recall };
+  return { corners, sprung: { mass: sp.mass, cg: sp.cg, inertia }, totalMass, staticLoad, steady, place, evaluate, step, centerOfMass, energy, angularMomentum, attitude, result, roadFrame, memory, recall, hold };
 }

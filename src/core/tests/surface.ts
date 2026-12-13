@@ -6,8 +6,9 @@
  * The course is the one drawn (course.ts): straights and arcs of the segments' radius, each segment's grades
  * (a transition's changing evenly) and bank (+ = the left side lower), its rough surface and bumps / potholes
  * across its width. Before the start and past the end the road goes straight on at the first / last grade.
- * Where the bank changes from one segment to the next it eases over up to 4 m across the join (a step would be
- * a ledge under the outer wheels).
+ * Where the bank changes from one segment to the next it eases across the join, over 1 m of road per cm the
+ * edge 1 m out rises or falls (at least 4 m, at most half of either segment): a step would be a ledge under the
+ * outer wheels, and a short ease a ramp that throws a fast car into the air.
  *
  * A lookup starts from the segment found last time (`hint`), so a car on a course that passes near itself
  * stays on the part it is driving; the others are searched only when that fails.
@@ -58,7 +59,9 @@ export interface SurfacePoint {
   rough: { up: number; fine: number } | null;
 }
 
+/** The shortest bank ease (m), and its runoff: the rise of the road 1 m out from the centerline per metre along (1 cm per m). */
 const BANK_EASE = 4;
+const BANK_RUNOFF = 0.01;
 
 /** The course laid out once: each segment's start, heading and curvature. */
 export function surfaceMap(segs: SurfaceSegment[]): SurfaceMap {
@@ -197,8 +200,9 @@ function bankAt(m: SurfaceMap, i: number, s: number): number {
   const p = ps[i]!;
   const b = p.sg.bank ?? 0;
   const ease = (a: number, bNext: number, dA: number, dB: number, u: number) => {
-    // u: distance past the join (− before it); half-length: up to 2 m, at most half of either segment.
-    const half = Math.min(BANK_EASE / 2, dA / 2, dB / 2);
+    // u: distance past the join (− before it); half-length: by the runoff (at least 2 m), at most half of either segment.
+    const full = Math.max(BANK_EASE, Math.abs(Math.tan(bNext) - Math.tan(a)) / BANK_RUNOFF);
+    const half = Math.min(full / 2, dA / 2, dB / 2);
     if (!(half > 0) || Math.abs(u) >= half) return null;
     return a + ((bNext - a) * (u + half)) / (2 * half);
   };

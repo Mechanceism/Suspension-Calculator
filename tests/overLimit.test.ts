@@ -38,9 +38,10 @@ describe('over the limit: judged by what it costs', () => {
     // A 250 % lane: this car leaves the default 200 % one by 1 cm at the hairpin exit (the lane isn't what's tested here).
     const t = { ...t0, id: 'x', checks: { ...t0.checks, pathError: { ...t0.checks.pathError, threshold: 250 } } };
     const specs = t.segments.map((s) => segmentSpec(s, t));
-    // As the app drives it (the pedal driver with planned speeds).
-    const run = runTest(p, geoms, specs, { onFail: 'report', speedLimits: true, ride: true, handling: true, driverSpeed: true, ...planOption(t) });
-    const capped = runTest(p, geoms, specs, { onFail: 'report', speedLimits: true, ride: true, handling: true, ...planOption({ ...t, speedMode: 'max' }) });
+    // As the app drives it (the pedal driver with planned speeds), on the old model (M3e3): on the world model this run
+    // has no brief overload at turn-in to note.
+    const run = runTest(p, geoms, specs, { onFail: 'report', speedLimits: true, ride: true, handling: true, driverSpeed: true, ...planOption(t), model: 'road' });
+    const capped = runTest(p, geoms, specs, { onFail: 'report', speedLimits: true, ride: true, handling: true, ...planOption({ ...t, speedMode: 'max' }), model: 'road' });
     expect(run.passed).toBe(true);
     const squeals = run.segments.flatMap((s) => s.findings).filter((f) => f.check === 'understeer');
     expect(squeals.length).toBeGreaterThan(0);

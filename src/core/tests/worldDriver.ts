@@ -15,7 +15,10 @@
  *    as the differentials and brakes share it) and the powertrain; the driving styles (drift: the handbrake into the
  *    turns; rally: left-foot braking into turns and crests; drag: the line-lock at the launch);
  *  - or, with the set speeds held exactly, a stiff speed control (8 / s on the speed error, no grip estimate: the tires
- *    themselves give what they can).
+ *    themselves give what they can). Where the set speed steps between segments (M3e3: the old model's speed jumped
+ *    there; a car can't), the target eases across the step: braking at the driver's braking rate before a step down
+ *    so the next segment starts at its set speed, speeding up from a step up at what the driven wheels can push, never
+ *    above either segment's set speed.
  * The push is shared out to the wheels by the drive split / brake bias, within an axle as its differential or brakes
  * would (open: equal; limited-slip, locked, hub motors, brake traction control, ABS: by each wheel's grip left).
  */
@@ -130,6 +133,41 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
     const a = fronts && rears ? Math.min(muEst, ...lim) : fronts ? (muEst * Wf) / (1 - muEst * hl) : rears ? (muEst * (1 - Wf)) / (1 + muEst * hl) : 0;
     return 0.8 * Math.max(0.05, Math.min(muEst, a)) * G;
   })();
+  /** Held exactly, speeding up across a step (M3e3): 0.8 of the most the driven wheels can push at the grip (the rears μ (W_r + a h / L), the fronts μ (W_f − a h / L)). */
+  const aDrive = (() => {
+    const Wf = (car.staticLoad.FL + car.staticLoad.FR) / Math.max(CORNER_IDS.reduce((a, id) => a + car.staticLoad[id], 0), 1e-6);
+    const hl = Math.max(0, p.cg.height) / Math.max(p.wheelbase, 1);
+    const fronts = FRONTS.some(drives), rears = REARS.some(drives);
+    const a = fronts && rears ? muEst : rears ? (muEst * (1 - Wf)) / Math.max(1 - muEst * hl, 0.2) : fronts ? (muEst * Wf) / (1 + muEst * hl) : 0;
+    return 0.8 * Math.max(0.05, Math.min(muEst, a)) * G;
+  })();
+  // The set speeds at each segment's start and end (its plan, or v0 / v1), where each starts along the course.
+  const setAt = (sg: (typeof segments)[number], end: boolean) => (sg.plan && sg.plan.s.length > 1 ? planAt(sg.plan, end ? sg.distance : 0).v : end ? sg.v1 : sg.v0);
+  const segStarts: number[] = [];
+  segments.reduce((a, sg) => { segStarts.push(a); return a + sg.distance; }, 0);
+  /**
+   * Held exactly, across steps in the set speeds (M3e3): the most the target may be here — braking (at aBrake) down to a
+   * step ahead within 200 m, speeding up (at aDrive) from a step behind in this segment — and the rate it follows.
+   */
+  const stepCap = (i: number, total: number, sIn: number): { v: number; a: number } => {
+    let v = Infinity, a = 0;
+    for (let k = i + 1; k < segments.length; k++) {
+      const d = segStarts[k]! - total;
+      if (d > 200) break;
+      const lo = setAt(segments[k]!, false);
+      if (!(lo < setAt(segments[k - 1]!, true) - 0.01)) continue;
+      const c = Math.sqrt(lo * lo + 2 * aBrake * Math.max(0, d));
+      if (c < v) { v = c; a = -aBrake; }
+    }
+    if (i > 0) {
+      const from = setAt(segments[i - 1]!, true);
+      if (setAt(segments[i]!, false) > from + 0.01) {
+        const c = Math.sqrt(from * from + 2 * aDrive * Math.max(0, sIn));
+        if (c < v) { v = c; a = aDrive; }
+      }
+    }
+    return { v, a };
+  };
   const pieces = map.pieces;
   const pieceOf = (S: number) => {
     let lo = 0, hi = pieces.length - 1;
@@ -158,8 +196,17 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
     };
   };
 
-  /** Each tire's grip along the road left after its side force, N. */
-  const leftOf = (t: WorldTire) => (t.capY > 1e-6 ? t.capX * Math.sqrt(Math.max(0, 1 - (t.fy / t.capY) ** 2)) : 0);
+  /**
+   * The side force each tire is counted on for (N): the bend's, now or 0.3 s ahead (m u² κ shared by the loads; set each
+   * command). M3e3: counting only the side force a tire gives now, a tire saturated by braking (which then gives little
+   * side force) showed grip left, so the driver kept braking at its limit into the turn and the rear let go.
+   */
+  const need: Record<CornerId, number> = { FL: 0, FR: 0, RL: 0, RR: 0 };
+  /** Each tire's grip along the road left after its side force (or the bend's, if more), N. */
+  const leftOf = (t: WorldTire, id: CornerId) => {
+    const fy = Math.max(Math.abs(t.fy), need[id]);
+    return t.capY > 1e-6 ? t.capX * Math.sqrt(Math.max(0, 1 - Math.min(1, fy / t.capY) ** 2)) : 0;
+  };
 
   /**
    * The most push (drive) or braking the car can put down now: per axle as it shares it (an open differential gives
@@ -171,7 +218,7 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
     const axle = (front: boolean) => {
       const ids = (front ? FRONTS : REARS).filter((id) => (which === 'drive' ? drives(id) : brakes(id)) && !cut.includes(id));
       if (!ids.length) return null;
-      const each = ids.map((id) => leftOf(T[id]));
+      const each = ids.map((id) => leftOf(T[id], id));
       const sum = each.reduce((a, b) => a + b, 0), least = Math.min(...each);
       if (ids.length < 2) return sum;
       if (which === 'brake') {
@@ -215,7 +262,7 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
       const own = which === 'drive'
         ? ids.every((id) => byId[id].drive === 'hub') || diff !== 'open' || !!p.brakeTC
         : ids.every((id) => byId[id].abs !== false) || diff === 'locked';
-      const lefts = ids.map((id) => leftOf(T[id]));
+      const lefts = ids.map((id) => leftOf(T[id], id));
       const sum = lefts.reduce((a, b) => a + b, 0);
       ids.forEach((id, k) => { out[id] = (out[id] ?? 0) + (own && sum > 1e-6 ? (part * lefts[k]!) / sum : part / ids.length); });
     }
@@ -264,9 +311,11 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
     const brake: Partial<Record<CornerId, number>> = {};
     let driveF: Partial<Record<CornerId, number>> = {};
     if (o.exact) {
-      // Hold exactly: a stiff speed control; the tires give what they can.
-      note.target = vSet;
-      const Ft = mass * (aSet + 8 * (vSet - u)) + gradeF + res;
+      // Hold exactly: a stiff speed control; the tires give what they can. (Eased across a step in the set speeds.)
+      const cap = stepCap(i, on.total, sIn);
+      const vX = Math.min(vSet, cap.v), aX = cap.v < vSet ? cap.a : aSet;
+      note.target = vX;
+      const Ft = mass * (aX + 8 * (vX - u)) + gradeF + res;
       note.force = Ft;
       if (Ft > 0 && canDrive) shareOut(Ft, 'drive', T, [], driveF);
       else if (Ft < 0 && canBrake) shareOut(-Ft, 'brake', T, [], brake);
@@ -298,6 +347,11 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
 
     // The driving styles.
     const kAhead = kappaAt(on.total + 0.3 * Math.max(u, 0));
+    // The side force of the bend under the car, shared by the loads (what the grip left is counted after; before a bend
+    // its braking curve counts on the braking: none is held back for the bend ahead).
+    const sumLoad = CORNER_IDS.reduce((a, id) => a + Math.max(0, T[id].load), 0);
+    const Fy = mass * Math.max(u, 0) ** 2 * Math.abs(kNow);
+    for (const id of CORNER_IDS) need[id] = sumLoad > 0 ? (Fy * Math.max(0, T[id].load)) / sumLoad : 0;
     const turnNow = Math.abs(kAhead) > 1 / 120 ? Math.sign(kAhead) : 0;
     if (sg.style === 'drift' && u > 5 && turnNow !== 0 && turnNow !== st.sty.turn) st.sty.hb = 0.5;
     st.sty.turn = turnNow;

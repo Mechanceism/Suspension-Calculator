@@ -12,7 +12,8 @@ import { planDuration, planSpeeds, SHAPE_LABEL, LAUNCH_SPEED, type PlanCar, type
 import { wheelHeights } from './road';
 import { frameClearance, groundPlane, railPlace } from '../vehicle/frame';
 import { steerForTurn, type SteerNeed } from './steer';
-import { rideOn, joinRide, type RideMeasures, type RideEnd } from './ride';
+import { rideOn, joinRide, type RideMeasures, type RideEnd, type RideOptions, type RideRun } from './ride';
+import { rideWorld } from './rideWorld';
 import { classifyState, fadeFindings, pedalFindings, worstSeverity, PROFILES, type CheckProfile, type Finding, type Severity } from './checks';
 import { brakeStep, padFactors, type AxleTemps } from '../vehicle/brakeThermal';
 import { pedalTravel } from '../vehicle/brakes';
@@ -115,7 +116,15 @@ export interface TestRunOptions {
    * (Not sent to the worker: the worker sets it to post the frames.)
    */
   onFrame?: (frame: PlaybackFrame, index: number) => void;
+  /**
+   * Round 11, M3e3: the model that drives the test over time — the 3D world model (`rideWorld`, the default) or the old
+   * road-frame model (`rideOn`; kept to compare with until M3f). A towing car always runs on the old model until M3f.
+   */
+  model?: 'world' | 'road';
 }
+
+/** The model a test is driven on over time (M3e3): the world model, except towing (the old model until M3f) or when asked for the old one. */
+export const rideModelOf = (p: VehicleProblem, model?: 'world' | 'road'): 'world' | 'road' => (p.trailer || model === 'road' ? 'road' : 'world');
 
 /** A segment's place on the ladder (TestRunOptions.plan.start): from a run's segment results. */
 export interface PlanStart { shape: PlanShape; target: number; capped?: boolean }
@@ -423,7 +432,9 @@ export function runTest(
   // until it passes or the ladder ends.
   const gripTarget = Math.min(1, Math.max(0.3, opts.plan?.gripTarget ?? 0.95));
   const rideOpts = { handling: !!opts.handling, driverSpeed: !!opts.handling && !!opts.driverSpeed, ...(opts.onFrame ? { onFrame: opts.onFrame } : {}) };
-  let planRide: ReturnType<typeof rideOn> | null = null;
+  const rideBy = rideModelOf(p, opts.model) === 'world' ? rideWorld : rideOn;
+  const ride1 = (segs: TestSegmentSpec[], o: RideOptions): RideRun => rideBy(p, asm, segs, o);
+  let planRide: RideRun | null = null;
   /**
    * Per segment: the way it is taken (rung of PLAN_SHAPES) and its grip target; once lowered, the lowest
    * target known to fail (`failAt`), and while trying halfway back up, the one known to pass (`passAt`).
@@ -544,7 +555,7 @@ export function runTest(
         // Driving on stops at the first segment that fails and can still climb (no use driving past it).
         const canClimb = (k: number) => !tries[k]!.done && (tries[k]!.passAt !== undefined || tries[k]!.target > 0.2 + 1e-9);
         const stopWhen = ladder ? (k: number, fs: Finding[]) => ((fails(fs) || steadyBad(k)) ? canClimb(k) : canRaise(k)) : undefined;
-        let run = rideOn(p, asm, segments, { ...rideOpts, ...(stopWhen ? { stopWhen } : {}) });
+        let run = ride1(segments, { ...rideOpts, ...(stopWhen ? { stopWhen } : {}) });
         const frameDt = run.frameDt;
         let valid = (run.last ?? n - 1) + 1; // segments whose ride results are up to date: [0, valid)
         for (let guard = 0; ladder && guard < 40 * n; guard++) {
@@ -557,7 +568,7 @@ export function runTest(
             // (A run that went off course or spun isn't driven on: the test didn't finish.)
             if (valid >= n || run.ended) break;
             const cp = run.checkpoints?.[valid];
-            run = cp ? joinRide(run, rideOn(p, asm, segments, { ...rideOpts, resume: cp, frameDt, stopWhen }), valid) : rideOn(p, asm, segments, { ...rideOpts, frameDt, stopWhen });
+            run = cp ? joinRide(run, ride1(segments, { ...rideOpts, resume: cp, frameDt, stopWhen }), valid) : ride1(segments, { ...rideOpts, frameDt, stopWhen });
             valid = (run.last ?? n - 1) + 1;
             continue;
           }
@@ -567,11 +578,11 @@ export function runTest(
           if (from < 0) continue; // the same speeds (the ladder moves on next time)
           from = Math.min(from, i);
           const cp = from > 0 ? run.checkpoints?.[from] : undefined;
-          const part = rideOn(p, asm, segments, { ...rideOpts, frameDt, stopAfter: i, ...(cp ? { resume: cp } : {}) });
+          const part = ride1(segments, { ...rideOpts, frameDt, stopAfter: i, ...(cp ? { resume: cp } : {}) });
           run = cp ? joinRide(run, part, from) : part;
           valid = i + 1;
         }
-        if (valid < n && !run.ended) run = rideOn(p, asm, segments, { ...rideOpts, frameDt }); // the ladder's guard ran out mid-way
+        if (valid < n && !run.ended) run = ride1(segments, { ...rideOpts, frameDt }); // the ladder's guard ran out mid-way
         planRide = run;
       }
     }
@@ -619,14 +630,14 @@ export function runTest(
     const lift = !opts.plan && opts.onFail === 'lift';
     const scale = segs.map((sr) => (lift && sr.lifted && sr.speedLimit && sr.speedLimit > 0 ? sr.speedLimit : 1));
     const driven = () => segments.map((sg, i) => (scale[i]! < 1 ? { ...sg, v0: sg.v0 * scale[i]!, v1: sg.v1 * scale[i]! } : sg));
-    let rr = planRide ?? rideOn(p, asm, driven(), rideOpts);
+    let rr = planRide ?? ride1(driven(), rideOpts);
     if (lift) {
       for (let k = 0; k < 6; k++) {
         const bad = rr.findings.map((fs) => fs.some((f) => f.severity === 'fail' && LIFT_HELPS.has(f.check)));
         let changed = false;
         bad.forEach((b, i) => { if (b && scale[i]! > 0.3) { scale[i] = scale[i]! * 0.88; changed = true; } });
         if (!changed) break;
-        rr = rideOn(p, asm, driven(), rideOpts);
+        rr = ride1(driven(), rideOpts);
       }
       scale.forEach((sc, i) => { if (sc < 1 && segs[i]) { segs[i]!.drivenScale = sc; segs[i]!.speedLimit = Math.min(segs[i]!.speedLimit ?? 1, sc); } });
     }

@@ -37,7 +37,8 @@ describe('the springs and dampers tuner', () => {
     const geoms = Object.fromEntries(Object.entries(p.designs).map(([r, d]) => [r, d!.geometry]));
     const t = { ...TEST_PRESETS.find((x) => x.label.startsWith('Autocross (simple)'))!.make(), id: 'a' };
     const specs = t.segments.map((s) => segmentSpec(s, t as never));
-    const opts = { onFail: 'report' as const, ride: true, handling: true, driverSpeed: driverSpeedOf(t as never) };
+    // On the old model (M3e3): there the ladder lowers the hairpin's push; on the world model this run needs no ladder.
+    const opts = { onFail: 'report' as const, ride: true, handling: true, driverSpeed: driverSpeedOf(t as never), model: 'road' as const };
     const po = planOption(t as never);
     const full = runTest(p, geoms, specs, { ...opts, ...po });
     // The ladder lowered some segment's push (the hairpin), else this check means nothing.

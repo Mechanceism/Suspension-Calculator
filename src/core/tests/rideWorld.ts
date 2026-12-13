@@ -14,7 +14,9 @@
  * (the user, 2026-12-12) the driving checks — off the line, sideslip, spin, full lock — aren't reported and the run
  * doesn't end off course. Without `driverSpeed` the set speeds are held exactly (the driver's stiff speed control).
  *
- * Not here yet (M3e3 / M3f): towing (the old model runs it), the steady bumps under single corners (`SegmentSpec.bumps`).
+ * A segment's held bumps (`SegmentSpec.bumps`: a block or a hole under single wheels, the whole segment) raise the road under
+ * those tires from the segment's start (M3e3, `car.hold`), as the old model's ground offsets. Towing isn't here yet: runTest
+ * runs a towing car on the old model until M3f.
  */
 import { vehicleInputOf, type VehicleProblem, type AssembledVehicle } from '../optimize/vehicle';
 import { CORNER_IDS, forceSetup, type CornerId, type CornerResult, type VehicleCorner } from '../vehicle/vehicle';
@@ -23,7 +25,7 @@ import { roadEffective, G, type RoadState } from './segments';
 import { classifyState, worstSeverity, PROFILES, laneShare, type Finding } from './checks';
 import { steerForTurn } from './steer';
 import { KINEMATIC_SPEED } from './handling';
-import { planDuration } from './plan';
+import { planDuration, planAt } from './plan';
 import { stateFacts, frameFacts, slipDifference, dimsOf, powertrainForce, type PlaybackFrame, type TestSegmentSpec } from './run';
 import { WheelSpin, wheelGroundSpeeds } from './wheelSpin';
 import { surfaceMap, roadZ, centerAt } from './surface';
@@ -126,6 +128,7 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
     checkpoints[i] = save(i);
     const T = durations[i]!;
     if (!(T > 0)) return;
+    car.hold(sg.bumps ?? {});
     const checks = sg.checks ?? PROFILES.default.checks;
     const offLimit = offCourseLimit(carWidth, laneShare(checks.pathError?.threshold));
     const spells = spellBook(INSTANT, gripTime);
@@ -133,7 +136,9 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
     const nSteps = Math.max(1, Math.ceil(T / dt));
     const h = T / nSteps;
     // The segment lasts until the front axle passes its end — however long that takes while the car keeps going; held at
-    // a crawl (0.5 m/s) for 5 s, or not there at a crawl's pace: stuck, the run ends there.
+    // a crawl (0.5 m/s) for 5 s, or not there at a crawl's pace: stuck, the run ends there. A segment that ends in a stop
+    // (set speed 0 at its end) is done once the car has stopped within 1 m of its end (its speed eases to 0 there).
+    const toStop = (sg.plan && sg.plan.s.length > 1 ? planAt(sg.plan, sg.distance).v : sg.v1) < 0.1;
     const maxSteps = Math.max(nSteps * 4, Math.ceil(sg.distance / 0.5 / h)) + Math.ceil(5 / h);
     let gone: { why: RideEnd['why']; text: string } | null = null;
     let crawl = 0, nextCheck = t0, tEnd = T, segEnd = false;
@@ -163,7 +168,7 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
       // (Only when the driver wants to go faster: not braking to a stop, not coasting, not the line-lock.)
       const wants = note.target > 1 && !sg.coast && note.tech !== 'll';
       crawl = uNow < 0.5 && wants ? crawl + h : 0;
-      segEnd = sNow >= sg.distance;
+      segEnd = sNow >= sg.distance || (toStop && sNow >= sg.distance - 1 && Math.abs(uNow) < 0.05);
       if (segEnd) tEnd = tt;
       else if (crawl > 5 || n === maxSteps || (wants && uNow < -0.5)) gone = { why: 'stuck', text: stuckText(crawl, sNow, sg.distance, uNow < -0.5) };
 
@@ -267,7 +272,8 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
           ? steerForTurn(asm.built, p.roots, p.steering, p.wheelbase, sg.path, sg.radius, Math.round(slipDifference(result) / 8.7e-4) * 8.7e-4) : null;
       rs.rack = steer?.rackUsed ?? 0;
       const hdf = handling ? { pathError: on.eY, sideslip: uNow >= KINEMATIC_SPEED ? beta : 0, atLock: ds.atLock, carWidth } : undefined;
-      const meant = note.tech === 'll' ? ['wheelspin', 'lockup', 'absActive'] : note.tech === 'hb' ? ['lockup', 'absActive'] : [];
+      // (The burnout's spinning rears are the rear axle at its grip on the world tires too: not a slide.)
+      const meant = note.tech === 'll' ? ['wheelspin', 'lockup', 'absActive', 'oversteer'] : note.tech === 'hb' ? ['lockup', 'absActive'] : [];
       // The frame's ground: the road under each point of the car's plan, as a height in the road frame (mm).
       const groundAt = (x: number, z: number) => {
         const W: V3 = [fr.O[0] + (fr.left[0] * x + fr.fwd[0] * z) / 1000, fr.O[1] + (fr.left[1] * x + fr.fwd[1] * z) / 1000, fr.O[2] + (fr.left[2] * x + fr.fwd[2] * z) / 1000];
@@ -281,9 +287,11 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
       for (const id of CORNER_IDS) travel[id] = result.corners[id].travel;
       const att = car.attitude(st);
       const path = centerAt(map, on.total);
+      // (Counted on as the course's heading is, not wrapped at half a turn: playback turns the car between frames.)
+      const heading = att.heading + 2 * Math.PI * Math.round((path.heading - att.heading) / (2 * Math.PI));
       frames.push({
         t, segment: i, s: sNow, speed: uNow, ay, ax, grade: w.grade, bank: w.bank, groundOffset: offsets,
-        pos: { x: fr.O[0], y: fr.O[1], z: fr.O[2] }, heading: att.heading,
+        pos: { x: fr.O[0], y: fr.O[1], z: fr.O[2] }, heading,
         rack: steer?.rackUsed ?? ds.rack, severity: worstSeverity(fnd),
         ...(handling ? { handling: { pathError: on.eY, sideslip: beta, yawRate, steer: ds.delta * DEG, atLock: ds.atLock, path: { x: path.x, y: path.y } } } : {}),
         utilization: Object.fromEntries(CORNER_IDS.map((id) => { const u = result.grip?.corners[id].utilization ?? NaN; return [id, loads[id] > 25 && u < 100 ? u : NaN]; })) as Record<CornerId, number>,

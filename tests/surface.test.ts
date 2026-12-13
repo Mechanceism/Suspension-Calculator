@@ -55,7 +55,7 @@ describe('the road in the world (round 11, M3a)', () => {
     }
   });
 
-  it('has no steps across the joins: a change of bank eases over up to 4 m', () => {
+  it('has no steps across the joins: a change of bank eases in, 1 m along per cm 1 m out (at least 4 m)', () => {
     const m = surfaceMap(mixed);
     // 1 m left of the centerline, the whole course in 2 cm steps: the height changes smoothly.
     let prev: number | null = null, worst = 0, hint = 0;
@@ -67,9 +67,26 @@ describe('the road in the world (round 11, M3a)', () => {
       if (prev !== null) worst = Math.max(worst, Math.abs(r.z - prev));
       prev = r.z;
     }
-    // The steepest: the 6° grade (2.1 mm per 2 cm) plus the 8° bank coming in over 4 m (0.7 mm) — a step of the
+    // The steepest: the 6° grade (2.1 mm per 2 cm) plus the 8° bank coming in over 14 m (0.2 mm) — a step of the
     // bank at the join would be 140 mm at 1 m out.
     expect(worst).toBeLessThan(0.003);
+  });
+
+  it('eases a big change of bank over its runoff: 0 → 24° over 44.5 m (1 m along per cm 1 m out), at most half of a short segment', () => {
+    const bankAtD = (m: ReturnType<typeof surfaceMap>, d: number) => { const c = centerAt(m, d); return locate(m, c.x, c.y).bank; };
+    const m = surfaceMap([seg({ distance: 100 }), seg({ distance: 100, bank: 24 * deg })]);
+    const L = Math.tan(24 * deg) / 0.01;
+    expect(bankAtD(m, 100)).toBeCloseTo(12 * deg, 6);
+    expect(bankAtD(m, 100 - L / 2 + 0.5)).toBeCloseTo((24 * deg * 0.5) / L, 6);
+    expect(bankAtD(m, 100 - L / 2 - 0.5)).toBe(0);
+    expect(bankAtD(m, 100 + L / 2 + 0.5)).toBeCloseTo(24 * deg, 9);
+    // A 20 m segment between: the ease takes at most its half on each side.
+    const s = surfaceMap([seg({ distance: 100 }), seg({ distance: 20, bank: 24 * deg }), seg({ distance: 100 })]);
+    expect(bankAtD(s, 110)).toBeCloseTo(24 * deg, 9);
+    expect(bankAtD(s, 100)).toBeCloseTo(12 * deg, 6);
+    // A small change still over the 4 m least: 0 → 1° (1.7 m by its runoff).
+    const t = surfaceMap([seg({ distance: 50 }), seg({ distance: 50, bank: 1 * deg })]);
+    expect(bankAtD(t, 51)).toBeCloseTo(0.75 * deg, 6);
   });
 
   it('goes straight on before the start and past the end', () => {

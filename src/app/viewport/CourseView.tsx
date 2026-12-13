@@ -18,6 +18,7 @@ import type { VehicleModel } from '../useVehicle';
 import { VehicleScene, GhostScene, GripKey } from './VehicleView';
 import { COLORS } from './Scene';
 import { usePlayback, shownHeave, shownPitch } from '../panels/Playback';
+import { roadAngles } from './worldPose';
 import { Line } from './primitives';
 import { between, ease, lastCamera, placeFor, recallView, rememberView, sweepStep, viewHeight } from './cameraMemory';
 import { FadeRoot, fadeIn, isLeaving } from './viewFade';
@@ -74,13 +75,19 @@ export function poseAt(points: CoursePoint[], segStart: number[], frames: Playba
   // Its pitch the same way: the world's (the body's on the road's grade) between frames, the car turned so that the
   // pitch drawn comes to it (round 6: rolling down a slope the frames go between the road's frame — pitch along the
   // slope — and the air's — the world's; between two, the road's grade and one frame's pitch put the mower in the hill).
-  const wa = shownPitch(fa) - fa.grade, wb = shownPitch(fb) - fb.grade;
-  const road = L(a.grade, b.grade), heading = L(a.heading, b.heading), bank = L(a.bank, b.bank);
+  // Round 11, M3e3: a run on the world model places the car from the world pose — in the road frame under the car as the
+  // run had it (the body's orientation with its ride pose taken off: worldPose.ts), at the body origin's foot on the
+  // road; between frames turned along (slerp). The pose drawn in it then puts the body where the world model has it.
+  const wr = onCenter ? null : roadAngles(fa, fb, u, L(a.heading, b.heading));
+  const fr = wr ?? { heading: L(a.heading, b.heading), grade: L(a.grade, b.grade), bank: L(a.bank, b.bank) };
+  const wa = shownPitch(fa) - (wr ? fr.grade : fa.grade), wb = shownPitch(fb) - (wr ? fr.grade : fb.grade);
+  const road = fr.grade, heading = fr.heading, bank = fr.bank;
   const grade = onCenter ? road : (drawn?.pitch ?? shownPitch(fa)) - L(wa, wb);
   // The heave is along the road's up (as the frames have it); the body is drawn at its own heave along the car's.
   const up = (g: number, h: number) => new THREE.Vector3(0, h, 0).applyEuler(new THREE.Euler(-g, heading, -bank, 'YXZ'));
   const offset = onCenter ? new THREE.Vector3() : up(road, heave).sub(up(grade, drawn?.heave ?? ha));
-  return { pos: toScene(L(a.x, b.x), L(a.y, b.y), L(a.z, b.z)), heading, grade, bank, heave, offset, world: onCenter ? -road : L(wa, wb) };
+  const at = wr ? toScene(L(fa.pos.x, fb.pos.x), L(fa.pos.y, fb.pos.y), L(fa.pos.z, fb.pos.z)) : toScene(L(a.x, b.x), L(a.y, b.y), L(a.z, b.z));
+  return { pos: at, heading, grade, bank, heave, offset, world: onCenter ? -road : L(wa, wb) };
 }
 
 /** The heave (mm) and pitch (rad) of the body on screen. */

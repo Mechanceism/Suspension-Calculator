@@ -13,6 +13,11 @@ rest on a source and which are judgment. The values themselves are in `src/core/
   front roll-stiffness share and the anti-geometry.
 - **Judgment:** toe, camber gain and ride height, and the off-road, drag and towing columns for most rows.
 
+**Estimates are kept, marked ≈** (round 11, M1). A ballpark is better than no reference, so the judged ranges stay,
+and the app marks each one with ≈ (a hatched band; ≈ in its hover line, before its *within* dot and in the range
+editor). Which defaults count as sourced is `SOURCED` in `src/core/vehicle/character.ts`, following the *Used for*
+column below; a range you edit is yours and loses its ≈.
+
 **The ranges are a guide, not a target.** The optimizer doesn't aim for them. It moves the free coordinates for its goals
 and the tests, within its *Limits*, so an optimized car can sit outside a kind's ranges and still be a good car of
 that kind.
@@ -55,3 +60,49 @@ search-result excerpts, not from the documents themselves.
 - Drift: front camber −5.5 to −2.5°, rear −1.5 to +0.5°, caster 6–12°, rear ride frequency to 3 Hz.
 - Edited ranges: only your edits are kept in this browser now. Before, one edit saved the whole table and froze every
   default. A saved round-5 table is carried over with only the ranges that differ from round 5's defaults.
+
+## Breaking (round 11, M4a and M4b)
+
+Not a setup range, but the same question: where the pass rule **Part overloaded**'s defaults come from (a corner's
+force at its tire as a multiple of its static load: breaks at 4.5×, warns at 3×).
+
+| Value | Source | What it says | Used for |
+|---|---|---|---|
+| 3× vertical | The OEM "1-2-3" load cases, as described in an [Altair community post](https://community.altair.com/discussion/36442) (not a primary OEM document) | "Longitudinal force of 2G acting upon the tire contact patch to simulate a braking scenario. The vertical force of 3G acting upon the wheel patch to replicate an extreme bump scenario"; 1 G lateral for cornering | *Warn at* 3× |
+| Safety factor ≈ 1.5 | Judgment, with one design report: a Lawrence Technological University Formula SAE paper (via [Scribd](https://es.scribd.com/document/181902410/fsae-design-suspension-components-pdf), not read in full) reports a minimum control-arm safety factor of 1.7 under combined braking (1.4 g) and cornering (1.3 g); a [NAU Formula SAE report](https://ceias.nau.edu/capstone/projects/ME/2025/F24toSp25_Formula25/documents/FSAE_SuspensionReport1.docx) sized its rocker for 2.5 g braking and a 2 g bump, "higher than our car will likely experience" | 3 × 1.5 = 4.5× | *Breaks at* 4.5× |
+
+Both are estimates for a whole corner. Since M4b each part is rated against the same cases at the design position:
+3 g up, 2 g braking with 1 g up, 1 g cornering (each way) with 1 g up — the 1 g up on the braking and cornering cases
+is judgment (the corner's own weight on it while braking or cornering) — × the safety factor; the part furthest past
+its own rating is named. The rule is a Warning by default for that reason, and its limits are editable.
+
+## Driver injury (round 11, M4c)
+
+Where the pass rule **Driver injury**'s model and limits come from: Somers, Gohmert and Brinkley, *Application of the
+Brinkley Dynamic Response Criterion to Spacecraft Transient Dynamic Events*, NASA/TM-2013-217380-REV1 (2017),
+[NTRS 20170005913](https://ntrs.nasa.gov/citations/20170005913): its Equations 2–4 and Tables 7–9. NASA's lunar
+transient acceleration white paper ([NTRS 20205003915](https://ntrs.nasa.gov/citations/20205003915)) uses the same.
+
+| Axis | Direction (the TM's) | ωn (rad/s) | ζ | Low (≈ 0.5 %) | Medium (≈ 5 %) | High (≈ 50 %) |
+|---|---|---|---|---|---|---|
+| x | eyeballs in: pushed back into the seat | 62.8 | 0.2 | 35 | 40 | 46 |
+| x | eyeballs out: forward into the belts | 56.0 | 0.04 | −28 | −35 | −46 |
+| y | eyeballs left or right: sideways | 58.0 | 0.07 | ±15 | ±20 | ±30 |
+| z | eyeballs down: into the seat | 52.9 | 0.224 | 15.2 | 18.0 | 22.8 |
+| z | eyeballs up: out of the seat | 47.1 | 0.24 | −13.4 | −16.5 | −20.4 |
+
+Table 7's risks are approximate ("Because statistical uncertainty remains for many of the BDRC axes, the probability of
+injury is provided as a relative scale"). The +z axis (the Dynamic Response Index) is the best validated: its risk
+comes from operational USAF ejection seats' thoracolumbar spinal injuries. The other axes' limits rest on fewer, smaller
+studies of young volunteers. The rule fails past the medium limits (about 5 % risk) and warns past the low ones (about
+0.5 %); its two thresholds scale them.
+
+One choice is made here, not in the TM: the seat's acceleration is its felt one (what an accelerometer on the seat
+reads, its acceleration less gravity), so the driver at rest carries 1 g. The TM uses "the measured acceleration, per
+axis, of the seat at the critical point". The seat's place is an input, at the CG by default.
+
+## Drop height (round 11, M4d)
+
+The drop height (Vehicle results → Body) adds no values of its own: each drop is judged by the Default pass rules,
+so by the *Part overloaded* and *Driver injury* values above (4.5× per corner and per part, the 5 % limits). The
+search's steps (from 10 cm, to 3 m at most, to 1 cm) are choices of resolution, not sourced values.

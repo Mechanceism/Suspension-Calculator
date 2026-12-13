@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { lostAcceleration, LOST_SPEED_FAIL } from '../src/core/tests/ride';
+import { lostAcceleration, LOST_SPEED_FAIL, spellBook, instantChecks } from '../src/core/tests/ride';
 import { PROFILES } from '../src/core/tests/checks';
 import { runTest } from '../src/core';
 import type { AppState } from '../src/app/store';
@@ -31,20 +31,42 @@ describe('over the limit: judged by what it costs', () => {
     expect(PROFILES.default.checks.pathError.severity).toBe('fail');
   });
 
-  it('a brief overload at turn-in is noted and the driver keeps the full push (default car, Autocross (simple), grip only)', () => {
+  it('a brief overload is noted (a Warning), one that costs speed fails', () => {
+    const under = { check: 'understeer' as const, severity: 'fail' as const, text: 'Understeer: FL, FR past their grip' };
+    const judge = (lostAcc: number, steps: number) => {
+      const book = spellBook(instantChecks(true), 0.1);
+      for (let k = 0; k < 40; k++) book.see(k >= 10 && k < 10 + steps ? [under] : [], k * 0.02, k >= 10 && k < 10 + steps ? lostAcc : 0, 0.02);
+      const out: { check: string; severity: string; text: string }[] = [];
+      book.report(out as never, true);
+      return out;
+    };
+    // 0.2 s at 0.3 m/s² lost: 0.06 m/s, under the 1 km/h that fails.
+    const brief = judge(0.3, 10);
+    expect(brief.length).toBe(1);
+    expect(brief[0]!.severity).toBe('warn');
+    expect(brief[0]!.text).toBe('Understeer: FL, FR past their grip (at 0.2 s): brief, costs ≈ 0.2 km/h of speed (like a tire squeal: noted)');
+    // 0.5 s at 1 m/s²: 0.5 m/s (1.8 km/h) lost, a Fail.
+    const costly = judge(1, 25);
+    expect(costly[0]!.severity).toBe('fail');
+    expect(costly[0]!.text).toMatch(/costs ≈ 1\.8 km\/h of speed$/);
+    // Shorter than the grip time (0.1 s): not counted at all.
+    expect(judge(5, 4)).toEqual([]);
+  });
+
+  it('the default car on Autocross (simple), grip only: passes, the driver keeps the full push', () => {
     const p = buildVehicleProblem(defaultDesign() as unknown as AppState).problem;
     const geoms = Object.fromEntries(Object.entries(p.designs).map(([r, d]) => [r, d!.geometry]));
     const t0 = TEST_PRESETS.find((x) => x.label.startsWith('Autocross (simple)'))!.make();
     // A 250 % lane: this car leaves the default 200 % one by 1 cm at the hairpin exit (the lane isn't what's tested here).
     const t = { ...t0, id: 'x', checks: { ...t0.checks, pathError: { ...t0.checks.pathError, threshold: 250 } } };
     const specs = t.segments.map((s) => segmentSpec(s, t));
-    // As the app drives it (the pedal driver with planned speeds).
+    // As the app drives it (the pedal driver with planned speeds). (M3f2: on the old road-frame model this run had a brief
+    // overload at turn-in, noted; the world car has none, only grip use over 90 %. The rule is checked above.)
     const run = runTest(p, geoms, specs, { onFail: 'report', speedLimits: true, ride: true, handling: true, driverSpeed: true, ...planOption(t) });
     const capped = runTest(p, geoms, specs, { onFail: 'report', speedLimits: true, ride: true, handling: true, ...planOption({ ...t, speedMode: 'max' }) });
     expect(run.passed).toBe(true);
-    const squeals = run.segments.flatMap((s) => s.findings).filter((f) => f.check === 'understeer');
-    expect(squeals.length).toBeGreaterThan(0);
-    for (const f of squeals) { expect(f.severity).toBe('warn'); expect(f.text).toMatch(/noted/); }
+    const over = run.segments.flatMap((s) => s.findings).filter((f) => ['understeer', 'oversteer', 'wheelspin', 'lockup'].includes(f.check));
+    for (const f of over) { expect(f.severity).toBe('warn'); expect(f.text).toMatch(/noted/); }
     expect(run.segments.flatMap((s) => s.findings).some((f) => f.check === 'gripTarget')).toBe(false);
     expect(run.time!).toBeLessThan(capped.time! - 0.3);
   }, 240000);

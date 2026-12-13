@@ -3,7 +3,8 @@
  * make (straights and arcs, the same exact arcs as the playback frames and the track map), its height from
  * the grades, its bank, and the road under it (rough surface, bumps / potholes) across its width.
  */
-import { heightAlong, gradeAlong, horizAlong, type SegmentSpec } from './segments';
+import { heightAlong, gradeAlong, type SegmentSpec } from './segments';
+import { surfaceMap, centerOn } from './surface';
 import { roadHeight } from './road';
 import type { PlaybackFrame } from './run';
 
@@ -26,32 +27,26 @@ export interface CoursePoint {
  * Centerline samples: about every `step` m (finer on arcs, and on rough or bumpy segments so their shape
  * shows), plus each segment's ends.
  */
-export function course(segs: Pick<SegmentSpec, 'distance' | 'path' | 'radius' | 'grade' | 'bank' | 'road'>[], step = 1): CoursePoint[] {
+export function course(segs: Pick<SegmentSpec, 'distance' | 'path' | 'radius' | 'grade' | 'gradeEnd' | 'bank' | 'road'>[], step = 1): CoursePoint[] {
   const out: CoursePoint[] = [];
-  let x = 0, y = 0, z = 0, heading = 0, total = 0;
+  // The centerline as the ride drives it (round 11, M3a: surface.ts — a turn's angle by its road distance, over the
+  // ground at cos(grade) of it, exact also where an arc changes grade).
+  const m = surfaceMap(segs);
+  let z = 0, total = 0;
   segs.forEach((sg, i) => {
     const d = Math.max(0, sg.distance);
-    const curv = sg.path === 'straight' ? 0 : (sg.path === 'left' ? 1 : -1) / Math.max(sg.radius, 0.1);
+    const curv = sg.path === 'straight' ? 0 : 1 / Math.max(sg.radius, 0.1);
     const bumpy = !!(sg.road?.rough || sg.road?.features?.length);
     let h = Math.min(step, bumpy ? 0.25 : step);
-    if (curv) h = Math.min(h, (5 * Math.PI) / 180 / Math.abs(curv));
+    if (curv) h = Math.min(h, (5 * Math.PI) / 180 / curv);
     const n = Math.max(1, Math.ceil(d / Math.max(h, 1e-6)));
-    const x0 = x, y0 = y, z0 = z, h0 = heading;
+    const z0 = z;
     for (let k = 0; k <= n; k++) {
       if (k === 0 && i > 0) continue; // the previous segment's end
       const sAlong = (d * k) / n;
-      heading = h0 + curv * sAlong;
-      // Over the ground: the road's horizontal distance (a slope covers less ground than its length).
-      const hd = horizAlong(sg, sAlong), c = sAlong > 1e-9 ? hd / sAlong : Math.cos(sg.grade);
-      if (curv) {
-        x = x0 + (c * (Math.sin(heading) - Math.sin(h0))) / curv;
-        y = y0 - (c * (Math.cos(heading) - Math.cos(h0))) / curv;
-      } else {
-        x = x0 + hd * Math.cos(h0);
-        y = y0 + hd * Math.sin(h0);
-      }
+      const c = centerOn(m, i, sAlong);
       z = z0 + heightAlong(sg, sAlong);
-      out.push({ segment: i, s: sAlong, total: total + sAlong, x, y, z, heading, bank: sg.bank, grade: gradeAlong(sg, sAlong) });
+      out.push({ segment: i, s: sAlong, total: total + sAlong, x: c.x, y: c.y, z, heading: c.heading, bank: sg.bank, grade: gradeAlong(sg, sAlong) });
     }
     total += d;
   });

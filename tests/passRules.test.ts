@@ -47,10 +47,11 @@ describe('ignoring a pass rule', () => {
     const geoms = Object.fromEntries(Object.entries(p.designs).map(([r, d]) => [r, d!.geometry]));
     const t = { ...TEST_PRESETS.find((x) => x.label.startsWith('Pothole'))!.make(), id: 't' } as TestDesign;
     const run = (test: TestDesign) => runTest(p, geoms, test.segments.map((s) => segmentSpec(s, test)), { onFail: 'report', ride: true, handling: true });
+    // (Wheel lift: on the world model this run isn't near the limit, M3e3.)
     const before = run(t).segments.flatMap((s) => s.findings);
-    expect(before.some((f) => f.check === 'nearLimit')).toBe(true);
-    const after = run({ ...t, checks: ignoring(t.checks, 'nearLimit') }).segments.flatMap((s) => s.findings);
-    expect(after.some((f) => f.check === 'nearLimit')).toBe(false);
+    expect(before.some((f) => f.check === 'wheelLift')).toBe(true);
+    const after = run({ ...t, checks: ignoring(t.checks, 'wheelLift') }).segments.flatMap((s) => s.findings);
+    expect(after.some((f) => f.check === 'wheelLift')).toBe(false);
   }, 120000);
 
   it('is saved with the project, and the rules key changes with it', () => {

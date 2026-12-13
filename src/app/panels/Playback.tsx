@@ -71,6 +71,10 @@ export const frameAt = (frames: PlaybackFrame[], t: number) => {
 type RideView = { pose: NonNullable<PlaybackFrame['ride']>['pose']; travel: NonNullable<PlaybackFrame['ride']>['travel'] };
 /** Per motion factor, each frame's pose object (kept so the 3D view can reuse what it built for that frame). */
 const rideViews = new Map<number, WeakMap<PlaybackFrame, RideView>>();
+/** A pose drawn × the motion factor → the frame's own pose (the 3D car's pose object is the one rideViewOf made). */
+const truePoses = new WeakMap<object, RideView['pose']>();
+/** The pose the run had for a pose drawn (itself when drawn as it is). */
+export const truePoseOf = (drawn: RideView['pose']): RideView['pose'] => truePoses.get(drawn) ?? drawn;
 
 /**
  * A frame's body pose and wheel travels for the display: × the motion factor about the run's first frame
@@ -89,6 +93,7 @@ export function rideViewOf(f: PlaybackFrame): RideView | undefined {
       pose: { heave: shownHeave(f), roll: x(f.ride.pose.roll, r0.pose.roll), pitch: shownPitch(f) },
       travel: Object.fromEntries(Object.entries(f.ride.travel).map(([id, v]) => [id, x(v, r0.travel[id as keyof typeof r0.travel])])) as RideView['travel'],
     };
+    if (rv.pose !== f.ride.pose) truePoses.set(rv.pose, f.ride.pose);
     m.set(f, rv);
   }
   return rv;

@@ -1,0 +1,411 @@
+/**
+ * Round 11, M3d: the driver in the world frame.
+ *
+ * The world model (world.ts) moves the car in 3D on the course; this is who drives it. Each step the driver finds the
+ * car on the course with the surface lookup — the front axle's distance along it (how far it has come: the segment's
+ * progress), the CG's offset from the line and its heading off the line's — and from those, as the handling model's
+ * driver does:
+ *  - steers: a look-ahead point D = max(5, 0.7 u) m along where the car is going, back onto the line's offset there
+ *    (pathOffset over the course's curvature), the learned understeer on top, through the hands' lag, rate limit and
+ *    full lock (steerStep), to each wheel by the steering kinematics (the steer table);
+ *  - works the pedals (the pedal driver as in the old model, rideOn, on the car's own speed now, not a speed state of its own): the
+ *    target speed is the segment's plan (or its v0 → v1 profile), lowered so the tires can corner a bend up to 40 m
+ *    ahead; the push asked is the target's acceleration plus 1.5 / s × the speed error, plus the grade and the
+ *    resistances; lifting when running wide; within what is left of the tires' grip after their side force (per axle
+ *    as the differentials and brakes share it) and the powertrain; the driving styles (drift: the handbrake into the
+ *    turns; rally: left-foot braking into turns and crests; drag: the line-lock at the launch);
+ *  - or, with the set speeds held exactly, a stiff speed control (8 / s on the speed error, no grip estimate: the tires
+ *    themselves give what they can). Where the set speed steps between segments (M3e3: the old model's speed jumped
+ *    there; a car can't), the target eases across the step: braking at the driver's braking rate before a step down
+ *    so the next segment starts at its set speed, speeding up from a step up at what the driven wheels can push, never
+ *    above either segment's set speed.
+ * The push is shared out to the wheels by the drive split / brake bias, within an axle as its differential or brakes
+ * would (open: equal; limited-slip, locked, hub motors, brake traction control, ABS: by each wheel's grip left).
+ */
+import { CORNER_IDS, type CornerId, type VehicleCorner } from '../vehicle/vehicle';
+import type { AssembledVehicle, VehicleProblem } from '../optimize/vehicle';
+import { G, gradeAlong, type SegmentSpec } from './segments';
+import { planAt } from './plan';
+import { locate, type SurfaceMap, type CourseWhere } from './surface';
+import { steerTable, wheelAngles, pathOffset, steerStep, rackFor, effAt, KINEMATIC_SPEED, type SteerTable, type DriverSpec } from './handling';
+import { powertrainForce } from './run';
+import type { WorldCar, WorldState, WorldDrive, WorldEval, WorldTire } from './world';
+
+/** What the driver reads off a segment: its distance, speeds and plan, coasting and style. */
+export type DriverSegment = Pick<SegmentSpec, 'distance' | 'v0' | 'v1' | 'plan' | 'coast' | 'style'>;
+
+export interface WorldDriverOptions extends DriverSpec {
+  /** Hold exactly: the set speeds by a stiff speed control (no grip estimate, no driving style). */
+  exact?: boolean;
+  /** Understeer to start from, rad per g (default 0; learned as it drives). */
+  K0?: number;
+  /** The resistances the model applies at a speed (drag, rolling), N: the driver expects them (default none). */
+  resist?: (u: number) => number;
+  /** The powertrain's most push at a speed, N (default: the car's, from its powertrain; null: only the tires limit it). */
+  power?: ((u: number) => number) | null;
+}
+
+/** Where the car is on the course. */
+export interface CarOnCourse {
+  /** The front axle (the body origin) over the course: its segment, distance along it and from the start, m. */
+  segment: number;
+  s: number;
+  total: number;
+  /** The CG: off the line (m, + left), heading off the line's (rad, + left), its speed forward and to the left (m/s, horizontal). */
+  eY: number;
+  ePsi: number;
+  u: number;
+  v: number;
+  /** The course under the CG. */
+  where: CourseWhere;
+}
+
+/** What the driver did this step (for the run's notes and checks). */
+export interface DriverNote {
+  /** The target speed and the set one (before the bends ahead lowered it), m/s. */
+  target: number;
+  set: number;
+  /** The push asked along the road (+ drive, − brake), N, and whether the tires / pedals held it back. */
+  force: number;
+  held: boolean;
+  /** Lifted / braked for running wide; slowed for a bend ahead. */
+  lifted: boolean;
+  slowed: boolean;
+  /** Driving and braking at once: handbrake, left-foot braking, line-lock. */
+  tech: 'hb' | 'lfb' | 'll' | null;
+}
+
+export interface WorldDriverState {
+  /** The hands: effective steer angle (rad), rack (mm), the command and the rack it needs, at full lock. */
+  delta: number;
+  rack: number;
+  cmd: number;
+  atLock: boolean;
+  want: number;
+  /** Learned understeer, rad per g. */
+  K: number;
+  /** The lookups' segment hints (front axle, CG). */
+  hint: number;
+  hintCg: number;
+  /** The driving style's state: handbrake time left and the turn it was pulled for, line-lock time left and done. */
+  sty: { hb: number; turn: number; ll: number; llDone: boolean };
+  /** Not steered yet: the first command is taken at once (the car starts on its line). */
+  fresh: boolean;
+}
+
+export interface WorldDriver {
+  st: WorldDriverState;
+  table: SteerTable;
+  /** The car on the course now. */
+  locate(s: WorldState): CarOnCourse;
+  /** What the wheels are asked for the next h seconds, from the car now and its tires at the last step (null: evaluated here). */
+  command(s: WorldState, last: WorldEval | null, h: number): { drive: WorldDrive; on: CarOnCourse; note: DriverNote };
+}
+
+const wrap = (a: number) => a - 2 * Math.PI * Math.round(a / (2 * Math.PI));
+const REARS: CornerId[] = ['RL', 'RR'];
+const FRONTS: CornerId[] = ['FL', 'FR'];
+
+export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehicle, map: SurfaceMap, segments: DriverSegment[], o: WorldDriverOptions = {}): WorldDriver {
+  const table = steerTable(p, asm);
+  const L = Math.max(p.wheelbase, 1) / 1000;
+  const mass = car.totalMass;
+  // M3f, towing: the mass the car pulls (with the trailer's), and the share of the braking the trailer's brakes take (their
+  // share of its own: an electric brake controller set to match).
+  const tm = car.trailer?.mass ?? 0;
+  const pulled = mass + tm;
+  const tShare = car.trailer ? (car.trailer.brakeShare * tm) / pulled : 0;
+  const byId = Object.fromEntries(car.corners.map((c) => [c.id, c])) as Record<CornerId, VehicleCorner>;
+  const drives = (id: CornerId) => (byId[id].drive ?? 'none') !== 'none';
+  const brakes = (id: CornerId) => (byId[id].brake ?? 'none') !== 'none';
+  const canDrive = CORNER_IDS.some(drives), canBrake = CORNER_IDS.some(brakes);
+  const power = o.power === undefined ? powertrainForce(p, asm) : o.power;
+  const resist = o.resist ?? (() => 0);
+  const grip = car.steady.grip;
+  const muEst = grip ? CORNER_IDS.reduce((a, id) => a + grip.corners[id].capacity, 0) / (mass * G) : 1;
+  /**
+   * The braking the driver counts on for a bend ahead: 0.8 of the most the brakes can give at the grip, as the brake bias
+   * shares it out with the load moving forward (each axle's share of μ g within μ × its load: β a ≤ μ (W_f + a h / L),
+   * (1 − β) a ≤ μ (W_r − a h / L), loads as shares of the weight) — a car biased away from its grip brakes less than μ g.
+   */
+  const aBrake = (() => {
+    const Wf = (car.staticLoad.FL + car.staticLoad.FR) / Math.max(CORNER_IDS.reduce((a, id) => a + car.staticLoad[id], 0), 1e-6);
+    const hl = Math.max(0, p.cg.height) / Math.max(p.wheelbase, 1);
+    const b = Math.min(0.999, Math.max(0.001, p.brakeBias));
+    const fronts = FRONTS.some(brakes), rears = REARS.some(brakes);
+    const lim = [fronts ? (b - muEst * hl > 1e-6 ? (muEst * Wf) / (b - muEst * hl) : Infinity) : Infinity,
+      rears ? (muEst * (1 - Wf)) / (1 - b + muEst * hl) : Infinity];
+    const a = fronts && rears ? Math.min(muEst, ...lim) : fronts ? (muEst * Wf) / (1 - muEst * hl) : rears ? (muEst * (1 - Wf)) / (1 + muEst * hl) : 0;
+    return (0.8 * Math.max(0.05, Math.min(muEst, a)) * G * mass) / (pulled - tShare * pulled);
+  })();
+  /** Held exactly, speeding up across a step (M3e3): 0.8 of the most the driven wheels can push at the grip (the rears μ (W_r + a h / L), the fronts μ (W_f − a h / L)). */
+  const aDrive = (() => {
+    const Wf = (car.staticLoad.FL + car.staticLoad.FR) / Math.max(CORNER_IDS.reduce((a, id) => a + car.staticLoad[id], 0), 1e-6);
+    const hl = Math.max(0, p.cg.height) / Math.max(p.wheelbase, 1);
+    const fronts = FRONTS.some(drives), rears = REARS.some(drives);
+    const a = fronts && rears ? muEst : rears ? (muEst * (1 - Wf)) / Math.max(1 - muEst * hl, 0.2) : fronts ? (muEst * Wf) / (1 + muEst * hl) : 0;
+    return (0.8 * Math.max(0.05, Math.min(muEst, a)) * G * mass) / pulled;
+  })();
+  // The set speeds at each segment's start and end (its plan, or v0 / v1), where each starts along the course.
+  const setAt = (sg: (typeof segments)[number], end: boolean) => (sg.plan && sg.plan.s.length > 1 ? planAt(sg.plan, end ? sg.distance : 0).v : end ? sg.v1 : sg.v0);
+  const segStarts: number[] = [];
+  segments.reduce((a, sg) => { segStarts.push(a); return a + sg.distance; }, 0);
+  /**
+   * Held exactly, across steps in the set speeds (M3e3): the most the target may be here — braking (at aBrake) down to a
+   * step ahead within 200 m, speeding up (at aDrive) from a step behind in this segment — and the rate it follows.
+   */
+  const stepCap = (i: number, total: number, sIn: number): { v: number; a: number } => {
+    let v = Infinity, a = 0;
+    for (let k = i + 1; k < segments.length; k++) {
+      const d = segStarts[k]! - total;
+      if (d > 200) break;
+      const lo = setAt(segments[k]!, false);
+      if (!(lo < setAt(segments[k - 1]!, true) - 0.01)) continue;
+      const c = Math.sqrt(lo * lo + 2 * aBrake * Math.max(0, d));
+      if (c < v) { v = c; a = -aBrake; }
+    }
+    if (i > 0) {
+      const from = setAt(segments[i - 1]!, true);
+      if (setAt(segments[i]!, false) > from + 0.01) {
+        const c = Math.sqrt(from * from + 2 * aDrive * Math.max(0, sIn));
+        if (c < v) { v = c; a = aDrive; }
+      }
+    }
+    return { v, a };
+  };
+  const pieces = map.pieces;
+  const pieceOf = (S: number) => {
+    let lo = 0, hi = pieces.length - 1;
+    if (hi < 0) return -1;
+    while (hi > lo) { const m = (lo + hi + 1) >> 1; if (pieces[m]!.total0 <= S) lo = m; else hi = m - 1; }
+    return lo;
+  };
+  /** The course's curvature (1/m, + left) and grade (rad) at a distance from its start (before it, the first's; past it, the last's). */
+  const kappaAt = (S: number) => { const k = pieceOf(S); return k < 0 ? 0 : pieces[k]!.c; };
+  const slopeAt = (S: number) => { const k = pieceOf(S); return k < 0 ? 0 : gradeAlong(pieces[k]!.sg, S - pieces[k]!.total0); };
+
+  const st: WorldDriverState = { delta: 0, rack: 0, cmd: 0, atLock: false, want: 0, K: o.K0 ?? 0, hint: 0, hintCg: 0, sty: { hb: 0, turn: 0, ll: 0, llDone: false }, fresh: true };
+
+  const onCourse = (s: WorldState): CarOnCourse => {
+    const front = locate(map, s.p[0], s.p[1], st.hint);
+    st.hint = front.segment;
+    const cm = car.centerOfMass(s);
+    const w = locate(map, cm.p[0], cm.p[1], st.hintCg);
+    st.hintCg = w.segment;
+    const hd = car.attitude(s).heading;
+    const fx = Math.cos(hd), fy = Math.sin(hd);
+    return {
+      segment: front.segment, s: front.s, total: front.total,
+      eY: w.lateral, ePsi: wrap(hd - w.heading),
+      u: cm.v[0] * fx + cm.v[1] * fy, v: -cm.v[0] * fy + cm.v[1] * fx, where: w,
+    };
+  };
+
+  /**
+   * The side force each tire is counted on for (N): the bend's, now or 0.3 s ahead (m u² κ shared by the loads; set each
+   * command). M3e3: counting only the side force a tire gives now, a tire saturated by braking (which then gives little
+   * side force) showed grip left, so the driver kept braking at its limit into the turn and the rear let go.
+   */
+  const need: Record<CornerId, number> = { FL: 0, FR: 0, RL: 0, RR: 0 };
+  /** Each tire's grip along the road left after its side force (or the bend's, if more), N. */
+  const leftOf = (t: WorldTire, id: CornerId) => {
+    const fy = Math.max(Math.abs(t.fy), need[id]);
+    return t.capY > 1e-6 ? t.capX * Math.sqrt(Math.max(0, 1 - Math.min(1, fy / t.capY) ** 2)) : 0;
+  };
+
+  /**
+   * The most push (drive) or braking the car can put down now: per axle as it shares it (an open differential gives
+   * both wheels the same push, the lighter one sets it; limited-slip up to 3.5 × the lighter; locked / hub motors each
+   * its own; braking with ABS each its own, a brake before an open differential 2 × the easier, separate brakes until
+   * the first loaded wheel is at its limit), across the axles by the drive split / brake bias (the old model's rule).
+   */
+  const along = (which: 'drive' | 'brake', T: Record<CornerId, WorldTire>, cut: CornerId[] = []) => {
+    const axle = (front: boolean) => {
+      const ids = (front ? FRONTS : REARS).filter((id) => (which === 'drive' ? drives(id) : brakes(id)) && !cut.includes(id));
+      if (!ids.length) return null;
+      const each = ids.map((id) => leftOf(T[id], id));
+      const sum = each.reduce((a, b) => a + b, 0), least = Math.min(...each);
+      if (ids.length < 2) return sum;
+      if (which === 'brake') {
+        if (ids.every((id) => byId[id].abs !== false)) return sum;
+        const through = ids.some((id) => byId[id].brake === 'driveline');
+        const driven = ids.some((id) => byId[id].drive === 'chassis');
+        const diff = (front ? p.diff?.front : p.diff?.rear) ?? 'open';
+        const tied = driven || through ? diff : 'open';
+        if (tied === 'locked') return sum;
+        if (tied === 'lsd') return Math.min(sum, 3.5 * least);
+        if (through) return 2 * least;
+        const loaded = ids.map((id, k) => ({ id, k })).filter(({ id }) => T[id].load > 0.2 * Math.max(car.staticLoad[id], 1));
+        if (!loaded.length) return sum;
+        const F = Math.min(...loaded.map(({ k }) => each[k]!));
+        return each.reduce((a, c) => a + Math.min(F, c), 0);
+      }
+      if (ids.every((id) => byId[id].drive === 'hub')) return sum;
+      const diff = (front ? p.diff?.front : p.diff?.rear) ?? 'open';
+      return diff === 'open' ? (p.brakeTC ? sum : 2 * least) : diff === 'lsd' ? Math.min(sum, 3.5 * least) : sum;
+    };
+    const f = axle(true), r = axle(false);
+    if (f === null && r === null) return 0;
+    if (f === null) return r!;
+    if (r === null) return f;
+    const share = Math.min(0.999, Math.max(0.001, which === 'drive' ? p.driveSplit : p.brakeBias));
+    return Math.min(f / share, r / (1 - share));
+  };
+
+  /** A push (drive) or braking force F ≥ 0 shared out to the wheels: across the axles by the split / bias, within one as it would be. */
+  /** Towing: what the trailer's brakes give of a braking force (none driving). */
+  const trailerBraking = (Ft: number) => (tShare > 0 && Ft < 0 ? { trailerBrake: -Ft * tShare } : {});
+  const shareOut = (F: number, which: 'drive' | 'brake', T: Record<CornerId, WorldTire>, cut: CornerId[] = [], out: Partial<Record<CornerId, number>> = {}) => {
+    if (!(F > 0)) return out;
+    const has = (id: CornerId) => (which === 'drive' ? drives(id) : brakes(id)) && !cut.includes(id);
+    const f = FRONTS.filter(has), r = REARS.filter(has);
+    if (!f.length && !r.length) return out;
+    let sf = Math.min(1, Math.max(0, which === 'drive' ? p.driveSplit : p.brakeBias));
+    if (!f.length) sf = 0;
+    if (!r.length) sf = 1;
+    for (const [ids, part, front] of [[f, F * sf, true], [r, F * (1 - sf), false]] as const) {
+      if (!ids.length || !(part > 0)) continue;
+      const diff = (front ? p.diff?.front : p.diff?.rear) ?? 'open';
+      const own = which === 'drive'
+        ? ids.every((id) => byId[id].drive === 'hub') || diff !== 'open' || !!p.brakeTC
+        : ids.every((id) => byId[id].abs !== false) || diff === 'locked';
+      const lefts = ids.map((id) => leftOf(T[id], id));
+      const sum = lefts.reduce((a, b) => a + b, 0);
+      ids.forEach((id, k) => { out[id] = (out[id] ?? 0) + (own && sum > 1e-6 ? (part * lefts[k]!) / sum : part / ids.length); });
+    }
+    return out;
+  };
+
+  const command = (s: WorldState, last: WorldEval | null, h: number) => {
+    const on = onCourse(s);
+    const T = (last ?? car.evaluate(s, {})).tires;
+    const u = on.u, w = on.where;
+    const grav = G * Math.sin(w.bank) * Math.cos(w.grade);
+    // The understeer the driver learns (as in the old model): the front slip over the rear's per g of the tires' side force.
+    if (last && !st.fresh && u >= KINEMATIC_SPEED) {
+      const ayT = CORNER_IDS.reduce((a, id) => a + T[id].fy, 0) / (mass * G);
+      if (Math.abs(ayT) > 0.15) {
+        const sd = (T.FL.slip + T.FR.slip) / 2 - (T.RL.slip + T.RR.slip) / 2;
+        st.K += (sd / ayT - st.K) * Math.min(1, h / 1.0);
+        st.K = Math.max(-0.05, Math.min(0.15, st.K));
+      }
+    }
+    // Steering: back onto the line at the look-ahead point (the handling driver's command, from the CG).
+    const D = Math.max(5, Math.max(u, 0) * (o.preview ?? 0.7));
+    const chi = on.ePsi + Math.atan2(on.v, Math.max(u, 0.5));
+    const e = pathOffset(kappaAt, w.total, D) - (on.eY + D * Math.sin(chi));
+    const kap = (2 * e) / (D * D);
+    const cmd = Math.atan(L * kap) + (st.K * (u * u * kap - grav)) / G;
+    if (st.fresh) {
+      const rk = rackFor(table, cmd);
+      Object.assign(st, { delta: effAt(table, rk.rack, cmd), rack: rk.rack, cmd: rk.needed, atLock: rk.atLock, want: cmd, fresh: false });
+    } else steerStep(table, st, cmd, h, o);
+    const steer = wheelAngles(table, st.rack, st.delta);
+
+    // The pedals. The target: the segment's plan here (or its v0 → v1 profile).
+    const i = Math.min(Math.max(on.segment, 0), segments.length - 1);
+    const sg = segments[i];
+    const note: DriverNote = { target: 0, set: 0, force: 0, held: false, lifted: false, slowed: false, tech: null };
+    if (!sg) return { drive: { steer }, on, note };
+    const sIn = Math.min(Math.max(on.s, 0), sg.distance);
+    const planned = sg.plan && sg.plan.s.length > 1 ? planAt(sg.plan, sIn) : null;
+    const aProf = sg.distance > 0 ? (sg.v1 * sg.v1 - sg.v0 * sg.v0) / (2 * sg.distance) : 0;
+    const vSet = planned ? Math.max(0.1, planned.v) : Math.sqrt(Math.max(0.01, sg.v0 * sg.v0 + 2 * aProf * sIn));
+    const aSet = planned ? planned.a : aProf;
+    const gNow = slopeAt(on.total);
+    const gradeF = pulled * G * Math.sin(gNow), res = resist(Math.max(u, 0));
+    note.set = vSet;
+    const brake: Partial<Record<CornerId, number>> = {};
+    let driveF: Partial<Record<CornerId, number>> = {};
+    if (o.exact) {
+      // Hold exactly: a stiff speed control; the tires give what they can. (Eased across a step in the set speeds.)
+      const cap = stepCap(i, on.total, sIn);
+      const vX = Math.min(vSet, cap.v), aX = cap.v < vSet ? cap.a : aSet;
+      note.target = vX;
+      const Ft = pulled * (aX + 8 * (vX - u)) + gradeF + res;
+      note.force = Ft;
+      if (Ft > 0 && canDrive) shareOut(Ft, 'drive', T, [], driveF);
+      else if (Ft < 0 && canBrake) shareOut(-Ft * (1 - tShare), 'brake', T, [], brake);
+      return { drive: { steer, drive: driveF, brake, ...trailerBraking(Ft) }, on, note };
+    }
+    // Never aiming above what the tires can corner (0.95 μ g / κ) here, or than they can still brake down to for a
+    // tighter bend up to 40 m ahead (to its exact start: the course's pieces, not samples, so the target falls smoothly);
+    // following that braking curve, its own deceleration is the driver's feed-forward (on the car's own speed the
+    // 1.5 / s correction alone lags a falling target by a / 1.5: 5 m/s at 0.8 g).
+    let cap = Infinity, ahead = false;
+    for (let k = Math.max(0, pieceOf(on.total)); k < pieces.length; k++) {
+      const d = Math.max(0, pieces[k]!.total0 - on.total);
+      if (d > 40) break;
+      const kd = Math.abs(pieces[k]!.c);
+      if (!(kd > 1e-6)) continue;
+      const v = Math.sqrt((0.95 * muEst * G) / kd + 2 * aBrake * d);
+      if (v < cap) { cap = v; ahead = d > 0; }
+    }
+    const vT = Math.min(vSet, cap);
+    note.target = vT;
+    note.slowed = vT < vSet - 0.05;
+    const aT = note.slowed && ahead ? Math.min(aSet, -aBrake) : note.slowed ? Math.min(aSet, 0) : aSet;
+    let aCmd = aT + 1.5 * (vT - u);
+    // Running wide of the line (toward the outside of the turn): lift / brake to tighten it.
+    const kNow = kappaAt(on.total);
+    const wide = Math.abs(kNow) > 1e-6 ? -Math.sign(kNow) * on.eY : 0;
+    if (wide > 0.25) { aCmd = Math.min(aCmd, -G * Math.min(0.5, 0.15 + (wide - 0.25))); note.lifted = true; }
+    let Ft = sg.coast ? 0 : pulled * aCmd + gradeF + res;
+
+    // The driving styles.
+    const kAhead = kappaAt(on.total + 0.3 * Math.max(u, 0));
+    // The side force of the bend under the car, shared by the loads (what the grip left is counted after; before a bend
+    // its braking curve counts on the braking: none is held back for the bend ahead).
+    const sumLoad = CORNER_IDS.reduce((a, id) => a + Math.max(0, T[id].load), 0);
+    const Fy = mass * Math.max(u, 0) ** 2 * Math.abs(kNow);
+    for (const id of CORNER_IDS) need[id] = sumLoad > 0 ? (Fy * Math.max(0, T[id].load)) / sumLoad : 0;
+    const turnNow = Math.abs(kAhead) > 1 / 120 ? Math.sign(kAhead) : 0;
+    if (sg.style === 'drift' && u > 5 && turnNow !== 0 && turnNow !== st.sty.turn) st.sty.hb = 0.5;
+    st.sty.turn = turnNow;
+    const hbOn = sg.style === 'drift' && st.sty.hb > 0 && REARS.some(brakes);
+    const cut = hbOn ? REARS.filter(drives) : [];
+    const llOn = sg.style === 'drag' && !st.sty.llDone && canDrive && REARS.some(drives) && FRONTS.some(brakes)
+      && (st.sty.ll > 0 || (on.segment === 0 && on.s <= 0.5 && u <= 0.5));
+    if (llOn && st.sty.ll <= 0) st.sty.ll = 1.5;
+    const driveMax = canDrive ? Math.min(along('drive', T, cut), power ? power(Math.max(u, 0)) : Infinity) : 0;
+    const brakeMax = canBrake ? along('brake', T) / (1 - tShare) : 0;
+    const want = Ft;
+    Ft = Math.max(-brakeMax, Math.min(driveMax, Ft));
+    note.force = Ft;
+    if (llOn) {
+      // The line-lock: the front brakes held at their grip, the driven rears pushed up to theirs (the burnout); the car stays.
+      const fronts = FRONTS.filter(brakes);
+      const hold = fronts.reduce((a, id) => a + Math.max(0, T[id].capX), 0);
+      const Dl = Math.min(along('drive', T, FRONTS), power ? power(0) : Infinity, hold);
+      for (const id of fronts) brake[id] = Math.max(0, T[id].capX);
+      shareOut(Dl, 'drive', T, FRONTS, driveF);
+      st.sty.ll -= h; note.tech = 'll'; note.force = 0;
+      if (st.sty.ll <= 0) st.sty.llDone = true;
+      return { drive: { steer, drive: driveF, brake }, on, note };
+    }
+    if (hbOn) {
+      // The handbrake pulled hard (twice the rears' grip: they lock and slide, the rear lets go); no pedal braking; a
+      // powered front may still pull.
+      for (const id of REARS) if (brakes(id)) brake[id] = 2 * Math.max(0, T[id].capX);
+      if (Ft > 0) shareOut(Ft, 'drive', T, cut, driveF);
+      st.sty.hb -= h; note.tech = 'hb';
+      return { drive: { steer, drive: driveF, brake }, on, note };
+    }
+    note.held = !sg.coast && Math.abs(Ft - want) > 0.02 * mass * G;
+    if (Ft >= 0) driveF = shareOut(Ft, 'drive', T);
+    else {
+      let extra = 0;
+      if (sg.style === 'rally' && Ft < -0.05 * mass * G && canDrive) {
+        // Left-foot braking into a turn or a crest: the throttle kept on (30 % of the braking), the brakes 30 % more.
+        const turnSoon = [0, 5, 10, 15, 20, 25, 30].some((d) => Math.abs(kappaAt(on.total + d)) > 1 / 150);
+        const crestSoon = slopeAt(on.total + 20) - slopeAt(on.total) < -0.05;
+        if (turnSoon || crestSoon) extra = Math.min(0.3 * -Ft, driveMax);
+        if (extra > 0) { note.tech = 'lfb'; driveF = shareOut(extra, 'drive', T); }
+      }
+      shareOut(-Ft * (1 - tShare) + extra, 'brake', T, [], brake);
+    }
+    return { drive: { steer, drive: driveF, brake, ...trailerBraking(Ft) }, on, note };
+  };
+
+  return { st, table, locate: onCourse, command };
+}

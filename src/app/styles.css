@@ -491,6 +491,9 @@ input[type='range']:disabled { opacity: 0.4; }
 .help-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 4px 24px; }
 .help-grid td { padding: 3px 8px 3px 0; vertical-align: top; }
 .help-grid kbd { white-space: nowrap; }
+/* (The key column as narrow as its keys, the descriptions taking the rest.) */
+.help-grid table { width: 100%; }
+.help-grid td:first-child { width: 1%; white-space: nowrap; }
 
 /* Held dimensions */
 .dim-label {
@@ -732,6 +735,9 @@ tr.clickable:hover { background: var(--panel-2); }
 /* Quick view buttons: a column at the top right, clear of the Static / Dynamic switch. */
 .view-buttons { flex-direction: column; align-items: flex-end; flex-wrap: nowrap; }
 .course-camera .cam-row { display: flex; gap: 4px; align-items: center; }
+/* The dynamic view: its camera panel, then the Vehicle view's quick-view column at the right edge. */
+.course-controls { position: absolute; top: 10px; right: 10px; display: flex; gap: 6px; align-items: flex-start; }
+.course-controls > .course-camera, .course-controls > .view-buttons { position: static; }
 /* Compare: which car is which in the course view (the snapshot's is see-through). */
 .course-legend { position: absolute; top: 10px; left: 10px; display: flex; flex-direction: column; gap: 2px; background: rgba(22, 25, 30, 0.7); padding: 4px 8px; border-radius: 6px; font-size: 12px; pointer-events: none; }
 .course-legend span { display: flex; align-items: center; gap: 6px; }
@@ -911,3 +917,6 @@ span.kd-dim { cursor: default; }
 .car-swatch { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 4px; vertical-align: baseline; }
 /* (Several cars: a table wider than the panel scrolls sideways rather than running off its edge.) */
 .compare-panel .section-body { overflow-x: auto; }
+/* Round 11 (M1): an estimated reference range */
+.char-band.est { opacity: 0.9; outline: 1px solid color-mix(in srgb, var(--muted) 35%, transparent); }
+.char-approx { color: var(--muted); font-weight: 600; }

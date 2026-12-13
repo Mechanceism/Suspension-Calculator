@@ -6,10 +6,9 @@ export default defineConfig({
   cacheDir: 'node_modules/.vitest',
   test: {
     include: ['tests/**/*.test.ts'],
-    // The default worker pools (threads / forks) fail on this machine before any test runs
-    // ("Cannot read properties of undefined (reading 'config')"), even after a clean reinstall;
-    // vmThreads works. Its runs are slower, so the solver-heavy tests get a longer time limit.
-    pool: 'vmThreads',
+    // Vitest's default pool (forks). The vmThreads pool, used while the default pools failed to
+    // start on this machine (fixed by Vitest 5), runs the numeric code about 15x slower: the ride's
+    // rough-road speed test took 38 s there and 2.5 s here (round 11, M3g).
     testTimeout: 120_000,
   },
 });

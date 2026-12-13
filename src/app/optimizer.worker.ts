@@ -3,6 +3,7 @@
 import { optimizeCorner, type CornerProblem } from '../core/optimize/corner';
 import { optimizeVehicle, vehicleSensitivity, vehicleObjective, reportVehicle, sensitivitySample, assembleVehicle, vehicleInputOf, type VehicleProblem } from '../core/optimize/vehicle';
 import { rolloverStats } from '../core/vehicle/rollover';
+import { dropHeightOf } from '../core/tests/drop';
 import { tuneRates, scoreTests, withRates, type RateVar, type RateTest } from '../core/optimize/rates';
 import type { PoolContext, PoolTask } from './workerPool';
 import { fitTire, type TireSample } from '../core/tire/fit';
@@ -16,7 +17,8 @@ type Job =
   | { kind: 'sensitivity'; problem: VehicleProblem; samples: number }
   | { kind: 'tirefit'; samples: TireSample[]; name: string; unloadedRadius?: number }
   | { kind: 'rates'; problem: VehicleProblem; tests: RateTest[]; vars: RateVar[]; budget: number; mode: 'pass' | 'improve' }
-  | { kind: 'rollover'; problem: VehicleProblem };
+  | { kind: 'rollover'; problem: VehicleProblem }
+  | { kind: 'drop'; problem: VehicleProblem };
 
 // Pool worker (workerPool.ts): one context, then many small tasks.
 let pool: { ctx: PoolContext; obj?: ReturnType<typeof vehicleObjective> } | null = null;
@@ -78,6 +80,11 @@ self.onmessage = (e: MessageEvent<Job | { kind: 'pool-init'; ctx: PoolContext } 
       const geometries = Object.fromEntries(Object.entries(j.problem.designs).map(([r, d]) => [r, d!.geometry]));
       const asm = assembleVehicle(j.problem, geometries);
       self.postMessage({ type: 'done', result: asm ? rolloverStats(vehicleInputOf(j.problem, asm, { lateralG: 0, brakingG: 0, accelG: 0 }), j.problem.ride?.rollInertia ?? 0) : null });
+      return;
+    }
+    if (j.kind === 'drop') {
+      const geometries = Object.fromEntries(Object.entries(j.problem.designs).map(([r, d]) => [r, d!.geometry]));
+      self.postMessage({ type: 'done', result: dropHeightOf(j.problem, geometries) });
       return;
     }
     if (j.kind === 'test') {

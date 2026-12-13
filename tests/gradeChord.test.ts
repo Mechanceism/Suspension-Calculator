@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { rideRun } from '../src/core/tests/ride';
-import { course } from '../src/core/tests/course';
+import { rideRun } from '../src/core/tests/rideWorld';
 import type { AppState } from '../src/app/store';
 import { defaultDesign } from '../src/app/store';
 import { buildVehicleProblem } from '../src/app/optimizer';
@@ -16,29 +15,19 @@ describe('grade over a hill: the slope between the axles', () => {
     const g = Math.atan(0.06);
     const segs = [seg({}), seg({ grade: g }), seg({ grade: -g }), seg({})];
     const run = rideRun(p, geoms, segs, { hz: 50 });
-    const pts = course(segs, 0.25);
-    const starts = [0, 30, 60, 90];
-    const zAt = (S: number) => {
-      if (S <= 0) return 0;
-      let k = 0;
-      while (k + 1 < pts.length && pts[k + 1]!.total <= S) k++;
-      const a = pts[k]!, b = pts[Math.min(pts.length - 1, k + 1)]!;
-      return b.total > a.total ? a.z + ((b.z - a.z) * (S - a.total)) / (b.total - a.total) : a.z;
-    };
-    const wb = p.wheelbase / 1000;
-    let worst = 0;
-    for (const f of run.frames) {
-      // (Round 6: over the sharp crest at 10 m/s it leaves the road for a moment — then it is placed in the world, not by the road's grade.)
-      const L = f.ride!.tireLoad;
-      if ((L.FL <= 1 && L.FR <= 1) || (L.RL <= 1 && L.RR <= 1)) continue;
-      const S = starts[f.segment]! + f.s;
-      // The car pivoted about its front axle (on the road at S) by the frame's grade: where its rear axle is.
-      const rear = zAt(S) - wb * Math.sin(f.grade);
-      worst = Math.max(worst, Math.abs(rear - zAt(S - wb)));
-    }
-    expect(worst).toBeLessThan(0.002); // within 2 mm
-    // Half a wheelbase past the crest it is level (halfway between +6 % and −6 %).
-    const near = run.frames.reduce((b, f) => (Math.abs(starts[f.segment]! + f.s - (60 + wb / 2)) < Math.abs(starts[b.segment]! + b.s - (60 + wb / 2)) ? f : b));
-    expect(Math.abs(near.grade)).toBeLessThan(0.012);
+    // (M3f2: this was checked on the old road-frame model, the car placed by the frame's grade, pivoted about its front axle
+    // with its rear on the road by the chord between them. The world car's tires are on the road by their own contact.)
+    // On each slope the body sits along it: its nose-up slope in the world the road's (the body frame's forward axis).
+    const slope = (f: (typeof run.frames)[number]) => { const [w, x, y, z] = f.world!.o; return 2 * (w * z - x * y); };
+    const mid = run.frames.filter((f) => f.s > 8 && f.s < 28);
+    expect(mid.length).toBeGreaterThan(100);
+    for (const f of mid) expect(Math.abs(slope(f) - Math.tan(f.grade))).toBeLessThan(0.005);
+    // Over the sharp crest at 10 m/s the rears leave the road a moment (a 12 % kink in the road) and land back.
+    const dt = run.frames[1]!.t - run.frames[0]!.t;
+    const off = run.frames.filter((f) => f.ride!.tireLoad.RL <= 1 && f.ride!.tireLoad.RR <= 1).length * dt;
+    expect(off).toBeGreaterThan(0);
+    expect(off).toBeLessThan(0.3);
+    const end = run.frames.at(-1)!.ride!.tireLoad, rest = run.frames[0]!.ride!.tireLoad;
+    for (const id of ['RL', 'RR'] as const) expect(Math.abs(end[id] / rest[id] - 1)).toBeLessThan(0.02);
   }, 120000);
 });

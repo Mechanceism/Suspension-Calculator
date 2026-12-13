@@ -44,6 +44,7 @@ export * from './tests/checks';
 export * from './tests/road';
 export * from './tests/steer';
 export * from './tests/ride';
+export { rideRun, rideWorld } from './tests/rideWorld';
 export * from './tests/score';
 export * from './tests/handling';
 export * from './tests/trailerSway';

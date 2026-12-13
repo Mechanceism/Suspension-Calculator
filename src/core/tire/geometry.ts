@@ -165,6 +165,133 @@ export function localPatch(p: TireProfile, h0: number, tilt: number, sampled = t
   };
 }
 
+/** Round 11, M3c2: a patch on the real road (roadPatch). */
+export interface RoadPatch {
+  /** The patch on the road (area, volume, penetration, extent: as LocalPatch; centroidD unused). */
+  patch: LocalPatch;
+  /** The same slices on the base plane alone (the road's rise taken away): for the difference from the table. */
+  flat: LocalPatch;
+  /** tan of the force's lean in the wheel plane: + = back toward −x (a rise ahead pushes the wheel back). */
+  lean: number;
+  /** The contact point in the wheel plane (mm): along the rolling direction (x) and down from the center (y). */
+  x: number;
+  y: number;
+}
+
+/**
+ * Round 11, M3c2 (docs/MATH.md § Tests, the tire on the real road): the slice patch on a road that is not flat. The
+ * tire's slices across the width (midpoints: `nt` across the flat tread, `nsh` across each shoulder, where the radius
+ * falls) are each cut, not by a straight ground line, but by the road under them: `nx` points along the rolling
+ * direction x on the slice's circle (y = √(R² − x²) down), buried by t = y − d(s) + rise / cos γ (d(s) as localPatch,
+ * to the base plane; rise: the road above it, along its normal) where t > 0. Chord, segment area, area, volume and
+ * penetration as localPatch, by the trapezoid rule with the crossings interpolated: a ridge narrower than the patch is
+ * straddled, a pothole bridged where the circle does not reach its floor. The rise is asked for on a grid (3 across the
+ * width, along every `step` mm, 5–49 points) and interpolated between; the points along are at least twice the grid's.
+ *
+ * The force's direction: the buried outline's own (−∂V/∂c of the overlap: a rise ahead adds ∫ tan θ dx and leans it
+ * back): lean = Σ w ∫ tan θ dx / Σ w L. Only points the road can reach are sampled: |x| up to where the circle is `up`
+ * (the road's most rise) above the base plane.
+ *
+ * @param h0   wheel center's height above the base plane, along its normal, mm
+ * @param tilt n·a, as localPatch
+ * @param rise the road's height above the base plane (along its normal, mm) at the ground point s along the axle, x along
+ *             the rolling direction, d(s) down in the wheel plane from the center (mm)
+ * @param up   the most the road rises above the base plane, mm
+ * @param step the grid's spacing along, mm (a sixth of the road's shortest shape)
+ */
+export function roadPatch(p: TireProfile, h0: number, tilt: number, rise: (s: number, x: number, d: number) => number, up: number, step = 50, nt = 5, nsh = 4, nx0 = 25): RoadPatch {
+  const sinG = Math.max(-0.999999, Math.min(0.999999, tilt));
+  const cosG = Math.sqrt(1 - sinG * sinG);
+  const half = p.width / 2, re = effectiveShoulder(p), flat = half - re;
+  const D = (s: number) => (h0 + s * sinG) / cosG;
+  const lift = Math.max(0, up) / cosG;
+  // The reach along x: the widest of the slices' (the tread's, at its lower edge).
+  const Ymin = Math.min(D(-half), D(half)) - lift;
+  const R0 = p.radius;
+  if (Ymin >= R0) return { patch: NO_CONTACT, flat: NO_CONTACT, lean: 0, x: 0, y: h0 / cosG };
+  const X = Ymin <= 0 ? 0.999 * R0 : Math.min(0.999 * R0, Math.sqrt(R0 * R0 - Ymin * Ymin));
+  const ng = Math.min(49, Math.max(5, Math.ceil((2 * X) / Math.max(step, 1e-3)) + 1));
+  const nx = Math.max(nx0, 2 * ng - 1);
+  // The rise on the grid: s at −half, 0, +half; x evenly over [−X, X].
+  const grid = new Float64Array(3 * ng);
+  for (let k = 0; k < 3; k++) {
+    const s = (k - 1) * half;
+    for (let j = 0; j < ng; j++) grid[k * ng + j] = rise(s, -X + (2 * X * j) / (ng - 1), D(s)) / cosG;
+  }
+  let L = 0, A = 0, Ls = 0, pen = 0, len = 0, sMin = Infinity, sMax = -Infinity, bottom = false;
+  let L0 = 0, A0 = 0, Ls0 = 0, pen0 = 0, len0 = 0, sMin0 = Infinity, sMax0 = -Infinity, bottom0 = false;
+  let T = 0, Ax = 0, Ay = 0, At = 0;
+  const dx = (2 * X) / (nx - 1);
+  const nSl = nt + 2 * nsh;
+  for (let i = 0; i < nSl; i++) {
+    // Slice center and width: the tread's evenly, then each shoulder's.
+    let s: number, w: number;
+    if (i < nt) { w = (2 * flat) / nt; s = -flat + (i + 0.5) * w; }
+    else { const k = i - nt, side = k < nsh ? -1 : 1, kk = k % nsh; w = re / nsh; s = side * (flat + (kk + 0.5) * w); }
+    if (!(w > 0)) continue;
+    const R = sliceRadius(p, s);
+    if (!(R > 0)) continue;
+    const d = D(s);
+    if (d - lift >= R) continue;
+    // Across-the-width interpolation weights of the grid rows.
+    const u = s / half;
+    const ka = u < 0 ? 0 : 1, fu = u < 0 ? u + 1 : u;
+    let sL = 0, sA = 0, sMax_ = -Infinity, sL0 = 0, sA0 = 0, sMax0_ = -Infinity;
+    let pt = 0, pt0 = 0, px = 0;
+    for (let j = 0; j < nx; j++) {
+      const x = -X + j * dx;
+      if (Math.abs(x) >= R) { pt = -1; pt0 = -1; px = x; continue; }
+      const y = Math.sqrt(R * R - x * x);
+      const gj = ((x + X) / (2 * X)) * (ng - 1);
+      const j0 = Math.min(ng - 2, Math.floor(gj)), fj = gj - j0;
+      const r0 = grid[ka * ng + j0]! * (1 - fj) + grid[ka * ng + j0 + 1]! * fj;
+      const r1 = grid[(ka + 1) * ng + j0]! * (1 - fj) + grid[(ka + 1) * ng + j0 + 1]! * fj;
+      const t0 = y - d, t = t0 + r0 + (r1 - r0) * fu;
+      if (t > sMax_) sMax_ = t;
+      if (t0 > sMax0_) sMax0_ = t0;
+      if (j > 0) {
+        // The interval [px, x]: its buried part (trapezoid; a crossing interpolated).
+        for (let pass = 0; pass < 2; pass++) {
+          const ta = pass ? pt0 : pt, tb = pass ? t0 : t;
+          if (ta <= 0 && tb <= 0) continue;
+          let l: number, a: number, xm: number, tm: number;
+          if (ta >= 0 && tb >= 0) { l = dx; a = (dx * (ta + tb)) / 2; xm = px + dx / 2; tm = (ta + tb) / 2; }
+          else {
+            const xc = px + (dx * ta) / (ta - tb), tp = Math.max(ta, tb);
+            l = ta > 0 ? xc - px : x - xc; a = (l * tp) / 2; xm = ta > 0 ? (px + xc) / 2 : (xc + x) / 2; tm = tp / 3;
+          }
+          if (pass) { sL0 += l; sA0 += a; continue; }
+          sL += l; sA += a;
+          const yc = Math.sqrt(Math.max(R * R - xm * xm, 1e-9));
+          T += (w * l * xm) / yc;
+          Ax += w * a * xm; Ay += w * a * (yc - tm); At += w * a;
+        }
+      }
+      pt = t; pt0 = t0; px = x;
+    }
+    if (sL > 0) {
+      L += w * sL; A += w * sA; Ls += w * sL * s; len = Math.max(len, sL); pen = Math.max(pen, sMax_ * cosG);
+      sMin = Math.min(sMin, s - w / 2); sMax = Math.max(sMax, s + w / 2);
+      if (d - sMax_ < p.rimRadius) bottom = true;
+    }
+    if (sL0 > 0) {
+      L0 += w * sL0; A0 += w * sA0; Ls0 += w * sL0 * s; len0 = Math.max(len0, sL0); pen0 = Math.max(pen0, sMax0_ * cosG);
+      sMin0 = Math.min(sMin0, s - w / 2); sMax0 = Math.max(sMax0, s + w / 2);
+      if (d - sMax0_ < p.rimRadius) bottom0 = true;
+    }
+  }
+  const out = (l: number, a: number, ls: number, ln: number, pn: number, lo: number, hi: number, b: boolean): LocalPatch => (l > 0 ? {
+    inContact: true, area: l / cosG, volume: a, centroidS: ls / l, centroidD: 0, sMin: lo, sMax: hi, length: ln, penetration: pn, bottomedOut: b,
+  } : NO_CONTACT);
+  return {
+    patch: out(L, A, Ls, len, pen, sMin, sMax, bottom),
+    flat: out(L0, A0, Ls0, len0, pen0, sMin0, sMax0, bottom0),
+    lean: L > 0 ? T / L : 0,
+    x: At > 0 ? Ax / At : 0,
+    y: At > 0 ? Ay / At : h0 / cosG,
+  };
+}
+
 export interface Ground {
   readonly point: Vec3;
   /** Up normal (unit). */

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { assembleVehicle, solveCase, rideRun, damperForce, type VehicleProblem, type TireForceModel, type SegmentSpec } from '../src/core';
+import { assembleVehicle, solveCase, rideRun, damperForce, PROFILES, type TestSegmentSpec, type VehicleProblem, type TireForceModel, type SegmentSpec } from '../src/core';
 import { defaultDesign } from '../src/app/store';
 import { serializeProject, importProject } from '../src/app/project';
 import { damperOf } from '../src/app/optimizer';
@@ -60,11 +60,13 @@ describe('ride over time (Phase B)', () => {
     expect(late(firm)).toBeLessThan(late(soft));
   });
 
-  it('runs fast enough: 10 s of driving in a few seconds', () => {
+  it('runs fast enough: 10 s of rough road within 15 s', () => {
+    // (M3g: ≈ 2 s alone, in Node and in Vitest's forks pool; the limit leaves room for the rest of the suite running beside
+    // it. It took 37 s in the vmThreads pool.)
     const t0 = performance.now();
     rideRun(base(), { FL: geom }, [{ ...straight(150), road: { rough: { seed: 3, maxHeight: 20, scale: 1.5, coverage: 0.7 }, features: [] } }]);
-    expect(performance.now() - t0).toBeLessThan(8000);
-  });
+    expect(performance.now() - t0).toBeLessThan(15000);
+  }, 60000);
 
   it('two-stage dampers: low-speed rate up to the knee, high-speed rate past it; linear when the rates match', () => {
     const d = { bump: 1500, rebound: 2500, bumpHigh: 750, reboundHigh: 1250, bumpKnee: 0.1, reboundKnee: 0.1 };
@@ -72,10 +74,11 @@ describe('ride over time (Phase B)', () => {
     expect(damperForce(d, 0.3)).toBeCloseTo(2500 * 0.1 + 1250 * 0.2, 9);
     expect(damperForce(d, -0.3)).toBeCloseTo(-(1500 * 0.1 + 750 * 0.2), 9);
     expect(damperForce({ bump: 1500, rebound: 2500 }, -0.3)).toBeCloseTo(-450, 9);
-    // A digressive damper eases the hit of a sharp bump at speed.
+    // A digressive damper eases the hit of a sharp bump at speed: the body's vertical acceleration (rms 2.4 against 2.7 m/s²).
+    // (M3f2: on the old road-frame model the peak tire load fell too; on the world model that peak is the tire's own spring.)
     const sharp: SegmentSpec = { ...straight(20, 20), road: { rough: null, features: [{ kind: 'bump', at: 5, length: 0.3, height: 25, side: 'both' }] } };
-    const peak = (dd: typeof d | { bump: number; rebound: number }) => Math.max(...rideRun(base({}, { ...des(), damping: dd }), { FL: geom }, [sharp], { hz: 400 }).frames.map((f) => f.ride!.tireLoad.FL));
-    expect(peak(d)).toBeLessThan(peak({ bump: 1500, rebound: 2500 }));
+    const ride = (dd: typeof d | { bump: number; rebound: number }) => rideRun(base({}, { ...des(), damping: dd }), { FL: geom }, [sharp], { hz: 400 }).metrics.heaveAccRms;
+    expect(ride(d)).toBeLessThan(0.95 * ride({ bump: 1500, rebound: 2500 }));
   });
 
   it('the damper mode and two-stage inputs save with the project; older files stay linear', () => {
@@ -90,7 +93,8 @@ describe('ride over time (Phase B)', () => {
   it('tuning springs and dampers on the ride (Bayesian optimization) improves on dampers that are far too soft', async () => {
     const { tuneRates, scoreTests } = await import('../src/core');
     const p = base({}, des(150, 250));
-    const bumpy: SegmentSpec = { ...straight(12, 15), road: { rough: { seed: 4, maxHeight: 25, scale: 1.2, coverage: 0.8 }, features: [] } };
+    // (Its parts set not to break, round 11 M4a: far too soft, it breaks on this road — the tuning is the test.)
+    const bumpy: TestSegmentSpec = { ...straight(12, 15), road: { rough: { seed: 4, maxHeight: 25, scale: 1.2, coverage: 0.8 }, features: [] }, checks: { ...PROFILES.default.checks, partOverload: { severity: 'pass' } } };
     const tests = [{ segments: [bumpy], weight: 1, onFail: 'report' as const }];
     const vars = [
       { kind: 'bump' as const, root: 'FL' as const, lo: 100, hi: 6000, value: 150, label: 'bump' },

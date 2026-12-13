@@ -135,6 +135,11 @@ export class ConstraintSystem {
     return [...this.bodies.values()].filter((b) => !b.fixed);
   }
 
+  /** The relations, in their rows' order (round 11, M4b: the joints' forces). */
+  get constraintList(): readonly Constraint[] {
+    return this.constraints;
+  }
+
   get equationCount(): number {
     return this.constraints.reduce((s, c) => s + c.size, 0);
   }

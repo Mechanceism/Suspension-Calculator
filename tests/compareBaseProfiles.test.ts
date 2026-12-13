@@ -75,7 +75,7 @@ describe('compare with the base vehicle and car profiles (L4l)', () => {
     const at = useApp.getState().opened!.at;
     useApp.setState({ vehicle: { ...useApp.getState().vehicle, mass: { text: '999', value: 999 } } });
     const file = JSON.parse(JSON.stringify(serializeProject(pickDesign(useApp.getState()), 'Optimized', { tests: true, base: useApp.getState().opened })));
-    expect(file.formatVersion).toBe(59);
+    expect(file.formatVersion).toBe(60);
     expect(file.base.vehicle.fields.mass.text).toBe(d.vehicle.mass.text);
     expect(file.base.savedAt).toBe(at);
     expect(file.base.tests).toBeUndefined();

@@ -8,8 +8,9 @@ import { openWizard, EstimatedNote } from './SetupWizard';
 import { AeroPanel } from './AeroPanel';
 import { PowertrainPanel, PowertrainBadge } from './PowertrainPanel';
 import { RideHeightPanel } from './RideHeightPanel';
-import { brakesOf, buildVehicleProblem, runRolloverJob, isCancelled } from '../optimizer';
+import { brakesOf, buildVehicleProblem, runRolloverJob, runDropJob, isCancelled } from '../optimizer';
 import type { RolloverStats } from '../../core/vehicle/rollover';
+import type { DropResult } from '../../core/tests/drop';
 import { shimmyReport, shimmyKicks } from '../../core/optimize/shimmyOf';
 import type { ShimmyScan } from '../../core/vehicle/shimmy';
 import { maxRotor, fitsWheel, pedalTravel, brakeFixes, pedalFixes } from '../../core/vehicle/brakes';
@@ -177,7 +178,7 @@ export function VehicleSidebar({ model }: { model: VehicleModel | null }) {
 }
 
 /** Vehicle values set once and seldom changed: under More… (round 8, J3). */
-const VEHICLE_MORE_KEYS: readonly VehicleKey[] = ['rollInertia', 'pitchInertia', 'yawInertia', 'tireDamping', 'relaxation', 'rollingResistance'];
+const VEHICLE_MORE_KEYS: readonly VehicleKey[] = ['rollInertia', 'pitchInertia', 'yawInertia', 'tireDamping', 'relaxation', 'rollingResistance', 'seatAhead', 'seatAbove'];
 const VEHICLE_MAIN_KEYS = VEHICLE_KEYS.filter((k) => !VEHICLE_MORE_KEYS.includes(k));
 
 export function VehicleInputs({ model }: { model: VehicleModel | null }) {
@@ -197,7 +198,7 @@ export function VehicleInputs({ model }: { model: VehicleModel | null }) {
       </div>
       <Section title="Vehicle" extra={<span className="muted small-text">{disp.format(vehicle.mass.value, 'kg', 0)} · wheelbase {disp.format(vehicle.wheelbase.value, 'mm', 0)}</span>}>
         <FieldRows rows={rows(VEHICLE_MAIN_KEYS)} />
-        <More label="More… (inertias, tire damping, rolling resistance)">
+        <More label="More… (inertias, tire damping, rolling resistance, the driver's seat)">
           <FieldRows rows={rows(VEHICLE_MORE_KEYS)} />
         </More>
         <p className="hint">Corner unsprung masses are set per corner (Spring &amp; load). The CG is the whole car at static ride height.</p>
@@ -323,32 +324,37 @@ function SharedEditor({ axle }: { axle: Axle }) {
 
 const STATUS: Record<string, string> = { 'droop-limit': 'droop limit', 'bump-limit': 'bump limit' };
 
-/** Rollover stats per design (round 5): worked out in a worker (a dozen whole-car solves), kept per design key. */
-const rolloverStatsCache = new WeakMap<object, RolloverStats | null>();
-function useRolloverStats(key: object | undefined): RolloverStats | null | undefined {
+/**
+ * A whole-car value worked out in a worker, kept per design key: the rollover stats (round 5: a dozen whole-car solves)
+ * and the drop height (round 11, M4d: the car dropped from heights in turn).
+ */
+function useWorkerValue<T>(key: object | undefined, cache: WeakMap<object, T | null>, run: (p: ReturnType<typeof buildVehicleProblem>['problem']) => { done: Promise<T | null>; cancel(): void }, wait: number): T | null | undefined {
   const [, bump] = useState(0);
   useEffect(() => {
-    if (!key || rolloverStatsCache.has(key)) return;
+    if (!key || cache.has(key)) return;
     let live = true;
     // A little after the design stops changing (a drag changes it every frame).
     const timer = setTimeout(() => {
-      const job = runRolloverJob(buildVehicleProblem(useApp.getState()).problem);
+      const job = run(buildVehicleProblem(useApp.getState()).problem);
       cancel = job.cancel;
-      job.done.then((r) => { rolloverStatsCache.set(key, r); if (live) bump((x) => x + 1); }, (e: unknown) => { if (!isCancelled(e)) { rolloverStatsCache.set(key, null); if (live) bump((x) => x + 1); } });
-    }, 400);
+      job.done.then((r) => { cache.set(key, r); if (live) bump((x) => x + 1); }, (e: unknown) => { if (!isCancelled(e)) { cache.set(key, null); if (live) bump((x) => x + 1); } });
+    }, wait);
     let cancel = () => {};
     return () => { live = false; clearTimeout(timer); cancel(); };
-  }, [key]);
-  return key ? rolloverStatsCache.get(key) : undefined;
+  }, [key, cache, run, wait]);
+  return key ? cache.get(key) : undefined;
 }
+const rolloverStatsCache = new WeakMap<object, RolloverStats | null>();
+const dropCache = new WeakMap<object, DropResult | null>();
 
 export function VehicleResults({ model }: { model: VehicleModel | null }) {
-  const rollover = useRolloverStats(model?.designKey);
+  const rollover = useWorkerValue(model?.designKey, rolloverStatsCache, runRolloverJob, 400);
+  const drop = useWorkerValue(model?.designKey, dropCache, runDropJob, 800);
   const r = model?.result;
   if (!model || !r) return <section className="panel"><h2>Vehicle results</h2><p className="muted">{model?.error ?? 'Solving…'}</p></section>;
   const corners = CORNER_IDS.map((id) => ({ id, c: r.corners[id], v: model.corners[id], s: model.staticLoads[id] }));
   // The rows (shared with the Compare tab); the rollover stats come from a worker, once per design.
-  const shared = vehicleResultRows(model, rollover === undefined ? 'pending' : rollover);
+  const shared = vehicleResultRows(model, rollover === undefined ? 'pending' : rollover, drop === undefined ? 'pending' : drop);
   return (
     <section className="panel">
       <h2>

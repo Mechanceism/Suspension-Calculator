@@ -4,7 +4,7 @@ import { buildVehicleProblem } from '../src/app/optimizer';
 import { newSegment, newFeature, segmentSpec } from '../src/app/tests';
 import { serializeProject, importProject, FORMAT_VERSION } from '../src/app/project';
 import { assembleVehicle, forceSetup, vehicleInputOf, PROFILES, type VehicleProblem } from '../src/core';
-import { rideOn } from '../src/core/tests/ride';
+import { rideWorld } from '../src/core/tests/rideWorld';
 
 const G = 9.80665;
 const f = (v: number) => ({ text: String(v), value: v });
@@ -18,7 +18,7 @@ function problemWith(crr: number): VehicleProblem {
 const ride = (p: VehicleProblem, segs: ReturnType<typeof newSegment>[]) => {
   const geoms = Object.fromEntries(Object.entries(p.designs).map(([r, d]) => [r, d!.geometry]));
   const asm = assembleVehicle(p, geoms)!;
-  return rideOn(p, asm, segs.map((s) => segmentSpec(s)), { handling: true, driverSpeed: true });
+  return rideWorld(p, asm, segs.map((s) => segmentSpec(s)), { handling: true, driverSpeed: true });
 };
 const lastSpeed = (r: ReturnType<typeof ride>) => r.frames.at(-1)!.speed;
 
@@ -50,11 +50,12 @@ describe('speed from forces (driver working the pedals)', () => {
     const v1 = lastSpeed(r);
     const keLoss = 0.5 * m * (10 * 10 - v1 * v1);
     expect(v1).toBeLessThan(10);
-    // The push took exactly what the road's work on the tires was (by construction, to the step)...
-    expect(Math.abs(keLoss - r.metrics.bumpWork!) / r.metrics.bumpWork!).toBeLessThan(0.05);
-    // ...and once the car has settled that is what the dampers and the tires' damping dissipated.
+    // Once the car has settled, what it lost is what the dampers and the tires' damping dissipated (211 J and 208 J). (The
+    // old road-frame model pushed back by the road's work on the tires, bumpWork, by construction; the world car slows on
+    // its own, and bumpWork, from the tires' contact normals, catches only part of the push: 30 J.)
     expect(r.metrics.dissipated!).toBeGreaterThan(0);
-    expect(Math.abs(r.metrics.bumpWork! - r.metrics.dissipated!) / r.metrics.dissipated!).toBeLessThan(0.2);
+    expect(Math.abs(keLoss - r.metrics.dissipated!) / r.metrics.dissipated!).toBeLessThan(0.05);
+    expect(r.metrics.bumpWork!).toBeGreaterThan(0);
   });
 
   it('kickback: a one-sided bump jolts the steering wheel; both sides at once hardly does', () => {
@@ -67,7 +68,7 @@ describe('speed from forces (driver working the pedals)', () => {
     const p = problemWith(0);
     const geoms = Object.fromEntries(Object.entries(p.designs).map(([r, d]) => [r, d!.geometry]));
     const spec = { ...segmentSpec(strict), checks: { ...PROFILES.default.checks, kickback: { severity: 'warn' as const, threshold: 0.1 } } };
-    const run = rideOn(p, assembleVehicle(p, geoms)!, [spec], { handling: true, driverSpeed: true });
+    const run = rideWorld(p, assembleVehicle(p, geoms)!, [spec], { handling: true, driverSpeed: true });
     expect(run.findings[0]!.some((x) => x.check === 'kickback')).toBe(true);
   });
 

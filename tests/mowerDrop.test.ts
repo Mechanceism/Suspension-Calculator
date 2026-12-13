@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { rideRun, type SegmentSpec } from '../src/core';
+import { rideRun, PROFILES, type SegmentSpec, type TestSegmentSpec } from '../src/core';
 import { carProfileDesign } from '../src/app/carProfiles';
 import type { AppState } from '../src/app/store';
 import { buildVehicleProblem } from '../src/app/optimizer';
@@ -11,7 +11,9 @@ import { buildVehicleProblem } from '../src/app/optimizer';
 // at the contact patch (along the slope too); a car whose CG goes over its front or rear wheels ends the run.
 const mower = () => buildVehicleProblem(carProfileDesign('mower') as unknown as AppState).problem;
 const geomsOf = (p: ReturnType<typeof mower>) => Object.fromEntries(Object.entries(p.designs).map(([r, d]) => [r, d!.geometry]));
-const seg = (o: Partial<SegmentSpec>): SegmentSpec => ({ distance: 20, v0: 2.5, v1: 2.5, path: 'straight', radius: 0, grade: 0, bank: 0, ...o });
+// (Its parts set not to break, round 11 M4a: the tumble is the test.)
+const UNBROKEN = { ...PROFILES.default.checks, partOverload: { severity: 'pass' as const } };
+const seg = (o: Partial<TestSegmentSpec>): TestSegmentSpec => ({ distance: 20, v0: 2.5, v1: 2.5, path: 'straight', radius: 0, grade: 0, bank: 0, checks: UNBROKEN, ...o });
 const S45 = Math.SQRT1_2;
 
 describe('the mower rolls off a 45° slope at walking pace', () => {
@@ -30,9 +32,12 @@ describe('the mower rolls off a 45° slope at walking pace', () => {
     expect(pitch).toBeLessThan(Math.PI / 2);
   });
   it('down the slope it speeds up as the drop allows (the road pushes along it), not more', () => {
-    const bottom = r.frames.find((f) => f.segment === 2)!;
-    expect(bottom.speed).toBeGreaterThan(5);
-    expect(bottom.speed).toBeLessThan(Math.sqrt(2.5 ** 2 + 2 * 9.81 * 6.096 * S45) + 0.5);
+    // On the world model (M3f2) it goes over its nose 1.7 m down the face (it reached the bottom at 5+ m/s on the old
+    // road-frame model): checked where it got to, its speed what the drop so far allows (and the 0.5 m it may fall on).
+    const last = r.frames.filter((f) => f.segment >= 1).at(-1)!;
+    const drop = last.segment === 1 ? last.s * S45 : 6.096 * S45;
+    expect(last.speed).toBeGreaterThan(3);
+    expect(last.speed).toBeLessThan(Math.sqrt(2.5 ** 2 + 2 * 9.81 * (drop + 0.5)) + 0.5);
   });
   it('a crash at the bottom ends the run (flipped end over end), it does not tumble on', () => {
     if (r.ended) {

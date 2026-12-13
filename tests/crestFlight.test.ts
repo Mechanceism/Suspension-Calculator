@@ -5,6 +5,7 @@ import { SAMPLE_LAYOUTS, SAMPLE_SPRING } from '../src/examples/sampleLayouts';
 import { TEST_PRESETS, segmentSpec, transitionGrades, newSegment } from '../src/app/tests';
 import { serializeProject, importProject, FORMAT_VERSION } from '../src/app/project';
 import { defaultDesign } from '../src/app/store';
+import { PROFILES } from '../src/core/tests/checks';
 
 // Round 5 (item 8): the car isn't glued to the road — over a crest it can leave it and land through its tires and
 // suspension; a transition segment rounds a change of grade.
@@ -102,14 +103,20 @@ describe('the car leaves the road over a crest', () => {
 
 describe('landing checks (round 5)', () => {
   const jump = (over: Partial<ReturnType<typeof base>> = {}, checks?: Record<string, unknown>) => {
-    const segs = [seg({ v0: 20, v1: 20, grade: 0.1 }), seg({ distance: 40, v0: 20, v1: 20, grade: -0.1 })].map((s) => (checks ? { ...s, checks: checks as never } : s));
+    // (Its parts set not to break, round 11 M4a: this landing reaches ≈ 6× a tire's static load, and the landing checks are
+    // about the whole landing.)
+    const c = { ...(checks ?? PROFILES.default.checks), partOverload: { severity: 'pass' } };
+    const segs = [seg({ v0: 20, v1: 20, grade: 0.1 }), seg({ distance: 40, v0: 20, v1: 20, grade: -0.1 })].map((s) => ({ ...s, checks: c as never }));
     return rideRun({ ...base(), ...over }, { FL: geom }, segs, { hz: 200 }).findings.flat();
   };
-  it('the body\'s landing g: a Warning by default (≈ 3 g), the rule\'s severity past its limit', async () => {
-    const { PROFILES } = await import('../src/core/tests/checks');
-    expect(jump().some((f) => f.check === 'impact' && f.severity === 'warn')).toBe(true);
-    const strict = { ...PROFILES.default.checks, impact: { severity: 'fail', threshold: 2, threshold2: 1 } };
-    expect(jump({}, strict).some((f) => f.check === 'impact' && f.severity === 'fail')).toBe(true);
+  it('the body\'s landing g: a Warning past the second threshold, the rule\'s severity past its limit', async () => {
+    // The world car lands this jump at 6.7 g (the old road-frame model ≈ 3 g): past the default 6 g limit, a Fail.
+    const hit = jump().find((f) => f.check === 'impact')!;
+    expect(hit.severity).toBe('fail');
+    expect(Number(/reaches ([\d.]+) g/.exec(hit.text)![1])).toBeGreaterThan(6);
+    // With the limit at 8 g it's the Warning (past 3 g).
+    const lenient = { ...PROFILES.default.checks, impact: { severity: 'fail', threshold: 8, threshold2: 3 } };
+    expect(jump({}, lenient).some((f) => f.check === 'impact' && f.severity === 'warn')).toBe(true);
   }, 60000);
   it('a tire\'s pressure over its sidewall maximum, its load over its rating', () => {
     const d = base().designs.FL!;

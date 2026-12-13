@@ -170,7 +170,7 @@ function tireProfile(radius: number, width: number, shoulder: number, rimRadius:
 }
 
 /** Tire with rounded shoulders, aligned with the spin axis, plus center-plane and tread-edge circles. */
-export function Wheel({ center, axis, radius, width, color, ghost = false, shoulder = 0, rimRadius, simple = false, fill, spin }: {
+export function Wheel({ center, axis, radius, width, color, ghost = false, shoulder = 0, rimRadius, simple = false, fill, spin, name }: {
   center: Vec3; axis: Vec3; radius: number; width: number; color: string; ghost?: boolean;
   shoulder?: number; rimRadius?: number;
   /** Plain open cylinder (tread only), less busy than the full tire. */
@@ -182,6 +182,8 @@ export function Wheel({ center, axis, radius, width, color, ghost = false, shoul
    * tread marks so the turning shows. None: no spokes (a still wheel).
    */
   spin?: number;
+  /** The hub's group name (its place and turn, not the spin): the dynamic view's Locked camera finds it by this. */
+  name?: string;
 }) {
   const quat = useMemo(
     () => new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(axis.x, axis.y, axis.z)),
@@ -219,7 +221,7 @@ export function Wheel({ center, axis, radius, width, color, ghost = false, shoul
     return { spokes, tread };
   }, [turning, rim, radius, width, re]);
   return (
-    <group position={arr(center)} quaternion={quat}><group rotation={[0, turning ? spin! : 0, 0]}>
+    <group position={arr(center)} quaternion={quat} {...(name ? { name } : {})}><group rotation={[0, turning ? spin! : 0, 0]}>
       {geometry && (
         <mesh geometry={geometry}>
           <meshStandardMaterial color={fill ?? color} transparent opacity={fill ? 0.5 : 0.16} side={THREE.DoubleSide} depthWrite={false} />

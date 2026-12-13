@@ -161,10 +161,13 @@ function pick(m: SurfaceMap, x: number, y: number, hint: number): Hit {
     return { i, s: atEnd ? p.d + a / cg : a / cg, n: -dx * Math.sin(e.h) + dy * Math.cos(e.h), ext: true };
   };
   let best: Hit | null = null;
+  const take = (c: Hit | null) => {
+    if (c && (!best || Math.abs(c.n) < Math.abs(best.n) - 1e-9)) best = c;
+  };
   const consider = (i: number) => {
-    for (const c of [inside(i), i === 0 ? tangent(0, false) : null, i === N - 1 ? tangent(N - 1, true) : null]) {
-      if (c && (!best || Math.abs(c.n) < Math.abs(best.n) - 1e-9)) best = c;
-    }
+    take(inside(i));
+    if (i === 0) take(tangent(0, false));
+    if (i === N - 1) take(tangent(N - 1, true));
   };
   // Near the hint: the hint's segment, then outward. Accept the first ring that has one.
   for (let r = 0; r <= 2 && !best; r++) {
@@ -279,7 +282,11 @@ function roughWithin(m: SurfaceMap, w: CourseWhere, reach: number): { up: number
   if (!ps.length) return null;
   const at = ps[w.segment]!.total0 + w.s;
   let up = -1, fine = Infinity;
-  for (const p of ps) {
+  // (M3g: from the last piece starting before the reach: every piece before it ends before the reach too.)
+  let j = w.segment;
+  while (j > 0 && ps[j]!.total0 >= at - reach) j--;
+  for (let i = j; i < ps.length; i++) {
+    const p = ps[i]!;
     if (p.total0 > at + reach) break;
     const lo = at - reach - p.total0, hi = at + reach - p.total0;
     const r = p.sg.road;

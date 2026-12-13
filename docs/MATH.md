@@ -794,8 +794,19 @@ The whole car driven through a test as a dynamic system with 7 degrees of freedo
 - **Cost:** about 1 s of computing per 10 s of driving (browser / Node); a three-test Run all with steady states and the ride takes ≈ 5 s.
 - Tested: a smooth straight at constant speed stays at the steady state; turning in, the body rolls and settles at the steady roll and travel for that cornering; a bump moves the wheel and the motion dies out, settling faster with more damping; every built-in test runs over time without going unstable; files before format 10 take the default ride inputs quietly.
 
-## Tests: the ride in one world frame (round 11, M3; under way)
-The ride above works in the frame of the road under the car and switches to a level frame in the air; the switch can flip back and forth on a slope, and the pitch in the air was about the front axle. M3 replaces it with one 3D model in world coordinates (the user's choice, 2026-12-12), built beside the old one and swapped in once it matches (GOALS round 11, M3a–M3g).
+## Tests: the ride in one world frame ✅ (round 11, M3; `src/core/tests/world.ts`, `rideWorld.ts`)
+The ride model since round 11. The ride above worked in the frame of the road under the car and switched to a level frame in the air; the switch could flip back and forth on a slope, and the pitch in the air was about the front axle. M3 replaced it with one 3D model in world coordinates (the user's choice, 2026-12-12): built beside the old one, checked against it case by case, swapped in (M3e3), and the old one removed (M3f2).
+
+In short:
+- **The road** is laid out once in the world (`surfaceMap`). Any ground point is found on it (segment, distance along, offset across) with its height and normal, rough surface and bumps / potholes included (M3a).
+- **The car** is the sprung body's world position and orientation (a unit quaternion) plus the four wheel travels: 10 generalized speeds, 13 with a trailer (a second rigid body on the hitch ball, M3f1). Kane's method gives M(q)·u̇ = Q from each point mass's Jacobian. The corner tables give the wheel paths and the spring and damper lengths (M3b).
+- **Each tire** meets the road under it: an effective plane on smooth road, the road's real shape (the patch slices) on rough road and bumps. Its load comes from its squash along the road's normal. Its side and drive / brake forces come from its slip, within the friction ellipse, with two small relaxation states per wheel (M3c, M3c2).
+- **The driver** finds the car on the course each step and asks each wheel for steer, drive and brake (M3d). The checks read the world state back in the road's plane under the car (M3e1).
+- **Nothing switches** between the ground and the air: a wheel off the road carries no load, so drops, jumps, crests and flips run on the same equations.
+- **Integration:** RK4 at 2 ms (1 ms gives the same result; 4 ms doesn't, on the Oval). The travel limits are impulses. The checks run every 10 ms.
+- **Cost** (M3g, at the end of this section): 10 s of rough road in about 2 s. A run of all the presets like *Improve*'s tries takes about 1.7× the old model's time.
+
+The bullets below record how it was built, step by step (GOALS round 11, M3a–M3g).
 
 - **The road in the world** (M3a; `src/core/tests/surface.ts`). The course is laid out once (`surfaceMap`). Each segment's centerline turns by its road distance (heading h₀ + κ·s, κ = ±1/radius, as the course has always been drawn) and covers the ground at cos γ of it: (x, y) = ∫ cos γ(t)·(cos h(t), sin h(t)) dt. Both γ and h change evenly, so the product-to-sum identities give it exactly; the drawn course (`course()`) now uses the same centerline. Before, a turn that also changed grade was approximated.
   - **Where a ground point is** (`locate`): its nearest centerline point by Newton on s. The step is s += a / (cos γ − κ·n), with a the distance ahead along the tangent and n the offset across. It starts from the arc's circle (plan radius cos γ / |κ|). A segment counts only when the point projects inside it, on the inside of an arc no farther than its centre. The search starts from the segment found last time and its neighbours, so a car on a course that passes near itself stays on the part it is driving. Before the start and past the end the road goes straight on along the end tangents.
@@ -913,7 +924,7 @@ The ride above works in the frame of the road under the car and switches to a le
     - **Braking** rings the pitch more (heave acceleration RMS 0.19 vs 0.05 m/s² on a 15 → 5 m/s stop; dissipated 0.62 vs 0.19 J). The world tires have longitudinal compliance, the old model's had none.
     - **A crest jump** (a +25 % grade into −25 % at 20 m/s): both report the same landing checks (airborne, blowout, bottoming, frame ground, impact, overload, wheel lift). The old model adds *off the line* (its flight code), the world model adds *kickback* from the landing. The old flight code dissipated 14 kJ against the world model's 0.1 kJ. The world car lands front-first and pivots on the front wheels for about a second (its CG behind the front contacts).
     - **A set speed beyond the grip, not steered by a driver:** the old model forces the path's lateral acceleration (2.2 g at 18 m/s on a 15 m turn) and rolls over. The world car slides wide, so understeer is reported, and nothing ends the run.
-    - **Rough road:** 6.5× slower than `rideOn` (13.4 s vs 2.1 s; the patch slices follow the road). Smooth courses run 1.2–1.6× slower. Left for M3g.
+    - **Rough road:** 6.5× slower than `rideOn` (13.4 s vs 2.1 s; the patch slices follow the road). Smooth courses run 1.2–1.6× slower. (Both were timed in Vitest's slow vmThreads pool; see M3g at the end of this section.)
   - **Tested** (`rideWorld.test.ts`):
     - A straight (15 m/s), a 25 m left turn steered by the driver (12 m/s), and braking 15 → 5 m/s on the pedals all match `rideOn`. The checks are the same and the times within 0.5 %. At the last frame: roll and pitch within 0.0002 rad, heave 0.2 mm, travels 0.1 mm, loads 0.5 %, speed 0.05 m/s, lateral acceleration 0.005 g, position 0.05 m, heading 0.04 rad, and the largest path error within 0.03 m.
     - A rough road (seed 7, 40 mm) gives the same checks, with lift time and load variation within 5 % and the heave acceleration RMS within 10 %. The crest jump gives the same landing checks. All four tires reach zero load in the air, the car lands (front left over 300 N), and the run isn't ended.
@@ -963,7 +974,7 @@ The ride above works in the frame of the road under the car and switches to a le
     - Ignoring a rule is tested with wheel lift: the Pothole run on the world model isn't near the limit.
     - The ladder's start, and a brief overload at turn-in, run on the old model: on the world model Autocross (simple) needs no ladder and has no such overload.
     - Drag: the two runs are compared at the same push. Drift: as above.
-    - The presets over time: the default car stays on the line on all of them (the oval's bank ease and the Rally stage's step-up fixed). Its time limit is 600 s; the world model is slower (M3g).
+    - The presets over time: the default car stays on the line on all of them (the oval's bank ease and the Rally stage's step-up fixed). Its time limit is 600 s; the world model is slower (M3g, at the end of this section).
   - **Tested** (`rideSwap.test.ts`, `surface.test.ts`):
     - The frames have a world pose by default (towing too since M3f1); on the old model they don't, with the same checks on a straight.
     - Playback on a graded (0.06), banked (0.12), left R30 turn: the body origin within 1 mm of the world position, its rotation within 10⁻⁶, and the grade and bank read back.
@@ -1032,8 +1043,25 @@ The ride above works in the frame of the road under the car and switches to a le
     - The two-stage damper: the digressive one's heave acceleration RMS under 0.95× the linear one's (2.40 against 2.71 m/s²).
     - The time with the speeds held within 15 % of the plan's 3.2 s (3.63 s).
     - The locked axle (the kart on Autocross (complex), set speeds held): sideslip under 15° (11°). It still leaves the course in segment 5; with the pedal driver it slides to 55°.
-    - Resuming uses the default car (the kart spins out). 10 s of rough road takes about 37 s alone and 75 s beside the rest of the suite; its limit is two minutes until M3g.
+    - Resuming uses the default car (the kart spins out). 10 s of rough road took about 37 s alone and 75 s beside the rest of the suite, so its limit was two minutes. M3g brought it to about 2.5 s (Vitest's default pool), and its limit to 15 s.
     - The drift: the old model's bigger slide is gone with it.
+- **Speed** (M3g). Timed on runs like *Improve*'s driven tries: each built-in preset on the default car, the ladder off, from the plan's start. The code ran as an esbuild bundle in plain Node, on one machine in one sitting.
+  - **All nine presets:** the old road-frame model took 13.6 s. The world model took 26.0 s before M3g and 23.4 s after (−10 %).
+  - **Same results:** every run's driven time (to 1 ns) and its findings are the same before and after. The changes only drop repeated work; the arithmetic is the same.
+  - **What changed:**
+    - Each corner's table is read once per evaluation and shared by the springs and the corner loop (it was read twice).
+    - The wheel-path curvature (a second difference over three travels) reads only the wheel center (`CornerTable.wcAt`: 3 channels of the table's 16).
+    - Away from its ends, the table's rows are read straight from it.
+    - The mass matrix and its helpers fill arrays in place (no 3×3 array built per point), and the linear solve copies its rows once.
+    - The road lookup compares its candidates without building an array.
+    - The rough-road scan (`roughWithin`) starts at the piece before its reach instead of at the course's first piece.
+  - **What is left:** most of the time now goes to three things:
+    - The five full evaluations per step: RK4's four, plus one at the new state for the slip limits and the step's result.
+    - The contact search for each tire.
+    - The patch slices on rough road.
+
+    A 4 ms step would halve the cost, but it changes the result (the Oval's driven time), so the step stays at 2 ms.
+  - **The test suite** used to run in Vitest's vmThreads pool, because the default pools failed to start on this machine. They work in Vitest 5. Code in a vm context runs the numeric code about 15× slower: 10 s of rough road took 37 s there and 2.5 s in the default pool. The suite now runs in the default pool: all 801 tests in about 60 s. The ride's speed test is now 10 s of rough road within 15 s (it was two minutes).
 
 ## Tests, Phase C: handling over time ✅ (`src/core/tests/handling.ts`)
 *The planar handling model was removed in round 11, M3f2: the world model's tires give the side forces. Kept for the record; `handling.ts` now holds the steering table, the hands (`steerStep`), the path preview and the grip rule.*

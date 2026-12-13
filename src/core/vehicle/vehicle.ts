@@ -24,7 +24,7 @@ import type { CornerSampleAt } from './cornerTable';
 import type { AxleTable, AxleSampleAt } from './axleTable';
 
 /** What the vehicle solve needs of a corner's tabulated kinematics (independent corner or one wheel of a solid axle). */
-export interface CornerTableLike { readonly lo: number; readonly hi: number; at(q: number): CornerSampleAt }
+export interface CornerTableLike { readonly lo: number; readonly hi: number; at(q: number): CornerSampleAt; /** Only `at(q).wc`, faster (M3g). */ wcAt?(q: number): CornerSampleAt['wc'] }
 import { mfPeaks, mfSlipAngle, mfSlipRatio, type TireGrip } from '../tire/magicFormula';
 import { aeroForces, type AeroInput } from './aero';
 

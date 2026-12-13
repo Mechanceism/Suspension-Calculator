@@ -234,6 +234,8 @@ export interface WorldCar {
 }
 
 // ── small vector helpers (arrays, for speed) ──
+/** Scratch for −[r]× in the mass matrix (its zeros stay zero). */
+const X = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
 const sub3 = (a: V3, b: V3): V3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const add3 = (a: V3, b: V3): V3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
 const scl3 = (a: V3, s: number): V3 => [a[0] * s, a[1] * s, a[2] * s];
@@ -388,15 +390,20 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
     const c = byId[id];
     return c.axle ? c.axle.table.at(c.axle.side, qmm, qpmm) : c.table.at(qmm);
   };
+  /** Its wheel center alone (as `sample(…).wc`). */
+  const wcOf = (id: CornerId, qmm: number, qpmm: number) => {
+    const c = byId[id];
+    return c.axle ? c.axle.table.at(c.axle.side, qmm, qpmm).wc : c.table.wcAt ? c.table.wcAt(qmm) : c.table.at(qmm).wc;
+  };
 
   /** The suspension's own generalized force on each travel (springs, bump stops, bar / heave spring), N; no dampers. */
-  const internal = (q: number[]): number[] => {
+  const internal = (q: number[], at?: ReturnType<typeof sample>[]): number[] => {
     const Q = [0, 0, 0, 0];
     CORNER_IDS.forEach((id, k) => {
       const c = byId[id];
       if (c.rigid) return;
       const kp = CORNER_IDS.indexOf(PARTNER[id]);
-      const s = sample(id, q[k]! * 1000, q[kp]! * 1000) as ReturnType<typeof sample> & { dLX?: number };
+      const s = (at?.[k] ?? sample(id, q[k]! * 1000, q[kp]! * 1000)) as ReturnType<typeof sample> & { dLX?: number };
       const fs = Number.isFinite(s.L) ? springForce(c.spring, s.L) : 0;
       Q[k] += (Number.isFinite(s.dL) ? fs * s.dL : 0) + sharedForce(c, shared[id].partner, shared[id].axle, q[k]! * 1000, q[kp]! * 1000);
       if (c.axle && Number.isFinite(s.dLX ?? NaN)) Q[kp] += fs * s.dLX!;
@@ -406,7 +413,8 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
 
   const evaluate = (st: WorldState, drive?: WorldDrive): WorldEval => {
     const R = matOf(st.o);
-    const M = Array.from({ length: NU }, () => new Array<number>(NU).fill(0));
+    const M: number[][] = [];
+    for (let i = 0; i < NU; i++) M.push(new Array<number>(NU).fill(0));
     const Q = new Array<number>(NU).fill(0);
     const w = st.w;
     /** A point mass m at r (from the body origin, world) moving along the travels by cols (k → ∂p/∂q_k): its mass and velocity terms. */
@@ -417,7 +425,7 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
         for (let b = 0; b < 3; b++) M[3 + a]![3 + b]! += m * ((a === b ? rr : 0) - r[a]! * r[b]!);
       }
       // v–ω: m·(−[r]×); ω–v: its transpose.
-      const X = [[0, r[2], -r[1]], [-r[2], 0, r[0]], [r[1], -r[0], 0]];
+      X[0]![1] = r[2]; X[0]![2] = -r[1]; X[1]![0] = -r[2]; X[1]![2] = r[0]; X[2]![0] = r[1]; X[2]![1] = -r[0];
       for (let a = 0; a < 3; a++) for (let b = 0; b < 3; b++) { M[a]![3 + b]! += m * X[a]![b]!; M[3 + b]![a]! += m * X[a]![b]!; }
       for (const [k, T] of cols) {
         const rT = crs3(r, T);
@@ -436,9 +444,8 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
     /** A force F (world, N) at r (from the body origin) on a point moving along the travels by cols. */
     const force = (F: V3, r: V3, cols: [number, V3][]) => {
       Q[0] += F[0]; Q[1] += F[1]; Q[2] += F[2];
-      const t = crs3(r, F);
-      Q[3] += t[0]; Q[4] += t[1]; Q[5] += t[2];
-      for (const [k, T] of cols) Q[6 + k] += dot3(F, T);
+      Q[3] += r[1] * F[2] - r[2] * F[1]; Q[4] += r[2] * F[0] - r[0] * F[2]; Q[5] += r[0] * F[1] - r[1] * F[0];
+      for (let j = 0; j < cols.length; j++) { const T = cols[j]![1]; Q[6 + cols[j]![0]] += F[0] * T[0] + F[1] * T[1] + F[2] * T[2]; }
     };
     // The sprung body: its CG and its inertia about it (world: R I Rᵀ), the gyroscopic term ω×(Iω).
     const rCg = mul(R, cgB);
@@ -450,7 +457,9 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
     const gyro = crs3(w, Iww);
     Q[3] -= gyro[0]; Q[4] -= gyro[1]; Q[5] -= gyro[2];
     // The suspension's own forces along the travels.
-    const Qi = internal(st.q);
+    // (Each corner's kinematics read once here, for its springs and below: M3g.)
+    const at = CORNER_IDS.map((id, k) => sample(id, st.q[k]! * 1000, st.q[CORNER_IDS.indexOf(PARTNER[id])]! * 1000));
+    const Qi = internal(st.q, at);
     for (let k = 0; k < 4; k++) Q[6 + k] += Qi[k]!;
     const tires = {} as Record<CornerId, WorldTire>;
     const spring = {} as Record<CornerId, { force: number; length: number }>;
@@ -459,7 +468,7 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
     CORNER_IDS.forEach((id, k) => {
       const c = byId[id];
       const kp = CORNER_IDS.indexOf(PARTNER[id]);
-      const s = sample(id, st.q[k]! * 1000, st.q[kp]! * 1000) as ReturnType<typeof sample> & { dwcX?: { x: number; y: number; z: number }; dcpmX?: { x: number; y: number; z: number }; dLX?: number };
+      const s = at[k]! as ReturnType<typeof sample> & { dwcX?: { x: number; y: number; z: number }; dcpmX?: { x: number; y: number; z: number }; dLX?: number };
       const P = pl[id];
       const rWc = mul(R, P.point(s.wc), 1 / 1000);
       const wc = add3(st.p, rWc);
@@ -481,7 +490,7 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
           const dt = 5e-4 / sp, dk = dt * vk * 1000, dp = dt * vp * 1000;
           const inside = (q: number, d: number, t: { lo: number; hi: number }) => Math.min(t.hi - Math.abs(d), Math.max(t.lo + Math.abs(d), q));
           const qk = inside(st.q[k]! * 1000, dk, c.table), qp = c.axle ? inside(st.q[kp]! * 1000, dp, byId[PARTNER[id]].table) : 0;
-          const a = sample(id, qk + dk, qp + dp).wc, o = sample(id, qk, qp).wc, b = sample(id, qk - dk, qp - dp).wc;
+          const a = wcOf(id, qk + dk, qp + dp), o = wcOf(id, qk, qp), b = wcOf(id, qk - dk, qp - dp);
           aPath = mul(R, P.dir({ x: a.x - 2 * o.x + b.x, y: a.y - 2 * o.y + b.y, z: a.z - 2 * o.z + b.z }), 1 / (1000 * dt * dt));
         }
       }
@@ -783,12 +792,13 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
 
   const step = (st: WorldState, h: number, drive?: WorldDrive): WorldEval => {
     const y = pack(st);
-    const ax = (a: Y, b: Y, s: number) => a.map((ai, j) => ai + b[j]! * s);
+    const ax = (a: Y, b: Y, s: number) => { const o = new Array<number>(a.length); for (let j = 0; j < a.length; j++) o[j] = a[j]! + b[j]! * s; return o; };
     const k1 = deriv(y, drive).d;
     const k2 = deriv(ax(y, k1, h / 2), drive).d;
     const k3 = deriv(ax(y, k2, h / 2), drive).d;
     const k4 = deriv(ax(y, k3, h), drive).d;
-    const yn = y.map((yi, j) => yi + (h / 6) * (k1[j]! + 2 * k2[j]! + 2 * k3[j]! + k4[j]!));
+    const yn = new Array<number>(y.length);
+    for (let j = 0; j < y.length; j++) yn[j] = y[j]! + (h / 6) * (k1[j]! + 2 * k2[j]! + 2 * k3[j]! + k4[j]!);
     const n = unpack(yn);
     const l = Math.hypot(...n.o);
     n.o = [n.o[0] / l, n.o[1] / l, n.o[2] / l, n.o[3] / l];

@@ -10,7 +10,7 @@ export const zeros = (rows: number, cols: number): Matrix =>
 /** Solve A·x = b with Gaussian elimination and partial pivoting. Returns null if singular. */
 export function solveLinear(A: Matrix, b: number[]): number[] | null {
   const n = b.length;
-  const M = A.map((row, i) => [...row, b[i]!]);
+  const M = A.map((row, i) => { const r = row.slice(); r.push(b[i]!); return r; });
   for (let col = 0; col < n; col++) {
     let piv = col;
     for (let r = col + 1; r < n; r++) if (Math.abs(M[r]![col]!) > Math.abs(M[piv]![col]!)) piv = r;

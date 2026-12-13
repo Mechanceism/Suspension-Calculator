@@ -60,13 +60,13 @@ describe('ride over time (Phase B)', () => {
     expect(late(firm)).toBeLessThan(late(soft));
   });
 
-  it('runs fast enough: 10 s of driving within two minutes', () => {
-    // (M3f2: the old road-frame model took a few seconds, under 8; the world model takes ≈ 37 s alone and 75 s beside the
-    // rest of the suite. M3g is to bring it back down and tighten this.)
+  it('runs fast enough: 10 s of rough road within 15 s', () => {
+    // (M3g: ≈ 2 s alone, in Node and in Vitest's forks pool; the limit leaves room for the rest of the suite running beside
+    // it. It took 37 s in the vmThreads pool.)
     const t0 = performance.now();
     rideRun(base(), { FL: geom }, [{ ...straight(150), road: { rough: { seed: 3, maxHeight: 20, scale: 1.5, coverage: 0.7 }, features: [] } }]);
-    expect(performance.now() - t0).toBeLessThan(120000);
-  }, 240000);
+    expect(performance.now() - t0).toBeLessThan(15000);
+  }, 60000);
 
   it('two-stage dampers: low-speed rate up to the knee, high-speed rate past it; linear when the rates match', () => {
     const d = { bump: 1500, rebound: 2500, bumpHigh: 750, reboundHigh: 1250, bumpKnee: 0.1, reboundKnee: 0.1 };

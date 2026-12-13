@@ -45,7 +45,7 @@ describe('a part overloaded (round 11, M4a)', () => {
     const r = jump();
     expect(r.ended?.why).toBe('broke');
     expect(r.ended!.segment).toBe(1);
-    expect(r.ended!.text).toMatch(/^F[LR] broke: the force at its tire reached [\d.]+× its static load \(it breaks at 4\.5×\)$/);
+    expect(r.ended!.text).toMatch(/^F[LR] [a-z ,/]+ broke: the force at its tire reached [\d.]+× its static load \(it breaks at 4\.5×\); that part reached [\d.]+× its own rating, the most of the corner's parts$/);
     const f = parts(r.findings);
     expect(f).toHaveLength(1);
     expect(f[0]!.severity).toBe('fail');
@@ -62,7 +62,7 @@ describe('a part overloaded (round 11, M4a)', () => {
     const f = parts(r.findings);
     const over = f.find((x) => /past its rating/.test(x.text))!;
     expect(over.severity).toBe('warn');
-    expect(over.text).toMatch(/^[FR][LR] overloaded: .* \(parts set not to break: the run went on\)$/);
+    expect(over.text).toMatch(/^[FR][LR] [a-z ,/]+ overloaded: .* its own rating, the most of the corner's parts \(parts set not to break: the run went on\)$/);
     expect(over.corners).toHaveLength(1);
     // With the rule a Fail it's a Fail; at Pass the force isn't rated at all (nothing noted, nothing broken).
     expect(parts(jump(withRule({ severity: 'fail', threshold: 4.5, threshold2: 3, noBreak: true })).findings).some((x) => x.severity === 'fail')).toBe(true);
@@ -97,6 +97,13 @@ describe('a part overloaded (round 11, M4a)', () => {
     // Just past the limit it reads 4.52×, not 4.5× past 4.5×.
     expect(at(4.52, { ...po, threshold: 4.5 })[0]!.text).toMatch(/reached 4\.52× its static load, past its rating \(4\.5×\)/);
     expect(at(4.64, { ...po, threshold: 4.5 })[0]!.text).toMatch(/reached 4\.6× its static load/);
+    // M4b: past the corner's rating, part by part. A part past its own: overloaded, named; every part within its own: it
+    // held (a Warning).
+    const with_ = (r: number, ratio: number) => { const out: Finding[] = []; partFinding(po, { r, id: 'FL', t: 2 }, out, { r, id: 'FL', t: 2, ratio, worst: { part: 'lower ball joint', ratio } }); return out; };
+    expect(with_(4.4, 1.08)[0]).toMatchObject({ severity: 'fail', corners: ['FL'] });
+    expect(with_(4.4, 1.08)[0]!.text).toBe("FL lower ball joint overloaded: the force at its tire reached 4.4× its static load, past its rating (4×), at 2.0 s; that part reached 1.08× its own rating, the most of the corner's parts (parts set not to break: the run went on)");
+    expect(with_(4.4, 0.97)[0]).toMatchObject({ severity: 'warn', corners: ['FL'] });
+    expect(with_(4.4, 0.97)[0]!.text).toBe('FL loaded hard: the force at its tire reached 4.4× its static load at 2.0 s, past its rating (4×), but none of its parts past their own (the most, its lower ball joint: 0.97×): it held');
   });
 
   it('"breaks" is a tick on the rule, saved with the project', () => {

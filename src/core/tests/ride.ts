@@ -397,13 +397,30 @@ export const reachedX = (r: number, limit: number) => (Number(r.toFixed(1)) === 
  * corner's static load (`part`). Past the rule's limit with parts set not to break: noted with the rule's severity; above
  * its second threshold: a Warning.
  */
-export function partFinding(po: CheckSetting, part: { r: number; id: CornerId; t: number }, out: Finding[]): void {
+export function partFinding(po: CheckSetting, part: { r: number; id: CornerId; t: number }, out: Finding[], over?: PartOver | null): void {
   if (po.severity === 'pass' || !(part.r > 0)) return;
   const limit = po.threshold ?? 4.5, warn = po.threshold2 ?? 3;
+  // Not given: a corner without parts of its own (its rating decides).
+  const o = over === undefined ? (part.r > limit ? { ...part, ratio: part.r / limit, worst: null } : null) : over;
+  if (o && o.ratio > 1) {
+    out.push({ check: 'partOverload', severity: po.severity, corners: [o.id], t: o.t, text: `${o.id}${o.worst ? ` ${o.worst.part}` : ''} overloaded: the force at its tire reached ${reachedX(o.r, limit)}× its static load, past its rating (${fmtX(limit)}×), at ${o.t.toFixed(1)} s${worstNote(o.worst)} (parts set not to break: the run went on)` });
+    return;
+  }
   const x = `${reachedX(part.r, part.r > limit ? limit : warn)}× its static load`;
-  if (part.r > limit) out.push({ check: 'partOverload', severity: po.severity, corners: [part.id], t: part.t, text: `${part.id} overloaded: the force at its tire reached ${x}, past its rating (${fmtX(limit)}×), at ${part.t.toFixed(1)} s (parts set not to break: the run went on)` });
+  // Past the corner's rating, every part within its own: it held.
+  if (part.r > limit) out.push({ check: 'partOverload', severity: 'warn', corners: [part.id], t: part.t, text: `${part.id} loaded hard: the force at its tire reached ${x} at ${part.t.toFixed(1)} s, past its rating (${fmtX(limit)}×), but none of its parts past their own${o?.worst ? ` (the most, its ${o.worst.part}: ${o.worst.ratio.toFixed(2)}×)` : ''}: it held` });
   else if (part.r > warn) out.push({ check: 'partOverload', severity: 'warn', corners: [part.id], t: part.t, text: `${part.id} loaded hard: the force at its tire reached ${x} at ${part.t.toFixed(1)} s (warn at ${fmtX(warn)}×, it breaks at ${fmtX(limit)}×)` });
 }
+
+/** Round 11, M4b: the corner's part furthest past its own rating, and how far (its force ÷ its rating). */
+export interface WorstPart { part: string; ratio: number }
+/** Round 11, M4b: a corner past its rating, checked part by part: its force (× static) then, when, the furthest a part went past its own (× it; a corner without parts: its force ÷ its rating) and which. */
+export interface PartOver { r: number; id: CornerId; t: number; ratio: number; worst: WorstPart | null }
+const worstNote = (w: WorstPart | null) => (w ? `; that part reached ${w.ratio.toFixed(2)}× its own rating, the most of the corner's parts` : '');
+
+/** The break's text: the corner (and its part furthest past its own rating, when its parts are known). */
+export const brokeText = (b: { r: number; id: CornerId }, limit: number, worst: WorstPart | null) =>
+  `${b.id}${worst ? ` ${worst.part}` : ''} broke: the force at its tire reached ${reachedX(b.r, limit)}× its static load (it breaks at ${fmtX(limit)}×)${worstNote(worst)}`;
 
 /** Stuck: held at a crawl for this long, s (or not there in the time allowed); `back`: it rolled back (the world model: nothing holds it at a crawl). */
 export const stuckText = (crawl: number, sNow: number, distance: number, back = false) => `Stuck: the car couldn't keep moving by itself (${back ? 'it rolled back' : `held at a crawl for ${crawl.toFixed(0)} s`}) ${Math.max(0, sNow).toFixed(1)} m into this segment's ${distance.toFixed(1)} m`;

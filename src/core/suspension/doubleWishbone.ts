@@ -53,6 +53,7 @@ import { mulVec, transpose, fromAxisAngle, type Mat3 } from '../math/mat3';
 import { TwistBeam, type TwistBeamGeometry } from './twistBeam';
 import { centerLinkPose, type CenterLinkGeometry } from './steering';
 import { complianceOf, DEFAULT_BUSHING, type Bushing, type BushingStiffness, type ComplianceResult } from './compliance';
+import { jointForces, partsOf, RATED_CASES, type PartForce } from './partForces';
 import { buildCustom, customOrigin, customProblems, movingBodies, screwBetween, type CustomLinkage, type CustomJoint } from './customLinkage';
 import { SolidAxle, axleCharacteristics, mirroredLinks, type SolidAxleGeometry, type AxleState, type AxleCharacteristics } from './solidAxle';
 import {
@@ -674,6 +675,51 @@ export class DoubleWishbone {
     } finally { this.bushingMode = false; this.bushingList = []; }
   }
 
+  /** Round 11, M4b: the coilover's length that holds the wheel in place of the travel input (part forces), or none. */
+  private springHeld: number | undefined = undefined;
+
+  /**
+   * Round 11, M4b: each part's force (N) under each force at the contact point (the corner's frame: x outboard, y up,
+   * z forward; N) at a solved state, the coilover (spring and damper together) holding the wheel at its travel. Null:
+   * a type that isn't one linkage of its own (solid axles, the twist beam), or a linkage that can't hold the force.
+   */
+  partForces(state: CornerState, forces: Vec3[]): PartForce[][] | null {
+    if (this.solidAxle || this.twistBeam || this.kind === 'twistBeam') return null;
+    const p = state.points;
+    this.springHeld = p.damperChassis && p.damperArm ? dist(p.damperChassis, p.damperArm) : undefined;
+    try {
+      const { sys } = this.build(state.inputs);
+      const all = jointForces(sys, state.poses, 'upright', p.contact, forces);
+      const g = this.geometry;
+      const kinds = new Map((g.custom?.joints ?? []).map((j) => [j.name, j.kind]));
+      const axes: Record<string, Vec3> = { 'UCA pivot': sub(g.uca.aft, g.uca.fwd), 'LCA pivot': sub(g.lca.aft, g.lca.fwd), 'arm pivot': sub(g.lca.aft, g.lca.fwd) };
+      // A single arm's pivots: front and rear when its pivot line runs along the car (a swing arm), else inner and outer.
+      const a = sub(g.lca.aft, g.lca.fwd);
+      const ends: [string, string] = Math.abs(a.z) >= Math.abs(a.x) ? ['front pivot', 'rear pivot'] : Math.abs(g.lca.fwd.x) <= Math.abs(g.lca.aft.x) ? ['inner pivot', 'outer pivot'] : ['outer pivot', 'inner pivot'];
+      return all ? all.map((js) => js.flatMap((j) => partsOf(j, {
+        strut: this.kind === 'macpherson', ends, ...(kinds.has(j.name) ? { kind: kinds.get(j.name)! } : axes[j.name] ? { axis: axes[j.name] } : {}),
+      }))) : null;
+    } catch { return null; } finally { this.springHeld = undefined; }
+  }
+
+  private ratingCache: Map<string, number> | null | undefined = undefined;
+  /**
+   * Round 11, M4b: each part's largest force (N) over the 1-2-3 load cases at the design position, per newton of the
+   * corner's static load (× limit ÷ 3: its rating). Null: no parts (see partForces).
+   */
+  partRatings(): Map<string, number> | null {
+    if (this.ratingCache !== undefined) return this.ratingCache;
+    const st = this.design();
+    const f = st.solve.status === 'converged' ? this.partForces(st, RATED_CASES) : null;
+    let out: Map<string, number> | null = null;
+    if (f) {
+      out = new Map();
+      for (const list of f) for (const { part, force } of list) out.set(part, Math.max(out.get(part) ?? 0, force));
+    }
+    this.ratingCache = out;
+    return out;
+  }
+
   private build(inputs: Required<CornerInputs>) {
     const g = this.geometry;
     const sys = new ConstraintSystem();
@@ -740,7 +786,10 @@ export class DoubleWishbone {
     const wheelCenter = sys.attach('upright', g.wheel.center);
     const spin = this.spinAxisDesign;
     const radius = g.wheel.radius;
-    if (this.kind !== 'rigid') switch (inputs.driver) {
+    const damperArm = g.damper ? sys.attach(this.kind === 'custom' ? (g.custom!.damperBody && this.bodies.includes(g.custom!.damperBody as MountBody) ? g.custom!.damperBody : 'upright') : this.mountBody(g.damper.arm), g.damper.armPoint) : undefined;
+    // Round 11, M4b: the coilover (a rod of its length now) holds the wheel instead of the travel input.
+    if (this.kind !== 'rigid' && this.springHeld !== undefined && g.damper && damperArm) sys.add(fixedDistance('spring / damper', sys.attach('chassis', g.damper.chassis), damperArm, this.springHeld));
+    else if (this.kind !== 'rigid') switch (inputs.driver) {
       case 'wheelCenter':
         sys.add(coordinate('travel (wheel center)', wheelCenter, Y_AXIS, g.wheel.center.y + inputs.travel));
         break;
@@ -765,7 +814,7 @@ export class DoubleWishbone {
       ucaOut: sys.attach(this.kind === 'macpherson' ? 'chassis' : 'upright', this.kind === 'macpherson' ? strutOf(g)!.top : g.uca.out),
       lcaOut: sys.attach('upright', g.lca.out),
       trInner, trOuter, wheelCenter,
-      damperArm: g.damper ? sys.attach(this.kind === 'custom' ? (g.custom!.damperBody && this.bodies.includes(g.custom!.damperBody as MountBody) ? g.custom!.damperBody : 'upright') : this.mountBody(g.damper.arm), g.damper.armPoint) : undefined,
+      damperArm,
       ...(this.kind === 'macpherson' ? { strutLower: sys.attach('upright', strutOf(g)!.lower) } : {}),
       ...(pushrodLower && pushrodUpper ? { pushrodLower, pushrodUpper } : {}),
       ...(this.kind === 'multilink' ? { ucaOut2: sys.attach('upright', g.uca.out2 ?? g.uca.out), lcaOut2: sys.attach('upright', g.lca.out2 ?? g.lca.out) } : {}),

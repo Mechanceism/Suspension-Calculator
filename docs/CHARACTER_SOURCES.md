@@ -71,5 +71,7 @@ force at its tire as a multiple of its static load: breaks at 4.5×, warns at 3�
 | 3× vertical | The OEM "1-2-3" load cases, as described in an [Altair community post](https://community.altair.com/discussion/36442) (not a primary OEM document) | "Longitudinal force of 2G acting upon the tire contact patch to simulate a braking scenario. The vertical force of 3G acting upon the wheel patch to replicate an extreme bump scenario"; 1 G lateral for cornering | *Warn at* 3× |
 | Safety factor ≈ 1.5 | Judgment, with one design report: a Lawrence Technological University Formula SAE paper (via [Scribd](https://es.scribd.com/document/181902410/fsae-design-suspension-components-pdf), not read in full) reports a minimum control-arm safety factor of 1.7 under combined braking (1.4 g) and cornering (1.3 g); a [NAU Formula SAE report](https://ceias.nau.edu/capstone/projects/ME/2025/F24toSp25_Formula25/documents/FSAE_SuspensionReport1.docx) sized its rocker for 2.5 g braking and a 2 g bump, "higher than our car will likely experience" | 3 × 1.5 = 4.5× | *Breaks at* 4.5× |
 
-Both are estimates for a whole corner; M4b is to rate each part. The rule is a Warning by default for that reason,
-and its limits are editable.
+Both are estimates for a whole corner. Since M4b each part is rated against the same cases at the design position:
+3 g up, 2 g braking with 1 g up, 1 g cornering (each way) with 1 g up — the 1 g up on the braking and cornering cases
+is judgment (the corner's own weight on it while braking or cornering) — × the safety factor; the part furthest past
+its own rating is named. The rule is a Warning by default for that reason, and its limits are editable.

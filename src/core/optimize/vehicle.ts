@@ -40,7 +40,7 @@ import type { EffortSpec } from '../suspension/steeringEffort';
 import type { BrakeSystem, BrakeDetail } from '../vehicle/brakes';
 import { shimmyReport, type ShimmySpec } from './shimmyOf';
 import {
-  withVariables, variableValue, sampleCorner, cornerGoalResiduals, goalValue, holdValue, holdTarget, getPoint,
+  withVariables, variableValue, sampleCorner, cornerGoalResiduals, goalValue, holdValue, holdTarget, getPoint, goalMiss, limitMiss,
   type Variable, type Hold, type ProgressInfo,
 } from './corner';
 
@@ -84,7 +84,10 @@ export const VEHICLE_GOAL_META: Record<VehicleGoalKind, VehicleGoalMeta> = {
 };
 export const VEHICLE_GOAL_KINDS = Object.keys(VEHICLE_GOAL_META) as VehicleGoalKind[];
 
-export interface VehicleGoal { kind: VehicleGoalKind; target: number; weight: number }
+/** A goal (N3: a range — `lo` and `hi` both given — or a limit with a lower limit `lo`; see corner.ts' Goal). */
+export interface VehicleGoal { kind: VehicleGoalKind; target: number; weight: number; lo?: number; hi?: number }
+/** N3: the goals that can be a range instead of a target. */
+export const VEHICLE_RANGE_GOALS: readonly VehicleGoalKind[] = ['inclination', 'roll', 'lltd', 'rollStiffness', 'pitch', 'antiDive', 'antiSquat'];
 export type VehicleVariable = Variable & { root: CornerId };
 export type VehicleHold = Hold & { root: CornerId };
 
@@ -803,7 +806,7 @@ function vehicleResiduals(goal: VehicleGoal, p: VehicleProblem, e: VehicleEval, 
   }
   if (goal.kind === 'inclination') {
     const lat = latCase(e);
-    return lat ? outsideOf(lat).map((id) => (deg(lat.result.corners[id].inclination) - goal.target) / meta.tolerance) : [];
+    return lat ? outsideOf(lat).map((id) => goalMiss(deg(lat.result.corners[id].inclination), goal.target, goal.lo, goal.hi) / meta.tolerance) : [];
   }
   if (goal.kind === 'testPass') {
     // Test states: each state's pass rules (Fail = hard, Warning = soft), × √(priority × segment weight).
@@ -816,7 +819,7 @@ function vehicleResiduals(goal: VehicleGoal, p: VehicleProblem, e: VehicleEval, 
   }
   if (meta.limit && (goal.kind === 'steeringEffort' || goal.kind === 'parkingEffort' || goal.kind === 'scrubLimit')) {
     // Every steered design under the limit; only the excess counts.
-    return steeredValues(goal.kind, p, e).map((v) => (v === null || !Number.isFinite(v) ? BAD : Math.max(0, v - goal.target) / meta.tolerance));
+    return steeredValues(goal.kind, p, e).map((v) => (v === null || !Number.isFinite(v) ? BAD : limitMiss(v, goal.target, goal.lo) / meta.tolerance));
   }
   if (meta.atLeast) {
     const v = vehicleGoalValue(goal.kind, p, e);
@@ -835,10 +838,10 @@ function vehicleResiduals(goal: VehicleGoal, p: VehicleProblem, e: VehicleEval, 
   const v = vehicleGoalValue(goal.kind, p, e);
   // A goal whose load case is off (or that doesn't apply, e.g. anti-squat with no powered rear) adds nothing.
   if (v === null) return [];
-  return [Number.isFinite(v) ? (v - goal.target) / meta.tolerance : BAD];
+  return [Number.isFinite(v) ? goalMiss(v, goal.target, goal.lo, goal.hi) / meta.tolerance : BAD];
 }
 
-export interface VehicleGoalReport { kind: VehicleGoalKind; target: number; before: number | null; after: number | null }
+export interface VehicleGoalReport { kind: VehicleGoalKind; target: number; before: number | null; after: number | null; lo?: number; hi?: number }
 export interface VehicleReport {
   geometries: Partial<Record<CornerId, DoubleWishboneGeometry>>;
   variables: (VehicleVariable & { before: number; after: number; atLimit: boolean })[];
@@ -862,7 +865,7 @@ export function reportVehicle(p: VehicleProblem, x: number[]): VehicleReport {
       return { ...v, before: x0[i]!, after: a, atLimit: onLimit && Math.abs(a - x0[i]!) > 1e-6 };
     }),
     goals: p.goals.map((g) => ({
-      kind: g.kind, target: g.target,
+      kind: g.kind, target: g.target, ...(g.lo !== undefined ? { lo: g.lo } : {}), ...(g.hi !== undefined ? { hi: g.hi } : {}),
       before: before ? vehicleGoalValue(g.kind, p, before) : null,
       after: after ? vehicleGoalValue(g.kind, p, after) : null,
     })),

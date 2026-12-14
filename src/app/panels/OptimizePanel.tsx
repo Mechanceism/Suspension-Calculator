@@ -10,11 +10,11 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { create, type StoreApi, type UseBoundStore } from 'zustand';
 import { parseValue, type Quantity } from '../../core/units/units';
 import {
-  GOAL_KINDS, GOAL_META, sampleCorner, goalValue, SCALAR_VARIABLES,
+  GOAL_KINDS, GOAL_META, sampleCorner, goalValue, SCALAR_VARIABLES, CORNER_RANGE_GOALS, LOWER_LIMIT_GOALS,
   type GoalKind, type GoalMeta, type ProgressInfo, type HardpointId, type Variable, type Hold,
 } from '../../core/optimize/corner';
 import {
-  VEHICLE_GOAL_KINDS, VEHICLE_GOAL_META, evaluateVehicle, vehicleGoalValue, type LateralLimit, type FixedCaseKind,
+  VEHICLE_GOAL_KINDS, VEHICLE_GOAL_META, VEHICLE_RANGE_GOALS, evaluateVehicle, vehicleGoalValue, type LateralLimit, type FixedCaseKind,
   type VehicleGoalKind, type VehicleGoalMeta, BOUND_KINDS, BOUND_META, type ActiveBound,
 } from '../../core/optimize/vehicle';
 import { layoutOf, toGeometry,
@@ -69,10 +69,52 @@ type AnyMeta = GoalMeta | VehicleGoalMeta;
 const goalNumber = (unit: string, v: number | null) =>
   (v === null ? '—' : fmt(v, unit === '' || unit === 'g' || unit === '°' ? 3 : unit === 'cm²' || unit === 'N' ? 1 : 2));
 
-/** Goal rows: on/off, target (or "max"), weight, current value. */
-function GoalTable<K extends string>({ kinds, meta, goals, now, onChange }: {
+/** N3: an optional value's box: blank = none. */
+const BLANK: Field = { text: '', value: 0 };
+
+/**
+ * N3: a goal's target cell. A limit with a lower limit (steering effort): ≥ [lo] ≤ [max], the lower end optional
+ * (blank = none). A goal that allows a range: its target, or ↔ for a range [lo] – [hi] (only outside counts).
+ */
+function GoalTarget({ kind, m, g, ranged, onChange }: { kind: string; m: AnyMeta; g: GoalSetting; ranged: boolean; onChange: (patch: Partial<GoalSetting>) => void }) {
+  const target = <ValueInput field={g.target} unit={m.unit} width={50} onCommit={(t) => onChange({ target: parseField(t, 'ratio', g.target) })} />;
+  if (m.limit && LOWER_LIMIT_GOALS.includes(kind)) {
+    return (
+      <span className="goal-band" title="Only a value outside counts: above the limit, or below the lower limit when one is set (blank = none)">
+        <span className="muted">≥ </span>
+        <ValueInput field={g.lo ?? BLANK} unit={m.unit} width={38} onCommit={(t) => onChange({ lo: t.trim() === '' ? undefined : parseField(t, 'ratio', g.lo ?? g.target) })} />
+        <span className="muted"> ≤ </span>{target}
+      </span>
+    );
+  }
+  if (!ranged) return <>{m.limit && <span className="muted" title="A limit: only a value above it counts">≤ </span>}{'atLeast' in m && m.atLeast && <span className="muted" title="A floor: only a value below it counts">≥ </span>}{target}</>;
+  const toggle = () => {
+    if (g.range) { onChange({ range: false }); return; }
+    // A first range: the target ± a tenth of it (at least 5 tolerances).
+    const w = Math.max(Math.abs(g.target.value) * 0.1, m.tolerance * 5);
+    onChange({ range: true, lo: g.lo ?? numField(g.target.value - w), hi: g.hi ?? numField(g.target.value + w) });
+  };
+  const btn = (
+    <button className={`icon-btn goal-range-btn${g.range ? ' on' : ''}`} onClick={toggle}
+      title={g.range ? 'A range: only a value outside it counts. Click to use one target instead.' : 'Use a range instead of one target (only a value outside it counts).'}>↔</button>
+  );
+  if (!g.range || !g.lo || !g.hi) return <span className="goal-band">{target}{btn}</span>;
+  return (
+    <span className="goal-band">
+      <ValueInput field={g.lo} unit={m.unit} width={38} onCommit={(t) => onChange({ lo: parseField(t, 'ratio', g.lo!) })} />
+      <span className="muted"> – </span>
+      <ValueInput field={g.hi} unit={m.unit} width={38} onCommit={(t) => onChange({ hi: parseField(t, 'ratio', g.hi!) })} />
+      {btn}
+    </span>
+  );
+}
+
+/** Goal rows: on/off, target (or "max", or N3: a range), weight, current value. */
+function GoalTable<K extends string>({ kinds, meta, goals, now, onChange, rangeKinds = [] }: {
   kinds: readonly K[]; meta: Record<K, AnyMeta>; goals: Record<K, GoalSetting>; now: Partial<Record<K, number | null>> | null;
   onChange: (k: K, patch: Partial<GoalSetting>) => void;
+  /** N3: the goals that may be a range. */
+  rangeKinds?: readonly string[];
 }) {
   const disp = useDisplay();
   return (
@@ -90,7 +132,7 @@ function GoalTable<K extends string>({ kinds, meta, goals, now, onChange }: {
                 {m.maximize
                   ? <span className="muted" title="Maximized: as large as possible">max</span>
                   : 'minimize' in m && m.minimize ? <span className="muted" title="Minimized: as short as possible">min</span>
-                  : <>{m.limit && <span className="muted" title="A limit: only a value above it counts">≤ </span>}{'atLeast' in m && m.atLeast && <span className="muted" title="A floor: only a value below it counts">≥ </span>}<ValueInput field={g.target} unit={m.unit} width={50} onCommit={(t) => onChange(k, { target: parseField(t, 'ratio', g.target) })} /></>}
+                  : <GoalTarget kind={k} m={m} g={g} ranged={rangeKinds.includes(k)} onChange={(patch) => onChange(k, patch)} />}
               </td>
               <td><ValueInput field={g.weight} unit="" width={36} onCommit={(t) => onChange(k, { weight: parseField(t, 'ratio', g.weight) })} /></td>
               <td className="mono muted nowrap">{now ? disp.text(goalNumber(m.unit, now[k] ?? null), m.unit).text : '…'}</td>
@@ -217,7 +259,7 @@ function FreeCoordinates({ spec, ranges, entries, header, update }: {
 }
 
 type Report = {
-  goals: { kind: string; target: number; before: number | null; after: number | null }[];
+  goals: { kind: string; target: number; before: number | null; after: number | null; lo?: number; hi?: number }[];
   variables: (Variable & { root?: CornerId; before: number; after: number; atLimit: boolean })[];
   /** F28: the characteristic bounds the result is at (vehicle optimizer). */
   atBounds?: ActiveBound[];
@@ -312,7 +354,11 @@ function RunArea({ useRun, blockers, notes, label, start, current, meta, onApply
                     <td className="mono">{disp.text(goalNumber(m.unit, g.before), m.unit).text}</td>
                     <td className="mono"><b>{disp.text(goalNumber(m.unit, g.after), m.unit).text}</b></td>
                     <td className="mono muted nowrap">
-                      {m.maximize ? 'max' : g.kind === 'bumpSteer' ? '0°' : `${m.limit ? '≤ ' : 'atLeast' in m && m.atLeast ? '≥ ' : ''}${disp.text(fmt(g.target, 2), m.unit).text}`}{' '}
+                      {m.maximize ? 'max' : g.kind === 'bumpSteer' ? '0°'
+                        // N3: a range, or a limit with its lower limit.
+                        : g.lo !== undefined && g.hi !== undefined ? `${disp.text(fmt(g.lo, 2), m.unit).text} – ${disp.text(fmt(g.hi, 2), m.unit).text}`
+                        : g.lo !== undefined && m.limit ? `${disp.text(fmt(g.lo, 2), m.unit).text} – ${disp.text(fmt(g.target, 2), m.unit).text}`
+                        : `${m.limit ? '≤ ' : 'atLeast' in m && m.atLeast ? '≥ ' : ''}${disp.text(fmt(g.target, 2), m.unit).text}`}{' '}
                       <span className="unit">{m.maximize || g.kind === 'bumpSteer' ? '' : disp.conv(m.unit).unit}</span>
                     </td>
                   </tr>
@@ -516,7 +562,7 @@ export function CornerOptimizeSettings() {
       </p>
       <CornerPresets />
       <Section title="Goals">
-        <GoalTable kinds={GOAL_KINDS} meta={GOAL_META} goals={setup.goals} now={now}
+        <GoalTable kinds={GOAL_KINDS} meta={GOAL_META} goals={setup.goals} now={now} rangeKinds={CORNER_RANGE_GOALS}
           onChange={(k, patch) => update((o) => ({ ...o, goals: { ...o.goals, [k]: { ...o.goals[k], ...patch } } }))} />
         <table className="opt-table">
           <tbody>
@@ -946,7 +992,7 @@ export function VehicleOptimizeSettings({ extra }: { extra?: ReactNode }) {
         <p className="hint">0 = off. Grip, contact area and test reserve are averaged over the cases that are on, by weight. The cornering limit goal finds its own cases.</p>
       </Section>
       <Section title="Goals">
-        <GoalTable kinds={VEHICLE_GOAL_KINDS} meta={VEHICLE_GOAL_META} goals={o.goals} now={now}
+        <GoalTable kinds={VEHICLE_GOAL_KINDS} meta={VEHICLE_GOAL_META} goals={o.goals} now={now} rangeKinds={VEHICLE_RANGE_GOALS}
           onChange={(k, patch) => update((v) => ({ ...v, goals: { ...v.goals, [k]: { ...v.goals[k], ...patch } } }))} />
         {o.goals.lateralLimit.on && limitNow && (
           <p className="hint">

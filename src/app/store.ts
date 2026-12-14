@@ -928,7 +928,18 @@ export const FORCE_META: Record<ForceKey, { label: string; color: string; hint: 
 };
 
 /** One optimizer goal: on/off, target (in the goal's unit) and weight. */
-export interface GoalSetting { on: boolean; target: Field; weight: Field }
+/**
+ * A goal's settings. Round 12, N3: `range` — a range (`lo`–`hi`) instead of the target, for the goals that allow it;
+ * a limit's lower limit `lo` (steering effort; absent = none).
+ */
+export interface GoalSetting { on: boolean; target: Field; weight: Field; lo?: Field; hi?: Field; range?: boolean }
+
+/** N3: the default lower limit of the steering effort at speed (N·m): not so light that a hair steers the car. */
+export const EFFORT_FLOOR = 2;
+/** N3: a goal's default settings: its target, weight 1; effort at speed with its lower limit. */
+const defaultGoal = (kind: string, target: number): GoalSetting => ({
+  on: false, target: field(target, 'ratio'), weight: field(1, 'ratio'), ...(kind === 'steeringEffort' ? { lo: field(EFFORT_FLOOR, 'ratio') } : {}),
+});
 
 /** Optimizer setup for one corner design (keyed by its root corner). */
 export interface OptimizerSetup {
@@ -1171,7 +1182,29 @@ export interface VehicleOptimizerSetup {
   bounds: Record<BoundKind, { on: boolean; min: Field; max: Field }>;
   /** F28: at a bound mid-run, ask whether to go past it (off: stay within). */
   askLimits: boolean;
+  /**
+   * Round 12, N6: the optimize loop's settings (Optimize menu), saved with the project. None (a new project, a file
+   * saved before format 62): the settings in use stay, and are what a save writes.
+   */
+  loop?: LoopSettings;
 }
+
+/** Springs / dampers / bars tuned on the ride (Bayesian optimization). */
+export interface RateSettings {
+  springs: boolean;
+  dampers: boolean;
+  bars: boolean;
+  /** Search range: current value ÷ spread … × spread. */
+  spread: number;
+  /** Tests per tuning (each runs every test in scope, steady and over time). */
+  budget: number;
+  /** Also tune them inside Optimize until it passes / Improve (when geometry alone stops helping). */
+  withLoop: boolean;
+}
+/** Round 12, N6: the optimize loop's settings (see `useLoop`). */
+export interface LoopSettings { maxWiden: number; minStep: number; driveTries: number; rates: RateSettings; sizeBrakes: boolean }
+/** The loop's settings in use (registered by the loop's module): what a project without its own saves. */
+export const loopInUse: { get: () => LoopSettings | undefined } = { get: () => undefined };
 
 export const defaultBounds = (): VehicleOptimizerSetup['bounds'] =>
   Object.fromEntries(BOUND_KINDS.map((k) => [k, { on: true, min: field(BOUND_META[k].min, 'ratio'), max: field(BOUND_META[k].max, 'ratio') }])) as VehicleOptimizerSetup['bounds'];
@@ -1181,7 +1214,7 @@ export function defaultVehicleOptimizerSetup(): VehicleOptimizerSetup {
     bounds: defaultBounds(),
     askLimits: true,
     ranges: {},
-    goals: Object.fromEntries(VEHICLE_GOAL_KINDS.map((k) => [k, { on: false, target: field(VEHICLE_GOAL_META[k].target, 'ratio'), weight: field(1, 'ratio') }])) as Record<VehicleGoalKind, GoalSetting>,
+    goals: Object.fromEntries(VEHICLE_GOAL_KINDS.map((k) => [k, defaultGoal(k, VEHICLE_GOAL_META[k].target)])) as Record<VehicleGoalKind, GoalSetting>,
     lateralG: field(1, 'ratio'),
     brakingG: field(1, 'ratio'),
     accelG: field(0, 'ratio'),
@@ -1244,7 +1277,7 @@ export const newDimId = () => `dim-${Date.now().toString(36)}-${(dimCounter++).t
 export function defaultOptimizerSetup(): OptimizerSetup {
   return {
     ranges: {},
-    goals: Object.fromEntries(GOAL_KINDS.map((k) => [k, { on: false, target: field(GOAL_META[k].target, 'ratio'), weight: field(1, 'ratio') }])) as Record<GoalKind, GoalSetting>,
+    goals: Object.fromEntries(GOAL_KINDS.map((k) => [k, defaultGoal(k, GOAL_META[k].target)])) as Record<GoalKind, GoalSetting>,
     rollAngle: field(2, 'angle'),
     rackCheck: field(0),
     keepClose: field(0.01, 'ratio'),
@@ -1405,6 +1438,32 @@ export function vehicleStaticLoads(
 }
 
 /** The design part of the app state (what a file saves). */
+/** The other corner of a corner's axle. */
+export const AXLE_PARTNER = { FL: 'FR', FR: 'FL', RL: 'RR', RR: 'RL' } as const satisfies Record<CornerId, CornerId>;
+
+/**
+ * Round 12, N2: a corner setting set, with what belongs to the axle set on both of its corners. An axle has one
+ * differential (until N2 each corner kept its own and the axle used its left corner's, so the right side could show
+ * another), and a brake before the differential is the axle's too: both corners take it — and leave it — together.
+ */
+export function axleSettings<K extends keyof CornerSettings>(settings: Record<CornerId, CornerSettings>, id: CornerId, key: K, value: CornerSettings[K]): Record<CornerId, CornerSettings> {
+  const next = { ...settings, [id]: { ...settings[id], [key]: value } };
+  const p = AXLE_PARTNER[id];
+  const both = key === 'diff' || (key === 'brake' && (value === 'driveline' || settings[p].brake === 'driveline'));
+  return both ? { ...next, [p]: { ...settings[p], [key]: value } } : next;
+}
+
+/** N2: settings read from a file with each axle's differential (and a brake before it) as its left corner's — the one the model used. */
+export function oneDiffPerAxle(settings: Record<CornerId, CornerSettings>): Record<CornerId, CornerSettings> {
+  const out = { ...settings };
+  for (const [l, r] of [['FL', 'FR'], ['RL', 'RR']] as const) {
+    const L = out[l], R = out[r];
+    const brake = L.brake === 'driveline' ? 'driveline' : R.brake === 'driveline' ? L.brake : R.brake;
+    if (R.diff !== L.diff || brake !== R.brake) out[r] = { ...R, diff: L.diff, brake };
+  }
+  return out;
+}
+
 export const pickDesign = (s: DesignState): DesignState => ({
   presetId: s.presetId, geom: s.geom, spring: s.spring, damper: s.damper, bumpStop: s.bumpStop, damperMode: s.damperMode, ...(s.damperCurve ? { damperCurve: s.damperCurve } : {}), steer: s.steer, steerSaved: s.steerSaved,
   tireModel: s.tireModel, tire: s.tire, volumeChange: s.volumeChange, tireSizeText: s.tireSizeText,
@@ -1906,7 +1965,7 @@ export const useApp = create<AppState>((set, get) => ({
       s.notify(`${CORNER_NAMES[id]} is a twist beam, which doesn't steer (the hub is fixed to the trailing arm: no knuckle or tie rod). Choose a type that steers for it first.`, 'warn');
       return;
     }
-    set({ settings: { ...s.settings, [id]: { ...s.settings[id], [key]: value } }, ...(key === 'steered' && !value && id === s.activeCorner ? { rack: 0 } : {}) });
+    set({ settings: axleSettings(s.settings, id, key, value), ...(key === 'steered' && !value && id === s.activeCorner ? { rack: 0 } : {}) });
     if (key !== 'steered' || !value) return;
     // A steered corner needs a type that steers: a solid axle gets its knuckles, a twist beam can't.
     const root = rootOf(id, s.links);

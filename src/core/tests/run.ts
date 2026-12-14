@@ -104,6 +104,12 @@ export interface TestRunOptions {
      * slowed as failing, so its scores didn't match the optimize loop's).
      */
     start?: (PlanStart | null)[];
+    /**
+     * Round 12, N7: how many segments back the driver may slow down for a segment that still fails when slowed down on
+     * its own (the car going into it already out of shape: a spin begun in a hairpin, failing on the exit after it);
+     * the one just before first, down to its limit, then the one before that. Default 2; 0 = only the segment itself.
+     */
+    back?: number;
   };
   /**
    * Also record the playback frames when the test isn't driven over time (round 10, L3: Run = Play, one calculation):
@@ -443,6 +449,14 @@ export function runTest(
     capped?: boolean; capTried?: boolean;
     /** Lowering: what it fails for (the checks), since which target, how many lowerings in a row it stayed the same; done: slowing doesn't cure it. */
     why?: string; whySince?: number; same?: number; done?: boolean; lowerings?: number; lowest?: number;
+    /**
+     * Round 12, N7 — slowed down for a later segment (`backFor`) that slowing alone didn't cure: its target before that
+     * (`backFrom`), how many lowerings (`backLowerings`), and whether it can go no lower for it (`backDone`). On the
+     * failing segment: how many segments before it were tried (`backTried`), and whether that didn't help (`backFailed`).
+     */
+    backFor?: number; backFrom?: number; backLowerings?: number; backDone?: boolean; backTried?: number; backFailed?: boolean;
+    /** It passes now, with a segment before it slowed: tried again back up toward the full push (once). */
+    backReopened?: boolean;
   }[] = [];
   const tryOf = (i: number): { shape: PlanShape; target: number } => {
     const t = tries[i];
@@ -523,16 +537,12 @@ export function runTest(
           t.target = t.whySince; t.shape = -1; t.lowered = t.target < gripTarget - 1e-9;
           return true;
         }
-        const v = sg.plan?.v ?? [sg.v0, sg.v1];
-        const vLow = Math.min(...v.filter((x) => x > 0.5));
-        const k = Math.abs(sg.path === 'straight' ? 0 : 1 / Math.max(sg.radius, 0.1));
-        const mu = Math.min(car.muFront, car.muRear);
-        const forSpeed = k > 0 && Number.isFinite(vLow) ? ((0.85 * vLow) ** 2 * k) / (G * mu) : t.target * 0.8;
+        const next = lowerTarget(i);
         t.shape = -1; // the plan's own way, at the lower target
         t.lowered = true;
         t.failAt = t.target;
         t.lowerings = (t.lowerings ?? 0) + 1;
-        t.target = Math.max(0.2, Math.min(t.target * 0.85, forSpeed));
+        t.target = next;
         return true;
       };
       /**
@@ -542,7 +552,61 @@ export function runTest(
        */
       // (Asked only while the segment passes: a `passAt` still set then means the raised target passed too, so it
       // is the new one that passes — round 4: it used to stop there, after one raise.)
-      const canRaise = (i: number) => { const t = tries[i]!; return !!t.lowered && t.failAt !== undefined && t.failAt - t.target > 0.02 && (t.ups ?? 0) < 4; };
+      // A segment slowed for a later one (N7) is raised only once that one is seen to pass (`passes`; not mid-drive).
+      const canRaise = (i: number, passes?: (f: number) => boolean) => {
+        const t = tries[i]!;
+        if (!(!!t.lowered && t.failAt !== undefined && t.failAt - t.target > 0.02 && (t.ups ?? 0) < 4)) return false;
+        return t.backFor === undefined || (!!passes && passes(t.backFor));
+      };
+      /** The lower target for segment i: about 15 % off its lowest speed (in a turn), else 20 % off the target. */
+      const lowerTarget = (i: number) => {
+        const sg = segments[i]!, t = tries[i]!;
+        const v = sg.plan?.v ?? [sg.v0, sg.v1];
+        const vLow = Math.min(...v.filter((x) => x > 0.5));
+        const k = Math.abs(sg.path === 'straight' ? 0 : 1 / Math.max(sg.radius, 0.1));
+        const forSpeed = k > 0 && Number.isFinite(vLow) ? ((0.85 * vLow) ** 2 * k) / (G * Math.min(car.muFront, car.muRear)) : t.target * 0.8;
+        return Math.max(0.2, Math.min(t.target * 0.85, forSpeed));
+      };
+      const backLimit = Math.max(0, Math.round(opts.plan?.back ?? 2));
+      /**
+       * Round 12, N7 (the user: "trying slowing down in the segment before only if slowing down in the segment doesn't
+       * work … chain this if it still is deemed impossible"): segment f still fails with its own ladder done — the
+       * segment just before it is slowed down a step (down to its limit), then the one before that, up to `back`
+       * segments. Returns the segment slowed, or -1 when there's none left to slow.
+       */
+      const climbBack = (f: number): number => {
+        const tf = tries[f]!;
+        for (let j = f - 1; j >= Math.max(0, f - backLimit); j--) {
+          const t = tries[j]!;
+          if (t.backDone && t.backFor === f) continue;
+          // Raised halfway back up and f failed again: back to the target that passed, no more raising.
+          if (t.backFor === f && t.passAt !== undefined) { t.failAt = t.target; t.target = t.passAt; t.passAt = undefined; t.ups = 4; return j; }
+          if (t.backFor !== f) { t.backFor = f; t.backFrom = t.target; t.backLowerings = 0; t.backDone = false; t.ups = 0; t.passAt = undefined; }
+          if ((t.backLowerings ?? 0) >= 4 || t.target <= 0.2 + 1e-9) { t.backDone = true; continue; }
+          t.failAt = t.target;
+          t.target = lowerTarget(j);
+          t.shape = -1; t.lowered = true;
+          t.backLowerings = (t.backLowerings ?? 0) + 1;
+          tf.backTried = Math.max(tf.backTried ?? 0, f - j);
+          // f may go back up toward the full push once it passes (its own ladder had settled it with the car coming in out of shape).
+          tf.done = false; tf.ups = 0; tf.passAt = undefined; tf.failAt = gripTarget; tf.same = 0;
+          return j;
+        }
+        return -1;
+      };
+      /** Slowing down before f didn't help either: the segments before it back as they were (no slower than does any good). */
+      const giveUpBack = (f: number): boolean => {
+        let changed = false;
+        for (let j = f - 1; j >= Math.max(0, f - backLimit); j--) {
+          const t = tries[j]!;
+          if (t.backFor !== f || t.backFrom === undefined) continue;
+          t.target = t.backFrom; t.lowered = t.target < gripTarget - 1e-9; t.shape = -1;
+          t.failAt = undefined; t.passAt = undefined; t.ups = 4; t.backFor = undefined; t.backFrom = undefined;
+          changed = true;
+        }
+        if (changed) { const tf = tries[f]!; tf.backFailed = true; tf.done = true; }
+        return changed;
+      };
       const raise = (i: number) => { const t = tries[i]!; t.passAt = t.target; t.target = (t.target + t.failAt!) / 2; t.ups = (t.ups ?? 0) + 1; };
       segments = build();
       const ladder = opts.plan.ladder !== false;
@@ -561,16 +625,30 @@ export function runTest(
         // segment's start, so what comes before is not driven again — then on from there.
         const n = segments.length;
         // Driving on stops at the first segment that fails and can still climb (no use driving past it).
-        const canClimb = (k: number) => !tries[k]!.done && (tries[k]!.passAt !== undefined || tries[k]!.target > 0.2 + 1e-9);
+        const canClimb = (k: number) => (!tries[k]!.done && (tries[k]!.passAt !== undefined || tries[k]!.target > 0.2 + 1e-9))
+          || (backLimit > 0 && k > 0 && !tries[k]!.backFailed);
         const stopWhen = ladder ? (k: number, fs: Finding[]) => (slower(k, fs) ? canClimb(k) : canRaise(k)) : undefined;
         let run = ride1(segments, { ...rideOpts, ...(stopWhen ? { stopWhen } : {}) });
         const frameDt = run.frameDt;
         let valid = (run.last ?? n - 1) + 1; // segments whose ride results are up to date: [0, valid)
         for (let guard = 0; ladder && guard < 40 * n; guard++) {
           let i = -1;
+          const passes = (f: number) => valid > f && !slower(f, run.findings[f] ?? [], run.ended?.segment === f);
           for (let k = 0; k < valid; k++) {
-            if (slower(k, run.findings[k] ?? [], run.ended?.segment === k)) { if (climb(k, run.findings[k])) { i = k; break; } }
-            else if (canRaise(k)) { raise(k); i = k; break; }
+            if (slower(k, run.findings[k] ?? [], run.ended?.segment === k)) {
+              if (climb(k, run.findings[k])) { i = k; break; }
+              // Slowing down here alone didn't cure it: slow down in the segments before it (N7), else put them back.
+              if (!tries[k]!.backFailed) {
+                if (climbBack(k) >= 0 || giveUpBack(k)) { i = k; break; }
+                tries[k]!.backFailed = true; // (nothing before it to slow)
+              }
+            } else {
+              // N7: passing now that a segment before it was slowed — its own lowering was for the car coming in out of
+              // shape: try it halfway back up toward the full push (a raise that fails goes back to this one).
+              const t = tries[k]!;
+              if (t.backTried && !t.backReopened && t.target < gripTarget - 0.02) { t.backReopened = true; t.done = false; t.failAt = gripTarget; t.ups = 0; t.passAt = undefined; }
+              if (canRaise(k, passes)) { raise(k); i = k; break; }
+            }
           }
           if (i < 0) {
             // (A run that went off course or spun isn't driven on: the test didn't finish.)
@@ -716,14 +794,25 @@ export function runTest(
       plannedTime += sr.plannedTime;
       // (The grip target is shown as the driver's push: how much of the tires' grip the driver plans to use.)
       const lowest = tries[i]?.lowest;
-      const tried = lowest !== undefined && lowest < t.target - 1e-9 ? `; slowing down more didn't help (tried down to ${pct(lowest)})` : '';
+      // N7: the segments before it slowed down for it (and it passes): say so instead of how low it was tried alone.
+      const helpers = tries.map((x, k) => (x.backFor === i && x.backFrom !== undefined && x.target < x.backFrom - 1e-9 ? k : -1)).filter((k) => k >= 0);
+      const tried = helpers.length && sr.passed
+        ? `; with ${helpers.map((k) => (segments[k]?.name ? `“${segments[k]!.name}”` : `segment ${k + 1}`)).join(' and ')} before it slowed down too (slowing down here alone didn't cure it)`
+        : lowest !== undefined && lowest < t.target - 1e-9 ? `; slowing down more didn't help (tried down to ${pct(lowest)})` : '';
       const checks = sg.checks ?? PROFILES.default.checks;
       const sev = (checks.gripTarget ?? PROFILES.default.checks.gripTarget)?.severity ?? 'warn';
       let text = '';
-      if (t.target < gripTarget - 1e-9) {
+      const bf = tries[i]?.backFor;
+      const segName = (k: number) => `${segments[k]?.name ? `“${segments[k]!.name}”` : `segment ${k + 1}`}`;
+      if (bf !== undefined && t.target < gripTarget - 1e-9) {
+        // N7: slowed down here for a later segment that slowing down alone didn't cure.
+        text = `Slowed down here for ${segName(bf)}: the driver's push lowered to ${pct(t.target)} of the grip (from ${pct(tries[i]!.backFrom ?? gripTarget)}) so the car goes into it in shape — slowing down in ${segName(bf)} alone didn't cure it`;
+      } else if (t.target < gripTarget - 1e-9) {
         const still = !sr.passed ? `; even at ${pct(t.target)} it still fails there` : '';
         text = `Had to lower the driver's push to ${pct(t.target)} of the grip (from ${pct(gripTarget)}): at ${pct(gripTarget)} ${sg.v0 < LAUNCH_SPEED ? 'it failed over time (from a standstill only its own plan applies)' : `every way of taking it (${(['plan', 'brakeIn', 'coastIn', 'hold', 'accelIn'] as PlanShape[]).map((x) => SHAPE_LABEL[x]).join(', ')}) failed over time`}${still}${tried}`;
       } else if (tried && !sr.passed) text = `Slowing down doesn't cure it: it fails with the driver pushing to ${pct(t.target)} of the grip${tried}`;
+      const bt = tries[i]?.backTried;
+      if (tries[i]?.backFailed && bt && !sr.passed) text = `${text ? `${text}; ` : ''}slowing down in the ${bt === 1 ? 'segment' : `${bt} segments`} before it didn't help either`;
       // Kept at its speed by a break or the driver hurt (found, not avoided), where it fails what the driver slows for.
       const by = opts.plan?.ladder !== false && ended?.segment !== i ? holdingFor(checks, sr.findings) : [];
       const why = by.length ? [...new Set(slowingFor(checks, sr.findings))] : [];

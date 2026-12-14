@@ -40,8 +40,13 @@ interface SnapshotState {
   shown: string[];
   /** The current design ticked too (by default; untick it to look at others alone). */
   currentOn: boolean;
+  /**
+   * The cars' order as the user set it (ids, the current design's CURRENT among them; round 12, N4): the first car
+   * compared is the reference, every difference is car − reference. Cars not in it keep their own place after.
+   */
+  order: string[];
 }
-export const useSnapshots = create<SnapshotState>(() => ({ list: [], shown: [], currentOn: true }));
+export const useSnapshots = create<SnapshotState>(() => ({ list: [], shown: [], currentOn: true, order: [] }));
 
 /** The current design's id among the cars compared, and its color (it is drawn as itself; this marks it in the lists). */
 export const CURRENT = 'current';
@@ -133,10 +138,18 @@ export function snapshotLabel(sn: Snapshot | null): string {
   return sn.name || 'Snapshot';
 }
 
-/** The cars compared, in order: the current design (when ticked), then the list's ticked ones; labels made unique. */
-export function comparedCars(st: Pick<SnapshotState, 'list' | 'shown' | 'currentOn'> = useSnapshots.getState()): ComparedCar[] {
-  const cars: ComparedCar[] = st.currentOn ? [{ id: CURRENT, label: 'Current', color: CURRENT_COLOR, snap: null }] : [];
+/**
+ * The cars compared, in order: the current design (when ticked), then the list's ticked ones — or as the user put
+ * them (order); the first is the reference. Labels made unique.
+ */
+export function comparedCars(st: Pick<SnapshotState, 'list' | 'shown' | 'currentOn'> & { order?: string[] } = useSnapshots.getState()): ComparedCar[] {
+  let cars: ComparedCar[] = st.currentOn ? [{ id: CURRENT, label: 'Current', color: CURRENT_COLOR, snap: null }] : [];
   st.list.forEach((sn, i) => { if (st.shown.includes(sn.id)) cars.push({ id: sn.id, label: snapshotLabel(sn), color: sn.color ?? CAR_COLORS[i % CAR_COLORS.length]!, snap: sn }); });
+  const order = st.order ?? [];
+  if (order.length) {
+    const at = (c: ComparedCar, i: number) => { const k = order.indexOf(c.id); return k < 0 ? order.length + i : k; };
+    cars = cars.map((c, i) => ({ c, k: at(c, i) })).sort((x, y) => x.k - y.k).map((x) => x.c);
+  }
   const seen = new Map<string, number>();
   for (const c of cars) { const n = (seen.get(c.label) ?? 0) + 1; seen.set(c.label, n); if (n > 1) c.label = `${c.label} ${n}`; }
   return cars;
@@ -144,7 +157,26 @@ export function comparedCars(st: Pick<SnapshotState, 'list' | 'shown' | 'current
 /** The cars compared, following the ticks (a stable list while they don't change). */
 export function useComparedCars(): ComparedCar[] {
   const list = useSnapshots((st) => st.list), shown = useSnapshots((st) => st.shown), currentOn = useSnapshots((st) => st.currentOn);
-  return useMemo(() => comparedCars({ list, shown, currentOn }), [list, shown, currentOn]);
+  const order = useSnapshots((st) => st.order);
+  return useMemo(() => comparedCars({ list, shown, currentOn, order }), [list, shown, currentOn, order]);
+}
+/** Put the cars compared in this order (ids); the ones not named keep their place after them. */
+function setOrder(ids: string[]) {
+  useSnapshots.setState((st) => ({ order: [...ids, ...st.order.filter((x) => !ids.includes(x))] }));
+}
+/** Move a car compared one place left (-1) or right (+1); the first is the reference. */
+export function moveCar(id: string, by: -1 | 1) {
+  const ids = comparedCars().map((c) => c.id);
+  const i = ids.indexOf(id), j = i + by;
+  if (i < 0 || j < 0 || j >= ids.length) return;
+  [ids[i], ids[j]] = [ids[j]!, ids[i]!];
+  setOrder(ids);
+}
+/** Make a car compared the reference (first): every difference is then car − it. */
+export function makeReference(id: string) {
+  const ids = comparedCars().map((c) => c.id);
+  if (!ids.includes(id)) return;
+  setOrder([id, ...ids.filter((x) => x !== id)]);
 }
 /** The cars compared, as a key (runs are for one set of cars). */
 export const carsKey = (cars: ComparedCar[]) => cars.map((c) => c.id).join('|');

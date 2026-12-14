@@ -97,6 +97,11 @@ export interface TestDesign {
   topSpeed?: Field;
   /** Speeds as maximums: the share of the tires' grip the driver plans to (0–1, default 0.95). */
   gripTarget?: number;
+  /**
+   * Round 12, N7: a segment still failing when slowed down on its own — how many segments before it the driver may
+   * slow down too (the one just before first). Missing = 2 (SLOW_BACK_DEFAULT); 0 = only the segment itself.
+   */
+  slowBack?: number;
   /** Included in Run all / Optimize all (unchecked = skipped). */
   enabled: boolean;
   /**
@@ -135,10 +140,13 @@ export function topSpeedOf(t: Pick<TestDesign, 'topSpeed' | 'segments'>): number
   if (t.topSpeed && Number.isFinite(t.topSpeed.value) && t.topSpeed.value > 0) return t.topSpeed.value;
   return Math.max(1, ...t.segments.map((s) => Math.max(s.speedStart.value, s.speedEnd.value)));
 }
+/** Round 12, N7: segments back the driver may slow down for a later one, by default (and the most offered). */
+export const SLOW_BACK_DEFAULT = 2;
+export const SLOW_BACK_MAX = 5;
 /** The run options a test's speed mode adds (`ladder: false` for optimizers: plan once, no retries). */
-export const planOption = (t: Pick<TestDesign, 'speedMode' | 'gripTarget'> & Partial<Pick<TestDesign, 'topSpeed' | 'segments'>>, ladder = true) =>
+export const planOption = (t: Pick<TestDesign, 'speedMode' | 'gripTarget'> & Partial<Pick<TestDesign, 'topSpeed' | 'segments' | 'slowBack'>>, ladder = true) =>
   (plannedSpeeds(t) ? { plan: {
-    gripTarget: t.gripTarget ?? 0.95, ...(ladder ? {} : { ladder: false }),
+    gripTarget: t.gripTarget ?? 0.95, back: t.slowBack ?? SLOW_BACK_DEFAULT, ...(ladder ? {} : { ladder: false }),
     ...(t.speedMode === 'grip' && t.segments ? { gripOnly: { topSpeed: topSpeedOf({ topSpeed: t.topSpeed, segments: t.segments }) } } : {}),
   } } : {});
 

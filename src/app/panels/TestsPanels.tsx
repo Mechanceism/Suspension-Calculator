@@ -16,7 +16,7 @@ import { segmentLongG, segmentLatG, segmentDuration, type PathKind } from '../..
 import type { TestRun, StateResult, PlaybackFrame } from '../../core/tests/run';
 import { CHECK_IDS, CHECK_META, PROFILES, cloneProfile, effectiveChecks, rulesSummary, slowsFor, type CheckProfile, type CheckId, type Severity, type BuiltinProfile, type Finding } from '../../core/tests/checks';
 import { useApp, BRAKE_MORE_META, type Field, type AppState } from '../store';
-import { SEGMENT_PRESETS, TEST_PRESETS, newSegment, newTestId, planOption, plannedSpeeds, driverSpeedOf, topSpeedOf, segmentSpec, transitionGrades, isOff, OFF, styleOf, STYLE_LABEL, type TestDesign, type TestSegment } from '../tests';
+import { SEGMENT_PRESETS, TEST_PRESETS, newSegment, newTestId, planOption, plannedSpeeds, driverSpeedOf, topSpeedOf, segmentSpec, SLOW_BACK_DEFAULT, SLOW_BACK_MAX, transitionGrades, isOff, OFF, styleOf, STYLE_LABEL, type TestDesign, type TestSegment } from '../tests';
 import { buildVehicleProblem, runTestJob, isCancelled } from '../optimizer';
 import { POOL_SIZE, runLimited } from '../workerPool';
 import { useTireChoice, TIRE_CATALOG, rankTires, applyTire, currentTire, type TireAxleChoice } from '../tireChoice';
@@ -840,7 +840,19 @@ export function TestsSidebar() {
                       onChange={(e) => { const v = Number(e.target.value); if (Number.isFinite(v) && v >= 30 && v <= 100) updateTest(test.id, (t) => ({ ...t, gripTarget: v / 100 })); }} /> % of the grip
                   </td>
                 </tr>
-              ) : (
+              ) : null}
+              {plannedSpeeds(test) && (
+                <tr title="A segment that still fails when the driver slows down in it (the car going into it already out of shape, e.g. a spin begun in the hairpin before it): the driver also slows down in the segment just before it, as far as that helps, then the one before that — up to this many segments back. 0: only the segment itself.">
+                  <td>Slow down before</td>
+                  <td>
+                    <select className="value-input small" value={test.slowBack ?? SLOW_BACK_DEFAULT}
+                      onChange={(e) => { const v = Number(e.target.value); updateTest(test.id, (t) => ({ ...t, slowBack: v })); }}>
+                      {Array.from({ length: SLOW_BACK_MAX + 1 }, (_, k) => <option key={k} value={k}>{k === 0 ? 'off' : k}</option>)}
+                    </select>{' '}{(test.slowBack ?? SLOW_BACK_DEFAULT) === 0 ? 'only the failing segment' : `segment${(test.slowBack ?? SLOW_BACK_DEFAULT) === 1 ? '' : 's'} back, at most`}
+                  </td>
+                </tr>
+              )}
+              {plannedSpeeds(test) ? null : (
                 <tr title="Report: show the failure. Driver lifts: also re-run the failing segment at the fastest speed that passes.">
                   <td>When a segment fails</td>
                   <td>

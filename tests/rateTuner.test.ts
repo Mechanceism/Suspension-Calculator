@@ -75,7 +75,7 @@ describe('the springs and dampers tuner', () => {
     const r1 = await tuneSpringsDampers('test', active, 'improve');
     expect(r1?.improved).toBe(false);
     expect(spring()).toBeCloseTo(k0, 6);
-    expect(useLoop.getState().log.some((l) => /worse on the tests as driven.*put back/.test(l))).toBe(true);
+    expect(useLoop.getState().log.some((l) => /no better on the tests as driven.*put back/.test(l))).toBe(true);
     expect(useRun.getState().results[active.id]!.result.time).toBeCloseTo(10, 9);
     // Softer: faster as driven → kept.
     factor.k = 0.5;

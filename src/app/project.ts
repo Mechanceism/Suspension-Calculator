@@ -47,24 +47,25 @@ import type { CustomLinkage, CustomJoint } from '../core/suspension/customLinkag
 import { parseValue, type Quantity } from '../core/units/units';
 import { CORNER_IDS, type CornerId } from '../core/vehicle/vehicle';
 import { DIM_MEASURES } from '../core/suspension/dimensions';
-import { newSegment, newTestId, newFeature, OFF, defaultChecks, type TestDesign, type TestSegment } from './tests';
+import { newSegment, newTestId, newFeature, OFF, defaultChecks, SLOW_BACK_MAX, type TestDesign, type TestSegment } from './tests';
 import { CHECK_IDS, CHECK_META, laneShare, type CheckProfile } from '../core/tests/checks';
 import type { TirModel } from '../core/tire/tir';
 import { parseAero, type AeroModel } from '../core/vehicle/aero';
 import {
   defaultDesign, mergedCorners, layoutOf, rootOf, POINT_KEYS, POINT_NAMES, SCALAR_KEYS, SCALAR_META, SPRING_KEYS, SPRING_META,
   DAMPER_KEYS, DAMPER_META, STEER_KEYS, STEER_META, MECH_STEER_KEYS, TIRE_KEYS, TIRE_META, VEHICLE_KEYS, VEHICLE_META,
-  DEFAULT_LINKS, DEFAULT_SETTINGS, SHARED_META, defaultShared, defaultOptimizerSetup, defaultVehicleOptimizerSetup, defaultGrip, GRIP_KEYS, GRIP_META,
+  DEFAULT_LINKS, DEFAULT_SETTINGS, oneDiffPerAxle, SHARED_META, defaultShared, defaultOptimizerSetup, defaultVehicleOptimizerSetup, defaultGrip, GRIP_KEYS, GRIP_META,
   defaultTireGrip, MF_KEYS, MF_META, RIDE_KEYS, DAMPER_TWO_STAGE_KEYS, SETUP_STEPS, AERO_KEYS, AERO_META, defaultAero, PT_KEYS, PT_META, defaultPowertrain, type PowertrainSettings, BRAKE_KEYS, BRAKE_META, FADE_KEYS, FADE_META, BRAKE_MORE_KEYS, BRAKE_MORE_META, SHIMMY_KEYS, SHIMMY_META, defaultShimmy, defaultBrakes, TOW_KEYS, TOW_META, defaultTow,
-  type VehicleOptimizerSetup, type HeldDimension, newDimId,
-  type OptimizerSetup,
+  type VehicleOptimizerSetup, type HeldDimension, newDimId, loopInUse, type LoopSettings,
+  type OptimizerSetup, type GoalSetting,
   type DesignState, type CornerDesign, type Field, type CornerLinks, type CornerSettings, type SharedDesign, type Axle, centerLinkDefaults, type DamperCurveText,
 } from './store';
 
 import { KEY_DIMS } from '../core/optimize/keyDims';
+import { LOWER_LIMIT_GOALS } from '../core/optimize/corner';
 
 export const FILE_FORMAT = 'suspension-calculator-project';
-export const FORMAT_VERSION = 60;
+export const FORMAT_VERSION = 63;
 export const APP_VERSION: string = pkg.version;
 
 type FieldJson = { text: string; value: number };
@@ -125,11 +126,13 @@ export interface ProjectFile {
   optimizer: Partial<Record<CornerId, OptimizerJson>>;
   vehicleOptimizer: {
     ranges: Record<string, { lo: FieldJson; hi: FieldJson }>;
-    goals: Record<string, { on: boolean; target: FieldJson; weight: FieldJson }>;
+    goals: Record<string, GoalJson>;
     lateralG: FieldJson; brakingG: FieldJson; accelG: FieldJson; keepClose: FieldJson; caseSource?: string; starts?: number;
     combinedLatG?: FieldJson; combinedBrakeG?: FieldJson; caseWeights?: Record<string, number>;
     /** F28 (format 52): characteristic bounds and asking at them. */
     bounds?: Record<string, { on: boolean; min: FieldJson; max: FieldJson }>; askLimits?: boolean;
+    /** Round 12, N6 (format 62): the optimize loop's settings. */
+    loop?: LoopSettings;
   };
   /** Contact-patch pressure model (contact-area goal). */
   grip: Record<string, FieldJson>;
@@ -181,7 +184,7 @@ export interface ProjectFile {
 
 interface OptimizerJson {
   ranges: Record<string, { lo: FieldJson; hi: FieldJson }>;
-  goals: Record<string, { on: boolean; target: FieldJson; weight: FieldJson }>;
+  goals: Record<string, GoalJson>;
   rollAngle: FieldJson; rackCheck: FieldJson; keepClose: FieldJson; rollLoadFactor: FieldJson; starts?: number;
   lengthRanges?: Record<string, { lo: FieldJson; hi: FieldJson }>;
 }
@@ -243,14 +246,14 @@ export function serializeProject(d: DesignState, name: string, include: { tests:
     wizardLocks: Object.fromEntries(Object.entries(d.wizardLocks).filter(([k]) => d.locks[k]).sort(([a], [b]) => a.localeCompare(b))),
     optimizer: Object.fromEntries(Object.entries(d.optimizer).filter(([, o]) => o).map(([id, o]) => [id, {
       ranges: Object.fromEntries(Object.entries(o!.ranges).map(([k, r]) => [k, { lo: fj(r.lo), hi: fj(r.hi) }])),
-      goals: Object.fromEntries(Object.entries(o!.goals).map(([k, g]) => [k, { on: g.on, target: fj(g.target), weight: fj(g.weight) }])),
+      goals: Object.fromEntries(Object.entries(o!.goals).map(([k, g]) => [k, goalJson(k, g)])),
       rollAngle: fj(o!.rollAngle), rackCheck: fj(o!.rackCheck), keepClose: fj(o!.keepClose), rollLoadFactor: fj(o!.rollLoadFactor),
       ...(o!.starts && o!.starts > 1 ? { starts: o!.starts } : {}),
       ...(o!.lengthRanges ? { lengthRanges: Object.fromEntries(Object.entries(o!.lengthRanges).map(([k, r]) => [k, { lo: fj(r!.lo), hi: fj(r!.hi) }])) } : {}),
     }])),
     vehicleOptimizer: {
       ranges: Object.fromEntries(Object.entries(d.vehicleOptimizer.ranges).map(([k, r]) => [k, { lo: fj(r.lo), hi: fj(r.hi) }])),
-      goals: Object.fromEntries(Object.entries(d.vehicleOptimizer.goals).map(([k, g]) => [k, { on: g.on, target: fj(g.target), weight: fj(g.weight) }])),
+      goals: Object.fromEntries(Object.entries(d.vehicleOptimizer.goals).map(([k, g]) => [k, goalJson(k, g)])),
       lateralG: fj(d.vehicleOptimizer.lateralG), brakingG: fj(d.vehicleOptimizer.brakingG),
       accelG: fj(d.vehicleOptimizer.accelG), keepClose: fj(d.vehicleOptimizer.keepClose),
       ...(d.vehicleOptimizer.caseSource ? { caseSource: d.vehicleOptimizer.caseSource } : {}),
@@ -260,6 +263,7 @@ export function serializeProject(d: DesignState, name: string, include: { tests:
       ...(d.vehicleOptimizer.caseWeights ? { caseWeights: { ...d.vehicleOptimizer.caseWeights } } : {}),
       bounds: Object.fromEntries(Object.entries(d.vehicleOptimizer.bounds ?? {}).map(([k, b]) => [k, { on: b.on, min: fj(b.min), max: fj(b.max) }])),
       askLimits: d.vehicleOptimizer.askLimits !== false,
+      ...loopJson(d.vehicleOptimizer.loop ?? loopInUse.get()),
     },
     grip: mapFields(GRIP_KEYS, d.grip),
     tireGrip: mapFields(MF_KEYS, d.tireGrip),
@@ -479,6 +483,14 @@ const MIGRATIONS: Record<number, (f: Json) => Json> = {
   58: (f) => ({ ...f, formatVersion: 59 }),
   // 59 → 60: the driver's seat (round 11, M4c), at the CG.
   59: (f) => ({ ...f, formatVersion: 60, ...(isObj(f.vehicle) && isObj(f.vehicle.fields) ? { vehicle: { ...f.vehicle, fields: { ...f.vehicle.fields, seatAhead: { text: '0', value: 0 }, seatAbove: { text: '0', value: 0 } } } } : {}) }),
+  // 60 → 61: goal ranges and lower limits (round 12, N3). Older files: targets as they were; the steering effort at
+  // speed gets its default lower limit (no `lo` in the file — the reader's default).
+  60: (f) => ({ ...f, formatVersion: 61 }),
+  // 61 → 62: the optimize loop's settings saved with the project (round 12, N6). Older files have none: the settings in
+  // use stay.
+  61: (f) => ({ ...f, formatVersion: 62 }),
+  // 62 → 63: a test's "slow down before" (round 12, N7). Older files: the default, 2 segments.
+  62: (f) => ({ ...f, formatVersion: 63 }),
   39: (f) => ({ ...f, formatVersion: 40, ...(isObj(f.vehicle) && isObj(f.vehicle.fields) ? { vehicle: { ...f.vehicle, fields: { ...f.vehicle.fields, rollingResistance: { text: '0', value: 0 } } } } : {}) }),
   // 34 → 35: aero side force, roll sensitivity and balance shift off.
   34: (f) => ({ ...f, formatVersion: 35, ...(isObj(f.aero) && isObj(f.aero.fields) ? { aero: { ...f.aero, fields: { ...f.aero.fields, CsA: { text: '0', value: 0 }, sideCp: { text: '900', value: 900 }, rollSensF: { text: '0', value: 0 }, rollSensR: { text: '0', value: 0 }, yawBalance: { text: '0', value: 0 } } } } : {}) }),
@@ -590,6 +602,8 @@ function readTests(raw: unknown, warnings: string[]): TestDesign[] {
       ...(t.speedMode === 'grip' && isObj(t.topSpeed) && typeof t.topSpeed.value === 'number' && t.topSpeed.value > 0
         ? { topSpeed: { text: typeof t.topSpeed.text === 'string' ? t.topSpeed.text : String(t.topSpeed.value), value: t.topSpeed.value } } : {}),
       ...(t.speedMode === 'max' || t.speedMode === 'grip' ? { gripTarget: typeof t.gripTarget === 'number' && t.gripTarget > 0.2 && t.gripTarget <= 1 ? t.gripTarget : 0.95 } : {}),
+      // Round 12, N7 (format 63): segments back the driver may slow down; missing = the default.
+      ...(typeof t.slowBack === 'number' && Number.isFinite(t.slowBack) && t.slowBack >= 0 ? { slowBack: Math.min(SLOW_BACK_MAX, Math.round(t.slowBack)) } : {}),
     });
   }
   return out;
@@ -633,6 +647,22 @@ function readDimensions(raw: unknown, warnings: string[]): HeldDimension[] {
   return out;
 }
 
+/** A goal as saved (N3: `lo: null` — a lower limit removed; `range` — the range used instead of the target). */
+type GoalJson = { on: boolean; target: FieldJson; weight: FieldJson; lo?: FieldJson | null; hi?: FieldJson; range?: boolean };
+function goalJson(k: string, g: GoalSetting): GoalJson {
+  return {
+    on: g.on, target: fj(g.target), weight: fj(g.weight),
+    ...(g.lo ? { lo: fj(g.lo) } : LOWER_LIMIT_GOALS.includes(k) ? { lo: null } : {}),
+    ...(g.hi ? { hi: fj(g.hi) } : {}), ...(g.range ? { range: true } : {}),
+  };
+}
+/** N3: a goal read back: its range / lower limit when saved; a file without them keeps the default (`d`). */
+function readGoal(k: string, g: Json, d: GoalSetting, rf: (x: unknown, q: Quantity, fb: Field, where: string) => Field): GoalSetting {
+  const lo = g.lo === null ? undefined : isObj(g.lo) ? rf(g.lo, 'ratio', d.lo ?? d.target, `${k} lower end`) : 'lo' in g ? undefined : d.lo;
+  const hi = isObj(g.hi) ? rf(g.hi, 'ratio', d.hi ?? d.target, `${k} upper end`) : undefined;
+  return { on: g.on === true, target: rf(g.target, 'ratio', d.target, `${k} target`), weight: rf(g.weight, 'ratio', d.weight, `${k} weight`), ...(lo ? { lo } : {}), ...(hi ? { hi } : {}), ...(g.range === true ? { range: true } : {}) };
+}
+
 /** Ranges and goals shared by both optimizer setups. */
 function readRangesGoals<G extends Record<string, { on: boolean; target: Field; weight: Field }>>(
   o: Json, goals: G, validKey: (k: string) => boolean, rf: (x: unknown, q: Quantity, fb: Field, where: string) => Field,
@@ -647,7 +677,7 @@ function readRangesGoals<G extends Record<string, { on: boolean; target: Field; 
     const g = gRaw[k];
     if (!isObj(g)) continue;
     const d = goals[k]!;
-    (goals as Record<string, unknown>)[k] = { on: g.on === true, target: rf(g.target, 'ratio', d.target, `${k} target`), weight: rf(g.weight, 'ratio', d.weight, `${k} weight`) };
+    (goals as Record<string, unknown>)[k] = readGoal(k, g, d, rf);
   }
   return { ranges, goals };
 }
@@ -682,7 +712,27 @@ function readVehicleOptimizer(raw: unknown, warnings: string[]): VehicleOptimize
       return [k, b ? { on: b.on !== false, min: rf(b.min, 'ratio', d.bounds[k].min, `${k} bound min`), max: rf(b.max, 'ratio', d.bounds[k].max, `${k} bound max`) } : d.bounds[k]];
     })) as VehicleOptimizerSetup['bounds'],
     askLimits: raw.askLimits !== false,
+    ...readLoop(raw.loop),
   };
+}
+
+/** The loop's settings as saved (none known: none written). */
+const loopJson = (l: LoopSettings | undefined): { loop?: LoopSettings } => (l ? { loop: { ...l, rates: { ...l.rates } } } : {});
+/** The loop's settings read back: each value that reads (a number, a yes / no), the others left to the ones in use. */
+function readLoop(raw: unknown): { loop?: LoopSettings } {
+  if (!isObj(raw)) return {};
+  const cur = loopInUse.get();
+  const num = (x: unknown, fb: number | undefined) => (typeof x === 'number' && Number.isFinite(x) && x >= 0 ? x : fb);
+  const r = isObj(raw.rates) ? raw.rates : {};
+  const bool = (x: unknown, fb: boolean | undefined) => (typeof x === 'boolean' ? x : fb);
+  const rates = {
+    springs: bool(r.springs, cur?.rates.springs) ?? true, dampers: bool(r.dampers, cur?.rates.dampers) ?? true, bars: bool(r.bars, cur?.rates.bars) ?? true,
+    spread: num(r.spread, cur?.rates.spread) ?? 2.5, budget: num(r.budget, cur?.rates.budget) ?? 30, withLoop: bool(r.withLoop, cur?.rates.withLoop) ?? true,
+  };
+  return { loop: {
+    maxWiden: num(raw.maxWiden, cur?.maxWiden) ?? 5, minStep: num(raw.minStep, cur?.minStep) ?? 0.25, driveTries: num(raw.driveTries, cur?.driveTries) ?? 16,
+    rates, sizeBrakes: bool(raw.sizeBrakes, cur?.sizeBrakes) ?? false,
+  } };
 }
 
 const AXIS_KEYS = ['x', 'y', 'z'];
@@ -709,7 +759,7 @@ function readOptimizer(raw: unknown, warnings: string[]): Partial<Record<CornerI
     for (const k of Object.keys(goals) as (keyof typeof goals)[]) {
       const g = gRaw[k];
       if (!isObj(g)) continue;
-      goals[k] = { on: g.on === true, target: rf(g.target, 'ratio', goals[k].target, `${k} target`), weight: rf(g.weight, 'ratio', goals[k].weight, `${k} weight`) };
+      goals[k] = readGoal(k, g, goals[k], rf);
     }
     out[id] = {
       ranges, goals,
@@ -945,7 +995,7 @@ export function importProject(data: unknown): ImportResult {
     warnings.push(`The ${name} ${SUSPENSION_LABELS[(from === 'left' ? kl : kr)!].toLowerCase()} is one axle under both wheels: its left and right corners now share the ${from} corner's design.`);
   }
   const settingsRaw = isObj(f.settings) ? f.settings : {};
-  const settings = Object.fromEntries(CORNER_IDS.map((id) => {
+  const settingsRead = (Object.fromEntries(CORNER_IDS.map((id) => {
     const r = isObj(settingsRaw[id]) ? settingsRaw[id] as Json : {};
     return [id, {
       steered: typeof r.steered === 'boolean' ? r.steered : DEFAULT_SETTINGS[id].steered,
@@ -955,7 +1005,12 @@ export function importProject(data: unknown): ImportResult {
       abs: typeof r.abs === 'boolean' ? r.abs : true,
       diff: r.diff === 'locked' || r.diff === 'lsd' ? r.diff : 'open',
     }];
-  })) as Record<CornerId, CornerSettings>;
+  })) as Record<CornerId, CornerSettings>);
+  // N2: one differential per axle (and a brake before it): its left corner's, the one the model used.
+  const settings = oneDiffPerAxle(settingsRead);
+  for (const [l, r, name] of [['FL', 'FR', 'front'], ['RL', 'RR', 'rear']] as const) {
+    if (settingsRead[r].diff !== settings[r].diff) warnings.push(`The ${name} axle had a different differential on each side: one differential per axle now, the left side's (${settings[l].diff === 'lsd' ? 'limited-slip' : settings[l].diff}), as the model used.`);
+  }
   const activeCorner = (CORNER_IDS as string[]).includes(String(f.activeCorner)) ? f.activeCorner as CornerId : 'FL';
   const vehicleRaw = isObj(f.vehicle) ? f.vehicle : {};
   const motion = isObj(f.motion) ? f.motion : {};

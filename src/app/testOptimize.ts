@@ -18,6 +18,7 @@ import type { DoubleWishboneGeometry } from '../core/suspension/doubleWishbone';
 import { variableValue } from '../core/optimize/corner';
 import { BOUND_META, type VehicleProblem, type ActiveBound } from '../core/optimize/vehicle';
 import type { CornerId } from '../core/vehicle/vehicle';
+import { loopInUse, type LoopSettings, type RateSettings } from './store';
 import { layoutOf, useApp, vehicleOptimizedPatch, mergedCorners, rootOf, pickDesign, OPT_DEFAULT_RANGE, POINT_KEYS, CORNER_NAMES, type Field, type RateUpdate, type AppState, type DamperKey, type DesignState, isVehScalar, type VehUpdateKey } from './store';
 import { useSnapshots, activeSnapshot } from './snapshots';
 import { isOneAxle } from '../core/suspension/doubleWishbone';
@@ -53,19 +54,12 @@ export interface Exploration {
 export const WIDEN_STEPS = [1, 2, 3, 4, 5, 10, 20, 50, 100, 1000];
 /** Choices for the maximum widening (0 = no limit). */
 export const WIDEN_CHOICES = [1, 2, 3, 4, 5, 10, 0];
+/** Round 10, L4h: the smallest step choices (the share of the round's move). */
+export const MIN_STEP_CHOICES = [0.5, 0.25, 0.125, 0.0625];
+/** Round 10, L4i: the driving search's tries per round (0 = off). */
+export const DRIVE_TRIES_CHOICES = [0, 8, 16, 32, 64];
 
-/** Springs / dampers / bars tuned on the ride (Bayesian optimization). */
-export interface RateSettings {
-  springs: boolean;
-  dampers: boolean;
-  bars: boolean;
-  /** Search range: current value ÷ spread … × spread. */
-  spread: number;
-  /** Tests per tuning (each runs every test in scope, steady and over time). */
-  budget: number;
-  /** Also tune them inside Optimize until it passes / Improve (when geometry alone stops helping). */
-  withLoop: boolean;
-}
+export type { RateSettings } from './store';
 // Bars on by default (round 5): an axle's bar is tuned only when it has one (no bar, nothing added).
 const DEFAULT_RATES: RateSettings = { springs: true, dampers: true, bars: true, spread: 2.5, budget: 30, withLoop: true };
 
@@ -145,10 +139,47 @@ export const useLoop = create<LoopState>(() => ({
   rates: loadRates(), rateProgress: null, trace: [], startedAt: 0, roundProgress: null, limitAsk: null, limitAskLater: false,
   sizeBrakes: (() => { try { return localStorage.getItem('susp.sizeBrakes') === '1'; } catch { return false; } })(), askDisc: [],
 }));
-export function setSizeBrakes(on: boolean) {
-  useLoop.setState({ sizeBrakes: on });
-  try { localStorage.setItem('susp.sizeBrakes', on ? '1' : '0'); } catch { /* private mode */ }
+
+/** The loop's settings in use. */
+export const loopSettingsOf = (l: Pick<LoopState, 'maxWiden' | 'minStep' | 'driveTries' | 'rates' | 'sizeBrakes'>): LoopSettings =>
+  ({ maxWiden: l.maxWiden, minStep: l.minStep, driveTries: l.driveTries, rates: { ...l.rates }, sizeBrakes: l.sizeBrakes });
+loopInUse.get = () => loopSettingsOf(useLoop.getState());
+/**
+ * Round 12, N6: a project's own loop settings put in use (a file opened, undo / redo); one off the menu's choices
+ * keeps the one in use. The browser's (localStorage: what a new page starts with) are left as they are.
+ */
+export function applyLoopSettings(s: LoopSettings) {
+  const l = useLoop.getState();
+  const pick = (v: number, choices: number[], cur: number) => (choices.includes(v) ? v : cur);
+  const next = {
+    maxWiden: pick(s.maxWiden, WIDEN_CHOICES, l.maxWiden), minStep: pick(s.minStep, MIN_STEP_CHOICES, l.minStep), driveTries: pick(s.driveTries, DRIVE_TRIES_CHOICES, l.driveTries),
+    rates: { ...l.rates, ...s.rates }, sizeBrakes: s.sizeBrakes,
+  };
+  if (JSON.stringify(loopSettingsOf(next)) !== JSON.stringify(loopSettingsOf(l))) useLoop.setState(next);
 }
+/**
+ * A design put in place with its own settings: in use. One without (a new project, an older file): the ones in use
+ * written into it — the file it saves is the same, so no unsaved change and no undo step, but undo back to it then
+ * puts these back.
+ */
+const fillLoop = () => {
+  const o = useApp.getState().vehicleOptimizer;
+  if (o && !o.loop) useApp.setState({ vehicleOptimizer: { ...o, loop: loopSettingsOf(useLoop.getState()) } });
+};
+useApp.subscribe((s, prev) => {
+  const lp = s.vehicleOptimizer?.loop;
+  if (!lp) fillLoop();
+  else if (lp !== prev.vehicleOptimizer?.loop) applyLoopSettings(lp);
+});
+fillLoop();
+/** A setting changed in the menu: in use, saved with the project (so it's an unsaved change), and this browser's default. */
+function changeLoop(patch: Partial<LoopSettings>, key: string, stored: string) {
+  useLoop.setState(patch);
+  const loop = loopSettingsOf(useLoop.getState());
+  useApp.getState().updateVehicleOptimizer((o) => ({ ...o, loop }));
+  try { localStorage.setItem(key, stored); } catch { /* private mode */ }
+}
+export function setSizeBrakes(on: boolean) { changeLoop({ sizeBrakes: on }, 'susp.sizeBrakes', on ? '1' : '0'); }
 
 /**
  * Size the brakes (the ladder) from test runs and apply it; returns what changed (empty: nothing).
@@ -175,25 +206,11 @@ export function rateTuningSummary(r: RateSettings): string {
 }
 export function setRateSettings(patch: Partial<RateSettings>) {
   const rates = { ...useLoop.getState().rates, ...patch };
-  useLoop.setState({ rates });
-  try { localStorage.setItem('susp.rates', JSON.stringify(rates)); } catch { /* private mode */ }
+  changeLoop({ rates }, 'susp.rates', JSON.stringify(rates));
 }
-export function setMaxWiden(v: number) {
-  useLoop.setState({ maxWiden: v });
-  try { localStorage.setItem('susp.maxWiden', String(v)); } catch { /* private mode */ }
-}
-/** Round 10, L4h: the smallest step choices (the share of the round's move). */
-export const MIN_STEP_CHOICES = [0.5, 0.25, 0.125, 0.0625];
-export function setMinStep(v: number) {
-  useLoop.setState({ minStep: v });
-  try { localStorage.setItem('susp.minStep', String(v)); } catch { /* private mode */ }
-}
-/** Round 10, L4i: the driving search's tries per round (0 = off). */
-export const DRIVE_TRIES_CHOICES = [0, 8, 16, 32, 64];
-export function setDriveTries(v: number) {
-  useLoop.setState({ driveTries: v });
-  try { localStorage.setItem('susp.driveTries', String(v)); } catch { /* private mode */ }
-}
+export function setMaxWiden(v: number) { changeLoop({ maxWiden: v }, 'susp.maxWiden', String(v)); }
+export function setMinStep(v: number) { changeLoop({ minStep: v }, 'susp.minStep', String(v)); }
+export function setDriveTries(v: number) { changeLoop({ driveTries: v }, 'susp.driveTries', String(v)); }
 /** The driving search's designs driven at once: the pool's workers shared by the tests (at least 2: a mirrored pair). */
 export const searchBatch = (tests: number) => Math.max(2, Math.floor(POOL_SIZE / Math.max(1, tests)));
 /** A step's share as written: full, ½, ¼, ⅛, 1/16. */
@@ -212,6 +229,12 @@ const trace = (score: number, kept: boolean) => {
   if (!Number.isFinite(score)) return;
   useLoop.setState((s) => ({ trace: [...s.trace, { t: (performance.now() - s.startedAt) / 1000, score, kept }] }));
 };
+/**
+ * Round 12, N1: whether a design scoring `next` is kept over one scoring `kept` — only when better (by more than
+ * float noise). Until N1 one up to 0.05 % worse was kept too: compared each time with the design before, those small
+ * losses added up round after round (the user's run ended 0.05 % slower than it began).
+ */
+export const isBetter = (next: number, kept: number) => next < kept - Math.max(Math.abs(kept) * 1e-6, 1e-9);
 const unfixable = coreUnfixable;
 /** A failure the optimizer can't fix by moving suspension points or changing rates. */
 export const isUnfixable = coreUnfixable;
@@ -383,7 +406,7 @@ export async function tuneSpringsDampers(scope: Scope, active: TestDesign | null
       const runs = await runTestsTogether(tests.map((t) => useApp.getState().tests.find((q) => q.id === t.id)).filter((t): t is TestDesign => !!t), { optimizing: true });
       if (improved && base !== null && runs.every(Boolean)) {
         const now = scoreOfRuns(tests, runs as TestRun[], mode);
-        if (now > base * 1.0005 + 1e-6) { revertRates(); improved = false; log(`Springs & dampers: worse on the tests as driven (score ${base.toFixed(2)} → ${now.toFixed(2)}): put back.`); }
+        if (!isBetter(now, base)) { revertRates(); improved = false; log(`Springs & dampers: no better on the tests as driven (score ${base.toFixed(2)} → ${now.toFixed(2)}): put back.`); }
       }
       useLoop.setState({ outcome: stopped ? 'stopped' : improved ? 'improved' : 'stuck', explanation: improved ? [] : ['Your current springs and dampers already scored best among the rates tried. Widen the search range or try more tests.'] });
     }
@@ -745,12 +768,28 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
   const isStopped = () => stopped;
   useLoop.setState({ running: true, mode, scope, widen: 1, round: 0, log: [], outcome: null, explanation: [], exploration: null, trace: [], startedAt: performance.now(), roundProgress: null, cancel: () => { stopped = true; currentCancel?.(); useRun.getState().cancel?.(); answerLimitAsk(new Set()); } });
   timeRefs.clear(); // times count against where this optimizing began
+  // N1: at the end (stopped, done or failed), the best design found is the one left.
+  let finishBest: (() => void) | null = null;
   try {
     const first = await runSet(tests, mode, isStopped);
     if (!first) { useLoop.setState({ outcome: 'stopped' }); return; }
     let set: SetRun = first;
     trace(set.score, true);
     const startScore = set.score;
+    // N1: the best design so far, with its results. A design is only kept when better (isBetter), so it is the
+    // current one — except after the brakes are sized, which every design from then on has (the best starts over).
+    const ids0 = tests.map((t) => t.id);
+    const bestNow = () => ({ score: set.score, design: pickDesign(useApp.getState()), results: resultsOf(ids0) });
+    let bestKept = bestNow();
+    const noteBest = () => { if (isBetter(set.score, bestKept.score)) bestKept = bestNow(); };
+    finishBest = () => {
+      noteBest();
+      if (!isBetter(bestKept.score, set.score)) return;
+      const { tests: _t, vehicleOptimizer: _o, activeCorner: _a, ...model } = bestKept.design;
+      useApp.setState(model);
+      restoreResults(bestKept.results);
+      log(`Put back the best design found: score ${set.score.toFixed(2)} → ${bestKept.score.toFixed(2)}.`);
+    };
     log(`Start: ${describe(set)} (score ${set.score.toFixed(2)})`);
     let slow = 0;
     // L4b: the points' optimizer's share of a round (a first guess; then the mean of the rounds measured — one
@@ -774,6 +813,7 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
       const next = await runSet(tests, mode, isStopped);
       if (!next) return false;
       set = next;
+      bestKept = bestNow();
       trace(set.score, true);
       return true;
     };
@@ -787,10 +827,10 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
       const next = await runSet(tests, mode, isStopped);
       if (!next) return false;
       // The tests as driven decide, as for a geometry round: worse, the rates are put back (round 4: kept before).
-      trace(next.score, !(next.score > set.score * 1.0005 + 1e-6));
-      if (next.score > set.score * 1.0005 + 1e-6) {
+      trace(next.score, isBetter(next.score, set.score));
+      if (!isBetter(next.score, set.score)) {
         revertRates();
-        log(`After springs & dampers: ${describe(next)} · score ${set.score.toFixed(2)} → ${next.score.toFixed(2)}: worse, put back`);
+        log(`After springs & dampers: ${describe(next)} · score ${set.score.toFixed(2)} → ${next.score.toFixed(2)}: no better, put back`);
         return false;
       }
       log(`After springs & dampers: ${describe(next)} · score ${set.score.toFixed(2)} → ${next.score.toFixed(2)}`);
@@ -855,6 +895,7 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
       return kept > 0;
     };
     for (let round = 1; round <= MAX_ROUNDS; round++) {
+      noteBest();
       if (stopped) { useLoop.setState({ outcome: 'stopped' }); return; }
       if (mode === 'pass' && set.passed) { useLoop.setState({ outcome: 'passed' }); log(set.runs.length > 1 ? 'Every test passes.' : 'The test passes.'); return; }
       if (mode === 'pass' && set.runs.every(({ run }) => run.segments.every((s) => s.passed || s.impossible || s.findings.filter((f) => f.severity === 'fail').every(unfixable)))) {
@@ -914,7 +955,7 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
           if (!best || next.score < best.set.score) best = { f, set: next, results: resultsOf(ids) };
         }
         const steps = `steps tried: ${tried.join(', ')}`;
-        if (!best || best.set.score > set.score * 1.0005 + 1e-6) {
+        if (!best || !isBetter(best.set.score, set.score)) {
           // Worse at every step (the round's steady states improved, the runs didn't): nothing applied, the
           // results shown back to the kept design's, and go on as if nothing moved (wider ranges next).
           log(`Round ${round}: no step better · score ${set.score.toFixed(2)} → best ${best ? best.set.score.toFixed(2) : '—'}: undone (${steps})`);
@@ -995,6 +1036,7 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
   } catch (e) {
     useLoop.setState({ outcome: 'error', explanation: [e instanceof Error ? e.message : String(e)] });
   } finally {
+    finishBest?.();
     useLoop.setState({ running: false, cancel: null, roundProgress: null, limitAsk: null });
   }
 }

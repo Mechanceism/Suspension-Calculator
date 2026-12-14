@@ -8,7 +8,7 @@ import { assembleVehicle, solveCase, type VehicleProblem, type AssembledVehicle 
 import type { DoubleWishboneGeometry } from '../suspension/doubleWishbone';
 import { CORNER_IDS, type CornerId, type ChassisPose, type CornerStatus, type GripSummary, type VehicleResult } from '../vehicle/vehicle';
 import { segmentStates, segmentLatG, roadEffective, topSpeed, G, type RoadState, type SegmentSpec, type CarDims, gradeAlong, vertCurvature } from './segments';
-import { planDuration, planSpeeds, SHAPE_LABEL, LAUNCH_SPEED, type PlanCar, type PlanShape, type SegmentPlan } from './plan';
+import { planAt, planDuration, planSpeeds, SHAPE_LABEL, LAUNCH_SPEED, type PlanCar, type PlanShape, type SegmentPlan } from './plan';
 import { wheelHeights } from './road';
 import { frameClearance, groundPlane, railPlace } from '../vehicle/frame';
 import { steerForTurn, type SteerNeed } from './steer';
@@ -68,6 +68,11 @@ export interface SegmentResult {
   plan?: SegmentPlan;
   approach?: PlanShape;
   gripTarget?: number;
+  /**
+   * Round 12, N8: the way and push apply from this far into the segment (m) to its end — the stretch where it went
+   * wrong; before it the driver pushes to the test's own share. Absent: the whole segment.
+   */
+  pushFrom?: number;
   time?: number;
   /** Brake fade modeled: rotor temperatures at the start and end of the segment, °C. */
   brakeTemp?: { start: AxleTemps; end: AxleTemps };
@@ -126,11 +131,11 @@ export interface TestRunOptions {
 }
 
 /** A segment's place on the ladder (TestRunOptions.plan.start): from a run's segment results. */
-export interface PlanStart { shape: PlanShape; target: number; capped?: boolean }
+export interface PlanStart { shape: PlanShape; target: number; capped?: boolean; /** N8: where in the segment (m) its push and way begin. */ from?: number }
 
 /** Each segment's ladder choices in a run (for TestRunOptions.plan.start). */
 export const planStartOf = (r: TestRun | undefined): (PlanStart | null)[] | undefined =>
-  r?.segments.map((s) => (s.gripTarget !== undefined ? { shape: s.approach ?? 'plan', target: s.gripTarget, ...(s.capped ? { capped: true } : {}) } : null));
+  r?.segments.map((s) => (s.gripTarget !== undefined ? { shape: s.approach ?? 'plan', target: s.gripTarget, ...(s.capped ? { capped: true } : {}), ...(s.pushFrom ? { from: s.pushFrom } : {}) } : null));
 
 export interface TestRun {
   severity: Severity;
@@ -457,6 +462,14 @@ export function runTest(
     backFor?: number; backFrom?: number; backLowerings?: number; backDone?: boolean; backTried?: number; backFailed?: boolean;
     /** It passes now, with a segment before it slowed: tried again back up toward the full push (once). */
     backReopened?: boolean;
+    /**
+     * Round 12, N8: the stretch its way and push apply to, from `from` (m into it) to its end (absent / 0: all of it);
+     * `at`: where the trouble began (m); `widened`: how often the stretch was made longer (it failed before it);
+     * `tried`: the ways tried at the full push; `fromBack`: its stretch before it was slowed for a later segment.
+     */
+    from?: number; at?: number; widened?: number; tried?: number[]; fromBack?: number;
+    /** N8: where lowering the push ended (it didn't cure it; the other ways tried after it): its target and lowest tried. */
+    lowEnd?: { target: number; lowest: number };
   }[] = [];
   const tryOf = (i: number): { shape: PlanShape; target: number } => {
     const t = tries[i];
@@ -483,13 +496,12 @@ export function runTest(
         const s0 = opts.plan?.start?.[i];
         if (!s0 || !(s0.target > 0)) return { shape: -1, target: gripTarget };
         const target = Math.min(gripTarget, Math.max(0.2, s0.target));
-        return { shape: s0.shape === 'plan' ? -1 : Math.max(-1, PLAN_SHAPES.indexOf(s0.shape)), target, ...(target < gripTarget - 1e-9 ? { lowered: true } : {}), ...(s0.capped ? { capped: true, capTried: true } : {}) };
+        return { shape: s0.shape === 'plan' ? -1 : Math.max(-1, PLAN_SHAPES.indexOf(s0.shape)), target, ...(target < gripTarget - 1e-9 ? { lowered: true } : {}), ...(s0.capped ? { capped: true, capTried: true } : {}), ...(s0.from && s0.from > 0 ? { from: s0.from } : {}) };
       });
-      const build = () => {
-        const pl = planSpeeds(base, car, base.map((_, i) => tryOf(i).target), base.map((_, i) => tryOf(i).shape),
-          { ...(opts.plan?.gripOnly ? { gripOnly: { ...opts.plan.gripOnly, capped: tries.map((t) => !!t?.capped) } } : {}), wheelsDown });
-        return base.map((sg, i) => ({ ...sg, plan: pl.plans[i]! }));
-      };
+      const planned = () => planSpeeds(base, car, base.map((_, i) => tryOf(i).target), base.map((_, i) => tryOf(i).shape),
+        { ...(opts.plan?.gripOnly ? { gripOnly: { ...opts.plan.gripOnly, capped: tries.map((t) => !!t?.capped) } } : {}), wheelsDown,
+          from: tries.map((t) => t?.from ?? 0), base: gripTarget });
+      const build = () => { const pl = planned(); return base.map((sg, i) => ({ ...sg, plan: pl.plans[i]! })); };
       const rulesOf = (i: number) => base[i]!.checks ?? PROFILES.default.checks;
       const steadyFs = (i: number) => steadyOf(i, segments[i]!).flatMap((r) => r.findings);
       /**
@@ -501,41 +513,93 @@ export function runTest(
         const rules = rulesOf(i);
         return slowingFor(rules, [...steadyFs(i), ...fs]).length > 0 && (ended || !holdingFor(rules, fs).length);
       };
-      /** Segment i up the ladder one rung (`fs`: what it fails for now); false at its end. */
-      const climb = (i: number, fs: Finding[] = []): boolean => {
+      /**
+       * Segment i up the ladder one rung (`fs`: what it fails for now; `at`: where in it the trouble began, m, when
+       * known); false at its end.
+       */
+      const climb = (i: number, fs: Finding[] = [], at?: number): boolean => {
         const sg = segments[i]!, t = tries[i]!;
         if (t.done) return false;
         // Halfway back up failed: back to the target that passed (that one is the answer, unless it's worth another try).
         if (t.passAt !== undefined) { t.failAt = t.target; t.target = t.passAt; t.passAt = undefined; return true; }
-        // The other ways first (at the test's own grip target only), skipping any that plans the same speeds
-        // here (e.g. coasting in when the segment is held at its set speed anyway).
-        if (!t.lowered) {
-          // Grip only: when its own plan fails, first its set speeds at the full push (round 4, F11: the ladder
-          // took the first way that passed — e.g. a kart's sweeper held at 44 km/h where its set 56 km/h passes —
-          // and ended slower than with the set speeds as caps); if those fail too, the other ways at its grip.
-          if (opts.plan?.gripOnly && !t.capTried) {
-            const now = planKey(i, sg);
-            t.capTried = true; t.capped = true; t.shape = -1;
-            if (planKey(i, build()[i]!) !== now) return true;
-            t.capped = false;
-          } else if (t.capped) { t.capped = false; t.shape = -1; }
+        // N8: the driver eases off only from a little before where it went wrong to the segment's end — the first time
+        // it fails; failing before that stretch later, the stretch is made longer (at most three times, then all of it).
+        if (at !== undefined) t.at = at;
+        if (t.from === undefined) t.from = at !== undefined ? stretchFrom(i, at) : 0;
+        else if (t.from > 0 && at !== undefined && at < t.from - 1 && (t.target < gripTarget - 1e-9 || t.shape >= 0 || t.capped)) {
           const now = planKey(i, sg);
-          while (t.shape < PLAN_SHAPES.length - 1) {
-            t.shape++;
-            if (planKey(i, build()[i]!) !== now) return true;
-          }
+          t.widened = (t.widened ?? 0) + 1;
+          t.from = t.widened >= 3 ? 0 : Math.min(t.from, stretchFrom(i, at));
+          if (planKey(i, build()[i]!) !== now) return true;
         }
-        // Every way failed: a lower grip target, slow enough to take about 15 % off its lowest speed — unless
-        // slowing doesn't cure it: failing for the same checks after two lowerings in a row, it goes back to the
-        // target where that began (no slower than does any good) and is reported failing there.
+        // The other ways (at the test's own grip target only) or a lower push, the one planned quickest first (N8: the
+        // ladder took the first way that passed — the user's sweeper held at the hairpin's speed for all its 40 m,
+        // coasting at less than half its grip, where pushing a little less was quicker), skipping any that plans the
+        // same speeds here (e.g. coasting in when the segment is held at its set speed anyway).
+        /**
+         * The other ways (at the test's own grip target only) or a lower push, the one planned quickest first (N8: the
+         * ladder took the first way that passed — the user's sweeper held at the hairpin's speed for all its 40 m,
+         * coasting at less than half its grip, where pushing a little less was quicker), skipping any that plans the
+         * same speeds here (e.g. coasting in when the segment is held at its set speed anyway). Returns the one picked
+         * (a way is set; a lower push is left to the lowering below), null when none is left.
+         */
+        const pickWay = (): 'cap' | 'shape' | 'lower' | null => {
+          const now = planKey(i, sg);
+          const keep = { capped: t.capped, shape: t.shape, target: t.target, tried: [...(t.tried ?? [])] };
+          type Way = { kind: 'cap' | 'shape' | 'lower'; shape: number; time: number };
+          const ways: Way[] = [];
+          const tryWay = (kind: Way['kind'], shape: number, set: () => void) => {
+            set();
+            const pl = planned();
+            const key = planKey(i, { ...segments[i]!, plan: pl.plans[i]! });
+            if (key !== now) ways.push({ kind, shape, time: pl.time });
+            t.capped = keep.capped; t.shape = keep.shape; t.target = keep.target;
+          };
+          // Grip only: its own set speeds at the full push first (round 4, F11: the ladder took the first way that passed —
+          // e.g. a kart's sweeper held at 44 km/h where its set 56 km/h passes — and ended slower than with the set speeds
+          // as caps; N8: the user's own speeds are tried before the quickest-planned way, which can end slower once raised).
+          if (opts.plan?.gripOnly && !t.capTried) {
+            t.capTried = true;
+            tryWay('cap', -1, () => { t.capped = true; t.shape = -1; });
+            if (ways.length) { t.capped = true; t.shape = -1; return 'cap'; }
+          }
+          for (let k = 0; k < PLAN_SHAPES.length; k++) if (!keep.tried.includes(k)) tryWay('shape', k, () => { t.capped = false; t.shape = k; });
+          const lower = !t.lowEnd && t.target > 0.2 + 1e-9 ? lowerTarget(i) : t.target;
+          if (lower < t.target - 1e-9) tryWay('lower', -1, () => { t.capped = false; t.shape = -1; t.target = lower; });
+          // (Ties: the set speeds, then the ways in their old order, then a lower push.)
+          const best = ways.reduce<Way | null>((b, w) => (!b || w.time < b.time - 1e-6 ? w : b), null);
+          if (opts.plan?.gripOnly) t.capTried = true;
+          if (best?.kind === 'cap') { t.capped = true; t.shape = -1; return 'cap'; }
+          if (best?.kind === 'shape') { t.capped = false; t.shape = best.shape; (t.tried ??= []).push(best.shape); return 'shape'; }
+          return best ? 'lower' : null;
+        };
+        if (!t.lowered) {
+          const way = pickWay();
+          if (way === 'cap' || way === 'shape') return true;
+          // Every way failed after a lower push didn't cure it either: back to where the lowering ended.
+          if (!way && t.lowEnd) { t.target = t.lowEnd.target; t.lowest = t.lowEnd.lowest; t.shape = -1; t.capped = false; t.lowered = t.target < gripTarget - 1e-9; t.done = true; return true; }
+          // (A lower push, below: the plan's own way — or nothing left to try but that.)
+        }
+        // A lower grip target, slow enough to take about 15 % off its speed — unless slowing doesn't cure it: failing
+        // for the same checks after two lowerings in a row, it goes back to the target where that began (no slower than
+        // does any good) and is reported failing there.
         const why = [...new Set(slowingFor(rulesOf(i), [...fs, ...steadyOf(i, sg).flatMap((r) => r.findings)]))].sort().join(',');
         if (why !== t.why) { t.why = why; t.whySince = t.target; t.same = 0; } else t.same = (t.same ?? 0) + 1;
         if ((t.same ?? 0) >= 2 || (t.lowerings ?? 0) >= 4 || t.target <= 0.2 + 1e-9) {
+          const end = t.whySince === undefined ? t.target : t.whySince, driven = t.target;
+          // N8: a lower push was tried before the other ways (it planned quicker): those are tried now, at the full push.
+          if (!t.lowEnd) {
+            t.lowEnd = { target: end, lowest: driven };
+            t.target = gripTarget; t.lowered = false; t.shape = -1; t.capped = false;
+            t.failAt = undefined; t.passAt = undefined; t.why = undefined; t.whySince = undefined; t.same = 0; t.lowerings = 0; t.ups = 0;
+            const way = pickWay();
+            if (way === 'cap' || way === 'shape') return true;
+          }
+          // Back to the target where that began (no slower than does any good), reported failing there.
           t.done = true;
-          t.lowest = t.target;
-          if (t.whySince === undefined || Math.abs(t.whySince - t.target) < 1e-9) return false;
-          t.target = t.whySince; t.shape = -1; t.lowered = t.target < gripTarget - 1e-9;
-          return true;
+          t.lowest = t.lowEnd.lowest;
+          t.target = t.lowEnd.target; t.shape = -1; t.capped = false; t.lowered = t.target < gripTarget - 1e-9;
+          return Math.abs(t.target - driven) > 1e-9;
         }
         const next = lowerTarget(i);
         t.shape = -1; // the plan's own way, at the lower target
@@ -558,11 +622,25 @@ export function runTest(
         if (!(!!t.lowered && t.failAt !== undefined && t.failAt - t.target > 0.02 && (t.ups ?? 0) < 4)) return false;
         return t.backFor === undefined || (!!passes && passes(t.backFor));
       };
+      /**
+       * N8: where the driver begins to ease off for trouble at `at` (m into segment i): about a second of driving before
+       * it (at least 5 m); from the start when that leaves less than 5 m before it.
+       */
+      const stretchFrom = (i: number, at: number) => {
+        const sg = segments[i]!;
+        const v = sg.plan ? planAt(sg.plan, at).v : Math.max(sg.v0, sg.v1);
+        const from = at - Math.max(5, v * 1);
+        return from < 5 ? 0 : Math.min(from, Math.max(0, sg.distance - 5));
+      };
       /** The lower target for segment i: about 15 % off its lowest speed (in a turn), else 20 % off the target. */
       const lowerTarget = (i: number) => {
         const sg = segments[i]!, t = tries[i]!;
         const v = sg.plan?.v ?? [sg.v0, sg.v1];
-        const vLow = Math.min(...v.filter((x) => x > 0.5));
+        // N8: the first time, from the speed where the trouble began (its lowest in the segment can be far below it —
+        // e.g. a sweeper's end, braked for the hairpin after it); after that from its lowest (a bigger step: slowing
+        // down that doesn't cure it after two lowerings is given up — the Rally stage's rough left needs 43 %).
+        const vAt = sg.plan && t.at !== undefined && !t.lowerings && t.backFor === undefined ? planAt(sg.plan, t.at).v : NaN;
+        const vLow = vAt > 0.5 ? vAt : Math.min(...v.filter((x) => x > 0.5));
         const k = Math.abs(sg.path === 'straight' ? 0 : 1 / Math.max(sg.radius, 0.1));
         const forSpeed = k > 0 && Number.isFinite(vLow) ? ((0.85 * vLow) ** 2 * k) / (G * Math.min(car.muFront, car.muRear)) : t.target * 0.8;
         return Math.max(0.2, Math.min(t.target * 0.85, forSpeed));
@@ -581,7 +659,13 @@ export function runTest(
           if (t.backDone && t.backFor === f) continue;
           // Raised halfway back up and f failed again: back to the target that passed, no more raising.
           if (t.backFor === f && t.passAt !== undefined) { t.failAt = t.target; t.target = t.passAt; t.passAt = undefined; t.ups = 4; return j; }
-          if (t.backFor !== f) { t.backFor = f; t.backFrom = t.target; t.backLowerings = 0; t.backDone = false; t.ups = 0; t.passAt = undefined; }
+          if (t.backFor !== f) {
+            t.backFor = f; t.backFrom = t.target; t.backLowerings = 0; t.backDone = false; t.ups = 0; t.passAt = undefined;
+            // N8: slowed down over its end only (going into f), unless it is lowered further in already for itself.
+            t.fromBack = t.from;
+            const sj = segments[j]!, end = stretchFrom(j, sj.distance);
+            t.from = t.target < gripTarget - 1e-9 ? Math.min(t.from ?? 0, end) : end;
+          } else if ((t.backLowerings ?? 0) >= 1 && (t.from ?? 0) > 0) t.from = (t.from ?? 0) > 10 ? (t.from ?? 0) / 2 : 0; // (longer each time)
           if ((t.backLowerings ?? 0) >= 4 || t.target <= 0.2 + 1e-9) { t.backDone = true; continue; }
           t.failAt = t.target;
           t.target = lowerTarget(j);
@@ -600,7 +684,7 @@ export function runTest(
         for (let j = f - 1; j >= Math.max(0, f - backLimit); j--) {
           const t = tries[j]!;
           if (t.backFor !== f || t.backFrom === undefined) continue;
-          t.target = t.backFrom; t.lowered = t.target < gripTarget - 1e-9; t.shape = -1;
+          t.target = t.backFrom; t.lowered = t.target < gripTarget - 1e-9; t.shape = -1; t.from = t.fromBack;
           t.failAt = undefined; t.passAt = undefined; t.ups = 4; t.backFor = undefined; t.backFrom = undefined;
           changed = true;
         }
@@ -631,12 +715,28 @@ export function runTest(
         let run = ride1(segments, { ...rideOpts, ...(stopWhen ? { stopWhen } : {}) });
         const frameDt = run.frameDt;
         let valid = (run.last ?? n - 1) + 1; // segments whose ride results are up to date: [0, valid)
+        /**
+         * N8: where in segment k the trouble began over time (m into it): its first Fail the driver slows down for, or a
+         * slide / running wide that came before it there. Unknown (all of it) when one of its steady states fails too.
+         */
+        const troubleAt = (k: number): number | undefined => {
+          const rules = rulesOf(k), fs = run.findings[k] ?? [];
+          if (slowingFor(rules, steadyFs(k)).length) return undefined;
+          const timed = (f: Finding) => f.t !== undefined && Number.isFinite(f.t);
+          const fails = fs.filter((f) => timed(f) && f.severity === 'fail' && slowsFor(rules, f.check));
+          const end = run.ended?.segment === k ? run.ended.t : Infinity;
+          const tFail = Math.min(end, ...fails.map((f) => f.t!));
+          if (!Number.isFinite(tFail)) return undefined;
+          const t0 = Math.min(tFail, ...fs.filter((f) => timed(f) && f.severity !== 'pass' && f.t! <= tFail && LIFT_HELPS.has(f.check)).map((f) => f.t!));
+          const fr = run.frames.find((x) => x.segment === k && x.t >= t0 - 1e-9);
+          return fr ? Math.max(0, fr.s) : undefined;
+        };
         for (let guard = 0; ladder && guard < 40 * n; guard++) {
           let i = -1;
           const passes = (f: number) => valid > f && !slower(f, run.findings[f] ?? [], run.ended?.segment === f);
           for (let k = 0; k < valid; k++) {
             if (slower(k, run.findings[k] ?? [], run.ended?.segment === k)) {
-              if (climb(k, run.findings[k])) { i = k; break; }
+              if (climb(k, run.findings[k], troubleAt(k))) { i = k; break; }
               // Slowing down here alone didn't cure it: slow down in the segments before it (N7), else put them back.
               if (!tries[k]!.backFailed) {
                 if (climbBack(k) >= 0 || giveUpBack(k)) { i = k; break; }
@@ -784,6 +884,11 @@ export function runTest(
       const sg = segments[i]!, t = tryOf(i);
       sr.plan = sg.plan; sr.approach = t.shape; sr.gripTarget = t.target;
       if (tries[i]?.capped) sr.capped = true;
+      // N8: the way and push apply from partway in (when they aren't the plan's own at the full push).
+      const from = tries[i]?.from ?? 0;
+      const eased = t.target < gripTarget - 1e-9 || t.shape !== 'plan';
+      if (eased && from > 0.5 && from < sg.distance - 0.5) sr.pushFrom = from;
+      const stretch = sr.pushFrom ? ` over its last ${Math.round(sg.distance - sr.pushFrom)} m (from ${Math.round(sr.pushFrom)} m in)` : '';
       // The time it took as driven (the pedal driver, within the tires and the powertrain as they are each
       // moment), else the plan's; the plan's is kept beside it.
       sr.plannedTime = planDuration(sg.plan!);
@@ -806,10 +911,13 @@ export function runTest(
       const segName = (k: number) => `${segments[k]?.name ? `“${segments[k]!.name}”` : `segment ${k + 1}`}`;
       if (bf !== undefined && t.target < gripTarget - 1e-9) {
         // N7: slowed down here for a later segment that slowing down alone didn't cure.
-        text = `Slowed down here for ${segName(bf)}: the driver's push lowered to ${pct(t.target)} of the grip (from ${pct(tries[i]!.backFrom ?? gripTarget)}) so the car goes into it in shape — slowing down in ${segName(bf)} alone didn't cure it`;
+        text = `Slowed down here for ${segName(bf)}: the driver's push lowered to ${pct(t.target)} of the grip (from ${pct(tries[i]!.backFrom ?? gripTarget)})${stretch} so the car goes into it in shape — slowing down in ${segName(bf)} alone didn't cure it`;
       } else if (t.target < gripTarget - 1e-9) {
         const still = !sr.passed ? `; even at ${pct(t.target)} it still fails there` : '';
-        text = `Had to lower the driver's push to ${pct(t.target)} of the grip (from ${pct(gripTarget)}): at ${pct(gripTarget)} ${sg.v0 < LAUNCH_SPEED ? 'it failed over time (from a standstill only its own plan applies)' : `every way of taking it (${(['plan', 'brakeIn', 'coastIn', 'hold', 'accelIn'] as PlanShape[]).map((x) => SHAPE_LABEL[x]).join(', ')}) failed over time`}${still}${tried}`;
+        // (N8: the ways are tried quickest first, so a lower push can come before the slower ways: say which were tried.)
+        const ways = (tries[i]?.tried ?? []).map((k) => SHAPE_LABEL[PLAN_SHAPES[k]!]);
+        const also = sg.v0 < LAUNCH_SPEED ? ' (from a standstill only its own plan applies)' : ways.length ? ` (also tried: ${ways.join('; ')})` : ' (a lower push planned quicker than the other ways)';
+        text = `Had to lower the driver's push to ${pct(t.target)} of the grip (from ${pct(gripTarget)})${stretch}: at ${pct(gripTarget)} it failed over time${also}${still}${tried}`;
       } else if (tried && !sr.passed) text = `Slowing down doesn't cure it: it fails with the driver pushing to ${pct(t.target)} of the grip${tried}`;
       const bt = tries[i]?.backTried;
       if (tries[i]?.backFailed && bt && !sr.passed) text = `${text ? `${text}; ` : ''}slowing down in the ${bt === 1 ? 'segment' : `${bt} segments`} before it didn't help either`;

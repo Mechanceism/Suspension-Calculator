@@ -60,7 +60,7 @@ describe('slowing down in the segments before one that slowing alone doesn’t c
     expect(d.tests[0]!.slowBack).toBe(1);
     const back = JSON.parse(JSON.stringify(serializeProject(d, 'x')));
     expect(back.formatVersion).toBe(FORMAT_VERSION);
-    expect(FORMAT_VERSION).toBe(63);
+    expect(FORMAT_VERSION).toBeGreaterThanOrEqual(63);
     expect(back.tests[0].slowBack).toBe(1);
     expect((planOption(d.tests[0]!) as { plan: { back: number } }).plan.back).toBe(1);
     expect((planOption({ ...d.tests[0]!, slowBack: undefined }) as { plan: { back: number } }).plan.back).toBe(2);

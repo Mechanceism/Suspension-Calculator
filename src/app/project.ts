@@ -49,6 +49,7 @@ import { CORNER_IDS, type CornerId } from '../core/vehicle/vehicle';
 import { DIM_MEASURES } from '../core/suspension/dimensions';
 import { newSegment, newTestId, newFeature, OFF, defaultChecks, SLOW_BACK_MAX, type TestDesign, type TestSegment } from './tests';
 import { CHECK_IDS, CHECK_META, laneShare, type CheckProfile } from '../core/tests/checks';
+import { COURSE_KIND_IDS, type CourseKind } from '../core/tests/track';
 import type { TirModel } from '../core/tire/tir';
 import { parseAero, type AeroModel } from '../core/vehicle/aero';
 import {
@@ -65,7 +66,7 @@ import { KEY_DIMS } from '../core/optimize/keyDims';
 import { LOWER_LIMIT_GOALS } from '../core/optimize/corner';
 
 export const FILE_FORMAT = 'suspension-calculator-project';
-export const FORMAT_VERSION = 63;
+export const FORMAT_VERSION = 64;
 export const APP_VERSION: string = pkg.version;
 
 type FieldJson = { text: string; value: number };
@@ -491,6 +492,8 @@ const MIGRATIONS: Record<number, (f: Json) => Json> = {
   61: (f) => ({ ...f, formatVersion: 62 }),
   // 62 → 63: a test's "slow down before" (round 12, N7). Older files: the default, 2 segments.
   62: (f) => ({ ...f, formatVersion: 63 }),
+  // 63 → 64: a test's course type (round 13, O1). Older files: none (each segment's width, else the Off the line lane).
+  63: (f) => ({ ...f, formatVersion: 64 }),
   39: (f) => ({ ...f, formatVersion: 40, ...(isObj(f.vehicle) && isObj(f.vehicle.fields) ? { vehicle: { ...f.vehicle, fields: { ...f.vehicle.fields, rollingResistance: { text: '0', value: 0 } } } } : {}) }),
   // 34 → 35: aero side force, roll sensitivity and balance shift off.
   34: (f) => ({ ...f, formatVersion: 35, ...(isObj(f.aero) && isObj(f.aero.fields) ? { aero: { ...f.aero, fields: { ...f.aero.fields, CsA: { text: '0', value: 0 }, sideCp: { text: '900', value: 900 }, rollSensF: { text: '0', value: 0 }, rollSensR: { text: '0', value: 0 }, yawBalance: { text: '0', value: 0 } } } } : {}) }),
@@ -597,6 +600,9 @@ function readTests(raw: unknown, warnings: string[]): TestDesign[] {
       handling: t.handling !== false,
       ...(t.driverSpeed === true ? { driverSpeed: true } : {}),
       ...(t.racingLine === true ? { racingLine: true } : {}),
+      // Round 13, O1 (format 64): the course type.
+      ...(isObj(t.course) && (t.course.kind === 'custom' || (COURSE_KIND_IDS as string[]).includes(String(t.course.kind)))
+        ? { course: { on: t.course.on === true, kind: t.course.kind as CourseKind, width: fieldOr(t.course.width, 'distance', { text: '', value: NaN }, `test "${name}" course width`) } } : {}),
       ...(t.style === 'none' || t.style === 'drift' || t.style === 'rally' || t.style === 'drag' ? { style: t.style } : {}),
       speedMode: t.speedMode === 'max' || t.speedMode === 'grip' ? t.speedMode : 'hold',
       ...(t.speedMode === 'grip' && isObj(t.topSpeed) && typeof t.topSpeed.value === 'number' && t.topSpeed.value > 0

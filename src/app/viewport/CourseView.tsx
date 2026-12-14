@@ -11,7 +11,7 @@ import { OrbitControls, OrthographicCamera, PerspectiveCamera } from '@react-thr
 import * as THREE from 'three';
 import { create } from 'zustand';
 import { useApp, mergedCorners, rootOf } from '../store';
-import { segmentSpec, type TestDesign } from '../tests';
+import { segmentSpec, testTrackWidths, type TestDesign } from '../tests';
 import { course, courseRoadHeight, placeOnCourse, type CoursePoint } from '../../core/tests/course';
 import type { PlaybackFrame } from '../../core/tests/run';
 import type { CornerId } from '../../core/vehicle/vehicle';
@@ -715,9 +715,10 @@ export function CourseViewport({ model, test, ghosts = [], active = true, mainLa
     const tire = d.geom.scalars.tireWidth.value / 1000;
     return { width: 2 * halfTrack + tire, track: 2 * halfTrack * 1000 };
   }, [corners, geom]);
-  const halfWidth = useMemo(() => (seg: number) => {
-    const w = test?.segments[seg]?.width?.value;
-    return (w && w > 0 ? w : dims.width * tv.widthFactor) / 2;
+  // Round 13, O1: the track's width that counts (the course type, else the segment's own), else a share of the car.
+  const halfWidth = useMemo(() => {
+    const widths = test ? testTrackWidths(test) : [];
+    return (seg: number) => (widths[seg] ?? dims.width * tv.widthFactor) / 2;
   }, [test, dims.width, tv.widthFactor]);
   const frames = useMemo(() => (pbTest === test?.id ? pbFrames : []), [pbTest, pbFrames, test?.id]);
   // The pose now (playback time), shared by the car and the camera; at the start before Play.
@@ -936,8 +937,8 @@ export function CourseViewport({ model, test, ghosts = [], active = true, mainLa
           </div>
         )}
         <div className="cam-row">
-        <span className="muted small-text" title="Road width where a segment has no track width of its own">Road</span>
-        <select value={tv.widthFactor} onChange={(e) => setTestView({ widthFactor: Number(e.target.value) })} title="Road width: a share of the car's overall width (a segment's own track width wins)">
+        <span className="muted small-text" title="Road width where no track width is set (by the test’s course type or the segment)">Road</span>
+        <select value={tv.widthFactor} onChange={(e) => setTestView({ widthFactor: Number(e.target.value) })} title="Road width: a share of the car's overall width (a track width set by the course type or the segment wins)">
           <option value={1.5}>150 % of the car</option>
           <option value={2}>200 % of the car</option>
         </select>

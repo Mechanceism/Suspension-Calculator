@@ -59,6 +59,11 @@ export interface SegmentSpec {
   /** Rough surface and placed bumps / potholes along the segment. */
   road?: RoadSpec;
   /**
+   * Round 13, O1: the track's width here, edge to edge (m), from the test's course type or the segment's own width
+   * (track.ts `trackWidths`). Absent: none set — the *Off the line* lane (a share of the car's width) is the track.
+   */
+  trackWidth?: number;
+  /**
    * Speeds as maximums (plan.ts): the speeds planned along the segment (v₀ / v₁ are then the most it may go).
    * When set, the steady states, the ride over time and the playback follow it instead of v₀ → v₁.
    */

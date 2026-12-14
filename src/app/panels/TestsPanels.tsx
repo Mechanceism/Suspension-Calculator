@@ -1,5 +1,6 @@
 import { USE_CASES, applyUseCase, useCaseSpec, type UseCase } from '../useCases';
 import { racingLineRadius } from '../../core/tests/segments';
+import { COURSE_KINDS, COURSE_KIND_IDS, MIN_TRACK_WIDTH, courseSets, type CourseKind } from '../../core/tests/track';
 /**
  * Tests workspace (Phase A, quasi-static): build a test from segments (speed change over a distance,
  * straight / left / right turn, grade, bank, bumps), run it on the whole car, and see per segment
@@ -16,7 +17,7 @@ import { segmentLongG, segmentLatG, segmentDuration, type PathKind } from '../..
 import type { TestRun, StateResult, PlaybackFrame } from '../../core/tests/run';
 import { CHECK_IDS, CHECK_META, PROFILES, cloneProfile, effectiveChecks, rulesSummary, slowsFor, type CheckProfile, type CheckId, type Severity, type BuiltinProfile, type Finding } from '../../core/tests/checks';
 import { useApp, BRAKE_MORE_META, type Field, type AppState } from '../store';
-import { SEGMENT_PRESETS, TEST_PRESETS, newSegment, newTestId, planOption, plannedSpeeds, driverSpeedOf, topSpeedOf, segmentSpec, SLOW_BACK_DEFAULT, SLOW_BACK_MAX, transitionGrades, isOff, OFF, styleOf, STYLE_LABEL, type TestDesign, type TestSegment } from '../tests';
+import { SEGMENT_PRESETS, TEST_PRESETS, newSegment, newTestId, planOption, plannedSpeeds, driverSpeedOf, topSpeedOf, segmentSpec, SLOW_BACK_DEFAULT, SLOW_BACK_MAX, transitionGrades, isOff, OFF, styleOf, courseOf, STYLE_LABEL, type TestDesign, type TestSegment } from '../tests';
 import { buildVehicleProblem, runTestJob, isCancelled } from '../optimizer';
 import { POOL_SIZE, runLimited } from '../workerPool';
 import { useTireChoice, TIRE_CATALOG, rankTires, applyTire, currentTire, type TireAxleChoice } from '../tireChoice';
@@ -587,12 +588,6 @@ function SegmentEditor({ test, seg, index, wheelbase }: { test: TestDesign; seg:
                 <td><ValueInput field={seg.radius} unit="m" width={56} onCommit={(t) => upd((s) => ({ ...s, radius: parse(t, 'distance', s.radius) }))} /></td>
                 <td className="unit">{disp.conv('m').unit}</td><td />
               </tr>
-              <tr title="Usable track width for the racing line (the test's Racing line option): the turn is taken on the widest arc from the outside edge, past the inside at the apex, back out. Blank = drive the drawn path.">
-                <td>Track width</td>
-                <td><ValueInput field={seg.width ?? { text: '', value: 0 }} unit="m" width={56} onCommit={(t) => upd((s) => ({ ...s, width: t.trim() === '' ? undefined : parse(t, 'distance', s.width ?? { text: '', value: 0 }) }))} /></td>
-                <td className="unit">{disp.conv('m').unit}</td>
-                <td className="muted small-text">{test.racingLine && seg.width && seg.width.value > 0 ? `line R ${(() => { const r = racingLineRadius(seg.radius.value, seg.distance.value, seg.width.value); return Number.isFinite(r) ? disp.format(r, 'm', 0) : 'straight'; })()}` : ''}</td>
-              </tr>
               <tr title="Blank = speed² ÷ radius">
                 <td>Lateral g override</td>
                 <td><ValueInput field={seg.latG} unit="g" width={56} onCommit={(t) => upd((s) => ({ ...s, latG: parseOptional(t, s.latG) }))} /></td>
@@ -600,6 +595,15 @@ function SegmentEditor({ test, seg, index, wheelbase }: { test: TestDesign; seg:
               </tr>
             </>
           )}
+          <tr title="The track's width here, edge to edge: the car's edges are to stay inside it (judged by Off the line from O2). Blank = not set: the test's Off the line lane (a share of the car's width) is the track. The test's course type, when on, sets it instead. With the racing line on, a turn is taken on the widest arc the width allows.">
+            <td>Track width</td>
+            <td><ValueInput field={seg.width ?? { text: '', value: 0 }} unit="m" width={56} onCommit={(t) => upd((s) => ({ ...s, width: t.trim() === '' ? undefined : parse(t, 'distance', s.width ?? { text: '', value: 0 }) }))} /></td>
+            <td className="unit">{disp.conv('m').unit}</td>
+            <td className="muted small-text">{courseSets(courseOf(test))
+              ? `course type: ${disp.format(spec.trackWidth ?? NaN, 'm', 1)}`
+              : spec.trackWidth === undefined ? 'Off the line lane' : ''}
+              {test.racingLine && seg.path !== 'straight' && spec.trackWidth !== undefined ? ` · line R ${(() => { const r = racingLineRadius(seg.radius.value, seg.distance.value, spec.trackWidth); return Number.isFinite(r) ? disp.format(r, 'm', 0) : 'straight'; })()}` : ''}</td>
+          </tr>
           <tr className="seg-layer"><td colSpan={4}>Road</td></tr>
           <RoadEditor seg={seg} upd={upd} {...(seg.transition ? { grades: transitionGrades(test, seg) } : {})} />
           <tr className="seg-layer"><td colSpan={4}>Importance</td></tr>
@@ -623,6 +627,32 @@ function SegmentEditor({ test, seg, index, wheelbase }: { test: TestDesign; seg:
         {seg.path !== 'straight' && ` · road wheels ≈ ${fmt((Math.atan(wheelbase / 1000 / spec.radius) * 180) / Math.PI, 1)}°`}
       </p>
     </div>
+  );
+}
+
+/** Round 13, O1: the test's course type (when on, it sets the track's width for every segment). */
+function CourseTypeRow({ test }: { test: TestDesign }) {
+  const disp = useDisplay();
+  const c = test.course ?? { on: false, kind: 'custom' as CourseKind, width: OFF };
+  const set = (patch: Partial<NonNullable<TestDesign['course']>>) => updateTest(test.id, (t) => ({ ...t, course: { ...(t.course ?? c), ...patch } }));
+  const info = c.kind === 'custom' ? null : COURSE_KINDS[c.kind];
+  const m = (x: number) => disp.format(x, 'm', 1);
+  return (
+    <tr title="The kind of course the test is driven on. When ticked it sets the track's width for every segment (over each segment's own width): Custom = one width for the whole course; a kind of course = its real-world width (and its wider start or corners where its rules say so). Not ticked: each segment's own width, else the Off the line lane (a share of the car's width).">
+      <td>Course type</td>
+      <td>
+        <label className="check-label"><input type="checkbox" checked={c.on} onChange={(e) => set({ on: e.target.checked })} /> sets the track's width</label>
+        <select value={c.kind} onChange={(e) => set({ kind: e.target.value as CourseKind })}>
+          <option value="custom">Custom width</option>
+          {COURSE_KIND_IDS.map((k) => <option key={k} value={k}>{COURSE_KINDS[k].label} · {m(COURSE_KINDS[k].width)}</option>)}
+        </select>
+        {c.kind === 'custom' && <> <ValueInput field={c.width} unit="m" width={56} onCommit={(t) => set({ width: t.trim() === '' ? OFF : parse(t, 'distance', c.width) })} /> {disp.conv('m').unit}</>}
+        {info && <p className="muted small-text" title={info.source}>
+          {m(info.width)} wide{info.start !== undefined ? `, the start ${m(info.start)}` : ''}{info.turns !== undefined ? `, the corners ${m(info.turns)}` : ''}. {info.source}
+        </p>}
+        {c.on && !courseSets(courseOf(test)) && <p className="small-text warn-text">Enter a width (at least {m(MIN_TRACK_WIDTH)}): until then each segment's own width counts.</p>}
+      </td>
+    </tr>
   );
 }
 
@@ -799,6 +829,7 @@ export function TestsSidebar() {
                   </label>
                 </td>
               </tr>
+              <CourseTypeRow test={test} />
               <tr title="Driving and braking at once (with the driver working the pedals). Auto: by the pass rules — Drift: the handbrake into each turn (0.5 s, the rear wheels braked to their grip, clutch in) to start the slide; Off-road: rally left-foot braking into turns and crests (the throttle kept on, 30 % of the braking); Drag: the line-lock burnout before the launch (not timed). Others: one pedal at a time.">
                 <td>Driving style</td>
                 <td>

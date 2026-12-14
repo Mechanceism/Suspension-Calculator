@@ -29,7 +29,8 @@ describe('slowing down in the segments before one that slowing alone doesn’t c
     expect(r.segments[HAIRPIN]!.gripTarget).toBeCloseTo(0.95, 9);
     expect(r.segments[EXIT]!.passed).toBe(false);
     expect(r.segments[EXIT]!.findings.some((f) => f.check === 'offCourse')).toBe(true);
-    expect(r.segments[EXIT]!.findings.find((f) => f.check === 'gripTarget')!.text).toMatch(/slowing down more didn't help/);
+    // (N8: tried every way and down to its lowest push, it is reported failing there.)
+    expect(r.segments[EXIT]!.findings.find((f) => f.check === 'gripTarget')!.text).toMatch(/slowing down more didn't help|even at \d+ % it still fails there/);
   }, 300000);
 
   it('by default (2 back): the hairpin is slowed a little, the exit goes back up, the test finishes', () => {
@@ -41,10 +42,14 @@ describe('slowing down in the segments before one that slowing alone doesn’t c
     expect(hp.gripTarget!).toBeLessThan(0.95);
     expect(hp.gripTarget!).toBeGreaterThan(0.85); // (no slower than does any good: tried back up halfway, twice)
     expect(hp.findings.find((f) => f.check === 'gripTarget')!.text).toMatch(/^Slowed down here for “Exit 22–45”: the driver's push lowered to \d+ % of the grip \(from 95 %\)/);
-    expect(ex.gripTarget!).toBeGreaterThan(0.9); // (back up from 76 %)
+    expect(ex.gripTarget!).toBeGreaterThan(0.85); // (back up from 76 %; N8: ≈ 88 %, the sweeper before it now taken quicker)
     expect(ex.findings.find((f) => f.check === 'gripTarget')?.text ?? '').not.toMatch(/didn't help \(tried/);
-    // The segments before the hairpin are as they were.
-    for (const k of [0, 1, 2]) expect(r.segments[k]!.gripTarget).toBeCloseTo(0.95, 9);
+    // The segments before the sweeper are as they were (N8: the sweeper is taken a little slower, not held at the hairpin's speed).
+    for (const k of [0, 1]) expect(r.segments[k]!.gripTarget).toBeCloseTo(0.95, 9);
+    expect(r.segments[2]!.approach).toBe('plan');
+    // N8: the hairpin is slowed down only over its end, going into the exit.
+    expect(hp.pushFrom!).toBeGreaterThan(0);
+    expect(hp.findings.find((f) => f.check === 'gripTarget')!.text).toMatch(/\(from 95 %\) over its last \d+ m \(from \d+ m in\) so the car goes into it in shape/);
   }, 300000);
 
   it('the setting is saved with the test (format 63); a test without it has the default', () => {

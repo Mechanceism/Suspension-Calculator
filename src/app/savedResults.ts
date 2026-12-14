@@ -17,6 +17,8 @@ export interface SavedSegment {
   time?: number;
   gripTarget?: number;
   approach?: string;
+  /** Round 12, N8: the way and push apply from this far into it (m) to its end. */
+  pushFrom?: number;
 }
 export interface SavedResult {
   /** The test's name when it ran (the results are keyed by test id). */
@@ -44,7 +46,7 @@ export function saveResult(name: string, r: TestRun, ranAt?: string): SavedResul
       severity: s.severity, passed: s.passed, maxUtilization: finite(s.maxUtilization) ? s.maxUtilization : 0,
       findings: s.findings.map((f) => ({ check: f.check, severity: f.severity, text: f.text })),
       ...(finite(s.time) ? { time: s.time } : {}), ...(finite(s.gripTarget) ? { gripTarget: s.gripTarget } : {}),
-      ...(s.approach ? { approach: s.approach } : {}),
+      ...(s.approach ? { approach: s.approach } : {}), ...(finite(s.pushFrom) ? { pushFrom: s.pushFrom } : {}),
     })),
     ...(ranAt ? { ranAt } : {}),
   };
@@ -68,7 +70,7 @@ export function readResults(raw: unknown): Record<string, SavedResult> {
           findings: Array.isArray(s.findings) ? (s.findings as unknown[]).filter((f): f is Record<string, unknown> => typeof f === 'object' && f !== null)
             .map((f) => ({ check: String(f.check ?? ''), severity: sev(f.severity), text: String(f.text ?? '') })) : [],
           ...(finite(s.time) ? { time: s.time } : {}), ...(finite(s.gripTarget) ? { gripTarget: s.gripTarget } : {}),
-          ...(typeof s.approach === 'string' ? { approach: s.approach } : {}),
+          ...(typeof s.approach === 'string' ? { approach: s.approach } : {}), ...(finite(s.pushFrom) ? { pushFrom: s.pushFrom } : {}),
         };
       }),
       ...(typeof r.ranAt === 'string' ? { ranAt: r.ranAt } : {}),

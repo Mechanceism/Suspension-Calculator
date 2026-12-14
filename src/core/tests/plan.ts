@@ -96,6 +96,15 @@ export interface PlanOptions {
    * grade change spread over the wheelbase. Absent / false: the car may take a crest flat out (and fly).
    */
   wheelsDown?: boolean[];
+  /**
+   * Round 12, N8 (the user: "a segment can be broken into smaller accelerate and braking chunks … the segments were
+   * designed to be building blocks for the user, not necessarily the driver's limitation"): per segment, where (m into
+   * it) its grip target and way of taking it begin — from there to its end; before it the car is driven at `base`
+   * (the test's push) its own planned way. Absent / 0: the whole segment.
+   */
+  from?: number[];
+  /** The push outside a segment's stretch (`from`); absent: the segment's own target throughout. */
+  base?: number;
 }
 
 /** The most speed over a crest of curvature κ (1/m, < 0) that leaves the tires 30 % of their load: √(0.7·g·cos γ ÷ |κ|). */
@@ -201,16 +210,23 @@ export function planSpeeds(segments: SegmentSpec[], car: PlanCar, target: number
   const last = segments.length - 1;
   // The grid: each segment from 0 to its distance in ≈ 1 m steps (shared boundary points).
   /** capT: the grip target of the segment whose limit `cap` is (at a boundary, the stricter side's). */
-  type P = { seg: number; s: number; cap: number; capT: number; kappa: number; grade: number; bank: number; coast: boolean };
+  /** t: the grip target here; zone: within its segment's stretch (`from`: its target and shape apply). */
+  type P = { seg: number; s: number; cap: number; capT: number; t: number; zone: boolean; kappa: number; grade: number; bank: number; coast: boolean };
   const pts: P[] = [];
   const crr = car.rollingResistance ?? 0;
   segments.forEach((sg, i) => {
     const n = Math.max(2, Math.ceil(sg.distance / 1));
     const k0 = Math.abs(kappaOf(sg));
-    const lim = longLimits(car, target[i] ?? 0.95, k0);
-    const vLat = k0 > 1e-9 ? Math.sqrt(Math.max(0.01, (G * (lim.lateral + Math.sign(kappaOf(sg)) * Math.sin(sg.bank))) / (k0 * Math.max(Math.cos(sg.bank), 0.2)))) : Infinity;
+    const latAt = (t: number) => {
+      const lim = longLimits(car, t, k0);
+      return k0 > 1e-9 ? Math.sqrt(Math.max(0.01, (G * (lim.lateral + Math.sign(kappaOf(sg)) * Math.sin(sg.bank))) / (k0 * Math.max(Math.cos(sg.bank), 0.2)))) : Infinity;
+    };
+    const tIn = target[i] ?? 0.95, from = Math.max(0, opts.from?.[i] ?? 0), tOut = opts.base ?? tIn;
+    const vLatIn = latAt(tIn), vLatOut = from > 0 && Math.abs(tOut - tIn) > 1e-12 ? latAt(tOut) : vLatIn;
     for (let k = 0; k <= n; k++) {
       const s = (sg.distance * k) / n;
+      // N8: within the stretch its target (and shape), before it the test's push.
+      const zone = !(from > 0 && s < from - 1e-9), tHere = zone ? tIn : tOut, vLat = zone ? vLatIn : vLatOut;
       // Grip only: no set speeds but the top speed — and the test's end speed (e.g. a stop box) at its end.
       const capped = !free || !!opts.gripOnly?.capped?.[i];
       const vSet = !capped
@@ -218,7 +234,7 @@ export function planSpeeds(segments: SegmentSpec[], car: PlanCar, target: number
         : Math.sqrt(Math.max(0, sg.v0 * sg.v0 + ((sg.v1 * sg.v1 - sg.v0 * sg.v0) * k) / n));
       // Keeping the wheels down over a transition's crest (round 5).
       const vCrest = opts.wheelsDown?.[i] ? crestSpeed(vertCurvature(sg), gradeAlong(sg, s)) : Infinity;
-      const p: P = { seg: i, s, cap: Math.min(vSet, vLat, car.gearTop ?? Infinity, vCrest), capT: target[i] ?? 0.95, kappa: kappaOf(sg), grade: gradeAlong(sg, s), bank: sg.bank, coast: !!sg.coast };
+      const p: P = { seg: i, s, cap: Math.min(vSet, vLat, car.gearTop ?? Infinity, vCrest), capT: tHere, t: tHere, zone, kappa: kappaOf(sg), grade: gradeAlong(sg, s), bank: sg.bank, coast: !!sg.coast };
       if (k === 0 && pts.length) {
         // The boundary: the lower of both sides' limits.
         const prev = pts[pts.length - 1]!;
@@ -239,10 +255,13 @@ export function planSpeeds(segments: SegmentSpec[], car: PlanCar, target: number
   const sAbs: number[] = [];
   { let base = 0; let last = -1; for (const p of pts) { if (p.seg !== last) { if (last >= 0) base += segments[last]!.distance; last = p.seg; } sAbs.push(base + p.s); } }
   // Per point: the most acceleration / deceleration (m/s²) at speed v, with the cornering's share of the grip.
-  const firstHalf = (p: P) => p.s < segments[p.seg]!.distance / 2;
-  const tOf = (p: P) => target[p.seg] ?? 0.95;
+  // (N8: the shapes act within the segment's stretch; its first half is the stretch's.)
+  const fromOf = (i: number) => Math.min(Math.max(0, opts.from?.[i] ?? 0), segments[i]!.distance);
+  const firstHalf = (p: P) => { const a = fromOf(p.seg); return p.s < a + (segments[p.seg]!.distance - a) / 2; };
+  const tOf = (p: P) => p.t;
+  const shapeAt = (p: P) => (p.zone ? shape[p.seg] ?? 'plan' : 'plan');
   const accel = (p: P, v: number) => {
-    const sh = shape[p.seg] ?? 'plan';
+    const sh = shapeAt(p);
     const resist = Math.sin(p.grade) + crr;
     const drag = (dragA * v * v) / mass;
     if (p.coast || ((sh === 'brakeIn' || sh === 'coastIn') && firstHalf(p))) return -G * resist - drag; // no throttle
@@ -253,7 +272,7 @@ export function planSpeeds(segments: SegmentSpec[], car: PlanCar, target: number
     return push - G * resist - drag;
   };
   const decel = (p: P, v: number, t = tOf(p)) => {
-    const sh = shape[p.seg] ?? 'plan';
+    const sh = shapeAt(p);
     const resist = Math.sin(p.grade) + crr;
     const drag = (dragA * v * v) / mass;
     if (p.coast || (sh === 'coastIn' && firstHalf(p))) return Math.max(0, G * resist + drag); // no brakes
@@ -272,13 +291,16 @@ export function planSpeeds(segments: SegmentSpec[], car: PlanCar, target: number
     // the braking began), when that is lower: a segment taken at a lowered target keeps its margin while the
     // car slows for it, so a turn before it isn't braked at the turn's own (higher) target — the car enters
     // that turn slower and does the slowing on the straight before.
-    let carry = tOf(pts[N - 1]!);
+    // N8: a segment eased off over a stretch only (`from`) is braked for at its own push before that stretch (the car
+    // brakes harder, later, into it) — and so are the segments before it, the braking having left the lowered part.
+    let carry = tOf(pts[N - 1]!), carrySeg = pts[N - 1]!.seg;
     for (let i = N - 1; i > 0; i--) {
       const ds = sAbs[i]! - sAbs[i - 1]!;
       const p = pts[i - 1]!, own = tOf(p);
+      if (!p.zone && p.seg === carrySeg && carry < own) carry = own;
       const braked = Math.sqrt(v[i]! * v[i]! + 2 * decel(p, v[i]!, Math.min(own, carry)) * ds);
       if (braked < v[i - 1]!) v[i - 1] = braked; // slowing for later on: keep its target
-      else carry = v[i - 1]! >= caps0[i - 1]! - 1e-9 ? Math.min(own, p.capT) : own; // held at a limit: that limit's target
+      else { carry = v[i - 1]! >= caps0[i - 1]! - 1e-9 ? Math.min(own, p.capT) : own; carrySeg = p.seg; } // held at a limit: that limit's target
     }
     return v;
   };
@@ -290,10 +312,12 @@ export function planSpeeds(segments: SegmentSpec[], car: PlanCar, target: number
     segments.forEach((sg, i) => {
       const sh = shape[i];
       if (sh !== 'hold' && sh !== 'accelIn') return;
-      const idx = pts.map((p, k) => (p.seg === i ? k : -1)).filter((k) => k >= 0);
+      const idx = pts.map((p, k) => (p.seg === i && p.zone ? k : -1)).filter((k) => k >= 0);
+      if (!idx.length) return;
       const lo = Math.min(...idx.map((k) => v[k]!));
+      const a = fromOf(i), len = sg.distance - a;
       for (const k of idx) {
-        const u = sg.distance > 0 ? pts[k]!.s / sg.distance : 0;
+        const u = len > 0 ? (pts[k]!.s - a) / len : 0;
         caps[k] = Math.min(caps[k]!, sh === 'hold' ? lo : lo * (0.9 + 0.1 * (1 - Math.abs(2 * u - 1))));
       }
     });

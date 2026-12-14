@@ -1054,7 +1054,7 @@ export function TestResults() {
             <b>{s.index + 1}. {def?.name}</b>
             <Findings list={s.findings} ignored={ignoredChecks(test, s.index)} />
             {s.approach && (s.approach !== 'plan' || (s.gripTarget ?? 1) < (test.gripTarget ?? 0.95) - 1e-9) && (
-              <div className="small-text">Taken: {SHAPE_LABEL[s.approach]} with the driver pushing to {fmt((s.gripTarget ?? 0.95) * 100, 0)} % of the grip.</div>
+              <div className="small-text">Taken: {SHAPE_LABEL[s.approach]} with the driver pushing to {fmt((s.gripTarget ?? 0.95) * 100, 0)} % of the grip{s.pushFrom && def ? <> over its last {disp.format(def.distance.value - s.pushFrom, 'm', 0)} (before that {fmt((test.gripTarget ?? 0.95) * 100, 0)} %)</> : ''}.</div>
             )}
             {s.impossible && <div className="small-text warn-text">No suspension change can make this pass: the tires can't give that much force. Lower the speed, enlarge the radius, or improve the tires.</div>}
             {s.findings.some((f) => f.check === 'steerLimit' && f.severity === 'fail') && <div className="small-text warn-text">Slowing down doesn't help: enlarge the radius, or allow more rack travel / a longer-reach steering arm (Corner view → Steering rack).</div>}

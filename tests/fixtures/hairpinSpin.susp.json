@@ -1,0 +1,3666 @@
+{
+ "format": "suspension-calculator-project",
+ "formatVersion": 62,
+ "appVersion": "0.2.0",
+ "name": "Hairpin spin (user car, round 12)",
+ "savedAt": "2026-12-13T23:53:09.702Z",
+ "units": {
+  "length": "mm",
+  "angle": "deg",
+  "force": "N",
+  "pressure": "kPa",
+  "mass": "kg",
+  "rate": "N/mm"
+ },
+ "corners": {
+  "FL": {
+   "type": "doubleWishbone",
+   "points": {
+    "FL_UCA_Fwd": {
+     "x": {
+      "text": "70.78",
+      "value": 70.78
+     },
+     "y": {
+      "text": "283.247",
+      "value": 283.2469775474957
+     },
+     "z": {
+      "text": "150",
+      "value": 150
+     }
+    },
+    "FL_UCA_Aft": {
+     "x": {
+      "text": "70.78",
+      "value": 70.78
+     },
+     "y": {
+      "text": "283.247",
+      "value": 283.2469775474957
+     },
+     "z": {
+      "text": "-150",
+      "value": -150
+     }
+    },
+    "FL_UCA_Out": {
+     "x": {
+      "text": "631.88",
+      "value": 631.88
+     },
+     "y": {
+      "text": "320",
+      "value": 320
+     },
+     "z": {
+      "text": "0",
+      "value": 0
+     }
+    },
+    "FL_LCA_Fwd": {
+     "x": {
+      "text": "346.84",
+      "value": 346.84
+     },
+     "y": {
+      "text": "44.898",
+      "value": 44.897959183673464
+     },
+     "z": {
+      "text": "150",
+      "value": 150
+     }
+    },
+    "FL_LCA_Aft": {
+     "x": {
+      "text": "346.84",
+      "value": 346.84
+     },
+     "y": {
+      "text": "44.898",
+      "value": 44.897959183673464
+     },
+     "z": {
+      "text": "-150",
+      "value": -150
+     }
+    },
+    "FL_LCA_Out": {
+     "x": {
+      "text": "661.88",
+      "value": 661.88
+     },
+     "y": {
+      "text": "40",
+      "value": 40
+     },
+     "z": {
+      "text": "0",
+      "value": 0
+     }
+    },
+    "FL_TR_In": {
+     "x": {
+      "text": "301.88",
+      "value": 301.88
+     },
+     "y": {
+      "text": "100",
+      "value": 100
+     },
+     "z": {
+      "text": "-120",
+      "value": -120
+     }
+    },
+    "FL_TR_Out": {
+     "x": {
+      "text": "641.88",
+      "value": 641.88
+     },
+     "y": {
+      "text": "100",
+      "value": 100
+     },
+     "z": {
+      "text": "-120",
+      "value": -120
+     }
+    },
+    "FL_Hub_Ctr": {
+     "x": {
+      "text": "701.88",
+      "value": 701.88
+     },
+     "y": {
+      "text": "160",
+      "value": 160
+     },
+     "z": {
+      "text": "0",
+      "value": 0
+     }
+    },
+    "FL_Dmp_Chs": {
+     "x": {
+      "text": "401.88",
+      "value": 401.88
+     },
+     "y": {
+      "text": "380",
+      "value": 380
+     },
+     "z": {
+      "text": "30",
+      "value": 30
+     }
+    },
+    "FL_Dmp_Arm": {
+     "x": {
+      "text": "598.87",
+      "value": 598.87
+     },
+     "y": {
+      "text": "40.98",
+      "value": 40.97959183673469
+     },
+     "z": {
+      "text": "30",
+      "value": 30
+     }
+    },
+    "FL_UCA_Out2": {
+     "x": {
+      "text": "631.88",
+      "value": 631.88
+     },
+     "y": {
+      "text": "320",
+      "value": 320
+     },
+     "z": {
+      "text": "0",
+      "value": 0
+     }
+    },
+    "FL_LCA_Out2": {
+     "x": {
+      "text": "661.88",
+      "value": 661.88
+     },
+     "y": {
+      "text": "40",
+      "value": 40
+     },
+     "z": {
+      "text": "0",
+      "value": 0
+     }
+    },
+    "FL_Rkr_Piv1": {
+     "x": {
+      "text": "401.88",
+      "value": 401.88
+     },
+     "y": {
+      "text": "283.085",
+      "value": 283.08546382534155
+     },
+     "z": {
+      "text": "60",
+      "value": 60
+     }
+    },
+    "FL_Rkr_Piv2": {
+     "x": {
+      "text": "401.88",
+      "value": 401.88
+     },
+     "y": {
+      "text": "283.085",
+      "value": 283.08546382534155
+     },
+     "z": {
+      "text": "0",
+      "value": 0
+     }
+    },
+    "FL_PR_Arm": {
+     "x": {
+      "text": "589.88",
+      "value": 589.88
+     },
+     "y": {
+      "text": "40.98",
+      "value": 40.97959183673469
+     },
+     "z": {
+      "text": "30",
+      "value": 30
+     }
+    },
+    "FL_PR_Rkr": {
+     "x": {
+      "text": "449.27",
+      "value": 449.2700094151276
+     },
+     "y": {
+      "text": "319.885",
+      "value": 319.8847438133265
+     },
+     "z": {
+      "text": "30",
+      "value": 30
+     }
+    },
+    "FL_Str_Piv1": {
+     "x": {
+      "text": "301.88",
+      "value": 301.88
+     },
+     "y": {
+      "text": "40",
+      "value": 40
+     },
+     "z": {
+      "text": "0",
+      "value": 0
+     }
+    },
+    "FL_Str_Piv2": {
+     "x": {
+      "text": "301.88",
+      "value": 301.88
+     },
+     "y": {
+      "text": "190",
+      "value": 190
+     },
+     "z": {
+      "text": "0",
+      "value": 0
+     }
+    },
+    "FL_PH_Chs": {
+     "x": {
+      "text": "-248.12",
+      "value": -248.12
+     },
+     "y": {
+      "text": "220",
+      "value": 220
+     },
+     "z": {
+      "text": "-80",
+      "value": -80
+     }
+    },
+    "FL_PH_Axle": {
+     "x": {
+      "text": "501.88",
+      "value": 501.88
+     },
+     "y": {
+      "text": "220",
+      "value": 220
+     },
+     "z": {
+      "text": "-80",
+      "value": -80
+     }
+    },
+    "FL_Pitman_End": {
+     "x": {
+      "text": "241.88",
+      "value": 241.88
+     },
+     "y": {
+      "text": "100",
+      "value": 100
+     },
+     "z": {
+      "text": "-120",
+      "value": -120
+     }
+    },
+    "FL_Idler_Piv1": {
+     "x": {
+      "text": "-38.12",
+      "value": -38.120000000000005
+     },
+     "y": {
+      "text": "40",
+      "value": 40
+     },
+     "z": {
+      "text": "30",
+      "value": 30
+     }
+    },
+    "FL_Idler_Piv2": {
+     "x": {
+      "text": "-38.12",
+      "value": -38.120000000000005
+     },
+     "y": {
+      "text": "190",
+      "value": 190
+     },
+     "z": {
+      "text": "30",
+      "value": 30
+     }
+    },
+    "FL_Idler_End": {
+     "x": {
+      "text": "-38.12",
+      "value": -38.120000000000005
+     },
+     "y": {
+      "text": "100",
+      "value": 100
+     },
+     "z": {
+      "text": "-120",
+      "value": -120
+     }
+    }
+   },
+   "scalars": {
+    "FL_Whl_Camber": {
+     "text": "0",
+     "value": 0
+    },
+    "FL_Whl_Toe": {
+     "text": "0",
+     "value": 0
+    },
+    "FL_Tire_Dia": {
+     "text": "537.1",
+     "value": 537.1
+    },
+    "FL_Tire_Wid": {
+     "text": "165",
+     "value": 165
+    },
+    "FL_Rim_Dia": {
+     "text": "355.6",
+     "value": 355.6
+    },
+    "FL_Tire_Shldr": {
+     "text": "25",
+     "value": 25
+    },
+    "FL_Whl_Offset": {
+     "text": "30",
+     "value": 30
+    },
+    "FL_Rim_Wid": {
+     "text": "165.1",
+     "value": 165.1
+    }
+   },
+   "damperArm": "lca",
+   "springLayout": "coilover",
+   "pushrodOn": "lca",
+   "steerMechanism": "rack",
+   "spring": {
+    "cornerLoad": {
+     "text": "780",
+     "value": 780
+    },
+    "unsprungMass": {
+     "text": "12",
+     "value": 12
+    },
+    "springRate": {
+     "text": "60",
+     "value": 60
+    },
+    "freeLength": {
+     "text": "403.9",
+     "value": 403.9
+    }
+   },
+   "damper": {
+    "fields": {
+     "maxLength": {
+      "text": "430",
+      "value": 430
+     },
+     "minLength": {
+      "text": "330",
+      "value": 330
+     },
+     "bumpStopLength": {
+      "text": "345",
+      "value": 345
+     },
+     "bumpStopRate": {
+      "text": "400",
+      "value": 400
+     },
+     "bumpDamping": {
+      "text": "1500",
+      "value": 1500
+     },
+     "reboundDamping": {
+      "text": "2500",
+      "value": 2500
+     },
+     "bumpDampingHigh": {
+      "text": "750",
+      "value": 750
+     },
+     "reboundDampingHigh": {
+      "text": "1250",
+      "value": 1250
+     },
+     "bumpKnee": {
+      "text": "0.1",
+      "value": 0.1
+     },
+     "reboundKnee": {
+      "text": "0.1",
+      "value": 0.1
+     }
+    },
+    "bumpStop": true,
+    "mode": "linear"
+   },
+   "tire": {
+    "model": "gas",
+    "volumeChange": true,
+    "sizeText": "165/55R14",
+    "fields": {
+     "rate": {
+      "text": "120",
+      "value": 120
+     },
+     "pressure": {
+      "text": "220.62",
+      "value": 220.62
+     },
+     "setAltitude": {
+      "text": "0",
+      "value": 0
+     },
+     "setTemperature": {
+      "text": "25",
+      "value": 25
+     },
+     "opAltitude": {
+      "text": "0",
+      "value": 0
+     },
+     "opTemperature": {
+      "text": "20",
+      "value": 20
+     },
+     "volumeFactor": {
+      "text": "1",
+      "value": 1
+     },
+     "maxPressure": {
+      "text": "0",
+      "value": 0
+     },
+     "loadRating": {
+      "text": "0",
+      "value": 0
+     }
+    }
+   }
+  },
+  "FR": {
+   "type": "doubleWishbone",
+   "points": {
+    "FR_UCA_Fwd": {
+     "x": {
+      "text": "250",
+      "value": 250
+     },
+     "y": {
+      "text": "283.247",
+      "value": 283.2469775474957
+     },
+     "z": {
+      "text": "150",
+      "value": 150
+     }
+    },
+    "FR_UCA_Aft": {
+     "x": {
+      "text": "250",
+      "value": 250
+     },
+     "y": {
+      "text": "283.247",
+      "value": 283.2469775474957
+     },
+     "z": {
+      "text": "-150",
+      "value": -150
+     }
+    },
+    "FR_UCA_Out": {
+     "x": {
+      "text": "530",
+      "value": 530
+     },
+     "y": {
+      "text": "320",
+      "value": 320
+     },
+     "z": {
+      "text": "0",
+      "value": 0
+     }
+    },
+    "FR_LCA_Fwd": {
+     "x": {
+      "text": "200",
+      "value": 200
+     },
+     "y": {
+      "text": "44.898",
+      "value": 44.897959183673464
+     },
+     "z": {
+      "text": "150",
+      "value": 150
+     }
+    },
+    "FR_LCA_Aft": {
+     "x": {
+      "text": "200",
+      "value": 200
+     },
+     "y": {
+      "text": "44.898",
+      "value": 44.897959183673464
+     },
+     "z": {
+      "text": "-150",
+      "value": -150
+     }
+    },
+    "FR_LCA_Out": {
+     "x": {
+      "text": "560",
+      "value": 560
+     },
+     "y": {
+      "text": "40",
+      "value": 40
+     },
+     "z": {
+      "text": "0",
+      "value": 0
+     }
+    },
+    "FR_TR_In": {
+     "x": {
+      "text": "200",
+      "value": 200
+     },
+     "y": {
+      "text": "100",
+      "value": 100
+     },
+     "z": {
+      "text": "-120",
+      "value": -120
+     }
+    },
+    "FR_TR_Out": {
+     "x": {
+      "text": "540",
+      "value": 540
+     },
+     "y": {
+      "text": "100",
+      "value": 100
+     },
+     "z": {
+      "text": "-120",
+      "value": -120
+     }
+    },
+    "FR_Hub_Ctr": {
+     "x": {
+      "text": "600",
+      "value": 600
+     },
+     "y": {
+      "text": "160",
+      "value": 160
+     },
+     "z": {
+      "text": "0",
+      "value": 0
+     }
+    },
+    "FR_Dmp_Chs": {
+     "x": {
+      "text": "300",
+      "value": 300
+     },
+     "y": {
+      "text": "380",
+      "value": 380
+     },
+     "z": {
+      "text": "30",
+      "value": 30
+     }
+    },
+    "FR_Dmp_Arm": {
+     "x": {
+      "text": "488",
+      "value": 488
+     },
+     "y": {
+      "text": "40.98",
+      "value": 40.97959183673469
+     },
+     "z": {
+      "text": "30",
+      "value": 30
+     }
+    },
+    "FR_UCA_Out2": {
+     "x": {
+      "text": "530",
+      "value": 530
+     },
+     "y": {
+      "text": "320",
+      "value": 320
+     },
+     "z": {
+      "text": "0",
+      "value": 0
+     }
+    },
+    "FR_LCA_Out2": {
+     "x": {
+      "text": "560",
+      "value": 560
+     },
+     "y": {
+      "text": "40",
+      "value": 40
+     },
+     "z": {
+      "text": "0",
+      "value": 0
+     }
+    },
+    "FR_Rkr_Piv1": {
+     "x": {
+      "text": "300",
+      "value": 300
+     },
+     "y": {
+      "text": "283.085",
+      "value": 283.08546382534155
+     },
+     "z": {
+      "text": "60",
+      "value": 60
+     }
+    },
+    "FR_Rkr_Piv2": {
+     "x": {
+      "text": "300",
+      "value": 300
+     },
+     "y": {
+      "text": "283.085",
+      "value": 283.08546382534155
+     },
+     "z": {
+      "text": "0",
+      "value": 0
+     }
+    },
+    "FR_PR_Arm": {
+     "x": {
+      "text": "488",
+      "value": 488
+     },
+     "y": {
+      "text": "40.98",
+      "value": 40.97959183673469
+     },
+     "z": {
+      "text": "30",
+      "value": 30
+     }
+    },
+    "FR_PR_Rkr": {
+     "x": {
+      "text": "347.39",
+      "value": 347.3900094151276
+     },
+     "y": {
+      "text": "319.885",
+      "value": 319.8847438133265
+     },
+     "z": {
+      "text": "30",
+      "value": 30
+     }
+    },
+    "FR_Str_Piv1": {
+     "x": {
+      "text": "200",
+      "value": 200
+     },
+     "y": {
+      "text": "40",
+      "value": 40
+     },
+     "z": {
+      "text": "0",
+      "value": 0
+     }
+    },
+    "FR_Str_Piv2": {
+     "x": {
+      "text": "200",
+      "value": 200
+     },
+     "y": {
+      "text": "190",
+      "value": 190
+     },
+     "z": {
+      "text": "0",
+      "value": 0
+     }
+    },
+    "FR_PH_Chs": {
+     "x": {
+      "text": "-350",
+      "value": -350
+     },
+     "y": {
+      "text": "220",
+      "value": 220
+     },
+     "z": {
+      "text": "-80",
+      "value": -80
+     }
+    },
+    "FR_PH_Axle": {
+     "x": {
+      "text": "400",
+      "value": 400
+     },
+     "y": {
+      "text": "220",
+      "value": 220
+     },
+     "z": {
+      "text": "-80",
+      "value": -80
+     }
+    },
+    "FR_Pitman_End": {
+     "x": {
+      "text": "140",
+      "value": 140
+     },
+     "y": {
+      "text": "100",
+      "value": 100
+     },
+     "z": {
+      "text": "-120",
+      "value": -120
+     }
+    },
+    "FR_Idler_Piv1": {
+     "x": {
+      "text": "-140",
+      "value": -140
+     },
+     "y": {
+      "text": "40",
+      "value": 40
+     },
+     "z": {
+      "text": "30",
+      "value": 30
+     }
+    },
+    "FR_Idler_Piv2": {
+     "x": {
+      "text": "-140",
+      "value": -140
+     },
+     "y": {
+      "text": "190",
+      "value": 190
+     },
+     "z": {
+      "text": "30",
+      "value": 30
+     }
+    },
+    "FR_Idler_End": {
+     "x": {
+      "text": "-140",
+      "value": -140
+     },
+     "y": {
+      "text": "100",
+      "value": 100
+     },
+     "z": {
+      "text": "-120",
+      "value": -120
+     }
+    }
+   },
+   "scalars": {
+    "FR_Whl_Camber": {
+     "text": "0",
+     "value": 0
+    },
+    "FR_Whl_Toe": {
+     "text": "0",
+     "value": 0
+    },
+    "FR_Tire_Dia": {
+     "text": "520",
+     "value": 520
+    },
+    "FR_Tire_Wid": {
+     "text": "205",
+     "value": 205
+    },
+    "FR_Rim_Dia": {
+     "text": "13in",
+     "value": 330.2
+    },
+    "FR_Tire_Shldr": {
+     "text": "25",
+     "value": 25
+    },
+    "FR_Whl_Offset": {
+     "text": "0",
+     "value": 0
+    },
+    "FR_Rim_Wid": {
+     "text": "",
+     "value": null
+    }
+   },
+   "damperArm": "lca",
+   "springLayout": "coilover",
+   "pushrodOn": "lca",
+   "steerMechanism": "rack",
+   "spring": {
+    "cornerLoad": {
+     "text": "780",
+     "value": 780
+    },
+    "unsprungMass": {
+     "text": "12",
+     "value": 12
+    },
+    "springRate": {
+     "text": "60",
+     "value": 60
+    },
+    "freeLength": {
+     "text": "403.9",
+     "value": 403.9
+    }
+   },
+   "damper": {
+    "fields": {
+     "maxLength": {
+      "text": "430",
+      "value": 430
+     },
+     "minLength": {
+      "text": "330",
+      "value": 330
+     },
+     "bumpStopLength": {
+      "text": "345",
+      "value": 345
+     },
+     "bumpStopRate": {
+      "text": "400",
+      "value": 400
+     },
+     "bumpDamping": {
+      "text": "1500",
+      "value": 1500
+     },
+     "reboundDamping": {
+      "text": "2500",
+      "value": 2500
+     },
+     "bumpDampingHigh": {
+      "text": "750",
+      "value": 750
+     },
+     "reboundDampingHigh": {
+      "text": "1250",
+      "value": 1250
+     },
+     "bumpKnee": {
+      "text": "0.1",
+      "value": 0.1
+     },
+     "reboundKnee": {
+      "text": "0.1",
+      "value": 0.1
+     }
+    },
+    "bumpStop": true,
+    "mode": "linear"
+   },
+   "tire": {
+    "model": "gas",
+    "volumeChange": true,
+    "sizeText": "",
+    "fields": {
+     "rate": {
+      "text": "120",
+      "value": 120
+     },
+     "pressure": {
+      "text": "82.737",
+      "value": 82.737
+     },
+     "setAltitude": {
+      "text": "0",
+      "value": 0
+     },
+     "setTemperature": {
+      "text": "20",
+      "value": 20
+     },
+     "opAltitude": {
+      "text": "0",
+      "value": 0
+     },
+     "opTemperature": {
+      "text": "20",
+      "value": 20
+     },
+     "volumeFactor": {
+      "text": "1",
+      "value": 1
+     },
+     "maxPressure": {
+      "text": "0",
+      "value": 0
+     },
+     "loadRating": {
+      "text": "0",
+      "value": 0
+     }
+    }
+   }
+  },
+  "RL": {
+   "type": "doubleWishbone",
+   "points": {
+    "RL_UCA_Fwd": {
+     "x": {
+      "text": "250",
+      "value": 250
+     },
+     "y": {
+      "text": "283.247",
+      "value": 283.2469775474957
+     },
+     "z": {
+      "text": "150",
+      "value": 150
+     }
+    },
+    "RL_UCA_Aft": {
+     "x": {
+      "text": "250",
+      "value": 250
+     },
+     "y": {
+      "text": "283.247",
+      "value": 283.2469775474957
+     },
+     "z": {
+      "text": "-150",
+      "value": -150
+     }
+    },
+    "RL_UCA_Out": {
+     "x": {
+      "text": "530",
+      "value": 530
+     },
+     "y": {
+      "text": "320",
+      "value": 320
+     },
+     "z": {
+      "text": "0",
+      "value": 0
+     }
+    },
+    "RL_LCA_Fwd": {
+     "x": {
+      "text": "200",
+      "value": 200
+     },
+     "y": {
+      "text": "44.898",
+      "value": 44.897959183673464
+     },
+     "z": {
+      "text": "150",
+      "value": 150
+     }
+    },
+    "RL_LCA_Aft": {
+     "x": {
+      "text": "200",
+      "value": 200
+     },
+     "y": {
+      "text": "44.898",
+      "value": 44.897959183673464
+     },
+     "z": {
+      "text": "-150",
+      "value": -150
+     }
+    },
+    "RL_LCA_Out": {
+     "x": {
+      "text": "560",
+      "value": 560
+     },
+     "y": {
+      "text": "40",
+      "value": 40
+     },
+     "z": {
+      "text": "0",
+      "value": 0
+     }
+    },
+    "RL_TR_In": {
+     "x": {
+      "text": "200",
+      "value": 200
+     },
+     "y": {
+      "text": "100",
+      "value": 100
+     },
+     "z": {
+      "text": "-120",
+      "value": -120
+     }
+    },
+    "RL_TR_Out": {
+     "x": {
+      "text": "540",
+      "value": 540
+     },
+     "y": {
+      "text": "100",
+      "value": 100
+     },
+     "z": {
+      "text": "-120",
+      "value": -120
+     }
+    },
+    "RL_Hub_Ctr": {
+     "x": {
+      "text": "600",
+      "value": 600
+     },
+     "y": {
+      "text": "160",
+      "value": 160
+     },
+     "z": {
+      "text": "0",
+      "value": 0
+     }
+    },
+    "RL_Dmp_Chs": {
+     "x": {
+      "text": "300",
+      "value": 300
+     },
+     "y": {
+      "text": "380",
+      "value": 380
+     },
+     "z": {
+      "text": "30",
+      "value": 30
+     }
+    },
+    "RL_Dmp_Arm": {
+     "x": {
+      "text": "488",
+      "value": 488
+     },
+     "y": {
+      "text": "40.98",
+      "value": 40.97959183673469
+     },
+     "z": {
+      "text": "30",
+      "value": 30
+     }
+    },
+    "RL_UCA_Out2": {
+     "x": {
+      "text": "530",
+      "value": 530
+     },
+     "y": {
+      "text": "320",
+      "value": 320
+     },
+     "z": {
+      "text": "0",
+      "value": 0
+     }
+    },
+    "RL_LCA_Out2": {
+     "x": {
+      "text": "560",
+      "value": 560
+     },
+     "y": {
+      "text": "40",
+      "value": 40
+     },
+     "z": {
+      "text": "0",
+      "value": 0
+     }
+    },
+    "RL_Rkr_Piv1": {
+     "x": {
+      "text": "300",
+      "value": 300
+     },
+     "y": {
+      "text": "283.085",
+      "value": 283.08546382534155
+     },
+     "z": {
+      "text": "60",
+      "value": 60
+     }
+    },
+    "RL_Rkr_Piv2": {
+     "x": {
+      "text": "300",
+      "value": 300
+     },
+     "y": {
+      "text": "283.085",
+      "value": 283.08546382534155
+     },
+     "z": {
+      "text": "0",
+      "value": 0
+     }
+    },
+    "RL_PR_Arm": {
+     "x": {
+      "text": "488",
+      "value": 488
+     },
+     "y": {
+      "text": "40.98",
+      "value": 40.97959183673469
+     },
+     "z": {
+      "text": "30",
+      "value": 30
+     }
+    },
+    "RL_PR_Rkr": {
+     "x": {
+      "text": "347.39",
+      "value": 347.3900094151276
+     },
+     "y": {
+      "text": "319.885",
+      "value": 319.8847438133265
+     },
+     "z": {
+      "text": "30",
+      "value": 30
+     }
+    },
+    "RL_Str_Piv1": {
+     "x": {
+      "text": "200",
+      "value": 200
+     },
+     "y": {
+      "text": "40",
+      "value": 40
+     },
+     "z": {
+      "text": "0",
+      "value": 0
+     }
+    },
+    "RL_Str_Piv2": {
+     "x": {
+      "text": "200",
+      "value": 200
+     },
+     "y": {
+      "text": "190",
+      "value": 190
+     },
+     "z": {
+      "text": "0",
+      "value": 0
+     }
+    },
+    "RL_PH_Chs": {
+     "x": {
+      "text": "-350",
+      "value": -350
+     },
+     "y": {
+      "text": "220",
+      "value": 220
+     },
+     "z": {
+      "text": "-80",
+      "value": -80
+     }
+    },
+    "RL_PH_Axle": {
+     "x": {
+      "text": "400",
+      "value": 400
+     },
+     "y": {
+      "text": "220",
+      "value": 220
+     },
+     "z": {
+      "text": "-80",
+      "value": -80
+     }
+    },
+    "RL_Pitman_End": {
+     "x": {
+      "text": "140",
+      "value": 140
+     },
+     "y": {
+      "text": "100",
+      "value": 100
+     },
+     "z": {
+      "text": "-120",
+      "value": -120
+     }
+    },
+    "RL_Idler_Piv1": {
+     "x": {
+      "text": "-140",
+      "value": -140
+     },
+     "y": {
+      "text": "40",
+      "value": 40
+     },
+     "z": {
+      "text": "30",
+      "value": 30
+     }
+    },
+    "RL_Idler_Piv2": {
+     "x": {
+      "text": "-140",
+      "value": -140
+     },
+     "y": {
+      "text": "190",
+      "value": 190
+     },
+     "z": {
+      "text": "30",
+      "value": 30
+     }
+    },
+    "RL_Idler_End": {
+     "x": {
+      "text": "-140",
+      "value": -140
+     },
+     "y": {
+      "text": "100",
+      "value": 100
+     },
+     "z": {
+      "text": "-120",
+      "value": -120
+     }
+    }
+   },
+   "scalars": {
+    "RL_Whl_Camber": {
+     "text": "0",
+     "value": 0
+    },
+    "RL_Whl_Toe": {
+     "text": "0",
+     "value": 0
+    },
+    "RL_Tire_Dia": {
+     "text": "520",
+     "value": 520
+    },
+    "RL_Tire_Wid": {
+     "text": "205",
+     "value": 205
+    },
+    "RL_Rim_Dia": {
+     "text": "13in",
+     "value": 330.2
+    },
+    "RL_Tire_Shldr": {
+     "text": "25",
+     "value": 25
+    },
+    "RL_Whl_Offset": {
+     "text": "0",
+     "value": 0
+    },
+    "RL_Rim_Wid": {
+     "text": "",
+     "value": null
+    }
+   },
+   "damperArm": "lca",
+   "springLayout": "coilover",
+   "pushrodOn": "lca",
+   "steerMechanism": "rack",
+   "spring": {
+    "cornerLoad": {
+     "text": "780",
+     "value": 780
+    },
+    "unsprungMass": {
+     "text": "12",
+     "value": 12
+    },
+    "springRate": {
+     "text": "60",
+     "value": 60
+    },
+    "freeLength": {
+     "text": "403.9",
+     "value": 403.9
+    }
+   },
+   "damper": {
+    "fields": {
+     "maxLength": {
+      "text": "430",
+      "value": 430
+     },
+     "minLength": {
+      "text": "330",
+      "value": 330
+     },
+     "bumpStopLength": {
+      "text": "345",
+      "value": 345
+     },
+     "bumpStopRate": {
+      "text": "400",
+      "value": 400
+     },
+     "bumpDamping": {
+      "text": "1500",
+      "value": 1500
+     },
+     "reboundDamping": {
+      "text": "2500",
+      "value": 2500
+     },
+     "bumpDampingHigh": {
+      "text": "750",
+      "value": 750
+     },
+     "reboundDampingHigh": {
+      "text": "1250",
+      "value": 1250
+     },
+     "bumpKnee": {
+      "text": "0.1",
+      "value": 0.1
+     },
+     "reboundKnee": {
+      "text": "0.1",
+      "value": 0.1
+     }
+    },
+    "bumpStop": true,
+    "mode": "linear"
+   },
+   "tire": {
+    "model": "gas",
+    "volumeChange": true,
+    "sizeText": "",
+    "fields": {
+     "rate": {
+      "text": "120",
+      "value": 120
+     },
+     "pressure": {
+      "text": "82.737",
+      "value": 82.737
+     },
+     "setAltitude": {
+      "text": "0",
+      "value": 0
+     },
+     "setTemperature": {
+      "text": "20",
+      "value": 20
+     },
+     "opAltitude": {
+      "text": "0",
+      "value": 0
+     },
+     "opTemperature": {
+      "text": "20",
+      "value": 20
+     },
+     "volumeFactor": {
+      "text": "1",
+      "value": 1
+     },
+     "maxPressure": {
+      "text": "0",
+      "value": 0
+     },
+     "loadRating": {
+      "text": "0",
+      "value": 0
+     }
+    }
+   }
+  },
+  "RR": {
+   "type": "doubleWishbone",
+   "points": {
+    "RR_UCA_Fwd": {
+     "x": {
+      "text": "250",
+      "value": 250
+     },
+     "y": {
+      "text": "283.247",
+      "value": 283.2469775474957
+     },
+     "z": {
+      "text": "150",
+      "value": 150
+     }
+    },
+    "RR_UCA_Aft": {
+     "x": {
+      "text": "250",
+      "value": 250
+     },
+     "y": {
+      "text": "283.247",
+      "value": 283.2469775474957
+     },
+     "z": {
+      "text": "-150",
+      "value": -150
+     }
+    },
+    "RR_UCA_Out": {
+     "x": {
+      "text": "530",
+      "value": 530
+     },
+     "y": {
+      "text": "320",
+      "value": 320
+     },
+     "z": {
+      "text": "0",
+      "value": 0
+     }
+    },
+    "RR_LCA_Fwd": {
+     "x": {
+      "text": "200",
+      "value": 200
+     },
+     "y": {
+      "text": "44.898",
+      "value": 44.897959183673464
+     },
+     "z": {
+      "text": "150",
+      "value": 150
+     }
+    },
+    "RR_LCA_Aft": {
+     "x": {
+      "text": "200",
+      "value": 200
+     },
+     "y": {
+      "text": "44.898",
+      "value": 44.897959183673464
+     },
+     "z": {
+      "text": "-150",
+      "value": -150
+     }
+    },
+    "RR_LCA_Out": {
+     "x": {
+      "text": "560",
+      "value": 560
+     },
+     "y": {
+      "text": "40",
+      "value": 40
+     },
+     "z": {
+      "text": "0",
+      "value": 0
+     }
+    },
+    "RR_TR_In": {
+     "x": {
+      "text": "200",
+      "value": 200
+     },
+     "y": {
+      "text": "100",
+      "value": 100
+     },
+     "z": {
+      "text": "-120",
+      "value": -120
+     }
+    },
+    "RR_TR_Out": {
+     "x": {
+      "text": "540",
+      "value": 540
+     },
+     "y": {
+      "text": "100",
+      "value": 100
+     },
+     "z": {
+      "text": "-120",
+      "value": -120
+     }
+    },
+    "RR_Hub_Ctr": {
+     "x": {
+      "text": "600",
+      "value": 600
+     },
+     "y": {
+      "text": "160",
+      "value": 160
+     },
+     "z": {
+      "text": "0",
+      "value": 0
+     }
+    },
+    "RR_Dmp_Chs": {
+     "x": {
+      "text": "300",
+      "value": 300
+     },
+     "y": {
+      "text": "380",
+      "value": 380
+     },
+     "z": {
+      "text": "30",
+      "value": 30
+     }
+    },
+    "RR_Dmp_Arm": {
+     "x": {
+      "text": "488",
+      "value": 488
+     },
+     "y": {
+      "text": "40.98",
+      "value": 40.97959183673469
+     },
+     "z": {
+      "text": "30",
+      "value": 30
+     }
+    },
+    "RR_UCA_Out2": {
+     "x": {
+      "text": "530",
+      "value": 530
+     },
+     "y": {
+      "text": "320",
+      "value": 320
+     },
+     "z": {
+      "text": "0",
+      "value": 0
+     }
+    },
+    "RR_LCA_Out2": {
+     "x": {
+      "text": "560",
+      "value": 560
+     },
+     "y": {
+      "text": "40",
+      "value": 40
+     },
+     "z": {
+      "text": "0",
+      "value": 0
+     }
+    },
+    "RR_Rkr_Piv1": {
+     "x": {
+      "text": "300",
+      "value": 300
+     },
+     "y": {
+      "text": "283.085",
+      "value": 283.08546382534155
+     },
+     "z": {
+      "text": "60",
+      "value": 60
+     }
+    },
+    "RR_Rkr_Piv2": {
+     "x": {
+      "text": "300",
+      "value": 300
+     },
+     "y": {
+      "text": "283.085",
+      "value": 283.08546382534155
+     },
+     "z": {
+      "text": "0",
+      "value": 0
+     }
+    },
+    "RR_PR_Arm": {
+     "x": {
+      "text": "488",
+      "value": 488
+     },
+     "y": {
+      "text": "40.98",
+      "value": 40.97959183673469
+     },
+     "z": {
+      "text": "30",
+      "value": 30
+     }
+    },
+    "RR_PR_Rkr": {
+     "x": {
+      "text": "347.39",
+      "value": 347.3900094151276
+     },
+     "y": {
+      "text": "319.885",
+      "value": 319.8847438133265
+     },
+     "z": {
+      "text": "30",
+      "value": 30
+     }
+    },
+    "RR_Str_Piv1": {
+     "x": {
+      "text": "200",
+      "value": 200
+     },
+     "y": {
+      "text": "40",
+      "value": 40
+     },
+     "z": {
+      "text": "0",
+      "value": 0
+     }
+    },
+    "RR_Str_Piv2": {
+     "x": {
+      "text": "200",
+      "value": 200
+     },
+     "y": {
+      "text": "190",
+      "value": 190
+     },
+     "z": {
+      "text": "0",
+      "value": 0
+     }
+    },
+    "RR_PH_Chs": {
+     "x": {
+      "text": "-350",
+      "value": -350
+     },
+     "y": {
+      "text": "220",
+      "value": 220
+     },
+     "z": {
+      "text": "-80",
+      "value": -80
+     }
+    },
+    "RR_PH_Axle": {
+     "x": {
+      "text": "400",
+      "value": 400
+     },
+     "y": {
+      "text": "220",
+      "value": 220
+     },
+     "z": {
+      "text": "-80",
+      "value": -80
+     }
+    },
+    "RR_Pitman_End": {
+     "x": {
+      "text": "140",
+      "value": 140
+     },
+     "y": {
+      "text": "100",
+      "value": 100
+     },
+     "z": {
+      "text": "-120",
+      "value": -120
+     }
+    },
+    "RR_Idler_Piv1": {
+     "x": {
+      "text": "-140",
+      "value": -140
+     },
+     "y": {
+      "text": "40",
+      "value": 40
+     },
+     "z": {
+      "text": "30",
+      "value": 30
+     }
+    },
+    "RR_Idler_Piv2": {
+     "x": {
+      "text": "-140",
+      "value": -140
+     },
+     "y": {
+      "text": "190",
+      "value": 190
+     },
+     "z": {
+      "text": "30",
+      "value": 30
+     }
+    },
+    "RR_Idler_End": {
+     "x": {
+      "text": "-140",
+      "value": -140
+     },
+     "y": {
+      "text": "100",
+      "value": 100
+     },
+     "z": {
+      "text": "-120",
+      "value": -120
+     }
+    }
+   },
+   "scalars": {
+    "RR_Whl_Camber": {
+     "text": "0",
+     "value": 0
+    },
+    "RR_Whl_Toe": {
+     "text": "0",
+     "value": 0
+    },
+    "RR_Tire_Dia": {
+     "text": "520",
+     "value": 520
+    },
+    "RR_Tire_Wid": {
+     "text": "205",
+     "value": 205
+    },
+    "RR_Rim_Dia": {
+     "text": "13in",
+     "value": 330.2
+    },
+    "RR_Tire_Shldr": {
+     "text": "25",
+     "value": 25
+    },
+    "RR_Whl_Offset": {
+     "text": "0",
+     "value": 0
+    },
+    "RR_Rim_Wid": {
+     "text": "",
+     "value": null
+    }
+   },
+   "damperArm": "lca",
+   "springLayout": "coilover",
+   "pushrodOn": "lca",
+   "steerMechanism": "rack",
+   "spring": {
+    "cornerLoad": {
+     "text": "780",
+     "value": 780
+    },
+    "unsprungMass": {
+     "text": "12",
+     "value": 12
+    },
+    "springRate": {
+     "text": "60",
+     "value": 60
+    },
+    "freeLength": {
+     "text": "403.9",
+     "value": 403.9
+    }
+   },
+   "damper": {
+    "fields": {
+     "maxLength": {
+      "text": "430",
+      "value": 430
+     },
+     "minLength": {
+      "text": "330",
+      "value": 330
+     },
+     "bumpStopLength": {
+      "text": "345",
+      "value": 345
+     },
+     "bumpStopRate": {
+      "text": "400",
+      "value": 400
+     },
+     "bumpDamping": {
+      "text": "1500",
+      "value": 1500
+     },
+     "reboundDamping": {
+      "text": "2500",
+      "value": 2500
+     },
+     "bumpDampingHigh": {
+      "text": "750",
+      "value": 750
+     },
+     "reboundDampingHigh": {
+      "text": "1250",
+      "value": 1250
+     },
+     "bumpKnee": {
+      "text": "0.1",
+      "value": 0.1
+     },
+     "reboundKnee": {
+      "text": "0.1",
+      "value": 0.1
+     }
+    },
+    "bumpStop": true,
+    "mode": "linear"
+   },
+   "tire": {
+    "model": "gas",
+    "volumeChange": true,
+    "sizeText": "",
+    "fields": {
+     "rate": {
+      "text": "120",
+      "value": 120
+     },
+     "pressure": {
+      "text": "82.737",
+      "value": 82.737
+     },
+     "setAltitude": {
+      "text": "0",
+      "value": 0
+     },
+     "setTemperature": {
+      "text": "20",
+      "value": 20
+     },
+     "opAltitude": {
+      "text": "0",
+      "value": 0
+     },
+     "opTemperature": {
+      "text": "20",
+      "value": 20
+     },
+     "volumeFactor": {
+      "text": "1",
+      "value": 1
+     },
+     "maxPressure": {
+      "text": "0",
+      "value": 0
+     },
+     "loadRating": {
+      "text": "0",
+      "value": 0
+     }
+    }
+   }
+  }
+ },
+ "links": {
+  "frontPair": true,
+  "rearPair": true,
+  "rearFromFront": true
+ },
+ "settings": {
+  "FL": {
+   "steered": true,
+   "powered": true,
+   "brake": "outboard",
+   "drive": "chassis",
+   "abs": false,
+   "diff": "lsd"
+  },
+  "FR": {
+   "steered": true,
+   "powered": true,
+   "brake": "outboard",
+   "drive": "chassis",
+   "abs": false,
+   "diff": "lsd"
+  },
+  "RL": {
+   "steered": false,
+   "powered": true,
+   "brake": "outboard",
+   "drive": "chassis",
+   "abs": false,
+   "diff": "lsd"
+  },
+  "RR": {
+   "steered": false,
+   "powered": true,
+   "brake": "outboard",
+   "drive": "chassis",
+   "abs": false,
+   "diff": "lsd"
+  }
+ },
+ "activeCorner": "RL",
+ "vehicle": {
+  "fields": {
+   "mass": {
+    "text": "600",
+    "value": 600
+   },
+   "cgX": {
+    "text": "0",
+    "value": 0
+   },
+   "cgY": {
+    "text": "101.6",
+    "value": 101.6
+   },
+   "cgZ": {
+    "text": "-914.4",
+    "value": -914.4
+   },
+   "wheelbase": {
+    "text": "1828.8000000000002",
+    "value": 1828.8000000000002
+   },
+   "brakeBias": {
+    "text": "60",
+    "value": 60
+   },
+   "driveSplit": {
+    "text": "50",
+    "value": 50
+   },
+   "rollInertia": {
+    "text": "35",
+    "value": 35
+   },
+   "pitchInertia": {
+    "text": "100",
+    "value": 100
+   },
+   "yawInertia": {
+    "text": "140",
+    "value": 140
+   },
+   "tireDamping": {
+    "text": "100",
+    "value": 100
+   },
+   "relaxation": {
+    "text": "0",
+    "value": 0
+   },
+   "rollingResistance": {
+    "text": "0.012",
+    "value": 0.012
+   },
+   "seatAhead": {
+    "text": "0",
+    "value": 0
+   },
+   "seatAbove": {
+    "text": "0",
+    "value": 0
+   }
+  },
+  "autoPreload": true,
+  "cornerLoadMode": "vehicle"
+ },
+ "steering": {
+  "cFactor": {
+   "text": "75",
+   "value": 75
+  },
+  "cFactorLock": {
+   "text": "0",
+   "value": 0
+  },
+  "rackLimit": {
+   "text": "30",
+   "value": 30
+  },
+  "lateral": {
+   "text": "0",
+   "value": 0
+  },
+  "longitudinal": {
+   "text": "0",
+   "value": 0
+  },
+  "pneumaticTrail": {
+   "text": "0",
+   "value": 0
+  },
+  "mu": {
+   "text": "1",
+   "value": 1
+  },
+  "effortG": {
+   "text": "0.5",
+   "value": 0.5
+  }
+ },
+ "steeringSaved": {},
+ "motion": {
+  "droop": 50,
+  "bump": 50,
+  "driver": "wheelCenter"
+ },
+ "shared": {
+  "front": {
+   "antiRollBar": "none",
+   "heaveSpring": "none",
+   "fields": {
+    "arbRate": {
+     "text": "15",
+     "value": 15
+    },
+    "barRate": {
+     "text": "5",
+     "value": 5
+    },
+    "lever": {
+     "text": "100",
+     "value": 100
+    },
+    "heaveRate": {
+     "text": "30",
+     "value": 30
+    }
+   },
+   "dropLink": {
+    "x": {
+     "text": "450",
+     "value": 450
+    },
+    "y": {
+     "text": "41.5",
+     "value": 41.5
+    },
+    "z": {
+     "text": "60",
+     "value": 60
+    }
+   }
+  },
+  "rear": {
+   "antiRollBar": "none",
+   "heaveSpring": "none",
+   "fields": {
+    "arbRate": {
+     "text": "15",
+     "value": 15
+    },
+    "barRate": {
+     "text": "5",
+     "value": 5
+    },
+    "lever": {
+     "text": "100",
+     "value": 100
+    },
+    "heaveRate": {
+     "text": "30",
+     "value": 30
+    }
+   },
+   "dropLink": {
+    "x": {
+     "text": "450",
+     "value": 450
+    },
+    "y": {
+     "text": "41.5",
+     "value": 41.5
+    },
+    "z": {
+     "text": "60",
+     "value": 60
+    }
+   }
+  }
+ },
+ "locks": [
+  "FL.point.wheelCenter.x",
+  "FL.point.wheelCenter.z",
+  "FL.scalar.rimDiameter",
+  "FL.scalar.rimWidth",
+  "FL.scalar.tireDiameter",
+  "FL.scalar.tireWidth",
+  "FL.scalar.wheelOffset",
+  "FL.tire.pressure",
+  "FL.tire.setAltitude",
+  "FL.tire.setTemperature",
+  "vehicle.cgX",
+  "vehicle.cgY",
+  "vehicle.cgZ",
+  "vehicle.mass",
+  "vehicle.wheelbase"
+ ],
+ "wizardLocks": {
+  "FL.point.wheelCenter.x": "size",
+  "FL.point.wheelCenter.z": "size",
+  "FL.scalar.rimDiameter": "tires",
+  "FL.scalar.rimWidth": "tires",
+  "FL.scalar.tireDiameter": "tires",
+  "FL.scalar.tireWidth": "tires",
+  "FL.scalar.wheelOffset": "tires",
+  "FL.tire.pressure": "tires",
+  "FL.tire.setAltitude": "tires",
+  "FL.tire.setTemperature": "tires",
+  "vehicle.cgX": "weight",
+  "vehicle.cgY": "weight",
+  "vehicle.cgZ": "weight",
+  "vehicle.mass": "weight",
+  "vehicle.wheelbase": "size"
+ },
+ "optimizer": {},
+ "vehicleOptimizer": {
+  "ranges": {
+   "FL.dim.groundClearance": {
+    "lo": {
+     "text": "100",
+     "value": 100
+    },
+    "hi": {
+     "text": "177.4",
+     "value": 177.4
+    }
+   },
+   "FL.dim.frameLower": {
+    "lo": {
+     "text": "50",
+     "value": 50
+    },
+    "hi": {
+     "text": "774.56",
+     "value": 774.56
+    }
+   },
+   "FL.dim.frameUpper": {
+    "lo": {
+     "text": "50",
+     "value": 50
+    },
+    "hi": {
+     "text": "753.8",
+     "value": 753.8
+    }
+   }
+  },
+  "goals": {
+   "grip": {
+    "on": true,
+    "target": {
+     "text": "0",
+     "value": 0
+    },
+    "weight": {
+     "text": "1",
+     "value": 1
+    }
+   },
+   "lateralLimit": {
+    "on": true,
+    "target": {
+     "text": "0",
+     "value": 0
+    },
+    "weight": {
+     "text": "1",
+     "value": 1
+    }
+   },
+   "contactArea": {
+    "on": false,
+    "target": {
+     "text": "0",
+     "value": 0
+    },
+    "weight": {
+     "text": "1",
+     "value": 1
+    }
+   },
+   "inclination": {
+    "on": false,
+    "target": {
+     "text": "-1",
+     "value": -1
+    },
+    "weight": {
+     "text": "1",
+     "value": 1
+    }
+   },
+   "roll": {
+    "on": false,
+    "target": {
+     "text": "1",
+     "value": 1
+    },
+    "weight": {
+     "text": "1",
+     "value": 1
+    }
+   },
+   "lltd": {
+    "on": false,
+    "target": {
+     "text": "50",
+     "value": 50
+    },
+    "weight": {
+     "text": "1",
+     "value": 1
+    }
+   },
+   "rollStiffness": {
+    "on": false,
+    "target": {
+     "text": "50",
+     "value": 50
+    },
+    "weight": {
+     "text": "1",
+     "value": 1
+    }
+   },
+   "pitch": {
+    "on": false,
+    "target": {
+     "text": "0.5",
+     "value": 0.5
+    },
+    "weight": {
+     "text": "1",
+     "value": 1
+    }
+   },
+   "antiDive": {
+    "on": false,
+    "target": {
+     "text": "20",
+     "value": 20
+    },
+    "weight": {
+     "text": "1",
+     "value": 1
+    }
+   },
+   "antiSquat": {
+    "on": false,
+    "target": {
+     "text": "30",
+     "value": 30
+    },
+    "weight": {
+     "text": "1",
+     "value": 1
+    }
+   },
+   "testReserve": {
+    "on": true,
+    "target": {
+     "text": "0",
+     "value": 0
+    },
+    "weight": {
+     "text": "1",
+     "value": 1
+    }
+   },
+   "testTime": {
+    "on": true,
+    "target": {
+     "text": "0",
+     "value": 0
+    },
+    "weight": {
+     "text": "1",
+     "value": 1
+    }
+   },
+   "testPass": {
+    "on": true,
+    "target": {
+     "text": "90",
+     "value": 90
+    },
+    "weight": {
+     "text": "1",
+     "value": 1
+    }
+   },
+   "steeringEffort": {
+    "on": true,
+    "target": {
+     "text": "8",
+     "value": 8
+    },
+    "weight": {
+     "text": "1",
+     "value": 1
+    },
+    "lo": {
+     "text": "2",
+     "value": 2
+    }
+   },
+   "parkingEffort": {
+    "on": true,
+    "target": {
+     "text": "20",
+     "value": 20
+    },
+    "weight": {
+     "text": "1",
+     "value": 1
+    },
+    "lo": null
+   },
+   "scrubLimit": {
+    "on": false,
+    "target": {
+     "text": "50",
+     "value": 50
+    },
+    "weight": {
+     "text": "1",
+     "value": 1
+    }
+   },
+   "shimmy": {
+    "on": false,
+    "target": {
+     "text": "0.05",
+     "value": 0.05
+    },
+    "weight": {
+     "text": "1",
+     "value": 1
+    }
+   },
+   "bumpSteer": {
+    "on": true,
+    "target": {
+     "text": "0",
+     "value": 0
+    },
+    "weight": {
+     "text": "1",
+     "value": 1
+    }
+   }
+  },
+  "lateralG": {
+   "text": "1",
+   "value": 1
+  },
+  "brakingG": {
+   "text": "1",
+   "value": 1
+  },
+  "accelG": {
+   "text": "0",
+   "value": 0
+  },
+  "keepClose": {
+   "text": "0.01",
+   "value": 0.01
+  },
+  "bounds": {
+   "camberGain": {
+    "on": true,
+    "min": {
+     "text": "-6",
+     "value": -6
+    },
+    "max": {
+     "text": "1",
+     "value": 1
+    }
+   },
+   "rollCenter": {
+    "on": true,
+    "min": {
+     "text": "-50",
+     "value": -50
+    },
+    "max": {
+     "text": "250",
+     "value": 250
+    }
+   },
+   "bumpSteer": {
+    "on": true,
+    "min": {
+     "text": "-2",
+     "value": -2
+    },
+    "max": {
+     "text": "2",
+     "value": 2
+    }
+   },
+   "trackChange": {
+    "on": true,
+    "min": {
+     "text": "-20",
+     "value": -20
+    },
+    "max": {
+     "text": "20",
+     "value": 20
+    }
+   },
+   "kpi": {
+    "on": true,
+    "min": {
+     "text": "0",
+     "value": 0
+    },
+    "max": {
+     "text": "20",
+     "value": 20
+    }
+   },
+   "caster": {
+    "on": true,
+    "min": {
+     "text": "-1",
+     "value": -1
+    },
+    "max": {
+     "text": "12",
+     "value": 12
+    }
+   },
+   "scrubRadius": {
+    "on": true,
+    "min": {
+     "text": "-40",
+     "value": -40
+    },
+    "max": {
+     "text": "80",
+     "value": 80
+    }
+   },
+   "trail": {
+    "on": true,
+    "min": {
+     "text": "-10",
+     "value": -10
+    },
+    "max": {
+     "text": "60",
+     "value": 60
+    }
+   },
+   "antiDive": {
+    "on": true,
+    "min": {
+     "text": "-20",
+     "value": -20
+    },
+    "max": {
+     "text": "100",
+     "value": 100
+    }
+   },
+   "antiSquat": {
+    "on": true,
+    "min": {
+     "text": "-20",
+     "value": -20
+    },
+    "max": {
+     "text": "120",
+     "value": 120
+    }
+   }
+  },
+  "askLimits": true,
+  "loop": {
+   "maxWiden": 10,
+   "minStep": 0.125,
+   "driveTries": 16,
+   "rates": {
+    "springs": true,
+    "dampers": true,
+    "bars": true,
+    "spread": 2.5,
+    "budget": 30,
+    "withLoop": true
+   },
+   "sizeBrakes": false
+  }
+ },
+ "grip": {
+  "muRef": {
+   "text": "1",
+   "value": 1
+  },
+  "pRef": {
+   "text": "100",
+   "value": 100
+  },
+  "sensitivity": {
+   "text": "0.2",
+   "value": 0.2
+  },
+  "carcassShare": {
+   "text": "0.5",
+   "value": 0.5
+  }
+ },
+ "tireGrip": {
+  "fz0": {
+   "text": "1000",
+   "value": 1000
+  },
+  "p0": {
+   "text": "83",
+   "value": 83
+  },
+  "pDy1": {
+   "text": "1",
+   "value": 1
+  },
+  "pDy2": {
+   "text": "-0.1",
+   "value": -0.1
+  },
+  "pDy3": {
+   "text": "12",
+   "value": 12
+  },
+  "pVy3": {
+   "text": "1",
+   "value": 1
+  },
+  "pCy1": {
+   "text": "1.3",
+   "value": 1.3
+  },
+  "pKy1": {
+   "text": "22",
+   "value": 22
+  },
+  "pDx1": {
+   "text": "1.05",
+   "value": 1.05
+  },
+  "pCx1": {
+   "text": "1.5",
+   "value": 1.5
+  },
+  "pEy1": {
+   "text": "-0.5",
+   "value": -0.5
+  },
+  "pEy2": {
+   "text": "0",
+   "value": 0
+  },
+  "pKy2": {
+   "text": "1.7",
+   "value": 1.7
+  },
+  "pKy3": {
+   "text": "0.5",
+   "value": 0.5
+  },
+  "ppy1": {
+   "text": "0",
+   "value": 0
+  },
+  "ppy3": {
+   "text": "-0.1",
+   "value": -0.1
+  },
+  "pDx2": {
+   "text": "-0.1",
+   "value": -0.1
+  },
+  "pDx3": {
+   "text": "5",
+   "value": 5
+  },
+  "pEx1": {
+   "text": "0",
+   "value": 0
+  },
+  "pKx1": {
+   "text": "20",
+   "value": 20
+  },
+  "ppx3": {
+   "text": "-0.1",
+   "value": -0.1
+  }
+ },
+ "tireFile": null,
+ "tireFileRear": null,
+ "setupStatus": {
+  "use": "entered",
+  "type": "entered",
+  "drive": "entered",
+  "tires": "entered",
+  "size": "entered",
+  "weight": "entered",
+  "unsprung": "estimated",
+  "points": "estimated",
+  "springs": "estimated",
+  "ride": "estimated",
+  "dampers": "estimated",
+  "steering": "estimated",
+  "grip": "estimated",
+  "inertia": "estimated"
+ },
+ "useCase": "track",
+ "aero": {
+  "on": false,
+  "fields": {
+   "CdA": {
+    "text": "0.8",
+    "value": 0.8
+   },
+   "downF": {
+    "text": "0.3",
+    "value": 0.3
+   },
+   "downR": {
+    "text": "0.4",
+    "value": 0.4
+   },
+   "dragHeight": {
+    "text": "400",
+    "value": 400
+   },
+   "altitude": {
+    "text": "0",
+    "value": 0
+   },
+   "temperature": {
+    "text": "20",
+    "value": 20
+   },
+   "CsA": {
+    "text": "0",
+    "value": 0
+   },
+   "sideCp": {
+    "text": "900",
+    "value": 900
+   },
+   "rollSensF": {
+    "text": "0",
+    "value": 0
+   },
+   "rollSensR": {
+    "text": "0",
+    "value": 0
+   },
+   "yawBalance": {
+    "text": "0",
+    "value": 0
+   }
+  },
+  "file": null
+ },
+ "powertrain": {
+  "kind": "electric",
+  "fields": {
+   "peakTorque": {
+    "text": "400",
+    "value": 400
+   },
+   "peakPower": {
+    "text": "140",
+    "value": 140
+   },
+   "maxRpm": {
+    "text": "10300",
+    "value": 10300
+   },
+   "torqueRpm": {
+    "text": "4000",
+    "value": 4000
+   },
+   "powerRpm": {
+    "text": "6000",
+    "value": 6000
+   },
+   "idleRpm": {
+    "text": "800",
+    "value": 800
+   },
+   "clutchRpm": {
+    "text": "2000",
+    "value": 2000
+   },
+   "ratio": {
+    "text": "8.4",
+    "value": 8.4
+   },
+   "efficiency": {
+    "text": "94",
+    "value": 94
+   }
+  }
+ },
+ "rideHeight": {
+  "on": true,
+  "front": {
+   "text": "163",
+   "value": 163
+  },
+  "rear": {
+   "text": "163",
+   "value": 163
+  },
+  "offset": {
+   "text": "0",
+   "value": 0
+  }
+ },
+ "frameLinks": {},
+ "keyDims": [
+  "FL.dim.groundClearance",
+  "FL.dim.frameLower",
+  "FL.dim.frameUpper"
+ ],
+ "brakes": {
+  "on": false,
+  "dualMc": false,
+  "useBias": false,
+  "fields": {
+   "maxPedalForce": {
+    "text": "500",
+    "value": 500
+   },
+   "pedalRatio": {
+    "text": "4",
+    "value": 4
+   },
+   "boost": {
+    "text": "1",
+    "value": 1
+   },
+   "balanceFront": {
+    "text": "50",
+    "value": 50
+   },
+   "mcBoreF": {
+    "text": "19.05",
+    "value": 19.05
+   },
+   "mcBoreR": {
+    "text": "19.05",
+    "value": 19.05
+   },
+   "pistonDiaF": {
+    "text": "32",
+    "value": 32
+   },
+   "pistonsF": {
+    "text": "2",
+    "value": 2
+   },
+   "pistonDiaR": {
+    "text": "28",
+    "value": 28
+   },
+   "pistonsR": {
+    "text": "1",
+    "value": 1
+   },
+   "padMuF": {
+    "text": "0.45",
+    "value": 0.45
+   },
+   "padMuR": {
+    "text": "0.45",
+    "value": 0.45
+   },
+   "rotorRF": {
+    "text": "100",
+    "value": 100
+   },
+   "rotorRR": {
+    "text": "90",
+    "value": 90
+   }
+  },
+  "fade": {
+   "on": false,
+   "fields": {
+    "rotorMassF": {
+     "text": "2.5",
+     "value": 2.5
+    },
+    "rotorMassR": {
+     "text": "2",
+     "value": 2
+    },
+    "cooling": {
+     "text": "25",
+     "value": 25
+    },
+    "fadeStart": {
+     "text": "400",
+     "value": 400
+    },
+    "fadeEnd": {
+     "text": "650",
+     "value": 650
+    },
+    "fadeLoss": {
+     "text": "40",
+     "value": 40
+    },
+    "fadeAir": {
+     "text": "20",
+     "value": 20
+    },
+    "fadeStartTemp": {
+     "text": "50",
+     "value": 50
+    }
+   }
+  },
+  "more": {
+   "drumF": false,
+   "drumR": false,
+   "detail": false,
+   "allowDiscF": false,
+   "allowDiscR": false,
+   "fields": {
+    "wcBoreF": {
+     "text": "22.2",
+     "value": 22.2
+    },
+    "wcBoreR": {
+     "text": "19.05",
+     "value": 19.05
+    },
+    "drumRF": {
+     "text": "114.3",
+     "value": 114.3
+    },
+    "drumRR": {
+     "text": "114.3",
+     "value": 114.3
+    },
+    "brakeFactorF": {
+     "text": "2.2",
+     "value": 2.2
+    },
+    "brakeFactorR": {
+     "text": "2.2",
+     "value": 2.2
+    },
+    "drumFadeK": {
+     "text": "1.8",
+     "value": 1.8
+    },
+    "brakeRoom": {
+     "text": "38",
+     "value": 38
+    },
+    "padHeight": {
+     "text": "36",
+     "value": 36
+    },
+    "mcStroke": {
+     "text": "32",
+     "value": 32
+    },
+    "maxPedalTravel": {
+     "text": "100",
+     "value": 100
+    },
+    "padClearance": {
+     "text": "0.15",
+     "value": 0.15
+    },
+    "shoeClearance": {
+     "text": "0.4",
+     "value": 0.4
+    },
+    "complianceF": {
+     "text": "150",
+     "value": 150
+    },
+    "complianceR": {
+     "text": "120",
+     "value": 120
+    },
+    "ladderReserve": {
+     "text": "25",
+     "value": 25
+    }
+   }
+  }
+ },
+ "tow": {
+  "on": false,
+  "fields": {
+   "trailerMass": {
+    "text": "400",
+    "value": 400
+   },
+   "tongueShare": {
+    "text": "10",
+    "value": 10
+   },
+   "hitchHeight": {
+    "text": "450",
+    "value": 450
+   },
+   "hitchBehindRear": {
+    "text": "900",
+    "value": 900
+   },
+   "hitchToAxle": {
+    "text": "3000",
+    "value": 3000
+   },
+   "trailerCgHeight": {
+    "text": "700",
+    "value": 700
+   },
+   "trailerBrakes": {
+    "text": "0",
+    "value": 0
+   },
+   "trailerYawRadius": {
+    "text": "1350",
+    "value": 1350
+   },
+   "tongueLimit": {
+    "text": "0",
+    "value": 0
+   }
+  }
+ },
+ "shimmy": {
+  "check": true,
+  "handsOn": true,
+  "fields": {
+   "shimStiffness": {
+    "text": "30000",
+    "value": 30000
+   },
+   "shimDamper": {
+    "text": "20",
+    "value": 20
+   },
+   "swInertia": {
+    "text": "0.04",
+    "value": 0.04
+   },
+   "freePlay": {
+    "text": "1",
+    "value": 1
+   },
+   "wornStiffness": {
+    "text": "70",
+    "value": 70
+   },
+   "wornDamper": {
+    "text": "50",
+    "value": 50
+   },
+   "imbalance": {
+    "text": "40",
+    "value": 40
+   },
+   "shimMaxSpeed": {
+    "text": "40",
+    "value": 40
+   }
+  }
+ },
+ "tests": [
+  {
+   "id": "test-mxmdeqkx-5",
+   "name": "Autocross (simple)",
+   "segments": [
+    {
+     "id": "seg-mxmhwzis-0",
+     "name": "Launch 0\u201340",
+     "distance": {
+      "text": "50",
+      "value": 50
+     },
+     "speedStart": {
+      "text": "0",
+      "value": 0
+     },
+     "speedEnd": {
+      "text": "17.882",
+      "value": 17.8816
+     },
+     "path": "straight",
+     "radius": {
+      "text": "30",
+      "value": 30
+     },
+     "latG": {
+      "text": "",
+      "value": null
+     },
+     "longG": {
+      "text": "",
+      "value": null
+     },
+     "grade": {
+      "text": "0",
+      "value": 0
+     },
+     "bank": {
+      "text": "0",
+      "value": 0
+     },
+     "bumps": {
+      "FL": {
+       "text": "0",
+       "value": 0
+      },
+      "FR": {
+       "text": "0",
+       "value": 0
+      },
+      "RL": {
+       "text": "0",
+       "value": 0
+      },
+      "RR": {
+       "text": "0",
+       "value": 0
+      }
+     },
+     "lumpy": false,
+     "rank": 1,
+     "checks": null,
+     "profile": null,
+     "rough": {
+      "on": false,
+      "seed": 1,
+      "maxHeight": {
+       "text": "30",
+       "value": 30
+      },
+      "scale": {
+       "text": "1.5",
+       "value": 1.5
+      },
+      "coverage": {
+       "text": "60",
+       "value": 60
+      }
+     },
+     "features": []
+    },
+    {
+     "id": "seg-mxmhwzis-1",
+     "name": "Brake 40\u201330",
+     "distance": {
+      "text": "15",
+      "value": 15
+     },
+     "speedStart": {
+      "text": "17.882",
+      "value": 17.8816
+     },
+     "speedEnd": {
+      "text": "13.411",
+      "value": 13.4112
+     },
+     "path": "straight",
+     "radius": {
+      "text": "30",
+      "value": 30
+     },
+     "latG": {
+      "text": "",
+      "value": null
+     },
+     "longG": {
+      "text": "",
+      "value": null
+     },
+     "grade": {
+      "text": "0",
+      "value": 0
+     },
+     "bank": {
+      "text": "0",
+      "value": 0
+     },
+     "bumps": {
+      "FL": {
+       "text": "0",
+       "value": 0
+      },
+      "FR": {
+       "text": "0",
+       "value": 0
+      },
+      "RL": {
+       "text": "0",
+       "value": 0
+      },
+      "RR": {
+       "text": "0",
+       "value": 0
+      }
+     },
+     "lumpy": false,
+     "rank": 1,
+     "checks": null,
+     "profile": null,
+     "rough": {
+      "on": false,
+      "seed": 1,
+      "maxHeight": {
+       "text": "30",
+       "value": 30
+      },
+      "scale": {
+       "text": "1.5",
+       "value": 1.5
+      },
+      "coverage": {
+       "text": "60",
+       "value": 60
+      }
+     },
+     "features": []
+    },
+    {
+     "id": "seg-mxmhwzis-2",
+     "name": "Left sweeper",
+     "distance": {
+      "text": "40",
+      "value": 40
+     },
+     "speedStart": {
+      "text": "13.411",
+      "value": 13.4112
+     },
+     "speedEnd": {
+      "text": "13.411",
+      "value": 13.4112
+     },
+     "path": "left",
+     "radius": {
+      "text": "25",
+      "value": 25
+     },
+     "latG": {
+      "text": "",
+      "value": null
+     },
+     "longG": {
+      "text": "",
+      "value": null
+     },
+     "grade": {
+      "text": "0",
+      "value": 0
+     },
+     "bank": {
+      "text": "0",
+      "value": 0
+     },
+     "bumps": {
+      "FL": {
+       "text": "0",
+       "value": 0
+      },
+      "FR": {
+       "text": "0",
+       "value": 0
+      },
+      "RL": {
+       "text": "0",
+       "value": 0
+      },
+      "RR": {
+       "text": "0",
+       "value": 0
+      }
+     },
+     "lumpy": false,
+     "rank": 1,
+     "checks": null,
+     "profile": null,
+     "rough": {
+      "on": false,
+      "seed": 1,
+      "maxHeight": {
+       "text": "30",
+       "value": 30
+      },
+      "scale": {
+       "text": "1.5",
+       "value": 1.5
+      },
+      "coverage": {
+       "text": "60",
+       "value": 60
+      }
+     },
+     "features": []
+    },
+    {
+     "id": "seg-mxmhwzis-3",
+     "name": "Right hairpin",
+     "distance": {
+      "text": "20",
+      "value": 20
+     },
+     "speedStart": {
+      "text": "9.835",
+      "value": 9.83488
+     },
+     "speedEnd": {
+      "text": "9.835",
+      "value": 9.83488
+     },
+     "path": "right",
+     "radius": {
+      "text": "12",
+      "value": 12
+     },
+     "latG": {
+      "text": "",
+      "value": null
+     },
+     "longG": {
+      "text": "",
+      "value": null
+     },
+     "grade": {
+      "text": "0",
+      "value": 0
+     },
+     "bank": {
+      "text": "0",
+      "value": 0
+     },
+     "bumps": {
+      "FL": {
+       "text": "0",
+       "value": 0
+      },
+      "FR": {
+       "text": "0",
+       "value": 0
+      },
+      "RL": {
+       "text": "0",
+       "value": 0
+      },
+      "RR": {
+       "text": "0",
+       "value": 0
+      }
+     },
+     "lumpy": false,
+     "rank": 1,
+     "checks": null,
+     "profile": null,
+     "rough": {
+      "on": false,
+      "seed": 1,
+      "maxHeight": {
+       "text": "30",
+       "value": 30
+      },
+      "scale": {
+       "text": "1.5",
+       "value": 1.5
+      },
+      "coverage": {
+       "text": "60",
+       "value": 60
+      }
+     },
+     "features": []
+    },
+    {
+     "id": "seg-mxmhwzis-4",
+     "name": "Exit 22\u201345",
+     "distance": {
+      "text": "60",
+      "value": 60
+     },
+     "speedStart": {
+      "text": "9.835",
+      "value": 9.83488
+     },
+     "speedEnd": {
+      "text": "20.117",
+      "value": 20.1168
+     },
+     "path": "straight",
+     "radius": {
+      "text": "30",
+      "value": 30
+     },
+     "latG": {
+      "text": "",
+      "value": null
+     },
+     "longG": {
+      "text": "",
+      "value": null
+     },
+     "grade": {
+      "text": "0",
+      "value": 0
+     },
+     "bank": {
+      "text": "0",
+      "value": 0
+     },
+     "bumps": {
+      "FL": {
+       "text": "0",
+       "value": 0
+      },
+      "FR": {
+       "text": "0",
+       "value": 0
+      },
+      "RL": {
+       "text": "0",
+       "value": 0
+      },
+      "RR": {
+       "text": "0",
+       "value": 0
+      }
+     },
+     "lumpy": false,
+     "rank": 1,
+     "checks": null,
+     "profile": null,
+     "rough": {
+      "on": false,
+      "seed": 1,
+      "maxHeight": {
+       "text": "30",
+       "value": 30
+      },
+      "scale": {
+       "text": "1.5",
+       "value": 1.5
+      },
+      "coverage": {
+       "text": "60",
+       "value": 60
+      }
+     },
+     "features": []
+    }
+   ],
+   "checks": {
+    "nearLimit": {
+     "severity": "pass",
+     "threshold": 0
+    },
+    "understeer": {
+     "severity": "fail",
+     "threshold": 0
+    },
+    "oversteer": {
+     "severity": "fail",
+     "threshold": 0,
+     "threshold2": 10
+    },
+    "wheelspin": {
+     "severity": "fail",
+     "threshold": 0
+    },
+    "absActive": {
+     "severity": "warn",
+     "threshold": 5
+    },
+    "lockup": {
+     "severity": "fail"
+    },
+    "speedNotReached": {
+     "severity": "fail"
+    },
+    "bumpStop": {
+     "severity": "warn"
+    },
+    "bottoming": {
+     "severity": "fail"
+    },
+    "frameGround": {
+     "severity": "fail"
+    },
+    "wheelLift": {
+     "severity": "warn"
+    },
+    "rollover": {
+     "severity": "fail"
+    },
+    "noSolution": {
+     "severity": "fail"
+    },
+    "beyondGrip": {
+     "severity": "fail"
+    },
+    "steerLimit": {
+     "severity": "fail"
+    },
+    "pathError": {
+     "severity": "fail",
+     "threshold": 200
+    },
+    "brakeLimit": {
+     "severity": "fail"
+    },
+    "brakeFade": {
+     "severity": "warn",
+     "threshold": 10
+    },
+    "longPedal": {
+     "severity": "warn"
+    },
+    "mcStroke": {
+     "severity": "fail"
+    },
+    "kickback": {
+     "severity": "warn",
+     "threshold": 5
+    },
+    "shimmy": {
+     "severity": "fail"
+    },
+    "trailerSway": {
+     "severity": "fail",
+     "threshold": 5
+    },
+    "hitchLoad": {
+     "severity": "fail"
+    },
+    "lightTongue": {
+     "severity": "warn",
+     "threshold": 10
+    },
+    "spin": {
+     "severity": "warn",
+     "threshold": 12
+    },
+    "offCourse": {
+     "severity": "fail"
+    },
+    "airborne": {
+     "severity": "fail",
+     "threshold": 2
+    },
+    "blowout": {
+     "severity": "fail",
+     "threshold": 100,
+     "threshold2": 50
+    },
+    "impact": {
+     "severity": "fail",
+     "threshold": 6,
+     "threshold2": 3
+    },
+    "tireOverload": {
+     "severity": "fail",
+     "threshold": 4,
+     "threshold2": 2.5
+    },
+    "gripTarget": {
+     "severity": "warn"
+    },
+    "partOverload": {
+     "severity": "warn",
+     "threshold": 4.5,
+     "threshold2": 3
+    },
+    "driverInjury": {
+     "severity": "fail",
+     "threshold": 1,
+     "threshold2": 1
+    }
+   },
+   "profile": "track",
+   "rank": 1,
+   "onFail": "report",
+   "enabled": true,
+   "ride": true,
+   "handling": true,
+   "speedMode": "grip",
+   "gripTarget": 0.95
+  }
+ ],
+ "dimensions": [],
+ "presetId": "custom"
+}

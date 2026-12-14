@@ -47,7 +47,7 @@ import type { CustomLinkage, CustomJoint } from '../core/suspension/customLinkag
 import { parseValue, type Quantity } from '../core/units/units';
 import { CORNER_IDS, type CornerId } from '../core/vehicle/vehicle';
 import { DIM_MEASURES } from '../core/suspension/dimensions';
-import { newSegment, newTestId, newFeature, OFF, defaultChecks, type TestDesign, type TestSegment } from './tests';
+import { newSegment, newTestId, newFeature, OFF, defaultChecks, SLOW_BACK_MAX, type TestDesign, type TestSegment } from './tests';
 import { CHECK_IDS, CHECK_META, laneShare, type CheckProfile } from '../core/tests/checks';
 import type { TirModel } from '../core/tire/tir';
 import { parseAero, type AeroModel } from '../core/vehicle/aero';
@@ -65,7 +65,7 @@ import { KEY_DIMS } from '../core/optimize/keyDims';
 import { LOWER_LIMIT_GOALS } from '../core/optimize/corner';
 
 export const FILE_FORMAT = 'suspension-calculator-project';
-export const FORMAT_VERSION = 62;
+export const FORMAT_VERSION = 63;
 export const APP_VERSION: string = pkg.version;
 
 type FieldJson = { text: string; value: number };
@@ -489,6 +489,8 @@ const MIGRATIONS: Record<number, (f: Json) => Json> = {
   // 61 → 62: the optimize loop's settings saved with the project (round 12, N6). Older files have none: the settings in
   // use stay.
   61: (f) => ({ ...f, formatVersion: 62 }),
+  // 62 → 63: a test's "slow down before" (round 12, N7). Older files: the default, 2 segments.
+  62: (f) => ({ ...f, formatVersion: 63 }),
   39: (f) => ({ ...f, formatVersion: 40, ...(isObj(f.vehicle) && isObj(f.vehicle.fields) ? { vehicle: { ...f.vehicle, fields: { ...f.vehicle.fields, rollingResistance: { text: '0', value: 0 } } } } : {}) }),
   // 34 → 35: aero side force, roll sensitivity and balance shift off.
   34: (f) => ({ ...f, formatVersion: 35, ...(isObj(f.aero) && isObj(f.aero.fields) ? { aero: { ...f.aero, fields: { ...f.aero.fields, CsA: { text: '0', value: 0 }, sideCp: { text: '900', value: 900 }, rollSensF: { text: '0', value: 0 }, rollSensR: { text: '0', value: 0 }, yawBalance: { text: '0', value: 0 } } } } : {}) }),
@@ -600,6 +602,8 @@ function readTests(raw: unknown, warnings: string[]): TestDesign[] {
       ...(t.speedMode === 'grip' && isObj(t.topSpeed) && typeof t.topSpeed.value === 'number' && t.topSpeed.value > 0
         ? { topSpeed: { text: typeof t.topSpeed.text === 'string' ? t.topSpeed.text : String(t.topSpeed.value), value: t.topSpeed.value } } : {}),
       ...(t.speedMode === 'max' || t.speedMode === 'grip' ? { gripTarget: typeof t.gripTarget === 'number' && t.gripTarget > 0.2 && t.gripTarget <= 1 ? t.gripTarget : 0.95 } : {}),
+      // Round 12, N7 (format 63): segments back the driver may slow down; missing = the default.
+      ...(typeof t.slowBack === 'number' && Number.isFinite(t.slowBack) && t.slowBack >= 0 ? { slowBack: Math.min(SLOW_BACK_MAX, Math.round(t.slowBack)) } : {}),
     });
   }
   return out;

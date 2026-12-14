@@ -47,9 +47,9 @@ describe('grip only', () => {
     const t = { ...TEST_PRESETS.find((x) => x.label.startsWith('Balanced'))!.make(), id: 'b' };
     const high = Math.max(...t.segments.map((s) => Math.max(s.speedStart.value, s.speedEnd.value)));
     expect(topSpeedOf(t)).toBe(high);
-    expect(planOption(t).plan).toEqual({ gripTarget: 0.95, gripOnly: { topSpeed: high } });
+    expect(planOption(t).plan).toEqual({ gripTarget: 0.95, back: 2, gripOnly: { topSpeed: high } }); // (back: round 12, N7)
     const own = { ...t, topSpeed: { text: '40', value: 40 } };
-    expect(planOption(own, false).plan).toEqual({ gripTarget: 0.95, ladder: false, gripOnly: { topSpeed: 40 } });
+    expect(planOption(own, false).plan).toEqual({ gripTarget: 0.95, back: 2, ladder: false, gripOnly: { topSpeed: 40 } });
     const d = defaultDesign();
     d.tests = [own];
     const file = JSON.parse(JSON.stringify(serializeProject(d, 'G')));

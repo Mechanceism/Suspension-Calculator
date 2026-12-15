@@ -103,6 +103,14 @@ export function rideRun(
   return rideWorld(p, asm, segments, o);
 }
 
+/** Round 13, O2: the car's width over its tires (track + the widest tire, m), as a run measures it; null if it can't be assembled. */
+export function carWidthOf(p: VehicleProblem): number | null {
+  const geometries = Object.fromEntries(Object.entries(p.designs).map(([r, d]) => [r, d!.geometry]));
+  const asm = assembleVehicle(p, geometries);
+  if (!asm) return null;
+  return (2 * dimsOf(p, asm).halfTrack + Math.max(0, ...asm.corners.map((c) => c.tire.profile.width))) / 1000;
+}
+
 /** The run on the world model. */
 export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: TestSegmentSpec[], o: RideOptions = {}): RideRun {
   const dt = o.dt ?? 0.002;
@@ -217,7 +225,7 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
     };
     let sEase = 0, kEase = easeHold(easing ? 0 : Infinity);
     const checks = sg.checks ?? PROFILES.default.checks;
-    const offLimit = offCourseLimit(carWidth, laneShare(checks.pathError?.threshold));
+    const offLimit = offCourseLimit(carWidth, laneShare(checks.pathError?.threshold), sg.trackWidth, o.laneCarWidth);
     const spells = spellBook(INSTANT, gripTime);
     const peak = landingPeaks(byId);
     // Round 11, M4a: each corner's force at its tire against its rating (× its static load); past it the corner breaks.
@@ -430,7 +438,7 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
       rs.rack = steer?.rackUsed ?? 0;
       const sw = TS ? swayOf(TS) : null;
       if (sw && handling) maxSway = Math.max(maxSway, sw.sway * DEG);
-      const hdf = handling ? { pathError: on.eY, sideslip: uNow >= KINEMATIC_SPEED ? beta : 0, atLock: ds.atLock, carWidth, ...(sw && TS ? { sway: sw.sway * DEG, jackknife: sw.jackknife, articulation: TS.phi * DEG } : {}) } : undefined;
+      const hdf = handling ? { pathError: on.eY, sideslip: uNow >= KINEMATIC_SPEED ? beta : 0, atLock: ds.atLock, carWidth, ...(sg.trackWidth !== undefined ? { trackWidth: sg.trackWidth } : {}), ...(o.laneCarWidth ? { laneCarWidth: o.laneCarWidth } : {}), ...(sw && TS ? { sway: sw.sway * DEG, jackknife: sw.jackknife, articulation: TS.phi * DEG } : {}) } : undefined;
       // (The burnout's spinning rears are the rear axle at its grip on the world tires too: not a slide.)
       const meant = note.tech === 'll' ? ['wheelspin', 'lockup', 'absActive', 'oversteer'] : note.tech === 'hb' ? ['lockup', 'absActive'] : [];
       // The frame's ground: the road under each point of the car's plan, as a height in the road frame (mm).

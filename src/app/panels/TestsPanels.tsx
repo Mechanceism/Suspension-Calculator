@@ -1,5 +1,6 @@
 import { USE_CASES, applyUseCase, useCaseSpec, type UseCase } from '../useCases';
 import { racingLineRadius } from '../../core/tests/segments';
+import { carWidthOf } from '../../core/tests/rideWorld';
 import { COURSE_KINDS, COURSE_KIND_IDS, MIN_TRACK_WIDTH, courseSets, type CourseKind } from '../../core/tests/track';
 /**
  * Tests workspace (Phase A, quasi-static): build a test from segments (speed change over a distance,
@@ -129,9 +130,21 @@ export function showState(st: StateResult['state']) {
   s.set('spinView', null);
 }
 
+/**
+ * Round 13, O2: the car's width (m) as the optimize run going on started (null: none): where a test sets no track width,
+ * the Off the line lane is a share of it in the run's drives, so widening the car doesn't widen the track.
+ */
+let optimizeLaneCar: number | null = null;
+/** Start (the starting car's problem) or end (null) an optimize run's frozen lane. */
+export function setOptimizeLaneCar(problem: Parameters<typeof carWidthOf>[0] | null) {
+  optimizeLaneCar = problem ? carWidthOf(problem) : null;
+}
+export const optimizeLaneCarWidth = () => optimizeLaneCar;
+
 /** The run options for a test; `frames`: also the playback frames (Run = Play; not for the optimizers). */
-const runOptionsOf = (test: TestDesign, frames: boolean) =>
-  ({ onFail: test.onFail, speedLimits: true, ride: test.ride !== false, handling: test.ride !== false && test.handling !== false, driverSpeed: driverSpeedOf(test), ...planOption(test), ...(frames ? { frames: true } : {}) });
+const runOptionsOf = (test: TestDesign, frames: boolean, optimizing = false) =>
+  ({ onFail: test.onFail, speedLimits: true, ride: test.ride !== false, handling: test.ride !== false && test.handling !== false, driverSpeed: driverSpeedOf(test), ...planOption(test), ...(frames ? { frames: true } : {}),
+    ...(optimizing && optimizeLaneCar ? { laneCarWidth: optimizeLaneCar } : {}) });
 
 /** How a run is asked for: see startTestRun. */
 export interface RunAsk {
@@ -194,7 +207,7 @@ export function startTestRun(test: TestDesign, { frames = false, state, onProgre
   const s = state ?? useApp.getState();
   const { problem } = buildVehicleProblem(s);
   const live = liveFor(test, frames, optimizing, state);
-  const job = runTestJob(problem, test.segments.map((sg) => segmentSpec(sg, test)), runOptionsOf(test, frames || !!live), frameStream(live, test, onProgress));
+  const job = runTestJob(problem, test.segments.map((sg) => segmentSpec(sg, test)), runOptionsOf(test, frames || !!live, optimizing), frameStream(live, test, onProgress));
   const from = designRef(s);
   useRun.setState({ running: true, testId: test.id, runningIds: [test.id], error: null, cancel: job.cancel });
   return job.done
@@ -229,7 +242,7 @@ export async function runTestsTogether(tests: TestDesign[], { frames = false, st
   const out = await runLimited(tests, POOL_SIZE, async (test) => {
     // (Only the test the playback shows streams into it.)
     const live = liveFor(test, frames, optimizing, state);
-    const job = runTestJob(problem, test.segments.map((sg) => segmentSpec(sg, test)), runOptionsOf(test, frames || !!live), frameStream(live, test, partOf(tests.indexOf(test))));
+    const job = runTestJob(problem, test.segments.map((sg) => segmentSpec(sg, test)), runOptionsOf(test, frames || !!live, optimizing), frameStream(live, test, partOf(tests.indexOf(test))));
     useRun.setState((r) => ({ runningIds: [...r.runningIds, test.id] }));
     // Stopping ends the wait too (a terminated worker never answers).
     let stop = () => {};
@@ -273,7 +286,7 @@ export async function runDesigns(states: AppState[], tests: TestDesign[], { onPr
   try {
     await runLimited(jobs, POOL_SIZE, async ({ d, t, test, state }) => {
       const live = d === 0 ? liveFor(test, false, true, state) : undefined;
-      const job = runTestJob(problems[d]!, test.segments.map((sg) => segmentSpec(sg, test)), runOptionsOf(test, !!live), frameStream(live, test));
+      const job = runTestJob(problems[d]!, test.segments.map((sg) => segmentSpec(sg, test)), runOptionsOf(test, !!live, true), frameStream(live, test));
       let stop = () => {};
       const cancelled = new Promise<null>((res) => { stop = () => { job.cancel(); res(null); }; });
       stops.add(stop);
@@ -595,7 +608,7 @@ function SegmentEditor({ test, seg, index, wheelbase }: { test: TestDesign; seg:
               </tr>
             </>
           )}
-          <tr title="The track's width here, edge to edge: the car's edges are to stay inside it (judged by Off the line from O2). Blank = not set: the test's Off the line lane (a share of the car's width) is the track. The test's course type, when on, sets it instead. With the racing line on, a turn is taken on the widest arc the width allows.">
+          <tr title="The track's width here, edge to edge: the car's edges are to stay inside it (the Off the line pass rule; the run ends Off course once the whole car is past its edge). Blank = not set: the test's Off the line lane (a share of the car's width) is the track. The test's course type, when on, sets it instead. With the racing line on, a turn is taken on the widest arc the width allows.">
             <td>Track width</td>
             <td><ValueInput field={seg.width ?? { text: '', value: 0 }} unit="m" width={56} onCommit={(t) => upd((s) => ({ ...s, width: t.trim() === '' ? undefined : parse(t, 'distance', s.width ?? { text: '', value: 0 }) }))} /></td>
             <td className="unit">{disp.conv('m').unit}</td>

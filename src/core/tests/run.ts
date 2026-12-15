@@ -85,6 +85,8 @@ export interface SegmentResult {
 }
 
 export interface TestRunOptions {
+  /** Round 13, O2: in an optimize run, the car's width as the run started (m): the Off the line lane is a share of it (RideOptions). */
+  laneCarWidth?: number;
   /** What to do when a segment fails. */
   onFail: 'report' | 'lift';
   /** Search the speed limit of failing segments (always on for 'lift'). */
@@ -441,7 +443,7 @@ export function runTest(
   // up the ladder — the other ways of taking it, then lower grip targets (each about 15 % slower there) —
   // until it passes or the ladder ends.
   const gripTarget = Math.min(1, Math.max(0.3, opts.plan?.gripTarget ?? 0.95));
-  const rideOpts = { handling: !!opts.handling, driverSpeed: !!opts.handling && !!opts.driverSpeed, ...(opts.onFrame ? { onFrame: opts.onFrame } : {}) };
+  const rideOpts = { handling: !!opts.handling, driverSpeed: !!opts.handling && !!opts.driverSpeed, ...(opts.onFrame ? { onFrame: opts.onFrame } : {}), ...(opts.laneCarWidth ? { laneCarWidth: opts.laneCarWidth } : {}) };
   const ride1 = (segs: TestSegmentSpec[], o: RideOptions): RideRun => rideWorld(p, asm, segs, o);
   let planRide: RideRun | null = null;
   /**

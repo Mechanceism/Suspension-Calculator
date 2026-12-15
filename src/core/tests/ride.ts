@@ -63,6 +63,11 @@ export interface RideOptions {
    * round 10, L4 — the playback shows the run while it computes.
    */
   onFrame?: (frame: PlaybackFrame, index: number) => void;
+  /**
+   * Round 13, O2: in an optimize run, the car's width (track + tire width, m) as the run started: where no track width is
+   * set, the Off the line lane is a share of it, not of the car driven (widening the car doesn't widen the track).
+   */
+  laneCarWidth?: number;
 }
 
 /** The car's whole state at the start of a segment (opaque), to resume a ride from there. */
@@ -110,8 +115,17 @@ export interface RideEnd { segment: number; t: number; why: 'offCourse' | 'spun'
 export const OFF_COURSE_WIDTHS = 2;
 export const SPUN_ANGLE = Math.PI / 2;
 
-/** How far off the line (m) the car may go before it is off course, for a lane (share of its width, 2 = 200 %). */
-export const offCourseLimit = (carWidth: number, lane: number) => Math.max(OFF_COURSE_WIDTHS * carWidth, ((lane - 1) / 2) * carWidth + carWidth);
+/**
+ * How far off the line (m) the car's center may go before it is off course. With a track width (round 13, O2: the
+ * course type or the segment's own): the whole car past the track's edge, (track + car width) / 2. Else for a lane (share
+ * of the car's width, 2 = 200 %; in an optimize run of the starting car's width `laneCar`): a car width past the lane's
+ * edge, at least OFF_COURSE_WIDTHS car widths.
+ */
+export const offCourseLimit = (carWidth: number, lane: number, track?: number, laneCar?: number) => {
+  if (track !== undefined && track > 0) return (track + carWidth) / 2;
+  const t = lane * (laneCar !== undefined && laneCar > 0 ? laneCar : carWidth);
+  return Math.max(OFF_COURSE_WIDTHS * carWidth, (t - carWidth) / 2 + carWidth);
+};
 
 /** Off course or spun now (null: still on it). `ePsi`: the car's heading from the path's (rad). */
 export function offCourseOf(eY: number, ePsi: number, limit: number): { why: 'offCourse' | 'spun'; text: string } | null {

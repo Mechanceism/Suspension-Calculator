@@ -73,7 +73,7 @@ export const CHECK_META: Record<CheckId, CheckMeta> = {
   shimmy: { label: 'Shimmy / death wobble', hint: 'With the shimmy check on (Vehicle → Inputs → Shimmy): the front wheels, knocked by a one-sided bump at the test’s fastest speeds, keep oscillating about their steering axes instead of settling, with worn parts (free play, softer steering, weaker damper, wheel imbalance) or even new ones. More trail, a stiffer steering system, a steering damper, less free play help.' },
   mcStroke: { label: 'Master cylinder runs out', hint: 'Detailed brake hydraulics: the master cylinder would need more than its stroke to make this stop (the pedal hits the floor). A larger bore or a longer stroke, less piston area or stiffer hoses help.' },
   brakeFade: { label: 'Brake fade', hint: 'With brake fade modeled: the rotors are hot enough that the pads have lost more than this share of their grip. If the faded brakes can no longer make the braking asked, it counts as Brakes too weak. Heavier rotors, more cooling, or pads that fade hotter help.', threshold: { label: 'allowed pad grip loss', unit: '%' } },
-  pathError: { slows: true, label: 'Off the line', hint: 'Driving over time with the driver steering: the car leaves a lane this wide (as a share of its own width, track + tire width) centered on the path — runs wide or cuts in. 200 %: half its width either side (the road is drawn at 150 %).', threshold: { label: 'lane', unit: '% of car width' } },
+  pathError: { slows: true, label: 'Off the line', hint: 'Driving over time with the driver steering: the car’s edges (its width, track + tire width) leave the track — runs wide or cuts in. The track is the width the test’s course type or the segment sets; where none is set, a lane this wide (as a share of the car’s width) centered on the path: 200 % = half its width either side. In an optimize run that lane is a share of the car as the run started (widening the car doesn’t widen the track).', threshold: { label: 'lane', unit: '% of car width' } },
   spin: { slows: true, label: 'Spin / slide', hint: 'Driving over time with the driver steering: the car\'s sideslip angle (how far it points away from where it travels) is beyond this.', threshold: { label: 'allowed', unit: '°' } },
   steerLimit: { slows: true, label: 'Steering lock', hint: 'The turn is tighter than the steering allows: its road-wheel angle (atan(wheelbase ÷ radius), plus the front − rear tire slip angle at speed) needs more rack travel than the rack limit, or no wheel steers.' },
   gripTarget: { noSlow: true, label: 'Driver push lowered', hint: 'Speeds as maximums: the segment failed over time with the driver pushing to the test’s share of the tires’ grip, and pushing less there was the quickest way that passed (the other ways — brake in, coast in, hold the speed, speed up in — are tried quickest-planned first). Often only over the end of the segment, from a little before where it went wrong. The finding says to what and where; it also says when slowing down didn’t cure it.' },
@@ -96,6 +96,14 @@ export const laneShare = (threshold: number | undefined) => {
   const t = threshold ?? 200;
   return (t < 30 ? 100 + 100 * t : t) / 100;
 };
+
+/**
+ * Round 13, O2: the track's width the car's edges must stay within (m): the segment's track width (the test's course
+ * type, else its own) when set, else the *Off the line* lane — `lane` (share) × the car's width; in an optimize run the
+ * width of the car as the run started (`laneCar`), so widening the car doesn't widen the track.
+ */
+export const trackOf = (trackWidth: number | undefined, lane: number, carWidth: number, laneCar?: number) =>
+  trackWidth !== undefined && trackWidth > 0 ? trackWidth : lane * (laneCar !== undefined && laneCar > 0 ? laneCar : carWidth);
 
 const base: CheckProfile = {
   nearLimit: { severity: 'warn', threshold: 10 },
@@ -201,7 +209,13 @@ export interface StateFacts {
   /** Steering the turn needs (turns only). */
   steer?: SteerNeed | null;
   /** Handling over time (driver steering): distance off the path (m, + = left), sideslip (deg), steering at full lock. */
-  handling?: { pathError: number; sideslip: number; atLock: boolean; sway?: number; jackknife?: boolean; articulation?: number; /** The car's width (track + tire width), m. */ carWidth?: number };
+  handling?: {
+    pathError: number; sideslip: number; atLock: boolean; sway?: number; jackknife?: boolean; articulation?: number; /** The car's width (track + tire width), m. */ carWidth?: number;
+    /** Round 13, O2: the track's width here (m; the course type or the segment's own); absent: the Off the line lane. */
+    trackWidth?: number;
+    /** Round 13, O2: in an optimize run, the car's width as the run started (m): the lane is measured from it. */
+    laneCarWidth?: number;
+  };
   /** Round 9, K1: the frame's least clearance to the ground now (mm; < 0 = into it) and where. */
   frame?: { clearance: number; where: string };
   /** Towing: the load on the hitch ball now (N), the hitch's rating (N, 0 = none) and the static tongue share (0–1). */
@@ -233,11 +247,16 @@ export function classifyState(f: StateFacts, profile: CheckProfile): Finding[] {
   }
   const hd = f.handling;
   if (hd) {
-    // A lane as a share of the car's width (round 4): the car's center may stray (lane − 1) / 2 of its width.
+    // Round 13, O2: the car's edges within the track (its width from the course type or the segment, else the lane as a
+    // share of the car's width, round 4): the car's center may stray (track − car width) / 2 either side.
     const lane = laneShare(profile.pathError?.threshold);
     const width = hd.carWidth && hd.carWidth > 0 ? hd.carWidth : 1.4;
-    const allowed = ((lane - 1) / 2) * width;
-    if (Math.abs(hd.pathError) > allowed) add('pathError', `${Math.abs(hd.pathError).toFixed(2)} m off the line (${hd.pathError > 0 ? 'left' : 'right'} of the path; allowed ${allowed.toFixed(2)} m: a lane ${Math.round(lane * 100)} % of the car's width)${hd.atLock ? ', steering at full lock' : ''}`);
+    const track = trackOf(hd.trackWidth, lane, width, hd.laneCarWidth);
+    const allowed = (track - width) / 2;
+    const what = hd.trackWidth !== undefined && hd.trackWidth > 0 ? `the car's edges within the track, ${track.toFixed(2)} m wide`
+      : `a lane ${Math.round(lane * 100)} % of the car's width${hd.laneCarWidth !== undefined && hd.laneCarWidth > 0 && Math.abs(hd.laneCarWidth - width) > 0.0005 ? ` as the optimizing began (${track.toFixed(2)} m)` : ''}`;
+    if (allowed < 0) add('pathError', `The car (${width.toFixed(2)} m wide over its tires) is wider than the track (${track.toFixed(2)} m)`);
+    else if (Math.abs(hd.pathError) > allowed) add('pathError', `${Math.abs(hd.pathError).toFixed(2)} m off the line (${hd.pathError > 0 ? 'left' : 'right'} of the path; allowed ${allowed.toFixed(2)} m: ${what})${hd.atLock ? ', steering at full lock' : ''}`);
     if (Math.abs(hd.sideslip) > (profile.spin?.threshold ?? 12)) add('spin', `Sideslip ${Math.abs(hd.sideslip).toFixed(1)}°: the car slides sideways / spins`);
     if (hd.jackknife) add('trailerSway', `The trailer jackknifes (articulation ${Math.abs(hd.articulation ?? 0).toFixed(0)}°)`);
     else if (hd.sway !== undefined && hd.sway > (profile.trailerSway?.threshold ?? 5)) add('trailerSway', `Trailer sway ±${hd.sway.toFixed(1)}°`);

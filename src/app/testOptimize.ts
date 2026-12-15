@@ -31,7 +31,7 @@ import { lockKeys } from './locks';
 import { designRideHeight, vehicleBounds, boundsGuard } from '../core/optimize/vehicle';
 import { planOption, rankWeight, segmentSpec, driverSpeedOf, plannedSpeeds, type TestDesign } from './tests';
 import { pointAxisLocked } from './locks';
-import { startTestRun, runTestsTogether, runDesigns, storeRuns, useRun, resultsOf, restoreResults } from './panels/TestsPanels';
+import { startTestRun, runTestsTogether, runDesigns, storeRuns, useRun, resultsOf, restoreResults, setOptimizeLaneCar } from './panels/TestsPanels';
 import { SEARCH_SIGMA0, nextSigma, searchCandidates, bestBelow } from '../core/optimize/driveSearch';
 import { POOL_SIZE, runLimited } from './workerPool';
 import { sizeBrakes, hardestUse, type BrakeSizing } from './brakeLadder';
@@ -662,9 +662,15 @@ export const ROUND_STEPS = [1, 0.5, 0.25];
  */
 export async function optimizeTests(scope: Scope, active: TestDesign | null, mode: 'pass' | 'improve'): Promise<void> {
   useLoop.setState({ splitOffer: null });
-  await optimizeTestsOnly(scope, active, mode);
-  const o = useLoop.getState().outcome;
-  if (o === 'passed' || o === 'improved' || o === 'stuck') await offerSplit(scope, active, mode);
+  // Round 13, O2: the Off the line lane (where no track width is set) is measured from the car as this run starts.
+  setOptimizeLaneCar(buildVehicleProblem(useApp.getState()).problem);
+  try {
+    await optimizeTestsOnly(scope, active, mode);
+    const o = useLoop.getState().outcome;
+    if (o === 'passed' || o === 'improved' || o === 'stuck') await offerSplit(scope, active, mode);
+  } finally {
+    setOptimizeLaneCar(null);
+  }
 }
 
 /** Separate the front and rear designs (the rear's own copy, its optimizer ranges copied from the front's). */
@@ -1044,6 +1050,11 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
 /** One optimizer run with the free ranges widened to the maximum; the candidate is tested but not applied. */
 export async function exploreRanges(scope: Scope, active: TestDesign | null): Promise<void> {
   if (useLoop.getState().running) return;
+  // Round 13, O2: the lane measured from the car as this run starts (as optimizeTests).
+  setOptimizeLaneCar(buildVehicleProblem(useApp.getState()).problem);
+  try { await exploreRangesOnly(scope, active); } finally { setOptimizeLaneCar(null); }
+}
+async function exploreRangesOnly(scope: Scope, active: TestDesign | null): Promise<void> {
   const tests = testsInScope(scope, active);
   if (!tests.length) return;
   if (!ensureFreeCoordinates()) return;

@@ -16,7 +16,7 @@ describe('slowing down before a failing segment, a second pass (O2b)', () => {
   it('the FSAE car on Autocross (complex) with the SCCA course: finishes, the spin cured', () => {
     // The FSAE car profile and the preset with its course type (SCCA autocross, 4.6 m) ticked.
     const d = importProject(JSON.parse(readFileSync(new URL('./fixtures/fsaeAutocrossCourse.susp.json', import.meta.url), 'utf8'))).design as unknown as AppState;
-    const t = d.tests[0]! as TestDesign;
+    const t = { ...(d.tests[0]! as TestDesign), centerLine: true }; // (The case as found, on the road's center: round 13, O4's planned line drives it otherwise.)
     expect(t.course).toMatchObject({ on: true, kind: 'sccaAutocross' });
     const { problem: p } = buildVehicleProblem(d);
     const geoms = Object.fromEntries(Object.entries(p.designs).map(([k, x]) => [k, x!.geometry]));

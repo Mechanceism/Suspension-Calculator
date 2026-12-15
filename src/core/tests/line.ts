@@ -7,7 +7,8 @@
  * width and a small margin for the driver's error:
  *
  *   minimise  ∫ κ² ds  +  L_r² ∫ (dκ/ds)² ds  +  w_d · (the line's length)  +  ε ∫ n² ds
- *   over n(s), −h ≤ n ≤ h,  h = (track − car width) / 2 − margin,  n(0) = 0 (the car starts on the center),
+ *   over n(s), −h ≤ n ≤ h,  h = room − max(margin, 0.65 room),  room = (track − car width) / 2,  n(0) = 0 (the car
+ *   starts on the center; O4: the line keeps to the middle 35 % of the room, LINE_MARGIN_SHARE),
  *
  * on points ds apart, the line's curvature at each the exact one through it and its two neighbours (Menger: 2 sin of
  * the turn ÷ the chord), and its length ≈ ∫ (1 − κ₀ n + ½ n′²) ds. Gauss–Newton: each curvature linearised in its three
@@ -29,8 +30,10 @@ export interface LineOptions {
   carWidth: number;
   /** In an optimize run, the car's width as the run started (the lane where no track width is set), m. */
   laneCar?: number;
-  /** Kept inside the track's edges for the driver's error, m (default LINE_MARGIN). */
+  /** Kept inside the track's edges for the driver's error, m (default LINE_MARGIN)… */
   margin?: number;
+  /** … and at least this share of the room either side (default LINE_MARGIN_SHARE; 0: the margin only). */
+  marginShare?: number;
   /** The length over which a change of curvature is weighed like curvature, m (default LINE_RATE_LENGTH). */
   rateLength?: number;
   /** Weight on the line's length (0 = least curvature only; O5's variants). */
@@ -55,11 +58,21 @@ export interface PlannedLine {
   k: Float64Array;
   /** The road center's curvature at each point (1/m). */
   k0: Float64Array;
+  /** The line's length per metre of road from each point to the next (the last: the one before), for the planner (O4). */
+  stretch: Float64Array;
   /** How many active-set rounds the solve took (a check). */
   rounds: number;
 }
 
 export const LINE_MARGIN = 0.2;
+/**
+ * O4: the margin is at least this share of the room either side (the track less the car, halved): the line uses the
+ * middle 35 % of it. Measured on the 23 benchmark runs (three cars): a share of 0, 0.35, 0.5 and 0.65 gave 575, 570, 565
+ * and 562 s in all (585.6 s on the road's center), the last with the fewest runs slower (+0.22 s at worst); the
+ * driver at the limit strays more than 0.2 m off the line, and a line at the track's edge leaves it no room (O5 tries
+ * bolder lines where the car holds them).
+ */
+export const LINE_MARGIN_SHARE = 0.65;
 export const LINE_RATE_LENGTH = 4;
 /** Prefers the center a very little where nothing else decides (a long straight): keeps the problem well posed. */
 const CENTER_WEIGHT = 1e-6;
@@ -75,7 +88,7 @@ export function plannedLine(segs: LineSegment[], o: LineOptions): PlannedLine {
   const total = new Float64Array(N), segment = new Int32Array(N), s = new Float64Array(N);
   const cx = new Float64Array(N), cy = new Float64Array(N), nx = new Float64Array(N), ny = new Float64Array(N);
   const half = new Float64Array(N), k0 = new Float64Array(N);
-  const margin = o.margin ?? LINE_MARGIN;
+  const margin = o.margin ?? LINE_MARGIN, share = o.marginShare ?? LINE_MARGIN_SHARE;
   for (let i = 0; i < N; i++) {
     const t = Math.min(L, i * h);
     const c = centerAt(map, t);
@@ -84,7 +97,8 @@ export function plannedLine(segs: LineSegment[], o: LineOptions): PlannedLine {
     const sg = segs[c.segment]!;
     const lane = laneShare(sg.checks?.pathError?.threshold);
     const track = trackOf(sg.trackWidth, lane, o.carWidth, o.laneCar);
-    half[i] = Math.max(0, (track - o.carWidth) / 2 - margin);
+    const room = (track - o.carWidth) / 2;
+    half[i] = Math.max(0, room - Math.max(margin, share * room));
     k0[i] = sg.path === 'straight' ? 0 : (sg.path === 'left' ? 1 : -1) / Math.max(sg.radius, 0.1);
   }
   // A point where two segments meet takes the narrower of the two.
@@ -184,16 +198,19 @@ export function plannedLine(segs: LineSegment[], o: LineOptions): PlannedLine {
     }
   }
   if (N > 2) { k[0] = k[1]!; k[N - 1] = k[N - 2]!; }
-  return { total, segment, s, n, half, x, y, heading, k, k0, rounds };
+  const stretch = new Float64Array(N);
+  for (let i = 0; i + 1 < N; i++) stretch[i] = h > 0 ? Math.hypot(x[i + 1]! - x[i]!, y[i + 1]! - y[i]!) / h : 1;
+  stretch[N - 1] = N > 1 ? stretch[N - 2]! : 1;
+  return { total, segment, s, n, half, x, y, heading, k, k0, stretch, rounds };
 }
 
 /** The line's offset (m) and curvature (1/m) at a distance along the road (linear between its points). */
-export function lineAt(line: PlannedLine, total: number): { n: number; k: number; heading: number } {
+export function lineAt(line: PlannedLine, total: number): { n: number; k: number; heading: number; stretch: number } {
   const N = line.total.length, L = line.total[N - 1]!;
   const u = N > 1 && L > 0 ? (Math.min(Math.max(total, 0), L) / L) * (N - 1) : 0;
   const i = Math.min(N - 2, Math.max(0, Math.floor(u))), f = u - i;
   const lerp = (a: Float64Array) => (N > 1 ? a[i]! + (a[i + 1]! - a[i]!) * f : a[0]!);
-  return { n: lerp(line.n), k: lerp(line.k), heading: line.heading[f < 0.5 ? i : Math.min(N - 1, i + 1)]! };
+  return { n: lerp(line.n), k: lerp(line.k), heading: line.heading[f < 0.5 ? i : Math.min(N - 1, i + 1)]!, stretch: line.stretch[i]! };
 }
 
 /**

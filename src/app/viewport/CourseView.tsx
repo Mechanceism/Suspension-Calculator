@@ -11,7 +11,7 @@ import { OrbitControls, OrthographicCamera, PerspectiveCamera } from '@react-thr
 import * as THREE from 'three';
 import { create } from 'zustand';
 import { useApp, mergedCorners, rootOf } from '../store';
-import { segmentSpec, testTrackWidths, type TestDesign } from '../tests';
+import { segmentSpec, testTrackWidths, usesLine, type TestDesign } from '../tests';
 import { course, courseRoadHeight, placeOnCourse, type CoursePoint } from '../../core/tests/course';
 import type { PlaybackFrame } from '../../core/tests/run';
 import type { CornerId } from '../../core/vehicle/vehicle';
@@ -731,7 +731,7 @@ export function CourseViewport({ model, test, ghosts = [], active = true, mainLa
     try { return carWidthOf(buildVehicleProblem(useApp.getState()).problem) ?? dims.width; } catch { return dims.width; }
   }, [dims.width]);
   const planned = useMemo(() => {
-    if (!tv.showLine || !segs.length || !points.length) return [];
+    if (!tv.showLine || !test || !usesLine(test) || !segs.length || !points.length) return [];
     const line = plannedLine(segs, { carWidth });
     const out: [number, number, number][] = [];
     let j = 0;
@@ -748,7 +748,7 @@ export function CourseViewport({ model, test, ghosts = [], active = true, mainLa
       out.push([v.x, v.y + courseRoadHeight(segs, at, lat) + 30, v.z]);
     }
     return out;
-  }, [tv.showLine, segs, points, carWidth]);
+  }, [tv.showLine, test, segs, points, carWidth]);
   // The pose now (playback time), shared by the car and the camera; at the start before Play.
   // No test chosen (no course): the car stands at the origin, so the cameras still have it to go round.
   const drawnHeave = useRef<Drawn | undefined>(undefined);
@@ -972,7 +972,7 @@ export function CourseViewport({ model, test, ghosts = [], active = true, mainLa
           <option value={2}>200 % of the car</option>
         </select>
         <button className={`chip${tv.showLine ? ' on' : ''}`} onClick={() => setTestView({ showLine: !tv.showLine })}
-          title="The planned line (violet): the least curvature within the track less the car's width and a 0.2 m margin — outside, apex, outside">Line</button>
+          title="The planned line (violet), which the car is planned and driven on with planned speeds: the least curvature within the track less the car's width, keeping to the middle 35 % of the room either side â€” outside, apex, outside">Line</button>
         </div>
       </div>
       {/* The Vehicle view's quick views, round the car followed (free: round its pivot on the track). */}

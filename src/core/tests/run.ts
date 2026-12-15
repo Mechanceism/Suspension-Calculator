@@ -23,6 +23,7 @@ import { aeroForces } from '../vehicle/aero';
 import { wheelDrive, rpmTopSpeed } from '../vehicle/powertrain';
 import { powerUse, type PowerUse } from './powerUse';
 import { WheelSpin, wheelGroundSpeeds } from './wheelSpin';
+import { plannedLine, lineAt, type PlannedLine } from './line';
 
 export interface StateResult {
   state: RoadState;
@@ -117,6 +118,11 @@ export interface TestRunOptions {
      * the one just before first, down to its limit, then the one before that. Default 2; 0 = only the segment itself.
      */
     back?: number;
+    /**
+     * Round 13, O4: plan and drive on the planned line (line.ts: the least curvature within the track less the car's
+     * width) — the planner's cornering from the line's curvature, the driver steering along it. Absent: the road's center.
+     */
+    line?: boolean;
   };
   /**
    * Also record the playback frames when the test isn't driven over time (round 10, L3: Run = Play, one calculation):
@@ -443,7 +449,13 @@ export function runTest(
   // up the ladder — the other ways of taking it, then lower grip targets (each about 15 % slower there) —
   // until it passes or the ladder ends.
   const gripTarget = Math.min(1, Math.max(0.3, opts.plan?.gripTarget ?? 0.95));
-  const rideOpts = { handling: !!opts.handling, driverSpeed: !!opts.handling && !!opts.driverSpeed, ...(opts.onFrame ? { onFrame: opts.onFrame } : {}), ...(opts.laneCarWidth ? { laneCarWidth: opts.laneCarWidth } : {}) };
+  // Round 13, O4: the planned line, for this car's width (in an optimize run the lane from the starting car's).
+  let line: PlannedLine | null = null;
+  if (opts.plan?.line && segments.length) {
+    const carWidth = (2 * dimsOf(p, asm).halfTrack + Math.max(0, ...asm.corners.map((c) => c.tire.profile.width))) / 1000;
+    line = plannedLine(segments, { carWidth, ...(opts.laneCarWidth ? { laneCar: opts.laneCarWidth } : {}) });
+  }
+  const rideOpts = { handling: !!opts.handling, driverSpeed: !!opts.handling && !!opts.driverSpeed, ...(opts.onFrame ? { onFrame: opts.onFrame } : {}), ...(opts.laneCarWidth ? { laneCarWidth: opts.laneCarWidth } : {}), ...(line ? { line } : {}) };
   const ride1 = (segs: TestSegmentSpec[], o: RideOptions): RideRun => rideWorld(p, asm, segs, o);
   let planRide: RideRun | null = null;
   /**
@@ -502,11 +514,15 @@ export function runTest(
         const target = Math.min(gripTarget, Math.max(0.2, s0.target));
         return { shape: s0.shape === 'plan' ? -1 : Math.max(-1, PLAN_SHAPES.indexOf(s0.shape)), target, ...(target < gripTarget - 1e-9 ? { lowered: true } : {}), ...(s0.capped ? { capped: true, capTried: true } : {}), ...(s0.from && s0.from > 0 ? { from: s0.from } : {}) };
       });
+      // O4: the line's curvature and length along each segment, for the planner.
+      const segStart: number[] = [];
+      base.reduce((a, sg) => { segStart.push(a); return a + sg.distance; }, 0);
+      const lineOf = line ? (i: number, s: number) => { const q = lineAt(line!, segStart[i]! + s); return { k: q.k, stretch: q.stretch }; } : null;
       // Round 13, O2b: where each segment's ladder started (a segment the one before it is slowed for starts over from here).
       const initial = tries.map((t) => ({ ...t, ...(t.tried ? { tried: [...t.tried] } : {}) }));
       const planned = () => planSpeeds(base, car, base.map((_, i) => tryOf(i).target), base.map((_, i) => tryOf(i).shape),
         { ...(opts.plan?.gripOnly ? { gripOnly: { ...opts.plan.gripOnly, capped: tries.map((t) => !!t?.capped) } } : {}), wheelsDown,
-          from: tries.map((t) => t?.from ?? 0), base: gripTarget });
+          from: tries.map((t) => t?.from ?? 0), base: gripTarget, ...(lineOf ? { line: lineOf } : {}) });
       const build = () => { const pl = planned(); return base.map((sg, i) => ({ ...sg, plan: pl.plans[i]! })); };
       const rulesOf = (i: number) => base[i]!.checks ?? PROFILES.default.checks;
       const steadyFs = (i: number) => steadyOf(i, segments[i]!).flatMap((r) => r.findings);
@@ -647,7 +663,8 @@ export function runTest(
         // down that doesn't cure it after two lowerings is given up — the Rally stage's rough left needs 43 %).
         const vAt = sg.plan && t.at !== undefined && !t.lowerings && t.backFor === undefined ? planAt(sg.plan, t.at).v : NaN;
         const vLow = vAt > 0.5 ? vAt : Math.min(...v.filter((x) => x > 0.5));
-        const k = Math.abs(sg.path === 'straight' ? 0 : 1 / Math.max(sg.radius, 0.1));
+        // (O4: a turn on the line, its sharpest bend in the segment.)
+        const k = sg.path === 'straight' ? 0 : sg.plan?.k ? Math.max(0, ...sg.plan.k.map(Math.abs)) : 1 / Math.max(sg.radius, 0.1);
         const forSpeed = k > 0 && Number.isFinite(vLow) ? ((0.85 * vLow) ** 2 * k) / (G * Math.min(car.muFront, car.muRear)) : t.target * 0.8;
         return Math.max(0.2, Math.min(t.target * 0.85, forSpeed));
       };

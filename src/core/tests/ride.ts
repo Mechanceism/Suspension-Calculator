@@ -15,6 +15,7 @@ import { injuryDirection, type Axis } from './injury';
 import { steeringWheelAngle, type SteerNeed } from './steer';
 import { effAt, type DriverSpec, type SteerTable } from './handling';
 import type { PlaybackFrame, TestSegmentSpec } from './run';
+import type { PlannedLine } from './line';
 import { steeringEffort } from '../suspension/steeringEffort';
 import { steeringLoads } from '../suspension/steering';
 import { characteristics } from '../suspension/characteristics';
@@ -68,6 +69,8 @@ export interface RideOptions {
    * set, the Off the line lane is a share of it, not of the car driven (widening the car doesn't widen the track).
    */
   laneCarWidth?: number;
+  /** Round 13, O4: the planned line the driver steers along (line.ts); absent: the road's center. */
+  line?: PlannedLine;
 }
 
 /** The car's whole state at the start of a segment (opaque), to resume a ride from there. */

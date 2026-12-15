@@ -1,5 +1,4 @@
 import { USE_CASES, applyUseCase, useCaseSpec, type UseCase } from '../useCases';
-import { racingLineRadius } from '../../core/tests/segments';
 import { carWidthOf } from '../../core/tests/rideWorld';
 import { COURSE_KINDS, COURSE_KIND_IDS, MIN_TRACK_WIDTH, courseSets, type CourseKind } from '../../core/tests/track';
 /**
@@ -18,7 +17,7 @@ import { segmentLongG, segmentLatG, segmentDuration, type PathKind } from '../..
 import type { TestRun, StateResult, PlaybackFrame } from '../../core/tests/run';
 import { CHECK_IDS, CHECK_META, PROFILES, cloneProfile, effectiveChecks, rulesSummary, slowsFor, type CheckProfile, type CheckId, type Severity, type BuiltinProfile, type Finding } from '../../core/tests/checks';
 import { useApp, BRAKE_MORE_META, type Field, type AppState } from '../store';
-import { SEGMENT_PRESETS, TEST_PRESETS, newSegment, newTestId, planOption, plannedSpeeds, driverSpeedOf, topSpeedOf, segmentSpec, SLOW_BACK_DEFAULT, SLOW_BACK_MAX, transitionGrades, isOff, OFF, styleOf, courseOf, STYLE_LABEL, type TestDesign, type TestSegment } from '../tests';
+import { SEGMENT_PRESETS, TEST_PRESETS, newSegment, newTestId, planOption, plannedSpeeds, usesLine, driverSpeedOf, topSpeedOf, segmentSpec, SLOW_BACK_DEFAULT, SLOW_BACK_MAX, transitionGrades, isOff, OFF, styleOf, courseOf, STYLE_LABEL, type TestDesign, type TestSegment } from '../tests';
 import { buildVehicleProblem, runTestJob, isCancelled } from '../optimizer';
 import { POOL_SIZE, runLimited } from '../workerPool';
 import { useTireChoice, TIRE_CATALOG, rankTires, applyTire, currentTire, type TireAxleChoice } from '../tireChoice';
@@ -608,14 +607,13 @@ function SegmentEditor({ test, seg, index, wheelbase }: { test: TestDesign; seg:
               </tr>
             </>
           )}
-          <tr title="The track's width here, edge to edge: the car's edges are to stay inside it (the Off the line pass rule; the run ends Off course once the whole car is past its edge). Blank = not set: the test's Off the line lane (a share of the car's width) is the track. The test's course type, when on, sets it instead. With the racing line on, a turn is taken on the widest arc the width allows.">
+          <tr title="The track's width here, edge to edge: the car's edges are to stay inside it (the Off the line pass rule; the run ends Off course once the whole car is past its edge). Blank = not set: the test's Off the line lane (a share of the car's width) is the track. The test's course type, when on, sets it instead. The planned line keeps within it, less the car's width.">
             <td>Track width</td>
             <td><ValueInput field={seg.width ?? { text: '', value: 0 }} unit="m" width={56} onCommit={(t) => upd((s) => ({ ...s, width: t.trim() === '' ? undefined : parse(t, 'distance', s.width ?? { text: '', value: 0 }) }))} /></td>
             <td className="unit">{disp.conv('m').unit}</td>
             <td className="muted small-text">{courseSets(courseOf(test))
               ? `course type: ${disp.format(spec.trackWidth ?? NaN, 'm', 1)}`
-              : spec.trackWidth === undefined ? 'Off the line lane' : ''}
-              {test.racingLine && seg.path !== 'straight' && spec.trackWidth !== undefined ? ` · line R ${(() => { const r = racingLineRadius(seg.radius.value, seg.distance.value, spec.trackWidth); return Number.isFinite(r) ? disp.format(r, 'm', 0) : 'straight'; })()}` : ''}</td>
+              : spec.trackWidth === undefined ? 'Off the line lane' : ''}</td>
           </tr>
           <tr className="seg-layer"><td colSpan={4}>Road</td></tr>
           <RoadEditor seg={seg} upd={upd} {...(seg.transition ? { grades: transitionGrades(test, seg) } : {})} />
@@ -834,8 +832,8 @@ export function TestsSidebar() {
                 <td>Handling</td>
                 <td>
                   <label className="check-label"><input type="checkbox" disabled={test.ride === false} checked={test.ride !== false && test.handling !== false} onChange={(e) => updateTest(test.id, (t) => ({ ...t, handling: e.target.checked }))} /> steered by a driver</label>
-                  <label className="check-label" title="Take each turn on the racing line: the widest arc the segment's track width allows (outside at entry, inside at the apex, outside at exit), so a larger radius than the drawn path. Segments without a width follow the path.">
-                    <input type="checkbox" checked={!!test.racingLine} onChange={(e) => updateTest(test.id, (t) => ({ ...t, racingLine: e.target.checked }))} /> racing line (with track widths)
+                  <label className="check-label" title="With planned speeds the car is planned and driven on the planned line (violet in the Dynamic view): the least curvature within the track less the car's width — outside, apex, outside — keeping to the middle 35 % of the room either side. Unticked: on the road's center (as before round 13). Set speeds always keep to the center.">
+                    <input type="checkbox" disabled={!plannedSpeeds(test)} checked={usesLine(test)} onChange={(e) => updateTest(test.id, (t) => ({ ...t, centerLine: !e.target.checked || undefined }))} /> drive the planned line
                   </label>
                   <label className="check-label" title="The driver also works the throttle and brakes: the segments' speeds become targets; the driver brakes ahead of bends the tires can't take at the set speed, lifts when the car runs wide, and accelerates within the grip left. Ending a segment well short of its speed is reported (Speed not reached).">
                     <input type="checkbox" disabled={test.ride === false || test.handling === false || plannedSpeeds(test)} checked={driverSpeedOf(test)} onChange={(e) => updateTest(test.id, (t) => ({ ...t, driverSpeed: e.target.checked }))} /> driver works the pedals{plannedSpeeds(test) && test.ride !== false && test.handling !== false ? ' (always with planned speeds: the time is how long it took)' : ''}

@@ -37,6 +37,7 @@ import { planDuration, planAt } from './plan';
 import { stateFacts, frameFacts, slipDifference, dimsOf, powertrainForce, type PlaybackFrame, type TestSegmentSpec } from './run';
 import { WheelSpin, wheelGroundSpeeds } from './wheelSpin';
 import { surfaceMap, roadZ, centerAt } from './surface';
+import { lineAt } from './line';
 import { worldCar, type WorldEval, type WorldState, type V3 } from './world';
 import { newSwayState, swayOf } from './trailerSway';
 import { newSpine, spineStep, dynamicResponse, riskCriterion, type SpineState } from './injury';
@@ -146,7 +147,7 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
   const rh0 = { front: -asm.groundY, rear: -asm.groundY };
   const dragAt = (u: number) => (p.aero && u > 0 ? aeroForces({ model: p.aero.model, rho: p.aero.rho, speed: u }, rh0, rh0).drag : 0);
   const pulled = mass + (car.trailer?.mass ?? 0);
-  const driver = worldDriver(car, p, asm, map, segments, { ...o.driver, exact: !drv, resist: (u) => dragAt(u) + crr * pulled * G });
+  const driver = worldDriver(car, p, asm, map, segments, { ...o.driver, exact: !drv, resist: (u) => dragAt(u) + crr * pulled * G, ...(o.line ? { line: o.line } : {}) });
   const ptForce = powertrainForce(p, asm);
   const L = Math.max(p.wheelbase, 1) / 1000;
   const kickback = kickbackOf(p, asm);
@@ -432,7 +433,9 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
       const rs: RoadState = { name: `${i + 1}@${t.toFixed(2)}s`, segment: i, speed: uNow, ay, ax, at: sNow, ...eff, groundOffset: offsets, grade: w.grade, bank: w.bank };
       // Steering: what the driver steers (handling), or what the turn needs (as the old model: the slip difference quantized).
       const ds = driver.st;
-      const steer = handling ? driverSteerNeed(p, driver.table, L, { cmd: ds.cmd, rack: ds.rack, want: ds.want, eY: on.eY }, sg.path === 'straight', w.curvature)
+      // (O4: on the line, steering back toward it and the turn's angle are the line's.)
+      const lq = o.line ? lineAt(o.line, w.total) : null;
+      const steer = handling ? driverSteerNeed(p, driver.table, L, { cmd: ds.cmd, rack: ds.rack, want: ds.want, eY: on.eY - (lq?.n ?? 0) }, sg.path === 'straight', lq ? lq.k : w.curvature)
         : p.steering && sg.path !== 'straight'
           ? steerForTurn(asm.built, p.roots, p.steering, p.wheelbase, sg.path, sg.radius, Math.round(slipDifference(result) / 8.7e-4) * 8.7e-4) : null;
       rs.rack = steer?.rackUsed ?? 0;

@@ -3,7 +3,7 @@
  * width and a margin; outside – apex – outside, not the shortest.
  */
 import { describe, expect, it } from 'vitest';
-import { plannedLine, lineAt, solveBoxQP, bandedCholeskySolve, LINE_MARGIN, type LineSegment } from '../src/core/tests/line';
+import { plannedLine, lineAt, solveBoxQP, bandedCholeskySolve, LINE_MARGIN, LINE_MARGIN_SHARE, type LineSegment } from '../src/core/tests/line';
 
 const seg = (path: 'straight' | 'left' | 'right', distance: number, radius = 0, trackWidth?: number): LineSegment =>
   ({ distance, path, radius, grade: 0, bank: 0, ...(trackWidth !== undefined ? { trackWidth } : {}) });
@@ -32,7 +32,8 @@ describe('the solver', () => {
 });
 
 describe('the planned line', () => {
-  const car = { carWidth: 1.4 };
+  // (The O3 geometry: the margin alone — O4's share of the room tested below.)
+  const car = { carWidth: 1.4, marginShare: 0 };
   it('a straight: on the center', () => {
     const l = plannedLine([seg('straight', 100, 0, 6)], car);
     expect(maxAbs(l.n)).toBeLessThan(1e-6);
@@ -57,7 +58,7 @@ describe('the planned line', () => {
   it('no track width: the Off the line lane (200 % of the car) — and narrower for a wider car', () => {
     const R = 15;
     const segs = [seg('straight', 30), seg('right', (Math.PI / 2) * R, R), seg('straight', 30)];
-    const a = plannedLine(segs, car), b = plannedLine(segs, { carWidth: 1.4, laneCar: 1.2 });
+    const a = plannedLine(segs, car), b = plannedLine(segs, { carWidth: 1.4, laneCar: 1.2, marginShare: 0 });
     expect(maxAbs(a.n)).toBeCloseTo(1.4 / 2 - LINE_MARGIN, 6);
     // An optimize run's lane from a narrower starting car: less room.
     expect(maxAbs(b.n)).toBeCloseTo((2 * 1.2 - 1.4) / 2 - LINE_MARGIN, 6);
@@ -71,6 +72,23 @@ describe('the planned line', () => {
     // The change of curvature along it, Σ (Δκ)² (what the rate term weighs).
     const jerk = (l: typeof plain) => { let m = 0; for (let i = 2; i < l.k.length - 1; i++) m += (l.k[i]! - l.k[i - 1]!) ** 2; return m; };
     expect(jerk(smooth)).toBeLessThan(jerk(plain));
+  });
+  it('O4: by default the line keeps to the middle 35 % of the room either side (at least the 0.2 m margin off it)', () => {
+    const R = 20, w = 8;
+    const segs = [seg('straight', 40, 0, w), seg('left', (Math.PI / 2) * R, R, w), seg('straight', 40, 0, w)];
+    const l = plannedLine(segs, { carWidth: 1.4 });
+    const room = (w - 1.4) / 2;
+    expect(LINE_MARGIN_SHARE).toBe(0.65);
+    expect(maxAbs(l.half)).toBeCloseTo(room * (1 - LINE_MARGIN_SHARE), 9);
+    expect(maxAbs(l.n)).toBeLessThanOrEqual(room * 0.35 + 1e-9);
+    // Still outside – apex – outside, less far out.
+    expect(lineAt(l, 40 + (Math.PI / 4) * R).n).toBeGreaterThan(room * 0.35 * 0.95);
+    // A narrow room: the 0.2 m margin is the larger (room 0.5 m: 0.325 m off it either way, more than 0.2).
+    const narrow = plannedLine([seg('left', 30, 20, 2.4)], { carWidth: 1.4 });
+    expect(maxAbs(narrow.half)).toBeCloseTo(0.5 - Math.max(LINE_MARGIN, 0.65 * 0.5), 9);
+    // The stretch: the line's length per metre of road (shorter on the inside; a little longer crossing the road).
+    expect(Math.min(...l.stretch)).toBeLessThan(1);
+    expect(Math.max(...l.stretch)).toBeLessThan(1.05);
   });
   it('starts on the center; a segment narrower than the car: the line stays on the center there', () => {
     const l = plannedLine([seg('left', 20, 10, 6), seg('straight', 20, 0, 1.2), seg('right', 20, 10, 6)], car);

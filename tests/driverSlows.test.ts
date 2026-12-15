@@ -18,7 +18,7 @@ const rally = (edit: (c: CheckProfile) => CheckProfile = (c) => c) => {
   const p = buildVehicleProblem(defaultDesign() as unknown as AppState).problem;
   const geoms = Object.fromEntries(Object.entries(p.designs).map(([r, x]) => [r, x!.geometry]));
   const t0 = { ...TEST_PRESETS.find((x) => x.label.startsWith('Rally'))!.make(), id: 't' } as TestDesign;
-  const t = { ...t0, checks: edit(t0.checks) };
+  const t = { ...t0, checks: edit(t0.checks), centerLine: true }; // (The case as found, on the road's center: round 13, O4's planned line drives it otherwise.)
   const specs = t.segments.map((s) => segmentSpec(s, t));
   return runTest(p, geoms as never, specs, { onFail: 'report', speedLimits: true, ride: true, handling: true, driverSpeed: driverSpeedOf(t), ...planOption(t) });
 };

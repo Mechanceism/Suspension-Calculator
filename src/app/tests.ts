@@ -5,7 +5,7 @@
 import { CORNER_IDS, type CornerId } from '../core/vehicle/vehicle';
 import type { DrivingStyle } from '../core/tests/segments';
 import { formatValue, type Quantity } from '../core/units/units';
-import { segmentStates, type PathKind, type RoadState, type CarDims , racingLineRadius } from '../core/tests/segments';
+import { segmentStates, type PathKind, type RoadState, type CarDims } from '../core/tests/segments';
 import type { RoadSpec } from '../core/tests/road';
 import type { TestSegmentSpec } from '../core/tests/run';
 import type { SegmentPlan } from '../core/tests/plan';
@@ -119,8 +119,12 @@ export interface TestDesign {
   handling: boolean;
   /** With handling: the driver also works the throttle and brakes (speeds are targets; slows for turns, lifts when wide). */
   driverSpeed?: boolean;
-  /** Take the racing line through turns with a track width (a larger radius: outside – apex – outside). */
-  racingLine?: boolean;
+  /**
+   * Round 13, O4: with planned speeds the car is planned and driven on the planned line (the least curvature within the
+   * track less the car's width); ticked, on the road's center as before round 13. (Replaces the racing line option,
+   * which took one turn at a time on a wider arc, only with a segment width.)
+   */
+  centerLine?: boolean;
   /**
    * Round 13, O1: the course type — when on, it sets the track's width for every segment: Custom (one width, m) or a
    * kind of course (its real-world width). Off (or missing): each segment's own width, else the *Off the line* lane.
@@ -147,6 +151,8 @@ const courseHint = (kind: CourseKind): NonNullable<TestDesign['course']> => ({ o
 
 /** The speeds are planned by the driver (speeds as maximums or grip only). */
 export const plannedSpeeds = (t: Pick<TestDesign, 'speedMode'>) => t.speedMode === 'max' || t.speedMode === 'grip';
+/** Round 13, O4: the test is planned and driven on the planned line (planned speeds, not kept to the road's center). */
+export const usesLine = (t: Pick<TestDesign, 'speedMode' | 'centerLine'>) => plannedSpeeds(t) && !t.centerLine;
 /**
  * The driver works the pedals: always with planned speeds (round 4: the test's time is how long the car took as
  * driven, within its tires and powertrain each moment, not the plan's), else when ticked. Needs the driver
@@ -163,9 +169,11 @@ export function topSpeedOf(t: Pick<TestDesign, 'topSpeed' | 'segments'>): number
 export const SLOW_BACK_DEFAULT = 2;
 export const SLOW_BACK_MAX = 5;
 /** The run options a test's speed mode adds (`ladder: false` for optimizers: plan once, no retries). */
-export const planOption = (t: Pick<TestDesign, 'speedMode' | 'gripTarget'> & Partial<Pick<TestDesign, 'topSpeed' | 'segments' | 'slowBack'>>, ladder = true) =>
+export const planOption = (t: Pick<TestDesign, 'speedMode' | 'gripTarget'> & Partial<Pick<TestDesign, 'topSpeed' | 'segments' | 'slowBack' | 'centerLine'>>, ladder = true) =>
   (plannedSpeeds(t) ? { plan: {
     gripTarget: t.gripTarget ?? 0.95, back: t.slowBack ?? SLOW_BACK_DEFAULT, ...(ladder ? {} : { ladder: false }),
+    // Round 13, O4: planned and driven on the planned line (unless the test keeps to the road's center).
+    ...(t.centerLine ? {} : { line: true }),
     ...(t.speedMode === 'grip' && t.segments ? { gripOnly: { topSpeed: topSpeedOf({ topSpeed: t.topSpeed, segments: t.segments }) } } : {}),
   } } : {});
 
@@ -377,10 +385,7 @@ export function segmentSpec(s: TestSegment, test?: TestDesign): TestSegmentSpec 
     v0: Math.max(0, s.speedStart.value),
     v1: Math.max(0, s.speedEnd.value),
     path: s.path,
-    // The racing line (with a track width): the turn taken on the widest arc the width allows.
-    radius: Math.min(1e5, test?.racingLine && s.path !== 'straight' && trackWidth !== undefined
-      ? racingLineRadius(Math.max(s.radius.value, 0.01), Math.max(s.distance.value, 0.01), trackWidth)
-      : Math.max(s.radius.value, 0.01)),
+    radius: Math.min(1e5, Math.max(s.radius.value, 0.01)),
     ...(trackWidth !== undefined ? { trackWidth } : {}),
     latG: isOff(s.latG) ? null : s.latG.value,
     longG: isOff(s.longG) ? null : s.longG.value,

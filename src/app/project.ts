@@ -66,7 +66,7 @@ import { KEY_DIMS } from '../core/optimize/keyDims';
 import { LOWER_LIMIT_GOALS } from '../core/optimize/corner';
 
 export const FILE_FORMAT = 'suspension-calculator-project';
-export const FORMAT_VERSION = 64;
+export const FORMAT_VERSION = 65;
 export const APP_VERSION: string = pkg.version;
 
 type FieldJson = { text: string; value: number };
@@ -494,6 +494,9 @@ const MIGRATIONS: Record<number, (f: Json) => Json> = {
   62: (f) => ({ ...f, formatVersion: 63 }),
   // 63 → 64: a test's course type (round 13, O1). Older files: none (each segment's width, else the Off the line lane).
   63: (f) => ({ ...f, formatVersion: 64 }),
+  // 64 → 65: the planned line (round 13, O4) is driven by default with planned speeds; a test's "racing line" tick (one
+  // turn at a time on a wider arc) is gone — the planned line replaces it. Older files: on the line (not kept to the center).
+  64: (f) => ({ ...f, formatVersion: 65 }),
   39: (f) => ({ ...f, formatVersion: 40, ...(isObj(f.vehicle) && isObj(f.vehicle.fields) ? { vehicle: { ...f.vehicle, fields: { ...f.vehicle.fields, rollingResistance: { text: '0', value: 0 } } } } : {}) }),
   // 34 → 35: aero side force, roll sensitivity and balance shift off.
   34: (f) => ({ ...f, formatVersion: 35, ...(isObj(f.aero) && isObj(f.aero.fields) ? { aero: { ...f.aero, fields: { ...f.aero.fields, CsA: { text: '0', value: 0 }, sideCp: { text: '900', value: 900 }, rollSensF: { text: '0', value: 0 }, rollSensR: { text: '0', value: 0 }, yawBalance: { text: '0', value: 0 } } } } : {}) }),
@@ -599,7 +602,8 @@ function readTests(raw: unknown, warnings: string[]): TestDesign[] {
       ride: t.ride !== false,
       handling: t.handling !== false,
       ...(t.driverSpeed === true ? { driverSpeed: true } : {}),
-      ...(t.racingLine === true ? { racingLine: true } : {}),
+      // Round 13, O4 (format 65): kept to the road's center (the racing line tick of older files is dropped).
+      ...(t.centerLine === true ? { centerLine: true } : {}),
       // Round 13, O1 (format 64): the course type.
       ...(isObj(t.course) && (t.course.kind === 'custom' || (COURSE_KIND_IDS as string[]).includes(String(t.course.kind)))
         ? { course: { on: t.course.on === true, kind: t.course.kind as CourseKind, width: fieldOr(t.course.width, 'distance', { text: '', value: NaN }, `test "${name}" course width`) } } : {}),

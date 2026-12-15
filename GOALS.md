@@ -113,6 +113,13 @@ Real track widths (researched 2026-12-14; secondary sources marked): public road
 
 Order proposed: O1, O2, O3–O5 (the line), then O6, O7 (earlier the order O7, O6, line was suggested; with the track's width first the line comes before them). Times of every test will change with the line: not comparable with earlier runs.
 
+**To recheck after O7** (the user, 2026-12-14: "test after the last O section of round 13 to see if it got fixed"; run the O2b benchmark, scratchpad `o2b/_bench.test.ts`, and compare with `o2b/after2.json`):
+1. The FSAE car on *Autocross (complex)* with the SCCA course: finishes in 42.25 s with Warnings after O2b, but the narrow lane's own choices (gate 11 at 85 %, 12 at 83 %) drive the same wide track in 40.84 s — the ladder settles for a slower answer (gate 11 at 52 %, 15 at 87 %); the car still slides into the gates.
+2. The user's car (Visceral 1) on the *Rally stage*: after O2b segment 4 still bottoms, and segment 9 (passed at 79 % before) breaks a part at 73 %; 28.55 → 28.85 s.
+3. The user's car on *Autocross (complex)*: the slides at 16, 22, 28 and 34 s (gate reversals and the two sweepers, about 1.7 s lost) that started round 13.
+4. O2b as the only pass (the failing segment's ladder restarted every time the one before is slowed) made the user's *Autocross (simple)* 0.74 s slower (the exit back at 95 % passed but slid): with O7 judging the driven time, check whether the simpler version is then as good or better.
+5. Compute: the benchmark took 285 s before O2b, 341 s after (all in failing runs).
+
 **Round 10 (agreed 2026-12-11, branch `feature/round-10`; merged to main 2026-12-12): the user's notes for later.** Discussed first; the user's answers: (1) spinning — realistic, the backwards-looking spin at speed is fine; (2) grip colours — yes; (3) Play and Run the same — yes; (4) show the run while it computes — yes; (5) the user asked whether *Improve* on *Autocross (complex)* with the default car should take minutes in round 1 — measured: round 1 hadn't finished after 7 min (≈ 30 min estimated); 96 % of the time was the tire contact patch, recomputed ~500 times per steady state; fixed as L0; (6) the graph — yes. Also: the test's Run button near the top of the test editor, not under the segments. Order as suggested.
 
 | # | Item | Status |

@@ -1074,6 +1074,7 @@ export function TestResults() {
                     {s.plan ? <Local text={`${Math.round(Math.min(...s.plan.v) * 3.6)}–${Math.round(Math.max(...s.plan.v) * 3.6)} km/h`} /> : '—'}
                     {s.notReached ? <span className="muted"> · not reached</span> : s.time !== undefined ? ` · ${fmt(s.time, 1)} s` : ''}
                     {s.capped && <span className="muted" title="Grip only: at its grip this segment failed every way; its own set speeds passed at the full push, so it was driven at them"> (set speeds)</span>}
+                    {s.drivenQuicker && <span className="muted" title={`Pushed to ${fmt((s.gripTarget ?? 0.95) * 100, 0)} % of the grip${s.pushFrom && def ? ` over its last ${disp.format(def.distance.value - s.pushFrom, 'm', 0)}` : ''}: the full push passed here but lost time as driven (slowing to stay on the line, or catching a slide), and the run was quicker this way`}> (eased: quicker as driven)</span>}
                     {s.lineLevel ? <span className="muted" title={`The car couldn't hold the test's line here (off its path, off course, a spin or under- / oversteer), so its line was kept nearer the road's middle: ${fmt((1 - (LINE_SHARES[s.lineLevel] ?? 1)) * 100, 0)} % of the room used instead of ${fmt((1 - LINE_SHARES[0]!) * 100, 0)} %`}> (line nearer the middle)</span> : null}
                   </td>
                 )}
@@ -1098,7 +1099,7 @@ export function TestResults() {
             <b>{s.index + 1}. {def?.name}</b>
             <Findings list={s.findings} ignored={ignoredChecks(test, s.index)} />
             {s.approach && (s.approach !== 'plan' || (s.gripTarget ?? 1) < (test.gripTarget ?? 0.95) - 1e-9) && (
-              <div className="small-text">Taken: {SHAPE_LABEL[s.approach]} with the driver pushing to {fmt((s.gripTarget ?? 0.95) * 100, 0)} % of the grip{s.pushFrom && def ? <> over its last {disp.format(def.distance.value - s.pushFrom, 'm', 0)} (before that {fmt((test.gripTarget ?? 0.95) * 100, 0)} %)</> : ''}.</div>
+              <div className="small-text">Taken: {SHAPE_LABEL[s.approach]} with the driver pushing to {fmt((s.gripTarget ?? 0.95) * 100, 0)} % of the grip{s.pushFrom && def ? <> over its last {disp.format(def.distance.value - s.pushFrom, 'm', 0)} (before that {fmt((test.gripTarget ?? 0.95) * 100, 0)} %)</> : ''}{s.drivenQuicker ? <span title="Round 13, O7: the full push passed here but lost time as driven (the driver slowing to stay on the line, or catching a slide); a little less push made the run quicker"> — quicker as driven</span> : ''}.</div>
             )}
             {s.impossible && <div className="small-text warn-text">No suspension change can make this pass: the tires can't give that much force. Lower the speed, enlarge the radius, or improve the tires.</div>}
             {s.findings.some((f) => f.check === 'steerLimit' && f.severity === 'fail') && <div className="small-text warn-text">Slowing down doesn't help: enlarge the radius, or allow more rack travel / a longer-reach steering arm (Corner view → Steering rack).</div>}

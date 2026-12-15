@@ -67,7 +67,8 @@ describe('over the limit: judged by what it costs', () => {
     expect(run.passed).toBe(true);
     const over = run.segments.flatMap((s) => s.findings).filter((f) => ['understeer', 'oversteer', 'wheelspin', 'lockup'].includes(f.check));
     for (const f of over) { expect(f.severity).toBe('warn'); expect(f.text).toMatch(/noted/); }
-    expect(run.segments.flatMap((s) => s.findings).some((f) => f.check === 'gripTarget')).toBe(false);
+    // (Round 13, O7: a segment eased because the run was quicker so as driven notes its lower push; none other.)
+    expect(run.segments.filter((s) => !s.drivenQuicker).flatMap((s) => s.findings).some((f) => f.check === 'gripTarget')).toBe(false);
     expect(run.time!).toBeLessThan(capped.time! - 0.3);
   }, 240000);
 });

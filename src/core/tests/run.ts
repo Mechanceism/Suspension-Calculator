@@ -82,6 +82,8 @@ export interface SegmentResult {
   lineLevel?: number;
   /** O5: failing for how it holds the line, gentler lines were tried here (how many) and didn't cure it: back on the test's line. */
   lineTried?: number;
+  /** Round 13, O7: taken slower than its ladder left it because the run was quicker so as driven. */
+  drivenQuicker?: boolean;
   time?: number;
   /** Brake fade modeled: rotor temperatures at the start and end of the segment, °C. */
   brakeTemp?: { start: AxleTemps; end: AxleTemps };
@@ -431,6 +433,8 @@ export function runTest(
 }
 /** O5: a run's planned time on the variant it picked, before its ladder (runTest drives the least curvature too past VARIANT_SLACK of it). */
 const variantPlanned = new WeakMap<TestRun, number>();
+/** Round 13, O7: the drives the driven-time pass may spend per test, the time a segment must lose to be tried (s), and the gain a change must make (s). */
+const O7_DRIVES = 12, O7_LOST = 0.1, O7_GAIN = 0.02;
 /** O5: driven over this share of its planned time, a picked variant is checked against the least curvature driven. */
 const VARIANT_SLACK = 1.04;
 
@@ -538,6 +542,8 @@ function runOnce(
     prior?: object; lineDone?: boolean;
     /** O5: the gentler lines tried that didn't cure it (how many: indices 1… in LINE_SHARES). */
     lineTried?: number;
+    /** O7: made slower by the driven-time pass (quicker as driven). */
+    o7?: boolean;
     /**
      * Round 12, N8: the stretch its way and push apply to, from `from` (m into it) to its end (absent / 0: all of it);
      * `at`: where the trouble began (m); `widened`: how often the stretch was made longer (it failed before it);
@@ -930,6 +936,62 @@ function runOnce(
           valid = i + 1;
         }
         if (valid < n && !run.ended) run = ride1(segments, { ...rideOpts, frameDt }); // the ladder's guard ran out mid-way
+        /**
+         * Round 13, O7: the ladder judges the driven time. The ladder above settles each segment by what passes, on its
+         * planned time; driven, a segment can pass and still lose time (the driver slowing to stay on the line, lifting,
+         * a caught slide — O6) or be held at its own set speeds (grip only) where a lower push at its grip is quicker.
+         * The ones losing most are tried a little slower where the speed first fell short of the plan (N8's stretch:
+         * the push 5 % lower from there; held at its set speeds, at its grip 15 % lower) and the run driven on from that
+         * segment's start (its exit speed carries into the ones after): kept if the run is quicker in all, as finished
+         * and with no segment failing that passed, else undone; a kept one is tried a step lower again.
+         */
+        if (ladder && opts.driverSpeed && !run.ended && run.times && valid >= n) {
+          const driven = (r: RideRun) => (r.times ?? []).reduce<number>((a, x) => a + (x ?? Infinity), 0);
+          const failing = (r: RideRun) => segments.map((_, k) => slower(k, r.findings[k] ?? []));
+          let budget = O7_DRIVES;
+          const tried = new Set<number>();
+          while (budget > 0) {
+            // The candidates, the most time to win first: lost as driven, or (held at its set speeds) its plan at grip quicker.
+            let pick = -1, most = O7_LOST;
+            for (let k = 0; k < n; k++) {
+              const sg = segments[k]!, t = tries[k]!, dt = run.times?.[k];
+              // (Not one that keeps its speed for a break or the driver hurt: that is found at the push, not eased — M4c3.)
+              if (tried.has(k) || !sg.plan || dt === undefined || slower(k, run.findings[k] ?? []) || holdingFor(rulesOf(k), run.findings[k] ?? []).length) continue;
+              const lost = t.capped ? Math.max(O7_LOST + 1e-6, dt - planDuration(sg.plan) + O7_LOST) : dt - planDuration(sg.plan);
+              if (lost > most) { most = lost; pick = k; }
+            }
+            if (pick < 0) break;
+            tried.add(pick);
+            const k = pick, sg = segments[k]!;
+            // Where the speed first fell short of the plan (0.5 m/s), as N8 eases off from a little before it.
+            const short = run.frames.find((f) => f.segment === k && f.speed < planAt(sg.plan!, f.s).v - 0.5);
+            for (let step = 0; step < 3 && budget > 0; step++) {
+              const t = tries[k]!, keep = { ...t, ...(t.tried ? { tried: [...t.tried] } : {}) };
+              const was = failing(run);
+              if (t.capped) { t.capped = false; t.shape = -1; t.target = Math.max(0.2, gripTarget * 0.85); t.from = 0; }
+              else {
+                const at = short ? Math.max(0, short.s) : 0;
+                t.from = Math.min(t.from ?? Infinity, stretchFrom(k, at));
+                if (!(t.from > 0)) t.from = 0;
+                t.target = Math.max(0.2, t.target * 0.95);
+              }
+              t.lowered = t.target < gripTarget - 1e-9;
+              const before = segments;
+              segments = build();
+              const from = Math.min(k, ...segments.map((g, j) => (planKey(j, g) !== planKey(j, before[j]!) ? j : n)));
+              if (from >= n) { tries[k] = keep; segments = before; break; }
+              budget--;
+              const cp = from > 0 ? run.checkpoints?.[from] : undefined;
+              // (Stopped at the first segment that fails and passed before: it isn't kept anyway.)
+              const part = ride1(segments, { ...rideOpts, frameDt, ...(cp ? { resume: cp } : {}), stopWhen: (j: number, fs: Finding[]) => slower(j, fs) && !was[j] });
+              const next = cp ? joinRide(run, part, from) : part;
+              const now = failing(next);
+              if (!next.ended && now.every((f, j) => !f || was[j]) && driven(next) < driven(run) - O7_GAIN) { run = next; t.o7 = true; continue; }
+              tries[k] = keep; segments = before;
+              break;
+            }
+          }
+        }
         planRide = run;
       }
     }
@@ -1045,6 +1107,7 @@ function runOnce(
       const sg = segments[i]!, t = tryOf(i);
       sr.plan = sg.plan; sr.approach = t.shape; sr.gripTarget = t.target;
       if (tries[i]?.capped) sr.capped = true;
+      if (tries[i]?.o7) sr.drivenQuicker = true;
       if (lineBase) { sr.lineVariant = variant; if (tries[i]?.lineLevel && !sr.notReached) sr.lineLevel = tries[i]!.lineLevel; /* (one not reached: a gentler line still on trial) */ if (tries[i]?.lineTried && sr.severity === 'fail') sr.lineTried = tries[i]!.lineTried; }
       // N8: the way and push apply from partway in (when they aren't the plan's own at the full push).
       const from = tries[i]?.from ?? 0;

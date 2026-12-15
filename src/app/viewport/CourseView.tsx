@@ -23,6 +23,9 @@ import { usePlayback, shownHeave, shownPitch, truePoseOf } from '../panels/Playb
 import { worldPlacement } from './worldPose';
 import { TrailerOnCourse } from './TrailerView';
 import { Line } from './primitives';
+import { plannedLine } from '../../core/tests/line';
+import { carWidthOf } from '../../core/tests/rideWorld';
+import { buildVehicleProblem } from '../optimizer';
 import { between, ease, lastCamera, placeFor, recallView, rememberView, sweepStep, viewHeight } from './cameraMemory';
 import { VIEWS } from './Viewport';
 import type { ViewName } from '../store';
@@ -66,6 +69,8 @@ interface TestViewState {
    * current design's), another car by its label, or `between` (the middle of them all, the camera drawn back to see them).
    */
   focus: string;
+  /** Round 13, O3: the planned line drawn on the road. */
+  showLine: boolean;
 }
 const load = (): Partial<TestViewState> => {
   try {
@@ -75,7 +80,7 @@ const load = (): Partial<TestViewState> => {
     return { ...((s.camera as string) === 'overhead' ? { ...s, camera: 'chase' as const } : s), lockTo: lock };
   } catch { return {}; }
 };
-export const useTestView = create<TestViewState>(() => ({ mode: 'static', camera: 'chase', follow: 'vehicle', lockTo: 'frame', widthFactor: 1.5, projection: 'perspective', focus: 'current', ...load() }));
+export const useTestView = create<TestViewState>(() => ({ mode: 'static', camera: 'chase', follow: 'vehicle', lockTo: 'frame', widthFactor: 1.5, projection: 'perspective', focus: 'current', showLine: true, ...load() }));
 export function setTestView(patch: Partial<TestViewState>) {
   useTestView.setState(patch);
   try { localStorage.setItem('susp.testView', JSON.stringify(useTestView.getState())); } catch { /* private mode */ }
@@ -721,6 +726,29 @@ export function CourseViewport({ model, test, ghosts = [], active = true, mainLa
     return (seg: number) => (widths[seg] ?? dims.width * tv.widthFactor) / 2;
   }, [test, dims.width, tv.widthFactor]);
   const frames = useMemo(() => (pbTest === test?.id ? pbFrames : []), [pbTest, pbFrames, test?.id]);
+  // Round 13, O3: the planned line (least curvature within the track less the car's width) for the car as a run measures it.
+  const carWidth = useMemo(() => {
+    try { return carWidthOf(buildVehicleProblem(useApp.getState()).problem) ?? dims.width; } catch { return dims.width; }
+  }, [dims.width]);
+  const planned = useMemo(() => {
+    if (!tv.showLine || !segs.length || !points.length) return [];
+    const line = plannedLine(segs, { carWidth });
+    const out: [number, number, number][] = [];
+    let j = 0;
+    for (let i = 0; i < line.n.length; i++) {
+      const d = line.total[i]!;
+      while (j + 1 < points.length - 1 && points[j + 1]!.total <= d) j++;
+      const a = points[j]!, b = points[Math.min(points.length - 1, j + 1)]!;
+      const u = b.total > a.total ? Math.min(1, Math.max(0, (d - a.total) / (b.total - a.total))) : 0;
+      const L = (p: number, q: number) => p + (q - p) * u;
+      // Placed on the road as its surface is drawn (across at the line's offset, the bank and the road's bumps under it).
+      const lat = line.n[i]!, bank = L(a.bank, b.bank);
+      const at = { ...a, x: L(a.x, b.x), y: L(a.y, b.y), z: L(a.z, b.z), heading: L(a.heading, b.heading), bank, s: L(a.s, b.s), total: d };
+      const v = toScene(at.x - lat * Math.sin(at.heading), at.y + lat * Math.cos(at.heading), at.z - lat * Math.sin(bank));
+      out.push([v.x, v.y + courseRoadHeight(segs, at, lat) + 30, v.z]);
+    }
+    return out;
+  }, [tv.showLine, segs, points, carWidth]);
   // The pose now (playback time), shared by the car and the camera; at the start before Play.
   // No test chosen (no course): the car stands at the origin, so the cameras still have it to go round.
   const drawnHeave = useRef<Drawn | undefined>(undefined);
@@ -877,6 +905,7 @@ export function CourseViewport({ model, test, ghosts = [], active = true, mainLa
         <directionalLight position={[20000, 40000, 10000]} intensity={1.1} />
         {points.length > 1 && <Road points={points} segs={segs} halfWidth={halfWidth} />}
         {pathLine.length > 1 && <Line points={pathLine} color="#8a93a3" lineWidth={1.5} dashed dashSize={1500} gapSize={1000} />}
+        {planned.length > 1 && <Line points={planned} color="#c77dff" lineWidth={2} />}
         {driven.map((p, i) => <Line key={i} points={p.pts} color={SEV[p.sev] ?? '#ffffff'} lineWidth={2.5} />)}
         <CarOnCourse model={model} poseNow={poseNow} drawn={drawnHeave} pickPart={pickPart} />
         {/* Towing (round 11, M3f): the trailer from the run's world frames. */}
@@ -942,6 +971,8 @@ export function CourseViewport({ model, test, ghosts = [], active = true, mainLa
           <option value={1.5}>150 % of the car</option>
           <option value={2}>200 % of the car</option>
         </select>
+        <button className={`chip${tv.showLine ? ' on' : ''}`} onClick={() => setTestView({ showLine: !tv.showLine })}
+          title="The planned line (violet): the least curvature within the track less the car's width and a 0.2 m margin — outside, apex, outside">Line</button>
         </div>
       </div>
       {/* The Vehicle view's quick views, round the car followed (free: round its pivot on the track). */}

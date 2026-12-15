@@ -54,7 +54,7 @@ describe('powertrain', () => {
     const segs: SegmentSpec[] = [{ distance: 5000, v0: 0, v1: 20, path: 'straight', radius: 0, grade: 0, bank: 0 }];
     const pt: Powertrain = { kind: 'electric', peakTorque: 200, peakPower: 60, maxRpm: 20000, ratio: 8, efficiency: 1 };
     const drive = (v: number) => wheelDrive(pt, v, 0.3).force;
-    const free = planSpeeds(segs, { ...car, drive, dragArea: 0.4 }, [0.95], [], { gripOnly: { topSpeed: 20 } });
+    const free = planSpeeds(segs, { ...car, drive, dragArea: 0.4 }, [0.95], [], { gripOnly: {} });
     const top = topSpeed(pt, 0.3, 0.4, 0.01 * 1000 * G);
     const vmax = Math.max(...free.plans[0]!.v);
     expect(vmax).toBeGreaterThan(20 + 5); // the 20 m/s top speed doesn't cap it…
@@ -62,7 +62,7 @@ describe('powertrain', () => {
     expect(vmax).toBeGreaterThan(top.v - 1.5);
     // Slower off the line than the tires alone allow (rear-drive traction ≈ 0.4 g here; the motor ≈ 0.54 g at
     // first, then less as the power runs out): never faster than without the powertrain.
-    const tires = planSpeeds(segs, { ...car, dragArea: 0.4 }, [0.95], [], { gripOnly: { topSpeed: vmax } });
+    const tires = planSpeeds(segs, { ...car, dragArea: 0.4 }, [0.95], [], { gripOnly: {} });
     for (let k = 0; k < tires.plans[0]!.v.length; k++) expect(free.plans[0]!.v[k]!).toBeLessThanOrEqual(tires.plans[0]!.v[k]! + 1e-6);
   });
 

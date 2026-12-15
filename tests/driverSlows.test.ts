@@ -37,10 +37,12 @@ describe('what the driver slows down for (round 11)', () => {
     expect(slowsFor({ ...c, airborne: { ...c.airborne, slows: false } }, 'airborne')).toBe(false);
   });
 
-  it('the Rally stage at full push breaks parts in segments 8–10: the driver keeps that speed and every break is reported', () => {
+  it('the Rally stage at full push breaks parts in segments 8 and 10: the driver keeps that speed and every break is reported', () => {
     const r = rally();
     const segs = r.segments.map((s) => broke(s.findings).length);
-    for (const i of [7, 8, 9]) {
+    // (Segments 8–10 until round 13, O5b: with no top speed in grip only the straight between them, segment 9, ends at
+    // its own set speeds and nothing breaks there.)
+    for (const i of [7, 9]) {
       expect(segs[i]).toBeGreaterThan(0);
       const s = r.segments[i]!;
       expect(s.gripTarget).toBeCloseTo(0.95, 9);
@@ -52,7 +54,8 @@ describe('what the driver slows down for (round 11)', () => {
     // Ticked to slow down for breaks too, the driver slows those segments and nothing breaks (as before).
     const slows = rally((c) => ({ ...c, partOverload: { ...c.partOverload!, slows: true } }));
     expect(slows.segments.flatMap((s) => broke(s.findings))).toEqual([]);
-    expect(slows.segments[7]!.gripTarget!).toBeLessThan(0.9);
+    // Segment 8 taken slower (a lower push, or since O5b its own set speeds).
+    expect(Math.max(...slows.segments[7]!.plan!.v)).toBeLessThan(Math.max(...r.segments[7]!.plan!.v) - 0.5);
     expect(slows.segments.every((s) => !/kept the speed/.test(s.findings.find((f) => f.check === 'gripTarget')?.text ?? ''))).toBe(true);
   }, 240000);
 

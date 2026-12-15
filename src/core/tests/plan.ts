@@ -86,10 +86,12 @@ export type PlanShape = 'plan' | 'brakeIn' | 'coastIn' | 'hold' | 'accelIn';
 export interface PlanOptions {
   /**
    * Grip only (round 4, F6): the segments' set speeds aren't caps — the turns, braking and accelerating are
-   * limited by the grip alone, the straights by `topSpeed` (m/s; until a powertrain limits them). The test
-   * still starts at its first segment's start speed and ends at most at its last segment's end speed.
+   * limited by the grip alone, the straights by the powertrain, the drag and the rolling resistance; without a
+   * powertrain by the grip and the drag alone (round 13, O5b: the top speed that stood in for it is gone — it held
+   * back optimizing). The test still starts at its first segment's start speed and ends at most at its last
+   * segment's end speed.
    */
-  gripOnly?: { topSpeed: number; /** Segments the ladder drives at their own set speeds after all (round 4, F11). */ capped?: boolean[] };
+  gripOnly?: { /** Segments the ladder drives at their own set speeds after all (round 4, F11). */ capped?: boolean[] };
   /**
    * Per segment (round 5): keep the wheels down over a crest (the pass rules want at least 3 on the ground): the plan
    * slows so the tires keep 30 % of their load — over a transition by its own curvature, at an abrupt crest by the
@@ -215,9 +217,9 @@ export function planSpeeds(segments: SegmentSpec[], car: PlanCar, target: number
   // the full push, the ladder tried "hold the speed" — 0 km/h — and the driver crawled 100 s at its 0.5 m/s
   // minimum, which passed every check). The ladder skips a way that plans the same speeds, so it goes on to push less.
   const shape = segments.map((sg, i) => (sg.v0 < LAUNCH_SPEED ? 'plan' : shapeIn[i] ?? 'plan')) as PlanShape[];
-  // Grip only: with a powertrain nothing caps the straights (it, the drag and the rolling resistance limit
-  // them); without one, the top speed stands in for it.
-  const free = opts.gripOnly ? { topSpeed: car.drive ? Infinity : opts.gripOnly.topSpeed } : undefined;
+  // Grip only: nothing caps the straights (the powertrain, the drag and the rolling resistance limit them; without
+  // a powertrain the tires' push and the drag — O5b).
+  const free = !!opts.gripOnly;
   const dragA = Math.max(0, car.dragArea ?? 0), mass = Math.max(car.mass, 1e-6);
   const last = segments.length - 1;
   // The grid: each segment from 0 to its distance in ≈ 1 m steps (shared boundary points).
@@ -248,10 +250,10 @@ export function planSpeeds(segments: SegmentSpec[], car: PlanCar, target: number
       const ln = onLine ? opts.line!(i, s) : null;
       const kHere = ln ? ln.k : kappaOf(sg);
       const vLat = ln ? latAtK(tHere, kHere) : zone ? vLatIn : vLatOut;
-      // Grip only: no set speeds but the top speed — and the test's end speed (e.g. a stop box) at its end.
+      // Grip only: no set speeds — but the test's end speed (e.g. a stop box) at its end.
       const capped = !free || !!opts.gripOnly?.capped?.[i];
       const vSet = !capped
-        ? (i === last && k === n ? Math.min(free!.topSpeed, sg.v1) : free!.topSpeed)
+        ? (i === last && k === n ? sg.v1 : Infinity)
         : Math.sqrt(Math.max(0, sg.v0 * sg.v0 + ((sg.v1 * sg.v1 - sg.v0 * sg.v0) * k) / n));
       // Keeping the wheels down over a transition's crest (round 5).
       const vCrest = opts.wheelsDown?.[i] ? crestSpeed(vertCurvature(sg), gradeAlong(sg, s)) : Infinity;

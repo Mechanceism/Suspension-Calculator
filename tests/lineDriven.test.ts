@@ -108,8 +108,8 @@ describe('the test option (format 65)', () => {
     expect(d.tests[0]!.centerLine).toBeUndefined();
     const kept = { ...d, tests: [{ ...d.tests[0]!, centerLine: true }] };
     const back = JSON.parse(JSON.stringify(serializeProject(kept as never, 'x')));
-    expect(FORMAT_VERSION).toBe(65);
-    expect(back.formatVersion).toBe(65);
+    expect(FORMAT_VERSION).toBeGreaterThanOrEqual(65);
+    expect(back.formatVersion).toBe(FORMAT_VERSION);
     expect(importProject(back).design.tests[0]!.centerLine).toBe(true);
   });
 });

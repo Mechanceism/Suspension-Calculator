@@ -17,7 +17,7 @@ import { segmentLongG, segmentLatG, segmentDuration, type PathKind } from '../..
 import { LINE_VARIANTS, LINE_SHARES, type TestRun, type StateResult, type PlaybackFrame } from '../../core/tests/run';
 import { CHECK_IDS, CHECK_META, PROFILES, cloneProfile, effectiveChecks, rulesSummary, slowsFor, type CheckProfile, type CheckId, type Severity, type BuiltinProfile, type Finding } from '../../core/tests/checks';
 import { useApp, BRAKE_MORE_META, type Field, type AppState } from '../store';
-import { SEGMENT_PRESETS, TEST_PRESETS, newSegment, newTestId, planOption, plannedSpeeds, usesLine, driverSpeedOf, topSpeedOf, segmentSpec, SLOW_BACK_DEFAULT, SLOW_BACK_MAX, transitionGrades, isOff, OFF, styleOf, courseOf, STYLE_LABEL, type TestDesign, type TestSegment } from '../tests';
+import { SEGMENT_PRESETS, TEST_PRESETS, newSegment, newTestId, planOption, plannedSpeeds, usesLine, driverSpeedOf, segmentSpec, SLOW_BACK_DEFAULT, SLOW_BACK_MAX, transitionGrades, isOff, OFF, styleOf, courseOf, STYLE_LABEL, type TestDesign, type TestSegment } from '../tests';
 import { buildVehicleProblem, runTestJob, isCancelled } from '../optimizer';
 import { POOL_SIZE, runLimited } from '../workerPool';
 import { useTireChoice, TIRE_CATALOG, rankTires, applyTire, currentTire, type TireAxleChoice } from '../tireChoice';
@@ -865,13 +865,9 @@ export function TestsSidebar() {
                 </tr>
               )}
               {test.speedMode === 'grip' && ptKind === 'none' && (
-                <tr title="Grip only: the most the car goes on the straights, until a powertrain limits it (blank: the test's highest set speed)">
+                <tr title="Without a powertrain, Grip only has no top-speed cap: the car's power is as if unlimited">
                   <td>Top speed</td>
-                  <td>
-                    <ValueInput field={test.topSpeed ?? OFF} unit="m/s" width={64}
-                      onCommit={(t) => updateTest(test.id, (x) => ({ ...x, topSpeed: t.trim() === '' ? undefined : parse(t, 'speed', x.topSpeed ?? OFF) }))} />
-                    {!test.topSpeed && <span className="muted small-text"> blank: {disp.format(topSpeedOf(test), 'm/s', 0)} (the highest set speed)</span>}
-                  </td>
+                  <td className="small-text muted">No cap: without a powertrain the tires' grip alone (and the aero drag) limit the straights, as if its power were unlimited. Set one in Vehicle → Inputs → Powertrain for real straight-line speeds.</td>
                 </tr>
               )}
               {plannedSpeeds(test) ? (

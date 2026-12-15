@@ -94,11 +94,10 @@ export interface TestDesign {
    * accelerates out) and tries other ways (then lower targets) before a segment fails; scored on time.
    * **hold** — the set speeds are held exactly (as before; `onFail` applies). Missing = hold (files from before).
    * **grip** — grip only (round 4): planned like *max* but the set speeds aren't caps; the turns, braking and
-   * accelerating are limited by the grip alone, the straights by `topSpeed` (until a powertrain limits them).
+   * accelerating are limited by the grip alone, the straights by the powertrain and the drag (without one by the
+   * grip and the drag: round 13, O5b removed the top speed that stood in for it, format 66).
    */
   speedMode?: 'max' | 'hold' | 'grip';
-  /** Grip only: the top speed on the straights (m/s); none = the test's highest set speed. */
-  topSpeed?: Field;
   /** Speeds as maximums: the share of the tires' grip the driver plans to (0–1, default 0.95). */
   gripTarget?: number;
   /**
@@ -160,21 +159,16 @@ export const usesLine = (t: Pick<TestDesign, 'speedMode' | 'centerLine'>) => pla
  */
 export const driverSpeedOf = (t: Pick<TestDesign, 'speedMode' | 'driverSpeed' | 'ride' | 'handling'>) =>
   t.ride !== false && t.handling !== false && (plannedSpeeds(t) || !!t.driverSpeed);
-/** Grip only: the straights' top speed (m/s) — the test's own, else its highest set speed. */
-export function topSpeedOf(t: Pick<TestDesign, 'topSpeed' | 'segments'>): number {
-  if (t.topSpeed && Number.isFinite(t.topSpeed.value) && t.topSpeed.value > 0) return t.topSpeed.value;
-  return Math.max(1, ...t.segments.map((s) => Math.max(s.speedStart.value, s.speedEnd.value)));
-}
 /** Round 12, N7: segments back the driver may slow down for a later one, by default (and the most offered). */
 export const SLOW_BACK_DEFAULT = 2;
 export const SLOW_BACK_MAX = 5;
 /** The run options a test's speed mode adds (`ladder: false` for optimizers: plan once, no retries). */
-export const planOption = (t: Pick<TestDesign, 'speedMode' | 'gripTarget'> & Partial<Pick<TestDesign, 'topSpeed' | 'segments' | 'slowBack' | 'centerLine'>>, ladder = true) =>
+export const planOption = (t: Pick<TestDesign, 'speedMode' | 'gripTarget'> & Partial<Pick<TestDesign, 'segments' | 'slowBack' | 'centerLine'>>, ladder = true) =>
   (plannedSpeeds(t) ? { plan: {
     gripTarget: t.gripTarget ?? 0.95, back: t.slowBack ?? SLOW_BACK_DEFAULT, ...(ladder ? {} : { ladder: false }),
     // Round 13, O4: planned and driven on the planned line (unless the test keeps to the road's center).
     ...(t.centerLine ? {} : { line: true }),
-    ...(t.speedMode === 'grip' && t.segments ? { gripOnly: { topSpeed: topSpeedOf({ topSpeed: t.topSpeed, segments: t.segments }) } } : {}),
+    ...(t.speedMode === 'grip' ? { gripOnly: true } : {}),
   } } : {});
 
 const f = (value: number, q: Quantity): Field => ({ text: formatValue(value, q), value });

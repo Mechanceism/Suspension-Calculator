@@ -464,6 +464,8 @@ export function runTest(
     backFor?: number; backFrom?: number; backLowerings?: number; backDone?: boolean; backTried?: number; backFailed?: boolean;
     /** It passes now, with a segment before it slowed: tried again back up toward the full push (once). */
     backReopened?: boolean;
+    /** Round 13, O2b: the second pass of slowing the segments before it — it starts its own ladder over each time. */
+    backReset?: boolean;
     /**
      * Round 12, N8: the stretch its way and push apply to, from `from` (m into it) to its end (absent / 0: all of it);
      * `at`: where the trouble began (m); `widened`: how often the stretch was made longer (it failed before it);
@@ -500,6 +502,8 @@ export function runTest(
         const target = Math.min(gripTarget, Math.max(0.2, s0.target));
         return { shape: s0.shape === 'plan' ? -1 : Math.max(-1, PLAN_SHAPES.indexOf(s0.shape)), target, ...(target < gripTarget - 1e-9 ? { lowered: true } : {}), ...(s0.capped ? { capped: true, capTried: true } : {}), ...(s0.from && s0.from > 0 ? { from: s0.from } : {}) };
       });
+      // Round 13, O2b: where each segment's ladder started (a segment the one before it is slowed for starts over from here).
+      const initial = tries.map((t) => ({ ...t, ...(t.tried ? { tried: [...t.tried] } : {}) }));
       const planned = () => planSpeeds(base, car, base.map((_, i) => tryOf(i).target), base.map((_, i) => tryOf(i).shape),
         { ...(opts.plan?.gripOnly ? { gripOnly: { ...opts.plan.gripOnly, capped: tries.map((t) => !!t?.capped) } } : {}), wheelsDown,
           from: tries.map((t) => t?.from ?? 0), base: gripTarget });
@@ -674,14 +678,47 @@ export function runTest(
           t.shape = -1; t.lowered = true;
           t.backLowerings = (t.backLowerings ?? 0) + 1;
           tf.backTried = Math.max(tf.backTried ?? 0, f - j);
+          if (tf.backReset) {
+            // Round 13, O2b, the second pass: f starts its own ladder over from where it began each time (its push lowered
+            // with the car coming in out of shape can be what makes it fail: planned slowly, the driver brakes hard as the
+            // car comes in sliding — the FSAE car on Autocross (complex) with a wider track kept a gate at 61 % while the
+            // one before it was slowed, and spun). What it was slowed for a later segment (its own back… fields) is kept.
+            tries[f] = {
+              ...initial[f]!, ...(initial[f]!.tried ? { tried: [...initial[f]!.tried!] } : {}),
+              backTried: tf.backTried, backReset: true,
+              ...(tf.backFor !== undefined ? { backFor: tf.backFor, backFrom: tf.backFrom, backLowerings: tf.backLowerings, backDone: tf.backDone, fromBack: tf.fromBack } : {}),
+              ...(tf.backReopened ? { backReopened: true } : {}),
+            };
+            return j;
+          }
           // f may go back up toward the full push once it passes (its own ladder had settled it with the car coming in out of shape).
           tf.done = false; tf.ups = 0; tf.passAt = undefined; tf.failAt = gripTarget; tf.same = 0;
           return j;
         }
         return -1;
       };
-      /** Slowing down before f didn't help either: the segments before it back as they were (no slower than does any good). */
+      /**
+       * Slowing down before f didn't help either: the segments before it back as they were (no slower than does any good).
+       * Round 13, O2b: the first time, once more with f starting its own ladder over each time the one before it is slowed
+       * (`backReset`), from f as it began; only then given up.
+       */
       const giveUpBack = (f: number): boolean => {
+        const tf0 = tries[f]!;
+        if (!tf0.backReset) {
+          let reset = false;
+          for (let j = f - 1; j >= Math.max(0, f - backLimit); j--) {
+            const t = tries[j]!;
+            if (t.backFor !== f || t.backFrom === undefined) continue;
+            t.target = t.backFrom; t.lowered = t.target < gripTarget - 1e-9; t.shape = -1; t.from = t.fromBack;
+            t.failAt = undefined; t.passAt = undefined; t.ups = 0; t.backFor = undefined; t.backFrom = undefined; t.backLowerings = 0; t.backDone = false;
+            reset = true;
+          }
+          if (reset) {
+            tries[f] = { ...initial[f]!, ...(initial[f]!.tried ? { tried: [...initial[f]!.tried!] } : {}), backReset: true,
+              ...(tf0.backFor !== undefined ? { backFor: tf0.backFor, backFrom: tf0.backFrom, backLowerings: tf0.backLowerings, backDone: tf0.backDone, fromBack: tf0.fromBack } : {}) };
+            return true;
+          }
+        }
         let changed = false;
         for (let j = f - 1; j >= Math.max(0, f - backLimit); j--) {
           const t = tries[j]!;

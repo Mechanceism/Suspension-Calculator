@@ -56,7 +56,7 @@ describe('the driver eases off over a stretch of a segment, not all of it (N8)',
     const { problem: p } = buildVehicleProblem(d);
     const geoms = Object.fromEntries(Object.entries(p.designs).map(([k, x]) => [k, x!.geometry]));
     const t = { ...(d.tests[0]! as TestDesign), centerLine: true }; // (The case as found, on the road's center: round 13, O4's planned line drives it otherwise.)
-    const r = runTest(p, geoms as never, t.segments.map((s) => segmentSpec(s, t)), { onFail: 'report', speedLimits: true, ride: true, handling: true, driverSpeed: driverSpeedOf(t), ...planOption(t) });
+    const r = runTest(p, geoms as never, t.segments.map((s) => segmentSpec(s, t)), { onFail: 'report', speedLimits: true, ride: true, handling: true, driverSpeed: driverSpeedOf(t), ...planOption(t), catchSlides: false }); // (O6: the driver as the case was found, before it caught slides)
     expect(r.passed).toBe(true);
     expect(r.ended).toBeUndefined();
     expect(r.time!).toBeLessThan(14); // (14.83 s before N8)

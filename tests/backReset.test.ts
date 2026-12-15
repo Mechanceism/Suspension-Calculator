@@ -20,7 +20,7 @@ describe('slowing down before a failing segment, a second pass (O2b)', () => {
     expect(t.course).toMatchObject({ on: true, kind: 'sccaAutocross' });
     const { problem: p } = buildVehicleProblem(d);
     const geoms = Object.fromEntries(Object.entries(p.designs).map(([k, x]) => [k, x!.geometry]));
-    const r = runTest(p, geoms as never, t.segments.map((s) => segmentSpec(s, t)), { onFail: 'report', speedLimits: true, ride: true, handling: true, driverSpeed: driverSpeedOf(t), ...planOption(t) });
+    const r = runTest(p, geoms as never, t.segments.map((s) => segmentSpec(s, t)), { onFail: 'report', speedLimits: true, ride: true, handling: true, driverSpeed: driverSpeedOf(t), ...planOption(t), catchSlides: false }); // (O6: the driver as the case was found, before it caught slides)
     // Before O2b: spun in segment 12 at 18.3 s (did not finish), every segment left at 95 %.
     expect(r.segments.flatMap((s) => s.findings).some((f) => f.check === 'offCourse')).toBe(false);
     expect(r.passed).toBe(true);

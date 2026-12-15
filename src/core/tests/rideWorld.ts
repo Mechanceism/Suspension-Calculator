@@ -147,7 +147,7 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
   const rh0 = { front: -asm.groundY, rear: -asm.groundY };
   const dragAt = (u: number) => (p.aero && u > 0 ? aeroForces({ model: p.aero.model, rho: p.aero.rho, speed: u }, rh0, rh0).drag : 0);
   const pulled = mass + (car.trailer?.mass ?? 0);
-  const driver = worldDriver(car, p, asm, map, segments, { ...o.driver, exact: !drv, resist: (u) => dragAt(u) + crr * pulled * G, ...(o.line ? { line: o.line } : {}) });
+  const driver = worldDriver(car, p, asm, map, segments, { ...o.driver, exact: !drv, resist: (u) => dragAt(u) + crr * pulled * G, ...(o.line ? { line: o.line } : {}), ...(o.catchSlides === false ? { catchSlides: false } : {}) });
   const ptForce = powertrainForce(p, asm);
   const L = Math.max(p.wheelbase, 1) / 1000;
   const kickback = kickbackOf(p, asm);
@@ -260,7 +260,8 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
     let gone: { why: RideEnd['why']; text: string } | null = null;
     let crawl = 0, nextCheck = t0, tEnd = T, segEnd = false;
     let lifted = 0, slowed = 0, held = 0, vMin = Infinity, kickSeg = 0, kickT = 0, uNow = 0;
-    const tech = { hbPulls: 0, hbTime: 0, lfb: 0, ll: 0 };
+    const tech = { hbPulls: 0, hbTime: 0, lfb: 0, ll: 0, slides: 0, slideTime: 0 };
+    let slidePrev = false;
     let techPrev: DriverNote['tech'] = null;
     for (let n = 1; n <= maxSteps && !segEnd; n++) {
       const tt = n * h;
@@ -310,6 +311,9 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
       if (note.tech === 'hb') { if (techPrev !== 'hb') tech.hbPulls++; tech.hbTime += h; }
       if (note.tech === 'lfb') tech.lfb += h;
       if (note.tech === 'll') tech.ll += h;
+      // O6: the slides the driver caught (each one, and how long the pedals were held for them).
+      if (note.slide) { if (!slidePrev) tech.slides++; tech.slideTime += h; }
+      slidePrev = !!note.slide;
       techPrev = note.tech;
       vMin = Math.min(vMin, uNow);
       // (Only when the driver wants to go faster: not braking to a stop, not coasting, not the line-lock. The speed asked 2 m

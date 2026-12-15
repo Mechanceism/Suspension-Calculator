@@ -96,6 +96,8 @@ export interface SegmentResult {
 export interface TestRunOptions {
   /** Round 13, O2: in an optimize run, the car's width as the run started (m): the Off the line lane is a share of it (RideOptions). */
   laneCarWidth?: number;
+  /** Round 13, O6: false — the driver doesn't catch slides (RideOptions; the tests that reproduce cases found before it). */
+  catchSlides?: boolean;
   /** What to do when a segment fails. */
   onFail: 'report' | 'lift';
   /** Search the speed limit of failing segments (always on for 'lift'). */
@@ -507,7 +509,7 @@ function runOnce(
     lineBase = { carWidth, ...(opts.laneCarWidth ? { laneCar: opts.laneCarWidth } : {}) };
     line = plannedLine(segments, lineBase);
   }
-  const rideOpts: RideOptions = { handling: !!opts.handling, driverSpeed: !!opts.handling && !!opts.driverSpeed, ...(opts.onFrame ? { onFrame: opts.onFrame } : {}), ...(opts.laneCarWidth ? { laneCarWidth: opts.laneCarWidth } : {}), ...(line ? { line } : {}) };
+  const rideOpts: RideOptions = { handling: !!opts.handling, driverSpeed: !!opts.handling && !!opts.driverSpeed, ...(opts.onFrame ? { onFrame: opts.onFrame } : {}), ...(opts.laneCarWidth ? { laneCarWidth: opts.laneCarWidth } : {}), ...(line ? { line } : {}), ...(opts.catchSlides === false ? { catchSlides: false } : {}) };
   const ride1 = (segs: TestSegmentSpec[], o: RideOptions): RideRun => rideWorld(p, asm, segs, o);
   let planRide: RideRun | null = null;
   /**
@@ -551,7 +553,9 @@ function runOnce(
   };
   // Steady states of a planned segment, kept while its plan is the same (the ladder and the results share them).
   const steadyCache = new Map<string, StateResult[]>();
-  const planKey = (i: number, sg: TestSegmentSpec) => `${i}|${sg.plan ? sg.plan.v.map((x) => x.toFixed(2)).join(',') : `${sg.v0},${sg.v1}`}`;
+  // (O6: on the line its curvature too — a gentler line or another variant with the same speeds is driven again, and
+  // its steady states are the line's: they corner at v² κ.)
+  const planKey = (i: number, sg: TestSegmentSpec) => `${i}|${sg.plan ? sg.plan.v.map((x) => x.toFixed(2)).join(',') : `${sg.v0},${sg.v1}`}${sg.plan?.k ? `|${sg.plan.k.map((x) => x.toFixed(4)).join(',')}` : ''}`;
   const steadyOf = (i: number, sg: TestSegmentSpec) => {
     const key = planKey(i, sg);
     let rs = steadyCache.get(key);
@@ -827,20 +831,20 @@ function runOnce(
       };
       /**
        * O5: segment k fails after everything else (its own ladder, slowing the segments before it): failing for how the
-       * car holds the line (off it, off course, spinning, sliding, at full lock), its ladder starts over on a line nearer
-       * the road's middle here (more of the room left for the driver's error, a little slower planned). A gentler line
-       * is kept only if it cures it: failing on every one, the segment goes back to how it ended on the test's line.
-       * Last, not first: tried first (benchmark +8.5 s), or before the segments before it are slowed (+3.7 s), it cost
-       * more than it saved — a lower push, or slowing down before, is the usual cure.
+       * car holds the line (off it, off course, spinning, sliding, at full lock), it is driven as its ladder left it on a
+       * line nearer the road's middle here (more of the room left for the driver's error, a little slower planned), then
+       * nearer still. A gentler line is kept only if it cures it: failing on every one, the segment goes back to the
+       * test's line. Last, not first: tried first (benchmark +8.5 s), or before the segments before it are slowed
+       * (+3.7 s), it cost more than it saved — a lower push, or slowing down before, is the usual cure. (O6: each step
+       * once restarted the segment's whole ladder — a turn narrower than the car ran the ladder out of steps mid-way.)
        */
       const gentlerLine = (k: number, fs: Finding[]): boolean => {
         const t = tries[k]!;
         if (!lineBase || t.lineDone) return false;
         if ((t.lineLevel ?? 0) < LINE_SHARES.length - 1 && fs.some((f) => f.severity === 'fail' && LINE_HELPS.has(f.check))) {
           const { prior, ...end } = t;
-          tries[k] = { ...initial[k]!, ...(initial[k]!.tried ? { tried: [...initial[k]!.tried!] } : {}), lineLevel: (t.lineLevel ?? 0) + 1,
-            prior: prior ?? { ...end, ...(end.tried ? { tried: [...end.tried] } : {}) },
-            ...(t.backFor !== undefined ? { backFor: t.backFor, backFrom: t.backFrom, backLowerings: t.backLowerings, backDone: t.backDone, fromBack: t.fromBack } : {}) };
+          tries[k] = { ...end, ...(end.tried ? { tried: [...end.tried] } : {}), done: true, backFailed: true, lineLevel: (t.lineLevel ?? 0) + 1,
+            prior: prior ?? { ...end, ...(end.tried ? { tried: [...end.tried] } : {}) } };
           return true;
         }
         t.lineDone = true;
@@ -1041,7 +1045,7 @@ function runOnce(
       const sg = segments[i]!, t = tryOf(i);
       sr.plan = sg.plan; sr.approach = t.shape; sr.gripTarget = t.target;
       if (tries[i]?.capped) sr.capped = true;
-      if (lineBase) { sr.lineVariant = variant; if (tries[i]?.lineLevel && !sr.notReached) sr.lineLevel = tries[i]!.lineLevel; /* (one not reached: a gentler line still on trial) */ if (tries[i]?.lineTried) sr.lineTried = tries[i]!.lineTried; }
+      if (lineBase) { sr.lineVariant = variant; if (tries[i]?.lineLevel && !sr.notReached) sr.lineLevel = tries[i]!.lineLevel; /* (one not reached: a gentler line still on trial) */ if (tries[i]?.lineTried && sr.severity === 'fail') sr.lineTried = tries[i]!.lineTried; }
       // N8: the way and push apply from partway in (when they aren't the plan's own at the full push).
       const from = tries[i]?.from ?? 0;
       const eased = t.target < gripTarget - 1e-9 || t.shape !== 'plan';

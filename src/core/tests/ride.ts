@@ -71,6 +71,8 @@ export interface RideOptions {
   laneCarWidth?: number;
   /** Round 13, O4: the planned line the driver steers along (line.ts); absent: the road's center. */
   line?: PlannedLine;
+  /** Round 13, O6: false — the driver doesn't catch slides (as before round 13: the tests that reproduce cases found then). */
+  catchSlides?: boolean;
 }
 
 /** The car's whole state at the start of a segment (opaque), to resume a ride from there. */
@@ -514,8 +516,10 @@ export function speedNote(sg: TestSegmentSpec, checks: CheckProfile, d: { lifted
 }
 
 /** What the driver did with both pedals (or the handbrake) in a segment, by the driving style (undefined: nothing). */
-export function techniqueText(tech: { hbPulls: number; hbTime: number; lfb: number; ll: number }, p: VehicleProblem): string | undefined {
+export function techniqueText(tech: { hbPulls: number; hbTime: number; lfb: number; ll: number; slides?: number; slideTime?: number }, p: VehicleProblem): string | undefined {
   const did: string[] = [];
+  // Round 13, O6: the slides the driver caught.
+  if (tech.slides && (tech.slideTime ?? 0) > 0.05) did.push(`caught ${tech.slides === 1 ? 'a slide' : `${tech.slides} slides`} (${(tech.slideTime ?? 0).toFixed(1)} s: countersteering, a steady throttle, no braking)`);
   if (tech.hbPulls) did.push(`handbrake into ${tech.hbPulls === 1 ? 'the turn' : `${tech.hbPulls} turns`} (${tech.hbTime.toFixed(1)} s, the rear wheels braked to their grip${cut0(p) ? ', clutch in' : ''}) to start the slide`);
   if (tech.lfb > 0.05) did.push(`left-foot braking into the turns / crests (${tech.lfb.toFixed(1)} s, the throttle kept on)`);
   if (tech.ll > 0.05) did.push(`line-lock burnout before the launch (${tech.ll.toFixed(1)} s, the front brakes holding the car while the rears spun; not timed — tire temperature isn't modeled)`);

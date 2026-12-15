@@ -49,6 +49,8 @@ export interface WorldDriverOptions extends DriverSpec {
    * place of the road's center; the bends ahead and running wide are the line's too. Absent: the road's center.
    */
   line?: PlannedLine;
+  /** Round 13, O6: false — no catching slides (the driver before it; for the tests that reproduce cases found then). */
+  catchSlides?: boolean;
 }
 
 /** Where the car is on the course. */
@@ -79,6 +81,8 @@ export interface DriverNote {
   slowed: boolean;
   /** Driving and braking at once: handbrake, left-foot braking, line-lock. */
   tech: 'hb' | 'lfb' | 'll' | null;
+  /** O6: catching a slide (a steady throttle, no braking). */
+  slide?: boolean;
 }
 
 export interface WorldDriverState {
@@ -97,6 +101,11 @@ export interface WorldDriverState {
   sty: { hb: number; turn: number; ll: number; llDone: boolean };
   /** Not steered yet: the first command is taken at once (the car starts on its line). */
   fresh: boolean;
+  /**
+   * Round 13, O6: the slide as the driver feels it — the sideslip past a normal turn's (rad, + the car moving to the left
+   * of where it points), followed with a person's delay — and the time since the last one ended (s).
+   */
+  slide: { b: number; since: number };
 }
 
 export interface WorldDriver {
@@ -115,6 +124,17 @@ export interface WorldDriver {
  * nothing asked any). 0.2 changed nothing (98 % of the push), 0.6 slowed the launches; not on a straight line.
  */
 export const LINE_RESERVE = 0.45;
+/**
+ * Round 13, O6: the driver catches slides. The sideslip at the CG a normal turn shows, rad (past it the car slides: the
+ * front wheels are turned toward where it is going — countersteer — by the excess, through the hands' lag and rate);
+ * how quickly the driver feels it, s (a person's, not the model's: spins stay realistic, the user's round-10 answer);
+ * the felt excess past which the pedals hold a steady throttle (no braking: that lightens the rear further), and how
+ * long the push takes to come back after it, s (back to the planned speed gradually, not flooring it).
+ */
+export const SLIDE_BETA = 0.06;
+export const SLIDE_FEEL = 0.15;
+export const SLIDE_PEDALS = 0.02;
+export const SLIDE_BACK = 1.0;
 const wrap = (a: number) => a - 2 * Math.PI * Math.round(a / (2 * Math.PI));
 const REARS: CornerId[] = ['RL', 'RR'];
 const FRONTS: CornerId[] = ['FL', 'FR'];
@@ -208,7 +228,7 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
     return { y, psi };
   };
 
-  const st: WorldDriverState = { delta: 0, rack: 0, cmd: 0, atLock: false, want: 0, K: o.K0 ?? 0, hint: 0, hintCg: 0, sty: { hb: 0, turn: 0, ll: 0, llDone: false }, fresh: true };
+  const st: WorldDriverState = { delta: 0, rack: 0, cmd: 0, atLock: false, want: 0, K: o.K0 ?? 0, hint: 0, hintCg: 0, sty: { hb: 0, turn: 0, ll: 0, llDone: false }, fresh: true, slide: { b: 0, since: Infinity } };
 
   const onCourse = (s: WorldState): CarOnCourse => {
     const front = locate(map, s.p[0], s.p[1], st.hint);
@@ -328,7 +348,15 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
     const ra = line ? roadAhead(w.total, D) : null;
     const e = (ra ? ra.y + lineN(w.total + D) * Math.cos(ra.psi) : pathOffset(kappaAt, w.total, D)) - (on.eY + D * Math.sin(chi));
     const kap = (2 * e) / (D * D);
-    const cmd = Math.atan(L * kap) + (st.K * (u * u * kap - grav)) / G;
+    // O6: the slide felt (the sideslip past a normal turn's, through the driver's delay), and countersteer by it.
+    const i0 = Math.min(Math.max(on.segment, 0), segments.length - 1);
+    const catches = o.catchSlides !== false && segments[i0]?.style !== 'drift';
+    const beta = Math.atan2(on.v, Math.max(Math.abs(u), 0.5));
+    const bx = catches && u >= KINEMATIC_SPEED ? beta - Math.max(-SLIDE_BETA, Math.min(SLIDE_BETA, beta)) : 0;
+    st.slide.b += (bx - st.slide.b) * Math.min(1, h / SLIDE_FEEL);
+    const sliding = Math.abs(st.slide.b) > SLIDE_PEDALS;
+    st.slide.since = sliding ? 0 : st.slide.since + h;
+    const cmd = Math.atan(L * kap) + (st.K * (u * u * kap - grav)) / G + st.slide.b;
     if (st.fresh) {
       const rk = rackFor(table, cmd);
       Object.assign(st, { delta: effAt(table, rk.rack, cmd), rack: rk.rack, cmd: rk.needed, atLock: rk.atLock, want: cmd, fresh: false });
@@ -389,7 +417,7 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
     // Running wide of the line (toward the outside of the turn): lift / brake to tighten it.
     const kNow = lineK(on.total);
     const wide = Math.abs(kNow) > 1e-6 ? -Math.sign(kNow) * (on.eY - lineN(w.total)) : 0;
-    if (wide > 0.25) { aCmd = Math.min(aCmd, -G * Math.min(0.5, 0.15 + (wide - 0.25))); note.lifted = true; }
+    if (wide > 0.25 && !sliding) { aCmd = Math.min(aCmd, -G * Math.min(0.5, 0.15 + (wide - 0.25))); note.lifted = true; }
     let Ft = sg.coast ? 0 : pulled * aCmd + gradeF + res;
 
     // The driving styles.
@@ -411,6 +439,12 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
     const brakeMax = canBrake ? along('brake', T) / (1 - tShare) : 0;
     const want = Ft;
     Ft = Math.max(-brakeMax, Math.min(driveMax, Ft));
+    // O6: sliding, a steady throttle — enough to hold the speed (the grade, the drag) — and no braking (braking to hold the
+    // speed down a slope, the user's car on Hills spun: 83°, where coasting caught the slide); after it the push comes
+    // back over SLIDE_BACK seconds.
+    const neutral = canDrive && !sg.coast ? Math.max(0, Math.min(gradeF + res, power ? power(Math.max(u, 0)) : Infinity)) : 0;
+    if (sliding && !o.exact) { Ft = neutral; note.slide = true; }
+    else if (Ft > neutral && st.slide.since < SLIDE_BACK) Ft = neutral + (Ft - neutral) * (st.slide.since / SLIDE_BACK);
     note.force = Ft;
     if (llOn) {
       // The line-lock: the front brakes held at their grip, the driven rears pushed up to theirs (the burnout); the car stays.

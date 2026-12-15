@@ -20,6 +20,8 @@ import type { VehicleModel } from '../useVehicle';
 import { VehicleScene, GhostScene, GripKey, vehicleTarget } from './VehicleView';
 import { COLORS } from './Scene';
 import { usePlayback, shownHeave, shownPitch, truePoseOf } from '../panels/Playback';
+import { useRun } from '../panels/TestsPanels';
+import { LINE_VARIANTS, LINE_SHARES } from '../../core/tests/run';
 import { worldPlacement } from './worldPose';
 import { TrailerOnCourse } from './TrailerView';
 import { Line } from './primitives';
@@ -730,9 +732,13 @@ export function CourseViewport({ model, test, ghosts = [], active = true, mainLa
   const carWidth = useMemo(() => {
     try { return carWidthOf(buildVehicleProblem(useApp.getState()).problem) ?? dims.width; } catch { return dims.width; }
   }, [dims.width]);
+  // Round 13, O5: the line as the test's last run drove it (its variant, and each segment's gentler line where it took one).
+  const runSegs = useRun((st) => (test ? st.results[test.id]?.result.segments : undefined));
   const planned = useMemo(() => {
     if (!tv.showLine || !test || !usesLine(test) || !segs.length || !points.length) return [];
-    const line = plannedLine(segs, { carWidth });
+    const ran = runSegs && runSegs.length === segs.length ? runSegs : undefined;
+    const variant = LINE_VARIANTS[ran?.[0]?.lineVariant ?? 0]?.o ?? {};
+    const line = plannedLine(segs, { carWidth, ...variant, ...(ran ? { shares: ran.map((s) => LINE_SHARES[s.lineLevel ?? 0] ?? LINE_SHARES[0]!) } : {}) });
     const out: [number, number, number][] = [];
     let j = 0;
     for (let i = 0; i < line.n.length; i++) {
@@ -748,7 +754,7 @@ export function CourseViewport({ model, test, ghosts = [], active = true, mainLa
       out.push([v.x, v.y + courseRoadHeight(segs, at, lat) + 30, v.z]);
     }
     return out;
-  }, [tv.showLine, test, segs, points, carWidth]);
+  }, [tv.showLine, test, segs, points, carWidth, runSegs]);
   // The pose now (playback time), shared by the car and the camera; at the start before Play.
   // No test chosen (no course): the car stands at the origin, so the cameras still have it to go round.
   const drawnHeave = useRef<Drawn | undefined>(undefined);

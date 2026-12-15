@@ -14,7 +14,7 @@ import { create } from 'zustand';
 import { parseValue, type Quantity } from '../../core/units/units';
 import { CORNER_IDS, type CornerId } from '../../core/vehicle/vehicle';
 import { segmentLongG, segmentLatG, segmentDuration, type PathKind } from '../../core/tests/segments';
-import type { TestRun, StateResult, PlaybackFrame } from '../../core/tests/run';
+import { LINE_VARIANTS, LINE_SHARES, type TestRun, type StateResult, type PlaybackFrame } from '../../core/tests/run';
 import { CHECK_IDS, CHECK_META, PROFILES, cloneProfile, effectiveChecks, rulesSummary, slowsFor, type CheckProfile, type CheckId, type Severity, type BuiltinProfile, type Finding } from '../../core/tests/checks';
 import { useApp, BRAKE_MORE_META, type Field, type AppState } from '../store';
 import { SEGMENT_PRESETS, TEST_PRESETS, newSegment, newTestId, planOption, plannedSpeeds, usesLine, driverSpeedOf, topSpeedOf, segmentSpec, SLOW_BACK_DEFAULT, SLOW_BACK_MAX, transitionGrades, isOff, OFF, styleOf, courseOf, STYLE_LABEL, type TestDesign, type TestSegment } from '../tests';
@@ -1078,6 +1078,7 @@ export function TestResults() {
                     {s.plan ? <Local text={`${Math.round(Math.min(...s.plan.v) * 3.6)}–${Math.round(Math.max(...s.plan.v) * 3.6)} km/h`} /> : '—'}
                     {s.notReached ? <span className="muted"> · not reached</span> : s.time !== undefined ? ` · ${fmt(s.time, 1)} s` : ''}
                     {s.capped && <span className="muted" title="Grip only: at its grip this segment failed every way; its own set speeds passed at the full push, so it was driven at them"> (set speeds)</span>}
+                    {s.lineLevel ? <span className="muted" title={`The car couldn't hold the test's line here (off its path, off course, a spin or under- / oversteer), so its line was kept nearer the road's middle: ${fmt((1 - (LINE_SHARES[s.lineLevel] ?? 1)) * 100, 0)} % of the room used instead of ${fmt((1 - LINE_SHARES[0]!) * 100, 0)} %`}> (line nearer the middle)</span> : null}
                   </td>
                 )}
                 <td>{Number.isFinite(s.maxUtilization) ? `${fmt(s.maxUtilization * 100, 0)} %` : '—'}</td>
@@ -1088,6 +1089,11 @@ export function TestResults() {
           })}
         </tbody>
       </table>
+      {r.segments[0]?.lineVariant !== undefined && LINE_VARIANTS[r.segments[0].lineVariant] && (
+        <p className="small-text" title="The planned line is solved a few ways (least curvature, a later or earlier apex, a shorter way); the one with the quickest planned time is driven">
+          Line: {LINE_VARIANTS[r.segments[0].lineVariant]!.label} (the quickest of its variants by planned time).
+        </p>
+      )}
       {r.segments.filter((s) => s.severity !== 'pass').map((s) => {
         const def = test.segments[s.index];
         const vmax = def ? Math.max(def.speedStart.value, def.speedEnd.value) : 0;
@@ -1100,6 +1106,7 @@ export function TestResults() {
             )}
             {s.impossible && <div className="small-text warn-text">No suspension change can make this pass: the tires can't give that much force. Lower the speed, enlarge the radius, or improve the tires.</div>}
             {s.findings.some((f) => f.check === 'steerLimit' && f.severity === 'fail') && <div className="small-text warn-text">Slowing down doesn't help: enlarge the radius, or allow more rack travel / a longer-reach steering arm (Corner view → Steering rack).</div>}
+            {s.lineTried ? <div className="small-text" title="After a lower push and slowing down before it didn't cure it">A line nearer the road's middle was tried here too ({s.lineTried === 1 ? 'one' : s.lineTried} step{s.lineTried === 1 ? '' : 's'}, up to {fmt((1 - (LINE_SHARES[s.lineTried] ?? 1)) * 100, 0)} % of the room): it didn't cure it either, so it's driven on the test's line.</div> : null}
             {s.rideFail && <div className="small-text warn-text">Passes as steady states but fails over time (bumps at speed, transients): softer / firmer damping, more travel or a lower speed can help. Play it back to watch.</div>}
             {s.technique && <div className="small-text" title="Driving and braking at once, by the test's driving style">Driver: {s.technique}.</div>}
             {s.drivenScale !== undefined && (

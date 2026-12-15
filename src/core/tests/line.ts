@@ -34,6 +34,13 @@ export interface LineOptions {
   margin?: number;
   /** … and at least this share of the room either side (default LINE_MARGIN_SHARE; 0: the margin only). */
   marginShare?: number;
+  /** O5: the share per segment, where given (the ladder's gentler line in a segment the car can't hold it in). */
+  shares?: (number | undefined)[];
+  /**
+   * O5: where the apex goes — the curvature weighed 1 + apex·u along each turn (u from −1 at its entry to +1 at its exit):
+   * > 0 straightens the exit (a later apex, earlier on the throttle), < 0 the entry (an earlier apex). Default 0.
+   */
+  apex?: number;
   /** The length over which a change of curvature is weighed like curvature, m (default LINE_RATE_LENGTH). */
   rateLength?: number;
   /** Weight on the line's length (0 = least curvature only; O5's variants). */
@@ -80,6 +87,19 @@ const BAND = 3;
 
 /** The planned line for a test's segments and a car. */
 export function plannedLine(segs: LineSegment[], o: LineOptions): PlannedLine {
+  // O5: the same course, car and options solved before (the ladder and the optimizers ask again and again).
+  const key = JSON.stringify([segs.map((sg) => [sg.distance, sg.path, sg.radius, sg.grade, sg.gradeEnd ?? null, sg.trackWidth ?? null, sg.checks?.pathError?.threshold ?? null]),
+    o.carWidth, o.laneCar ?? null, o.margin ?? null, o.marginShare ?? null, o.shares ?? null, o.apex ?? 0, o.rateLength ?? null, o.distWeight ?? 0, o.step ?? null]);
+  const hit = lineCache.get(key);
+  if (hit) { lineCache.delete(key); lineCache.set(key, hit); return hit; }
+  const out = solveLine(segs, o);
+  lineCache.set(key, out);
+  if (lineCache.size > 64) lineCache.delete(lineCache.keys().next().value!);
+  return out;
+}
+const lineCache = new Map<string, PlannedLine>();
+
+function solveLine(segs: LineSegment[], o: LineOptions): PlannedLine {
   const map = surfaceMap(segs);
   const L = map.length;
   const ds = Math.max(o.step ?? 1, L / 1999, 0.05);
@@ -87,7 +107,7 @@ export function plannedLine(segs: LineSegment[], o: LineOptions): PlannedLine {
   const h = L / (N - 1);
   const total = new Float64Array(N), segment = new Int32Array(N), s = new Float64Array(N);
   const cx = new Float64Array(N), cy = new Float64Array(N), nx = new Float64Array(N), ny = new Float64Array(N);
-  const half = new Float64Array(N), k0 = new Float64Array(N);
+  const half = new Float64Array(N), k0 = new Float64Array(N), wK = new Float64Array(N);
   const margin = o.margin ?? LINE_MARGIN, share = o.marginShare ?? LINE_MARGIN_SHARE;
   for (let i = 0; i < N; i++) {
     const t = Math.min(L, i * h);
@@ -98,7 +118,10 @@ export function plannedLine(segs: LineSegment[], o: LineOptions): PlannedLine {
     const lane = laneShare(sg.checks?.pathError?.threshold);
     const track = trackOf(sg.trackWidth, lane, o.carWidth, o.laneCar);
     const room = (track - o.carWidth) / 2;
-    half[i] = Math.max(0, room - Math.max(margin, share * room));
+    const sh = o.shares?.[c.segment] ?? share;
+    half[i] = Math.max(0, room - Math.max(margin, sh * room));
+    // O5: the weight on the curvature along a turn (where its apex goes).
+    wK[i] = sg.path !== 'straight' && o.apex ? Math.max(0.2, 1 + o.apex * (2 * Math.min(1, c.s / Math.max(sg.distance, 1e-6)) - 1)) : 1;
     k0[i] = sg.path === 'straight' ? 0 : (sg.path === 'left' ? 1 : -1) / Math.max(sg.radius, 0.1);
   }
   // A point where two segments meet takes the narrower of the two.
@@ -124,7 +147,7 @@ export function plannedLine(segs: LineSegment[], o: LineOptions): PlannedLine {
   const cost = (v: Float64Array) => {
     const kk = new Float64Array(N);
     let J = 0;
-    for (let i = 1; i + 1 < N; i++) { const m = menger(i, v[i - 1]!, v[i]!, v[i + 1]!); kk[i] = m.k; J += m.len * m.k * m.k; }
+    for (let i = 1; i + 1 < N; i++) { const m = menger(i, v[i - 1]!, v[i]!, v[i + 1]!); kk[i] = m.k; J += m.len * wK[i]! * m.k * m.k; }
     if (Lr > 0) for (let i = 1; i + 2 < N; i++) J += Lr * Lr * h * ((kk[i + 1]! - kk[i]!) / h) ** 2;
     if (wd > 0) for (let i = 0; i < N; i++) J += wd * (-k0[i]! * v[i]! * h + (i + 1 < N ? 0.5 * ((v[i + 1]! - v[i]!) ** 2) / h : 0));
     for (let i = 0; i < N; i++) J += CENTER_WEIGHT * h * v[i]! ** 2;
@@ -158,7 +181,7 @@ export function plannedLine(segs: LineSegment[], o: LineOptions): PlannedLine {
       ];
     }
     const constOf = (i: number) => kb[i]! - dk[i]![0]! * n[i - 1]! - dk[i]![1]! * n[i]! - dk[i]![2]! * n[i + 1]!;
-    for (let i = 1; i + 1 < N; i++) addSq(i - 1, dk[i]!, constOf(i), len[i]!);
+    for (let i = 1; i + 1 < N; i++) addSq(i - 1, dk[i]!, constOf(i), len[i]! * wK[i]!);
     if (Lr > 0) for (let i = 1; i + 2 < N; i++) {
       // (κ_{i+1} − κ_i) / h over n_{i−1} … n_{i+2}.
       const a = dk[i]!, b = dk[i + 1]!;

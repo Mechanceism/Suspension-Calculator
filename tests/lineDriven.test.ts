@@ -77,8 +77,8 @@ describe('the run on the line', () => {
     expect(lined.ended).toBeFalsy();
     expect(centered.ended).toBeFalsy();
     expect(lined.time!).toBeLessThan(centered.time!); // (0.2 s quicker before O7 eased both where they lost time as driven)
-    // The line keeps to the middle 35 % of the room either side: (4.6 − the car's width) / 2 · 0.35.
-    const half = ((4.6 - carWidthOf(p)!) / 2) * 0.35;
+    // The line keeps the car's edges 0.45 m or 35 % of the room inside the track's (O8b; O4: the middle 35 %).
+    const room = (4.6 - carWidthOf(p)!) / 2, half = room - Math.max(0.45, 0.35 * room);
     const mean = (r: typeof lined) => { const fs = r.ride!.frames; return fs.reduce((a, f) => a + Math.abs(f.handling?.pathError ?? 0), 0) / fs.length; };
     // On average across the track: 0.09 m off the center driving the center, 0.33 m on the line (half its room, ≈ 0.55 m).
     // (O6, O7: the center 0.11 m, the line 0.32 m.)

@@ -73,19 +73,21 @@ describe('the planned line', () => {
     const jerk = (l: typeof plain) => { let m = 0; for (let i = 2; i < l.k.length - 1; i++) m += (l.k[i]! - l.k[i - 1]!) ** 2; return m; };
     expect(jerk(smooth)).toBeLessThan(jerk(plain));
   });
-  it('O4: by default the line keeps to the middle 35 % of the room either side (at least the 0.2 m margin off it)', () => {
+  it('O8b: by default the line keeps the car’s edges at least 0.45 m or 35 % of the room inside the track’s (O4: the middle 35 %)', () => {
     const R = 20, w = 8;
     const segs = [seg('straight', 40, 0, w), seg('left', (Math.PI / 2) * R, R, w), seg('straight', 40, 0, w)];
     const l = plannedLine(segs, { carWidth: 1.4 });
     const room = (w - 1.4) / 2;
-    expect(LINE_MARGIN_SHARE).toBe(0.65);
+    expect(LINE_MARGIN_SHARE).toBe(0.35);
+    expect(LINE_MARGIN).toBe(0.45);
+    // (Room 3.3 m: 35 % of it, 1.155 m, is more than 0.45 m.)
     expect(maxAbs(l.half)).toBeCloseTo(room * (1 - LINE_MARGIN_SHARE), 9);
-    expect(maxAbs(l.n)).toBeLessThanOrEqual(room * 0.35 + 1e-9);
+    expect(maxAbs(l.n)).toBeLessThanOrEqual(room * 0.65 + 1e-9);
     // Still outside – apex – outside, less far out.
-    expect(lineAt(l, 40 + (Math.PI / 4) * R).n).toBeGreaterThan(room * 0.35 * 0.95);
-    // A narrow room: the 0.2 m margin is the larger (room 0.5 m: 0.325 m off it either way, more than 0.2).
+    expect(lineAt(l, 40 + (Math.PI / 4) * R).n).toBeGreaterThan(room * 0.65 * 0.95);
+    // A narrow room: the 0.45 m margin is the larger (room 0.5 m: 35 % is 0.175 m): 0.05 m either way.
     const narrow = plannedLine([seg('left', 30, 20, 2.4)], { carWidth: 1.4 });
-    expect(maxAbs(narrow.half)).toBeCloseTo(0.5 - Math.max(LINE_MARGIN, 0.65 * 0.5), 9);
+    expect(maxAbs(narrow.half)).toBeCloseTo(0.5 - Math.max(LINE_MARGIN, LINE_MARGIN_SHARE * 0.5), 9);
     // The stretch: the line's length per metre of road (shorter on the inside; a little longer crossing the road).
     expect(Math.min(...l.stretch)).toBeLessThan(1);
     expect(Math.max(...l.stretch)).toBeLessThan(1.05);

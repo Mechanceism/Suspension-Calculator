@@ -832,7 +832,7 @@ export function TestsSidebar() {
                 <td>Handling</td>
                 <td>
                   <label className="check-label"><input type="checkbox" disabled={test.ride === false} checked={test.ride !== false && test.handling !== false} onChange={(e) => updateTest(test.id, (t) => ({ ...t, handling: e.target.checked }))} /> steered by a driver</label>
-                  <label className="check-label" title="With planned speeds the car is planned and driven on the planned line (violet in the Dynamic view): the least curvature within the track less the car's width — outside, apex, outside — keeping to the middle 35 % of the room either side. Unticked: on the road's center (as before round 13). Set speeds always keep to the center.">
+                  <label className="check-label" title="With planned speeds the car is planned and driven on the planned line (violet in the Dynamic view): the least curvature within the track less the car's width — outside, apex, outside — keeping its edges at least 0.45 m (or 35 % of the room) inside the track's. Unticked: on the road's center (as before round 13). Set speeds always keep to the center.">
                     <input type="checkbox" disabled={!plannedSpeeds(test)} checked={usesLine(test)} onChange={(e) => updateTest(test.id, (t) => ({ ...t, centerLine: !e.target.checked || undefined }))} /> drive the planned line
                   </label>
                   <label className="check-label" title="The driver also works the throttle and brakes: the segments' speeds become targets; the driver brakes ahead of bends the tires can't take at the set speed, lifts when the car runs wide, and accelerates within the grip left. Ending a segment well short of its speed is reported (Speed not reached).">

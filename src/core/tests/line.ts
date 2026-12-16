@@ -7,8 +7,8 @@
  * width and a small margin for the driver's error:
  *
  *   minimise  ∫ κ² ds  +  L_r² ∫ (dκ/ds)² ds  +  w_d · (the line's length)  +  ε ∫ n² ds
- *   over n(s), −h ≤ n ≤ h,  h = room − max(margin, 0.65 room),  room = (track − car width) / 2,  n(0) = 0 (the car
- *   starts on the center; O4: the line keeps to the middle 35 % of the room, LINE_MARGIN_SHARE),
+ *   over n(s), −h ≤ n ≤ h,  h = room − max(margin, 0.35 room),  room = (track − car width) / 2,  n(0) = 0 (the car
+ *   starts on the center; O8b: at least 0.45 m or 35 % of the room off the track's edges, LINE_MARGIN / LINE_MARGIN_SHARE),
  *
  * on points ds apart, the line's curvature at each the exact one through it and its two neighbours (Menger: 2 sin of
  * the turn ÷ the chord), and its length ≈ ∫ (1 − κ₀ n + ½ n′²) ds. Gauss–Newton: each curvature linearised in its three
@@ -71,15 +71,22 @@ export interface PlannedLine {
   rounds: number;
 }
 
-export const LINE_MARGIN = 0.2;
+/**
+ * Kept inside the track's edges for the driver's error, m. Round 13, O8b (the user: a driver goes by how close the car's
+ * edge is to the track's edge): a distance, not only a share of the room — a share kept the car nearly 2 m off the edges
+ * of the wide SCCA course and less than the driver's error off a lane twice the car's width (0.2 m from O3 to O8).
+ */
+export const LINE_MARGIN = 0.45;
 /**
  * O4: the margin is at least this share of the room either side (the track less the car, halved): the line uses the
  * middle 35 % of it. Measured on the 23 benchmark runs (three cars): a share of 0, 0.35, 0.5 and 0.65 gave 575, 570, 565
  * and 562 s in all (585.6 s on the road's center), the last with the fewest runs slower (+0.22 s at worst); the
  * driver at the limit strays more than 0.2 m off the line, and a line at the track's edge leaves it no room (O5 tries
- * bolder lines where the car holds them).
+ * bolder lines where the car holds them). O8b, with the driver judging by the track's edges (O8): the margin the larger of
+ * 0.45 m and 35 % of the room — the benchmark 548.4 → 541.6 s (the shares alone: 0.5 554.3 s, 0.35 554.1 s, 0 565.5 s: quicker
+ * on the wide course, much slower on the narrow lanes; 0.6 m and 35 % 550.8 s, 0.45 m and 25 % 542.7 s).
  */
-export const LINE_MARGIN_SHARE = 0.65;
+export const LINE_MARGIN_SHARE = 0.35;
 export const LINE_RATE_LENGTH = 4;
 /** Prefers the center a very little where nothing else decides (a long straight): keeps the problem well posed. */
 const CENTER_WEIGHT = 1e-6;

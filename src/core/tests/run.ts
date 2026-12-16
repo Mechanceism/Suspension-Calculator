@@ -416,7 +416,7 @@ export const LINE_VARIANTS: { label: string; o: Partial<LineOptions> }[] = [
   { label: 'shorter', o: { distWeight: 0.02 } },
 ];
 /** O5: the share of the room either side kept off the line, the test's (index 0) and gentler, as the ladder steps a segment's line. */
-export const LINE_SHARES = [LINE_MARGIN_SHARE, 0.8, 0.95];
+export const LINE_SHARES = [LINE_MARGIN_SHARE, 0.65, 0.8, 0.95];
 
 export function runTest(
   p: VehicleProblem, geometries: Partial<Record<CornerId, DoubleWishboneGeometry>>, segments: TestSegmentSpec[], opts: TestRunOptions,

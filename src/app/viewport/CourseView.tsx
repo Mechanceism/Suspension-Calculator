@@ -26,6 +26,7 @@ import { worldPlacement } from './worldPose';
 import { TrailerOnCourse } from './TrailerView';
 import { Line } from './primitives';
 import { plannedLine } from '../../core/tests/line';
+import { trackOf, laneShare, PROFILES } from '../../core/tests/checks';
 import { carWidthOf } from '../../core/tests/rideWorld';
 import { buildVehicleProblem } from '../optimizer';
 import { between, ease, lastCamera, placeFor, recallView, rememberView, sweepStep, viewHeight } from './cameraMemory';
@@ -735,11 +736,14 @@ export function CourseViewport({ model, test, ghosts = [], active = true, mainLa
   // Round 13, O5: the line as the test's last run drove it (its variant, and each segment's gentler line where it took one).
   const runSegs = useRun((st) => (test ? st.results[test.id]?.result.segments : undefined));
   const planned = useMemo(() => {
-    if (!tv.showLine || !test || !usesLine(test) || !segs.length || !points.length) return [];
+    if (!tv.showLine || !test || !usesLine(test) || !segs.length || !points.length) return { center: [], edges: [], track: [] };
     const ran = runSegs && runSegs.length === segs.length ? runSegs : undefined;
     const variant = LINE_VARIANTS[ran?.[0]?.lineVariant ?? 0]?.o ?? {};
     const line = plannedLine(segs, { carWidth, ...variant, ...(ran ? { shares: ran.map((s) => LINE_SHARES[s.lineLevel ?? 0] ?? LINE_SHARES[0]!) } : {}) });
-    const out: [number, number, number][] = [];
+    // Round 13, O8b: the car's center on the line, and its two edges (half the car's width either side, across the road).
+    // … and the track's edges the run judges by (the course type's width, else the Off the line lane as a share of the car).
+    const out: [number, number, number][] = [], left: [number, number, number][] = [], right: [number, number, number][] = [];
+    const tl: [number, number, number][] = [], tr: [number, number, number][] = [];
     let j = 0;
     for (let i = 0; i < line.n.length; i++) {
       const d = line.total[i]!;
@@ -748,12 +752,20 @@ export function CourseViewport({ model, test, ghosts = [], active = true, mainLa
       const u = b.total > a.total ? Math.min(1, Math.max(0, (d - a.total) / (b.total - a.total))) : 0;
       const L = (p: number, q: number) => p + (q - p) * u;
       // Placed on the road as its surface is drawn (across at the line's offset, the bank and the road's bumps under it).
-      const lat = line.n[i]!, bank = L(a.bank, b.bank);
+      const bank = L(a.bank, b.bank);
       const at = { ...a, x: L(a.x, b.x), y: L(a.y, b.y), z: L(a.z, b.z), heading: L(a.heading, b.heading), bank, s: L(a.s, b.s), total: d };
-      const v = toScene(at.x - lat * Math.sin(at.heading), at.y + lat * Math.cos(at.heading), at.z - lat * Math.sin(bank));
-      out.push([v.x, v.y + courseRoadHeight(segs, at, lat) + 30, v.z]);
+      const place = (lat: number): [number, number, number] => {
+        const v = toScene(at.x - lat * Math.sin(at.heading), at.y + lat * Math.cos(at.heading), at.z - lat * Math.sin(bank));
+        return [v.x, v.y + courseRoadHeight(segs, at, lat) + 30, v.z];
+      };
+      out.push(place(line.n[i]!));
+      left.push(place(line.n[i]! + carWidth / 2));
+      right.push(place(line.n[i]! - carWidth / 2));
+      const sg = segs[line.segment[i]!]!;
+      const half = trackOf(sg.trackWidth, laneShare((sg.checks ?? PROFILES.default.checks).pathError?.threshold), carWidth) / 2;
+      tl.push(place(half)); tr.push(place(-half));
     }
-    return out;
+    return { center: out, edges: [left, right], track: [tl, tr] };
   }, [tv.showLine, test, segs, points, carWidth, runSegs]);
   // The pose now (playback time), shared by the car and the camera; at the start before Play.
   // No test chosen (no course): the car stands at the origin, so the cameras still have it to go round.
@@ -911,7 +923,9 @@ export function CourseViewport({ model, test, ghosts = [], active = true, mainLa
         <directionalLight position={[20000, 40000, 10000]} intensity={1.1} />
         {points.length > 1 && <Road points={points} segs={segs} halfWidth={halfWidth} />}
         {pathLine.length > 1 && <Line points={pathLine} color="#8a93a3" lineWidth={1.5} dashed dashSize={1500} gapSize={1000} />}
-        {planned.length > 1 && <Line points={planned} color="#c77dff" lineWidth={2} />}
+        {planned.center.length > 1 && <Line points={planned.center} color="#c77dff" lineWidth={2} />}
+        {planned.edges.map((e, i) => e.length > 1 && <Line key={i} points={e} color="#c77dff" lineWidth={1} dashed dashSize={600} gapSize={400} />)}
+        {planned.track.map((e, i) => e.length > 1 && <Line key={`t${i}`} points={e} color="#e6e9ef" lineWidth={1.5} />)}
         {driven.map((p, i) => <Line key={i} points={p.pts} color={SEV[p.sev] ?? '#ffffff'} lineWidth={2.5} />)}
         <CarOnCourse model={model} poseNow={poseNow} drawn={drawnHeave} pickPart={pickPart} />
         {/* Towing (round 11, M3f): the trailer from the run's world frames. */}
@@ -978,7 +992,7 @@ export function CourseViewport({ model, test, ghosts = [], active = true, mainLa
           <option value={2}>200 % of the car</option>
         </select>
         <button className={`chip${tv.showLine ? ' on' : ''}`} onClick={() => setTestView({ showLine: !tv.showLine })}
-          title="The planned line (violet), which the car is planned and driven on with planned speeds: the least curvature within the track less the car's width, keeping to the middle 35 % of the room either side — outside, apex, outside">Line</button>
+          title="The planned line (violet), which the car is planned and driven on with planned speeds: the least curvature within the track less the car's width, keeping the car's edges (dashed) at least 0.45 m (or 35 % of the room) inside the track's (white) — outside, apex, outside">Line</button>
         </div>
       </div>
       {/* The Vehicle view's quick views, round the car followed (free: round its pivot on the track). */}

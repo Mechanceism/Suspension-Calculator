@@ -9,7 +9,7 @@ import { segmentStates, type PathKind, type RoadState, type CarDims } from '../c
 import type { RoadSpec } from '../core/tests/road';
 import type { TestSegmentSpec } from '../core/tests/run';
 import type { SegmentPlan } from '../core/tests/plan';
-import { PROFILES, cloneProfile, effectiveChecks, type CheckProfile } from '../core/tests/checks';
+import { PROFILES, cloneProfile, effectiveChecks, trackOf, laneShare, type CheckProfile } from '../core/tests/checks';
 import { trackWidths, type CourseKind } from '../core/tests/track';
 import type { Field } from './store';
 
@@ -137,6 +137,13 @@ export const courseOf = (t: Pick<TestDesign, 'course'>) => (t.course ? { on: t.c
 /** The track's width at each segment of a test (m; undefined = not set, the *Off the line* lane counts). */
 export const testTrackWidths = (t: Pick<TestDesign, 'segments' | 'course'>) =>
   trackWidths(t.segments.map((s) => ({ path: s.path, width: s.width?.value })), t.course ? { on: t.course.on, kind: t.course.kind, width: t.course.width.value } : null);
+
+/**
+ * Round 13, O9: each segment's track width as a run takes it (m) — the course type's or the segment's own, else the
+ * *Off the line* lane (its share of the car's width): the edges the driver and the check judge by, and the road drawn.
+ */
+export const runTrackWidths = (t: TestDesign, carWidth: number): number[] =>
+  t.segments.map((s) => { const sg = segmentSpec(s, t); return trackOf(sg.trackWidth, laneShare((sg.checks ?? PROFILES.default.checks).pathError?.threshold), carWidth); });
 
 export const defaultChecks = () => cloneProfile(PROFILES.default.checks);
 

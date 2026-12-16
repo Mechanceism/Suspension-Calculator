@@ -49,6 +49,7 @@ import { CORNER_IDS, type CornerId } from '../core/vehicle/vehicle';
 import { DIM_MEASURES } from '../core/suspension/dimensions';
 import { newSegment, newTestId, newFeature, OFF, defaultChecks, SLOW_BACK_MAX, type TestDesign, type TestSegment } from './tests';
 import { CHECK_IDS, CHECK_META, laneShare, type CheckProfile } from '../core/tests/checks';
+import { COURSE_KIND_IDS, type CourseKind } from '../core/tests/track';
 import type { TirModel } from '../core/tire/tir';
 import { parseAero, type AeroModel } from '../core/vehicle/aero';
 import {
@@ -65,7 +66,7 @@ import { KEY_DIMS } from '../core/optimize/keyDims';
 import { LOWER_LIMIT_GOALS } from '../core/optimize/corner';
 
 export const FILE_FORMAT = 'suspension-calculator-project';
-export const FORMAT_VERSION = 63;
+export const FORMAT_VERSION = 66;
 export const APP_VERSION: string = pkg.version;
 
 type FieldJson = { text: string; value: number };
@@ -491,6 +492,14 @@ const MIGRATIONS: Record<number, (f: Json) => Json> = {
   61: (f) => ({ ...f, formatVersion: 62 }),
   // 62 → 63: a test's "slow down before" (round 12, N7). Older files: the default, 2 segments.
   62: (f) => ({ ...f, formatVersion: 63 }),
+  // 63 → 64: a test's course type (round 13, O1). Older files: none (each segment's width, else the Off the line lane).
+  63: (f) => ({ ...f, formatVersion: 64 }),
+  // 64 → 65: the planned line (round 13, O4) is driven by default with planned speeds; a test's "racing line" tick (one
+  // turn at a time on a wider arc) is gone — the planned line replaces it. Older files: on the line (not kept to the center).
+  64: (f) => ({ ...f, formatVersion: 65 }),
+  // 65 → 66: grip only has no top speed for a car without a powertrain (round 13, O5b): a test's top speed is dropped
+  // (its grip and drag limit the straights).
+  65: (f) => ({ ...f, formatVersion: 66 }),
   39: (f) => ({ ...f, formatVersion: 40, ...(isObj(f.vehicle) && isObj(f.vehicle.fields) ? { vehicle: { ...f.vehicle, fields: { ...f.vehicle.fields, rollingResistance: { text: '0', value: 0 } } } } : {}) }),
   // 34 → 35: aero side force, roll sensitivity and balance shift off.
   34: (f) => ({ ...f, formatVersion: 35, ...(isObj(f.aero) && isObj(f.aero.fields) ? { aero: { ...f.aero, fields: { ...f.aero.fields, CsA: { text: '0', value: 0 }, sideCp: { text: '900', value: 900 }, rollSensF: { text: '0', value: 0 }, rollSensR: { text: '0', value: 0 }, yawBalance: { text: '0', value: 0 } } } } : {}) }),
@@ -596,11 +605,13 @@ function readTests(raw: unknown, warnings: string[]): TestDesign[] {
       ride: t.ride !== false,
       handling: t.handling !== false,
       ...(t.driverSpeed === true ? { driverSpeed: true } : {}),
-      ...(t.racingLine === true ? { racingLine: true } : {}),
+      // Round 13, O4 (format 65): kept to the road's center (the racing line tick of older files is dropped).
+      ...(t.centerLine === true ? { centerLine: true } : {}),
+      // Round 13, O1 (format 64): the course type.
+      ...(isObj(t.course) && (t.course.kind === 'custom' || (COURSE_KIND_IDS as string[]).includes(String(t.course.kind)))
+        ? { course: { on: t.course.on === true, kind: t.course.kind as CourseKind, width: fieldOr(t.course.width, 'distance', { text: '', value: NaN }, `test "${name}" course width`) } } : {}),
       ...(t.style === 'none' || t.style === 'drift' || t.style === 'rally' || t.style === 'drag' ? { style: t.style } : {}),
       speedMode: t.speedMode === 'max' || t.speedMode === 'grip' ? t.speedMode : 'hold',
-      ...(t.speedMode === 'grip' && isObj(t.topSpeed) && typeof t.topSpeed.value === 'number' && t.topSpeed.value > 0
-        ? { topSpeed: { text: typeof t.topSpeed.text === 'string' ? t.topSpeed.text : String(t.topSpeed.value), value: t.topSpeed.value } } : {}),
       ...(t.speedMode === 'max' || t.speedMode === 'grip' ? { gripTarget: typeof t.gripTarget === 'number' && t.gripTarget > 0.2 && t.gripTarget <= 1 ? t.gripTarget : 0.95 } : {}),
       // Round 12, N7 (format 63): segments back the driver may slow down; missing = the default.
       ...(typeof t.slowBack === 'number' && Number.isFinite(t.slowBack) && t.slowBack >= 0 ? { slowBack: Math.min(SLOW_BACK_MAX, Math.round(t.slowBack)) } : {}),

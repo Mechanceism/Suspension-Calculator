@@ -23,8 +23,8 @@ describe('a powertrain caps the planned speed at its gearing (F26a)', () => {
   };
   it('down a hill the plan holds the gear top speed (the driver brakes), on the level as before', () => {
     const segs = [seg({ v0: 0, distance: 100 }), seg({ distance: 200, grade: -0.08 })];
-    const free = planSpeeds(segs, car, [0.95, 0.95], [], { gripOnly: { topSpeed: 30 } });
-    const held = planSpeeds(segs, { ...car, gearTop: 10 }, [0.95, 0.95], [], { gripOnly: { topSpeed: 30 } });
+    const free = planSpeeds(segs, car, [0.95, 0.95], [], { gripOnly: {} });
+    const held = planSpeeds(segs, { ...car, gearTop: 10 }, [0.95, 0.95], [], { gripOnly: {} });
     expect(Math.max(...free.plans[1]!.v)).toBeGreaterThan(15); // gravity alone took it there
     expect(Math.max(...held.plans.flatMap((pl) => pl.v))).toBeLessThanOrEqual(10 + 1e-9);
     expect(Math.max(...held.plans[1]!.v)).toBeCloseTo(10, 6);

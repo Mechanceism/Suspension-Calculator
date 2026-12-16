@@ -30,6 +30,7 @@ import { locate, type SurfaceMap, type CourseWhere } from './surface';
 import { steerTable, wheelAngles, pathOffset, steerStep, rackFor, effAt, KINEMATIC_SPEED, type SteerTable, type DriverSpec } from './handling';
 import { powertrainForce } from './run';
 import type { WorldCar, WorldState, WorldDrive, WorldEval, WorldTire } from './world';
+import { lineAt, type PlannedLine } from './line';
 
 /** What the driver reads off a segment: its distance, speeds and plan, coasting and style. */
 export type DriverSegment = Pick<SegmentSpec, 'distance' | 'v0' | 'v1' | 'plan' | 'coast' | 'style'>;
@@ -43,6 +44,21 @@ export interface WorldDriverOptions extends DriverSpec {
   resist?: (u: number) => number;
   /** The powertrain's most push at a speed, N (default: the car's, from its powertrain; null: only the tires limit it). */
   power?: ((u: number) => number) | null;
+  /**
+   * Round 13, O4: the planned line (line.ts) to steer along — its offset from the road's center and its curvature — in
+   * place of the road's center; the bends ahead and running wide are the line's too. Absent: the road's center.
+   */
+  line?: PlannedLine;
+  /** Round 13, O6: false — no catching slides (the driver before it; for the tests that reproduce cases found then). */
+  catchSlides?: boolean;
+  /**
+   * Round 13, O8: per segment, how far the car's center may be from the road's center with its edges on the track, m
+   * ((track − car width) / 2: the *Off the line* check's). Given, running wide is judged by the room to the track's edge (by the line only with a tire at its grip, WIDE_AT_LIMIT);
+   * absent, by the distance off the line (before O8).
+   */
+  room?: number[];
+  /** Round 13, O10: false — the pedals take the force at once and the lift rules don't hold (before O10). */
+  feet?: boolean;
 }
 
 /** Where the car is on the course. */
@@ -73,6 +89,8 @@ export interface DriverNote {
   slowed: boolean;
   /** Driving and braking at once: handbrake, left-foot braking, line-lock. */
   tech: 'hb' | 'lfb' | 'll' | null;
+  /** O6: catching a slide (a steady throttle, no braking). */
+  slide?: boolean;
 }
 
 export interface WorldDriverState {
@@ -91,6 +109,16 @@ export interface WorldDriverState {
   sty: { hb: number; turn: number; ll: number; llDone: boolean };
   /** Not steered yet: the first command is taken at once (the car starts on its line). */
   fresh: boolean;
+  /**
+   * Round 13, O6: the slide as the driver feels it — the sideslip past a normal turn's (rad, + the car moving to the left
+   * of where it points), followed with a person's delay — and the time since the last one ended (s).
+   */
+  slide: { b: number; since: number };
+  /**
+   * Round 13, O10: the feet. The force on the pedals (N, + throttle, − brake), the pedal last pressed (+1, −1, 0 none
+   * yet), the time both have been off (s), and the lift rules holding (running wide of the line, at the edge).
+   */
+  pedal?: { F: number; side: number; off: number; line: boolean; edge: boolean };
 }
 
 export interface WorldDriver {
@@ -102,6 +130,67 @@ export interface WorldDriver {
   command(s: WorldState, last: WorldEval | null, h: number): { drive: WorldDrive; on: CarOnCourse; note: DriverNote };
 }
 
+/**
+ * O4: on the line, where it bends or moves across the road within the look-ahead, the push leaves the tires this share
+ * of their side grip (the grip ellipse: 89 % of the push at most). The FSAE car, traction-limited at 98 % of its rear
+ * tires' grip, spun on a line drifting 0.6 m across a 40 m straight: no side grip was left for it (on the road's center
+ * nothing asked any). 0.2 changed nothing (98 % of the push), 0.6 slowed the launches; not on a straight line.
+ */
+export const LINE_RESERVE = 0.45;
+/**
+ * Round 13, O6: the driver catches slides. The sideslip at the CG a normal turn shows, rad (past it the car slides: the
+ * front wheels are turned toward where it is going — countersteer — by the excess, through the hands' lag and rate);
+ * how quickly the driver feels it, s (a person's, not the model's: spins stay realistic, the user's round-10 answer);
+ * the felt excess past which the pedals hold a steady throttle (no braking: that lightens the rear further), and how
+ * long the push takes to come back after it, s (back to the planned speed gradually, not flooring it).
+ */
+export const SLIDE_BETA = 0.06;
+export const SLIDE_FEEL = 0.15;
+export const SLIDE_PEDALS = 0.02;
+export const SLIDE_BACK = 1.0;
+/**
+ * Round 13, O8: running wide by the track's edges. The driver looks this far ahead (s) at where the car is going across
+ * the road, and lifts / brakes when its outside edge would come within this margin of the track's edge (m) — on the
+ * outside of the bend under the car, or on a straight; never for the inside (lifting tightens the turn).
+ */
+export const WIDE_LOOK = 0.3;
+export const WIDE_MARGIN = 0.1;
+/** O8: a line bending less than this (1/m) counts as straight for running wide. */
+const WIDE_STRAIGHT = 1 / 200;
+/**
+ * O8: past this share of its grip at any tire, running wide of the line is the car not turning more (at its limit, not
+ * the driver's error): it lifts as before O8. Edge-only (none at the limit), more runs planned once spun or left the
+ * course (10 of 23 against 6): the lifts out of the turns had kept the car under plans it couldn't hold; at 0.95 the
+ * benchmark 550.1 s, at 0.9 548.4 s (planned once 8 of 23 not finishing).
+ */
+export const WIDE_AT_LIMIT = 0.9;
+/**
+ * Round 13, O10: pedals as a person's feet. How fast a pedal is squeezed on and let off (g of the car's pull per s), how
+ * long the right foot takes from one pedal to the other (s: none after that long off both, none with the left foot on
+ * the brake — rally), and the smallest push the other way that moves the foot (g: less is off both pedals). Before O10
+ * the force was taken at once every 5 ms step: the lift rules flicked it between throttle and brake (545 changes on the
+ * user's *Autocross (complex)* planned once, 33 after). The benchmark: 541.6 s → 546.9 s with the ladder (the rallies
+ * +1.6 and +2.0 s), none more not finishing; 8 / 12 g/s or a 0.1 s move changed little (planned once 518–520 s against
+ * 517.3 s, a run more not finishing with the quicker squeeze).
+ */
+export const PEDAL_APPLY = 5;
+export const PEDAL_RELEASE = 10;
+export const PEDAL_SWITCH = 0.15;
+export const PEDAL_DEAD = 0.03;
+/**
+ * O10: how far ahead in time (s) the driver reads the plan's slowing, for the feet's lag: the move between the pedals
+ * and the squeeze to the braking (0.5 g at PEDAL_APPLY: 0.1 s). The plan brakes at the grip with nothing spare: read
+ * where the car is, the default car came into *Balanced*'s first turn too fast and slid off under the braking. (Only
+ * its rate, as feed-forward: the speed itself read ahead held the target 2 m/s under the car all through the braking
+ * and the driver braked past the grip. Without the lead a run more didn't finish planned once.)
+ */
+export const PEDAL_LEAD = PEDAL_SWITCH + 0.1;
+/**
+ * O10: once a lift rule lifts, it holds the throttle off until the car is this much further inside its threshold (m):
+ * running wide of the line back under 0.25 − this, the spare room to the edge past WIDE_MARGIN + this. 0.1 m held the
+ * default car's rally off the throttle until it went off the course (planned once); 0.05 m finishes as many as before O10.
+ */
+export const LIFT_BAND = 0.05;
 const wrap = (a: number) => a - 2 * Math.PI * Math.round(a / (2 * Math.PI));
 const REARS: CornerId[] = ['RL', 'RR'];
 const FRONTS: CornerId[] = ['FL', 'FR'];
@@ -183,8 +272,51 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
   /** The course's curvature (1/m, + left) and grade (rad) at a distance from its start (before it, the first's; past it, the last's). */
   const kappaAt = (S: number) => { const k = pieceOf(S); return k < 0 ? 0 : pieces[k]!.c; };
   const slopeAt = (S: number) => { const k = pieceOf(S); return k < 0 ? 0 : gradeAlong(pieces[k]!.sg, S - pieces[k]!.total0); };
+  // O4: the line followed — its offset from the road's center (m, + left) and its curvature (1/m, + left) at a distance.
+  const line = o.line;
+  const lineN = (S: number) => (line ? lineAt(line, S).n : 0);
+  const lineK = (S: number) => (line ? lineAt(line, S).k : kappaAt(S));
+  /** The road's center D metres ahead in the frame of its heading here: how far it moves across, and its turn. */
+  const roadAhead = (S: number, D: number) => {
+    const n = 10, ds = D / n;
+    let psi = 0, y = 0;
+    for (let j = 0; j < n; j++) { const k = kappaAt(S + (j + 0.5) * ds); y += Math.sin(psi + (k * ds) / 2) * ds; psi += k * ds; }
+    return { y, psi };
+  };
 
-  const st: WorldDriverState = { delta: 0, rack: 0, cmd: 0, atLock: false, want: 0, K: o.K0 ?? 0, hint: 0, hintCg: 0, sty: { hb: 0, turn: 0, ll: 0, llDone: false }, fresh: true };
+  const st: WorldDriverState = { delta: 0, rack: 0, cmd: 0, atLock: false, want: 0, K: o.K0 ?? 0, hint: 0, hintCg: 0, sty: { hb: 0, turn: 0, ll: 0, llDone: false }, fresh: true, slide: { b: 0, since: Infinity }, pedal: { F: NaN, side: 0, off: Infinity, line: false, edge: false } };
+  /**
+   * O10: the force the feet put on the pedals this step toward what's wanted (want, N): squeezed at PEDAL_APPLY, let off
+   * at PEDAL_RELEASE, through zero only after PEDAL_SWITCH off both (none when left-footed). The first step takes it at once.
+   */
+  const feet = (want: number, h: number, leftFoot: boolean) => {
+    const P = (st.pedal ??= { F: NaN, side: 0, off: Infinity, line: false, edge: false });
+    if (o.feet === false) { P.F = want; return want; }
+    const unit = pulled * G;
+    if (!Number.isFinite(P.F)) { P.F = want; P.side = Math.sign(want); P.off = want === 0 ? 0 : Infinity; return want; }
+    let w = want;
+    // A little the other way: off both pedals rather than moving the foot.
+    if (P.side !== 0 && Math.sign(w) === -P.side && Math.abs(w) < PEDAL_DEAD * unit) w = 0;
+    const ws = Math.sign(w);
+    if (ws !== 0 && P.side !== 0 && ws !== P.side && !leftFoot) {
+      if (P.F !== 0) {
+        // Letting the pedal off first.
+        P.F = P.side > 0 ? Math.max(0, P.F - PEDAL_RELEASE * unit * h) : Math.min(0, P.F + PEDAL_RELEASE * unit * h);
+        if (P.F === 0) P.off = 0;
+        return P.F;
+      }
+      if (P.off < PEDAL_SWITCH) { P.off += h; return 0; }
+    }
+    if (ws !== 0) P.side = ws;
+    const was = P.F;
+    // (Across zero, left-footed: from zero.)
+    const from = ws !== 0 && Math.sign(was) === -ws ? 0 : was;
+    const step = (Math.abs(w) > Math.abs(from) ? PEDAL_APPLY : PEDAL_RELEASE) * unit * h;
+    P.F = w > from ? Math.min(w, from + step) : Math.max(w, from - step);
+    if (P.F === 0) P.off = was === 0 ? P.off + h : 0;
+    else P.off = 0;
+    return P.F;
+  };
 
   const onCourse = (s: WorldState): CarOnCourse => {
     const front = locate(map, s.p[0], s.p[1], st.hint);
@@ -207,9 +339,11 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
    * side force) showed grip left, so the driver kept braking at its limit into the turn and the rear let go.
    */
   const need: Record<CornerId, number> = { FL: 0, FR: 0, RL: 0, RR: 0 };
+  /** O4: the line bends or moves across the road within the look-ahead (set each command): side grip kept back from the push. */
+  let reserveNow = false;
   /** Each tire's grip along the road left after its side force (or the bend's, if more), N. */
-  const leftOf = (t: WorldTire, id: CornerId) => {
-    const fy = Math.max(Math.abs(t.fy), need[id]);
+  const leftOf = (t: WorldTire, id: CornerId, push = false) => {
+    const fy = Math.max(Math.abs(t.fy), need[id], reserveNow && push ? LINE_RESERVE * t.capY : 0);
     return t.capY > 1e-6 ? t.capX * Math.sqrt(Math.max(0, 1 - Math.min(1, fy / t.capY) ** 2)) : 0;
   };
 
@@ -223,7 +357,7 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
     const axle = (front: boolean) => {
       const ids = (front ? FRONTS : REARS).filter((id) => (which === 'drive' ? drives(id) : brakes(id)) && !cut.includes(id));
       if (!ids.length) return null;
-      const each = ids.map((id) => leftOf(T[id], id));
+      const each = ids.map((id) => leftOf(T[id], id, which === 'drive'));
       const sum = each.reduce((a, b) => a + b, 0), least = Math.min(...each);
       if (ids.length < 2) return sum;
       if (which === 'brake') {
@@ -269,7 +403,7 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
       const own = which === 'drive'
         ? ids.every((id) => byId[id].drive === 'hub') || diff !== 'open' || !!p.brakeTC
         : ids.every((id) => byId[id].abs !== false) || diff === 'locked';
-      const lefts = ids.map((id) => leftOf(T[id], id));
+      const lefts = ids.map((id) => leftOf(T[id], id, which === 'drive'));
       const sum = lefts.reduce((a, b) => a + b, 0);
       ids.forEach((id, k) => { out[id] = (out[id] ?? 0) + (own && sum > 1e-6 ? (part * lefts[k]!) / sum : part / ids.length); });
     }
@@ -292,10 +426,25 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
     }
     // Steering: back onto the line at the look-ahead point (the handling driver's command, from the CG).
     const D = Math.max(5, Math.max(u, 0) * (o.preview ?? 0.7));
+    if (line) {
+      const n0 = lineN(w.total);
+      reserveNow = false;
+      for (let j = 0; j <= 4 && !reserveNow; j++) { const S = w.total + (D * j) / 4; reserveNow = Math.abs(lineK(S)) > 0.002 || Math.abs(lineN(S) - n0) > 0.05; }
+    }
     const chi = on.ePsi + Math.atan2(on.v, Math.max(u, 0.5));
-    const e = pathOffset(kappaAt, w.total, D) - (on.eY + D * Math.sin(chi));
+    // (On the line: the road's center there, out across it by the line's offset.)
+    const ra = line ? roadAhead(w.total, D) : null;
+    const e = (ra ? ra.y + lineN(w.total + D) * Math.cos(ra.psi) : pathOffset(kappaAt, w.total, D)) - (on.eY + D * Math.sin(chi));
     const kap = (2 * e) / (D * D);
-    const cmd = Math.atan(L * kap) + (st.K * (u * u * kap - grav)) / G;
+    // O6: the slide felt (the sideslip past a normal turn's, through the driver's delay), and countersteer by it.
+    const i0 = Math.min(Math.max(on.segment, 0), segments.length - 1);
+    const catches = o.catchSlides !== false && segments[i0]?.style !== 'drift';
+    const beta = Math.atan2(on.v, Math.max(Math.abs(u), 0.5));
+    const bx = catches && u >= KINEMATIC_SPEED ? beta - Math.max(-SLIDE_BETA, Math.min(SLIDE_BETA, beta)) : 0;
+    st.slide.b += (bx - st.slide.b) * Math.min(1, h / SLIDE_FEEL);
+    const sliding = Math.abs(st.slide.b) > SLIDE_PEDALS;
+    st.slide.since = sliding ? 0 : st.slide.since + h;
+    const cmd = Math.atan(L * kap) + (st.K * (u * u * kap - grav)) / G + st.slide.b;
     if (st.fresh) {
       const rk = rackFor(table, cmd);
       Object.assign(st, { delta: effAt(table, rk.rack, cmd), rack: rk.rack, cmd: rk.needed, atLock: rk.atLock, want: cmd, fresh: false });
@@ -312,6 +461,15 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
     const aProf = sg.distance > 0 ? (sg.v1 * sg.v1 - sg.v0 * sg.v0) / (2 * sg.distance) : 0;
     const vSet = planned ? Math.max(0.1, planned.v) : Math.sqrt(Math.max(0.01, sg.v0 * sg.v0 + 2 * aProf * sIn));
     const aSet = planned ? planned.a : aProf;
+    /** The set speed and its rate a distance into segment k (on into the ones after it). */
+    const setNear = (k: number, x: number): { v: number; a: number } => {
+      while (k < segments.length - 1 && x > segments[k]!.distance) { x -= segments[k]!.distance; k++; }
+      const g = segments[k]!;
+      x = Math.min(Math.max(x, 0), g.distance);
+      if (g.plan && g.plan.s.length > 1) { const q = planAt(g.plan, x); return { v: Math.max(0.1, q.v), a: q.a }; }
+      const aP = g.distance > 0 ? (g.v1 * g.v1 - g.v0 * g.v0) / (2 * g.distance) : 0;
+      return { v: Math.sqrt(Math.max(0.01, g.v0 * g.v0 + 2 * aP * x)), a: aP };
+    };
     const gNow = slopeAt(on.total);
     const gradeF = pulled * G * Math.sin(gNow), res = resist(Math.max(u, 0));
     note.set = vSet;
@@ -332,8 +490,21 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
     // tighter bend up to 40 m ahead (to its exact start: the course's pieces, not samples, so the target falls smoothly);
     // following that braking curve, its own deceleration is the driver's feed-forward (on the car's own speed the
     // 1.5 / s correction alone lags a falling target by a / 1.5: 5 m/s at 0.8 g).
+    // O10: the feet take PEDAL_LEAD to answer, so the driver reads the plan's slowing that far ahead and starts it that
+    // much sooner (its rate, as feed-forward: the speed aimed at stays the plan's where the car is — read ahead, it stayed
+    // 2 m/s under the car all through a braking zone and the driver braked past the grip).
+    const lead = o.feet === false ? 0 : PEDAL_LEAD * Math.max(u, 0);
+    const soon = lead > 0 ? setNear(i, sIn + lead) : null;
+    const vS = vSet, aS = soon && soon.a < aSet ? soon.a : aSet;
     let cap = Infinity, ahead = false;
-    for (let k = Math.max(0, pieceOf(on.total)); k < pieces.length; k++) {
+    // (On the line: its curvature every metre up to 40 m ahead.)
+    if (line) for (let d = 0; d <= 40; d += 1) {
+      const kd = Math.abs(lineK(on.total + d));
+      if (!(kd > 1e-6)) continue;
+      const v = Math.sqrt((0.95 * muEst * G) / kd + 2 * aBrake * d);
+      if (v < cap) { cap = v; ahead = d > 0; }
+    }
+    else for (let k = Math.max(0, pieceOf(on.total)); k < pieces.length; k++) {
       const d = Math.max(0, pieces[k]!.total0 - on.total);
       if (d > 40) break;
       const kd = Math.abs(pieces[k]!.c);
@@ -341,19 +512,47 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
       const v = Math.sqrt((0.95 * muEst * G) / kd + 2 * aBrake * d);
       if (v < cap) { cap = v; ahead = d > 0; }
     }
-    const vT = Math.min(vSet, cap);
+    const vT = Math.min(vS, cap);
     note.target = vT;
-    note.slowed = vT < vSet - 0.05;
-    const aT = note.slowed && ahead ? Math.min(aSet, -aBrake) : note.slowed ? Math.min(aSet, 0) : aSet;
+    note.slowed = vT < vS - 0.05;
+    const aT = note.slowed && ahead ? Math.min(aS, -aBrake) : note.slowed ? Math.min(aS, 0) : aS;
     let aCmd = aT + 1.5 * (vT - u);
-    // Running wide of the line (toward the outside of the turn): lift / brake to tighten it.
-    const kNow = kappaAt(on.total);
-    const wide = Math.abs(kNow) > 1e-6 ? -Math.sign(kNow) * on.eY : 0;
-    if (wide > 0.25) { aCmd = Math.min(aCmd, -G * Math.min(0.5, 0.15 + (wide - 0.25))); note.lifted = true; }
+    // Running wide (toward the outside of the turn): lift / brake to tighten it.
+    const kNow = lineK(on.total);
+    const room = o.room?.[i];
+    // O10: a lift rule, once on, holds the throttle off (no braking) until the car is LIFT_BAND inside where it began.
+    const P = (st.pedal ??= { F: NaN, side: 0, off: Infinity, line: false, edge: false });
+    let offThrottle = false;
+    const band = o.feet === false ? 0 : LIFT_BAND;
+    if (room !== undefined) {
+      // O8: by the room left to the track's edge, a moment ahead (the car's center across the road then).
+      const eP = on.eY + Math.hypot(u, on.v) * Math.sin(chi) * WIDE_LOOK;
+      const side = Math.sign(eP), spare = room - Math.abs(eP);
+      const outside = Math.abs(kNow) < WIDE_STRAIGHT || -Math.sign(kNow) === side;
+      P.edge = outside && !sliding && spare < WIDE_MARGIN + (P.edge ? band : 0);
+      if (P.edge) {
+        if (spare < WIDE_MARGIN) aCmd = Math.min(aCmd, -G * Math.min(0.5, 0.15 + (WIDE_MARGIN - spare)));
+        offThrottle = true; note.lifted = true;
+      }
+    } else P.edge = false;
+    // Wide of the line with a tire at its grip (the car can't turn more): lift to tighten it, as before O8. With grip in
+    // hand being off the line is the driver's error, and the room to the edge is used. (O10: once lifting, the throttle
+    // stays off without the grip test — lifting takes the tires off their limit, and the test flicked the rule off and on
+    // every few steps — but it brakes only at the grip: braking keeps the tires at it, and the user's car, held on the
+    // brakes 1.8 m wide on *Balanced*, slowed to a crawl.)
+    const useMax = Math.max(...CORNER_IDS.map((id) => (T[id].load > 0 ? Math.hypot(T[id].capX > 1e-6 ? T[id].fx / T[id].capX : 0, T[id].capY > 1e-6 ? T[id].fy / T[id].capY : 0) : 0)));
+    const wide = Math.abs(kNow) > 1e-6 ? -Math.sign(kNow) * (on.eY - lineN(w.total)) : 0;
+    const atLimit = room === undefined || useMax > WIDE_AT_LIMIT;
+    P.line = !sliding && (P.line && band > 0 ? wide > 0.25 - band : wide > 0.25 && atLimit);
+    if (P.line) {
+      if (wide > 0.25 && atLimit) aCmd = Math.min(aCmd, -G * Math.min(0.5, 0.15 + (wide - 0.25)));
+      offThrottle = true; note.lifted = true;
+    }
     let Ft = sg.coast ? 0 : pulled * aCmd + gradeF + res;
+    if (offThrottle && o.feet !== false) Ft = Math.min(Ft, 0);
 
     // The driving styles.
-    const kAhead = kappaAt(on.total + 0.3 * Math.max(u, 0));
+    const kAhead = lineK(on.total + 0.3 * Math.max(u, 0));
     // The side force of the bend under the car, shared by the loads (what the grip left is counted after; before a bend
     // its braking curve counts on the braking: none is held back for the bend ahead).
     const sumLoad = CORNER_IDS.reduce((a, id) => a + Math.max(0, T[id].load), 0);
@@ -371,6 +570,12 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
     const brakeMax = canBrake ? along('brake', T) / (1 - tShare) : 0;
     const want = Ft;
     Ft = Math.max(-brakeMax, Math.min(driveMax, Ft));
+    // O6: sliding, a steady throttle — enough to hold the speed (the grade, the drag) — and no braking (braking to hold the
+    // speed down a slope, the user's car on Hills spun: 83°, where coasting caught the slide); after it the push comes
+    // back over SLIDE_BACK seconds.
+    const neutral = canDrive && !sg.coast ? Math.max(0, Math.min(gradeF + res, power ? power(Math.max(u, 0)) : Infinity)) : 0;
+    if (sliding && !o.exact) { Ft = neutral; note.slide = true; }
+    else if (Ft > neutral && st.slide.since < SLIDE_BACK) Ft = neutral + (Ft - neutral) * (st.slide.since / SLIDE_BACK);
     note.force = Ft;
     if (llOn) {
       // The line-lock: the front brakes held at their grip, the driven rears pushed up to theirs (the burnout); the car stays.
@@ -379,7 +584,7 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
       const Dl = Math.min(along('drive', T, FRONTS), power ? power(0) : Infinity, hold);
       for (const id of fronts) brake[id] = Math.max(0, T[id].capX);
       shareOut(Dl, 'drive', T, FRONTS, driveF);
-      st.sty.ll -= h; note.tech = 'll'; note.force = 0;
+      st.sty.ll -= h; note.tech = 'll'; note.force = 0; P.F = NaN;
       if (st.sty.ll <= 0) st.sty.llDone = true;
       return { drive: { steer, drive: driveF, brake }, on, note };
     }
@@ -388,10 +593,13 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
       // powered front may still pull.
       for (const id of REARS) if (brakes(id)) brake[id] = 2 * Math.max(0, T[id].capX);
       if (Ft > 0) shareOut(Ft, 'drive', T, cut, driveF);
-      st.sty.hb -= h; note.tech = 'hb';
+      st.sty.hb -= h; note.tech = 'hb'; P.F = NaN;
       return { drive: { steer, drive: driveF, brake }, on, note };
     }
     note.held = !sg.coast && Math.abs(Ft - want) > 0.02 * mass * G;
+    // O10: the feet, toward that (left-footed in a rally segment: no move between the pedals).
+    Ft = feet(Ft, h, sg.style === 'rally');
+    note.force = Ft;
     if (Ft >= 0) driveF = shareOut(Ft, 'drive', T);
     else {
       let extra = 0;

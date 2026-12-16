@@ -16,6 +16,7 @@ import { scaleTir, loadCapacityRatio, sizeChange, tireWheelMass, type TireDims }
 import { testScore } from '../core/tests/score';
 import { CORNER_IDS, type CornerId } from '../core/vehicle/vehicle';
 import type { TestRun } from '../core/tests/run';
+import { carWidthOf } from '../core/tests/rideWorld';
 import type { DoubleWishboneGeometry } from '../core/suspension/doubleWishbone';
 
 export type TireAxleChoice = 'front' | 'rear' | 'both';
@@ -159,6 +160,9 @@ export async function rankTires(tests: TestDesign[], texts: string[]): Promise<v
   if (st.running || !tests.length) return;
   const set = st.settings;
   const s0 = useApp.getState() as AppState;
+  // Round 13, O2: where a test sets no track width, the Off the line lane is measured from the car as it is now (a
+  // wider tire doesn't widen the track).
+  const laneCar = carWidthOf(buildVehicleProblem(s0).problem);
   const { ok, bad } = candidatesOf(texts);
   const results: TireRank[] = bad.map((t) => ({ text: t, skipped: 'not a tire size (225/45R17, 31x10.50R15, 20.5x7.0-13…)' }));
   const todo: { c: TireCandidate; r: TireRank; state: AppState }[] = [];
@@ -201,7 +205,7 @@ export async function rankTires(tests: TestDesign[], texts: string[]): Promise<v
           problem = { ...problem, designs: Object.fromEntries(Object.entries(problem.designs).map(([k, d]) => [k, { ...d!, geometry: g[k as CornerId] ?? d!.geometry }])) };
         }
         const runs = await runLimited(tests, tests.length, async (t) => {
-          const job = runTestJob(problem, t.segments.map((sg) => segmentSpec(sg, t)), { onFail: t.onFail, speedLimits: false, ride: t.ride !== false, handling: t.ride !== false && t.handling !== false, driverSpeed: driverSpeedOf(t), ...planOption(t, false) });
+          const job = runTestJob(problem, t.segments.map((sg) => segmentSpec(sg, t)), { onFail: t.onFail, speedLimits: false, ride: t.ride !== false, handling: t.ride !== false && t.handling !== false, driverSpeed: driverSpeedOf(t), ...planOption(t, false), ...(laneCar ? { laneCarWidth: laneCar } : {}) });
           let stop = () => {};
           const cancelled = new Promise<null>((res) => { stop = () => { job.cancel(); res(null); }; });
           cancels.add(stop);

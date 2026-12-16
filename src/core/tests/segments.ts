@@ -14,7 +14,7 @@
 import type { CornerId } from '../vehicle/vehicle';
 import type { CheckProfile } from './checks';
 import { wheelHeights, worstRoadSpots, type RoadSpec } from './road';
-import { planAt, type SegmentPlan } from './plan';
+import { planAt, planCurvature, type SegmentPlan } from './plan';
 
 export const G = 9.80665;
 
@@ -58,6 +58,11 @@ export interface SegmentSpec {
   samples?: number;
   /** Rough surface and placed bumps / potholes along the segment. */
   road?: RoadSpec;
+  /**
+   * Round 13, O1: the track's width here, edge to edge (m), from the test's course type or the segment's own width
+   * (track.ts `trackWidths`). Absent: none set — the *Off the line* lane (a share of the car's width) is the track.
+   */
+  trackWidth?: number;
   /**
    * Speeds as maximums (plan.ts): the speeds planned along the segment (v₀ / v₁ are then the most it may go).
    * When set, the steady states, the ride over time and the playback follow it instead of v₀ → v₁.
@@ -231,14 +236,21 @@ export function segmentStates(s: SegmentSpec, index: number, speedScale = 1, dim
  */
 function planStates(s: SegmentSpec, index: number, dims?: CarDims): RoadState[] {
   const pl = s.plan!;
+  // Round 13, O4: planned on the line, the cornering at each point is the line's (its curvature there), not the segment's radius.
+  const latOf = (x: number, v: number) => {
+    const k = s.latG !== null && s.latG !== undefined && Number.isFinite(s.latG) ? null : planCurvature(pl, x);
+    return k === null ? segmentLatG(s, v) : (v * v * k) / G;
+  };
   const at = pl.s.map((x) => ({ x, ...planAt(pl, Math.min(x + 1e-6, s.distance)) }));
   const pick = new Map<number, (typeof at)[number]>();
   const by = (f: (p: (typeof at)[number]) => number) => at.reduce((a, p) => (f(p) > f(a) ? p : a), at[0]!);
   for (const p of [by((p) => p.v), by((p) => -p.v), by((p) => -p.a), by((p) => p.a)]) pick.set(Math.round(p.x * 10), p);
+  // (On the line: also where it corners hardest.)
+  if (pl.k) { const p = by((q) => Math.abs(latOf(q.x, q.v))); pick.set(Math.round(p.x * 10), p); }
   const out: RoadState[] = [];
   let k = 0;
   for (const p of [...pick.values()].sort((a, b) => a.x - b.x)) {
-    const ay = segmentLatG(s, p.v), ax = Math.abs(p.a) > 1e-6 ? p.a / G : 0;
+    const ay = latOf(p.x, p.v), ax = Math.abs(p.a) > 1e-6 ? p.a / G : 0;
     if (tooLight(s, ay, ax, gradeAlong(s, p.x), p.v)) continue;
     out.push({ name: `${index + 1}.${++k}`, segment: index, speed: p.v, ay, ax, at: p.x, ...roadEffective(ay, ax, gradeAlong(s, p.x), s.bank, (p.v * p.v * vertCurvature(s)) / G), groundOffset: { ...(s.bumps ?? {}) }, grade: gradeAlong(s, p.x), bank: s.bank });
   }
@@ -246,7 +258,7 @@ function planStates(s: SegmentSpec, index: number, dims?: CarDims): RoadState[] 
     const wb = dims.wheelbase / 1000, ht = dims.halfTrack / 1000;
     worstRoadSpots(s.road, s.distance, wb, ht).forEach((x, j) => {
       const q = planAt(pl, x);
-      const ay = segmentLatG(s, q.v), ax = q.a / G;
+      const ay = latOf(x, q.v), ax = q.a / G;
       if (tooLight(s, ay, ax, gradeAlong(s, x), q.v)) return;
       const h = wheelHeights(s.road!, x, wb, ht);
       const ground: Partial<Record<CornerId, number>> = {};
@@ -304,16 +316,3 @@ export function segmentDuration(s: SegmentSpec): number {
   return v > 0 ? s.distance / v : Infinity;
 }
 
-/**
- * The racing line through a constant-radius turn (radius R along the centerline, arc length, usable track
- * width w; m): the classic constant-radius line, in from the outside edge of the straight (tangent to it),
- * touching the inside edge at the apex (mid-turn), out to the outside edge of the next straight. With
- * θ = arc length ÷ R and c = cos(θ/2), the arc tangent to both outside edges and touching the inside one:
- *   ρ = R + (w/2)(1 + c)/(1 − c)          (e.g. 90°, R 20 m, w 8 m → 43 m)
- * w ≤ 0: R.
- */
-export function racingLineRadius(R: number, arcLength: number, w: number): number {
-  if (!(w > 0) || !(R > 0)) return R;
-  const c = Math.cos(Math.min(arcLength / R, Math.PI * 0.999) / 2);
-  return R + (w / 2) * (1 + c) / Math.max(1 - c, 1e-9);
-}

@@ -23,6 +23,7 @@ import { aeroForces } from '../vehicle/aero';
 import { wheelDrive, rpmTopSpeed } from '../vehicle/powertrain';
 import { powerUse, type PowerUse } from './powerUse';
 import { WheelSpin, wheelGroundSpeeds } from './wheelSpin';
+import { plannedLine, lineAt, LINE_MARGIN_SHARE, type PlannedLine, type LineOptions } from './line';
 
 export interface StateResult {
   state: RoadState;
@@ -73,6 +74,19 @@ export interface SegmentResult {
    * wrong; before it the driver pushes to the test's own share. Absent: the whole segment.
    */
   pushFrom?: number;
+  /**
+   * Round 13, O5, on the planned line: which of the line's variants the test took (an index in LINE_VARIANTS: the same in
+   * every segment) and, where the car couldn't hold it, how much gentler the line is here (an index in LINE_SHARES).
+   */
+  lineVariant?: number;
+  lineLevel?: number;
+  /** Round 13, O11 (grip only): taken on a wider line (more of the room), and its turn at this share of the push's speed. */
+  wider?: boolean;
+  cornerSpeed?: number;
+  /** O5: failing for how it holds the line, gentler lines were tried here (how many) and didn't cure it: back on the test's line. */
+  lineTried?: number;
+  /** Round 13, O7: taken slower than its ladder left it because the run was quicker so as driven. */
+  drivenQuicker?: boolean;
   time?: number;
   /** Brake fade modeled: rotor temperatures at the start and end of the segment, °C. */
   brakeTemp?: { start: AxleTemps; end: AxleTemps };
@@ -85,6 +99,14 @@ export interface SegmentResult {
 }
 
 export interface TestRunOptions {
+  /** Round 13, O2: in an optimize run, the car's width as the run started (m): the Off the line lane is a share of it (RideOptions). */
+  laneCarWidth?: number;
+  /** Round 13, O6: false — the driver doesn't catch slides (RideOptions; the tests that reproduce cases found before it). */
+  catchSlides?: boolean;
+  /** Round 13, O8: false — running wide judged by the distance off the line (RideOptions; before O8). */
+  edgeRoom?: boolean;
+  /** Round 13, O10: false — the pedals at once, the lift rules not held (RideOptions; before O10). */
+  feet?: boolean;
   /** What to do when a segment fails. */
   onFail: 'report' | 'lift';
   /** Search the speed limit of failing segments (always on for 'lift'). */
@@ -101,7 +123,7 @@ export interface TestRunOptions {
    * then at lower grip targets. Omitted: the set speeds are held exactly (with `onFail`).
    */
   plan?: {
-    gripTarget: number; /** Try other ways / lower targets when a segment fails (default on; optimizers plan once). */ ladder?: boolean; /** Grip only: no set-speed caps (plan.ts § PlanOptions). */ gripOnly?: { topSpeed: number };
+    gripTarget: number; /** Try other ways / lower targets when a segment fails (default on; optimizers plan once). */ ladder?: boolean; /** Grip only: no set-speed caps (plan.ts § PlanOptions). */ gripOnly?: boolean;
     /**
      * Where each segment's ladder starts (null: the plan at the test's target): a run's choices — how it was taken,
      * the driver's push, driven at its set speeds — so a run without the ladder drives what an earlier run with it
@@ -109,12 +131,19 @@ export interface TestRunOptions {
      * slowed as failing, so its scores didn't match the optimize loop's).
      */
     start?: (PlanStart | null)[];
+    /** Round 13, O11: false — a grip-only segment that fails goes to its set speeds first, as before O11 (no wider line, no slower turn at the push). */
+    o11?: boolean;
     /**
      * Round 12, N7: how many segments back the driver may slow down for a segment that still fails when slowed down on
      * its own (the car going into it already out of shape: a spin begun in a hairpin, failing on the exit after it);
      * the one just before first, down to its limit, then the one before that. Default 2; 0 = only the segment itself.
      */
     back?: number;
+    /**
+     * Round 13, O4: plan and drive on the planned line (line.ts: the least curvature within the track less the car's
+     * width) — the planner's cornering from the line's curvature, the driver steering along it. Absent: the road's center.
+     */
+    line?: boolean;
   };
   /**
    * Also record the playback frames when the test isn't driven over time (round 10, L3: Run = Play, one calculation):
@@ -131,11 +160,19 @@ export interface TestRunOptions {
 }
 
 /** A segment's place on the ladder (TestRunOptions.plan.start): from a run's segment results. */
-export interface PlanStart { shape: PlanShape; target: number; capped?: boolean; /** N8: where in the segment (m) its push and way begin. */ from?: number }
+export interface PlanStart {
+  shape: PlanShape; target: number; capped?: boolean; /** N8: where in the segment (m) its push and way begin. */ from?: number;
+  /** O5: how much gentler its line is (an index in LINE_SHARES; absent: the test's line), and which of the line's variants the test took. */
+  lineLevel?: number; lineVariant?: number;
+  /** O11: a wider line here, and the speed through its turn (a share of the push's). */
+  wider?: boolean; corner?: number;
+}
 
 /** Each segment's ladder choices in a run (for TestRunOptions.plan.start). */
 export const planStartOf = (r: TestRun | undefined): (PlanStart | null)[] | undefined =>
-  r?.segments.map((s) => (s.gripTarget !== undefined ? { shape: s.approach ?? 'plan', target: s.gripTarget, ...(s.capped ? { capped: true } : {}), ...(s.pushFrom ? { from: s.pushFrom } : {}) } : null));
+  r?.segments.map((s) => (s.gripTarget !== undefined ? { shape: s.approach ?? 'plan', target: s.gripTarget, ...(s.capped ? { capped: true } : {}), ...(s.pushFrom ? { from: s.pushFrom } : {}),
+    ...(s.lineLevel ? { lineLevel: s.lineLevel } : {}), ...(s.lineVariant !== undefined ? { lineVariant: s.lineVariant } : {}),
+    ...(s.wider ? { wider: true } : {}), ...(s.cornerSpeed !== undefined && s.cornerSpeed < 1 ? { corner: s.cornerSpeed } : {}) } : null));
 
 export interface TestRun {
   severity: Severity;
@@ -375,8 +412,57 @@ const holdingFor = (rules: CheckProfile, fs: Finding[]) => [...new Set(fs.filter
 
 /** Failures over time that driving slower can cure (Driver lifts). */
 const LIFT_HELPS = new Set(['understeer', 'oversteer', 'pathError', 'spin', 'offCourse', 'wheelLift', 'rollover', 'trailerSway', 'nearLimit']);
+/** O5: the Fails a gentler line can help (how the car holds the line). */
+const LINE_HELPS = new Set<string>(['pathError', 'offCourse', 'spin', 'oversteer', 'understeer', 'steerLimit']);
+/**
+ * O5: the line's variants, the quickest by planned time taken: the least curvature; a later apex (the exits straightened:
+ * on the throttle sooner); an earlier one; and one that weighs the line's length too (the shorter way where the
+ * curvature costs little).
+ */
+export const LINE_VARIANTS: { label: string; o: Partial<LineOptions> }[] = [
+  { label: 'least curvature', o: {} },
+  { label: 'later apex', o: { apex: 0.5 } },
+  { label: 'earlier apex', o: { apex: -0.5 } },
+  { label: 'shorter', o: { distWeight: 0.02 } },
+];
+/** O5: the share of the room either side kept off the line, the test's (index 0) and gentler, as the ladder steps a segment's line. */
+export const LINE_SHARES = [LINE_MARGIN_SHARE, 0.65, 0.8, 0.95];
+/**
+ * Round 13, O11 (the user: "keep the target grip, maybe increase radius or decrease speed at the current radius"): a
+ * grip-only segment that fails is first taken on a wider line — this share of the room kept off it, so the margin at its
+ * least, LINE_MARGIN — at the speed its turn had (the bigger radius asks less grip), then through its turn O11_STEP
+ * slower at a time (each ≈ 6 % less side grip), up to O11_STEPS times, braking and accelerating still at the push —
+ * while a step plans quicker than its own set speeds (else those are tried first, and failing, the steps go on);
+ * none curing it, both are undone and the ladder goes on as before: the other ways or a lower push. The benchmark:
+ * 544.6 → 543.4 s, 8 segments kept at the push that went to their set speeds.
+ */
+export const O11_WIDE_SHARE = 0;
+export const O11_STEP = 0.97;
+export const O11_STEPS = 5;
 
 export function runTest(
+  p: VehicleProblem, geometries: Partial<Record<CornerId, DoubleWishboneGeometry>>, segments: TestSegmentSpec[], opts: TestRunOptions,
+): TestRun {
+  const r = runOnce(p, geometries, segments, opts);
+  // Round 13, O5: a variant other than the least curvature, picked by its planned time, that drove well over its plan
+  // (the ladder had to slow it: the default car's Oval on the shorter line planned 0.2 s quicker, drove 2.2 s slower) —
+  // the least curvature driven too, the better kept (finished, then the severity, then the time).
+  const planned = variantPlanned.get(r);
+  if (planned === undefined || !(r.segments[0]?.lineVariant! > 0) || r.time === undefined || r.time <= planned * VARIANT_SLACK) return r;
+  const start = segments.map((_, i) => (i ? null : { shape: 'plan' as const, target: Math.min(1, Math.max(0.3, opts.plan?.gripTarget ?? 0.95)), lineVariant: 0 }));
+  const alt = runOnce(p, geometries, segments, { ...opts, plan: { ...opts.plan!, start } });
+  const rank = (x: TestRun) => [x.ended ? 1 : 0, x.severity === 'fail' ? 2 : x.severity === 'warn' ? 1 : 0, x.time ?? Infinity];
+  const a = rank(alt), b = rank(r);
+  return a[0]! < b[0]! || (a[0] === b[0] && (a[1]! < b[1]! || (a[1] === b[1] && a[2]! < b[2]! - 1e-6))) ? alt : r;
+}
+/** O5: a run's planned time on the variant it picked, before its ladder (runTest drives the least curvature too past VARIANT_SLACK of it). */
+const variantPlanned = new WeakMap<TestRun, number>();
+/** Round 13, O7: the drives the driven-time pass may spend per test, the time a segment must lose to be tried (s), and the gain a change must make (s). */
+const O7_DRIVES = 12, O7_LOST = 0.1, O7_GAIN = 0.02;
+/** O5: driven over this share of its planned time, a picked variant is checked against the least curvature driven. */
+const VARIANT_SLACK = 1.04;
+
+function runOnce(
   p: VehicleProblem, geometries: Partial<Record<CornerId, DoubleWishboneGeometry>>, segments: TestSegmentSpec[], opts: TestRunOptions,
 ): TestRun {
   const asm = assembleVehicle(p, geometries);
@@ -441,7 +527,17 @@ export function runTest(
   // up the ladder — the other ways of taking it, then lower grip targets (each about 15 % slower there) —
   // until it passes or the ladder ends.
   const gripTarget = Math.min(1, Math.max(0.3, opts.plan?.gripTarget ?? 0.95));
-  const rideOpts = { handling: !!opts.handling, driverSpeed: !!opts.handling && !!opts.driverSpeed, ...(opts.onFrame ? { onFrame: opts.onFrame } : {}) };
+  // Round 13, O4: the planned line, for this car's width (in an optimize run the lane from the starting car's).
+  let line: PlannedLine | null = null;
+  let lineBase: LineOptions | null = null;
+  /** O5: the line's variant taken (an index in LINE_VARIANTS). */
+  let variant = 0, firstPlanned: number | undefined;
+  if (opts.plan?.line && segments.length) {
+    const carWidth = (2 * dimsOf(p, asm).halfTrack + Math.max(0, ...asm.corners.map((c) => c.tire.profile.width))) / 1000;
+    lineBase = { carWidth, ...(opts.laneCarWidth ? { laneCar: opts.laneCarWidth } : {}) };
+    line = plannedLine(segments, lineBase);
+  }
+  const rideOpts: RideOptions = { handling: !!opts.handling, driverSpeed: !!opts.handling && !!opts.driverSpeed, ...(opts.onFrame ? { onFrame: opts.onFrame } : {}), ...(opts.laneCarWidth ? { laneCarWidth: opts.laneCarWidth } : {}), ...(line ? { line } : {}), ...(opts.catchSlides === false ? { catchSlides: false } : {}), ...(opts.edgeRoom === false ? { edgeRoom: false } : {}), ...(opts.feet === false ? { feet: false } : {}) };
   const ride1 = (segs: TestSegmentSpec[], o: RideOptions): RideRun => rideWorld(p, asm, segs, o);
   let planRide: RideRun | null = null;
   /**
@@ -462,6 +558,23 @@ export function runTest(
     backFor?: number; backFrom?: number; backLowerings?: number; backDone?: boolean; backTried?: number; backFailed?: boolean;
     /** It passes now, with a segment before it slowed: tried again back up toward the full push (once). */
     backReopened?: boolean;
+    /** Round 13, O2b: the second pass of slowing the segments before it — it starts its own ladder over each time. */
+    backReset?: boolean;
+    /** Round 13, O5: its line made gentler (an index in LINE_SHARES; absent / 0: the test's line). */
+    lineLevel?: number;
+    /** O5: how its ladder ended on the test's line, failing — taken back if no gentler line cures it either; `lineDone`: no gentler line left to try. */
+    prior?: object; lineDone?: boolean;
+    /** O5: the gentler lines tried that didn't cure it (how many: indices 1… in LINE_SHARES). */
+    lineTried?: number;
+    /** O7: made slower by the driven-time pass (quicker as driven). */
+    o7?: boolean;
+    /**
+     * Round 13, O11 (grip only): on a wider line (O11_WIDE_SHARE), the speed through its turn as a share of the push's
+     * (`corner`), how many O11_STEPs it was taken down, and whether these were tried (`o11Done`: undone, the ladder on as before).
+     */
+    wider?: boolean; corner?: number; cornerSteps?: number; o11Done?: boolean;
+    /** O11: the wider line tried; where the steps stopped while its set speeds are tried (planned quicker). */
+    widerTried?: boolean; o11Keep?: { wider?: boolean; corner?: number };
     /**
      * Round 12, N8: the stretch its way and push apply to, from `from` (m into it) to its end (absent / 0: all of it);
      * `at`: where the trouble began (m); `widened`: how often the stretch was made longer (it failed before it);
@@ -477,7 +590,9 @@ export function runTest(
   };
   // Steady states of a planned segment, kept while its plan is the same (the ladder and the results share them).
   const steadyCache = new Map<string, StateResult[]>();
-  const planKey = (i: number, sg: TestSegmentSpec) => `${i}|${sg.plan ? sg.plan.v.map((x) => x.toFixed(2)).join(',') : `${sg.v0},${sg.v1}`}`;
+  // (O6: on the line its curvature too — a gentler line or another variant with the same speeds is driven again, and
+  // its steady states are the line's: they corner at v² κ.)
+  const planKey = (i: number, sg: TestSegmentSpec) => `${i}|${sg.plan ? sg.plan.v.map((x) => x.toFixed(2)).join(',') : `${sg.v0},${sg.v1}`}${sg.plan?.k ? `|${sg.plan.k.map((x) => x.toFixed(4)).join(',')}` : ''}`;
   const steadyOf = (i: number, sg: TestSegmentSpec) => {
     const key = planKey(i, sg);
     let rs = steadyCache.get(key);
@@ -496,11 +611,40 @@ export function runTest(
         const s0 = opts.plan?.start?.[i];
         if (!s0 || !(s0.target > 0)) return { shape: -1, target: gripTarget };
         const target = Math.min(gripTarget, Math.max(0.2, s0.target));
-        return { shape: s0.shape === 'plan' ? -1 : Math.max(-1, PLAN_SHAPES.indexOf(s0.shape)), target, ...(target < gripTarget - 1e-9 ? { lowered: true } : {}), ...(s0.capped ? { capped: true, capTried: true } : {}), ...(s0.from && s0.from > 0 ? { from: s0.from } : {}) };
+        return { shape: s0.shape === 'plan' ? -1 : Math.max(-1, PLAN_SHAPES.indexOf(s0.shape)), target, ...(target < gripTarget - 1e-9 ? { lowered: true } : {}), ...(s0.capped ? { capped: true, capTried: true } : {}), ...(s0.from && s0.from > 0 ? { from: s0.from } : {}), ...(s0.lineLevel ? { lineLevel: s0.lineLevel } : {}),
+          ...(s0.wider ? { wider: true } : {}), ...(s0.corner !== undefined && s0.corner < 1 ? { corner: s0.corner } : {}) };
       });
-      const planned = () => planSpeeds(base, car, base.map((_, i) => tryOf(i).target), base.map((_, i) => tryOf(i).shape),
-        { ...(opts.plan?.gripOnly ? { gripOnly: { ...opts.plan.gripOnly, capped: tries.map((t) => !!t?.capped) } } : {}), wheelsDown,
-          from: tries.map((t) => t?.from ?? 0), base: gripTarget });
+      // O4: the line's curvature and length along each segment, for the planner.
+      const segStart: number[] = [];
+      base.reduce((a, sg) => { segStart.push(a); return a + sg.distance; }, 0);
+      const lineOf = line ? (i: number, s: number) => { const q = lineAt(line!, segStart[i]! + s); return { k: q.k, stretch: q.stretch }; } : null;
+      // Round 13, O5: the line for the variant taken and each segment's gentler line, where the ladder made it so (solved
+      // once each: plannedLine keeps the ones it solved); the ride drives it.
+      const lineNow = () => {
+        if (!lineBase) return;
+        // (O11: a wider line, unless made gentler since.)
+        const shares = tries.map((t) => (!t?.lineLevel && t?.wider ? O11_WIDE_SHARE : LINE_SHARES[Math.min(t?.lineLevel ?? 0, LINE_SHARES.length - 1)]!));
+        line = plannedLine(base, { ...lineBase, ...LINE_VARIANTS[variant]!.o, shares });
+        rideOpts.line = line;
+      };
+      // Round 13, O2b: where each segment's ladder started (a segment the one before it is slowed for starts over from here).
+      const initial = tries.map((t) => ({ ...t, ...(t.tried ? { tried: [...t.tried] } : {}) }));
+      const planned = () => (lineNow(), planSpeeds(base, car, base.map((_, i) => tryOf(i).target), base.map((_, i) => tryOf(i).shape),
+        { ...(opts.plan?.gripOnly ? { gripOnly: { capped: tries.map((t) => !!t?.capped) } } : {}), wheelsDown,
+          from: tries.map((t) => t?.from ?? 0), base: gripTarget, ...(lineOf ? { line: lineOf } : {}),
+          ...(tries.some((t) => t?.corner !== undefined && t.corner < 1) ? { corner: tries.map((t) => t?.corner ?? 1) } : {}) }));
+      // O5: the line's variants planned as the ladder starts, the quickest by planned time kept (planning is cheap,
+      // driving isn't); a run that starts from an earlier run's choices takes its variant.
+      if (lineBase) {
+        const given = opts.plan?.start?.find((x) => x?.lineVariant !== undefined)?.lineVariant;
+        if (given !== undefined && given >= 0 && given < LINE_VARIANTS.length) variant = given;
+        else {
+          let best = Infinity, pick = 0;
+          for (let k = 0; k < LINE_VARIANTS.length; k++) { variant = k; const tm = planned().time; if (tm < best - 1e-6) { best = tm; pick = k; } }
+          variant = pick;
+          firstPlanned = best;
+        }
+      }
       const build = () => { const pl = planned(); return base.map((sg, i) => ({ ...sg, plan: pl.plans[i]! })); };
       const rulesOf = (i: number) => base[i]!.checks ?? PROFILES.default.checks;
       const steadyFs = (i: number) => steadyOf(i, segments[i]!).flatMap((r) => r.findings);
@@ -573,6 +717,50 @@ export function runTest(
           if (best?.kind === 'shape') { t.capped = false; t.shape = best.shape; (t.tried ??= []).push(best.shape); return 'shape'; }
           return best ? 'lower' : null;
         };
+        // Round 13, O11 (grip only): the push kept — a wider line at the turn's speed as it was, then the turn a little
+        // slower at a time while that is planned quicker than its set speeds (else those are tried first: the user's car
+        // at full lock in *Balanced*'s right turns passed at 88.5 % of the turn's speed, 4.21 s, where its set speeds
+        // passed in 3.59 s; they failing too, on down from there); none curing it, all undone and on as before.
+        if (opts.plan?.gripOnly && opts.plan.o11 !== false && !t.o11Done && !t.lowered && t.shape < 0 && !t.lowEnd) {
+          const now = planKey(i, sg);
+          const keyNow = () => planKey(i, build()[i]!);
+          // Its set speeds failed too: back to where the steps stopped.
+          if (t.capped) { t.capped = false; if (t.o11Keep) { t.wider = t.o11Keep.wider; t.corner = t.o11Keep.corner; t.o11Keep = undefined; } }
+          // The slowest it goes through its stretch (its turn).
+          const turnV = (pl: NonNullable<TestSegmentSpec['plan']>) => pl.v.reduce((m, v, k) => (pl.s[k]! >= (t.from ?? 0) - 1e-9 ? Math.min(m, v) : m), Infinity);
+          if (!t.widerTried && lineBase && !t.lineLevel) {
+            t.widerTried = true;
+            const pre = keyNow(), was = turnV(build()[i]!.plan!), keep = t.corner;
+            t.wider = true;
+            const wide = turnV(build()[i]!.plan!);
+            if (wide > was + 1e-3) t.corner = (t.corner ?? 1) * (was / wide);
+            const k = keyNow();
+            if (k !== pre && k !== now) return true;
+            t.wider = false; t.corner = keep;
+          }
+          if ((t.cornerSteps ?? 0) < O11_STEPS) {
+            const keep = t.corner, pre = keyNow();
+            t.corner = (t.corner ?? 1) * O11_STEP;
+            const k = keyNow();
+            if (k !== pre) {
+              // (Its set speeds planned quicker, not yet tried: those first, the steps kept for after.)
+              let capT = Infinity;
+              if (!t.capTried) {
+                const w = t.wider, c = t.corner;
+                t.capped = true; t.wider = false; t.corner = undefined;
+                capT = planDuration(build()[i]!.plan!);
+                t.capped = false; t.wider = w; t.corner = c;
+              }
+              if (planDuration(build()[i]!.plan!) <= capT + 1e-9) { t.cornerSteps = (t.cornerSteps ?? 0) + 1; return true; }
+              t.corner = keep;
+              t.o11Keep = { wider: t.wider, corner: t.corner };
+              t.wider = false; t.corner = undefined;
+            } else {
+              t.corner = keep;
+              t.o11Done = true; t.wider = false; t.corner = undefined;
+            }
+          } else { t.o11Done = true; t.wider = false; t.corner = undefined; }
+        }
         if (!t.lowered) {
           const way = pickWay();
           if (way === 'cap' || way === 'shape') return true;
@@ -641,7 +829,8 @@ export function runTest(
         // down that doesn't cure it after two lowerings is given up — the Rally stage's rough left needs 43 %).
         const vAt = sg.plan && t.at !== undefined && !t.lowerings && t.backFor === undefined ? planAt(sg.plan, t.at).v : NaN;
         const vLow = vAt > 0.5 ? vAt : Math.min(...v.filter((x) => x > 0.5));
-        const k = Math.abs(sg.path === 'straight' ? 0 : 1 / Math.max(sg.radius, 0.1));
+        // (O4: a turn on the line, its sharpest bend in the segment.)
+        const k = sg.path === 'straight' ? 0 : sg.plan?.k ? Math.max(0, ...sg.plan.k.map(Math.abs)) : 1 / Math.max(sg.radius, 0.1);
         const forSpeed = k > 0 && Number.isFinite(vLow) ? ((0.85 * vLow) ** 2 * k) / (G * Math.min(car.muFront, car.muRear)) : t.target * 0.8;
         return Math.max(0.2, Math.min(t.target * 0.85, forSpeed));
       };
@@ -672,14 +861,47 @@ export function runTest(
           t.shape = -1; t.lowered = true;
           t.backLowerings = (t.backLowerings ?? 0) + 1;
           tf.backTried = Math.max(tf.backTried ?? 0, f - j);
+          if (tf.backReset) {
+            // Round 13, O2b, the second pass: f starts its own ladder over from where it began each time (its push lowered
+            // with the car coming in out of shape can be what makes it fail: planned slowly, the driver brakes hard as the
+            // car comes in sliding — the FSAE car on Autocross (complex) with a wider track kept a gate at 61 % while the
+            // one before it was slowed, and spun). What it was slowed for a later segment (its own back… fields) is kept.
+            tries[f] = {
+              ...initial[f]!, ...(initial[f]!.tried ? { tried: [...initial[f]!.tried!] } : {}),
+              backTried: tf.backTried, backReset: true, ...(tf.lineLevel ? { lineLevel: tf.lineLevel, prior: tf.prior } : {}),
+              ...(tf.backFor !== undefined ? { backFor: tf.backFor, backFrom: tf.backFrom, backLowerings: tf.backLowerings, backDone: tf.backDone, fromBack: tf.fromBack } : {}),
+              ...(tf.backReopened ? { backReopened: true } : {}),
+            };
+            return j;
+          }
           // f may go back up toward the full push once it passes (its own ladder had settled it with the car coming in out of shape).
           tf.done = false; tf.ups = 0; tf.passAt = undefined; tf.failAt = gripTarget; tf.same = 0;
           return j;
         }
         return -1;
       };
-      /** Slowing down before f didn't help either: the segments before it back as they were (no slower than does any good). */
+      /**
+       * Slowing down before f didn't help either: the segments before it back as they were (no slower than does any good).
+       * Round 13, O2b: the first time, once more with f starting its own ladder over each time the one before it is slowed
+       * (`backReset`), from f as it began; only then given up.
+       */
       const giveUpBack = (f: number): boolean => {
+        const tf0 = tries[f]!;
+        if (!tf0.backReset) {
+          let reset = false;
+          for (let j = f - 1; j >= Math.max(0, f - backLimit); j--) {
+            const t = tries[j]!;
+            if (t.backFor !== f || t.backFrom === undefined) continue;
+            t.target = t.backFrom; t.lowered = t.target < gripTarget - 1e-9; t.shape = -1; t.from = t.fromBack;
+            t.failAt = undefined; t.passAt = undefined; t.ups = 0; t.backFor = undefined; t.backFrom = undefined; t.backLowerings = 0; t.backDone = false;
+            reset = true;
+          }
+          if (reset) {
+            tries[f] = { ...initial[f]!, ...(initial[f]!.tried ? { tried: [...initial[f]!.tried!] } : {}), backReset: true, ...(tf0.lineLevel ? { lineLevel: tf0.lineLevel, prior: tf0.prior } : {}),
+              ...(tf0.backFor !== undefined ? { backFor: tf0.backFor, backFrom: tf0.backFrom, backLowerings: tf0.backLowerings, backDone: tf0.backDone, fromBack: tf0.fromBack } : {}) };
+            return true;
+          }
+        }
         let changed = false;
         for (let j = f - 1; j >= Math.max(0, f - backLimit); j--) {
           const t = tries[j]!;
@@ -690,6 +912,28 @@ export function runTest(
         }
         if (changed) { const tf = tries[f]!; tf.backFailed = true; tf.done = true; }
         return changed;
+      };
+      /**
+       * O5: segment k fails after everything else (its own ladder, slowing the segments before it): failing for how the
+       * car holds the line (off it, off course, spinning, sliding, at full lock), it is driven as its ladder left it on a
+       * line nearer the road's middle here (more of the room left for the driver's error, a little slower planned), then
+       * nearer still. A gentler line is kept only if it cures it: failing on every one, the segment goes back to the
+       * test's line. Last, not first: tried first (benchmark +8.5 s), or before the segments before it are slowed
+       * (+3.7 s), it cost more than it saved — a lower push, or slowing down before, is the usual cure. (O6: each step
+       * once restarted the segment's whole ladder — a turn narrower than the car ran the ladder out of steps mid-way.)
+       */
+      const gentlerLine = (k: number, fs: Finding[]): boolean => {
+        const t = tries[k]!;
+        if (!lineBase || t.lineDone) return false;
+        if ((t.lineLevel ?? 0) < LINE_SHARES.length - 1 && fs.some((f) => f.severity === 'fail' && LINE_HELPS.has(f.check))) {
+          const { prior, ...end } = t;
+          tries[k] = { ...end, ...(end.tried ? { tried: [...end.tried] } : {}), done: true, backFailed: true, lineLevel: (t.lineLevel ?? 0) + 1,
+            prior: prior ?? { ...end, ...(end.tried ? { tried: [...end.tried] } : {}) } };
+          return true;
+        }
+        t.lineDone = true;
+        if (t.prior) { tries[k] = { ...(t.prior as typeof t), lineDone: true, lineTried: t.lineLevel }; return true; }
+        return false;
       };
       const raise = (i: number) => { const t = tries[i]!; t.passAt = t.target; t.target = (t.target + t.failAt!) / 2; t.ups = (t.ups ?? 0) + 1; };
       segments = build();
@@ -742,6 +986,7 @@ export function runTest(
                 if (climbBack(k) >= 0 || giveUpBack(k)) { i = k; break; }
                 tries[k]!.backFailed = true; // (nothing before it to slow)
               }
+              if (gentlerLine(k, run.findings[k] ?? [])) { i = k; break; }
             } else {
               // N7: passing now that a segment before it was slowed — its own lowering was for the car coming in out of
               // shape: try it halfway back up toward the full push (a raise that fails goes back to this one).
@@ -769,6 +1014,64 @@ export function runTest(
           valid = i + 1;
         }
         if (valid < n && !run.ended) run = ride1(segments, { ...rideOpts, frameDt }); // the ladder's guard ran out mid-way
+        /**
+         * Round 13, O7: the ladder judges the driven time. The ladder above settles each segment by what passes, on its
+         * planned time; driven, a segment can pass and still lose time (the driver slowing to stay on the line, lifting,
+         * a caught slide — O6) or be held at its own set speeds (grip only) where a lower push at its grip is quicker.
+         * The ones losing most are tried a little slower where the speed first fell short of the plan (N8's stretch:
+         * the push 5 % lower from there; held at its set speeds, at its grip 15 % lower) and the run driven on from that
+         * segment's start (its exit speed carries into the ones after): kept if the run is quicker in all, as finished
+         * and with no segment failing that passed, else undone; a kept one is tried a step lower again.
+         */
+        if (ladder && opts.driverSpeed && !run.ended && run.times && valid >= n) {
+          const driven = (r: RideRun) => (r.times ?? []).reduce<number>((a, x) => a + (x ?? Infinity), 0);
+          // (Round 13, O11: any Fail, not only one the driver slows down for — a crest's bottoming, newly failing in the
+          // user's *Balanced*, was kept for 0.1 s.)
+          const failing = (r: RideRun) => segments.map((_, k) => slower(k, r.findings[k] ?? []) || (r.findings[k] ?? []).some((f) => f.severity === 'fail'));
+          let budget = O7_DRIVES;
+          const tried = new Set<number>();
+          while (budget > 0) {
+            // The candidates, the most time to win first: lost as driven, or (held at its set speeds) its plan at grip quicker.
+            let pick = -1, most = O7_LOST;
+            for (let k = 0; k < n; k++) {
+              const sg = segments[k]!, t = tries[k]!, dt = run.times?.[k];
+              // (Not one that keeps its speed for a break or the driver hurt: that is found at the push, not eased — M4c3.)
+              if (tried.has(k) || !sg.plan || dt === undefined || slower(k, run.findings[k] ?? []) || holdingFor(rulesOf(k), run.findings[k] ?? []).length) continue;
+              const lost = t.capped ? Math.max(O7_LOST + 1e-6, dt - planDuration(sg.plan) + O7_LOST) : dt - planDuration(sg.plan);
+              if (lost > most) { most = lost; pick = k; }
+            }
+            if (pick < 0) break;
+            tried.add(pick);
+            const k = pick, sg = segments[k]!;
+            // Where the speed first fell short of the plan (0.5 m/s), as N8 eases off from a little before it.
+            const short = run.frames.find((f) => f.segment === k && f.speed < planAt(sg.plan!, f.s).v - 0.5);
+            for (let step = 0; step < 3 && budget > 0; step++) {
+              const t = tries[k]!, keep = { ...t, ...(t.tried ? { tried: [...t.tried] } : {}) };
+              const was = failing(run);
+              if (t.capped) { t.capped = false; t.shape = -1; t.target = Math.max(0.2, gripTarget * 0.85); t.from = 0; }
+              else {
+                const at = short ? Math.max(0, short.s) : 0;
+                t.from = Math.min(t.from ?? Infinity, stretchFrom(k, at));
+                if (!(t.from > 0)) t.from = 0;
+                t.target = Math.max(0.2, t.target * 0.95);
+              }
+              t.lowered = t.target < gripTarget - 1e-9;
+              const before = segments;
+              segments = build();
+              const from = Math.min(k, ...segments.map((g, j) => (planKey(j, g) !== planKey(j, before[j]!) ? j : n)));
+              if (from >= n) { tries[k] = keep; segments = before; break; }
+              budget--;
+              const cp = from > 0 ? run.checkpoints?.[from] : undefined;
+              // (Stopped at the first segment that fails and passed before: it isn't kept anyway.)
+              const part = ride1(segments, { ...rideOpts, frameDt, ...(cp ? { resume: cp } : {}), stopWhen: (j: number, fs: Finding[]) => slower(j, fs) && !was[j] });
+              const next = cp ? joinRide(run, part, from) : part;
+              const now = failing(next);
+              if (!next.ended && now.every((f, j) => !f || was[j]) && driven(next) < driven(run) - O7_GAIN) { run = next; t.o7 = true; continue; }
+              tries[k] = keep; segments = before;
+              break;
+            }
+          }
+        }
         planRide = run;
       }
     }
@@ -884,6 +1187,10 @@ export function runTest(
       const sg = segments[i]!, t = tryOf(i);
       sr.plan = sg.plan; sr.approach = t.shape; sr.gripTarget = t.target;
       if (tries[i]?.capped) sr.capped = true;
+      if (tries[i]?.o7) sr.drivenQuicker = true;
+      if (tries[i]?.wider) sr.wider = true;
+      if (tries[i]?.corner !== undefined && tries[i]!.corner! < 1 - 1e-9) sr.cornerSpeed = tries[i]!.corner;
+      if (lineBase) { sr.lineVariant = variant; if (tries[i]?.lineLevel && !sr.notReached) sr.lineLevel = tries[i]!.lineLevel; /* (one not reached: a gentler line still on trial) */ if (tries[i]?.lineTried && sr.severity === 'fail') sr.lineTried = tries[i]!.lineTried; }
       // N8: the way and push apply from partway in (when they aren't the plan's own at the full push).
       const from = tries[i]?.from ?? 0;
       const eased = t.target < gripTarget - 1e-9 || t.shape !== 'plan';
@@ -954,12 +1261,14 @@ export function runTest(
     frames = playbackFrames(p, geometries, driven);
   }
   const severity = worstSeverity(segs.flatMap((s) => s.findings));
-  return {
+  const out: TestRun = {
     ...(power ? { power } : {}), ...(frames ? { frames } : {}),
     severity, passed: severity !== 'fail', states, segments: segs, ...(ride ? { ride } : {}), ...(brakeUse ? { brakeUse } : {}), ...(shimmy ? { shimmy } : {}),
     ...(time !== undefined ? { time, plannedTime, driven: segs.some((s) => s.driven), distance: segments.reduce((a, sg) => a + sg.distance, 0) } : {}),
     ...(ended ? { ended } : {}),
   };
+  if (firstPlanned !== undefined) variantPlanned.set(out, firstPlanned);
+  return out;
 }
 
 /**

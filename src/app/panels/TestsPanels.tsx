@@ -1,5 +1,6 @@
 import { USE_CASES, applyUseCase, useCaseSpec, type UseCase } from '../useCases';
-import { racingLineRadius } from '../../core/tests/segments';
+import { carWidthOf } from '../../core/tests/rideWorld';
+import { COURSE_KINDS, COURSE_KIND_IDS, MIN_TRACK_WIDTH, courseSets, type CourseKind } from '../../core/tests/track';
 /**
  * Tests workspace (Phase A, quasi-static): build a test from segments (speed change over a distance,
  * straight / left / right turn, grade, bank, bumps), run it on the whole car, and see per segment
@@ -13,10 +14,10 @@ import { create } from 'zustand';
 import { parseValue, type Quantity } from '../../core/units/units';
 import { CORNER_IDS, type CornerId } from '../../core/vehicle/vehicle';
 import { segmentLongG, segmentLatG, segmentDuration, type PathKind } from '../../core/tests/segments';
-import type { TestRun, StateResult, PlaybackFrame } from '../../core/tests/run';
+import { LINE_VARIANTS, LINE_SHARES, type TestRun, type StateResult, type PlaybackFrame } from '../../core/tests/run';
 import { CHECK_IDS, CHECK_META, PROFILES, cloneProfile, effectiveChecks, rulesSummary, slowsFor, type CheckProfile, type CheckId, type Severity, type BuiltinProfile, type Finding } from '../../core/tests/checks';
 import { useApp, BRAKE_MORE_META, type Field, type AppState } from '../store';
-import { SEGMENT_PRESETS, TEST_PRESETS, newSegment, newTestId, planOption, plannedSpeeds, driverSpeedOf, topSpeedOf, segmentSpec, SLOW_BACK_DEFAULT, SLOW_BACK_MAX, transitionGrades, isOff, OFF, styleOf, STYLE_LABEL, type TestDesign, type TestSegment } from '../tests';
+import { SEGMENT_PRESETS, TEST_PRESETS, newSegment, newTestId, planOption, plannedSpeeds, usesLine, driverSpeedOf, segmentSpec, SLOW_BACK_DEFAULT, SLOW_BACK_MAX, transitionGrades, isOff, OFF, styleOf, courseOf, STYLE_LABEL, type TestDesign, type TestSegment } from '../tests';
 import { buildVehicleProblem, runTestJob, isCancelled } from '../optimizer';
 import { POOL_SIZE, runLimited } from '../workerPool';
 import { useTireChoice, TIRE_CATALOG, rankTires, applyTire, currentTire, type TireAxleChoice } from '../tireChoice';
@@ -128,9 +129,21 @@ export function showState(st: StateResult['state']) {
   s.set('spinView', null);
 }
 
+/**
+ * Round 13, O2: the car's width (m) as the optimize run going on started (null: none): where a test sets no track width,
+ * the Off the line lane is a share of it in the run's drives, so widening the car doesn't widen the track.
+ */
+let optimizeLaneCar: number | null = null;
+/** Start (the starting car's problem) or end (null) an optimize run's frozen lane. */
+export function setOptimizeLaneCar(problem: Parameters<typeof carWidthOf>[0] | null) {
+  optimizeLaneCar = problem ? carWidthOf(problem) : null;
+}
+export const optimizeLaneCarWidth = () => optimizeLaneCar;
+
 /** The run options for a test; `frames`: also the playback frames (Run = Play; not for the optimizers). */
-const runOptionsOf = (test: TestDesign, frames: boolean) =>
-  ({ onFail: test.onFail, speedLimits: true, ride: test.ride !== false, handling: test.ride !== false && test.handling !== false, driverSpeed: driverSpeedOf(test), ...planOption(test), ...(frames ? { frames: true } : {}) });
+const runOptionsOf = (test: TestDesign, frames: boolean, optimizing = false) =>
+  ({ onFail: test.onFail, speedLimits: true, ride: test.ride !== false, handling: test.ride !== false && test.handling !== false, driverSpeed: driverSpeedOf(test), ...planOption(test), ...(frames ? { frames: true } : {}),
+    ...(optimizing && optimizeLaneCar ? { laneCarWidth: optimizeLaneCar } : {}) });
 
 /** How a run is asked for: see startTestRun. */
 export interface RunAsk {
@@ -193,7 +206,7 @@ export function startTestRun(test: TestDesign, { frames = false, state, onProgre
   const s = state ?? useApp.getState();
   const { problem } = buildVehicleProblem(s);
   const live = liveFor(test, frames, optimizing, state);
-  const job = runTestJob(problem, test.segments.map((sg) => segmentSpec(sg, test)), runOptionsOf(test, frames || !!live), frameStream(live, test, onProgress));
+  const job = runTestJob(problem, test.segments.map((sg) => segmentSpec(sg, test)), runOptionsOf(test, frames || !!live, optimizing), frameStream(live, test, onProgress));
   const from = designRef(s);
   useRun.setState({ running: true, testId: test.id, runningIds: [test.id], error: null, cancel: job.cancel });
   return job.done
@@ -228,7 +241,7 @@ export async function runTestsTogether(tests: TestDesign[], { frames = false, st
   const out = await runLimited(tests, POOL_SIZE, async (test) => {
     // (Only the test the playback shows streams into it.)
     const live = liveFor(test, frames, optimizing, state);
-    const job = runTestJob(problem, test.segments.map((sg) => segmentSpec(sg, test)), runOptionsOf(test, frames || !!live), frameStream(live, test, partOf(tests.indexOf(test))));
+    const job = runTestJob(problem, test.segments.map((sg) => segmentSpec(sg, test)), runOptionsOf(test, frames || !!live, optimizing), frameStream(live, test, partOf(tests.indexOf(test))));
     useRun.setState((r) => ({ runningIds: [...r.runningIds, test.id] }));
     // Stopping ends the wait too (a terminated worker never answers).
     let stop = () => {};
@@ -272,7 +285,7 @@ export async function runDesigns(states: AppState[], tests: TestDesign[], { onPr
   try {
     await runLimited(jobs, POOL_SIZE, async ({ d, t, test, state }) => {
       const live = d === 0 ? liveFor(test, false, true, state) : undefined;
-      const job = runTestJob(problems[d]!, test.segments.map((sg) => segmentSpec(sg, test)), runOptionsOf(test, !!live), frameStream(live, test));
+      const job = runTestJob(problems[d]!, test.segments.map((sg) => segmentSpec(sg, test)), runOptionsOf(test, !!live, true), frameStream(live, test));
       let stop = () => {};
       const cancelled = new Promise<null>((res) => { stop = () => { job.cancel(); res(null); }; });
       stops.add(stop);
@@ -587,12 +600,6 @@ function SegmentEditor({ test, seg, index, wheelbase }: { test: TestDesign; seg:
                 <td><ValueInput field={seg.radius} unit="m" width={56} onCommit={(t) => upd((s) => ({ ...s, radius: parse(t, 'distance', s.radius) }))} /></td>
                 <td className="unit">{disp.conv('m').unit}</td><td />
               </tr>
-              <tr title="Usable track width for the racing line (the test's Racing line option): the turn is taken on the widest arc from the outside edge, past the inside at the apex, back out. Blank = drive the drawn path.">
-                <td>Track width</td>
-                <td><ValueInput field={seg.width ?? { text: '', value: 0 }} unit="m" width={56} onCommit={(t) => upd((s) => ({ ...s, width: t.trim() === '' ? undefined : parse(t, 'distance', s.width ?? { text: '', value: 0 }) }))} /></td>
-                <td className="unit">{disp.conv('m').unit}</td>
-                <td className="muted small-text">{test.racingLine && seg.width && seg.width.value > 0 ? `line R ${(() => { const r = racingLineRadius(seg.radius.value, seg.distance.value, seg.width.value); return Number.isFinite(r) ? disp.format(r, 'm', 0) : 'straight'; })()}` : ''}</td>
-              </tr>
               <tr title="Blank = speed² ÷ radius">
                 <td>Lateral g override</td>
                 <td><ValueInput field={seg.latG} unit="g" width={56} onCommit={(t) => upd((s) => ({ ...s, latG: parseOptional(t, s.latG) }))} /></td>
@@ -600,6 +607,14 @@ function SegmentEditor({ test, seg, index, wheelbase }: { test: TestDesign; seg:
               </tr>
             </>
           )}
+          <tr title="The track's width here, edge to edge: the car's edges are to stay inside it (the Off the line pass rule; the run ends Off course once the whole car is past its edge). Blank = not set: the test's Off the line lane (a share of the car's width) is the track. The test's course type, when on, sets it instead. The planned line keeps within it, less the car's width.">
+            <td>Track width</td>
+            <td><ValueInput field={seg.width ?? { text: '', value: 0 }} unit="m" width={56} onCommit={(t) => upd((s) => ({ ...s, width: t.trim() === '' ? undefined : parse(t, 'distance', s.width ?? { text: '', value: 0 }) }))} /></td>
+            <td className="unit">{disp.conv('m').unit}</td>
+            <td className="muted small-text">{courseSets(courseOf(test))
+              ? `course type: ${disp.format(spec.trackWidth ?? NaN, 'm', 1)}`
+              : spec.trackWidth === undefined ? 'Off the line lane' : ''}</td>
+          </tr>
           <tr className="seg-layer"><td colSpan={4}>Road</td></tr>
           <RoadEditor seg={seg} upd={upd} {...(seg.transition ? { grades: transitionGrades(test, seg) } : {})} />
           <tr className="seg-layer"><td colSpan={4}>Importance</td></tr>
@@ -623,6 +638,32 @@ function SegmentEditor({ test, seg, index, wheelbase }: { test: TestDesign; seg:
         {seg.path !== 'straight' && ` · road wheels ≈ ${fmt((Math.atan(wheelbase / 1000 / spec.radius) * 180) / Math.PI, 1)}°`}
       </p>
     </div>
+  );
+}
+
+/** Round 13, O1: the test's course type (when on, it sets the track's width for every segment). */
+function CourseTypeRow({ test }: { test: TestDesign }) {
+  const disp = useDisplay();
+  const c = test.course ?? { on: false, kind: 'custom' as CourseKind, width: OFF };
+  const set = (patch: Partial<NonNullable<TestDesign['course']>>) => updateTest(test.id, (t) => ({ ...t, course: { ...(t.course ?? c), ...patch } }));
+  const info = c.kind === 'custom' ? null : COURSE_KINDS[c.kind];
+  const m = (x: number) => disp.format(x, 'm', 1);
+  return (
+    <tr title="The kind of course the test is driven on. When ticked it sets the track's width for every segment (over each segment's own width): Custom = one width for the whole course; a kind of course = its real-world width (and its wider start or corners where its rules say so). Not ticked: each segment's own width, else the Off the line lane (a share of the car's width).">
+      <td>Course type</td>
+      <td>
+        <label className="check-label"><input type="checkbox" checked={c.on} onChange={(e) => set({ on: e.target.checked })} /> sets the track's width</label>
+        <select value={c.kind} onChange={(e) => set({ kind: e.target.value as CourseKind })}>
+          <option value="custom">Custom width</option>
+          {COURSE_KIND_IDS.map((k) => <option key={k} value={k}>{COURSE_KINDS[k].label} · {m(COURSE_KINDS[k].width)}</option>)}
+        </select>
+        {c.kind === 'custom' && <> <ValueInput field={c.width} unit="m" width={56} onCommit={(t) => set({ width: t.trim() === '' ? OFF : parse(t, 'distance', c.width) })} /> {disp.conv('m').unit}</>}
+        {info && <p className="muted small-text" title={info.source}>
+          {m(info.width)} wide{info.start !== undefined ? `, the start ${m(info.start)}` : ''}{info.turns !== undefined ? `, the corners ${m(info.turns)}` : ''}. {info.source}
+        </p>}
+        {c.on && !courseSets(courseOf(test)) && <p className="small-text warn-text">Enter a width (at least {m(MIN_TRACK_WIDTH)}): until then each segment's own width counts.</p>}
+      </td>
+    </tr>
   );
 }
 
@@ -791,14 +832,15 @@ export function TestsSidebar() {
                 <td>Handling</td>
                 <td>
                   <label className="check-label"><input type="checkbox" disabled={test.ride === false} checked={test.ride !== false && test.handling !== false} onChange={(e) => updateTest(test.id, (t) => ({ ...t, handling: e.target.checked }))} /> steered by a driver</label>
-                  <label className="check-label" title="Take each turn on the racing line: the widest arc the segment's track width allows (outside at entry, inside at the apex, outside at exit), so a larger radius than the drawn path. Segments without a width follow the path.">
-                    <input type="checkbox" checked={!!test.racingLine} onChange={(e) => updateTest(test.id, (t) => ({ ...t, racingLine: e.target.checked }))} /> racing line (with track widths)
+                  <label className="check-label" title="With planned speeds the car is planned and driven on the planned line (violet in the Dynamic view): the least curvature within the track less the car's width — outside, apex, outside — keeping its edges at least 0.45 m (or 35 % of the room) inside the track's. Unticked: on the road's center (as before round 13). Set speeds always keep to the center.">
+                    <input type="checkbox" disabled={!plannedSpeeds(test)} checked={usesLine(test)} onChange={(e) => updateTest(test.id, (t) => ({ ...t, centerLine: !e.target.checked || undefined }))} /> drive the planned line
                   </label>
                   <label className="check-label" title="The driver also works the throttle and brakes: the segments' speeds become targets; the driver brakes ahead of bends the tires can't take at the set speed, lifts when the car runs wide, and accelerates within the grip left. Ending a segment well short of its speed is reported (Speed not reached).">
                     <input type="checkbox" disabled={test.ride === false || test.handling === false || plannedSpeeds(test)} checked={driverSpeedOf(test)} onChange={(e) => updateTest(test.id, (t) => ({ ...t, driverSpeed: e.target.checked }))} /> driver works the pedals{plannedSpeeds(test) && test.ride !== false && test.handling !== false ? ' (always with planned speeds: the time is how long it took)' : ''}
                   </label>
                 </td>
               </tr>
+              <CourseTypeRow test={test} />
               <tr title="Driving and braking at once (with the driver working the pedals). Auto: by the pass rules — Drift: the handbrake into each turn (0.5 s, the rear wheels braked to their grip, clutch in) to start the slide; Off-road: rally left-foot braking into turns and crests (the throttle kept on, 30 % of the braking); Drag: the line-lock burnout before the launch (not timed). Others: one pedal at a time.">
                 <td>Driving style</td>
                 <td>
@@ -823,13 +865,9 @@ export function TestsSidebar() {
                 </tr>
               )}
               {test.speedMode === 'grip' && ptKind === 'none' && (
-                <tr title="Grip only: the most the car goes on the straights, until a powertrain limits it (blank: the test's highest set speed)">
+                <tr title="Without a powertrain, Grip only has no top-speed cap: the car's power is as if unlimited">
                   <td>Top speed</td>
-                  <td>
-                    <ValueInput field={test.topSpeed ?? OFF} unit="m/s" width={64}
-                      onCommit={(t) => updateTest(test.id, (x) => ({ ...x, topSpeed: t.trim() === '' ? undefined : parse(t, 'speed', x.topSpeed ?? OFF) }))} />
-                    {!test.topSpeed && <span className="muted small-text"> blank: {disp.format(topSpeedOf(test), 'm/s', 0)} (the highest set speed)</span>}
-                  </td>
+                  <td className="small-text muted">No cap: without a powertrain the tires' grip alone (and the aero drag) limit the straights, as if its power were unlimited. Set one in Vehicle → Inputs → Powertrain for real straight-line speeds.</td>
                 </tr>
               )}
               {plannedSpeeds(test) ? (
@@ -1032,10 +1070,17 @@ export function TestResults() {
                 <td>{s.index + 1}</td>
                 <td>{def?.name ?? ''}</td>
                 {r.time !== undefined && (
-                  <td className="small-text nowrap" title={s.approach && s.approach !== 'plan' ? `Taken: ${SHAPE_LABEL[s.approach]}` : undefined}>
-                    {s.plan ? <Local text={`${Math.round(Math.min(...s.plan.v) * 3.6)}–${Math.round(Math.max(...s.plan.v) * 3.6)} km/h`} /> : '—'}
-                    {s.notReached ? <span className="muted"> · not reached</span> : s.time !== undefined ? ` · ${fmt(s.time, 1)} s` : ''}
+                  <td className="small-text" title={s.approach && s.approach !== 'plan' ? `Taken: ${SHAPE_LABEL[s.approach]}` : undefined}>
+                    {/* (Round 13, O11: the notes after it may wrap; the speeds and the time stay on one line.) */}
+                    <span className="nowrap">
+                      {s.plan ? <Local text={`${Math.round(Math.min(...s.plan.v) * 3.6)}–${Math.round(Math.max(...s.plan.v) * 3.6)} km/h`} /> : '—'}
+                      {s.notReached ? <span className="muted"> · not reached</span> : s.time !== undefined ? ` · ${fmt(s.time, 1)} s` : ''}
+                    </span>
                     {s.capped && <span className="muted" title="Grip only: at its grip this segment failed every way; its own set speeds passed at the full push, so it was driven at them"> (set speeds)</span>}
+                    {s.drivenQuicker && <span className="muted" title={`Pushed to ${fmt((s.gripTarget ?? 0.95) * 100, 0)} % of the grip${s.pushFrom && def ? ` over its last ${disp.format(def.distance.value - s.pushFrom, 'm', 0)}` : ''}: the full push passed here but lost time as driven (slowing to stay on the line, or catching a slide), and the run was quicker this way`}> (eased: quicker as driven)</span>}
+                    {s.wider && <span className="muted" title="Grip only: it failed at the full push, so its line uses more of the room (the car's edges as near the track's as the margin allows) at the speed its turn had: the bigger radius asks less grip"> (wider line)</span>}
+                    {s.cornerSpeed !== undefined && <span className="muted" title={`Grip only: it failed at the full push, so its turn is taken at ${fmt(s.cornerSpeed * 100, 0)} % of the speed the push corners at — braking into it and accelerating out still at the full push`}> (turn {fmt(s.cornerSpeed * 100, 0)} %)</span>}
+                    {s.lineLevel ? <span className="muted" title={`The car couldn't hold the test's line here (off its path, off course, a spin or under- / oversteer), so its line was kept nearer the road's middle: ${fmt((1 - (LINE_SHARES[s.lineLevel] ?? 1)) * 100, 0)} % of the room used instead of ${fmt((1 - LINE_SHARES[0]!) * 100, 0)} %`}> (line nearer the middle)</span> : null}
                   </td>
                 )}
                 <td>{Number.isFinite(s.maxUtilization) ? `${fmt(s.maxUtilization * 100, 0)} %` : '—'}</td>
@@ -1046,6 +1091,11 @@ export function TestResults() {
           })}
         </tbody>
       </table>
+      {r.segments[0]?.lineVariant !== undefined && LINE_VARIANTS[r.segments[0].lineVariant] && (
+        <p className="small-text" title="The planned line is solved a few ways (least curvature, a later or earlier apex, a shorter way); the one with the quickest planned time is driven">
+          Line: {LINE_VARIANTS[r.segments[0].lineVariant]!.label} (the quickest of its variants by planned time).
+        </p>
+      )}
       {r.segments.filter((s) => s.severity !== 'pass').map((s) => {
         const def = test.segments[s.index];
         const vmax = def ? Math.max(def.speedStart.value, def.speedEnd.value) : 0;
@@ -1054,10 +1104,11 @@ export function TestResults() {
             <b>{s.index + 1}. {def?.name}</b>
             <Findings list={s.findings} ignored={ignoredChecks(test, s.index)} />
             {s.approach && (s.approach !== 'plan' || (s.gripTarget ?? 1) < (test.gripTarget ?? 0.95) - 1e-9) && (
-              <div className="small-text">Taken: {SHAPE_LABEL[s.approach]} with the driver pushing to {fmt((s.gripTarget ?? 0.95) * 100, 0)} % of the grip{s.pushFrom && def ? <> over its last {disp.format(def.distance.value - s.pushFrom, 'm', 0)} (before that {fmt((test.gripTarget ?? 0.95) * 100, 0)} %)</> : ''}.</div>
+              <div className="small-text">Taken: {SHAPE_LABEL[s.approach]} with the driver pushing to {fmt((s.gripTarget ?? 0.95) * 100, 0)} % of the grip{s.pushFrom && def ? <> over its last {disp.format(def.distance.value - s.pushFrom, 'm', 0)} (before that {fmt((test.gripTarget ?? 0.95) * 100, 0)} %)</> : ''}{s.drivenQuicker ? <span title="Round 13, O7: the full push passed here but lost time as driven (the driver slowing to stay on the line, or catching a slide); a little less push made the run quicker"> — quicker as driven</span> : ''}.</div>
             )}
             {s.impossible && <div className="small-text warn-text">No suspension change can make this pass: the tires can't give that much force. Lower the speed, enlarge the radius, or improve the tires.</div>}
             {s.findings.some((f) => f.check === 'steerLimit' && f.severity === 'fail') && <div className="small-text warn-text">Slowing down doesn't help: enlarge the radius, or allow more rack travel / a longer-reach steering arm (Corner view → Steering rack).</div>}
+            {s.lineTried ? <div className="small-text" title="After a lower push and slowing down before it didn't cure it">A line nearer the road's middle was tried here too ({s.lineTried === 1 ? 'one' : s.lineTried} step{s.lineTried === 1 ? '' : 's'}, up to {fmt((1 - (LINE_SHARES[s.lineTried] ?? 1)) * 100, 0)} % of the room): it didn't cure it either, so it's driven on the test's line.</div> : null}
             {s.rideFail && <div className="small-text warn-text">Passes as steady states but fails over time (bumps at speed, transients): softer / firmer damping, more travel or a lower speed can help. Play it back to watch.</div>}
             {s.technique && <div className="small-text" title="Driving and braking at once, by the test's driving style">Driver: {s.technique}.</div>}
             {s.drivenScale !== undefined && (

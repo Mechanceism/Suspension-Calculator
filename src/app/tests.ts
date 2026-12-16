@@ -5,11 +5,12 @@
 import { CORNER_IDS, type CornerId } from '../core/vehicle/vehicle';
 import type { DrivingStyle } from '../core/tests/segments';
 import { formatValue, type Quantity } from '../core/units/units';
-import { segmentStates, type PathKind, type RoadState, type CarDims , racingLineRadius } from '../core/tests/segments';
+import { segmentStates, type PathKind, type RoadState, type CarDims } from '../core/tests/segments';
 import type { RoadSpec } from '../core/tests/road';
 import type { TestSegmentSpec } from '../core/tests/run';
 import type { SegmentPlan } from '../core/tests/plan';
-import { PROFILES, cloneProfile, effectiveChecks, type CheckProfile } from '../core/tests/checks';
+import { PROFILES, cloneProfile, effectiveChecks, trackOf, laneShare, type CheckProfile } from '../core/tests/checks';
+import { trackWidths, type CourseKind } from '../core/tests/track';
 import type { Field } from './store';
 
 export interface TestSegment {
@@ -23,7 +24,10 @@ export interface TestSegment {
   path: PathKind;
   /** m */
   radius: Field;
-  /** Usable track width, m (racing line; '' or 0 = drive the drawn path). */
+  /**
+   * The track's width here, edge to edge, m (round 13, O1; '' or 0 = not set: the test's *Off the line* lane counts).
+   * The test's course type, when on, overrides it. Before round 13 only the racing line used it.
+   */
   width?: Field;
   /** Overrides, g; text '' = off (computed from speed and radius / distance). */
   latG: Field;
@@ -90,11 +94,10 @@ export interface TestDesign {
    * accelerates out) and tries other ways (then lower targets) before a segment fails; scored on time.
    * **hold** — the set speeds are held exactly (as before; `onFail` applies). Missing = hold (files from before).
    * **grip** — grip only (round 4): planned like *max* but the set speeds aren't caps; the turns, braking and
-   * accelerating are limited by the grip alone, the straights by `topSpeed` (until a powertrain limits them).
+   * accelerating are limited by the grip alone, the straights by the powertrain and the drag (without one by the
+   * grip and the drag: round 13, O5b removed the top speed that stood in for it, format 66).
    */
   speedMode?: 'max' | 'hold' | 'grip';
-  /** Grip only: the top speed on the straights (m/s); none = the test's highest set speed. */
-  topSpeed?: Field;
   /** Speeds as maximums: the share of the tires' grip the driver plans to (0–1, default 0.95). */
   gripTarget?: number;
   /**
@@ -115,9 +118,32 @@ export interface TestDesign {
   handling: boolean;
   /** With handling: the driver also works the throttle and brakes (speeds are targets; slows for turns, lifts when wide). */
   driverSpeed?: boolean;
-  /** Take the racing line through turns with a track width (a larger radius: outside – apex – outside). */
-  racingLine?: boolean;
+  /**
+   * Round 13, O4: with planned speeds the car is planned and driven on the planned line (the least curvature within the
+   * track less the car's width); ticked, on the road's center as before round 13. (Replaces the racing line option,
+   * which took one turn at a time on a wider arc, only with a segment width.)
+   */
+  centerLine?: boolean;
+  /**
+   * Round 13, O1: the course type — when on, it sets the track's width for every segment: Custom (one width, m) or a
+   * kind of course (its real-world width). Off (or missing): each segment's own width, else the *Off the line* lane.
+   * Presets carry their matching kind, off, as a hint.
+   */
+  course?: { on: boolean; kind: CourseKind; width: Field };
 }
+
+/** The test's course type in the core's terms (null: none). */
+export const courseOf = (t: Pick<TestDesign, 'course'>) => (t.course ? { on: t.course.on, kind: t.course.kind, width: t.course.width.value } : null);
+/** The track's width at each segment of a test (m; undefined = not set, the *Off the line* lane counts). */
+export const testTrackWidths = (t: Pick<TestDesign, 'segments' | 'course'>) =>
+  trackWidths(t.segments.map((s) => ({ path: s.path, width: s.width?.value })), t.course ? { on: t.course.on, kind: t.course.kind, width: t.course.width.value } : null);
+
+/**
+ * Round 13, O9: each segment's track width as a run takes it (m) — the course type's or the segment's own, else the
+ * *Off the line* lane (its share of the car's width): the edges the driver and the check judge by, and the road drawn.
+ */
+export const runTrackWidths = (t: TestDesign, carWidth: number): number[] =>
+  t.segments.map((s) => { const sg = segmentSpec(s, t); return trackOf(sg.trackWidth, laneShare((sg.checks ?? PROFILES.default.checks).pathError?.threshold), carWidth); });
 
 export const defaultChecks = () => cloneProfile(PROFILES.default.checks);
 
@@ -126,8 +152,13 @@ const MAXIMUMS = { speedMode: 'max' as const, gripTarget: 0.95 };
 /** Lap-style presets (round 4): grip only, at a 95 % grip target. */
 const GRIP_ONLY = { speedMode: 'grip' as const, gripTarget: 0.95 };
 
+/** Round 13, O1: a preset's matching kind of course, off (a hint: tick it to drive within that course's width). */
+const courseHint = (kind: CourseKind): NonNullable<TestDesign['course']> => ({ on: false, kind, width: { text: '', value: NaN } });
+
 /** The speeds are planned by the driver (speeds as maximums or grip only). */
 export const plannedSpeeds = (t: Pick<TestDesign, 'speedMode'>) => t.speedMode === 'max' || t.speedMode === 'grip';
+/** Round 13, O4: the test is planned and driven on the planned line (planned speeds, not kept to the road's center). */
+export const usesLine = (t: Pick<TestDesign, 'speedMode' | 'centerLine'>) => plannedSpeeds(t) && !t.centerLine;
 /**
  * The driver works the pedals: always with planned speeds (round 4: the test's time is how long the car took as
  * driven, within its tires and powertrain each moment, not the plan's), else when ticked. Needs the driver
@@ -135,19 +166,16 @@ export const plannedSpeeds = (t: Pick<TestDesign, 'speedMode'>) => t.speedMode =
  */
 export const driverSpeedOf = (t: Pick<TestDesign, 'speedMode' | 'driverSpeed' | 'ride' | 'handling'>) =>
   t.ride !== false && t.handling !== false && (plannedSpeeds(t) || !!t.driverSpeed);
-/** Grip only: the straights' top speed (m/s) — the test's own, else its highest set speed. */
-export function topSpeedOf(t: Pick<TestDesign, 'topSpeed' | 'segments'>): number {
-  if (t.topSpeed && Number.isFinite(t.topSpeed.value) && t.topSpeed.value > 0) return t.topSpeed.value;
-  return Math.max(1, ...t.segments.map((s) => Math.max(s.speedStart.value, s.speedEnd.value)));
-}
 /** Round 12, N7: segments back the driver may slow down for a later one, by default (and the most offered). */
 export const SLOW_BACK_DEFAULT = 2;
 export const SLOW_BACK_MAX = 5;
 /** The run options a test's speed mode adds (`ladder: false` for optimizers: plan once, no retries). */
-export const planOption = (t: Pick<TestDesign, 'speedMode' | 'gripTarget'> & Partial<Pick<TestDesign, 'topSpeed' | 'segments' | 'slowBack'>>, ladder = true) =>
+export const planOption = (t: Pick<TestDesign, 'speedMode' | 'gripTarget'> & Partial<Pick<TestDesign, 'segments' | 'slowBack' | 'centerLine'>>, ladder = true) =>
   (plannedSpeeds(t) ? { plan: {
     gripTarget: t.gripTarget ?? 0.95, back: t.slowBack ?? SLOW_BACK_DEFAULT, ...(ladder ? {} : { ladder: false }),
-    ...(t.speedMode === 'grip' && t.segments ? { gripOnly: { topSpeed: topSpeedOf({ topSpeed: t.topSpeed, segments: t.segments }) } } : {}),
+    // Round 13, O4: planned and driven on the planned line (unless the test keeps to the road's center).
+    ...(t.centerLine ? {} : { line: true }),
+    ...(t.speedMode === 'grip' ? { gripOnly: true } : {}),
   } } : {});
 
 const f = (value: number, q: Quantity): Field => ({ text: formatValue(value, q), value });
@@ -200,7 +228,7 @@ export const TEST_PRESETS: { label: string; make: () => Omit<TestDesign, 'id'> }
   {
     label: 'Autocross (simple)',
     make: () => ({
-      name: 'Autocross (simple)', checks: defaultChecks(), profile: 'default', rank: 1, onFail: 'report', ...GRIP_ONLY, enabled: true, ride: true, handling: true,
+      name: 'Autocross (simple)', checks: defaultChecks(), profile: 'default', rank: 1, onFail: 'report', ...GRIP_ONLY, enabled: true, ride: true, handling: true, course: courseHint('sccaAutocross'),
       segments: [
         newSegment({ name: 'Launch 0–40', distance: f(50, 'distance'), speedStart: f(0, 'speed'), speedEnd: f(40 * MPH, 'speed') }),
         newSegment({ name: 'Brake 40–30', distance: f(15, 'distance'), speedStart: f(40 * MPH, 'speed'), speedEnd: f(30 * MPH, 'speed') }),
@@ -222,7 +250,7 @@ export const TEST_PRESETS: { label: string; make: () => Omit<TestDesign, 'id'> }
       const seg = (name: string, d: number, v0: number, v1: number) => newSegment({ name, distance: f(d, 'distance'), speedStart: f(v0 * MPH, 'speed'), speedEnd: f(v1 * MPH, 'speed') });
       const sweep = (Math.PI / 2) * 40;
       return {
-        name: 'Autocross (complex)', checks: defaultChecks(), profile: 'default', rank: 1, onFail: 'report', ...GRIP_ONLY, enabled: true, ride: true, handling: true,
+        name: 'Autocross (complex)', checks: defaultChecks(), profile: 'default', rank: 1, onFail: 'report', ...GRIP_ONLY, enabled: true, ride: true, handling: true, course: courseHint('sccaAutocross'),
         segments: [
           seg('Launch 0–30', 40, 0, 30),
           // Slalom: half, full, full… half arcs, alternating; three left and three right, net heading 0.
@@ -243,7 +271,7 @@ export const TEST_PRESETS: { label: string; make: () => Omit<TestDesign, 'id'> }
   {
     label: 'Pothole while braking in a turn',
     make: () => ({
-      name: 'Pothole while braking in a turn', checks: defaultChecks(), profile: 'default', rank: 1, onFail: 'report', ...MAXIMUMS, enabled: true, ride: true, handling: true,
+      name: 'Pothole while braking in a turn', checks: defaultChecks(), profile: 'default', rank: 1, onFail: 'report', ...MAXIMUMS, enabled: true, ride: true, handling: true, course: courseHint('roadLane'),
       segments: [
         newSegment({ name: 'Braking left turn + pothole', path: 'left', radius: f(45, 'distance'), distance: f(35, 'distance'), speedStart: f(40 * MPH, 'speed'), speedEnd: f(30 * MPH, 'speed'), features: [{ ...newFeature('pothole', 15), height: f(40, 'length') }] }),
       ],
@@ -252,7 +280,7 @@ export const TEST_PRESETS: { label: string; make: () => Omit<TestDesign, 'id'> }
   {
     label: 'Hills: incline left, lumpy decline right',
     make: () => ({
-      name: 'Hills', checks: defaultChecks(), profile: 'default', rank: 1, onFail: 'report', ...MAXIMUMS, enabled: true, ride: true, handling: true,
+      name: 'Hills', checks: defaultChecks(), profile: 'default', rank: 1, onFail: 'report', ...MAXIMUMS, enabled: true, ride: true, handling: true, course: courseHint('roadLane'),
       segments: [
         newSegment({ name: 'Flat straight', distance: f(100, 'distance'), speedStart: f(40 * MPH, 'speed'), speedEnd: f(40 * MPH, 'speed') }),
         newSegment({ name: 'Bumps + potholes straight', distance: f(60, 'distance'), speedStart: f(40 * MPH, 'speed'), speedEnd: f(40 * MPH, 'speed'), features: [{ ...newFeature('bump', 15), side: 'left' }, newFeature('pothole', 35)] }),
@@ -266,7 +294,7 @@ export const TEST_PRESETS: { label: string; make: () => Omit<TestDesign, 'id'> }
   {
     label: 'Drag strip: a quarter mile from standing',
     make: () => ({
-      name: 'Drag strip', checks: cloneProfile(PROFILES.drag.checks), profile: 'drag', rank: 1, onFail: 'report', ...GRIP_ONLY, enabled: true, ride: true, handling: true,
+      name: 'Drag strip', checks: cloneProfile(PROFILES.drag.checks), profile: 'drag', rank: 1, onFail: 'report', ...GRIP_ONLY, enabled: true, ride: true, handling: true, course: courseHint('dragLane'),
       // Grip only: the set speeds don't cap it (the powertrain, drag and rolling resistance do; without a
       // powertrain the 250 km/h top speed).
       segments: [newSegment({ name: 'Quarter mile', distance: f(402.3, 'distance'), speedStart: f(0, 'speed'), speedEnd: f(250 / 3.6, 'speed') })],
@@ -301,7 +329,7 @@ export const TEST_PRESETS: { label: string; make: () => Omit<TestDesign, 'id'> }
       const straight = (name: string) => newSegment({ name, bank: f(5, 'angle'), distance: f(150, 'distance'), speedStart: f(75 * MPH, 'speed'), speedEnd: f(85 * MPH, 'speed') });
       const brake = (name: string) => newSegment({ name, bank: f(5, 'angle'), distance: f(60, 'distance'), speedStart: f(85 * MPH, 'speed'), speedEnd: f(75 * MPH, 'speed') });
       return {
-        name: 'Oval: banked turns', checks: defaultChecks(), profile: 'default', rank: 1, onFail: 'report', ...MAXIMUMS, enabled: true, ride: true, handling: true,
+        name: 'Oval: banked turns', checks: defaultChecks(), profile: 'default', rank: 1, onFail: 'report', ...MAXIMUMS, enabled: true, ride: true, handling: true, course: courseHint('shortOval'),
         segments: [straight('Front straight'), brake('Brake into turn 1'), turn('Turns 1–2 (24° banking)'), straight('Back straight'), brake('Brake into turn 3'), turn('Turns 3–4 (24° banking)')],
       };
     },
@@ -346,6 +374,9 @@ export function transitionGrades(test: Pick<TestDesign, 'segments'> | undefined,
 
 export function segmentSpec(s: TestSegment, test?: TestDesign): TestSegmentSpec {
   const tr = s.transition ? transitionGrades(test, s) : null;
+  // Round 13, O1: the track's width here (the course type, else the segment's own; none = the Off the line lane).
+  const idx = test ? test.segments.findIndex((x) => x.id === s.id) : -1;
+  const trackWidth = idx >= 0 ? testTrackWidths(test!)[idx] : trackWidths([{ path: s.path, width: s.width?.value }])[0];
   return {
     // Ignored rules count as Pass (round 8, J5).
     checks: (s.checks ?? test?.checks) && effectiveChecks((s.checks ?? test?.checks)!),
@@ -355,10 +386,8 @@ export function segmentSpec(s: TestSegment, test?: TestDesign): TestSegmentSpec 
     v0: Math.max(0, s.speedStart.value),
     v1: Math.max(0, s.speedEnd.value),
     path: s.path,
-    // The racing line (with a track width): the turn taken on the widest arc the width allows.
-    radius: Math.min(1e5, test?.racingLine && s.path !== 'straight' && s.width && s.width.value > 0
-      ? racingLineRadius(Math.max(s.radius.value, 0.01), Math.max(s.distance.value, 0.01), s.width.value)
-      : Math.max(s.radius.value, 0.01)),
+    radius: Math.min(1e5, Math.max(s.radius.value, 0.01)),
+    ...(trackWidth !== undefined ? { trackWidth } : {}),
     latG: isOff(s.latG) ? null : s.latG.value,
     longG: isOff(s.longG) ? null : s.longG.value,
     grade: Math.atan((tr ? tr.from : s.grade.value) / 100),

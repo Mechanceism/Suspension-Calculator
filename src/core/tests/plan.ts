@@ -86,10 +86,12 @@ export type PlanShape = 'plan' | 'brakeIn' | 'coastIn' | 'hold' | 'accelIn';
 export interface PlanOptions {
   /**
    * Grip only (round 4, F6): the segments' set speeds aren't caps — the turns, braking and accelerating are
-   * limited by the grip alone, the straights by `topSpeed` (m/s; until a powertrain limits them). The test
-   * still starts at its first segment's start speed and ends at most at its last segment's end speed.
+   * limited by the grip alone, the straights by the powertrain, the drag and the rolling resistance; without a
+   * powertrain by the grip and the drag alone (round 13, O5b: the top speed that stood in for it is gone — it held
+   * back optimizing). The test still starts at its first segment's start speed and ends at most at its last
+   * segment's end speed.
    */
-  gripOnly?: { topSpeed: number; /** Segments the ladder drives at their own set speeds after all (round 4, F11). */ capped?: boolean[] };
+  gripOnly?: { /** Segments the ladder drives at their own set speeds after all (round 4, F11). */ capped?: boolean[] };
   /**
    * Per segment (round 5): keep the wheels down over a crest (the pass rules want at least 3 on the ground): the plan
    * slows so the tires keep 30 % of their load — over a transition by its own curvature, at an abrupt crest by the
@@ -105,6 +107,18 @@ export interface PlanOptions {
   from?: number[];
   /** The push outside a segment's stretch (`from`); absent: the segment's own target throughout. */
   base?: number;
+  /**
+   * Round 13, O4: the planned line (line.ts): its curvature (1/m, + left) and its length per metre of road at a distance s
+   * along segment i. The cornering limits then come from the line's curvature at each point (not the segment's one
+   * radius) and the speeds change over the line's length; the plans carry both (`k`, `l`). Absent: the road's center.
+   * (A segment with a lateral g set keeps it.)
+   */
+  line?: (segment: number, s: number) => { k: number; stretch: number };
+  /**
+   * Round 13, O11: per segment, the speed through its turns as a share of what its push corners at (within its stretch,
+   * `from`): the turn taken slower while the braking into it and the accelerating out keep the push. Absent / 1: all of it.
+   */
+  corner?: number[];
 }
 
 /** The most speed over a crest of curvature κ (1/m, < 0) that leaves the tires 30 % of their load: √(0.7·g·cos γ ÷ |κ|). */
@@ -114,8 +128,12 @@ export const SHAPE_LABEL: Record<PlanShape, string> = {
   hold: 'hold the speed', accelIn: 'speed up in, slow down out',
 };
 
-/** A segment's planned speeds: v at distances s along it (m, m/s; s from 0 to its distance, piecewise constant acceleration). */
-export interface SegmentPlan { s: number[]; v: number[] }
+/**
+ * A segment's planned speeds: v at distances s along it (m, m/s; s from 0 to its distance, piecewise constant acceleration).
+ * Round 13, O4, on the planned line: `k` the line's curvature at each point (1/m, + left) and `l` the distance along the
+ * line from the segment's start (m) — the time and the acceleration are over the line's length.
+ */
+export interface SegmentPlan { s: number[]; v: number[]; k?: number[]; l?: number[] }
 
 /** The most braking and driving (in g, before cornering takes its share) at a grip target. */
 export function longLimits(car: PlanCar, target: number, kappa = 0): { brake: number; drive: number; lateral: number } {
@@ -191,7 +209,8 @@ export function combinedLimit(car: PlanCar, target: number, ay: number, kind: 'b
 /** A segment starting slower than this (m/s) starts from rest: only its own plan applies (see planSpeeds). */
 export const LAUNCH_SPEED = 1;
 
-const kappaOf = (sg: SegmentSpec) => (sg.path === 'straight' || (sg.latG !== null && sg.latG !== undefined && Number.isFinite(sg.latG)) ? 0 : (sg.path === 'left' ? 1 : -1) / Math.max(sg.radius, 0.1));
+const hasLatG = (sg: SegmentSpec) => sg.latG !== null && sg.latG !== undefined && Number.isFinite(sg.latG);
+const kappaOf = (sg: SegmentSpec) => (sg.path === 'straight' || hasLatG(sg) ? 0 : (sg.path === 'left' ? 1 : -1) / Math.max(sg.radius, 0.1));
 
 /**
  * Plan the speeds of a chain of segments. `target` and `shape` per segment (a grip target and a way of taking
@@ -203,38 +222,48 @@ export function planSpeeds(segments: SegmentSpec[], car: PlanCar, target: number
   // the full push, the ladder tried "hold the speed" — 0 km/h — and the driver crawled 100 s at its 0.5 m/s
   // minimum, which passed every check). The ladder skips a way that plans the same speeds, so it goes on to push less.
   const shape = segments.map((sg, i) => (sg.v0 < LAUNCH_SPEED ? 'plan' : shapeIn[i] ?? 'plan')) as PlanShape[];
-  // Grip only: with a powertrain nothing caps the straights (it, the drag and the rolling resistance limit
-  // them); without one, the top speed stands in for it.
-  const free = opts.gripOnly ? { topSpeed: car.drive ? Infinity : opts.gripOnly.topSpeed } : undefined;
+  // Grip only: nothing caps the straights (the powertrain, the drag and the rolling resistance limit them; without
+  // a powertrain the tires' push and the drag — O5b).
+  const free = !!opts.gripOnly;
   const dragA = Math.max(0, car.dragArea ?? 0), mass = Math.max(car.mass, 1e-6);
   const last = segments.length - 1;
   // The grid: each segment from 0 to its distance in ≈ 1 m steps (shared boundary points).
   /** capT: the grip target of the segment whose limit `cap` is (at a boundary, the stricter side's). */
   /** t: the grip target here; zone: within its segment's stretch (`from`: its target and shape apply). */
-  type P = { seg: number; s: number; cap: number; capT: number; t: number; zone: boolean; kappa: number; grade: number; bank: number; coast: boolean };
+  /** st: the line's length per metre of road from here to the next point (1 on the road's center). */
+  type P = { seg: number; s: number; cap: number; capT: number; t: number; zone: boolean; kappa: number; grade: number; bank: number; coast: boolean; st: number };
   const pts: P[] = [];
   const crr = car.rollingResistance ?? 0;
   segments.forEach((sg, i) => {
     const n = Math.max(2, Math.ceil(sg.distance / 1));
     const k0 = Math.abs(kappaOf(sg));
-    const latAt = (t: number) => {
-      const lim = longLimits(car, t, k0);
-      return k0 > 1e-9 ? Math.sqrt(Math.max(0.01, (G * (lim.lateral + Math.sign(kappaOf(sg)) * Math.sin(sg.bank))) / (k0 * Math.max(Math.cos(sg.bank), 0.2)))) : Infinity;
+    const latAtK = (t: number, kap: number) => {
+      const ka = Math.abs(kap);
+      if (!(ka > 1e-9)) return Infinity;
+      const lim = longLimits(car, t, ka);
+      return Math.sqrt(Math.max(0.01, (G * (lim.lateral + Math.sign(kap) * Math.sin(sg.bank))) / (ka * Math.max(Math.cos(sg.bank), 0.2))));
     };
+    const latAt = (t: number) => (k0 > 1e-9 ? latAtK(t, kappaOf(sg)) : Infinity);
+    const onLine = !!opts.line && !hasLatG(sg);
     const tIn = target[i] ?? 0.95, from = Math.max(0, opts.from?.[i] ?? 0), tOut = opts.base ?? tIn;
     const vLatIn = latAt(tIn), vLatOut = from > 0 && Math.abs(tOut - tIn) > 1e-12 ? latAt(tOut) : vLatIn;
     for (let k = 0; k <= n; k++) {
       const s = (sg.distance * k) / n;
       // N8: within the stretch its target (and shape), before it the test's push.
-      const zone = !(from > 0 && s < from - 1e-9), tHere = zone ? tIn : tOut, vLat = zone ? vLatIn : vLatOut;
-      // Grip only: no set speeds but the top speed — and the test's end speed (e.g. a stop box) at its end.
+      const zone = !(from > 0 && s < from - 1e-9), tHere = zone ? tIn : tOut;
+      // O4: on the line, its curvature here.
+      const ln = onLine ? opts.line!(i, s) : null;
+      const kHere = ln ? ln.k : kappaOf(sg);
+      const vLat = ln ? latAtK(tHere, kHere) : zone ? vLatIn : vLatOut;
+      // Grip only: no set speeds — but the test's end speed (e.g. a stop box) at its end.
       const capped = !free || !!opts.gripOnly?.capped?.[i];
       const vSet = !capped
-        ? (i === last && k === n ? Math.min(free!.topSpeed, sg.v1) : free!.topSpeed)
+        ? (i === last && k === n ? sg.v1 : Infinity)
         : Math.sqrt(Math.max(0, sg.v0 * sg.v0 + ((sg.v1 * sg.v1 - sg.v0 * sg.v0) * k) / n));
       // Keeping the wheels down over a transition's crest (round 5).
       const vCrest = opts.wheelsDown?.[i] ? crestSpeed(vertCurvature(sg), gradeAlong(sg, s)) : Infinity;
-      const p: P = { seg: i, s, cap: Math.min(vSet, vLat, car.gearTop ?? Infinity, vCrest), capT: tHere, t: tHere, zone, kappa: kappaOf(sg), grade: gradeAlong(sg, s), bank: sg.bank, coast: !!sg.coast };
+      const cf = zone ? Math.min(1, Math.max(0.1, opts.corner?.[i] ?? 1)) : 1;
+      const p: P = { seg: i, s, cap: Math.min(vSet, vLat * cf, car.gearTop ?? Infinity, vCrest), capT: tHere, t: tHere, zone, kappa: kHere, grade: gradeAlong(sg, s), bank: sg.bank, coast: !!sg.coast, st: ln ? Math.max(0.2, ln.stretch) : 1 };
       if (k === 0 && pts.length) {
         // The boundary: the lower of both sides' limits.
         const prev = pts[pts.length - 1]!;
@@ -284,7 +313,7 @@ export function planSpeeds(segments: SegmentSpec[], car: PlanCar, target: number
     const v = cap.slice();
     v[0] = Math.min(v[0]!, segments[0]!.v0);
     for (let i = 0; i + 1 < N; i++) {
-      const ds = sAbs[i + 1]! - sAbs[i]!;
+      const ds = (sAbs[i + 1]! - sAbs[i]!) * pts[i]!.st;
       v[i + 1] = Math.min(v[i + 1]!, Math.sqrt(Math.max(0, v[i]! * v[i]! + 2 * accel(pts[i]!, v[i]!) * ds)));
     }
     // Braking for what comes later is done at the grip target of the segment that needs it (`carry`: where
@@ -295,7 +324,7 @@ export function planSpeeds(segments: SegmentSpec[], car: PlanCar, target: number
     // brakes harder, later, into it) — and so are the segments before it, the braking having left the lowered part.
     let carry = tOf(pts[N - 1]!), carrySeg = pts[N - 1]!.seg;
     for (let i = N - 1; i > 0; i--) {
-      const ds = sAbs[i]! - sAbs[i - 1]!;
+      const ds = (sAbs[i]! - sAbs[i - 1]!) * pts[i - 1]!.st;
       const p = pts[i - 1]!, own = tOf(p);
       if (!p.zone && p.seg === carrySeg && carry < own) carry = own;
       const braked = Math.sqrt(v[i]! * v[i]! + 2 * decel(p, v[i]!, Math.min(own, carry)) * ds);
@@ -324,12 +353,24 @@ export function planSpeeds(segments: SegmentSpec[], car: PlanCar, target: number
     v = pass(caps);
   }
   // Back to segments (the shared boundary point is each segment's end and the next one's start).
-  const plans: SegmentPlan[] = segments.map(() => ({ s: [], v: [] }));
+  const lined = !!opts.line;
+  const plans: SegmentPlan[] = segments.map(() => (lined ? { s: [], v: [], k: [], l: [] } : { s: [], v: [] }));
+  // O4: the distance along the line from each segment's start.
+  const lAt: number[] = [0];
+  for (let k = 1; k < N; k++) lAt.push(lAt[k - 1]! + (sAbs[k]! - sAbs[k - 1]!) * pts[k - 1]!.st);
+  const lStart = segments.map(() => 0);
   pts.forEach((p, k) => {
-    plans[p.seg]!.s.push(p.s);
-    plans[p.seg]!.v.push(v[k]!);
+    const pl = plans[p.seg]!;
+    if (lined && !pl.s.length) lStart[p.seg] = lAt[k]!;
+    pl.s.push(p.s);
+    pl.v.push(v[k]!);
+    if (lined) { pl.k!.push(p.kappa); pl.l!.push(lAt[k]! - lStart[p.seg]!); }
     const next = segments[p.seg + 1];
-    if (next && Math.abs(p.s - segments[p.seg]!.distance) < 1e-9) { plans[p.seg + 1]!.s.push(0); plans[p.seg + 1]!.v.push(v[k]!); }
+    if (next && Math.abs(p.s - segments[p.seg]!.distance) < 1e-9) {
+      const nx = plans[p.seg + 1]!;
+      nx.s.push(0); nx.v.push(v[k]!);
+      if (lined) { lStart[p.seg + 1] = lAt[k]!; nx.k!.push(p.kappa); nx.l!.push(0); }
+    }
   });
   let time = 0;
   for (const pl of plans) time += planDuration(pl);
@@ -341,9 +382,18 @@ export function planSpeeds(segments: SegmentSpec[], car: PlanCar, target: number
 const MIN_V = 0.3;
 /** Time to cover a plan (constant acceleration between its points). */
 export function planDuration(pl: SegmentPlan): number {
+  const d = pl.l && pl.l.length === pl.s.length ? pl.l : pl.s;
   let t = 0;
-  for (let k = 1; k < pl.s.length; k++) t += (2 * (pl.s[k]! - pl.s[k - 1]!)) / Math.max(MIN_V, pl.v[k]! + pl.v[k - 1]!);
+  for (let k = 1; k < d.length; k++) t += (2 * (d[k]! - d[k - 1]!)) / Math.max(MIN_V, pl.v[k]! + pl.v[k - 1]!);
   return t;
+}
+/** O4: the planned line's curvature at distance s along the segment (1/m, + left; null: planned on the road's center). */
+export function planCurvature(pl: SegmentPlan, s: number): number | null {
+  if (!pl.k || pl.k.length !== pl.s.length) return null;
+  if (pl.s.length < 2) return pl.k[0] ?? 0;
+  const k = pieceAt(pl, Math.min(Math.max(s, 0), pl.s[pl.s.length - 1]!));
+  const s0 = pl.s[k]!, s1 = pl.s[k + 1]!, u = s1 > s0 ? Math.min(1, Math.max(0, (s - s0) / (s1 - s0))) : 0;
+  return pl.k[k]! + (pl.k[k + 1]! - pl.k[k]!) * u;
 }
 const pieceAt = (pl: SegmentPlan, s: number) => {
   let lo = 0, hi = pl.s.length - 1;
@@ -355,19 +405,25 @@ export function planAt(pl: SegmentPlan, s: number): { v: number; a: number } {
   if (pl.s.length < 2) return { v: pl.v[0] ?? 0, a: 0 };
   const k = pieceAt(pl, Math.min(Math.max(s, 0), pl.s[pl.s.length - 1]!));
   const s0 = pl.s[k]!, s1 = pl.s[k + 1]!, v0 = pl.v[k]!, v1 = pl.v[k + 1]!;
-  const a = s1 > s0 ? (v1 * v1 - v0 * v0) / (2 * (s1 - s0)) : 0;
-  return { v: Math.sqrt(Math.max(0, v0 * v0 + 2 * a * (Math.min(Math.max(s, s0), s1) - s0))), a };
+  // (On the line the speed changes over the line's length between the points: the acceleration per metre of it.)
+  const dl = pl.l && pl.l.length === pl.s.length ? pl.l[k + 1]! - pl.l[k]! : s1 - s0;
+  const a = dl > 0 ? (v1 * v1 - v0 * v0) / (2 * dl) : 0;
+  const u = s1 > s0 ? (Math.min(Math.max(s, s0), s1) - s0) / (s1 - s0) : 0;
+  return { v: Math.sqrt(Math.max(0, v0 * v0 + (v1 * v1 - v0 * v0) * u)), a };
 }
 /** Where the car is t seconds into the segment: distance, speed, acceleration. */
 export function planAtTime(pl: SegmentPlan, t: number): { s: number; v: number; a: number } {
   let left = Math.max(0, t);
+  const lined = !!pl.l && pl.l.length === pl.s.length;
   for (let k = 1; k < pl.s.length; k++) {
-    const ds = pl.s[k]! - pl.s[k - 1]!, v0 = pl.v[k - 1]!, v1 = pl.v[k]!;
-    const dt = (2 * ds) / Math.max(MIN_V, v0 + v1);
-    const a = ds > 0 ? (v1 * v1 - v0 * v0) / (2 * ds) : 0;
+    // (On the line: the time over the line's length, the distance back in metres of road.)
+    const ds = pl.s[k]! - pl.s[k - 1]!, dl = lined ? pl.l![k]! - pl.l![k - 1]! : ds, v0 = pl.v[k - 1]!, v1 = pl.v[k]!;
+    const dt = (2 * dl) / Math.max(MIN_V, v0 + v1);
+    const a = dl > 0 ? (v1 * v1 - v0 * v0) / (2 * dl) : 0;
     if (left <= dt || k === pl.s.length - 1) {
       const tt = Math.min(left, dt);
-      return { s: pl.s[k - 1]! + Math.min(ds, v0 * tt + 0.5 * a * tt * tt), v: Math.max(0, v0 + a * tt), a };
+      const along = Math.min(dl, v0 * tt + 0.5 * a * tt * tt);
+      return { s: pl.s[k - 1]! + (dl > 0 ? (along / dl) * ds : 0), v: Math.max(0, v0 + a * tt), a };
     }
     left -= dt;
   }

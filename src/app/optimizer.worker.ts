@@ -41,16 +41,22 @@ function poolTask(t: PoolTask): unknown {
  * changed since the last post (a ladder driving a segment again goes back), so the page can show the run as it goes.
  */
 function streamFrames(): NonNullable<TestRunOptions['onFrame']> {
-  const live: PlaybackFrame[] = [];
-  let dirty = Infinity, last = 0;
+  // Every frame written is kept (`all`); the run as it stands is the first `n`. Round 13, O7: a drive that stops early
+  // (at a new failure) leaves the run shorter, and the next one resumes from a checkpoint further on — the frames between
+  // are the ones driven there before (they were a hole: the page's playback read past it and threw).
+  const all: PlaybackFrame[] = [];
+  let n = 0, dirty = Infinity, last = 0;
   return (f, i) => {
-    live.length = Math.min(live.length, i);
-    live[i] = f;
-    dirty = Math.min(dirty, i);
+    dirty = Math.min(dirty, i, n);
+    all[i] = f;
+    n = i + 1;
     const now = performance.now();
     if (now - last < 100) return;
     last = now;
-    self.postMessage({ type: 'frames', from: dirty, frames: live.slice(dirty) });
+    const from = Math.min(dirty, n);
+    for (let k = from; k < n; k++) if (!all[k]) return; // (never sent with a hole: wait for the run to fill it)
+    const frames = all.slice(from, n);
+    self.postMessage({ type: 'frames', from, frames });
     dirty = Infinity;
   };
 }

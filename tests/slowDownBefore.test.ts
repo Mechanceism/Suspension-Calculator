@@ -18,8 +18,8 @@ const drive = (slowBack?: number) => {
   const { problem: p } = buildVehicleProblem(d);
   const geoms = Object.fromEntries(Object.entries(p.designs).map(([k, x]) => [k, x!.geometry]));
   const t0 = d.tests[0]! as TestDesign;
-  const t = { ...t0, ...(slowBack === undefined ? {} : { slowBack }) };
-  return runTest(p, geoms as never, t.segments.map((s) => segmentSpec(s, t)), { onFail: 'report', speedLimits: true, ride: true, handling: true, driverSpeed: driverSpeedOf(t), ...planOption(t) });
+  const t = { ...t0, centerLine: true, ...(slowBack === undefined ? {} : { slowBack }) }; // (The case as found, on the road's center: round 13, O4's planned line drives it otherwise.)
+  return runTest(p, geoms as never, t.segments.map((s) => segmentSpec(s, t)), { onFail: 'report', speedLimits: true, ride: true, handling: true, driverSpeed: driverSpeedOf(t), ...planOption(t), catchSlides: false, feet: false }); // (O6, O10: the driver as the case was found, before it caught slides and before a person's feet — with them the exit holds at full push)
 };
 const HAIRPIN = 3, EXIT = 4;
 
@@ -60,7 +60,7 @@ describe('slowing down in the segments before one that slowing alone doesn’t c
     expect(d.tests[0]!.slowBack).toBe(1);
     const back = JSON.parse(JSON.stringify(serializeProject(d, 'x')));
     expect(back.formatVersion).toBe(FORMAT_VERSION);
-    expect(FORMAT_VERSION).toBe(63);
+    expect(FORMAT_VERSION).toBeGreaterThanOrEqual(63);
     expect(back.tests[0].slowBack).toBe(1);
     expect((planOption(d.tests[0]!) as { plan: { back: number } }).plan.back).toBe(1);
     expect((planOption({ ...d.tests[0]!, slowBack: undefined }) as { plan: { back: number } }).plan.back).toBe(2);

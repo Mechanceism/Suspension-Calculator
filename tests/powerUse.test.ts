@@ -19,7 +19,7 @@ describe('powertrain use of a planned test', () => {
 
   it('the wheel power and torque, rpm, and what limits it flat out: the tires off the line, then the power', () => {
     const drive = (v: number) => wheelDrive(pt, v, r).force;
-    const { plans } = planSpeeds(segs, { ...car, drive }, [0.95, 0.95], [], { gripOnly: { topSpeed: 1e9 } });
+    const { plans } = planSpeeds(segs, { ...car, drive }, [0.95, 0.95], [], { gripOnly: {} });
     const u = powerUse(plans, segs, { ...car, drive }, [0.95, 0.95], r, pt);
     const T = u.total;
     expect(T.time).toBeGreaterThan(0);
@@ -40,14 +40,16 @@ describe('powertrain use of a planned test', () => {
   });
 
   it('without a powertrain: the tires the only limit; the power the tires alone would need', () => {
-    const { plans } = planSpeeds(segs, car, [0.95, 0.95], [], { gripOnly: { topSpeed: 30 } });
+    const { plans } = planSpeeds(segs, car, [0.95, 0.95], [], { gripOnly: {} });
     const u = powerUse(plans, segs, car, [0.95, 0.95], r);
     expect(u.total.powerLimited).toBe(0);
     expect(u.total.gripLimited).toBeGreaterThan(0);
     expect(u.total.rpm).toBeUndefined();
-    // Flat out on the straight just before 30 m/s: the tires' push × the speed.
+    // Flat out on the straight up to where it brakes for the turn (no top speed: O5b): the tires' push × the speed.
     const tires = car.mass * G * combinedLimit(car, 0.95, 0, 'drive');
-    expect(u.total.powerNeeded).toBeGreaterThan((tires * 25) / 1000);
-    expect(u.total.powerNeeded).toBeLessThanOrEqual((tires * 30) / 1000 + 1e-6);
+    const vmax = Math.max(...plans[0]!.v);
+    expect(vmax).toBeGreaterThan(30);
+    expect(u.total.powerNeeded).toBeGreaterThan((tires * 0.9 * vmax) / 1000);
+    expect(u.total.powerNeeded).toBeLessThanOrEqual((tires * vmax) / 1000 + 1e-6);
   });
 });

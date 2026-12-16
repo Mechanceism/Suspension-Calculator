@@ -12,13 +12,13 @@ import { ChecksTable } from '../src/app/panels/TestsPanels';
 // the driving Fails, and on the Rally stage that hid every break: the parts broke only at the full push. Now each rule
 // says whether the driver slows down for it (its Slows tick), and a break or the driver hurt keeps the speed — found, not
 // avoided — unless the user ticks it, or the run ends in that segment.
-const DEFAULT_SLOWS = ['understeer', 'oversteer', 'pathError', 'spin', 'offCourse', 'airborne', 'wheelLift', 'rollover', 'trailerSway', 'nearLimit', 'lockup', 'wheelspin', 'steerLimit', 'speedNotReached'];
+const DEFAULT_SLOWS = ['understeer', 'oversteer', 'pathError', 'spin', 'offCourse', 'airborne', 'wheelLift', 'rollover', 'trailerSway', 'nearLimit', 'lockup', 'wheelspin', 'steerLimit', 'speedNotReached', 'bottoming']; // (bottoming: since round 13, the user 2026-12-16)
 
 const rally = (edit: (c: CheckProfile) => CheckProfile = (c) => c) => {
   const p = buildVehicleProblem(defaultDesign() as unknown as AppState).problem;
   const geoms = Object.fromEntries(Object.entries(p.designs).map(([r, x]) => [r, x!.geometry]));
   const t0 = { ...TEST_PRESETS.find((x) => x.label.startsWith('Rally'))!.make(), id: 't' } as TestDesign;
-  const t = { ...t0, checks: edit(t0.checks) };
+  const t = { ...t0, checks: edit(t0.checks), centerLine: true }; // (The case as found, on the road's center: round 13, O4's planned line drives it otherwise.)
   const specs = t.segments.map((s) => segmentSpec(s, t));
   return runTest(p, geoms as never, specs, { onFail: 'report', speedLimits: true, ride: true, handling: true, driverSpeed: driverSpeedOf(t), ...planOption(t) });
 };
@@ -37,22 +37,25 @@ describe('what the driver slows down for (round 11)', () => {
     expect(slowsFor({ ...c, airborne: { ...c.airborne, slows: false } }, 'airborne')).toBe(false);
   });
 
-  it('the Rally stage at full push breaks parts in segments 8–10: the driver keeps that speed and every break is reported', () => {
+  it('the Rally stage at full push breaks parts in segments 8 and 10: the driver keeps that speed and every break is reported', () => {
     const r = rally();
     const segs = r.segments.map((s) => broke(s.findings).length);
-    for (const i of [7, 8, 9]) {
+    // (Segments 8–10 until round 13, O5b: with no top speed in grip only the straight between them, segment 9, ends at
+    // its own set speeds and nothing breaks there.)
+    for (const i of [7, 9]) {
       expect(segs[i]).toBeGreaterThan(0);
       const s = r.segments[i]!;
       expect(s.gripTarget).toBeCloseTo(0.95, 9);
       // It fails what the driver would slow down for too, and says why it didn't.
       expect(s.findings.some((f) => f.severity === 'fail' && DEFAULT_SLOWS.includes(f.check))).toBe(true);
-      expect(s.findings.find((f) => f.check === 'gripTarget')!.text).toMatch(/^The driver kept the speed here \(pushing to 95 % of the grip\): Part overloaded failed, and the driver doesn't slow down to avoid that \(its Slows tick\), so it fails [A-Za-z ,]+ too$/);
+      expect(s.findings.find((f) => f.check === 'gripTarget')!.text).toMatch(/^The driver kept the speed here \(pushing to 95 % of the grip\): Part overloaded failed, and the driver doesn't slow down to avoid that \(its Slows tick\), so it fails [A-Za-z ,/]+ too$/);
     }
     expect(r.ended).toBeUndefined();
     // Ticked to slow down for breaks too, the driver slows those segments and nothing breaks (as before).
     const slows = rally((c) => ({ ...c, partOverload: { ...c.partOverload!, slows: true } }));
     expect(slows.segments.flatMap((s) => broke(s.findings))).toEqual([]);
-    expect(slows.segments[7]!.gripTarget!).toBeLessThan(0.9);
+    // Segment 8 taken slower (a lower push, or since O5b its own set speeds).
+    expect(Math.max(...slows.segments[7]!.plan!.v)).toBeLessThan(Math.max(...r.segments[7]!.plan!.v) - 0.5);
     expect(slows.segments.every((s) => !/kept the speed/.test(s.findings.find((f) => f.check === 'gripTarget')?.text ?? ''))).toBe(true);
   }, 240000);
 

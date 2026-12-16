@@ -15,6 +15,7 @@ import { injuryDirection, type Axis } from './injury';
 import { steeringWheelAngle, type SteerNeed } from './steer';
 import { effAt, type DriverSpec, type SteerTable } from './handling';
 import type { PlaybackFrame, TestSegmentSpec } from './run';
+import type { PlannedLine } from './line';
 import { steeringEffort } from '../suspension/steeringEffort';
 import { steeringLoads } from '../suspension/steering';
 import { characteristics } from '../suspension/characteristics';
@@ -63,6 +64,19 @@ export interface RideOptions {
    * round 10, L4 — the playback shows the run while it computes.
    */
   onFrame?: (frame: PlaybackFrame, index: number) => void;
+  /**
+   * Round 13, O2: in an optimize run, the car's width (track + tire width, m) as the run started: where no track width is
+   * set, the Off the line lane is a share of it, not of the car driven (widening the car doesn't widen the track).
+   */
+  laneCarWidth?: number;
+  /** Round 13, O4: the planned line the driver steers along (line.ts); absent: the road's center. */
+  line?: PlannedLine;
+  /** Round 13, O6: false — the driver doesn't catch slides (as before round 13: the tests that reproduce cases found then). */
+  catchSlides?: boolean;
+  /** Round 13, O8: false — running wide is judged by the distance off the line, not the room to the track's edge (before O8). */
+  edgeRoom?: boolean;
+  /** Round 13, O10: false — the pedals follow the driver's wish at once and the lift rules don't hold (before O10). */
+  feet?: boolean;
 }
 
 /** The car's whole state at the start of a segment (opaque), to resume a ride from there. */
@@ -110,8 +124,17 @@ export interface RideEnd { segment: number; t: number; why: 'offCourse' | 'spun'
 export const OFF_COURSE_WIDTHS = 2;
 export const SPUN_ANGLE = Math.PI / 2;
 
-/** How far off the line (m) the car may go before it is off course, for a lane (share of its width, 2 = 200 %). */
-export const offCourseLimit = (carWidth: number, lane: number) => Math.max(OFF_COURSE_WIDTHS * carWidth, ((lane - 1) / 2) * carWidth + carWidth);
+/**
+ * How far off the line (m) the car's center may go before it is off course. With a track width (round 13, O2: the
+ * course type or the segment's own): the whole car past the track's edge, (track + car width) / 2. Else for a lane (share
+ * of the car's width, 2 = 200 %; in an optimize run of the starting car's width `laneCar`): a car width past the lane's
+ * edge, at least OFF_COURSE_WIDTHS car widths.
+ */
+export const offCourseLimit = (carWidth: number, lane: number, track?: number, laneCar?: number) => {
+  if (track !== undefined && track > 0) return (track + carWidth) / 2;
+  const t = lane * (laneCar !== undefined && laneCar > 0 ? laneCar : carWidth);
+  return Math.max(OFF_COURSE_WIDTHS * carWidth, (t - carWidth) / 2 + carWidth);
+};
 
 /** Off course or spun now (null: still on it). `ePsi`: the car's heading from the path's (rad). */
 export function offCourseOf(eY: number, ePsi: number, limit: number): { why: 'offCourse' | 'spun'; text: string } | null {
@@ -162,6 +185,12 @@ export interface RideMeasures {
   /** Handling (driver steering): largest distance off the path (m) and largest sideslip (deg). */
   maxPathError?: number;
   maxSideslip?: number;
+  /**
+   * Round 13, O10, the driver on the pedals: how many times the force moved from the throttle to the brake or back (each
+   * past 0.02 g of the car's pull). Before O10 the lift rules flicked it every few steps (545 on the user's *Autocross
+   * (complex)* planned once); a person's feet move far less.
+   */
+  pedalSwaps?: number;
   /**
    * Energy (J): what the road's push on the bump faces took from (+) or gave to the forward motion, and
    * what the dampers and the tires' damping turned into heat. Over a run that ends settled the two match.
@@ -497,8 +526,10 @@ export function speedNote(sg: TestSegmentSpec, checks: CheckProfile, d: { lifted
 }
 
 /** What the driver did with both pedals (or the handbrake) in a segment, by the driving style (undefined: nothing). */
-export function techniqueText(tech: { hbPulls: number; hbTime: number; lfb: number; ll: number }, p: VehicleProblem): string | undefined {
+export function techniqueText(tech: { hbPulls: number; hbTime: number; lfb: number; ll: number; slides?: number; slideTime?: number }, p: VehicleProblem): string | undefined {
   const did: string[] = [];
+  // Round 13, O6: the slides the driver caught.
+  if (tech.slides && (tech.slideTime ?? 0) > 0.05) did.push(`caught ${tech.slides === 1 ? 'a slide' : `${tech.slides} slides`} (${(tech.slideTime ?? 0).toFixed(1)} s: countersteering, a steady throttle, no braking)`);
   if (tech.hbPulls) did.push(`handbrake into ${tech.hbPulls === 1 ? 'the turn' : `${tech.hbPulls} turns`} (${tech.hbTime.toFixed(1)} s, the rear wheels braked to their grip${cut0(p) ? ', clutch in' : ''}) to start the slide`);
   if (tech.lfb > 0.05) did.push(`left-foot braking into the turns / crests (${tech.lfb.toFixed(1)} s, the throttle kept on)`);
   if (tech.ll > 0.05) did.push(`line-lock burnout before the launch (${tech.ll.toFixed(1)} s, the front brakes holding the car while the rears spun; not timed — tire temperature isn't modeled)`);

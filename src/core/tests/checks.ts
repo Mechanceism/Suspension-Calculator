@@ -59,7 +59,8 @@ export const CHECK_META: Record<CheckId, CheckMeta> = {
   lockup: { slows: true, label: 'Lock-up', hint: 'A tire without ABS locks and slides (no steering grip).' },
   speedNotReached: { slows: true, label: 'Speed not reached', hint: "The car can't accelerate or brake as asked: no powered / braked wheels, or not enough grip." },
   bumpStop: { label: 'Bump-stop contact', hint: 'A suspension is on its bump stop.' },
-  bottoming: { label: 'Bottoming / topping out', hint: 'A suspension reaches its travel limit.' },
+  // (Round 13, the user 2026-12-16: the driver slows down for it by default — the user's car bottomed over *Balanced*'s crest, the ladder not slowing for it.)
+  bottoming: { slows: true, label: 'Bottoming / topping out', hint: 'A suspension reaches its travel limit.' },
   frameGround: { label: 'Frame hits the ground', hint: 'The frame bottom (its lowest mount, less the frame offset; a straight rail between the axles, both sides) reaches the ground: over a bump or a crest (high-centred), in a dip, diving, squatting or rolling. The frame only: suspension parts reaching the ground first are at their limit too.' },
   wheelLift: { slows: true, label: 'Wheel lift', hint: 'A tire unloads to (almost) nothing.' },
   rollover: { slows: true, label: 'Rollover', hint: 'Cornering g beyond the rigid rollover threshold (half track ÷ CG height).', fixed: true },

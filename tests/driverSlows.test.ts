@@ -12,7 +12,7 @@ import { ChecksTable } from '../src/app/panels/TestsPanels';
 // the driving Fails, and on the Rally stage that hid every break: the parts broke only at the full push. Now each rule
 // says whether the driver slows down for it (its Slows tick), and a break or the driver hurt keeps the speed — found, not
 // avoided — unless the user ticks it, or the run ends in that segment.
-const DEFAULT_SLOWS = ['understeer', 'oversteer', 'pathError', 'spin', 'offCourse', 'airborne', 'wheelLift', 'rollover', 'trailerSway', 'nearLimit', 'lockup', 'wheelspin', 'steerLimit', 'speedNotReached'];
+const DEFAULT_SLOWS = ['understeer', 'oversteer', 'pathError', 'spin', 'offCourse', 'airborne', 'wheelLift', 'rollover', 'trailerSway', 'nearLimit', 'lockup', 'wheelspin', 'steerLimit', 'speedNotReached', 'bottoming']; // (bottoming: since round 13, the user 2026-12-16)
 
 const rally = (edit: (c: CheckProfile) => CheckProfile = (c) => c) => {
   const p = buildVehicleProblem(defaultDesign() as unknown as AppState).problem;
@@ -48,7 +48,7 @@ describe('what the driver slows down for (round 11)', () => {
       expect(s.gripTarget).toBeCloseTo(0.95, 9);
       // It fails what the driver would slow down for too, and says why it didn't.
       expect(s.findings.some((f) => f.severity === 'fail' && DEFAULT_SLOWS.includes(f.check))).toBe(true);
-      expect(s.findings.find((f) => f.check === 'gripTarget')!.text).toMatch(/^The driver kept the speed here \(pushing to 95 % of the grip\): Part overloaded failed, and the driver doesn't slow down to avoid that \(its Slows tick\), so it fails [A-Za-z ,]+ too$/);
+      expect(s.findings.find((f) => f.check === 'gripTarget')!.text).toMatch(/^The driver kept the speed here \(pushing to 95 % of the grip\): Part overloaded failed, and the driver doesn't slow down to avoid that \(its Slows tick\), so it fails [A-Za-z ,/]+ too$/);
     }
     expect(r.ended).toBeUndefined();
     // Ticked to slow down for breaks too, the driver slows those segments and nothing breaks (as before).

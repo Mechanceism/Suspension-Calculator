@@ -8,6 +8,7 @@ import type { AppState } from '../src/app/store';
 import { buildVehicleProblem } from '../src/app/optimizer';
 import { segmentSpec, planOption, driverSpeedOf, TEST_PRESETS, type TestDesign } from '../src/app/tests';
 import { importProject } from '../src/app/project';
+import { slowsFor } from '../src/core/tests/checks';
 
 // Round 13, O11: the grip-only ladder keeps the push (the user: "keep the target grip, maybe increase radius or decrease
 // speed at the current radius"): a failing segment is taken on a wider line at the turn's speed, then through its turn a
@@ -68,5 +69,21 @@ describe('O11: the ladder keeps the push', () => {
     expect(last(after).severity).not.toBe('fail');
     expect(after.ended).toBeFalsy();
     expect(after.time!).toBeLessThan(before.time!);
+  }, 600000);
+
+  it('the user’s Balanced: its right turn slower at the push, and the crest after it not bottoming (Bottoming slows the driver by default)', () => {
+    const d = importProject(JSON.parse(readFileSync(new URL('./fixtures/hairpinSpin.susp.json', import.meta.url), 'utf8'))).design as unknown as AppState;
+    const t = { ...TEST_PRESETS.find((x) => x.label.startsWith('Balanced'))!.make(), id: 't' } as TestDesign;
+    expect(slowsFor(t.checks, 'bottoming')).toBe(true);
+    const { problem: p } = buildVehicleProblem(d);
+    const geoms = Object.fromEntries(Object.entries(p.designs).map(([k, x]) => [k, x!.geometry]));
+    const r = runTest(p, geoms as never, t.segments.map((s) => segmentSpec(s, t)), { onFail: 'report', speedLimits: true, ride: true, handling: true, driverSpeed: driverSpeedOf(t), ...planOption(t) });
+    // (Right turn 1 at 89 % of its speed, 95 % push; the crest — Over the top — was bottoming, a Fail, until the driver
+    // slowed for it: now at its set speeds. 38.83 s, Warnings.)
+    expect(r.segments[5]!.cornerSpeed!).toBeLessThan(1);
+    expect(r.segments[5]!.gripTarget).toBeCloseTo(0.95, 6);
+    expect(r.segments[8]!.findings.some((f) => f.check === 'bottoming' && f.severity === 'fail')).toBe(false);
+    expect(r.severity).not.toBe('fail');
+    expect(r.ended).toBeFalsy();
   }, 600000);
 });

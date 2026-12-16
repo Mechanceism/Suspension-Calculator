@@ -51,6 +51,12 @@ export interface WorldDriverOptions extends DriverSpec {
   line?: PlannedLine;
   /** Round 13, O6: false — no catching slides (the driver before it; for the tests that reproduce cases found then). */
   catchSlides?: boolean;
+  /**
+   * Round 13, O8: per segment, how far the car's center may be from the road's center with its edges on the track, m
+   * ((track − car width) / 2: the *Off the line* check's). Given, running wide is judged by the room to the track's edge (by the line only with a tire at its grip, WIDE_AT_LIMIT);
+   * absent, by the distance off the line (before O8).
+   */
+  room?: number[];
 }
 
 /** Where the car is on the course. */
@@ -135,6 +141,22 @@ export const SLIDE_BETA = 0.06;
 export const SLIDE_FEEL = 0.15;
 export const SLIDE_PEDALS = 0.02;
 export const SLIDE_BACK = 1.0;
+/**
+ * Round 13, O8: running wide by the track's edges. The driver looks this far ahead (s) at where the car is going across
+ * the road, and lifts / brakes when its outside edge would come within this margin of the track's edge (m) — on the
+ * outside of the bend under the car, or on a straight; never for the inside (lifting tightens the turn).
+ */
+export const WIDE_LOOK = 0.3;
+export const WIDE_MARGIN = 0.1;
+/** O8: a line bending less than this (1/m) counts as straight for running wide. */
+const WIDE_STRAIGHT = 1 / 200;
+/**
+ * O8: past this share of its grip at any tire, running wide of the line is the car not turning more (at its limit, not
+ * the driver's error): it lifts as before O8. Edge-only (none at the limit), more runs planned once spun or left the
+ * course (10 of 23 against 6): the lifts out of the turns had kept the car under plans it couldn't hold; at 0.95 the
+ * benchmark 550.1 s, at 0.9 548.4 s (planned once 8 of 23 not finishing).
+ */
+export const WIDE_AT_LIMIT = 0.9;
 const wrap = (a: number) => a - 2 * Math.PI * Math.round(a / (2 * Math.PI));
 const REARS: CornerId[] = ['RL', 'RR'];
 const FRONTS: CornerId[] = ['FL', 'FR'];
@@ -414,10 +436,23 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
     note.slowed = vT < vSet - 0.05;
     const aT = note.slowed && ahead ? Math.min(aSet, -aBrake) : note.slowed ? Math.min(aSet, 0) : aSet;
     let aCmd = aT + 1.5 * (vT - u);
-    // Running wide of the line (toward the outside of the turn): lift / brake to tighten it.
+    // Running wide (toward the outside of the turn): lift / brake to tighten it.
     const kNow = lineK(on.total);
-    const wide = Math.abs(kNow) > 1e-6 ? -Math.sign(kNow) * (on.eY - lineN(w.total)) : 0;
-    if (wide > 0.25 && !sliding) { aCmd = Math.min(aCmd, -G * Math.min(0.5, 0.15 + (wide - 0.25))); note.lifted = true; }
+    const room = o.room?.[i];
+    if (room !== undefined) {
+      // O8: by the room left to the track's edge, a moment ahead (the car's center across the road then).
+      const eP = on.eY + Math.hypot(u, on.v) * Math.sin(chi) * WIDE_LOOK;
+      const side = Math.sign(eP), spare = room - Math.abs(eP);
+      const outside = Math.abs(kNow) < WIDE_STRAIGHT || -Math.sign(kNow) === side;
+      if (spare < WIDE_MARGIN && outside && !sliding) { aCmd = Math.min(aCmd, -G * Math.min(0.5, 0.15 + (WIDE_MARGIN - spare))); note.lifted = true; }
+    }
+    // Wide of the line with a tire at its grip (the car can't turn more): lift to tighten it, as before O8. With grip in
+    // hand being off the line is the driver's error, and the room to the edge is used.
+    const useMax = Math.max(...CORNER_IDS.map((id) => (T[id].load > 0 ? Math.hypot(T[id].capX > 1e-6 ? T[id].fx / T[id].capX : 0, T[id].capY > 1e-6 ? T[id].fy / T[id].capY : 0) : 0)));
+    if (room === undefined || useMax > WIDE_AT_LIMIT) {
+      const wide = Math.abs(kNow) > 1e-6 ? -Math.sign(kNow) * (on.eY - lineN(w.total)) : 0;
+      if (wide > 0.25 && !sliding) { aCmd = Math.min(aCmd, -G * Math.min(0.5, 0.15 + (wide - 0.25))); note.lifted = true; }
+    }
     let Ft = sg.coast ? 0 : pulled * aCmd + gradeF + res;
 
     // The driving styles.

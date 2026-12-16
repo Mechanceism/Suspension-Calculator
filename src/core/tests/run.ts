@@ -100,6 +100,8 @@ export interface TestRunOptions {
   laneCarWidth?: number;
   /** Round 13, O6: false — the driver doesn't catch slides (RideOptions; the tests that reproduce cases found before it). */
   catchSlides?: boolean;
+  /** Round 13, O8: false — running wide judged by the distance off the line (RideOptions; before O8). */
+  edgeRoom?: boolean;
   /** What to do when a segment fails. */
   onFail: 'report' | 'lift';
   /** Search the speed limit of failing segments (always on for 'lift'). */
@@ -513,7 +515,7 @@ function runOnce(
     lineBase = { carWidth, ...(opts.laneCarWidth ? { laneCar: opts.laneCarWidth } : {}) };
     line = plannedLine(segments, lineBase);
   }
-  const rideOpts: RideOptions = { handling: !!opts.handling, driverSpeed: !!opts.handling && !!opts.driverSpeed, ...(opts.onFrame ? { onFrame: opts.onFrame } : {}), ...(opts.laneCarWidth ? { laneCarWidth: opts.laneCarWidth } : {}), ...(line ? { line } : {}), ...(opts.catchSlides === false ? { catchSlides: false } : {}) };
+  const rideOpts: RideOptions = { handling: !!opts.handling, driverSpeed: !!opts.handling && !!opts.driverSpeed, ...(opts.onFrame ? { onFrame: opts.onFrame } : {}), ...(opts.laneCarWidth ? { laneCarWidth: opts.laneCarWidth } : {}), ...(line ? { line } : {}), ...(opts.catchSlides === false ? { catchSlides: false } : {}), ...(opts.edgeRoom === false ? { edgeRoom: false } : {}) };
   const ride1 = (segs: TestSegmentSpec[], o: RideOptions): RideRun => rideWorld(p, asm, segs, o);
   let planRide: RideRun | null = null;
   /**

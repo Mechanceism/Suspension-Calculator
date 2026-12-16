@@ -73,6 +73,8 @@ export interface RideOptions {
   line?: PlannedLine;
   /** Round 13, O6: false — the driver doesn't catch slides (as before round 13: the tests that reproduce cases found then). */
   catchSlides?: boolean;
+  /** Round 13, O8: false — running wide is judged by the distance off the line, not the room to the track's edge (before O8). */
+  edgeRoom?: boolean;
 }
 
 /** The car's whole state at the start of a segment (opaque), to resume a ride from there. */

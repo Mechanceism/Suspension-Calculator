@@ -30,7 +30,7 @@ import { CORNER_IDS, forceSetup, isLeft, type CornerId, type CornerResult, type 
 import { tireForceInCorner } from '../suspension/partForces';
 import { aeroForces } from '../vehicle/aero';
 import { roadEffective, speedAlong, G, type RoadState } from './segments';
-import { classifyState, worstSeverity, PROFILES, laneShare, type Finding } from './checks';
+import { classifyState, worstSeverity, PROFILES, laneShare, trackOf, type Finding } from './checks';
 import { steerForTurn } from './steer';
 import { KINEMATIC_SPEED } from './handling';
 import { planDuration, planAt } from './plan';
@@ -147,7 +147,9 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
   const rh0 = { front: -asm.groundY, rear: -asm.groundY };
   const dragAt = (u: number) => (p.aero && u > 0 ? aeroForces({ model: p.aero.model, rho: p.aero.rho, speed: u }, rh0, rh0).drag : 0);
   const pulled = mass + (car.trailer?.mass ?? 0);
-  const driver = worldDriver(car, p, asm, map, segments, { ...o.driver, exact: !drv, resist: (u) => dragAt(u) + crr * pulled * G, ...(o.line ? { line: o.line } : {}), ...(o.catchSlides === false ? { catchSlides: false } : {}) });
+  // Round 13, O8: per segment, how far the car's center may stray with its edges on the track (the Off the line check's room).
+  const room = segments.map((sg) => (trackOf(sg.trackWidth, laneShare((sg.checks ?? PROFILES.default.checks).pathError?.threshold), carWidth, o.laneCarWidth) - carWidth) / 2);
+  const driver = worldDriver(car, p, asm, map, segments, { ...o.driver, exact: !drv, resist: (u) => dragAt(u) + crr * pulled * G, ...(o.line ? { line: o.line } : {}), ...(o.catchSlides === false ? { catchSlides: false } : {}), ...(o.edgeRoom !== false ? { room } : {}) });
   const ptForce = powertrainForce(p, asm);
   const L = Math.max(p.wheelbase, 1) / 1000;
   const kickback = kickbackOf(p, asm);

@@ -75,6 +75,8 @@ export interface RideOptions {
   catchSlides?: boolean;
   /** Round 13, O8: false — running wide is judged by the distance off the line, not the room to the track's edge (before O8). */
   edgeRoom?: boolean;
+  /** Round 13, O10: false — the pedals follow the driver's wish at once and the lift rules don't hold (before O10). */
+  feet?: boolean;
 }
 
 /** The car's whole state at the start of a segment (opaque), to resume a ride from there. */
@@ -183,6 +185,12 @@ export interface RideMeasures {
   /** Handling (driver steering): largest distance off the path (m) and largest sideslip (deg). */
   maxPathError?: number;
   maxSideslip?: number;
+  /**
+   * Round 13, O10, the driver on the pedals: how many times the force moved from the throttle to the brake or back (each
+   * past 0.02 g of the car's pull). Before O10 the lift rules flicked it every few steps (545 on the user's *Autocross
+   * (complex)* planned once); a person's feet move far less.
+   */
+  pedalSwaps?: number;
   /**
    * Energy (J): what the road's push on the bump faces took from (+) or gave to the forward motion, and
    * what the dampers and the tires' damping turned into heat. Over a run that ends settled the two match.

@@ -42,7 +42,9 @@ describe('See it while it computes (round 10, L4)', () => {
     const live: PlaybackFrame[] = [];
     let calls = 0, gaps = 0;
     const run = runTest(p, geoms, segs, {
-      onFail: 'report', ride: true, handling: true, driverSpeed: true, plan: { gripTarget: 0.95 },
+      // (Round 13, O10: with the feet the last drive here is an O7 trial the ladder doesn't keep — the page then takes the
+      // run's own frames, below — so the pedals as when the case was made.)
+      onFail: 'report', ride: true, handling: true, driverSpeed: true, plan: { gripTarget: 0.95 }, feet: false,
       onFrame: (f, i) => { calls++; if (i > live.length) gaps++; live.length = Math.min(live.length, i); live[i] = f; },
     });
     const frames = run.ride!.frames;

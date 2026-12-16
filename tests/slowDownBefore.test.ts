@@ -19,7 +19,7 @@ const drive = (slowBack?: number) => {
   const geoms = Object.fromEntries(Object.entries(p.designs).map(([k, x]) => [k, x!.geometry]));
   const t0 = d.tests[0]! as TestDesign;
   const t = { ...t0, centerLine: true, ...(slowBack === undefined ? {} : { slowBack }) }; // (The case as found, on the road's center: round 13, O4's planned line drives it otherwise.)
-  return runTest(p, geoms as never, t.segments.map((s) => segmentSpec(s, t)), { onFail: 'report', speedLimits: true, ride: true, handling: true, driverSpeed: driverSpeedOf(t), ...planOption(t), catchSlides: false }); // (O6: the driver as the case was found, before it caught slides)
+  return runTest(p, geoms as never, t.segments.map((s) => segmentSpec(s, t)), { onFail: 'report', speedLimits: true, ride: true, handling: true, driverSpeed: driverSpeedOf(t), ...planOption(t), catchSlides: false, feet: false }); // (O6, O10: the driver as the case was found, before it caught slides and before a person's feet — with them the exit holds at full push)
 };
 const HAIRPIN = 3, EXIT = 4;
 

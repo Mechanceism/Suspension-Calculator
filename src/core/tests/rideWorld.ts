@@ -149,7 +149,7 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
   const pulled = mass + (car.trailer?.mass ?? 0);
   // Round 13, O8: per segment, how far the car's center may stray with its edges on the track (the Off the line check's room).
   const room = segments.map((sg) => (trackOf(sg.trackWidth, laneShare((sg.checks ?? PROFILES.default.checks).pathError?.threshold), carWidth, o.laneCarWidth) - carWidth) / 2);
-  const driver = worldDriver(car, p, asm, map, segments, { ...o.driver, exact: !drv, resist: (u) => dragAt(u) + crr * pulled * G, ...(o.line ? { line: o.line } : {}), ...(o.catchSlides === false ? { catchSlides: false } : {}), ...(o.edgeRoom !== false ? { room } : {}) });
+  const driver = worldDriver(car, p, asm, map, segments, { ...o.driver, exact: !drv, resist: (u) => dragAt(u) + crr * pulled * G, ...(o.line ? { line: o.line } : {}), ...(o.catchSlides === false ? { catchSlides: false } : {}), ...(o.edgeRoom !== false ? { room } : {}), ...(o.feet === false ? { feet: false } : {}) });
   const ptForce = powertrainForce(p, asm);
   const L = Math.max(p.wheelbase, 1) / 1000;
   const kickback = kickbackOf(p, asm);
@@ -171,6 +171,8 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
   let liftTime = 0, bumpStopTime = 0, loadVarSum = 0, accSum = 0, metricCount = 0, lastMetricT = 0;
   let bumpWork = 0, dissipated = 0, kickMean = NaN, maxKick = 0, maxPathError = 0, maxSideslip = 0;
   let rollMargin: { margin: number; t: number; speed: number; ay: number } | null = null;
+  // O10: the driver's moves between throttle and brake (the pedal last pushed past 0.02 g: +1, −1, 0 none yet).
+  let pedalSwaps = 0, pedalSide = 0;
   // Towing: the trailer's sway against the kinematic one (articulation φ, the kinematic φ_k, the low-passed difference), the most.
   const TS = car.trailer ? newSwayState() : null;
   let maxSway = 0;
@@ -183,7 +185,7 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
     segment, frameCount: (resume?.frameCount ?? 0) + frames.length, frameDt,
     state: structuredClone({
       st, last, driver: driver.st, memory: car.memory(), loadMean, liftTime, bumpStopTime, loadVarSum, accSum, metricCount, lastMetricT,
-      bumpWork, dissipated, kickMean, maxKick, maxPathError, maxSideslip, rollMargin, t0, nextFrame, TS, maxSway,
+      bumpWork, dissipated, kickMean, maxKick, maxPathError, maxSideslip, rollMargin, t0, nextFrame, TS, maxSway, pedalSwaps, pedalSide,
       wheels: { angle: wheelSpin.angle, tread: wheelSpin.tread }, spine,
     }),
   });
@@ -192,7 +194,7 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
       st: WorldState; last: WorldEval | null; driver: typeof driver.st; memory: unknown; loadMean: typeof loadMean; liftTime: number; bumpStopTime: number;
       loadVarSum: number; accSum: number; metricCount: number; lastMetricT: number; bumpWork: number; dissipated: number; kickMean: number; maxKick: number;
       maxPathError: number; maxSideslip: number; rollMargin: typeof rollMargin; t0: number; nextFrame: number; wheels: { angle: WheelSpin['angle']; tread: WheelSpin['tread'] };
-      TS: typeof TS; maxSway: number; spine: SpineState;
+      TS: typeof TS; maxSway: number; spine: SpineState; pedalSwaps?: number; pedalSide?: number;
     };
     Object.assign(st, r.st);
     last = r.last;
@@ -200,6 +202,7 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
     car.recall(r.memory);
     Object.assign(loadMean, r.loadMean);
     ({ liftTime, bumpStopTime, loadVarSum, accSum, metricCount, lastMetricT, bumpWork, dissipated, kickMean, maxKick, maxPathError, maxSideslip, rollMargin, t0, nextFrame, maxSway } = r);
+    pedalSwaps = r.pedalSwaps ?? 0; pedalSide = r.pedalSide ?? 0;
     if (TS && r.TS) Object.assign(TS, r.TS);
     Object.assign(spine, r.spine);
     Object.assign(wheelSpin.angle, r.wheels.angle); Object.assign(wheelSpin.tread, r.wheels.tread);
@@ -302,6 +305,11 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
         }
       }
       const note = cmd.note;
+      {
+        const ps = note.force > 0.02 * pulled * G ? 1 : note.force < -0.02 * pulled * G ? -1 : 0;
+        if (ps !== 0 && pedalSide !== 0 && ps !== pedalSide) pedalSwaps++;
+        if (ps !== 0) pedalSide = ps;
+      }
       const on: CarOnCourse = driver.locate(st);
       const sNow = on.total - starts[i]!;
       sEase = sNow;
@@ -510,6 +518,7 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
     loadVariation: Math.sqrt(loadVarSum / Math.max(1, metricCount * 4)),
     heaveAccRms: Math.sqrt(accSum / nAcc),
     ...(handling ? { maxPathError, maxSideslip } : {}),
+    ...(drv ? { pedalSwaps } : {}),
     ...(TS && handling ? { maxSway } : {}),
     ...(rollMargin ? { rollMargin } : {}),
     bumpWork, dissipated, ...(kickback.count ? { maxKickback: maxKick } : {}),

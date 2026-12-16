@@ -14,7 +14,7 @@ const { problem: p } = buildVehicleProblem({ ...defaultDesign(), tests: [] } as 
 const geoms = Object.fromEntries(Object.entries(p.designs).map(([k, x]) => [k, x!.geometry]));
 const run = (label: string) => {
   const t = { ...TEST_PRESETS.find((x) => x.label.startsWith(label))!.make(), id: 't' } as TestDesign;
-  return runTest(p, geoms as never, t.segments.map((s) => segmentSpec(s, t)), { onFail: 'report', speedLimits: true, ride: true, handling: true, driverSpeed: driverSpeedOf(t), ...planOption(t) });
+  return runTest(p, geoms as never, t.segments.map((s) => segmentSpec(s, t)), { onFail: 'report', speedLimits: true, ride: true, handling: true, driverSpeed: driverSpeedOf(t), ...planOption(t), feet: false }); // (O10: the case as found, before a person's feet: with them no segment loses time as driven here, 13.49 s)
 };
 
 describe('the ladder judges the driven time (O7)', () => {

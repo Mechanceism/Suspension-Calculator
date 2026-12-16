@@ -78,7 +78,8 @@ describe('the driver in the world frame (round 11, M3d)', () => {
         if (t > 0.5) worst = Math.max(worst, Math.abs(r.on.u - r.note.set));
         if (anyAtLimit(e)) limit++;
       });
-      expect(worst).toBeLessThan(exact ? 0.01 : 0.2);
+      // (Round 13, O10: the feet's lag — the move between the pedals, the squeeze — 0.24 m/s at worst; 0.2 at once.)
+      expect(worst).toBeLessThan(exact ? 0.01 : 0.3);
       expect(limit).toBe(0);
     }
   });
@@ -92,7 +93,7 @@ describe('the driver in the world frame (round 11, M3d)', () => {
     });
     // 0.95 μ g R at μ ≈ 1.08: ≈ 12 m/s.
     expect(uIn).toBeGreaterThan(11);
-    expect(uIn).toBeLessThan(12.3);
+    expect(uIn).toBeLessThan(12.7); // (O10: 12.5, the feet's lag at the start of the braking; 12.3 at once)
     expect(slowed * H).toBeGreaterThan(1);
     expect(maxE).toBeLessThan(0.6);
   });

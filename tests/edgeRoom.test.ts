@@ -22,6 +22,7 @@ const once = (edgeRoom: boolean) => {
   return runTest(p, geoms as never, t.segments.map((s) => segmentSpec(s, t)), {
     onFail: 'report', speedLimits: true, ride: true, handling: true, driverSpeed: driverSpeedOf(t), ...planOption(t, false),
     ...(edgeRoom ? {} : { edgeRoom: false }),
+    feet: false, // (O10: the case as found, before a person's feet; with them the lift by the line holds the throttle off and it gets round either way)
   });
 };
 

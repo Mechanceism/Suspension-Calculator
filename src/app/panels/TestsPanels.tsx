@@ -1070,11 +1070,16 @@ export function TestResults() {
                 <td>{s.index + 1}</td>
                 <td>{def?.name ?? ''}</td>
                 {r.time !== undefined && (
-                  <td className="small-text nowrap" title={s.approach && s.approach !== 'plan' ? `Taken: ${SHAPE_LABEL[s.approach]}` : undefined}>
-                    {s.plan ? <Local text={`${Math.round(Math.min(...s.plan.v) * 3.6)}–${Math.round(Math.max(...s.plan.v) * 3.6)} km/h`} /> : '—'}
-                    {s.notReached ? <span className="muted"> · not reached</span> : s.time !== undefined ? ` · ${fmt(s.time, 1)} s` : ''}
+                  <td className="small-text" title={s.approach && s.approach !== 'plan' ? `Taken: ${SHAPE_LABEL[s.approach]}` : undefined}>
+                    {/* (Round 13, O11: the notes after it may wrap; the speeds and the time stay on one line.) */}
+                    <span className="nowrap">
+                      {s.plan ? <Local text={`${Math.round(Math.min(...s.plan.v) * 3.6)}–${Math.round(Math.max(...s.plan.v) * 3.6)} km/h`} /> : '—'}
+                      {s.notReached ? <span className="muted"> · not reached</span> : s.time !== undefined ? ` · ${fmt(s.time, 1)} s` : ''}
+                    </span>
                     {s.capped && <span className="muted" title="Grip only: at its grip this segment failed every way; its own set speeds passed at the full push, so it was driven at them"> (set speeds)</span>}
                     {s.drivenQuicker && <span className="muted" title={`Pushed to ${fmt((s.gripTarget ?? 0.95) * 100, 0)} % of the grip${s.pushFrom && def ? ` over its last ${disp.format(def.distance.value - s.pushFrom, 'm', 0)}` : ''}: the full push passed here but lost time as driven (slowing to stay on the line, or catching a slide), and the run was quicker this way`}> (eased: quicker as driven)</span>}
+                    {s.wider && <span className="muted" title="Grip only: it failed at the full push, so its line uses more of the room (the car's edges as near the track's as the margin allows) at the speed its turn had: the bigger radius asks less grip"> (wider line)</span>}
+                    {s.cornerSpeed !== undefined && <span className="muted" title={`Grip only: it failed at the full push, so its turn is taken at ${fmt(s.cornerSpeed * 100, 0)} % of the speed the push corners at — braking into it and accelerating out still at the full push`}> (turn {fmt(s.cornerSpeed * 100, 0)} %)</span>}
                     {s.lineLevel ? <span className="muted" title={`The car couldn't hold the test's line here (off its path, off course, a spin or under- / oversteer), so its line was kept nearer the road's middle: ${fmt((1 - (LINE_SHARES[s.lineLevel] ?? 1)) * 100, 0)} % of the room used instead of ${fmt((1 - LINE_SHARES[0]!) * 100, 0)} %`}> (line nearer the middle)</span> : null}
                   </td>
                 )}

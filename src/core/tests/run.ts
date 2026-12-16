@@ -80,6 +80,9 @@ export interface SegmentResult {
    */
   lineVariant?: number;
   lineLevel?: number;
+  /** Round 13, O11 (grip only): taken on a wider line (more of the room), and its turn at this share of the push's speed. */
+  wider?: boolean;
+  cornerSpeed?: number;
   /** O5: failing for how it holds the line, gentler lines were tried here (how many) and didn't cure it: back on the test's line. */
   lineTried?: number;
   /** Round 13, O7: taken slower than its ladder left it because the run was quicker so as driven. */
@@ -128,6 +131,8 @@ export interface TestRunOptions {
      * slowed as failing, so its scores didn't match the optimize loop's).
      */
     start?: (PlanStart | null)[];
+    /** Round 13, O11: false — a grip-only segment that fails goes to its set speeds first, as before O11 (no wider line, no slower turn at the push). */
+    o11?: boolean;
     /**
      * Round 12, N7: how many segments back the driver may slow down for a segment that still fails when slowed down on
      * its own (the car going into it already out of shape: a spin begun in a hairpin, failing on the exit after it);
@@ -159,12 +164,15 @@ export interface PlanStart {
   shape: PlanShape; target: number; capped?: boolean; /** N8: where in the segment (m) its push and way begin. */ from?: number;
   /** O5: how much gentler its line is (an index in LINE_SHARES; absent: the test's line), and which of the line's variants the test took. */
   lineLevel?: number; lineVariant?: number;
+  /** O11: a wider line here, and the speed through its turn (a share of the push's). */
+  wider?: boolean; corner?: number;
 }
 
 /** Each segment's ladder choices in a run (for TestRunOptions.plan.start). */
 export const planStartOf = (r: TestRun | undefined): (PlanStart | null)[] | undefined =>
   r?.segments.map((s) => (s.gripTarget !== undefined ? { shape: s.approach ?? 'plan', target: s.gripTarget, ...(s.capped ? { capped: true } : {}), ...(s.pushFrom ? { from: s.pushFrom } : {}),
-    ...(s.lineLevel ? { lineLevel: s.lineLevel } : {}), ...(s.lineVariant !== undefined ? { lineVariant: s.lineVariant } : {}) } : null));
+    ...(s.lineLevel ? { lineLevel: s.lineLevel } : {}), ...(s.lineVariant !== undefined ? { lineVariant: s.lineVariant } : {}),
+    ...(s.wider ? { wider: true } : {}), ...(s.cornerSpeed !== undefined && s.cornerSpeed < 1 ? { corner: s.cornerSpeed } : {}) } : null));
 
 export interface TestRun {
   severity: Severity;
@@ -419,6 +427,18 @@ export const LINE_VARIANTS: { label: string; o: Partial<LineOptions> }[] = [
 ];
 /** O5: the share of the room either side kept off the line, the test's (index 0) and gentler, as the ladder steps a segment's line. */
 export const LINE_SHARES = [LINE_MARGIN_SHARE, 0.65, 0.8, 0.95];
+/**
+ * Round 13, O11 (the user: "keep the target grip, maybe increase radius or decrease speed at the current radius"): a
+ * grip-only segment that fails is first taken on a wider line — this share of the room kept off it, so the margin at its
+ * least, LINE_MARGIN — at the speed its turn had (the bigger radius asks less grip), then through its turn O11_STEP
+ * slower at a time (each ≈ 6 % less side grip), up to O11_STEPS times, braking and accelerating still at the push —
+ * while a step plans quicker than its own set speeds (else those are tried first, and failing, the steps go on);
+ * none curing it, both are undone and the ladder goes on as before: the other ways or a lower push. The benchmark:
+ * 544.6 → 543.4 s, 8 segments kept at the push that went to their set speeds.
+ */
+export const O11_WIDE_SHARE = 0;
+export const O11_STEP = 0.97;
+export const O11_STEPS = 5;
 
 export function runTest(
   p: VehicleProblem, geometries: Partial<Record<CornerId, DoubleWishboneGeometry>>, segments: TestSegmentSpec[], opts: TestRunOptions,
@@ -549,6 +569,13 @@ function runOnce(
     /** O7: made slower by the driven-time pass (quicker as driven). */
     o7?: boolean;
     /**
+     * Round 13, O11 (grip only): on a wider line (O11_WIDE_SHARE), the speed through its turn as a share of the push's
+     * (`corner`), how many O11_STEPs it was taken down, and whether these were tried (`o11Done`: undone, the ladder on as before).
+     */
+    wider?: boolean; corner?: number; cornerSteps?: number; o11Done?: boolean;
+    /** O11: the wider line tried; where the steps stopped while its set speeds are tried (planned quicker). */
+    widerTried?: boolean; o11Keep?: { wider?: boolean; corner?: number };
+    /**
      * Round 12, N8: the stretch its way and push apply to, from `from` (m into it) to its end (absent / 0: all of it);
      * `at`: where the trouble began (m); `widened`: how often the stretch was made longer (it failed before it);
      * `tried`: the ways tried at the full push; `fromBack`: its stretch before it was slowed for a later segment.
@@ -584,7 +611,8 @@ function runOnce(
         const s0 = opts.plan?.start?.[i];
         if (!s0 || !(s0.target > 0)) return { shape: -1, target: gripTarget };
         const target = Math.min(gripTarget, Math.max(0.2, s0.target));
-        return { shape: s0.shape === 'plan' ? -1 : Math.max(-1, PLAN_SHAPES.indexOf(s0.shape)), target, ...(target < gripTarget - 1e-9 ? { lowered: true } : {}), ...(s0.capped ? { capped: true, capTried: true } : {}), ...(s0.from && s0.from > 0 ? { from: s0.from } : {}), ...(s0.lineLevel ? { lineLevel: s0.lineLevel } : {}) };
+        return { shape: s0.shape === 'plan' ? -1 : Math.max(-1, PLAN_SHAPES.indexOf(s0.shape)), target, ...(target < gripTarget - 1e-9 ? { lowered: true } : {}), ...(s0.capped ? { capped: true, capTried: true } : {}), ...(s0.from && s0.from > 0 ? { from: s0.from } : {}), ...(s0.lineLevel ? { lineLevel: s0.lineLevel } : {}),
+          ...(s0.wider ? { wider: true } : {}), ...(s0.corner !== undefined && s0.corner < 1 ? { corner: s0.corner } : {}) };
       });
       // O4: the line's curvature and length along each segment, for the planner.
       const segStart: number[] = [];
@@ -594,7 +622,8 @@ function runOnce(
       // once each: plannedLine keeps the ones it solved); the ride drives it.
       const lineNow = () => {
         if (!lineBase) return;
-        const shares = tries.map((t) => LINE_SHARES[Math.min(t?.lineLevel ?? 0, LINE_SHARES.length - 1)]!);
+        // (O11: a wider line, unless made gentler since.)
+        const shares = tries.map((t) => (!t?.lineLevel && t?.wider ? O11_WIDE_SHARE : LINE_SHARES[Math.min(t?.lineLevel ?? 0, LINE_SHARES.length - 1)]!));
         line = plannedLine(base, { ...lineBase, ...LINE_VARIANTS[variant]!.o, shares });
         rideOpts.line = line;
       };
@@ -602,7 +631,8 @@ function runOnce(
       const initial = tries.map((t) => ({ ...t, ...(t.tried ? { tried: [...t.tried] } : {}) }));
       const planned = () => (lineNow(), planSpeeds(base, car, base.map((_, i) => tryOf(i).target), base.map((_, i) => tryOf(i).shape),
         { ...(opts.plan?.gripOnly ? { gripOnly: { capped: tries.map((t) => !!t?.capped) } } : {}), wheelsDown,
-          from: tries.map((t) => t?.from ?? 0), base: gripTarget, ...(lineOf ? { line: lineOf } : {}) }));
+          from: tries.map((t) => t?.from ?? 0), base: gripTarget, ...(lineOf ? { line: lineOf } : {}),
+          ...(tries.some((t) => t?.corner !== undefined && t.corner < 1) ? { corner: tries.map((t) => t?.corner ?? 1) } : {}) }));
       // O5: the line's variants planned as the ladder starts, the quickest by planned time kept (planning is cheap,
       // driving isn't); a run that starts from an earlier run's choices takes its variant.
       if (lineBase) {
@@ -687,6 +717,50 @@ function runOnce(
           if (best?.kind === 'shape') { t.capped = false; t.shape = best.shape; (t.tried ??= []).push(best.shape); return 'shape'; }
           return best ? 'lower' : null;
         };
+        // Round 13, O11 (grip only): the push kept — a wider line at the turn's speed as it was, then the turn a little
+        // slower at a time while that is planned quicker than its set speeds (else those are tried first: the user's car
+        // at full lock in *Balanced*'s right turns passed at 88.5 % of the turn's speed, 4.21 s, where its set speeds
+        // passed in 3.59 s; they failing too, on down from there); none curing it, all undone and on as before.
+        if (opts.plan?.gripOnly && opts.plan.o11 !== false && !t.o11Done && !t.lowered && t.shape < 0 && !t.lowEnd) {
+          const now = planKey(i, sg);
+          const keyNow = () => planKey(i, build()[i]!);
+          // Its set speeds failed too: back to where the steps stopped.
+          if (t.capped) { t.capped = false; if (t.o11Keep) { t.wider = t.o11Keep.wider; t.corner = t.o11Keep.corner; t.o11Keep = undefined; } }
+          // The slowest it goes through its stretch (its turn).
+          const turnV = (pl: NonNullable<TestSegmentSpec['plan']>) => pl.v.reduce((m, v, k) => (pl.s[k]! >= (t.from ?? 0) - 1e-9 ? Math.min(m, v) : m), Infinity);
+          if (!t.widerTried && lineBase && !t.lineLevel) {
+            t.widerTried = true;
+            const pre = keyNow(), was = turnV(build()[i]!.plan!), keep = t.corner;
+            t.wider = true;
+            const wide = turnV(build()[i]!.plan!);
+            if (wide > was + 1e-3) t.corner = (t.corner ?? 1) * (was / wide);
+            const k = keyNow();
+            if (k !== pre && k !== now) return true;
+            t.wider = false; t.corner = keep;
+          }
+          if ((t.cornerSteps ?? 0) < O11_STEPS) {
+            const keep = t.corner, pre = keyNow();
+            t.corner = (t.corner ?? 1) * O11_STEP;
+            const k = keyNow();
+            if (k !== pre) {
+              // (Its set speeds planned quicker, not yet tried: those first, the steps kept for after.)
+              let capT = Infinity;
+              if (!t.capTried) {
+                const w = t.wider, c = t.corner;
+                t.capped = true; t.wider = false; t.corner = undefined;
+                capT = planDuration(build()[i]!.plan!);
+                t.capped = false; t.wider = w; t.corner = c;
+              }
+              if (planDuration(build()[i]!.plan!) <= capT + 1e-9) { t.cornerSteps = (t.cornerSteps ?? 0) + 1; return true; }
+              t.corner = keep;
+              t.o11Keep = { wider: t.wider, corner: t.corner };
+              t.wider = false; t.corner = undefined;
+            } else {
+              t.corner = keep;
+              t.o11Done = true; t.wider = false; t.corner = undefined;
+            }
+          } else { t.o11Done = true; t.wider = false; t.corner = undefined; }
+        }
         if (!t.lowered) {
           const way = pickWay();
           if (way === 'cap' || way === 'shape') return true;
@@ -951,7 +1025,9 @@ function runOnce(
          */
         if (ladder && opts.driverSpeed && !run.ended && run.times && valid >= n) {
           const driven = (r: RideRun) => (r.times ?? []).reduce<number>((a, x) => a + (x ?? Infinity), 0);
-          const failing = (r: RideRun) => segments.map((_, k) => slower(k, r.findings[k] ?? []));
+          // (Round 13, O11: any Fail, not only one the driver slows down for — a crest's bottoming, newly failing in the
+          // user's *Balanced*, was kept for 0.1 s.)
+          const failing = (r: RideRun) => segments.map((_, k) => slower(k, r.findings[k] ?? []) || (r.findings[k] ?? []).some((f) => f.severity === 'fail'));
           let budget = O7_DRIVES;
           const tried = new Set<number>();
           while (budget > 0) {
@@ -1112,6 +1188,8 @@ function runOnce(
       sr.plan = sg.plan; sr.approach = t.shape; sr.gripTarget = t.target;
       if (tries[i]?.capped) sr.capped = true;
       if (tries[i]?.o7) sr.drivenQuicker = true;
+      if (tries[i]?.wider) sr.wider = true;
+      if (tries[i]?.corner !== undefined && tries[i]!.corner! < 1 - 1e-9) sr.cornerSpeed = tries[i]!.corner;
       if (lineBase) { sr.lineVariant = variant; if (tries[i]?.lineLevel && !sr.notReached) sr.lineLevel = tries[i]!.lineLevel; /* (one not reached: a gentler line still on trial) */ if (tries[i]?.lineTried && sr.severity === 'fail') sr.lineTried = tries[i]!.lineTried; }
       // N8: the way and push apply from partway in (when they aren't the plan's own at the full push).
       const from = tries[i]?.from ?? 0;

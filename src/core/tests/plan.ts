@@ -114,6 +114,11 @@ export interface PlanOptions {
    * (A segment with a lateral g set keeps it.)
    */
   line?: (segment: number, s: number) => { k: number; stretch: number };
+  /**
+   * Round 13, O11: per segment, the speed through its turns as a share of what its push corners at (within its stretch,
+   * `from`): the turn taken slower while the braking into it and the accelerating out keep the push. Absent / 1: all of it.
+   */
+  corner?: number[];
 }
 
 /** The most speed over a crest of curvature κ (1/m, < 0) that leaves the tires 30 % of their load: √(0.7·g·cos γ ÷ |κ|). */
@@ -257,7 +262,8 @@ export function planSpeeds(segments: SegmentSpec[], car: PlanCar, target: number
         : Math.sqrt(Math.max(0, sg.v0 * sg.v0 + ((sg.v1 * sg.v1 - sg.v0 * sg.v0) * k) / n));
       // Keeping the wheels down over a transition's crest (round 5).
       const vCrest = opts.wheelsDown?.[i] ? crestSpeed(vertCurvature(sg), gradeAlong(sg, s)) : Infinity;
-      const p: P = { seg: i, s, cap: Math.min(vSet, vLat, car.gearTop ?? Infinity, vCrest), capT: tHere, t: tHere, zone, kappa: kHere, grade: gradeAlong(sg, s), bank: sg.bank, coast: !!sg.coast, st: ln ? Math.max(0.2, ln.stretch) : 1 };
+      const cf = zone ? Math.min(1, Math.max(0.1, opts.corner?.[i] ?? 1)) : 1;
+      const p: P = { seg: i, s, cap: Math.min(vSet, vLat * cf, car.gearTop ?? Infinity, vCrest), capT: tHere, t: tHere, zone, kappa: kHere, grade: gradeAlong(sg, s), bank: sg.bank, coast: !!sg.coast, st: ln ? Math.max(0.2, ln.stretch) : 1 };
       if (k === 0 && pts.length) {
         // The boundary: the lower of both sides' limits.
         const prev = pts[pts.length - 1]!;

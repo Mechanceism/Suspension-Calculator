@@ -60,6 +60,7 @@ describe('Results without a snapshot', () => {
     expect(c.rows).toHaveLength(useApp.getState().tests.length);
     expect(ran.length).toBe(2 * c.rows.length);
     for (const row of c.rows) for (const car of cars) expect(c.runs[runKey(row, car.id)]?.time).toBe(10);
-    expect(c.runs[runKey(c.rows[0]!, CURRENT)]).toBeUndefined();
+    // (The current design, unticked, isn't driven; its runs from before are kept — round 15, Q7.)
+    expect(c.total).toBe(2 * c.rows.length);
   });
 });

@@ -756,6 +756,18 @@ tr.clickable:hover { background: var(--panel-2); }
 .snapshot-list li { display: flex; align-items: flex-start; gap: 6px; padding: 4px 6px; border: 1px solid var(--border); border-radius: 5px; }
 .snapshot-list li.on { border-color: var(--accent); }
 .snapshot-list label { display: flex; gap: 6px; flex: 1; cursor: pointer; }
+/* Round 15, Q2: Results → Tests: each test a shaded, bold band with a gap above it; its segments indented beneath it
+   on a faint left rule, a click going to the segment (Q3); the Total row last (Q4). */
+.compare-table tr.test-row > td { background: var(--panel-2); font-weight: 600; }
+.compare-table tbody tr.test-row:not(:first-child) > td { border-top: 6px solid var(--panel); }
+.compare-table tr.test-row .link-btn { font-weight: 600; }
+.test-caret { display: inline-block; width: 1em; color: var(--muted); }
+.compare-table tr.segs > td { padding: 2px 0 4px 14px; }
+.compare-table.inner { border-left: 2px solid var(--border); margin: 0; font-size: 11px; }
+.compare-table.inner th, .compare-table.inner td { padding-left: 8px; }
+.compare-table tr.seg-row { cursor: pointer; }
+.compare-table tr.seg-row:hover > td { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.compare-table tr.total-row > td { border-top: 2px solid var(--border); padding-top: 4px; }
 .compare-table { width: 100%; border-collapse: collapse; font-size: 12px; margin-bottom: 6px; }
 .compare-table caption { text-align: left; color: var(--muted); font-size: 11px; padding: 4px 0 2px; }
 .compare-table th { font-weight: normal; color: var(--muted); text-align: right; padding: 1px 4px; }

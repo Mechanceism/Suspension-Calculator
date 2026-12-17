@@ -10,7 +10,7 @@ import { buildVehicleProblem, runTestJob } from './optimizer';
 import { planOption, segmentSpec, driverSpeedOf, type TestDesign } from './tests';
 import { POOL_SIZE, runLimited } from './workerPool';
 import { withDesign } from './designOverride';
-import { serializeProject } from './project';
+import { serializeProject, modelSnapshot } from './project';
 import type { TestRun } from '../core/tests/run';
 import { CURRENT, type ComparedCar } from './snapshots';
 
@@ -95,37 +95,66 @@ interface CompareState {
   total: number;
   /** Runs by `${row key}|${car id}`. */
   runs: Record<string, TestRun>;
+  /** Round 15, Q7: the design each run was of, by the same key (`carPrint`): a run counts while its car is unchanged. */
+  ranWith: Record<string, string>;
   rows: CompareTest[];
   error: string | null;
   /** The current design they ran on (stale once it changes). */
   from: DesignState | null;
   cancel: (() => void) | null;
 }
-export const useCompare = create<CompareState>(() => ({ carsKey: null, running: false, done: 0, total: 0, runs: {}, rows: [], error: null, from: null, cancel: null }));
+export const useCompare = create<CompareState>(() => ({ carsKey: null, running: false, done: 0, total: 0, runs: {}, ranWith: {}, rows: [], error: null, from: null, cancel: null }));
 export const runKey = (row: CompareTest, car: string) => `${row.key}|${car}`;
 
 /** The app state with a car's design in place of the current one (the sliders and settings as they are). */
 const stateFor = (s: AppState, car: ComparedCar): AppState => (car.snap ? withDesign(s, car.snap.design) : s);
 
-/** Run every car compared on every row's test (the row's first copy). The current design alone: its own enabled tests. */
-export async function runCompare(cars: ComparedCar[]): Promise<void> {
+/** The current design's model as it is (a short hash of it), worked out again only when a part of the design changed. */
+let printMemo: { parts: unknown[]; print: string } | null = null;
+export function currentPrint(s: AppState = useApp.getState()): string {
+  const d = pickDesign(s);
+  const parts = Object.values(d);
+  if (printMemo && printMemo.parts.length === parts.length && printMemo.parts.every((x, i) => x === parts[i])) return printMemo.print;
+  printMemo = { parts, print: hashOf(modelSnapshot(d)) };
+  return printMemo.print;
+}
+/**
+ * Round 15, Q7: which design a car's run is of — another design's never changes (its id), the current one's is its
+ * model now. (The test is in the row's key: its track.)
+ */
+export const carPrint = (car: ComparedCar, s: AppState = useApp.getState()) => (car.snap ? `snap:${car.snap.id}` : `current:${currentPrint(s)}`);
+/** A run kept for a row and car that is still of that car as it is. */
+export function keptRun(row: CompareTest, car: ComparedCar, st: Pick<CompareState, 'runs' | 'ranWith'> = useCompare.getState()): TestRun | undefined {
+  const k = runKey(row, car.id);
+  const r = st.runs[k];
+  return r && st.ranWith[k] === carPrint(car) ? r : undefined;
+}
+
+/**
+ * Run the cars compared on every row's test (the row's first copy). The current design alone: its own enabled tests.
+ * Round 15, Q7: only the runs missing — a row and car with no run of the car as it is (`have` says which it has, the
+ * Tests tab's up-to-date results counted) — unless `all`; the runs kept stay.
+ */
+export async function runCompare(cars: ComparedCar[], opts: { all?: boolean; have?: (row: CompareTest, car: ComparedCar) => boolean } = {}): Promise<void> {
   useCompare.getState().cancel?.();
   const s = useApp.getState();
   const rows = compareTests(testSets(cars, s.tests));
-  const jobs = rows.flatMap((row) => cars.map((car) => ({ row, car, test: row.test })));
+  const have = opts.have ?? ((row: CompareTest, car: ComparedCar) => !!keptRun(row, car));
+  const jobs = rows.flatMap((row) => cars.filter((car) => opts.all || !have(row, car)).map((car) => ({ row, car, test: row.test, print: carPrint(car, s) })));
   let stopped = false;
   const cancels = new Set<() => void>();
-  useCompare.setState({ carsKey: cars.map((c) => c.id).join('|'), running: true, done: 0, total: jobs.length, runs: {}, rows, error: null, from: pickDesign(s), cancel: () => { stopped = true; for (const c of cancels) c(); } });
+  useCompare.setState({ carsKey: cars.map((c) => c.id).join('|'), running: jobs.length > 0, done: 0, total: jobs.length, rows, error: null, from: pickDesign(s), cancel: () => { stopped = true; for (const c of cancels) c(); } });
+  if (!jobs.length) return;
   const problems = Object.fromEntries(cars.map((car) => [car.id, buildVehicleProblem(stateFor(s, car)).problem]));
   try {
-    await runLimited(jobs, POOL_SIZE, async ({ row, car, test }) => {
+    await runLimited(jobs, POOL_SIZE, async ({ row, car, test, print }) => {
       const job = runTestJob(problems[car.id]!, test.segments.map((sg) => segmentSpec(sg, test)), {
         onFail: test.onFail, speedLimits: true, ride: test.ride !== false, handling: test.ride !== false && test.handling !== false, driverSpeed: driverSpeedOf(test), ...planOption(test),
       });
       cancels.add(job.cancel);
       try {
         const r = await job.done;
-        if (!stopped) useCompare.setState((st) => ({ runs: { ...st.runs, [runKey(row, car.id)]: r }, done: st.done + 1 }));
+        if (!stopped) useCompare.setState((st) => ({ runs: { ...st.runs, [runKey(row, car.id)]: r }, ranWith: { ...st.ranWith, [runKey(row, car.id)]: print }, done: st.done + 1 }));
       } catch (e) {
         if (!stopped) useCompare.setState((st) => ({ error: `${test.name} (${car.id === CURRENT ? 'current' : car.label}): ${e instanceof Error ? e.message : String(e)}`, done: st.done + 1 }));
       } finally { cancels.delete(job.cancel); }

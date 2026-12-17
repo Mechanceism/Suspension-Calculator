@@ -694,9 +694,42 @@ function CourseCamera({ active, mode, follow, lockTo, focus, spread, followPose,
       rememberView(key, now, (v) => v.applyMatrix4(inv), anim.current ? anim.current.dest : local(p, now));
     }
   });
+  // Middle-drag up zooms out, as in the other views (round 15, Q21).
+  useEffect(() => (controls.current ? dragUpZoomsOut(controls.current as unknown as DollyControls, gl.domElement) : undefined), [cam, gl]);
   // (Panning: the controls' own following the car — the carry above keeps it in the car's frame; along the track, the drag above.)
   return <OrbitControls ref={controls as never} makeDefault enableDamping={false} enablePan={!alongTrack}
     maxDistance={size * 40} minDistance={size * 0.3} minZoom={vh / (size * 60)} maxZoom={vh / (size * 0.4)} />;
+}
+
+/** What `dragUpZoomsOut` uses of the orbit controls (three-stdlib's, through drei). */
+export interface DollyControls {
+  mouseButtons: { MIDDLE: number };
+  enabled: boolean;
+  enableZoom: boolean;
+  dollyIn(scale?: number): void;
+  dollyOut(scale?: number): void;
+}
+/**
+ * Round 15, Q21: middle-drag up zooms out here too, as in the other views (the orbit controls zoom in, and have no
+ * setting for it: their drag zoom is inside them, and a negative zoom speed would turn the wheel round as well). The
+ * middle button is taken off them and each move of a middle-drag takes their own zoom step (one per move, as theirs),
+ * the other way round — so the same speed. `el` the canvas; `win` where the moves are heard. Returns the undo.
+ */
+export function dragUpZoomsOut(c: DollyControls, el: EventTarget, win: EventTarget = window): () => void {
+  c.mouseButtons.MIDDLE = -1;
+  let last: number | null = null;
+  const down = (e: Event) => { const p = e as PointerEvent; if (p.button === 1 && c.enabled && c.enableZoom) last = p.clientY; };
+  const move = (e: Event) => {
+    if (last === null) return;
+    const y = (e as PointerEvent).clientY, dy = y - last;
+    last = y;
+    if (dy < 0) c.dollyOut(); else if (dy > 0) c.dollyIn();
+  };
+  const up = (e: Event) => { if ((e as PointerEvent).button === 1) last = null; };
+  el.addEventListener('pointerdown', down);
+  win.addEventListener('pointermove', move);
+  win.addEventListener('pointerup', up);
+  return () => { el.removeEventListener('pointerdown', down); win.removeEventListener('pointermove', move); win.removeEventListener('pointerup', up); };
 }
 
 export function CourseViewport({ model, test, ghosts = [], active = true, mainLabel = 'Current', tags, mainHidden = false }: {

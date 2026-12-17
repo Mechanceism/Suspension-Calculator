@@ -20,6 +20,7 @@ import { useApp, BRAKE_MORE_META, type Field, type AppState } from '../store';
 import { SEGMENT_PRESETS, TEST_PRESETS, newSegment, newTestId, planOption, plannedSpeeds, usesLine, driverSpeedOf, segmentSpec, SLOW_BACK_DEFAULT, SLOW_BACK_MAX, transitionGrades, isOff, OFF, styleOf, courseOf, STYLE_LABEL, type TestDesign, type TestSegment } from '../tests';
 import { buildVehicleProblem, runTestJob, isCancelled } from '../optimizer';
 import { POOL_SIZE, runLimited } from '../workerPool';
+import { recallRun, rememberRun, runKey } from '../runMemo';
 import { useTireChoice, TIRE_CATALOG, rankTires, applyTire, currentTire, type TireAxleChoice } from '../tireChoice';
 import { useProfiles } from '../settings';
 import { switchWorkspace } from '../viewport/SafeHtml';
@@ -145,6 +146,19 @@ const runOptionsOf = (test: TestDesign, frames: boolean, optimizing = false) =>
   ({ onFail: test.onFail, speedLimits: true, ride: test.ride !== false, handling: test.ride !== false && test.handling !== false, driverSpeed: driverSpeedOf(test), ...planOption(test), ...(frames ? { frames: true } : {}),
     ...(optimizing && optimizeLaneCar ? { laneCarWidth: optimizeLaneCar } : {}) });
 
+/**
+ * A test run in a worker; with `memo` (the optimize loop's runs, round 14 P2) a run with the same inputs as one done
+ * since the loop started is given back at once, without driving it again.
+ */
+function testJob(problem: Parameters<typeof runTestJob>[0], segments: Parameters<typeof runTestJob>[1], opts: Parameters<typeof runTestJob>[2], onFrames: Parameters<typeof runTestJob>[3], memo: boolean): ReturnType<typeof runTestJob> {
+  if (!memo) return runTestJob(problem, segments, opts, onFrames);
+  const key = runKey(problem, segments, opts);
+  const hit = recallRun(key);
+  if (hit) return { done: Promise.resolve(hit), cancel: () => {} };
+  const job = runTestJob(problem, segments, opts, onFrames);
+  return { done: job.done.then((r) => { rememberRun(key, r); return r; }), cancel: job.cancel };
+}
+
 /** How a run is asked for: see startTestRun. */
 export interface RunAsk {
   /** Also the playback frames (round 10, L3: Run = Play): the Run buttons and Play ask for them, the optimizers don't. */
@@ -206,7 +220,7 @@ export function startTestRun(test: TestDesign, { frames = false, state, onProgre
   const s = state ?? useApp.getState();
   const { problem } = buildVehicleProblem(s);
   const live = liveFor(test, frames, optimizing, state);
-  const job = runTestJob(problem, test.segments.map((sg) => segmentSpec(sg, test)), runOptionsOf(test, frames || !!live, optimizing), frameStream(live, test, onProgress));
+  const job = testJob(problem, test.segments.map((sg) => segmentSpec(sg, test)), runOptionsOf(test, frames || !!live, optimizing), frameStream(live, test, onProgress), optimizing);
   const from = designRef(s);
   useRun.setState({ running: true, testId: test.id, runningIds: [test.id], error: null, cancel: job.cancel });
   return job.done
@@ -241,7 +255,7 @@ export async function runTestsTogether(tests: TestDesign[], { frames = false, st
   const out = await runLimited(tests, POOL_SIZE, async (test) => {
     // (Only the test the playback shows streams into it.)
     const live = liveFor(test, frames, optimizing, state);
-    const job = runTestJob(problem, test.segments.map((sg) => segmentSpec(sg, test)), runOptionsOf(test, frames || !!live, optimizing), frameStream(live, test, partOf(tests.indexOf(test))));
+    const job = testJob(problem, test.segments.map((sg) => segmentSpec(sg, test)), runOptionsOf(test, frames || !!live, optimizing), frameStream(live, test, partOf(tests.indexOf(test))), optimizing);
     useRun.setState((r) => ({ runningIds: [...r.runningIds, test.id] }));
     // Stopping ends the wait too (a terminated worker never answers).
     let stop = () => {};
@@ -285,7 +299,7 @@ export async function runDesigns(states: AppState[], tests: TestDesign[], { onPr
   try {
     await runLimited(jobs, POOL_SIZE, async ({ d, t, test, state }) => {
       const live = d === 0 ? liveFor(test, false, true, state) : undefined;
-      const job = runTestJob(problems[d]!, test.segments.map((sg) => segmentSpec(sg, test)), runOptionsOf(test, !!live, true), frameStream(live, test));
+      const job = testJob(problems[d]!, test.segments.map((sg) => segmentSpec(sg, test)), runOptionsOf(test, !!live, true), frameStream(live, test), true);
       let stop = () => {};
       const cancelled = new Promise<null>((res) => { stop = () => { job.cancel(); res(null); }; });
       stops.add(stop);

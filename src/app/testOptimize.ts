@@ -34,6 +34,7 @@ import { pointAxisLocked } from './locks';
 import { startTestRun, runTestsTogether, runDesigns, storeRuns, useRun, resultsOf, restoreResults, setOptimizeLaneCar } from './panels/TestsPanels';
 import { SEARCH_SIGMA0, nextSigma, searchCandidates, bestBelow } from '../core/optimize/driveSearch';
 import { POOL_SIZE, runLimited } from './workerPool';
+import { clearRuns, runMemoStats } from './runMemo';
 import { sizeBrakes, hardestUse, type BrakeSizing } from './brakeLadder';
 
 export type Scope = 'test' | 'all';
@@ -664,12 +665,20 @@ export async function optimizeTests(scope: Scope, active: TestDesign | null, mod
   useLoop.setState({ splitOffer: null });
   // Round 13, O2: the Off the line lane (where no track width is set) is measured from the car as this run starts.
   setOptimizeLaneCar(buildVehicleProblem(useApp.getState()).problem);
+  // Round 14, P2: every run of this optimize run remembered (a design asked again isn't driven again).
+  clearRuns();
   try {
     await optimizeTestsOnly(scope, active, mode);
     const o = useLoop.getState().outcome;
     if (o === 'passed' || o === 'improved' || o === 'stuck') await offerSplit(scope, active, mode);
+    const { hits } = runMemoStats();
+    if (hits) log(`${hits} test run${hits === 1 ? '' : 's'} of designs driven before reused (not driven again).`);
+    // A reused run keeps no playback frames: when one is the shown result, it is run once more for Play and Results.
+    const lean = testsInScope(scope, active).filter((t) => { const r = useRun.getState().results[t.id]?.result.ride; return r && !r.frames.length && !r.error; });
+    if (lean.length) await runTestsTogether(lean);
   } finally {
     setOptimizeLaneCar(null);
+    clearRuns();
   }
 }
 
@@ -1010,7 +1019,11 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
       }
       if (mode === 'pass' && set.passed) continue; // reported at the top of the next round
       if (slow >= 2) {
-        if (wi + 1 < steps.length) {
+        // Round 14, P3: nothing kept and no coordinate stopped at its range end: wider ranges would start the next round
+        // from the same design with the same move (the user's Visceral 2 rounds 4–9 repeated). Don't widen then.
+        const repeats = (moved < 0.05 || undone) && !searched && !lastAtLimit.length;
+        if (repeats && wi + 1 < steps.length) log('No more progress, and no coordinate stopped at its range end: wider ranges would repeat this round (not widened).');
+        if (wi + 1 < steps.length && !repeats) {
           wi++;
           slow = 0;
           log(`No more progress: widening the ranges to ×${steps[wi]}.`);

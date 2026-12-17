@@ -3,7 +3,8 @@
  * evaluations at once, and how the 3D views use the GPU. Saved in this browser, not in the project.
  */
 import { useEffect, useRef, useState } from 'react';
-import { autoWorkers, deviceThreads, useDevice, type GpuPreference } from '../device';
+import { autoWorkers, autoRamCapGB, deviceThreads, reportedRamGB, ramCapFor, workersInCap, RAM_CAP_CHOICES, useDevice, type GpuPreference } from '../device';
+import { RUN_MEMO_SHARE } from '../runMemo';
 import { workersFor } from '../workerPool';
 
 const GPU_CHOICES: { id: GpuPreference; label: string; hint: string }[] = [
@@ -21,9 +22,14 @@ export function DeviceMenu() {
   const setWorkers = useDevice((s) => s.setWorkers);
   const setGpu = useDevice((s) => s.setGpu);
   const setSharp = useDevice((s) => s.setSharp);
+  const ramCap = useDevice((s) => s.ramCap);
+  const setRamCap = useDevice((s) => s.setRamCap);
   const threads = deviceThreads();
   const auto = autoWorkers(threads);
-  const using = workersFor(workers, threads);
+  const cap = ramCapFor(ramCap);
+  const using = workersFor(workers, threads, cap);
+  const reported = reportedRamGB();
+  const gb = (v: number) => `${Number(v.toFixed(1))} GB`;
 
   useEffect(() => {
     if (!open) return;
@@ -37,7 +43,7 @@ export function DeviceMenu() {
   return (
     <div className="file-menu" ref={root}>
       <button className={`menu-btn${open ? ' on' : ''}`} onClick={() => setOpen(!open)} aria-haspopup="menu" aria-expanded={open}
-        title="This computer's settings: workers (CPU) and the 3D views (GPU)">
+        title="This computer's settings: workers (CPU), memory (RAM) and the 3D views (GPU)">
         Device <span className="muted small-text">{using} workers</span>
       </button>
       {open && (
@@ -56,6 +62,23 @@ export function DeviceMenu() {
             about the physical cores (often half the threads): past that they slow each other, as they share the memory.
             Measured on 12 cores / 24 threads: the most runs per minute at about 12. <i>Auto</i> = half the threads, at
             least 8, one left for the page. A change applies to the runs started after it.
+            {using < workersFor(workers, threads, Infinity) && <> <b>Limited to {using} by the memory cap below.</b></>}
+          </p>
+          <div className="menu-sep" />
+          <div className="menu-head">Memory (RAM)</div>
+          <label className="device-row">
+            <span>Use up to</span>
+            <select value={ramCap} onChange={(e) => setRamCap(Number(e.target.value))} aria-label="Memory cap">
+              <option value={0}>Auto ({gb(autoRamCapGB(reported))})</option>
+              {RAM_CAP_CHOICES.map((v) => <option key={v} value={v}>{gb(v)}</option>)}
+            </select>
+          </label>
+          <p className="hint device-hint">
+            <i>Auto</i> = half the memory the browser reports: {gb(reported)}{reported >= 8 ? ' — browsers round it down and stop at a maximum (8 GB in older ones, 32 GB in newer), so on a computer with more, pick its share here' : ''}.
+            Within the cap: the workers (150 MB kept for each — measured about 120 MB while a test drives: {workersInCap(cap)} fit in 80 % of {gb(cap)}),
+            and the test runs an optimize run remembers ({Math.round(RUN_MEMO_SHARE * 100)} %: a design asked for again isn't driven again,
+            and its playback comes with it). Measured: 12 workers take about 1.5 GB — more memory doesn't make a run faster (the runs
+            wait on the memory's speed, not its size), it lets more be remembered.
           </p>
           <div className="menu-sep" />
           <div className="menu-head">3D views (GPU)</div>

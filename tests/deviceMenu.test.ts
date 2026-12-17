@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { autoWorkers, workersFor, setPoolSize } from '../src/app/workerPool';
+import { autoWorkers, workersFor, setPoolSize, autoRamCapGB, workersInCap, ramCapFor } from '../src/app/workerPool';
+import { runMemoBudget } from '../src/app/runMemo';
 import * as pool from '../src/app/workerPool';
 import { useDevice } from '../src/app/device';
 import { searchBatch } from '../src/app/testOptimize';
@@ -19,7 +20,31 @@ describe('round 14, P1: the Device menu', () => {
     // A number asked for: at most the threads.
     expect(workersFor(0, 24)).toBe(12);
     expect(workersFor(20, 24)).toBe(20);
-    expect(workersFor(40, 24)).toBe(24);
+    expect(workersFor(40, 24, 64)).toBe(24);
+  });
+
+  it('the memory cap: Auto half what the browser reports (as the browser rounds and caps it), the workers within 80 % of it', () => {
+    expect(autoRamCapGB(8)).toBe(4);
+    expect(autoRamCapGB(2)).toBe(1);
+    // About 150 MB a worker: 4 GB holds 21, 1 GB 5, 32 GB plenty.
+    expect(workersInCap(4)).toBe(21);
+    expect(workersInCap(1)).toBe(5);
+    expect(workersFor(40, 24, 4)).toBe(21);
+    expect(workersFor(0, 24, 1)).toBe(5);
+    expect(workersFor(0, 24, 32)).toBe(12);
+    expect(ramCapFor(0)).toBe(autoRamCapGB());
+    expect(ramCapFor(32)).toBe(32);
+    // The setting reaches the pool and the remembered runs' budget (live bindings).
+    const was = useDevice.getState().ramCap;
+    try {
+      useDevice.getState().setRamCap(1);
+      expect(pool.RAM_CAP_GB).toBe(1);
+      expect(pool.POOL_SIZE).toBeLessThanOrEqual(5);
+      expect(runMemoBudget()).toBeCloseTo(0.1 * 2 ** 30, 0);
+      useDevice.getState().setRamCap(32);
+      expect(pool.RAM_CAP_GB).toBe(32);
+      expect(renderToStaticMarkup(createElement(DeviceMenu))).toContain('Device');
+    } finally { useDevice.getState().setRamCap(was); }
   });
 
   it('the workers setting reaches every pool (a live binding), the driving search batch with it', () => {

@@ -19,8 +19,35 @@ export const deviceThreads = () => Math.max(1, (typeof navigator !== 'undefined'
  */
 export const autoWorkers = (threads = deviceThreads()) => Math.max(1, Math.min(threads - 1, Math.max(8, Math.round(threads / 2))));
 
-/** The workers for a Device setting (0 = Auto); at least 1, at most the threads. */
-export const workersFor = (asked: number, threads = deviceThreads()) => (asked > 0 ? Math.max(1, Math.min(threads, Math.round(asked))) : autoWorkers(threads));
+/**
+ * Round 14 (the user: a RAM cap in the Device menu, by default half the computer's): the memory the browser reports
+ * (navigator.deviceMemory: rounded down to a power of 2 and capped — 8 GB in older browsers, 32 GB in newer Chrome; 8 when it doesn't say).
+ */
+export const reportedRamGB = () => {
+  const m = typeof navigator !== 'undefined' ? (navigator as { deviceMemory?: number }).deviceMemory : undefined;
+  return typeof m === 'number' && m > 0 ? m : 8;
+};
+/** The Device menu's memory *Auto*: half of what the browser reports. */
+export const autoRamCapGB = (reported = reportedRamGB()) => reported / 2;
+/** The memory setting saved in this browser (GB; 0 = Auto). */
+export function storedRamCap(): number {
+  try { const v = Number(globalThis.localStorage?.getItem('susp.ramCap') ?? 0); return Number.isFinite(v) && v > 0 ? v : 0; } catch { return 0; }
+}
+/** The memory cap for a setting (GB; 0 = Auto). */
+export const ramCapFor = (asked: number) => (asked > 0 ? asked : autoRamCapGB());
+/** The cap in use (GB): a live binding, as POOL_SIZE. */
+export let RAM_CAP_GB = ramCapFor(storedRamCap());
+export function setRamCapGB(gb: number) { RAM_CAP_GB = gb > 0 ? gb : autoRamCapGB(); }
+/**
+ * A worker's memory while it drives a test, with room (measured, scratchpad r14/scale.js: about 120 MB each, 1.45 GB
+ * for 12 at once). The workers stay within 80 % of the cap (the rest: the page and the remembered runs).
+ */
+export const WORKER_MB = 150;
+export const workersInCap = (capGB = RAM_CAP_GB) => Math.max(1, Math.floor((capGB * 1024 * 0.8) / WORKER_MB));
+
+/** The workers for a Device setting (0 = Auto); at least 1, at most the threads and what the memory cap holds. */
+export const workersFor = (asked: number, threads = deviceThreads(), capGB = RAM_CAP_GB) =>
+  Math.min(workersInCap(capGB), asked > 0 ? Math.max(1, Math.min(threads, Math.round(asked))) : autoWorkers(threads));
 
 /** The Device setting saved in this browser (0 = Auto). */
 export function storedWorkers(): number {

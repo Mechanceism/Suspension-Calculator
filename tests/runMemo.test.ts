@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { hashText, runKey, recallRun, rememberRun, clearRuns, runMemoStats, RUN_MEMO_MAX } from '../src/app/runMemo';
+import { hashText, runKey, recallRun, rememberRun, clearRuns, runMemoStats, runBytes, runMemoBudget, RUN_MEMO_SHARE } from '../src/app/runMemo';
+import { RAM_CAP_GB } from '../src/app/workerPool';
 import type { TestRun } from '../src/core/tests/run';
 
 const run = (time: number): TestRun => ({ severity: 'pass', passed: true, states: [], segments: [], time, ride: { frames: [{ t: 0 } as never, { t: 1 } as never], metrics: {} as never }, frames: [{ t: 0 } as never] } as unknown as TestRun);
@@ -20,28 +21,36 @@ describe('round 14, P2: no design driven twice', () => {
     expect(hashText('abc')).not.toBe(hashText('abd'));
   });
 
-  it('a run remembered comes back (without its playback frames), counted as reused', () => {
+  it('a run remembered comes back with its playback frames (round 14: the memory cap), counted as reused', () => {
     expect(recallRun('a')).toBeUndefined();
     const r = run(13.35);
     rememberRun('a', r);
     const back = recallRun('a')!;
     expect(back.time).toBe(13.35);
-    expect(back.ride!.frames).toEqual([]);
-    expect((back as { frames?: unknown }).frames).toBeUndefined();
-    // The caller's result is untouched.
-    expect(r.ride!.frames.length).toBe(2);
-    expect(runMemoStats()).toEqual({ size: 1, hits: 1 });
+    expect(back.ride!.frames.length).toBe(2);
+    const st = runMemoStats();
+    expect(st).toMatchObject({ size: 1, hits: 1 });
+    expect(st.bytes).toBe(runBytes(r));
     clearRuns();
-    expect(runMemoStats()).toEqual({ size: 0, hits: 0 });
+    expect(runMemoStats()).toEqual({ size: 0, hits: 0, bytes: 0 });
   });
 
-  it('at most RUN_MEMO_MAX runs: the least recently used goes first', () => {
-    for (let i = 0; i < RUN_MEMO_MAX; i++) rememberRun(`k${i}`, run(i));
+  it('within a byte budget (a share of the memory cap): the least recently used go first; one too big for it is not kept', () => {
+    expect(runMemoBudget()).toBe(RAM_CAP_GB * 2 ** 30 * RUN_MEMO_SHARE);
+    const one = runBytes(run(0));
+    const budget = one * 3 + 20; // (a run with time -1 takes a few bytes more than one with 0)
+    for (let i = 0; i < 3; i++) rememberRun(`k${i}`, run(i), budget);
     expect(recallRun('k0')!.time).toBe(0); // used: now the most recent
-    rememberRun('new', run(-1));
-    expect(runMemoStats().size).toBe(RUN_MEMO_MAX);
+    rememberRun('new', run(-1), budget);
+    expect(runMemoStats().size).toBe(3);
     expect(recallRun('k1')).toBeUndefined(); // the oldest unused went
     expect(recallRun('k0')!.time).toBe(0);
     expect(recallRun('new')!.time).toBe(-1);
+    expect(runMemoStats().bytes).toBeLessThanOrEqual(budget);
+    rememberRun('huge', run(5), one - 1);
+    expect(recallRun('huge')).toBeUndefined();
+    // A frame more takes more.
+    const longer = run(1); longer.ride!.frames.push({ t: 2 } as never);
+    expect(runBytes(longer)).toBeGreaterThan(runBytes(run(1)));
   });
 });

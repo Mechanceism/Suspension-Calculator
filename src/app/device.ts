@@ -4,7 +4,7 @@
  * the computer, not the design (docs/MATH.md § Parallel evaluation).
  */
 import { create } from 'zustand';
-import { autoWorkers, deviceThreads, setPoolSize, storedWorkers, workersFor } from './workerPool';
+import { autoWorkers, autoRamCapGB, deviceThreads, ramCapFor, reportedRamGB, setPoolSize, setRamCapGB, storedRamCap, storedWorkers, workersFor, workersInCap } from './workerPool';
 
 export type GpuPreference = 'high-performance' | 'low-power' | 'default';
 
@@ -15,7 +15,10 @@ export interface DeviceState {
   gpu: GpuPreference;
   /** Draw the 3D views at up to 2× the screen's pixels (sharp) or at 1× (standard: less GPU work). */
   sharp: boolean;
+  /** Round 14: the memory cap asked for, GB (0 = Auto: half what the browser reports). */
+  ramCap: number;
   setWorkers(n: number): void;
+  setRamCap(gb: number): void;
   setGpu(g: GpuPreference): void;
   setSharp(on: boolean): void;
 }
@@ -26,15 +29,24 @@ const write = (key: string, v: string) => { try { globalThis.localStorage?.setIt
 const GPUS: GpuPreference[] = ['high-performance', 'low-power', 'default'];
 const storedGpu = (): GpuPreference => { const g = read('susp.gpu'); return GPUS.includes(g as GpuPreference) ? (g as GpuPreference) : 'high-performance'; };
 
-export const useDevice = create<DeviceState>((set) => ({
+export const useDevice = create<DeviceState>((set, get) => ({
   workers: storedWorkers(),
   gpu: storedGpu(),
   sharp: read('susp.sharp') !== '0',
+  ramCap: storedRamCap(),
   setWorkers: (n) => {
     const w = Math.max(0, Math.min(deviceThreads(), Math.round(n)));
     write('susp.workers', String(w));
     setPoolSize(workersFor(w));
     set({ workers: w });
+  },
+  setRamCap: (gb) => {
+    const v = gb > 0 ? gb : 0;
+    write('susp.ramCap', String(v));
+    setRamCapGB(ramCapFor(v));
+    // (The workers the cap holds may change.)
+    setPoolSize(workersFor(get().workers));
+    set({ ramCap: v });
   },
   setGpu: (gpu) => { write('susp.gpu', gpu); set({ gpu }); },
   setSharp: (sharp) => { write('susp.sharp', sharp ? '1' : '0'); set({ sharp }); },
@@ -47,4 +59,7 @@ export function useCanvasSettings(): { gl: { powerPreference: GpuPreference }; d
   return { gl: { powerPreference: gpu }, dpr: sharp ? [1, 2] : 1, key: `${gpu}-${sharp ? 's' : '1'}` };
 }
 
-export { autoWorkers, deviceThreads };
+export { autoWorkers, autoRamCapGB, deviceThreads, reportedRamGB, ramCapFor, workersInCap };
+
+/** The memory caps offered (GB). */
+export const RAM_CAP_CHOICES = [1, 2, 4, 8, 12, 16, 24, 32, 48, 64, 96, 128];

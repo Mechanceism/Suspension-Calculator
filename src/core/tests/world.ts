@@ -243,6 +243,7 @@ const add3 = (a: V3, b: V3): V3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
 const scl3 = (a: V3, s: number): V3 => [a[0] * s, a[1] * s, a[2] * s];
 const dot3 = (a: V3, b: V3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const crs3 = (a: V3, b: V3): V3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const ZERO3: V3 = [0, 0, 0];
 const norm3 = (a: V3): V3 => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
 
 /** Rotation matrix (rows) of a unit quaternion. */
@@ -386,6 +387,38 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
   })() : null;
   const NU = tr ? 13 : 10;
   const tHints = [0, 0];
+  // Round 14, P9: the mass matrix and its solve reuse these (a run allocated ~1.8 GB/s, mostly short-lived arrays in the
+  // evaluation: with many runs at once they share the memory, not the cores). The returned M is valid until the next
+  // evaluation (only the hard-stop impulses read it, right after).
+  const Mbuf: number[][] = Array.from({ length: NU }, () => new Array<number>(NU).fill(0));
+  const Abuf: number[][] = Array.from({ length: NU }, () => new Array<number>(NU + 1).fill(0));
+  /** solveLinear(M, Q) (linalg.ts) on the reused buffer: the same operations in the same order, so the same result. */
+  const solveM = (M: number[][], b: number[]): number[] | null => {
+    const n = NU;
+    for (let i = 0; i < n; i++) { const r = Abuf[i]!, m = M[i]!; for (let j = 0; j < n; j++) r[j] = m[j]!; r[n] = b[i]!; }
+    const A = Abuf;
+    for (let col = 0; col < n; col++) {
+      let piv = col;
+      for (let r = col + 1; r < n; r++) if (Math.abs(A[r]![col]!) > Math.abs(A[piv]![col]!)) piv = r;
+      if (Math.abs(A[piv]![col]!) < 1e-300) return null;
+      const t = A[col]!; A[col] = A[piv]!; A[piv] = t;
+      const pr = A[col]!;
+      for (let r = col + 1; r < n; r++) {
+        const row = A[r]!;
+        const f = row[col]! / pr[col]!;
+        if (f === 0) continue;
+        for (let c = col; c <= n; c++) row[c]! -= f * pr[c]!;
+      }
+    }
+    const x = new Array<number>(n).fill(0);
+    for (let r = n - 1; r >= 0; r--) {
+      const row = A[r]!;
+      let s = row[n]!;
+      for (let c = r + 1; c < n; c++) s -= row[c]! * x[c]!;
+      x[r] = s / row[r]!;
+    }
+    return x;
+  };
 
   /** A corner's kinematics at the travels (mm), in the vehicle frame. */
   const sample = (id: CornerId, qmm: number, qpmm: number) => {
@@ -415,12 +448,12 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
 
   const evaluate = (st: WorldState, drive?: WorldDrive): WorldEval => {
     const R = matOf(st.o);
-    const M: number[][] = [];
-    for (let i = 0; i < NU; i++) M.push(new Array<number>(NU).fill(0));
+    const M = Mbuf;
+    for (let i = 0; i < NU; i++) M[i]!.fill(0);
     const Q = new Array<number>(NU).fill(0);
     const w = st.w;
     /** A point mass m at r (from the body origin, world) moving along the travels by cols (k → ∂p/∂q_k): its mass and velocity terms. */
-    const addPoint = (m: number, r: V3, cols: [number, V3][], aPath: V3 = [0, 0, 0]) => {
+    const addPoint = (m: number, r: V3, cols: [number, V3][], aPath: V3 = ZERO3) => {
       const rr = dot3(r, r);
       for (let a = 0; a < 3; a++) {
         M[a]![a]! += m;
@@ -430,25 +463,31 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
       X[0]![1] = r[2]; X[0]![2] = -r[1]; X[1]![0] = -r[2]; X[1]![2] = r[0]; X[2]![0] = r[1]; X[2]![1] = -r[0];
       for (let a = 0; a < 3; a++) for (let b = 0; b < 3; b++) { M[a]![3 + b]! += m * X[a]![b]!; M[3 + b]![a]! += m * X[a]![b]!; }
       for (const [k, T] of cols) {
-        const rT = crs3(r, T);
-        for (let a = 0; a < 3; a++) {
-          M[a]![6 + k]! += m * T[a]!; M[6 + k]![a]! += m * T[a]!;
-          M[3 + a]![6 + k]! += m * rT[a]!; M[6 + k]![3 + a]! += m * rT[a]!;
-        }
-        for (const [l, U] of cols) M[6 + k]![6 + l]! += m * dot3(T, U);
+        const rT0 = r[1] * T[2] - r[2] * T[1], rT1 = r[2] * T[0] - r[0] * T[2], rT2 = r[0] * T[1] - r[1] * T[0];
+        M[0]![6 + k]! += m * T[0]; M[6 + k]![0]! += m * T[0];
+        M[3]![6 + k]! += m * rT0; M[6 + k]![3]! += m * rT0;
+        M[1]![6 + k]! += m * T[1]; M[6 + k]![1]! += m * T[1];
+        M[4]![6 + k]! += m * rT1; M[6 + k]![4]! += m * rT1;
+        M[2]![6 + k]! += m * T[2]; M[6 + k]![2]! += m * T[2];
+        M[5]![6 + k]! += m * rT2; M[6 + k]![5]! += m * rT2;
+        for (let j = 0; j < cols.length; j++) { const l = cols[j]![0], U = cols[j]![1]; M[6 + k]![6 + l]! += m * (T[0] * U[0] + T[1] * U[1] + T[2] * U[2]); }
       }
       // Velocity terms: a = ω×(ω×r) + 2 ω×(Σ T q̇) + the curve of the point's own path (Σ ∂²p/∂q_k∂q_l q̇_k q̇_l).
-      let vq: V3 = [0, 0, 0];
-      for (const [k, T] of cols) vq = add3(vq, scl3(T, st.qd[k]!));
-      const aq = add3(add3(crs3(w, crs3(w, r)), scl3(crs3(w, vq), 2)), aPath);
-      force(scl3(aq, -m), r, cols);
+      // (P9: written out, the same sums in the same order as add3 / scl3 / crs3.)
+      let v0 = 0, v1 = 0, v2 = 0;
+      for (let j = 0; j < cols.length; j++) { const T = cols[j]![1], qd = st.qd[cols[j]![0]]!; v0 = v0 + T[0] * qd; v1 = v1 + T[1] * qd; v2 = v2 + T[2] * qd; }
+      const c0 = w[1] * r[2] - w[2] * r[1], c1 = w[2] * r[0] - w[0] * r[2], c2 = w[0] * r[1] - w[1] * r[0];
+      const u0 = w[1] * v2 - w[2] * v1, u1 = w[2] * v0 - w[0] * v2, u2 = w[0] * v1 - w[1] * v0;
+      const a0 = (w[1] * c2 - w[2] * c1 + u0 * 2) + aPath[0], a1 = (w[2] * c0 - w[0] * c2 + u1 * 2) + aPath[1], a2 = (w[0] * c1 - w[1] * c0 + u2 * 2) + aPath[2];
+      forceXYZ(a0 * -m, a1 * -m, a2 * -m, r, cols);
     };
     /** A force F (world, N) at r (from the body origin) on a point moving along the travels by cols. */
-    const force = (F: V3, r: V3, cols: [number, V3][]) => {
-      Q[0] += F[0]; Q[1] += F[1]; Q[2] += F[2];
-      Q[3] += r[1] * F[2] - r[2] * F[1]; Q[4] += r[2] * F[0] - r[0] * F[2]; Q[5] += r[0] * F[1] - r[1] * F[0];
-      for (let j = 0; j < cols.length; j++) { const T = cols[j]![1]; Q[6 + cols[j]![0]] += F[0] * T[0] + F[1] * T[1] + F[2] * T[2]; }
+    const forceXYZ = (F0: number, F1: number, F2: number, r: V3, cols: [number, V3][]) => {
+      Q[0] += F0; Q[1] += F1; Q[2] += F2;
+      Q[3] += r[1] * F2 - r[2] * F1; Q[4] += r[2] * F0 - r[0] * F2; Q[5] += r[0] * F1 - r[1] * F0;
+      for (let j = 0; j < cols.length; j++) { const T = cols[j]![1]; Q[6 + cols[j]![0]] += F0 * T[0] + F1 * T[1] + F2 * T[2]; }
     };
+    const force = (F: V3, r: V3, cols: [number, V3][]) => forceXYZ(F[0], F[1], F[2], r, cols);
     // The sprung body: its CG and its inertia about it (world: R I Rᵀ), the gyroscopic term ω×(Iω).
     const rCg = mul(R, cgB);
     addPoint(sp.mass, rCg, []);
@@ -480,8 +519,11 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
       const Dcp = rigid ? null : mul(R, P.dir(s.dcpm));
       const DwcX = !rigid && c.axle && s.dwcX ? mul(R, P.dir(s.dwcX)) : null;
       const DcpX = !rigid && c.axle && s.dcpmX ? mul(R, P.dir(s.dcpmX)) : null;
-      const colsWc: [number, V3][] = [...(Dwc ? [[k, Dwc] as [number, V3]] : []), ...(DwcX ? [[kp, DwcX] as [number, V3]] : [])];
-      const colsCp: [number, V3][] = [...(Dcp ? [[k, Dcp] as [number, V3]] : []), ...(DcpX ? [[kp, DcpX] as [number, V3]] : [])];
+      const colsWc: [number, V3][] = [], colsCp: [number, V3][] = [];
+      if (Dwc) colsWc.push([k, Dwc]);
+      if (DwcX) colsWc.push([kp, DwcX]);
+      if (Dcp) colsCp.push([k, Dcp]);
+      if (DcpX) colsCp.push([kp, DcpX]);
       // The wheel: its mass at its center, its weight. Its path curves: the second difference of the center along the
       // travels' speeds, over δ that moves them 0.5 mm (the tables are smooth in slope).
       let aPath: V3 = [0, 0, 0];
@@ -580,8 +622,10 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
       let load = 0;
       if (f0 > 0) {
         // Tire damping on the rate it closes on the road (the road's own rise under a moving wheel included: v·n).
-        let vWc = add3(st.v, crs3(w, rWc));
-        for (const [kk, T] of colsWc) vWc = add3(vWc, scl3(T, st.qd[kk]!));
+        // (P9: add3 / scl3 / crs3 written out, the same sums in the same order.)
+        let x0 = st.v[0] + (w[1] * rWc[2] - w[2] * rWc[1]), x1 = st.v[1] + (w[2] * rWc[0] - w[0] * rWc[2]), x2 = st.v[2] + (w[0] * rWc[1] - w[1] * rWc[0]);
+        for (let j = 0; j < colsWc.length; j++) { const T = colsWc[j]![1], qd = st.qd[colsWc[j]![0]]!; x0 = x0 + T[0] * qd; x1 = x1 + T[1] * qd; x2 = x2 + T[2] * qd; }
+        const vWc: V3 = [x0, x1, x2];
         const cT = ride.tireDamping + rimDamping(c, h0, ct.tilt, staticLoad[id]);
         const close = dot3(vWc, dir);
         load = Math.max(0, f0 - cT * close);
@@ -602,8 +646,9 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
         const fw = add3(scl3(f0, Math.cos(d)), scl3(l0, Math.sin(d)));
         const lw = crs3(n, fw);
         // The contact's own velocity (the upright's point there), along and across the wheel.
-        let vCp = add3(st.v, crs3(w, rCp));
-        for (const [kk, T] of colsCp) vCp = add3(vCp, scl3(T, st.qd[kk]!));
+        let y0 = st.v[0] + (w[1] * rCp[2] - w[2] * rCp[1]), y1 = st.v[1] + (w[2] * rCp[0] - w[0] * rCp[2]), y2 = st.v[2] + (w[0] * rCp[1] - w[1] * rCp[0]);
+        for (let j = 0; j < colsCp.length; j++) { const T = colsCp[j]![1], qd = st.qd[colsCp[j]![0]]!; y0 = y0 + T[0] * qd; y1 = y1 + T[1] * qd; y2 = y2 + T[2] * qd; }
+        const vCp: V3 = [y0, y1, y2];
         const vx = dot3(vCp, fw), vy = dot3(vCp, lw), ax = Math.abs(vx);
         const sigma = Math.max(relax, RELAX_MIN, ax * RELAX_PER_SPEED), hold = Math.max(HOLD, ax * RELAX_PER_SPEED);
         const eta = st.eta[k]!, xi = st.xi[k]!;
@@ -762,7 +807,7 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
       for (let j = 0; j < NU; j++) { M[6 + k]![j] = 0; M[j]![6 + k] = 0; }
       M[6 + k]![6 + k] = 1; Q[6 + k] = 0;
     });
-    const acc = solveLinear(M, Q) ?? new Array<number>(NU).fill(0);
+    const acc = solveM(M, Q) ?? new Array<number>(NU).fill(0);
     if (trailer && st.trailer) {
       // The hitch's force on the trailer: what its CG's acceleration needs beyond its weight and its tires; the car takes the opposite.
       const wt = st.trailer.w, wd: V3 = [acc[3]!, acc[4]!, acc[5]!], wtd: V3 = [acc[10]!, acc[11]!, acc[12]!];
@@ -774,7 +819,14 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
   };
 
   type Y = number[];
-  const pack = (st: WorldState): Y => [...st.p, ...st.o, ...st.q, ...st.v, ...st.w, ...st.qd, ...st.eta, ...st.xi, ...(tr && st.trailer ? [...st.trailer.o, ...st.trailer.w, ...st.trailer.eta] : [])];
+  /** (P9: copied in order without spreading.) */
+  const put = (y: Y, at: number, a: ArrayLike<number>) => { for (let j = 0; j < a.length; j++) y[at + j] = a[j]!; return at + a.length; };
+  const pack = (st: WorldState): Y => {
+    const y: Y = new Array<number>(tr && st.trailer ? 38 : 29);
+    let i = put(y, 0, st.p); i = put(y, i, st.o); i = put(y, i, st.q); i = put(y, i, st.v); i = put(y, i, st.w); i = put(y, i, st.qd); i = put(y, i, st.eta); i = put(y, i, st.xi);
+    if (tr && st.trailer) { i = put(y, i, st.trailer.o); i = put(y, i, st.trailer.w); put(y, i, st.trailer.eta); }
+    return y;
+  };
   const unpack = (y: Y): WorldState => ({
     p: [y[0]!, y[1]!, y[2]!], o: [y[3]!, y[4]!, y[5]!, y[6]!], q: [y[7]!, y[8]!, y[9]!, y[10]!],
     v: [y[11]!, y[12]!, y[13]!], w: [y[14]!, y[15]!, y[16]!], qd: [y[17]!, y[18]!, y[19]!, y[20]!],
@@ -787,8 +839,11 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
   const deriv = (y: Y, drive?: WorldDrive): { d: Y; e: WorldEval } => {
     const st = unpack(y);
     const e = evaluate(st, drive);
-    const d = [...st.v, ...turnRate(st.o, st.w), ...st.qd, ...e.acc.slice(0, 10), ...e.rates.eta, ...e.rates.xi];
-    if (st.trailer) d.push(...turnRate(st.trailer.o, st.trailer.w), ...e.acc.slice(10, 13), ...(e.trailer?.etaRate ?? [0, 0]));
+    const d: Y = new Array<number>(st.trailer ? 38 : 29);
+    let i = put(d, 0, st.v); i = put(d, i, turnRate(st.o, st.w)); i = put(d, i, st.qd);
+    for (let j = 0; j < 10; j++) d[i++] = e.acc[j]!;
+    i = put(d, i, e.rates.eta); i = put(d, i, e.rates.xi);
+    if (st.trailer) { i = put(d, i, turnRate(st.trailer.o, st.trailer.w)); for (let j = 10; j < 13; j++) d[i++] = e.acc[j]!; put(d, i, e.trailer?.etaRate ?? [0, 0]); }
     return { d, e };
   };
 

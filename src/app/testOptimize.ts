@@ -32,7 +32,7 @@ import { designRideHeight, vehicleBounds, boundsGuard } from '../core/optimize/v
 import { planOption, rankWeight, segmentSpec, driverSpeedOf, plannedSpeeds, type TestDesign } from './tests';
 import { pointAxisLocked } from './locks';
 import { startTestRun, runTestsTogether, runDesigns, storeRuns, useRun, resultsOf, restoreResults, setOptimizeLaneCar } from './panels/TestsPanels';
-import { SEARCH_SIGMA0, nextSigma, mixedCandidates, bestBelow } from '../core/optimize/driveSearch';
+import { SEARCH_SIGMA0, nextSigma, mixedCandidates, bestBelow, wideCount, nextTrend, trendTries, lineVertex } from '../core/optimize/driveSearch';
 import { POOL_SIZE, runLimited } from './workerPool';
 import { clearRuns, runMemoStats } from './runMemo';
 import { sizeBrakes, hardestUse, type BrakeSizing } from './brakeLadder';
@@ -856,6 +856,16 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
     // mirrored pairs, within the characteristic limits), several driven at once; the best kept when it really
     // lowers the score. Its step size carries from round to round (larger after a success, smaller after a miss).
     let sigma = SEARCH_SIGMA0;
+    // Round 14, P11: the trend of the accepted changes (by variable, so it carries over rounds), the design the search
+    // ended on (what changed since, the round's step, adds to the trend) and the point the last line's parabola gave.
+    const varKey = (v: { root: string; point: string; axis?: number }) => `${v.root}|${v.point}|${v.axis ?? ''}`;
+    const toMap = (vs: { root: string; point: string; axis?: number }[], x: number[]) => new Map(vs.map((v, i) => [varKey(v), x[i]!]));
+    const fromMap = (vs: { root: string; point: string; axis?: number }[], m: Map<string, number>, or: (i: number) => number) => vs.map((v, i) => m.get(varKey(v)) ?? or(i));
+    let trendDir: Map<string, number> | null = null, vertexX: Map<string, number> | null = null;
+    let lastX: Map<string, number> | null = (() => {
+      const b0 = buildVehicleProblem(useApp.getState(), { caseSource, plans: lastPlans() });
+      return b0.blockers.length ? null : toMap(b0.problem.variables, vehicleBounds(b0.problem).x0);
+    })();
     const driveSearch = async (round: number, k: number, progress: (batch: number, part: number, label: string) => void): Promise<boolean | null> => {
       const tries = useLoop.getState().driveTries;
       if (!tries) return false;
@@ -871,13 +881,34 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
       const total = Math.ceil(tries / batch) * batch;
       const ok = boundsGuard(p, x0);
       const before = set.score;
-      let x = x0, used = 0, b = 0, kept = 0, keptFar = 0, bestTried = Infinity;
+      const vs = p.variables;
+      // P11: what changed since the last search (the round's step) adds to the trend.
+      let dir: number[] | null = trendDir ? fromMap(vs, trendDir, () => 0) : null;
+      if (lastX) dir = nextTrend(dir, vs.map((v, i) => x0[i]! - (lastX!.get(varKey(v)) ?? x0[i]!)));
+      if (dir && !dir.some((v) => v !== 0)) dir = null;
+      let x = x0, used = 0, b = 0, kept = 0, keptFar = 0, keptTrend = 0, bestTried = Infinity;
       while (used < total) {
         if (stopped) return null;
+        const n = Math.min(batch, total - used);
+        // P11: along the trend (one and two of it further) and the last line's parabola minimum, in a batch of 4 or more.
+        let along: number[][] = [], alongT: number[] = [];
+        if (n >= 4) {
+          const room = Math.max(0, n - wideCount(n) - 1);
+          if (dir) { const tt = trendTries(x, lo, hi, dir, [1, 2], ok); along = tt.cands; alongT = tt.t; }
+          if (vertexX) {
+            const v = fromMap(vs, vertexX, (i) => x[i]!).map((c, i) => Math.min(hi[i]!, Math.max(lo[i]!, c)));
+            if (v.some((c, i) => Math.abs(c - x[i]!) > 1e-9) && !along.some((o) => o.every((c, i) => Math.abs(c - v[i]!) < 1e-9)) && ok(v)) { along.push(v); alongT.push(NaN); }
+            vertexX = null;
+          }
+          along = along.slice(0, room); alongT = alongT.slice(0, room);
+        }
         // Round 14, P7: near moves and, last in the batch, a few far ones (to another ladder rung).
-        const { cands, far } = mixedCandidates(x, lo, hi, scale, sigma, Math.min(batch, total - used), { ok });
+        const mixed = mixedCandidates(x, lo, hi, scale, sigma, n - along.length, { ok });
+        const nearN = mixed.cands.length - mixed.far, far = mixed.far, nTrend = along.length;
+        const cands = [...mixed.cands.slice(0, nearN), ...along, ...mixed.cands.slice(nearN)];
+        const kindOf = (j: number) => (j < nearN ? 'near' : j < nearN + nTrend ? 'trend' : 'far');
         if (!cands.length) break;
-        const label = `Driving search: tries ${used + 1}–${used + cands.length} of ${total} (moves ±${(sigma * 100).toFixed(1)} % of the ranges${far ? `, ${far} far` : ''})`;
+        const label = `Driving search: tries ${used + 1}–${used + cands.length} of ${total} (moves ±${(sigma * 100).toFixed(1)} % of the ranges${far ? `, ${far} far` : ''}${nTrend ? `, ${nTrend} along the trend` : ''})`;
         used += cands.length;
         progress(b, 0, `${label}…`);
         const s0 = useApp.getState();
@@ -891,7 +922,14 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
         const scores = runs.map((r) => (r.every(Boolean) ? scoreOfRuns(fresh, r as TestRun[], mode) : null));
         for (const sc of scores) if (sc !== null) { trace(sc, false); bestTried = Math.min(bestTried, sc); }
         const i = bestBelow(scores, set.score * (1 - 1e-4));
+        // P11: the scores along the trend's line (from here, t = 0): its parabola's lowest point is tried next.
+        if (dir) {
+          const pts = [{ t: 0, score: set.score }, ...alongT.map((t, j) => ({ t, score: scores[nearN + j] ?? NaN })).filter((q) => Number.isFinite(q.t))];
+          const tv = lineVertex(pts);
+          if (tv !== null) vertexX = toMap(vs, x.map((v, j) => v + tv * dir![j]!));
+        }
         if (i >= 0) {
+          dir = nextTrend(dir, cands[i]!.map((v, j) => v - x[j]!));
           useApp.getState().applyVehicleOptimized(updates[i]!);
           storeRuns(fresh, runs[i] as TestRun[]);
           trace(scores[i]!, true);
@@ -900,16 +938,19 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
           set = { runs: fresh.map((test, j) => ({ test, run: r[j]! })), passed: r.every((x) => x.passed), score: scores[i]! };
           x = cands[i]!;
           kept++;
-          if (i >= cands.length - far) keptFar++;
+          if (kindOf(i) === 'far') keptFar++;
+          if (kindOf(i) === 'trend') keptTrend++;
         }
-        // (A far move kept landed elsewhere: it says nothing about the near moves' size, which stays.)
-        if (!(i >= 0 && i >= cands.length - far)) sigma = nextSigma(sigma, i >= 0);
+        // (A far move or one along the trend kept says nothing about the near moves' size, which stays.)
+        if (!(i >= 0 && kindOf(i) !== 'near')) sigma = nextSigma(sigma, i >= 0);
         b++;
         if (mode === 'pass' && set.passed) break;
       }
+      lastX = toMap(vs, x);
+      trendDir = dir ? toMap(vs, dir) : null;
       if (!used) { log(`Round ${round}: driving search: no design near this one keeps within the limits.`); return false; }
       log(kept
-        ? `Round ${round}: driving search kept ${kept} of ${used} tries${keptFar ? ` (${keptFar} a far move)` : ''}: ${describe(set)} · score ${before.toFixed(2)} → ${set.score.toFixed(2)} (${(((before - set.score) / Math.max(before, 1e-9)) * 100).toFixed(1)}% better)`
+        ? `Round ${round}: driving search kept ${kept} of ${used} tries${keptFar || keptTrend ? ` (${[keptFar ? `${keptFar} a far move` : '', keptTrend ? `${keptTrend} along the trend` : ''].filter(Boolean).join(', ')})` : ''}: ${describe(set)} · score ${before.toFixed(2)} → ${set.score.toFixed(2)} (${(((before - set.score) / Math.max(before, 1e-9)) * 100).toFixed(1)}% better)`
         : `Round ${round}: driving search: none of ${used} tries better (best ${Number.isFinite(bestTried) ? bestTried.toFixed(2) : '—'} vs ${before.toFixed(2)}); next moves smaller`);
       if (kept) await sizeAndRerun();
       return kept > 0;

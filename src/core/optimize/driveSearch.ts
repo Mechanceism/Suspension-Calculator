@@ -79,6 +79,55 @@ export function mixedCandidates(
   return { cands: [...near, ...far], far: far.length };
 }
 
+/**
+ * Round 14, P11 (the user: "does it analyze the trend of all the accepted changes … this change progressively got better
+ * in this direction … this trend reaches a peak at this location, then jump to that point"): the search keeps a trend,
+ * the direction of the accepted changes, with momentum — the last change plus half the trend before it when they
+ * agree (their dot product positive), else the last change alone. Its tries go one and two of it further (a pattern
+ * move), and through the scores along that line a parabola's lowest point (`lineVertex`).
+ */
+export function nextTrend(prev: number[] | null, d: number[]): number[] {
+  if (!d.some((v) => v !== 0)) return prev ?? d;
+  if (!prev || prev.length !== d.length) return d.slice();
+  const dot = d.reduce((a, v, i) => a + v * prev[i]!, 0);
+  return dot > 0 ? d.map((v, i) => v + 0.5 * prev[i]!) : d.slice();
+}
+
+/** The designs x + t · dir for each t, clamped to [lo, hi]; ones that don't move, repeat one before or `ok` turns down left out. */
+export function trendTries(x: number[], lo: number[], hi: number[], dir: number[], ts: number[], ok: (x: number[]) => boolean = () => true): { cands: number[][]; t: number[] } {
+  const cands: number[][] = [], t: number[] = [];
+  for (const k of ts) {
+    const c = x.map((v, i) => Math.min(hi[i]!, Math.max(lo[i]!, v + k * dir[i]!)));
+    if (!c.some((v, i) => Math.abs(v - x[i]!) > 1e-9)) continue;
+    if (cands.some((o) => o.every((v, i) => Math.abs(v - c[i]!) < 1e-9))) continue;
+    if (!ok(c)) continue;
+    cands.push(c); t.push(k);
+  }
+  return { cands, t };
+}
+
+/**
+ * The lowest point of the least-squares parabola through the scores along a line (t, score; at least three t), when
+ * it curves up (a minimum) and lies ahead (0.25 < t ≤ 4) and away from the t tried (by more than 0.2); else null.
+ */
+export function lineVertex(pts: { t: number; score: number }[]): number | null {
+  const q = pts.filter((p) => Number.isFinite(p.score));
+  if (new Set(q.map((p) => p.t)).size < 3) return null;
+  const S = [0, 1, 2, 3, 4].map((k) => q.reduce((a, p) => a + p.t ** k, 0));
+  const T = [0, 1, 2].map((k) => q.reduce((a, p) => a + p.score * p.t ** k, 0));
+  // Normal equations for score ≈ c + b t + a t², by Cramer's rule.
+  const A = [[S[0]!, S[1]!, S[2]!], [S[1]!, S[2]!, S[3]!], [S[2]!, S[3]!, S[4]!]];
+  const det = (m: number[][]) => m[0]![0]! * (m[1]![1]! * m[2]![2]! - m[1]![2]! * m[2]![1]!) - m[0]![1]! * (m[1]![0]! * m[2]![2]! - m[1]![2]! * m[2]![0]!) + m[0]![2]! * (m[1]![0]! * m[2]![1]! - m[1]![1]! * m[2]![0]!);
+  const D = det(A);
+  if (!(Math.abs(D) > 1e-12)) return null;
+  const col = (j: number) => A.map((r, i) => r.map((v, k) => (k === j ? T[i]! : v)));
+  const b = det(col(1)) / D, a = det(col(2)) / D;
+  if (!(a > 1e-12)) return null;
+  const t = -b / (2 * a);
+  if (!(t > 0.25 && t <= 4) || q.some((p) => Math.abs(p.t - t) <= 0.2)) return null;
+  return t;
+}
+
 /** The index of the lowest score, when lower than `than` by more than the noise allowance; else -1. */
 export function bestBelow(scores: (number | null)[], than: number): number {
   let best = -1;

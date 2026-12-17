@@ -55,6 +55,7 @@ import { surfaceAt, centerAt, bumpsNear, crestNear, type SurfaceMap, type Footpr
 import { roadPatch } from '../tire/geometry';
 import { tireForce, solveLoadedHeight } from '../tire/model';
 import { hitchPoint } from '../vehicle/towing';
+import type { CornerSampleAt } from '../vehicle/cornerTable';
 
 export type V3 = [number, number, number];
 type Quat = [number, number, number, number];
@@ -255,6 +256,17 @@ function matOf(o: WorldState['o']): number[][] {
     [2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)],
   ];
 }
+/** A vector the world model's corner records reuse (round 14). */
+class SlotVec { x = 0.5; y = 0.5; z = 0.5; }
+/** As matOf, into R (round 14). */
+function matOfInto(o: WorldState['o'], R: number[][]): number[][] {
+  const [w, x, y, z] = o;
+  const r0 = R[0]!, r1 = R[1]!, r2 = R[2]!;
+  r0[0] = 1 - 2 * (y * y + z * z); r0[1] = 2 * (x * y - w * z); r0[2] = 2 * (x * z + w * y);
+  r1[0] = 2 * (x * y + w * z); r1[1] = 1 - 2 * (x * x + z * z); r1[2] = 2 * (y * z - w * x);
+  r2[0] = 2 * (x * z - w * y); r2[1] = 2 * (y * z + w * x); r2[2] = 1 - 2 * (x * x + y * y);
+  return R;
+}
 const mul = (R: number[][], a: { x: number; y: number; z: number }, s = 1): V3 => [
   (R[0]![0]! * a.x + R[0]![1]! * a.y + R[0]![2]! * a.z) * s,
   (R[1]![0]! * a.x + R[1]![1]! * a.y + R[1]![2]! * a.z) * s,
@@ -431,6 +443,58 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
     return c.axle ? c.axle.table.at(c.axle.side, qmm, qpmm).wc : c.table.wcAt ? c.table.wcAt(qmm) : c.table.at(qmm).wc;
   };
 
+  // Round 14, the restructure (after P9): the evaluation's corner reads and short-lived vectors go into records kept here,
+  // one set per corner (mirrored corners may share a corner table, so never one per table), with the same arithmetic in
+  // the same order — the lap times the same to the last digit. Only what the evaluation hands back (the tire records, their
+  // contact and wheel-center points, the springs) is still new each time.
+  // (Their own class, made with doubles: V8 keeps its fields as numbers, where a plain { x, y, z } shares its shape with
+  // every other one in the program and may box each number it is given.)
+  const v3o = () => new SlotVec();
+  const slots: CornerSampleAt[] = CORNER_IDS.map(() => ({ wc: v3o(), cp: v3o(), axis: v3o(), L: 0, ex: v3o(), dwc: v3o(), dcp: v3o(), dcpm: v3o(), dL: 0, dex: v3o() }));
+  const wcA = v3o(), wcO = v3o(), wcB = v3o();
+  const sideOf = CORNER_IDS.map((id) => (isLeft(id) ? 1 : -1));
+  const dzOf = CORNER_IDS.map((id) => (isFront(id) ? 0 : -in0.wheelbase));
+  const atBuf: ReturnType<typeof sample>[] = new Array(4);
+  // (Arrays made with doubles, so their elements are kept as doubles from the start.)
+  const v3a = (): V3 => [0.5, 0.5, 0.5];
+  const rWcBuf: V3[] = CORNER_IDS.map(v3a), DwcBuf: V3[] = CORNER_IDS.map(v3a), DcpBuf: V3[] = CORNER_IDS.map(v3a);
+  const aPathBuf: V3[] = CORNER_IDS.map(v3a);
+  // A corner off an axle table: its travel moves its own wheel only, so its columns are fixed (its vectors refilled).
+  const colsWcFix = CORNER_IDS.map((id, k): [number, V3][] => (byId[id].rigid ? [] : [[k, DwcBuf[k]!]]));
+  const colsCpFix = CORNER_IDS.map((id, k): [number, V3][] => (byId[id].rigid ? [] : [[k, DcpBuf[k]!]]));
+  const guessBuf = v3a(), rCpBuf = v3a(), l0Buf = v3a(), f0Buf = v3a(), fwBuf = v3a(), lwBuf = v3a();
+  const Rbuf: number[][] = [[0, 0, 0], [0, 0, 0], [0, 0, 0]], IwBuf: number[][] = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+  /** A corner's kinematics into its own record (as `sample`). */
+  const sampleInto = (k: number, id: CornerId, qmm: number, qpmm: number) => {
+    const c = byId[id];
+    return c.axle ? c.axle.table.at(c.axle.side, qmm, qpmm) : c.table.atInto ? c.table.atInto(qmm, slots[k]!) : c.table.at(qmm);
+  };
+  /** As `wcOf`, into out where the table can. */
+  const wcInto = (id: CornerId, qmm: number, qpmm: number, out: { x: number; y: number; z: number }) => {
+    const c = byId[id];
+    return c.axle ? c.axle.table.at(c.axle.side, qmm, qpmm).wc : c.table.wcInto ? c.table.wcInto(qmm, out) : wcOf(id, qmm, qpmm);
+  };
+  /** mul(R, a, s) into out (the same sums). */
+  const mulInto = (R: number[][], ax: number, ay: number, az: number, s: number, out: V3): V3 => {
+    out[0] = (R[0]![0]! * ax + R[0]![1]! * ay + R[0]![2]! * az) * s;
+    out[1] = (R[1]![0]! * ax + R[1]![1]! * ay + R[1]![2]! * az) * s;
+    out[2] = (R[2]![0]! * ax + R[2]![1]! * ay + R[2]![2]! * az) * s;
+    return out;
+  };
+  /**
+   * The contact on a plane (normal n through height z at `at`) for a wheel at wc with spin axis `axis`: its height over the
+   * plane, the contact point, the tilt, the distance from the wheel center. (The vector sums of before written out.)
+   */
+  const contactOnAt = (wc: V3, axis: V3, n: V3, z: number, at: V3) => {
+    const h = (wc[0] - at[0]) * n[0] + (wc[1] - at[1]) * n[1] + (wc[2] - z) * n[2];
+    const na = n[0] * axis[0] + n[1] * axis[1] + n[2] * axis[2];
+    const d0 = n[0] * -1 + axis[0] * na, d1 = n[1] * -1 + axis[1] * na, d2 = n[2] * -1 + axis[2] * na;
+    const l = Math.hypot(d0, d1, d2) || 1;
+    const t = h / Math.max(Math.sqrt(Math.max(0, 1 - na * na)), 0.05);
+    const cp: V3 = [wc[0] + (d0 / l) * t, wc[1] + (d1 / l) * t, wc[2] + (d2 / l) * t];
+    return { h, cp, tilt: na, t };
+  };
+
   /** The suspension's own generalized force on each travel (springs, bump stops, bar / heave spring), N; no dampers. */
   const internal = (q: number[], at?: ReturnType<typeof sample>[]): number[] => {
     const Q = [0, 0, 0, 0];
@@ -447,7 +511,7 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
   };
 
   const evaluate = (st: WorldState, drive?: WorldDrive): WorldEval => {
-    const R = matOf(st.o);
+    const R = matOfInto(st.o, Rbuf);
     const M = Mbuf;
     for (let i = 0; i < NU; i++) M[i]!.fill(0);
     const Q = new Array<number>(NU).fill(0);
@@ -462,7 +526,8 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
       // v–ω: m·(−[r]×); ω–v: its transpose.
       X[0]![1] = r[2]; X[0]![2] = -r[1]; X[1]![0] = -r[2]; X[1]![2] = r[0]; X[2]![0] = r[1]; X[2]![1] = -r[0];
       for (let a = 0; a < 3; a++) for (let b = 0; b < 3; b++) { M[a]![3 + b]! += m * X[a]![b]!; M[3 + b]![a]! += m * X[a]![b]!; }
-      for (const [k, T] of cols) {
+      for (let i = 0; i < cols.length; i++) {
+        const k = cols[i]![0], T = cols[i]![1];
         const rT0 = r[1] * T[2] - r[2] * T[1], rT1 = r[2] * T[0] - r[0] * T[2], rT2 = r[0] * T[1] - r[1] * T[0];
         M[0]![6 + k]! += m * T[0]; M[6 + k]![0]! += m * T[0];
         M[3]![6 + k]! += m * rT0; M[6 + k]![3]! += m * rT0;
@@ -492,14 +557,16 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
     const rCg = mul(R, cgB);
     addPoint(sp.mass, rCg, []);
     force([0, 0, -sp.mass * G], rCg, []);
-    const Iw = [0, 1, 2].map((a) => [0, 1, 2].map((b) => R[a]![0]! * inertia[0] * R[b]![0]! + R[a]![1]! * inertia[1] * R[b]![1]! + R[a]![2]! * inertia[2] * R[b]![2]!));
+    const Iw = IwBuf;
+    for (let a = 0; a < 3; a++) for (let b = 0; b < 3; b++) Iw[a]![b] = R[a]![0]! * inertia[0] * R[b]![0]! + R[a]![1]! * inertia[1] * R[b]![1]! + R[a]![2]! * inertia[2] * R[b]![2]!;
     for (let a = 0; a < 3; a++) for (let b = 0; b < 3; b++) M[3 + a]![3 + b]! += Iw[a]![b]!;
     const Iww: V3 = [dot3(Iw[0] as V3, w), dot3(Iw[1] as V3, w), dot3(Iw[2] as V3, w)];
     const gyro = crs3(w, Iww);
     Q[3] -= gyro[0]; Q[4] -= gyro[1]; Q[5] -= gyro[2];
     // The suspension's own forces along the travels.
     // (Each corner's kinematics read once here, for its springs and below: M3g.)
-    const at = CORNER_IDS.map((id, k) => sample(id, st.q[k]! * 1000, st.q[CORNER_IDS.indexOf(PARTNER[id])]! * 1000));
+    const at = atBuf;
+    for (let k = 0; k < 4; k++) { const id = CORNER_IDS[k]!; at[k] = sampleInto(k, id, st.q[k]! * 1000, st.q[CORNER_IDS.indexOf(PARTNER[id])]! * 1000); }
     const Qi = internal(st.q, at);
     for (let k = 0; k < 4; k++) Q[6 + k] += Qi[k]!;
     const tires = {} as Record<CornerId, WorldTire>;
@@ -511,22 +578,28 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
       const kp = CORNER_IDS.indexOf(PARTNER[id]);
       const s = at[k]! as ReturnType<typeof sample> & { dwcX?: { x: number; y: number; z: number }; dcpmX?: { x: number; y: number; z: number }; dLX?: number };
       const P = pl[id];
-      const rWc = mul(R, P.point(s.wc), 1 / 1000);
+      const sd = sideOf[k]!;
+      // (P.point / P.dir then mul, into the corner's own vectors: side × x, z + the axle's offset.)
+      const rWc = mulInto(R, sd * s.wc.x, s.wc.y, s.wc.z + dzOf[k]!, 1 / 1000, rWcBuf[k]!);
       const wc = add3(st.p, rWc);
       const axis = mul(R, P.dir(s.axis));
       const rigid = !!c.rigid;
-      const Dwc = rigid ? null : mul(R, P.dir(s.dwc));
-      const Dcp = rigid ? null : mul(R, P.dir(s.dcpm));
+      const Dwc = rigid ? null : mulInto(R, sd * s.dwc.x, s.dwc.y, s.dwc.z, 1, DwcBuf[k]!);
+      const Dcp = rigid ? null : mulInto(R, sd * s.dcpm.x, s.dcpm.y, s.dcpm.z, 1, DcpBuf[k]!);
       const DwcX = !rigid && c.axle && s.dwcX ? mul(R, P.dir(s.dwcX)) : null;
       const DcpX = !rigid && c.axle && s.dcpmX ? mul(R, P.dir(s.dcpmX)) : null;
-      const colsWc: [number, V3][] = [], colsCp: [number, V3][] = [];
-      if (Dwc) colsWc.push([k, Dwc]);
-      if (DwcX) colsWc.push([kp, DwcX]);
-      if (Dcp) colsCp.push([k, Dcp]);
-      if (DcpX) colsCp.push([kp, DcpX]);
+      let colsWc: [number, V3][], colsCp: [number, V3][];
+      if (!c.axle) { colsWc = colsWcFix[k]!; colsCp = colsCpFix[k]!; }
+      else {
+        colsWc = []; colsCp = [];
+        if (Dwc) colsWc.push([k, Dwc]);
+        if (DwcX) colsWc.push([kp, DwcX]);
+        if (Dcp) colsCp.push([k, Dcp]);
+        if (DcpX) colsCp.push([kp, DcpX]);
+      }
       // The wheel: its mass at its center, its weight. Its path curves: the second difference of the center along the
       // travels' speeds, over δ that moves them 0.5 mm (the tables are smooth in slope).
-      let aPath: V3 = [0, 0, 0];
+      let aPath: V3 = ZERO3;
       if (!rigid) {
         const vk = st.qd[k]!, vp = c.axle ? st.qd[kp]! : 0, sp = Math.max(Math.abs(vk), Math.abs(vp));
         if (sp > 1e-6) {
@@ -534,8 +607,8 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
           const dt = 5e-4 / sp, dk = dt * vk * 1000, dp = dt * vp * 1000;
           const inside = (q: number, d: number, t: { lo: number; hi: number }) => Math.min(t.hi - Math.abs(d), Math.max(t.lo + Math.abs(d), q));
           const qk = inside(st.q[k]! * 1000, dk, c.table), qp = c.axle ? inside(st.q[kp]! * 1000, dp, byId[PARTNER[id]].table) : 0;
-          const a = wcOf(id, qk + dk, qp + dp), o = wcOf(id, qk, qp), b = wcOf(id, qk - dk, qp - dp);
-          aPath = mul(R, P.dir({ x: a.x - 2 * o.x + b.x, y: a.y - 2 * o.y + b.y, z: a.z - 2 * o.z + b.z }), 1 / (1000 * dt * dt));
+          const a = wcInto(id, qk + dk, qp + dp, wcA), o = wcInto(id, qk, qp, wcO), b = wcInto(id, qk - dk, qp - dp, wcB);
+          aPath = mulInto(R, sd * (a.x - 2 * o.x + b.x), a.y - 2 * o.y + b.y, a.z - 2 * o.z + b.z, 1 / (1000 * dt * dt), aPathBuf[k]!);
         }
       }
       addPoint(c.unsprungMass, rWc, colsWc, aPath);
@@ -552,15 +625,16 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
       spring[id] = { force: Number.isFinite(s.L) ? springForce(c.spring, s.L) : 0, length: s.L };
       // The road under the wheel: one lookup, where the last evaluation put the contact (the wheel center pushed out along
       // that contact's direction and distance), then the contact on the road's plane there.
-      const contactOn = (n: V3, z: number, at: V3) => {
-        const h = dot3(sub3(wc, [at[0], at[1], z]), n);
-        const na = dot3(n, axis);
-        const d = norm3(add3(scl3(n, -1), scl3(axis, na)));
-        const t = h / Math.max(Math.sqrt(Math.max(0, 1 - na * na)), 0.05);
-        return { h, cp: add3(wc, scl3(d, t)), tilt: na, t };
-      };
+      const contactOn = (n: V3, z: number, at: V3) => contactOnAt(wc, axis, n, z, at);
       const last = lastContact[id];
-      const guess = add3(wc, scl3(norm3(add3(scl3(last.n, -1), scl3(axis, dot3(last.n, axis)))), last.t));
+      // (add3(wc, scl3(norm3(add3(scl3(n, −1), scl3(axis, n·axis))), t)) written out.)
+      const guess = guessBuf;
+      {
+        const ln = last.n, dn = ln[0] * axis[0] + ln[1] * axis[1] + ln[2] * axis[2];
+        const g0 = ln[0] * -1 + axis[0] * dn, g1 = ln[1] * -1 + axis[1] * dn, g2 = ln[2] * -1 + axis[2] * dn;
+        const gl = Math.hypot(g0, g1, g2) || 1;
+        guess[0] = wc[0] + (g0 / gl) * last.t; guess[1] = wc[1] + (g1 / gl) * last.t; guess[2] = wc[2] + (g2 / gl) * last.t;
+      }
       const sf = surfaceAt(map, guess[0], guess[1], hints[id], foot[id]);
       hints[id] = sf.where.segment;
       // M3c2: the effective plane under the footprint (the road without its rough surface and bumps).
@@ -592,7 +666,7 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
           }
         }
       }
-      lastContact[id] = { n, t: Math.min(Math.max(ct.t, 0), 2 * tireRadius[id]) };
+      last.n = n; last.t = Math.min(Math.max(ct.t, 0), 2 * tireRadius[id]);
       let h0 = ct.h * 1000, f0 = c.tireForceAt!(h0, ct.tilt), dir = n, cp = ct.cp;
       const follows = !!sf.rough;
       if (sf.rough) {
@@ -625,31 +699,37 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
         // (P9: add3 / scl3 / crs3 written out, the same sums in the same order.)
         let x0 = st.v[0] + (w[1] * rWc[2] - w[2] * rWc[1]), x1 = st.v[1] + (w[2] * rWc[0] - w[0] * rWc[2]), x2 = st.v[2] + (w[0] * rWc[1] - w[1] * rWc[0]);
         for (let j = 0; j < colsWc.length; j++) { const T = colsWc[j]![1], qd = st.qd[colsWc[j]![0]]!; x0 = x0 + T[0] * qd; x1 = x1 + T[1] * qd; x2 = x2 + T[2] * qd; }
-        const vWc: V3 = [x0, x1, x2];
         const cT = ride.tireDamping + rimDamping(c, h0, ct.tilt, staticLoad[id]);
-        const close = dot3(vWc, dir);
+        const close = x0 * dir[0] + x1 * dir[1] + x2 * dir[2];
         load = Math.max(0, f0 - cT * close);
         diss += cT * close * close;
       }
-      const rCp = sub3(cp, st.p);
-      if (load > 0) force(scl3(dir, load), rCp, colsCp);
+      const rCp = rCpBuf;
+      rCp[0] = cp[0] - st.p[0]; rCp[1] = cp[1] - st.p[1]; rCp[2] = cp[2] - st.p[2];
+      if (load > 0) forceXYZ(dir[0] * load, dir[1] * load, dir[2] * load, rCp, colsCp);
       // Camber to the road, + top to the left (the steady solve's inclination, signed per side).
       const gamma = -Math.asin(Math.max(-1, Math.min(1, ct.tilt * (isLeft(id) ? 1 : -1))));
       const tire: WorldTire = { load, normal: dir, contact: cp, wheelCenter: wc, axis, h0, tilt: ct.tilt, segment: sf.where.segment, follows, fx: 0, fy: 0, slip: 0, vx: 0, vy: 0, gamma, capX: 0, capY: 0, atLimit: false, driveAsk: 0, brakeAsk: 0, roll: 0, plane: onRoad, edge };
       tires[id] = tire;
       if (drive) {
         // The wheel's heading in the road's plane: its spin axis (to the left) flattened onto the plane, turned by its steer.
-        const aL = isLeft(id) ? axis : scl3(axis, -1);
-        const l0 = norm3(sub3(aL, scl3(n, dot3(aL, n))));
-        const f0 = crs3(l0, n);
+        // (scl3 / sub3 / norm3 / crs3 / add3 written out into reused vectors, the same sums.)
+        const sg = isLeft(id), aL0 = sg ? axis[0] : axis[0] * -1, aL1 = sg ? axis[1] : axis[1] * -1, aL2 = sg ? axis[2] : axis[2] * -1;
+        const an = aL0 * n[0] + aL1 * n[1] + aL2 * n[2];
+        const t0 = aL0 - n[0] * an, t1 = aL1 - n[1] * an, t2 = aL2 - n[2] * an;
+        const tl = Math.hypot(t0, t1, t2) || 1;
+        const l0 = l0Buf; l0[0] = t0 / tl; l0[1] = t1 / tl; l0[2] = t2 / tl;
+        const f0 = f0Buf;
+        f0[0] = l0[1] * n[2] - l0[2] * n[1]; f0[1] = l0[2] * n[0] - l0[0] * n[2]; f0[2] = l0[0] * n[1] - l0[1] * n[0];
         const d = drive.steer?.[id] ?? 0;
-        const fw = add3(scl3(f0, Math.cos(d)), scl3(l0, Math.sin(d)));
-        const lw = crs3(n, fw);
+        const cd = Math.cos(d), sdd = Math.sin(d);
+        const fw = fwBuf; fw[0] = f0[0] * cd + l0[0] * sdd; fw[1] = f0[1] * cd + l0[1] * sdd; fw[2] = f0[2] * cd + l0[2] * sdd;
+        const lw = lwBuf;
+        lw[0] = n[1] * fw[2] - n[2] * fw[1]; lw[1] = n[2] * fw[0] - n[0] * fw[2]; lw[2] = n[0] * fw[1] - n[1] * fw[0];
         // The contact's own velocity (the upright's point there), along and across the wheel.
         let y0 = st.v[0] + (w[1] * rCp[2] - w[2] * rCp[1]), y1 = st.v[1] + (w[2] * rCp[0] - w[0] * rCp[2]), y2 = st.v[2] + (w[0] * rCp[1] - w[1] * rCp[0]);
         for (let j = 0; j < colsCp.length; j++) { const T = colsCp[j]![1], qd = st.qd[colsCp[j]![0]]!; y0 = y0 + T[0] * qd; y1 = y1 + T[1] * qd; y2 = y2 + T[2] * qd; }
-        const vCp: V3 = [y0, y1, y2];
-        const vx = dot3(vCp, fw), vy = dot3(vCp, lw), ax = Math.abs(vx);
+        const vx = y0 * fw[0] + y1 * fw[1] + y2 * fw[2], vy = y0 * lw[0] + y1 * lw[1] + y2 * lw[2], ax = Math.abs(vx);
         const sigma = Math.max(relax, RELAX_MIN, ax * RELAX_PER_SPEED), hold = Math.max(HOLD, ax * RELAX_PER_SPEED);
         const eta = st.eta[k]!, xi = st.xi[k]!;
         tire.vx = vx; tire.vy = vy;
@@ -688,10 +768,10 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
           // Brake force at the contact (outboard) or the wheel center (on the chassis), drive at the wheel center (chassis
           // differential) or the contact (hub motor): for the travels; the body takes them all at the contact.
           const c2 = byId[id];
-          force(scl3(lw, fy), rCp, colsCp);
-          if (brakeF) force(scl3(fw, brakeF * scale), rCp, brakeOnChassis(c2.brake) ? colsWc : colsCp);
-          if (D) force(scl3(fw, D * scale), rCp, c2.drive === 'hub' ? colsCp : colsWc);
-          Object.assign(tire, { fx: want * scale, fy, slip, capX, capY: Math.max(pk.y, 0), atLimit, driveAsk: D, brakeAsk: brakeF });
+          forceXYZ(lw[0] * fy, lw[1] * fy, lw[2] * fy, rCp, colsCp);
+          if (brakeF) { const f = brakeF * scale; forceXYZ(fw[0] * f, fw[1] * f, fw[2] * f, rCp, brakeOnChassis(c2.brake) ? colsWc : colsCp); }
+          if (D) { const f = D * scale; forceXYZ(fw[0] * f, fw[1] * f, fw[2] * f, rCp, c2.drive === 'hub' ? colsCp : colsWc); }
+          tire.fx = want * scale; tire.fy = fy; tire.slip = slip; tire.capX = capX; tire.capY = Math.max(pk.y, 0); tire.atLimit = atLimit; tire.driveAsk = D; tire.brakeAsk = brakeF;
           // Rolling resistance against the rolling (faded through rest), on the upright at the wheel center.
           if (crr > 0) {
             tire.roll = -crr * load * Math.tanh(vx / ROLL_FADE);
@@ -836,8 +916,25 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
   /** ȯ = ½ (0, ω) ⊗ o (ω in the world). */
   const turnRate = ([qw, qx, qy, qz]: Quat, [wx, wy, wz]: V3) =>
     [(-wx * qx - wy * qy - wz * qz) / 2, (wx * qw + wy * qz - wz * qy) / 2, (wy * qw + wz * qx - wx * qz) / 2, (wz * qw + wx * qy - wy * qx) / 2];
+  // (Round 14: the RK4 stages' states into one kept record — evaluate keeps nothing of its state.)
+  const dTrailer = { o: [0, 0, 0, 0] as Quat, w: [0, 0, 0] as V3, eta: [0, 0] as [number, number] };
+  const dState: WorldState = { p: [0, 0, 0], o: [0, 0, 0, 0], q: [0, 0, 0, 0], v: [0, 0, 0], w: [0, 0, 0], qd: [0, 0, 0, 0], eta: [0, 0, 0, 0], xi: [0, 0, 0, 0] };
+  /** As unpack, into dState. */
+  const unpackStage = (y: Y): WorldState => {
+    const st = dState;
+    st.p[0] = y[0]!; st.p[1] = y[1]!; st.p[2] = y[2]!;
+    for (let j = 0; j < 4; j++) { st.o[j] = y[3 + j]!; st.q[j] = y[7 + j]!; st.qd[j] = y[17 + j]!; st.eta[j] = y[21 + j]!; st.xi[j] = y[25 + j]!; }
+    for (let j = 0; j < 3; j++) { st.v[j] = y[11 + j]!; st.w[j] = y[14 + j]!; }
+    if (y.length > 29) {
+      for (let j = 0; j < 4; j++) dTrailer.o[j] = y[29 + j]!;
+      for (let j = 0; j < 3; j++) dTrailer.w[j] = y[33 + j]!;
+      dTrailer.eta[0] = y[36]!; dTrailer.eta[1] = y[37]!;
+      st.trailer = dTrailer;
+    } else delete st.trailer;
+    return st;
+  };
   const deriv = (y: Y, drive?: WorldDrive): { d: Y; e: WorldEval } => {
-    const st = unpack(y);
+    const st = unpackStage(y);
     const e = evaluate(st, drive);
     const d: Y = new Array<number>(st.trailer ? 38 : 29);
     let i = put(d, 0, st.v); i = put(d, i, turnRate(st.o, st.w)); i = put(d, i, st.qd);
@@ -914,7 +1011,7 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
     out.push({ m: sp.mass, r: rCg, v: add3(st.v, crs3(st.w, rCg)) });
     CORNER_IDS.forEach((id, k) => {
       const kp = CORNER_IDS.indexOf(PARTNER[id]);
-      const s = sample(id, st.q[k]! * 1000, st.q[kp]! * 1000) as ReturnType<typeof sample> & { dwcX?: { x: number; y: number; z: number } };
+      const s = sampleInto(k, id, st.q[k]! * 1000, st.q[kp]! * 1000) as ReturnType<typeof sample> & { dwcX?: { x: number; y: number; z: number } };
       const r = mul(R, pl[id].point(s.wc), 1 / 1000);
       let v = add3(st.v, crs3(st.w, r));
       if (!byId[id].rigid) {
@@ -926,11 +1023,39 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
     return { out, R };
   };
 
+  /** As masses then Σ m r / Σ m and Σ m v / Σ m (round 14: written out, the same sums in the same order — the driver and
+   * the tipping check ask it every step). */
+  const comR = v3a(), comT = v3a(), comRm: number[][] = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
   const centerOfMass = (st: WorldState) => {
-    const { out } = masses(st);
-    let m = 0, pp: V3 = [0, 0, 0], vv: V3 = [0, 0, 0];
-    for (const x of out) { m += x.m; pp = add3(pp, scl3(x.r, x.m)); vv = add3(vv, scl3(x.v, x.m)); }
-    return { p: add3(st.p, scl3(pp, 1 / m)), v: scl3(vv, 1 / m) };
+    const R = matOfInto(st.o, comRm), w = st.w;
+    let m = 0, p0 = 0, p1 = 0, p2 = 0, v0 = 0, v1 = 0, v2 = 0;
+    // A point of mass mi at r (from the body origin) moving at st.v + ω × r + e0..2.
+    const add = (mi: number, r: V3, e0: number, e1: number, e2: number) => {
+      m += mi;
+      p0 = p0 + r[0] * mi; p1 = p1 + r[1] * mi; p2 = p2 + r[2] * mi;
+      v0 = v0 + e0 * mi; v1 = v1 + e1 * mi; v2 = v2 + e2 * mi;
+    };
+    let r = mulInto(R, cgB.x, cgB.y, cgB.z, 1, comR);
+    add(sp.mass, r, st.v[0] + (w[1] * r[2] - w[2] * r[1]), st.v[1] + (w[2] * r[0] - w[0] * r[2]), st.v[2] + (w[0] * r[1] - w[1] * r[0]));
+    for (let k = 0; k < 4; k++) {
+      const id = CORNER_IDS[k]!;
+      const kp = CORNER_IDS.indexOf(PARTNER[id]);
+      const s = sampleInto(k, id, st.q[k]! * 1000, st.q[kp]! * 1000) as ReturnType<typeof sample> & { dwcX?: { x: number; y: number; z: number } };
+      const sd = sideOf[k]!;
+      r = mulInto(R, sd * s.wc.x, s.wc.y, s.wc.z + dzOf[k]!, 1 / 1000, comR);
+      let e0 = st.v[0] + (w[1] * r[2] - w[2] * r[1]), e1 = st.v[1] + (w[2] * r[0] - w[0] * r[2]), e2 = st.v[2] + (w[0] * r[1] - w[1] * r[0]);
+      if (!byId[id].rigid) {
+        const T = mulInto(R, sd * s.dwc.x, s.dwc.y, s.dwc.z, 1, comT), qd = st.qd[k]!;
+        e0 = e0 + T[0] * qd; e1 = e1 + T[1] * qd; e2 = e2 + T[2] * qd;
+        if (byId[id].axle && s.dwcX) {
+          const X2 = mulInto(R, sd * s.dwcX.x, s.dwcX.y, s.dwcX.z, 1, comT), qp = st.qd[kp]!;
+          e0 = e0 + X2[0] * qp; e1 = e1 + X2[1] * qp; e2 = e2 + X2[2] * qp;
+        }
+      }
+      add(byId[id].unsprungMass, r, e0, e1, e2);
+    }
+    const im = 1 / m;
+    return { p: [st.p[0] + p0 * im, st.p[1] + p1 * im, st.p[2] + p2 * im] as V3, v: [v0 * im, v1 * im, v2 * im] as V3 };
   };
 
   const angularMomentum = (st: WorldState): V3 => {

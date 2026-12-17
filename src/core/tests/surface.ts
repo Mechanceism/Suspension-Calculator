@@ -91,22 +91,31 @@ const iSin = (a: number, b: number, s: number) => (Math.abs(b * s) < 1e-9 ? s * 
  * Outside [0, d] the piece goes on at its end grades, still turning (for the lookup's search only).
  */
 function plan(p: Piece, s: number): { x: number; y: number; h: number } {
-  const g0 = p.sg.grade, k = p.sg.gradeEnd !== undefined && p.d > 0 ? (p.sg.gradeEnd - g0) / p.d : 0;
-  const part = (x: number, y: number, h: number, gA: number, gk: number, L: number) => ({
-    x: x + (iCos(gA - h, gk - p.c, L) + iCos(gA + h, gk + p.c, L)) / 2,
-    y: y + (iSin(h + gA, p.c + gk, L) + iSin(h - gA, p.c - gk, L)) / 2,
-    h: h + p.c * L,
-  });
-  if (s <= p.d || k === 0) return part(p.x0, p.y0, p.h0, g0, s < 0 ? 0 : k, s);
-  const e = part(p.x0, p.y0, p.h0, g0, k, p.d);
-  return part(e.x, e.y, e.h, g0 + k * p.d, 0, s - p.d);
+  return planInto(p, s, { x: 0, y: 0, h: 0 });
 }
+type Plan = { x: number; y: number; h: number };
+/** One stretch of plan (from x, y, h at grade gA changing by gk a metre, L along) into out. */
+function partInto(p: Piece, x: number, y: number, h: number, gA: number, gk: number, L: number, out: Plan): Plan {
+  const nx = x + (iCos(gA - h, gk - p.c, L) + iCos(gA + h, gk + p.c, L)) / 2;
+  const ny = y + (iSin(h + gA, p.c + gk, L) + iSin(h - gA, p.c - gk, L)) / 2;
+  out.x = nx; out.y = ny; out.h = h + p.c * L;
+  return out;
+}
+/** As plan, into out (round 14, the restructure: the lookups ask it in their Newton steps; the same arithmetic). */
+function planInto(p: Piece, s: number, out: Plan): Plan {
+  const g0 = p.sg.grade, k = p.sg.gradeEnd !== undefined && p.d > 0 ? (p.sg.gradeEnd - g0) / p.d : 0;
+  if (s <= p.d || k === 0) return partInto(p, p.x0, p.y0, p.h0, g0, s < 0 ? 0 : k, s, out);
+  partInto(p, p.x0, p.y0, p.h0, g0, k, p.d, out);
+  return partInto(p, out.x, out.y, out.h, g0 + k * p.d, 0, s - p.d, out);
+}
+/** Scratch plans for the lookups (read before the next ask). */
+const PQ: Plan = { x: 0, y: 0, h: 0 }, PT: Plan = { x: 0, y: 0, h: 0 }, PL: Plan = { x: 0, y: 0, h: 0 };
 
 const wrap = (a: number) => a - 2 * Math.PI * Math.round(a / (2 * Math.PI));
 const gradeOf = (p: Piece, s: number) => gradeAlong(p.sg, Math.min(Math.max(s, 0), p.d));
 
 /** A point's road distance along a piece (the nearest centerline point; Newton from the arc's circle) and its offset from it. */
-function project(p: Piece, x: number, y: number): { s: number; n: number } {
+function project(p: Piece, x: number, y: number, out: { s: number; n: number } = { s: 0, n: 0 }): { s: number; n: number } {
   let s: number;
   if (Math.abs(p.c) < 1e-12) {
     s = ((x - p.x0) * Math.cos(p.h0) + (y - p.y0) * Math.sin(p.h0)) / Math.max(Math.cos(p.sg.grade), 0.05);
@@ -121,7 +130,7 @@ function project(p: Piece, x: number, y: number): { s: number; n: number } {
   }
   let n = 0;
   for (let k = 0; k < 8; k++) {
-    const q = plan(p, s);
+    const q = planInto(p, s, PQ);
     const dx = x - q.x, dy = y - q.y;
     const a = dx * Math.cos(q.h) + dy * Math.sin(q.h);
     n = -dx * Math.sin(q.h) + dy * Math.cos(q.h);
@@ -130,7 +139,8 @@ function project(p: Piece, x: number, y: number): { s: number; n: number } {
     if (!(Math.abs(den) > 1e-6)) break;
     s += a / den;
   }
-  return { s, n };
+  out.s = s; out.n = n;
+  return out;
 }
 
 type Hit = { i: number; s: number; n: number; ext?: boolean };
@@ -139,43 +149,49 @@ type Hit = { i: number; s: number; n: number; ext?: boolean };
  * Which segment a ground point is on: the one it projects inside (nearest the centerline) — the hint's and its
  * neighbours first; else the nearest end of any (before the start / past the end the road goes straight on).
  */
+const PICK_TOL = 1e-7;
+const PR = { s: 0, n: 0 };
+/** Segment i's hit if the point projects inside it (a new Hit only then). */
+function insideHit(ps: Piece[], i: number, x: number, y: number): Hit | null {
+  const p = ps[i]!;
+  const pr = project(p, x, y, PR);
+  const inner = Math.abs(p.c) < 1e-12 || Math.sign(p.c) * pr.n < Math.cos(gradeOf(p, pr.s)) / Math.abs(p.c);
+  return pr.s >= -PICK_TOL && pr.s <= p.d + PICK_TOL && inner ? { i, s: pr.s, n: pr.n } : null;
+}
+/** The course's two ends go straight on along their tangents (s past the end: by the road's length at its grade). */
+function tangentHit(ps: Piece[], i: number, atEnd: boolean, x: number, y: number): Hit | null {
+  const p = ps[i]!;
+  const e = planInto(p, atEnd ? p.d : 0, PT);
+  const dx = x - e.x, dy = y - e.y;
+  const a = dx * Math.cos(e.h) + dy * Math.sin(e.h);
+  if (atEnd ? !(a > PICK_TOL) : !(a < -PICK_TOL)) return null;
+  const cg = Math.max(Math.cos(atEnd ? p.sg.gradeEnd ?? p.sg.grade : p.sg.grade), 0.05);
+  return { i, s: atEnd ? p.d + a / cg : a / cg, n: -dx * Math.sin(e.h) + dy * Math.cos(e.h), ext: true };
+}
+/** c if it is nearer the centerline than best (by more than 1e-9), else best. */
+const nearer = (c: Hit | null, best: Hit | null): Hit | null => (c && (!best || Math.abs(c.n) < Math.abs(best.n) - 1e-9) ? c : best);
+/** Segment i's candidates (inside it, and the course's ends) against best. */
+function considerHit(ps: Piece[], i: number, x: number, y: number, best: Hit | null): Hit | null {
+  const N = ps.length;
+  best = nearer(insideHit(ps, i, x, y), best);
+  if (i === 0) best = nearer(tangentHit(ps, 0, false, x, y), best);
+  if (i === N - 1) best = nearer(tangentHit(ps, N - 1, true, x, y), best);
+  return best;
+}
+
 function pick(m: SurfaceMap, x: number, y: number, hint: number): Hit {
+  // (Round 14, the restructure: the candidates by module functions, not closures made each lookup; the same order.)
   const ps = m.pieces;
   const N = ps.length;
   const h0 = Math.min(Math.max(0, Math.round(hint) || 0), N - 1);
-  const tol = 1e-7;
-  const inside = (i: number): Hit | null => {
-    const p = ps[i]!;
-    const pr = project(p, x, y);
-    const inner = Math.abs(p.c) < 1e-12 || Math.sign(p.c) * pr.n < Math.cos(gradeOf(p, pr.s)) / Math.abs(p.c);
-    return pr.s >= -tol && pr.s <= p.d + tol && inner ? { i, ...pr } : null;
-  };
-  // The course's two ends go straight on along their tangents (s past the end: by the road's length at its grade).
-  const tangent = (i: number, atEnd: boolean): Hit | null => {
-    const p = ps[i]!;
-    const e = plan(p, atEnd ? p.d : 0);
-    const dx = x - e.x, dy = y - e.y;
-    const a = dx * Math.cos(e.h) + dy * Math.sin(e.h);
-    if (atEnd ? !(a > tol) : !(a < -tol)) return null;
-    const cg = Math.max(Math.cos(atEnd ? p.sg.gradeEnd ?? p.sg.grade : p.sg.grade), 0.05);
-    return { i, s: atEnd ? p.d + a / cg : a / cg, n: -dx * Math.sin(e.h) + dy * Math.cos(e.h), ext: true };
-  };
   let best: Hit | null = null;
-  const take = (c: Hit | null) => {
-    if (c && (!best || Math.abs(c.n) < Math.abs(best.n) - 1e-9)) best = c;
-  };
-  const consider = (i: number) => {
-    take(inside(i));
-    if (i === 0) take(tangent(0, false));
-    if (i === N - 1) take(tangent(N - 1, true));
-  };
   // Near the hint: the hint's segment, then outward. Accept the first ring that has one.
   for (let r = 0; r <= 2 && !best; r++) {
-    if (r === 0) consider(h0);
-    else { if (h0 - r >= 0) consider(h0 - r); if (h0 + r < N) consider(h0 + r); }
+    if (r === 0) best = considerHit(ps, h0, x, y, best);
+    else { if (h0 - r >= 0) best = considerHit(ps, h0 - r, x, y, best); if (h0 + r < N) best = considerHit(ps, h0 + r, x, y, best); }
   }
   if (best) return best;
-  for (let i = 0; i < N; i++) consider(i);
+  for (let i = 0; i < N; i++) best = considerHit(ps, i, x, y, best);
   if (best) return best;
   // Outside every segment (off to one side of a join, or past an arc's centre): the nearest segment end.
   let near: Hit & { dist: number } = { i: 0, s: 0, n: 0, dist: Infinity };
@@ -195,8 +211,17 @@ export function locate(m: SurfaceMap, x: number, y: number, hint = 0): CourseWhe
   const { i, s, n, ext } = pick(m, x, y, hint);
   const p = m.pieces[i]!;
   // Past the course's ends the centerline goes straight on.
-  const heading = ext ? plan(p, s < 0 ? 0 : p.d).h : plan(p, Math.min(Math.max(s, 0), p.d)).h;
+  const heading = ext ? planInto(p, s < 0 ? 0 : p.d, PL).h : planInto(p, Math.min(Math.max(s, 0), p.d), PL).h;
   return { segment: i, s, total: p.total0 + s, lateral: n, heading, grade: gradeOf(p, s), bank: bankAt(m, i, s), curvature: ext ? 0 : p.c };
+}
+
+/** The bank eased across a join from a to bNext (segments dA, dB long) at u past it (− before it); null outside the ease. */
+function bankEase(a: number, bNext: number, dA: number, dB: number, u: number): number | null {
+  // u: distance past the join (− before it); half-length: by the runoff (at least 2 m), at most half of either segment.
+  const full = Math.max(BANK_EASE, Math.abs(Math.tan(bNext) - Math.tan(a)) / BANK_RUNOFF);
+  const half = Math.min(full / 2, dA / 2, dB / 2);
+  if (!(half > 0) || Math.abs(u) >= half) return null;
+  return a + ((bNext - a) * (u + half)) / (2 * half);
 }
 
 /** The bank at distance s along segment i, eased across the joins. */
@@ -204,22 +229,15 @@ function bankAt(m: SurfaceMap, i: number, s: number): number {
   const ps = m.pieces;
   const p = ps[i]!;
   const b = p.sg.bank ?? 0;
-  const ease = (a: number, bNext: number, dA: number, dB: number, u: number) => {
-    // u: distance past the join (− before it); half-length: by the runoff (at least 2 m), at most half of either segment.
-    const full = Math.max(BANK_EASE, Math.abs(Math.tan(bNext) - Math.tan(a)) / BANK_RUNOFF);
-    const half = Math.min(full / 2, dA / 2, dB / 2);
-    if (!(half > 0) || Math.abs(u) >= half) return null;
-    return a + ((bNext - a) * (u + half)) / (2 * half);
-  };
   const d = Math.max(0, p.sg.distance);
   if (i > 0) {
     const q = ps[i - 1]!;
-    const e = ease(q.sg.bank ?? 0, b, Math.max(0, q.sg.distance), d, s);
+    const e = bankEase(q.sg.bank ?? 0, b, Math.max(0, q.sg.distance), d, s);
     if (e !== null) return e;
   }
   if (i < ps.length - 1) {
     const q = ps[i + 1]!;
-    const e = ease(b, q.sg.bank ?? 0, d, Math.max(0, q.sg.distance), s - d);
+    const e = bankEase(b, q.sg.bank ?? 0, d, Math.max(0, q.sg.distance), s - d);
     if (e !== null) return e;
   }
   return b;
@@ -323,6 +341,12 @@ export interface Footprint { half: number; reach: number }
  * heights half a footprint either side and under its center (a tire's patch rests on both sides of a kink); and `rough`,
  * whether rough surface or bumps / potholes are within reach (the tire then follows the real road).
  */
+/** A kink: the grade at join j is not the next segment's (a grade change from one to the next). */
+function kinkAt(m: SurfaceMap, j: number): boolean {
+  const N = m.pieces.length;
+  return j > 0 && j < N && Math.abs(gradeOf(m.pieces[j - 1]!, m.pieces[j - 1]!.d) - gradeOf(m.pieces[j]!, 0)) > 1e-9;
+}
+
 export function surfaceAt(m: SurfaceMap, x: number, y: number, hint = 0, foot?: Footprint): SurfacePoint {
   const c = roadZ(m, x, y, hint);
   const w = c.where, p = m.pieces[w.segment];
@@ -345,10 +369,8 @@ export function surfaceAt(m: SurfaceMap, x: number, y: number, hint = 0, foot?: 
   let rough: { up: number; fine: number } | null = null;
   let spans = false;
   if (foot) {
-    const a = foot.half, N = m.pieces.length;
-    // A kink: the grade at a join is not the next segment's (a grade change from one to the next).
-    const kink = (j: number) => j > 0 && j < N && Math.abs(gradeOf(m.pieces[j - 1]!, m.pieces[j - 1]!.d) - gradeOf(m.pieces[j]!, 0)) > 1e-9;
-    if (a > 0 && ((w.s - a < 0 && kink(w.segment)) || (w.s + a > p.d && kink(w.segment + 1)))) {
+    const a = foot.half;
+    if (a > 0 && ((w.s - a < 0 && kinkAt(m, w.segment)) || (w.s + a > p.d && kinkAt(m, w.segment + 1)))) {
       const zm = baseZ(m, w.segment, w.s - a, w.lateral), zp = baseZ(m, w.segment, w.s + a, w.lateral);
       base = { z: (zm + (c.z - c.bumps) + zp) / 3, normal: normalOf(w, (zp - zm) / (2 * a), dzdn0) };
       spans = true;

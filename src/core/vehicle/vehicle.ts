@@ -24,7 +24,7 @@ import type { CornerSampleAt } from './cornerTable';
 import type { AxleTable, AxleSampleAt } from './axleTable';
 
 /** What the vehicle solve needs of a corner's tabulated kinematics (independent corner or one wheel of a solid axle). */
-export interface CornerTableLike { readonly lo: number; readonly hi: number; at(q: number): CornerSampleAt; /** Only `at(q).wc`, faster (M3g). */ wcAt?(q: number): CornerSampleAt['wc'] }
+export interface CornerTableLike { readonly lo: number; readonly hi: number; at(q: number): CornerSampleAt; /** Only `at(q).wc`, faster (M3g). */ wcAt?(q: number): CornerSampleAt['wc']; /** As `at(q)` / `wcAt(q)`, into the caller's own record (round 14). */ atInto?(q: number, out: CornerSampleAt): CornerSampleAt; wcInto?(q: number, out: { x: number; y: number; z: number }): CornerSampleAt['wc'] }
 import { mfPeaks, mfSlipAngle, mfSlipRatio, type TireGrip } from '../tire/magicFormula';
 import { aeroForces, type AeroInput } from './aero';
 
@@ -654,7 +654,13 @@ export function shareLateral(F: number, fx: number[], cap: number[], capX: numbe
   const need = Math.abs(F);
   // Friction ellipse: (Fx/capX)² + (Fy/capY)² = u².
   const lat = (u: number) => cap.map((c, i) => c * Math.sqrt(Math.max(0, u * u - (fx[i]! / Math.max(capX[i]!, 1e-9)) ** 2)));
-  const total = (u: number) => lat(u).reduce((a, b) => a + b, 0);
+  // (Round 14: lat(u) summed in order without its array — the bisection asks 60+ times a call, twice a step.)
+  const n = cap.length;
+  const total = (u: number) => {
+    let s = 0;
+    for (let i = 0; i < n; i++) s = s + cap[i]! * Math.sqrt(Math.max(0, u * u - (fx[i]! / Math.max(capX[i]!, 1e-9)) ** 2));
+    return s;
+  };
   if (cap.every((c) => !(c > 0))) return { fy: cap.map(() => F / cap.length), u: Infinity };
   let lo = 0, hi = 1;
   while (total(hi) < need && hi < 1e3) hi *= 2;

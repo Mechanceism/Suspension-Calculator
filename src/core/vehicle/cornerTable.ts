@@ -40,6 +40,16 @@ export interface TrackedPoint {
 
 const K = 16; // wc(3) cp(3) axis(3) L(1) ex(3) contact material velocity(3)
 
+/** Row j's channel k, past either end extrapolated linearly from the last two. */
+function rowAt(d: Float64Array, n: number, j: number, k: number): number {
+  if (j < 0) return 2 * d[k]! - d[(n > 1 ? 1 : 0) * K + k]!;
+  if (j > n - 1) return 2 * d[(n - 1) * K + k]! - d[Math.max(0, n - 2) * K + k]!;
+  return d[j * K + k]!;
+}
+
+/** Three channels from k into a vector's own fields (atInto). */
+const put = (v: Vec3, o: Float64Array, k: number) => { const w = v as { x: number; y: number; z: number }; w.x = o[k]!; w.y = o[k + 1]!; w.z = o[k + 2]!; };
+
 export class CornerTable {
   readonly lo: number;
   readonly hi: number;
@@ -106,6 +116,39 @@ export class CornerTable {
     };
   }
 
+  /**
+   * As `at(q)`, written into `out`'s own vectors (Round 14, the restructure: the world model reads each corner here five
+   * times a step; a new object of ten vectors a read was most of what the tables allocated). The same arithmetic, so the
+   * same values. `out` is the caller's, one per corner (mirrored corners may share a table).
+   */
+  atInto(q: number, out: CornerSampleAt): CornerSampleAt {
+    this.fill(q, K);
+    const val = this.val, der = this.der;
+    put(out.wc, val, 0);
+    put(out.cp, val, 3);
+    // normalize (vec3.ts): × 1 / √(x² + y² + z²).
+    const ax = val[6]!, ay = val[7]!, az = val[8]!;
+    const len = Math.sqrt(ax * ax + ay * ay + az * az);
+    if (len < 1e-15) throw new Error('Cannot normalize a zero-length vector');
+    const il = 1 / len, axis = out.axis as { x: number; y: number; z: number };
+    axis.x = ax * il; axis.y = ay * il; axis.z = az * il;
+    out.L = val[9]!;
+    put(out.ex, val, 10);
+    put(out.dwc, der, 0);
+    put(out.dcp, der, 3);
+    put(out.dcpm, val, 13);
+    out.dL = der[9]!;
+    put(out.dex, der, 10);
+    return out;
+  }
+
+  /** As `wcAt(q)`, into `out` (Round 14). */
+  wcInto(q: number, out: { x: number; y: number; z: number }): Vec3 {
+    this.fill(q, 3);
+    out.x = this.val[0]!; out.y = this.val[1]!; out.z = this.val[2]!;
+    return out;
+  }
+
   /** Only the wheel center at travel q (as `at(q).wc`, the same arithmetic; Round 11, M3g: the world model's wheel-path
    * curvature reads it three times per corner per evaluation). */
   wcAt(q: number): Vec3 {
@@ -122,11 +165,6 @@ export class CornerTable {
     // Samples past either end are extrapolated linearly from the last two (repeating the end sample would
     // halve the slope there: a motion ratio or wheel path at full droop / bump read as half of what it is).
     const n = this.n, d = this.data;
-    const P = (j: number, k: number): number => {
-      if (j < 0) return 2 * d[k]! - d[(n > 1 ? 1 : 0) * K + k]!;
-      if (j > n - 1) return 2 * d[(n - 1) * K + k]! - d[Math.max(0, n - 2) * K + k]!;
-      return d[j * K + k]!;
-    };
     const val = this.val, der = this.der;
     const t2 = t * t, t3 = t2 * t;
     // (Round 11, M3g: the rows read straight from the table where all four are inside it — the world model reads this
@@ -134,7 +172,7 @@ export class CornerTable {
     const inside = i >= 1 && i + 2 <= n - 1;
     const o1 = i * K;
     for (let k = 0; k < kn; k++) {
-      const P0 = inside ? d[o1 - K + k]! : P(i - 1, k), P1 = inside ? d[o1 + k]! : P(i, k), P2 = inside ? d[o1 + K + k]! : P(i + 1, k), P3 = inside ? d[o1 + 2 * K + k]! : P(i + 2, k);
+      const P0 = inside ? d[o1 - K + k]! : rowAt(d, n, i - 1, k), P1 = inside ? d[o1 + k]! : rowAt(d, n, i, k), P2 = inside ? d[o1 + K + k]! : rowAt(d, n, i + 1, k), P3 = inside ? d[o1 + 2 * K + k]! : rowAt(d, n, i + 2, k);
       const a1 = -P0 + P2;
       const a2 = 2 * P0 - 5 * P1 + 4 * P2 - P3;
       const a3 = -P0 + 3 * P1 - 3 * P2 + P3;

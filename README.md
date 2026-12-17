@@ -118,7 +118,7 @@ The **Character** view shows how each car's setup matches each kind of driving, 
 ## Development
 
 ```sh
-npm test                  # run the test suite (Vitest; about a minute)
+npm test                  # run the test suite (Vitest; about a minute; clears Vitest's cache first)
 npm run typecheck         # TypeScript type check
 npm run build             # type check + production build to dist/
 npm run compare:layouts   # print camber / roll center for the sample layouts

@@ -9,7 +9,7 @@ import { openStartChoice } from '../startChoice';
 import { CAR_PROFILES } from '../carProfiles';
 import { importAeroFile } from './AeroPanel';
 import { Local, Val } from './UnitText';
-import { takeSnapshot, importSnapshots, useSnapshots } from '../snapshots';
+import { takeSnapshot, importSnapshots, useSnapshots, usePendingAdopt, adoptSnapshot, adoptsModelOnly, type Snapshot } from '../snapshots';
 
 const when = (iso: string) => {
   const d = new Date(iso);
@@ -130,6 +130,7 @@ export function FileMenu() {
       />
       <SaveAsDialog />
       <ImportPrompt />
+      <AdoptPrompt />
     </div>
   );
 }
@@ -183,6 +184,56 @@ export function importPendingAsSnapshot() {
   void importSnapshots([file]);
 }
 
+/** Save the project, then `go` (before something replaces it); one not yet named: Save as first (`close` the prompt meanwhile). */
+export function saveThen(go: () => void, close: () => void) {
+  const s = useApp.getState();
+  if (s.fileName) { save(); go(); return; }
+  saveAsThen(go, close);
+}
+/** Save as (its dialog), then `go`. */
+export function saveAsThen(go: () => void, close: () => void) {
+  setAfterSave(go);
+  close();
+  useApp.getState().set('saveAsOpen', true);
+}
+
+/** Round 15, Q19: before a snapshot becomes the current design (⤒ in the Results list). */
+export function AdoptPrompt() {
+  const id = usePendingAdopt((st) => st.id);
+  const sn = useSnapshots((st) => st.list.find((x) => x.id === id));
+  const parts = useDirtyParts();
+  return sn ? <AdoptDialog key={sn.id} sn={sn} parts={parts} /> : null;
+}
+/** Its view: model and tests or the model only, keep the current design as a snapshot, then save first, save as, replace, or cancel. */
+export function AdoptDialog({ sn, parts }: { sn: Snapshot; parts: { model: boolean; tests: boolean } }) {
+  const only = adoptsModelOnly(sn);
+  const [part, setPart] = useState<'all' | 'model'>(only ? 'model' : 'all');
+  const [keep, setKeep] = useState(true);
+  const close = () => usePendingAdopt.setState({ id: null });
+  const go = () => { close(); adoptSnapshot(sn.id, part, keep); };
+  const unsaved = parts.model || (part === 'all' && parts.tests);
+  return (
+    <div className="modal-backdrop" onMouseDown={close}>
+      <div className="modal" role="dialog" aria-label="Use this design" onMouseDown={(e) => e.stopPropagation()}>
+        <h3>Use “{sn.name}” as the current design</h3>
+        <p>This will replace {REPLACES[part]}. The project keeps its name and its base vehicle.{unsaved ? ' You have unsaved changes there.' : ''}</p>
+        <div className="radio-col">
+          <label title={only ? 'A car profile has no tests of its own (it runs on yours)' : undefined}><input type="radio" name="adopt-part" checked={part === 'all'} disabled={only} onChange={() => setPart('all')} /> Model and tests</label>
+          <label><input type="radio" name="adopt-part" checked={part === 'model'} onChange={() => setPart('model')} /> Model only (your tests kept)</label>
+          <label title="Your design as it is now goes to the list first (no file), to compare with or to bring back the same way"><input type="checkbox" checked={keep} onChange={(e) => setKeep(e.target.checked)} /> Keep the current design as a snapshot</label>
+        </div>
+        <p className="hint">Save / Save as keep the current version in this browser (File → Recents) first.</p>
+        <div className="modal-actions">
+          <button onClick={close}>Cancel</button>
+          <button onClick={() => saveThen(go, close)}>Save</button>
+          <button onClick={() => saveAsThen(go, close)}>Save as</button>
+          <button className="primary" onClick={go}>Replace</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 /** Before an import replaces something: save first, save as, overwrite, or cancel — or (a project file) add it as a snapshot. */
 export function ImportPrompt() {
   const { file, part } = usePendingImport();
@@ -205,11 +256,7 @@ export function ImportDialog({ file, part, parts }: { file: File; part: Part | '
   const unsaved = part === 'settings' ? false : part === 'tire' || part === 'aero' ? parts.model : (part !== 'tests' && parts.model) || (part !== 'model' && parts.tests);
   const saveFirst = () => {
     if (part === 'settings') { exportSettings(); go(); return; }
-    const s = useApp.getState();
-    if (s.fileName) { save(); go(); return; }
-    setAfterSave(go);
-    close();
-    s.set('saveAsOpen', true);
+    saveThen(go, close);
   };
   const saveAsFirst = () => {
     if (part === 'settings') {
@@ -219,9 +266,7 @@ export function ImportDialog({ file, part, parts }: { file: File; part: Part | '
       go();
       return;
     }
-    setAfterSave(go);
-    close();
-    useApp.getState().set('saveAsOpen', true);
+    saveAsThen(go, close);
   };
   return (
     <div className="modal-backdrop" onMouseDown={close}>

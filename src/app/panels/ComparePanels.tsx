@@ -18,7 +18,7 @@ import { useModel, type Model } from '../useModel';
 import { useVehicle, type VehicleModel } from '../useVehicle';
 import { cornerResultRows, vehicleResultRows, type ResultRow } from '../resultRows';
 import {
-  useSnapshots, takeSnapshot, importSnapshots, removeSnapshot, listCurrent, setShown, compareWithBase, compareWithProfile, snapshotOrigin, comparedCars, useComparedCars, carsKey, renameSnapshot,
+  useSnapshots, takeSnapshot, importSnapshots, removeSnapshot, listCurrent, usePendingAdopt, setShown, compareWithBase, compareWithProfile, snapshotOrigin, comparedCars, useComparedCars, carsKey, renameSnapshot,
   CURRENT, CURRENT_COLOR, DEFAULT_CAR_ID, moveCar, moveCarTo, makeReference, setVisible, refOf, refFirst, useListedCars, type ComparedCar,
 } from '../snapshots';
 import { CAR_PROFILES } from '../carProfiles';
@@ -187,6 +187,7 @@ function CarList() {
                 <button className="icon-btn" disabled={i === listed.length - 1} onClick={() => moveCar(c.id, 1)} title={`Move ${c.tag} down`}>↓</button>
               </span>
               <span className="drag-handle" title="Drag to move it up or down the list" aria-hidden>⠿</span>
+              {sn && <button className="icon-btn" title={`Use “${sn.name}” as the current design: its model (and tests) brought in to edit — asks first (save, keep the current one as a snapshot)`} onClick={() => usePendingAdopt.setState({ id: sn.id })}>⤒</button>}
               <button className="icon-btn" title={sn ? `Remove “${sn.name}” from the list${sn.source === 'taken' || sn.source === 'imported' ? ' (its file stays)' : ''}` : 'Take the current design off the list (Current design, above, brings it back); it stays as it is'} onClick={() => removeSnapshot(c.id)}>✕</button>
             </span>
           </li>

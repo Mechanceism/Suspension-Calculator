@@ -13,6 +13,7 @@ import { serializeProject, importProject } from './project';
 import { currentResults, download, importedName } from './fileActions';
 import type { SavedResult } from './savedResults';
 import { CAR_PROFILES, carProfileDesign } from './carProfiles';
+import { resetHistory } from './history';
 
 export interface Snapshot {
   id: string;
@@ -27,7 +28,8 @@ export interface Snapshot {
   /** Its tests' last results (scores) saved with it, by test id. */
   results: Record<string, SavedResult>;
   /** Taken from the current design, imported from a file, the base vehicle (as opened), or a car profile. */
-  source: 'taken' | 'imported' | 'base' | 'profile';
+  /** 'kept': the current design kept (no file) when a snapshot replaced it (round 15, Q19). */
+  source: 'taken' | 'imported' | 'base' | 'profile' | 'kept';
   /** A car profile's id (source 'profile'). */
   profileId?: string;
   /** Its car's color in the 3D views and on the track map (given when added; kept, so ticking others never repaints it). */
@@ -298,7 +300,43 @@ export function snapshotOrigin(sn: Snapshot): string {
     case 'imported': return `imported${t}`;
     case 'base': return `the car this started from${t}`;
     case 'profile': return sn.profileId === DEFAULT_CAR_ID ? "the app's starting car" : 'car profile';
+    case 'kept': return `the design kept when another replaced it${t}`;
   }
+}
+
+/** Round 15, Q19: the snapshot asked to become the design being edited (its prompt open), or null. */
+export const usePendingAdopt = create<{ id: string | null }>(() => ({ id: null }));
+
+/** A car profile's snapshot has no tests of its own (it runs on yours): only its model can be brought in. */
+export const adoptsModelOnly = (sn: Snapshot) => sn.source === 'profile';
+
+/** The current design kept as a snapshot — what Take snapshot holds (its up-to-date results too), without a file. */
+export function keepCurrentAsSnapshot(): Snapshot {
+  const s = useApp.getState();
+  const name = s.fileName ?? 'Untitled layout';
+  const file = serializeProject(pickDesign(s), name, { tests: true, results: currentResults() });
+  const r = importProject(JSON.parse(JSON.stringify(file)));
+  return add({ name, fileName: '', takenAt: new Date().toISOString(), design: r.design, results: r.results, source: 'kept' });
+}
+
+/**
+ * Round 15, Q19 (user: "If I like a design I'm comparing better I can just move that to the project file"): a
+ * snapshot becomes the design being edited — its model and tests, or its model only (your tests kept). The project
+ * keeps its name and its base vehicle; the change counts as unsaved until saved. `keepCurrent`: the design it
+ * replaces goes to the list first (a snapshot of its own, no file). The snapshot stays in the list.
+ */
+export function adoptSnapshot(id: string, part: 'all' | 'model', keepCurrent = true): boolean {
+  const s = useApp.getState();
+  const sn = useSnapshots.getState().list.find((x) => x.id === id);
+  if (!sn) return false;
+  const kept = keepCurrent ? keepCurrentAsSnapshot() : null;
+  const modelOnly = part === 'model' || adoptsModelOnly(sn);
+  const design: DesignState = { ...structuredClone(sn.design), ...(modelOnly ? { tests: s.tests } : {}) };
+  // Saved state as it was (so it shows unsaved); the base vehicle kept.
+  s.applyDesign(design, s.fileName, s.savedSnapshot, s.savedTests, 'keep');
+  resetHistory();
+  useApp.getState().notify(`“${sn.name}” is now the design being edited (${modelOnly ? 'its model; your tests kept' : 'its model and tests'})${kept ? `; the design it replaced is in the list as “${kept.name}”` : ''}. Save to keep it${s.fileName ? ` in “${s.fileName}”` : ''}.`);
+  return true;
 }
 
 /** Round 15, Q5: rename one of the list (its label everywhere, a base or profile's too); blank keeps the name. */

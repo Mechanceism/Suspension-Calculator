@@ -942,7 +942,8 @@ export function VehicleViewport({ model, memoryKey = 'vehicle', active = true, g
   const arrows = useMemo(() => forceList(model ?? ({} as VehicleModel)).filter((a) => vis[a.kind]), [model, vis]);
   const visAll = useApp((s) => s.visibility);
   const activeCorner = useApp((s) => s.activeCorner);
-  const labels = useMemo(() => overlayLabels(model, arrows, showValues, k, visAll, activeCorner), [model, arrows, showValues, k, visAll, activeCorner]);
+  // Round 15: a car hidden with its 👁 takes its labels (forces, parts) with it — they are drawn over the canvas, not in its scene.
+  const labels = useMemo(() => (mainHidden ? [] : overlayLabels(model, arrows, showValues, k, visAll, activeCorner)), [mainHidden, model, arrows, showValues, k, visAll, activeCorner]);
   const layer = useRef<HTMLDivElement>(null);
   const onMiddle = useMiddleDoubleClick();
   // Force labels are written in N; show them in the display force unit.
@@ -977,7 +978,7 @@ export function VehicleViewport({ model, memoryKey = 'vehicle', active = true, g
       </div>
       <ViewButtons />
       <ForceToggles />
-      <GripKey model={model} />
+      <GripKey model={mainHidden ? null : model} />
       <div className="viewport-hint">{editable ? 'Click a joint to move it (linked corners move mirrored) · ' : ''}📏 Measure between any points · double-click a corner to edit it in the Corner view · arrows start where each force acts</div>
       {model?.error && <div className="viewport-error">{disp.local(model.error)}</div>}
     </div>

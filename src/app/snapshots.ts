@@ -32,6 +32,8 @@ export interface Snapshot {
   profileId?: string;
   /** Its car's color in the 3D views and on the track map (given when added; kept, so ticking others never repaints it). */
   color?: string;
+  /** Round 15, Q5: renamed by the user (a double-click in the list): its name is then its label, a base or profile's too. */
+  renamed?: boolean;
 }
 
 interface SnapshotState {
@@ -56,8 +58,52 @@ export const CURRENT_COLOR = '#e6edf3';
  * first one the list isn't using — apart from the grip colors' yellow → red.
  */
 export const CAR_COLORS = ['#b48cff', '#4dd4c6', '#f78fb3', '#7aa2ff', '#c3e88d', '#e0a3ff'];
-/** One of the cars compared: the current design (snap null) or one of the list. */
-export interface ComparedCar { id: string; label: string; color: string; snap: Snapshot | null }
+/**
+ * One of the cars compared: the current design (snap null) or one of the list. Round 15, Q5: `num` its place (1, 2…:
+ * its column), `badge` that as a circled number (①②③, told apart without color), `tag` the badge and label together
+ * (the 3D views, tips and legends).
+ */
+export interface ComparedCar { id: string; label: string; color: string; snap: Snapshot | null; num: number; badge: string; tag: string }
+
+/** Round 15, Q5: a car's number as a badge: ① … ⑳, then (21)… */
+export const carBadge = (n: number): string => (n >= 1 && n <= 20 ? String.fromCodePoint(0x245f + n) : `(${n})`);
+
+const pad2 = (n: number) => String(n).padStart(2, '0');
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+/** When a snapshot was taken, as short as tells it apart: 00:47, then Dec 17 00:47, then 00:47:12. */
+export function takenText(iso: string, detail: 0 | 1 | 2): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const hm = `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  return detail === 0 ? hm : detail === 1 ? `${MONTHS[d.getMonth()]} ${d.getDate()} ${hm}` : `${hm}:${pad2(d.getSeconds())}`;
+}
+
+/**
+ * Round 15, Q5: labels made unique. Cars sharing a name (snapshots of one project) are told apart by when each was
+ * taken (*Visceral 2 · 00:47*), as finely as needed; any still the same (taken the same second, or with no time) keep
+ * their name with (2), (3)…
+ */
+export function uniqueLabels(cars: { label: string; snap: Snapshot | null }[]): string[] {
+  const out = cars.map((c) => c.label);
+  const dupes = () => { const n = new Map<string, number>(); out.forEach((l) => n.set(l, (n.get(l) ?? 0) + 1)); return n; };
+  const base = cars.map((c) => c.label);
+  const clash = dupes();
+  const shared = base.map((l) => (clash.get(l) ?? 0) > 1);
+  for (const detail of [0, 1, 2] as const) {
+    const now = dupes();
+    if (![...now.values()].some((k) => k > 1)) break;
+    cars.forEach((c, i) => {
+      if (!shared[i] || !c.snap || (now.get(out[i]!) ?? 0) < 2) return;
+      const t = takenText(c.snap.takenAt, detail);
+      if (t) out[i] = `${base[i]} · ${t}`;
+    });
+  }
+  // Not told apart by their times (taken the same second): their own names, numbered.
+  const left = dupes();
+  out.forEach((l, i) => { if ((left.get(l) ?? 0) > 1) out[i] = base[i]!; });
+  const seen = new Map<string, number>();
+  return out.map((l) => { const k = (seen.get(l) ?? 0) + 1; seen.set(l, k); return k > 1 ? `${l} (${k})` : l; });
+}
 
 let counter = 0;
 const add = (sn: Omit<Snapshot, 'id'>): Snapshot => {
@@ -133,6 +179,7 @@ export function compareWithProfile(id: string): Snapshot | null {
 /** A design's short name, for table columns and its car: Base, the profile's name, or its own name. */
 export function snapshotLabel(sn: Snapshot | null): string {
   if (!sn) return 'Current';
+  if (sn.renamed) return sn.name || 'Snapshot';
   if (sn.source === 'base') return 'Base';
   if (sn.source === 'profile') return sn.name.split(' (')[0]!;
   return sn.name || 'Snapshot';
@@ -140,18 +187,19 @@ export function snapshotLabel(sn: Snapshot | null): string {
 
 /**
  * The cars compared, in order: the current design (when ticked), then the list's ticked ones — or as the user put
- * them (order); the first is the reference. Labels made unique.
+ * them (order); the first is the reference. Labels made unique; each numbered by its place.
  */
 export function comparedCars(st: Pick<SnapshotState, 'list' | 'shown' | 'currentOn'> & { order?: string[] } = useSnapshots.getState()): ComparedCar[] {
-  let cars: ComparedCar[] = st.currentOn ? [{ id: CURRENT, label: 'Current', color: CURRENT_COLOR, snap: null }] : [];
-  st.list.forEach((sn, i) => { if (st.shown.includes(sn.id)) cars.push({ id: sn.id, label: snapshotLabel(sn), color: sn.color ?? CAR_COLORS[i % CAR_COLORS.length]!, snap: sn }); });
+  const car = (id: string, label: string, color: string, snap: Snapshot | null): ComparedCar => ({ id, label, color, snap, num: 0, badge: '', tag: '' });
+  let cars: ComparedCar[] = st.currentOn ? [car(CURRENT, 'Current', CURRENT_COLOR, null)] : [];
+  st.list.forEach((sn, i) => { if (st.shown.includes(sn.id)) cars.push(car(sn.id, snapshotLabel(sn), sn.color ?? CAR_COLORS[i % CAR_COLORS.length]!, sn)); });
   const order = st.order ?? [];
   if (order.length) {
     const at = (c: ComparedCar, i: number) => { const k = order.indexOf(c.id); return k < 0 ? order.length + i : k; };
     cars = cars.map((c, i) => ({ c, k: at(c, i) })).sort((x, y) => x.k - y.k).map((x) => x.c);
   }
-  const seen = new Map<string, number>();
-  for (const c of cars) { const n = (seen.get(c.label) ?? 0) + 1; seen.set(c.label, n); if (n > 1) c.label = `${c.label} ${n}`; }
+  const labels = uniqueLabels(cars);
+  cars.forEach((c, i) => { c.label = labels[i]!; c.num = i + 1; c.badge = carBadge(i + 1); c.tag = `${c.badge} ${c.label}`; });
   return cars;
 }
 /** The cars compared, following the ticks (a stable list while they don't change). */
@@ -191,6 +239,13 @@ export function snapshotOrigin(sn: Snapshot): string {
     case 'base': return `the car this started from${t}`;
     case 'profile': return sn.profileId === DEFAULT_CAR_ID ? "the app's starting car" : 'car profile';
   }
+}
+
+/** Round 15, Q5: rename one of the list (its label everywhere, a base or profile's too); blank keeps the name. */
+export function renameSnapshot(id: string, name: string) {
+  const v = name.trim();
+  if (!v) return;
+  useSnapshots.setState((st) => ({ list: st.list.map((x) => (x.id === id ? { ...x, name: v, renamed: true } : x)) }));
 }
 
 export function removeSnapshot(id: string) {

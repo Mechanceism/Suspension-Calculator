@@ -92,7 +92,7 @@ The **Device** menu at the top sets how many of your computer's cores the tests 
 
 ### 7. Compare cars
 
-**Results** puts the cars you tick side by side. These can be the current design, saved snapshots, the car you started from, or any car profile. Each car gets its own color. The first car is drawn solid and the others see-through over it.
+**Results** puts the cars you tick side by side. These can be the current design, saved snapshots, the car you started from, or any car profile. Each car gets its own color and a number (①②③), so you can tell them apart without the colors. A flag over each car in the 3D views shows its number, and hovering over a car shows its name. Snapshots with the same name are told apart by the time they were taken; double-click a name in the list to rename it. The first car is drawn solid and the others see-through over it.
 
 ![The current design compared with a road-car profile, drawn over each other](docs/images/results.webp)
 

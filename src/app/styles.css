@@ -922,6 +922,15 @@ span.kd-dim { cursor: default; }
 .viewport-hint { max-width: calc(100% - 230px); }
 /* Round 10, L5e: a car's color mark beside its name (Results' list and columns), as it is drawn in the 3D views. */
 .car-swatch { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 4px; vertical-align: baseline; }
+/* Round 15, Q5: a car's number badge (①②③: its column), so the cars are told apart without color. */
+.car-badge { font-weight: 700; margin-right: 4px; }
+.snap-name { cursor: text; }
+.snap-rename { width: 100%; font-weight: 700; }
+/* Round 15, Q6: the cars' number flags over them in the 3D views (moved each frame), and the hover's box. */
+.car-flags { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.car-flag { position: absolute; left: 0; top: 0; padding: 0 5px; border-radius: 3px 3px 3px 0; color: #16191e; font-weight: 700; font-size: 13px; line-height: 18px; box-shadow: 0 0 0 1px #16191e; white-space: nowrap; }
+.car-flag::after { content: ''; position: absolute; left: 0; top: 100%; width: 2px; height: 14px; background: inherit; }
+.car-hover { position: absolute; left: 0; top: 0; pointer-events: none; z-index: 5; padding: 4px 8px; border-radius: 4px; background: var(--panel, #1e232b); border: 1px solid var(--border, #39404b); color: var(--text, #e6edf3); font-size: 12px; white-space: nowrap; }
 /* (Several cars: a table wider than the panel scrolls sideways rather than running off its edge.) */
 .compare-panel .section-body { overflow-x: auto; }
 /* Round 11 (M1): an estimated reference range */

@@ -50,7 +50,8 @@ describe('the cars compared (ticked)', () => {
     compareWithProfile(DEFAULT_CAR_ID);
     const dup = { ...useSnapshots.getState().list[0]!, id: 'other', profileId: 'x' };
     useSnapshots.setState((st) => ({ list: [...st.list, dup], shown: [...st.shown, dup.id] }));
-    expect(comparedCars().map((c) => c.label)).toEqual(['Current', 'Default car', 'Default car 2']);
+    // (Taken the same moment: their times can't tell them apart, so numbered.)
+    expect(comparedCars().map((c) => c.label)).toEqual(['Current', 'Default car', 'Default car (2)']);
   });
 
   it('the design values that differ from the first car, a value per car (the first’s where the same)', () => {

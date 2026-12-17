@@ -34,7 +34,7 @@ describe('Results: the cars played', () => {
     let p = usePlayback.getState();
     expect(p.frames).toBe(a);
     expect(carFrames(row!, comparedCars()[1]!)).toBe(b);
-    expect(p.alongside).toEqual({ frames: a, ghosts: [{ frames: b, color: other.color, label: 'Default car' }], end: 12 });
+    expect(p.alongside).toEqual({ frames: a, ghosts: [{ frames: b, color: other.color, label: '② Default car' }], end: 12 });
     // Playing: the panel picking the same row again (it does as Play starts) leaves it playing where it is.
     usePlayback.setState({ playing: true, t: 4 });
     pickRow(row!);

@@ -41,6 +41,8 @@ const Keep = memo(function Keep({ viewKey, state, children }: { viewKey: string;
 
 /** The other cars compared, for a 3D view: see-through over the first, each in its color. */
 const ghostsOf = (ms: CarModels[]) => ms.slice(1).map((m) => ({ model: m.vehicle, color: m.car.color, id: m.car.id }));
+/** Round 15, Q6: the cars drawn, for their number flags and the hover (two or more). */
+const tagsOf = (ms: CarModels[]) => (ms.length > 1 ? ms.map((m) => ({ id: m.car.id, badge: m.car.badge, name: m.car.label, color: m.car.color })) : undefined);
 
 type ViewKey = 'corner' | 'vehicle' | 'testsStatic' | 'testsDynamic';
 const VIEW_KEYS: ViewKey[] = ['corner', 'vehicle', 'testsStatic', 'testsDynamic'];
@@ -86,16 +88,16 @@ function ViewStack({ corner, vehicle, active, cars = [], course }: {
       {built.corner && <Keep viewKey="corner" state={st('corner')}><Viewport model={corner} active={active === 'corner'} /></Keep>}
       {built.vehicle && <Keep viewKey="vehicle" state={st('vehicle')}>
         <EachCarTo store={sVehicle} cars={cars} on={cars.length > 0 && drawn('vehicle')} current={current} />
-        <CarsFrom store={sVehicle}>{(ms) => <VehicleViewport model={ms[0]?.vehicle ?? vehicle} active={active === 'vehicle'} ghosts={ghostsOf(ms)} editable={!inResults} />}</CarsFrom>
+        <CarsFrom store={sVehicle}>{(ms) => <VehicleViewport model={ms[0]?.vehicle ?? vehicle} active={active === 'vehicle'} ghosts={ghostsOf(ms)} tags={tagsOf(ms)} editable={!inResults} />}</CarsFrom>
       </Keep>}
       {built.testsStatic && <Keep viewKey="testsStatic" state={st('testsStatic')}>
         <EachCarTo store={sStatic} cars={cars} on={cars.length > 0 && drawn('testsStatic')} current={current} />
-        <CarsFrom store={sStatic}>{(ms) => <VehicleViewport model={ms[0]?.vehicle ?? vehicle} memoryKey="testsStatic" active={active === 'testsStatic'} ghosts={ghostsOf(ms)} editable={false} />}</CarsFrom>
+        <CarsFrom store={sStatic}>{(ms) => <VehicleViewport model={ms[0]?.vehicle ?? vehicle} memoryKey="testsStatic" active={active === 'testsStatic'} ghosts={ghostsOf(ms)} tags={tagsOf(ms)} editable={false} />}</CarsFrom>
       </Keep>}
       {built.testsDynamic && <Keep viewKey="testsDynamic" state={st('testsDynamic')}>
         <EachCarTo store={sDynamic} cars={cars} on={cars.length > 0 && !!course && drawn('testsDynamic')} current={current} />
         <CarsFrom store={sDynamic}>{(ms) => (
-          <CourseViewport model={ms[0]?.vehicle ?? vehicle} test={test} active={active === 'testsDynamic'} {...(ms[0] ? { mainLabel: ms[0].car.label } : {})}
+          <CourseViewport model={ms[0]?.vehicle ?? vehicle} test={test} active={active === 'testsDynamic'} {...(ms[0] ? { mainLabel: ms[0].car.tag } : {})} tags={tagsOf(ms)}
             ghosts={course?.ghosts.map((x) => ({ ...x, model: ms.find((m) => m.car.id === x.id)?.vehicle ?? null }))} />
         )}</CarsFrom>
       </Keep>}
@@ -171,7 +173,7 @@ export function App() {
     const ghosts = cars.slice(1).flatMap((c) => {
       const frames = carFrames(row, c);
       const wheelbase = c.snap?.design.vehicle.wheelbase.value;
-      return frames.length ? [{ id: c.id, frames, color: c.color, label: c.label, ...(wheelbase ? { wheelbase } : {}) }] : [];
+      return frames.length ? [{ id: c.id, frames, color: c.color, label: c.tag, ...(wheelbase ? { wheelbase } : {}) }] : [];
     });
     return { test: row?.test ?? null, ghosts };
   }, [compareTests, comparePicked, compareRuns, cars]); // eslint-disable-line react-hooks/exhaustive-deps

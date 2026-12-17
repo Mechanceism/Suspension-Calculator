@@ -29,6 +29,7 @@ import { Joint, Seg, Polyline, Tri, Wheel, PatchMesh, Coilover, Arrow } from './
 import { tireColors, GRIP_STOPS, GRIP_OVER, LOAD_STOPS } from '../gripColors';
 import { GHOST_COLOR } from '../panels/Playback';
 import { useCanvasSettings } from '../device';
+import { CarTagsSync, CarTagsLayer, useCarTagRefs, useCarFlags, carRef, carBox, type CarTag } from './CarTags';
 
 /** Types with one axle under both wheels (solid axles, twist beam). */
 const AXLE_KINDS: string[] = ['beam4', 'beam3', 'beamWatts', 'beamLeaf', 'twistBeam'];
@@ -923,8 +924,11 @@ export function GhostScene({ model, color = GHOST_COLOR }: { model: VehicleModel
   return <group ref={group}><VehicleScene model={model} arrows={[]} ground={false} gripColors={false} /></group>;
 }
 
-/** `ghosts` (Compare): other designs' cars, drawn see-through over this one, each in its own color. */
-export function VehicleViewport({ model, memoryKey = 'vehicle', active = true, ghosts = [], editable = true }: { model: VehicleModel | null; memoryKey?: string; active?: boolean; ghosts?: { model: VehicleModel | null; color: string; id: string }[]; editable?: boolean }) {
+/**
+ * `ghosts` (Compare): other designs' cars, drawn see-through over this one, each in its own color. `tags` (round 15,
+ * Q6): every car drawn, this one first, for their number flags and the hover (with two or more).
+ */
+export function VehicleViewport({ model, memoryKey = 'vehicle', active = true, ghosts = [], editable = true, tags }: { model: VehicleModel | null; memoryKey?: string; active?: boolean; ghosts?: { model: VehicleModel | null; color: string; id: string }[]; editable?: boolean; tags?: CarTag[] | undefined }) {
   const projection = useApp((s) => s.projection);
   const bg = useMemo(() => getComputedStyle(document.documentElement).getPropertyValue('--viewport-bg').trim() || '#16191e', []);
   const target = vehicleTarget(model);
@@ -941,6 +945,9 @@ export function VehicleViewport({ model, memoryKey = 'vehicle', active = true, g
   const disp = useDisplay();
   const forceText = (t: string) => disp.local(t);
   const gpu = useCanvasSettings();
+  const tagRefs = useCarTagRefs();
+  const flagsOn = useCarFlags((s) => s.on);
+  const tagged = tags && tags.length > 1 ? tags.map((c, i) => ({ ...c, box: carBox(i === 0 ? model : ghosts.find((g) => g.id === c.id)?.model) })) : [];
   return (
     <div className="viewport" onMouseDown={onMiddle}>
       <Canvas key={`${projection}-${gpu.key}`} dpr={gpu.dpr} gl={gpu.gl} style={{ position: 'absolute', inset: 0 }} frameloop={active ? 'always' : 'never'}
@@ -952,13 +959,15 @@ export function VehicleViewport({ model, memoryKey = 'vehicle', active = true, g
         <CameraRig target={target} memoryKey={memoryKey} fallbackKey={memoryKey === 'vehicle' ? 'testsStatic' : 'vehicle'} active={active} />
         <FadeRoot viewKey={memoryKey} />
         <DevProjectBridge />
-        {model && <VehicleScene model={model} arrows={arrows} editable={editable} />}
+        <group ref={carRef(tagRefs.objs, tags?.[0]?.id ?? 'main')}>{model && <VehicleScene model={model} arrows={arrows} editable={editable} />}</group>
         {/* Compare: the snapshot's car stands on the same ground as this one (each car's frame has its ground at its own
             groundY: a car whose tires sit lower or higher in its frame — e.g. moved wheel centers — would otherwise
             sink into the ground or float; round 4). */}
-        {ghosts.map(({ model: ghost, color, id }) => ghost?.result && <group key={`${id}|${color}`} position={[0, (model?.groundY ?? ghost.groundY) - ghost.groundY, 0]}><GhostScene model={ghost} color={color} /></group>)}
+        {ghosts.map(({ model: ghost, color, id }) => ghost?.result && <group key={`${id}|${color}`} ref={carRef(tagRefs.objs, id)} position={[0, (model?.groundY ?? ghost.groundY) - ghost.groundY, 0]}><GhostScene model={ghost} color={color} /></group>)}
         <LabelSync labels={labels} layer={layer} />
+        {tagged.length > 0 && <CarTagsSync cars={tagged} objs={tagRefs.objs} layer={tagRefs.layer} tip={tagRefs.tip} flags={flagsOn} spread />}
       </Canvas>
+      {tagged.length > 0 && <CarTagsLayer cars={tagged} layer={tagRefs.layer} tip={tagRefs.tip} />}
       <div className="label-layer" ref={layer}>
         {labels.map((l) => <div key={l.key} className={`load-label floating ${l.className ?? ''}`}>{forceText(l.text)}</div>)}
       </div>

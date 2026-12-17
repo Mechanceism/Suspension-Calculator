@@ -46,12 +46,12 @@ describe('Results: a reference car, the order adjustable (N4)', () => {
     // Current (1.5) the reference, the default car (1.0) compared: Δ = 1.0 − 1.5.
     let html = render();
     expect(html).toContain('ref</span>');
-    expect(html).toContain('Δ Default car vs Current');
+    expect(html).toContain('Δ ② Default car vs ① Current');
     expect(cells(html)[2]).toMatch(/^-0\.50/);
     // The default car the reference: Δ = 1.5 − 1.0.
     makeReference(d.id);
     html = render();
-    expect(html).toContain('Δ Current vs Default car');
+    expect(html).toContain('Δ ② Current vs ① Default car');
     expect(cells(html)[2]).toMatch(/^\+0\.50/);
   });
 });

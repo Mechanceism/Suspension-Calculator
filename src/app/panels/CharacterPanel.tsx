@@ -14,6 +14,7 @@ import {
 } from '../../core/vehicle/character';
 import type { ComparedCar } from '../snapshots';
 import { Section, fmt } from './FieldRows';
+import { Swatch, CarName } from './CarName';
 
 export const STYLE_COLOR: Record<Style, string> = {
   autocross: '#9bd34a', track: '#e5484d', road: '#3e8ed0', offroad: '#b0793f', drift: '#a26be0', drag: '#e9a23b', towing: '#2fa58f',
@@ -63,7 +64,6 @@ export function stripScale(ranges: Range[], values: (number | null | undefined)[
 
 /** A car's values and how it matches each kind. */
 interface CarChar { car: ComparedCar; v: Partial<Record<RowKey, number | null>>; m: StyleMatch[] }
-const Swatch = ({ color }: { color: string }) => <i className="car-swatch" style={{ background: color }} />;
 
 /**
  * A row's strip: each kind's range as a band (an estimated one hatched) and each car's value as a mark in its color
@@ -91,7 +91,7 @@ function Strip({ row, cars, unit }: { row: RowKey; cars: CarChar[]; unit: string
         })}
         {[...cars].reverse().map((c) => {
           const x = c.v[row];
-          return finite(x) ? <div key={c.car.id} className="char-mark" data-car={c.car.id} title={`${c.car.label}: ${fmt(x, 3)} ${unit}`} style={{ left: at(x), background: c.car.color, color: c.car.color }} /> : null;
+          return finite(x) ? <div key={c.car.id} className="char-mark" data-car={c.car.id} title={`${c.car.tag}: ${fmt(x, 3)} ${unit}`} style={{ left: at(x), background: c.car.color, color: c.car.color }} /> : null;
         })}
       </div>
       <div className="char-axis">
@@ -120,12 +120,12 @@ function CarsCharacter({ list, refs }: { list: CarChar[]; refs: References }) {
   const one = list.length === 1, first = list[0]!;
   const rows = ROW_KEYS.filter((k) => list.some((c) => c.v[k] !== undefined));
   const cols = 1 + list.length;
-  const head = (c: CarChar) => <th key={c.car.id} className="num" title={c.car.snap ? `“${c.car.snap.name}”` : 'The design being edited'}><Swatch color={c.car.color} />{c.car.label}</th>;
+  const head = (c: CarChar) => <th key={c.car.id} className="num" title={c.car.snap ? `“${c.car.snap.name}”` : 'The design being edited'}><CarName car={c.car} /></th>;
   // Several cars: each one's overall match a column, headed by its color (its name in the tip).
-  const dot = (c: CarChar) => <th key={c.car.id} className="num" title={`${c.car.label}: overall`}><Swatch color={c.car.color} />{c.car.label}</th>;
+  const dot = (c: CarChar) => <th key={c.car.id} className="num" title={`${c.car.tag}: overall`}><CarName car={c.car} /></th>;
   return (
     <>
-      <p className="char-summary">{list.map((c) => <Fragment key={c.car.id}><span className="nowrap"><Swatch color={c.car.color} /><b>{c.car.snap ? `“${c.car.snap.name}”` : 'Current design'}:</b></span> {characterSummary(c.m)}<br /></Fragment>)}</p>
+      <p className="char-summary">{list.map((c) => <Fragment key={c.car.id}><span className="nowrap"><CarName car={c.car} bold name={`${c.car.snap ? `“${c.car.label}”` : 'Current design'}:`} /></span> {characterSummary(c.m)}<br /></Fragment>)}</p>
       <Section title="Match by kind of driving">
         {!one && <p className="hint">Each car's overall match (hover a cell for its front, rear and car).</p>}
         <table className="opt-table char-match">
@@ -143,7 +143,7 @@ function CarsCharacter({ list, refs }: { list: CarChar[]; refs: References }) {
                   </>
                   : list.map((c) => {
                     const x = c.m[i]!;
-                    return <td key={c.car.id} className="num nowrap" title={`${c.car.label}: front ${pct(x.front)}, rear ${pct(x.rear)}, car ${pct(x.car)}, overall ${pct(x.overall)}`}>{pct(x.overall)}</td>;
+                    return <td key={c.car.id} className="num nowrap" title={`${c.car.tag}: front ${pct(x.front)}, rear ${pct(x.rear)}, car ${pct(x.car)}, overall ${pct(x.overall)}`}>{pct(x.overall)}</td>;
                   })}
               </tr>
             ))}

@@ -32,7 +32,7 @@ import { designRideHeight, vehicleBounds, boundsGuard } from '../core/optimize/v
 import { planOption, rankWeight, segmentSpec, driverSpeedOf, plannedSpeeds, type TestDesign } from './tests';
 import { pointAxisLocked } from './locks';
 import { startTestRun, runTestsTogether, runDesigns, storeRuns, useRun, resultsOf, restoreResults, setOptimizeLaneCar } from './panels/TestsPanels';
-import { SEARCH_SIGMA0, nextSigma, searchCandidates, bestBelow } from '../core/optimize/driveSearch';
+import { SEARCH_SIGMA0, nextSigma, mixedCandidates, bestBelow } from '../core/optimize/driveSearch';
 import { POOL_SIZE, runLimited } from './workerPool';
 import { clearRuns, runMemoStats } from './runMemo';
 import { sizeBrakes, hardestUse, type BrakeSizing } from './brakeLadder';
@@ -871,12 +871,13 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
       const total = Math.ceil(tries / batch) * batch;
       const ok = boundsGuard(p, x0);
       const before = set.score;
-      let x = x0, used = 0, b = 0, kept = 0, bestTried = Infinity;
+      let x = x0, used = 0, b = 0, kept = 0, keptFar = 0, bestTried = Infinity;
       while (used < total) {
         if (stopped) return null;
-        const cands = searchCandidates(x, lo, hi, scale, sigma, Math.min(batch, total - used), { ok });
+        // Round 14, P7: near moves and, last in the batch, a few far ones (to another ladder rung).
+        const { cands, far } = mixedCandidates(x, lo, hi, scale, sigma, Math.min(batch, total - used), { ok });
         if (!cands.length) break;
-        const label = `Driving search: tries ${used + 1}–${used + cands.length} of ${total} (moves ±${(sigma * 100).toFixed(1)} % of the ranges)`;
+        const label = `Driving search: tries ${used + 1}–${used + cands.length} of ${total} (moves ±${(sigma * 100).toFixed(1)} % of the ranges${far ? `, ${far} far` : ''})`;
         used += cands.length;
         progress(b, 0, `${label}…`);
         const s0 = useApp.getState();
@@ -899,14 +900,16 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
           set = { runs: fresh.map((test, j) => ({ test, run: r[j]! })), passed: r.every((x) => x.passed), score: scores[i]! };
           x = cands[i]!;
           kept++;
+          if (i >= cands.length - far) keptFar++;
         }
-        sigma = nextSigma(sigma, i >= 0);
+        // (A far move kept landed elsewhere: it says nothing about the near moves' size, which stays.)
+        if (!(i >= 0 && i >= cands.length - far)) sigma = nextSigma(sigma, i >= 0);
         b++;
         if (mode === 'pass' && set.passed) break;
       }
       if (!used) { log(`Round ${round}: driving search: no design near this one keeps within the limits.`); return false; }
       log(kept
-        ? `Round ${round}: driving search kept ${kept} of ${used} tries: ${describe(set)} · score ${before.toFixed(2)} → ${set.score.toFixed(2)} (${(((before - set.score) / Math.max(before, 1e-9)) * 100).toFixed(1)}% better)`
+        ? `Round ${round}: driving search kept ${kept} of ${used} tries${keptFar ? ` (${keptFar} a far move)` : ''}: ${describe(set)} · score ${before.toFixed(2)} → ${set.score.toFixed(2)} (${(((before - set.score) / Math.max(before, 1e-9)) * 100).toFixed(1)}% better)`
         : `Round ${round}: driving search: none of ${used} tries better (best ${Number.isFinite(bestTried) ? bestTried.toFixed(2) : '—'} vs ${before.toFixed(2)}); next moves smaller`);
       if (kept) await sizeAndRerun();
       return kept > 0;

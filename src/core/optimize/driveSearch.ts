@@ -53,6 +53,32 @@ export function searchCandidates(
   return out;
 }
 
+/**
+ * Round 14, P7: far moves. Measured on the user's Visceral 2 (GOALS P6): the lap time is flat on one ladder rung
+ * (0.36 ms/mm) with walls of 1–4 % where the driver's ladder changes rung, and a faster rung 7 mm away, behind a
+ * slower one; small moves never leave the rung. So a share of each batch moves a couple of coordinates far.
+ */
+export const SEARCH_WIDE_SIGMA = 0.15;
+/** The share of a batch moved far (whole mirrored pairs; none in a batch under 4). */
+export const SEARCH_WIDE_SHARE = 0.25;
+/** How many of a batch of `count` are far moves. */
+export const wideCount = (count: number) => (count < 4 ? 0 : 2 * Math.max(1, Math.round((count * SEARCH_WIDE_SHARE) / 2)));
+
+/**
+ * A batch: near moves (sigma, as `searchCandidates`) and, last, far ones (`wideCount`: about two coordinates at a
+ * time, SEARCH_WIDE_SIGMA or twice sigma when larger, at most SEARCH_SIGMA_MAX). `far` = how many at the end are far.
+ */
+export function mixedCandidates(
+  x: number[], lo: number[], hi: number[], scale: number[], sigma: number, count: number,
+  opts: { rand?: () => number; ok?: (x: number[]) => boolean } = {},
+): { cands: number[][]; far: number } {
+  const nFar = wideCount(count);
+  const near = searchCandidates(x, lo, hi, scale, sigma, count - nFar, opts);
+  const free = scale.filter((s, i) => s > 0 && hi[i]! > lo[i]!).length;
+  const far = nFar ? searchCandidates(x, lo, hi, scale, Math.min(SEARCH_SIGMA_MAX, Math.max(SEARCH_WIDE_SIGMA, 2 * sigma)), nFar, { ...opts, share: Math.min(1, 2 / Math.max(free, 1)) }) : [];
+  return { cands: [...near, ...far], far: far.length };
+}
+
 /** The index of the lowest score, when lower than `than` by more than the noise allowance; else -1. */
 export function bestBelow(scores: (number | null)[], than: number): number {
   let best = -1;

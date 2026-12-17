@@ -6,6 +6,7 @@ import { modelSnapshot, testsSnapshot } from './project';
 import { FileMenu, Notice } from './panels/FileMenu';
 import { ViewMenu } from './panels/ViewMenu';
 import { UnitsMenu } from './panels/UnitsMenu';
+import { DeviceMenu } from './panels/DeviceMenu';
 import { OptimizeMenu } from './panels/OptimizeMenu';
 import { TestsSidebar as TestsSidebarRaw, TestResults as TestResultsRaw, TestViewBar as TestViewBarRaw, useActiveTest } from './panels/TestsPanels';
 import { CourseViewport, useTestView, setTestView } from './viewport/CourseView';
@@ -241,6 +242,7 @@ export function App() {
         <ViewMenu />
         <OptimizeMenu />
         <UnitsMenu />
+        <DeviceMenu />
         <div className="history-btns">
           <button className="menu-btn" onClick={undo} disabled={!canUndo} title="Undo (Ctrl+Z)">↶</button>
           <button className="menu-btn" onClick={redo} disabled={!canRedo} title="Redo (Ctrl+Y)">↷</button>

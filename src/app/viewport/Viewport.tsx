@@ -12,6 +12,7 @@ import { isLeft } from '../../core/vehicle/vehicle';
 import { between, cornerFrame, ease, lastCamera, placeFor, recallView, rememberView, sameFrame, sweepStep, viewHeight, type CamPose } from './cameraMemory';
 import { FadeRoot, fadeIn, isLeaving } from './viewFade';
 import { Local } from '../panels/UnitText';
+import { useCanvasSettings } from '../device';
 
 /** Camera azimuth (about +Y, from +Z toward +X) and polar (from +Y) for each standard view. */
 export const VIEWS: Record<ViewName, { azimuth: number; polar: number; label: string }> = {
@@ -305,10 +306,11 @@ export function Viewport({ model, active = true }: { model: Model; active?: bool
   const sceneFrame = useRef<THREE.Group>(null);
   const bg = useMemo(() => getComputedStyle(document.documentElement).getPropertyValue('--viewport-bg').trim() || '#16191e', []);
   const onMiddle = useMiddleDoubleClick();
+  const gpu = useCanvasSettings();
   return (
     <div className="viewport" onMouseDown={onMiddle}>
       <Canvas
-        key={projection} dpr={[1, 2]} style={{ position: 'absolute', inset: 0 }} frameloop={active ? 'always' : 'never'}
+        key={`${projection}-${gpu.key}`} dpr={gpu.dpr} gl={gpu.gl} style={{ position: 'absolute', inset: 0 }} frameloop={active ? 'always' : 'never'}
         onPointerMissed={(e) => { if (e.type === 'click' && !measureMode) select(null); }}
       >
         <color attach="background" args={[bg]} />

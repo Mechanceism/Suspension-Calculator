@@ -28,6 +28,7 @@ import { COLORS, CustomDrawing } from './Scene';
 import { Joint, Seg, Polyline, Tri, Wheel, PatchMesh, Coilover, Arrow } from './primitives';
 import { tireColors, GRIP_STOPS, GRIP_OVER, LOAD_STOPS } from '../gripColors';
 import { GHOST_COLOR } from '../panels/Playback';
+import { useCanvasSettings } from '../device';
 
 /** Types with one axle under both wheels (solid axles, twist beam). */
 const AXLE_KINDS: string[] = ['beam4', 'beam3', 'beamWatts', 'beamLeaf', 'twistBeam'];
@@ -939,9 +940,10 @@ export function VehicleViewport({ model, memoryKey = 'vehicle', active = true, g
   // Force labels are written in N; show them in the display force unit.
   const disp = useDisplay();
   const forceText = (t: string) => disp.local(t);
+  const gpu = useCanvasSettings();
   return (
     <div className="viewport" onMouseDown={onMiddle}>
-      <Canvas key={projection} dpr={[1, 2]} style={{ position: 'absolute', inset: 0 }} frameloop={active ? 'always' : 'never'}
+      <Canvas key={`${projection}-${gpu.key}`} dpr={gpu.dpr} gl={gpu.gl} style={{ position: 'absolute', inset: 0 }} frameloop={active ? 'always' : 'never'}
         onPointerMissed={(e) => { const s = useApp.getState(); if (e.type === 'click' && !s.measureMode) s.select(null); }}>
         <color attach="background" args={[bg]} />
         {projection === 'orthographic'

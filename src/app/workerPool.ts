@@ -8,8 +8,31 @@
  * reject), which is how a Stop button cancels.
  */
 
-/** Workers to use: the cores the browser reports, one left for the page, at most 8; at least 1. */
-export const POOL_SIZE = Math.max(1, Math.min(8, ((typeof navigator !== 'undefined' && navigator.hardwareConcurrency) || 2) - 1));
+/** The threads the browser reports (logical processors; 2 when it doesn't say). */
+export const deviceThreads = () => Math.max(1, (typeof navigator !== 'undefined' && navigator.hardwareConcurrency) || 2);
+
+/**
+ * Round 14, P1: the Device menu's *Auto*: half the threads (about the physical cores), at least 8, at most the
+ * threads less one (one left for the page). Measured on a 12-core / 24-thread CPU (GOALS round 14): each run slows
+ * as more run at once (10.8 s alone, 19.8 s with 8, 26.7 s with 12, 50.7 s with 23), the runs per minute peak at
+ * about 12 workers and fall past 16 — they share the memory, not only the cores.
+ */
+export const autoWorkers = (threads = deviceThreads()) => Math.max(1, Math.min(threads - 1, Math.max(8, Math.round(threads / 2))));
+
+/** The workers for a Device setting (0 = Auto); at least 1, at most the threads. */
+export const workersFor = (asked: number, threads = deviceThreads()) => (asked > 0 ? Math.max(1, Math.min(threads, Math.round(asked))) : autoWorkers(threads));
+
+/** The Device setting saved in this browser (0 = Auto). */
+export function storedWorkers(): number {
+  try { const v = Number(globalThis.localStorage?.getItem('susp.workers') ?? 0); return Number.isFinite(v) && v > 0 ? Math.round(v) : 0; } catch { return 0; }
+}
+
+/**
+ * Workers to use (round 14: the Device menu; before, the threads less one, at most 8). A live binding: every pool
+ * started after a change uses the new number.
+ */
+export let POOL_SIZE = workersFor(storedWorkers());
+export function setPoolSize(n: number) { POOL_SIZE = Math.max(1, Math.round(n)); }
 
 /** What a pool worker holds while it evaluates tasks. */
 export type PoolContext =

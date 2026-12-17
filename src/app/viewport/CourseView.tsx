@@ -32,6 +32,7 @@ import { between, ease, lastCamera, placeFor, recallView, rememberView, sweepSte
 import { VIEWS } from './Viewport';
 import type { ViewName } from '../store';
 import { FadeRoot, fadeIn, isLeaving } from './viewFade';
+import { useCanvasSettings } from '../device';
 
 /**
  * Chase follows the car (any view round it: behind, Top, Front…); locked rides with a part of it (the frame or a wheel's
@@ -908,10 +909,11 @@ export function CourseViewport({ model, test, ghosts = [], active = true, mainLa
   // Perspective (default) or orthographic, this view's own setting; an orthographic camera stands this far back (clear of the course).
   const projection = tv.projection === 'orthographic' ? 'orthographic' : 'perspective';
   const reach = extent.span * 1.5 + 100000;
+  const gpu = useCanvasSettings();
   return (
     <div className="viewport">
       {/* A logarithmic depth buffer: the road, the ground and the car stay apart from 10 mm to kilometres away. */}
-      <Canvas key={projection} dpr={[1, 2]} style={{ position: 'absolute', inset: 0 }} gl={{ logarithmicDepthBuffer: true }} frameloop={active ? 'always' : 'never'}
+      <Canvas key={`${projection}-${gpu.key}`} dpr={gpu.dpr} style={{ position: 'absolute', inset: 0 }} gl={{ logarithmicDepthBuffer: true, ...gpu.gl }} frameloop={active ? 'always' : 'never'}
         // (A thin line's clicks — picking a part — within 6 px of it.)
         raycaster={{ params: { Mesh: {}, Line: { threshold: 1 }, LOD: {}, Points: { threshold: 1 }, Sprite: {}, Line2: { threshold: 6 } } as THREE.RaycasterParameters }}>
         <color attach="background" args={[bg]} />

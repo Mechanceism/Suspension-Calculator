@@ -760,7 +760,7 @@ tr.clickable:hover { background: var(--panel-2); }
 .snapshot-list .car-tools { display: flex; align-items: center; gap: 2px; flex: none; }
 .snapshot-list .car-order { display: flex; flex-direction: column; }
 .snapshot-list .car-order .icon-btn { padding: 0 4px; line-height: 12px; font-size: 11px; }
-.snapshot-list .vis-check { display: flex; align-items: center; gap: 1px; flex: none; cursor: pointer; font-size: 13px; }
+.snapshot-list .vis-check { flex: none; font-size: 13px; }
 .snapshot-list .vis-check.off { opacity: 0.45; }
 .snapshot-list .drag-handle { cursor: grab; color: var(--muted); padding: 0 2px; }
 .snapshot-list li.dragging { opacity: 0.5; }

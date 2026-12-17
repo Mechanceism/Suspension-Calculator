@@ -7,7 +7,7 @@
  * rate and path errors on top of the old road-frame ride model, with its own driver) is gone with that model.
  */
 import type { AssembledVehicle, VehicleProblem } from '../optimize/vehicle';
-import { CORNER_IDS, isFront, isLeft, shareLateral, type CornerId, type GripSummary, type TireCaps } from '../vehicle/vehicle';
+import { CORNER_IDS, isFront, isLeft, shareLateral, U_MAX, type CornerId, type GripSummary, type TireCaps } from '../vehicle/vehicle';
 import { wheelSteerAngle } from './steer';
 
 /** Road-wheel angle of each wheel vs rack travel (from the steering kinematics, at ride height). */
@@ -159,7 +159,7 @@ export function handlingGrip(g: GripSummary, fx: Record<CornerId, number>, fy: R
   for (const id of CORNER_IDS) {
     const c = g.corners[id];
     if (use[id] > 1) {
-      c.utilization = Math.max(c.utilization, use[id]);
+      c.utilization = Math.min(U_MAX, Math.max(c.utilization, use[id]));
       if (c.state === 'grip') c.state = 'sliding';
     }
   }

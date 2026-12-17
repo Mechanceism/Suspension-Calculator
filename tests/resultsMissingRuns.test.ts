@@ -26,7 +26,7 @@ const setup = async () => {
   const { TEST_PRESETS } = await import('../src/app/tests');
   const tests = TEST_PRESETS.slice(0, 2).map((t, i) => ({ ...t.make(), id: `t${i}` }));
   useApp.getState().applyDesign({ ...defaultDesign(), tests } as never, null, null);
-  useSnapshots.setState({ list: [], shown: [], currentOn: true, order: [] });
+  useSnapshots.setState({ list: [], shown: [], currentOn: true, currentListed: true, order: [] });
   const { useCompare } = await import('../src/app/compare');
   useCompare.setState({ runs: {}, ranWith: {} });
   ran.length = 0;

@@ -262,7 +262,7 @@ export interface CornerGrip {
   /** Peak lateral force toward the turn (camber thrust included) and peak longitudinal force, N. */
   capY: number;
   capX: number;
-  /** √((Fx/capX)² + (Fy/capY)²) (> 1 = more than the tire can do). */
+  /** √((Fx/capX)² + (Fy/capY)²) (> 1 = more than the tire can do), at most U_MAX. */
   utilization: number;
   /** Slip angle (deg, sign of the lateral force) and slip ratio the tire needs; NaN past its peak. */
   slipAngle: number;
@@ -1200,6 +1200,8 @@ export function capacities(input: VehicleInput, corners: Record<CornerId, Corner
   return out;
 }
 
+/** The most grip use a tire is given (1000 %): only a tire with next to no load is asked for more. */
+export const U_MAX = 10;
 /** Grip use, slip states and what limits the car (see docs/MATH.md § Grip and slip). */
 export function gripSummary(input: VehicleInput, r: VehicleResult, cap: Record<CornerId, TireCaps>, frontShare: number, latTotal: number): GripSummary {
   const latSign = Math.sign(latTotal);
@@ -1212,9 +1214,10 @@ export function gripSummary(input: VehicleInput, r: VehicleResult, cap: Record<C
     const Cy = Math.max(k.y, 1e-9), Cx = Math.max(k.x, 1e-9);
     const fx = c.longitudinalForce, fy = c.lateralForce;
     const need = Math.hypot(fx, fy);
-    const u = Math.hypot(fx / Cx, fy / Cy);
+    // At most U_MAX: past it the tire has next to no load (off the ground) and the share means nothing (Compare showed 2·10¹⁰ %).
+    const uFull = Math.hypot(fx / Cx, fy / Cy), u = Math.min(U_MAX, uFull);
     // Peak force along the force's direction, and the sliding share there.
-    const Cdir = need > 1e-9 && u > 0 ? need / u : Cy;
+    const Cdir = need > 1e-9 && uFull > 0 ? need / uFull : Cy;
     const slide = need > 1e-9 ? (Math.abs(fx) * k.slideX + Math.abs(fy) * k.slideY) / (Math.abs(fx) + Math.abs(fy)) : k.slideY;
     let state: SlipState = 'grip';
     if (c.brakeForce < 0 && Math.abs(fx) > Cx) state = byId[id]?.abs === false ? 'locked' : 'abs-limit';

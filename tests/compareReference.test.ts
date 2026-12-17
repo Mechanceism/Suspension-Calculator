@@ -16,7 +16,7 @@ const cells = (html: string) => [...html.matchAll(/<td class="num( delta)?">(.*?
 describe('Results: a reference car, the order adjustable (N4)', () => {
   beforeEach(() => {
     useApp.getState().applyDesign(defaultDesign(), 'Mine', null);
-    useSnapshots.setState({ list: [], shown: [], currentOn: true, order: [], ref: null, hidden: [] });
+    useSnapshots.setState({ list: [], shown: [], currentOn: true, currentListed: true, order: [], ref: null, hidden: [] });
   });
 
   // Round 15 (user): "I don't like that changing the reference changes the order. I still like the reference button";

@@ -22,7 +22,7 @@ const setup = async (id: string) => {
   const { useSnapshots, compareWithProfile, CURRENT, DEFAULT_CAR_ID } = await import('../src/app/snapshots');
   const test = { ...TEST_PRESETS[0]!.make(), id };
   useApp.getState().applyDesign({ ...defaultDesign(), tests: [test] } as never, null, null);
-  useSnapshots.setState({ list: [], shown: [], currentOn: true });
+  useSnapshots.setState({ list: [], shown: [], currentOn: true, currentListed: true });
   const other = compareWithProfile(DEFAULT_CAR_ID)!; // (runs on the current tests)
   return { test, other, CURRENT };
 };

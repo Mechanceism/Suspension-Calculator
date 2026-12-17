@@ -11,7 +11,7 @@ import { TEST_PRESETS } from '../src/app/tests';
 const preset = (label: string, id: string) => ({ ...TEST_PRESETS.find((x) => x.label.startsWith(label))!.make(), id });
 
 describe('compare with the base vehicle and car profiles (L4l)', () => {
-  beforeEach(() => { useSnapshots.setState({ list: [], shown: [], currentOn: true }); });
+  beforeEach(() => { useSnapshots.setState({ list: [], shown: [], currentOn: true, currentListed: true }); });
   const rowsFrom = () => compareTests(testSets(comparedCars(), useApp.getState().tests)).map((r) => r.from.length);
 
   it('the base vehicle is the design as opened: edits and saves since do not change it', () => {

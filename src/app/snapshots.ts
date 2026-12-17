@@ -40,8 +40,13 @@ interface SnapshotState {
   list: Snapshot[];
   /** The ones ticked to compare (ids; shown in the list's order). */
   shown: string[];
-  /** The current design ticked too (by default; untick it to look at others alone). */
+  /** The current design ticked (when listed). */
   currentOn: boolean;
+  /**
+   * Round 15, Q14: the current design in the list (its *Current design* button adds it, ✕ takes it off): not by
+   * default, so a few snapshots can be compared alone.
+   */
+  currentListed: boolean;
   /**
    * The list's order as the user set it (ids, the current design's CURRENT among them; round 12, N4; round 15: dragged
    * or ↑ ↓ in the list). A car's place in the list is its number (①②③) and its column. Cars not in it keep their own
@@ -56,7 +61,7 @@ interface SnapshotState {
   /** Round 15: the cars hidden in the 3D views (ids; still compared in the tables). */
   hidden: string[];
 }
-export const useSnapshots = create<SnapshotState>(() => ({ list: [], shown: [], currentOn: true, order: [], ref: null, hidden: [] }));
+export const useSnapshots = create<SnapshotState>(() => ({ list: [], shown: [], currentOn: true, currentListed: false, order: [], ref: null, hidden: [] }));
 
 /** The current design's id among the cars compared, and its color (it is drawn as itself; this marks it in the lists). */
 export const CURRENT = 'current';
@@ -194,13 +199,13 @@ export function snapshotLabel(sn: Snapshot | null): string {
   return sn.name || 'Snapshot';
 }
 
-/** Every car of the list in its order — the current design among them — ticked or not, numbered by its place. */
+/** Every car of the list in its order — the current design among them when listed — ticked or not, numbered by its place. */
 export interface ListedCar extends ComparedCar { ticked: boolean }
-type ListState = Pick<SnapshotState, 'list' | 'shown' | 'currentOn'> & { order?: string[]; ref?: string | null; hidden?: string[] };
+type ListState = Pick<SnapshotState, 'list' | 'shown' | 'currentOn'> & { currentListed?: boolean; order?: string[]; ref?: string | null; hidden?: string[] };
 export function listedCars(st: ListState = useSnapshots.getState()): ListedCar[] {
   const car = (id: string, label: string, color: string, snap: Snapshot | null, ticked: boolean): ListedCar =>
     ({ id, label, color, snap, num: 0, badge: '', tag: '', ref: false, hidden: (st.hidden ?? []).includes(id), ticked });
-  let cars = [car(CURRENT, 'Current', CURRENT_COLOR, null, st.currentOn), ...st.list.map((sn, i) => car(sn.id, snapshotLabel(sn), sn.color ?? CAR_COLORS[i % CAR_COLORS.length]!, sn, st.shown.includes(sn.id)))];
+  let cars = [...(st.currentListed ? [car(CURRENT, 'Current', CURRENT_COLOR, null, st.currentOn)] : []), ...st.list.map((sn, i) => car(sn.id, snapshotLabel(sn), sn.color ?? CAR_COLORS[i % CAR_COLORS.length]!, sn, st.shown.includes(sn.id)))];
   const order = st.order ?? [];
   if (order.length) {
     const at = (c: ListedCar, i: number) => { const k = order.indexOf(c.id); return k < 0 ? order.length + i : k; };
@@ -229,13 +234,14 @@ export const refFirst = <T extends ComparedCar>(cars: T[]): T[] => { const r = r
 /** The cars compared, following the ticks (a stable list while they don't change). */
 export function useComparedCars(): ComparedCar[] {
   const list = useSnapshots((st) => st.list), shown = useSnapshots((st) => st.shown), currentOn = useSnapshots((st) => st.currentOn);
+  const currentListed = useSnapshots((st) => st.currentListed);
   const order = useSnapshots((st) => st.order), ref = useSnapshots((st) => st.ref), hidden = useSnapshots((st) => st.hidden);
-  return useMemo(() => comparedCars({ list, shown, currentOn, order, ref, hidden }), [list, shown, currentOn, order, ref, hidden]);
+  return useMemo(() => comparedCars({ list, shown, currentOn, currentListed, order, ref, hidden }), [list, shown, currentOn, currentListed, order, ref, hidden]);
 }
-/** The whole list (the current design among them), following the store. */
+/** The whole list (the current design among them when listed), following the store. */
 export function useListedCars(): ListedCar[] {
   const st = useSnapshots();
-  return useMemo(() => listedCars(st), [st.list, st.shown, st.currentOn, st.order, st.ref, st.hidden]); // eslint-disable-line react-hooks/exhaustive-deps
+  return useMemo(() => listedCars(st), [st.list, st.shown, st.currentOn, st.currentListed, st.order, st.ref, st.hidden]); // eslint-disable-line react-hooks/exhaustive-deps
 }
 /** Round 15: move a car of the list to place `to` (0-based; its number then to + 1). */
 export function moveCarTo(id: string, to: number) {
@@ -281,7 +287,14 @@ export function renameSnapshot(id: string, name: string) {
   useSnapshots.setState((st) => ({ list: st.list.map((x) => (x.id === id ? { ...x, name: v, renamed: true } : x)) }));
 }
 
+/** Round 15, Q14: put the current design in the list, ticked (its own button; it isn't listed by default). */
+export function listCurrent() {
+  useSnapshots.setState({ currentListed: true, currentOn: true });
+}
+
+/** Take one off the list: a snapshot, or the current design (CURRENT: back with its button). */
 export function removeSnapshot(id: string) {
+  if (id === CURRENT) { useSnapshots.setState({ currentListed: false }); return; }
   useSnapshots.setState((st) => ({ list: st.list.filter((x) => x.id !== id), shown: st.shown.filter((x) => x !== id) }));
 }
 /** Tick (or untick) one of the list, or the current design (CURRENT), to compare. */

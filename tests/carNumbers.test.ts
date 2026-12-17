@@ -4,7 +4,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import * as THREE from 'three';
 import { useApp, defaultDesign } from '../src/app/store';
-import { useSnapshots, comparedCars, compareWithProfile, renameSnapshot, moveCar, carBadge, takenText, uniqueLabels, DEFAULT_CAR_ID, type Snapshot } from '../src/app/snapshots';
+import { useSnapshots, comparedCars, listedCars, compareWithProfile, renameSnapshot, removeSnapshot, listCurrent, setShown, moveCar, carBadge, takenText, uniqueLabels, CURRENT, DEFAULT_CAR_ID, type Snapshot } from '../src/app/snapshots';
 import { carBox, carsUnder, useCarFlags, setCarFlags } from '../src/app/viewport/CarTags';
 import type { VehicleModel } from '../src/app/useVehicle';
 
@@ -14,7 +14,7 @@ const at = (h: number, m: number, s = 0, day = 17) => new Date(2026, 11, day, h,
 describe('round 15, Q5: the cars numbered and their names told apart', () => {
   beforeEach(() => {
     useApp.getState().applyDesign(defaultDesign(), 'Mine', null);
-    useSnapshots.setState({ list: [], shown: [], currentOn: true, order: [] });
+    useSnapshots.setState({ list: [], shown: [], currentOn: true, currentListed: true, order: [] });
   });
 
   it('badges: circled numbers ① to ⑳, then (21)', () => {
@@ -53,6 +53,34 @@ describe('round 15, Q5: the cars numbered and their names told apart', () => {
     expect(comparedCars().map((c) => c.label)).toEqual(['Current', 'Stock car']);
     renameSnapshot(p.id, '   ');
     expect(useSnapshots.getState().list[0]!.name).toBe('Stock car');
+  });
+});
+
+// Round 15, Q14 (user: "don't automatically list the current design in the results list. Add the ability to delete
+// the current design from the list as well … if I want to test 3 snapshots only then the current design is currently
+// mandatory to be there even if I don't want it").
+describe('round 15, Q14: the current design listed only when added', () => {
+  beforeEach(() => { useSnapshots.setState({ list: [], shown: [], currentOn: true, currentListed: false, order: [], ref: null, hidden: [] }); });
+
+  it('not listed at first: three snapshots compared alone, numbered ① ② ③, the first the reference', () => {
+    const list = [snap('a', 'A', at(9, 0)), snap('b', 'B', at(10, 0)), snap('c', 'C', at(11, 0))];
+    useSnapshots.setState({ list, shown: ['a', 'b', 'c'] });
+    expect(listedCars().map((c) => c.id)).toEqual(['a', 'b', 'c']);
+    expect(comparedCars().map((c) => [c.tag, c.ref])).toEqual([['① A', true], ['② B', false], ['③ C', false]]);
+  });
+
+  it('Current design adds it ticked; ✕ takes it off (and back in, at its place in the order)', () => {
+    useSnapshots.setState({ list: [snap('a', 'A', at(9, 0))], shown: ['a'] });
+    listCurrent();
+    expect(comparedCars().map((c) => c.tag)).toEqual(['① Current', '② A']);
+    moveCar(CURRENT, 1);
+    expect(comparedCars().map((c) => c.tag)).toEqual(['① A', '② Current']);
+    removeSnapshot(CURRENT);
+    expect(listedCars().map((c) => c.tag)).toEqual(['① A']);
+    // Unticked before it was taken off: added again, it is ticked.
+    setShown(CURRENT, false);
+    listCurrent();
+    expect(comparedCars().map((c) => c.tag)).toEqual(['① A', '② Current']);
   });
 });
 

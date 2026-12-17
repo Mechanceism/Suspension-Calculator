@@ -18,7 +18,7 @@ import { useModel, type Model } from '../useModel';
 import { useVehicle, type VehicleModel } from '../useVehicle';
 import { cornerResultRows, vehicleResultRows, type ResultRow } from '../resultRows';
 import {
-  useSnapshots, takeSnapshot, importSnapshot, removeSnapshot, setShown, compareWithBase, compareWithProfile, snapshotOrigin, comparedCars, useComparedCars, carsKey, renameSnapshot,
+  useSnapshots, takeSnapshot, importSnapshot, removeSnapshot, listCurrent, setShown, compareWithBase, compareWithProfile, snapshotOrigin, comparedCars, useComparedCars, carsKey, renameSnapshot,
   CURRENT, CURRENT_COLOR, DEFAULT_CAR_ID, moveCar, moveCarTo, makeReference, setVisible, refOf, refFirst, useListedCars, type ComparedCar,
 } from '../snapshots';
 import { CAR_PROFILES } from '../carProfiles';
@@ -179,15 +179,15 @@ function CarList() {
               <span><Swatch color={c.color} /><CarBadge car={c} />{sn ? <SnapName id={sn.id} name={sn.name} label={c.label} /> : <b>Current design</b>}{c.ref && listed.filter((x) => x.ticked).length > 1 && <span className="ref-badge" title="The reference: every difference is car − it; drawn solid in the 3D views">ref</span>}<br /><span className="muted small-text">{origin}</span></span>
             </label>
             <span className="car-tools">
-              <label className={`vis-check${c.hidden ? ' off' : ''}`} title={c.ticked ? (c.hidden ? 'Hidden in the 3D views: tick to show it' : 'Shown in the 3D views: untick to hide it (it stays in the tables)') : 'Tick the car to compare it first'}>
-                <input type="checkbox" checked={!c.hidden} disabled={!c.ticked} onChange={(e) => setVisible(c.id, e.target.checked)} aria-label={`Show ${c.tag} in the 3D views`} />👁
-              </label>
+              {/* Q11 / Q12: the eye alone, a click shows or hides the car (faded = hidden). */}
+              <button className={`icon-btn vis-check${c.hidden ? ' off' : ''}`} disabled={!c.ticked} aria-pressed={!c.hidden} aria-label={`Show ${c.tag} in the 3D views`} onClick={() => setVisible(c.id, !!c.hidden)}
+                title={c.ticked ? (c.hidden ? 'Hidden in the 3D views: click to show it' : 'Shown in the 3D views: click to hide it (it stays in the tables)') : 'Tick the car to compare it first'}>👁</button>
               <span className="car-order">
                 <button className="icon-btn" disabled={i === 0} onClick={() => moveCar(c.id, -1)} title={`Move ${c.tag} up (it becomes ${i > 0 ? listed[i - 1]!.badge : ''})`}>↑</button>
                 <button className="icon-btn" disabled={i === listed.length - 1} onClick={() => moveCar(c.id, 1)} title={`Move ${c.tag} down`}>↓</button>
               </span>
               <span className="drag-handle" title="Drag to move it up or down the list" aria-hidden>⠿</span>
-              {sn && <button className="icon-btn" title={`Remove “${sn.name}” from the list${sn.source === 'taken' || sn.source === 'imported' ? ' (its file stays)' : ''}`} onClick={() => removeSnapshot(sn.id)}>✕</button>}
+              <button className="icon-btn" title={sn ? `Remove “${sn.name}” from the list${sn.source === 'taken' || sn.source === 'imported' ? ' (its file stays)' : ''}` : 'Take the current design off the list (Current design, above, brings it back); it stays as it is'} onClick={() => removeSnapshot(c.id)}>✕</button>
             </span>
           </li>
         );
@@ -198,7 +198,7 @@ function CarList() {
 
 /** Left: the cars and what to compare. */
 export function CompareSidebar() {
-  const list = useSnapshots((st) => st.list);
+  const list = useSnapshots((st) => st.list), currentListed = useSnapshots((st) => st.currentListed);
   const cars = useComparedCars();
   const mode = useCompareView((s) => s.mode);
   const input = useRef<HTMLInputElement>(null);
@@ -207,7 +207,7 @@ export function CompareSidebar() {
   return (
     <div className="compare-side">
       <Section title="Cars compared">
-        <p className="hint">Tick the cars to see: the current design and any others — a snapshot (model, tests and their last results, each its own file), the base vehicle (the car the project started from), the app's default car, or a car profile — as many as wanted, a column each, or one alone. The first (the reference, every difference is car − it; reorder in the Results headings) is drawn solid in the 3D views, the others see-through in their colors. The list lasts while the page is open.</p>
+        <p className="hint">Add the cars to compare — the current design, a snapshot (model, tests and their last results, each its own file), the base vehicle (the car the project started from), the app's default car, or a car profile — as many as wanted, a column each, or one alone; tick the ones to compare. A car's place in the list is its number (drag it or ↑ ↓); the reference (“ref” in a Results heading; every difference is car − it) is drawn solid in the 3D views, the others see-through in their colors, 👁 hides one. The list lasts while the page is open.</p>
         <div className="jm-row">
           <button className="wide-btn" onClick={() => takeSnapshot()} title="Save the current design (model, tests and their up-to-date results) as a file and add it here">Take snapshot</button>
           <button className="wide-btn" onClick={() => input.current?.click()} title="Any project file as a snapshot (the current design stays as it is)">Import…</button>
@@ -221,9 +221,13 @@ export function CompareSidebar() {
             {CAR_PROFILES.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
           </select>
         </div>
+        <div className="jm-row">
+          <button className="wide-btn" disabled={currentListed} onClick={() => listCurrent()}
+            title={currentListed ? 'The current design is in the list (✕ there takes it off)' : 'The design being edited, in the list beside the others (not there by default: compare snapshots alone)'}>Current design</button>
+        </div>
         <input ref={input} type="file" accept=".json,application/json" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) void importSnapshot(f); e.target.value = ''; }} />
         <CarList />
-        {!list.length && <p className="muted small-text">Nothing else to compare with yet (above: take a snapshot, import one, or add the base vehicle or a car profile).</p>}
+        {!list.length && !currentListed && <p className="muted small-text">Nothing to compare yet (above: take a snapshot, import one, or add the base vehicle, a car profile or the current design).</p>}
       </Section>
       <Section title="Show">
         <div className="jm-row" role="tablist">
@@ -370,7 +374,7 @@ export function CompareResults({ corner, vehicle }: { corner: Model; vehicle: Ve
   const mode = useCompareView((s) => s.mode);
   // F29 / N5: the setup's character of every car ticked, each in its color.
   if (mode === 'character') return <CharacterPanel cars={cars} />;
-  if (!cars.length) return <section className="panel compare-panel"><h2>Results</h2><p className="muted small-text">Nothing ticked: tick the current design or another car (left) to see its results.</p></section>;
+  if (!cars.length) return <section className="panel compare-panel"><h2>Results</h2><p className="muted small-text">Nothing ticked: add or tick a car (left) to see its results.</p></section>;
   return <EachCar cars={cars} on withCorner slow current={current}>{(models) => <CompareBody models={models} />}</EachCar>;
 }
 

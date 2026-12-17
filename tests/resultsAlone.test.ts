@@ -30,7 +30,7 @@ describe('Results without a snapshot', () => {
     const tests = TEST_PRESETS.slice(0, 2).map((t, i) => ({ ...t.make(), id: `t${i}` }));
     useApp.getState().applyDesign({ ...d, tests } as never, null, null);
     expect(currentResult('t0')).toBeNull(); // never run in the Tests tab
-    useSnapshots.setState({ list: [], shown: [], currentOn: true });
+    useSnapshots.setState({ list: [], shown: [], currentOn: true, currentListed: true });
     await runCompare(comparedCars());
     const c = useCompare.getState();
     expect(c.carsKey).toBe(CURRENT);
@@ -48,7 +48,7 @@ describe('Results without a snapshot', () => {
     const { useApp } = await import('../src/app/store');
     const { runCompare, useCompare, runKey } = await import('../src/app/compare');
     ran.length = 0;
-    useSnapshots.setState({ list: [], shown: [], currentOn: true });
+    useSnapshots.setState({ list: [], shown: [], currentOn: true, currentListed: true });
     const p1 = compareWithProfile(DEFAULT_CAR_ID)!, base = compareWithBase()!;
     setShown(CURRENT, false);
     const cars = comparedCars();

@@ -8,7 +8,7 @@ import type { RolloverStats } from '../core/vehicle/rollover';
 import type { DropResult, DropOutcome } from '../core/tests/drop';
 import { injuryDirection } from '../core/tests/injury';
 import { dampingRatio } from '../core/suspension/spring';
-import { CORNER_IDS } from '../core/vehicle/vehicle';
+import { CORNER_IDS, type VehicleResult } from '../core/vehicle/vehicle';
 import type { Model } from './useModel';
 import type { VehicleModel } from './useVehicle';
 
@@ -25,6 +25,8 @@ export interface ResultRow {
   of?: number;
 }
 const G = 9.80665;
+/** A tire under this load (N) is off the ground (as the tests' wheel-lift check). */
+const LIFTED = 25;
 const r = (group: string, label: string, value: number | undefined | null, digits: number, unit: string, hint?: string): ResultRow =>
   ({ group, label, value: value ?? undefined, digits, unit, ...(hint ? { hint } : {}) });
 
@@ -119,6 +121,21 @@ export function dropRows(B: string, drop: DropResult | null | 'pending'): Result
   ];
 }
 
+/** Vehicle results' grip rows: the most grip use of the tires on the ground, and which (if any) are off it. */
+export function gripRows(res: VehicleResult): ResultRow[] {
+  const g = res.grip;
+  if (!g) return [];
+  // A tire off the ground (a jump, a kerb in playback) has no grip to share out: its share would mean nothing.
+  const off = CORNER_IDS.filter((id) => res.corners[id].tireLoad < LIFTED);
+  const on = CORNER_IDS.filter((id) => !off.includes(id));
+  const label = 'Most grip use (any tire)';
+  return [
+    on.length ? r('Grip', label, 100 * Math.max(...on.map((id) => g.corners[id].utilization)), 0, '%', 'The worst share of its grip of a tire on the ground, in this state')
+      : { ...r('Grip', label, null, 0, '%'), text: 'all off the ground' },
+    ...(off.length ? [{ ...r('Grip', 'Off the ground', null, 0, '', `Under ${LIFTED} N of load`), text: off.join(', ') }] : []),
+  ];
+}
+
 /** The whole car's results (Vehicle results), the corners' loads, travels, inclinations and toes included. */
 /** `rollover`: the rollover stats (Vehicle results, worked out in a worker: 'pending' meanwhile); absent: no rollover rows. `drop`: the drop height (round 11, M4d), the same way. */
 export function vehicleResultRows(model: VehicleModel | null, rollover?: RolloverStats | null | 'pending', drop?: DropResult | null | 'pending'): ResultRow[] {
@@ -126,7 +143,7 @@ export function vehicleResultRows(model: VehicleModel | null, rollover?: Rollove
   if (!model || !res) return [];
   const t = model.transfer;
   const rows: ResultRow[] = [];
-  if (res.grip) rows.push(r('Grip', 'Most grip use (any tire)', res.grip.maxUtilization * 100, 0, '%', 'The worst tire’s share of its grip in this state'));
+  rows.push(...gripRows(res));
   if (res.aero) {
     const A = 'Aero', lift = res.aero.liftF + res.aero.liftR, has = Math.abs(lift) > 1e-6;
     rows.push(

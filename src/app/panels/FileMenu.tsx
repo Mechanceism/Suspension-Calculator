@@ -9,6 +9,7 @@ import { openStartChoice } from '../startChoice';
 import { CAR_PROFILES } from '../carProfiles';
 import { importAeroFile } from './AeroPanel';
 import { Local, Val } from './UnitText';
+import { DropImport } from './DropImport';
 import { takeSnapshot, importSnapshots, useSnapshots, usePendingAdopt, adoptSnapshot, adoptsModelOnly, type Snapshot } from '../snapshots';
 
 const when = (iso: string) => {
@@ -131,6 +132,7 @@ export function FileMenu() {
       <SaveAsDialog />
       <ImportPrompt />
       <AdoptPrompt />
+      <DropImport />
     </div>
   );
 }

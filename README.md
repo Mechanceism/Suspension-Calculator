@@ -84,7 +84,9 @@ A driver steers along the path and plans its braking and acceleration to the gri
 
 The **Optimize** menu at the top has two optimizers. **Corner** tunes one corner's geometry. **Whole car** tunes every corner together for the load cases and tests. Pick goals and weights, choose which points and settings are free and how far they may move, and press **▶ Optimize**. You see each goal before and after and how far each point moved. Then you can apply the result, undo it, or discard it.
 
-From the Tests page, *Optimize until it passes* and *Improve* work toward the tests themselves. They can also tune springs and dampers, size the brakes and choose tires.
+From the Tests page, *Optimize until it passes* and *Improve* work toward the tests themselves. They can also tune springs and dampers, size the brakes and choose tires. Choose **For: All enabled tests** to improve the car on every test at once; *This test* improves only the one shown, and the others may get slower. *Search moves* sets whether the search moves single points, whole assemblies (the upright, an arm's pivots, the tie rod, the damper), or both.
+
+The **Device** menu at the top sets how many of your computer's cores the tests use at once and how much memory (RAM) the app may keep. It is saved in your browser, not in the project.
 
 ![The Optimize menu with the whole-car optimizer's goals and settings](docs/images/optimize.webp)
 

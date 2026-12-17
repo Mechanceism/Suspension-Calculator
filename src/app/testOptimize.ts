@@ -88,7 +88,10 @@ interface LoopState {
   rates: RateSettings;
   /** Rate tuning progress. */
   rateProgress: RateProgress | null;
+  /** The scope of the run going on (or the last one). */
   scope: Scope;
+  /** Round 15, Q1: the user's For choice (null: none yet — all enabled tests when two or more are, else this test). Held until reload. */
+  scopePick: Scope | null;
   /** Maximum range widening (× the user's ranges; 0 = no limit). */
   maxWiden: number;
   /** Round 10, L4h: the smallest share of a round's move driven (the steps go 1, ½, ¼… down to it). */
@@ -143,7 +146,7 @@ const loadSearchMoves = (): SearchMoves => {
   try { const t = localStorage.getItem('susp.searchMoves') as SearchMoves | null; return t && SEARCH_MOVES_CHOICES.includes(t) ? t : 'both'; } catch { return 'both'; }
 };
 export const useLoop = create<LoopState>(() => ({
-  running: false, mode: null, scope: 'test', maxWiden: loadWiden(), minStep: loadMinStep(), driveTries: loadDriveTries(), searchMoves: loadSearchMoves(), widen: 1, round: 0, log: [], outcome: null, explanation: [], exploration: null, cancel: null,
+  running: false, mode: null, scope: 'test', scopePick: null, maxWiden: loadWiden(), minStep: loadMinStep(), driveTries: loadDriveTries(), searchMoves: loadSearchMoves(), widen: 1, round: 0, log: [], outcome: null, explanation: [], exploration: null, cancel: null,
   rates: loadRates(), rateProgress: null, trace: [], startedAt: 0, roundProgress: null, limitAsk: null, limitAskLater: false,
   sizeBrakes: (() => { try { return localStorage.getItem('susp.sizeBrakes') === '1'; } catch { return false; } })(), askDisc: [],
 }));
@@ -381,7 +384,7 @@ export async function tuneSpringsDampers(scope: Scope, active: TestDesign | null
   const { problem } = buildVehicleProblem(s);
   let last: RateProgress | null = null;
   let stopped = false;
-  if (!inLoop) useLoop.setState({ running: true, mode: 'rates', scope, log: [], outcome: null, explanation: [], exploration: null, rateProgress: null });
+  if (!inLoop) useLoop.setState({ running: true, mode: 'rates', scope, log: [scopeLine(scope, tests)], outcome: null, explanation: [], exploration: null, rateProgress: null });
   log(`Springs & dampers: tuning ${vars.length} rate(s) on ${tests.length} test(s) over time, ${settings.budget} tries…`);
   const job = runRatesJob(problem, rateTests, vars, settings.budget, mode, (info) => { last = info; useLoop.setState({ rateProgress: info }); });
   const stop = () => { stopped = true; job.stop(); };
@@ -495,6 +498,17 @@ function setupGoals(mode: 'pass' | 'improve') {
       ...(mode === 'improve' ? { testReserve: { ...o.goals.testReserve, on: true } } : {}),
     },
   }));
+}
+
+/** Round 15, Q1: the For scope shown and used — the user's pick, else all enabled tests when two or more are, else this test. */
+export function pickScope(pick: Scope | null, enabledCount: number): Scope {
+  return pick ?? (enabledCount >= 2 ? 'all' : 'test');
+}
+
+/** Round 15, Q1: the log's first line — which tests the run scores. */
+export function scopeLine(scope: Scope, tests: { name: string }[]): string {
+  if (scope === 'all') return `Scoring: all ${tests.length} enabled test${tests.length === 1 ? '' : 's'} (${tests.map((t) => t.name).join(', ')})`;
+  return `Scoring: this test only (${tests[0]?.name ?? '—'}) — For: All enabled tests scores every ticked test`;
 }
 
 /** The tests an optimize run covers. */
@@ -790,7 +804,7 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
   let stopped = false;
   let currentCancel: (() => void) | null = null;
   const isStopped = () => stopped;
-  useLoop.setState({ running: true, mode, scope, widen: 1, round: 0, log: [], outcome: null, explanation: [], exploration: null, trace: [], startedAt: performance.now(), roundProgress: null, cancel: () => { stopped = true; currentCancel?.(); useRun.getState().cancel?.(); answerLimitAsk(new Set()); } });
+  useLoop.setState({ running: true, mode, scope, widen: 1, round: 0, log: [scopeLine(scope, tests)], outcome: null, explanation: [], exploration: null, trace: [], startedAt: performance.now(), roundProgress: null, cancel: () => { stopped = true; currentCancel?.(); useRun.getState().cancel?.(); answerLimitAsk(new Set()); } });
   timeRefs.clear(); // times count against where this optimizing began
   // N1: at the end (stopped, done or failed), the best design found is the one left.
   let finishBest: (() => void) | null = null;
@@ -1159,7 +1173,7 @@ async function exploreRangesOnly(scope: Scope, active: TestDesign | null): Promi
   const k = max === 0 ? 1000 : Math.max(2, max);
   let stopped = false;
   let currentCancel: (() => void) | null = null;
-  useLoop.setState({ running: true, mode: 'explore', scope, widen: k, round: 1, log: [], outcome: null, explanation: [], exploration: null, cancel: () => { stopped = true; currentCancel?.(); } });
+  useLoop.setState({ running: true, mode: 'explore', scope, widen: k, round: 1, log: [scopeLine(scope, tests)], outcome: null, explanation: [], exploration: null, cancel: () => { stopped = true; currentCancel?.(); } });
   try {
     const s = useApp.getState();
     const built = buildVehicleProblem(s, { caseSource: scope === 'all' ? 'all' : tests[0]!.id, plans: lastPlans() });

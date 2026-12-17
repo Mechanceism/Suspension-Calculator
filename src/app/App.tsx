@@ -40,9 +40,13 @@ const Keep = memo(function Keep({ viewKey, state, children }: { viewKey: string;
 }, (a, b) => a.state === 'hidden' && b.state === 'hidden');
 
 /** The other cars compared, for a 3D view: see-through over the first, each in its color. */
-const ghostsOf = (ms: CarModels[]) => ms.slice(1).map((m) => ({ model: m.vehicle, color: m.car.color, id: m.car.id }));
+// (The reference first: drawn solid; round 15: a car hidden with its 👁 isn't drawn.)
+const ghostsOf = (ms: CarModels[]) => ms.slice(1).filter((m) => !m.car.hidden).map((m) => ({ model: m.vehicle, color: m.car.color, id: m.car.id }));
 /** Round 15, Q6: the cars drawn, for their number flags and the hover (two or more). */
-const tagsOf = (ms: CarModels[]) => (ms.length > 1 ? ms.map((m) => ({ id: m.car.id, badge: m.car.badge, name: m.car.label, color: m.car.color })) : undefined);
+const tagsOf = (ms: CarModels[]) => {
+  const shown = ms.filter((m) => !m.car.hidden);
+  return ms.length > 1 && shown.length ? shown.map((m) => ({ id: m.car.id, badge: m.car.badge, name: m.car.label, color: m.car.color, main: m === ms[0] })) : undefined;
+};
 
 type ViewKey = 'corner' | 'vehicle' | 'testsStatic' | 'testsDynamic';
 const VIEW_KEYS: ViewKey[] = ['corner', 'vehicle', 'testsStatic', 'testsDynamic'];
@@ -88,16 +92,16 @@ function ViewStack({ corner, vehicle, active, cars = [], course }: {
       {built.corner && <Keep viewKey="corner" state={st('corner')}><Viewport model={corner} active={active === 'corner'} /></Keep>}
       {built.vehicle && <Keep viewKey="vehicle" state={st('vehicle')}>
         <EachCarTo store={sVehicle} cars={cars} on={cars.length > 0 && drawn('vehicle')} current={current} />
-        <CarsFrom store={sVehicle}>{(ms) => <VehicleViewport model={ms[0]?.vehicle ?? vehicle} active={active === 'vehicle'} ghosts={ghostsOf(ms)} tags={tagsOf(ms)} editable={!inResults} />}</CarsFrom>
+        <CarsFrom store={sVehicle}>{(ms) => <VehicleViewport model={ms[0]?.vehicle ?? vehicle} active={active === 'vehicle'} ghosts={ghostsOf(ms)} tags={tagsOf(ms)} mainHidden={!!ms[0]?.car.hidden} editable={!inResults} />}</CarsFrom>
       </Keep>}
       {built.testsStatic && <Keep viewKey="testsStatic" state={st('testsStatic')}>
         <EachCarTo store={sStatic} cars={cars} on={cars.length > 0 && drawn('testsStatic')} current={current} />
-        <CarsFrom store={sStatic}>{(ms) => <VehicleViewport model={ms[0]?.vehicle ?? vehicle} memoryKey="testsStatic" active={active === 'testsStatic'} ghosts={ghostsOf(ms)} tags={tagsOf(ms)} editable={false} />}</CarsFrom>
+        <CarsFrom store={sStatic}>{(ms) => <VehicleViewport model={ms[0]?.vehicle ?? vehicle} memoryKey="testsStatic" active={active === 'testsStatic'} ghosts={ghostsOf(ms)} tags={tagsOf(ms)} mainHidden={!!ms[0]?.car.hidden} editable={false} />}</CarsFrom>
       </Keep>}
       {built.testsDynamic && <Keep viewKey="testsDynamic" state={st('testsDynamic')}>
         <EachCarTo store={sDynamic} cars={cars} on={cars.length > 0 && !!course && drawn('testsDynamic')} current={current} />
         <CarsFrom store={sDynamic}>{(ms) => (
-          <CourseViewport model={ms[0]?.vehicle ?? vehicle} test={test} active={active === 'testsDynamic'} {...(ms[0] ? { mainLabel: ms[0].car.tag } : {})} tags={tagsOf(ms)}
+          <CourseViewport model={ms[0]?.vehicle ?? vehicle} test={test} active={active === 'testsDynamic'} {...(ms[0] ? { mainLabel: ms[0].car.tag } : {})} tags={tagsOf(ms)} mainHidden={!!ms[0]?.car.hidden}
             ghosts={course?.ghosts.map((x) => ({ ...x, model: ms.find((m) => m.car.id === x.id)?.vehicle ?? null }))} />
         )}</CarsFrom>
       </Keep>}
@@ -126,7 +130,7 @@ import { switchWorkspace } from './viewport/SafeHtml';
 import { SettingsSearch } from './panels/SettingsSearch';
 import { VehicleSidebar as VehicleSidebarLive, VehicleResults as VehicleResultsLive, VehicleMotionBar } from './panels/VehiclePanels';
 import { CompareSidebar, CompareResults, EachCarTo, CarsFrom, useCarModelsStore, useCompareView, pickedRow, carFrames, type CarModels } from './panels/ComparePanels';
-import { useComparedCars, type ComparedCar } from './snapshots';
+import { useComparedCars, refFirst, type ComparedCar } from './snapshots';
 import { useCompare } from './compare';
 import { PlaybackBar } from './panels/Playback';
 import type { TestDesign } from './tests';
@@ -163,14 +167,16 @@ export function App() {
   const compareMode = useCompareView((s) => s.mode);
   const comparePicked = useCompareView((s) => s.picked);
   const compareRuns = useCompare((s) => s.runs);
-  const cars = useComparedCars();
+  // Round 15: the reference first (driven, drawn solid), whatever its place in the list.
+  const listCars = useComparedCars();
+  const cars = useMemo(() => refFirst(listCars), [listCars]);
   const compareTests = workspace === 'compare' && compareMode === 'tests';
   const activeView: ViewKey = workspace === 'tests' || compareTests ? (testMode === 'static' ? 'testsStatic' : 'testsDynamic') : workspace === 'compare' ? 'vehicle' : workspace;
   const course = useMemo(() => {
     if (!compareTests) return undefined;
     const row = pickedRow();
     // (The first car is driven by the playback; the others alongside, each by its own run.)
-    const ghosts = cars.slice(1).flatMap((c) => {
+    const ghosts = cars.slice(1).filter((c) => !c.hidden).flatMap((c) => {
       const frames = carFrames(row, c);
       const wheelbase = c.snap?.design.vehicle.wheelbase.value;
       return frames.length ? [{ id: c.id, frames, color: c.color, label: c.tag, ...(wheelbase ? { wheelbase } : {}) }] : [];

@@ -87,6 +87,28 @@ describe('Results: the cars played', () => {
     expect(usePlayback.getState().alongside).toBeNull();
   });
 
+  // Round 15 (user): the reference is chosen without moving the car; it is the car driven (drawn solid).
+  it('the reference is the car driven, wherever its column; choosing another keeps the playhead', async () => {
+    const { pickRow, compareRows } = await import('../src/app/panels/ComparePanels');
+    const { usePlayback } = await import('../src/app/panels/Playback');
+    const { makeReference, comparedCars, refFirst } = await import('../src/app/snapshots');
+    const { other, CURRENT } = await setup('t3');
+    const [row] = compareRows();
+    const a = frames(11, 1, 10), b = frames(13, 1, 8);
+    await setRuns(row!, { [CURRENT]: run(a), [other.id]: run(b) });
+    pickRow(row!);
+    usePlayback.setState({ t: 4 });
+    makeReference(other.id);
+    expect(comparedCars().map((c) => c.id)).toEqual([CURRENT, other.id]);
+    expect(refFirst(comparedCars()).map((c) => c.id)).toEqual([other.id, CURRENT]);
+    pickRow(compareRows()[0]!);
+    const p = usePlayback.getState();
+    expect(p.frames).toBe(b);
+    expect(p.alongside!.ghosts.map((g) => g.frames)).toEqual([a]);
+    expect(p.t).toBe(4);
+    makeReference(CURRENT);
+  });
+
   it('without the other car’s run there is nothing alongside', async () => {
     const { useCompare, runKey } = await import('../src/app/compare');
     const { pickRow, compareRows } = await import('../src/app/panels/ComparePanels');

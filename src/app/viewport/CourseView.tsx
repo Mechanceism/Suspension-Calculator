@@ -241,7 +241,7 @@ function CourseGround({ center, low, span, bg }: { center: THREE.Vector3; low: n
 }
 
 /** The car placed on the course at the playback time (its own model, posed by the playback). */
-function CarOnCourse({ model, poseNow, drawn, pickPart, frameRef }: { model: VehicleModel | null; poseNow: () => Pose | null; drawn: { current: Drawn | undefined }; pickPart?: ((key: string) => void) | undefined; frameRef?: (o: THREE.Object3D | null) => void }) {
+function CarOnCourse({ model, poseNow, drawn, pickPart, frameRef, hidden = false }: { model: VehicleModel | null; poseNow: () => Pose | null; drawn: { current: Drawn | undefined }; pickPart?: ((key: string) => void) | undefined; frameRef?: (o: THREE.Object3D | null) => void; hidden?: boolean }) {
   const group = useRef<THREE.Group>(null);
   // The heave of the body on screen, set when it is drawn (the placement on the road is matched to it each refresh).
   useLayoutEffect(() => { drawn.current = drawnOf(model); }, [model, drawn]);
@@ -255,7 +255,7 @@ function CarOnCourse({ model, poseNow, drawn, pickPart, frameRef }: { model: Veh
     <group ref={group}>
       {/* The car's own frame has the ground at groundY: lift it onto the road. */}
       <group position={[0, -model.groundY, 0]} ref={frameRef}>
-        <VehicleScene model={model} arrows={[]} ground={false} lockTags editable={false} pickPart={pickPart} />
+        <VehicleScene model={model} arrows={[]} ground={false} lockTags editable={false} pickPart={pickPart} hideCar={hidden} />
       </group>
     </group>
   );
@@ -699,10 +699,12 @@ function CourseCamera({ active, mode, follow, lockTo, focus, spread, followPose,
     maxDistance={size * 40} minDistance={size * 0.3} minZoom={vh / (size * 60)} maxZoom={vh / (size * 0.4)} />;
 }
 
-export function CourseViewport({ model, test, ghosts = [], active = true, mainLabel = 'Current', tags }: {
+export function CourseViewport({ model, test, ghosts = [], active = true, mainLabel = 'Current', tags, mainHidden = false }: {
   model: VehicleModel | null; test: TestDesign | null; ghosts?: { id?: string; frames: PlaybackFrame[]; color: string; label: string; wheelbase?: number; model?: VehicleModel | null }[]; active?: boolean;
   /** Round 15, Q6: every car drawn, this one first, for their number flags and the hover (with two or more). */
   tags?: CarTag[] | undefined;
+  /** Round 15: the driven car hidden (its 👁 in Results): the camera still follows it. */
+  mainHidden?: boolean;
   /** The car driven (Results, L5e: the first of the cars compared — the current design, or a snapshot when that's unticked). */
   mainLabel?: string;
 }) {
@@ -915,7 +917,7 @@ export function CourseViewport({ model, test, ghosts = [], active = true, mainLa
   const gpu = useCanvasSettings();
   const tagRefs = useCarTagRefs();
   const flagsOn = useCarFlags((s) => s.on);
-  const tagged = tags && ghosts.length > 0 && tags.length > 1 ? tags.map((c, i) => ({ ...c, box: carBox(i === 0 ? model : ghosts.find((g) => g.id === c.id)?.model) })) : [];
+  const tagged = tags ? tags.map((c) => ({ ...c, box: carBox(c.main ? model : ghosts.find((g) => g.id === c.id)?.model) })) : [];
   return (
     <div className="viewport">
       {/* A logarithmic depth buffer: the road, the ground and the car stay apart from 10 mm to kilometres away. */}
@@ -934,9 +936,9 @@ export function CourseViewport({ model, test, ghosts = [], active = true, mainLa
         {planned.edges.map((e, i) => e.length > 1 && <Line key={i} points={e} color="#c77dff" lineWidth={1} dashed dashSize={600} gapSize={400} />)}
         {planned.track.map((e, i) => e.length > 1 && <Line key={`t${i}`} points={e} color="#e6e9ef" lineWidth={1.5} />)}
         {driven.map((p, i) => <Line key={i} points={p.pts} color={SEV[p.sev] ?? '#ffffff'} lineWidth={2.5} />)}
-        <CarOnCourse model={model} poseNow={poseNow} drawn={drawnHeave} pickPart={pickPart} frameRef={carRef(tagRefs.objs, tags?.[0]?.id ?? 'main')} />
+        <CarOnCourse model={model} poseNow={poseNow} drawn={drawnHeave} pickPart={pickPart} frameRef={carRef(tagRefs.objs, tags?.find((t) => t.main)?.id ?? 'main')} hidden={mainHidden} />
         {/* Towing (round 11, M3f): the trailer from the run's world frames. */}
-        <TrailerOnCourse frames={frames} />
+        {!mainHidden && <TrailerOnCourse frames={frames} />}
         {ghosts.map((g) => <GhostCar key={`${g.label}|${g.color}`} frames={g.frames} model={g.model} color={g.color} points={points} segStart={segStart} {...(g.id ? { frameRef: carRef(tagRefs.objs, g.id) } : {})} />)}
         {ghosts.map((g) => <TrailerOnCourse key={`t|${g.label}|${g.color}`} frames={g.frames} color={g.color} />)}
         {/* The ground just below the course's lowest point (it can't cut through the road), potholes included. */}

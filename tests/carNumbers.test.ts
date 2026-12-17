@@ -64,7 +64,8 @@ const model = (dz = 0): VehicleModel => {
 
 describe('round 15, Q6: the cars tagged in the 3D views', () => {
   it("a car's box: its wheels' extent, from the ground to 1.2 radii above the wheel centers", () => {
-    expect(carBox(model())).toEqual({ min: [-720, 0, -1300], max: [720, 660, 1300] });
+    // (The flag over the wheels' middle, from their mean: a wheel's hop doesn't lift it.)
+    expect(carBox(model())).toEqual({ min: [-720, 0, -1300], max: [720, 660, 1300], flag: [0, 740, 0] });
     expect(carBox(null)).toBeNull();
   });
 

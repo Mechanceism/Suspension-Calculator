@@ -19,7 +19,7 @@ import { useVehicle, type VehicleModel } from '../useVehicle';
 import { cornerResultRows, vehicleResultRows, type ResultRow } from '../resultRows';
 import {
   useSnapshots, takeSnapshot, importSnapshot, removeSnapshot, setShown, compareWithBase, compareWithProfile, snapshotOrigin, comparedCars, useComparedCars, carsKey, renameSnapshot,
-  CURRENT, CURRENT_COLOR, DEFAULT_CAR_ID, moveCar, makeReference, type ComparedCar,
+  CURRENT, CURRENT_COLOR, DEFAULT_CAR_ID, moveCar, moveCarTo, makeReference, setVisible, refOf, refFirst, useListedCars, type ComparedCar,
 } from '../snapshots';
 import { CAR_PROFILES } from '../carProfiles';
 import { useCompare, runCompare, keptRun, designDifferences, compareTests, testSets, type CompareTest } from '../compare';
@@ -74,10 +74,10 @@ export function seekToSegment(row: CompareTest, seg: number): boolean {
 export const carFrames = (row: CompareTest | null, car: ComparedCar): PlaybackFrame[] => (row ? runOf(row, car)?.ride?.frames ?? [] : []);
 const sameAlongside = (a: PlaybackState['alongside'], b: PlaybackState['alongside']) => a === b || (!!a && !!b && a.frames === b.frames && a.end === b.end && a.ghosts.length === b.ghosts.length
   && a.ghosts.every((g, i) => g.frames === b.ghosts[i]!.frames && g.color === b.ghosts[i]!.color && g.label === b.ghosts[i]!.label));
-/** Show a row in the 3D views: the first car's run driven (the playback's frames), the others' played alongside. */
+/** Show a row in the 3D views: the reference car's run driven (the playback's frames), the others' played alongside. */
 export function pickRow(row: CompareTest) {
   useCompareView.setState({ picked: row.key });
-  const [main, ...rest] = comparedCars();
+  const [main, ...rest] = refFirst(comparedCars());
   const frames = main ? carFrames(row, main) : [];
   // The others' runs play alongside, each on its own clock: a slower one is played on to its finish.
   const ghosts = rest.flatMap((c) => { const f = carFrames(row, c); return f.length ? [{ frames: f, color: c.color, label: c.tag }] : []; });
@@ -89,8 +89,11 @@ export function pickRow(row: CompareTest) {
     return;
   }
   const s = useApp.getState();
-  usePlayback.setState({ testId: row.test.id, frames, t: 0, playing: false, alongside, error: null, computing: false, from: { geom: s.geom, corners: s.corners, test: row.test } });
-  if (frames[0]) useApp.setState(framePatch(frames[0]));
+  // The same test with another car driven (round 15: the reference changed): the playhead stays where it is.
+  const t = p.testId === row.test.id && frames.length ? Math.min(p.t, frames[frames.length - 1]!.t) : 0;
+  usePlayback.setState({ testId: row.test.id, frames, t, playing: false, alongside, error: null, computing: false, from: { geom: s.geom, corners: s.corners, test: row.test } });
+  const f = frames.length ? frameAt(frames, t) : undefined;
+  if (f) useApp.setState(framePatch(f));
 }
 function togglePin(key: string) {
   const pins = useCompareView.getState().pins;
@@ -150,12 +153,53 @@ function RunButtons({ cars }: { cars: ComparedCar[] }) {
   );
 }
 
+/**
+ * Round 15: the cars, in their order — a car's place is its number (①②③) and its column. Each: ticked to compare
+ * (tables and tests), 👁 shown in the 3D views (to tell which is which), ↑ ↓ or dragged to move it, ✕ to remove it.
+ */
+function CarList() {
+  const listed = useListedCars();
+  const [drag, setDrag] = useState<{ id: string; over: number | null } | null>(null);
+  const drop = (to: number) => { if (drag) moveCarTo(drag.id, to > listed.findIndex((c) => c.id === drag.id) ? to - 1 : to); setDrag(null); };
+  return (
+    <ul className="snapshot-list" onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDrag((d) => (d ? { ...d, over: null } : d)); }}>
+      {listed.map((c, i) => {
+        const sn = c.snap;
+        const origin = sn
+          ? `${snapshotOrigin(sn)} · ${sn.design.tests.length} test${sn.design.tests.length === 1 ? '' : 's'} · ${Object.keys(sn.results).length} result${Object.keys(sn.results).length === 1 ? '' : 's'}`
+          : 'the design being edited';
+        const over = drag && drag.id !== c.id && drag.over !== null ? (drag.over === i ? ' drop-before' : drag.over === i + 1 && i === listed.length - 1 ? ' drop-after' : '') : '';
+        return (
+          <li key={c.id} className={`${c.ticked ? 'on' : ''}${drag?.id === c.id ? ' dragging' : ''}${over}`} draggable
+            onDragStart={(e) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', c.id); setDrag({ id: c.id, over: null }); }}
+            onDragOver={(e) => { if (!drag) return; e.preventDefault(); const r = e.currentTarget.getBoundingClientRect(); const at = e.clientY > r.top + r.height / 2 ? i + 1 : i; setDrag((d) => (d && d.over !== at ? { ...d, over: at } : d)); }}
+            onDrop={(e) => { e.preventDefault(); drop(drag?.over ?? i); }} onDragEnd={() => setDrag(null)}>
+            <label title={sn ? `${sn.fileName || sn.name} — double-click the name to rename it; tick to compare it` : 'The design being edited; tick to compare it'}>
+              <input type="checkbox" checked={c.ticked} onChange={(e) => setShown(c.id, e.target.checked)} />
+              <span><Swatch color={c.color} /><CarBadge car={c} />{sn ? <SnapName id={sn.id} name={sn.name} label={c.label} /> : <b>Current design</b>}{c.ref && listed.filter((x) => x.ticked).length > 1 && <span className="ref-badge" title="The reference: every difference is car − it; drawn solid in the 3D views">ref</span>}<br /><span className="muted small-text">{origin}</span></span>
+            </label>
+            <span className="car-tools">
+              <label className={`vis-check${c.hidden ? ' off' : ''}`} title={c.ticked ? (c.hidden ? 'Hidden in the 3D views: tick to show it' : 'Shown in the 3D views: untick to hide it (it stays in the tables)') : 'Tick the car to compare it first'}>
+                <input type="checkbox" checked={!c.hidden} disabled={!c.ticked} onChange={(e) => setVisible(c.id, e.target.checked)} aria-label={`Show ${c.tag} in the 3D views`} />👁
+              </label>
+              <span className="car-order">
+                <button className="icon-btn" disabled={i === 0} onClick={() => moveCar(c.id, -1)} title={`Move ${c.tag} up (it becomes ${i > 0 ? listed[i - 1]!.badge : ''})`}>↑</button>
+                <button className="icon-btn" disabled={i === listed.length - 1} onClick={() => moveCar(c.id, 1)} title={`Move ${c.tag} down`}>↓</button>
+              </span>
+              <span className="drag-handle" title="Drag to move it up or down the list" aria-hidden>⠿</span>
+              {sn && <button className="icon-btn" title={`Remove “${sn.name}” from the list${sn.source === 'taken' || sn.source === 'imported' ? ' (its file stays)' : ''}`} onClick={() => removeSnapshot(sn.id)}>✕</button>}
+            </span>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+
 /** Left: the cars and what to compare. */
 export function CompareSidebar() {
-  const { list, shown, currentOn } = useSnapshots();
+  const list = useSnapshots((st) => st.list);
   const cars = useComparedCars();
-  // A ticked car's number badge (its column; with two or more ticked).
-  const numOf = (id: string) => { const c = cars.find((x) => x.id === id); return c && cars.length > 1 ? <CarBadge car={c} /> : null; };
   const mode = useCompareView((s) => s.mode);
   const input = useRef<HTMLInputElement>(null);
   const cmp = useCompare();
@@ -178,26 +222,7 @@ export function CompareSidebar() {
           </select>
         </div>
         <input ref={input} type="file" accept=".json,application/json" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) void importSnapshot(f); e.target.value = ''; }} />
-        <ul className="snapshot-list">
-          <li className={currentOn ? 'on' : ''}>
-            <label title="The design being edited">
-              <input type="checkbox" checked={currentOn} onChange={(e) => setShown(CURRENT, e.target.checked)} />
-              <span><Swatch color={CURRENT_COLOR} />{numOf(CURRENT)}<b>Current design</b><br /><span className="muted small-text">the design being edited</span></span>
-            </label>
-          </li>
-          {list.map((sn) => {
-            const on = shown.includes(sn.id);
-            return (
-              <li key={sn.id} className={on ? 'on' : ''}>
-                <label title={`${sn.fileName || sn.name} — double-click the name to rename it`}>
-                  <input type="checkbox" checked={on} onChange={(e) => setShown(sn.id, e.target.checked)} />
-                  <span><Swatch color={sn.color ?? GHOST_COLOR} />{numOf(sn.id)}<SnapName id={sn.id} name={sn.name} label={cars.find((c) => c.id === sn.id)?.label} /><br /><span className="muted small-text">{snapshotOrigin(sn)} · {sn.design.tests.length} test{sn.design.tests.length === 1 ? '' : 's'} · {Object.keys(sn.results).length} result{Object.keys(sn.results).length === 1 ? '' : 's'}</span></span>
-                </label>
-                <button className="icon-btn" title={`Remove “${sn.name}” from the list${sn.source === 'taken' || sn.source === 'imported' ? ' (its file stays)' : ''}`} onClick={() => removeSnapshot(sn.id)}>✕</button>
-              </li>
-            );
-          })}
-        </ul>
+        <CarList />
         {!list.length && <p className="muted small-text">Nothing else to compare with yet (above: take a snapshot, import one, or add the base vehicle or a car profile).</p>}
       </Section>
       <Section title="Show">
@@ -382,15 +407,16 @@ const CompareBody = memo(function CompareBody({ models }: { models: CarModels[] 
   const vehicleRows = multiRows('vehicle', models.map((m) => vehicleResultRows(m.vehicle)));
   // The design values that differ from the first car's (recomputed when a design changes).
   const diffs = useMemo(() => designDiffRows(cars), [cars, current, geom, links]); // eslint-disable-line react-hooks/exhaustive-deps
-  const main = models[0]!;
+  const main = models.find((m) => m.car.ref) ?? models[0]!;
+  const ref = main.car;
   return (
     <section className="panel compare-panel">
       <h2>Results</h2>
       <p className="small-text muted compare-who">
         {models.length > 1 && <b>Reference: </b>}
-        {models.map((m, i) => <Fragment key={m.car.id}>{i === 1 ? ' — compared: ' : i > 1 ? ' · ' : ''}<span title={m.car.snap ? snapshotOrigin(m.car.snap) : 'The design being edited'}><CarName car={m.car} name={m.car.snap ? `“${m.car.label}”` : 'Current design'} /></span></Fragment>)}
+        {refFirst(cars).map((c, i) => <Fragment key={c.id}>{i === 1 ? ' — compared: ' : i > 1 ? ' · ' : ''}<span title={c.snap ? snapshotOrigin(c.snap) : 'The design being edited'}><CarName car={c} name={c.snap ? `“${c.label}”` : 'Current design'} /></span></Fragment>)}
         {models.length === 1 && ' (nothing else ticked)'}
-        {models.length > 1 && <><br />Every difference is car − reference ({cars[0]!.tag}); ◀ ▶ in a column's heading move a car, “ref” makes it the reference.</>}
+        {models.length > 1 && <><br />Every difference is car − reference ({ref.tag}); “ref” in a column's heading makes that car the reference; the list (left) sets the order and the numbers.</>}
       </p>
       {mode === 'vehicles' ? (
         <>
@@ -401,7 +427,7 @@ const CompareBody = memo(function CompareBody({ models }: { models: CarModels[] 
             </Section>
           )}
           <MultiTable title="Vehicle results (the Vehicle view’s state)" rows={vehicleRows} cars={cars} />
-          {main.corner && <Plots model={main.corner} label={main.car.tag} others={models.slice(1).flatMap((m) => (m.corner ? [{ model: m.corner, color: m.car.color, label: m.car.tag }] : []))} />}
+          {main.corner && <Plots model={main.corner} label={main.car.tag} others={models.filter((m) => m !== main).flatMap((m) => (m.corner ? [{ model: m.corner, color: m.car.color, label: m.car.tag }] : []))} />}
         </>
       ) : (
         <>
@@ -413,41 +439,42 @@ const CompareBody = memo(function CompareBody({ models }: { models: CarModels[] 
   );
 });
 
-/** The design values in which any car differs from the first: each car's value (the first's where it is the same). */
+/** The design values in which any car differs from the reference: each car's value (the reference's where it is the same), by the cars' order. */
 export function designDiffRows(cars: ComparedCar[]): { path: string; vals: string[] }[] {
   if (cars.length < 2) return [];
   const designOf = (c: ComparedCar) => (c.snap ? c.snap.design : useApp.getState());
-  const first = designOf(cars[0]!);
-  const per = cars.slice(1).map((c) => new Map(designDifferences(first, designOf(c)).map((d) => [d.path, d])));
-  const paths = [...new Set(per.flatMap((m) => [...m.keys()]))];
+  const ref = refOf(cars)!;
+  const first = designOf(ref);
+  const per = cars.map((c) => (c === ref ? null : new Map(designDifferences(first, designOf(c)).map((d) => [d.path, d]))));
+  const paths = [...new Set(per.flatMap((m) => (m ? [...m.keys()] : [])))];
   return paths.map((path) => {
-    const a = per.map((m) => m.get(path)).find((d) => d)!.a;
-    return { path, vals: [a, ...per.map((m) => m.get(path)?.b ?? a)] };
+    const a = per.map((m) => m?.get(path)).find((d) => d)!.a;
+    return { path, vals: per.map((m) => (m ? m.get(path)?.b ?? a : a)) };
   });
 }
 
 /**
- * A car's column heading: its color mark and short name; the first (of several) marked the reference (round 12, N4),
- * and buttons to move the car left or right or make it the reference.
+ * A car's column heading: its color mark, number and short name; the reference (of several) marked (round 12, N4),
+ * the others with a button to make it the reference — it keeps its place (round 15: the order is the list's).
  */
-const CarHead = ({ car, i, cars }: { car: ComparedCar; i: number; cars: ComparedCar[] }) => {
-  const n = cars.length, ref = i === 0 && n > 1;
+const CarHead = ({ car, cars }: { car: ComparedCar; i?: number; cars: ComparedCar[] }) => {
+  const n = cars.length, ref = car.ref && n > 1, R = refOf(cars)!;
   return (
-    <th className={ref ? 'car-ref' : undefined} title={`${car.snap ? `“${car.snap.name}” (${snapshotOrigin(car.snap)})` : 'The design being edited'}${ref ? ' — the reference: every difference is car − it' : n > 1 ? ` — its differences are ${car.tag} − ${cars[0]!.tag}` : ''}`}>
+    <th className={ref ? 'car-ref' : undefined} title={`${car.snap ? `“${car.snap.name}” (${snapshotOrigin(car.snap)})` : 'The design being edited'}${ref ? ' — the reference: every difference is car − it' : n > 1 ? ` — its differences are ${car.tag} − ${R.tag}` : ''}`}>
       <CarName car={car} />
       {ref && <span className="ref-badge">ref</span>}
       {n > 1 && (
         <span className="car-move">
-          <button disabled={i === 0} onClick={() => moveCar(car.id, -1)} title={i === 1 ? `Move ${car.tag} left: it becomes the reference` : `Move ${car.tag} left`}>◀</button>
-          <button disabled={i === n - 1} onClick={() => moveCar(car.id, 1)} title={`Move ${car.tag} right`}>▶</button>
-          {!ref && <button onClick={() => makeReference(car.id)} title={`Make ${car.tag} the reference: every difference is then car − ${car.tag}`}>ref</button>}
+          {!ref && <button onClick={() => makeReference(car.id)} title={`Make ${car.tag} the reference: every difference is then car − ${car.tag}; it keeps its place`}>ref</button>}
         </span>
       )}
     </th>
   );
 };
-/** Who each difference is against: the reference (the first car), in words. */
-const vsRef = (cars: ComparedCar[]) => `vs ${cars[0]!.tag}`;
+/** Who each difference is against: the reference, in words. */
+const vsRef = (cars: ComparedCar[]) => `vs ${refOf(cars)!.tag}`;
+/** The reference's column, and (two cars) the other's. */
+const refCols = (cars: ComparedCar[]) => { const ri = Math.max(0, cars.findIndex((c) => c.ref)); return { ri, oi: ri === 0 ? 1 : 0 }; };
 
 /**
  * Rows of every car: pinned first, then by group; optionally only the ones that differ. Two cars: a Δ column (the
@@ -458,6 +485,8 @@ export function MultiTable({ title, rows, cars }: { title: string; rows: Multi[]
   const onlyDiff = useCompareView((s) => s.onlyDiff);
   const d = useDisplay();
   const single = cars.length < 2, two = cars.length === 2;
+  const { ri, oi } = refCols(cars);
+  const R = cars[ri];
   const pinned = rows.filter((p) => pins.includes(p.key));
   const rest = rows.filter((p) => !pins.includes(p.key) && (single || !onlyDiff || differs(p)));
   const groups = [...new Set(rest.map((p) => p.group))];
@@ -473,16 +502,16 @@ export function MultiTable({ title, rows, cars }: { title: string; rows: Multi[]
       <td><button className={`pin${pins.includes(p.key) ? ' on' : ''}`} onClick={() => togglePin(p.key)} title={pins.includes(p.key) ? 'Unpin' : 'Pin: listed first'}>{pins.includes(p.key) ? '★' : '☆'}</button></td>
       <td>{p.label}</td>
       {cars.map((c, i) => {
-        const dd = !two && i > 0 ? delta(p, p.vals[i], p.vals[0]) : '';
-        return <td key={c.id} className="num">{cell(p.vals[i], p.unit, p.digits)}{dd && <><br /><span className="delta small-text" title={`${c.tag} − ${cars[0]!.tag} (the reference)`}>{dd}</span></>}</td>;
+        const dd = !two && i !== ri ? delta(p, p.vals[i], p.vals[ri]) : '';
+        return <td key={c.id} className="num">{cell(p.vals[i], p.unit, p.digits)}{dd && <><br /><span className="delta small-text" title={`${c.tag} − ${R!.tag} (the reference)`}>{dd}</span></>}</td>;
       })}
-      {two && <td className="num delta">{delta(p, p.vals[1], p.vals[0])}</td>}
+      {two && <td className="num delta">{delta(p, p.vals[oi], p.vals[ri])}</td>}
       <td className="unit">{d.conv(p.unit).unit}</td>
     </tr>
   );
   const head = single
     ? <thead><tr><th /><th /><th>{cars[0] ? <CarName car={cars[0]} /> : 'Current'}</th><th /></tr></thead>
-    : <thead><tr><th /><th />{cars.map((c, i) => <CarHead key={c.id} car={c} i={i} cars={cars} />)}{two && <th title={`${cars[1]!.tag} − ${cars[0]!.tag} (the reference): negative = ${cars[1]!.tag} is lower`}>Δ {cars[1]!.tag} {vsRef(cars)}</th>}<th /></tr></thead>;
+    : <thead><tr><th /><th />{cars.map((c, i) => <CarHead key={c.id} car={c} i={i} cars={cars} />)}{two && <th title={`${cars[oi]!.tag} − ${R!.tag} (the reference): negative = ${cars[oi]!.tag} is lower`}>Δ {cars[oi]!.tag} {vsRef(cars)}</th>}<th /></tr></thead>;
   return (
     <Section title={title} extra={single ? undefined : <label className="small-text muted" title="Hide the rows that are the same for every car"><input type="checkbox" checked={onlyDiff} onChange={() => useCompareView.setState({ onlyDiff: !onlyDiff })} /> only differences</label>}>
       {pinned.length > 0 && (
@@ -512,7 +541,7 @@ function DiffTable({ diffs, cars }: { diffs: { path: string; vals: string[] }[];
       {diffs.length > 8 && <input className="value-input" placeholder="Filter (e.g. FL, UCA, spring)" value={filter} onChange={(e) => setFilter(e.target.value)} />}
       <table className="compare-table diffs">
         <thead><tr><th />{cars.map((c, i) => <CarHead key={c.id} car={c} i={i} cars={cars} />)}</tr></thead>
-        <tbody>{shown.slice(0, 300).map((x) => <tr key={x.path}><td className="small-text">{x.path}</td>{x.vals.map((v, i) => <td key={i} className={`num${i > 0 && v !== x.vals[0] ? ' delta' : ''}`}>{v}</td>)}</tr>)}</tbody>
+        <tbody>{shown.slice(0, 300).map((x) => <tr key={x.path}><td className="small-text">{x.path}</td>{x.vals.map((v, i) => <td key={i} className={`num${i !== refCols(cars).ri && v !== x.vals[refCols(cars).ri] ? ' delta' : ''}`}>{v}</td>)}</tr>)}</tbody>
       </table>
       {shown.length > 300 && <p className="muted small-text">…and {shown.length - 300} more (filter to narrow).</p>}
     </>
@@ -533,15 +562,18 @@ function TestScores({ cars }: { cars: ComparedCar[] }) {
   // The playhead: the segment being driven (of the picked test).
   const playSeg = usePlayback((s) => (s.frames.length ? frameAt(s.frames, s.t)?.segment : undefined));
   const rows = useMemo(() => compareTests(testSets(cars, tests)), [cars, tests]);
-  const key = carsKey(cars);
+  // (Again when the reference changes: it is the car driven.)
+  const key = `${carsKey(cars)}|ref:${refOf(cars)?.id ?? ''}`;
   const n = cars.length, two = n === 2;
+  const { ri, oi } = refCols(cars);
+  const R = cars[ri];
   const runs = rows.map((row) => cars.map((c) => runOf(row, c)));
   const have = runs.some((rs) => rs.some((r) => r));
   const missing = runs.some((rs) => rs.some((r) => !r));
   // When the runs are in, show the first test (or the one picked) in the 3D views — again when other cars are ticked.
   useEffect(() => { if (have && !cmp.running) { const row = pickedRow(); if (row) pickRow(row); } }, [have, cmp.running, cmp.runs, key]); // eslint-disable-line react-hooks/exhaustive-deps
   // Two cars, the second another design: its own results saved with it (its last run) in a column of its own; else in its cells' tip.
-  const lastRun = two && !!cars[1]!.snap;
+  const lastRun = two && !!cars[oi]!.snap;
   const savedOf = (row: CompareTest, c: ComparedCar) => (c.snap && row.tests[c.id] ? c.snap.results[row.tests[c.id]!.id] : undefined);
   const order = rows.map((row, i) => ({ row, rs: runs[i]! })).sort((x, y) => Number(pins.includes(`test|${y.row.name}`)) - Number(pins.includes(`test|${x.row.name}`)));
   // A run that went off course / spun didn't finish: no time (round 4, F25).
@@ -568,14 +600,14 @@ function TestScores({ cars }: { cars: ComparedCar[] }) {
           <thead><tr>
             <th /><th>Test</th>
             {n > 1 ? cars.map((c, i) => <CarHead key={c.id} car={c} i={i} cars={cars} />) : <th>Result</th>}
-            {two && <th title={`${cars[1]!.tag} − ${cars[0]!.tag} (the reference): negative = ${cars[1]!.tag} is quicker`}>Δ time {vsRef(cars)}</th>}
-            {lastRun && <th title={`${cars[1]!.tag}'s own results, saved with it (its last run)`}>Last run</th>}
+            {two && <th title={`${cars[oi]!.tag} − ${R!.tag} (the reference): negative = ${cars[oi]!.tag} is quicker`}>Δ time {vsRef(cars)}</th>}
+            {lastRun && <th title={`${cars[oi]!.tag}'s own results, saved with it (its last run)`}>Last run</th>}
           </tr></thead>
           <tbody>
             {order.map(({ row, rs }) => {
-              const first = rs[0];
+              const first = rs[ri];
               const k = `test|${row.name}`;
-              const rowDiffers = rs.some((r, i) => i > 0 && r && first && (r.severity !== first.severity || Math.abs((r.time ?? 0) - (first.time ?? 0)) > 0.005));
+              const rowDiffers = rs.some((r, i) => i !== ri && r && first && (r.severity !== first.severity || Math.abs((r.time ?? 0) - (first.time ?? 0)) > 0.005));
               const isOpen = open === row.key || (open === null && picked === row.key);
               const segsShown = isOpen && rs.some((r) => r);
               return (
@@ -583,19 +615,19 @@ function TestScores({ cars }: { cars: ComparedCar[] }) {
                   <tr className={`test-row${rowDiffers ? ' differs' : ''}${picked === row.key ? ' picked' : ''}${segsShown ? ' open' : ''}`}>
                     <td><button className={`pin${pins.includes(k) ? ' on' : ''}`} onClick={() => togglePin(k)} title="Pin: listed first">{pins.includes(k) ? '★' : '☆'}</button></td>
                     <td><button className="link-btn" onClick={() => { setOpen(open === row.key ? null : row.key); pickRow(row); }}
-                      title={`${n > 1 ? (row.from.length === n ? `A track ${two ? 'both' : 'all the'} designs have` : `${row.from.map(label).join(', ')}’s test`) + ' — ' : ''}click for its segments; it is shown and played in the 3D views${n > 1 ? ` (${cars[0]!.tag} driven, the others see-through, each on its own run)` : ''}`}><span className="test-caret" aria-hidden>{isOpen ? '▾' : '▸'}</span>{row.name}</button>
+                      title={`${n > 1 ? (row.from.length === n ? `A track ${two ? 'both' : 'all the'} designs have` : `${row.from.map(label).join(', ')}’s test`) + ' — ' : ''}click for its segments; it is shown and played in the 3D views${n > 1 ? ` (${R!.tag} driven, the others see-through, each on its own run)` : ''}`}><span className="test-caret" aria-hidden>{isOpen ? '▾' : '▸'}</span>{row.name}</button>
                       {n > 1 && <> <span className="muted small-text">{fromText(row)}</span></>}</td>
                     {cars.map((c, i) => {
                       const saved = lastRun ? undefined : savedOf(row, c);
-                      const d = !two && i > 0 ? dt(timeOf(rs[i]), timeOf(first)) : '';
+                      const d = !two && i !== ri ? dt(timeOf(rs[i]), timeOf(first)) : '';
                       return (
                         <td key={c.id} className="num" title={saved ? `Its last run (saved with it): ${scoreText(saved)}` : undefined}>
-                          {score(rs[i])}{d && <><br /><span className="delta small-text" title={`${c.tag} − ${cars[0]!.tag} (the reference): negative = quicker`}>{d}</span></>}
+                          {score(rs[i])}{d && <><br /><span className="delta small-text" title={`${c.tag} − ${R!.tag} (the reference): negative = quicker`}>{d}</span></>}
                         </td>
                       );
                     })}
-                    {two && <td className="num delta">{dt(timeOf(rs[1]), timeOf(first))}</td>}
-                    {lastRun && <td className="num">{score(savedOf(row, cars[1]!))}</td>}
+                    {two && <td className="num delta">{dt(timeOf(rs[oi]), timeOf(first))}</td>}
+                    {lastRun && <td className="num">{score(savedOf(row, cars[oi]!))}</td>}
                   </tr>
                   {segsShown && (
                     <tr key={`${row.key}-segs`} className="segs"><td /><td colSpan={cols}>
@@ -605,11 +637,11 @@ function TestScores({ cars }: { cars: ComparedCar[] }) {
                           {row.test.segments.map((sg, i) => {
                             const ss = rs.map((r) => r?.segments[i]);
                             const cellOf = (s?: TestRun['segments'][number]) => (s ? <span className={`sev-text-${s.severity}`} title={s.findings.filter((f) => f.severity !== 'pass').map((f) => f.text).join('\n')}>{SEV_ICON[s.severity]}{typeof s.time === 'number' ? ` ${s.time.toFixed(2)} s` : ''} · {Math.round(s.maxUtilization * 100)} %</span> : '—');
-                            const segDiffers = ss.some((s, j) => j > 0 && s && ss[0] && s.severity !== ss[0].severity);
+                            const segDiffers = ss.some((s, j) => j !== ri && s && ss[ri] && s.severity !== ss[ri].severity);
                             // Round 15, Q3: a click puts the playhead at the reference car's start of the segment.
                             return (
                               <tr key={sg.id} className={`seg-row${segDiffers ? ' differs' : ''}${picked === row.key && playSeg === i ? ' playing' : ''}`}
-                                onClick={() => seekToSegment(row, i)} title={rs[0] ? `Click: go to where ${n > 1 ? `${cars[0]!.tag} starts` : 'it starts'} this segment in the 3D views${n > 1 ? ' (the others on their own runs: a quicker car is ahead)' : ''}` : `${cars[0]!.tag} has no run of this test to go to`}>
+                                onClick={() => seekToSegment(row, i)} title={rs[ri] ? `Click: go to where ${n > 1 ? `${R!.tag} starts` : 'it starts'} this segment in the 3D views${n > 1 ? ' (the others on their own runs: a quicker car is ahead)' : ''}` : `${R!.tag} has no run of this test to go to`}>
                                 <td className="small-text">{sg.name}</td>{ss.map((s, j) => <td key={cars[j]!.id} className="num">{cellOf(s)}</td>)}
                               </tr>
                             );
@@ -630,15 +662,15 @@ function TestScores({ cars }: { cars: ComparedCar[] }) {
                 </td>
                 {cars.map((c, i) => {
                   const t = total.cars[i]!;
-                  const d = !two && i > 0 ? dt(t.sum, total.cars[0]!.sum) : '';
+                  const d = !two && i !== ri ? dt(t.sum, total.cars[ri]!.sum) : '';
                   return (
                     <td key={c.id} className="num" title={t.why.length ? `No total: ${t.why.join('; ')}` : undefined}>
                       {t.sum !== undefined ? <b>{t.sum.toFixed(2)} s</b> : <span className="muted">—</span>}
-                      {d && <><br /><span className="delta small-text" title={`${c.tag} − ${cars[0]!.tag} (the reference): negative = quicker`}>{d}</span></>}
+                      {d && <><br /><span className="delta small-text" title={`${c.tag} − ${R!.tag} (the reference): negative = quicker`}>{d}</span></>}
                     </td>
                   );
                 })}
-                {two && <td className="num delta" title={total.cars.some((t) => t.sum === undefined) ? 'A car has no total (hover its —)' : undefined}>{dt(total.cars[1]!.sum, total.cars[0]!.sum)}</td>}
+                {two && <td className="num delta" title={total.cars.some((t) => t.sum === undefined) ? 'A car has no total (hover its —)' : undefined}>{dt(total.cars[oi]!.sum, total.cars[ri]!.sum)}</td>}
                 {lastRun && <td />}
               </tr>
             )}

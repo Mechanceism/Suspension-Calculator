@@ -8,16 +8,16 @@
  * (`carBox`): the wheels' extent, up to a little above the tire tops.
  */
 import { useEffect, useMemo, useRef, type RefObject } from 'react';
-import { useFrame, useThree } from '@react-three/fiber';
+import { useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { create } from 'zustand';
 import { CORNER_IDS } from '../../core/vehicle/vehicle';
 import type { VehicleModel } from '../useVehicle';
 
-/** A car as the views tag it. */
-export interface CarTag { id: string; badge: string; name: string; color: string }
-/** Its box in its own (vehicle) frame, mm. */
-export interface CarBox { min: [number, number, number]; max: [number, number, number] }
+/** A car as the views tag it; `main` the one drawn solid (the reference). */
+export interface CarTag { id: string; badge: string; name: string; color: string; main?: boolean }
+/** Its box in its own (vehicle) frame, mm; `flag` where its flag stands (over the middle of its wheels). */
+export interface CarBox { min: [number, number, number]; max: [number, number, number]; flag: [number, number, number] }
 
 const loadFlags = (): boolean => { try { return localStorage.getItem('susp.carFlags') !== '0'; } catch { return true; } };
 /** View menu → *Car numbers*: the flags over the cars (on by default; remembered). */
@@ -35,6 +35,14 @@ export function carBox(model: VehicleModel | null | undefined): CarBox | null {
   const r = model?.result;
   if (!r) return null;
   const min: [number, number, number] = [Infinity, Infinity, Infinity], max: [number, number, number] = [-Infinity, -Infinity, -Infinity];
+  // The flag over the wheels' middle at 1.2 mean tire radii above their mean center: averaged, so one wheel's hop
+  // over a bump doesn't lift it (the highest wheel did: the flags bounced).
+  const flag: [number, number, number] = [0, 0, 0];
+  for (const id of CORNER_IDS) {
+    const c = r.corners[id];
+    const rad = Math.max(1, c.wheelCenter.y - c.contact.y);
+    flag[0] += c.wheelCenter.x / 4; flag[1] += (c.wheelCenter.y + rad * 1.2) / 4 + 20; flag[2] += c.wheelCenter.z / 4;
+  }
   for (const id of CORNER_IDS) {
     const c = r.corners[id];
     const rad = Math.max(1, c.wheelCenter.y - c.contact.y);
@@ -43,7 +51,7 @@ export function carBox(model: VehicleModel | null | undefined): CarBox | null {
     min[1] = Math.min(min[1], c.contact.y); max[1] = Math.max(max[1], c.wheelCenter.y + rad * 1.2);
     min[2] = Math.min(min[2], c.wheelCenter.z - rad); max[2] = Math.max(max[2], c.wheelCenter.z + rad);
   }
-  return { min, max };
+  return { min, max, flag };
 }
 
 /** The cars' groups (each one's frame its vehicle frame), by car id. */
@@ -78,32 +86,42 @@ export function carsUnder(ray: THREE.Ray, cars: (CarTag & { box: CarBox | null }
 /**
  * Inside the Canvas: moves each flag over its car every frame, and answers the pointer's hover with the cars under it
  * (the nearest first; in the Vehicle view the cars stand in one place, so all of them). `spread` (the Vehicle view)
- * sets the flags side by side, as the cars there are drawn over each other.
+ * sets the flags side by side, as the cars there are drawn over each other. The flags are placed once the frame is
+ * drawn (the scene's onAfterRender): by then every car and the camera are where they are on screen. Placed in a
+ * useFrame they could be a frame behind the car (whichever moved after them), and on the course they jumped about.
  */
 export function CarTagsSync({ cars, objs, layer, tip, flags, spread = false }: {
   cars: (CarTag & { box: CarBox | null })[]; objs: CarObjects; layer: RefObject<HTMLDivElement | null>; tip: RefObject<HTMLDivElement | null>; flags: boolean; spread?: boolean;
 }) {
-  const { camera, gl } = useThree();
+  const { camera, gl, scene, get } = useThree();
   const v = useMemo(() => new THREE.Vector3(), []);
-  const size = useThree((s) => s.size);
-  useFrame(() => {
-    const el = layer.current;
-    if (!el) return;
-    cars.forEach((c, i) => {
-      const node = el.children[i] as HTMLElement | undefined;
-      if (!node) return;
-      const o = objs.current.get(c.id);
-      if (!flags || !o || !c.box) { node.style.display = 'none'; return; }
-      v.set((c.box.min[0] + c.box.max[0]) / 2, c.box.max[1] + 80, (c.box.min[2] + c.box.max[2]) / 2).applyMatrix4(o.matrixWorld).project(camera);
-      const visible = v.z > -1 && v.z < 1;
-      node.style.display = visible ? '' : 'none';
-      const dx = spread ? (i - (cars.length - 1) / 2) * 34 : 0;
-      node.style.transform = `translate(${((v.x + 1) / 2) * size.width + dx}px, ${((1 - v.y) / 2) * size.height}px) translate(-50%, -100%)`;
-    });
-  });
-  // The hover: the cars under the pointer, by its own test (the see-through cars take no pointer events).
   const latest = useRef(cars);
   latest.current = cars;
+  const flagsOn = useRef(flags);
+  flagsOn.current = flags;
+  useEffect(() => {
+    const before = scene.onAfterRender;
+    scene.onAfterRender = function (this: THREE.Scene, ...args: Parameters<THREE.Scene['onAfterRender']>) {
+      before.apply(this, args);
+      const cam = args[2];
+      const el = layer.current;
+      if (!el) return;
+      const size = get().size, list = latest.current;
+      list.forEach((c, i) => {
+        const node = el.children[i] as HTMLElement | undefined;
+        if (!node) return;
+        const o = objs.current.get(c.id);
+        if (!flagsOn.current || !o || !c.box) { node.style.display = 'none'; return; }
+        v.set(...c.box.flag).applyMatrix4(o.matrixWorld).project(cam);
+        const visible = v.z > -1 && v.z < 1;
+        node.style.display = visible ? '' : 'none';
+        const dx = spread ? (i - (list.length - 1) / 2) * 34 : 0;
+        node.style.transform = `translate(${((v.x + 1) / 2) * size.width + dx}px, ${((1 - v.y) / 2) * size.height}px) translate(-50%, -100%)`;
+      });
+    };
+    return () => { scene.onAfterRender = before; };
+  }, [scene, get, layer, objs, v, spread]);
+  // The hover: the cars under the pointer, by its own test (the see-through cars take no pointer events).
   useEffect(() => {
     const canvas = gl.domElement;
     const ray = new THREE.Raycaster();

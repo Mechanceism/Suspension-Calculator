@@ -756,6 +756,16 @@ tr.clickable:hover { background: var(--panel-2); }
 .snapshot-list li { display: flex; align-items: flex-start; gap: 6px; padding: 4px 6px; border: 1px solid var(--border); border-radius: 5px; }
 .snapshot-list li.on { border-color: var(--accent); }
 .snapshot-list label { display: flex; gap: 6px; flex: 1; cursor: pointer; }
+/* Round 15: the list's order (↑ ↓, dragged), each car's 👁 in the 3D views, and where a dragged car will go. */
+.snapshot-list .car-tools { display: flex; align-items: center; gap: 2px; flex: none; }
+.snapshot-list .car-order { display: flex; flex-direction: column; }
+.snapshot-list .car-order .icon-btn { padding: 0 4px; line-height: 12px; font-size: 11px; }
+.snapshot-list .vis-check { display: flex; align-items: center; gap: 1px; flex: none; cursor: pointer; font-size: 13px; }
+.snapshot-list .vis-check.off { opacity: 0.45; }
+.snapshot-list .drag-handle { cursor: grab; color: var(--muted); padding: 0 2px; }
+.snapshot-list li.dragging { opacity: 0.5; }
+.snapshot-list li.drop-before { box-shadow: 0 -2px 0 var(--accent); }
+.snapshot-list li.drop-after { box-shadow: 0 2px 0 var(--accent); }
 /* Round 15, Q2: Results → Tests: each test a shaded, bold band with a gap above it; its segments indented beneath it
    on a faint left rule, a click going to the segment (Q3); the Total row last (Q4). */
 .compare-table tr.test-row > td { background: var(--panel-2); font-weight: 600; }

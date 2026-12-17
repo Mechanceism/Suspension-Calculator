@@ -333,8 +333,10 @@ function useTireTints(model: VehicleModel, allowed: boolean) {
 }
 
 /** The car (and its forces, markers). `ground`: its own ground grid (off when it sits on a course). */
-export function VehicleScene({ model, arrows, ground = true, gripColors: gripAllowed = true, lockTags = false, editable = true, pickPart }: {
+export function VehicleScene({ model, arrows, ground = true, gripColors: gripAllowed = true, lockTags = false, editable = true, pickPart, hideCar = false }: {
   model: VehicleModel; arrows: ForceArrow[]; ground?: boolean;
+  /** Round 15: the car hidden (its 👁 in Results), its ground and lights kept. */
+  hideCar?: boolean;
   /** Name the chassis and the hubs (`lock:frame`, `lock:hub:FL`…) for the dynamic view's Locked camera: the main car only. */
   lockTags?: boolean;
   /** Joints can be selected and moved (the Vehicle tab); off in Tests and Results, which only show the car (measuring still works). */
@@ -369,6 +371,7 @@ export function VehicleScene({ model, arrows, ground = true, gripColors: gripAll
         />
       )}
       {vis.ground && ground && <FrontArrow model={model} />}
+      {!hideCar && <>
       {/* Chassis (everything sprung) moves with the solved pose. */}
       <group ref={frame} position={[0, pose.heave, 0]} rotation={euler} {...(lockTags ? { name: 'lock:frame' } : {})}>
         {vis.chassis && <PartGroup name={lockTags ? 'frame' : undefined} pick={pickPart}><Frame model={model} /></PartGroup>}
@@ -400,6 +403,7 @@ export function VehicleScene({ model, arrows, ground = true, gripColors: gripAll
           <Seg a={vec3(rcF.x, rcF.y, 250)} b={vec3(rcR.x, rcR.y, -model.wheelbase - 250)} color={COLORS.rc} width={1.5} dashed />
         </>
       )}
+      </>}
     </group>
   );
 }
@@ -928,7 +932,7 @@ export function GhostScene({ model, color = GHOST_COLOR }: { model: VehicleModel
  * `ghosts` (Compare): other designs' cars, drawn see-through over this one, each in its own color. `tags` (round 15,
  * Q6): every car drawn, this one first, for their number flags and the hover (with two or more).
  */
-export function VehicleViewport({ model, memoryKey = 'vehicle', active = true, ghosts = [], editable = true, tags }: { model: VehicleModel | null; memoryKey?: string; active?: boolean; ghosts?: { model: VehicleModel | null; color: string; id: string }[]; editable?: boolean; tags?: CarTag[] | undefined }) {
+export function VehicleViewport({ model, memoryKey = 'vehicle', active = true, ghosts = [], editable = true, tags, mainHidden = false }: { model: VehicleModel | null; memoryKey?: string; active?: boolean; ghosts?: { model: VehicleModel | null; color: string; id: string }[]; editable?: boolean; tags?: CarTag[] | undefined; mainHidden?: boolean }) {
   const projection = useApp((s) => s.projection);
   const bg = useMemo(() => getComputedStyle(document.documentElement).getPropertyValue('--viewport-bg').trim() || '#16191e', []);
   const target = vehicleTarget(model);
@@ -947,7 +951,7 @@ export function VehicleViewport({ model, memoryKey = 'vehicle', active = true, g
   const gpu = useCanvasSettings();
   const tagRefs = useCarTagRefs();
   const flagsOn = useCarFlags((s) => s.on);
-  const tagged = tags && tags.length > 1 ? tags.map((c, i) => ({ ...c, box: carBox(i === 0 ? model : ghosts.find((g) => g.id === c.id)?.model) })) : [];
+  const tagged = tags ? tags.map((c) => ({ ...c, box: carBox(c.main ? model : ghosts.find((g) => g.id === c.id)?.model) })) : [];
   return (
     <div className="viewport" onMouseDown={onMiddle}>
       <Canvas key={`${projection}-${gpu.key}`} dpr={gpu.dpr} gl={gpu.gl} style={{ position: 'absolute', inset: 0 }} frameloop={active ? 'always' : 'never'}
@@ -959,7 +963,7 @@ export function VehicleViewport({ model, memoryKey = 'vehicle', active = true, g
         <CameraRig target={target} memoryKey={memoryKey} fallbackKey={memoryKey === 'vehicle' ? 'testsStatic' : 'vehicle'} active={active} />
         <FadeRoot viewKey={memoryKey} />
         <DevProjectBridge />
-        <group ref={carRef(tagRefs.objs, tags?.[0]?.id ?? 'main')}>{model && <VehicleScene model={model} arrows={arrows} editable={editable} />}</group>
+        <group ref={carRef(tagRefs.objs, tags?.find((t) => t.main)?.id ?? 'main')}>{model && (mainHidden ? <VehicleScene model={model} arrows={[]} editable={false} hideCar /> : <VehicleScene model={model} arrows={arrows} editable={editable} />)}</group>
         {/* Compare: the snapshot's car stands on the same ground as this one (each car's frame has its ground at its own
             groundY: a car whose tires sit lower or higher in its frame — e.g. moved wheel centers — would otherwise
             sink into the ground or float; round 4). */}

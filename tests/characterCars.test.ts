@@ -30,7 +30,7 @@ describe('the scale under a characteristic', () => {
 describe('Results → Character: every car ticked, each in its color (N5)', () => {
   beforeEach(() => {
     useApp.getState().applyDesign(defaultDesign(), 'Mine', null);
-    useSnapshots.setState({ list: [], shown: [], currentOn: true, order: [] });
+    useSnapshots.setState({ list: [], shown: [], currentOn: true, currentListed: true, order: [] });
   });
 
   it('a mark per car ticked, in its color, where its value is on the scale; the current design not ticked: no mark of it', () => {

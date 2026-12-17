@@ -9,7 +9,8 @@ import { openStartChoice } from '../startChoice';
 import { CAR_PROFILES } from '../carProfiles';
 import { importAeroFile } from './AeroPanel';
 import { Local, Val } from './UnitText';
-import { takeSnapshot, importSnapshot, useSnapshots } from '../snapshots';
+import { DropImport } from './DropImport';
+import { takeSnapshot, importSnapshots, useSnapshots, usePendingAdopt, adoptSnapshot, adoptsModelOnly, type Snapshot } from '../snapshots';
 
 const when = (iso: string) => {
   const d = new Date(iso);
@@ -101,7 +102,7 @@ export function FileMenu() {
           <div className="menu-sep" />
           <div className="menu-head">Snapshots (to compare){snapshots ? <span className="muted"> · {snapshots} this session</span> : null}</div>
           <button role="menuitem" onClick={run(() => { takeSnapshot(); })} title="Save the current design (model, tests and their up-to-date results — scores only) as a file, and add it to the snapshots to compare with (Results tab)">Take snapshot</button>
-          <button role="menuitem" onClick={run(() => snapshotInput.current?.click())} title="Any project file as a snapshot to compare with (the current design stays as it is)">Import snapshot…</button>
+          <button role="menuitem" onClick={run(() => snapshotInput.current?.click())} title="Project files as snapshots to compare with — one or several at once (the current design stays as it is)">Import snapshots…</button>
           <div className="menu-sep" />
           <div className="menu-head">Settings (units, view, pass-rule profiles)</div>
           <button role="menuitem" onClick={run(exportSettings)}>Export settings</button>
@@ -113,8 +114,8 @@ export function FileMenu() {
         onChange={(e) => { const f = e.target.files?.[0]; if (f) usePendingImport.setState({ file: f, part: importPart.current }); e.target.value = ''; }}
       />
       <input
-        ref={snapshotInput} type="file" accept=".json,application/json" hidden
-        onChange={(e) => { const f = e.target.files?.[0]; if (f) void importSnapshot(f); e.target.value = ''; }}
+        ref={snapshotInput} type="file" accept=".json,application/json" multiple hidden
+        onChange={(e) => { const fs = [...(e.target.files ?? [])]; if (fs.length) void importSnapshots(fs); e.target.value = ''; }}
       />
       <input
         ref={settingsInput} type="file" accept=".json,application/json" hidden
@@ -130,6 +131,8 @@ export function FileMenu() {
       />
       <SaveAsDialog />
       <ImportPrompt />
+      <AdoptPrompt />
+      <DropImport />
     </div>
   );
 }
@@ -172,11 +175,75 @@ const REPLACES: Record<Part | 'settings' | 'tire' | 'aero', string> = {
   aero: 'the aerodynamic characteristics (and turns aero on)',
 };
 
-/** Before an import replaces something: save first, save as, overwrite, or cancel. */
-function ImportPrompt() {
+/**
+ * Round 15, Q18: the file being imported added to the snapshots instead (the whole project file, its model and tests,
+ * to compare in Results): nothing of the current design is replaced.
+ */
+export function importPendingAsSnapshot() {
+  const { file } = usePendingImport.getState();
+  if (!file) return;
+  usePendingImport.setState({ file: null });
+  void importSnapshots([file]);
+}
+
+/** Save the project, then `go` (before something replaces it); one not yet named: Save as first (`close` the prompt meanwhile). */
+export function saveThen(go: () => void, close: () => void) {
+  const s = useApp.getState();
+  if (s.fileName) { save(); go(); return; }
+  saveAsThen(go, close);
+}
+/** Save as (its dialog), then `go`. */
+export function saveAsThen(go: () => void, close: () => void) {
+  setAfterSave(go);
+  close();
+  useApp.getState().set('saveAsOpen', true);
+}
+
+/** Round 15, Q19: before a snapshot becomes the current design (⤒ in the Results list). */
+export function AdoptPrompt() {
+  const id = usePendingAdopt((st) => st.id);
+  const sn = useSnapshots((st) => st.list.find((x) => x.id === id));
+  const parts = useDirtyParts();
+  return sn ? <AdoptDialog key={sn.id} sn={sn} parts={parts} /> : null;
+}
+/** Its view: model and tests or the model only, keep the current design as a snapshot, then save first, save as, replace, or cancel. */
+export function AdoptDialog({ sn, parts }: { sn: Snapshot; parts: { model: boolean; tests: boolean } }) {
+  const only = adoptsModelOnly(sn);
+  const [part, setPart] = useState<'all' | 'model'>(only ? 'model' : 'all');
+  const [keep, setKeep] = useState(true);
+  const close = () => usePendingAdopt.setState({ id: null });
+  const go = () => { close(); adoptSnapshot(sn.id, part, keep); };
+  const unsaved = parts.model || (part === 'all' && parts.tests);
+  return (
+    <div className="modal-backdrop" onMouseDown={close}>
+      <div className="modal" role="dialog" aria-label="Use this design" onMouseDown={(e) => e.stopPropagation()}>
+        <h3>Use “{sn.name}” as the current design</h3>
+        <p>This will replace {REPLACES[part]}. The project keeps its name and its base vehicle.{unsaved ? ' You have unsaved changes there.' : ''}</p>
+        <div className="radio-col">
+          <label title={only ? 'A car profile has no tests of its own (it runs on yours)' : undefined}><input type="radio" name="adopt-part" checked={part === 'all'} disabled={only} onChange={() => setPart('all')} /> Model and tests</label>
+          <label><input type="radio" name="adopt-part" checked={part === 'model'} onChange={() => setPart('model')} /> Model only (your tests kept)</label>
+          <label title="Your design as it is now goes to the list first (no file), to compare with or to bring back the same way"><input type="checkbox" checked={keep} onChange={(e) => setKeep(e.target.checked)} /> Keep the current design as a snapshot</label>
+        </div>
+        <p className="hint">Save / Save as keep the current version in this browser (File → Recents) first.</p>
+        <div className="modal-actions">
+          <button onClick={close}>Cancel</button>
+          <button onClick={() => saveThen(go, close)}>Save</button>
+          <button onClick={() => saveAsThen(go, close)}>Save as</button>
+          <button className="primary" onClick={go}>Replace</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Before an import replaces something: save first, save as, overwrite, or cancel — or (a project file) add it as a snapshot. */
+export function ImportPrompt() {
   const { file, part } = usePendingImport();
   const parts = useDirtyParts();
-  if (!file) return null;
+  return file ? <ImportDialog file={file} part={part} parts={parts} /> : null;
+}
+/** The import prompt for `file` (as `part`); `parts`: which of the model and tests have unsaved changes. */
+export function ImportDialog({ file, part, parts }: { file: File; part: Part | 'settings' | 'tire' | 'aero'; parts: { model: boolean; tests: boolean } }) {
   const close = () => usePendingImport.setState({ file: null });
   const go = () => {
     close();
@@ -187,14 +254,11 @@ function ImportPrompt() {
   };
   // Tests only: add them after the current tests instead (nothing is replaced, so nothing to save first).
   const add = () => { close(); void importParts(file, 'tests', true); };
+  const project = part === 'all' || part === 'model' || part === 'tests';
   const unsaved = part === 'settings' ? false : part === 'tire' || part === 'aero' ? parts.model : (part !== 'tests' && parts.model) || (part !== 'model' && parts.tests);
   const saveFirst = () => {
     if (part === 'settings') { exportSettings(); go(); return; }
-    const s = useApp.getState();
-    if (s.fileName) { save(); go(); return; }
-    setAfterSave(go);
-    close();
-    s.set('saveAsOpen', true);
+    saveThen(go, close);
   };
   const saveAsFirst = () => {
     if (part === 'settings') {
@@ -204,9 +268,7 @@ function ImportPrompt() {
       go();
       return;
     }
-    setAfterSave(go);
-    close();
-    useApp.getState().set('saveAsOpen', true);
+    saveAsThen(go, close);
   };
   return (
     <div className="modal-backdrop" onMouseDown={close}>
@@ -217,9 +279,11 @@ function ImportPrompt() {
           {part === 'settings'
             ? 'Save / Save as export the current settings to a file first.'
             : 'Save / Save as keep the current version in this browser (File → Recents) first.'}
+          {project && ' Add as snapshot keeps your design as it is and puts the file beside it in Results, to compare.'}
         </p>
         <div className="modal-actions">
           <button onClick={close}>Cancel</button>
+          {project && <button onClick={importPendingAsSnapshot} title="Replace nothing: the whole file (its model and tests) goes to the snapshots, to compare in the Results tab">Add as snapshot</button>}
           <button onClick={saveFirst}>Save</button>
           <button onClick={saveAsFirst}>Save as</button>
           <button className={part === 'tests' ? undefined : 'primary'} onClick={go} title={part === 'tests' ? 'Replace your current tests with the imported ones' : undefined}>{part === 'tests' ? 'Replace' : 'Overwrite'}</button>

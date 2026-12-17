@@ -11,7 +11,7 @@ import { designDiffRows, multiRows, differs } from '../src/app/panels/ComparePan
 describe('the cars compared (ticked)', () => {
   beforeEach(() => {
     useApp.getState().applyDesign(defaultDesign(), 'Mine', null);
-    useSnapshots.setState({ list: [], shown: [], currentOn: true });
+    useSnapshots.setState({ list: [], shown: [], currentOn: true, currentListed: true });
   });
 
   it('the current design first, then the list’s ticked ones in its order; each added is ticked', () => {
@@ -46,11 +46,12 @@ describe('the cars compared (ticked)', () => {
   });
 
   it('two cars with the same name are told apart', () => {
-    useSnapshots.setState({ list: [], shown: [], currentOn: true });
+    useSnapshots.setState({ list: [], shown: [], currentOn: true, currentListed: true });
     compareWithProfile(DEFAULT_CAR_ID);
     const dup = { ...useSnapshots.getState().list[0]!, id: 'other', profileId: 'x' };
     useSnapshots.setState((st) => ({ list: [...st.list, dup], shown: [...st.shown, dup.id] }));
-    expect(comparedCars().map((c) => c.label)).toEqual(['Current', 'Default car', 'Default car 2']);
+    // (Taken the same moment: their times can't tell them apart, so numbered.)
+    expect(comparedCars().map((c) => c.label)).toEqual(['Current', 'Default car', 'Default car (2)']);
   });
 
   it('the design values that differ from the first car, a value per car (the first’s where the same)', () => {

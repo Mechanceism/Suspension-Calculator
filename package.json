@@ -8,7 +8,9 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
+    "pretest": "node scripts/clear-test-cache.mjs",
     "test": "vitest run",
+    "pretest:watch": "node scripts/clear-test-cache.mjs",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
     "compare:layouts": "tsx scripts/compare-layouts.ts"

@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, type ComponentRef } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
-import { CameraControls, OrthographicCamera, PerspectiveCamera } from '@react-three/drei';
+import { CameraControls, CameraControlsImpl, OrthographicCamera, PerspectiveCamera } from '@react-three/drei';
 import * as THREE from 'three';
 import { MeasurePanel } from '../panels/MeasurePanel';
 import { useApp, type FocusKey, type ViewName } from '../store';
@@ -61,6 +61,25 @@ function focusSphere(model: Model, focus: FocusKey, radius: number): { center: V
 export type FocusTarget = { center: Vec3; radius: number } | null;
 
 /**
+ * Middle-drag zooms in an orthographic view too (round 15, Q16; drag up = zoom out, as in perspective). The controls'
+ * defaults kept the middle button on dolly there — moving the camera along its line, which an orthographic picture
+ * doesn't show except as the near plane sliding through the car. Their own drag zoom (Q21) built each step on the zoom
+ * still easing toward the last one, so most of a drag was lost (150 px: 1.46× where dolly gives 2.6×): in orthographic
+ * the middle button is taken off the controls and `orthoDragZoom` zooms from where the drag began.
+ */
+export function middleDragZooms(c: { mouseButtons: { middle: number } }, camera: THREE.Camera) {
+  c.mouseButtons.middle = (camera as THREE.OrthographicCamera).isOrthographicCamera ? CameraControlsImpl.ACTION.NONE : CameraControlsImpl.ACTION.DOLLY;
+}
+/** An orthographic middle-drag's zoom: `up` px dragged up from where it began (at `start`) — the controls' dolly rate (0.95 per 8 px). */
+export const orthoDragZoom = (start: number, up: number, speed = 1) => start * Math.pow(0.95, (up / 8) * speed);
+/**
+ * Round 15, Q21: the perspective camera's near plane follows its distance (1 % of it, at least 1 mm). At 1 mm with
+ * the far plane at 200 m the depth buffer's steps were millimetres at the car, and what lies on the ground a hair above
+ * the grid (the front arrow 1 mm, the contact patches 0.6 mm) fought it: the ground flickered as the camera moved.
+ */
+export const perspectiveNear = (distance: number) => Math.max(1, distance / 100);
+
+/**
  * Camera controls with standard views, fit-to-target and optional follow. Each view (`memoryKey`) remembers
  * its camera: on being shown (`active`) the camera starts where the last view's camera was around the car
  * (`frame` maps this view's coordinates to / from the vehicle frame) and sweeps to where this view was left,
@@ -80,6 +99,27 @@ export function CameraRig({ target, memoryKey, fallbackKey, frame = sameFrame, a
   const viewOf = (n: ViewName) => (mirror ? { ...VIEWS[n], azimuth: -VIEWS[n].azimuth } : VIEWS[n]);
   // CameraControls is rebuilt when the default camera changes, so view requests re-apply then too.
   const camera = useThree((s) => s.camera);
+  const gl = useThree((s) => s.gl);
+  useEffect(() => {
+    const c = controls.current;
+    if (!c) return;
+    middleDragZooms(c, camera);
+    if (!(camera as THREE.OrthographicCamera).isOrthographicCamera) return;
+    let drag: { y: number; zoom: number } | null = null;
+    const down = (e: PointerEvent) => { if (e.button === 1 && c.enabled) drag = { y: e.clientY, zoom: (camera as THREE.OrthographicCamera).zoom }; };
+    const move = (e: PointerEvent) => { if (drag) void c.zoomTo(orthoDragZoom(drag.zoom, drag.y - e.clientY, c.dollySpeed), true); };
+    const up = (e: PointerEvent) => { if (e.button === 1) drag = null; };
+    gl.domElement.addEventListener('pointerdown', down);
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    return () => { gl.domElement.removeEventListener('pointerdown', down); window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
+  }, [camera, gl]);
+  useFrame(() => {
+    const c = controls.current, cam = camera as THREE.PerspectiveCamera;
+    if (!c || !cam.isPerspectiveCamera) return;
+    const near = perspectiveNear(c.distance);
+    if (Math.abs(cam.near - near) > near * 0.02) { cam.near = near; cam.updateProjectionMatrix(); }
+  });
   const request = useApp((s) => s.cameraRequest);
   const follow = useApp((s) => s.followFocus);
   const targetRef = useRef(target);

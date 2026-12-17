@@ -84,7 +84,7 @@ A driver steers along the path and plans its braking and acceleration to the gri
 
 The **Optimize** menu at the top has two optimizers. **Corner** tunes one corner's geometry. **Whole car** tunes every corner together for the load cases and tests. Pick goals and weights, choose which points and settings are free and how far they may move, and press **▶ Optimize**. You see each goal before and after and how far each point moved. Then you can apply the result, undo it, or discard it.
 
-From the Tests page, *Optimize until it passes* and *Improve* work toward the tests themselves. They can also tune springs and dampers, size the brakes and choose tires. Choose **For: All enabled tests** to improve the car on every test at once; *This test* improves only the one shown, and the others may get slower. *Search moves* sets whether the search moves single points, whole assemblies (the upright, an arm's pivots, the tie rod, the damper), or both.
+From the Tests page, *Optimize until it passes* and *Improve* work toward the tests themselves. They can also tune springs and dampers, size the brakes and choose tires. **For: All enabled tests** improves the car on every test at once, and is the default when two or more tests are ticked. *This test* improves only the one shown, and the others may get slower. Your choice holds until you reload the page, and the optimize log's first line says which tests it scores. *Search moves* sets whether the search moves single points, whole assemblies (the upright, an arm's pivots, the tie rod, the damper), or both.
 
 The **Device** menu at the top sets how many of your computer's cores the tests use at once and how much memory (RAM) the app may keep. It is saved in your browser, not in the project.
 
@@ -92,7 +92,7 @@ The **Device** menu at the top sets how many of your computer's cores the tests 
 
 ### 7. Compare cars
 
-**Results** puts the cars you tick side by side. These can be the current design, saved snapshots, the car you started from, or any car profile. Each car gets its own color. The first car is drawn solid and the others see-through over it.
+**Results** puts the cars you tick side by side. These can be saved snapshots, the current design, the car you started from, or any car profile. Each car gets its own color and a number (①②③), so you can tell them apart without the colors. A flag over each car in the 3D views shows its number, and hovering over a car shows its name. *Import…* takes several snapshot files at once, and the File menu's import prompt can add a project file as a snapshot instead of replacing your design. A snapshot's ⤒ makes it the design you're editing (you're asked first, and your current design can be kept as a snapshot). You can also **drop files anywhere** in the app: one dialog lists them, each with its own choice (open, model only, tests, snapshot, apply or skip), and with several project files you pick the main one or make them all snapshots. Snapshots with the same name are told apart by the time they were taken; double-click a name in the list to rename it. On **Tests**, *Run* drives only the cars and tests that don't have an up-to-date run yet, so ticking one more car runs just that car. A **Total** row adds up each car's times, and clicking a segment jumps the playback to it. Drag a car in the list, or use its ↑ ↓, to set the order: its place in the list is its number. The reference car (**ref**) is drawn solid and the others see-through over it; choosing another reference doesn't move it. Click a car's 👁 to hide it in the 3D views (faded while hidden). The current design is listed only when you add it with *Current design*, and its ✕ takes it off again, so you can compare a few snapshots on their own.
 
 ![The current design compared with a road-car profile, drawn over each other](docs/images/results.webp)
 
@@ -118,7 +118,7 @@ The **Character** view shows how each car's setup matches each kind of driving, 
 ## Development
 
 ```sh
-npm test                  # run the test suite (Vitest; about a minute)
+npm test                  # run the test suite (Vitest; about a minute; clears Vitest's cache first)
 npm run typecheck         # TypeScript type check
 npm run build             # type check + production build to dist/
 npm run compare:layouts   # print camber / roll center for the sample layouts

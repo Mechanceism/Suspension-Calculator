@@ -323,6 +323,18 @@ input[type='range']:disabled { opacity: 0.4; }
 .modal-actions button { background: var(--panel-2); border: 1px solid var(--border); border-radius: 4px; padding: 5px 14px; cursor: pointer; }
 .modal-actions .primary { background: var(--accent); color: #0d1117; border-color: var(--accent); font-weight: 600; }
 .modal-actions button:disabled { opacity: 0.5; }
+/* Round 15, Q19: a prompt's choices, one a line. */
+.modal .radio-col { display: flex; flex-direction: column; gap: 4px; margin: 8px 0; }
+.modal .radio-col label { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+/* Round 15, Q20: files dragged over the app (an outline, nothing to click), and the dialog's row per file. */
+.drop-overlay { position: fixed; inset: 0; z-index: 99; pointer-events: none; display: grid; place-items: center; background: rgba(13, 17, 23, 0.55); outline: 3px dashed var(--accent); outline-offset: -12px; }
+.drop-overlay > div { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 12px 18px; font-size: 14px; }
+.modal.drop-dialog { width: min(640px, calc(100vw - 32px)); }
+.drop-dialog .drop-main { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; }
+.drop-rows { width: 100%; border-collapse: collapse; margin: 4px 0 8px; }
+.drop-rows td { padding: 3px 6px; border-top: 1px solid var(--border); vertical-align: middle; }
+.drop-rows .drop-file { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.drop-rows tr.skipped .drop-file { opacity: 0.55; }
 
 .notice {
   position: fixed; top: 48px; left: 50%; transform: translateX(-50%); z-index: 90; max-width: min(560px, calc(100vw - 32px));
@@ -756,6 +768,28 @@ tr.clickable:hover { background: var(--panel-2); }
 .snapshot-list li { display: flex; align-items: flex-start; gap: 6px; padding: 4px 6px; border: 1px solid var(--border); border-radius: 5px; }
 .snapshot-list li.on { border-color: var(--accent); }
 .snapshot-list label { display: flex; gap: 6px; flex: 1; cursor: pointer; }
+/* Round 15: the list's order (↑ ↓, dragged), each car's 👁 in the 3D views, and where a dragged car will go. */
+.snapshot-list .car-tools { display: flex; align-items: center; gap: 2px; flex: none; }
+.snapshot-list .car-order { display: flex; flex-direction: column; }
+.snapshot-list .car-order .icon-btn { padding: 0 4px; line-height: 12px; font-size: 11px; }
+.snapshot-list .vis-check { flex: none; font-size: 13px; }
+.snapshot-list .vis-check.off { opacity: 0.45; }
+.snapshot-list .drag-handle { cursor: grab; color: var(--muted); padding: 0 2px; }
+.snapshot-list li.dragging { opacity: 0.5; }
+.snapshot-list li.drop-before { box-shadow: 0 -2px 0 var(--accent); }
+.snapshot-list li.drop-after { box-shadow: 0 2px 0 var(--accent); }
+/* Round 15, Q2: Results → Tests: each test a shaded, bold band with a gap above it; its segments indented beneath it
+   on a faint left rule, a click going to the segment (Q3); the Total row last (Q4). */
+.compare-table tr.test-row > td { background: var(--panel-2); font-weight: 600; }
+.compare-table tbody tr.test-row:not(:first-child) > td { border-top: 6px solid var(--panel); }
+.compare-table tr.test-row .link-btn { font-weight: 600; }
+.test-caret { display: inline-block; width: 1em; color: var(--muted); }
+.compare-table tr.segs > td { padding: 2px 0 4px 14px; }
+.compare-table.inner { border-left: 2px solid var(--border); margin: 0; font-size: 11px; }
+.compare-table.inner th, .compare-table.inner td { padding-left: 8px; }
+.compare-table tr.seg-row { cursor: pointer; }
+.compare-table tr.seg-row:hover > td { background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.compare-table tr.total-row > td { border-top: 2px solid var(--border); padding-top: 4px; }
 .compare-table { width: 100%; border-collapse: collapse; font-size: 12px; margin-bottom: 6px; }
 .compare-table caption { text-align: left; color: var(--muted); font-size: 11px; padding: 4px 0 2px; }
 .compare-table th { font-weight: normal; color: var(--muted); text-align: right; padding: 1px 4px; }
@@ -922,6 +956,15 @@ span.kd-dim { cursor: default; }
 .viewport-hint { max-width: calc(100% - 230px); }
 /* Round 10, L5e: a car's color mark beside its name (Results' list and columns), as it is drawn in the 3D views. */
 .car-swatch { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 4px; vertical-align: baseline; }
+/* Round 15, Q5: a car's number badge (①②③: its column), so the cars are told apart without color. */
+.car-badge { font-weight: 700; margin-right: 4px; }
+.snap-name { cursor: text; }
+.snap-rename { width: 100%; font-weight: 700; }
+/* Round 15, Q6: the cars' number flags over them in the 3D views (moved each frame), and the hover's box. */
+.car-flags { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+.car-flag { position: absolute; left: 0; top: 0; padding: 0 5px; border-radius: 3px 3px 3px 0; color: #16191e; font-weight: 700; font-size: 13px; line-height: 18px; box-shadow: 0 0 0 1px #16191e; white-space: nowrap; }
+.car-flag::after { content: ''; position: absolute; left: 0; top: 100%; width: 2px; height: 14px; background: inherit; }
+.car-hover { position: absolute; left: 0; top: 0; pointer-events: none; z-index: 5; padding: 4px 8px; border-radius: 4px; background: var(--panel, #1e232b); border: 1px solid var(--border, #39404b); color: var(--text, #e6edf3); font-size: 12px; white-space: nowrap; }
 /* (Several cars: a table wider than the panel scrolls sideways rather than running off its edge.) */
 .compare-panel .section-body { overflow-x: auto; }
 /* Round 11 (M1): an estimated reference range */

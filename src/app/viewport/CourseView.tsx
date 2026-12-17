@@ -33,6 +33,7 @@ import { VIEWS } from './Viewport';
 import type { ViewName } from '../store';
 import { FadeRoot, fadeIn, isLeaving } from './viewFade';
 import { useCanvasSettings } from '../device';
+import { CarTagsSync, CarTagsLayer, useCarTagRefs, useCarFlags, carRef, carBox, type CarTag } from './CarTags';
 
 /**
  * Chase follows the car (any view round it: behind, Top, Front…); locked rides with a part of it (the frame or a wheel's
@@ -240,7 +241,7 @@ function CourseGround({ center, low, span, bg }: { center: THREE.Vector3; low: n
 }
 
 /** The car placed on the course at the playback time (its own model, posed by the playback). */
-function CarOnCourse({ model, poseNow, drawn, pickPart }: { model: VehicleModel | null; poseNow: () => Pose | null; drawn: { current: Drawn | undefined }; pickPart?: ((key: string) => void) | undefined }) {
+function CarOnCourse({ model, poseNow, drawn, pickPart, frameRef, hidden = false }: { model: VehicleModel | null; poseNow: () => Pose | null; drawn: { current: Drawn | undefined }; pickPart?: ((key: string) => void) | undefined; frameRef?: (o: THREE.Object3D | null) => void; hidden?: boolean }) {
   const group = useRef<THREE.Group>(null);
   // The heave of the body on screen, set when it is drawn (the placement on the road is matched to it each refresh).
   useLayoutEffect(() => { drawn.current = drawnOf(model); }, [model, drawn]);
@@ -253,15 +254,15 @@ function CarOnCourse({ model, poseNow, drawn, pickPart }: { model: VehicleModel 
   return (
     <group ref={group}>
       {/* The car's own frame has the ground at groundY: lift it onto the road. */}
-      <group position={[0, -model.groundY, 0]}>
-        <VehicleScene model={model} arrows={[]} ground={false} lockTags editable={false} pickPart={pickPart} />
+      <group position={[0, -model.groundY, 0]} ref={frameRef}>
+        <VehicleScene model={model} arrows={[]} ground={false} lockTags editable={false} pickPart={pickPart} hideCar={hidden} />
       </group>
     </group>
   );
 }
 
 /** Another run on the same course, from its frames: its own car drawn see-through (Compare: the snapshot, posed by its own run). */
-function GhostCar({ frames, points, segStart, model, color }: { frames: PlaybackFrame[]; points: CoursePoint[]; segStart: number[]; model?: VehicleModel | null; color: string }) {
+function GhostCar({ frames, points, segStart, model, color, frameRef }: { frames: PlaybackFrame[]; points: CoursePoint[]; segStart: number[]; model?: VehicleModel | null; color: string; frameRef?: (o: THREE.Object3D | null) => void }) {
   const group = useRef<THREE.Group>(null);
   const drawn = useRef<Drawn | undefined>(undefined);
   useLayoutEffect(() => { drawn.current = drawnOf(model); }, [model]);
@@ -272,7 +273,7 @@ function GhostCar({ frames, points, segStart, model, color }: { frames: Playback
   });
   return (
     <group ref={group}>
-      {model?.result && <group position={[0, -model.groundY, 0]}><GhostScene model={model} color={color} /></group>}
+      {model?.result && <group position={[0, -model.groundY, 0]} ref={frameRef}><GhostScene model={model} color={color} /></group>}
     </group>
   );
 }
@@ -693,13 +694,50 @@ function CourseCamera({ active, mode, follow, lockTo, focus, spread, followPose,
       rememberView(key, now, (v) => v.applyMatrix4(inv), anim.current ? anim.current.dest : local(p, now));
     }
   });
+  // Middle-drag up zooms out, as in the other views (round 15, Q21).
+  useEffect(() => (controls.current ? dragUpZoomsOut(controls.current as unknown as DollyControls, gl.domElement) : undefined), [cam, gl]);
   // (Panning: the controls' own following the car — the carry above keeps it in the car's frame; along the track, the drag above.)
   return <OrbitControls ref={controls as never} makeDefault enableDamping={false} enablePan={!alongTrack}
     maxDistance={size * 40} minDistance={size * 0.3} minZoom={vh / (size * 60)} maxZoom={vh / (size * 0.4)} />;
 }
 
-export function CourseViewport({ model, test, ghosts = [], active = true, mainLabel = 'Current' }: {
-  model: VehicleModel | null; test: TestDesign | null; ghosts?: { frames: PlaybackFrame[]; color: string; label: string; wheelbase?: number; model?: VehicleModel | null }[]; active?: boolean;
+/** What `dragUpZoomsOut` uses of the orbit controls (three-stdlib's, through drei). */
+export interface DollyControls {
+  mouseButtons: { MIDDLE: number };
+  enabled: boolean;
+  enableZoom: boolean;
+  dollyIn(scale?: number): void;
+  dollyOut(scale?: number): void;
+}
+/**
+ * Round 15, Q21: middle-drag up zooms out here too, as in the other views (the orbit controls zoom in, and have no
+ * setting for it: their drag zoom is inside them, and a negative zoom speed would turn the wheel round as well). The
+ * middle button is taken off them and each move of a middle-drag takes their own zoom step (one per move, as theirs),
+ * the other way round — so the same speed. `el` the canvas; `win` where the moves are heard. Returns the undo.
+ */
+export function dragUpZoomsOut(c: DollyControls, el: EventTarget, win: EventTarget = window): () => void {
+  c.mouseButtons.MIDDLE = -1;
+  let last: number | null = null;
+  const down = (e: Event) => { const p = e as PointerEvent; if (p.button === 1 && c.enabled && c.enableZoom) last = p.clientY; };
+  const move = (e: Event) => {
+    if (last === null) return;
+    const y = (e as PointerEvent).clientY, dy = y - last;
+    last = y;
+    if (dy < 0) c.dollyOut(); else if (dy > 0) c.dollyIn();
+  };
+  const up = (e: Event) => { if ((e as PointerEvent).button === 1) last = null; };
+  el.addEventListener('pointerdown', down);
+  win.addEventListener('pointermove', move);
+  win.addEventListener('pointerup', up);
+  return () => { el.removeEventListener('pointerdown', down); win.removeEventListener('pointermove', move); win.removeEventListener('pointerup', up); };
+}
+
+export function CourseViewport({ model, test, ghosts = [], active = true, mainLabel = 'Current', tags, mainHidden = false }: {
+  model: VehicleModel | null; test: TestDesign | null; ghosts?: { id?: string; frames: PlaybackFrame[]; color: string; label: string; wheelbase?: number; model?: VehicleModel | null }[]; active?: boolean;
+  /** Round 15, Q6: every car drawn, this one first, for their number flags and the hover (with two or more). */
+  tags?: CarTag[] | undefined;
+  /** Round 15: the driven car hidden (its 👁 in Results): the camera still follows it. */
+  mainHidden?: boolean;
   /** The car driven (Results, L5e: the first of the cars compared — the current design, or a snapshot when that's unticked). */
   mainLabel?: string;
 }) {
@@ -910,6 +948,9 @@ export function CourseViewport({ model, test, ghosts = [], active = true, mainLa
   const projection = tv.projection === 'orthographic' ? 'orthographic' : 'perspective';
   const reach = extent.span * 1.5 + 100000;
   const gpu = useCanvasSettings();
+  const tagRefs = useCarTagRefs();
+  const flagsOn = useCarFlags((s) => s.on);
+  const tagged = tags ? tags.map((c) => ({ ...c, box: carBox(c.main ? model : ghosts.find((g) => g.id === c.id)?.model) })) : [];
   return (
     <div className="viewport">
       {/* A logarithmic depth buffer: the road, the ground and the car stay apart from 10 mm to kilometres away. */}
@@ -928,16 +969,18 @@ export function CourseViewport({ model, test, ghosts = [], active = true, mainLa
         {planned.edges.map((e, i) => e.length > 1 && <Line key={i} points={e} color="#c77dff" lineWidth={1} dashed dashSize={600} gapSize={400} />)}
         {planned.track.map((e, i) => e.length > 1 && <Line key={`t${i}`} points={e} color="#e6e9ef" lineWidth={1.5} />)}
         {driven.map((p, i) => <Line key={i} points={p.pts} color={SEV[p.sev] ?? '#ffffff'} lineWidth={2.5} />)}
-        <CarOnCourse model={model} poseNow={poseNow} drawn={drawnHeave} pickPart={pickPart} />
+        <CarOnCourse model={model} poseNow={poseNow} drawn={drawnHeave} pickPart={pickPart} frameRef={carRef(tagRefs.objs, tags?.find((t) => t.main)?.id ?? 'main')} hidden={mainHidden} />
         {/* Towing (round 11, M3f): the trailer from the run's world frames. */}
-        <TrailerOnCourse frames={frames} />
-        {ghosts.map((g) => <GhostCar key={`${g.label}|${g.color}`} frames={g.frames} model={g.model} color={g.color} points={points} segStart={segStart} />)}
+        {!mainHidden && <TrailerOnCourse frames={frames} />}
+        {ghosts.map((g) => <GhostCar key={`${g.label}|${g.color}`} frames={g.frames} model={g.model} color={g.color} points={points} segStart={segStart} {...(g.id ? { frameRef: carRef(tagRefs.objs, g.id) } : {})} />)}
         {ghosts.map((g) => <TrailerOnCourse key={`t|${g.label}|${g.color}`} frames={g.frames} color={g.color} />)}
         {/* The ground just below the course's lowest point (it can't cut through the road), potholes included. */}
         {groundOn && <CourseGround center={extent.center} low={extent.low} span={extent.span} bg={bg} />}
         <FadeRoot viewKey={SLOT} />
         <CourseCamera active={active} mode={tv.camera} follow={tv.follow} focus={focus} spread={spread} followPose={followPose} carPose={poseNow} carDistance={carDistance} trackAt={trackAt} roadUnder={roadUnder} length={length} groundY={model?.groundY ?? 0} size={size} reach={reach} resetKey={resetKey} viewRequest={viewRequest} fitSphere={fitSphere} lockTo={lockTo} frameSphere={frameSphere} hubRadius={hubRadius} />
+        {tagged.length > 0 && <CarTagsSync cars={tagged} objs={tagRefs.objs} layer={tagRefs.layer} tip={tagRefs.tip} flags={flagsOn} />}
       </Canvas>
+      {tagged.length > 0 && <CarTagsLayer cars={tagged} layer={tagRefs.layer} tip={tagRefs.tip} />}
       <GripKey model={model} />
       {ghosts.length > 0 && (
         // Compare: which car is which (each on its own run's clock, so apart where one is quicker).

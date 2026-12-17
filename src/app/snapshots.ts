@@ -13,6 +13,7 @@ import { serializeProject, importProject } from './project';
 import { currentResults, download, importedName } from './fileActions';
 import type { SavedResult } from './savedResults';
 import { CAR_PROFILES, carProfileDesign } from './carProfiles';
+import { resetHistory } from './history';
 
 export interface Snapshot {
   id: string;
@@ -27,26 +28,42 @@ export interface Snapshot {
   /** Its tests' last results (scores) saved with it, by test id. */
   results: Record<string, SavedResult>;
   /** Taken from the current design, imported from a file, the base vehicle (as opened), or a car profile. */
-  source: 'taken' | 'imported' | 'base' | 'profile';
+  /** 'kept': the current design kept (no file) when a snapshot replaced it (round 15, Q19). */
+  source: 'taken' | 'imported' | 'base' | 'profile' | 'kept';
   /** A car profile's id (source 'profile'). */
   profileId?: string;
   /** Its car's color in the 3D views and on the track map (given when added; kept, so ticking others never repaints it). */
   color?: string;
+  /** Round 15, Q5: renamed by the user (a double-click in the list): its name is then its label, a base or profile's too. */
+  renamed?: boolean;
 }
 
 interface SnapshotState {
   list: Snapshot[];
   /** The ones ticked to compare (ids; shown in the list's order). */
   shown: string[];
-  /** The current design ticked too (by default; untick it to look at others alone). */
+  /** The current design ticked (when listed). */
   currentOn: boolean;
   /**
-   * The cars' order as the user set it (ids, the current design's CURRENT among them; round 12, N4): the first car
-   * compared is the reference, every difference is car − reference. Cars not in it keep their own place after.
+   * Round 15, Q14: the current design in the list (its *Current design* button adds it, ✕ takes it off): not by
+   * default, so a few snapshots can be compared alone.
+   */
+  currentListed: boolean;
+  /**
+   * The list's order as the user set it (ids, the current design's CURRENT among them; round 12, N4; round 15: dragged
+   * or ↑ ↓ in the list). A car's place in the list is its number (①②③) and its column. Cars not in it keep their own
+   * place after.
    */
   order: string[];
+  /**
+   * Round 15: the reference (an id; null or not ticked: the first car ticked) — every difference is car − it, and it
+   * is the car driven and drawn solid in the 3D views. Choosing it no longer moves it.
+   */
+  ref: string | null;
+  /** Round 15: the cars hidden in the 3D views (ids; still compared in the tables). */
+  hidden: string[];
 }
-export const useSnapshots = create<SnapshotState>(() => ({ list: [], shown: [], currentOn: true, order: [] }));
+export const useSnapshots = create<SnapshotState>(() => ({ list: [], shown: [], currentOn: true, currentListed: false, order: [], ref: null, hidden: [] }));
 
 /** The current design's id among the cars compared, and its color (it is drawn as itself; this marks it in the lists). */
 export const CURRENT = 'current';
@@ -56,8 +73,53 @@ export const CURRENT_COLOR = '#e6edf3';
  * first one the list isn't using — apart from the grip colors' yellow → red.
  */
 export const CAR_COLORS = ['#b48cff', '#4dd4c6', '#f78fb3', '#7aa2ff', '#c3e88d', '#e0a3ff'];
-/** One of the cars compared: the current design (snap null) or one of the list. */
-export interface ComparedCar { id: string; label: string; color: string; snap: Snapshot | null }
+/**
+ * One of the cars compared: the current design (snap null) or one of the list. Round 15, Q5: `num` its place in the
+ * list (1, 2…, ticked or not, so ticking others never renumbers it), `badge` that as a circled number (①②③, told apart
+ * without color), `tag` the badge and label together (the 3D views, tips and legends); `ref` the reference, `hidden`
+ * not drawn in the 3D views.
+ */
+export interface ComparedCar { id: string; label: string; color: string; snap: Snapshot | null; num: number; badge: string; tag: string; ref: boolean; hidden: boolean }
+
+/** Round 15, Q5: a car's number as a badge: ① … ⑳, then (21)… */
+export const carBadge = (n: number): string => (n >= 1 && n <= 20 ? String.fromCodePoint(0x245f + n) : `(${n})`);
+
+const pad2 = (n: number) => String(n).padStart(2, '0');
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+/** When a snapshot was taken, as short as tells it apart: 00:47, then Dec 17 00:47, then 00:47:12. */
+export function takenText(iso: string, detail: 0 | 1 | 2): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const hm = `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+  return detail === 0 ? hm : detail === 1 ? `${MONTHS[d.getMonth()]} ${d.getDate()} ${hm}` : `${hm}:${pad2(d.getSeconds())}`;
+}
+
+/**
+ * Round 15, Q5: labels made unique. Cars sharing a name (snapshots of one project) are told apart by when each was
+ * taken (*Visceral 2 · 00:47*), as finely as needed; any still the same (taken the same second, or with no time) keep
+ * their name with (2), (3)…
+ */
+export function uniqueLabels(cars: { label: string; snap: Snapshot | null }[]): string[] {
+  const out = cars.map((c) => c.label);
+  const dupes = () => { const n = new Map<string, number>(); out.forEach((l) => n.set(l, (n.get(l) ?? 0) + 1)); return n; };
+  const base = cars.map((c) => c.label);
+  const clash = dupes();
+  const shared = base.map((l) => (clash.get(l) ?? 0) > 1);
+  for (const detail of [0, 1, 2] as const) {
+    const now = dupes();
+    if (![...now.values()].some((k) => k > 1)) break;
+    cars.forEach((c, i) => {
+      if (!shared[i] || !c.snap || (now.get(out[i]!) ?? 0) < 2) return;
+      const t = takenText(c.snap.takenAt, detail);
+      if (t) out[i] = `${base[i]} · ${t}`;
+    });
+  }
+  // Not told apart by their times (taken the same second): their own names, numbered.
+  const left = dupes();
+  out.forEach((l, i) => { if ((left.get(l) ?? 0) > 1) out[i] = base[i]!; });
+  const seen = new Map<string, number>();
+  return out.map((l) => { const k = (seen.get(l) ?? 0) + 1; seen.set(l, k); return k > 1 ? `${l} (${k})` : l; });
+}
 
 let counter = 0;
 const add = (sn: Omit<Snapshot, 'id'>): Snapshot => {
@@ -86,20 +148,41 @@ export function takeSnapshot(): Snapshot {
   return sn;
 }
 
+/** A project file read as a snapshot (added to the list); throws when it isn't one. */
+async function readSnapshot(file: File): Promise<{ sn: Snapshot; warnings: string[] }> {
+  const data = JSON.parse(await file.text()) as Record<string, unknown>;
+  const r = importProject(data);
+  const name = importedName(file.name, r.name);
+  const sn = add({ name, fileName: file.name, takenAt: typeof data.savedAt === 'string' ? data.savedAt : new Date().toISOString(), design: r.design, results: r.results, source: 'imported' });
+  return { sn, warnings: r.warnings };
+}
+
 /** Any project file as a snapshot. */
 export async function importSnapshot(file: File): Promise<Snapshot | null> {
+  return (await importSnapshots([file]))[0] ?? null;
+}
+
+/**
+ * Round 15, Q17: several project files as snapshots at once (each in turn, in the order given), with one notice for
+ * them all: what came in, any notes, and what couldn't be read.
+ */
+export async function importSnapshots(files: File[]): Promise<Snapshot[]> {
   const s = useApp.getState();
-  try {
-    const data = JSON.parse(await file.text()) as Record<string, unknown>;
-    const r = importProject(data);
-    const name = importedName(file.name, r.name);
-    const sn = add({ name, fileName: file.name, takenAt: typeof data.savedAt === 'string' ? data.savedAt : new Date().toISOString(), design: r.design, results: r.results, source: 'imported' });
-    s.notify(r.warnings.length ? `Imported “${name}” as a snapshot with notes:\n${r.warnings.join('\n')}` : `Imported “${name}” as a snapshot. Compare it in the Results tab.`, r.warnings.length ? 'warn' : 'info');
-    return sn;
-  } catch (e) {
-    s.notify(`Could not import ${file.name} as a snapshot: ${e instanceof Error ? e.message : String(e)}`, 'error');
-    return null;
+  const got: Snapshot[] = [], notes: string[] = [], failed: string[] = [];
+  for (const file of files) {
+    try {
+      const { sn, warnings } = await readSnapshot(file);
+      got.push(sn);
+      if (warnings.length) notes.push(files.length > 1 ? `“${sn.name}”: ${warnings.join('; ')}` : warnings.join('\n'));
+    } catch (e) {
+      failed.push(`Could not import ${file.name} as a snapshot: ${e instanceof Error ? e.message : String(e)}`);
+    }
   }
+  if (!files.length) return got;
+  const what = got.length === 1 ? `Imported “${got[0]!.name}” as a snapshot` : got.length ? `Imported ${got.length} snapshots (${got.map((x) => `“${x.name}”`).join(', ')})` : '';
+  const text = [what && (notes.length ? `${what} with notes:\n${notes.join('\n')}` : `${what}. Compare ${got.length === 1 ? 'it' : 'them'} in the Results tab.`), ...failed].filter(Boolean).join('\n');
+  s.notify(text, failed.length ? 'error' : notes.length ? 'warn' : 'info');
+  return got;
 }
 
 /**
@@ -133,50 +216,77 @@ export function compareWithProfile(id: string): Snapshot | null {
 /** A design's short name, for table columns and its car: Base, the profile's name, or its own name. */
 export function snapshotLabel(sn: Snapshot | null): string {
   if (!sn) return 'Current';
+  if (sn.renamed) return sn.name || 'Snapshot';
   if (sn.source === 'base') return 'Base';
   if (sn.source === 'profile') return sn.name.split(' (')[0]!;
   return sn.name || 'Snapshot';
 }
 
-/**
- * The cars compared, in order: the current design (when ticked), then the list's ticked ones — or as the user put
- * them (order); the first is the reference. Labels made unique.
- */
-export function comparedCars(st: Pick<SnapshotState, 'list' | 'shown' | 'currentOn'> & { order?: string[] } = useSnapshots.getState()): ComparedCar[] {
-  let cars: ComparedCar[] = st.currentOn ? [{ id: CURRENT, label: 'Current', color: CURRENT_COLOR, snap: null }] : [];
-  st.list.forEach((sn, i) => { if (st.shown.includes(sn.id)) cars.push({ id: sn.id, label: snapshotLabel(sn), color: sn.color ?? CAR_COLORS[i % CAR_COLORS.length]!, snap: sn }); });
+/** Every car of the list in its order — the current design among them when listed — ticked or not, numbered by its place. */
+export interface ListedCar extends ComparedCar { ticked: boolean }
+type ListState = Pick<SnapshotState, 'list' | 'shown' | 'currentOn'> & { currentListed?: boolean; order?: string[]; ref?: string | null; hidden?: string[] };
+export function listedCars(st: ListState = useSnapshots.getState()): ListedCar[] {
+  const car = (id: string, label: string, color: string, snap: Snapshot | null, ticked: boolean): ListedCar =>
+    ({ id, label, color, snap, num: 0, badge: '', tag: '', ref: false, hidden: (st.hidden ?? []).includes(id), ticked });
+  let cars = [...(st.currentListed ? [car(CURRENT, 'Current', CURRENT_COLOR, null, st.currentOn)] : []), ...st.list.map((sn, i) => car(sn.id, snapshotLabel(sn), sn.color ?? CAR_COLORS[i % CAR_COLORS.length]!, sn, st.shown.includes(sn.id)))];
   const order = st.order ?? [];
   if (order.length) {
-    const at = (c: ComparedCar, i: number) => { const k = order.indexOf(c.id); return k < 0 ? order.length + i : k; };
+    const at = (c: ListedCar, i: number) => { const k = order.indexOf(c.id); return k < 0 ? order.length + i : k; };
     cars = cars.map((c, i) => ({ c, k: at(c, i) })).sort((x, y) => x.k - y.k).map((x) => x.c);
   }
-  const seen = new Map<string, number>();
-  for (const c of cars) { const n = (seen.get(c.label) ?? 0) + 1; seen.set(c.label, n); if (n > 1) c.label = `${c.label} ${n}`; }
+  // (Names told apart over the whole list: a car's name doesn't change as others are ticked.)
+  const labels = uniqueLabels(cars);
+  cars.forEach((c, i) => { c.label = labels[i]!; c.num = i + 1; c.badge = carBadge(i + 1); c.tag = `${c.badge} ${c.label}`; });
+  const ticked = cars.filter((c) => c.ticked);
+  const ref = ticked.find((c) => c.id === st.ref) ?? ticked[0];
+  if (ref) ref.ref = true;
   return cars;
 }
+
+/**
+ * The cars compared: the ones ticked, in the list's order (their columns), each numbered by its place in the list; the
+ * reference marked (`refOf`).
+ */
+export function comparedCars(st: ListState = useSnapshots.getState()): ComparedCar[] {
+  return listedCars(st).filter((c) => c.ticked).map(({ ticked: _t, ...c }) => c);
+}
+/** The reference of the cars compared (the first, if none is marked). */
+export const refOf = <T extends ComparedCar>(cars: T[]): T | undefined => cars.find((c) => c.ref) ?? cars[0];
+/** The cars with the reference first (the one driven and drawn solid; the others alongside). */
+export const refFirst = <T extends ComparedCar>(cars: T[]): T[] => { const r = refOf(cars); return r ? [r, ...cars.filter((c) => c !== r)] : cars; };
 /** The cars compared, following the ticks (a stable list while they don't change). */
 export function useComparedCars(): ComparedCar[] {
   const list = useSnapshots((st) => st.list), shown = useSnapshots((st) => st.shown), currentOn = useSnapshots((st) => st.currentOn);
-  const order = useSnapshots((st) => st.order);
-  return useMemo(() => comparedCars({ list, shown, currentOn, order }), [list, shown, currentOn, order]);
+  const currentListed = useSnapshots((st) => st.currentListed);
+  const order = useSnapshots((st) => st.order), ref = useSnapshots((st) => st.ref), hidden = useSnapshots((st) => st.hidden);
+  return useMemo(() => comparedCars({ list, shown, currentOn, currentListed, order, ref, hidden }), [list, shown, currentOn, currentListed, order, ref, hidden]);
 }
-/** Put the cars compared in this order (ids); the ones not named keep their place after them. */
-function setOrder(ids: string[]) {
-  useSnapshots.setState((st) => ({ order: [...ids, ...st.order.filter((x) => !ids.includes(x))] }));
+/** The whole list (the current design among them when listed), following the store. */
+export function useListedCars(): ListedCar[] {
+  const st = useSnapshots();
+  return useMemo(() => listedCars(st), [st.list, st.shown, st.currentOn, st.currentListed, st.order, st.ref, st.hidden]); // eslint-disable-line react-hooks/exhaustive-deps
 }
-/** Move a car compared one place left (-1) or right (+1); the first is the reference. */
+/** Round 15: move a car of the list to place `to` (0-based; its number then to + 1). */
+export function moveCarTo(id: string, to: number) {
+  const ids = listedCars().map((c) => c.id);
+  const i = ids.indexOf(id);
+  if (i < 0) return;
+  ids.splice(i, 1);
+  ids.splice(Math.max(0, Math.min(ids.length, to)), 0, id);
+  useSnapshots.setState({ order: ids });
+}
+/** Move a car one place up the list (-1) or down (+1). */
 export function moveCar(id: string, by: -1 | 1) {
-  const ids = comparedCars().map((c) => c.id);
-  const i = ids.indexOf(id), j = i + by;
-  if (i < 0 || j < 0 || j >= ids.length) return;
-  [ids[i], ids[j]] = [ids[j]!, ids[i]!];
-  setOrder(ids);
+  const i = listedCars().findIndex((c) => c.id === id);
+  if (i >= 0) moveCarTo(id, i + by);
 }
-/** Make a car compared the reference (first): every difference is then car − it. */
+/** Make a car the reference: every difference is then car − it. It keeps its place (round 15). */
 export function makeReference(id: string) {
-  const ids = comparedCars().map((c) => c.id);
-  if (!ids.includes(id)) return;
-  setOrder([id, ...ids.filter((x) => x !== id)]);
+  useSnapshots.setState({ ref: id });
+}
+/** Round 15: show (or hide) a car in the 3D views. */
+export function setVisible(id: string, on: boolean) {
+  useSnapshots.setState((st) => ({ hidden: on ? st.hidden.filter((x) => x !== id) : [...new Set([...st.hidden, id])] }));
 }
 /** The cars compared, as a key (runs are for one set of cars). */
 export const carsKey = (cars: ComparedCar[]) => cars.map((c) => c.id).join('|');
@@ -190,10 +300,60 @@ export function snapshotOrigin(sn: Snapshot): string {
     case 'imported': return `imported${t}`;
     case 'base': return `the car this started from${t}`;
     case 'profile': return sn.profileId === DEFAULT_CAR_ID ? "the app's starting car" : 'car profile';
+    case 'kept': return `the design kept when another replaced it${t}`;
   }
 }
 
+/** Round 15, Q19: the snapshot asked to become the design being edited (its prompt open), or null. */
+export const usePendingAdopt = create<{ id: string | null }>(() => ({ id: null }));
+
+/** A car profile's snapshot has no tests of its own (it runs on yours): only its model can be brought in. */
+export const adoptsModelOnly = (sn: Snapshot) => sn.source === 'profile';
+
+/** The current design kept as a snapshot — what Take snapshot holds (its up-to-date results too), without a file. */
+export function keepCurrentAsSnapshot(): Snapshot {
+  const s = useApp.getState();
+  const name = s.fileName ?? 'Untitled layout';
+  const file = serializeProject(pickDesign(s), name, { tests: true, results: currentResults() });
+  const r = importProject(JSON.parse(JSON.stringify(file)));
+  return add({ name, fileName: '', takenAt: new Date().toISOString(), design: r.design, results: r.results, source: 'kept' });
+}
+
+/**
+ * Round 15, Q19 (user: "If I like a design I'm comparing better I can just move that to the project file"): a
+ * snapshot becomes the design being edited — its model and tests, or its model only (your tests kept). The project
+ * keeps its name and its base vehicle; the change counts as unsaved until saved. `keepCurrent`: the design it
+ * replaces goes to the list first (a snapshot of its own, no file). The snapshot stays in the list.
+ */
+export function adoptSnapshot(id: string, part: 'all' | 'model', keepCurrent = true): boolean {
+  const s = useApp.getState();
+  const sn = useSnapshots.getState().list.find((x) => x.id === id);
+  if (!sn) return false;
+  const kept = keepCurrent ? keepCurrentAsSnapshot() : null;
+  const modelOnly = part === 'model' || adoptsModelOnly(sn);
+  const design: DesignState = { ...structuredClone(sn.design), ...(modelOnly ? { tests: s.tests } : {}) };
+  // Saved state as it was (so it shows unsaved); the base vehicle kept.
+  s.applyDesign(design, s.fileName, s.savedSnapshot, s.savedTests, 'keep');
+  resetHistory();
+  useApp.getState().notify(`“${sn.name}” is now the design being edited (${modelOnly ? 'its model; your tests kept' : 'its model and tests'})${kept ? `; the design it replaced is in the list as “${kept.name}”` : ''}. Save to keep it${s.fileName ? ` in “${s.fileName}”` : ''}.`);
+  return true;
+}
+
+/** Round 15, Q5: rename one of the list (its label everywhere, a base or profile's too); blank keeps the name. */
+export function renameSnapshot(id: string, name: string) {
+  const v = name.trim();
+  if (!v) return;
+  useSnapshots.setState((st) => ({ list: st.list.map((x) => (x.id === id ? { ...x, name: v, renamed: true } : x)) }));
+}
+
+/** Round 15, Q14: put the current design in the list, ticked (its own button; it isn't listed by default). */
+export function listCurrent() {
+  useSnapshots.setState({ currentListed: true, currentOn: true });
+}
+
+/** Take one off the list: a snapshot, or the current design (CURRENT: back with its button). */
 export function removeSnapshot(id: string) {
+  if (id === CURRENT) { useSnapshots.setState({ currentListed: false }); return; }
   useSnapshots.setState((st) => ({ list: st.list.filter((x) => x.id !== id), shown: st.shown.filter((x) => x !== id) }));
 }
 /** Tick (or untick) one of the list, or the current design (CURRENT), to compare. */

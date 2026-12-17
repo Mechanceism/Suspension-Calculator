@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useApp, type VisKey, type ComponentId } from '../store';
 import { COLORS } from '../viewport/Scene';
 import { GRIP_STOPS, LOAD_STOPS } from '../gripColors';
+import { useCarFlags, setCarFlags } from '../viewport/CarTags';
 
 const COMPONENTS: { key: VisKey; label: string; color: string; select: ComponentId }[] = [
   { key: 'chassis', label: 'Chassis pivots, frame & rack', color: COLORS.chassis, select: 'chassis' },
@@ -58,6 +59,7 @@ export function ViewMenu() {
   const gripColors = useApp((s) => s.gripColors);
   const tireColorBy = useApp((s) => s.tireColorBy);
   const wheelSpin = useApp((s) => s.wheelSpin);
+  const carFlags = useCarFlags((s) => s.on);
   const set = useApp((s) => s.set);
   const focusOn = useApp((s) => s.focusOn);
 
@@ -93,6 +95,7 @@ export function ViewMenu() {
           <Row label="Plain cylinder tire (no shoulders)" color={COLORS.wheel} checked={simpleTire} onToggle={() => set('simpleTire', !simpleTire)} />
           <Row label="Tire colours (key at the view's bottom right)" color={tireColorBy === 'grip' ? GRIP_STOPS[2]!.color : LOAD_STOPS[0]!.color} checked={gripColors} onToggle={() => set('gripColors', !gripColors)} />
           <Row label="Wheels turn in playback (spokes and tread marks)" color={COLORS.wheel} checked={wheelSpin} onToggle={() => set('wheelSpin', !wheelSpin)} />
+          <Row label="Car numbers (a flag over each car compared: ①②③, its Results column)" color="#ffffff" checked={carFlags} onToggle={() => setCarFlags(!carFlags)} />
           {gripColors && (
             <div className="view-row view-subrow">
               {(['grip', 'load'] as const).map((b) => (

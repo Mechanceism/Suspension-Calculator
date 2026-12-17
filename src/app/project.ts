@@ -743,6 +743,8 @@ function readLoop(raw: unknown): { loop?: LoopSettings } {
   return { loop: {
     maxWiden: num(raw.maxWiden, cur?.maxWiden) ?? 5, minStep: num(raw.minStep, cur?.minStep) ?? 0.25, driveTries: num(raw.driveTries, cur?.driveTries) ?? 16,
     rates, sizeBrakes: bool(raw.sizeBrakes, cur?.sizeBrakes) ?? false,
+    // (Round 14, P12: absent in older files: the one in use, else both.)
+    searchMoves: raw.searchMoves === 'points' || raw.searchMoves === 'assemblies' || raw.searchMoves === 'both' ? raw.searchMoves : cur?.searchMoves ?? 'both',
   } };
 }
 

@@ -18,7 +18,7 @@ import type { DoubleWishboneGeometry } from '../core/suspension/doubleWishbone';
 import { variableValue } from '../core/optimize/corner';
 import { BOUND_META, type VehicleProblem, type ActiveBound } from '../core/optimize/vehicle';
 import type { CornerId } from '../core/vehicle/vehicle';
-import { loopInUse, type LoopSettings, type RateSettings } from './store';
+import { loopInUse, type LoopSettings, type RateSettings, type SearchMoves } from './store';
 import { layoutOf, useApp, vehicleOptimizedPatch, mergedCorners, rootOf, pickDesign, OPT_DEFAULT_RANGE, POINT_KEYS, CORNER_NAMES, type Field, type RateUpdate, type AppState, type DamperKey, type DesignState, isVehScalar, type VehUpdateKey } from './store';
 import { useSnapshots, activeSnapshot } from './snapshots';
 import { isOneAxle } from '../core/suspension/doubleWishbone';
@@ -32,7 +32,8 @@ import { designRideHeight, vehicleBounds, boundsGuard } from '../core/optimize/v
 import { planOption, rankWeight, segmentSpec, driverSpeedOf, plannedSpeeds, type TestDesign } from './tests';
 import { pointAxisLocked } from './locks';
 import { startTestRun, runTestsTogether, runDesigns, storeRuns, useRun, resultsOf, restoreResults, setOptimizeLaneCar } from './panels/TestsPanels';
-import { SEARCH_SIGMA0, nextSigma, mixedCandidates, bestBelow, wideCount, nextTrend, trendTries, lineVertex } from '../core/optimize/driveSearch';
+import { SEARCH_SIGMA0, SEARCH_SIGMA_MAX, SEARCH_WIDE_SIGMA, nextSigma, mixedCandidates, bestBelow, wideCount, nextTrend, trendTries, lineVertex } from '../core/optimize/driveSearch';
+import { assemblyMoves, assemblyCandidates } from '../core/optimize/assemblyMoves';
 import { POOL_SIZE, runLimited } from './workerPool';
 import { clearRuns, runMemoStats } from './runMemo';
 import { sizeBrakes, hardestUse, type BrakeSizing } from './brakeLadder';
@@ -94,6 +95,8 @@ interface LoopState {
   minStep: number;
   /** Round 10, L4i: the driving search's tries per round (designs near the kept one, driven; 0 = off). */
   driveTries: number;
+  /** Round 14, P12: what the driving search moves. */
+  searchMoves: SearchMoves;
   /** Widening in use this round. */
   widen: number;
   round: number;
@@ -135,15 +138,19 @@ const loadMinStep = (): number => {
 const loadDriveTries = (): number => {
   try { const t = localStorage.getItem('susp.driveTries'); const v = Number(t); return t !== null && DRIVE_TRIES_CHOICES.includes(v) ? v : 16; } catch { return 16; }
 };
+export const SEARCH_MOVES_CHOICES: SearchMoves[] = ['both', 'points', 'assemblies'];
+const loadSearchMoves = (): SearchMoves => {
+  try { const t = localStorage.getItem('susp.searchMoves') as SearchMoves | null; return t && SEARCH_MOVES_CHOICES.includes(t) ? t : 'both'; } catch { return 'both'; }
+};
 export const useLoop = create<LoopState>(() => ({
-  running: false, mode: null, scope: 'test', maxWiden: loadWiden(), minStep: loadMinStep(), driveTries: loadDriveTries(), widen: 1, round: 0, log: [], outcome: null, explanation: [], exploration: null, cancel: null,
+  running: false, mode: null, scope: 'test', maxWiden: loadWiden(), minStep: loadMinStep(), driveTries: loadDriveTries(), searchMoves: loadSearchMoves(), widen: 1, round: 0, log: [], outcome: null, explanation: [], exploration: null, cancel: null,
   rates: loadRates(), rateProgress: null, trace: [], startedAt: 0, roundProgress: null, limitAsk: null, limitAskLater: false,
   sizeBrakes: (() => { try { return localStorage.getItem('susp.sizeBrakes') === '1'; } catch { return false; } })(), askDisc: [],
 }));
 
 /** The loop's settings in use. */
-export const loopSettingsOf = (l: Pick<LoopState, 'maxWiden' | 'minStep' | 'driveTries' | 'rates' | 'sizeBrakes'>): LoopSettings =>
-  ({ maxWiden: l.maxWiden, minStep: l.minStep, driveTries: l.driveTries, rates: { ...l.rates }, sizeBrakes: l.sizeBrakes });
+export const loopSettingsOf = (l: Pick<LoopState, 'maxWiden' | 'minStep' | 'driveTries' | 'rates' | 'sizeBrakes' | 'searchMoves'>): LoopSettings =>
+  ({ maxWiden: l.maxWiden, minStep: l.minStep, driveTries: l.driveTries, rates: { ...l.rates }, sizeBrakes: l.sizeBrakes, searchMoves: l.searchMoves });
 loopInUse.get = () => loopSettingsOf(useLoop.getState());
 /**
  * Round 12, N6: a project's own loop settings put in use (a file opened, undo / redo); one off the menu's choices
@@ -155,6 +162,7 @@ export function applyLoopSettings(s: LoopSettings) {
   const next = {
     maxWiden: pick(s.maxWiden, WIDEN_CHOICES, l.maxWiden), minStep: pick(s.minStep, MIN_STEP_CHOICES, l.minStep), driveTries: pick(s.driveTries, DRIVE_TRIES_CHOICES, l.driveTries),
     rates: { ...l.rates, ...s.rates }, sizeBrakes: s.sizeBrakes,
+    searchMoves: SEARCH_MOVES_CHOICES.includes(s.searchMoves) ? s.searchMoves : l.searchMoves,
   };
   if (JSON.stringify(loopSettingsOf(next)) !== JSON.stringify(loopSettingsOf(l))) useLoop.setState(next);
 }
@@ -212,6 +220,7 @@ export function setRateSettings(patch: Partial<RateSettings>) {
 export function setMaxWiden(v: number) { changeLoop({ maxWiden: v }, 'susp.maxWiden', String(v)); }
 export function setMinStep(v: number) { changeLoop({ minStep: v }, 'susp.minStep', String(v)); }
 export function setDriveTries(v: number) { changeLoop({ driveTries: v }, 'susp.driveTries', String(v)); }
+export function setSearchMoves(v: SearchMoves) { changeLoop({ searchMoves: v }, 'susp.searchMoves', v); }
 /** The driving search's designs driven at once: the pool's workers shared by the tests (at least 2: a mirrored pair). */
 export const searchBatch = (tests: number) => Math.max(2, Math.floor(POOL_SIZE / Math.max(1, tests)));
 /** A step's share as written: full, ½, ¼, ⅛, 1/16. */
@@ -886,7 +895,11 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
       let dir: number[] | null = trendDir ? fromMap(vs, trendDir, () => 0) : null;
       if (lastX) dir = nextTrend(dir, vs.map((v, i) => x0[i]! - (lastX!.get(varKey(v)) ?? x0[i]!)));
       if (dir && !dir.some((v) => v !== 0)) dir = null;
+      // Round 14, P12: the assembly moves the free coordinates allow (none: points only).
+      const moves = useLoop.getState().searchMoves !== 'points' ? assemblyMoves(vs, (i) => scale[i]! > 0 && hi[i]! > lo[i]!) : [];
+      const sm = moves.length ? useLoop.getState().searchMoves : 'points';
       let x = x0, used = 0, b = 0, kept = 0, keptFar = 0, keptTrend = 0, bestTried = Infinity;
+      const keptAsm: string[] = [];
       while (used < total) {
         if (stopped) return null;
         const n = Math.min(batch, total - used);
@@ -902,13 +915,28 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
           }
           along = along.slice(0, room); alongT = alongT.slice(0, room);
         }
-        // Round 14, P7: near moves and, last in the batch, a few far ones (to another ladder rung).
-        const mixed = mixedCandidates(x, lo, hi, scale, sigma, n - along.length, { ok });
-        const nearN = mixed.cands.length - mixed.far, far = mixed.far, nTrend = along.length;
-        const cands = [...mixed.cands.slice(0, nearN), ...along, ...mixed.cands.slice(nearN)];
-        const kindOf = (j: number) => (j < nearN ? 'near' : j < nearN + nTrend ? 'trend' : 'far');
+        // Round 14, P7: near moves and, last in the batch, a few far ones (to another ladder rung). P12: with *both*, about
+        // half the rest along assembly moves; with *assemblies*, all of them (the far ones too).
+        const rest = n - along.length;
+        let pts: number[][] = [], asm: number[][] = [], asmNames: string[][] = [], farC: number[][] = [], farNames: string[][] = [];
+        if (sm === 'assemblies') {
+          const nf = wideCount(rest);
+          const a = assemblyCandidates(x, lo, hi, scale, moves, sigma, rest - nf, { ok });
+          const f = assemblyCandidates(x, lo, hi, scale, moves, Math.min(SEARCH_SIGMA_MAX, Math.max(SEARCH_WIDE_SIGMA, 2 * sigma)), nf, { ok });
+          asm = a.cands; asmNames = a.names; farC = f.cands; farNames = f.names;
+        } else {
+          // (The far ones as many as without assemblies: half the near ones are assembly moves.)
+          const nf = wideCount(rest), na = sm === 'both' && rest >= 4 ? 2 * Math.round((rest - nf) / 4) : 0;
+          const m = mixedCandidates(x, lo, hi, scale, sigma, rest - na, { ok, farCount: nf });
+          pts = m.cands.slice(0, m.cands.length - m.far); farC = m.cands.slice(m.cands.length - m.far); farNames = farC.map(() => []);
+          if (na) { const a = assemblyCandidates(x, lo, hi, scale, moves, sigma, na, { ok }); asm = a.cands; asmNames = a.names; }
+        }
+        const nearN = pts.length, asmN = asm.length, nTrend = along.length, far = farC.length;
+        const cands = [...pts, ...asm, ...along, ...farC];
+        const kindOf = (j: number) => (j < nearN ? 'near' : j < nearN + asmN ? 'assembly' : j < nearN + asmN + nTrend ? 'trend' : 'far');
+        const namesOf = (j: number) => (kindOf(j) === 'assembly' ? asmNames[j - nearN]! : kindOf(j) === 'far' ? farNames[j - nearN - asmN - nTrend] ?? [] : []);
         if (!cands.length) break;
-        const label = `Driving search: tries ${used + 1}–${used + cands.length} of ${total} (moves ±${(sigma * 100).toFixed(1)} % of the ranges${far ? `, ${far} far` : ''}${nTrend ? `, ${nTrend} along the trend` : ''})`;
+        const label = `Driving search: tries ${used + 1}–${used + cands.length} of ${total} (moves ±${(sigma * 100).toFixed(1)} % of the ranges${asmN ? `, ${asmN} assembly` : ''}${far ? `, ${far} far` : ''}${nTrend ? `, ${nTrend} along the trend` : ''})`;
         used += cands.length;
         progress(b, 0, `${label}…`);
         const s0 = useApp.getState();
@@ -924,8 +952,8 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
         const i = bestBelow(scores, set.score * (1 - 1e-4));
         // P11: the scores along the trend's line (from here, t = 0): its parabola's lowest point is tried next.
         if (dir) {
-          const pts = [{ t: 0, score: set.score }, ...alongT.map((t, j) => ({ t, score: scores[nearN + j] ?? NaN })).filter((q) => Number.isFinite(q.t))];
-          const tv = lineVertex(pts);
+          const line = [{ t: 0, score: set.score }, ...alongT.map((t, j) => ({ t, score: scores[nearN + asmN + j] ?? NaN })).filter((q) => Number.isFinite(q.t))];
+          const tv = lineVertex(line);
           if (tv !== null) vertexX = toMap(vs, x.map((v, j) => v + tv * dir![j]!));
         }
         if (i >= 0) {
@@ -940,9 +968,10 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
           kept++;
           if (kindOf(i) === 'far') keptFar++;
           if (kindOf(i) === 'trend') keptTrend++;
+          if (namesOf(i).length) keptAsm.push(namesOf(i).join(' + '));
         }
         // (A far move or one along the trend kept says nothing about the near moves' size, which stays.)
-        if (!(i >= 0 && kindOf(i) !== 'near')) sigma = nextSigma(sigma, i >= 0);
+        if (!(i >= 0 && (kindOf(i) === 'far' || kindOf(i) === 'trend'))) sigma = nextSigma(sigma, i >= 0);
         b++;
         if (mode === 'pass' && set.passed) break;
       }
@@ -950,7 +979,7 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
       trendDir = dir ? toMap(vs, dir) : null;
       if (!used) { log(`Round ${round}: driving search: no design near this one keeps within the limits.`); return false; }
       log(kept
-        ? `Round ${round}: driving search kept ${kept} of ${used} tries${keptFar || keptTrend ? ` (${[keptFar ? `${keptFar} a far move` : '', keptTrend ? `${keptTrend} along the trend` : ''].filter(Boolean).join(', ')})` : ''}: ${describe(set)} · score ${before.toFixed(2)} → ${set.score.toFixed(2)} (${(((before - set.score) / Math.max(before, 1e-9)) * 100).toFixed(1)}% better)`
+        ? `Round ${round}: driving search kept ${kept} of ${used} tries${keptFar || keptTrend || keptAsm.length ? ` (${[keptFar ? `${keptFar} a far move` : '', keptTrend ? `${keptTrend} along the trend` : '', keptAsm.length ? `assembly: ${keptAsm.join('; ')}` : ''].filter(Boolean).join(', ')})` : ''}: ${describe(set)} · score ${before.toFixed(2)} → ${set.score.toFixed(2)} (${(((before - set.score) / Math.max(before, 1e-9)) * 100).toFixed(1)}% better)`
         : `Round ${round}: driving search: none of ${used} tries better (best ${Number.isFinite(bestTried) ? bestTried.toFixed(2) : '—'} vs ${before.toFixed(2)}); next moves smaller`);
       if (kept) await sizeAndRerun();
       return kept > 0;

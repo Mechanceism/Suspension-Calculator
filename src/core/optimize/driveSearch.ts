@@ -70,12 +70,13 @@ export const wideCount = (count: number) => (count < 4 ? 0 : 2 * Math.max(1, Mat
  */
 export function mixedCandidates(
   x: number[], lo: number[], hi: number[], scale: number[], sigma: number, count: number,
-  opts: { rand?: () => number; ok?: (x: number[]) => boolean } = {},
+  opts: { rand?: () => number; ok?: (x: number[]) => boolean; farCount?: number } = {},
 ): { cands: number[][]; far: number } {
-  const nFar = wideCount(count);
-  const near = searchCandidates(x, lo, hi, scale, sigma, count - nFar, opts);
+  // (`farCount`: how many far, when the batch is shared with other tries — round 14, P12.)
+  const nFar = Math.min(count, opts.farCount ?? wideCount(count));
+  const near = searchCandidates(x, lo, hi, scale, sigma, count - nFar, { rand: opts.rand, ok: opts.ok });
   const free = scale.filter((s, i) => s > 0 && hi[i]! > lo[i]!).length;
-  const far = nFar ? searchCandidates(x, lo, hi, scale, Math.min(SEARCH_SIGMA_MAX, Math.max(SEARCH_WIDE_SIGMA, 2 * sigma)), nFar, { ...opts, share: Math.min(1, 2 / Math.max(free, 1)) }) : [];
+  const far = nFar ? searchCandidates(x, lo, hi, scale, Math.min(SEARCH_SIGMA_MAX, Math.max(SEARCH_WIDE_SIGMA, 2 * sigma)), nFar, { rand: opts.rand, ok: opts.ok, share: Math.min(1, 2 / Math.max(free, 1)) }) : [];
   return { cands: [...near, ...far], far: far.length };
 }
 

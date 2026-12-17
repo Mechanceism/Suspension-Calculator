@@ -51,13 +51,15 @@ describe('optimize loop: the driving search (L4i)', () => {
     vi.spyOn(Math, 'random').mockImplementation(seeded(5));
     const { useApp, defaultDesign, mergedCorners, rootOf } = await import('../src/app/store');
     const { withUseCase } = await import('../src/app/useCases');
-    const { optimizeTests, useLoop, setMaxWiden, setRateSettings, setDriveTries, searchBatch } = await import('../src/app/testOptimize');
+    const { optimizeTests, useLoop, setMaxWiden, setRateSettings, setDriveTries, setSearchMoves, searchBatch } = await import('../src/app/testOptimize');
     const { useRun } = await import('../src/app/panels/TestsPanels');
     const { pointKeyOf } = await import('../src/app/optimizer');
     const d0 = defaultDesign();
     useApp.getState().applyDesign({ ...d0, ...withUseCase(d0, 'track') } as never, null, null);
     setMaxWiden(1);
     setRateSettings({ withLoop: false });
+    // (The single-coordinate search, as L4i made it: round 14's assembly moves share the batch by default.)
+    setSearchMoves('points');
     const active = useApp.getState().tests.find((t) => t.name === 'Autocross (simple)')!;
     const now = () => {
       const s = useApp.getState();

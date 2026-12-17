@@ -32,7 +32,7 @@ import { ScoreGraph } from './ScoreGraph';
 import { Section, fmt, FieldRows } from './FieldRows';
 import { fromDisplay, localNow, toDisplay, useDisplay } from '../units';
 import { openOptimizeSettings } from '../optimizeMenuStore';
-import { useLoop, optimizeTests, exploreRanges, acceptExploration, acceptSplit, setMaxWiden, isUnfixable, WIDEN_CHOICES, widenLabel, MIN_STEP_CHOICES, setMinStep, stepLabel, DRIVE_TRIES_CHOICES, setDriveTries, tuneSpringsDampers, setRateSettings, rateVars, RATE_SPREAD_CHOICES, RATE_BUDGET_CHOICES, rateTuningSummary, setSizeBrakes, sizeBrakesFrom, testsInScope, answerLimitAsk } from '../testOptimize';
+import { useLoop, optimizeTests, exploreRanges, acceptExploration, acceptSplit, setMaxWiden, isUnfixable, WIDEN_CHOICES, widenLabel, MIN_STEP_CHOICES, setMinStep, stepLabel, DRIVE_TRIES_CHOICES, setDriveTries, SEARCH_MOVES_CHOICES, setSearchMoves, tuneSpringsDampers, setRateSettings, rateVars, RATE_SPREAD_CHOICES, RATE_BUDGET_CHOICES, rateTuningSummary, setSizeBrakes, sizeBrakesFrom, testsInScope, answerLimitAsk } from '../testOptimize';
 import type { RoundProgress, LimitAsk } from '../testOptimize';
 import { SensitivityReport } from './SearchTools';
 import { EstimatedNote } from './SetupWizard';
@@ -1295,6 +1295,12 @@ export function TestsOptimizerSettings() {
           {DRIVE_TRIES_CHOICES.map((v) => <option key={v} value={v}>{v ? `${v} tries a round` : 'Off'}</option>)}
         </select>
       </div>
+      <div className="jm-row" title="What the driving search moves. Points: one coordinate at a time (a few at once). Assemblies: several points together — the upright, an arm's inner pivots, the tie rod or the damper moved as a whole, or a twist that turns one angle (caster, kingpin inclination, an arm's side-view angle). Both: some tries of each (the default).">
+        <span className="muted">Search moves</span>
+        <select value={loop.searchMoves} onChange={(e) => setSearchMoves(e.target.value as typeof loop.searchMoves)} disabled={loop.running || !loop.driveTries}>
+          {SEARCH_MOVES_CHOICES.map((v) => <option key={v} value={v}>{v === 'both' ? 'Both (points and assemblies)' : v === 'points' ? 'Points' : 'Assemblies'}</option>)}
+        </select>
+      </div>
       <div className="jm-row" title="Lap tests (planned speeds) are scored on how long the car took as driven. The weight is how much time counts against the grip reserve — 0: time ignored; 1: 1 % faster ≈ 1 point; higher: time counts more. A Fail still rules a setup out (100 points); warnings cost nothing; of the ride only bump-stop time counts a little (bouncing and sliding show in the time).">
         <span className="muted">Time weight</span>
         <input className="value-input small" type="number" min={0} step={0.5} value={timeGoal.on ? timeGoal.weight.value : 1} disabled={loop.running}
@@ -1354,7 +1360,7 @@ function OptimizeSection({ test }: { test: TestDesign }) {
       <p className="small-text opt-summary">
         Free coordinates and adjustments (<button className="link-btn" onClick={() => goToFreeValues('vehicle')} title="Picked under the locks in Vehicle → Locks">Vehicle → Locks</button>): <b>{free || 'none yet (you\'ll be asked to free all available)'}</b>
         {goals.length ? <> · other goals kept: <b>{goals.join(', ')}</b></> : ' · no other goals'}
-        {' · '}use case: <b>{useCase ? useCaseSpec(useCase)?.label ?? useCase : 'none'}</b> · widening up to <b>{widenLabel(loop.maxWiden)}</b> · steps down to <b>{stepLabel(loop.minStep)}</b> · driving search <b>{loop.driveTries ? `${loop.driveTries} tries a round` : 'off'}</b>
+        {' · '}use case: <b>{useCase ? useCaseSpec(useCase)?.label ?? useCase : 'none'}</b> · widening up to <b>{widenLabel(loop.maxWiden)}</b> · steps down to <b>{stepLabel(loop.minStep)}</b> · driving search <b>{loop.driveTries ? `${loop.driveTries} tries a round${loop.searchMoves === 'both' ? '' : `, ${loop.searchMoves} only`}` : 'off'}</b>
         {inScope.some(plannedSpeeds) && <> · time weight <b>{timeGoal.on ? timeGoal.weight.value : 1}</b></>}
       </p>
       <div className="jm-row">

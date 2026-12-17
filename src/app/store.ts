@@ -1202,7 +1202,9 @@ export interface RateSettings {
   withLoop: boolean;
 }
 /** Round 12, N6: the optimize loop's settings (see `useLoop`). */
-export interface LoopSettings { maxWiden: number; minStep: number; driveTries: number; rates: RateSettings; sizeBrakes: boolean }
+/** Round 14, P12: what the driving search moves — single coordinates, assemblies (rigid moves and twists), or both. */
+export type SearchMoves = 'points' | 'assemblies' | 'both';
+export interface LoopSettings { maxWiden: number; minStep: number; driveTries: number; rates: RateSettings; sizeBrakes: boolean; searchMoves: SearchMoves }
 /** The loop's settings in use (registered by the loop's module): what a project without its own saves. */
 export const loopInUse: { get: () => LoopSettings | undefined } = { get: () => undefined };
 

@@ -150,13 +150,29 @@ const runOptionsOf = (test: TestDesign, frames: boolean, optimizing = false) =>
  * A test run in a worker; with `memo` (the optimize loop's runs, round 14 P2) a run with the same inputs as one done
  * since the loop started is given back at once, without driving it again.
  */
-function testJob(problem: Parameters<typeof runTestJob>[0], segments: Parameters<typeof runTestJob>[1], opts: Parameters<typeof runTestJob>[2], onFrames: Parameters<typeof runTestJob>[3], memo: boolean): ReturnType<typeof runTestJob> {
+function testJob(problem: Parameters<typeof runTestJob>[0], segments: Parameters<typeof runTestJob>[1], opts: Parameters<typeof runTestJob>[2], onFrames: Parameters<typeof runTestJob>[3], memo: boolean): ReturnType<typeof runTestJob> & { hit?: true } {
   if (!memo) return runTestJob(problem, segments, opts, onFrames);
   const key = runKey(problem, segments, opts);
   const hit = recallRun(key);
-  if (hit) return { done: Promise.resolve(hit), cancel: () => {} };
+  if (hit) return { done: Promise.resolve(hit), cancel: () => {}, hit: true };
   const job = runTestJob(problem, segments, opts, onFrames);
   return { done: job.done.then((r) => { rememberRun(key, r); return r; }), cancel: job.cancel };
+}
+
+/**
+ * Round 14, P4: each test's compute time when last driven (ms; a reused run doesn't count). Runs over the worker
+ * pool start the longest tests first, so a long one doesn't start last and keep the others waiting at the end.
+ */
+const computeMs = new Map<string, number>();
+export const lastComputeMs = (id: string) => computeMs.get(id);
+/** The items, the longest tests first (by their last compute time; unknown last, else the order kept). */
+export const longestFirst = <T,>(items: T[], id: (x: T) => string, ms: (id: string) => number | undefined = (k) => computeMs.get(k)): T[] =>
+  items.map((x, i) => ({ x, i, w: ms(id(x)) ?? -1 })).sort((a, b) => b.w - a.w || a.i - b.i).map((e) => e.x);
+/** Time a job (not when reused). */
+function timed<R>(id: string, job: { done: Promise<R>; hit?: true }): Promise<R> {
+  if (job.hit) return job.done;
+  const t0 = performance.now();
+  return job.done.then((r) => { if (r) computeMs.set(id, performance.now() - t0); return r; });
 }
 
 /** How a run is asked for: see startTestRun. */
@@ -223,7 +239,7 @@ export function startTestRun(test: TestDesign, { frames = false, state, onProgre
   const job = testJob(problem, test.segments.map((sg) => segmentSpec(sg, test)), runOptionsOf(test, frames || !!live, optimizing), frameStream(live, test, onProgress), optimizing);
   const from = designRef(s);
   useRun.setState({ running: true, testId: test.id, runningIds: [test.id], error: null, cancel: job.cancel });
-  return job.done
+  return timed(test.id, job)
     .then((result) => {
       useRun.setState((r) => ({ running: false, cancel: null, runningIds: [], results: { ...r.results, [test.id]: { result, from, test, ranAt: new Date().toISOString() } } }));
       if (live) endLive(test, result.ride?.frames ?? result.frames);
@@ -252,7 +268,8 @@ export async function runTestsTogether(tests: TestDesign[], { frames = false, st
   const stops = new Set<() => void>();
   let stopped = false, done = 0;
   useRun.setState({ running: true, testId: tests[0]?.id ?? null, runningIds: [], error: null, batch: { index: 0, total: tests.length }, cancel: () => { stopped = true; for (const f of [...stops]) f(); } });
-  const out = await runLimited(tests, POOL_SIZE, async (test) => {
+  const order = longestFirst(tests, (t) => t.id);
+  const ran = await runLimited(order, POOL_SIZE, async (test) => {
     // (Only the test the playback shows streams into it.)
     const live = liveFor(test, frames, optimizing, state);
     const job = testJob(problem, test.segments.map((sg) => segmentSpec(sg, test)), runOptionsOf(test, frames || !!live, optimizing), frameStream(live, test, partOf(tests.indexOf(test))), optimizing);
@@ -262,7 +279,7 @@ export async function runTestsTogether(tests: TestDesign[], { frames = false, st
     const cancelled = new Promise<null>((res) => { stop = () => { job.cancel(); res(null); }; });
     stops.add(stop);
     try {
-      const result = await Promise.race([job.done, cancelled]);
+      const result = await Promise.race([timed(test.id, job), cancelled]);
       if (result) useRun.setState((r) => ({ results: { ...r.results, [test.id]: { result, from, test, ranAt: new Date().toISOString() } } }));
       if (live) endLive(test, result ? result.ride?.frames ?? result.frames : null);
       if (result) partOf(tests.indexOf(test))?.(1);
@@ -277,6 +294,7 @@ export async function runTestsTogether(tests: TestDesign[], { frames = false, st
       useRun.setState((r) => ({ runningIds: r.runningIds.filter((id) => id !== test.id), batch: r.batch ? { ...r.batch, index: done } : null }));
     }
   }, () => stopped);
+  const out = tests.map((t) => ran[order.indexOf(t)]);
   useRun.setState({ running: false, cancel: null, batch: null, runningIds: [] });
   useApp.getState().set('testView', null);
   return out.map((r) => r ?? null);
@@ -290,7 +308,8 @@ export async function runTestsTogether(tests: TestDesign[], { frames = false, st
  */
 export async function runDesigns(states: AppState[], tests: TestDesign[], { onProgress, setCancel }: { onProgress?: (part: number) => void; setCancel?: (fn: (() => void) | null) => void } = {}): Promise<(TestRun | null)[][]> {
   const out = states.map(() => tests.map((): TestRun | null => null));
-  const jobs = states.flatMap((state, d) => tests.map((test, t) => ({ d, t, test, state })));
+  // (Round 14, P4: the longest tests first, each test's designs together.)
+  const jobs = longestFirst(tests, (t) => t.id).flatMap((test) => { const t = tests.indexOf(test); return states.map((state, d) => ({ d, t, test, state })); });
   if (!jobs.length) return out;
   const problems = states.map((s) => buildVehicleProblem(s).problem);
   const stops = new Set<() => void>();
@@ -304,7 +323,7 @@ export async function runDesigns(states: AppState[], tests: TestDesign[], { onPr
       const cancelled = new Promise<null>((res) => { stop = () => { job.cancel(); res(null); }; });
       stops.add(stop);
       try {
-        const result = await Promise.race([job.done, cancelled]);
+        const result = await Promise.race([timed(test.id, job), cancelled]);
         out[d]![t] = result;
         if (live) endLive(test, result ? result.ride?.frames ?? result.frames : null);
       } catch (e) {

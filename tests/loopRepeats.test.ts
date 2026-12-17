@@ -6,7 +6,7 @@ import type { VehicleProblem } from '../src/core/optimize/vehicle';
 // so each round started from the same design, the points' optimizer found the same move (no coordinate at its range
 // end: wider ranges change nothing) and its steps drove to the same scores. Here the points' optimizer always
 // proposes moving one coordinate 10 mm, and every step of that move drives slower.
-const probe: { root?: string; point?: string; axis?: number; x0?: number; atLimit: boolean; drives: number } = { atLimit: false, drives: 0 };
+const probe: { root?: string; point?: string; axis?: number; x0?: number; atLimit: boolean; drives: number; inFlight: number; maxInFlight: number } = { atLimit: false, drives: 0, inFlight: 0, maxInFlight: 0 };
 vi.mock('../src/app/optimizer', async (orig) => {
   const m = await orig<typeof import('../src/app/optimizer')>();
   const { variableValue } = await import('../src/core/optimize/corner');
@@ -30,10 +30,11 @@ vi.mock('../src/app/optimizer', async (orig) => {
         return { result: { geometries: {}, variables, goals: [], status: 'ok', iterations: 1, cost0: 1, cost: 1 }, stopped: false };
       }),
     }),
-    runTestJob: (p: VehicleProblem) => ({
+    runTestJob: (p: VehicleProblem) => (probe.inFlight++, probe.maxInFlight = Math.max(probe.maxInFlight, probe.inFlight), {
       cancel() {},
       done: Promise.resolve().then((): TestRun => {
         probe.drives++;
+        probe.inFlight--;
         // 1 % slower per mm moved: every step is worse than not moving.
         const time = 10 + 0.1 * Math.abs(valueOf(p) - (probe.x0 ?? valueOf(p)));
         return { severity: 'pass', passed: true, states: [], time, distance: 100, segments: [{ index: 0, severity: 'pass', passed: true, maxUtilization: 0.9, impossible: false, steer: null, findings: [] }] };
@@ -43,7 +44,7 @@ vi.mock('../src/app/optimizer', async (orig) => {
 });
 
 async function improve(atLimit: boolean) {
-  probe.atLimit = atLimit; probe.drives = 0; probe.root = undefined;
+  probe.atLimit = atLimit; probe.drives = 0; probe.root = undefined; probe.maxInFlight = 0;
   (globalThis as unknown as { confirm: () => boolean }).confirm = () => true;
   (globalThis as unknown as { window: unknown }).window = Object.assign(globalThis, { location: { search: '' } });
   const { useApp, defaultDesign } = await import('../src/app/store');
@@ -81,5 +82,15 @@ describe('round 14: the loop doesn\'t repeat itself', () => {
     // (15 reused). The separate front / rear try at the end drives one new design and reuses one more.
     expect(probe.drives).toBe(5);
     expect(log.some((l) => /16 test runs of designs driven before reused/.test(l))).toBe(true);
+    // P4: the round's three steps driven together (one after another before: one run at a time with one test).
+    expect(log.some((l) => /steps tried: full .*, ½ .*, ¼ /.test(l))).toBe(true);
+    expect(probe.maxInFlight).toBe(Math.min(3, (await import('../src/app/workerPool')).POOL_SIZE));
   }, 120000);
+
+  it('P4: the longest tests start first (by their last compute time; unknown last, else the order kept)', async () => {
+    const { longestFirst } = await import('../src/app/panels/TestsPanels');
+    const ms: Record<string, number> = { a: 5, b: 50, d: 20 };
+    expect(longestFirst(['a', 'b', 'c', 'd'], (x) => x, (k) => ms[k])).toEqual(['b', 'd', 'a', 'c']);
+    expect(longestFirst(['x', 'y', 'z'], (x) => x, () => undefined)).toEqual(['x', 'y', 'z']);
+  });
 });

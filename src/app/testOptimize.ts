@@ -867,14 +867,16 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
       // Steps as a share of the user's ranges (not the widened ones).
       const scale = built.problem.variables.map((v) => Math.abs(v.hi - v.lo));
       const batch = searchBatch(tests.length);
+      // Round 14, P4: whole batches (the tries rounded up to fill the workers: the extra tries cost little time).
+      const total = Math.ceil(tries / batch) * batch;
       const ok = boundsGuard(p, x0);
       const before = set.score;
       let x = x0, used = 0, b = 0, kept = 0, bestTried = Infinity;
-      while (used < tries) {
+      while (used < total) {
         if (stopped) return null;
-        const cands = searchCandidates(x, lo, hi, scale, sigma, Math.min(batch, tries - used), { ok });
+        const cands = searchCandidates(x, lo, hi, scale, sigma, Math.min(batch, total - used), { ok });
         if (!cands.length) break;
-        const label = `Driving search: tries ${used + 1}–${used + cands.length} of ${tries} (moves ±${(sigma * 100).toFixed(1)} % of the ranges)`;
+        const label = `Driving search: tries ${used + 1}–${used + cands.length} of ${total} (moves ±${(sigma * 100).toFixed(1)} % of the ranges)`;
         used += cands.length;
         progress(b, 0, `${label}…`);
         const s0 = useApp.getState();
@@ -954,33 +956,41 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
         // Round 10, L4: each step is driven on a copy of the design (not applied), so the view keeps showing the
         // best design so far; the step kept is applied after.
         const at = (f: number) => vehUpdatesOf(built.problem, result.variables, result.variables.map((v) => v.before + f * (v.after - v.before)));
-        const ids = tests.map((t) => t.id);
-        const kept = resultsOf(ids);
-        let best: { f: number; set: SetRun; results: ReturnType<typeof resultsOf> } | null = null;
+        // Round 14, P4: every step × test driven at once over the workers (one step after another before: with one
+        // test, one worker busy and the rest idle). Nothing is stored until the best step is applied.
+        const s0 = useApp.getState();
+        const fresh = tests.map((t) => s0.tests.find((x) => x.id === t.id) ?? t);
+        const label = `Driving the ${STEPS.map(stepLabel).join(', ')} steps together`;
+        const at_ = (part: number) => { const sp = part * STEPS.length, i = Math.min(STEPS.length - 1, Math.floor(sp)); return roundPart(optShare, { step: i, of: parts, part: sp - i }); };
+        show(at_(0), `${label}…`);
+        const stepRuns = await runDesigns(STEPS.map((f) => ({ ...s0, ...vehicleOptimizedPatch(s0, at(f)) })), fresh, {
+          onProgress: (part) => show(at_(part), `${label} · ${Math.round(part * 100)} %`),
+          setCancel: (fn) => { currentCancel = fn; },
+        });
+        if (stopped) { useLoop.setState({ outcome: 'stopped' }); return; }
+        let best: { f: number; set: SetRun } | null = null;
         const tried: string[] = [];
         for (const [i, f] of STEPS.entries()) {
-          const s0 = useApp.getState();
-          const label = `Driving the ${stepLabel(f)} step (${i + 1} of ${STEPS.length})`;
-          const at_ = (part: number) => roundPart(optShare, { step: i, of: parts, part });
-          show(at_(0), `${label}…`);
-          const next = await runSet(tests, mode, isStopped, { ...s0, ...vehicleOptimizedPatch(s0, at(f)) }, (part) => show(at_(part), `${label} · ${Math.round(part * 100)} %`));
-          if (!next) { useLoop.setState({ outcome: 'stopped' }); return; }
+          const r = stepRuns[i]!;
+          const failed = r.findIndex((x) => !x);
+          if (failed >= 0) throw new Error(`Test “${fresh[failed]!.name}” could not run`);
+          const runs = fresh.map((test, j) => ({ test, run: r[j]! }));
+          const next: SetRun = { runs, passed: runs.every((x) => x.run.passed), score: scoreOfRuns(fresh, r as TestRun[], mode) };
           trace(next.score, false);
           tried.push(`${stepLabel(f)} ${next.score.toFixed(2)}${next.runs.some((r) => r.run.time) ? ` (${next.runs.filter((r) => r.run.time).map((r) => `${r.run.time!.toFixed(2)} s`).join(' + ')})` : ''}`);
-          if (!best || next.score < best.set.score) best = { f, set: next, results: resultsOf(ids) };
+          if (!best || next.score < best.set.score) best = { f, set: next };
         }
         const steps = `steps tried: ${tried.join(', ')}`;
         if (!best || !isBetter(best.set.score, set.score)) {
           // Worse at every step (the round's steady states improved, the runs didn't): nothing applied, the
           // results shown back to the kept design's, and go on as if nothing moved (wider ranges next).
           log(`Round ${round}: no step better · score ${set.score.toFixed(2)} → best ${best ? best.set.score.toFixed(2) : '—'}: undone (${steps})`);
-          restoreResults(kept);
           gain = 0;
           undone = true;
         } else {
           // (Its undo: the design from before the round.)
           useApp.getState().applyVehicleOptimized(at(best.f));
-          restoreResults(best.results);
+          storeRuns(fresh, best.set.runs.map((r) => r.run));
           trace(best.set.score, true);
           if (k > 1) growRanges(at(best.f).map((u) => ({ key: vehRangeKeyOf(u), value: u.value })));
           gain = set.score > 0 ? (set.score - best.set.score) / set.score : 0;

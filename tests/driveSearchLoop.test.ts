@@ -76,7 +76,9 @@ describe('optimize loop: the driving search (L4i)', () => {
     probe.runs = 0;
     await optimizeTests('test', active, 'improve');
     const log = useLoop.getState().log;
-    const kept = log.filter((l) => /driving search kept \d+ of 16 tries/.test(l));
+    // (Round 14, P4: whole batches, the 16 asked for rounded up to fill the workers.)
+    const total = Math.ceil(16 / searchBatch(1)) * searchBatch(1);
+    const kept = log.filter((l) => /driving search kept \d+ of \d+ tries/.test(l) && l.includes(`of ${total} tries`));
     expect(kept.length).toBeGreaterThan(0);
     const t = useRun.getState().results[active.id]!.result.time!;
     expect(t).toBeLessThan(10.0625 - 1e-4);

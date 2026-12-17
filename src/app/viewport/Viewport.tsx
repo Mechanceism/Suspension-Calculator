@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, type ComponentRef } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
-import { CameraControls, OrthographicCamera, PerspectiveCamera } from '@react-three/drei';
+import { CameraControls, CameraControlsImpl, OrthographicCamera, PerspectiveCamera } from '@react-three/drei';
 import * as THREE from 'three';
 import { MeasurePanel } from '../panels/MeasurePanel';
 import { useApp, type FocusKey, type ViewName } from '../store';
@@ -61,6 +61,15 @@ function focusSphere(model: Model, focus: FocusKey, radius: number): { center: V
 export type FocusTarget = { center: Vec3; radius: number } | null;
 
 /**
+ * Middle-drag zooms in an orthographic view too (round 15, Q16). The controls' defaults zoom with the wheel there but
+ * keep the middle button on dolly — moving the camera along its line, which an orthographic picture doesn't show
+ * except as the near plane sliding through the car.
+ */
+export function middleDragZooms(c: { mouseButtons: { middle: number } }, camera: THREE.Camera) {
+  c.mouseButtons.middle = (camera as THREE.OrthographicCamera).isOrthographicCamera ? CameraControlsImpl.ACTION.ZOOM : CameraControlsImpl.ACTION.DOLLY;
+}
+
+/**
  * Camera controls with standard views, fit-to-target and optional follow. Each view (`memoryKey`) remembers
  * its camera: on being shown (`active`) the camera starts where the last view's camera was around the car
  * (`frame` maps this view's coordinates to / from the vehicle frame) and sweeps to where this view was left,
@@ -80,6 +89,7 @@ export function CameraRig({ target, memoryKey, fallbackKey, frame = sameFrame, a
   const viewOf = (n: ViewName) => (mirror ? { ...VIEWS[n], azimuth: -VIEWS[n].azimuth } : VIEWS[n]);
   // CameraControls is rebuilt when the default camera changes, so view requests re-apply then too.
   const camera = useThree((s) => s.camera);
+  useEffect(() => { if (controls.current) middleDragZooms(controls.current, camera); }, [camera]);
   const request = useApp((s) => s.cameraRequest);
   const follow = useApp((s) => s.followFocus);
   const targetRef = useRef(target);

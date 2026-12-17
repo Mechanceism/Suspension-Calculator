@@ -146,20 +146,41 @@ export function takeSnapshot(): Snapshot {
   return sn;
 }
 
+/** A project file read as a snapshot (added to the list); throws when it isn't one. */
+async function readSnapshot(file: File): Promise<{ sn: Snapshot; warnings: string[] }> {
+  const data = JSON.parse(await file.text()) as Record<string, unknown>;
+  const r = importProject(data);
+  const name = importedName(file.name, r.name);
+  const sn = add({ name, fileName: file.name, takenAt: typeof data.savedAt === 'string' ? data.savedAt : new Date().toISOString(), design: r.design, results: r.results, source: 'imported' });
+  return { sn, warnings: r.warnings };
+}
+
 /** Any project file as a snapshot. */
 export async function importSnapshot(file: File): Promise<Snapshot | null> {
+  return (await importSnapshots([file]))[0] ?? null;
+}
+
+/**
+ * Round 15, Q17: several project files as snapshots at once (each in turn, in the order given), with one notice for
+ * them all: what came in, any notes, and what couldn't be read.
+ */
+export async function importSnapshots(files: File[]): Promise<Snapshot[]> {
   const s = useApp.getState();
-  try {
-    const data = JSON.parse(await file.text()) as Record<string, unknown>;
-    const r = importProject(data);
-    const name = importedName(file.name, r.name);
-    const sn = add({ name, fileName: file.name, takenAt: typeof data.savedAt === 'string' ? data.savedAt : new Date().toISOString(), design: r.design, results: r.results, source: 'imported' });
-    s.notify(r.warnings.length ? `Imported “${name}” as a snapshot with notes:\n${r.warnings.join('\n')}` : `Imported “${name}” as a snapshot. Compare it in the Results tab.`, r.warnings.length ? 'warn' : 'info');
-    return sn;
-  } catch (e) {
-    s.notify(`Could not import ${file.name} as a snapshot: ${e instanceof Error ? e.message : String(e)}`, 'error');
-    return null;
+  const got: Snapshot[] = [], notes: string[] = [], failed: string[] = [];
+  for (const file of files) {
+    try {
+      const { sn, warnings } = await readSnapshot(file);
+      got.push(sn);
+      if (warnings.length) notes.push(files.length > 1 ? `“${sn.name}”: ${warnings.join('; ')}` : warnings.join('\n'));
+    } catch (e) {
+      failed.push(`Could not import ${file.name} as a snapshot: ${e instanceof Error ? e.message : String(e)}`);
+    }
   }
+  if (!files.length) return got;
+  const what = got.length === 1 ? `Imported “${got[0]!.name}” as a snapshot` : got.length ? `Imported ${got.length} snapshots (${got.map((x) => `“${x.name}”`).join(', ')})` : '';
+  const text = [what && (notes.length ? `${what} with notes:\n${notes.join('\n')}` : `${what}. Compare ${got.length === 1 ? 'it' : 'them'} in the Results tab.`), ...failed].filter(Boolean).join('\n');
+  s.notify(text, failed.length ? 'error' : notes.length ? 'warn' : 'info');
+  return got;
 }
 
 /**

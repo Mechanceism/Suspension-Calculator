@@ -9,7 +9,7 @@ import { openStartChoice } from '../startChoice';
 import { CAR_PROFILES } from '../carProfiles';
 import { importAeroFile } from './AeroPanel';
 import { Local, Val } from './UnitText';
-import { takeSnapshot, importSnapshot, useSnapshots } from '../snapshots';
+import { takeSnapshot, importSnapshots, useSnapshots } from '../snapshots';
 
 const when = (iso: string) => {
   const d = new Date(iso);
@@ -101,7 +101,7 @@ export function FileMenu() {
           <div className="menu-sep" />
           <div className="menu-head">Snapshots (to compare){snapshots ? <span className="muted"> · {snapshots} this session</span> : null}</div>
           <button role="menuitem" onClick={run(() => { takeSnapshot(); })} title="Save the current design (model, tests and their up-to-date results — scores only) as a file, and add it to the snapshots to compare with (Results tab)">Take snapshot</button>
-          <button role="menuitem" onClick={run(() => snapshotInput.current?.click())} title="Any project file as a snapshot to compare with (the current design stays as it is)">Import snapshot…</button>
+          <button role="menuitem" onClick={run(() => snapshotInput.current?.click())} title="Project files as snapshots to compare with — one or several at once (the current design stays as it is)">Import snapshots…</button>
           <div className="menu-sep" />
           <div className="menu-head">Settings (units, view, pass-rule profiles)</div>
           <button role="menuitem" onClick={run(exportSettings)}>Export settings</button>
@@ -113,8 +113,8 @@ export function FileMenu() {
         onChange={(e) => { const f = e.target.files?.[0]; if (f) usePendingImport.setState({ file: f, part: importPart.current }); e.target.value = ''; }}
       />
       <input
-        ref={snapshotInput} type="file" accept=".json,application/json" hidden
-        onChange={(e) => { const f = e.target.files?.[0]; if (f) void importSnapshot(f); e.target.value = ''; }}
+        ref={snapshotInput} type="file" accept=".json,application/json" multiple hidden
+        onChange={(e) => { const fs = [...(e.target.files ?? [])]; if (fs.length) void importSnapshots(fs); e.target.value = ''; }}
       />
       <input
         ref={settingsInput} type="file" accept=".json,application/json" hidden

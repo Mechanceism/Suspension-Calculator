@@ -18,7 +18,7 @@ import { useModel, type Model } from '../useModel';
 import { useVehicle, type VehicleModel } from '../useVehicle';
 import { cornerResultRows, vehicleResultRows, type ResultRow } from '../resultRows';
 import {
-  useSnapshots, takeSnapshot, importSnapshot, removeSnapshot, listCurrent, setShown, compareWithBase, compareWithProfile, snapshotOrigin, comparedCars, useComparedCars, carsKey, renameSnapshot,
+  useSnapshots, takeSnapshot, importSnapshots, removeSnapshot, listCurrent, setShown, compareWithBase, compareWithProfile, snapshotOrigin, comparedCars, useComparedCars, carsKey, renameSnapshot,
   CURRENT, CURRENT_COLOR, DEFAULT_CAR_ID, moveCar, moveCarTo, makeReference, setVisible, refOf, refFirst, useListedCars, type ComparedCar,
 } from '../snapshots';
 import { CAR_PROFILES } from '../carProfiles';
@@ -210,7 +210,7 @@ export function CompareSidebar() {
         <p className="hint">Add the cars to compare — the current design, a snapshot (model, tests and their last results, each its own file), the base vehicle (the car the project started from), the app's default car, or a car profile — as many as wanted, a column each, or one alone; tick the ones to compare. A car's place in the list is its number (drag it or ↑ ↓); the reference (“ref” in a Results heading; every difference is car − it) is drawn solid in the 3D views, the others see-through in their colors, 👁 hides one. The list lasts while the page is open.</p>
         <div className="jm-row">
           <button className="wide-btn" onClick={() => takeSnapshot()} title="Save the current design (model, tests and their up-to-date results) as a file and add it here">Take snapshot</button>
-          <button className="wide-btn" onClick={() => input.current?.click()} title="Any project file as a snapshot (the current design stays as it is)">Import…</button>
+          <button className="wide-btn" onClick={() => input.current?.click()} title="Project files as snapshots — one or several at once (the current design stays as it is)">Import…</button>
         </div>
         <div className="jm-row">
           <button className="wide-btn" disabled={!opened} onClick={() => compareWithBase()}
@@ -225,7 +225,7 @@ export function CompareSidebar() {
           <button className="wide-btn" disabled={currentListed} onClick={() => listCurrent()}
             title={currentListed ? 'The current design is in the list (✕ there takes it off)' : 'The design being edited, in the list beside the others (not there by default: compare snapshots alone)'}>Current design</button>
         </div>
-        <input ref={input} type="file" accept=".json,application/json" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) void importSnapshot(f); e.target.value = ''; }} />
+        <input ref={input} type="file" accept=".json,application/json" multiple hidden onChange={(e) => { const fs = [...(e.target.files ?? [])]; if (fs.length) void importSnapshots(fs); e.target.value = ''; }} />
         <CarList />
         {!list.length && !currentListed && <p className="muted small-text">Nothing to compare yet (above: take a snapshot, import one, or add the base vehicle, a car profile or the current design).</p>}
       </Section>

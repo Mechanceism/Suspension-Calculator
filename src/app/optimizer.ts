@@ -495,7 +495,7 @@ export function buildVehicleProblem(s: AppState, over: { caseSource?: string; pl
       rackLimit: Math.abs(s.steer.rackLimit.value), cFactor: s.steer.cFactor.value, cFactorLock: s.steer.cFactorLock.value,
       ...(ratioSpecOf(s).curve ? { curve: ratioSpecOf(s).curve } : {}),
     },
-    ...(goals.some((g) => VEHICLE_GOAL_META[g.kind].limit) ? { effort: effortByDesign(s) } : {}),
+    ...(goals.some((g) => VEHICLE_GOAL_META[g.kind].limit || g.kind === 'recentering') ? { effort: effortByDesign(s) } : {}),
     ride: { rollInertia: Math.max(0.1, v.rollInertia.value), pitchInertia: Math.max(0.1, v.pitchInertia.value), yawInertia: Math.max(0.1, v.yawInertia.value), tireDamping: Math.max(0, v.tireDamping.value), relaxation: Math.max(0, v.relaxation.value) },
     mass: v.mass.value, cg: { x: v.cgX.value, height: v.cgY.value, z: v.cgZ.value }, seat: { ahead: v.seatAhead.value, above: v.seatAbove.value }, wheelbase: v.wheelbase.value,
     rollingResistance: Math.max(0, v.rollingResistance.value), pneumaticTrail: s.steer.pneumaticTrail.value,
@@ -535,7 +535,7 @@ export function buildVehicleProblem(s: AppState, over: { caseSource?: string; pl
   if (weights.length && weights.every((w) => w <= 0)) blockers.push('Every goal has weight 0.');
   const c = problem.cases;
   const anyCase = c.lateralG || c.brakingG || c.accelG || (c.combined && c.combined.lateralG && c.combined.brakingG);
-  if (!problem.states?.length && !anyCase && goals.some((g) => !['geometry', 'limit'].includes(VEHICLE_GOAL_META[g.kind].uses))) {
+  if (!problem.states?.length && !anyCase && goals.some((g) => !['geometry', 'limit', 'liftOff'].includes(VEHICLE_GOAL_META[g.kind].uses))) {
     blockers.push('Turn on at least one load case (cornering, braking, accelerating or braking in a turn).');
   }
   return { problem, skippedLocked, blockers, skippedDims };

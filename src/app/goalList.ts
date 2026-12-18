@@ -39,7 +39,7 @@ export const isScoped = (k: ListKind): boolean => isCornerOnly(k) || (SCOPED_GOA
 export function cornerKindOf(k: ListKind): GoalKind | null {
   if (k === 'inclination') return 'rollCamber';
   if (isCornerOnly(k)) return k;
-  return (['grip', 'contactArea', 'bumpSteer', 'steeringEffort', 'parkingEffort', 'scrubLimit'] as string[]).includes(k) ? (k as GoalKind) : null;
+  return (['grip', 'contactArea', 'bumpSteer', 'steeringEffort', 'parkingEffort', 'scrubLimit', 'recentering'] as string[]).includes(k) ? (k as GoalKind) : null;
 }
 /** A Corner kind's row kind (the outside wheel's inclination in roll is the whole car's outside-tire inclination). */
 export const listKindOfCorner = (k: GoalKind): ListKind => (k === 'rollCamber' ? 'inclination' : (k as ListKind));

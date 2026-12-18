@@ -28,7 +28,13 @@ describe('rollover stats', () => {
   });
 
   it('the inside wheels lift below the rigid threshold (body roll and tire squash move the CG out); a tall narrow car tips far sooner', () => {
-    // (The default car: no lift before its 2.1 g rigid threshold's solve gives up — a road car and a mower.)
+    // Round 16, R4: lifting = an inside tire carrying no more than its own wheel (+ 1 % of the weight): the default
+    // car's inside wheels hang at full droop from about 1.7 g (before, under 1 % of the weight alone: never, the solve
+    // gave up first).
+    const def = statsOf(defaultDesign());
+    expect(def.liftOffG).not.toBeNull();
+    expect(def.liftOffG!).toBeGreaterThan(1.5);
+    expect(def.liftOffG!).toBeLessThan(1.8);
     const car = statsOf(carProfileDesign('road'));
     const mower = statsOf(carProfileDesign('mower'));
     for (const s of [car, mower]) {

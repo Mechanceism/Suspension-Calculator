@@ -16,6 +16,7 @@ import {
   VEHICLE_GOAL_META, reportVehicle, vehicleSteps, vehicleBounds, sensitivityPlan, sensitivityResult,
   type SensitivitySample, type VehicleProblem, type VehicleReport, type VehicleVariable, type VehicleHold, type BoundKind, designRideHeight, vehicleVariableValue, geometriesAt } from '../core/optimize/vehicle';
 import { dimensionMoves, frameGroups, keyDimOf, offeredDims } from '../core/optimize/keyDims';
+import type { DoubleWishboneGeometry } from '../core/suspension/doubleWishbone';
 import { CAR_DIMS, DIM_LABEL, dimRangeKey, dimState, isMirrored, parseDimRangeKey } from './keyDims';
 import { POINT_LABELS } from './components';
 import type { GripModel } from '../core/tire/grip';
@@ -287,8 +288,11 @@ export function buildProblem(s: AppState): BuiltProblem<CornerProblem> {
   const o = setupOf(s);
   const root = rootOf(s.activeCorner, s.links);
   const geometry = toGeometry(s.geom);
-  const variables: Variable[] = [];
   const skippedLocked: string[] = [];
+  // R5a: the design's key dimensions set to Find (Key dimensions; shared with the Whole car optimizer).
+  const gd = geometryDims(s, root, geometry, (k) => s.vehicleOptimizer.ranges[k]);
+  const variables: Variable[] = [...gd.variables];
+  const skippedDims: string[] = [];
   for (const [key, r] of Object.entries(o.ranges)) {
     // Setup values: static camber / toe (deg), the tire's set pressure (kPa).
     const sv = key.startsWith('scalar.') ? key.slice(7) : null;
@@ -307,6 +311,7 @@ export function buildProblem(s: AppState): BuiltProblem<CornerProblem> {
     }
     const v = parseVarKey(key);
     if (!v) continue;
+    if (v.axis === 0 && gd.setBy.has(STATE_KEY[v.k] as HardpointId)) { skippedDims.push(key); continue; }
     if (pointAxisLocked(s.locks, root, v.k, v.axis, s.geom.damperArm, s.geom.kind, layoutOf(s.geom), s.geom.steerMechanism, s.geom.steeredAxle)) { skippedLocked.push(key); continue; }
     variables.push({ point: STATE_KEY[v.k] as HardpointId, axis: v.axis, lo: r.lo.value, hi: r.hi.value });
   }
@@ -335,7 +340,7 @@ export function buildProblem(s: AppState): BuiltProblem<CornerProblem> {
   if (!variables.length) blockers.push(skippedLocked.length ? 'Every free coordinate is locked.' : 'Add at least one free coordinate.');
   if (goals.length && goals.every((g) => g.weight <= 0)) blockers.push('Every goal has weight 0.');
   if (!model && goals.some((g) => GOAL_META[g.kind].maximize)) blockers.push('Contact area and grip need a tire model (Tire: stiffness or air spring).');
-  return { problem, skippedLocked, blockers };
+  return { problem, skippedLocked, blockers, ...(skippedDims.length ? { skippedDims } : {}) };
 }
 
 /** The steering-effort goals' inputs: ratio at center, parking μ, pneumatic trail, the check's lateral g, the tire load. */
@@ -394,6 +399,40 @@ export function damperOf(d: { damper: Record<DamperKey, Field>; damperMode: Damp
     : base;
 }
 
+/**
+ * A design's geometry key dimensions (round 9, K2; R5a: the Corner optimizer too): a Find one is a variable (its range
+ * in the vehicle optimizer's free values, shared by both optimizers); a Known, Find or linked frame width sets its frame
+ * points' X, and a Find track the wheel center's, so their own X variables are skipped (`setBy`).
+ */
+export function geometryDims(s: AppState, root: CornerId, g: DoubleWishboneGeometry, range: (key: string) => { lo: Field; hi: Field } | undefined): { variables: Variable[]; setBy: Set<HardpointId> } {
+  const variables: Variable[] = [];
+  const setBy = new Set<HardpointId>();
+  const mirror = isMirrored(s.links, root);
+  const groups = frameGroups(g);
+  const link = s.frameLinks[root];
+  const offsetKey = dimRangeKey(root, 'frameOffset');
+  const offsetFree = link?.kind === 'offset' && !!s.vehicleOptimizer.ranges[offsetKey];
+  for (const d of offeredDims(g)) {
+    if (d === 'frameOffset') continue;
+    const st = dimState(s, root, d);
+    if (st === 'unsure') continue;
+    const grp = d === 'frameLower' ? groups.lower : d === 'frameUpper' ? groups.upper : null;
+    if (grp) for (const id of grp.points) setBy.add(id);
+    if (st === 'linked') {
+      const r = offsetFree ? range(offsetKey) : null;
+      if (r) variables.push({ point: 'dim:frameOffset', axis: 0, lo: r.lo.value, hi: r.hi.value, mirror });
+      continue;
+    }
+    if (st !== 'find') continue;
+    const r = range(dimRangeKey(root, d));
+    if (!r) continue;
+    if (d === 'track') setBy.add('wheelCenter');
+    const linkTo = d === 'frameLower' && link && !offsetFree ? { link: link.kind === 'same' ? 0 : link.offset.value } : {};
+    variables.push({ point: `dim:${d}`, axis: 0, lo: r.lo.value, hi: r.hi.value, mirror, ...linkTo });
+  }
+  return { variables, setBy };
+}
+
 /** `caseSource` overrides the optimizer's load-case source (a test id or 'all'), e.g. for the Tests optimize loop. */
 export function buildVehicleProblem(s: AppState, over: { caseSource?: string; plans?: Parameters<typeof statesForTests>[3] } = {}): BuiltProblem<VehicleProblem> {
   const brakes = brakesOf(s);
@@ -423,29 +462,9 @@ export function buildVehicleProblem(s: AppState, over: { caseSource?: string; pl
   const usedDims = new Set<string>();
   const range = (key: string) => { const r = o.ranges[key]; if (r) usedDims.add(key); return r; };
   for (const root of roots) {
-    const g = designs[root]!.geometry;
-    const mirror = isMirrored(s.links, root);
-    const groups = frameGroups(g);
-    const link = s.frameLinks[root];
-    const offsetKey = dimRangeKey(root, 'frameOffset');
-    const offsetFree = link?.kind === 'offset' && !!o.ranges[offsetKey];
-    for (const d of offeredDims(g)) {
-      if (d === 'frameOffset') continue;
-      const st = dimState(s, root, d);
-      if (st === 'unsure') continue;
-      const grp = d === 'frameLower' ? groups.lower : d === 'frameUpper' ? groups.upper : null;
-      if (grp) for (const id of grp.points) setBy.add(`${root}.${id}`);
-      if (st === 'linked') {
-        const r = offsetFree ? range(offsetKey) : null;
-        if (r) variables.push({ root, point: 'dim:frameOffset', axis: 0, lo: r.lo.value, hi: r.hi.value, mirror });
-        continue;
-      }
-      if (st !== 'find') continue;
-      const r = range(dimRangeKey(root, d))!;
-      if (d === 'track') setBy.add(`${root}.wheelCenter`);
-      const linkTo = d === 'frameLower' && link && !offsetFree ? { link: link.kind === 'same' ? 0 : link.offset.value } : {};
-      variables.push({ root, point: `dim:${d}`, axis: 0, lo: r.lo.value, hi: r.hi.value, mirror, ...linkTo });
-    }
+    const gd = geometryDims(s, root, designs[root]!.geometry, range);
+    variables.push(...gd.variables.map((v) => ({ ...v, root })));
+    for (const id of gd.setBy) setBy.add(`${root}.${id}`);
   }
   const fl = rootOf('FL', s.links);
   const carDim = (d: 'wheelbase' | 'groundClearance') => (roots.includes(fl) ? dimState(s, fl, d) : 'unsure');

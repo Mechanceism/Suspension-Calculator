@@ -6,7 +6,7 @@
  */
 import { useState } from 'react';
 import type { CornerId } from '../../core/vehicle/vehicle';
-import type { KeyDim } from '../../core/optimize/keyDims';
+import { GEOMETRY_DIMS, type KeyDim } from '../../core/optimize/keyDims';
 import { useApp } from '../store';
 import { DIM_HINT, DIM_LABEL, canLink, dimRangeKey, dimState, dimValueNow, dimsOf, isMirrored, linkedUpper } from '../keyDims';
 import { chooseDim, findLinkOffset, setDimBound, setDimValue, setLinkOffset, type DimChoice } from '../keyDimActions';
@@ -103,10 +103,11 @@ export const hasRangeRow = (root: CornerId, d: KeyDim) => {
   return !!s.vehicleOptimizer.ranges[dimRangeKey(root, d)] || (d === 'frameUpper' && s.frameLinks[root]?.kind === 'offset');
 };
 
-export function KeyDimensions({ roots }: { roots: CornerId[] }) {
+/** `geometryOnly` (R5a, the Corner tab's free values): the design's own dimensions, not the car's (wheelbase, ground clearance). */
+export function KeyDimensions({ roots, geometryOnly = false }: { roots: CornerId[]; geometryOnly?: boolean }) {
   useDimSubscriptions();
   const s = useApp.getState();
-  const groups = roots.map((root) => ({ root, dims: dimsOf(s, root), mirror: isMirrored(s.links, root) })).filter((g) => g.dims.length);
+  const groups = roots.map((root) => ({ root, dims: dimsOf(s, root).filter((d) => !geometryOnly || GEOMETRY_DIMS.includes(d)), mirror: isMirrored(s.links, root) })).filter((g) => g.dims.length);
   // Open at first when something is set; after that the user's open / closed stays (choosing Not sure for the
   // last one mustn't fold it).
   const [startOpen] = useState(() => groups.some((g) => g.dims.some((d) => dimState(s, g.root, d) !== 'unsure')));
@@ -126,7 +127,7 @@ export function KeyDimensions({ roots }: { roots: CornerId[] }) {
       <p className="hint">
         The numbers you design to. <b>Known</b>: the optimizer leaves it (locked). <b>Find it for me</b>: the optimizer picks it within
         the range, moving its points together. <b>Not sure</b>: left as it is (its points free or not as they are). The upper frame
-        width can follow the lower instead. Type a value to move the points to it. More on the Key dimensions tab.
+        width can follow the lower instead. Type a value to move the points to it. More on the Key dimensions tab.{geometryOnly && ' The same setting serves the Whole car and Tests optimizers.'}
       </p>
       <table className="opt-table key-dims">
         <thead><tr><th>Dimension</th><th>Now</th><th>You</th></tr></thead>

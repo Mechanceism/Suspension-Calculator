@@ -42,7 +42,9 @@ import { goalCheck, checkDesigns, type GoalNote } from '../goalCheck';
 import type { DropResult } from '../../core/tests/drop';
 import { ValueInput } from './ValueInput';
 import { KeyDimensions } from './KeyDimensions';
-import { parseDimRangeKey, DIM_LABEL, CAR_DIMS } from '../keyDims';
+import { parseDimRangeKey, DIM_LABEL, CAR_DIMS, dimRangeKey, dimsOf } from '../keyDims';
+import { keyDimOf, dimensionMoves } from '../../core/optimize/keyDims';
+import { withVariables, getPoint } from '../../core/optimize/corner';
 import { Section, FieldRows, fmt } from './FieldRows';
 import { useDisplay } from '../units';
 import { SearchSelect, SensitivityReport } from './SearchTools';
@@ -420,7 +422,7 @@ function RunArea({ useRun, blockers, notes, label, start, current, meta, onApply
   const p = run.progress;
   const pct = (a: number, b: number) => (a > 0 ? `${fmt(100 * (1 - b / a), 1)}%` : '—');
   // (A whole-car result's other variables and key dimensions in words too.)
-  const coordLabel = (v: Report['variables'][number]) => (v.root ? vehVarLabel(v as never) : `${POINT_LABELS[pointKeyOf(v.point as HardpointId)]} ${AXES[v.axis]}`);
+  const coordLabel = (v: Report['variables'][number]) => (v.root ? vehVarLabel(v as never) : keyDimOf(v.point) ? DIM_LABEL[keyDimOf(v.point)!] : `${POINT_LABELS[pointKeyOf(v.point as HardpointId)]} ${AXES[v.axis]}`);
   const unitOf = (v: Report['variables'][number]) => (v.point === 'staticCamber' || v.point === 'staticToe' ? '°' : v.point === 'tirePressure' ? 'kPa' : 'mm');
 
   return (
@@ -744,6 +746,9 @@ export function CornerFreeValues() {
       key, k: v!.k, axis: v!.axis, label: `${POINT_LABELS[v!.k]} ${AXES[v!.axis]}`,
       now: spec.value(v!.k, v!.axis), locked: spec.locked(v!.k, v!.axis), lo: setup.ranges[key]!.lo, hi: setup.ranges[key]!.hi,
     } as RangeEntry));
+  // R5a: the design's key dimensions set to Find (shared with the Whole car optimizer).
+  const vRanges = useApp((s) => s.vehicleOptimizer.ranges);
+  const dimsFound = dimsOf(useApp.getState(), root).filter((d) => !CAR_DIMS.includes(d) && vRanges[dimRangeKey(root, d)]).length;
   // Setup values: static camber / toe, tire pressure.
   const scalarNow = (k: string) => (k === 'staticCamber' ? geom.scalars.staticCamber.value : k === 'staticToe' ? geom.scalars.staticToe.value : tirePr);
   for (const key of Object.keys(setup.ranges)) {
@@ -764,7 +769,7 @@ export function CornerFreeValues() {
   }
 
   return (
-    <FreeValues n={entries.length + Object.keys(setup.lengthRanges ?? {}).length}
+    <FreeValues n={entries.length + Object.keys(setup.lengthRanges ?? {}).length + dimsFound}
       hint={<>What the <b>{root}</b> design&apos;s optimizer (Optimize menu → Corner) may move, each within its range. Locked values can&apos;t be freed.</>}>
       <FreeCoordinates spec={spec} ranges={setup.ranges} entries={entries} update={(fn) => update((o) => ({ ...o, ranges: fn(o.ranges) }))}
         header={<><table className="opt-table">
@@ -817,6 +822,7 @@ export function CornerFreeValues() {
           </table>
         ) : null}</>} />
       <LengthRanges setup={setup} update={update} />
+      <KeyDimensions roots={[root]} geometryOnly />
     </FreeValues>
   );
 }
@@ -846,7 +852,7 @@ export function CornerOptimizeRun() {
   return (
     <div className="inspector optimize-panel">
       <Section title="Run">
-        <p className="small-text opt-summary">Goals: <b>{onGoals(cornerGoalsOf(rows, root, (id) => rootOf(id, links)).map((g) => GOAL_META[g.kind].short))}</b> · free: <b>{Object.keys(setup.ranges).length || 'none'}</b></p>
+        <p className="small-text opt-summary">Goals: <b>{onGoals(cornerGoalsOf(rows, root, (id) => rootOf(id, links)).map((g) => GOAL_META[g.kind].short))}</b> · free: <b>{built.problem.variables.length || 'none'}</b></p>
         <RunArea
           useRun={useCornerRun} blockers={built.blockers} meta={GOAL_META} current={geom}
           label={`Optimize ${sharers.length > 1 ? `${root} (+ ${sharers.length - 1} linked)` : root}`}
@@ -854,7 +860,7 @@ export function CornerOptimizeRun() {
             if (k.startsWith('scalar.')) return SCALAR_LABEL[k.slice(7) as keyof typeof SCALAR_LABEL]?.label ?? k;
             const v = parseVarKey(k);
             return v ? `${POINT_LABELS[v.k]} ${AXES[v.axis]}` : k;
-          }, built.problem.holds ?? [], [], (built.problem.ranges ?? []).filter((r) => 'dimension' in r.hold))}<GoalCheckNotes notes={check} /></>}
+          }, built.problem.holds ?? [], built.skippedDims ?? [], (built.problem.ranges ?? []).filter((r) => 'dimension' in r.hold))}<GoalCheckNotes notes={check} /></>}
           start={(onP) => runOptimizer(built.problem, onP)}
           preview={(r) => (r as unknown as { geometry?: DoubleWishboneGeometry }).geometry ?? null}
           onApply={(r) => {
@@ -865,8 +871,19 @@ export function CornerOptimizeRun() {
               else if (v.point === 'tirePressure') st.setTireField('pressure', String(Number(v.after.toFixed(2))));
             }
             // Hardpoints through the optimizer's apply (its Undo); a custom linkage's joint points into the linkage.
-            const pts = r.variables.filter((v) => !customOfVariable(v.point) && !(SCALAR_VARIABLES as readonly string[]).includes(v.point));
-            if (pts.length) applyOptimized(pts.map((v) => ({ key: pointKeyOf(v.point), axis: v.axis, value: v.after })));
+            const pts = r.variables.filter((v) => !customOfVariable(v.point) && !keyDimOf(v.point) && !(SCALAR_VARIABLES as readonly string[]).includes(v.point));
+            const moves = pts.map((v) => ({ key: pointKeyOf(v.point as HardpointId), axis: v.axis, value: v.after }));
+            // R5a: a key dimension moves its points' X together (their places in the result's geometry).
+            const pv = built.problem.variables, x = pv.map((_, i) => r.variables[i]?.after ?? NaN);
+            const dimIdx = pv.map((v, i) => (keyDimOf(v.point) ? i : -1)).filter((i) => i >= 0);
+            if (dimIdx.length && x.every(Number.isFinite)) {
+              const after = withVariables(built.problem.geometry, pv, x);
+              for (const id of dimensionMoves(built.problem.geometry, dimIdx.map((i) => pv[i]!), dimIdx.map((i) => x[i]!)).keys()) {
+                const pt = getPoint(after, id);
+                if (pt && pointKeyOf(id)) moves.push({ key: pointKeyOf(id), axis: 0, value: pt.x });
+              }
+            }
+            if (moves.length) applyOptimized(moves);
             const cust = r.variables.filter((v) => customOfVariable(v.point));
             const c0 = useApp.getState().geom.custom;
             if (cust.length && c0) {

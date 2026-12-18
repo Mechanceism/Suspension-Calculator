@@ -663,10 +663,12 @@ export class DoubleWishbone {
   /**
    * Compliance steer and camber at a solved state: toe and camber change (deg) per kN of side force pushing
    * the tire inboard (an outside wheel in a turn) and per kN of braking force, with the arms' frame pivots as
-   * rubber bushings (radial / axial N/mm). Solid axles and custom linkages: null (not modeled yet).
+   * rubber bushings (radial / axial N/mm). Round 17, R9: a multilink's and a solid axle's links by their end bushings, a
+   * custom linkage's joints to the frame (hinges, rods, ball mounts). The rigid corner and the twist beam's: null.
    */
   compliance(state: CornerState, stiff: BushingStiffness = DEFAULT_BUSHING): { lateral: ComplianceResult; braking: ComplianceResult } | null {
-    if (this.solidAxle || this.kind === 'custom' || this.kind === 'rigid') return null;
+    if (this.solidAxle) return this.solidAxle.compliance({ left: state.inputs.travel, right: state.inputs.travel, rack: state.inputs.rack }, stiff);
+    if (this.kind === 'rigid') return null;
     this.bushingMode = true; this.bushingList = [];
     try {
       const { sys } = this.build(state.inputs);
@@ -746,7 +748,7 @@ export class DoubleWishbone {
       sys.add(pointOnLine(sys, 'strut through the top mount', 'upright', st.lower, st.top, st.top));
     } else if (this.kind === 'custom') {
       sys.addBody('upright', uprOrigin, { size: Math.max(dist(uprOrigin, g.wheel.center), 1) });
-      buildCustom(sys, g.custom!, g.wheel.center);
+      buildCustom(sys, g.custom!, g.wheel.center, this.bushingMode ? this.bushingList : undefined);
     } else if (this.kind === 'twistBeam') {
       // The arm carries the hub: it is the upright here.
       sys.addBody('upright', uprOrigin, { size: Math.max(dist(g.lca.fwd, g.wheel.center) / 2, 1) });
@@ -764,7 +766,9 @@ export class DoubleWishbone {
     } else {
       sys.addBody('upright', uprOrigin, { size: Math.max(dist(g.uca.out, g.lca.out) / 2, 1) });
       for (const l of multiLinks(g)) {
-        sys.add(fixedDistance(`${l.name} link`, sys.attach('chassis', l.chassis), sys.attach('upright', l.upright), dist(l.chassis, l.upright)));
+        // Round 17, R9 (compliance): a link's rubber ends, along it.
+        if (this.bushingMode) this.bushingList.push({ name: `${l.name} link`, body: 'upright', p1: l.upright, along: sub(l.upright, l.chassis) });
+        else sys.add(fixedDistance(`${l.name} link`, sys.attach('chassis', l.chassis), sys.attach('upright', l.upright), dist(l.chassis, l.upright)));
       }
     }
     // Rocker and pushrod (the arm bodies exist by now).

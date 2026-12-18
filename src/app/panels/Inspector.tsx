@@ -437,7 +437,7 @@ function BushingFields() {
   const radial = b?.radial ?? { text: '5000', value: 5000 }, axial = b?.axial ?? { text: '1500', value: 1500 };
   return (
     <FieldRows rows={[
-      { label: 'Arm bushings, radial', field: radial, unit: 'N/mm', hint: 'Stiffness of each arm pivot bushing across its axis (typical rubber ≈ 2000–10000 N/mm; spherical bearings: very high). Used for the compliance steer / camber results.', onCommit: (t: string) => setBushing('radial', t) },
+      { label: 'Arm bushings, radial', field: radial, unit: 'N/mm', hint: 'Stiffness of each arm pivot bushing across its axis (typical rubber ≈ 2000–10000 N/mm; spherical bearings: very high). Also a link’s or rod’s end bushings (multilink, solid axle links, a custom linkage’s rods: the two ends in series along it) and a custom linkage’s ball mounts to the frame. Used for the compliance steer / camber results.', onCommit: (t: string) => setBushing('radial', t) },
       { label: 'Arm bushings, axial', field: axial, unit: 'N/mm', hint: 'Along the pivot axis (usually softer than radial).', onCommit: (t: string) => setBushing('axial', t) },
     ]} />
   );

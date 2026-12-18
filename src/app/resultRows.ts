@@ -48,7 +48,7 @@ export function cornerResultRows(model: Model, damper: { bump: number; rebound: 
     r(Gm, 'Roll camber', cur.rollCamber, 2, '°/°', "Outside wheel's camber change to the ground per degree of body roll: 1 = leans fully with the body, 0 = stays upright (like a solid axle), < 0 = leans into the turn. 1 + camber gain · half track"),
     r(Gm, 'KPI in roll', cur.rollKpi, 2, '°/°', "Outside wheel's KPI change to the ground per degree of body roll: −1 + KPI gain · half track (the body tips the axis outward by the roll)"),
     r(Gm, 'Caster in roll', cur.rollCaster, 3, '°/°', "Outside wheel's caster change per degree of body roll: caster gain · half track"),
-    r(Gm, 'Compliance steer, side force', cur.compliance?.lateral.toe, 3, '°/kN', 'Toe change (+ = in) per kN of side force pushing the tire inboard (an outside wheel in a turn), from the arm pivot bushings flexing (Inspector → Chassis → Arm bushings)'),
+    r(Gm, 'Compliance steer, side force', cur.compliance?.lateral.toe, 3, '°/kN', 'Toe change (+ = in) per kN of side force pushing the tire inboard (an outside wheel in a turn), from the frame bushings flexing — arm pivots, link ends (a multilink, a solid axle: its yaw on its links), a custom linkage’s frame joints (Inspector → Chassis → Arm bushings)'),
     r(Gm, 'Compliance camber, side force', cur.compliance?.lateral.camber, 3, '°/kN', 'Camber change (+ = top outboard) per kN of side force pushing the tire inboard'),
     r(Gm, 'Compliance steer, braking', cur.compliance?.braking.toe, 3, '°/kN', 'Toe change (+ = in) per kN of braking force at the contact patch'),
     r(Gm, 'Track change (scrub)', cur.trackChange, 3, 'mm/mm', 'half-track change per mm of bump (+ = contact moves outboard): tire scrub over bumps'),

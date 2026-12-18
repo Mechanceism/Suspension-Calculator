@@ -5,7 +5,7 @@
  */
 import { useEffect } from 'react';
 import { useDirtyParts } from '../fileActions';
-import { useDropImport, openDrop, applyRows, choose, setMain, mainOf, replacedText, needsSave, CHOICES, KIND_TEXT, type DropRow, type DropChoice } from '../dropImport';
+import { useDropImport, openDrop, applyRows, choose, setMain, mainOf, replacedText, needsSave, CHOICES, KIND_TEXT, timeText, type DropRow, type DropChoice } from '../dropImport';
 import { saveThen, saveAsThen } from './FileMenu';
 
 const hasFiles = (e: DragEvent) => !!e.dataTransfer && [...e.dataTransfer.types].includes('Files');
@@ -66,7 +66,7 @@ export function DropDialog({ rows, parts, setRows }: { rows: DropRow[]; parts: {
             Main file:{' '}
             <select value={main ?? ''} onChange={(e) => setRows(setMain(rows, e.target.value === '' ? null : Number(e.target.value)))}>
               <option value="">None — all of them snapshots</option>
-              {projects.map(({ r, i }) => <option key={i} value={i}>{r.file.name}</option>)}
+              {projects.map(({ r, i }) => <option key={i} value={i}>{r.file.name}{r.at ? ` · ${timeText(r)}` : ''}</option>)}
             </select>
           </label>
         )}
@@ -74,7 +74,7 @@ export function DropDialog({ rows, parts, setRows }: { rows: DropRow[]; parts: {
           <tbody>
             {rows.map((r, i) => (
               <tr key={i} className={r.choice === 'skip' ? 'skipped' : ''}>
-                <td className="drop-file" title={r.file.name}>{r.file.name}</td>
+                <td className="drop-file" title={r.file.name}>{r.file.name}{r.at && <span className="drop-time muted small-text">{r.atFile ? 'File date' : 'Saved'} {timeText({ at: r.at })}</span>}</td>
                 <td className="muted">{KIND_TEXT[r.kind]}</td>
                 <td>
                   {CHOICES[r.kind].length > 1

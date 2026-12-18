@@ -10,6 +10,7 @@ import { CAR_PROFILES } from '../carProfiles';
 import { importAeroFile } from './AeroPanel';
 import { Local, Val } from './UnitText';
 import { DropImport } from './DropImport';
+import { readFileTime, timeText } from '../dropImport';
 import { takeSnapshot, importSnapshots, useSnapshots, usePendingAdopt, adoptSnapshot, adoptsModelOnly, type Snapshot } from '../snapshots';
 
 const when = (iso: string) => {
@@ -240,10 +241,18 @@ export function AdoptDialog({ sn, parts }: { sn: Snapshot; parts: { model: boole
 export function ImportPrompt() {
   const { file, part } = usePendingImport();
   const parts = useDirtyParts();
-  return file ? <ImportDialog file={file} part={part} parts={parts} /> : null;
+  // Round 16, R1: when the file was saved, read from it (a snapshot taken from it keeps that time).
+  const [at, setAt] = useState<{ file: File; at?: string; atFile?: boolean } | null>(null);
+  useEffect(() => {
+    if (!file) return;
+    let live = true;
+    void readFileTime(file).then((t) => { if (live) setAt({ file, ...t }); });
+    return () => { live = false; };
+  }, [file]);
+  return file ? <ImportDialog file={file} part={part} parts={parts} at={at?.file === file ? at : undefined} /> : null;
 }
 /** The import prompt for `file` (as `part`); `parts`: which of the model and tests have unsaved changes. */
-export function ImportDialog({ file, part, parts }: { file: File; part: Part | 'settings' | 'tire' | 'aero'; parts: { model: boolean; tests: boolean } }) {
+export function ImportDialog({ file, part, parts, at }: { file: File; part: Part | 'settings' | 'tire' | 'aero'; parts: { model: boolean; tests: boolean }; at?: { at?: string; atFile?: boolean } }) {
   const close = () => usePendingImport.setState({ file: null });
   const go = () => {
     close();
@@ -274,6 +283,7 @@ export function ImportDialog({ file, part, parts }: { file: File; part: Part | '
     <div className="modal-backdrop" onMouseDown={close}>
       <div className="modal" role="dialog" aria-label="Import" onMouseDown={(e) => e.stopPropagation()}>
         <h3>Import “{file.name}”</h3>
+        {at?.at && <p className="muted small-text import-time">{at.atFile ? 'File date' : 'Saved'} {timeText({ at: at.at })}</p>}
         <p>{part === 'tests' ? 'Add these tests after your current tests, or replace your current tests with them.' : `This will replace ${REPLACES[part]}.`}{unsaved ? ' You have unsaved changes there.' : ''}</p>
         <p className="hint">
           {part === 'settings'

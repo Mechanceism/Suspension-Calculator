@@ -318,6 +318,7 @@ input[type='range']:disabled { opacity: 0.4; }
 .modal-backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.45); display: grid; place-items: center; z-index: 100; }
 .modal { width: min(420px, calc(100vw - 32px)); background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 16px; }
 .modal h3 { margin: 0 0 10px; font-size: 14px; }
+.modal .import-time { margin: -6px 0 10px; }
 .modal .text-input { width: 100%; padding: 6px 8px; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
 .modal-actions button { background: var(--panel-2); border: 1px solid var(--border); border-radius: 4px; padding: 5px 14px; cursor: pointer; }
@@ -335,6 +336,7 @@ input[type='range']:disabled { opacity: 0.4; }
 .drop-rows td { padding: 3px 6px; border-top: 1px solid var(--border); vertical-align: middle; }
 .drop-rows .drop-file { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .drop-rows tr.skipped .drop-file { opacity: 0.55; }
+.drop-rows .drop-time { display: block; }
 
 .notice {
   position: fixed; top: 48px; left: 50%; transform: translateX(-50%); z-index: 90; max-width: min(560px, calc(100vw - 32px));

@@ -9,6 +9,7 @@ import { buildVehicleProblem } from '../src/app/optimizer';
 import { segmentSpec, planOption, driverSpeedOf, TEST_PRESETS, type TestDesign } from '../src/app/tests';
 import { importProject } from '../src/app/project';
 import { slowsFor } from '../src/core/tests/checks';
+import { carProfileDesign } from '../src/app/carProfiles';
 
 // Round 13, O11: the grip-only ladder keeps the push (the user: "keep the target grip, maybe increase radius or decrease
 // speed at the current radius"): a failing segment is taken on a wider line at the turn's speed, then through its turn a
@@ -50,18 +51,27 @@ describe('O11: the turn slower at the push', () => {
 });
 
 describe('O11: the ladder keeps the push', () => {
-  it('the user’s car on Autocross (simple), the SCCA course: its last turn failing at the push goes on a wider line, at the push, and the run is quicker', () => {
-    const d = importProject(JSON.parse(readFileSync(new URL('./fixtures/hairpinSpin.susp.json', import.meta.url), 'utf8'))).design as unknown as AppState;
-    const t0 = { ...TEST_PRESETS.find((x) => x.label.startsWith('Autocross (simple)'))!.make(), id: 't' } as TestDesign;
-    const t = { ...t0, course: { ...t0.course!, on: true } };
+  // (Round 17, R12b: with the yaw rate in the slide catch the user's car no longer needs O11's steps anywhere — its
+  // Autocross (simple) with the SCCA course and its Balanced pass at the push — so they are shown on the kart's
+  // Autocross (complex), cut to the stretches that still take them.)
+  const kart = () => {
+    const d = { ...carProfileDesign('kart'), tests: [] } as unknown as AppState;
     const { problem: p } = buildVehicleProblem(d);
-    const geoms = Object.fromEntries(Object.entries(p.designs).map(([k, x]) => [k, x!.geometry]));
+    return { p, geoms: Object.fromEntries(Object.entries(p.designs).map(([k, x]) => [k, x!.geometry])) };
+  };
+  const complex = (a: number, b: number, course: boolean): TestDesign => {
+    const t0 = { ...TEST_PRESETS.find((x) => x.label.startsWith('Autocross (complex)'))!.make(), id: 't' } as TestDesign;
+    return { ...t0, course: { ...t0.course!, on: course }, segments: t0.segments.slice(a, b) };
+  };
+
+  it('the kart on Autocross (complex), the SCCA course, its last five segments: the last turn failing at the push goes on a wider line, at the push, and the run is quicker', () => {
+    const { p, geoms } = kart();
+    const t = complex(15, 20, true);
     const run = (o11: boolean) => runTest(p, geoms as never, t.segments.map((s) => segmentSpec(s, t)), {
       onFail: 'report', speedLimits: true, ride: true, handling: true, driverSpeed: driverSpeedOf(t), plan: { ...planOption(t).plan!, o11 },
     });
     const before = run(false), after = run(true);
     const last = (r: typeof before) => r.segments[r.segments.length - 1]!;
-    // (Before O11 its ladder ended on the test's line at the push, 13.08 s; with it, on the wider line, 13.05 s.)
     expect(last(before).wider).toBeFalsy();
     expect(last(after).wider).toBe(true);
     expect(last(after).capped).toBeFalsy();
@@ -71,17 +81,24 @@ describe('O11: the ladder keeps the push', () => {
     expect(after.time!).toBeLessThan(before.time!);
   }, 600000);
 
-  it('the user’s Balanced: its right turn slower at the push, and the crest after it not bottoming (Bottoming slows the driver by default)', () => {
+  it('the kart on Autocross (complex), segments 10–15: its last turn slower at the push', () => {
+    const { p, geoms } = kart();
+    const t = complex(9, 15, false);
+    const r = runTest(p, geoms as never, t.segments.map((s) => segmentSpec(s, t)), { onFail: 'report', speedLimits: true, ride: true, handling: true, driverSpeed: driverSpeedOf(t), ...planOption(t) });
+    const last = r.segments[r.segments.length - 1]!;
+    expect(last.cornerSpeed!).toBeLessThan(1);
+    expect(last.gripTarget).toBeCloseTo(0.95, 6);
+    expect(r.ended).toBeFalsy();
+  }, 600000);
+
+  it('the user’s Balanced: the crest not bottoming (Bottoming slows the driver by default)', () => {
     const d = importProject(JSON.parse(readFileSync(new URL('./fixtures/hairpinSpin.susp.json', import.meta.url), 'utf8'))).design as unknown as AppState;
     const t = { ...TEST_PRESETS.find((x) => x.label.startsWith('Balanced'))!.make(), id: 't' } as TestDesign;
     expect(slowsFor(t.checks, 'bottoming')).toBe(true);
     const { problem: p } = buildVehicleProblem(d);
     const geoms = Object.fromEntries(Object.entries(p.designs).map(([k, x]) => [k, x!.geometry]));
     const r = runTest(p, geoms as never, t.segments.map((s) => segmentSpec(s, t)), { onFail: 'report', speedLimits: true, ride: true, handling: true, driverSpeed: driverSpeedOf(t), ...planOption(t) });
-    // (Right turn 1 at 89 % of its speed, 95 % push; the crest — Over the top — was bottoming, a Fail, until the driver
-    // slowed for it: now at its set speeds. 38.83 s, Warnings.)
-    expect(r.segments[5]!.cornerSpeed!).toBeLessThan(1);
-    expect(r.segments[5]!.gripTarget).toBeCloseTo(0.95, 6);
+    // (The crest — Over the top — was bottoming, a Fail, until the driver slowed for it (O11b); since R12b 36.50 s, Warnings.)
     expect(r.segments[8]!.findings.some((f) => f.check === 'bottoming' && f.severity === 'fail')).toBe(false);
     expect(r.severity).not.toBe('fail');
     expect(r.ended).toBeFalsy();

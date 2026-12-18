@@ -149,6 +149,14 @@ export const SLIDE_FEEL = 0.15;
 export const SLIDE_PEDALS = 0.02;
 export const SLIDE_BACK = 1.0;
 /**
+ * Round 17, R12b: while catching a slide (and SLIDE_BACK after it), the driver also steers against the car's yaw rate
+ * past the line's (r − u·κ), times this (s): turning faster than the bend asks is countered sooner than the sideslip
+ * shows it, and the car swinging back is met by unwinding the countersteer — the sideslip, lagging the yaw, kept the kart
+ * countersteered as it snapped back the other way (*Balanced*, planned once: off the course at 15.4 s). The benchmark (33
+ * runs, the kart added): 848.3 → 842.6 s, the same Fails; 0.2 and 0.3 spun the kart later.
+ */
+export const SLIDE_YAW = 0.1;
+/**
  * Round 13, O8: running wide by the track's edges. The driver looks this far ahead (s) at where the car is going across
  * the road, and lifts / brakes when its outside edge would come within this margin of the track's edge (m) — on the
  * outside of the bend under the car, or on a straight; never for the inside (lifting tightens the turn).
@@ -445,7 +453,8 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
     st.slide.b += (bx - st.slide.b) * Math.min(1, h / SLIDE_FEEL);
     const sliding = Math.abs(st.slide.b) > SLIDE_PEDALS;
     st.slide.since = sliding ? 0 : st.slide.since + h;
-    const cmd = Math.atan(L * kap) + (st.K * (u * u * kap - grav)) / G + st.slide.b;
+    const yawX = catches && u >= KINEMATIC_SPEED && (sliding || st.slide.since < SLIDE_BACK) ? SLIDE_YAW * (s.w[2] - u * lineK(w.total)) : 0;
+    const cmd = Math.atan(L * kap) + (st.K * (u * u * kap - grav)) / G + st.slide.b - yawX;
     if (st.fresh) {
       const rk = rackFor(table, cmd);
       Object.assign(st, { delta: effAt(table, rk.rack, cmd), rack: rk.rack, cmd: rk.needed, atLock: rk.atLock, want: cmd, fresh: false });

@@ -649,6 +649,8 @@ function readTests(raw: unknown, warnings: string[]): TestDesign[] {
       // Round 16, R8: the driving styles' values (each that reads; the others the defaults).
       ...(isObj(t.styleValues) ? { styleValues: {
         handbrake: nonNeg(t.styleValues.handbrake, DEFAULT_STYLE_VALUES.handbrake), leftFoot: nonNeg(t.styleValues.leftFoot, DEFAULT_STYLE_VALUES.leftFoot), lineLock: nonNeg(t.styleValues.lineLock, DEFAULT_STYLE_VALUES.lineLock),
+        // (Round 17, R12c: the drift angle held, 0–80°; files from before take the default.)
+        driftAngle: Math.min(80, nonNeg(t.styleValues.driftAngle, DEFAULT_STYLE_VALUES.driftAngle)),
       } } : {}),
       // Round 17, R10b: the failure test's broken part.
       ...(isObj(t.broken) && (CORNER_IDS as readonly unknown[]).includes(t.broken.corner) && (BROKEN_KINDS as readonly unknown[]).includes(t.broken.part)

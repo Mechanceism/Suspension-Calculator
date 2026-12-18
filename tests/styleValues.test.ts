@@ -16,16 +16,16 @@ const MPH = 0.44704;
 
 describe('the driving styles\' values', () => {
   it('go with the segments that use a style; saved and read back', () => {
-    const t: TestDesign = { ...TEST_PRESETS[0]!.make(), id: 't', style: 'drift', styleValues: { handbrake: 0.8, leftFoot: 0.4, lineLock: 2 } };
-    expect(segmentSpec(t.segments[0]!, t).styleValues).toEqual({ handbrake: 0.8, leftFoot: 0.4, lineLock: 2 });
+    const t: TestDesign = { ...TEST_PRESETS[0]!.make(), id: 't', style: 'drift', styleValues: { handbrake: 0.8, leftFoot: 0.4, lineLock: 2, driftAngle: 30 } };
+    expect(segmentSpec(t.segments[0]!, t).styleValues).toEqual({ handbrake: 0.8, leftFoot: 0.4, lineLock: 2, driftAngle: 30 });
     expect(segmentSpec(t.segments[0]!, { ...t, style: 'none' }).styleValues).toBeUndefined();
     expect(segmentSpec(t.segments[0]!, { ...t, styleValues: undefined }).styleValues).toBeUndefined(); // the core's defaults
-    expect(DEFAULT_STYLE_VALUES).toEqual({ handbrake: 0.5, leftFoot: 0.3, lineLock: 1.5 });
+    expect(DEFAULT_STYLE_VALUES).toEqual({ handbrake: 0.5, leftFoot: 0.3, lineLock: 1.5, driftAngle: 25 });
     const d = defaultDesign();
     const file = JSON.parse(JSON.stringify(serializeProject({ ...d, tests: [t] } as never, 'S')));
-    expect(importProject(file).design.tests[0]!.styleValues).toEqual({ handbrake: 0.8, leftFoot: 0.4, lineLock: 2 });
+    expect(importProject(file).design.tests[0]!.styleValues).toEqual({ handbrake: 0.8, leftFoot: 0.4, lineLock: 2, driftAngle: 30 });
     file.tests[0].styleValues = { handbrake: -1, leftFoot: 'x', lineLock: 3 };
-    expect(importProject(file).design.tests[0]!.styleValues).toEqual({ handbrake: 0.5, leftFoot: 0.3, lineLock: 3 });
+    expect(importProject(file).design.tests[0]!.styleValues).toEqual({ handbrake: 0.5, leftFoot: 0.3, lineLock: 3, driftAngle: 25 });
   });
 
   it('the line-lock holds as long as set', () => {

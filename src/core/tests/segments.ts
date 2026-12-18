@@ -27,7 +27,11 @@ export type DrivingStyle = 'drift' | 'rally' | 'drag';
  * throttle kept on while left-foot braking (a share of the braking force, rally) and how long the line-lock holds
  * the fronts for the burnout (s, drag).
  */
-export interface StyleValues { handbrake: number; leftFoot: number; lineLock: number }
+export interface StyleValues {
+  handbrake: number; leftFoot: number; lineLock: number;
+  /** Round 17, R12c: the drift angle the driver holds through a turn (deg, the car's sideslip; drift). */
+  driftAngle: number;
+}
 
 /**
  * Round 17, R10b: a part broken for a failure test, where the model can show it: the corner's damper (no damping), spring
@@ -38,7 +42,7 @@ export interface StyleValues { handbrake: number; leftFoot: number; lineLock: nu
  */
 export type BrokenKind = 'damper' | 'spring' | 'pushrod' | 'antiRollBar' | 'brake' | 'driveShaft';
 export interface BrokenPart { corner: CornerId; part: BrokenKind }
-export const DEFAULT_STYLE_VALUES: StyleValues = { handbrake: 0.5, leftFoot: 0.3, lineLock: 1.5 };
+export const DEFAULT_STYLE_VALUES: StyleValues = { handbrake: 0.5, leftFoot: 0.3, lineLock: 1.5, driftAngle: 25 };
 
 export interface SegmentSpec {
   name?: string;

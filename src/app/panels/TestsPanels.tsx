@@ -1650,13 +1650,14 @@ function StyleValuesRow({ test }: { test: TestDesign }) {
   };
   const fld = (x: number) => ({ text: String(Math.round(x * 1000) / 1000), value: x });
   return (
-    <tr title="The driving styles' values: how long the handbrake is pulled into each turn (Drift), how much throttle is kept on while left-foot braking, as a share of the braking (Rally), how long the line-lock holds the front brakes for the burnout (Drag).">
+    <tr title="The driving styles' values: how long the handbrake is pulled into each turn and the drift angle the driver holds through it (Drift), how much throttle is kept on while left-foot braking, as a share of the braking (Rally), how long the line-lock holds the front brakes for the burnout (Drag).">
       <td>Style values</td>
       <td className="style-values">
         {used.has('drift') && <span className="nowrap">handbrake <ValueInput field={fld(v.handbrake)} unit="s" width={44} onCommit={(t) => set('handbrake', t)} /> s </span>}
+        {used.has('drift') && ' '}{used.has('drift') && <span className="nowrap" title="The drift angle the driver holds through each turn (the car's sideslip): countersteering, with the throttle setting the angle. A car without driven rears can't hold one.">drift angle <ValueInput field={fld(v.driftAngle ?? DEFAULT_STYLE_VALUES.driftAngle)} unit="°" width={44} onCommit={(t) => set('driftAngle', t)} /> ° </span>}
         {used.has('rally') && <span className="nowrap">left-foot throttle <ValueInput field={fld(v.leftFoot * 100)} unit="%" width={44} onCommit={(t) => set('leftFoot', t, 100)} /> % of the braking </span>}
         {used.has('drag') && <span className="nowrap">line-lock <ValueInput field={fld(v.lineLock)} unit="s" width={44} onCommit={(t) => set('lineLock', t)} /> s </span>}
-        {test.styleValues && <button className="link-btn" onClick={() => updateTest(test.id, (t) => { const { styleValues: _v, ...rest } = t; void _v; return rest; })} title={`Back to ${DEFAULT_STYLE_VALUES.handbrake} s, ${DEFAULT_STYLE_VALUES.leftFoot * 100} %, ${DEFAULT_STYLE_VALUES.lineLock} s`}>defaults</button>}
+        {' '}{test.styleValues && <button className="link-btn" onClick={() => updateTest(test.id, (t) => { const { styleValues: _v, ...rest } = t; void _v; return rest; })} title={`Back to ${DEFAULT_STYLE_VALUES.handbrake} s, ${DEFAULT_STYLE_VALUES.driftAngle}°, ${DEFAULT_STYLE_VALUES.leftFoot * 100} %, ${DEFAULT_STYLE_VALUES.lineLock} s`}>defaults</button>}
       </td>
     </tr>
   );

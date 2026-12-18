@@ -49,7 +49,7 @@ import { aeroForces } from '../vehicle/aero';
 import { handlingGrip } from './handling';
 import { springForce } from '../suspension/spring';
 import { solveLinear } from '../math/linalg';
-import { G } from './segments';
+import { G, type BrokenPart } from './segments';
 import { tireTable, rimDamping } from './tireTable';
 import { surfaceAt, centerAt, bumpsNear, crestNear, type SurfaceMap, type Footprint } from './surface';
 import { roadPatch } from '../tire/geometry';
@@ -232,6 +232,9 @@ export interface WorldCar {
    * the ride heights keep the road itself (so the result reads it as the corner's ground offset).
    */
   hold(offsets: Partial<Record<CornerId, number>>): void;
+  /** Round 17, R10b: a part broken from now on (the failure test), or none; `lost`: the wheels left without drive or brakes by it (read by the driver). */
+  setBroken(b: BrokenPart | null): void;
+  lost: { drive: Record<CornerId, boolean>; brake: Record<CornerId, boolean> };
   /** Round 11, M4a: each tire's patch length at its static load and its radius (m): the run eases a held block on over them (the tire envelopes a step edge). */
   footprint: Record<CornerId, { length: number; radius: number }>;
 }
@@ -342,6 +345,24 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
   const pl = Object.fromEntries(CORNER_IDS.map((id) => [id, placement(id, in0.wheelbase)])) as Record<CornerId, ReturnType<typeof placement>>;
   const shared = Object.fromEntries(CORNER_IDS.map((id) => [id, { partner: byId[PARTNER[id]], axle: (isFront(id) ? in0.shared?.front : in0.shared?.rear) ?? NO_SHARED }])) as Record<CornerId, { partner: VehicleCorner; axle: typeof NO_SHARED }>;
   const totalMass = in0.totalMass;
+  // Round 17, R10b: a broken part (the failure test): each corner's spring now (null: none, a broken pushrod), its axle's
+  // shared parts (the bar gone), no damper; the wheels without drive or brakes.
+  const springNow = Object.fromEntries(CORNER_IDS.map((id) => [id, byId[id].spring])) as Record<CornerId, VehicleCorner['spring'] | null>;
+  const axleNow = Object.fromEntries(CORNER_IDS.map((id) => [id, shared[id].axle])) as Record<CornerId, typeof NO_SHARED>;
+  const noDamper: Record<CornerId, boolean> = { FL: false, FR: false, RL: false, RR: false };
+  const lost = { drive: { FL: false, FR: false, RL: false, RR: false }, brake: { FL: false, FR: false, RL: false, RR: false } };
+  const setBroken = (b: BrokenPart | null) => {
+    for (const id of CORNER_IDS) {
+      const on = b?.corner === id ? b.part : null;
+      springNow[id] = on === 'pushrod' ? null : on === 'spring' ? { ...byId[id].spring, rate: 0 } : byId[id].spring;
+      noDamper[id] = on === 'damper' || on === 'pushrod';
+      axleNow[id] = b?.part === 'antiRollBar' && (b.corner === id || b.corner === PARTNER[id]) ? { ...shared[id].axle, antiRollBar: { kind: 'none' } } : shared[id].axle;
+      lost.brake[id] = on === 'brake';
+      // A drive shaft: an open differential sends the other wheel of the axle no drive either (it gives both the same torque).
+      const partnerShaft = b?.part === 'driveShaft' && b.corner === PARTNER[id] && byId[id].drive !== 'hub' && ((isFront(id) ? p.diff?.front : p.diff?.rear) ?? 'open') === 'open';
+      lost.drive[id] = on === 'driveShaft' || partnerShaft;
+    }
+  };
   // The sprung body's yaw inertia: the whole car's (about its CG; *Yaw inertia*, default m (0.45 L)²) less what the
   // sprung CG's offset and the wheels carry.
   const wcDesign = (id: CornerId) => pl[id].point(byId[id].table.at(0).wc);
@@ -503,8 +524,9 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
       if (c.rigid) return;
       const kp = CORNER_IDS.indexOf(PARTNER[id]);
       const s = (at?.[k] ?? sample(id, q[k]! * 1000, q[kp]! * 1000)) as ReturnType<typeof sample> & { dLX?: number };
-      const fs = Number.isFinite(s.L) ? springForce(c.spring, s.L) : 0;
-      Q[k] += (Number.isFinite(s.dL) ? fs * s.dL : 0) + sharedForce(c, shared[id].partner, shared[id].axle, q[k]! * 1000, q[kp]! * 1000);
+      const sn = springNow[id];
+      const fs = sn && Number.isFinite(s.L) ? springForce(sn, s.L) : 0;
+      Q[k] += (Number.isFinite(s.dL) ? fs * s.dL : 0) + sharedForce(c, shared[id].partner, axleNow[id], q[k]! * 1000, q[kp]! * 1000);
       if (c.axle && Number.isFinite(s.dLX ?? NaN)) Q[kp] += fs * s.dLX!;
     });
     return Q;
@@ -617,12 +639,12 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
       if (!rigid) {
         const dL = Number.isFinite(s.dL) ? s.dL : 0, dLX = DwcX && Number.isFinite(s.dLX ?? NaN) ? s.dLX! : 0;
         const Ld = dL * st.qd[k]! + dLX * st.qd[kp]!;
-        const fd = c.damper ? damperForce(c.damper, Ld) : 0;
+        const fd = c.damper && !noDamper[id] ? damperForce(c.damper, Ld) : 0;
         diss += fd * Ld;
         Q[6 + k] -= dL * fd;
         if (dLX) Q[6 + kp] -= dLX * fd;
       }
-      spring[id] = { force: Number.isFinite(s.L) ? springForce(c.spring, s.L) : 0, length: s.L };
+      spring[id] = { force: springNow[id] && Number.isFinite(s.L) ? springForce(springNow[id]!, s.L) : 0, length: s.L };
       // The road under the wheel: one lookup, where the last evaluation put the contact (the wheel center pushed out along
       // that contact's direction and distance), then the contact on the road's plane there.
       const contactOn = (n: V3, z: number, at: V3) => contactOnAt(wc, axis, n, z, at);
@@ -748,7 +770,7 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
           // At low speed both deflections are damped on their own rates (zero while the tire slides steadily, so a rolling
           // or sliding tire feels none of it): ζ = 0.5 on their stiffness at rest with the corner's static mass.
           const lat = mfLateral(grip[id], slip, inp) + low * 2 * ZETA * Math.sqrt((Math.max(pk.ky, 0) / sigma) * mC) * de;
-          const B = Math.max(0, drive.brake?.[id] ?? 0), D = drive.drive?.[id] ?? 0;
+          const B = lost.brake[id] ? 0 : Math.max(0, drive.brake?.[id] ?? 0), D = lost.drive[id] ? 0 : drive.drive?.[id] ?? 0;
           const brakeF = B > 0 ? (-B * xi) / hold - low * 2 * ZETA * Math.sqrt((B / hold) * mC) * dx : 0;
           const want = D + brakeF;
           const capX = Math.max(pk.x, 0);
@@ -1221,9 +1243,9 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
       corners[id] = {
         id, travel: q, status: cc.rigid ? 'ok' : q <= cc.table.lo + 1e-6 ? 'droop-limit' : q >= cc.table.hi - 1e-6 ? 'bump-limit' : 'ok',
         tireLoad: t.load, lateralForce: t.fy, longitudinalForce: t.driveAsk + t.brakeAsk, brakeForce: t.brakeAsk, driveForce: t.driveAsk,
-        springForce: e.spring[id].force, sharedForce: cc.rigid ? 0 : sharedForce(cc, shared[id].partner, shared[id].axle, q, qp),
+        springForce: e.spring[id].force, sharedForce: cc.rigid ? 0 : sharedForce(cc, shared[id].partner, axleNow[id], q, qp),
         contact, wheelCenter: pt(t.wheelCenter), inclination: -Math.asin(Math.max(-1, Math.min(1, axis.y))), axisWorld: axis,
-        springLength: L, onBumpStop: cc.spring.bumpStopLength !== undefined && Number.isFinite(L) && L < cc.spring.bumpStopLength, groundY: contact.y,
+        springLength: L, onBumpStop: !!springNow[id] && cc.spring.bumpStopLength !== undefined && Number.isFinite(L) && L < cc.spring.bumpStopLength, groundY: contact.y,
       };
     });
     const out: VehicleResult = {
@@ -1253,5 +1275,5 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
 
   const trailerInfo = tr ? { mass: tr.m, brakeShare: tr.beta, hitchToAxle: tr.Lt, size: { length: tr.Lt, hitchHeight: tr.hh, track: -2 * tr.wheels[1]!.x, cgUp: tr.cg.y } } : null;
   const trailerAt = (st: WorldState) => (tr && st.trailer ? { hitch: add3(st.p, mul(matOf(st.o), tr.hitch)), o: [...st.trailer.o] as Quat } : null);
-  return { corners, sprung: { mass: sp.mass, cg: sp.cg, inertia }, totalMass, staticLoad, steady, place, evaluate, step, centerOfMass, energy, angularMomentum, attitude, result, roadFrame, memory, recall, hold, footprint: Object.fromEntries(CORNER_IDS.map((id) => [id, { length: 2 * foot[id].half, radius: foot[id].reach }])) as Record<CornerId, { length: number; radius: number }>, trailer: trailerInfo, trailerAt };
+  return { corners, sprung: { mass: sp.mass, cg: sp.cg, inertia }, totalMass, staticLoad, steady, place, evaluate, step, centerOfMass, energy, angularMomentum, attitude, result, roadFrame, memory, recall, hold, setBroken, lost, footprint: Object.fromEntries(CORNER_IDS.map((id) => [id, { length: 2 * foot[id].half, radius: foot[id].reach }])) as Record<CornerId, { length: number; radius: number }>, trailer: trailerInfo, trailerAt };
 }

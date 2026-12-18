@@ -3,7 +3,7 @@
  * conversion to the core segment spec. Saved with the project.
  */
 import { CORNER_IDS, type CornerId } from '../core/vehicle/vehicle';
-import type { DrivingStyle, StyleValues } from '../core/tests/segments';
+import type { DrivingStyle, StyleValues, BrokenPart, BrokenKind } from '../core/tests/segments';
 import { formatValue, type Quantity } from '../core/units/units';
 import { segmentStates, type PathKind, type RoadState, type CarDims } from '../core/tests/segments';
 import type { RoadSpec } from '../core/tests/road';
@@ -142,7 +142,15 @@ export interface TestDesign {
   rounding?: Rounding;
   /** Round 16, R8: the driving styles' values (absent: the defaults, DEFAULT_STYLE_VALUES). */
   styleValues?: StyleValues;
+  /** Round 17, R10b: the failure test: a part broken through the whole test (over time only; absent: none). */
+  broken?: BrokenPart;
 }
+
+/** Round 17, R10b: the parts a failure test can break, as the test's setting names them. */
+export const BROKEN_KINDS: readonly BrokenKind[] = ['damper', 'spring', 'pushrod', 'antiRollBar', 'brake', 'driveShaft'];
+export const BROKEN_LABEL: Record<BrokenKind, string> = {
+  damper: 'damper', spring: 'spring (onto its bump stop)', pushrod: 'pushrod (spring and damper gone)', antiRollBar: 'anti-roll bar (the axle’s)', brake: 'brake', driveShaft: 'drive shaft',
+};
 
 /** Round 16, R7: how a grade change is rounded. */
 export type Rounding = 'none' | 'slight' | 'large' | 'end';
@@ -440,6 +448,7 @@ export function segmentSpec(s: TestSegment, test?: TestDesign): TestSegmentSpec 
     road: roadSpecOf(s),
     ...(s.coast ? { coast: true } : {}),
     ...(styleOf(test, s) ? { style: styleOf(test, s)!, ...(test?.styleValues ? { styleValues: { ...test.styleValues } } : {}) } : {}),
+    ...(test?.broken ? { broken: { ...test.broken } } : {}),
   };
 }
 

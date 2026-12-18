@@ -47,12 +47,12 @@ import type { CustomLinkage, CustomJoint } from '../core/suspension/customLinkag
 import { parseValue, type Quantity } from '../core/units/units';
 import { CORNER_IDS, type CornerId } from '../core/vehicle/vehicle';
 import { DIM_MEASURES } from '../core/suspension/dimensions';
-import { newSegment, newTestId, newFeature, OFF, defaultChecks, SLOW_BACK_MAX, ROUNDINGS, type TestDesign, type TestSegment, type Rounding } from './tests';
+import { newSegment, newTestId, newFeature, OFF, defaultChecks, SLOW_BACK_MAX, ROUNDINGS, BROKEN_KINDS, type TestDesign, type TestSegment, type Rounding } from './tests';
 import { CHECK_IDS, CHECK_META, laneShare, type CheckProfile } from '../core/tests/checks';
 import { COURSE_KIND_IDS, type CourseKind } from '../core/tests/track';
 import type { TirModel } from '../core/tire/tir';
 import { parseAero, type AeroModel } from '../core/vehicle/aero';
-import { DEFAULT_STYLE_VALUES } from '../core/tests/segments';
+import { DEFAULT_STYLE_VALUES, type BrokenKind } from '../core/tests/segments';
 import {
   defaultDesign, mergedCorners, layoutOf, rootOf, POINT_KEYS, POINT_NAMES, SCALAR_KEYS, SCALAR_META, SPRING_KEYS, SPRING_META,
   DAMPER_KEYS, DAMPER_META, STEER_KEYS, STEER_META, MECH_STEER_KEYS, TIRE_KEYS, TIRE_META, VEHICLE_KEYS, VEHICLE_META,
@@ -641,6 +641,9 @@ function readTests(raw: unknown, warnings: string[]): TestDesign[] {
       ...(isObj(t.styleValues) ? { styleValues: {
         handbrake: nonNeg(t.styleValues.handbrake, DEFAULT_STYLE_VALUES.handbrake), leftFoot: nonNeg(t.styleValues.leftFoot, DEFAULT_STYLE_VALUES.leftFoot), lineLock: nonNeg(t.styleValues.lineLock, DEFAULT_STYLE_VALUES.lineLock),
       } } : {}),
+      // Round 17, R10b: the failure test's broken part.
+      ...(isObj(t.broken) && (CORNER_IDS as readonly unknown[]).includes(t.broken.corner) && (BROKEN_KINDS as readonly unknown[]).includes(t.broken.part)
+        ? { broken: { corner: t.broken.corner as CornerId, part: t.broken.part as BrokenKind } } : {}),
       ...(t.speedMode === 'max' || t.speedMode === 'grip' ? { gripTarget: typeof t.gripTarget === 'number' && t.gripTarget > 0.2 && t.gripTarget <= 1 ? t.gripTarget : 0.95 } : {}),
       // Round 12, N7 (format 63): segments back the driver may slow down; missing = the default.
       ...(typeof t.slowBack === 'number' && Number.isFinite(t.slowBack) && t.slowBack >= 0 ? { slowBack: Math.min(SLOW_BACK_MAX, Math.round(t.slowBack)) } : {}),

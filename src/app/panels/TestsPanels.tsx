@@ -12,13 +12,14 @@ import { COURSE_KINDS, COURSE_KIND_IDS, MIN_TRACK_WIDTH, courseSets, type Course
 import { useEffect, useState } from 'react';
 import { create } from 'zustand';
 import { parseValue, type Quantity } from '../../core/units/units';
-import { CORNER_IDS, type CornerId } from '../../core/vehicle/vehicle';
+import { CORNER_IDS, isFront, type CornerId } from '../../core/vehicle/vehicle';
 import { segmentLongG, segmentLatG, segmentDuration, type PathKind } from '../../core/tests/segments';
 import { LINE_VARIANTS, LINE_SHARES, type TestRun, type StateResult, type PlaybackFrame } from '../../core/tests/run';
 import { CHECK_IDS, CHECK_META, PROFILES, cloneProfile, effectiveChecks, rulesSummary, slowsFor, type CheckProfile, type CheckId, type Severity, type BuiltinProfile, type Finding } from '../../core/tests/checks';
-import { useApp, BRAKE_MORE_META, type Field, type AppState } from '../store';
+import { useApp, BRAKE_MORE_META, mergedCorners, layoutOf, rootOf, type Field, type AppState } from '../store';
+import { useShallow } from 'zustand/react/shallow';
 import { goalOf, withGoal, newRow, metaOf, isScoped, rowCorners, scopeText } from '../goalList';
-import { SEGMENT_PRESETS, TEST_PRESETS, newSegment, newTestId, planOption, plannedSpeeds, usesLine, driverSpeedOf, segmentSpec, SLOW_BACK_DEFAULT, SLOW_BACK_MAX, transitionGrades, isOff, OFF, styleOf, courseOf, STYLE_LABEL, ROUNDINGS, ROUNDING_LABEL, DEFAULT_ROUNDING, type Rounding, type TestDesign, type TestSegment } from '../tests';
+import { SEGMENT_PRESETS, TEST_PRESETS, newSegment, newTestId, planOption, plannedSpeeds, usesLine, driverSpeedOf, segmentSpec, SLOW_BACK_DEFAULT, SLOW_BACK_MAX, transitionGrades, isOff, OFF, styleOf, courseOf, STYLE_LABEL, ROUNDINGS, ROUNDING_LABEL, DEFAULT_ROUNDING, BROKEN_KINDS, BROKEN_LABEL, type Rounding, type TestDesign, type TestSegment } from '../tests';
 import { buildVehicleProblem, runTestJob, isCancelled } from '../optimizer';
 import { POOL_SIZE, runLimited } from '../workerPool';
 import { recallRun, rememberRun, runKey } from '../runMemo';
@@ -27,7 +28,7 @@ import { useProfiles } from '../settings';
 import { switchWorkspace } from '../viewport/SafeHtml';
 import { carryPoseOver } from '../workspacePose';
 import { ValueInput } from './ValueInput';
-import { DEFAULT_STYLE_VALUES, type StyleValues } from '../../core/tests/segments';
+import { DEFAULT_STYLE_VALUES, type StyleValues, type BrokenKind } from '../../core/tests/segments';
 import { RoadEditor } from './RoadEditor';
 import { PlaybackBar, SegmentMap, liveFramesFor, endLive, usePlayback, seekToState } from './Playback';
 import { ScoreGraph } from './ScoreGraph';
@@ -886,6 +887,7 @@ export function TestsSidebar() {
                 </td>
               </tr>
               <StyleValuesRow test={test} />
+              <BrokenPartRow test={test} />
               <tr title="Round 16: each change of grade between two segments rounded over a length each side (the grade changing evenly across it: a rounded crest or dip, as real roads are). None: sharp, as before — a sharp crest can launch the car. Up to the segment's end: as far as the segments go (half of one rounded at both ends). A segment can set its own (Road → Crests, dips), None included; a change takes the smaller of its two segments'. A transition segment rounds a change by itself.">
                 <td>Crests and dips</td>
                 <td>
@@ -1084,6 +1086,10 @@ export function TestResults() {
       <AllTests />
       <EstimatedNote />
       <RulesLine test={test} ran={entry?.test} />
+      {(() => {
+        const b = (entry?.test ?? test).broken;
+        return b ? <p className="small-text warn-text" title="Round 17: the failure test (the test’s Broken part setting). Over time only.">Failure test: driven with the <b>{b.corner} {b.part === 'antiRollBar' ? (isFront(b.corner) ? 'front anti-roll bar' : 'rear anti-roll bar') : BROKEN_LABEL[b.part].split(' (')[0]}</b> broken.</p> : null;
+      })()}
       {stale && <p className="hint warn-text">The design changed since this run: run again.</p>}
       {r.ended && (
         <p className="small-text warn-text" title="Over time the car went more than twice its width off the line, turned more than 90° from the path, or rolled over (its CG passed over its outside contact patches): the run ends there (the model and the driver mean nothing past it). Slower, or a car that holds the line better.">
@@ -1595,6 +1601,39 @@ export function RateTuningSettings() {
         </label>
       </div>
     </Section>
+  );
+}
+
+/**
+ * Round 17, R10b: the failure test: a part broken through the whole test (over time). Only the parts this car has: a
+ * pushrod with a rocker layout, a bar on an axle that has one, a drive shaft on a powered corner driven through one.
+ */
+function BrokenPartRow({ test }: { test: TestDesign }) {
+  const settings = useApp((s) => s.settings);
+  const rocker = useApp(useShallow((s) => { const c = mergedCorners(s); return Object.fromEntries(CORNER_IDS.map((id) => [id, layoutOf(c[rootOf(id, s.links)].geom) === 'rocker'])) as Record<CornerId, boolean>; }));
+  const bars = useApp(useShallow((s) => ({ front: s.shared.front.antiRollBar !== 'none', rear: s.shared.rear.antiRollBar !== 'none' })));
+  const has = (id: CornerId, k: BrokenKind) => k === 'pushrod' ? rocker[id] : k === 'antiRollBar' ? (isFront(id) ? bars.front : bars.rear) && id.endsWith('L')
+    : k === 'driveShaft' ? settings[id].powered && settings[id].drive === 'chassis' : k === 'brake' ? settings[id].brake !== 'none' : true;
+  const value = test.broken ? `${test.broken.corner}:${test.broken.part}` : '';
+  return (
+    <tr title="Round 17: the failure test — drive the test with a part broken from its start (Ride over time only: the steady checks don’t see it). Damper: no damping on that corner. Spring: no spring, the corner sits on its bump stop. Pushrod: neither spring nor damper (the rocker carries both), the wheel goes up to its travel limit. Anti-roll bar: none on that axle. Brake: no braking on that wheel (the driver brakes the others). Drive shaft: no drive to that wheel, and with an open differential none to the other wheel of the axle either. Arms, ball joints and tie rods can’t be broken yet: the corner’s linkage would have to come apart in the model.">
+      <td>Broken part</td>
+      <td>
+        <select value={value} onChange={(e) => updateTest(test.id, (t) => {
+          const { broken: _b, ...rest } = t; void _b;
+          const [corner, part] = e.target.value.split(':');
+          return corner && part ? { ...rest, broken: { corner: corner as CornerId, part: part as BrokenKind } } : rest;
+        })}>
+          <option value="">None</option>
+          {CORNER_IDS.map((id) => (
+            <optgroup key={id} label={id}>
+              {BROKEN_KINDS.filter((k) => has(id, k) || value === `${id}:${k}`).map((k) => <option key={k} value={`${id}:${k}`}>{id} {k === 'antiRollBar' ? (isFront(id) ? 'front anti-roll bar' : 'rear anti-roll bar') : BROKEN_LABEL[k]}</option>)}
+            </optgroup>
+          ))}
+        </select>
+        {test.broken && !test.ride && <span className="warn-text small-text"> Ride over time is off: the steady checks don’t see a broken part.</span>}
+      </td>
+    </tr>
   );
 }
 

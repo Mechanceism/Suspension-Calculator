@@ -205,8 +205,9 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
   const pulled = mass + tm;
   const tShare = car.trailer ? (car.trailer.brakeShare * tm) / pulled : 0;
   const byId = Object.fromEntries(car.corners.map((c) => [c.id, c])) as Record<CornerId, VehicleCorner>;
-  const drives = (id: CornerId) => (byId[id].drive ?? 'none') !== 'none';
-  const brakes = (id: CornerId) => (byId[id].brake ?? 'none') !== 'none';
+  // Round 17, R10b: a wheel left without drive or brakes by a broken part (the failure test) isn't asked for them.
+  const drives = (id: CornerId) => (byId[id].drive ?? 'none') !== 'none' && !car.lost.drive[id];
+  const brakes = (id: CornerId) => (byId[id].brake ?? 'none') !== 'none' && !car.lost.brake[id];
   const canDrive = CORNER_IDS.some(drives), canBrake = CORNER_IDS.some(brakes);
   const power = o.power === undefined ? powertrainForce(p, asm) : o.power;
   const resist = o.resist ?? (() => 0);

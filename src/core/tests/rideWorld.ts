@@ -214,6 +214,8 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
     checkpoints[i] = save(i);
     const T = durations[i]!;
     if (!(T > 0)) return;
+    // Round 17, R10b: the failure test's broken part, through this segment.
+    car.setBroken(sg.broken ?? null);
     // Round 11, M4a: a held block / hole eases on (and the last one off) as the car rolls into the segment, as a tire
     // envelopes a step edge (Schmeitz's tandem cam): over its patch length and the reach √(2·R·h) at which its tread first
     // meets an edge h high — not a step in one 2 ms step.

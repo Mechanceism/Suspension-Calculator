@@ -28,6 +28,16 @@ export type DrivingStyle = 'drift' | 'rally' | 'drag';
  * the fronts for the burnout (s, drag).
  */
 export interface StyleValues { handbrake: number; leftFoot: number; lineLock: number }
+
+/**
+ * Round 17, R10b: a part broken for a failure test, where the model can show it: the corner's damper (no damping), spring
+ * (no spring: it sits on its bump stop), pushrod (neither: the rocker carries the spring and damper; the wheel goes to
+ * its travel limit), its axle's anti-roll bar (none), its brake (no braking there) or its drive shaft (no drive there;
+ * with an open differential none to the other wheel of the axle either). Arms, ball joints and tie rods aren't: the
+ * corner's linkage would need to come apart in the model.
+ */
+export type BrokenKind = 'damper' | 'spring' | 'pushrod' | 'antiRollBar' | 'brake' | 'driveShaft';
+export interface BrokenPart { corner: CornerId; part: BrokenKind }
 export const DEFAULT_STYLE_VALUES: StyleValues = { handbrake: 0.5, leftFoot: 0.3, lineLock: 1.5 };
 
 export interface SegmentSpec {
@@ -53,6 +63,8 @@ export interface SegmentSpec {
   style?: DrivingStyle;
   /** Round 16, R8: the style's values (absent: DEFAULT_STYLE_VALUES). */
   styleValues?: StyleValues;
+  /** Round 17, R10b: a part broken through this segment (the failure test; absent: none). */
+  broken?: BrokenPart;
   /** Road grade, rad (+ = uphill); with `gradeEnd`, the grade at its start. */
   grade: number;
   /**

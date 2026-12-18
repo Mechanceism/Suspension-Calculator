@@ -26,7 +26,7 @@ import { deg } from '../../core/suspension/characteristics';
 import { isOneAxle, SUSPENSION_LABELS } from '../../core/suspension/doubleWishbone';
 import { angleInput, ratioSpecOf,
   useApp, VEHICLE_KEYS, VEHICLE_META, type VehicleKey, CORNER_NAMES, SHARED_META, rootOf, resolvedCorner, canSteer,
-  type CornerLinks, type DiffType, type Axle, type SharedDesign,
+  type CornerLinks, type DiffType, type Axle, type SharedDesign, type CornerLinkDesign, parseField,
   BRAKE_KEYS, BRAKE_META, FADE_KEYS, FADE_META, BRAKE_MORE_META, type BrakeMoreKey, SHIMMY_KEYS, SHIMMY_META, TOW_KEYS, TOW_META,
   isHeld,
 } from '../store';
@@ -230,6 +230,7 @@ export function VehicleInputs({ model }: { model: VehicleModel | null }) {
       <Section title="Shared components (per axle)" open={false} extra={<SharedBadge />}>
         <SharedEditor axle="front" />
         <SharedEditor axle="rear" />
+        <CornerLinksEditor />
       </Section>
     </div>
   );
@@ -238,8 +239,9 @@ export function VehicleInputs({ model }: { model: VehicleModel | null }) {
 /** "Front: anti-roll bar · Rear: none" for the closed Shared components section. */
 function SharedBadge() {
   const shared = useApp((s) => s.shared);
-  const one = (sh: SharedDesign) => [sh.antiRollBar !== 'none' && 'anti-roll bar', sh.heaveSpring !== 'none' && 'heave spring'].filter(Boolean).join(' + ') || 'none';
-  return <span className="muted small-text">Front: {one(shared.front)} · Rear: {one(shared.rear)}</span>;
+  const nLinks = useApp((s) => s.cornerLinks?.length ?? 0);
+  const one = (sh: SharedDesign) => [sh.antiRollBar !== 'none' && 'anti-roll bar', sh.heaveSpring === 'monoshock' ? 'monoshock' : sh.heaveSpring !== 'none' && 'heave spring'].filter(Boolean).join(' + ') || 'none';
+  return <span className="muted small-text">Front: {one(shared.front)} · Rear: {one(shared.rear)}{nLinks ? ` · ${nLinks} link${nLinks > 1 ? 's' : ''} between axles` : ''}</span>;
 }
 
 /** The static corner weights from the CG (a result; was in Vehicle → Inputs until round 8, J3). */
@@ -266,6 +268,56 @@ const ARB_TYPES: Record<SharedDesign['antiRollBar'], string> = {
   wheelRate: 'Rate at the wheel',
   torsionBar: 'Torsion bar + drop links',
 };
+
+/** Round 17, R11c: which of the car's motions a link works (heave, pitch, roll, warp: FL and RR up, FR and RL down). */
+const linkNote = (l: Pick<CornerLinkDesign, 'a' | 'b' | 'mode'>): string => {
+  const side = (l.a === 'FL') === (l.b === 'RL');
+  const stiff = side ? (l.mode === 'sum' ? ['heave', 'roll'] : ['pitch', 'warp']) : (l.mode === 'sum' ? ['heave', 'warp'] : ['pitch', 'roll']);
+  const free = ['heave', 'pitch', 'roll', 'warp'].filter((m) => !stiff.includes(m));
+  return `${side ? 'Along one side' : 'Diagonal'}: stiff in ${stiff.join(' and ')}, free in ${free.join(' and ')}`;
+};
+
+/**
+ * Round 17, R11c: links between a front and a rear corner (on one side, or diagonally): a spring at the wheel on their
+ * travels' sum or difference, with damping over time.
+ */
+function CornerLinksEditor() {
+  const links = useApp((s) => s.cornerLinks) ?? [];
+  const setLinks = useApp((s) => s.setCornerLinks);
+  const upd = (id: string, patch: Partial<CornerLinkDesign>) => setLinks(links.map((l) => (l.id === id ? { ...l, ...patch } : l)));
+  const f = (v: number) => ({ text: String(v), value: v });
+  const add = () => {
+    let n = links.length + 1;
+    while (links.some((l) => l.id === `link${n}`)) n++;
+    setLinks([...links, { id: `link${n}`, a: 'FL', b: 'RL', mode: 'sum', rate: f(20), bump: f(1000), rebound: f(1500) }]);
+  };
+  return (
+    <div className="shared-axle">
+      <div className="tree-head" title="Round 17: a spring (and damper) between a front and a rear corner. Sum: both wheels up works it (a 2CV’s front-to-rear interconnect: stiff in heave, free in pitch). Difference: one up and the other down works it, as an anti-roll bar does across an axle. Along one side: sum works heave and roll, difference pitch and warp; diagonally: sum heave and warp, difference pitch and roll.">Links between the axles</div>
+      {links.map((l) => (
+        <div key={l.id} className="corner-link">
+          <div className="row">
+            <select value={l.a} onChange={(e) => upd(l.id, { a: e.target.value as CornerId })}>{(['FL', 'FR'] as const).map((c) => <option key={c} value={c}>{c}</option>)}</select>
+            <span className="muted">to</span>
+            <select value={l.b} onChange={(e) => upd(l.id, { b: e.target.value as CornerId })}>{(['RL', 'RR'] as const).map((c) => <option key={c} value={c}>{c}</option>)}</select>
+            <select value={l.mode} onChange={(e) => upd(l.id, { mode: e.target.value as CornerLinkDesign['mode'] })}>
+              <option value="sum" title="Both wheels up works it">Sum</option>
+              <option value="difference" title="One wheel up and the other down works it">Difference</option>
+            </select>
+            <button className="icon-btn" title="Remove this link" onClick={() => setLinks(links.filter((x) => x.id !== l.id))}>✕</button>
+          </div>
+          <p className="muted small-text">{linkNote(l)}</p>
+          <FieldRows rows={[
+            { label: 'Rate at the wheel', field: l.rate, unit: 'N/mm', onCommit: (t) => upd(l.id, { rate: parseField(t, 'rate', l.rate) }) },
+            { label: 'Damping, bump', field: l.bump, unit: 'N·s/m', hint: 'Over time, on the same motion as its spring (at each wheel)', onCommit: (t) => upd(l.id, { bump: parseField(t, 'damping', l.bump) }) },
+            { label: 'Damping, rebound', field: l.rebound, unit: 'N·s/m', onCommit: (t) => upd(l.id, { rebound: parseField(t, 'damping', l.rebound) }) },
+          ]} />
+        </div>
+      ))}
+      <button className="link-btn" onClick={add}>+ Add a link</button>
+    </div>
+  );
+}
 
 function SharedEditor({ axle }: { axle: Axle }) {
   const sh = useApp((s) => s.shared[axle]);
@@ -332,7 +384,7 @@ function SharedEditor({ axle }: { axle: Axle }) {
         <select value={sh.heaveSpring} onChange={(e) => setShared(axle, { heaveSpring: e.target.value as SharedDesign['heaveSpring'] })}>
           <option value="none">None</option>
           <option value="wheelRate">Rate at the wheel</option>
-          <option value="monoshock">Monoshock (one spring and damper for both wheels)</option>
+          <option value="monoshock" title="One spring and damper for both wheels">Monoshock</option>
         </select>
       </div>
       {sh.heaveSpring === 'wheelRate' && <FieldRows rows={[row('heaveRate')]} />}

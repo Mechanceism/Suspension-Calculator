@@ -41,7 +41,7 @@
 import type { VehicleProblem, AssembledVehicle } from '../optimize/vehicle';
 import { vehicleInputOf } from '../optimize/vehicle';
 import {
-  CORNER_IDS, placement, sprungProperties, solveVehicle, sharedForce, damperForce, isFront, isLeft, NO_SHARED, brakeOnChassis, tirePressure,
+  CORNER_IDS, placement, sprungProperties, solveVehicle, sharedForce, linkForce, damperForce, isFront, isLeft, NO_SHARED, brakeOnChassis, tirePressure,
   capacities, gripSummary, type CornerId, type VehicleCorner, type VehicleResult, type CornerResult,
 } from '../vehicle/vehicle';
 import { mfLateral, mfPeaks, mfPeakSlips, DEFAULT_MF, type TireGrip } from '../tire/magicFormula';
@@ -526,7 +526,9 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
       const s = (at?.[k] ?? sample(id, q[k]! * 1000, q[kp]! * 1000)) as ReturnType<typeof sample> & { dLX?: number };
       const sn = springNow[id];
       const fs = sn && Number.isFinite(s.L) ? springForce(sn, s.L) : 0;
-      Q[k] += (Number.isFinite(s.dL) ? fs * s.dL : 0) + sharedForce(c, shared[id].partner, axleNow[id], q[k]! * 1000, q[kp]! * 1000);
+      Q[k] += (Number.isFinite(s.dL) ? fs * s.dL : 0) + sharedForce(c, shared[id].partner, axleNow[id], q[k]! * 1000, q[kp]! * 1000)
+        // Round 17, R11c: links to corners on the other axle.
+        + (in0.links?.length ? linkForce(in0.links, id, q[k]! * 1000, (o) => q[CORNER_IDS.indexOf(o)]! * 1000) : 0);
       if (c.axle && Number.isFinite(s.dLX ?? NaN)) Q[kp] += fs * s.dLX!;
     });
     return Q;
@@ -643,6 +645,15 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
         diss += fd * Ld;
         Q[6 + k] -= dL * fd;
         if (dLX) Q[6 + kp] -= dLX * fd;
+        // Round 17, R11c: a link's damper to the other axle, on the same motion as its spring.
+        if (in0.links) for (const l of in0.links) {
+          if (!l.damper || (l.a !== id && l.b !== id)) continue;
+          const ko = CORNER_IDS.indexOf(l.a === id ? l.b : l.a);
+          const sgn = l.mode === 'sum' ? 1 : -1;
+          const Ls = -(st.qd[k]! + sgn * st.qd[ko]!) / (l.mode === 'sum' ? 2 : 1), fm = damperForce(l.damper, Ls);
+          diss -= fm * st.qd[k]!;
+          Q[6 + k] += fm;
+        }
         // Round 17, R11b: a monoshock's damping at the wheel, on the average travel's speed (its length shortens in bump).
         const hsk = axleNow[id].heaveSpring;
         if (hsk.kind === 'monoshock' && hsk.damper && !noDamper[id] && !noDamper[PARTNER[id]]) {

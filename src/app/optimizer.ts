@@ -26,14 +26,14 @@ import { airDensity, type AeroModel } from '../core/vehicle/aero';
 import type { Powertrain } from '../core/vehicle/powertrain';
 import type { TireSample, TireFitResult } from '../core/tire/fit';
 import type { TireForceModel } from '../core/tire/model';
-import { CORNER_IDS, tirePressure, type AxleShared, type CornerId, type DamperSpec } from '../core/vehicle/vehicle';
+import { CORNER_IDS, tirePressure, type AxleShared, type CornerId, type DamperSpec, type CornerLink } from '../core/vehicle/vehicle';
 import { vec3 } from '../core/math/vec3';
 import type { EffortSpec } from '../core/suspension/steeringEffort';
 import { shimmyKicks, type ShimmySpec } from '../core/optimize/shimmyOf';
 import { inputPerRev } from '../core/tests/steer';
 import { ratioSpecOf, layoutOf,
   POINT_KEYS, rootOf, toGeometry, toProfile, toForceModel, mergedCorners, vehicleStaticLoads, defaultOptimizerSetup, GRIP_KEYS, MF_KEYS,
-  DEFAULT_DAMPER_CURVE, type DamperCurveText, type AppState, type FadeKey, type PointKey, type OptimizerSetup, type SharedDesign, type GripKey, type MFKey, type Field, type DamperKey, type DamperMode,
+  DEFAULT_DAMPER_CURVE, type DamperCurveText, type AppState, type FadeKey, type PointKey, type OptimizerSetup, type SharedDesign, type CornerLinkDesign, type GripKey, type MFKey, type Field, type DamperKey, type DamperMode,
   type BrakeKey, type BrakeMoreKey, isVehScalar, type VehScalar, type VehUpdateKey, isHeld } from './store';
 import { carGoalsOf, cornerGoalsOf } from './goalList';
 import { STATE_KEY } from './anchors';
@@ -269,6 +269,11 @@ export const tireGripOf = (g: Record<MFKey, Field>, file?: TirModel | null): Tir
 
 export const gripModelOf = (g: Record<GripKey, Field>): GripModel =>
   Object.fromEntries(GRIP_KEYS.map((k) => [k, g[k].value])) as unknown as GripModel;
+
+/** Round 17, R11c: the links between axles in solver units (a damper only when it has some damping). */
+export const cornerLinksOf = (links: readonly CornerLinkDesign[]): CornerLink[] => links.filter((l) => l.a !== l.b).map((l) => ({
+  a: l.a, b: l.b, mode: l.mode, rate: l.rate.value, ...(l.bump.value > 0 || l.rebound.value > 0 ? { damper: { bump: l.bump.value, rebound: l.rebound.value } } : {}),
+}));
 
 /** Shared components of an axle, in solver units. */
 export const toAxleShared = (a: SharedDesign): AxleShared => ({
@@ -553,6 +558,7 @@ export function buildVehicleProblem(s: AppState, over: { caseSource?: string; pl
     ...(brakes?.detail ? { brakeDetail: { system: brakes.system, detail: brakes.detail } } : {}),
     ...(trailerOf(s) ? { trailer: trailerOf(s)! } : {}),
     shared: { front: toAxleShared(s.shared.front), rear: toAxleShared(s.shared.rear) },
+    ...(s.cornerLinks?.length ? { links: cornerLinksOf(s.cornerLinks) } : {}),
     dropLinks: { front: dl(s.shared.front), rear: dl(s.shared.rear) },
     dropLinkOn: { front: s.shared.front.dropLinkOn ?? 'lca', rear: s.shared.rear.dropLinkOn ?? 'lca' },
     droop: Math.abs(s.droop), bump: Math.abs(s.bump),

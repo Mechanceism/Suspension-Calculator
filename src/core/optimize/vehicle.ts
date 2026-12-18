@@ -32,7 +32,7 @@ import { frameRail, frameBottomY, type FrameRail } from '../vehicle/frame';
 import { keyDimOf, framePointsOf } from './keyDims';
 import {
   CORNER_IDS, isFront, isLeft, placement, poseFns, solveVehicle, staticCornerLoads, designGroundY, brakeOnChassis,
-  type AxleShared, type BrakeMount, type CornerId, type DriveMount, type VehicleCorner, type VehicleResult, type ChassisPose, type DiffType, type VehicleInput, type DamperSpec,
+  type AxleShared, type CornerLink, type BrakeMount, type CornerId, type DriveMount, type VehicleCorner, type VehicleResult, type ChassisPose, type DiffType, type VehicleInput, type DamperSpec,
 } from '../vehicle/vehicle';
 import { runStepsSync, type LsqResult } from './leastSquares';
 import { multiStartSteps, latinHypercube, rng, sensitivity, type Sensitivity } from './search';
@@ -210,6 +210,8 @@ export interface VehicleProblem {
   driveSplit: number;
   autoPreload: boolean;
   shared: { front: AxleShared; rear: AxleShared };
+  /** Round 17, R11c: links between corners on different axles. */
+  links?: CornerLink[];
   dropLinks: { front: Vec3 | null; rear: Vec3 | null };
   /** R5b: the braking g of the *Cornering limit while braking* goal (omit: LIMIT_BRAKING_G). */
   limitBrakingG?: number;
@@ -609,6 +611,7 @@ export const vehicleInputOf = (p: VehicleProblem, asm: AssembledVehicle, c: Omit
   ...(p.aero && (c.speed ?? c.state?.speed ?? 0) > 0 ? { aero: { model: p.aero.model, rho: p.aero.rho, speed: c.speed ?? c.state?.speed ?? 0 } } : {}),
   corners: asm.corners, totalMass: p.mass, cg: asm.cg, wheelbase: p.wheelbase, groundY: asm.groundY,
   lateralG: c.lateralG, brakingG: c.brakingG, brakeBias: p.brakeBias, accelG: c.accelG, driveSplit: p.driveSplit, shared: asm.shared ?? p.shared,
+  ...(p.links?.length ? { links: p.links } : {}),
   gravityScale: c.gravityScale, groundOffset: c.groundOffset, tireGrip: p.tireGrip ?? DEFAULT_MF, diff: p.diff,
   ...(p.brakeLimit ? { brakeLimit: p.brakeLimit } : {}),
   ...(p.trailer ? { trailer: p.trailer } : {}),

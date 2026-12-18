@@ -533,7 +533,7 @@ export function toForceModel(kind: TireModelKind, f: Record<TireKey, Field>, vol
   return null;
 }
 
-function parseField(text: string, quantity: Quantity, prev: Field): Field {
+export function parseField(text: string, quantity: Quantity, prev: Field): Field {
   const r = parseValue(text, quantity);
   return r.ok ? { text, value: r.value } : { text, value: prev.value, error: r.error };
 }
@@ -656,6 +656,8 @@ export interface AppState extends DesignState {
   setActiveCorner(id: CornerId): void;
   setLink(key: keyof CornerLinks, value: boolean): void;
   setCornerSetting<K extends keyof CornerSettings>(id: CornerId, key: K, value: CornerSettings[K]): void;
+  /** Round 17, R11c: the links between corners on different axles (empty: none). */
+  setCornerLinks(links: CornerLinkDesign[]): void;
   setShared(axle: Axle, patch: Partial<Pick<SharedDesign, 'antiRollBar' | 'heaveSpring' | 'dropLinkOn'>>): void;
   setSharedField(axle: Axle, key: SharedFieldKey, text: string): void;
   setDropLink(axle: Axle, axis: 0 | 1 | 2, text: string): void;
@@ -868,6 +870,9 @@ export interface SharedDesign {
   monoRebound: Field;
 }
 export type Axle = 'front' | 'rear';
+/** Round 17, R11c: a link between two corners on different axles: a spring (N/mm at the wheel) on their travels' sum or difference, and its damping (N·s/m at the wheel). */
+export interface CornerLinkDesign { id: string; a: CornerId; b: CornerId; mode: 'sum' | 'difference'; rate: Field; bump: Field; rebound: Field }
+
 export type SharedFieldKey = 'arbRate' | 'barRate' | 'lever' | 'heaveRate' | 'monoBump' | 'monoRebound';
 export const SHARED_META: Record<SharedFieldKey, { label: string; quantity: Quantity; unit: string; hint?: string }> = {
   arbRate: { label: 'Bar rate at the wheel', quantity: 'rate', unit: 'N/mm', hint: 'Force per mm of left/right travel difference' },
@@ -1345,6 +1350,8 @@ export interface DesignState {
   /** Corner workbench load: the vehicle's static load for that corner, or a manual value. */
   cornerLoadMode: 'vehicle' | 'manual';
   shared: Record<Axle, SharedDesign>;
+  /** Round 17, R11c: links between corners on different axles (absent: none). */
+  cornerLinks?: CornerLinkDesign[];
   /** Locked values (see locks.ts for the key format). The optimizer must work around them. */
   locks: Record<string, true>;
   /** Locks set by the setup wizard: lock key → the step that set it (a subset of `locks`). */
@@ -1506,7 +1513,7 @@ export const pickDesign = (s: DesignState): DesignState => ({
   tireModel: s.tireModel, tire: s.tire, volumeChange: s.volumeChange, tireSizeText: s.tireSizeText,
   droop: s.droop, bump: s.bump, driver: s.driver,
   corners: s.corners, links: s.links, settings: s.settings, activeCorner: s.activeCorner,
-  vehicle: s.vehicle, autoPreload: s.autoPreload, cornerLoadMode: s.cornerLoadMode, shared: s.shared, locks: s.locks, wizardLocks: s.wizardLocks, useCase: s.useCase,
+  vehicle: s.vehicle, autoPreload: s.autoPreload, cornerLoadMode: s.cornerLoadMode, shared: s.shared, ...(s.cornerLinks?.length ? { cornerLinks: s.cornerLinks } : {}), locks: s.locks, wizardLocks: s.wizardLocks, useCase: s.useCase,
   optimizer: s.optimizer, vehicleOptimizer: s.vehicleOptimizer, grip: s.grip, tireGrip: s.tireGrip, tireFile: s.tireFile, tireFileRear: s.tireFileRear, tireFileCorners: s.tireFileCorners, setupStatus: s.setupStatus, aero: s.aero, powertrain: s.powertrain, rideHeight: s.rideHeight, frameLinks: s.frameLinks, keyDims: s.keyDims, brakes: s.brakes, shimmy: s.shimmy, tow: s.tow, dimensions: s.dimensions, tests: s.tests,
 });
 
@@ -1723,6 +1730,7 @@ export const useApp = create<AppState>((set, get) => ({
   longitudinalG: params.has('brake') ? -Math.abs(num('brake', 0)) : num('accel', 0),
   playingLongitudinal: false,
   suspendHtml: false,
+  setCornerLinks: (links) => set({ cornerLinks: links.length ? links : undefined }),
   setShared: (axle, patch) => set({ shared: { ...get().shared, [axle]: { ...get().shared[axle], ...patch } } }),
   setSharedField: (axle, key, text) => {
     const a = get().shared[axle];

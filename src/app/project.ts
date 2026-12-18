@@ -45,7 +45,7 @@ import { rockerFromCoilover } from '../core/suspension/coilover';
 import { SUSPENSION_KINDS, SUSPENSION_LABELS, isOneAxle, type SuspensionKind } from '../core/suspension/doubleWishbone';
 import type { CustomLinkage, CustomJoint } from '../core/suspension/customLinkage';
 import { parseValue, type Quantity } from '../core/units/units';
-import { CORNER_IDS, type CornerId } from '../core/vehicle/vehicle';
+import { CORNER_IDS, isFront, type CornerId } from '../core/vehicle/vehicle';
 import { DIM_MEASURES } from '../core/suspension/dimensions';
 import { newSegment, newTestId, newFeature, OFF, defaultChecks, SLOW_BACK_MAX, ROUNDINGS, BROKEN_KINDS, type TestDesign, type TestSegment, type Rounding } from './tests';
 import { CHECK_IDS, CHECK_META, laneShare, type CheckProfile } from '../core/tests/checks';
@@ -124,6 +124,8 @@ export interface ProjectFile {
     /** Round 17, R11a: the bar's geometry (its pivot on the chassis and its arm's tip). */
     barEnds?: { pivot: { x: FieldJson; y: FieldJson; z: FieldJson }; tip: { x: FieldJson; y: FieldJson; z: FieldJson } };
   }>;
+  /** Round 17, R11c: links between corners on different axles. */
+  cornerLinks?: { id: string; a: CornerId; b: CornerId; mode: 'sum' | 'difference'; rate: FieldJson; bump: FieldJson; rebound: FieldJson }[];
   /** Locked values (keys as in locks.ts). */
   locks: string[];
   /** Format 37: which locks the setup wizard set (lock key → wizard step). */
@@ -256,6 +258,7 @@ export function serializeProject(d: DesignState, name: string, include: { tests:
         } } : {}),
       }];
     })) as unknown as ProjectFile['shared'],
+    ...(d.cornerLinks?.length ? { cornerLinks: d.cornerLinks.map((l) => ({ id: l.id, a: l.a, b: l.b, mode: l.mode, rate: fj(l.rate), bump: fj(l.bump), rebound: fj(l.rebound) })) } : {}),
     locks: Object.keys(d.locks).sort(),
     wizardLocks: Object.fromEntries(Object.entries(d.wizardLocks).filter(([k]) => d.locks[k]).sort(([a], [b]) => a.localeCompare(b))),
     optimizer: Object.fromEntries(Object.entries(d.optimizer).filter(([, o]) => o).map(([id, o]) => [id, {
@@ -1153,6 +1156,18 @@ export function importProject(data: unknown): ImportResult {
     autoPreload: typeof vehicleRaw.autoPreload === 'boolean' ? vehicleRaw.autoPreload : def.autoPreload,
     cornerLoadMode: vehicleRaw.cornerLoadMode === 'manual' ? 'manual' : 'vehicle',
     shared: { front: readShared(f.shared, 'front', older ? [] : warnings), rear: readShared(f.shared, 'rear', older ? [] : warnings) },
+    // Round 17, R11c: links between the axles (two different corners on different axles each; others dropped).
+    ...(() => {
+      const ls = (Array.isArray(f.cornerLinks) ? f.cornerLinks : []).filter(isObj).filter((l) => (CORNER_IDS as readonly unknown[]).includes(l.a) && (CORNER_IDS as readonly unknown[]).includes(l.b)
+        && isFront(l.a as CornerId) !== isFront(l.b as CornerId))
+        .map((l, i) => ({
+          id: typeof l.id === 'string' ? l.id : `link${i + 1}`, a: l.a as CornerId, b: l.b as CornerId, mode: l.mode === 'difference' ? 'difference' as const : 'sum' as const,
+          rate: readField(l.rate, 'rate', { text: '0', value: 0 }, `cornerLinks.${i}.rate`, warnings),
+          bump: readField(l.bump, 'damping', { text: '0', value: 0 }, `cornerLinks.${i}.bump`, warnings),
+          rebound: readField(l.rebound, 'damping', { text: '0', value: 0 }, `cornerLinks.${i}.rebound`, warnings),
+        }));
+      return ls.length ? { cornerLinks: ls } : {};
+    })(),
     locks: Object.fromEntries((Array.isArray(f.locks) ? f.locks : []).filter((k): k is string => typeof k === 'string').map((k) => [k, true as const])),
     wizardLocks: Object.fromEntries(Object.entries(isObj(f.wizardLocks) ? f.wizardLocks : {})
       .filter(([k, v]) => Array.isArray(f.locks) && f.locks.includes(k) && (v === 'profile' || (SETUP_STEPS as readonly string[]).includes(v as string)))) as DesignState['wizardLocks'],

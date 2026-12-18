@@ -205,7 +205,29 @@ export interface AxleShared {
   heaveSpring: HeaveSpring;
 }
 
+/**
+ * Round 17, R11c: a link between two corners on different axles (front and rear on one side, or diagonally across):
+ * a spring at the wheel, N/mm, on their travels' `sum` (both up works it: a 2CV's front-to-rear interconnect, stiff in
+ * heave and free in pitch) or `difference` (one up and the other down works it: an anti-roll bar's way, here between
+ * axles), with a damper on the same motion over time (N·s/m at the wheel). Along one side a sum works heave and roll, a
+ * difference pitch and warp; diagonally a sum heave and warp, a difference pitch and roll.
+ */
+export interface CornerLink { a: CornerId; b: CornerId; mode: 'sum' | 'difference'; rate: number; damper?: DamperSpec }
+
+/** Round 17, R11c: the links' generalized force on a corner's travel at q (mm), the other corners' travels from `travelOf` (N, as the shared parts'). */
+export function linkForce(links: readonly CornerLink[] | undefined, id: CornerId, q: number, travelOf: (id: CornerId) => number): number {
+  let f = 0;
+  if (links) for (const l of links) {
+    if (l.a !== id && l.b !== id) continue;
+    const qo = travelOf(l.a === id ? l.b : l.a);
+    f -= l.mode === 'sum' ? (l.rate * (q + qo)) / 2 : l.rate * (q - qo);
+  }
+  return f;
+}
+
 export interface VehicleInput {
+  /** Round 17, R11c: links between corners on different axles. */
+  links?: CornerLink[];
   corners: VehicleCorner[];
   /** Total vehicle mass including unsprung masses, kg. */
   totalMass: number;
@@ -494,7 +516,7 @@ export interface CornerLoads {
  */
 export function cornerWork(
   c: VehicleCorner, input: VehicleInput, pose: ChassisPose, f: CornerLoads,
-  shared: { partner: VehicleCorner | undefined; axle: AxleShared }, q: number, qOther: number, tireExtra = 0,
+  shared: { partner: VehicleCorner | undefined; axle: AxleShared; link?: (q: number) => number }, q: number, qOther: number, tireExtra = 0,
 ) {
   const pl = placement(c.id, input.wheelbase);
   const P = poseFns(pose);
@@ -518,7 +540,7 @@ export function cornerWork(
     ft = patch.inContact ? Math.max(0, tireForce(c.tire.model, c.tire.profile, patch).force + tireExtra) : 0;
   }
   const fs = Number.isFinite(s.L) ? springForce(c.spring, s.L) : 0;
-  const fShared = sharedForce(c, shared.partner, shared.axle, q, qOther);
+  const fShared = sharedForce(c, shared.partner, shared.axle, q, qOther) + (shared.link ? shared.link(q) : 0);
   const work = ft * dcp.y + f.lateral * dcp.x
     // Braking force: at the patch (outboard brake) or the wheel center (inboard brake).
     + f.brake * (inboard ? dwc.z : dcp.z)
@@ -578,14 +600,15 @@ function settle1(work: (q: number) => number, lo: number, hi: number, guess?: nu
  */
 function settleAxle(
   cs: [VehicleCorner, VehicleCorner], input: VehicleInput, pose: ChassisPose, f: [CornerLoads, CornerLoads],
-  axle: AxleShared, guess: [number | undefined, number | undefined],
+  axle: AxleShared, guess: [number | undefined, number | undefined], links?: [((q: number) => number) | undefined, ((q: number) => number) | undefined],
 ): [CornerResult, CornerResult] {
   const [a, b] = cs;
+  const la = links?.[0], lb = links?.[1];
   // Both travels' generalized forces at once: each its own wheel's work, plus (solid axle) the other
   // wheel's work on it. One evaluation = two corner evaluations.
   const both = (qa: number, qb: number): [number, number] => {
-    const ra = cornerWork(a, input, pose, f[0], { partner: b, axle }, qa, qb);
-    const rb = cornerWork(b, input, pose, f[1], { partner: a, axle }, qb, qa);
+    const ra = cornerWork(a, input, pose, f[0], { partner: b, axle, link: la }, qa, qb);
+    const rb = cornerWork(b, input, pose, f[1], { partner: a, axle, link: lb }, qb, qa);
     return [ra.work + (b.axle ? rb.cross : 0), rb.work + (a.axle ? ra.cross : 0)];
   };
   const wA = (qa: number, qb: number) => both(qa, qb)[0];
@@ -641,8 +664,8 @@ function settleAxle(
   sb = pinned(qb, b, wB(qb, qa));
   if (sa !== 'ok' && sb === 'ok') ({ q: qb, status: sb } = settle1((q) => wB(q, qa), b.table.lo, b.table.hi, qb));
   else if (sb !== 'ok' && sa === 'ok') ({ q: qa, status: sa } = settle1((q) => wA(q, qb), a.table.lo, a.table.hi, qa));
-  const ra = cornerWork(a, input, pose, f[0], { partner: b, axle }, qa, qb);
-  const rb = cornerWork(b, input, pose, f[1], { partner: a, axle }, qb, qa);
+  const ra = cornerWork(a, input, pose, f[0], { partner: b, axle, link: la }, qa, qb);
+  const rb = cornerWork(b, input, pose, f[1], { partner: a, axle, link: lb }, qb, qa);
   return [cornerResult(a, input, f[0], qa, sa, ra), cornerResult(b, input, f[1], qb, sb, rb)];
 }
 
@@ -977,7 +1000,7 @@ export function vehicleAt(input: VehicleInput, pose: ChassisPose, travel: Record
     corners = {} as Record<CornerId, CornerResult>;
     for (const c of input.corners) {
       const axle = (isFront(c.id) ? input.shared?.front : input.shared?.rear) ?? NO_SHARED;
-      const w = cornerWork(c, input, pose, f[c.id], { partner: partnerOf(c.id), axle }, travel[c.id], travel[partner(c.id)]);
+      const w = cornerWork(c, input, pose, f[c.id], { partner: partnerOf(c.id), axle, ...(input.links?.length ? { link: (q: number) => linkForce(input.links, c.id, q, (o) => travel[o]) } : {}) }, travel[c.id], travel[partner(c.id)]);
       corners[c.id] = cornerResult(c, input, f[c.id], travel[c.id], status?.[c.id] ?? 'ok', w);
     }
     loads = Object.fromEntries(CORNER_IDS.map((id) => [id, corners[id]?.tireLoad ?? 0])) as Record<CornerId, number>;
@@ -1125,22 +1148,36 @@ function solveVehicleOnce(input: VehicleInput, options: VehicleSolveOptions = {}
   const evaluate = (pose: ChassisPose) => {
     const f = tireForcesFor(input, fs, loads, caps);
     const corners = {} as Record<CornerId, CornerResult>;
-    for (const [l, r] of [['FL', 'FR'], ['RL', 'RR']] as const) {
+    // Round 17, R11c: links between the axles: each axle settled with the other's travels held, front and rear in turn
+    // until they agree (block Gauss–Seidel; without links one pass, as before).
+    const links = input.links?.length ? input.links : undefined;
+    const held: Record<CornerId, number> = { FL: cornerGuess.FL ?? 0, FR: cornerGuess.FR ?? 0, RL: cornerGuess.RL ?? 0, RR: cornerGuess.RR ?? 0 };
+    const linkOf = (id: CornerId) => (links ? (q: number) => linkForce(links, id, q, (o) => held[o]) : undefined);
+    const settlePair = (l: CornerId, r: CornerId) => {
       const cl = byId[l];
       const cr = byId[r];
       const axle = axleOf(l);
       if (cl && cr && (isCoupled(axle) || cl.axle || cr.axle) && !cl.rigid && !cr.rigid) {
-        const [rl, rr] = settleAxle([cl, cr], input, pose, [f[l], f[r]], axle, [cornerGuess[l], cornerGuess[r]]);
+        const [rl, rr] = settleAxle([cl, cr], input, pose, [f[l], f[r]], axle, [links ? held[l] : cornerGuess[l], links ? held[r] : cornerGuess[r]], [linkOf(l), linkOf(r)]);
         corners[l] = rl; corners[r] = rr;
-        continue;
+        return;
       }
       for (const c of [cl, cr]) {
         if (!c) continue;
         const fc = f[c.id];
-        const work = (q: number) => cornerWork(c, input, pose, fc, { partner: undefined, axle: NO_SHARED }, q, 0).work;
-        const { q, status } = c.rigid ? { q: 0, status: 'ok' as CornerStatus } : settle1(work, c.table.lo, c.table.hi, cornerGuess[c.id]);
-        corners[c.id] = cornerResult(c, input, fc, q, status, cornerWork(c, input, pose, fc, { partner: undefined, axle: NO_SHARED }, q, 0));
+        const sh = { partner: undefined, axle: NO_SHARED, link: linkOf(c.id) };
+        const work = (q: number) => cornerWork(c, input, pose, fc, sh, q, 0).work;
+        const { q, status } = c.rigid ? { q: 0, status: 'ok' as CornerStatus } : settle1(work, c.table.lo, c.table.hi, links ? held[c.id] : cornerGuess[c.id]);
+        corners[c.id] = cornerResult(c, input, fc, q, status, cornerWork(c, input, pose, fc, sh, q, 0));
       }
+    };
+    for (let sweep = 0; sweep < (links ? 40 : 1); sweep++) {
+      const before = { ...held };
+      for (const [l, r] of [['FL', 'FR'], ['RL', 'RR']] as const) {
+        settlePair(l, r);
+        held[l] = corners[l]?.travel ?? held[l]; held[r] = corners[r]?.travel ?? held[r];
+      }
+      if (links && CORNER_IDS.every((id) => Math.abs(held[id] - before[id]) < 1e-5)) break;
     }
     return { corners, res: bodyResidual(input, sp, fs, pose, corners) };
   };

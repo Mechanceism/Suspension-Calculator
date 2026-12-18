@@ -4,6 +4,7 @@
  * as estimates, so results can say what they rest on). Measurement helpers: the corner-scale CG
  * calculator, the unsprung-weight sum, the spring-rate-from-a-weight tool and the inertia estimate.
  */
+import { CORNER_IDS } from '../../core/vehicle/vehicle';
 import { USE_CASES, applyUseCase } from '../useCases';
 import { RideHeightPanel, setRideHeight } from './RideHeightPanel';
 import { useMemo, useRef, useState, type ReactNode } from 'react';
@@ -605,12 +606,13 @@ const SteeringStep: StepView = ({ apply }) => {
 const GripStep: StepView = ({ apply }) => {
   const tireFile = useApp((s) => s.tireFile);
   const tireFileRear = useApp((s) => s.tireFileRear);
+  const own = useApp((s) => s.tireFileCorners);
   const input = useRef<HTMLInputElement>(null);
   const rear = tireFileRear === null ? 'the same as the front' : tireFileRear === 'simple' ? 'the generic model' : tireFileRear.name;
   return (
     <>
       <p>How much grip the tires give: the hardest values to get, and the ones grip results depend on most.</p>
-      <p>Now: front {tireFile ? <b>{tireFile.name}</b> : 'the generic model'}, rear {rear}.</p>
+      <p>Now: front {tireFile ? <b>{tireFile.name}</b> : 'the generic model'}, rear {rear}{CORNER_IDS.filter((id) => own[id]).map((id) => { const m = own[id]!; return `; ${id} its own: ${m === 'simple' ? 'the generic model' : m.name}`; }).join('')}.</p>
       <ul className="small-text">
         <li><b>A .tir file</b> (a fitted Magic Formula model of your tire, from the tire maker, a sim or published data): Import .tir.</li>
         <li><b>Your own measurements</b> (slip angle, load, forces…): fit a model in Vehicle → Inputs → Tire grip model → <i>Fit a tire model to measured data</i>.</li>

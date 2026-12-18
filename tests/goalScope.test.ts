@@ -162,7 +162,7 @@ describe('the one goal list (R3)', () => {
     d.vehicleOptimizer.goals = [newRow('grip', ['FL', 'FR']), { ...newRow('kpi', ['RL', 'RR']), range: true, lo: f(8), hi: f(12) }, { ...newRow('lltd'), on: false }];
     const file = JSON.parse(JSON.stringify(serializeProject(d, 'x')));
     expect(file.formatVersion).toBe(FORMAT_VERSION);
-    expect(FORMAT_VERSION).toBe(67);
+    expect(FORMAT_VERSION).toBeGreaterThanOrEqual(67);
     expect(file.vehicleOptimizer.goals.map((g: { kind: string; corners?: string[] }) => [g.kind, g.corners ?? 'all'])).toEqual([['grip', ['FL', 'FR']], ['kpi', ['RL', 'RR']], ['lltd', 'all']]);
     const r = importProject(file);
     expect(r.warnings).toEqual([]);

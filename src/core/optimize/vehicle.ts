@@ -245,6 +245,8 @@ export interface VehicleProblem {
   tireGrip?: TireGrip;
   /** The rear tires' grip model when they differ from the front (default: the same). */
   tireGripRear?: TireGrip;
+  /** Round 16, R6: a corner's own grip model (default: its axle's). */
+  tireGripCorners?: Partial<Record<CornerId, TireGrip>>;
   /** Brake hydraulics: the most braking force per axle (N, at the tires) at the most pedal force (N). */
   brakeLimit?: { front: number; rear: number; maxPedal: number };
   /** Brake fade (with brakeLimit): the rotors heat through a test and the pads lose grip when hot. */
@@ -477,6 +479,8 @@ export function assembleVehicle(p: VehicleProblem, geometries: Partial<Record<Co
   const restTravel = (id: CornerId) => staticTravelFor(groundY, isFront(id) ? p.rideHeight?.front : p.rideHeight?.rear, p.droop, p.bump, frameBottomY(frame, isFront(id) ? 'front' : 'rear')).travel;
   const tables = new Map<string, CornerTable>();
   const corners: VehicleCorner[] = [];
+  // A corner's own grip model, else the rear's when it differs (else the problem's, through `tireGrip`).
+  const gripOf = (id: CornerId) => { const g = p.tireGripCorners?.[id] ?? (!isFront(id) ? p.tireGripRear : undefined); return g ? { grip: g } : {}; };
   for (const id of CORNER_IDS) {
     const root = p.roots[id];
     const d = p.designs[root]!;
@@ -490,7 +494,7 @@ export function assembleVehicle(p: VehicleProblem, geometries: Partial<Record<Co
       const freeLength = p.autoPreload && Number.isFinite(s0.L) && mr > 1e-6 ? s0.L + Math.max(0, loads[id] - d.unsprungMass * G) / mr / d.springRate : d.freeLength;
       corners.push({
         id, table: new AxleCornerTable(ax.table, side), axle: { table: ax.table, side }, unsprungMass: d.unsprungMass,
-        tire: { profile: d.profile, model: d.model, ...(p.tireGripRear && !isFront(id) ? { grip: p.tireGripRear } : {}) },
+        tire: { profile: d.profile, model: d.model, ...gripOf(id) },
         brake: p.settings[id].brake, drive: p.settings[id].drive, abs: p.settings[id].abs ?? true,
         spring: { rate: d.springRate, freeLength, ...(d.bumpStop ? { bumpStopLength: d.bumpStop.length, bumpStopRate: d.bumpStop.rate } : {}) },
         ...(d.damping ? { damper: d.damping } : {}),
@@ -507,7 +511,7 @@ export function assembleVehicle(p: VehicleProblem, geometries: Partial<Record<Co
     }
     const freeLength = p.autoPreload && d.geometry.kind !== 'rigid' ? fitFreeLength(built.get(root)!, d.springRate, Math.max(0, loads[id] - d.unsprungMass * G), restTravel(id)) : d.freeLength;
     corners.push({
-      id, table, unsprungMass: d.unsprungMass, ...(d.geometry.kind === 'rigid' ? { rigid: true } : {}), tire: { profile: d.profile, model: d.model, ...(p.tireGripRear && !isFront(id) ? { grip: p.tireGripRear } : {}) },
+      id, table, unsprungMass: d.unsprungMass, ...(d.geometry.kind === 'rigid' ? { rigid: true } : {}), tire: { profile: d.profile, model: d.model, ...gripOf(id) },
       brake: p.settings[id].brake, drive: p.settings[id].drive, abs: p.settings[id].abs ?? true,
       spring: { rate: d.springRate, freeLength, ...(d.bumpStop ? { bumpStopLength: d.bumpStop.length, bumpStopRate: d.bumpStop.rate } : {}) },
       ...(d.damping ? { damper: d.damping } : {}),

@@ -683,6 +683,8 @@ export interface AppState extends DesignState {
   setTireFile(m: TirModel | null, axle?: TireAxle): void;
   /** Rear tires the same as the front again. */
   setRearTireSame(): void;
+  /** Round 16, R6: a corner's own grip model (a file or 'simple'), or null = the same as its axle. */
+  setCornerTireFile(id: CornerId, m: TirModel | 'simple' | null): void;
   /** Change every design used on an axle ('both' = every design). One undo step. */
   updateDesigns(axle: TireAxle, fn: (d: CornerDesign) => CornerDesign): void;
   setSetupStatus(step: SetupStep, status: 'entered' | 'estimated' | null): void;
@@ -699,7 +701,7 @@ export interface AppState extends DesignState {
   setTowField(key: TowKey, text: string): void;
   setTow(patch: Partial<Pick<TowSettings, 'on'>>): void;
   /** Grip scale of a loaded file (λμ): side (LMUY) or braking / drive (LMUX). */
-  setTireScale(key: 'LMUY' | 'LMUX', value: number, axle?: 'front' | 'rear'): void;
+  setTireScale(key: 'LMUY' | 'LMUX', value: number, axle?: 'front' | 'rear' | CornerId): void;
   /** Set the tire size (mm) of the designs used on an axle (both = every design). */
   applyTireDims(axle: TireAxle, dims: { outerDiameter?: number; width?: number; rimDiameter?: number }): void;
   resetTireGrip(): void;
@@ -1347,6 +1349,11 @@ export interface DesignState {
   tireFile: TirModel | null;
   /** Rear tires: null = the same as the front, 'simple' = the simple coefficients, or their own file. */
   tireFileRear: TirModel | 'simple' | null;
+  /**
+   * Round 16, R6: a corner's own grip model (its own file or the simple coefficients); a corner not listed uses its
+   * axle's (`tireFile` / `tireFileRear`).
+   */
+  tireFileCorners: Partial<Record<CornerId, TirModel | 'simple'>>;
   /** Aerodynamics (off = negligible). Generic values, or characteristics imported from a file (e.g. CFD). */
   aero: AeroSettings;
   /** Motor / engine through one gear (none = only the tires limit the drive). */
@@ -1481,7 +1488,7 @@ export const pickDesign = (s: DesignState): DesignState => ({
   droop: s.droop, bump: s.bump, driver: s.driver,
   corners: s.corners, links: s.links, settings: s.settings, activeCorner: s.activeCorner,
   vehicle: s.vehicle, autoPreload: s.autoPreload, cornerLoadMode: s.cornerLoadMode, shared: s.shared, locks: s.locks, wizardLocks: s.wizardLocks, useCase: s.useCase,
-  optimizer: s.optimizer, vehicleOptimizer: s.vehicleOptimizer, grip: s.grip, tireGrip: s.tireGrip, tireFile: s.tireFile, tireFileRear: s.tireFileRear, setupStatus: s.setupStatus, aero: s.aero, powertrain: s.powertrain, rideHeight: s.rideHeight, frameLinks: s.frameLinks, keyDims: s.keyDims, brakes: s.brakes, shimmy: s.shimmy, tow: s.tow, dimensions: s.dimensions, tests: s.tests,
+  optimizer: s.optimizer, vehicleOptimizer: s.vehicleOptimizer, grip: s.grip, tireGrip: s.tireGrip, tireFile: s.tireFile, tireFileRear: s.tireFileRear, tireFileCorners: s.tireFileCorners, setupStatus: s.setupStatus, aero: s.aero, powertrain: s.powertrain, rideHeight: s.rideHeight, frameLinks: s.frameLinks, keyDims: s.keyDims, brakes: s.brakes, shimmy: s.shimmy, tow: s.tow, dimensions: s.dimensions, tests: s.tests,
 });
 
 /** The default layout (File → New). */
@@ -1566,6 +1573,7 @@ export function defaultDesign(presetId = 'C'): DesignState {
     tireGrip: defaultTireGrip(),
     tireFile: null,
     tireFileRear: null,
+    tireFileCorners: {},
     setupStatus: {},
     aero: defaultAero(),
     powertrain: defaultPowertrain(),
@@ -1831,6 +1839,11 @@ export const useApp = create<AppState>((set, get) => ({
     } else set({ tireFileRear: m ?? 'simple' });
   },
   setRearTireSame: () => set({ tireFileRear: null }),
+  setCornerTireFile: (id, m) => {
+    const next = { ...get().tireFileCorners };
+    if (m === null) delete next[id]; else next[id] = m;
+    set({ tireFileCorners: next });
+  },
   updateDesigns: (axle, fn) => {
     const s = get();
     const merged = mergedCorners(s);
@@ -1894,6 +1907,8 @@ export const useApp = create<AppState>((set, get) => ({
   setTireScale: (key, value, axle = 'front') => {
     if (!(value > 0)) return;
     const s = get();
+    const own = (CORNER_IDS as readonly string[]).includes(axle) ? s.tireFileCorners[axle as CornerId] : undefined;
+    if (own && own !== 'simple') { set({ tireFileCorners: { ...s.tireFileCorners, [axle]: { ...own, p: { ...own.p, [key]: value } } } }); return; }
     if (axle === 'rear' && s.tireFileRear && s.tireFileRear !== 'simple') { set({ tireFileRear: { ...s.tireFileRear, p: { ...s.tireFileRear.p, [key]: value } } }); return; }
     if (s.tireFile) set({ tireFile: { ...s.tireFile, p: { ...s.tireFile.p, [key]: value } } });
   },

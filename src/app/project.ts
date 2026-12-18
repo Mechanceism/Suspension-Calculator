@@ -68,7 +68,7 @@ import { VEHICLE_GOAL_KINDS } from '../core/optimize/vehicle';
 import { LIST_KINDS, newRow, listKindOfCorner, isScoped, type GoalRow, type ListKind } from './goalList';
 
 export const FILE_FORMAT = 'suspension-calculator-project';
-export const FORMAT_VERSION = 67;
+export const FORMAT_VERSION = 68;
 export const APP_VERSION: string = pkg.version;
 
 type FieldJson = { text: string; value: number };
@@ -170,6 +170,8 @@ export interface ProjectFile {
   useCase?: string;
   /** Rear tires (format 13): null = same as the front, 'simple', or their own .tir model. */
   tireFileRear?: { name: string; fittyp: number; version: '6.1' | '5.2'; fnomin: number; nompres: number; p: Record<string, number> } | 'simple' | null;
+  /** A corner's own grip model (format 68): its own .tir model or 'simple'; a corner not listed uses its axle's. */
+  tireFileCorners?: Record<string, { name: string; fittyp: number; version: '6.1' | '5.2'; fnomin: number; nompres: number; p: Record<string, number> } | 'simple'>;
   /** Tests (chains of segments). */
   tests?: unknown[];
   /** Held dimensions (points named per corner, e.g. FL_UCA_Fwd). */
@@ -275,6 +277,7 @@ export function serializeProject(d: DesignState, name: string, include: { tests:
     tireGrip: mapFields(MF_KEYS, d.tireGrip),
     tireFile: d.tireFile ? tirJson(d.tireFile) : null,
     tireFileRear: d.tireFileRear === 'simple' ? 'simple' : d.tireFileRear ? tirJson(d.tireFileRear) : null,
+    ...(Object.keys(d.tireFileCorners).length ? { tireFileCorners: Object.fromEntries(Object.entries(d.tireFileCorners).map(([id, m]) => [id, m === 'simple' ? 'simple' : tirJson(m!)])) } : {}),
     setupStatus: { ...d.setupStatus },
     ...(d.useCase ? { useCase: d.useCase } : {}),
     aero: { on: d.aero.on, fields: mapFields(AERO_KEYS, d.aero), file: d.aero.file ? JSON.parse(JSON.stringify(d.aero.file)) as AeroModel : null },
@@ -508,6 +511,8 @@ const MIGRATIONS: Record<number, (f: Json) => Json> = {
   // 66 → 67: one goal list (round 16, R3): the whole-car goals (a record by kind) and each design's Corner goals become
   // rows — converted on reading (`legacyGoalRows`), where the links are known.
   66: (f) => ({ ...f, formatVersion: 67 }),
+  // 67 → 68: a tire grip model per corner (round 16, R6). Older files: each corner uses its axle's.
+  67: (f) => ({ ...f, formatVersion: 68 }),
   39: (f) => ({ ...f, formatVersion: 40, ...(isObj(f.vehicle) && isObj(f.vehicle.fields) ? { vehicle: { ...f.vehicle, fields: { ...f.vehicle.fields, rollingResistance: { text: '0', value: 0 } } } } : {}) }),
   // 34 → 35: aero side force, roll sensitivity and balance shift off.
   34: (f) => ({ ...f, formatVersion: 35, ...(isObj(f.aero) && isObj(f.aero.fields) ? { aero: { ...f.aero, fields: { ...f.aero.fields, CsA: { text: '0', value: 0 }, sideCp: { text: '900', value: 900 }, rollSensF: { text: '0', value: 0 }, rollSensR: { text: '0', value: 0 }, yawBalance: { text: '0', value: 0 } } } } : {}) }),
@@ -1132,6 +1137,16 @@ export function importProject(data: unknown): ImportResult {
     tireGrip: isObj(f.tireGrip) ? readRecord(f.tireGrip, MF_KEYS, (k) => MF_META[k].quantity, defaultTireGrip(), 'tire grip', []) : defaultTireGrip(),
     tireFile: readTireFile(f.tireFile, warnings),
     tireFileRear: f.tireFileRear === 'simple' ? 'simple' : readTireFile(f.tireFileRear, warnings),
+    tireFileCorners: (() => {
+      const raw = isObj(f.tireFileCorners) ? f.tireFileCorners : {};
+      const out: DesignState['tireFileCorners'] = {};
+      for (const id of CORNER_IDS) {
+        const m = raw[id];
+        if (m === 'simple') out[id] = 'simple';
+        else if (m !== undefined && m !== null) { const t = readTireFile(m, warnings); if (t) out[id] = t; }
+      }
+      return out;
+    })(),
     aero: (() => {
       const a = isObj(f.aero) ? f.aero : {};
       const fields = readRecord(a.fields, AERO_KEYS, (k) => AERO_META[k].quantity, defaultAero(), 'aero', isObj(f.aero) ? warnings : []);

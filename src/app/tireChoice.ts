@@ -134,6 +134,14 @@ export function withTire(s: AppState, axle: TireAxleChoice, text: string, z: Tir
     if (rearOwn) { const sc = scaleTir(rearOwn, rear, to, text); patch.tireFileRear = sc.model; model = `${rearOwn.name} approximated (${pct(sc.change)})`; }
     else if (axle === 'rear' && s.tireFile && s.tireFileRear === null) { const sc = scaleTir(s.tireFile, rear, to, text); patch.tireFileRear = sc.model; model = `${s.tireFile.name} approximated (${pct(sc.change)})`; }
   }
+  // Round 16, R6: a corner's own file on a resized axle is approximated the same way.
+  const own = s.tireFileCorners ?? {};
+  const ownIds = (Object.keys(own) as CornerId[]).filter((id) => { const m = own[id]; const fr = id === 'FL' || id === 'FR'; return m && m !== 'simple' && (axle === 'both' || (axle === 'front') === fr); });
+  if (ownIds.length) {
+    const next = { ...own };
+    for (const id of ownIds) next[id] = scaleTir(own[id] as Exclude<typeof own[CornerId], 'simple' | undefined>, id === 'FL' || id === 'FR' ? front : rear, to, text).model;
+    patch.tireFileCorners = next;
+  }
   if (!s.tireFile && axle === 'both') {
     // Generic: its nominal load with the load the size carries.
     const k = loadCapacityRatio(front, to);

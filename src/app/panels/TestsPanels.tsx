@@ -27,6 +27,7 @@ import { useProfiles } from '../settings';
 import { switchWorkspace } from '../viewport/SafeHtml';
 import { carryPoseOver } from '../workspacePose';
 import { ValueInput } from './ValueInput';
+import { DEFAULT_STYLE_VALUES, type StyleValues } from '../../core/tests/segments';
 import { RoadEditor } from './RoadEditor';
 import { PlaybackBar, SegmentMap, liveFramesFor, endLive, usePlayback, seekToState } from './Playback';
 import { ScoreGraph } from './ScoreGraph';
@@ -875,7 +876,7 @@ export function TestsSidebar() {
                 </td>
               </tr>
               <CourseTypeRow test={test} />
-              <tr title="Driving and braking at once (with the driver working the pedals). Auto: by the pass rules — Drift: the handbrake into each turn (0.5 s, the rear wheels braked to their grip, clutch in) to start the slide; Off-road: rally left-foot braking into turns and crests (the throttle kept on, 30 % of the braking); Drag: the line-lock burnout before the launch (not timed). Others: one pedal at a time.">
+              <tr title="Driving and braking at once (with the driver working the pedals). Auto: by the pass rules — Drift: the handbrake into each turn (0.5 s by default: Style values below, the rear wheels braked to their grip, clutch in) to start the slide; Off-road: rally left-foot braking into turns and crests (the throttle kept on, 30 % of the braking by default); Drag: the line-lock burnout before the launch (1.5 s by default; not timed). Others: one pedal at a time.">
                 <td>Driving style</td>
                 <td>
                   <select value={test.style ?? 'auto'} onChange={(e) => updateTest(test.id, (t) => { const v = e.target.value; const { style: _s, ...rest } = t; void _s; return v === 'auto' ? rest : { ...rest, style: v as NonNullable<TestDesign['style']> }; })}>
@@ -884,6 +885,7 @@ export function TestsSidebar() {
                   </select>
                 </td>
               </tr>
+              <StyleValuesRow test={test} />
               <tr title="Round 16: each change of grade between two segments rounded over a length each side (the grade changing evenly across it: a rounded crest or dip, as real roads are). None: sharp, as before — a sharp crest can launch the car. Up to the segment's end: as far as the segments go (half of one rounded at both ends). A segment can set its own (Road → Crests, dips), None included; a change takes the smaller of its two segments'. A transition segment rounds a change by itself.">
                 <td>Crests and dips</td>
                 <td>
@@ -1593,6 +1595,30 @@ export function RateTuningSettings() {
         </label>
       </div>
     </Section>
+  );
+}
+
+/** Round 16, R8: the driving styles' values (only those of the styles the test's segments use). */
+function StyleValuesRow({ test }: { test: TestDesign }) {
+  const used = new Set(test.segments.map((s) => styleOf(test, s)).filter(Boolean));
+  if (!used.size) return null;
+  const v = test.styleValues ?? DEFAULT_STYLE_VALUES;
+  const set = (key: keyof StyleValues, text: string, scale = 1) => {
+    const n = Number(text.replace(',', '.'));
+    if (!(n >= 0) || !Number.isFinite(n)) return;
+    updateTest(test.id, (t) => ({ ...t, styleValues: { ...(t.styleValues ?? DEFAULT_STYLE_VALUES), [key]: n / scale } }));
+  };
+  const fld = (x: number) => ({ text: String(Math.round(x * 1000) / 1000), value: x });
+  return (
+    <tr title="The driving styles' values: how long the handbrake is pulled into each turn (Drift), how much throttle is kept on while left-foot braking, as a share of the braking (Rally), how long the line-lock holds the front brakes for the burnout (Drag).">
+      <td>Style values</td>
+      <td className="style-values">
+        {used.has('drift') && <span className="nowrap">handbrake <ValueInput field={fld(v.handbrake)} unit="s" width={44} onCommit={(t) => set('handbrake', t)} /> s </span>}
+        {used.has('rally') && <span className="nowrap">left-foot throttle <ValueInput field={fld(v.leftFoot * 100)} unit="%" width={44} onCommit={(t) => set('leftFoot', t, 100)} /> % of the braking </span>}
+        {used.has('drag') && <span className="nowrap">line-lock <ValueInput field={fld(v.lineLock)} unit="s" width={44} onCommit={(t) => set('lineLock', t)} /> s </span>}
+        {test.styleValues && <button className="link-btn" onClick={() => updateTest(test.id, (t) => { const { styleValues: _v, ...rest } = t; void _v; return rest; })} title={`Back to ${DEFAULT_STYLE_VALUES.handbrake} s, ${DEFAULT_STYLE_VALUES.leftFoot * 100} %, ${DEFAULT_STYLE_VALUES.lineLock} s`}>defaults</button>}
+      </td>
+    </tr>
   );
 }
 

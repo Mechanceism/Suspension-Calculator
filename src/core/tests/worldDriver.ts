@@ -24,7 +24,7 @@
  */
 import { CORNER_IDS, type CornerId, type VehicleCorner } from '../vehicle/vehicle';
 import type { AssembledVehicle, VehicleProblem } from '../optimize/vehicle';
-import { G, gradeAlong, type SegmentSpec } from './segments';
+import { G, gradeAlong, DEFAULT_STYLE_VALUES, type SegmentSpec } from './segments';
 import { planAt } from './plan';
 import { locate, type SurfaceMap, type CourseWhere } from './surface';
 import { steerTable, wheelAngles, pathOffset, steerStep, rackFor, effAt, KINEMATIC_SPEED, type SteerTable, type DriverSpec } from './handling';
@@ -33,7 +33,7 @@ import type { WorldCar, WorldState, WorldDrive, WorldEval, WorldTire } from './w
 import { lineAt, type PlannedLine } from './line';
 
 /** What the driver reads off a segment: its distance, speeds and plan, coasting and style. */
-export type DriverSegment = Pick<SegmentSpec, 'distance' | 'v0' | 'v1' | 'plan' | 'coast' | 'style'>;
+export type DriverSegment = Pick<SegmentSpec, 'distance' | 'v0' | 'v1' | 'plan' | 'coast' | 'style' | 'styleValues'>;
 
 export interface WorldDriverOptions extends DriverSpec {
   /** Hold exactly: the set speeds by a stiff speed control (no grip estimate, no driving style). */
@@ -559,13 +559,14 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
     const Fy = mass * Math.max(u, 0) ** 2 * Math.abs(kNow);
     for (const id of CORNER_IDS) need[id] = sumLoad > 0 ? (Fy * Math.max(0, T[id].load)) / sumLoad : 0;
     const turnNow = Math.abs(kAhead) > 1 / 120 ? Math.sign(kAhead) : 0;
-    if (sg.style === 'drift' && u > 5 && turnNow !== 0 && turnNow !== st.sty.turn) st.sty.hb = 0.5;
+    const sv = sg.styleValues ?? DEFAULT_STYLE_VALUES;
+    if (sg.style === 'drift' && u > 5 && turnNow !== 0 && turnNow !== st.sty.turn) st.sty.hb = Math.max(0, sv.handbrake);
     st.sty.turn = turnNow;
     const hbOn = sg.style === 'drift' && st.sty.hb > 0 && REARS.some(brakes);
     const cut = hbOn ? REARS.filter(drives) : [];
     const llOn = sg.style === 'drag' && !st.sty.llDone && canDrive && REARS.some(drives) && FRONTS.some(brakes)
       && (st.sty.ll > 0 || (on.segment === 0 && on.s <= 0.5 && u <= 0.5));
-    if (llOn && st.sty.ll <= 0) st.sty.ll = 1.5;
+    if (llOn && st.sty.ll <= 0) st.sty.ll = Math.max(0, sv.lineLock);
     const driveMax = canDrive ? Math.min(along('drive', T, cut), power ? power(Math.max(u, 0)) : Infinity) : 0;
     const brakeMax = canBrake ? along('brake', T) / (1 - tShare) : 0;
     const want = Ft;
@@ -604,10 +605,11 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
     else {
       let extra = 0;
       if (sg.style === 'rally' && Ft < -0.05 * mass * G && canDrive) {
-        // Left-foot braking into a turn or a crest: the throttle kept on (30 % of the braking), the brakes 30 % more.
+        // Left-foot braking into a turn or a crest: the throttle kept on (a share of the braking, 30 % by default), the
+        // brakes that much more.
         const turnSoon = [0, 5, 10, 15, 20, 25, 30].some((d) => Math.abs(kappaAt(on.total + d)) > 1 / 150);
         const crestSoon = slopeAt(on.total + 20) - slopeAt(on.total) < -0.05;
-        if (turnSoon || crestSoon) extra = Math.min(0.3 * -Ft, driveMax);
+        if (turnSoon || crestSoon) extra = Math.min(Math.max(0, sv.leftFoot) * -Ft, driveMax);
         if (extra > 0) { note.tech = 'lfb'; driveF = shareOut(extra, 'drive', T); }
       }
       shareOut(-Ft * (1 - tShare) + extra, 'brake', T, [], brake);

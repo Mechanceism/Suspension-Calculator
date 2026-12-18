@@ -52,6 +52,7 @@ import { CHECK_IDS, CHECK_META, laneShare, type CheckProfile } from '../core/tes
 import { COURSE_KIND_IDS, type CourseKind } from '../core/tests/track';
 import type { TirModel } from '../core/tire/tir';
 import { parseAero, type AeroModel } from '../core/vehicle/aero';
+import { DEFAULT_STYLE_VALUES } from '../core/tests/segments';
 import {
   defaultDesign, mergedCorners, layoutOf, rootOf, POINT_KEYS, POINT_NAMES, SCALAR_KEYS, SCALAR_META, SPRING_KEYS, SPRING_META,
   DAMPER_KEYS, DAMPER_META, STEER_KEYS, STEER_META, MECH_STEER_KEYS, TIRE_KEYS, TIRE_META, VEHICLE_KEYS, VEHICLE_META,
@@ -323,6 +324,9 @@ export const TESTS_FORMAT = 'suspension-calculator-tests';
 export function serializeTests(d: Pick<DesignState, 'tests'>, name: string) {
   return { format: TESTS_FORMAT, formatVersion: FORMAT_VERSION, appVersion: APP_VERSION, name, savedAt: new Date().toISOString(), tests: JSON.parse(JSON.stringify(d.tests)) as unknown[] };
 }
+
+/** A number ≥ 0, else the fallback. */
+const nonNeg = (x: unknown, fb: number) => (typeof x === 'number' && Number.isFinite(x) && x >= 0 ? x : fb);
 
 /** Tests from a tests-only file or from a project file. */
 export function importTests(data: unknown): { tests: TestDesign[]; warnings: string[] } {
@@ -633,6 +637,10 @@ function readTests(raw: unknown, warnings: string[]): TestDesign[] {
       speedMode: t.speedMode === 'max' || t.speedMode === 'grip' ? t.speedMode : 'hold',
       // Round 16, R7 (format 69): crests and dips.
       ...((ROUNDINGS as readonly unknown[]).includes(t.rounding) ? { rounding: t.rounding as Rounding } : {}),
+      // Round 16, R8: the driving styles' values (each that reads; the others the defaults).
+      ...(isObj(t.styleValues) ? { styleValues: {
+        handbrake: nonNeg(t.styleValues.handbrake, DEFAULT_STYLE_VALUES.handbrake), leftFoot: nonNeg(t.styleValues.leftFoot, DEFAULT_STYLE_VALUES.leftFoot), lineLock: nonNeg(t.styleValues.lineLock, DEFAULT_STYLE_VALUES.lineLock),
+      } } : {}),
       ...(t.speedMode === 'max' || t.speedMode === 'grip' ? { gripTarget: typeof t.gripTarget === 'number' && t.gripTarget > 0.2 && t.gripTarget <= 1 ? t.gripTarget : 0.95 } : {}),
       // Round 12, N7 (format 63): segments back the driver may slow down; missing = the default.
       ...(typeof t.slowBack === 'number' && Number.isFinite(t.slowBack) && t.slowBack >= 0 ? { slowBack: Math.min(SLOW_BACK_MAX, Math.round(t.slowBack)) } : {}),

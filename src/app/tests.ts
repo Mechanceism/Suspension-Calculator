@@ -3,7 +3,7 @@
  * conversion to the core segment spec. Saved with the project.
  */
 import { CORNER_IDS, type CornerId } from '../core/vehicle/vehicle';
-import type { DrivingStyle } from '../core/tests/segments';
+import type { DrivingStyle, StyleValues } from '../core/tests/segments';
 import { formatValue, type Quantity } from '../core/units/units';
 import { segmentStates, type PathKind, type RoadState, type CarDims } from '../core/tests/segments';
 import type { RoadSpec } from '../core/tests/road';
@@ -140,6 +140,8 @@ export interface TestDesign {
    * across it). Absent: *Slight* (files from before format 69 open with *None*: they weren't rounded).
    */
   rounding?: Rounding;
+  /** Round 16, R8: the driving styles' values (absent: the defaults, DEFAULT_STYLE_VALUES). */
+  styleValues?: StyleValues;
 }
 
 /** Round 16, R7: how a grade change is rounded. */
@@ -437,7 +439,7 @@ export function segmentSpec(s: TestSegment, test?: TestDesign): TestSegmentSpec 
     samples: 3,
     road: roadSpecOf(s),
     ...(s.coast ? { coast: true } : {}),
-    ...(styleOf(test, s) ? { style: styleOf(test, s)! } : {}),
+    ...(styleOf(test, s) ? { style: styleOf(test, s)!, ...(test?.styleValues ? { styleValues: { ...test.styleValues } } : {}) } : {}),
   };
 }
 

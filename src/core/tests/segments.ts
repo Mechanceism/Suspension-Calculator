@@ -22,6 +22,14 @@ export type PathKind = 'straight' | 'left' | 'right';
 
 export type DrivingStyle = 'drift' | 'rally' | 'drag';
 
+/**
+ * Round 16, R8: the driving styles' values — how long the handbrake is pulled into each turn (s, drift), the
+ * throttle kept on while left-foot braking (a share of the braking force, rally) and how long the line-lock holds
+ * the fronts for the burnout (s, drag).
+ */
+export interface StyleValues { handbrake: number; leftFoot: number; lineLock: number }
+export const DEFAULT_STYLE_VALUES: StyleValues = { handbrake: 0.5, leftFoot: 0.3, lineLock: 1.5 };
+
 export interface SegmentSpec {
   name?: string;
   /** Segment length, m. */
@@ -43,6 +51,8 @@ export interface SegmentSpec {
    * rally — left-foot braking into turns and crests; drag — the line-lock before the launch. Absent: one pedal at a time.
    */
   style?: DrivingStyle;
+  /** Round 16, R8: the style's values (absent: DEFAULT_STYLE_VALUES). */
+  styleValues?: StyleValues;
   /** Road grade, rad (+ = uphill); with `gradeEnd`, the grade at its start. */
   grade: number;
   /**

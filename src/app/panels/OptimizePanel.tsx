@@ -38,6 +38,7 @@ import {
   pointKeyOf, designRoots, runDropJob, type RunHandle, type RunResult,
 } from '../optimizer';
 import { useWorkerValue } from '../workerValue';
+import { goalCheck, checkDesigns, type GoalNote } from '../goalCheck';
 import type { DropResult } from '../../core/tests/drop';
 import { ValueInput } from './ValueInput';
 import { KeyDimensions } from './KeyDimensions';
@@ -119,6 +120,23 @@ function GoalTarget({ kind, m, g, ranged, onChange }: { kind: string; m: AnyMeta
 /** A row's current value: one, or one a design (`label`) when the row covers designs that differ. */
 /** A Now value; `text` in place of the number (R4: the real drop height still being worked out, or why there is none). */
 type NowCell = { label?: string; v: number | null; text?: string };
+
+/** R4c: the goal check above Run (goalCheck.ts): each note, why, and a button that adds the goal holding it. */
+function GoalCheckNotes({ notes }: { notes: readonly GoalNote[] }) {
+  const update = useApp((s) => s.updateVehicleOptimizer);
+  if (!notes.length) return null;
+  return (
+    <div className="goal-check">
+      {notes.map((n) => (
+        <p key={n.key} className="hint">
+          <span className="warn-text">⚠ {n.text}</span> {n.why}{' '}
+          <button className="chip" onClick={() => update((v) => ({ ...v, goals: [...v.goals, newRow(n.add.kind, n.add.corners)] }))}
+            title="Add this goal to the goal list (on, its default target)">+ Add goal: {n.add.label}</button>
+        </p>
+      ))}
+    </div>
+  );
+}
 
 /** R4: the Survives-a-drop row's Now: the real drop height (as Vehicle results → Drop height), per design. */
 const dropNowCache = new WeakMap<object, DropResult | null>();
@@ -818,6 +836,13 @@ export function CornerOptimizeRun() {
   const deps = useProblemDeps();
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const built = useMemo(() => buildProblem(useApp.getState()), deps);
+  const settings = useApp((s) => s.settings);
+  // R4c: the goal check (this design only; the Corner optimizer has no limits).
+  const check = useMemo(() => goalCheck({
+    rows, designs: checkDesigns(useApp.getState(), root), car: false,
+    free: built.problem.variables.map((v) => ({ root, point: v.point, axis: v.axis })),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }), [rows, built, root, settings, links]);
   return (
     <div className="inspector optimize-panel">
       <Section title="Run">
@@ -825,11 +850,11 @@ export function CornerOptimizeRun() {
         <RunArea
           useRun={useCornerRun} blockers={built.blockers} meta={GOAL_META} current={geom}
           label={`Optimize ${sharers.length > 1 ? `${root} (+ ${sharers.length - 1} linked)` : root}`}
-          notes={skippedNote(built.skippedLocked, (k) => {
+          notes={<>{skippedNote(built.skippedLocked, (k) => {
             if (k.startsWith('scalar.')) return SCALAR_LABEL[k.slice(7) as keyof typeof SCALAR_LABEL]?.label ?? k;
             const v = parseVarKey(k);
             return v ? `${POINT_LABELS[v.k]} ${AXES[v.axis]}` : k;
-          }, built.problem.holds ?? [], [], (built.problem.ranges ?? []).filter((r) => 'dimension' in r.hold))}
+          }, built.problem.holds ?? [], [], (built.problem.ranges ?? []).filter((r) => 'dimension' in r.hold))}<GoalCheckNotes notes={check} /></>}
           start={(onP) => runOptimizer(built.problem, onP)}
           preview={(r) => (r as unknown as { geometry?: DoubleWishboneGeometry }).geometry ?? null}
           onApply={(r) => {
@@ -1258,6 +1283,13 @@ export function VehicleOptimizeRun() {
   const geomNow = useApp((s) => s.geom);
   const cornersNow = useApp((s) => s.corners);
   const geometryKey = useMemo(() => ({}), [geomNow, cornersNow, links]);
+  const settings = useApp((s) => s.settings);
+  // R4c: the goal check (every design, the limits that are on, the rollover margin).
+  const check = useMemo(() => goalCheck({
+    rows: o.goals, designs: checkDesigns(useApp.getState()), car: true, bounds: built.problem.bounds,
+    free: built.problem.variables.map((v) => ({ root: v.root, point: v.point, axis: v.axis })),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }), [o.goals, built, settings, links]);
   const cases = o.caseSource === 'all' ? 'all tests (by priority)' : o.caseSource && tests.some((t) => t.id === o.caseSource) ? `test “${tests.find((t) => t.id === o.caseSource)!.name}”` : 'the fixed cases';
   return (
     <div className="inspector optimize-panel">
@@ -1275,12 +1307,12 @@ export function VehicleOptimizeRun() {
         <RunArea
           useRun={useVehicleRun} blockers={built.blockers} meta={VEHICLE_GOAL_META} current={geometryKey}
           label="Optimize vehicle"
-          notes={skippedNote(built.skippedLocked, (k) => {
+          notes={<>{skippedNote(built.skippedLocked, (k) => {
             const dk = parseDimRangeKey(k);
             if (dk) return CAR_DIMS.includes(dk.dim) ? DIM_LABEL[dk.dim] : `${dk.root} ${DIM_LABEL[dk.dim]}`;
             const sv = parseVehScalarKey(k); if (sv) return `${sv.name === 'rideHeight' ? (sv.root === 'FL' ? 'front' : 'rear') : sv.root} ${ADJ_LABEL[sv.name].toLowerCase()}`;
             const v = parseVehVarKey(k)!; return `${v.root} ${POINT_LABELS[v.k]} ${AXES[v.axis]}`;
-          }, built.problem.holds ?? [], built.skippedDims, built.problem.ranges ?? [])}
+          }, built.problem.holds ?? [], built.skippedDims, built.problem.ranges ?? [])}<GoalCheckNotes notes={check} /></>}
           start={(onP) => runVehicleOptimizer(built.problem, onP)}
           onApply={(r) => {
             applyVehicleOptimized(vehUpdatesOf(built.problem, r.variables as never, r.variables.map((v) => v.after)));

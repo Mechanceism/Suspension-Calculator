@@ -22,6 +22,8 @@ import {
   CURRENT, CURRENT_COLOR, DEFAULT_CAR_ID, moveCar, moveCarTo, makeReference, setVisible, refOf, refFirst, useListedCars, type ComparedCar,
 } from '../snapshots';
 import { CAR_PROFILES } from '../carProfiles';
+import { useCompareView, type CompareMode } from '../compareView';
+import { CORNER_IDS, type CornerId } from '../../core/vehicle/vehicle';
 import { useCompare, runCompare, keptRun, designDifferences, compareTests, testSets, type CompareTest } from '../compare';
 import { useRun, currentResult } from './TestsPanels';
 import { Section, fmt } from './FieldRows';
@@ -34,9 +36,7 @@ import { usePlayback, framePatch, frameAt, GHOST_COLOR, type PlaybackState } fro
 import type { SavedResult } from '../savedResults';
 import type { Severity } from '../../core/tests/checks';
 
-export type CompareMode = 'vehicles' | 'tests' | 'character';
-const loadPins = (): string[] => { try { return JSON.parse(localStorage.getItem('susp.comparePins') ?? '[]') as string[]; } catch { return []; } };
-export const useCompareView = create<{ mode: CompareMode; pins: string[]; onlyDiff: boolean; picked: string | null }>(() => ({ mode: 'vehicles', pins: loadPins(), onlyDiff: false, picked: null }));
+export { useCompareView, type CompareMode } from '../compareView';
 /** Vehicles: the cars at the Vehicle view's sliders (no playback pose). */
 export function setCompareMode(mode: CompareMode) {
   useCompareView.setState({ mode });
@@ -232,7 +232,8 @@ export function CompareSidebar() {
       </Section>
       <Section title="Show">
         <div className="jm-row" role="tablist">
-          <button className={`chip${mode === 'vehicles' ? ' on' : ''}`} onClick={() => setCompareMode('vehicles')} title="The cars: the Corner results, their curves, and the design values that differ">Vehicles</button>
+          <button className={`chip${mode === 'corners' ? ' on' : ''}`} onClick={() => setCompareMode('corners')} title="The cars' corners, as on the Corner page: the corner in 3D (each car in its color), the travel / steering / load sliders moving them all, their curves and results — one corner or all four">Corners</button>
+          <button className={`chip${mode === 'vehicles' ? ' on' : ''}`} onClick={() => setCompareMode('vehicles')} title="The whole cars at the Vehicle view's sliders: their results and the design values that differ">Vehicles</button>
           <button className={`chip${mode === 'tests' ? ' on' : ''}`} onClick={() => setCompareMode('tests')} title="Every car on all their tests: the scores side by side, and the whole car's results">Tests</button>
           <button className={`chip${mode === 'character' ? ' on' : ''}`} onClick={() => setCompareMode('character')} title="The setup's character: each axle's characteristics against the ranges typical for each kind of driving (the current design, and the first other car ticked)">Character</button>
         </div>
@@ -257,9 +258,10 @@ export function CompareSidebar() {
  * handed back up (an earlier hand-over through the App's state, repeated at every slider / playback tick, piled
  * up into React's "maximum update depth" inside the play loop, which then stopped while still showing ❚❚).
  */
-function useCarDesign(car: ComparedCar): DesignOverrideValue | null {
+function useCarDesign(car: ComparedCar, corner?: CornerId): DesignOverrideValue | null {
   const snap = car.snap;
-  const activeCorner = useApp((s) => s.activeCorner);
+  const appCorner = useApp((s) => s.activeCorner);
+  const activeCorner = corner ?? appCorner;
   const mode = useCompareView((s) => s.mode);
   const picked = useCompareView((s) => s.picked);
   const runs = useCompare((s) => s.runs);
@@ -274,8 +276,10 @@ function useCarDesign(car: ComparedCar): DesignOverrideValue | null {
 export interface CarModels { car: ComparedCar; corner: Model | null; vehicle: VehicleModel | null }
 type EachProps = {
   cars: ComparedCar[]; on: boolean;
-  /** Work out each car's Corner model too (the tables), not only its whole car (the 3D views). */
-  withCorner?: boolean;
+  /** Work out each car's Corner model too (the tables), not only its whole car (the 3D views); 'only': the corner alone (round 16, R2: Results → Corners). */
+  withCorner?: boolean | 'only';
+  /** Round 16, R2: every car at this corner (the current design's too), not at the app's active corner. */
+  corner?: CornerId;
   /** While playing, follow the playback 5 times a second (the tables), not every frame. */
   slow?: boolean;
   /** The current design's models (worked out by the App). */
@@ -313,8 +317,16 @@ export function CarsFrom({ store, children }: { store: CarModelsStore; children:
 function CarStep(p: EachProps & { i: number; got: CarModels[] }) {
   if (!p.on || p.i >= p.cars.length) return <CarsDone got={p.on ? p.got : []}>{p.children}</CarsDone>;
   const car = p.cars[p.i]!;
+  if (!car.snap && p.corner) return <CurrentAt corner={p.corner} withCorner={p.withCorner ?? false} current={p.current}>{(m) => <CarStep {...p} i={p.i + 1} got={[...p.got, { car, ...m }]} />}</CurrentAt>;
   if (!car.snap) return <CarStep {...p} i={p.i + 1} got={[...p.got, { car, ...p.current }]} />;
-  return <CarDesign car={car} withCorner={!!p.withCorner} slow={!!p.slow}>{(m) => <CarStep {...p} i={p.i + 1} got={[...p.got, { car, ...m }]} />}</CarDesign>;
+  return <CarDesign car={car} withCorner={p.withCorner ?? false} slow={!!p.slow} {...(p.corner ? { corner: p.corner } : {})}>{(m) => <CarStep {...p} i={p.i + 1} got={[...p.got, { car, ...m }]} />}</CarDesign>;
+}
+/** Round 16, R2: the current design at `corner` (its own models when that isn't the app's active corner). */
+function CurrentAt({ corner, withCorner, current, children }: { corner: CornerId; withCorner: boolean | 'only'; current: EachProps['current']; children: ModelsOf }) {
+  const active = useApp((s) => s.activeCorner);
+  const value = useApp((s) => (s.activeCorner === corner ? null : withActiveCorner(s, corner)));
+  if (corner === active || !value) return <>{children(current)}</>;
+  return <DesignOverride.Provider value={value}>{withCorner === 'only' ? <CornerOnly>{children}</CornerOnly> : withCorner ? <CornerAndCar>{children}</CornerAndCar> : <CarOnly>{children}</CarOnly>}</DesignOverride.Provider>;
 }
 /** The cars' models handed on as the same list while none of them changed (so what they feed isn't drawn again). */
 function CarsDone({ got, children }: { got: CarModels[]; children: (models: CarModels[]) => ReactNode }) {
@@ -324,10 +336,16 @@ function CarsDone({ got, children }: { got: CarModels[]; children: (models: CarM
   return <>{children(kept.current)}</>;
 }
 type ModelsOf = (m: { corner: Model | null; vehicle: VehicleModel | null }) => ReactNode;
-function CarDesign({ car, withCorner, slow, children }: { car: ComparedCar; withCorner: boolean; slow: boolean; children: ModelsOf }) {
+function CarDesign({ car, withCorner, slow, corner, children }: { car: ComparedCar; withCorner: boolean | 'only'; slow: boolean; corner?: CornerId; children: ModelsOf }) {
   const playing = usePlaying();
-  const value = useThrottled(useCarDesign(car), 200, slow && playing);
-  return <DesignOverride.Provider value={value}>{withCorner ? <CornerAndCar>{children}</CornerAndCar> : <CarOnly>{children}</CarOnly>}</DesignOverride.Provider>;
+  const value = useThrottled(useCarDesign(car, corner), 200, slow && playing);
+  return <DesignOverride.Provider value={value}>{withCorner === 'only' ? <CornerOnly>{children}</CornerOnly> : withCorner ? <CornerAndCar>{children}</CornerAndCar> : <CarOnly>{children}</CarOnly>}</DesignOverride.Provider>;
+}
+/** The corner alone (Results → Corners: no whole car worked out for it). */
+function CornerOnly({ children }: { children: ModelsOf }) {
+  const m = useModel();
+  const corner = useMemo(() => m, [m.error, m.corner, m.sweep, m.current, m.steerSweep, m.damperLimits]); // eslint-disable-line react-hooks/exhaustive-deps
+  return <>{children({ corner, vehicle: null })}</>;
 }
 function CarOnly({ children }: { children: ModelsOf }) {
   const vehicle = useVehicle(true);
@@ -376,7 +394,46 @@ export function CompareResults({ corner, vehicle }: { corner: Model; vehicle: Ve
   // F29 / N5: the setup's character of every car ticked, each in its color.
   if (mode === 'character') return <CharacterPanel cars={cars} />;
   if (!cars.length) return <section className="panel compare-panel"><h2>Results</h2><p className="muted small-text">Nothing ticked: add or tick a car (left) to see its results.</p></section>;
-  return <EachCar cars={cars} on withCorner slow current={current}>{(models) => <CompareBody models={models} />}</EachCar>;
+  // Round 16, R2: the corners worked out for Results → Corners only (Vehicles and Tests show whole cars).
+  return <EachCar cars={cars} on withCorner={mode === 'corners' ? 'only' : false} slow current={current}>{(models) => <CompareBody models={models} />}</EachCar>;
+}
+
+/** A car's damper at `corner` (its settings for the corner's result rows). */
+const damperAt = (car: ComparedCar, corner: CornerId) => withActiveCorner(car.snap ? car.snap.design : useApp.getState(), corner).damper;
+export const cornerRowsOf = (m: CarModels, corner: CornerId): ResultRow[] => {
+  if (!m.corner) return [];
+  const d = damperAt(m.car, corner);
+  return cornerResultRows(m.corner, { bump: d.bumpDamping.value, rebound: d.reboundDamping.value });
+};
+
+/** Round 16, R2: which corner Results → Corners shows (the app's active corner, as the Corner page's), or all four. */
+function CornerPicker() {
+  const active = useApp((s) => s.activeCorner);
+  const all = useCompareView((s) => s.allCorners);
+  return <CornerPickerView active={active} all={all} />;
+}
+export function CornerPickerView({ active, all }: { active: CornerId; all: boolean }) {
+  return (
+    <div className="jm-row corner-pick" role="group" aria-label="Corner">
+      {CORNER_IDS.map((id) => (
+        <button key={id} className={`chip${id === active ? ' on' : ''}`} onClick={() => useApp.getState().setActiveCorner(id)}
+          title={`The ${id} corner: the view, the sliders, the curves and the table (the Corner page's corner too)`}>{id}</button>
+      ))}
+      <label className="chip-check" title="The four corners' tables, one under another (each a column per car); the view and the curves stay on the corner picked">
+        <input type="checkbox" checked={all} onChange={(e) => useCompareView.setState({ allCorners: e.target.checked })} /> All four
+      </label>
+    </div>
+  );
+}
+
+/** Round 16, R2: another corner's table (every car worked out at that corner). */
+function OtherCornerTable({ corner, cars }: { corner: CornerId; cars: ComparedCar[] }) {
+  const none = useMemo(() => ({ corner: null, vehicle: null }), []);
+  return (
+    <EachCar cars={cars} on withCorner="only" corner={corner} slow current={none}>
+      {(ms) => <MultiTable title={`Corner results (${corner})`} rows={multiRows('corner', ms.map((m) => cornerRowsOf(m, corner)))} cars={cars} />}
+    </EachCar>
+  );
 }
 
 /** One result row of every car (a value each, by the cars' order). */
@@ -407,8 +464,8 @@ const CompareBody = memo(function CompareBody({ models }: { models: CarModels[] 
   const current = useApp((s) => s.corners), geom = useApp((s) => s.geom), links = useApp((s) => s.links);
   const activeCorner = useApp((s) => s.activeCorner);
   const cars = useMemo(() => models.map((m) => m.car), [models]);
-  const damperOf = (car: ComparedCar) => (car.snap ? withActiveCorner(car.snap.design, activeCorner).damper : damper);
-  const cornerRows = multiRows('corner', models.map((m) => (m.corner ? cornerResultRows(m.corner, { bump: damperOf(m.car).bumpDamping.value, rebound: damperOf(m.car).reboundDamping.value }) : [])));
+  const allCorners = useCompareView((s) => s.allCorners);
+  const cornerRows = useMemo(() => multiRows('corner', models.map((m) => cornerRowsOf(m, activeCorner))), [models, activeCorner, damper]); // eslint-disable-line react-hooks/exhaustive-deps
   const vehicleRows = multiRows('vehicle', models.map((m) => vehicleResultRows(m.vehicle)));
   // The design values that differ from the first car's (recomputed when a design changes).
   const diffs = useMemo(() => designDiffRows(cars), [cars, current, geom, links]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -423,16 +480,22 @@ const CompareBody = memo(function CompareBody({ models }: { models: CarModels[] 
         {models.length === 1 && ' (nothing else ticked)'}
         {models.length > 1 && <><br />Every difference is car − reference ({ref.tag}); “ref” in a column's heading makes that car the reference; the list (left) sets the order and the numbers.</>}
       </p>
-      {mode === 'vehicles' ? (
+      {mode === 'corners' ? (
         <>
-          <MultiTable title={`Corner results (${activeCorner})`} rows={cornerRows} cars={cars} />
+          <CornerPicker />
+          {allCorners
+            ? CORNER_IDS.map((id) => (id === activeCorner ? <MultiTable key={id} title={`Corner results (${id})`} rows={cornerRows} cars={cars} /> : <OtherCornerTable key={id} corner={id} cars={cars} />))
+            : <MultiTable title={`Corner results (${activeCorner})`} rows={cornerRows} cars={cars} />}
+          {main.corner && <Plots model={main.corner} label={main.car.tag} others={models.filter((m) => m !== main).flatMap((m) => (m.corner ? [{ model: m.corner, color: m.car.color, label: m.car.tag }] : []))} />}
+        </>
+      ) : mode === 'vehicles' ? (
+        <>
           {cars.length > 1 && (
             <Section title={`Design values that differ (${diffs.length})`} open={diffs.length > 0 && diffs.length < 40}>
               {diffs.length ? <DiffTable diffs={diffs} cars={cars} /> : <p className="muted small-text">The models are the same.</p>}
             </Section>
           )}
           <MultiTable title="Vehicle results (the Vehicle view’s state)" rows={vehicleRows} cars={cars} />
-          {main.corner && <Plots model={main.corner} label={main.car.tag} others={models.filter((m) => m !== main).flatMap((m) => (m.corner ? [{ model: m.corner, color: m.car.color, label: m.car.tag }] : []))} />}
         </>
       ) : (
         <>

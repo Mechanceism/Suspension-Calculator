@@ -7,6 +7,7 @@
  * (motion ratio, wheel rate, ride rate, ride frequency).
  */
 import { useDesignApp } from './designOverride';
+import { useCompareView } from './compareView';
 import { useMemo, useRef } from 'react';
 import { ratioSpecOf, toGeometry, toProfile, toForceModel, sprungLoad, vehicleStaticLoads, mergedCorners } from './store';
 import { DoubleWishbone, type CornerState } from '../core/suspension/doubleWishbone';
@@ -133,7 +134,9 @@ export function useModel(): Model {
   // playback moving the rack every frame) it doesn't follow the rack, so it isn't re-solved for nothing. It
   // keeps the rack it last had there (not straight ahead): the Corner view is still drawn while it fades out,
   // and its wheel snapped straight on leaving with the steering turned (user, round 4).
-  const cornerRack = useDesignApp((s) => (s.workspace === 'corner' ? s.rack : null));
+  // (Round 16, R2: and Results → Corners, which has the Corner page's sliders.)
+  const cornersInResults = useCompareView((v) => v.mode === 'corners');
+  const cornerRack = useDesignApp((s) => (s.workspace === 'corner' || (s.workspace === 'compare' && cornersInResults) ? s.rack : null));
   const heldRack = useRef(0);
   if (cornerRack !== null) heldRack.current = cornerRack;
   const rawRack = cornerRack ?? heldRack.current;

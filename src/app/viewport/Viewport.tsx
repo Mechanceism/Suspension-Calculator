@@ -6,7 +6,8 @@ import { MeasurePanel } from '../panels/MeasurePanel';
 import { useApp, type FocusKey, type ViewName } from '../store';
 import type { Model } from '../useModel';
 import type { Vec3 } from '../../core/math/vec3';
-import { Scene } from './Scene';
+import { Scene, SceneEditable, CornerGhost } from './Scene';
+import { DesignOverride, type DesignOverrideValue } from '../designOverride';
 import { SceneFrame } from './JointGizmo';
 import { isLeft } from '../../core/vehicle/vehicle';
 import { between, cornerFrame, ease, lastCamera, placeFor, recallView, rememberView, sameFrame, sweepStep, viewHeight, type CamPose } from './cameraMemory';
@@ -328,7 +329,14 @@ export function ViewButtons({ measure = true }: { measure?: boolean }) {
   );
 }
 
-export function Viewport({ model, active = true }: { model: Model; active?: boolean }) {
+/**
+ * The Corner view. Round 16, R2 (Results → Corners): `design` the car drawn when it isn't the current design (a
+ * snapshot: its tire, parts and rack from it), `ghosts` the other cars' corners in their colors, `editable` false (the
+ * corners are shown and measured, not selected or moved), `mainHidden` the first car hidden with its 👁.
+ */
+export function Viewport({ model, active = true, design = null, ghosts = [], editable = true, mainHidden = false }: {
+  model: Model; active?: boolean; design?: DesignOverrideValue | null; ghosts?: { model: Model; color: string; id: string }[]; editable?: boolean; mainHidden?: boolean;
+}) {
   const projection = useApp((s) => s.projection);
   const measureMode = useApp((s) => s.measureMode);
   const measureCount = useApp((s) => s.measure.length);
@@ -362,7 +370,12 @@ export function Viewport({ model, active = true }: { model: Model; active?: bool
         <DevProjectBridge />
         {/* A right-hand corner is drawn mirrored (its design is the left one's): the right side, as on the car. */}
         <group ref={sceneFrame} scale={[mirror ? -1 : 1, 1, 1]}>
-          <SceneFrame.Provider value={sceneFrame}><Scene model={model} /></SceneFrame.Provider>
+          <SceneFrame.Provider value={sceneFrame}>
+            <DesignOverride.Provider value={design}>
+              <SceneEditable.Provider value={editable}><Scene model={model} hideCar={mainHidden} /></SceneEditable.Provider>
+            </DesignOverride.Provider>
+            {ghosts.map((g) => <CornerGhost key={g.id} model={g.model} color={g.color} />)}
+          </SceneFrame.Provider>
         </group>
       </Canvas>
       <ViewButtons />

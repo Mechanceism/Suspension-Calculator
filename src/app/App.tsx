@@ -79,7 +79,9 @@ function ViewStack({ corner, vehicle, active, cars = [], course }: {
   const current = useMemo(() => ({ corner: null, vehicle }), [vehicle]);
   // Round 11 (M2): each view's cars worked out beside it (EachCarTo) and handed over (CarsFrom), so the view keeps its
   // place — and its 3D context — when the number of cars changes (to and from Results).
-  const sVehicle = useCarModelsStore(), sStatic = useCarModelsStore(), sDynamic = useCarModelsStore();
+  const sVehicle = useCarModelsStore(), sStatic = useCarModelsStore(), sDynamic = useCarModelsStore(), sCorner = useCarModelsStore();
+  const cornerCurrent = useMemo(() => ({ corner, vehicle: null }), [corner]);
+  const activeCorner = useApp((s) => s.activeCorner);
   // Joints are moved in the Corner and Vehicle tabs only: Results (and Tests) show the car (measuring still works).
   const inResults = useApp((s) => s.workspace === 'compare');
   // Build the others a little after start, one at a time, so the first visit to each doesn't flash either.
@@ -89,7 +91,19 @@ function ViewStack({ corner, vehicle, active, cars = [], course }: {
   }, []);
   return (
     <div className="viewport-stack">
-      {built.corner && <Keep viewKey="corner" state={st('corner')}><Viewport model={corner} active={active === 'corner'} /></Keep>}
+      {built.corner && <Keep viewKey="corner" state={st('corner')}>
+        {/* Round 16, R2: in Results, each car's corner (the reference solid, the others see-through in their colors). */}
+        <EachCarTo store={sCorner} cars={cars} on={inResults && cars.length > 0 && drawn('corner')} withCorner="only" current={cornerCurrent} />
+        <CarsFrom store={sCorner}>{(ms) => {
+          const shown = inResults ? ms : [];
+          const main = shown[0];
+          return (
+            <Viewport model={main?.corner ?? corner} active={active === 'corner'} editable={!inResults}
+              design={main?.car.snap ? withActiveCorner(main.car.snap.design, activeCorner) : null} mainHidden={!!main?.car.hidden}
+              ghosts={shown.slice(1).filter((m) => !m.car.hidden && m.corner).map((m) => ({ model: m.corner!, color: m.car.color, id: m.car.id }))} />
+          );
+        }}</CarsFrom>
+      </Keep>}
       {built.vehicle && <Keep viewKey="vehicle" state={st('vehicle')}>
         <EachCarTo store={sVehicle} cars={cars} on={cars.length > 0 && drawn('vehicle')} current={current} />
         <CarsFrom store={sVehicle}>{(ms) => <VehicleViewport model={ms[0]?.vehicle ?? vehicle} active={active === 'vehicle'} ghosts={ghostsOf(ms)} tags={tagsOf(ms)} mainHidden={!!ms[0]?.car.hidden} editable={!inResults} />}</CarsFrom>
@@ -129,6 +143,7 @@ import { VehicleViewport } from './viewport/VehicleView';
 import { switchWorkspace } from './viewport/SafeHtml';
 import { SettingsSearch } from './panels/SettingsSearch';
 import { VehicleSidebar as VehicleSidebarLive, VehicleResults as VehicleResultsLive, VehicleMotionBar } from './panels/VehiclePanels';
+import { withActiveCorner } from './designOverride';
 import { CompareSidebar, CompareResults, EachCarTo, CarsFrom, useCarModelsStore, useCompareView, pickedRow, carFrames, type CarModels } from './panels/ComparePanels';
 import { useComparedCars, refFirst, type ComparedCar } from './snapshots';
 import { useCompare } from './compare';
@@ -171,7 +186,9 @@ export function App() {
   const listCars = useComparedCars();
   const cars = useMemo(() => refFirst(listCars), [listCars]);
   const compareTests = workspace === 'compare' && compareMode === 'tests';
-  const activeView: ViewKey = workspace === 'tests' || compareTests ? (testMode === 'static' ? 'testsStatic' : 'testsDynamic') : workspace === 'compare' ? 'vehicle' : workspace;
+  // Round 16, R2: Results → Corners shows the Corner view (every car's corner), with the Corner page's sliders.
+  const compareCorners = workspace === 'compare' && compareMode === 'corners';
+  const activeView: ViewKey = workspace === 'tests' || compareTests ? (testMode === 'static' ? 'testsStatic' : 'testsDynamic') : compareCorners ? 'corner' : workspace === 'compare' ? 'vehicle' : workspace;
   const course = useMemo(() => {
     if (!compareTests) return undefined;
     const row = pickedRow();
@@ -294,7 +311,7 @@ export function App() {
           <main className="center">
             {/* The 3D views first, in the same place as in the other workspaces (else they're rebuilt: a black flash). */}
             <ViewStack corner={model} vehicle={vehicleShown} active={activeView} cars={cars} course={course} />
-            {compareTests ? <PlaybackBar test={course?.test ?? null} compare /> : <VehicleMotionBar />}
+            {compareTests ? <PlaybackBar test={course?.test ?? null} compare /> : compareCorners ? <MotionBar model={model} /> : <VehicleMotionBar />}
           </main>
           <Splitter area="rsplit" width={rightW} setWidth={setRightW} sign={-1} />
           <aside className="right"><CompareResults corner={model} vehicle={vehicle} /></aside>

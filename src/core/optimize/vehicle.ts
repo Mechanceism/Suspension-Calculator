@@ -392,6 +392,8 @@ export interface AssembledVehicle {
   designState: Map<CornerId, ReturnType<DoubleWishbone['design']>>;
   /** Round 9, K1: the frame's bottom rail (vehicle frame, design position); null when no frame mount is known. */
   frame: FrameRail | null;
+  /** Round 17, R11b: the axles' shared parts as assembled (a monoshock's preload fitted); absent: the problem's. */
+  shared?: VehicleProblem['shared'];
 }
 
 /** A solid-axle wheel's characteristics in its corner's frame (right wheel mirrored), for the rest of the car. */
@@ -481,9 +483,12 @@ export function assembleVehicle(p: VehicleProblem, geometries: Partial<Record<Co
   const corners: VehicleCorner[] = [];
   // A corner's own grip model, else the rear's when it differs (else the problem's, through `tireGrip`).
   const gripOf = (id: CornerId) => { const g = p.tireGripCorners?.[id] ?? (!isFront(id) ? p.tireGripRear : undefined); return g ? { grip: g } : {}; };
+  // Round 17, R11b: on a monoshock axle the corners' own springs and dampers aren't there (their bump stops are).
+  const mono = (id: CornerId) => p.shared[isFront(id) ? 'front' : 'rear'].heaveSpring.kind === 'monoshock';
   for (const id of CORNER_IDS) {
     const root = p.roots[id];
-    const d = p.designs[root]!;
+    const d0 = p.designs[root]!;
+    const d = mono(id) ? { ...d0, springRate: 0, freeLength: 0, damping: undefined } : d0;
     const ax = axles[isFront(id) ? 'front' : 'rear'];
     if (ax) {
       // A wheel of a solid axle: preload from the axle's heave motion ratio (both sides move together).
@@ -491,7 +496,7 @@ export function assembleVehicle(p: VehicleProblem, geometries: Partial<Record<Co
       const tr = restTravel(id);
       const s0 = ax.table.at(side, tr, tr);
       const mr = -(s0.dL + s0.dLX);
-      const freeLength = p.autoPreload && Number.isFinite(s0.L) && mr > 1e-6 ? s0.L + Math.max(0, loads[id] - d.unsprungMass * G) / mr / d.springRate : d.freeLength;
+      const freeLength = p.autoPreload && !mono(id) && Number.isFinite(s0.L) && mr > 1e-6 ? s0.L + Math.max(0, loads[id] - d.unsprungMass * G) / mr / d.springRate : d.freeLength;
       corners.push({
         id, table: new AxleCornerTable(ax.table, side), axle: { table: ax.table, side }, unsprungMass: d.unsprungMass,
         tire: { profile: d.profile, model: d.model, ...gripOf(id) },
@@ -509,7 +514,7 @@ export function assembleVehicle(p: VehicleProblem, geometries: Partial<Record<Co
       try { table = new CornerTable(built.get(root)!, 0, range, n, dl ? { body: dlOn, point: dl } : undefined); } catch { return null; }
       tables.set(key, table);
     }
-    const freeLength = p.autoPreload && d.geometry.kind !== 'rigid' ? fitFreeLength(built.get(root)!, d.springRate, Math.max(0, loads[id] - d.unsprungMass * G), restTravel(id)) : d.freeLength;
+    const freeLength = p.autoPreload && !mono(id) && d.geometry.kind !== 'rigid' ? fitFreeLength(built.get(root)!, d.springRate, Math.max(0, loads[id] - d.unsprungMass * G), restTravel(id)) : d.freeLength;
     corners.push({
       id, table, unsprungMass: d.unsprungMass, ...(d.geometry.kind === 'rigid' ? { rigid: true } : {}), tire: { profile: d.profile, model: d.model, ...gripOf(id) },
       brake: p.settings[id].brake, drive: p.settings[id].drive, abs: p.settings[id].abs ?? true,
@@ -517,7 +522,35 @@ export function assembleVehicle(p: VehicleProblem, geometries: Partial<Record<Co
       ...(d.damping ? { damper: d.damping } : {}),
     });
   }
-  return { corners, groundY, cg: vec3(p.cg.x, groundY + p.cg.height, p.cg.z), chars, built, designState, frame };
+  // Round 17, R11b: a monoshock's preload (N at each wheel at travel 0): with auto preload (or none set) what carries the
+  // axle at its ride height — the tire's static load less the wheel's weight, through the contact's motion per mm of
+  // travel, less the shock's rate over the travel at rest (one shock: the mean of the two sides).
+  const fitted = fitMonoshocks(p.shared, corners, (id) => Math.max(0, loads[id] - p.designs[p.roots[id]]!.unsprungMass * G), restTravel, p.autoPreload);
+  const shared = fitted === p.shared ? undefined : fitted;
+  return { corners, groundY, cg: vec3(p.cg.x, groundY + p.cg.height, p.cg.z), chars, built, designState, frame, ...(shared ? { shared } : {}) };
+}
+
+/**
+ * Round 17, R11b: the axles' shared parts with each monoshock's preload (N at each wheel at travel 0) fitted to carry its
+ * axle at its ride height — with auto preload, or when none is set: the wheel's sprung load (`sprung`, N) through the
+ * contact's motion per mm of travel, less the shock's rate over the travel at rest (one shock: the mean of the two
+ * sides). The same object back when there's nothing to fit.
+ */
+export function fitMonoshocks(shared: VehicleProblem['shared'], corners: Pick<VehicleCorner, 'id' | 'table'>[], sprung: (id: CornerId) => number, restTravel: (id: CornerId) => number, autoPreload: boolean): VehicleProblem['shared'] {
+  let out = shared;
+  for (const which of ['front', 'rear'] as const) {
+    const hs = shared[which].heaveSpring;
+    if (hs.kind !== 'monoshock' || (!autoPreload && hs.preload !== undefined)) continue;
+    const ids: CornerId[] = which === 'front' ? ['FL', 'FR'] : ['RL', 'RR'];
+    const need = ids.map((id) => {
+      const c = corners.find((x) => x.id === id);
+      const tr = restTravel(id);
+      const m = c ? c.table.at(tr).dcpm.y : 1;
+      return sprung(id) * (Number.isFinite(m) && m > 0.2 ? m : 1) - hs.rate * tr;
+    });
+    out = { ...out, [which]: { ...shared[which], heaveSpring: { ...hs, preload: (need[0]! + need[1]!) / 2 } } };
+  }
+  return out;
 }
 
 /**
@@ -575,7 +608,7 @@ export function caseList(p: VehicleProblem): CaseSpec[] {
 export const vehicleInputOf = (p: VehicleProblem, asm: AssembledVehicle, c: Omit<CaseSpec, 'name' | 'kind' | 'g'> & { speed?: number }): VehicleInput => ({
   ...(p.aero && (c.speed ?? c.state?.speed ?? 0) > 0 ? { aero: { model: p.aero.model, rho: p.aero.rho, speed: c.speed ?? c.state?.speed ?? 0 } } : {}),
   corners: asm.corners, totalMass: p.mass, cg: asm.cg, wheelbase: p.wheelbase, groundY: asm.groundY,
-  lateralG: c.lateralG, brakingG: c.brakingG, brakeBias: p.brakeBias, accelG: c.accelG, driveSplit: p.driveSplit, shared: p.shared,
+  lateralG: c.lateralG, brakingG: c.brakingG, brakeBias: p.brakeBias, accelG: c.accelG, driveSplit: p.driveSplit, shared: asm.shared ?? p.shared,
   gravityScale: c.gravityScale, groundOffset: c.groundOffset, tireGrip: p.tireGrip ?? DEFAULT_MF, diff: p.diff,
   ...(p.brakeLimit ? { brakeLimit: p.brakeLimit } : {}),
   ...(p.trailer ? { trailer: p.trailer } : {}),

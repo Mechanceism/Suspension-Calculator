@@ -247,7 +247,7 @@ export function serializeProject(d: DesignState, name: string, include: { tests:
       const sh = d.shared[a];
       return [a, {
         antiRollBar: sh.antiRollBar, heaveSpring: sh.heaveSpring,
-        fields: { arbRate: fj(sh.arbRate), barRate: fj(sh.barRate), lever: fj(sh.lever), heaveRate: fj(sh.heaveRate) },
+        fields: { arbRate: fj(sh.arbRate), barRate: fj(sh.barRate), lever: fj(sh.lever), heaveRate: fj(sh.heaveRate), monoBump: fj(sh.monoBump), monoRebound: fj(sh.monoRebound) },
         dropLink: { x: fj(sh.dropLink[0]), y: fj(sh.dropLink[1]), z: fj(sh.dropLink[2]) },
         ...(sh.dropLinkOn && sh.dropLinkOn !== 'lca' ? { dropLinkOn: sh.dropLinkOn } : {}),
         ...(sh.barEnds ? { barEnds: {
@@ -1040,11 +1040,14 @@ function readShared(raw: unknown, axle: Axle, warnings: string[]): SharedDesign 
   const arb = a.antiRollBar === 'wheelRate' || a.antiRollBar === 'torsionBar' ? a.antiRollBar : 'none';
   return {
     antiRollBar: arb,
-    heaveSpring: a.heaveSpring === 'wheelRate' ? 'wheelRate' : 'none',
+    heaveSpring: a.heaveSpring === 'wheelRate' || a.heaveSpring === 'monoshock' ? a.heaveSpring : 'none',
     arbRate: readField(fields.arbRate, SHARED_META.arbRate.quantity, def.arbRate, `shared.${axle}.arbRate`, warnings),
     barRate: readField(fields.barRate, SHARED_META.barRate.quantity, def.barRate, `shared.${axle}.barRate`, warnings),
     lever: readField(fields.lever, SHARED_META.lever.quantity, def.lever, `shared.${axle}.lever`, warnings),
     heaveRate: readField(fields.heaveRate, SHARED_META.heaveRate.quantity, def.heaveRate, `shared.${axle}.heaveRate`, warnings),
+    // Round 17, R11b: the monoshock's damping (files before it: the defaults).
+    monoBump: fields.monoBump === undefined ? def.monoBump : readField(fields.monoBump, 'damping', def.monoBump, `shared.${axle}.monoBump`, warnings),
+    monoRebound: fields.monoRebound === undefined ? def.monoRebound : readField(fields.monoRebound, 'damping', def.monoRebound, `shared.${axle}.monoRebound`, warnings),
     dropLink: (['x', 'y', 'z'] as const).map((k, i) => readField(dl[k], 'length', def.dropLink[i]!, `shared.${axle}.dropLink.${k}`, warnings)) as [Field, Field, Field],
     ...(a.dropLinkOn === 'uca' || a.dropLinkOn === 'upright' || a.dropLinkOn === 'rocker' ? { dropLinkOn: a.dropLinkOn } : {}),
     // Round 17, R11a: the bar's geometry.

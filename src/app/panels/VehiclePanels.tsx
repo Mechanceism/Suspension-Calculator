@@ -332,9 +332,16 @@ function SharedEditor({ axle }: { axle: Axle }) {
         <select value={sh.heaveSpring} onChange={(e) => setShared(axle, { heaveSpring: e.target.value as SharedDesign['heaveSpring'] })}>
           <option value="none">None</option>
           <option value="wheelRate">Rate at the wheel</option>
+          <option value="monoshock">Monoshock (one spring and damper for both wheels)</option>
         </select>
       </div>
       {sh.heaveSpring === 'wheelRate' && <FieldRows rows={[row('heaveRate')]} />}
+      {sh.heaveSpring === 'monoshock' && (
+        <>
+          <FieldRows rows={[row('heaveRate'), row('monoBump'), row('monoRebound')]} />
+          <p className="muted small-text" title="Round 17: a monoshock (both pushrods on one rocker, one shock on it) works in heave only — in roll the rocker turns and the shock doesn’t move, so the axle’s roll stiffness is the anti-roll bar’s alone (a roll-decoupled layout). It carries the car: with auto preload its preload is fitted to the ride height.">The corners’ own springs and dampers on this axle aren’t used (their bump stops are); roll is held by the anti-roll bar alone.</p>
+        </>
+      )}
     </div>
   );
 }

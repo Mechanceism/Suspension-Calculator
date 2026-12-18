@@ -277,7 +277,8 @@ export const toAxleShared = (a: SharedDesign): AxleShared => ({
       // N·m/deg → N·mm/rad
       ? { kind: 'torsionBar', barRate: a.barRate.value * 1000 * (180 / Math.PI), lever: a.lever.value, ...(a.barEnds ? { ends: { pivot: vec3(a.barEnds.pivot[0].value, a.barEnds.pivot[1].value, a.barEnds.pivot[2].value), tip: vec3(a.barEnds.tip[0].value, a.barEnds.tip[1].value, a.barEnds.tip[2].value) } } : {}) }
       : { kind: 'none' },
-  heaveSpring: a.heaveSpring === 'wheelRate' ? { kind: 'wheelRate', rate: a.heaveRate.value } : { kind: 'none' },
+  heaveSpring: a.heaveSpring === 'wheelRate' ? { kind: 'wheelRate', rate: a.heaveRate.value }
+    : a.heaveSpring === 'monoshock' ? { kind: 'monoshock', rate: a.heaveRate.value, damper: { bump: a.monoBump.value, rebound: a.monoRebound.value } } : { kind: 'none' },
 });
 
 export const holdsFor = (s: AppState, root: CornerId): Hold[] => {

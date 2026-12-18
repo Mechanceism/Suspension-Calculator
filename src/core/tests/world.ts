@@ -643,6 +643,13 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
         diss += fd * Ld;
         Q[6 + k] -= dL * fd;
         if (dLX) Q[6 + kp] -= dLX * fd;
+        // Round 17, R11b: a monoshock's damping at the wheel, on the average travel's speed (its length shortens in bump).
+        const hsk = axleNow[id].heaveSpring;
+        if (hsk.kind === 'monoshock' && hsk.damper && !noDamper[id] && !noDamper[PARTNER[id]]) {
+          const Ls = -(st.qd[k]! + st.qd[kp]!) / 2, fm = damperForce(hsk.damper, Ls);
+          diss -= fm * st.qd[k]!;
+          Q[6 + k] += fm;
+        }
       }
       spring[id] = { force: springNow[id] && Number.isFinite(s.L) ? springForce(springNow[id]!, s.L) : 0, length: s.L };
       // The road under the wheel: one lookup, where the last evaluation put the contact (the wheel center pushed out along

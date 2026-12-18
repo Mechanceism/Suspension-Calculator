@@ -22,7 +22,7 @@ import { AxleTable, AxleCornerTable } from '../core/vehicle/axleTable';
 import type { CornerTableLike } from '../core/vehicle/vehicle';
 import { brakeOnChassis, barArmAngle } from '../core/vehicle/vehicle';
 
-import { staticTravelFor } from '../core/optimize/vehicle';
+import { staticTravelFor, fitMonoshocks } from '../core/optimize/vehicle';
 import {
   CORNER_IDS, isLeft, isFront, placement, poseFns, solveVehicle, vehicleAt, designGroundY, axleRollCenter,
   type CornerId, type VehicleResult, type ChassisPose, type VehicleCorner, type AxleShared,
@@ -257,6 +257,8 @@ export function useVehicle(enabled: boolean): VehicleModel | null {
         const key = `${tableRack.toFixed(3)}|${range[0]}|${range[1]}|${dl ? `${dl.x},${dl.y},${dl.z},${dlOn}` : '-'}`;
         const mu = d.spring.unsprungMass.value;
         const rigid = b.corner.kind === 'rigid';
+        // Round 17, R11b: on a monoshock axle the corner's own spring isn't there (its bump stop is).
+        const mono = axleShared.heaveSpring === 'monoshock';
         // A solid axle: one table over both wheels' travel (cached with the design), preload from its heave ratio.
         let axleRef: { table: AxleTable; side: 'L' | 'R' } | undefined;
         let table: CornerTableLike | undefined;
@@ -280,7 +282,7 @@ export function useVehicle(enabled: boolean): VehicleModel | null {
           table = new AxleCornerTable(at, side);
           const tr = restTravel(id);
           const s0 = at.at(side, tr, tr), mr = -(s0.dL + s0.dLX);
-          if (s.autoPreload && Number.isFinite(s0.L) && mr > 1e-6) freeLength = s0.L + Math.max(0, staticLoads[id] - mu * G) / mr / d.spring.springRate.value;
+          if (s.autoPreload && !mono && Number.isFinite(s0.L) && mr > 1e-6) freeLength = s0.L + Math.max(0, staticLoads[id] - mu * G) / mr / d.spring.springRate.value;
         } else {
           const shared = quick ? `${b.key}|${key}` : null;
           let t = shared ? PLAYBACK_TABLES.get(shared) : byRack.get(key);
@@ -295,13 +297,13 @@ export function useVehicle(enabled: boolean): VehicleModel | null {
             }
           }
           table = t;
-          if (s.autoPreload && !rigid) freeLength = fitFreeLength(b.corner, d.spring.springRate.value, Math.max(0, staticLoads[id] - mu * G), restTravel(id));
+          if (s.autoPreload && !rigid && !mono) freeLength = fitFreeLength(b.corner, d.spring.springRate.value, Math.max(0, staticLoads[id] - mu * G), restTravel(id));
         }
         corners.push({
           id, table: table!, ...(axleRef ? { axle: axleRef } : {}), unsprungMass: mu, ...(rigid ? { rigid: true } : {}), tire: { profile: b.profile, model: b.model, ...(tireFileCorners?.[id] || (tireFileRear && !isFront(id)) ? { grip: tireGripForCorner({ tireGrip: gripFields, tireFile, tireFileRear, tireFileCorners }, id) } : {}) }, brake: s.settings[id].brake, abs: s.settings[id].abs,
           drive: s.settings[id].powered ? s.settings[id].drive : 'none',
           spring: {
-            rate: d.spring.springRate.value, freeLength,
+            rate: mono ? 0 : d.spring.springRate.value, freeLength,
             ...(d.bumpStop ? { bumpStopLength: d.damper.bumpStopLength.value, bumpStopRate: d.damper.bumpStopRate.value } : {}),
           },
         });
@@ -313,14 +315,15 @@ export function useVehicle(enabled: boolean): VehicleModel | null {
             // N·m/deg → N·mm/rad
             ? { kind: 'torsionBar', barRate: a.barRate.value * 1000 * (180 / Math.PI), lever: a.lever.value, ...(a.barEnds ? { ends: { pivot: vec3(a.barEnds.pivot[0].value, a.barEnds.pivot[1].value, a.barEnds.pivot[2].value), tip: vec3(a.barEnds.tip[0].value, a.barEnds.tip[1].value, a.barEnds.tip[2].value) } } : {}) }
             : { kind: 'none' },
-        heaveSpring: a.heaveSpring === 'wheelRate' ? { kind: 'wheelRate', rate: a.heaveRate.value } : { kind: 'none' },
+        heaveSpring: a.heaveSpring === 'wheelRate' ? { kind: 'wheelRate', rate: a.heaveRate.value }
+          : a.heaveSpring === 'monoshock' ? { kind: 'monoshock', rate: a.heaveRate.value, damper: { bump: a.monoBump.value, rebound: a.monoRebound.value } } : { kind: 'none' },
       });
       const brk = brakesOf({ ...s, brakes: brakeSettings } as never);
       const bias = brk && brakeSettings.useBias && Number.isFinite(brk.capacity.bias) ? brk.capacity.bias : v.brakeBias.value / 100;
       const vin = {
         corners, totalMass: v.mass.value, cg, wheelbase, groundY, lateralG, brakingG, brakeBias: bias,
         accelG, driveSplit: v.driveSplit.value / 100,
-        shared: { front: toAxle(s.shared.front), rear: toAxle(s.shared.rear) },
+        shared: fitMonoshocks({ front: toAxle(s.shared.front), rear: toAxle(s.shared.rear) }, corners, (id) => Math.max(0, staticLoads[id] - all[rootOf(id, s.links)].spring.unsprungMass.value * G), restTravel, s.autoPreload),
         gravityScale: road.gravityScale, groundOffset: wheelBumps, tireGrip: tireGripFor({ tireGrip: gripFields, tireFile, tireFileRear }, 'front'),
         diff: { front: s.settings.FL.diff, rear: s.settings.RL.diff },
         ...(aeroOf({ aero: aeroSettings }) && speed > 0 ? { aero: { ...aeroOf({ aero: aeroSettings })!, speed } } : {}),

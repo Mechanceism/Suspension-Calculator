@@ -859,17 +859,23 @@ export interface SharedDesign {
    * drop link from the tip to the mount.
    */
   barEnds?: { pivot: [Field, Field, Field]; tip: [Field, Field, Field] };
-  heaveSpring: 'none' | 'wheelRate';
-  /** Heave spring rate at the wheel, N/mm. */
+  /** Round 17, R11b: `monoshock` — one spring and damper for both wheels (the corners' own aren't used; their bump stops are). */
+  heaveSpring: 'none' | 'wheelRate' | 'monoshock';
+  /** Heave spring rate at the wheel, N/mm (the monoshock's too). */
   heaveRate: Field;
+  /** Round 17, R11b: the monoshock's damping at the wheel on the average travel's speed, N·s/m. */
+  monoBump: Field;
+  monoRebound: Field;
 }
 export type Axle = 'front' | 'rear';
-export type SharedFieldKey = 'arbRate' | 'barRate' | 'lever' | 'heaveRate';
+export type SharedFieldKey = 'arbRate' | 'barRate' | 'lever' | 'heaveRate' | 'monoBump' | 'monoRebound';
 export const SHARED_META: Record<SharedFieldKey, { label: string; quantity: Quantity; unit: string; hint?: string }> = {
   arbRate: { label: 'Bar rate at the wheel', quantity: 'rate', unit: 'N/mm', hint: 'Force per mm of left/right travel difference' },
   barRate: { label: 'Torsion bar rate', quantity: 'torsion', unit: 'Nm/deg' },
   lever: { label: 'Bar arm length', quantity: 'length', unit: 'mm' },
   heaveRate: { label: 'Heave spring rate at the wheel', quantity: 'rate', unit: 'N/mm', hint: 'Acts on the average travel of the two corners (no roll stiffness)' },
+  monoBump: { label: 'Monoshock damping, bump', quantity: 'damping', unit: 'N·s/m', hint: 'At each wheel, on the average of the two wheels’ travel speeds (heave only: none in roll)' },
+  monoRebound: { label: 'Monoshock damping, rebound', quantity: 'damping', unit: 'N·s/m', hint: 'At each wheel, on the average of the two wheels’ travel speeds' },
 };
 
 /** Which corners share dimensions. */
@@ -1519,6 +1525,8 @@ export const defaultShared = (): SharedDesign => ({
   dropLink: [field(450), field(41.5), field(60)],
   heaveSpring: 'none',
   heaveRate: field(30, 'rate'),
+  monoBump: field(1500, 'damping'),
+  monoRebound: field(2500, 'damping'),
 });
 export const defaultVehicle = (): Record<VehicleKey, Field> => ({
   mass: field(300, 'mass'),

@@ -190,8 +190,15 @@ export function barArmAngle(e: BarEnds, M0: Vec3, M: Vec3): { angle: number; dM:
 }
 const dotV = (a: Vec3, b: Vec3) => a.x * b.x + a.y * b.y + a.z * b.z;
 
-/** Heave (third) spring shared by the two corners of an axle: rate at the wheel, N/mm, on the average travel. */
-export type HeaveSpring = { kind: 'none' } | { kind: 'wheelRate'; rate: number };
+/**
+ * Heave (third) spring shared by the two corners of an axle: rate at the wheel, N/mm, on the average travel. Round 17,
+ * R11b, a **monoshock**: one spring and damper for both wheels (on a rocker both pushrods work, turning freely in roll:
+ * no roll stiffness of its own), so the corners' own springs and dampers aren't used (their bump stops are). Its rate at
+ * the wheel on the average travel, its force at each wheel at travel 0 (`preload`, N; the car's assembly fits it to
+ * the ride height with auto preload) and its damping at the wheel on the average travel's speed.
+ */
+export type HeaveSpring = { kind: 'none' } | { kind: 'wheelRate'; rate: number }
+  | { kind: 'monoshock'; rate: number; preload?: number; damper?: DamperSpec };
 
 export interface AxleShared {
   antiRollBar: AntiRollBar;
@@ -467,6 +474,8 @@ export function sharedForce(c: VehicleCorner, partnerC: VehicleCorner | undefine
   }
   const hs = axle.heaveSpring;
   if (hs.kind === 'wheelRate') f -= hs.rate * (q + qOther) / 2;
+  // Round 17, R11b: the monoshock carries the car (its preload) as well.
+  else if (hs.kind === 'monoshock') f -= (hs.preload ?? 0) + hs.rate * (q + qOther) / 2;
   return f;
 }
 

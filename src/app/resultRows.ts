@@ -7,6 +7,7 @@ import { deg } from '../core/suspension/characteristics';
 import type { RolloverStats } from '../core/vehicle/rollover';
 import type { DropResult, DropOutcome } from '../core/tests/drop';
 import { injuryDirection } from '../core/tests/injury';
+import { directionWords } from '../core/suspension/partForces';
 import { dampingRatio } from '../core/suspension/spring';
 import { CORNER_IDS, type VehicleResult } from '../core/vehicle/vehicle';
 import type { Model } from './useModel';
@@ -99,8 +100,14 @@ export function cornerResultRows(model: Model, damper: { bump: number; rebound: 
       r(T, 'Effective trail', l.effectiveTrail, 1, 'mm', 'to patch centroid'),
     );
   }
+  // Round 17, R10: each part's strength, weakest first.
+  const st = model.strength;
+  if (st) for (const p of st.parts) rows.push(r('Part strength', p.part, p.multiple, 2, '×',
+    `The least tire force that breaks it: ${p.multiple.toFixed(2)}× this corner’s static load: ${((p.multiple * st.staticLoad) / 1000).toFixed(1)} kN (the static load ${(st.staticLoad / 1000).toFixed(2)} kN), pushing the tire ${directionWords(p.dir)} (its worst way within a grip of 2, at the design height). `
+    + `Rated as the tests’ part check: its largest force over the 1-2-3 cases × ${fmtLimit(st.limit)} ÷ 3. View → Part strength draws it on the corner`));
   return rows;
 }
+const fmtLimit = (v: number) => (Number.isInteger(v) ? String(v) : v.toFixed(1));
 
 const DROP_HINT = 'The highest flat drop with nothing broken and the driver unhurt: the car held level in its rest pose, raised this much over level ground and let go from a standstill (its wheels drop toward their droop as it falls). Judged as a test run judges it, by the Default pass rules: Part overloaded (past 4.5× a corner’s static load at its tire, its parts each against their own rating) and Driver injury (about 5 % risk). Found by dropping it from heights in turn, to 1 cm, up to 3 m';
 /** What fails in a drop: the first part that broke, or the driver. */

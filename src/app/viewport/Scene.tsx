@@ -12,7 +12,7 @@ import { anyAxisLocked } from '../locks';
 import { layoutOf, activePointKeys, useApp, mountedTireWidth, POINT_NAMES, forCorner, selectedPoints, rootOf, type AnchorId, type ComponentId, type PointKey, type VisKey } from '../store';
 import type { Model, Sample, Current } from '../useModel';
 import { STATE_KEY, anchorPosition } from '../anchors';
-import { Joint, Seg, Polyline, Tri, Wheel, Label, PatchMesh, Coilover, HitLink } from './primitives';
+import { Joint, Seg, Polyline, Tri, Wheel, Label, PatchMesh, Coilover, HitLink, Arrow } from './primitives';
 import { MoveGizmo, AxisGizmo } from './JointGizmo';
 import { componentDefs, ownersOf } from '../components';
 import { linkageShape, customShape } from './linkageShape';
@@ -521,6 +521,32 @@ function Labels({ state }: { state: CornerState }) {
   return <>{entries.map(([q, t]) => <Label key={t} p={q} text={t} />)}</>;
 }
 
+/**
+ * Round 17, R10: each part's strength as an arrow ending on the part, along the tire force (at the contact) that breaks it
+ * with the least force; red: it breaks under less than 3× the static load (the 1-2-3 bump), else amber. Labelled with
+ * the multiple. Drawn at the parts' places now (the strength is the design position's).
+ */
+function StrengthArrows({ model, state, labels }: { model: Model; state: CornerState; labels: boolean }) {
+  const st = model.strength, corner = model.corner;
+  if (!st || !corner) return null;
+  const L = 140;
+  return (
+    <group>
+      {st.parts.map((p) => {
+        const at = corner.partPoint(p.part, state.points);
+        if (!at) return null;
+        const color = p.multiple < 3 ? '#ff4d4d' : '#ffb347';
+        return (
+          <group key={p.part}>
+            <Arrow from={sub(at, scale(p.dir, L))} vec={scale(p.dir, L - 8)} color={color} width={2.5} />
+            {labels && <Label p={sub(at, scale(p.dir, L))} text={`${p.part} ${p.multiple.toFixed(1)}×`} />}
+          </group>
+        );
+      })}
+    </group>
+  );
+}
+
 export function Scene({ model, hideCar = false }: { model: Model; hideCar?: boolean }) {
   const vis = useApp((s) => s.visibility);
   const trails = useApp((s) => s.trails);
@@ -578,6 +604,7 @@ export function Scene({ model, hideCar = false }: { model: Model; hideCar?: bool
       )}
       {!hideCar && <Joints state={state} cur={cur} />}
       {!hideCar && <Construction state={state} chars={chars} loaded={loaded} />}
+      {vis.strength && !hideCar && <StrengthArrows model={model} state={state} labels={vis.labels} />}
       {trails && <Trails sweep={model.sweep} />}
       {ghosts && <Ghosts sweep={model.sweep} radius={radius} />}
       {vis.labels && !hideCar && <Labels state={state} />}

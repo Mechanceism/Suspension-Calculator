@@ -29,6 +29,7 @@ export function Readout({ model }: { model: Model }) {
   const STATUS: Record<string, string> = { 'droop-limit': 'At droop limit', 'bump-limit': 'At bump limit' };
   const l = cur.loaded;
   const tireRows = of('Tire & contact patch');
+  const strengthRows = of('Part strength');
   const Table = ({ rows: r }: { rows: [string, string, string, string?][] }) => (
     <table className="readout">
       <tbody>
@@ -71,6 +72,12 @@ export function Readout({ model }: { model: Model }) {
           extra={l.bottomedOut ? <span className="status status-not-converged">Bottomed out</span> : undefined}
         >
           <Table rows={tireRows} />
+        </Section>
+      )}
+      {strengthRows.length > 0 && (
+        <Section title="Part strength">
+          <p className="muted small-text" title="Each part’s rating as the tests’ part check (its largest force over the 1-2-3 design cases × 4.5 ÷ 3) over its force per newton of tire force its worst way, at the design height. Hover a row for its force in kN and which way.">The least tire force that breaks each part, × this corner’s static load; weakest first (View → Part strength draws them).</p>
+          <Table rows={strengthRows} />
         </Section>
       )}
     </section>

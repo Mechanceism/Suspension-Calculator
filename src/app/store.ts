@@ -213,7 +213,7 @@ export interface EditableGeometry {
 export const VIS_KEYS = [
   'chassis', 'uca', 'lca', 'upright', 'tieRod', 'wheel',
   'spring', 'patch', 'steeringAxis', 'icConstruction', 'rollCenter', 'ground', 'datum', 'labels', 'dimensions', 'ackermann',
-  'cg', 'arb',
+  'cg', 'arb', 'strength',
 ] as const;
 export type VisKey = (typeof VIS_KEYS)[number];
 
@@ -1676,7 +1676,7 @@ export const useApp = create<AppState>((set, get) => ({
   visibility: {
     chassis: true, uca: true, lca: true, upright: true, tieRod: true, wheel: true, spring: true,
     patch: true, steeringAxis: true, icConstruction: true, rollCenter: true, ground: true, datum: true, labels: params.get('labels') !== '0',
-    dimensions: true, ackermann: true, cg: true, arb: true,
+    dimensions: true, ackermann: true, cg: true, arb: true, strength: false,
   },
   projection: params.get('projection') === 'perspective' ? 'perspective' : 'orthographic',
   focus: 'corner',

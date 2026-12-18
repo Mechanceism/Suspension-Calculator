@@ -53,7 +53,7 @@ import { mulVec, transpose, fromAxisAngle, type Mat3 } from '../math/mat3';
 import { TwistBeam, type TwistBeamGeometry } from './twistBeam';
 import { centerLinkPose, type CenterLinkGeometry } from './steering';
 import { complianceOf, DEFAULT_BUSHING, type Bushing, type BushingStiffness, type ComplianceResult } from './compliance';
-import { jointForces, partsOf, RATED_CASES, type PartForce } from './partForces';
+import { jointForces, partsOf, worstDirections, RATED_CASES, type PartForce, type JointForce } from './partForces';
 import { buildCustom, customOrigin, customProblems, movingBodies, screwBetween, type CustomLinkage, type CustomJoint } from './customLinkage';
 import { SolidAxle, axleCharacteristics, mirroredLinks, type SolidAxleGeometry, type AxleState, type AxleCharacteristics } from './solidAxle';
 import {
@@ -220,6 +220,9 @@ export interface CornerPoints {
   pushrodLower?: Vec3;
   pushrodUpper?: Vec3;
 }
+
+/** Round 17, R10: a part's strength: the least tire force that breaks it (× the corner's static load), which way (unit, the corner's frame: x outboard, y up, z forward) and where the part is. */
+export interface PartStrength { part: string; multiple: number; dir: Vec3; at: Vec3 | null }
 
 export interface CornerState {
   readonly kind: SuspensionKind;
@@ -686,6 +689,12 @@ export class DoubleWishbone {
    * a type that isn't one linkage of its own (solid axles, the twist beam), or a linkage that can't hold the force.
    */
   partForces(state: CornerState, forces: Vec3[]): PartForce[][] | null {
+    const r = this.partJoints(state, forces);
+    return r ? r.all.map((js) => js.flatMap(r.parts)) : null;
+  }
+
+  /** The joints' forces under each force (see partForces) and how a joint's force maps to its parts' (partsOf). */
+  private partJoints(state: CornerState, forces: Vec3[]): { all: JointForce[][]; parts: (j: JointForce) => PartForce[] } | null {
     if (this.solidAxle || this.twistBeam || this.kind === 'twistBeam') return null;
     const p = state.points;
     this.springHeld = p.damperChassis && p.damperArm ? dist(p.damperChassis, p.damperArm) : undefined;
@@ -695,13 +704,71 @@ export class DoubleWishbone {
       const g = this.geometry;
       const kinds = new Map((g.custom?.joints ?? []).map((j) => [j.name, j.kind]));
       const axes: Record<string, Vec3> = { 'UCA pivot': sub(g.uca.aft, g.uca.fwd), 'LCA pivot': sub(g.lca.aft, g.lca.fwd), 'arm pivot': sub(g.lca.aft, g.lca.fwd) };
-      // A single arm's pivots: front and rear when its pivot line runs along the car (a swing arm), else inner and outer.
-      const a = sub(g.lca.aft, g.lca.fwd);
-      const ends: [string, string] = Math.abs(a.z) >= Math.abs(a.x) ? ['front pivot', 'rear pivot'] : Math.abs(g.lca.fwd.x) <= Math.abs(g.lca.aft.x) ? ['inner pivot', 'outer pivot'] : ['outer pivot', 'inner pivot'];
-      return all ? all.map((js) => js.flatMap((j) => partsOf(j, {
+      const ends = this.armEnds();
+      const parts = (j: JointForce) => partsOf(j, {
         strut: this.kind === 'macpherson', ends, ...(kinds.has(j.name) ? { kind: kinds.get(j.name)! } : axes[j.name] ? { axis: axes[j.name] } : {}),
-      }))) : null;
+      });
+      return all ? { all, parts } : null;
     } catch { return null; } finally { this.springHeld = undefined; }
+  }
+
+  private strengthCache = new Map<string, PartStrength[] | null>();
+  /**
+   * Round 17, R10: each part's strength at the design position: the tire force direction (within the tire's grip, see
+   * worstDirections) that loads it most per newton, and the least tire force that way that breaks it, as a multiple of
+   * the corner's static load: its rating (partRatings, × `limit` ÷ 3) ÷ its force per newton that way. Weakest first;
+   * parts the rated cases barely load (as the tests' part check) have no rating and are left out. Null: no parts.
+   */
+  partStrength(limit = 4.5, grip = 2): PartStrength[] | null {
+    const key = `${limit}|${grip}`;
+    if (this.strengthCache.has(key)) return this.strengthCache.get(key)!;
+    let out: PartStrength[] | null = null;
+    const st = this.design();
+    const rated = st.solve.status === 'converged' ? this.partRatings() : null;
+    const r = rated && rated.size ? this.partJoints(st, [vec3(1, 0, 0), vec3(0, 1, 0), vec3(0, 0, 1)]) : null;
+    if (rated && r) {
+      const top = Math.max(...rated.values());
+      out = worstDirections(r.all, r.parts, grip).flatMap(({ part, gain, dir }) => {
+        const r0 = rated.get(part);
+        if (!r0 || r0 < 0.02 * top || !(gain > 0)) return [];
+        return [{ part, multiple: (r0 * limit) / 3 / gain, dir, at: this.partPoint(part, st.points) }];
+      }).sort((a, b) => a.multiple - b.multiple);
+    }
+    this.strengthCache.set(key, out);
+    return out;
+  }
+
+  /** A single arm's pivots' names (its front pivot's first): front and rear when its pivot line runs along the car (a swing arm), else inner and outer. */
+  private armEnds(): [string, string] {
+    const g = this.geometry, a = sub(g.lca.aft, g.lca.fwd);
+    return Math.abs(a.z) >= Math.abs(a.x) ? ['front pivot', 'rear pivot'] : Math.abs(g.lca.fwd.x) <= Math.abs(g.lca.aft.x) ? ['inner pivot', 'outer pivot'] : ['outer pivot', 'inner pivot'];
+  }
+
+  /** Round 17, R10: where a part is (for its arrow), at a state's points; null when it isn't known. */
+  partPoint(part: string, p: CornerPoints): Vec3 | null {
+    const mid = (a?: Vec3, b?: Vec3) => (a && b ? scale(add(a, b), 0.5) : a ?? b ?? null);
+    const links: Record<string, [Vec3 | undefined, Vec3 | undefined]> = {
+      'upper front link': [p.ucaFwd, p.ucaOut], 'upper rear link': [p.ucaAft, p.ucaOut2 ?? p.ucaOut],
+      'lower front link': [p.lcaFwd, p.lcaOut], 'lower rear link': [p.lcaAft, p.lcaOut2 ?? p.lcaOut],
+    };
+    if (links[part]) return mid(...links[part]!);
+    switch (part) {
+      case 'upper arm, front leg': return p.ucaFwd;
+      case 'upper arm, rear leg': return p.ucaAft;
+      case 'lower arm, front leg': return p.lcaFwd;
+      case 'lower arm, rear leg': return p.lcaAft;
+      case 'upper ball joint': return p.ucaOut;
+      case 'lower ball joint': return p.lcaOut;
+      case 'strut (side load)': return p.strutTop ?? null;
+      case 'strut': case 'coilover and its mounts': return mid(p.damperChassis, p.damperArm);
+      case 'tie rod': return mid(p.trInner, p.trOuter);
+      case 'pushrod': return mid(p.pushrodLower, p.pushrodUpper);
+      case 'rocker pivot': return mid(p.rockerPivot1, p.rockerPivot2);
+      case 'kingpin': return mid(p.steerLower, p.steerUpper);
+    }
+    if (part.startsWith('arm, ')) return part === `arm, ${this.armEnds()[0]}` ? p.lcaFwd : p.lcaAft;
+    const j = p.customJoints?.find((c) => c.name === part);
+    return j && j.pts.length ? scale(j.pts.reduce((s, q) => add(s, q), vec3(0, 0, 0)), 1 / j.pts.length) : null;
   }
 
   private ratingCache: Map<string, number> | null | undefined = undefined;

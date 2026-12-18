@@ -196,7 +196,7 @@ export interface VehicleProblem {
    * ground at the front / rear axle at rest (frame.ts: the axle's lowest frame mount less `frameOffset`). The
    * spring preload is fitted so the car rests there (the suspension at some travel). Omit = at the design position.
    */
-  rideHeight?: { front?: number; rear?: number };
+  rideHeight?: { front?: number; rear?: number; corners?: Partial<Record<CornerId, number>> };
   /** Round 9, K1: how far the frame reaches below its lowest mount, mm (0 = the mounts are its bottom). */
   frameOffset?: number;
   mass: number;
@@ -340,7 +340,7 @@ export function problemAt(p: VehicleProblem, x: number[]): VehicleProblem {
     } else if (v.point === 'dim:groundClearance' && v.ref) {
       // The lower axle's ride height, the rake kept.
       const m = Math.min(v.ref.front, v.ref.rear);
-      q = { ...q, rideHeight: { front: val + v.ref.front - m, rear: val + v.ref.rear - m } };
+      q = { ...q, rideHeight: { ...q.rideHeight, front: val + v.ref.front - m, rear: val + v.ref.rear - m } };
     }
   });
   return q;
@@ -476,7 +476,7 @@ export function assembleVehicle(p: VehicleProblem, geometries: Partial<Record<Co
     return { contactY: ds.points.contact.y, profile: d.profile, model: d.model, staticLoad: loads[id], tilt: ds.spinAxis.y };
   }));
   const frame = frameRail(p, geometries);
-  const restTravel = (id: CornerId) => staticTravelFor(groundY, isFront(id) ? p.rideHeight?.front : p.rideHeight?.rear, p.droop, p.bump, frameBottomY(frame, isFront(id) ? 'front' : 'rear')).travel;
+  const restTravel = (id: CornerId) => staticTravelFor(groundY, cornerRideHeight(p.rideHeight, id), p.droop, p.bump, frameBottomY(frame, isFront(id) ? 'front' : 'rear')).travel;
   const tables = new Map<string, CornerTable>();
   const corners: VehicleCorner[] = [];
   // A corner's own grip model, else the rear's when it differs (else the problem's, through `tireGrip`).
@@ -518,6 +518,15 @@ export function assembleVehicle(p: VehicleProblem, geometries: Partial<Record<Co
     });
   }
   return { corners, groundY, cg: vec3(p.cg.x, groundY + p.cg.height, p.cg.z), chars, built, designState, frame };
+}
+
+/**
+ * Round 16, R6b: a corner's ride height target — its axle's, plus the corner's own offset (mm; cross weight: a corner
+ * set higher or lower than its axle makes the springs on that diagonal carry more or less). No axle value: none.
+ */
+export function cornerRideHeight(r: VehicleProblem['rideHeight'], id: CornerId): number | undefined {
+  const a = isFront(id) ? r?.front : r?.rear;
+  return a === undefined ? undefined : a + (r?.corners?.[id] ?? 0);
 }
 
 /**

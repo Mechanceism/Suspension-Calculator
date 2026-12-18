@@ -234,7 +234,7 @@ export function useVehicle(enabled: boolean): VehicleModel | null {
       const geoms = Object.fromEntries(CORNER_IDS.map((id) => [roots[id], setup.built.get(all[roots[id]])!.corner.geometry])) as Partial<Record<CornerId, DoubleWishboneGeometry>>;
       const frame = frameRail({ roots, wheelbase, frameOffset: rideSet?.offset?.value ?? 0 }, geoms);
       const low = lowestPart({ roots, wheelbase }, geoms);
-      const restTravel = (id: CornerId) => staticTravelFor(groundY, rideSet?.on ? (isFront(id) ? rideSet.front.value : rideSet.rear.value) : undefined, s.droop, s.bump, frameBottomY(frame, isFront(id) ? 'front' : 'rear')).travel;
+      const restTravel = (id: CornerId) => staticTravelFor(groundY, rideSet?.on ? (isFront(id) ? rideSet.front.value : rideSet.rear.value) + (rideSet.corners?.[id]?.value ?? 0) : undefined, s.droop, s.bump, frameBottomY(frame, isFront(id) ? 'front' : 'rear')).travel;
       for (const id of CORNER_IDS) {
         const d = all[rootOf(id, s.links)];
         const b = setup.built.get(d)!;

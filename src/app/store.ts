@@ -1362,7 +1362,11 @@ export interface DesignState {
    * Static ride height front / rear (mm, the frame bottom above the ground at each axle — round 9, K1); off = at the
    * design position. `offset`: how far the frame reaches below its lowest mount (mm; 0 = the mounts are its bottom).
    */
-  rideHeight: { on: boolean; front: Field; rear: Field; offset: Field };
+  rideHeight: {
+    on: boolean; front: Field; rear: Field; offset: Field;
+    /** Round 16, R6b: a corner's own ride height, mm above (+) or below its axle's (cross weight); absent = its axle's. */
+    corners?: Partial<Record<CornerId, Field>>;
+  };
   /**
    * Round 9, K2: each design's upper frame width linked to its lower (keyDims.ts): the same, or an offset from it
    * (mm, upper − lower; per corner, or left-to-right when the design is mirrored). Absent = not linked.

@@ -137,6 +137,12 @@ export function gripRows(res: VehicleResult): ResultRow[] {
 }
 
 /** The whole car's results (Vehicle results), the corners' loads, travels, inclinations and toes included. */
+/** The FL + RR tires' share of the four tire loads, %. */
+export function crossWeight(res: { corners: Record<'FL' | 'FR' | 'RL' | 'RR', { tireLoad: number }> }): number | undefined {
+  const c = res.corners, tot = c.FL.tireLoad + c.FR.tireLoad + c.RL.tireLoad + c.RR.tireLoad;
+  return tot > 0 ? ((c.FL.tireLoad + c.RR.tireLoad) / tot) * 100 : undefined;
+}
+
 /** `rollover`: the rollover stats (Vehicle results, worked out in a worker: 'pending' meanwhile); absent: no rollover rows. `drop`: the drop height (round 11, M4d), the same way. */
 export function vehicleResultRows(model: VehicleModel | null, rollover?: RolloverStats | null | 'pending', drop?: DropResult | null | 'pending'): ResultRow[] {
   const res = model?.result;
@@ -161,6 +167,8 @@ export function vehicleResultRows(model: VehicleModel | null, rollover?: Rollove
     r(B, 'Heave', res.pose.heave, 2, 'mm', 'chassis rise from design'),
     r(B, 'Ride height, front axle', model.rideHeight.front, 1, 'mm', 'frame bottom to ground (the lowest frame mount, less the frame offset)'),
     r(B, 'Ride height, rear axle', model.rideHeight.rear, 1, 'mm'),
+    // Round 16, R6b: the diagonal's share of the tire loads (50 % = balanced); a corner's own ride height moves it.
+    r(B, 'Cross weight (FL + RR)', crossWeight(res), 1, '%', 'The front-left and rear-right tires’ share of the load, in this state (at rest with no g set): 50 % is balanced; above, the car turns right more readily than left. A corner’s own ride height (Inputs → Static ride height) moves it'),
     r(B, `Ground clearance${model.groundClearance ? ` (${model.groundClearance.what})` : ''}`, model.groundClearance?.value, 1, 'mm', 'the lowest of the frame bottom and the suspension parts'),
     r(B, 'Roll center height, front', model.rollCenters.front?.h, 1, 'mm', 'from the actual left/right corners'),
     r(B, 'Roll center height, rear', model.rollCenters.rear?.h, 1, 'mm'),

@@ -147,7 +147,7 @@ export interface ProjectFile {
   /** Aerodynamics (format 16). */
   aero?: { on: boolean; fields: Record<string, FieldJson>; file: AeroModel | null };
   /** Static ride height (format 48): set or not, front / rear (mm). */
-  rideHeight?: { on: boolean; front: FieldJson; rear: FieldJson; offset?: FieldJson };
+  rideHeight?: { on: boolean; front: FieldJson; rear: FieldJson; offset?: FieldJson; corners?: Record<string, FieldJson> };
   /** Format 56 (round 9, K2): each design's upper frame width linked to its lower (same / offset). */
   frameLinks?: Record<string, { kind: 'same' | 'offset'; offset: FieldJson }>;
   /** Format 57 (round 9, K3): the key dimensions added on the Key dimensions page (range keys). */
@@ -282,7 +282,7 @@ export function serializeProject(d: DesignState, name: string, include: { tests:
     ...(d.useCase ? { useCase: d.useCase } : {}),
     aero: { on: d.aero.on, fields: mapFields(AERO_KEYS, d.aero), file: d.aero.file ? JSON.parse(JSON.stringify(d.aero.file)) as AeroModel : null },
     powertrain: { kind: d.powertrain.kind, fields: mapFields(PT_KEYS, d.powertrain) },
-    rideHeight: { on: d.rideHeight.on, front: { ...d.rideHeight.front }, rear: { ...d.rideHeight.rear }, offset: { ...d.rideHeight.offset } },
+    rideHeight: { on: d.rideHeight.on, front: { ...d.rideHeight.front }, rear: { ...d.rideHeight.rear }, offset: { ...d.rideHeight.offset }, ...(Object.keys(d.rideHeight.corners ?? {}).length ? { corners: Object.fromEntries(Object.entries(d.rideHeight.corners!).map(([k, f]) => [k, { ...f! }])) } : {}) },
     frameLinks: Object.fromEntries(Object.entries(d.frameLinks).filter(([, l]) => l).map(([k, l]) => [k, { kind: l!.kind, offset: { ...l!.offset } }])),
     keyDims: [...d.keyDims],
     brakes: { on: d.brakes.on, ...(d.brakes.tc ? { tc: true } : {}), dualMc: d.brakes.dualMc, useBias: d.brakes.useBias, fields: mapFields(BRAKE_KEYS, d.brakes), fade: { on: d.brakes.fade, fields: mapFields(FADE_KEYS, d.brakes) },
@@ -511,7 +511,7 @@ const MIGRATIONS: Record<number, (f: Json) => Json> = {
   // 66 → 67: one goal list (round 16, R3): the whole-car goals (a record by kind) and each design's Corner goals become
   // rows — converted on reading (`legacyGoalRows`), where the links are known.
   66: (f) => ({ ...f, formatVersion: 67 }),
-  // 67 → 68: a tire grip model per corner (round 16, R6). Older files: each corner uses its axle's.
+  // 67 → 68: a tire grip model and a ride height per corner (round 16, R6). Older files: each corner uses its axle's.
   67: (f) => ({ ...f, formatVersion: 68 }),
   39: (f) => ({ ...f, formatVersion: 40, ...(isObj(f.vehicle) && isObj(f.vehicle.fields) ? { vehicle: { ...f.vehicle, fields: { ...f.vehicle.fields, rollingResistance: { text: '0', value: 0 } } } } : {}) }),
   // 34 → 35: aero side force, roll sensitivity and balance shift off.
@@ -1158,7 +1158,10 @@ export function importProject(data: unknown): ImportResult {
     rideHeight: (() => {
       const r = isObj(f.rideHeight) ? f.rideHeight : {};
       const num = (x: unknown, dflt: number) => (isObj(x) && typeof x.value === 'number' && Number.isFinite(x.value) ? { text: typeof x.text === 'string' ? x.text : String(x.value), value: x.value } : { text: String(dflt), value: dflt });
-      return { on: r.on === true, front: num(r.front, 100), rear: num(r.rear, 100), offset: num(r.offset, 0) };
+      // Round 16, R6b (format 68): a corner's own offset from its axle's.
+      const rc = isObj(r.corners) ? r.corners : {};
+      const corners = Object.fromEntries(CORNER_IDS.filter((id) => isObj(rc[id])).map((id) => [id, num(rc[id], 0)]));
+      return { on: r.on === true, front: num(r.front, 100), rear: num(r.rear, 100), offset: num(r.offset, 0), ...(Object.keys(corners).length ? { corners } : {}) };
     })(),
     // Upper frame width links came with format 56: older files have none, quietly.
     frameLinks: Object.fromEntries(Object.entries(isObj(f.frameLinks) ? f.frameLinks : {})

@@ -244,6 +244,12 @@ export function tireGripFor(s: Pick<AppState, 'tireGrip' | 'tireFile' | 'tireFil
   return tireGripOf(s.tireGrip, s.tireFile);
 }
 
+/** Round 16, R6b: the corners' own ride height offsets (none set: nothing). */
+export function cornerRideOffsets(r: AppState['rideHeight']): { corners?: Partial<Record<CornerId, number>> } {
+  const e = Object.entries(r.corners ?? {}).filter(([, f]) => f && Number.isFinite(f.value) && f.value !== 0);
+  return e.length ? { corners: Object.fromEntries(e.map(([id, f]) => [id, f!.value])) } : {};
+}
+
 /** Round 16, R6: a corner's tire grip model: its own (a file or the simple coefficients), else its axle's. */
 export function tireGripForCorner(s: Pick<AppState, 'tireGrip' | 'tireFile' | 'tireFileRear' | 'tireFileCorners'>, id: CornerId): TireGrip {
   const own = s.tireFileCorners?.[id];
@@ -560,7 +566,7 @@ export function buildVehicleProblem(s: AppState, over: { caseSource?: string; pl
     states: o.caseSource && (o.caseSource === 'all' || s.tests.some((x) => x.id === o.caseSource))
       ? statesForTests(s.tests, o.caseSource, { wheelbase: v.wheelbase.value, halfTrack: Math.abs(toGeometry(all[rootOf('FL', s.links)].geom).wheel.center.x) }, over.plans) : undefined,
     goals, ...(designGoals.length ? { designGoals } : {}), variables, holds, ...(keptRanges.length ? { ranges: keptRanges } : {}), aero: aeroOf(s), ...(powertrainOf(s) ? { powertrain: powertrainOf(s) } : {}),
-    ...(s.rideHeight?.on ? { rideHeight: { front: s.rideHeight.front.value, rear: s.rideHeight.rear.value } } : {}), frameOffset: s.rideHeight?.offset?.value ?? 0, grip: gripModelOf(s.grip), tireGrip: tireGripFor(s, 'front'), ...(s.tireFileRear ? { tireGripRear: tireGripFor(s, 'rear') } : {}), ...(tireGripCornersOf(s) ? { tireGripCorners: tireGripCornersOf(s) } : {}), keepClose: Math.max(0, o.keepClose.value), starts: o.starts ?? 1,
+    ...(s.rideHeight?.on ? { rideHeight: { front: s.rideHeight.front.value, rear: s.rideHeight.rear.value, ...cornerRideOffsets(s.rideHeight) } } : {}), frameOffset: s.rideHeight?.offset?.value ?? 0, grip: gripModelOf(s.grip), tireGrip: tireGripFor(s, 'front'), ...(s.tireFileRear ? { tireGripRear: tireGripFor(s, 'rear') } : {}), ...(tireGripCornersOf(s) ? { tireGripCorners: tireGripCornersOf(s) } : {}), keepClose: Math.max(0, o.keepClose.value), starts: o.starts ?? 1,
   };
   // Ground clearance moves both axles' ride heights from where they are (set, or the design position).
   if (clearance) {

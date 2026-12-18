@@ -133,10 +133,11 @@ describe('in the tests', () => {
     // 15 % crest puts the road ≈ 115 mm above the line between the axles at mid-wheelbase; a 6 % one ≈ 46 mm.
     // (Slowly: faster, the front wheels drop off the crest and the body rides over it.)
     const d = withRide(defaultDesign(), { offset: fld(60) });
-    const crest = (pct: number) => test([
+    // (Sharp: rounding None — round 16, R7: new tests round their crests.)
+    const crest = (pct: number) => ({ ...test([
       newSegment({ name: 'Up', distance: { text: '20', value: 20 }, speedStart: { text: '', value: 2 }, speedEnd: { text: '', value: 2 }, grade: { text: String(pct), value: pct } }),
       newSegment({ name: 'Down', distance: { text: '20', value: 20 }, speedStart: { text: '', value: 2 }, speedEnd: { text: '', value: 2 }, grade: { text: String(-pct), value: -pct } }),
-    ]);
+    ]), rounding: 'none' as const });
     const sharp = frameFindings(d, crest(15), true);
     expect(sharp.length).toBeGreaterThan(0);
     expect(sharp[0]!.text).toMatch(/between the axles|ahead of the rear axle|behind the front axle/);

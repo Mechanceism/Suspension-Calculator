@@ -28,8 +28,10 @@ const once = (edgeRoom: boolean) => {
 
 describe('running wide judged by the room to the track (O8)', () => {
   it('the user’s car, planned once on the wide course: judged by the line it goes off, by the edges it gets round', () => {
-    // (On O8b's line: by the line it left the course at 29.5 s; by the edges round in 33.2 s.)
-    expect(once(false).ended).toBeDefined();
-    expect(once(true).ended).toBeUndefined();
+    // (On O8b's line: by the line it left the course at 29.5 s; by the edges round in 33.2 s. Since round 17, R12b — the
+    // slide caught by the yaw rate too — it gets round judged by the line as well, slower.)
+    const line = once(false), edges = once(true);
+    expect(edges.ended).toBeUndefined();
+    if (!line.ended) expect(edges.time!).toBeLessThan(line.time!);
   }, 240000);
 });

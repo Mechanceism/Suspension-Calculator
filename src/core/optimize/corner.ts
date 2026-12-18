@@ -39,13 +39,14 @@ export type HardpointId =
   /** Custom linkage: a joint's point, `custom:<joint id>:p` or `:q`. */
   | `custom:${string}`
   /** Not points (axis 0): static camber and toe (deg), the tire's set pressure (kPa); the vehicle optimizer also
-   * an axle's static ride height (mm; its root 'FL' = front, 'RL' = rear — round 5). */
-  | 'staticCamber' | 'staticToe' | 'tirePressure' | 'rideHeight'
+   * an axle's static ride height (mm; its root 'FL' = front, 'RL' = rear — round 5); R5c: a design's spring rate
+   * (N/mm) and an axle's anti-roll bar rate (root 'FL' / 'RL': N/mm at the wheel, a torsion bar N·m/°). */
+  | 'staticCamber' | 'staticToe' | 'tirePressure' | 'rideHeight' | 'springRate' | 'barRate'
   /** Round 9, K2: a dimension variable (keyDims.ts): `dim:frameLower`, `dim:track`, `dim:wheelbase`… (axis 0). */
   | `dim:${string}`;
 
 /** Variables that aren't point coordinates. */
-export const SCALAR_VARIABLES = ['staticCamber', 'staticToe', 'tirePressure', 'rideHeight'] as const;
+export const SCALAR_VARIABLES = ['staticCamber', 'staticToe', 'tirePressure', 'rideHeight', 'springRate', 'barRate'] as const;
 const isScalar = (id: string) => (SCALAR_VARIABLES as readonly string[]).includes(id) || id.startsWith('dim:');
 /** Static camber and toe of a geometry, deg (from its spin axis). */
 export const staticCamberToe = (g: DoubleWishboneGeometry) => {
@@ -57,7 +58,7 @@ export type GoalKind =
   | 'bumpSteer' | 'camberGain' | 'rollCamber' | 'rollCenter' | 'rcMigration'
   | 'kpi' | 'caster' | 'scrubRadius' | 'trail' | 'antiAngle' | 'motionRatio'
   | 'contactArea' | 'grip' | 'casterGain' | 'trackChange' | 'ackermann'
-  | 'parkingEffort' | 'steeringEffort' | 'scrubLimit';
+  | 'parkingEffort' | 'steeringEffort' | 'scrubLimit' | 'recentering';
 
 export interface GoalMeta {
   /** Short name for narrow tables. */
@@ -74,6 +75,8 @@ export interface GoalMeta {
   maximize?: boolean;
   /** A limit (the target is a maximum): only a value above it counts. */
   limit?: boolean;
+  /** A floor (the target is a minimum): only a value below it counts. */
+  atLeast?: boolean;
 }
 
 export const GOAL_META: Record<GoalKind, GoalMeta> = {
@@ -95,6 +98,7 @@ export const GOAL_META: Record<GoalKind, GoalMeta> = {
   parkingEffort: { short: 'Parking effort', label: 'Steering effort when parking (both front wheels)', unit: 'N·m', target: 20, tolerance: 0.5, limit: true, hint: 'Steering-wheel torque to turn both front wheels at standstill: the patch twisted about the steering axis’s ground point (tire μ for parking in the Steering panel), through the car’s own steering ratio. Grows with the scrub radius. Only above the limit counts (no power assist).' },
   steeringEffort: { short: 'Effort at speed', label: 'Steering effort at speed (both front wheels)', unit: 'N·m', target: 8, tolerance: 0.2, limit: true, hint: 'Steering-wheel torque to hold the front wheels at the lateral g set in the Steering panel (Effort check at), from the side force on the mechanical + pneumatic trail, through the steering ratio. Only above the limit counts.' },
   scrubLimit: { short: 'Scrub limit', label: 'Scrub radius limit (size either way)', unit: 'mm', target: 50, tolerance: 1, limit: true, hint: 'Keeps the scrub radius (+ or −) under this size. A large scrub radius makes braking and bump forces kick the steering and pulls the car under uneven braking. Only above the limit counts.' },
+  recentering: { short: 'Recentering', label: 'Recentering at speed (at least): torque back to center', unit: 'N·m', target: 1, tolerance: 0.05, atLeast: true, hint: 'The torque at the steering wheel that turns both front wheels back to center at speed: the side force at the Effort check g (Steering panel) on the mechanical trail alone — caster makes it; the tire’s pneumatic trail adds to it. Slow, the weight lift must turn them back too (steered a quarter turn of the steering wheel, the front of the car rises — KPI, with caster and scrub — and its weight pushes the wheels back): it only has to be more than 0, being small on a light car (with the check g at 0 the target is for it). Only a value below the target counts. A caster of 0 with no trail is fine in theory but leaves the steering with no return at speed.' },
   motionRatio: { short: 'Motion ratio', label: 'Motion ratio (static)', unit: '', target: 0.7, tolerance: 0.005, hint: 'Damper travel per wheel travel at design height.' },
 };
 export const GOAL_KINDS = Object.keys(GOAL_META) as GoalKind[];
@@ -367,8 +371,8 @@ export function sampleCorner(geometry: DoubleWishboneGeometry, p: Omit<CornerPro
     }
   }
   let effort: SteeringEffort | null = null;
-  if ((all || need.has('parkingEffort') || need.has('steeringEffort')) && p.steering) {
-    effort = steeringEffort(corner, states[i0]!, { ...p.steering, ...(p.tire && !p.steering.tire ? { tire: { profile: p.tire.profile, model: p.tire.model } } : {}) });
+  if ((all || need.has('parkingEffort') || need.has('steeringEffort') || need.has('recentering')) && p.steering) {
+    effort = steeringEffort(corner, states[i0]!, { ...p.steering, ...(p.tire && !p.steering.tire ? { tire: { profile: p.tire.profile, model: p.tire.model } } : {}) }, all || need.has('recentering'));
   }
   return { travels, chars, i0, rackToe, roll, motionRatio, grip, ackermann: ackermannPct, effort };
 }
@@ -415,6 +419,11 @@ export function goalValue(kind: GoalKind, s: CornerSamples, target = GOAL_META[k
     case 'parkingEffort': return s.effort?.parking ?? null;
     case 'steeringEffort': return s.effort?.atSpeed ?? null;
     case 'scrubLimit': return Math.abs(c0.scrubRadius);
+    case 'recentering': {
+      // At speed (slow when there is no check g); the slow part is in the residuals.
+      const r = s.effort?.recenter;
+      return r ? r.speed ?? r.slow : null;
+    }
     case 'contactArea': {
       if (!s.grip) return null;
       const v = [s.grip.static.area, ...(s.grip.roll ? [s.grip.roll.area] : [])];
@@ -438,6 +447,15 @@ export function cornerGoalResiduals(goal: Goal, s: CornerSamples, ref?: number |
     // one tolerance of miss on a target goal.
     const v = goalValue(goal.kind, s);
     return [v === null || !(v > 0) || !ref ? BAD : (ref / v) / Math.sqrt(tol)];
+  }
+  if (goal.kind === 'recentering') {
+    // R4: the target at speed, and slow at least back to center (> 0; the target when there is no check g); only
+    // what is short counts; not steered: nothing.
+    const r = s.effort?.recenter;
+    if (!s.effort) return [];
+    if (!r) return [BAD];
+    if (r.speed === null) return [Math.max(0, goal.target - r.slow) / tol];
+    return [Math.max(0, goal.target - r.speed) / tol, Math.max(0, -r.slow) / tol];
   }
   if (GOAL_META[goal.kind].limit) {
     // A maximum: nothing below it, the excess above it (a goal that doesn't apply here adds nothing).
@@ -489,8 +507,11 @@ export interface CornerOptimizeResult extends CornerReport { lsq: LsqResult }
 
 export type ProgressInfo = { iteration: number; cost: number; cost0: number; evaluations: number; x: number[] };
 
+// R4: the steering inputs and the wheelbase too (before, the steering goals and Ackermann's wheelbase never reached the
+// sweep: the Corner optimizer's effort goals did nothing, Ackermann used 1550 mm).
 const sampleOpts = (p: CornerProblem, goals?: Goal[]) =>
-  ({ droop: p.droop, bump: p.bump, samples: p.samples, rackPositions: p.rackPositions, rollAngle: p.rollAngle, tire: p.tire, goals });
+  ({ droop: p.droop, bump: p.bump, samples: p.samples, rackPositions: p.rackPositions, rollAngle: p.rollAngle, tire: p.tire, goals,
+    ...(p.steering ? { steering: p.steering } : {}), ...(p.wheelbase ? { wheelbase: p.wheelbase } : {}) });
 
 /** Before / after report for variable values x (also used for a stopped run's best point so far). */
 export function reportCorner(p: CornerProblem, x: number[]): CornerReport {

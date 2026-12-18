@@ -82,8 +82,8 @@ describe('steering effort (virtual work through the steering kinematics)', () =>
     const { evaluateVehicle, vehicleGoalValue } = await import('../src/core');
     const d = defaultDesign();
     const vo = defaultVehicleOptimizerSetup();
-    vo.goals.parkingEffort.on = true;
-    vo.goals.scrubLimit.on = true;
+    const { newRow } = await import('../src/app/goalList');
+    vo.goals = [newRow('parkingEffort'), newRow('scrubLimit')];
     const { problem } = buildVehicleProblem({ ...d, vehicleOptimizer: vo } as never);
     // Only the steered (front) design gets steering inputs.
     expect(Object.keys(problem.effort ?? {})).toEqual(['FL']);

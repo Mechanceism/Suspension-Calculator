@@ -2,13 +2,14 @@ import { usePlayLoop } from '../playLoop';
 import { KeyDimensionsPage } from './KeyDimensionsPage';
 import { vehicleResultRows } from '../resultRows';
 import { steeringWheelAngle, inputForWheelAngle } from '../../core/tests/steer';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo } from 'react';
 import { Num, UnitLabel } from './UnitText';
 import { openWizard, EstimatedNote } from './SetupWizard';
 import { AeroPanel } from './AeroPanel';
 import { PowertrainPanel, PowertrainBadge } from './PowertrainPanel';
 import { RideHeightPanel } from './RideHeightPanel';
-import { brakesOf, buildVehicleProblem, runRolloverJob, runDropJob, isCancelled } from '../optimizer';
+import { brakesOf, buildVehicleProblem, runRolloverJob, runDropJob } from '../optimizer';
+import { useWorkerValue } from '../workerValue';
 import type { RolloverStats } from '../../core/vehicle/rollover';
 import type { DropResult } from '../../core/tests/drop';
 import { shimmyReport, shimmyKicks } from '../../core/optimize/shimmyOf';
@@ -25,7 +26,7 @@ import { deg } from '../../core/suspension/characteristics';
 import { isOneAxle, SUSPENSION_LABELS } from '../../core/suspension/doubleWishbone';
 import { angleInput, ratioSpecOf,
   useApp, VEHICLE_KEYS, VEHICLE_META, type VehicleKey, CORNER_NAMES, SHARED_META, rootOf, resolvedCorner, canSteer,
-  type CornerLinks, type DiffType, type Axle, type SharedDesign,
+  type CornerLinks, type DiffType, type Axle, type SharedDesign, type CornerLinkDesign, parseField,
   BRAKE_KEYS, BRAKE_META, FADE_KEYS, FADE_META, BRAKE_MORE_META, type BrakeMoreKey, SHIMMY_KEYS, SHIMMY_META, TOW_KEYS, TOW_META,
   isHeld,
 } from '../store';
@@ -229,6 +230,7 @@ export function VehicleInputs({ model }: { model: VehicleModel | null }) {
       <Section title="Shared components (per axle)" open={false} extra={<SharedBadge />}>
         <SharedEditor axle="front" />
         <SharedEditor axle="rear" />
+        <CornerLinksEditor />
       </Section>
     </div>
   );
@@ -237,8 +239,9 @@ export function VehicleInputs({ model }: { model: VehicleModel | null }) {
 /** "Front: anti-roll bar · Rear: none" for the closed Shared components section. */
 function SharedBadge() {
   const shared = useApp((s) => s.shared);
-  const one = (sh: SharedDesign) => [sh.antiRollBar !== 'none' && 'anti-roll bar', sh.heaveSpring !== 'none' && 'heave spring'].filter(Boolean).join(' + ') || 'none';
-  return <span className="muted small-text">Front: {one(shared.front)} · Rear: {one(shared.rear)}</span>;
+  const nLinks = useApp((s) => s.cornerLinks?.length ?? 0);
+  const one = (sh: SharedDesign) => [sh.antiRollBar !== 'none' && 'anti-roll bar', sh.heaveSpring === 'monoshock' ? 'monoshock' : sh.heaveSpring !== 'none' && 'heave spring'].filter(Boolean).join(' + ') || 'none';
+  return <span className="muted small-text">Front: {one(shared.front)} · Rear: {one(shared.rear)}{nLinks ? ` · ${nLinks} link${nLinks > 1 ? 's' : ''} between axles` : ''}</span>;
 }
 
 /** The static corner weights from the CG (a result; was in Vehicle → Inputs until round 8, J3). */
@@ -266,11 +269,63 @@ const ARB_TYPES: Record<SharedDesign['antiRollBar'], string> = {
   torsionBar: 'Torsion bar + drop links',
 };
 
+/** Round 17, R11c: which of the car's motions a link works (heave, pitch, roll, warp: FL and RR up, FR and RL down). */
+const linkNote = (l: Pick<CornerLinkDesign, 'a' | 'b' | 'mode'>): string => {
+  const side = (l.a === 'FL') === (l.b === 'RL');
+  const stiff = side ? (l.mode === 'sum' ? ['heave', 'roll'] : ['pitch', 'warp']) : (l.mode === 'sum' ? ['heave', 'warp'] : ['pitch', 'roll']);
+  const free = ['heave', 'pitch', 'roll', 'warp'].filter((m) => !stiff.includes(m));
+  return `${side ? 'Along one side' : 'Diagonal'}: stiff in ${stiff.join(' and ')}, free in ${free.join(' and ')}`;
+};
+
+/**
+ * Round 17, R11c: links between a front and a rear corner (on one side, or diagonally): a spring at the wheel on their
+ * travels' sum or difference, with damping over time.
+ */
+function CornerLinksEditor() {
+  const links = useApp((s) => s.cornerLinks) ?? [];
+  const setLinks = useApp((s) => s.setCornerLinks);
+  const upd = (id: string, patch: Partial<CornerLinkDesign>) => setLinks(links.map((l) => (l.id === id ? { ...l, ...patch } : l)));
+  const f = (v: number) => ({ text: String(v), value: v });
+  const add = () => {
+    let n = links.length + 1;
+    while (links.some((l) => l.id === `link${n}`)) n++;
+    setLinks([...links, { id: `link${n}`, a: 'FL', b: 'RL', mode: 'sum', rate: f(20), bump: f(1000), rebound: f(1500) }]);
+  };
+  return (
+    <div className="shared-axle">
+      <div className="tree-head" title="Round 17: a spring (and damper) between a front and a rear corner. Sum: both wheels up works it (a 2CV’s front-to-rear interconnect: stiff in heave, free in pitch). Difference: one up and the other down works it, as an anti-roll bar does across an axle. Along one side: sum works heave and roll, difference pitch and warp; diagonally: sum heave and warp, difference pitch and roll.">Links between the axles</div>
+      {links.map((l) => (
+        <div key={l.id} className="corner-link">
+          <div className="row">
+            <select value={l.a} onChange={(e) => upd(l.id, { a: e.target.value as CornerId })}>{(['FL', 'FR'] as const).map((c) => <option key={c} value={c}>{c}</option>)}</select>
+            <span className="muted">to</span>
+            <select value={l.b} onChange={(e) => upd(l.id, { b: e.target.value as CornerId })}>{(['RL', 'RR'] as const).map((c) => <option key={c} value={c}>{c}</option>)}</select>
+            <select value={l.mode} onChange={(e) => upd(l.id, { mode: e.target.value as CornerLinkDesign['mode'] })}>
+              <option value="sum" title="Both wheels up works it">Sum</option>
+              <option value="difference" title="One wheel up and the other down works it">Difference</option>
+            </select>
+            <button className="icon-btn" title="Remove this link" onClick={() => setLinks(links.filter((x) => x.id !== l.id))}>✕</button>
+          </div>
+          <p className="muted small-text">{linkNote(l)}</p>
+          <FieldRows rows={[
+            { label: 'Rate at the wheel', field: l.rate, unit: 'N/mm', onCommit: (t) => upd(l.id, { rate: parseField(t, 'rate', l.rate) }) },
+            { label: 'Damping, bump', field: l.bump, unit: 'N·s/m', hint: 'Over time, on the same motion as its spring (at each wheel)', onCommit: (t) => upd(l.id, { bump: parseField(t, 'damping', l.bump) }) },
+            { label: 'Damping, rebound', field: l.rebound, unit: 'N·s/m', onCommit: (t) => upd(l.id, { rebound: parseField(t, 'damping', l.rebound) }) },
+          ]} />
+        </div>
+      ))}
+      <button className="link-btn" onClick={add}>+ Add a link</button>
+    </div>
+  );
+}
+
 function SharedEditor({ axle }: { axle: Axle }) {
   const sh = useApp((s) => s.shared[axle]);
   const setShared = useApp((s) => s.setShared);
   const setSharedField = useApp((s) => s.setSharedField);
   const setDropLink = useApp((s) => s.setDropLink);
+  const setBarEnd = useApp((s) => s.setBarEnd);
+  const setBarGeometry = useApp((s) => s.setBarGeometry);
   const row = (k: keyof typeof SHARED_META) => ({
     label: SHARED_META[k].label, field: sh[k], unit: SHARED_META[k].unit, hint: SHARED_META[k].hint,
     onCommit: (t: string) => setSharedField(axle, k, t), lockKey: `shared.${axle}.${k}`,
@@ -287,7 +342,24 @@ function SharedEditor({ axle }: { axle: Axle }) {
       {sh.antiRollBar === 'wheelRate' && <FieldRows rows={[row('arbRate')]} />}
       {sh.antiRollBar === 'torsionBar' && (
         <>
-          <FieldRows rows={[row('barRate'), row('lever')]} />
+          <FieldRows rows={sh.barEnds ? [row('barRate')] : [row('barRate'), row('lever')]} />
+          <label className="row" title="Round 17: the bar as it is built — it runs across the car through bushings on the chassis (the bar's ends held there) and turns about the car's lateral axis; its arm reaches to a drop link, and the drop link to the mount below. The twist follows from how far each arm turns as its drop link (fixed length) follows the mount: an angled drop link or arm, and how they change through travel, change the rate at the wheel. Off: the lever model (the mount's rise ÷ the arm's length: a level arm and a vertical drop link).">
+            <input type="checkbox" checked={!!sh.barEnds} onChange={(e) => setBarGeometry(axle, e.target.checked)} />
+            <span>Bar geometry (its ends on the chassis)</span>
+          </label>
+          {sh.barEnds && (['pivot', 'tip'] as const).map((w) => (
+            <div key={w} className="row drop-link">
+              <span className="muted" title={w === 'pivot' ? 'Where the bar runs through its bushing on the chassis (corner frame; mirrored for the right side): it turns about the lateral axis through here' : 'The end of the bar’s arm, where the drop link attaches (corner frame; mirrored for the right side)'}>{w === 'pivot' ? 'Bar on the chassis' : 'Arm tip'}</span>
+              {(['X', 'Y', 'Z'] as const).map((ax, i) => (
+                <span key={ax}><ValueInput field={sh.barEnds![w][i]!} unit="mm" width={58} onCommit={(t) => setBarEnd(axle, w, i as 0 | 1 | 2, t)} /></span>
+              ))}
+            </div>
+          ))}
+          {sh.barEnds && (() => {
+            const e = sh.barEnds!, arm = Math.hypot(e.tip[1].value - e.pivot[1].value, e.tip[2].value - e.pivot[2].value);
+            const link = Math.hypot(e.tip[0].value - sh.dropLink[0].value, e.tip[1].value - sh.dropLink[1].value, e.tip[2].value - sh.dropLink[2].value);
+            return <p className="muted small-text">Arm {arm.toFixed(0)} mm · drop link {link.toFixed(0)} mm (to the mount below)</p>;
+          })()}
           <div className="row" title="What the drop link is fixed to. On a pushrod layout's rocker the bar works through the rocker's motion ratio (on corners without a rocker it goes on the knuckle).">
             <span className="muted">Drop link on</span>
             <select value={sh.dropLinkOn ?? 'lca'} onChange={(e) => setShared(axle, { dropLinkOn: e.target.value as NonNullable<SharedDesign['dropLinkOn']> })}>
@@ -312,35 +384,22 @@ function SharedEditor({ axle }: { axle: Axle }) {
         <select value={sh.heaveSpring} onChange={(e) => setShared(axle, { heaveSpring: e.target.value as SharedDesign['heaveSpring'] })}>
           <option value="none">None</option>
           <option value="wheelRate">Rate at the wheel</option>
+          <option value="monoshock" title="One spring and damper for both wheels">Monoshock</option>
         </select>
       </div>
       {sh.heaveSpring === 'wheelRate' && <FieldRows rows={[row('heaveRate')]} />}
+      {sh.heaveSpring === 'monoshock' && (
+        <>
+          <FieldRows rows={[row('heaveRate'), row('monoBump'), row('monoRebound')]} />
+          <p className="muted small-text" title="Round 17: a monoshock (both pushrods on one rocker, one shock on it) works in heave only — in roll the rocker turns and the shock doesn’t move, so the axle’s roll stiffness is the anti-roll bar’s alone (a roll-decoupled layout). It carries the car: with auto preload its preload is fitted to the ride height.">The corners’ own springs and dampers on this axle aren’t used (their bump stops are); roll is held by the anti-roll bar alone.</p>
+        </>
+      )}
     </div>
   );
 }
 
 const STATUS: Record<string, string> = { 'droop-limit': 'droop limit', 'bump-limit': 'bump limit' };
 
-/**
- * A whole-car value worked out in a worker, kept per design key: the rollover stats (round 5: a dozen whole-car solves)
- * and the drop height (round 11, M4d: the car dropped from heights in turn).
- */
-function useWorkerValue<T>(key: object | undefined, cache: WeakMap<object, T | null>, run: (p: ReturnType<typeof buildVehicleProblem>['problem']) => { done: Promise<T | null>; cancel(): void }, wait: number): T | null | undefined {
-  const [, bump] = useState(0);
-  useEffect(() => {
-    if (!key || cache.has(key)) return;
-    let live = true;
-    // A little after the design stops changing (a drag changes it every frame).
-    const timer = setTimeout(() => {
-      const job = run(buildVehicleProblem(useApp.getState()).problem);
-      cancel = job.cancel;
-      job.done.then((r) => { cache.set(key, r); if (live) bump((x) => x + 1); }, (e: unknown) => { if (!isCancelled(e)) { cache.set(key, null); if (live) bump((x) => x + 1); } });
-    }, wait);
-    let cancel = () => {};
-    return () => { live = false; clearTimeout(timer); cancel(); };
-  }, [key, cache, run, wait]);
-  return key ? cache.get(key) : undefined;
-}
 const rolloverStatsCache = new WeakMap<object, RolloverStats | null>();
 const dropCache = new WeakMap<object, DropResult | null>();
 

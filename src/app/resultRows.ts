@@ -7,6 +7,7 @@ import { deg } from '../core/suspension/characteristics';
 import type { RolloverStats } from '../core/vehicle/rollover';
 import type { DropResult, DropOutcome } from '../core/tests/drop';
 import { injuryDirection } from '../core/tests/injury';
+import { directionWords } from '../core/suspension/partForces';
 import { dampingRatio } from '../core/suspension/spring';
 import { CORNER_IDS, type VehicleResult } from '../core/vehicle/vehicle';
 import type { Model } from './useModel';
@@ -48,7 +49,7 @@ export function cornerResultRows(model: Model, damper: { bump: number; rebound: 
     r(Gm, 'Roll camber', cur.rollCamber, 2, '°/°', "Outside wheel's camber change to the ground per degree of body roll: 1 = leans fully with the body, 0 = stays upright (like a solid axle), < 0 = leans into the turn. 1 + camber gain · half track"),
     r(Gm, 'KPI in roll', cur.rollKpi, 2, '°/°', "Outside wheel's KPI change to the ground per degree of body roll: −1 + KPI gain · half track (the body tips the axis outward by the roll)"),
     r(Gm, 'Caster in roll', cur.rollCaster, 3, '°/°', "Outside wheel's caster change per degree of body roll: caster gain · half track"),
-    r(Gm, 'Compliance steer, side force', cur.compliance?.lateral.toe, 3, '°/kN', 'Toe change (+ = in) per kN of side force pushing the tire inboard (an outside wheel in a turn), from the arm pivot bushings flexing (Inspector → Chassis → Arm bushings)'),
+    r(Gm, 'Compliance steer, side force', cur.compliance?.lateral.toe, 3, '°/kN', 'Toe change (+ = in) per kN of side force pushing the tire inboard (an outside wheel in a turn), from the frame bushings flexing — arm pivots, link ends (a multilink, a solid axle: its yaw on its links), a custom linkage’s frame joints (Inspector → Chassis → Arm bushings)'),
     r(Gm, 'Compliance camber, side force', cur.compliance?.lateral.camber, 3, '°/kN', 'Camber change (+ = top outboard) per kN of side force pushing the tire inboard'),
     r(Gm, 'Compliance steer, braking', cur.compliance?.braking.toe, 3, '°/kN', 'Toe change (+ = in) per kN of braking force at the contact patch'),
     r(Gm, 'Track change (scrub)', cur.trackChange, 3, 'mm/mm', 'half-track change per mm of bump (+ = contact moves outboard): tire scrub over bumps'),
@@ -99,8 +100,14 @@ export function cornerResultRows(model: Model, damper: { bump: number; rebound: 
       r(T, 'Effective trail', l.effectiveTrail, 1, 'mm', 'to patch centroid'),
     );
   }
+  // Round 17, R10: each part's strength, weakest first.
+  const st = model.strength;
+  if (st) for (const p of st.parts) rows.push(r('Part strength', p.part, p.multiple, 2, '×',
+    `The least tire force that breaks it: ${p.multiple.toFixed(2)}× this corner’s static load: ${((p.multiple * st.staticLoad) / 1000).toFixed(1)} kN (the static load ${(st.staticLoad / 1000).toFixed(2)} kN), pushing the tire ${directionWords(p.dir)} (its worst way within a grip of 2, at the design height). `
+    + `Rated as the tests’ part check: its largest force over the 1-2-3 cases × ${fmtLimit(st.limit)} ÷ 3. View → Part strength draws it on the corner`));
   return rows;
 }
+const fmtLimit = (v: number) => (Number.isInteger(v) ? String(v) : v.toFixed(1));
 
 const DROP_HINT = 'The highest flat drop with nothing broken and the driver unhurt: the car held level in its rest pose, raised this much over level ground and let go from a standstill (its wheels drop toward their droop as it falls). Judged as a test run judges it, by the Default pass rules: Part overloaded (past 4.5× a corner’s static load at its tire, its parts each against their own rating) and Driver injury (about 5 % risk). Found by dropping it from heights in turn, to 1 cm, up to 3 m';
 /** What fails in a drop: the first part that broke, or the driver. */
@@ -137,6 +144,12 @@ export function gripRows(res: VehicleResult): ResultRow[] {
 }
 
 /** The whole car's results (Vehicle results), the corners' loads, travels, inclinations and toes included. */
+/** The FL + RR tires' share of the four tire loads, %. */
+export function crossWeight(res: { corners: Record<'FL' | 'FR' | 'RL' | 'RR', { tireLoad: number }> }): number | undefined {
+  const c = res.corners, tot = c.FL.tireLoad + c.FR.tireLoad + c.RL.tireLoad + c.RR.tireLoad;
+  return tot > 0 ? ((c.FL.tireLoad + c.RR.tireLoad) / tot) * 100 : undefined;
+}
+
 /** `rollover`: the rollover stats (Vehicle results, worked out in a worker: 'pending' meanwhile); absent: no rollover rows. `drop`: the drop height (round 11, M4d), the same way. */
 export function vehicleResultRows(model: VehicleModel | null, rollover?: RolloverStats | null | 'pending', drop?: DropResult | null | 'pending'): ResultRow[] {
   const res = model?.result;
@@ -161,13 +174,15 @@ export function vehicleResultRows(model: VehicleModel | null, rollover?: Rollove
     r(B, 'Heave', res.pose.heave, 2, 'mm', 'chassis rise from design'),
     r(B, 'Ride height, front axle', model.rideHeight.front, 1, 'mm', 'frame bottom to ground (the lowest frame mount, less the frame offset)'),
     r(B, 'Ride height, rear axle', model.rideHeight.rear, 1, 'mm'),
+    // Round 16, R6b: the diagonal's share of the tire loads (50 % = balanced); a corner's own ride height moves it.
+    r(B, 'Cross weight (FL + RR)', crossWeight(res), 1, '%', 'The front-left and rear-right tires’ share of the load, in this state (at rest with no g set): 50 % is balanced; above, the car turns right more readily than left. A corner’s own ride height (Inputs → Static ride height) moves it'),
     r(B, `Ground clearance${model.groundClearance ? ` (${model.groundClearance.what})` : ''}`, model.groundClearance?.value, 1, 'mm', 'the lowest of the frame bottom and the suspension parts'),
     r(B, 'Roll center height, front', model.rollCenters.front?.h, 1, 'mm', 'from the actual left/right corners'),
     r(B, 'Roll center height, rear', model.rollCenters.rear?.h, 1, 'mm'),
     r(B, 'Roll center lateral, front', model.rollCenters.front?.x, 1, 'mm', '+ = left of centerline'),
     r(B, 'Rollover threshold (rigid)', model.rolloverG, 2, 'g', 'half track ÷ CG height'),
     ...(rollover === 'pending' ? [{ ...r(B, 'Inside wheels lift at', undefined, 2, 'g', 'Working out…'), text: '…' }] : rollover ? [
-      { ...r(B, 'Inside wheels lift at', rollover.liftOffG ?? undefined, 2, 'g', 'Lateral g at which the inside wheels unload, the whole car solved (body roll, tire squash, the CG moving out): below the rigid threshold'), ...(rollover.liftOffG === null ? { text: 'not found (no lift before the solve gives up)' } : {}) },
+      { ...r(B, 'Inside wheels lift at', rollover.liftOffG ?? undefined, 2, 'g', 'Lateral g at which an inside wheel unloads (its tire carries no more than the wheel itself: the spring is spent and the wheel hangs from the body), the whole car solved (body roll, tire squash, the CG moving out): below the rigid threshold. The Rollover goal (Optimize menu) keeps it above a value'), ...(rollover.liftOffG === null ? { text: 'not found (no lift before the solve gives up)' } : {}) },
       r(B, 'Tipping angle', rollover.tippingAngle, 1, '°', 'Roll of the whole car (about the outside contact patches) at which its CG is over them: atan(half track ÷ CG height)'),
       r(B, 'Trip speed', rollover.tripSpeed * 3.6, 1, 'km/h', 'Least sideways speed that tips it over when its tires are stopped at once (a curb, soft ground): the energy to lift the CG over the outside contact patches, with the roll inertia about them'),
     ] : []),

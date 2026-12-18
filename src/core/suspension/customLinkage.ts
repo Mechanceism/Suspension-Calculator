@@ -16,6 +16,7 @@
 import { type Vec3, vec3, add, sub, scale, cross, dot, length, normalize, distance as dist } from '../math/vec3';
 import { mul, mulVec, transpose } from '../math/mat3';
 import { ConstraintSystem, type Pose, coincident, fixedDistance, revolute, cylindrical, prismatic } from '../solver/system';
+import type { Bushing } from './compliance';
 
 export type CustomJointKind = 'ball' | 'hinge' | 'rod' | 'cylinder' | 'slider';
 
@@ -86,7 +87,7 @@ export function customOrigin(c: CustomLinkage, body: string, wheelCenter: Vec3):
 }
 
 /** Add the linkage's bodies (except the upright, chassis and rack, already there) and joints. */
-export function buildCustom(sys: ConstraintSystem, c: CustomLinkage, wheelCenter: Vec3): void {
+export function buildCustom(sys: ConstraintSystem, c: CustomLinkage, wheelCenter: Vec3, bushings?: Bushing[]): void {
   for (const b of c.bodies) {
     if (b.id === 'upright') continue;
     const o = customOrigin(c, b.id, wheelCenter);
@@ -94,6 +95,18 @@ export function buildCustom(sys: ConstraintSystem, c: CustomLinkage, wheelCenter
     sys.addBody(b.id, o, { size: Math.max(1, ...pts.map((p) => dist(p, o))) });
   }
   for (const j of c.joints) {
+    // Round 17, R9 (compliance): a joint to the frame is rubber — a hinge's bushings, a rod's end bushings along it, a
+    // ball mount every way; sliding joints stay rigid.
+    const toFrame = j.a === 'chassis' ? j.b : j.b === 'chassis' ? j.a : null;
+    if (bushings && toFrame && toFrame !== 'rack') {
+      if (j.kind === 'hinge') { bushings.push({ name: j.name, body: toFrame, p1: j.p, p2: j.q! }); continue; }
+      if (j.kind === 'ball') { bushings.push({ name: j.name, body: toFrame, p1: j.p }); continue; }
+      if (j.kind === 'rod') {
+        const [frame, end] = j.a === 'chassis' ? [j.p, j.q!] : [j.q!, j.p];
+        bushings.push({ name: j.name, body: toFrame, p1: end, along: sub(end, frame) });
+        continue;
+      }
+    }
     if (j.kind === 'ball') sys.add(coincident(j.name, sys.attach(j.a, j.p), sys.attach(j.b, j.p)));
     else if (j.kind === 'hinge') sys.add(revolute(sys, j.name, j.a, j.b, j.p, j.q!));
     else if (j.kind === 'cylinder') sys.add(cylindrical(sys, j.name, j.a, j.b, j.p, j.q!));

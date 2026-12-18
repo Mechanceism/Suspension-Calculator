@@ -18,8 +18,8 @@ import { add, sub } from '../core/math/vec3';
 import type { TireProfile } from '../core/tire/geometry';
 import type { TireForceModel } from '../core/tire/model';
 import { parseTireSize } from '../core/tire/size';
-import { GOAL_KINDS, GOAL_META, type GoalKind } from '../core/optimize/corner';
-import { VEHICLE_GOAL_KINDS, VEHICLE_GOAL_META, type VehicleGoalKind, type FixedCaseKind } from '../core/optimize/vehicle';
+import type { FixedCaseKind } from '../core/optimize/vehicle';
+import type { GoalRow } from './goalList';
 import { DEFAULT_GRIP } from '../core/tire/grip';
 import { DEFAULT_MF, type MFCoeffs } from '../core/tire/magicFormula';
 import type { TirModel } from '../core/tire/tir';
@@ -213,7 +213,7 @@ export interface EditableGeometry {
 export const VIS_KEYS = [
   'chassis', 'uca', 'lca', 'upright', 'tieRod', 'wheel',
   'spring', 'patch', 'steeringAxis', 'icConstruction', 'rollCenter', 'ground', 'datum', 'labels', 'dimensions', 'ackermann',
-  'cg', 'arb',
+  'cg', 'arb', 'strength',
 ] as const;
 export type VisKey = (typeof VIS_KEYS)[number];
 
@@ -533,7 +533,7 @@ export function toForceModel(kind: TireModelKind, f: Record<TireKey, Field>, vol
   return null;
 }
 
-function parseField(text: string, quantity: Quantity, prev: Field): Field {
+export function parseField(text: string, quantity: Quantity, prev: Field): Field {
   const r = parseValue(text, quantity);
   return r.ok ? { text, value: r.value } : { text, value: prev.value, error: r.error };
 }
@@ -656,9 +656,14 @@ export interface AppState extends DesignState {
   setActiveCorner(id: CornerId): void;
   setLink(key: keyof CornerLinks, value: boolean): void;
   setCornerSetting<K extends keyof CornerSettings>(id: CornerId, key: K, value: CornerSettings[K]): void;
+  /** Round 17, R11c: the links between corners on different axles (empty: none). */
+  setCornerLinks(links: CornerLinkDesign[]): void;
   setShared(axle: Axle, patch: Partial<Pick<SharedDesign, 'antiRollBar' | 'heaveSpring' | 'dropLinkOn'>>): void;
   setSharedField(axle: Axle, key: SharedFieldKey, text: string): void;
   setDropLink(axle: Axle, axis: 0 | 1 | 2, text: string): void;
+  /** Round 17, R11a: a coordinate of the bar's pivot or arm tip (geometry on); `on`: turn the geometry on (from the lever model's: a level arm and a vertical drop link 150 mm long) or off. */
+  setBarEnd(axle: Axle, which: 'pivot' | 'tip', axis: 0 | 1 | 2, text: string): void;
+  setBarGeometry(axle: Axle, on: boolean): void;
   setVehicleField(key: VehicleKey, text: string): void;
   /** Set coordinates of any design's points (one step; e.g. a key dimension's value or link). */
   setDesignPoints(root: CornerId, updates: { key: PointKey; axis: 0 | 1 | 2; value: number }[]): void;
@@ -683,6 +688,8 @@ export interface AppState extends DesignState {
   setTireFile(m: TirModel | null, axle?: TireAxle): void;
   /** Rear tires the same as the front again. */
   setRearTireSame(): void;
+  /** Round 16, R6: a corner's own grip model (a file or 'simple'), or null = the same as its axle. */
+  setCornerTireFile(id: CornerId, m: TirModel | 'simple' | null): void;
   /** Change every design used on an axle ('both' = every design). One undo step. */
   updateDesigns(axle: TireAxle, fn: (d: CornerDesign) => CornerDesign): void;
   setSetupStatus(step: SetupStep, status: 'entered' | 'estimated' | null): void;
@@ -699,7 +706,7 @@ export interface AppState extends DesignState {
   setTowField(key: TowKey, text: string): void;
   setTow(patch: Partial<Pick<TowSettings, 'on'>>): void;
   /** Grip scale of a loaded file (λμ): side (LMUY) or braking / drive (LMUX). */
-  setTireScale(key: 'LMUY' | 'LMUX', value: number, axle?: 'front' | 'rear'): void;
+  setTireScale(key: 'LMUY' | 'LMUX', value: number, axle?: 'front' | 'rear' | CornerId): void;
   /** Set the tire size (mm) of the designs used on an axle (both = every design). */
   applyTireDims(axle: TireAxle, dims: { outerDiameter?: number; width?: number; rimDiameter?: number }): void;
   resetTireGrip(): void;
@@ -848,17 +855,32 @@ export interface SharedDesign {
   dropLink: [Field, Field, Field];
   /** What the drop link is fixed to: the lower arm (default), upper arm, knuckle or the rocker (pushrod layouts). */
   dropLinkOn?: 'lca' | 'uca' | 'upright' | 'rocker';
-  heaveSpring: 'none' | 'wheelRate';
-  /** Heave spring rate at the wheel, N/mm. */
+  /**
+   * Round 17, R11a: the torsion bar's own geometry (corner frame, mirrored on the right; absent: the lever model): where
+   * the bar runs through its bushing on the chassis (it turns about the car's lateral axis there) and its arm's tip, the
+   * drop link from the tip to the mount.
+   */
+  barEnds?: { pivot: [Field, Field, Field]; tip: [Field, Field, Field] };
+  /** Round 17, R11b: `monoshock` — one spring and damper for both wheels (the corners' own aren't used; their bump stops are). */
+  heaveSpring: 'none' | 'wheelRate' | 'monoshock';
+  /** Heave spring rate at the wheel, N/mm (the monoshock's too). */
   heaveRate: Field;
+  /** Round 17, R11b: the monoshock's damping at the wheel on the average travel's speed, N·s/m. */
+  monoBump: Field;
+  monoRebound: Field;
 }
 export type Axle = 'front' | 'rear';
-export type SharedFieldKey = 'arbRate' | 'barRate' | 'lever' | 'heaveRate';
+/** Round 17, R11c: a link between two corners on different axles: a spring (N/mm at the wheel) on their travels' sum or difference, and its damping (N·s/m at the wheel). */
+export interface CornerLinkDesign { id: string; a: CornerId; b: CornerId; mode: 'sum' | 'difference'; rate: Field; bump: Field; rebound: Field }
+
+export type SharedFieldKey = 'arbRate' | 'barRate' | 'lever' | 'heaveRate' | 'monoBump' | 'monoRebound';
 export const SHARED_META: Record<SharedFieldKey, { label: string; quantity: Quantity; unit: string; hint?: string }> = {
   arbRate: { label: 'Bar rate at the wheel', quantity: 'rate', unit: 'N/mm', hint: 'Force per mm of left/right travel difference' },
   barRate: { label: 'Torsion bar rate', quantity: 'torsion', unit: 'Nm/deg' },
   lever: { label: 'Bar arm length', quantity: 'length', unit: 'mm' },
   heaveRate: { label: 'Heave spring rate at the wheel', quantity: 'rate', unit: 'N/mm', hint: 'Acts on the average travel of the two corners (no roll stiffness)' },
+  monoBump: { label: 'Monoshock damping, bump', quantity: 'damping', unit: 'N·s/m', hint: 'At each wheel, on the average of the two wheels’ travel speeds (heave only: none in roll)' },
+  monoRebound: { label: 'Monoshock damping, rebound', quantity: 'damping', unit: 'N·s/m', hint: 'At each wheel, on the average of the two wheels’ travel speeds' },
 };
 
 /** Which corners share dimensions. */
@@ -934,19 +956,13 @@ export const FORCE_META: Record<ForceKey, { label: string; color: string; hint: 
  */
 export interface GoalSetting { on: boolean; target: Field; weight: Field; lo?: Field; hi?: Field; range?: boolean }
 
-/** N3: the default lower limit of the steering effort at speed (N·m): not so light that a hair steers the car. */
-export const EFFORT_FLOOR = 2;
-/** N3: a goal's default settings: its target, weight 1; effort at speed with its lower limit. */
-const defaultGoal = (kind: string, target: number): GoalSetting => ({
-  on: false, target: field(target, 'ratio'), weight: field(1, 'ratio'), ...(kind === 'steeringEffort' ? { lo: field(EFFORT_FLOOR, 'ratio') } : {}),
-});
+export { EFFORT_FLOOR } from './goalList';
 
 /** Optimizer setup for one corner design (keyed by its root corner). */
 export interface OptimizerSetup {
   /** Free coordinates, key `${PointKey}.${x|y|z}` → allowed range (absolute, mm). */
   ranges: Record<string, { lo: Field; hi: Field }>;
-  goals: Record<GoalKind, GoalSetting>;
-  /** Body roll angle for the roll-camber goal, deg. */
+  /** Body roll angle for the roll-camber goal, deg. (Round 16, R3: the goals are the project's one list.) */
   rollAngle: Field;
   /** Also check bump steer at ± this rack travel (mm); 0 = only straight ahead. */
   rackCheck: Field;
@@ -1163,7 +1179,11 @@ export interface RateUpdate { root?: CornerId; axle?: Axle; section: 'spring' | 
 export interface VehicleOptimizerSetup {
   /** Free coordinates, key `${root}.${PointKey}.${x|y|z}` → allowed range (absolute, mm). */
   ranges: Record<string, { lo: Field; hi: Field }>;
-  goals: Record<VehicleGoalKind, GoalSetting>;
+  /**
+   * Round 16, R3: the project's one goal list (goalList.ts) — the Corner optimizer keeps the rows covering its design,
+   * the Whole car and Tests optimizers all of them.
+   */
+  goals: GoalRow[];
   /** Load cases, g (0 = off). */
   lateralG: Field;
   brakingG: Field;
@@ -1171,6 +1191,9 @@ export interface VehicleOptimizerSetup {
   /** Braking in a turn (both g; off when either is 0). */
   combinedLatG?: Field;
   combinedBrakeG?: Field;
+  /** R5b: the power-on exit case (cornering and accelerating; off when either is 0). */
+  exitLatG?: Field;
+  exitAccelG?: Field;
   /** Weight of each fixed case in the averaged goals (default 1). */
   caseWeights?: Partial<Record<FixedCaseKind, number>>;
   keepClose: Field;
@@ -1194,6 +1217,11 @@ export interface RateSettings {
   springs: boolean;
   dampers: boolean;
   bars: boolean;
+  /**
+   * R5d: the dampers' knees (with *dampers*): a two-stage damper's knee speeds; a linear one is tried two-stage from
+   * its own curve (the high-speed rates = its rates, generic 0.1 m/s knees), kept only if it scores better.
+   */
+  knees?: boolean;
   /** Search range: current value ÷ spread … × spread. */
   spread: number;
   /** Tests per tuning (each runs every test in scope, steady and over time). */
@@ -1216,7 +1244,7 @@ export function defaultVehicleOptimizerSetup(): VehicleOptimizerSetup {
     bounds: defaultBounds(),
     askLimits: true,
     ranges: {},
-    goals: Object.fromEntries(VEHICLE_GOAL_KINDS.map((k) => [k, defaultGoal(k, VEHICLE_GOAL_META[k].target)])) as Record<VehicleGoalKind, GoalSetting>,
+    goals: [],
     lateralG: field(1, 'ratio'),
     brakingG: field(1, 'ratio'),
     accelG: field(0, 'ratio'),
@@ -1279,7 +1307,6 @@ export const newDimId = () => `dim-${Date.now().toString(36)}-${(dimCounter++).t
 export function defaultOptimizerSetup(): OptimizerSetup {
   return {
     ranges: {},
-    goals: Object.fromEntries(GOAL_KINDS.map((k) => [k, defaultGoal(k, GOAL_META[k].target)])) as Record<GoalKind, GoalSetting>,
     rollAngle: field(2, 'angle'),
     rackCheck: field(0),
     keepClose: field(0.01, 'ratio'),
@@ -1323,6 +1350,8 @@ export interface DesignState {
   /** Corner workbench load: the vehicle's static load for that corner, or a manual value. */
   cornerLoadMode: 'vehicle' | 'manual';
   shared: Record<Axle, SharedDesign>;
+  /** Round 17, R11c: links between corners on different axles (absent: none). */
+  cornerLinks?: CornerLinkDesign[];
   /** Locked values (see locks.ts for the key format). The optimizer must work around them. */
   locks: Record<string, true>;
   /** Locks set by the setup wizard: lock key → the step that set it (a subset of `locks`). */
@@ -1342,6 +1371,11 @@ export interface DesignState {
   tireFile: TirModel | null;
   /** Rear tires: null = the same as the front, 'simple' = the simple coefficients, or their own file. */
   tireFileRear: TirModel | 'simple' | null;
+  /**
+   * Round 16, R6: a corner's own grip model (its own file or the simple coefficients); a corner not listed uses its
+   * axle's (`tireFile` / `tireFileRear`).
+   */
+  tireFileCorners: Partial<Record<CornerId, TirModel | 'simple'>>;
   /** Aerodynamics (off = negligible). Generic values, or characteristics imported from a file (e.g. CFD). */
   aero: AeroSettings;
   /** Motor / engine through one gear (none = only the tires limit the drive). */
@@ -1350,7 +1384,11 @@ export interface DesignState {
    * Static ride height front / rear (mm, the frame bottom above the ground at each axle — round 9, K1); off = at the
    * design position. `offset`: how far the frame reaches below its lowest mount (mm; 0 = the mounts are its bottom).
    */
-  rideHeight: { on: boolean; front: Field; rear: Field; offset: Field };
+  rideHeight: {
+    on: boolean; front: Field; rear: Field; offset: Field;
+    /** Round 16, R6b: a corner's own ride height, mm above (+) or below its axle's (cross weight); absent = its axle's. */
+    corners?: Partial<Record<CornerId, Field>>;
+  };
   /**
    * Round 9, K2: each design's upper frame width linked to its lower (keyDims.ts): the same, or an offset from it
    * (mm, upper − lower; per corner, or left-to-right when the design is mirrored). Absent = not linked.
@@ -1408,13 +1446,17 @@ export const workingDesign = (s: CornerDesign): CornerDesign => ({
 
 /** All corner designs with the working fields written back into the active corner's root. */
 /** What a vehicle-optimizer update writes: a point, or (round 5) a design's static camber / toe / tire pressure, an axle's ride height. */
-export type VehScalar = 'staticCamber' | 'staticToe' | 'tirePressure' | 'rideHeight';
+export type VehScalar = 'staticCamber' | 'staticToe' | 'tirePressure' | 'rideHeight' | 'springRate' | 'barRate';
 /** (Round 9, K2: 'wheelbase' — the wheelbase, the CG kept at its share of it.) */
 export type VehUpdateKey = PointKey | VehScalar | 'wheelbase';
-export const VEH_SCALARS: readonly VehScalar[] = ['staticCamber', 'staticToe', 'tirePressure', 'rideHeight'];
+export const VEH_SCALARS: readonly VehScalar[] = ['staticCamber', 'staticToe', 'tirePressure', 'rideHeight', 'springRate', 'barRate'];
 export const isVehScalar = (k: string): k is VehScalar => (VEH_SCALARS as readonly string[]).includes(k);
 /** The vehicle optimizer's undo: each design's geometry and tire fields before, and the ride height. */
-export type VehOptUndo = { geoms: Partial<Record<CornerId, EditableGeometry>>; tires: Partial<Record<CornerId, Record<TireKey, Field>>>; rideHeight: DesignState['rideHeight']; vehicle?: Record<VehicleKey, Field> };
+export type VehOptUndo = {
+  geoms: Partial<Record<CornerId, EditableGeometry>>; tires: Partial<Record<CornerId, Record<TireKey, Field>>>; rideHeight: DesignState['rideHeight']; vehicle?: Record<VehicleKey, Field>;
+  /** R5c: the springs and the axles' bars the run changed. */
+  springs?: Partial<Record<CornerId, Record<SpringKey, Field>>>; shared?: DesignState['shared'];
+};
 
 export function mergedCorners(s: DesignState): Record<CornerId, CornerDesign> {
   return { ...s.corners, [rootOf(s.activeCorner, s.links)]: workingDesign(s) };
@@ -1471,8 +1513,8 @@ export const pickDesign = (s: DesignState): DesignState => ({
   tireModel: s.tireModel, tire: s.tire, volumeChange: s.volumeChange, tireSizeText: s.tireSizeText,
   droop: s.droop, bump: s.bump, driver: s.driver,
   corners: s.corners, links: s.links, settings: s.settings, activeCorner: s.activeCorner,
-  vehicle: s.vehicle, autoPreload: s.autoPreload, cornerLoadMode: s.cornerLoadMode, shared: s.shared, locks: s.locks, wizardLocks: s.wizardLocks, useCase: s.useCase,
-  optimizer: s.optimizer, vehicleOptimizer: s.vehicleOptimizer, grip: s.grip, tireGrip: s.tireGrip, tireFile: s.tireFile, tireFileRear: s.tireFileRear, setupStatus: s.setupStatus, aero: s.aero, powertrain: s.powertrain, rideHeight: s.rideHeight, frameLinks: s.frameLinks, keyDims: s.keyDims, brakes: s.brakes, shimmy: s.shimmy, tow: s.tow, dimensions: s.dimensions, tests: s.tests,
+  vehicle: s.vehicle, autoPreload: s.autoPreload, cornerLoadMode: s.cornerLoadMode, shared: s.shared, ...(s.cornerLinks?.length ? { cornerLinks: s.cornerLinks } : {}), locks: s.locks, wizardLocks: s.wizardLocks, useCase: s.useCase,
+  optimizer: s.optimizer, vehicleOptimizer: s.vehicleOptimizer, grip: s.grip, tireGrip: s.tireGrip, tireFile: s.tireFile, tireFileRear: s.tireFileRear, tireFileCorners: s.tireFileCorners, setupStatus: s.setupStatus, aero: s.aero, powertrain: s.powertrain, rideHeight: s.rideHeight, frameLinks: s.frameLinks, keyDims: s.keyDims, brakes: s.brakes, shimmy: s.shimmy, tow: s.tow, dimensions: s.dimensions, tests: s.tests,
 });
 
 /** The default layout (File → New). */
@@ -1490,6 +1532,8 @@ export const defaultShared = (): SharedDesign => ({
   dropLink: [field(450), field(41.5), field(60)],
   heaveSpring: 'none',
   heaveRate: field(30, 'rate'),
+  monoBump: field(1500, 'damping'),
+  monoRebound: field(2500, 'damping'),
 });
 export const defaultVehicle = (): Record<VehicleKey, Field> => ({
   mass: field(300, 'mass'),
@@ -1557,6 +1601,7 @@ export function defaultDesign(presetId = 'C'): DesignState {
     tireGrip: defaultTireGrip(),
     tireFile: null,
     tireFileRear: null,
+    tireFileCorners: {},
     setupStatus: {},
     aero: defaultAero(),
     powertrain: defaultPowertrain(),
@@ -1589,29 +1634,41 @@ export function vehicleOptimizedPatch(s: AppState, updates: { root: CornerId; ke
   const activeRoot = rootOf(s.activeCorner, s.links);
   const before: VehOptUndo = { geoms: {}, tires: {}, rideHeight: s.rideHeight, vehicle: s.vehicle };
   const corners = { ...s.corners };
-  let working = s.geom, tire = s.tire, rideHeight = s.rideHeight;
-  const roots = new Set(updates.filter((u) => u.key !== 'rideHeight' && u.key !== 'wheelbase').map((u) => u.root));
+  let working = s.geom, tire = s.tire, rideHeight = s.rideHeight, spring = s.spring, shared = s.shared;
+  const roots = new Set(updates.filter((u) => u.key !== 'rideHeight' && u.key !== 'wheelbase' && u.key !== 'barRate').map((u) => u.root));
   for (const root of roots) {
     const isActive = root === activeRoot;
     const g0 = isActive ? s.geom : merged[root].geom;
     const t0 = isActive ? s.tire : merged[root].tire;
+    const s0 = isActive ? s.spring : merged[root].spring;
     before.geoms[root] = g0;
     before.tires[root] = t0;
     const points = { ...g0.points };
     const scalars = { ...g0.scalars };
-    let t1 = t0;
+    let t1 = t0, s1 = s0;
     for (const u of updates.filter((x) => x.root === root)) {
       if (u.key === 'staticCamber' || u.key === 'staticToe') scalars[u.key] = field(Number(u.value.toFixed(3)), 'angle');
       else if (u.key === 'tirePressure') t1 = { ...t1, pressure: field(Number(u.value.toFixed(2)), 'pressure') };
-      else if (u.key !== 'rideHeight' && u.key !== 'wheelbase') {
+      else if (u.key === 'springRate') {
+        // R5c: the spring rate (N/mm).
+        (before.springs ??= {})[root] = s0;
+        s1 = { ...s1, springRate: field(Number(u.value.toFixed(2)), 'rate') };
+      } else if (u.key !== 'rideHeight' && u.key !== 'wheelbase' && u.key !== 'barRate') {
         const triple = [...points[u.key]] as [Field, Field, Field];
         triple[u.axis] = field(Number(u.value.toFixed(2)));
         points[u.key] = triple;
       }
     }
     const g1 = { ...g0, points, scalars };
-    if (isActive) { working = g1; tire = t1; }
-    else corners[root] = { ...merged[root], geom: g1, tire: t1 };
+    if (isActive) { working = g1; tire = t1; spring = s1; }
+    else corners[root] = { ...merged[root], geom: g1, tire: t1, spring: s1 };
+  }
+  // R5c: an axle's anti-roll bar (N/mm at the wheel, or a torsion bar's N·m/°).
+  for (const u of updates.filter((x) => x.key === 'barRate')) {
+    const axle = isFront(u.root) ? 'front' : 'rear';
+    before.shared ??= s.shared;
+    const torsion = shared[axle].antiRollBar === 'torsionBar';
+    shared = { ...shared, [axle]: { ...shared[axle], ...(torsion ? { barRate: field(Number(u.value.toFixed(3)), 'torsion') } : { arbRate: field(Number(u.value.toFixed(2)), 'rate') }) } };
   }
   for (const u of updates.filter((x) => x.key === 'rideHeight')) {
     const axle = isFront(u.root) ? 'front' : 'rear';
@@ -1625,7 +1682,7 @@ export function vehicleOptimizedPatch(s: AppState, updates: { root: CornerId; ke
     const share = vehicle.wheelbase.value > 0 ? wb / vehicle.wheelbase.value : 1;
     vehicle = { ...vehicle, wheelbase: field(wb), cgZ: field(Number((vehicle.cgZ.value * share).toFixed(1))) };
   }
-  return { corners, geom: working, tire, rideHeight, vehicle, presetId: 'custom', vehOptUndo: before };
+  return { corners, geom: working, tire, spring, shared, rideHeight, vehicle, presetId: 'custom', vehOptUndo: before };
 }
 
 export const useApp = create<AppState>((set, get) => ({
@@ -1643,7 +1700,7 @@ export const useApp = create<AppState>((set, get) => ({
   visibility: {
     chassis: true, uca: true, lca: true, upright: true, tieRod: true, wheel: true, spring: true,
     patch: true, steeringAxis: true, icConstruction: true, rollCenter: true, ground: true, datum: true, labels: params.get('labels') !== '0',
-    dimensions: true, ackermann: true, cg: true, arb: true,
+    dimensions: true, ackermann: true, cg: true, arb: true, strength: false,
   },
   projection: params.get('projection') === 'perspective' ? 'perspective' : 'orthographic',
   focus: 'corner',
@@ -1673,6 +1730,7 @@ export const useApp = create<AppState>((set, get) => ({
   longitudinalG: params.has('brake') ? -Math.abs(num('brake', 0)) : num('accel', 0),
   playingLongitudinal: false,
   suspendHtml: false,
+  setCornerLinks: (links) => set({ cornerLinks: links.length ? links : undefined }),
   setShared: (axle, patch) => set({ shared: { ...get().shared, [axle]: { ...get().shared[axle], ...patch } } }),
   setSharedField: (axle, key, text) => {
     const a = get().shared[axle];
@@ -1683,6 +1741,22 @@ export const useApp = create<AppState>((set, get) => ({
     const p = [...a.dropLink] as [Field, Field, Field];
     p[axis] = parseField(text, 'length', p[axis]);
     set({ shared: { ...get().shared, [axle]: { ...a, dropLink: p } } });
+  },
+  setBarEnd: (axle, which, axis, text) => {
+    const a = get().shared[axle];
+    if (!a.barEnds) return;
+    const p = [...a.barEnds[which]] as [Field, Field, Field];
+    p[axis] = parseField(text, 'length', p[axis]);
+    set({ shared: { ...get().shared, [axle]: { ...a, barEnds: { ...a.barEnds, [which]: p } } } });
+  },
+  setBarGeometry: (axle, on) => {
+    const a = get().shared[axle];
+    if (!on) { const { barEnds: _e, ...rest } = a; void _e; set({ shared: { ...get().shared, [axle]: rest } }); return; }
+    if (a.barEnds) return;
+    // As the lever model has it: the drop link straight up 150 mm to the arm's tip, the arm level and reaching forward.
+    const [x, y, z] = a.dropLink.map((f) => f.value) as [number, number, number];
+    const L = a.lever.value > 0 ? a.lever.value : 100;
+    set({ shared: { ...get().shared, [axle]: { ...a, barEnds: { pivot: [field(x), field(y + 150), field(z - L)], tip: [field(x), field(y + 150), field(z)] } } } });
   },
 
   setActiveCorner: (id) => {
@@ -1810,6 +1884,11 @@ export const useApp = create<AppState>((set, get) => ({
     } else set({ tireFileRear: m ?? 'simple' });
   },
   setRearTireSame: () => set({ tireFileRear: null }),
+  setCornerTireFile: (id, m) => {
+    const next = { ...get().tireFileCorners };
+    if (m === null) delete next[id]; else next[id] = m;
+    set({ tireFileCorners: next });
+  },
   updateDesigns: (axle, fn) => {
     const s = get();
     const merged = mergedCorners(s);
@@ -1873,6 +1952,8 @@ export const useApp = create<AppState>((set, get) => ({
   setTireScale: (key, value, axle = 'front') => {
     if (!(value > 0)) return;
     const s = get();
+    const own = (CORNER_IDS as readonly string[]).includes(axle) ? s.tireFileCorners[axle as CornerId] : undefined;
+    if (own && own !== 'simple') { set({ tireFileCorners: { ...s.tireFileCorners, [axle]: { ...own, p: { ...own.p, [key]: value } } } }); return; }
     if (axle === 'rear' && s.tireFileRear && s.tireFileRear !== 'simple') { set({ tireFileRear: { ...s.tireFileRear, p: { ...s.tireFileRear.p, [key]: value } } }); return; }
     if (s.tireFile) set({ tireFile: { ...s.tireFile, p: { ...s.tireFile.p, [key]: value } } });
   },
@@ -1923,7 +2004,7 @@ export const useApp = create<AppState>((set, get) => ({
     const merged = mergedCorners(s);
     const activeRoot = rootOf(s.activeCorner, s.links);
     const corners = { ...s.corners };
-    let spring = s.spring, damper = s.damper;
+    let spring = s.spring, damper = s.damper, damperMode = s.damperMode;
     const shared = { front: { ...s.shared.front }, rear: { ...s.shared.rear } };
     for (const u of updates) {
       if (u.section === 'shared' && u.axle) {
@@ -1932,18 +2013,22 @@ export const useApp = create<AppState>((set, get) => ({
         continue;
       }
       if (!u.root) continue;
-      const v = Number(u.value.toFixed(1));
+      // R5d: a knee is a shaft speed (m/s, 3 decimals); a two-stage value makes a linear damper two-stage.
+      const knee = u.key === 'bumpKnee' || u.key === 'reboundKnee';
+      const v = Number(u.value.toFixed(knee ? 3 : 1));
+      const f = u.section === 'spring' ? field(v, 'rate') : field(v, knee ? 'ratio' : 'damping');
+      const twoStage = u.section === 'damper' && (DAMPER_TWO_STAGE_KEYS as readonly string[]).includes(u.key);
       if (u.root === activeRoot) {
-        if (u.section === 'spring') spring = { ...spring, [u.key]: field(v, 'rate') };
-        else damper = { ...damper, [u.key]: field(v, 'damping') };
+        if (u.section === 'spring') spring = { ...spring, [u.key]: f };
+        else { damper = { ...damper, [u.key]: f }; if (twoStage && damperMode === 'linear') damperMode = 'twoStage'; }
       } else {
         const d = corners[u.root] ?? merged[u.root];
         corners[u.root] = u.section === 'spring'
-          ? { ...d, spring: { ...d.spring, [u.key]: field(v, 'rate') } }
-          : { ...d, damper: { ...d.damper, [u.key]: field(v, 'damping') } };
+          ? { ...d, spring: { ...d.spring, [u.key]: f } }
+          : { ...d, damper: { ...d.damper, [u.key]: f }, ...(twoStage && d.damperMode === 'linear' ? { damperMode: 'twoStage' as const } : {}) };
       }
     }
-    set({ corners, spring, damper, shared, presetId: 'custom' });
+    set({ corners, spring, damper, damperMode, shared, presetId: 'custom' });
   },
   applyVehicleOptimized: (updates) => set(vehicleOptimizedPatch(get(), updates)),
   undoVehicleOptimized: () => {
@@ -1953,13 +2038,13 @@ export const useApp = create<AppState>((set, get) => ({
     const merged = mergedCorners(s);
     const activeRoot = rootOf(s.activeCorner, s.links);
     const corners = { ...s.corners };
-    let working = s.geom, tire = s.tire;
+    let working = s.geom, tire = s.tire, spring = s.spring;
     for (const root of Object.keys(snap.geoms) as CornerId[]) {
-      const t = snap.tires[root];
-      if (root === activeRoot) { working = snap.geoms[root]!; if (t) tire = t; }
-      else corners[root] = { ...merged[root], geom: snap.geoms[root]!, ...(t ? { tire: t } : {}) };
+      const t = snap.tires[root], sp = snap.springs?.[root];
+      if (root === activeRoot) { working = snap.geoms[root]!; if (t) tire = t; if (sp) spring = sp; }
+      else corners[root] = { ...merged[root], geom: snap.geoms[root]!, ...(t ? { tire: t } : {}), ...(sp ? { spring: sp } : {}) };
     }
-    set({ corners, geom: working, tire, rideHeight: snap.rideHeight, ...(snap.vehicle ? { vehicle: snap.vehicle } : {}), presetId: 'custom', vehOptUndo: null });
+    set({ corners, geom: working, tire, spring, ...(snap.shared ? { shared: snap.shared } : {}), rideHeight: snap.rideHeight, ...(snap.vehicle ? { vehicle: snap.vehicle } : {}), presetId: 'custom', vehOptUndo: null });
   },
   setCornerSetting: (id, key, value) => {
     const s = get();

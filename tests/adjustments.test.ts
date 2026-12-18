@@ -3,6 +3,7 @@ import { problemAt, vehicleVariableValue, designRideHeight, optimizeVehicle, typ
 import { useApp, defaultDesign, mergedCorners, type AppState } from '../src/app/store';
 import { buildVehicleProblem, vehScalarKey, parseVehScalarKey, vehUpdateOf } from '../src/app/optimizer';
 import { adjustmentRanges } from '../src/app/testOptimize';
+import { newRow, type ListKind } from '../src/app/goalList';
 
 // Round 5: the vehicle (and Tests) optimizer's other variables — static camber, toe, tire pressure, ride height.
 const problemWith = (ranges: Record<string, { lo: number; hi: number }>, goals: Partial<Record<string, { on: boolean; target?: number; weight?: number }>> = {}) => {
@@ -13,7 +14,7 @@ const problemWith = (ranges: Record<string, { lo: number; hi: number }>, goals: 
     vehicleOptimizer: {
       ...d.vehicleOptimizer,
       ranges: Object.fromEntries(Object.entries(ranges).map(([k, r]) => [k, { lo: f(r.lo), hi: f(r.hi) }])),
-      goals: Object.fromEntries(Object.entries(d.vehicleOptimizer.goals).map(([k, g]) => [k, goals[k] ? { ...g, on: goals[k]!.on, ...(goals[k]!.target !== undefined ? { target: f(goals[k]!.target!) } : {}), ...(goals[k]!.weight !== undefined ? { weight: f(goals[k]!.weight!) } : {}) } : { ...g, on: false }])),
+      goals: Object.entries(goals).map(([k, g]) => ({ ...newRow(k as ListKind, undefined, g!.on), ...(g!.target !== undefined ? { target: f(g!.target) } : {}), ...(g!.weight !== undefined ? { weight: f(g!.weight) } : {}) })),
     },
   };
   return buildVehicleProblem(s as unknown as AppState).problem;
@@ -75,7 +76,7 @@ describe('the optimizer\'s other variables', () => {
   it('freeing them: default ranges, locked ones left out', () => {
     const d = defaultDesign();
     const r = adjustmentRanges(d as unknown as AppState);
-    expect(Object.keys(r).sort()).toEqual(['FL.scalar.rideHeight', 'FL.scalar.staticCamber', 'FL.scalar.staticToe', 'FL.scalar.tirePressure', 'RL.scalar.rideHeight'].sort());
+    expect(Object.keys(r).sort()).toEqual(['FL.scalar.rideHeight', 'FL.scalar.springRate', 'FL.scalar.staticCamber', 'FL.scalar.staticToe', 'FL.scalar.tirePressure', 'RL.scalar.rideHeight'].sort());
     expect(r['FL.scalar.staticCamber']!.hi.value - r['FL.scalar.staticCamber']!.lo.value).toBeCloseTo(3, 9);
     const locked = adjustmentRanges({ ...d, locks: { 'FL.tire.pressure': true } } as unknown as AppState);
     expect(locked['FL.scalar.tirePressure']).toBeUndefined();

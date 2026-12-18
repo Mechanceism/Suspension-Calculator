@@ -14,6 +14,7 @@
 import { type Vec3, vec3, add, sub, scale, cross, normalize, length, distance as dist, Y_AXIS } from '../math/vec3';
 import type { Mat3 } from '../math/mat3';
 import { ConstraintSystem, PoseContext, type Poses, type SolveResult, type PointRef, fixedDistance, coordinate, revolute } from '../solver/system';
+import { complianceOf, DEFAULT_BUSHING, type Bushing, type BushingStiffness, type ComplianceResult } from './compliance';
 
 /** Rigid-tire contact point: lowest point of the wheel's circle (kept here to avoid an import cycle). */
 function contactPoint(center: Vec3, spinAxisUnit: Vec3, radius: number): Vec3 {
@@ -116,22 +117,42 @@ export class SolidAxle {
 
   design(): AxleState { return this.solve({}); }
 
-  solve(inputs: AxleInputs, initial?: Poses): AxleState {
+  /**
+   * Round 17, R9: compliance steer and camber of the left wheel (deg per kN of side force pushing it inboard, and of
+   * braking) at a solved position, each link held by its rubber end bushings (half the radial rate along it, the two
+   * ends in series), the wheels held at their travels and the steering held; null when the links don't locate the axle.
+   */
+  compliance(inputs: AxleInputs, stiff: BushingStiffness = DEFAULT_BUSHING): { lateral: ComplianceResult; braking: ComplianceResult } | null {
+    const st = this.solve(inputs);
+    if (st.solve.status !== 'converged') return null;
+    const bushings: Bushing[] = [];
+    const { sys } = this.build(inputs, bushings);
+    const target = this.geometry.steering ? 'knL' : 'axle';
+    const r = complianceOf(sys, bushings, st.poses, stiff, st.left.contact, st.left.spinAxis, [vec3(-1000, 0, 0), vec3(0, 0, -1000)], target);
+    return r ? { lateral: r[0]!, braking: r[1]! } : null;
+  }
+
+  /** The axle's joints (links as rods; with `bushings`, the links' rubber ends instead). */
+  private build(inputs: AxleInputs, bushings?: Bushing[]) {
     const qL = inputs.left ?? 0, qR = inputs.right ?? 0, rack = inputs.rack ?? 0;
     const g = this.geometry;
     const sys = new ConstraintSystem();
     sys.addBody('chassis', vec3(0, 0, 0), { fixed: true });
     const origin = mid(g.wheel.center, this.rightCenter);
     sys.addBody('axle', origin, { size: Math.max(Math.abs(g.wheel.center.x), 1) });
+    const link = (name: string, chassis: Vec3, body: string, at: Vec3, ref: PointRef) => {
+      if (bushings) bushings.push({ name, body, p1: at, along: sub(at, chassis) });
+      else sys.add(fixedDistance(name, sys.attach('chassis', chassis), ref, dist(chassis, at)));
+    };
     const refs = g.links.map((l) => ({ l, a: sys.attach('axle', l.axle) as PointRef }));
-    for (const { l, a } of refs) sys.add(fixedDistance(`${l.name} link`, sys.attach('chassis', l.chassis), a, dist(l.chassis, l.axle)));
+    for (const { l, a } of refs) link(`${l.name} link`, l.chassis, 'axle', l.axle, a);
     // Watt's linkage: the bar on its pivot (turning about the car's length), a link from each end.
     const w = g.watts;
     if (w) {
       sys.addBody('watts', w.pivot, { size: Math.max(dist(w.top.bar, w.bottom.bar) / 2, 1) });
       sys.add(revolute(sys, "Watt's pivot", 'axle', 'watts', w.pivot, add(w.pivot, vec3(0, 0, 100))));
-      sys.add(fixedDistance("Watt's top link", sys.attach('chassis', w.top.chassis), sys.attach('watts', w.top.bar), dist(w.top.chassis, w.top.bar)));
-      sys.add(fixedDistance("Watt's bottom link", sys.attach('chassis', w.bottom.chassis), sys.attach('watts', w.bottom.bar), dist(w.bottom.chassis, w.bottom.bar)));
+      link("Watt's top link", w.top.chassis, 'watts', w.top.bar, sys.attach('watts', w.top.bar));
+      link("Watt's bottom link", w.bottom.chassis, 'watts', w.bottom.bar, sys.attach('watts', w.bottom.bar));
     }
     // Steered axle: knuckles on the kingpins, the cross tie rod and the drag link (moved by the rack).
     const st = g.steering;
@@ -149,6 +170,12 @@ export class SolidAxle {
     const wl = sys.attach(wheelBody.left, g.wheel.center), wr = sys.attach(wheelBody.right, this.rightCenter);
     sys.add(coordinate('left travel', wl, Y_AXIS, g.wheel.center.y + qL));
     sys.add(coordinate('right travel', wr, Y_AXIS, this.rightCenter.y + qR));
+    return { sys, refs, w, st, wheelBody, dragAt, wl, wr, qL, qR, rack };
+  }
+
+  solve(inputs: AxleInputs, initial?: Poses): AxleState {
+    const g = this.geometry;
+    const { sys, refs, w, st, wheelBody, dragAt, wl, wr, qL, qR, rack } = this.build(inputs);
     const sp = this.springMounts();
     const spL = sp ? sys.attach('axle', sp.left.axle) : null, spR = sp ? sys.attach('axle', sp.right.axle) : null;
     const result = sys.solve({ ...sys.designPoses(), ...(initial ?? {}), chassis: sys.designPoses().chassis! });

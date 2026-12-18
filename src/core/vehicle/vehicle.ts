@@ -152,19 +152,82 @@ export type AntiRollBar =
   | { kind: 'wheelRate'; rate: number }
   /**
    * Torsion bar with drop links to a point on each arm (the corner tables track that point).
-   * barRate in N·mm per radian of twist; lever = bar arm length (mm).
+   * barRate in N·mm per radian of twist; lever = bar arm length (mm). `ends` (round 17, R11a): the bar's geometry, its
+   * ends held on the chassis — the bar turns about the car's lateral axis through `pivot` (where the bar runs through
+   * its bushing on the chassis) and its arm ends at `tip`, the drop link from there to the mount on the suspension (each
+   * in the corner's frame, mirrored on the right): the twist from how far each arm turns as its drop link (of fixed
+   * length) follows the mount, exactly, in place of the mount's rise ÷ the lever (which assumes a vertical drop link and a
+   * level arm).
    */
-  | { kind: 'torsionBar'; barRate: number; lever: number };
+  | { kind: 'torsionBar'; barRate: number; lever: number; ends?: BarEnds };
 
-/** Heave (third) spring shared by the two corners of an axle: rate at the wheel, N/mm, on the average travel. */
-export type HeaveSpring = { kind: 'none' } | { kind: 'wheelRate'; rate: number };
+/** Round 17, R11a: a torsion bar's geometry (corner frame, mm): the bar's axis point on the chassis and its arm's tip. */
+export interface BarEnds { pivot: Vec3; tip: Vec3 }
+
+/**
+ * Round 17, R11a: how far a bar's arm has turned (rad, + = its tip up for an arm reaching forward) to keep its drop link's
+ * length L to the mount M (corner frame), and its derivative by M. The arm turns about the lateral (x) axis through the
+ * pivot; Newton's method from the design angle 0 (the drop link's length is the design's, so 0 solves the design mount).
+ */
+export function barArmAngle(e: BarEnds, M0: Vec3, M: Vec3): { angle: number; dM: Vec3 } | null {
+  const ry = e.tip.y - e.pivot.y, rz = e.tip.z - e.pivot.z, rx = e.tip.x - e.pivot.x;
+  const L2 = (e.tip.x - M0.x) ** 2 + (e.tip.y - M0.y) ** 2 + (e.tip.z - M0.z) ** 2;
+  let th = 0;
+  for (let i = 0; i < 30; i++) {
+    const c = Math.cos(th), s = Math.sin(th);
+    const d = vec3(e.pivot.x + rx - M.x, e.pivot.y + ry * c - rz * s - M.y, e.pivot.z + ry * s + rz * c - M.z);
+    const g = d.x * d.x + d.y * d.y + d.z * d.z - L2;
+    const gth = 2 * (d.y * (-ry * s - rz * c) + d.z * (ry * c - rz * s));
+    if (!(Math.abs(gth) > 1e-9)) return null;
+    const step = g / gth;
+    th -= Math.max(-0.3, Math.min(0.3, step));
+    if (Math.abs(step) < 1e-12) {
+      // g(θ, M) = 0: dθ/dM = −g_M / g_θ, g_M = −2 d.
+      return { angle: th, dM: vec3((2 * d.x) / gth, (2 * d.y) / gth, (2 * d.z) / gth) };
+    }
+  }
+  return null;
+}
+const dotV = (a: Vec3, b: Vec3) => a.x * b.x + a.y * b.y + a.z * b.z;
+
+/**
+ * Heave (third) spring shared by the two corners of an axle: rate at the wheel, N/mm, on the average travel. Round 17,
+ * R11b, a **monoshock**: one spring and damper for both wheels (on a rocker both pushrods work, turning freely in roll:
+ * no roll stiffness of its own), so the corners' own springs and dampers aren't used (their bump stops are). Its rate at
+ * the wheel on the average travel, its force at each wheel at travel 0 (`preload`, N; the car's assembly fits it to
+ * the ride height with auto preload) and its damping at the wheel on the average travel's speed.
+ */
+export type HeaveSpring = { kind: 'none' } | { kind: 'wheelRate'; rate: number }
+  | { kind: 'monoshock'; rate: number; preload?: number; damper?: DamperSpec };
 
 export interface AxleShared {
   antiRollBar: AntiRollBar;
   heaveSpring: HeaveSpring;
 }
 
+/**
+ * Round 17, R11c: a link between two corners on different axles (front and rear on one side, or diagonally across):
+ * a spring at the wheel, N/mm, on their travels' `sum` (both up works it: a 2CV's front-to-rear interconnect, stiff in
+ * heave and free in pitch) or `difference` (one up and the other down works it: an anti-roll bar's way, here between
+ * axles), with a damper on the same motion over time (N·s/m at the wheel). Along one side a sum works heave and roll, a
+ * difference pitch and warp; diagonally a sum heave and warp, a difference pitch and roll.
+ */
+export interface CornerLink { a: CornerId; b: CornerId; mode: 'sum' | 'difference'; rate: number; damper?: DamperSpec }
+
+/** Round 17, R11c: the links' generalized force on a corner's travel at q (mm), the other corners' travels from `travelOf` (N, as the shared parts'). */
+export function linkForce(links: readonly CornerLink[] | undefined, id: CornerId, q: number, travelOf: (id: CornerId) => number): number {
+  let f = 0;
+  if (links) for (const l of links) {
+    if (l.a !== id && l.b !== id) continue;
+    const qo = travelOf(l.a === id ? l.b : l.a);
+    f -= l.mode === 'sum' ? (l.rate * (q + qo)) / 2 : l.rate * (q - qo);
+  }
+  return f;
+}
+
 export interface VehicleInput {
+  /** Round 17, R11c: links between corners on different axles. */
+  links?: CornerLink[];
   corners: VehicleCorner[];
   /** Total vehicle mass including unsprung masses, kg. */
   totalMass: number;
@@ -403,7 +466,18 @@ export function sharedForce(c: VehicleCorner, partnerC: VehicleCorner | undefine
   let f = 0;
   const arb = axle.antiRollBar;
   if (arb.kind === 'wheelRate') f -= arb.rate * (q - qOther);
-  else if (arb.kind === 'torsionBar' && partnerC && arb.lever > 0 && c.axle && partnerC.axle && c.axle.table === partnerC.axle.table) {
+  else if (arb.kind === 'torsionBar' && arb.ends && partnerC && c.axle && partnerC.axle && c.axle.table === partnerC.axle.table) {
+    // Round 17, R11a: the bar's own geometry on one axle: θ of each arm from its mount's place (both travels move both).
+    const t = c.axle.table, me = c.axle.side, it = partnerC.axle.side;
+    const a = t.at(me, q, qOther), b = t.at(it, qOther, q);
+    const A = barArmAngle(arb.ends, t.at(me, 0, 0).ex, a.ex), B = barArmAngle(arb.ends, t.at(it, 0, 0).ex, b.ex);
+    if (A && B) f -= arb.barRate * (A.angle - B.angle) * (dotV(A.dM, a.dex) - dotV(B.dM, b.dexX));
+  } else if (arb.kind === 'torsionBar' && arb.ends && partnerC) {
+    // Round 17, R11a: E = ½ k (θ_self − θ_other)², so the force on this travel is −k (θ_self − θ_other) dθ_self/dq.
+    const a = c.table.at(q), b = partnerC.table.at(qOther);
+    const A = barArmAngle(arb.ends, c.table.at(0).ex, a.ex), B = barArmAngle(arb.ends, partnerC.table.at(0).ex, b.ex);
+    if (A && B) f -= arb.barRate * (A.angle - B.angle) * dotV(A.dM, a.dex);
+  } else if (arb.kind === 'torsionBar' && partnerC && arb.lever > 0 && c.axle && partnerC.axle && c.axle.table === partnerC.axle.table) {
     // One axle (solid axle, twist beam): both mounts move with both travels. U = ½ k θ², θ = (Δy_self − Δy_other) / lever,
     // so the force on this travel is −k θ / lever · (∂y_self/∂q_self − ∂y_other/∂q_self).
     const t = c.axle.table, me = c.axle.side, it = partnerC.axle.side;
@@ -422,6 +496,8 @@ export function sharedForce(c: VehicleCorner, partnerC: VehicleCorner | undefine
   }
   const hs = axle.heaveSpring;
   if (hs.kind === 'wheelRate') f -= hs.rate * (q + qOther) / 2;
+  // Round 17, R11b: the monoshock carries the car (its preload) as well.
+  else if (hs.kind === 'monoshock') f -= (hs.preload ?? 0) + hs.rate * (q + qOther) / 2;
   return f;
 }
 
@@ -440,7 +516,7 @@ export interface CornerLoads {
  */
 export function cornerWork(
   c: VehicleCorner, input: VehicleInput, pose: ChassisPose, f: CornerLoads,
-  shared: { partner: VehicleCorner | undefined; axle: AxleShared }, q: number, qOther: number, tireExtra = 0,
+  shared: { partner: VehicleCorner | undefined; axle: AxleShared; link?: (q: number) => number }, q: number, qOther: number, tireExtra = 0,
 ) {
   const pl = placement(c.id, input.wheelbase);
   const P = poseFns(pose);
@@ -464,7 +540,7 @@ export function cornerWork(
     ft = patch.inContact ? Math.max(0, tireForce(c.tire.model, c.tire.profile, patch).force + tireExtra) : 0;
   }
   const fs = Number.isFinite(s.L) ? springForce(c.spring, s.L) : 0;
-  const fShared = sharedForce(c, shared.partner, shared.axle, q, qOther);
+  const fShared = sharedForce(c, shared.partner, shared.axle, q, qOther) + (shared.link ? shared.link(q) : 0);
   const work = ft * dcp.y + f.lateral * dcp.x
     // Braking force: at the patch (outboard brake) or the wheel center (inboard brake).
     + f.brake * (inboard ? dwc.z : dcp.z)
@@ -524,14 +600,15 @@ function settle1(work: (q: number) => number, lo: number, hi: number, guess?: nu
  */
 function settleAxle(
   cs: [VehicleCorner, VehicleCorner], input: VehicleInput, pose: ChassisPose, f: [CornerLoads, CornerLoads],
-  axle: AxleShared, guess: [number | undefined, number | undefined],
+  axle: AxleShared, guess: [number | undefined, number | undefined], links?: [((q: number) => number) | undefined, ((q: number) => number) | undefined],
 ): [CornerResult, CornerResult] {
   const [a, b] = cs;
+  const la = links?.[0], lb = links?.[1];
   // Both travels' generalized forces at once: each its own wheel's work, plus (solid axle) the other
   // wheel's work on it. One evaluation = two corner evaluations.
   const both = (qa: number, qb: number): [number, number] => {
-    const ra = cornerWork(a, input, pose, f[0], { partner: b, axle }, qa, qb);
-    const rb = cornerWork(b, input, pose, f[1], { partner: a, axle }, qb, qa);
+    const ra = cornerWork(a, input, pose, f[0], { partner: b, axle, link: la }, qa, qb);
+    const rb = cornerWork(b, input, pose, f[1], { partner: a, axle, link: lb }, qb, qa);
     return [ra.work + (b.axle ? rb.cross : 0), rb.work + (a.axle ? ra.cross : 0)];
   };
   const wA = (qa: number, qb: number) => both(qa, qb)[0];
@@ -587,8 +664,8 @@ function settleAxle(
   sb = pinned(qb, b, wB(qb, qa));
   if (sa !== 'ok' && sb === 'ok') ({ q: qb, status: sb } = settle1((q) => wB(q, qa), b.table.lo, b.table.hi, qb));
   else if (sb !== 'ok' && sa === 'ok') ({ q: qa, status: sa } = settle1((q) => wA(q, qb), a.table.lo, a.table.hi, qa));
-  const ra = cornerWork(a, input, pose, f[0], { partner: b, axle }, qa, qb);
-  const rb = cornerWork(b, input, pose, f[1], { partner: a, axle }, qb, qa);
+  const ra = cornerWork(a, input, pose, f[0], { partner: b, axle, link: la }, qa, qb);
+  const rb = cornerWork(b, input, pose, f[1], { partner: a, axle, link: lb }, qb, qa);
   return [cornerResult(a, input, f[0], qa, sa, ra), cornerResult(b, input, f[1], qb, sb, rb)];
 }
 
@@ -923,7 +1000,7 @@ export function vehicleAt(input: VehicleInput, pose: ChassisPose, travel: Record
     corners = {} as Record<CornerId, CornerResult>;
     for (const c of input.corners) {
       const axle = (isFront(c.id) ? input.shared?.front : input.shared?.rear) ?? NO_SHARED;
-      const w = cornerWork(c, input, pose, f[c.id], { partner: partnerOf(c.id), axle }, travel[c.id], travel[partner(c.id)]);
+      const w = cornerWork(c, input, pose, f[c.id], { partner: partnerOf(c.id), axle, ...(input.links?.length ? { link: (q: number) => linkForce(input.links, c.id, q, (o) => travel[o]) } : {}) }, travel[c.id], travel[partner(c.id)]);
       corners[c.id] = cornerResult(c, input, f[c.id], travel[c.id], status?.[c.id] ?? 'ok', w);
     }
     loads = Object.fromEntries(CORNER_IDS.map((id) => [id, corners[id]?.tireLoad ?? 0])) as Record<CornerId, number>;
@@ -1071,22 +1148,36 @@ function solveVehicleOnce(input: VehicleInput, options: VehicleSolveOptions = {}
   const evaluate = (pose: ChassisPose) => {
     const f = tireForcesFor(input, fs, loads, caps);
     const corners = {} as Record<CornerId, CornerResult>;
-    for (const [l, r] of [['FL', 'FR'], ['RL', 'RR']] as const) {
+    // Round 17, R11c: links between the axles: each axle settled with the other's travels held, front and rear in turn
+    // until they agree (block Gauss–Seidel; without links one pass, as before).
+    const links = input.links?.length ? input.links : undefined;
+    const held: Record<CornerId, number> = { FL: cornerGuess.FL ?? 0, FR: cornerGuess.FR ?? 0, RL: cornerGuess.RL ?? 0, RR: cornerGuess.RR ?? 0 };
+    const linkOf = (id: CornerId) => (links ? (q: number) => linkForce(links, id, q, (o) => held[o]) : undefined);
+    const settlePair = (l: CornerId, r: CornerId) => {
       const cl = byId[l];
       const cr = byId[r];
       const axle = axleOf(l);
       if (cl && cr && (isCoupled(axle) || cl.axle || cr.axle) && !cl.rigid && !cr.rigid) {
-        const [rl, rr] = settleAxle([cl, cr], input, pose, [f[l], f[r]], axle, [cornerGuess[l], cornerGuess[r]]);
+        const [rl, rr] = settleAxle([cl, cr], input, pose, [f[l], f[r]], axle, [links ? held[l] : cornerGuess[l], links ? held[r] : cornerGuess[r]], [linkOf(l), linkOf(r)]);
         corners[l] = rl; corners[r] = rr;
-        continue;
+        return;
       }
       for (const c of [cl, cr]) {
         if (!c) continue;
         const fc = f[c.id];
-        const work = (q: number) => cornerWork(c, input, pose, fc, { partner: undefined, axle: NO_SHARED }, q, 0).work;
-        const { q, status } = c.rigid ? { q: 0, status: 'ok' as CornerStatus } : settle1(work, c.table.lo, c.table.hi, cornerGuess[c.id]);
-        corners[c.id] = cornerResult(c, input, fc, q, status, cornerWork(c, input, pose, fc, { partner: undefined, axle: NO_SHARED }, q, 0));
+        const sh = { partner: undefined, axle: NO_SHARED, link: linkOf(c.id) };
+        const work = (q: number) => cornerWork(c, input, pose, fc, sh, q, 0).work;
+        const { q, status } = c.rigid ? { q: 0, status: 'ok' as CornerStatus } : settle1(work, c.table.lo, c.table.hi, links ? held[c.id] : cornerGuess[c.id]);
+        corners[c.id] = cornerResult(c, input, fc, q, status, cornerWork(c, input, pose, fc, sh, q, 0));
       }
+    };
+    for (let sweep = 0; sweep < (links ? 40 : 1); sweep++) {
+      const before = { ...held };
+      for (const [l, r] of [['FL', 'FR'], ['RL', 'RR']] as const) {
+        settlePair(l, r);
+        held[l] = corners[l]?.travel ?? held[l]; held[r] = corners[r]?.travel ?? held[r];
+      }
+      if (links && CORNER_IDS.every((id) => Math.abs(held[id] - before[id]) < 1e-5)) break;
     }
     return { corners, res: bodyResidual(input, sp, fs, pose, corners) };
   };

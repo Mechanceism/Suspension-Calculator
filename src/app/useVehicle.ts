@@ -20,9 +20,9 @@ import type { TireForceModel } from '../core/tire/model';
 import { CornerTable } from '../core/vehicle/cornerTable';
 import { AxleTable, AxleCornerTable } from '../core/vehicle/axleTable';
 import type { CornerTableLike } from '../core/vehicle/vehicle';
-import { brakeOnChassis } from '../core/vehicle/vehicle';
+import { brakeOnChassis, barArmAngle } from '../core/vehicle/vehicle';
 
-import { staticTravelFor } from '../core/optimize/vehicle';
+import { staticTravelFor, fitMonoshocks } from '../core/optimize/vehicle';
 import {
   CORNER_IDS, isLeft, isFront, placement, poseFns, solveVehicle, vehicleAt, designGroundY, axleRollCenter,
   type CornerId, type VehicleResult, type ChassisPose, type VehicleCorner, type AxleShared,
@@ -30,7 +30,7 @@ import {
 import type { SharedDesign } from './store';
 import { vec3, Y_AXIS, type Vec3 } from '../core/math/vec3';
 import { roadEffective } from '../core/tests/segments';
-import { tireGripFor, aeroOf } from './optimizer';
+import { tireGripFor, tireGripForCorner, aeroOf, cornerLinksOf } from './optimizer';
 
 const G = 9.80665;
 /** A "rigid" tire is modelled as a very stiff one so every corner has a defined tire force. */
@@ -48,6 +48,8 @@ export interface VehicleCornerView {
   profile: TireProfile;
   /** Anti-roll-bar drop-link mount (corner frame, moved with the arm), if a torsion bar is used. */
   dropLink: Vec3 | null;
+  /** Round 17, R11a: the torsion bar's pivot on the chassis and its arm's tip now (corner frame), with its geometry on. */
+  bar?: { pivot: Vec3; tip: Vec3 } | null;
   unsprungMass: number;
 }
 
@@ -113,7 +115,7 @@ const pickVehicleInputs = (s: DesignState) => ({
   geom: s.geom, spring: s.spring, damper: s.damper, bumpStop: s.bumpStop, damperMode: s.damperMode, damperCurve: s.damperCurve, tireModel: s.tireModel, tire: s.tire,
   volumeChange: s.volumeChange, tireSizeText: s.tireSizeText, corners: s.corners, links: s.links,
   settings: s.settings, activeCorner: s.activeCorner, vehicle: s.vehicle, autoPreload: s.autoPreload,
-  droop: s.droop, bump: s.bump, shared: s.shared,
+  droop: s.droop, bump: s.bump, shared: s.shared, cornerLinks: s.cornerLinks,
 });
 
 /** Playback's corner tables, shared by every view of the same corner design (keyed by its design, rack and range). */
@@ -142,6 +144,7 @@ export function useVehicle(enabled: boolean): VehicleModel | null {
   const vehiclePlay = useDesignApp((st) => !!(st.playingSteer || st.playingLateral || st.playingLongitudinal));
   const tireFile = useDesignApp((st) => st.tireFile);
   const tireFileRear = useDesignApp((st) => st.tireFileRear);
+  const tireFileCorners = useDesignApp((st) => st.tireFileCorners);
   const aeroSettings = useDesignApp((st) => st.aero);
   const rideSettings = useDesignApp((st) => st.rideHeight);
   const brakeSettings = useDesignApp((st) => st.brakes);
@@ -182,7 +185,7 @@ export function useVehicle(enabled: boolean): VehicleModel | null {
   // Playback: each frame's pose object is stable, so a frame shown once is shown again from here (until
   // anything else about the car changes).
   const frameCache = useMemo(() => new WeakMap<object, VehicleModel | null>(),
-    [enabled, setup, s.vehicle, s.links, s.settings, s.autoPreload, s.droop, s.bump, s.shared, gripFields, tireFile, tireFileRear, aeroSettings, brakeSettings, towSettings, speed, rideSettings]);
+    [enabled, setup, s.vehicle, s.links, s.settings, s.autoPreload, s.droop, s.bump, s.shared, s.cornerLinks, gripFields, tireFile, tireFileRear, tireFileCorners, aeroSettings, brakeSettings, towSettings, speed, rideSettings]);
   const result = useMemo<VehicleModel | null>(() => {
     if (rideView && frameCache.has(rideView)) return frameCache.get(rideView)!;
     // The motion plays step through the same positions every cycle (playLoop.ts): each step's car is kept
@@ -199,7 +202,7 @@ export function useVehicle(enabled: boolean): VehicleModel | null {
     }
     return out;
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [enabled, setup, s.vehicle, s.links, s.settings, s.autoPreload, s.droop, s.bump, s.shared, rack, lateralG, brakingG, accelG, road.gravityScale, wheelBumps, gripFields, rideView, tireFile, tireFileRear, aeroSettings, brakeSettings, towSettings, speed, frameCache, steerPlay, vehiclePlay, rideSettings]);
+  }, [enabled, setup, s.vehicle, s.links, s.settings, s.autoPreload, s.droop, s.bump, s.shared, s.cornerLinks, rack, lateralG, brakingG, accelG, road.gravityScale, wheelBumps, gripFields, rideView, tireFile, tireFileRear, tireFileCorners, aeroSettings, brakeSettings, towSettings, speed, frameCache, steerPlay, vehiclePlay, rideSettings]);
 
   function computeModel(): VehicleModel | null {
     if (!enabled || !setup) return null;
@@ -233,7 +236,7 @@ export function useVehicle(enabled: boolean): VehicleModel | null {
       const geoms = Object.fromEntries(CORNER_IDS.map((id) => [roots[id], setup.built.get(all[roots[id]])!.corner.geometry])) as Partial<Record<CornerId, DoubleWishboneGeometry>>;
       const frame = frameRail({ roots, wheelbase, frameOffset: rideSet?.offset?.value ?? 0 }, geoms);
       const low = lowestPart({ roots, wheelbase }, geoms);
-      const restTravel = (id: CornerId) => staticTravelFor(groundY, rideSet?.on ? (isFront(id) ? rideSet.front.value : rideSet.rear.value) : undefined, s.droop, s.bump, frameBottomY(frame, isFront(id) ? 'front' : 'rear')).travel;
+      const restTravel = (id: CornerId) => staticTravelFor(groundY, rideSet?.on ? (isFront(id) ? rideSet.front.value : rideSet.rear.value) + (rideSet.corners?.[id]?.value ?? 0) : undefined, s.droop, s.bump, frameBottomY(frame, isFront(id) ? 'front' : 'rear')).travel;
       for (const id of CORNER_IDS) {
         const d = all[rootOf(id, s.links)];
         const b = setup.built.get(d)!;
@@ -254,6 +257,8 @@ export function useVehicle(enabled: boolean): VehicleModel | null {
         const key = `${tableRack.toFixed(3)}|${range[0]}|${range[1]}|${dl ? `${dl.x},${dl.y},${dl.z},${dlOn}` : '-'}`;
         const mu = d.spring.unsprungMass.value;
         const rigid = b.corner.kind === 'rigid';
+        // Round 17, R11b: on a monoshock axle the corner's own spring isn't there (its bump stop is).
+        const mono = axleShared.heaveSpring === 'monoshock';
         // A solid axle: one table over both wheels' travel (cached with the design), preload from its heave ratio.
         let axleRef: { table: AxleTable; side: 'L' | 'R' } | undefined;
         let table: CornerTableLike | undefined;
@@ -277,7 +282,7 @@ export function useVehicle(enabled: boolean): VehicleModel | null {
           table = new AxleCornerTable(at, side);
           const tr = restTravel(id);
           const s0 = at.at(side, tr, tr), mr = -(s0.dL + s0.dLX);
-          if (s.autoPreload && Number.isFinite(s0.L) && mr > 1e-6) freeLength = s0.L + Math.max(0, staticLoads[id] - mu * G) / mr / d.spring.springRate.value;
+          if (s.autoPreload && !mono && Number.isFinite(s0.L) && mr > 1e-6) freeLength = s0.L + Math.max(0, staticLoads[id] - mu * G) / mr / d.spring.springRate.value;
         } else {
           const shared = quick ? `${b.key}|${key}` : null;
           let t = shared ? PLAYBACK_TABLES.get(shared) : byRack.get(key);
@@ -292,13 +297,13 @@ export function useVehicle(enabled: boolean): VehicleModel | null {
             }
           }
           table = t;
-          if (s.autoPreload && !rigid) freeLength = fitFreeLength(b.corner, d.spring.springRate.value, Math.max(0, staticLoads[id] - mu * G), restTravel(id));
+          if (s.autoPreload && !rigid && !mono) freeLength = fitFreeLength(b.corner, d.spring.springRate.value, Math.max(0, staticLoads[id] - mu * G), restTravel(id));
         }
         corners.push({
-          id, table: table!, ...(axleRef ? { axle: axleRef } : {}), unsprungMass: mu, ...(rigid ? { rigid: true } : {}), tire: { profile: b.profile, model: b.model, ...(tireFileRear && !isFront(id) ? { grip: tireGripFor({ tireGrip: gripFields, tireFile, tireFileRear }, 'rear') } : {}) }, brake: s.settings[id].brake, abs: s.settings[id].abs,
+          id, table: table!, ...(axleRef ? { axle: axleRef } : {}), unsprungMass: mu, ...(rigid ? { rigid: true } : {}), tire: { profile: b.profile, model: b.model, ...(tireFileCorners?.[id] || (tireFileRear && !isFront(id)) ? { grip: tireGripForCorner({ tireGrip: gripFields, tireFile, tireFileRear, tireFileCorners }, id) } : {}) }, brake: s.settings[id].brake, abs: s.settings[id].abs,
           drive: s.settings[id].powered ? s.settings[id].drive : 'none',
           spring: {
-            rate: d.spring.springRate.value, freeLength,
+            rate: mono ? 0 : d.spring.springRate.value, freeLength,
             ...(d.bumpStop ? { bumpStopLength: d.damper.bumpStopLength.value, bumpStopRate: d.damper.bumpStopRate.value } : {}),
           },
         });
@@ -308,16 +313,18 @@ export function useVehicle(enabled: boolean): VehicleModel | null {
         antiRollBar: a.antiRollBar === 'wheelRate' ? { kind: 'wheelRate', rate: a.arbRate.value }
           : a.antiRollBar === 'torsionBar'
             // N·m/deg → N·mm/rad
-            ? { kind: 'torsionBar', barRate: a.barRate.value * 1000 * (180 / Math.PI), lever: a.lever.value }
+            ? { kind: 'torsionBar', barRate: a.barRate.value * 1000 * (180 / Math.PI), lever: a.lever.value, ...(a.barEnds ? { ends: { pivot: vec3(a.barEnds.pivot[0].value, a.barEnds.pivot[1].value, a.barEnds.pivot[2].value), tip: vec3(a.barEnds.tip[0].value, a.barEnds.tip[1].value, a.barEnds.tip[2].value) } } : {}) }
             : { kind: 'none' },
-        heaveSpring: a.heaveSpring === 'wheelRate' ? { kind: 'wheelRate', rate: a.heaveRate.value } : { kind: 'none' },
+        heaveSpring: a.heaveSpring === 'wheelRate' ? { kind: 'wheelRate', rate: a.heaveRate.value }
+          : a.heaveSpring === 'monoshock' ? { kind: 'monoshock', rate: a.heaveRate.value, damper: { bump: a.monoBump.value, rebound: a.monoRebound.value } } : { kind: 'none' },
       });
       const brk = brakesOf({ ...s, brakes: brakeSettings } as never);
       const bias = brk && brakeSettings.useBias && Number.isFinite(brk.capacity.bias) ? brk.capacity.bias : v.brakeBias.value / 100;
       const vin = {
         corners, totalMass: v.mass.value, cg, wheelbase, groundY, lateralG, brakingG, brakeBias: bias,
         accelG, driveSplit: v.driveSplit.value / 100,
-        shared: { front: toAxle(s.shared.front), rear: toAxle(s.shared.rear) },
+        ...(s.cornerLinks?.length ? { links: cornerLinksOf(s.cornerLinks) } : {}),
+        shared: fitMonoshocks({ front: toAxle(s.shared.front), rear: toAxle(s.shared.rear) }, corners, (id) => Math.max(0, staticLoads[id] - all[rootOf(id, s.links)].spring.unsprungMass.value * G), restTravel, s.autoPreload),
         gravityScale: road.gravityScale, groundOffset: wheelBumps, tireGrip: tireGripFor({ tireGrip: gripFields, tireFile, tireFileRear }, 'front'),
         diff: { front: s.settings.FL.diff, rear: s.settings.RL.diff },
         ...(aeroOf({ aero: aeroSettings }) && speed > 0 ? { aero: { ...aeroOf({ aero: aeroSettings })!, speed } } : {}),
@@ -358,7 +365,19 @@ export function useVehicle(enabled: boolean): VehicleModel | null {
         const dropLink = axleShared.antiRollBar === 'torsionBar'
           ? b.corner.pointOn(state, axleShared.dropLinkOn ?? 'lca', vec3(axleShared.dropLink[0].value, axleShared.dropLink[1].value, axleShared.dropLink[2].value))
           : null;
-        views[c.id] = { id: c.id, root: rootOf(c.id, s.links), rack: racks[c.id], state, chars: characteristics(state), patch, axisWorld, profile: b.profile, dropLink, unsprungMass: c.unsprungMass };
+        // Round 17, R11a: the bar's arm turned as its drop link follows the mount.
+        const be = axleShared.antiRollBar === 'torsionBar' ? axleShared.barEnds : undefined;
+        let bar: { pivot: Vec3; tip: Vec3 } | null = null;
+        if (be && dropLink) {
+          const f3 = (f: [{ value: number }, { value: number }, { value: number }]) => vec3(f[0].value, f[1].value, f[2].value);
+          const ends = { pivot: f3(be.pivot), tip: f3(be.tip) };
+          const a = barArmAngle(ends, f3(axleShared.dropLink), dropLink);
+          if (a) {
+            const ry = ends.tip.y - ends.pivot.y, rz = ends.tip.z - ends.pivot.z, cth = Math.cos(a.angle), sth = Math.sin(a.angle);
+            bar = { pivot: ends.pivot, tip: vec3(ends.tip.x, ends.pivot.y + ry * cth - rz * sth, ends.pivot.z + ry * sth + rz * cth) };
+          }
+        }
+        views[c.id] = { id: c.id, root: rootOf(c.id, s.links), rack: racks[c.id], state, chars: characteristics(state), patch, axisWorld, profile: b.profile, dropLink, bar, unsprungMass: c.unsprungMass };
       }
 
       // Roll centers from the actual left/right corners (front view, world).

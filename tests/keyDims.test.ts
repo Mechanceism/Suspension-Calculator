@@ -1,5 +1,6 @@
 import { describe, expect, it, beforeEach } from 'vitest';
 import { defaultDesign, useApp, pickDesign, toGeometry, mergedCorners, type AppState, type DesignState } from '../src/app/store';
+import { withGoal } from '../src/app/goalList';
 import { buildVehicleProblem, vehUpdatesOf, vehVarLabel } from '../src/app/optimizer';
 import { dimensionMoves, frameGroups, geometryDimValue, offeredDims, type KeyDim } from '../src/core/optimize/keyDims';
 import { getPoint, withVariables, type Variable } from '../src/core/optimize/corner';
@@ -174,7 +175,7 @@ describe('key dimensions in the app', () => {
     const key = dimRangeKey('FL', 'frameLower');
     const L = dimValueNow(st(), 'FL', 'frameLower');
     useApp.setState({ vehicleOptimizer: { ...st().vehicleOptimizer, ranges: { [key]: { lo: { text: String(L - 40), value: L - 40 }, hi: { text: String(L + 40), value: L + 40 } } },
-      goals: { ...st().vehicleOptimizer.goals, inclination: { ...st().vehicleOptimizer.goals.inclination, on: true, target: { text: '-2', value: -2 } } } } });
+      goals: withGoal(st().vehicleOptimizer.goals, 'inclination', { on: true, target: { text: '-2', value: -2 } }) } });
     const b = buildVehicleProblem(st());
     expect(b.blockers).toEqual([]);
     expect(b.problem.variables.map((v) => v.point)).toEqual(['dim:frameLower']);

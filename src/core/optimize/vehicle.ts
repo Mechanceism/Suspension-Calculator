@@ -14,6 +14,8 @@ import type { AeroModel } from '../vehicle/aero';
 import type { Powertrain } from '../vehicle/powertrain';
 import { DoubleWishbone, isBeam, solidAxleOf, twistBeamOf, type DoubleWishboneGeometry, type MountBody } from '../suspension/doubleWishbone';
 import type { TrailerSpec } from '../vehicle/towing';
+import { insideMargin } from '../vehicle/rollover';
+import { dropEnergy, type DropEnergy } from '../vehicle/dropEnergy';
 import { characteristics, deg, type Characteristics } from '../suspension/characteristics';
 import { fitFreeLength } from '../suspension/spring';
 import type { TireProfile } from '../tire/geometry';
@@ -30,7 +32,7 @@ import { frameRail, frameBottomY, type FrameRail } from '../vehicle/frame';
 import { keyDimOf, framePointsOf } from './keyDims';
 import {
   CORNER_IDS, isFront, isLeft, placement, poseFns, solveVehicle, staticCornerLoads, designGroundY, brakeOnChassis,
-  type AxleShared, type BrakeMount, type CornerId, type DriveMount, type VehicleCorner, type VehicleResult, type ChassisPose, type DiffType, type VehicleInput, type DamperSpec,
+  type AxleShared, type CornerLink, type BrakeMount, type CornerId, type DriveMount, type VehicleCorner, type VehicleResult, type ChassisPose, type DiffType, type VehicleInput, type DamperSpec,
 } from '../vehicle/vehicle';
 import { runStepsSync, type LsqResult } from './leastSquares';
 import { multiStartSteps, latinHypercube, rng, sensitivity, type Sensitivity } from './search';
@@ -41,14 +43,14 @@ import type { BrakeSystem, BrakeDetail } from '../vehicle/brakes';
 import { shimmyReport, type ShimmySpec } from './shimmyOf';
 import {
   withVariables, variableValue, sampleCorner, cornerGoalResiduals, goalValue, holdValue, holdTarget, getPoint, goalMiss, limitMiss,
-  type Variable, type Hold, type ProgressInfo,
+  type Variable, type Hold, type ProgressInfo, type Goal, type CornerSamples,
 } from './corner';
 
 const G = 9.80665;
 
 export type VehicleGoalKind =
-  | 'grip' | 'lateralLimit' | 'contactArea' | 'inclination' | 'roll' | 'lltd' | 'rollStiffness' | 'pitch' | 'antiDive' | 'antiSquat' | 'bumpSteer' | 'testPass' | 'testReserve' | 'testTime'
-  | 'steeringEffort' | 'parkingEffort' | 'scrubLimit' | 'shimmy';
+  | 'grip' | 'lateralLimit' | 'brakingLimit' | 'contactArea' | 'inclination' | 'roll' | 'lltd' | 'rollStiffness' | 'pitch' | 'antiDive' | 'antiSquat' | 'bumpSteer' | 'testPass' | 'testReserve' | 'testTime'
+  | 'steeringEffort' | 'parkingEffort' | 'scrubLimit' | 'shimmy' | 'recentering' | 'rollover' | 'drop';
 
 export interface VehicleGoalMeta {
   short: string; label: string; unit: string; target: number; tolerance: number; hint: string; maximize?: boolean;
@@ -58,13 +60,17 @@ export interface VehicleGoalMeta {
   limit?: boolean;
   /** A floor (the target is a minimum): only a value below it counts. */
   atLeast?: boolean;
-  /** Load case the goal is evaluated in ('limit': its own steady cornering cases up to the grip limit). */
-  uses: 'all' | 'lateral' | 'braking' | 'accel' | 'geometry' | 'limit';
+  /**
+   * Load case the goal is evaluated in ('limit': its own steady cornering cases up to the grip limit; 'brakeLimit': the
+   * same while braking; 'liftOff': its own up to where the inside wheels lift).
+   */
+  uses: 'all' | 'lateral' | 'braking' | 'accel' | 'geometry' | 'limit' | 'brakeLimit' | 'liftOff' | 'drop';
 }
 
 export const VEHICLE_GOAL_META: Record<VehicleGoalKind, VehicleGoalMeta> = {
   grip: { short: 'Total grip', label: 'Total grip (largest)', unit: 'g', target: 0, tolerance: 0.01, maximize: true, uses: 'all', hint: 'Sum of the four tires\' peak force in the direction each must push ÷ vehicle weight, averaged over the load cases. Uses the tire grip model (Magic Formula): load sensitivity rewards even loads, and a wheel leaning into the turn gains camber thrust.' },
   lateralLimit: { short: 'Cornering limit', label: 'Cornering limit (largest)', unit: 'g', target: 0, tolerance: 0.01, maximize: true, uses: 'limit', hint: 'The steady lateral g at which the first axle runs out of grip (front first = the car pushes wide, rear first = it spins), found by solving the whole car at rising g. Load transfer, camber, roll and the tires\' load sensitivity all count. Independent of the load cases above.' },
+  brakingLimit: { short: 'Limit braking', label: 'Cornering limit while braking (largest)', unit: 'g', target: 0, tolerance: 0.01, maximize: true, uses: 'brakeLimit', hint: 'The steady lateral g at which the first axle runs out of grip while the car brakes at the braking g of *Braking in a turn* (0.5 g when that is 0): the edge of the g-g diagram on the way into a turn (trail braking). The brake balance decides which axle goes first. Independent of the load cases above.' },
   contactArea: { short: 'Total area', label: 'Total contact area (largest)', unit: 'cm²', target: 0, tolerance: 0.01, maximize: true, uses: 'all', hint: 'Sum of the four patch areas, averaged over the load cases. With the air-spring tire model the area is set mostly by load ÷ pressure; the stiffness model responds to inclination much more.' },
   inclination: { short: 'Outside incl.', label: 'Outside-tire inclination (cornering)', unit: '°', target: -1, tolerance: 0.05, uses: 'lateral', hint: 'Inclination to the ground of the two outside (loaded) tires in the cornering case. + = top outboard.' },
   roll: { short: 'Roll gradient', label: 'Roll gradient (cornering)', unit: '°/g', target: 1, tolerance: 0.02, uses: 'lateral', hint: 'Body roll per g of lateral acceleration.' },
@@ -80,12 +86,28 @@ export const VEHICLE_GOAL_META: Record<VehicleGoalKind, VehicleGoalMeta> = {
   parkingEffort: { short: 'Parking effort', label: 'Steering effort when parking (steered designs)', unit: 'N·m', target: 20, tolerance: 0.5, limit: true, uses: 'geometry', hint: 'Steering-wheel torque to turn both front wheels at standstill (patch twisted about the steering axis’s ground point). Grows with the scrub radius. Only above the limit counts.' },
   scrubLimit: { short: 'Scrub limit', label: 'Scrub radius limit (steered designs)', unit: 'mm', target: 50, tolerance: 1, limit: true, uses: 'geometry', hint: 'Keeps each steered design’s scrub radius (+ or −) under this size: a large one lets braking and bump forces kick the steering. Only above the limit counts.' },
   shimmy: { short: 'Shimmy margin', label: 'Shimmy margin with worn parts (least damping ratio)', unit: '', target: 0.05, tolerance: 0.005, atLeast: true, uses: 'geometry', hint: 'The least damping of the front wheels’ oscillation about their steering axes (4–25 Hz) at any speed up to the shimmy check’s fastest, with worn parts (free play, softer steering, a weaker damper). Below 0 the wheels shimmy (death wobble on a solid axle). Only a value below the target counts. Inputs: Vehicle → Inputs → Shimmy.' },
+  recentering: { short: 'Recentering', label: 'Recentering at speed, at least (steered designs)', unit: 'N·m', target: 1, tolerance: 0.05, atLeast: true, uses: 'geometry', hint: 'The torque at the steering wheel that turns both front wheels back to center at speed: the side force at the Effort check g (Steering panel) on the mechanical trail alone — caster makes it; the tire’s pneumatic trail adds to it. Slow, the weight lift must turn them back too (steered a quarter turn of the steering wheel, the front of the car rises — KPI, with caster and scrub — and its weight pushes the wheels back): it only has to be more than 0, being small on a light car (with the check g at 0 the target is for it). Only a value below the target counts. A caster of 0 with no trail is fine in theory but leaves the steering with no return at speed. Reported: the weakest steered design.' },
+  rollover: { short: 'Rollover', label: 'Rollover: lift-off g, at least', unit: 'g', target: 1.2, tolerance: 0.01, atLeast: true, uses: 'liftOff', hint: 'The steady lateral g at which the inside wheels lift (the whole car solved: body roll, tire squash and the CG moving out; tires assumed to hold, so it is the margin against tipping, as in Vehicle results → Rollover). Only a value below the target counts. Several solves an evaluation.' },
+  drop: { short: 'Drop', label: 'Survives a drop of, at least', unit: 'm', target: 0.5, tolerance: 0.01, atLeast: true, uses: 'drop', hint: 'The flat drop (level, from a standstill) the car takes before its suspension runs out of travel: the energy the springs, bump stops and tires store from ride height to full bump against the car\'s weight falling the drop plus how far the body sinks (the dampers\' share left out: on the safe side). Ride height, the motion ratios and the bump travel move it. After a run the real drop from the target is driven (parts and the driver judged as in Vehicle results → Drop height); if it fails, the target goes up 10 % and the run continues (at most twice). Only a value below the target counts.' },
   bumpSteer: { short: 'Bump steer', label: 'Bump steer (every design)', unit: '°', target: 0, tolerance: 0.01, uses: 'geometry', hint: 'Keeps every corner design free of bump steer over the travel range while the rest is optimized. Reported: worst deviation, °.' },
 };
 export const VEHICLE_GOAL_KINDS = Object.keys(VEHICLE_GOAL_META) as VehicleGoalKind[];
 
-/** A goal (N3: a range — `lo` and `hi` both given — or a limit with a lower limit `lo`; see corner.ts' Goal). */
-export interface VehicleGoal { kind: VehicleGoalKind; target: number; weight: number; lo?: number; hi?: number }
+/**
+ * A goal (N3: a range — `lo` and `hi` both given — or a limit with a lower limit `lo`; see corner.ts' Goal).
+ * Round 16, R3: `corners` — the corners it is about (absent: all four), for the goals about tires and corners
+ * (SCOPED_GOALS); a kind may be given more than once, each with its own scope and target.
+ */
+export interface VehicleGoal { kind: VehicleGoalKind; target: number; weight: number; lo?: number; hi?: number; corners?: CornerId[] }
+/** R3: the whole-car goals about tires and corners, which take a scope (the rest are the car's own). */
+export const SCOPED_GOALS: readonly VehicleGoalKind[] = ['grip', 'contactArea', 'inclination', 'bumpSteer', 'steeringEffort', 'parkingEffort', 'scrubLimit', 'recentering'];
+/**
+ * R3: a Corner goal (kinematic: camber gain, roll center, KPI, caster…) kept by the whole-car optimizer for one
+ * design (its root corner), its value from that design's own travel sweep as the Corner optimizer works it out.
+ */
+export interface DesignGoal { root: CornerId; goal: Goal }
+/** R3: the corners a scoped goal looks at (all four when it has none). */
+const scopeOf = (corners?: CornerId[]): readonly CornerId[] => (corners?.length ? corners : CORNER_IDS);
 /** N3: the goals that can be a range instead of a target. */
 export const VEHICLE_RANGE_GOALS: readonly VehicleGoalKind[] = ['inclination', 'roll', 'lltd', 'rollStiffness', 'pitch', 'antiDive', 'antiSquat'];
 export type VehicleVariable = Variable & { root: CornerId };
@@ -157,6 +179,8 @@ export interface VehicleProblem {
   diff?: { front?: DiffType; rear?: DiffType };
   /** Brake-based traction control on open differentials (round 5; off by default). */
   brakeTC?: boolean;
+  /** R3: Corner goals kept for each design (absent: none). */
+  designGoals?: DesignGoal[];
   /** Test states: when given, they replace the fixed load cases. */
   states?: RoadState[];
   /** Steered corners and the rack (tests: the rack travel a turn needs). */
@@ -172,7 +196,7 @@ export interface VehicleProblem {
    * ground at the front / rear axle at rest (frame.ts: the axle's lowest frame mount less `frameOffset`). The
    * spring preload is fitted so the car rests there (the suspension at some travel). Omit = at the design position.
    */
-  rideHeight?: { front?: number; rear?: number };
+  rideHeight?: { front?: number; rear?: number; corners?: Partial<Record<CornerId, number>> };
   /** Round 9, K1: how far the frame reaches below its lowest mount, mm (0 = the mounts are its bottom). */
   frameOffset?: number;
   mass: number;
@@ -186,7 +210,13 @@ export interface VehicleProblem {
   driveSplit: number;
   autoPreload: boolean;
   shared: { front: AxleShared; rear: AxleShared };
+  /** Round 17, R11c: links between corners on different axles. */
+  links?: CornerLink[];
   dropLinks: { front: Vec3 | null; rear: Vec3 | null };
+  /** R5b: the braking g of the *Cornering limit while braking* goal (omit: LIMIT_BRAKING_G). */
+  limitBrakingG?: number;
+  /** R4: the Survives-a-drop goal's calibration (× the stored energy: dropEnergy.ts), set before a run from the starting design's real drop. Omit = 1. */
+  dropCalibration?: number;
   /** What each axle's drop links are fixed to (default the lower arm). */
   dropLinkOn?: { front?: MountBody; rear?: MountBody };
   droop: number;
@@ -196,6 +226,8 @@ export interface VehicleProblem {
     lateralG: number; brakingG: number; accelG: number;
     /** Braking in a turn: both at once (off when either is 0). */
     combined?: { lateralG: number; brakingG: number };
+    /** R5b: the power-on exit: cornering and accelerating at once (off when either is 0). */
+    exit?: { lateralG: number; accelG: number };
     /** Weight of each fixed case in the averaged goals (grip, contact area, test reserve) and in Test passes (default 1). */
     weights?: Partial<Record<FixedCaseKind, number>>;
   };
@@ -215,6 +247,8 @@ export interface VehicleProblem {
   tireGrip?: TireGrip;
   /** The rear tires' grip model when they differ from the front (default: the same). */
   tireGripRear?: TireGrip;
+  /** Round 16, R6: a corner's own grip model (default: its axle's). */
+  tireGripCorners?: Partial<Record<CornerId, TireGrip>>;
   /** Brake hydraulics: the most braking force per axle (N, at the tires) at the most pedal force (N). */
   brakeLimit?: { front: number; rear: number; maxPedal: number };
   /** Brake fade (with brakeLimit): the rotors heat through a test and the pads lose grip when hot. */
@@ -242,10 +276,10 @@ export interface VehicleProblem {
   tableSamples?: number;
 }
 
-export type FixedCaseKind = 'lateral' | 'braking' | 'accel' | 'combined';
+export type FixedCaseKind = 'lateral' | 'braking' | 'accel' | 'combined' | 'exit';
 
 export interface CaseEval {
-  /** 'lateral' | 'braking' | 'accel' | 'combined' for the fixed cases, or the test state's name. */
+  /** 'lateral' | 'braking' | 'accel' | 'combined' | 'exit' for the fixed cases, or the test state's name. */
   name: string;
   kind: FixedCaseKind | 'state';
   g: number;
@@ -267,7 +301,16 @@ export interface VehicleEval {
   chars: Record<CornerId, Characteristics>;
   /** The cornering limit (only when a goal needs it). null = not found. */
   limit?: LateralLimit | null;
+  /** R5b: the cornering limit while braking (only when a goal needs it). */
+  brakeLimit?: LateralLimit | null;
+  /** R4: the lift-off g (only when a goal needs it). null = not found. */
+  liftOff?: LiftOff | null;
+  /** R4: the drop the suspension takes by energy (only when a goal needs it). null = the car at rest didn't solve. */
+  drop?: DropEnergy | null;
 }
+
+/** R5c: a torsion bar's rate variable is in N·m/° (the app's unit); the problem's bar is N·mm/rad. */
+export const BAR_UNIT = 1000 * (180 / Math.PI);
 
 /**
  * The vehicle optimizer's variables beyond the points (round 5): a design's tire set pressure, an axle's static ride
@@ -283,13 +326,23 @@ export function problemAt(p: VehicleProblem, x: number[]): VehicleProblem {
       q = { ...q, designs: { ...q.designs, [v.root]: { ...d, model: { ...d.model, conditions: { ...d.model.conditions, setPressure: val } } } } };
     } else if (v.point === 'rideHeight') {
       q = { ...q, rideHeight: { ...q.rideHeight, [isFront(v.root) ? 'front' : 'rear']: val } };
+    } else if (v.point === 'springRate' && val > 0) {
+      // R5c: the spring (its preload refitted to the ride height as any spring change, when autoPreload).
+      const d = q.designs[v.root];
+      if (d) q = { ...q, designs: { ...q.designs, [v.root]: { ...d, springRate: val } } };
+    } else if (v.point === 'barRate') {
+      // R5c: the axle's anti-roll bar (a torsion bar's in N·m/° here, N·mm/rad in the problem).
+      const axle = isFront(v.root) ? 'front' : 'rear';
+      const a = q.shared[axle].antiRollBar;
+      const bar = a.kind === 'wheelRate' ? { ...a, rate: Math.max(0, val) } : a.kind === 'torsionBar' ? { ...a, barRate: Math.max(0, val) * BAR_UNIT } : a;
+      q = { ...q, shared: { ...q.shared, [axle]: { ...q.shared[axle], antiRollBar: bar } } };
     } else if (v.point === 'dim:wheelbase' && val > 0) {
       // Round 9, K2: the CG stays at the same share of the wheelbase (the weight split doesn't change).
       q = { ...q, wheelbase: val, cg: { ...q.cg, z: p.wheelbase > 0 ? (q.cg.z * val) / p.wheelbase : q.cg.z } };
     } else if (v.point === 'dim:groundClearance' && v.ref) {
       // The lower axle's ride height, the rake kept.
       const m = Math.min(v.ref.front, v.ref.rear);
-      q = { ...q, rideHeight: { front: val + v.ref.front - m, rear: val + v.ref.rear - m } };
+      q = { ...q, rideHeight: { ...q.rideHeight, front: val + v.ref.front - m, rear: val + v.ref.rear - m } };
     }
   });
   return q;
@@ -299,6 +352,11 @@ export function problemAt(p: VehicleProblem, x: number[]): VehicleProblem {
 export function vehicleVariableValue(p: VehicleProblem, v: VehicleVariable, designRide?: { front: number; rear: number }): number {
   if (v.point === 'tirePressure') { const m = p.designs[v.root]?.model; return m && m.kind === 'gas' ? m.conditions.setPressure : NaN; }
   if (v.point === 'rideHeight') return (isFront(v.root) ? p.rideHeight?.front ?? designRide?.front : p.rideHeight?.rear ?? designRide?.rear) ?? NaN;
+  if (v.point === 'springRate') return p.designs[v.root]?.springRate ?? NaN;
+  if (v.point === 'barRate') {
+    const a = p.shared[isFront(v.root) ? 'front' : 'rear'].antiRollBar;
+    return a.kind === 'wheelRate' ? a.rate : a.kind === 'torsionBar' ? a.barRate / BAR_UNIT : NaN;
+  }
   if (v.point === 'dim:wheelbase') return p.wheelbase;
   if (v.point === 'dim:groundClearance') return v.ref ? Math.min(v.ref.front, v.ref.rear) : NaN;
   return variableValue(p.designs[v.root]!.geometry, v);
@@ -336,6 +394,8 @@ export interface AssembledVehicle {
   designState: Map<CornerId, ReturnType<DoubleWishbone['design']>>;
   /** Round 9, K1: the frame's bottom rail (vehicle frame, design position); null when no frame mount is known. */
   frame: FrameRail | null;
+  /** Round 17, R11b: the axles' shared parts as assembled (a monoshock's preload fitted); absent: the problem's. */
+  shared?: VehicleProblem['shared'];
 }
 
 /** A solid-axle wheel's characteristics in its corner's frame (right wheel mirrored), for the rest of the car. */
@@ -420,12 +480,17 @@ export function assembleVehicle(p: VehicleProblem, geometries: Partial<Record<Co
     return { contactY: ds.points.contact.y, profile: d.profile, model: d.model, staticLoad: loads[id], tilt: ds.spinAxis.y };
   }));
   const frame = frameRail(p, geometries);
-  const restTravel = (id: CornerId) => staticTravelFor(groundY, isFront(id) ? p.rideHeight?.front : p.rideHeight?.rear, p.droop, p.bump, frameBottomY(frame, isFront(id) ? 'front' : 'rear')).travel;
+  const restTravel = (id: CornerId) => staticTravelFor(groundY, cornerRideHeight(p.rideHeight, id), p.droop, p.bump, frameBottomY(frame, isFront(id) ? 'front' : 'rear')).travel;
   const tables = new Map<string, CornerTable>();
   const corners: VehicleCorner[] = [];
+  // A corner's own grip model, else the rear's when it differs (else the problem's, through `tireGrip`).
+  const gripOf = (id: CornerId) => { const g = p.tireGripCorners?.[id] ?? (!isFront(id) ? p.tireGripRear : undefined); return g ? { grip: g } : {}; };
+  // Round 17, R11b: on a monoshock axle the corners' own springs and dampers aren't there (their bump stops are).
+  const mono = (id: CornerId) => p.shared[isFront(id) ? 'front' : 'rear'].heaveSpring.kind === 'monoshock';
   for (const id of CORNER_IDS) {
     const root = p.roots[id];
-    const d = p.designs[root]!;
+    const d0 = p.designs[root]!;
+    const d = mono(id) ? { ...d0, springRate: 0, freeLength: 0, damping: undefined } : d0;
     const ax = axles[isFront(id) ? 'front' : 'rear'];
     if (ax) {
       // A wheel of a solid axle: preload from the axle's heave motion ratio (both sides move together).
@@ -433,10 +498,10 @@ export function assembleVehicle(p: VehicleProblem, geometries: Partial<Record<Co
       const tr = restTravel(id);
       const s0 = ax.table.at(side, tr, tr);
       const mr = -(s0.dL + s0.dLX);
-      const freeLength = p.autoPreload && Number.isFinite(s0.L) && mr > 1e-6 ? s0.L + Math.max(0, loads[id] - d.unsprungMass * G) / mr / d.springRate : d.freeLength;
+      const freeLength = p.autoPreload && !mono(id) && Number.isFinite(s0.L) && mr > 1e-6 ? s0.L + Math.max(0, loads[id] - d.unsprungMass * G) / mr / d.springRate : d.freeLength;
       corners.push({
         id, table: new AxleCornerTable(ax.table, side), axle: { table: ax.table, side }, unsprungMass: d.unsprungMass,
-        tire: { profile: d.profile, model: d.model, ...(p.tireGripRear && !isFront(id) ? { grip: p.tireGripRear } : {}) },
+        tire: { profile: d.profile, model: d.model, ...gripOf(id) },
         brake: p.settings[id].brake, drive: p.settings[id].drive, abs: p.settings[id].abs ?? true,
         spring: { rate: d.springRate, freeLength, ...(d.bumpStop ? { bumpStopLength: d.bumpStop.length, bumpStopRate: d.bumpStop.rate } : {}) },
         ...(d.damping ? { damper: d.damping } : {}),
@@ -451,15 +516,52 @@ export function assembleVehicle(p: VehicleProblem, geometries: Partial<Record<Co
       try { table = new CornerTable(built.get(root)!, 0, range, n, dl ? { body: dlOn, point: dl } : undefined); } catch { return null; }
       tables.set(key, table);
     }
-    const freeLength = p.autoPreload && d.geometry.kind !== 'rigid' ? fitFreeLength(built.get(root)!, d.springRate, Math.max(0, loads[id] - d.unsprungMass * G), restTravel(id)) : d.freeLength;
+    const freeLength = p.autoPreload && !mono(id) && d.geometry.kind !== 'rigid' ? fitFreeLength(built.get(root)!, d.springRate, Math.max(0, loads[id] - d.unsprungMass * G), restTravel(id)) : d.freeLength;
     corners.push({
-      id, table, unsprungMass: d.unsprungMass, ...(d.geometry.kind === 'rigid' ? { rigid: true } : {}), tire: { profile: d.profile, model: d.model, ...(p.tireGripRear && !isFront(id) ? { grip: p.tireGripRear } : {}) },
+      id, table, unsprungMass: d.unsprungMass, ...(d.geometry.kind === 'rigid' ? { rigid: true } : {}), tire: { profile: d.profile, model: d.model, ...gripOf(id) },
       brake: p.settings[id].brake, drive: p.settings[id].drive, abs: p.settings[id].abs ?? true,
       spring: { rate: d.springRate, freeLength, ...(d.bumpStop ? { bumpStopLength: d.bumpStop.length, bumpStopRate: d.bumpStop.rate } : {}) },
       ...(d.damping ? { damper: d.damping } : {}),
     });
   }
-  return { corners, groundY, cg: vec3(p.cg.x, groundY + p.cg.height, p.cg.z), chars, built, designState, frame };
+  // Round 17, R11b: a monoshock's preload (N at each wheel at travel 0): with auto preload (or none set) what carries the
+  // axle at its ride height — the tire's static load less the wheel's weight, through the contact's motion per mm of
+  // travel, less the shock's rate over the travel at rest (one shock: the mean of the two sides).
+  const fitted = fitMonoshocks(p.shared, corners, (id) => Math.max(0, loads[id] - p.designs[p.roots[id]]!.unsprungMass * G), restTravel, p.autoPreload);
+  const shared = fitted === p.shared ? undefined : fitted;
+  return { corners, groundY, cg: vec3(p.cg.x, groundY + p.cg.height, p.cg.z), chars, built, designState, frame, ...(shared ? { shared } : {}) };
+}
+
+/**
+ * Round 17, R11b: the axles' shared parts with each monoshock's preload (N at each wheel at travel 0) fitted to carry its
+ * axle at its ride height — with auto preload, or when none is set: the wheel's sprung load (`sprung`, N) through the
+ * contact's motion per mm of travel, less the shock's rate over the travel at rest (one shock: the mean of the two
+ * sides). The same object back when there's nothing to fit.
+ */
+export function fitMonoshocks(shared: VehicleProblem['shared'], corners: Pick<VehicleCorner, 'id' | 'table'>[], sprung: (id: CornerId) => number, restTravel: (id: CornerId) => number, autoPreload: boolean): VehicleProblem['shared'] {
+  let out = shared;
+  for (const which of ['front', 'rear'] as const) {
+    const hs = shared[which].heaveSpring;
+    if (hs.kind !== 'monoshock' || (!autoPreload && hs.preload !== undefined)) continue;
+    const ids: CornerId[] = which === 'front' ? ['FL', 'FR'] : ['RL', 'RR'];
+    const need = ids.map((id) => {
+      const c = corners.find((x) => x.id === id);
+      const tr = restTravel(id);
+      const m = c ? c.table.at(tr).dcpm.y : 1;
+      return sprung(id) * (Number.isFinite(m) && m > 0.2 ? m : 1) - hs.rate * tr;
+    });
+    out = { ...out, [which]: { ...shared[which], heaveSpring: { ...hs, preload: (need[0]! + need[1]!) / 2 } } };
+  }
+  return out;
+}
+
+/**
+ * Round 16, R6b: a corner's ride height target — its axle's, plus the corner's own offset (mm; cross weight: a corner
+ * set higher or lower than its axle makes the springs on that diagonal carry more or less). No axle value: none.
+ */
+export function cornerRideHeight(r: VehicleProblem['rideHeight'], id: CornerId): number | undefined {
+  const a = isFront(id) ? r?.front : r?.rear;
+  return a === undefined ? undefined : a + (r?.corners?.[id] ?? 0);
 }
 
 /**
@@ -499,6 +601,8 @@ export function caseList(p: VehicleProblem): CaseSpec[] {
   if (p.cases.accelG) out.push({ name: 'accel', kind: 'accel', g: p.cases.accelG, lateralG: 0, brakingG: 0, accelG: p.cases.accelG, weight: w('accel') });
   const cb = p.cases.combined;
   if (cb && cb.lateralG && cb.brakingG) out.push({ name: 'combined', kind: 'combined', g: Math.hypot(cb.lateralG, cb.brakingG), lateralG: cb.lateralG, brakingG: cb.brakingG, accelG: 0, weight: w('combined') });
+  const ex = p.cases.exit;
+  if (ex && ex.lateralG && ex.accelG) out.push({ name: 'exit', kind: 'exit', g: Math.hypot(ex.lateralG, ex.accelG), lateralG: ex.lateralG, brakingG: 0, accelG: ex.accelG, weight: w('exit') });
   return out;
 }
 
@@ -506,7 +610,8 @@ export function caseList(p: VehicleProblem): CaseSpec[] {
 export const vehicleInputOf = (p: VehicleProblem, asm: AssembledVehicle, c: Omit<CaseSpec, 'name' | 'kind' | 'g'> & { speed?: number }): VehicleInput => ({
   ...(p.aero && (c.speed ?? c.state?.speed ?? 0) > 0 ? { aero: { model: p.aero.model, rho: p.aero.rho, speed: c.speed ?? c.state?.speed ?? 0 } } : {}),
   corners: asm.corners, totalMass: p.mass, cg: asm.cg, wheelbase: p.wheelbase, groundY: asm.groundY,
-  lateralG: c.lateralG, brakingG: c.brakingG, brakeBias: p.brakeBias, accelG: c.accelG, driveSplit: p.driveSplit, shared: p.shared,
+  lateralG: c.lateralG, brakingG: c.brakingG, brakeBias: p.brakeBias, accelG: c.accelG, driveSplit: p.driveSplit, shared: asm.shared ?? p.shared,
+  ...(p.links?.length ? { links: p.links } : {}),
   gravityScale: c.gravityScale, groundOffset: c.groundOffset, tireGrip: p.tireGrip ?? DEFAULT_MF, diff: p.diff,
   ...(p.brakeLimit ? { brakeLimit: p.brakeLimit } : {}),
   ...(p.trailer ? { trailer: p.trailer } : {}),
@@ -535,20 +640,28 @@ export function solveCase(p: VehicleProblem, asm: AssembledVehicle, c: CaseSpec,
 /** Where the car runs out of cornering grip: the lateral g, the axle that goes first and the other axle's grip use then. */
 export interface LateralLimit { g: number; axle: 'front' | 'rear'; other: number; pose: ChassisPose; solves: number }
 
+/** R5b: the braking g of the cornering limit while braking, when the problem gives none. */
+export const LIMIT_BRAKING_G = 0.5;
+
 /**
- * The steady cornering limit (left turn, no braking): the lateral g at which the front or rear axle's grip use
- * reaches 1. Secant steps on the worst axle's use from a first guess of 1 g, kept inside a bracket.
+ * The steady cornering limit (left turn): the lateral g at which the front or rear axle's grip use reaches 1. Secant
+ * steps on the worst axle's use from a first guess of 1 g, kept inside a bracket. R5b: `brakingG` — the same while
+ * braking at that g (0 when the braking alone takes an axle's grip).
  */
-export function lateralLimit(p: VehicleProblem, asm: AssembledVehicle, warm?: { g: number; pose?: ChassisPose }): LateralLimit | null {
+export function lateralLimit(p: VehicleProblem, asm: AssembledVehicle, warm?: { g: number; pose?: ChassisPose }, brakingG = 0): LateralLimit | null {
   let guess = warm?.pose, solves = 0;
   const use = (g: number) => {
     solves++;
-    const e = solveCase(p, asm, { name: 'limit', kind: 'lateral', g, lateralG: g, brakingG: 0, accelG: 0 }, guess);
+    const e = solveCase(p, asm, { name: 'limit', kind: 'lateral', g, lateralG: g, brakingG, accelG: 0 }, guess);
     if (!e?.result.grip) return null;
     guess = e.result.pose;
     const a = e.result.grip.axles;
     return { u: Math.max(a.front, a.rear), a };
   };
+  if (brakingG > 0) {
+    const r = use(0.01);
+    if (r && r.u >= 1) return { g: 0, axle: r.a.front >= r.a.rear ? 'front' : 'rear', other: Math.min(r.a.front, r.a.rear), pose: guess!, solves };
+  }
   let lo = 0, hi = 5;
   let g0 = warm && warm.g > 0.05 && warm.g < hi ? warm.g : 1, r0 = use(g0);
   if (!r0) return null;
@@ -567,8 +680,71 @@ export function lateralLimit(p: VehicleProblem, asm: AssembledVehicle, warm?: { 
   return null;
 }
 
-/** The last cornering limit found per guesses object (warm start). */
+/** The last cornering limit found per guesses object (warm start); R5b: the one while braking. */
 const lastLimit = new WeakMap<object, { g: number; pose: ChassisPose }>();
+const lastBrakeLimit = new WeakMap<object, { g: number; pose: ChassisPose }>();
+
+/** R4: where the inside wheels lift: the lateral g, and the pose just below it (a warm start). */
+export interface LiftOff { g: number; pose?: ChassisPose; solves: number }
+/** Past this the car is taken as not tipping in a steady turn (the value is capped here). */
+export const LIFT_OFF_MAX = 4;
+/**
+ * R4: the steady lateral g (left turn) at which an inside tire carries no more than its own wheel and 1 % of the car's
+ * weight (`insideMargin`), the whole car solved (as rolloverStats in Vehicle results; tires assumed to hold). A bracket from the first guess (1 g, or
+ * the last one found), then regula falsi (Illinois) on the inside load share; a solve past the tipping point (no
+ * equilibrium) counts as past it. LIFT_OFF_MAX when it holds beyond that.
+ */
+export function liftOffG(p: VehicleProblem, asm: AssembledVehicle, warm?: { g: number; pose?: ChassisPose }): LiftOff | null {
+  let solves = 0;
+  let loPose = warm?.pose;
+  const at = (g: number): { f: number; pose: ChassisPose } | null => {
+    solves++;
+    const input = vehicleInputOf(p, asm, { lateralG: g, brakingG: 0, accelG: 0 });
+    const r = solveVehicle(input, { guess: loPose });
+    if (!r.converged) return null;
+    return { f: insideMargin(input, r), pose: r.pose };
+  };
+  let lo = 0, flo = 0, hi = NaN, fhi: number | null = null;
+  const rest = at(0);
+  if (!rest) return null;
+  flo = rest.f; loPose = rest.pose;
+  if (flo <= 0) return { g: 0, pose: loPose, solves };
+  // The bracket: from the first guess up (× 1.25) or down (× 0.8).
+  let g = warm && warm.g > 0.05 && warm.g < LIFT_OFF_MAX ? warm.g : 1;
+  for (let k = 0; k < 24; k++) {
+    const r = at(g);
+    if (r && r.f > 0) {
+      lo = g; flo = r.f; loPose = r.pose;
+      if (!Number.isNaN(hi)) break;
+      if (g >= LIFT_OFF_MAX) return { g: LIFT_OFF_MAX, pose: loPose, solves };
+      g = Math.min(LIFT_OFF_MAX, g * 1.25);
+    } else {
+      hi = g; fhi = r ? r.f : null;
+      if (lo > 0 || g <= 0.05) break;
+      g = Math.max(0.05, g * 0.8);
+    }
+  }
+  if (Number.isNaN(hi)) return { g: lo, pose: loPose, solves };
+  let side = 0;
+  for (let k = 0; k < 40 && hi - lo > 1e-6; k++) {
+    let t = fhi !== null && flo - fhi > 0 ? lo + ((hi - lo) * flo) / (flo - fhi) : (lo + hi) / 2;
+    if (!(t > lo + 1e-9 && t < hi - 1e-9)) t = (lo + hi) / 2;
+    const r = at(t);
+    if (r && Math.abs(r.f) < 1e-9) return { g: t, pose: r.pose, solves };
+    if (r && r.f > 0) {
+      lo = t; flo = r.f; loPose = r.pose;
+      if (side === 1 && fhi !== null) fhi /= 2;
+      side = 1;
+    } else {
+      hi = t; fhi = r ? r.f : null;
+      if (side === -1) flo /= 2;
+      side = -1;
+    }
+  }
+  return { g: fhi !== null && flo - fhi > 0 ? lo + ((hi - lo) * flo) / (flo - fhi) : (lo + hi) / 2, pose: loPose, solves };
+}
+/** The last lift-off found per guesses object (warm start). */
+const lastLiftOff = new WeakMap<object, { g: number; pose?: ChassisPose }>();
 
 /**
  * Build the corners and run every load case for the given geometries. null = can't be assembled/solved.
@@ -592,7 +768,29 @@ export function evaluateVehicle(p: VehicleProblem, geometries: Partial<Record<Co
     limit = lateralLimit(p, asm, last ?? { g: 1, pose: guesses?.lateral });
     if (guesses && limit && !frozen) lastLimit.set(guesses, { g: limit.g, pose: limit.pose });
   }
-  return { geometries, cases, chars: asm.chars, ...(limit !== undefined ? { limit } : {}) };
+  // R5b: the cornering limit while braking, likewise.
+  let brakeLimit: LateralLimit | null | undefined;
+  if (p.goals.some((g) => VEHICLE_GOAL_META[g.kind].uses === 'brakeLimit')) {
+    const last = guesses ? lastBrakeLimit.get(guesses) : undefined;
+    brakeLimit = lateralLimit(p, asm, last ?? { g: 0.8, pose: guesses?.combined ?? guesses?.lateral }, p.limitBrakingG ?? LIMIT_BRAKING_G);
+    if (guesses && brakeLimit && !frozen) lastBrakeLimit.set(guesses, { g: brakeLimit.g, pose: brakeLimit.pose });
+  }
+  // R4: the lift-off g, only when a goal asks for it.
+  let liftOff: LiftOff | null | undefined;
+  if (p.goals.some((g) => VEHICLE_GOAL_META[g.kind].uses === 'liftOff')) {
+    const last = guesses ? lastLiftOff.get(guesses) : undefined;
+    liftOff = liftOffG(p, asm, last);
+    if (guesses && liftOff && !frozen) lastLiftOff.set(guesses, { g: liftOff.g, pose: liftOff.pose });
+  }
+  // R4: the drop by energy, only when a goal asks for it (one solve at rest).
+  let drop: DropEnergy | null | undefined;
+  if (p.goals.some((g) => VEHICLE_GOAL_META[g.kind].uses === 'drop')) {
+    const input = vehicleInputOf(p, asm, { lateralG: 0, brakingG: 0, accelG: 0 });
+    const rest = solveVehicle(input, { guess: guesses?.dropRest });
+    if (guesses && rest.converged && !frozen) guesses.dropRest = rest.pose;
+    drop = dropEnergy(input, rest, p.dropCalibration ?? 1);
+  }
+  return { geometries, cases, chars: asm.chars, ...(limit !== undefined ? { limit } : {}), ...(brakeLimit !== undefined ? { brakeLimit } : {}), ...(liftOff !== undefined ? { liftOff } : {}), ...(drop !== undefined ? { drop } : {}) };
 }
 
 const mean = (v: number[]) => (v.length ? v.reduce((a, b) => a + b, 0) / v.length : NaN);
@@ -654,28 +852,41 @@ function antiOf(p: VehicleProblem, e: VehicleEval, kind: 'antiDive' | 'antiSquat
 
 const bumpOpts = (p: VehicleProblem) => ({ droop: -Math.abs(p.droop), bump: Math.abs(p.bump), samples: 9, goals: [{ kind: 'bumpSteer' as const, target: 0, weight: 1 }] });
 
-const STEER_GOALS = { steeringEffort: 'steeringEffort', parkingEffort: 'parkingEffort', scrubLimit: 'scrubLimit' } as const;
-/** Each steered design's value of a steering goal (at ride height), or null for a design that can't be solved. */
-function steeredValues(kind: keyof typeof STEER_GOALS, p: VehicleProblem, e: VehicleEval): (number | null)[] {
-  return Object.entries(p.effort ?? {}).flatMap(([root, spec]) => {
+const STEER_GOALS = { steeringEffort: 'steeringEffort', parkingEffort: 'parkingEffort', scrubLimit: 'scrubLimit', recentering: 'recentering' } as const;
+/** Each steered design's sweep for a steering goal (at ride height), or null for a design that can't be solved. */
+function steeredSamples(kind: keyof typeof STEER_GOALS, p: VehicleProblem, e: VehicleEval, roots?: Set<CornerId>): (CornerSamples | null)[] {
+  return Object.entries(p.effort ?? {}).filter(([root]) => !roots || roots.has(root as CornerId)).flatMap(([root, spec]) => {
     const g = e.geometries[root as CornerId];
     const d = p.designs[root as CornerId];
     if (!g || !spec || !d) return [];
-    const s = sampleCorner(g, { droop: 0, bump: 0, samples: 3, goals: [{ kind: STEER_GOALS[kind], target: 0, weight: 1 }], steering: { ...spec, tire: spec.tire ?? { profile: d.profile, model: d.model } } });
-    return [s ? goalValue(STEER_GOALS[kind], s) : null];
+    return [sampleCorner(g, { droop: 0, bump: 0, samples: 3, goals: [{ kind: STEER_GOALS[kind], target: 0, weight: 1 }], steering: { ...spec, tire: spec.tire ?? { profile: d.profile, model: d.model } } })];
   });
 }
+/** Each steered design's value of a steering goal (at ride height), or null for a design that can't be solved. */
+const steeredValues = (kind: keyof typeof STEER_GOALS, p: VehicleProblem, e: VehicleEval, roots?: Set<CornerId>): (number | null)[] =>
+  steeredSamples(kind, p, e, roots).map((s) => (s ? goalValue(STEER_GOALS[kind], s) : null));
 
-/** Reported value of a vehicle goal. */
-export function vehicleGoalValue(kind: VehicleGoalKind, p: VehicleProblem, e: VehicleEval): number | null {
+/**
+ * Reported value of a vehicle goal. R3: `corners`, a scoped goal's corners — the tires summed (grip, area), the
+ * outside tire of the axles they are on (inclination: the cornering case turns one way), the designs they use (bump
+ * steer, the steering goals).
+ */
+export function vehicleGoalValue(kind: VehicleGoalKind, p: VehicleProblem, e: VehicleEval, corners?: CornerId[]): number | null {
   const lat = latCase(e);
   const brk = brakeCase(e);
+  const ids = scopeOf(corners);
+  const roots = corners?.length ? new Set(ids.map((id) => p.roots[id])) : undefined;
   switch (kind) {
     // Peak force each tire can carry in the direction it must push (Magic Formula, camber thrust included).
-    case 'grip': return e.cases.length ? wmean(e, (c) => CORNER_IDS.reduce((a, id) => a + (c.result.grip?.corners[id].capacity ?? 0), 0)) / (p.mass * G) : null;
+    case 'grip': return e.cases.length ? wmean(e, (c) => ids.reduce((a, id) => a + (c.result.grip?.corners[id].capacity ?? 0), 0)) / (p.mass * G) : null;
     case 'lateralLimit': return e.limit?.g ?? null;
-    case 'contactArea': return e.cases.length ? wmean(e, (c) => CORNER_IDS.reduce((a, id) => a + c.grip[id].area, 0)) / 100 : null;
-    case 'inclination': return lat ? mean(outsideOf(lat).map((id) => deg(lat.result.corners[id].inclination))) : null;
+    case 'brakingLimit': return e.brakeLimit?.g ?? null;
+    case 'contactArea': return e.cases.length ? wmean(e, (c) => ids.reduce((a, id) => a + c.grip[id].area, 0)) / 100 : null;
+    case 'inclination': {
+      if (!lat) return null;
+      const out = outsideOf(lat).filter((id) => ids.some((x) => isFront(x) === isFront(id)));
+      return out.length ? mean(out.map((id) => deg(lat.result.corners[id].inclination))) : null;
+    }
     case 'roll': return lat ? Math.abs(deg(lat.result.pose.roll)) / Math.abs(latGOf(lat)) : null;
     case 'testPass': return e.cases.length ? 100 * Math.max(...e.cases.map((c) => c.result.grip?.maxUtilization ?? 0)) : null;
     case 'testReserve': return e.cases.length ? 100 * wmean(e, (c) => 1 - (c.result.grip?.maxUtilization ?? 1)) : null;
@@ -685,14 +896,18 @@ export function vehicleGoalValue(kind: VehicleGoalKind, p: VehicleProblem, e: Ve
     case 'pitch': return brk ? deg(brk.result.pose.pitch) : null;
     case 'antiDive': case 'antiSquat': return antiOf(p, e, kind);
     case 'shimmy': return shimmyReport(p, e.geometries, 15)?.worn.minZeta ?? null;
-    case 'steeringEffort': case 'parkingEffort': case 'scrubLimit': {
-      const v = steeredValues(kind, p, e);
+    case 'steeringEffort': case 'parkingEffort': case 'scrubLimit': case 'recentering': {
+      const v = steeredValues(kind, p, e, roots);
       if (!v.length) return null;
-      return v.some((x) => x === null) ? NaN : Math.max(...(v as number[]));
+      // The heaviest steered design (R4: recentering, the weakest).
+      return v.some((x) => x === null) ? NaN : kind === 'recentering' ? Math.min(...(v as number[])) : Math.max(...(v as number[]));
     }
+    case 'rollover': return e.liftOff ? e.liftOff.g : e.liftOff === null ? NaN : null;
+    case 'drop': return e.drop ? e.drop.height : e.drop === null ? NaN : null;
     case 'bumpSteer': {
       let worst = 0;
-      for (const g of Object.values(e.geometries)) {
+      for (const [root, g] of Object.entries(e.geometries)) {
+        if (roots && !roots.has(root as CornerId)) continue;
         const s = sampleCorner(g!, bumpOpts(p));
         if (!s) return null;
         worst = Math.max(worst, goalValue('bumpSteer', s) ?? 0);
@@ -792,6 +1007,7 @@ function boundStartValues(p: VehicleProblem, x0: number[], start: VehicleEval | 
 const BAD = 1e3;
 
 function vehicleResiduals(goal: VehicleGoal, p: VehicleProblem, e: VehicleEval, ref: number | null | undefined): number[] {
+  const c = goal.corners;
   const meta = VEHICLE_GOAL_META[goal.kind];
   if (goal.kind === 'testReserve' || goal.kind === 'testTime') {
     // Lower grip use everywhere; squares make the worst states count most. (Test time: at the planned speeds,
@@ -801,7 +1017,7 @@ function vehicleResiduals(goal: VehicleGoal, p: VehicleProblem, e: VehicleEval, 
     return e.cases.map((c) => (Math.sqrt(c.weight) * (c.result.grip?.maxUtilization ?? 1)) / 0.05);
   }
   if (meta.maximize) {
-    const v = vehicleGoalValue(goal.kind, p, e);
+    const v = vehicleGoalValue(goal.kind, p, e, c);
     return [v === null || !(v > 0) || !ref ? BAD : (ref / v) / Math.sqrt(meta.tolerance)];
   }
   if (goal.kind === 'inclination') {
@@ -817,9 +1033,14 @@ function vehicleResiduals(goal: VehicleGoal, p: VehicleProblem, e: VehicleEval, 
       return CORNER_IDS.map((id) => (Math.sqrt(c.weight) * Math.max(0, (c.result.grip?.corners[id].utilization ?? 0) - limit)) / (meta.tolerance / 100));
     });
   }
+  const scoped = c?.length ? new Set(scopeOf(c).map((id) => p.roots[id])) : undefined;
   if (meta.limit && (goal.kind === 'steeringEffort' || goal.kind === 'parkingEffort' || goal.kind === 'scrubLimit')) {
-    // Every steered design under the limit; only the excess counts.
-    return steeredValues(goal.kind, p, e).map((v) => (v === null || !Number.isFinite(v) ? BAD : limitMiss(v, goal.target, goal.lo) / meta.tolerance));
+    // Every steered design (in scope) under the limit; only the excess counts.
+    return steeredValues(goal.kind, p, e, scoped).map((v) => (v === null || !Number.isFinite(v) ? BAD : limitMiss(v, goal.target, goal.lo) / meta.tolerance));
+  }
+  if (goal.kind === 'recentering') {
+    // R4: every steered design (in scope) as the Corner optimizer judges it (at speed, and slow back to center).
+    return steeredSamples(goal.kind, p, e, scoped).flatMap((s) => (s ? cornerGoalResiduals({ kind: 'recentering', target: goal.target, weight: 1 }, s) : [BAD]));
   }
   if (meta.atLeast) {
     const v = vehicleGoalValue(goal.kind, p, e);
@@ -835,19 +1056,30 @@ function vehicleResiduals(goal: VehicleGoal, p: VehicleProblem, e: VehicleEval, 
     }
     return r;
   }
-  const v = vehicleGoalValue(goal.kind, p, e);
+  const v = vehicleGoalValue(goal.kind, p, e, c);
   // A goal whose load case is off (or that doesn't apply, e.g. anti-squat with no powered rear) adds nothing.
   if (v === null) return [];
   return [Number.isFinite(v) ? goalMiss(v, goal.target, goal.lo, goal.hi) / meta.tolerance : BAD];
 }
 
-export interface VehicleGoalReport { kind: VehicleGoalKind; target: number; before: number | null; after: number | null; lo?: number; hi?: number }
+export interface VehicleGoalReport { kind: VehicleGoalKind; target: number; before: number | null; after: number | null; lo?: number; hi?: number; corners?: CornerId[] }
+/** R3: a Corner goal kept for one design, before and after. */
+export interface DesignGoalReport { root: CornerId; kind: Goal['kind']; target: number; before: number | null; after: number | null; lo?: number; hi?: number }
 export interface VehicleReport {
   geometries: Partial<Record<CornerId, DoubleWishboneGeometry>>;
   variables: (VehicleVariable & { before: number; after: number; atLimit: boolean })[];
   goals: VehicleGoalReport[];
+  /** R3: the Corner goals kept for each design. */
+  designGoals?: DesignGoalReport[];
   /** F28: the characteristic bounds the result is at or past. */
   atBounds?: ActiveBound[];
+  /** The Shimmy margin goal's kick check sent the run on (how many times). */
+  shimmyRecheck?: number;
+  /** R4: the Survives-a-drop goal's real drop of the result from the target, and how many times a failed one raised the target and sent the run on. */
+  dropCheck?: import('../tests/drop').DropCheck;
+  dropRecheck?: number;
+  /** R4: the calibration the run used: the starting design's real drop height (m) and the factor on the energy. */
+  dropCalibration?: { k: number; real: number };
 }
 export interface VehicleOptimizeResult extends VehicleReport { lsq: LsqResult }
 
@@ -865,12 +1097,37 @@ export function reportVehicle(p: VehicleProblem, x: number[]): VehicleReport {
       return { ...v, before: x0[i]!, after: a, atLimit: onLimit && Math.abs(a - x0[i]!) > 1e-6 };
     }),
     goals: p.goals.map((g) => ({
-      kind: g.kind, target: g.target, ...(g.lo !== undefined ? { lo: g.lo } : {}), ...(g.hi !== undefined ? { hi: g.hi } : {}),
-      before: before ? vehicleGoalValue(g.kind, p, before) : null,
-      after: after ? vehicleGoalValue(g.kind, p, after) : null,
+      kind: g.kind, target: g.target, ...(g.lo !== undefined ? { lo: g.lo } : {}), ...(g.hi !== undefined ? { hi: g.hi } : {}), ...(g.corners?.length ? { corners: g.corners } : {}),
+      before: before ? vehicleGoalValue(g.kind, p, before, g.corners) : null,
+      after: after ? vehicleGoalValue(g.kind, p, after, g.corners) : null,
     })),
+    ...(p.designGoals?.length ? { designGoals: designGoalReports(p, geometriesFor(p, x0), geometries) } : {}),
     ...(p.bounds?.length && after ? { atBounds: activeBounds(problemAt(p, x), after, boundStartValues(p, x0, before)) } : {}),
   };
+}
+
+/** R3: the Corner goals of each design, grouped by design (one travel sweep a design). */
+function designGoalGroups(p: VehicleProblem): Map<CornerId, Goal[]> {
+  const out = new Map<CornerId, Goal[]>();
+  for (const { root, goal } of p.designGoals ?? []) out.set(root, [...(out.get(root) ?? []), goal]);
+  return out;
+}
+/** R3: a design's sweep for its Corner goals (the travel range, the wheelbase for Ackermann); the Optimize menu's Now too. */
+export const designSamples = (p: VehicleProblem, g: DoubleWishboneGeometry, goals: Goal[]) =>
+  sampleCorner(g, { droop: -Math.abs(p.droop), bump: Math.abs(p.bump), samples: 9, wheelbase: p.wheelbase, goals });
+function designGoalReports(p: VehicleProblem, before: Partial<Record<CornerId, DoubleWishboneGeometry>>, after: Partial<Record<CornerId, DoubleWishboneGeometry>>): DesignGoalReport[] {
+  const out: DesignGoalReport[] = [];
+  for (const [root, goals] of designGoalGroups(p)) {
+    const b = before[root] ? designSamples(p, before[root]!, goals) : null;
+    const a = after[root] ? designSamples(p, after[root]!, goals) : null;
+    for (const g of goals) {
+      out.push({
+        root, kind: g.kind, target: g.target, ...(g.lo !== undefined ? { lo: g.lo } : {}), ...(g.hi !== undefined ? { hi: g.hi } : {}),
+        before: b ? goalValue(g.kind, b, g.target) : null, after: a ? goalValue(g.kind, a, g.target) : null,
+      });
+    }
+  }
+  return out;
 }
 
 /** The vehicle optimizer's objective: residuals of the goals, holds, keep-close and packaging at x. */
@@ -884,7 +1141,9 @@ export function vehicleObjective(p: VehicleProblem) {
   const keep = Math.sqrt(p.keepClose ?? 0.01);
   const guesses: Partial<Record<string, ChassisPose>> = {};
   const start = evaluateVehicle(problemAt(p, x0), geometriesFor(p, x0), guesses);
-  const refs = new Map(goals.filter((g) => VEHICLE_GOAL_META[g.kind].maximize).map((g) => [g.kind, start ? vehicleGoalValue(g.kind, p, start) : null]));
+  // Each goal its own start value (R3: a kind may be given twice, with other corners).
+  const refs = goals.map((g) => (VEHICLE_GOAL_META[g.kind].maximize && start ? vehicleGoalValue(g.kind, p, start, g.corners) : null));
+  const designGoals = [...designGoalGroups(p)].map(([root, list]) => ({ root, list: list.filter((g) => g.weight > 0) })).filter((d) => d.list.length);
   const boundStart = boundStartValues(p, x0, start);
 
   // Every evaluation warm-starts from the start's solved poses, never from the last point evaluated (round 5):
@@ -896,9 +1155,19 @@ export function vehicleObjective(p: VehicleProblem) {
     const e = evaluateVehicle(problemAt(p, x), geoms, guesses, true);
     if (!e) return null;
     const r: number[] = [];
-    for (const goal of goals) {
+    goals.forEach((goal, i) => {
       const w = Math.sqrt(goal.weight);
-      for (const v of vehicleResiduals(goal, p, e, refs.get(goal.kind))) r.push(w * v);
+      for (const v of vehicleResiduals(goal, p, e, refs[i])) r.push(w * v);
+    });
+    // R3: the Corner goals, each design's from its own sweep.
+    for (const { root, list } of designGoals) {
+      const g = geoms[root];
+      const smp = g ? designSamples(p, g, list) : null;
+      for (const goal of list) {
+        const w = Math.sqrt(goal.weight);
+        if (!smp) { r.push(w * BAD); continue; }
+        for (const v of cornerGoalResiduals(goal, smp)) r.push(w * v);
+      }
     }
     for (const { h, v0 } of holds) r.push((holdValue(geoms[h.root]!, h) - v0) / 1e-3);
     for (const { root, hold, lo: l, hi: hgh } of p.ranges ?? []) {

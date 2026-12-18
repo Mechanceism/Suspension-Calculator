@@ -83,6 +83,8 @@ export interface SegmentResult {
   /** Round 13, O11 (grip only): taken on a wider line (more of the room), and its turn at this share of the push's speed. */
   wider?: boolean;
   cornerSpeed?: number;
+  /** Round 17, R12a: failing over a crest, taken over it keeping this share of the tires' load (0.3 otherwise). */
+  crestKeep?: number;
   /** O5: failing for how it holds the line, gentler lines were tried here (how many) and didn't cure it: back on the test's line. */
   lineTried?: number;
   /** Round 13, O7: taken slower than its ladder left it because the run was quicker so as driven. */
@@ -166,13 +168,16 @@ export interface PlanStart {
   lineLevel?: number; lineVariant?: number;
   /** O11: a wider line here, and the speed through its turn (a share of the push's). */
   wider?: boolean; corner?: number;
+  /** R12a: its rung on CREST_KEEPS. */
+  crest?: number;
 }
 
 /** Each segment's ladder choices in a run (for TestRunOptions.plan.start). */
 export const planStartOf = (r: TestRun | undefined): (PlanStart | null)[] | undefined =>
   r?.segments.map((s) => (s.gripTarget !== undefined ? { shape: s.approach ?? 'plan', target: s.gripTarget, ...(s.capped ? { capped: true } : {}), ...(s.pushFrom ? { from: s.pushFrom } : {}),
     ...(s.lineLevel ? { lineLevel: s.lineLevel } : {}), ...(s.lineVariant !== undefined ? { lineVariant: s.lineVariant } : {}),
-    ...(s.wider ? { wider: true } : {}), ...(s.cornerSpeed !== undefined && s.cornerSpeed < 1 ? { corner: s.cornerSpeed } : {}) } : null));
+    ...(s.wider ? { wider: true } : {}), ...(s.cornerSpeed !== undefined && s.cornerSpeed < 1 ? { corner: s.cornerSpeed } : {}),
+    ...(s.crestKeep ? { crest: CREST_KEEPS.indexOf(s.crestKeep) + 1 } : {}) } : null));
 
 export interface TestRun {
   severity: Severity;
@@ -381,6 +386,15 @@ function planCarOf(p: VehicleProblem, asm: AssembledVehicle, target = 0.95, radi
   };
 }
 
+/**
+ * Round 17, R12a: the crest's rungs on the ladder: a segment that fails over a crest (bottoming — a wheel topping out —
+ * or too few wheels down) is first taken over it keeping more of the tires' load (the plan's `crestKeep`; 0.3 before),
+ * the push and the rest of it kept. The user's car topped out over the *Rally stage*'s crest at 0.35 of its load: soft
+ * springs, 50 mm of droop, and the body swinging past the crest's sudden lightness. Slowing the push didn't cure it —
+ * the crest's speed comes from the wheels-down cap, not the push.
+ */
+export const CREST_KEEPS = [0.45, 0.6, 0.75];
+
 /** The driven wheels' loaded radius, m (wheel center above the contact point, averaged). */
 export function drivenRadius(p: VehicleProblem, asm: AssembledVehicle): number {
   const ids = CORNER_IDS.filter((id) => p.settings[id].drive !== 'none');
@@ -575,6 +589,8 @@ function runOnce(
     wider?: boolean; corner?: number; cornerSteps?: number; o11Done?: boolean;
     /** O11: the wider line tried; where the steps stopped while its set speeds are tried (planned quicker). */
     widerTried?: boolean; o11Keep?: { wider?: boolean; corner?: number };
+    /** Round 17, R12a: its rung on CREST_KEEPS (1 = the first; absent: 0.3 of the load kept over a crest). */
+    crest?: number;
     /**
      * Round 12, N8: the stretch its way and push apply to, from `from` (m into it) to its end (absent / 0: all of it);
      * `at`: where the trouble began (m); `widened`: how often the stretch was made longer (it failed before it);
@@ -607,12 +623,14 @@ function runOnce(
       // The pass rules that want 3 or more wheels on the ground: the plan keeps them down over crests (round 5) — when the
       // driver slows down for it (its Slows tick).
       const wheelsDown = base.map((sg) => { const c = sg.checks ?? PROFILES.default.checks, a = c.airborne ?? PROFILES.default.checks.airborne; return !!a && a.severity !== 'pass' && (a.threshold ?? 3) >= 3 && slowsFor(c, 'airborne'); });
+      // Round 17, R12a: the load kept over each segment's crests (its rung, CREST_KEEPS; 0.3 at the start).
+      const crestKeepOf = () => tries.map((t) => (t?.crest ? CREST_KEEPS[Math.min(t.crest, CREST_KEEPS.length) - 1]! : 0.3));
       tries = base.map((_, i) => {
         const s0 = opts.plan?.start?.[i];
         if (!s0 || !(s0.target > 0)) return { shape: -1, target: gripTarget };
         const target = Math.min(gripTarget, Math.max(0.2, s0.target));
         return { shape: s0.shape === 'plan' ? -1 : Math.max(-1, PLAN_SHAPES.indexOf(s0.shape)), target, ...(target < gripTarget - 1e-9 ? { lowered: true } : {}), ...(s0.capped ? { capped: true, capTried: true } : {}), ...(s0.from && s0.from > 0 ? { from: s0.from } : {}), ...(s0.lineLevel ? { lineLevel: s0.lineLevel } : {}),
-          ...(s0.wider ? { wider: true } : {}), ...(s0.corner !== undefined && s0.corner < 1 ? { corner: s0.corner } : {}) };
+          ...(s0.wider ? { wider: true } : {}), ...(s0.corner !== undefined && s0.corner < 1 ? { corner: s0.corner } : {}), ...(s0.crest ? { crest: s0.crest } : {}) };
       });
       // O4: the line's curvature and length along each segment, for the planner.
       const segStart: number[] = [];
@@ -630,7 +648,7 @@ function runOnce(
       // Round 13, O2b: where each segment's ladder started (a segment the one before it is slowed for starts over from here).
       const initial = tries.map((t) => ({ ...t, ...(t.tried ? { tried: [...t.tried] } : {}) }));
       const planned = () => (lineNow(), planSpeeds(base, car, base.map((_, i) => tryOf(i).target), base.map((_, i) => tryOf(i).shape),
-        { ...(opts.plan?.gripOnly ? { gripOnly: { capped: tries.map((t) => !!t?.capped) } } : {}), wheelsDown,
+        { ...(opts.plan?.gripOnly ? { gripOnly: { capped: tries.map((t) => !!t?.capped) } } : {}), wheelsDown, crestKeep: crestKeepOf(),
           from: tries.map((t) => t?.from ?? 0), base: gripTarget, ...(lineOf ? { line: lineOf } : {}),
           ...(tries.some((t) => t?.corner !== undefined && t.corner < 1) ? { corner: tries.map((t) => t?.corner ?? 1) } : {}) }));
       // O5: the line's variants planned as the ladder starts, the quickest by planned time kept (planning is cheap,
@@ -666,6 +684,15 @@ function runOnce(
         if (t.done) return false;
         // Halfway back up failed: back to the target that passed (that one is the answer, unless it's worth another try).
         if (t.passAt !== undefined) { t.failAt = t.target; t.target = t.passAt; t.passAt = undefined; return true; }
+        // Round 17, R12a: failing over a crest (a wheel topping out or bottoming, or too few down) with the plan keeping
+        // the wheels down there: the crest taken keeping more of the load first, a rung at a time, while that changes the plan.
+        if (wheelsDown[i] && fs.some((f) => f.severity === 'fail' && (f.check === 'bottoming' || f.check === 'airborne'))) {
+          const now = planKey(i, sg);
+          while ((t.crest ?? 0) < CREST_KEEPS.length) {
+            t.crest = (t.crest ?? 0) + 1;
+            if (planKey(i, build()[i]!) !== now) return true;
+          }
+        }
         // N8: the driver eases off only from a little before where it went wrong to the segment's end — the first time
         // it fails; failing before that stretch later, the stretch is made longer (at most three times, then all of it).
         if (at !== undefined) t.at = at;
@@ -1189,6 +1216,7 @@ function runOnce(
       if (tries[i]?.capped) sr.capped = true;
       if (tries[i]?.o7) sr.drivenQuicker = true;
       if (tries[i]?.wider) sr.wider = true;
+      if (tries[i]?.crest) sr.crestKeep = CREST_KEEPS[Math.min(tries[i]!.crest!, CREST_KEEPS.length) - 1];
       if (tries[i]?.corner !== undefined && tries[i]!.corner! < 1 - 1e-9) sr.cornerSpeed = tries[i]!.corner;
       if (lineBase) { sr.lineVariant = variant; if (tries[i]?.lineLevel && !sr.notReached) sr.lineLevel = tries[i]!.lineLevel; /* (one not reached: a gentler line still on trial) */ if (tries[i]?.lineTried && sr.severity === 'fail') sr.lineTried = tries[i]!.lineTried; }
       // N8: the way and push apply from partway in (when they aren't the plan's own at the full push).
@@ -1384,7 +1412,7 @@ export function playbackFrames(
       const wh = sg.road ? wheelHeights(sg.road, sAlong, dims.wheelbase / 1000, dims.halfTrack / 1000) : { FL: 0, FR: 0, RL: 0, RR: 0 };
       const ground: Partial<Record<CornerId, number>> = {};
       for (const id of CORNER_IDS) { const h = (sg.bumps?.[id] ?? 0) + wh[id]; if (Math.abs(h) > 1e-6) ground[id] = h; }
-      const st: RoadState = { name: `${i + 1}@${sAlong.toFixed(1)}m`, segment: i, speed: v, ay, ax, at: sAlong, ...roadEffective(ay, ax, gradeAlong(sg, sAlong), sg.bank, (v * v * vertCurvature(sg)) / G), groundOffset: ground, grade: gradeAlong(sg, sAlong), bank: sg.bank };
+      const st: RoadState = { name: `${i + 1}@${sAlong.toFixed(1)}m`, segment: i, speed: v, ay, ax, at: sAlong, ...roadEffective(ay, ax, gradeAlong(sg, sAlong), sg.bank, (v * v * vertCurvature(sg, sAlong)) / G), groundOffset: ground, grade: gradeAlong(sg, sAlong), bank: sg.bank };
       const r = evalState(p, asm, st, checks, guess, sg);
       if (r.pose) guess = r.pose;
       let brakeTemp: AxleTemps | undefined;

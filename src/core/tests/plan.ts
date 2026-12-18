@@ -99,6 +99,11 @@ export interface PlanOptions {
    */
   wheelsDown?: boolean[];
   /**
+   * Round 17, R12a: per segment, the share of the tires' load (0–1) to keep over a crest where `wheelsDown` (at an abrupt
+   * one between two segments, the more of theirs): the ladder's crest rungs (CREST_KEEPS). Absent: 0.3.
+   */
+  crestKeep?: number[];
+  /**
    * Round 12, N8 (the user: "a segment can be broken into smaller accelerate and braking chunks … the segments were
    * designed to be building blocks for the user, not necessarily the driver's limitation"): per segment, where (m into
    * it) its grip target and way of taking it begin — from there to its end; before it the car is driven at `base`
@@ -121,8 +126,8 @@ export interface PlanOptions {
   corner?: number[];
 }
 
-/** The most speed over a crest of curvature κ (1/m, < 0) that leaves the tires 30 % of their load: √(0.7·g·cos γ ÷ |κ|). */
-export const crestSpeed = (kappa: number, grade = 0) => (kappa < 0 ? Math.sqrt((0.7 * G * Math.cos(grade)) / -kappa) : Infinity);
+/** The most speed over a crest of curvature κ (1/m, < 0) that leaves the tires `keep` of their load (30 %): √((1 − keep)·g·cos γ ÷ |κ|). */
+export const crestSpeed = (kappa: number, grade = 0, keep = 0.3) => (kappa < 0 ? Math.sqrt((Math.max(0, 1 - keep) * G * Math.cos(grade)) / -kappa) : Infinity);
 export const SHAPE_LABEL: Record<PlanShape, string> = {
   plan: 'brake before, accelerate out', brakeIn: 'brake in, accelerate out', coastIn: 'coast in, accelerate out',
   hold: 'hold the speed', accelIn: 'speed up in, slow down out',
@@ -261,7 +266,7 @@ export function planSpeeds(segments: SegmentSpec[], car: PlanCar, target: number
         ? (i === last && k === n ? sg.v1 : Infinity)
         : Math.sqrt(Math.max(0, sg.v0 * sg.v0 + ((sg.v1 * sg.v1 - sg.v0 * sg.v0) * k) / n));
       // Keeping the wheels down over a transition's crest (round 5).
-      const vCrest = opts.wheelsDown?.[i] ? crestSpeed(vertCurvature(sg), gradeAlong(sg, s)) : Infinity;
+      const vCrest = opts.wheelsDown?.[i] ? crestSpeed(vertCurvature(sg, s), gradeAlong(sg, s), opts.crestKeep?.[i]) : Infinity;
       const cf = zone ? Math.min(1, Math.max(0.1, opts.corner?.[i] ?? 1)) : 1;
       const p: P = { seg: i, s, cap: Math.min(vSet, vLat * cf, car.gearTop ?? Infinity, vCrest), capT: tHere, t: tHere, zone, kappa: kHere, grade: gradeAlong(sg, s), bank: sg.bank, coast: !!sg.coast, st: ln ? Math.max(0.2, ln.stretch) : 1 };
       if (k === 0 && pts.length) {
@@ -270,7 +275,8 @@ export function planSpeeds(segments: SegmentSpec[], car: PlanCar, target: number
         // An abrupt crest here (the grade drops with no transition): its change spread over the wheelbase (round 5).
         if (opts.wheelsDown?.[i] || opts.wheelsDown?.[i - 1]) {
           const before = segments[i - 1]!, drop = gradeAlong(sg, 0) - gradeAlong(before, before.distance);
-          if (drop < -1e-6) p.cap = Math.min(p.cap, crestSpeed(drop / Math.max(car.wheelbase / 1000, 0.5), gradeAlong(sg, 0)));
+          const keep = Math.max(opts.wheelsDown?.[i] ? opts.crestKeep?.[i] ?? 0.3 : 0, opts.wheelsDown?.[i - 1] ? opts.crestKeep?.[i - 1] ?? 0.3 : 0);
+          if (drop < -1e-6) p.cap = Math.min(p.cap, crestSpeed(drop / Math.max(car.wheelbase / 1000, 0.5), gradeAlong(sg, 0), keep));
         }
         if (p.cap < prev.cap) { prev.cap = p.cap; prev.capT = p.capT; }
         if (Math.abs(p.kappa) > Math.abs(prev.kappa)) prev.kappa = p.kappa;

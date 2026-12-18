@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { USE_CASES, withUseCase } from '../src/app/useCases';
 import { defaultDesign, SETUP_STEPS, type AppState } from '../src/app/store';
+import { goalOf } from '../src/app/goalList';
 import { carProfileDesign } from '../src/app/carProfiles';
 import { serializeProject, importProject } from '../src/app/project';
 import { TEST_PRESETS, segmentSpec, planOption, driverSpeedOf } from '../src/app/tests';
@@ -19,16 +20,16 @@ describe('use cases', () => {
     const track = withUseCase(d, 'track');
     expect(track.tests.filter((t) => t.enabled).map((t) => t.name).sort()).toEqual(['Autocross (complex)', 'Autocross (simple)', 'Balanced']);
     expect(track.tests.every((t) => t.speedMode === 'grip' && t.profile === 'track')).toBe(true);
-    expect(track.vehicleOptimizer.goals.testTime.on).toBe(true);
-    expect(track.vehicleOptimizer.goals.testTime.weight.value).toBe(1);
+    expect(goalOf(track.vehicleOptimizer.goals, 'testTime')!.on).toBe(true);
+    expect(goalOf(track.vehicleOptimizer.goals, 'testTime')!.weight.value).toBe(1);
     // Then road: Balanced is kept (now at its set speeds, street rules), the autocrosses turned off, not deleted.
     const road = withUseCase({ ...d, ...track }, 'road');
     expect(road.tests.length).toBe(5);
     expect(road.tests.filter((t) => t.enabled).map((t) => t.name).sort()).toEqual(['Balanced', 'Hills', 'Pothole while braking in a turn']);
     expect(road.tests.find((t) => t.name === 'Balanced')!.speedMode).toBe('max');
     expect(road.tests.find((t) => t.name === 'Autocross (simple)')!.enabled).toBe(false);
-    expect(road.vehicleOptimizer.goals.steeringEffort.on).toBe(true);
-    expect(road.vehicleOptimizer.goals.testTime.weight.value).toBe(0.25);
+    expect(goalOf(road.vehicleOptimizer.goals, 'steeringEffort')!.on).toBe(true);
+    expect(goalOf(road.vehicleOptimizer.goals, 'testTime')!.weight.value).toBe(0.25);
     expect(withUseCase(d, 'towing').tow.on).toBe(true);
     const drag = withUseCase(d, 'drag');
     expect(drag.tests.map((t) => t.name)).toEqual(['Drag strip']);

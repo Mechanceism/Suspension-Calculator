@@ -17,6 +17,7 @@ import type { CornerInputs, CornerState, DoubleWishboneGeometry } from './double
 import type { Poses } from '../solver/system';
 import { steeringLoads, parkingTorque } from './steering';
 import { characteristics } from './characteristics';
+import { rotatePointAboutAxis } from '../math/geom';
 import { patchSamples, type TireProfile } from '../tire/geometry';
 import { solveLoadedHeight, type TireForceModel } from '../tire/model';
 
@@ -38,6 +39,13 @@ export interface EffortSpec {
 export interface SteeringEffort {
   /** Steering-wheel torque to turn both front wheels at standstill, N·m. */
   parking: number;
+  /**
+   * Round 16, R4: the torque at the steering wheel that turns both front wheels back to center (+ = back to center,
+   * N·m). `slow`: the weight lift — steered a quarter turn of the steering wheel, the front of the car rises (KPI, with
+   * caster and scrub); its weight pushes the wheels back. `speed`: the side force at the check's lateral g on the
+   * mechanical trail alone (no pneumatic trail: what the geometry gives), null when that g is 0. Only when asked.
+   */
+  recenter?: { slow: number; speed: number | null };
   /** Steering-wheel torque to hold both front wheels at the lateral g, N·m. */
   atSpeed: number;
   /** Knuckle rotation about the steering axis per steering-wheel rotation, at center. */
@@ -47,7 +55,7 @@ export interface SteeringEffort {
 interface Solvable { solve(inputs: CornerInputs, initial?: Poses): CornerState; geometry: DoubleWishboneGeometry }
 
 /** Steering effort of a corner design at `state` (ride height, straight ahead). null when it can't steer. */
-export function steeringEffort(corner: Solvable, state: CornerState, s: EffortSpec): SteeringEffort | null {
+export function steeringEffort(corner: Solvable, state: CornerState, s: EffortSpec, recenter = false): SteeringEffort | null {
   if (!(s.cFactor > 0)) return null;
   const h = 0.5;
   const r0 = state.inputs.rack ?? 0;
@@ -79,5 +87,58 @@ export function steeringEffort(corner: Solvable, state: CornerState, s: EffortSp
   // Side force on the outside (loaded) wheel points inboard; only its torque about the axis.
   const contact = vec3(chars.contactPoint.x, groundY, chars.contactPoint.z);
   const lat = steeringLoads(state, contact, { vertical: 0, lateral: -s.lateralG * s.load, longitudinal: 0, pneumaticTrail: s.pneumaticTrail }, vec3(1, 0, 0), s.cFactor).axisTorque;
-  return { parking: (2 * Math.abs(park) * ratio) / 1000, atSpeed: (2 * Math.abs(lat) * ratio) / 1000, ratio };
+  const out: SteeringEffort = { parking: (2 * Math.abs(park) * ratio) / 1000, atSpeed: (2 * Math.abs(lat) * ratio) / 1000, ratio };
+  if (!recenter) return out;
+  // R4, at speed: the side force on the mechanical trail only (+ trail = the axis meets the ground ahead of the patch:
+  // the force behind it turns the wheel back).
+  const mech = s.lateralG > 0
+    ? steeringLoads(state, contact, { vertical: 0, lateral: -s.lateralG * s.load, longitudinal: 0, pneumaticTrail: 0 }, vec3(1, 0, 0), s.cFactor).axisTorque
+    : null;
+  const speed = mech === null ? null : (Math.sign(chars.mechanicalTrail) * 2 * Math.abs(mech) * ratio) / 1000;
+  const slow = weightLift(corner, state, s);
+  if (slow === null) return out;
+  return { ...out, recenter: { slow, speed } };
+}
+
+/**
+ * R4: the weight-lift returning torque at the steering wheel (N·m, + = back to center), a quarter turn of the
+ * steering wheel off center. With the suspension held where it is, the wheel turns about the steering axis (the
+ * knuckle's angle for that input from the steering kinematics) and its lowest point moves down (KPI: either way) or
+ * up; on the ground that lifts the car instead, by the same amount (rigid springs: the most it can be). The other
+ * front wheel is this one's mirror image at the opposite input, so the pair's lift at input r is
+ * E(r) = F_z · (drop(r) + drop(−r)), and the torque at the steering wheel is dE/dθ_sw = dE/dr · c / 2π.
+ */
+function weightLift(corner: Solvable, state: CornerState, s: EffortSpec): number | null {
+  const p = state.points;
+  const r0 = state.inputs.rack ?? 0;
+  const u = normalize(sub(p.steerUpper, p.steerLower));
+  const flat = (v: Vec3) => normalize(addScaled(v, u, -dot(v, u)));
+  const f0 = flat(state.spinAxis);
+  // The wheel's lowest point: its center less the radius in the wheel plane's downward direction (the radius from
+  // the state given: the center's height over its contact point).
+  const reach = (a: Vec3) => Math.sqrt(Math.max(0, 1 - a.y * a.y));
+  const R = (p.wheelCenter.y - p.contact.y) / Math.max(reach(state.spinAxis), 1e-6);
+  const low = (wc: Vec3, a: Vec3) => wc.y - R * reach(a);
+  const y0 = low(p.wheelCenter, state.spinAxis);
+  const y = (r: number): number | null => {
+    const st = corner.solve({ ...state.inputs, rack: r0 + r }, state.poses);
+    if (st.solve.status !== 'converged') return null;
+    // The knuckle's angle about the axis for this input, then the wheel turned that far about the fixed axis.
+    const f1 = flat(st.spinAxis);
+    const th = Math.atan2(dot(u, cross(f0, f1)), dot(f0, f1));
+    const wc = rotatePointAboutAxis(p.wheelCenter, p.steerLower, u, th);
+    const a = sub(rotatePointAboutAxis(addScaled(p.steerLower, state.spinAxis, 1), p.steerLower, u, th), p.steerLower);
+    return low(wc, a);
+  };
+  const lift = (r: number): number | null => {
+    const a = y(r), b = y(-r);
+    return a === null || b === null ? null : s.load * (y0 - a + (y0 - b));
+  };
+  // A quarter turn (an eighth when that is past the lock), the slope by central differences.
+  for (const q of [s.cFactor / 4, s.cFactor / 8]) {
+    const d = Math.max(0.05, q * 0.05);
+    const a = lift(q + d), b = lift(q - d);
+    if (a !== null && b !== null) return ((a - b) / (2 * d)) * (s.cFactor / (2 * Math.PI)) / 1000;
+  }
+  return null;
 }

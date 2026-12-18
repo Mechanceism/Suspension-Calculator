@@ -318,6 +318,7 @@ input[type='range']:disabled { opacity: 0.4; }
 .modal-backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.45); display: grid; place-items: center; z-index: 100; }
 .modal { width: min(420px, calc(100vw - 32px)); background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 16px; }
 .modal h3 { margin: 0 0 10px; font-size: 14px; }
+.modal .import-time { margin: -6px 0 10px; }
 .modal .text-input { width: 100%; padding: 6px 8px; }
 .modal-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 12px; }
 .modal-actions button { background: var(--panel-2); border: 1px solid var(--border); border-radius: 4px; padding: 5px 14px; cursor: pointer; }
@@ -335,6 +336,7 @@ input[type='range']:disabled { opacity: 0.4; }
 .drop-rows td { padding: 3px 6px; border-top: 1px solid var(--border); vertical-align: middle; }
 .drop-rows .drop-file { max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .drop-rows tr.skipped .drop-file { opacity: 0.55; }
+.drop-rows .drop-time { display: block; }
 
 .notice {
   position: fixed; top: 48px; left: 50%; transform: translateX(-50%); z-index: 90; max-width: min(560px, calc(100vw - 32px));
@@ -455,6 +457,11 @@ input[type='range']:disabled { opacity: 0.4; }
 .goal-band { display: inline-flex; align-items: center; gap: 2px; white-space: nowrap; }
 .goal-range-btn { padding: 0 4px; font-size: 11px; opacity: 0.6; }
 .goal-range-btn.on { opacity: 1; color: var(--accent); }
+/* Round 16, R3: a goal's corners (All + FL FR RL RR tick boxes); a row that pulls a design two ways. */
+.goal-scope { display: inline-flex; flex-wrap: wrap; gap: 0 4px; font-size: 10px; color: var(--muted); max-width: 150px; }
+.scope-box { display: inline-flex; align-items: center; gap: 1px; cursor: pointer; }
+.scope-box input { margin: 0; width: 11px; height: 11px; }
+.opt-table tr.goal-clash td { background: rgba(230, 160, 40, 0.08); }
 .axis-chip { min-width: 28px; padding: 1px 6px; }
 .axis-chip.locked { border-color: #ffd60a66; color: #ffd60a; }
 .axis-chip:disabled { cursor: not-allowed; }

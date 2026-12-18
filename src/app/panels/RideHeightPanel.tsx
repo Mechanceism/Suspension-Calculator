@@ -5,7 +5,8 @@
  * change. In Vehicle → Inputs and the setup wizard.
  */
 import { useMemo } from 'react';
-import { useApp, type Field } from '../store';
+import { useApp, CORNER_NAMES, type Field } from '../store';
+import { CORNER_IDS, isFront, type CornerId } from '../../core/vehicle/vehicle';
 import { buildVehicleProblem } from '../optimizer';
 import { designRideHeight, staticTravelFor } from '../../core/optimize/vehicle';
 import { designFrameRail } from '../frame';
@@ -35,7 +36,20 @@ export function setRideHeight(patch: Partial<{ on: boolean; front: string; rear:
     const v = parseValue(text, 'length');
     return v.ok ? { text, value: v.value } : prev;
   };
-  useApp.setState({ rideHeight: { on: patch.on ?? r.on, front: num(patch.front, r.front), rear: num(patch.rear, r.rear), offset: num(patch.offset, r.offset) } });
+  useApp.setState({ rideHeight: { ...r, on: patch.on ?? r.on, front: num(patch.front, r.front), rear: num(patch.rear, r.rear), offset: num(patch.offset, r.offset) } });
+}
+
+/** Round 16, R6b: a corner's own ride height offset from its axle's (null: none, its axle's). */
+export function setCornerRide(id: CornerId, text: string | null) {
+  const r = useApp.getState().rideHeight;
+  const corners = { ...(r.corners ?? {}) };
+  if (text === null) delete corners[id];
+  else {
+    const v = parseValue(text, 'length');
+    if (!v.ok) return;
+    corners[id] = { text, value: v.value };
+  }
+  useApp.setState({ rideHeight: { ...r, corners } });
 }
 
 export function RideHeightPanel() {
@@ -52,6 +66,7 @@ export function RideHeightPanel() {
     if (design !== null && r.front.value === 100 && r.rear.value === 100) useApp.setState({ rideHeight: { ...r, on: true, front: fieldOf(design.front), rear: fieldOf(design.rear) } });
     else setRideHeight({ on: true });
   };
+  const ownCorners = CORNER_IDS.filter((id) => r.corners?.[id]);
   const at = (t: { travel: number } | null) => (t === null ? '—' : Math.abs(t.travel) < 0.05 ? 'at the design position' : `${disp.format(Math.abs(t.travel), 'mm', 1)} into ${t.travel > 0 ? 'bump' : 'droop'}`);
   const bottom = rail ? (rail.front.name === rail.rear.name ? `the ${rail.front.name}s` : `the ${rail.front.name} (front) and ${rail.rear.name} (rear)`) : null;
   return (
@@ -63,7 +78,23 @@ export function RideHeightPanel() {
         <FieldRows rows={[
           { label: 'Ride height, front axle', field: r.front, unit: 'mm', hint: 'The frame bottom above the ground at the front axle, at rest.', onCommit: (t: string) => setRideHeight({ front: t }) },
           { label: 'Ride height, rear axle', field: r.rear, unit: 'mm', hint: 'The frame bottom above the ground at the rear axle, at rest.', onCommit: (t: string) => setRideHeight({ rear: t }) },
+          ...ownCorners.map((id) => ({
+            label: `${CORNER_NAMES[id]}, from its axle's`, field: r.corners![id]!, unit: 'mm',
+            hint: `${CORNER_NAMES[id]} set higher (+) or lower (−) than its axle (${disp.format((isFront(id) ? r.front.value : r.rear.value) + r.corners![id]!.value, 'mm', 1)} here): the spring's preload changes, so the diagonal through it carries more (higher) or less weight — cross weight. Its tip shows the height; 0 or ✕: its axle's.`,
+            onCommit: (t: string) => setCornerRide(id, t),
+          })),
         ]} />
+      )}
+      {r.on && (
+        <div className="jm-row">
+          {ownCorners.map((id) => <button key={id} className="chip" onClick={() => setCornerRide(id, null)} title={`${CORNER_NAMES[id]} at its axle's ride height again`}>✕ {id}</button>)}
+          {ownCorners.length < 4 && (
+            <select value="" onChange={(e) => { if (e.target.value) setCornerRide(e.target.value as CornerId, '0'); }} title="Set one corner higher or lower than its axle (cross weight: the preload of that corner's spring)">
+              <option value="">Own height on a corner…</option>
+              {CORNER_IDS.filter((id) => !r.corners?.[id]).map((id) => <option key={id} value={id}>{CORNER_NAMES[id]}</option>)}
+            </select>
+          )}
+        </div>
       )}
       <FieldRows rows={[
         { label: 'Frame below its lowest mount', field: r.offset, unit: 'mm', hint: 'How far the frame (a rail, a skid plate) reaches below its lowest suspension mount. 0: the mounts are its bottom.', onCommit: (t: string) => setRideHeight({ offset: t }) },

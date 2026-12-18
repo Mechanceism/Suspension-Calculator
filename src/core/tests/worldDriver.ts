@@ -24,7 +24,7 @@
  */
 import { CORNER_IDS, type CornerId, type VehicleCorner } from '../vehicle/vehicle';
 import type { AssembledVehicle, VehicleProblem } from '../optimize/vehicle';
-import { G, gradeAlong, type SegmentSpec } from './segments';
+import { G, gradeAlong, DEFAULT_STYLE_VALUES, type SegmentSpec } from './segments';
 import { planAt } from './plan';
 import { locate, type SurfaceMap, type CourseWhere } from './surface';
 import { steerTable, wheelAngles, pathOffset, steerStep, rackFor, effAt, KINEMATIC_SPEED, type SteerTable, type DriverSpec } from './handling';
@@ -33,7 +33,7 @@ import type { WorldCar, WorldState, WorldDrive, WorldEval, WorldTire } from './w
 import { lineAt, type PlannedLine } from './line';
 
 /** What the driver reads off a segment: its distance, speeds and plan, coasting and style. */
-export type DriverSegment = Pick<SegmentSpec, 'distance' | 'v0' | 'v1' | 'plan' | 'coast' | 'style'>;
+export type DriverSegment = Pick<SegmentSpec, 'distance' | 'v0' | 'v1' | 'plan' | 'coast' | 'style' | 'styleValues'>;
 
 export interface WorldDriverOptions extends DriverSpec {
   /** Hold exactly: the set speeds by a stiff speed control (no grip estimate, no driving style). */
@@ -91,6 +91,8 @@ export interface DriverNote {
   tech: 'hb' | 'lfb' | 'll' | null;
   /** O6: catching a slide (a steady throttle, no braking). */
   slide?: boolean;
+  /** Round 17, R12c: holding a drift (drift style, in a turn): the sideslip it held, rad (+ the car moving left of where it points). */
+  drift?: number;
 }
 
 export interface WorldDriverState {
@@ -114,6 +116,8 @@ export interface WorldDriverState {
    * of where it points), followed with a person's delay — and the time since the last one ended (s).
    */
   slide: { b: number; since: number };
+  /** Round 17, R12c: holding a drift, the whole sideslip as felt (rad), followed with the same delay. */
+  drift?: { b: number; on: boolean };
   /**
    * Round 13, O10: the feet. The force on the pedals (N, + throttle, − brake), the pedal last pressed (+1, −1, 0 none
    * yet), the time both have been off (s), and the lift rules holding (running wide of the line, at the edge).
@@ -148,6 +152,31 @@ export const SLIDE_BETA = 0.06;
 export const SLIDE_FEEL = 0.15;
 export const SLIDE_PEDALS = 0.02;
 export const SLIDE_BACK = 1.0;
+/**
+ * Round 17, R12b: while catching a slide (and SLIDE_BACK after it), the driver also steers against the car's yaw rate
+ * past the line's (r − u·κ), times this (s): turning faster than the bend asks is countered sooner than the sideslip
+ * shows it, and the car swinging back is met by unwinding the countersteer — the sideslip, lagging the yaw, kept the kart
+ * countersteered as it snapped back the other way (*Balanced*, planned once: off the course at 15.4 s). The benchmark (33
+ * runs, the kart added): 848.3 → 842.6 s, the same Fails; 0.2 and 0.3 spun the kart later.
+ */
+export const SLIDE_YAW = 0.1;
+/**
+ * Round 17, R12c: the driver holds a drift (the *Drift* style, in a turn, a car with driven rears), once the handbrake
+ * is let go with the rear out past a normal turn's sideslip (SLIDE_BETA) and less than twice the angle asked
+ * (`StyleValues.driftAngle`): the front wheels kept along the car's path (the whole sideslip as countersteer, with
+ * SLIDE_YAW against the yaw past the line's), and the driven rears' push set by the angle short of the one asked:
+ * DRIFT_GAIN × the car's weight per rad short (more throttle swings the rear out further, less lets it grip), past
+ * the rears' grip up to DRIFT_SPIN times it, and no more than the slide's steady throttle above DRIFT_OVER × the plan.
+ * Below DRIFT_MIN_SPEED (m/s) it isn't held. Slides in a drift test are otherwise not caught, as before.
+ * Limits (the probes, a 20 m turn at 25–30 mph): it holds what the handbrake leaves, it doesn't make a drift: the
+ * user's car spins on the handbrake (3 rad/s, faster than the driver's delay can answer), the default car grips again
+ * as it is let go, and powering over (more than the plan's speed) only sent the cars off the outside. A gain of 1.5
+ * ran the default car off at 20 mph with 15° asked; 0.5 and 0 both finish.
+ */
+export const DRIFT_GAIN = 0.5;
+export const DRIFT_MIN_SPEED = 5;
+export const DRIFT_SPIN = 2;
+export const DRIFT_OVER = 1.1;
 /**
  * Round 13, O8: running wide by the track's edges. The driver looks this far ahead (s) at where the car is going across
  * the road, and lifts / brakes when its outside edge would come within this margin of the track's edge (m) — on the
@@ -205,8 +234,9 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
   const pulled = mass + tm;
   const tShare = car.trailer ? (car.trailer.brakeShare * tm) / pulled : 0;
   const byId = Object.fromEntries(car.corners.map((c) => [c.id, c])) as Record<CornerId, VehicleCorner>;
-  const drives = (id: CornerId) => (byId[id].drive ?? 'none') !== 'none';
-  const brakes = (id: CornerId) => (byId[id].brake ?? 'none') !== 'none';
+  // Round 17, R10b: a wheel left without drive or brakes by a broken part (the failure test) isn't asked for them.
+  const drives = (id: CornerId) => (byId[id].drive ?? 'none') !== 'none' && !car.lost.drive[id];
+  const brakes = (id: CornerId) => (byId[id].brake ?? 'none') !== 'none' && !car.lost.brake[id];
   const canDrive = CORNER_IDS.some(drives), canBrake = CORNER_IDS.some(brakes);
   const power = o.power === undefined ? powertrainForce(p, asm) : o.power;
   const resist = o.resist ?? (() => 0);
@@ -438,13 +468,27 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
     const kap = (2 * e) / (D * D);
     // O6: the slide felt (the sideslip past a normal turn's, through the driver's delay), and countersteer by it.
     const i0 = Math.min(Math.max(on.segment, 0), segments.length - 1);
-    const catches = o.catchSlides !== false && segments[i0]?.style !== 'drift';
+    // R12c: holding a drift through a turn (0.3 s ahead on the line, as the handbrake reads it).
+    const kHold = lineK(w.total + 0.3 * Math.max(u, 0));
+    const holdTurn = Math.abs(kHold) > 1 / 120 ? Math.sign(kHold) : 0;
     const beta = Math.atan2(on.v, Math.max(Math.abs(u), 0.5));
+    const asked = ((segments[i0]?.styleValues ?? DEFAULT_STYLE_VALUES).driftAngle * Math.PI) / 180;
+    // (A drift test's slides aren't caught, as before; in its turns the drift is held once it is under way — the rear out
+    // past a normal turn's sideslip, the handbrake let go — to the turn's end, while the rear is out less than twice the angle asked: past that
+    // the countersteer only kept a long handbrake pull's spin going, and the car stopped across the road.)
+    const inDrift = segments[i0]?.style === 'drift' && o.catchSlides !== false && holdTurn !== 0 && u > DRIFT_MIN_SPEED && canDrive
+      && REARS.some(drives) && (!(st.sty.hb > 0) || -holdTurn * beta > asked) && -holdTurn * beta < 2 * asked;
+    const catches = o.catchSlides !== false && segments[i0]?.style !== 'drift';
+    st.drift ??= { b: 0, on: false };
+    st.drift.on = inDrift && (st.drift.on || -holdTurn * beta > SLIDE_BETA);
+    const holding = st.drift.on;
+    st.drift.b += ((holding ? beta : 0) - st.drift.b) * Math.min(1, h / SLIDE_FEEL);
     const bx = catches && u >= KINEMATIC_SPEED ? beta - Math.max(-SLIDE_BETA, Math.min(SLIDE_BETA, beta)) : 0;
     st.slide.b += (bx - st.slide.b) * Math.min(1, h / SLIDE_FEEL);
     const sliding = Math.abs(st.slide.b) > SLIDE_PEDALS;
     st.slide.since = sliding ? 0 : st.slide.since + h;
-    const cmd = Math.atan(L * kap) + (st.K * (u * u * kap - grav)) / G + st.slide.b;
+    const yawX = (holding || (catches && u >= KINEMATIC_SPEED && (sliding || st.slide.since < SLIDE_BACK))) ? SLIDE_YAW * (s.w[2] - u * lineK(w.total)) : 0;
+    const cmd = Math.atan(L * kap) + (st.K * (u * u * kap - grav)) / G + st.slide.b + st.drift.b - yawX;
     if (st.fresh) {
       const rk = rackFor(table, cmd);
       Object.assign(st, { delta: effAt(table, rk.rack, cmd), rack: rk.rack, cmd: rk.needed, atLock: rk.atLock, want: cmd, fresh: false });
@@ -559,13 +603,14 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
     const Fy = mass * Math.max(u, 0) ** 2 * Math.abs(kNow);
     for (const id of CORNER_IDS) need[id] = sumLoad > 0 ? (Fy * Math.max(0, T[id].load)) / sumLoad : 0;
     const turnNow = Math.abs(kAhead) > 1 / 120 ? Math.sign(kAhead) : 0;
-    if (sg.style === 'drift' && u > 5 && turnNow !== 0 && turnNow !== st.sty.turn) st.sty.hb = 0.5;
+    const sv = sg.styleValues ?? DEFAULT_STYLE_VALUES;
+    if (sg.style === 'drift' && u > 5 && turnNow !== 0 && turnNow !== st.sty.turn) st.sty.hb = Math.max(0, sv.handbrake);
     st.sty.turn = turnNow;
     const hbOn = sg.style === 'drift' && st.sty.hb > 0 && REARS.some(brakes);
     const cut = hbOn ? REARS.filter(drives) : [];
     const llOn = sg.style === 'drag' && !st.sty.llDone && canDrive && REARS.some(drives) && FRONTS.some(brakes)
       && (st.sty.ll > 0 || (on.segment === 0 && on.s <= 0.5 && u <= 0.5));
-    if (llOn && st.sty.ll <= 0) st.sty.ll = 1.5;
+    if (llOn && st.sty.ll <= 0) st.sty.ll = Math.max(0, sv.lineLock);
     const driveMax = canDrive ? Math.min(along('drive', T, cut), power ? power(Math.max(u, 0)) : Infinity) : 0;
     const brakeMax = canBrake ? along('brake', T) / (1 - tShare) : 0;
     const want = Ft;
@@ -574,7 +619,20 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
     // speed down a slope, the user's car on Hills spun: 83°, where coasting caught the slide); after it the push comes
     // back over SLIDE_BACK seconds.
     const neutral = canDrive && !sg.coast ? Math.max(0, Math.min(gradeF + res, power ? power(Math.max(u, 0)) : Infinity)) : 0;
-    if (sliding && !o.exact) { Ft = neutral; note.slide = true; }
+    if (holding && !o.exact) {
+      // R12c: the drift held by the throttle: the angle short of the one asked (the car moving outward of where it points).
+      // (Past the rears' grip — they spin, and a spinning tire holds less to the side: that is what swings the rear out —
+      // up to DRIFT_SPIN times it, within the powertrain. Powering over into the turn, before the handbrake, only sent
+      // the cars in faster: the handbrake starts the slide.)
+      const short = (sv.driftAngle * Math.PI) / 180 - -holdTurn * beta;
+      const spinMax = Math.min(power ? power(Math.max(u, 0)) : Infinity, DRIFT_SPIN * REARS.filter(drives).reduce((a, id) => a + Math.max(0, T[id].capX), 0));
+      // (No faster than DRIFT_OVER × the plan: the throttle sets the angle, not the speed — given more, the cars sped up
+      // and ran off the outside.)
+      const top = u > DRIFT_OVER * vS ? neutral : spinMax;
+      Ft = Math.max(0, Math.min(top, neutral + pulled * G * DRIFT_GAIN * short));
+      // (Reported while the rear is out past a normal turn's sideslip.)
+      if (-holdTurn * beta > SLIDE_BETA) note.drift = beta;
+    } else if (sliding && !o.exact) { Ft = neutral; note.slide = true; }
     else if (Ft > neutral && st.slide.since < SLIDE_BACK) Ft = neutral + (Ft - neutral) * (st.slide.since / SLIDE_BACK);
     note.force = Ft;
     if (llOn) {
@@ -604,10 +662,11 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
     else {
       let extra = 0;
       if (sg.style === 'rally' && Ft < -0.05 * mass * G && canDrive) {
-        // Left-foot braking into a turn or a crest: the throttle kept on (30 % of the braking), the brakes 30 % more.
+        // Left-foot braking into a turn or a crest: the throttle kept on (a share of the braking, 30 % by default), the
+        // brakes that much more.
         const turnSoon = [0, 5, 10, 15, 20, 25, 30].some((d) => Math.abs(kappaAt(on.total + d)) > 1 / 150);
         const crestSoon = slopeAt(on.total + 20) - slopeAt(on.total) < -0.05;
-        if (turnSoon || crestSoon) extra = Math.min(0.3 * -Ft, driveMax);
+        if (turnSoon || crestSoon) extra = Math.min(Math.max(0, sv.leftFoot) * -Ft, driveMax);
         if (extra > 0) { note.tech = 'lfb'; driveF = shareOut(extra, 'drive', T); }
       }
       shareOut(-Ft * (1 - tShare) + extra, 'brake', T, [], brake);

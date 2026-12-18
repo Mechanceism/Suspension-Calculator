@@ -96,6 +96,8 @@ The **Device** menu at the top sets how many of your computer's cores the tests 
 
 ![The current design compared with a road-car profile, drawn over each other](docs/images/results.webp)
 
+The **Corners** view is the Corner page for every car at once: the corner in 3D with the other cars drawn over it in their colors, the travel, load and steering sliders moving them all, and each car's results and curves side by side. Pick the corner, or tick *All four* to see every corner's table.
+
 The **Character** view shows how each car's setup matches each kind of driving, such as autocross, circuit, road, rally, drift, drag or towing. Every characteristic is drawn against the range that's typical for each kind.
 
 ![Results → Character: how well each car suits each kind of driving](docs/images/results-character.webp)

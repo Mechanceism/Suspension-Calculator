@@ -214,6 +214,8 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
     checkpoints[i] = save(i);
     const T = durations[i]!;
     if (!(T > 0)) return;
+    // Round 17, R10b: the failure test's broken part, through this segment.
+    car.setBroken(sg.broken ?? null);
     // Round 11, M4a: a held block / hole eases on (and the last one off) as the car rolls into the segment, as a tire
     // envelopes a step edge (Schmeitz's tandem cam): over its patch length and the reach √(2·R·h) at which its tread first
     // meets an edge h high — not a step in one 2 ms step.
@@ -265,7 +267,7 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
     let gone: { why: RideEnd['why']; text: string } | null = null;
     let crawl = 0, nextCheck = t0, tEnd = T, segEnd = false;
     let lifted = 0, slowed = 0, held = 0, vMin = Infinity, kickSeg = 0, kickT = 0, uNow = 0;
-    const tech = { hbPulls: 0, hbTime: 0, lfb: 0, ll: 0, slides: 0, slideTime: 0 };
+    const tech = { hbPulls: 0, hbTime: 0, lfb: 0, ll: 0, slides: 0, slideTime: 0, driftTime: 0, driftSum: 0 };
     let slidePrev = false;
     let techPrev: DriverNote['tech'] = null;
     for (let n = 1; n <= maxSteps && !segEnd; n++) {
@@ -324,6 +326,8 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
       // O6: the slides the driver caught (each one, and how long the pedals were held for them).
       if (note.slide) { if (!slidePrev) tech.slides++; tech.slideTime += h; }
       slidePrev = !!note.slide;
+      // R12c: a drift held (how long, and its mean angle).
+      if (note.drift !== undefined) { tech.driftTime += h; tech.driftSum += Math.abs(note.drift) * h; }
       techPrev = note.tech;
       vMin = Math.min(vMin, uNow);
       // (Only when the driver wants to go faster: not braking to a stop, not coasting, not the line-lock. The speed asked 2 m

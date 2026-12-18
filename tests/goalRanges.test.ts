@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { SAMPLE_LAYOUTS } from '../src/examples/sampleLayouts';
 import { goalMiss, limitMiss, cornerGoalResiduals, sampleCorner, goalValue, optimizeCorner } from '../src/core/optimize/corner';
-import { goalBand } from '../src/app/optimizer';
 import { defaultDesign, pickDesign, EFFORT_FLOOR, type GoalSetting } from '../src/app/store';
+import { bandOf, newRow, goalOf } from '../src/app/goalList';
 import { serializeProject, importProject } from '../src/app/project';
 
 // Round 12, N3: a goal can be a range (only outside counts), and a limit can have a lower limit (the user: *Effort
@@ -35,33 +35,33 @@ describe('goal ranges and lower limits (N3)', () => {
   });
 
   it('the app hands the optimizer a range only when chosen, and effort at speed its lower limit (2 N·m by default)', () => {
-    const d = defaultDesign();
-    const eff = d.vehicleOptimizer.goals.steeringEffort;
+    const eff = newRow('steeringEffort');
     expect(eff.lo?.value).toBe(EFFORT_FLOOR);
     expect(EFFORT_FLOOR).toBe(2);
-    expect(goalBand('steeringEffort', eff, [])).toEqual({ lo: 2 });
-    expect(goalBand('steeringEffort', { ...eff, lo: undefined }, [])).toEqual({});
-    expect(goalBand('parkingEffort', d.vehicleOptimizer.goals.parkingEffort, [])).toEqual({});
-    const roll: GoalSetting = { ...d.vehicleOptimizer.goals.roll, lo: f(1.5), hi: f(0.8) };
-    expect(goalBand('roll', roll, ['roll'])).toEqual({}); // not chosen
-    expect(goalBand('roll', { ...roll, range: true }, ['roll'])).toEqual({ lo: 0.8, hi: 1.5 });
-    expect(goalBand('roll', { ...roll, range: true }, [])).toEqual({}); // a goal that can't be a range
+    expect(bandOf('steeringEffort', eff)).toEqual({ lo: 2 });
+    expect(bandOf('steeringEffort', { ...eff, lo: undefined })).toEqual({});
+    expect(bandOf('parkingEffort', newRow('parkingEffort'))).toEqual({});
+    const roll: GoalSetting = { ...newRow('roll'), lo: f(1.5), hi: f(0.8) };
+    expect(bandOf('roll', roll)).toEqual({}); // not chosen
+    expect(bandOf('roll', { ...roll, range: true })).toEqual({ lo: 0.8, hi: 1.5 });
+    expect(bandOf('grip', { ...roll, range: true })).toEqual({}); // a goal that can't be a range
   });
 
   it('ranges and lower limits are saved; a removed lower limit stays removed; an older file gets the default', () => {
     const d = pickDesign(defaultDesign());
-    const goals = { ...d.vehicleOptimizer.goals, roll: { ...d.vehicleOptimizer.goals.roll, range: true, lo: f(0.8), hi: f(1.5) }, steeringEffort: { ...d.vehicleOptimizer.goals.steeringEffort, lo: undefined } };
+    const goals = [{ ...newRow('roll'), range: true, lo: f(0.8), hi: f(1.5) }, { ...newRow('steeringEffort'), lo: undefined }];
     const file = JSON.parse(JSON.stringify(serializeProject({ ...d, vehicleOptimizer: { ...d.vehicleOptimizer, goals } }, 'x')));
-    expect(file.vehicleOptimizer.goals.steeringEffort.lo).toBeNull();
+    expect(file.vehicleOptimizer.goals.find((g: { kind: string }) => g.kind === 'steeringEffort').lo).toBeNull();
     const back = importProject(file).design.vehicleOptimizer.goals;
-    expect([back.roll.range, back.roll.lo?.value, back.roll.hi?.value]).toEqual([true, 0.8, 1.5]);
-    expect(back.steeringEffort.lo).toBeUndefined();
-    // Format 60 (before N3): no lower limit saved → the default one.
+    const roll = goalOf(back, 'roll')!;
+    expect([roll.range, roll.lo?.value, roll.hi?.value]).toEqual([true, 0.8, 1.5]);
+    expect(goalOf(back, 'steeringEffort')!.lo).toBeUndefined();
+    // Format 60 (before N3): no lower limit saved → the default one (R3: the goal by kind, on, becomes a row).
     const old = JSON.parse(JSON.stringify(serializeProject(d, 'y')));
     old.formatVersion = 60;
-    delete old.vehicleOptimizer.goals.steeringEffort.lo;
+    old.vehicleOptimizer.goals = { steeringEffort: { on: true, target: { text: '5', value: 5 }, weight: { text: '1', value: 1 } } };
     const r = importProject(old);
-    expect(r.design.vehicleOptimizer.goals.steeringEffort.lo?.value).toBe(2);
+    expect(goalOf(r.design.vehicleOptimizer.goals, 'steeringEffort')!.lo?.value).toBe(2);
     expect(r.warnings).toContain('Upgraded from file format 60 to 61.');
   });
 });

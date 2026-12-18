@@ -12,12 +12,14 @@ import { COURSE_KINDS, COURSE_KIND_IDS, MIN_TRACK_WIDTH, courseSets, type Course
 import { useEffect, useState } from 'react';
 import { create } from 'zustand';
 import { parseValue, type Quantity } from '../../core/units/units';
-import { CORNER_IDS, type CornerId } from '../../core/vehicle/vehicle';
+import { CORNER_IDS, isFront, type CornerId } from '../../core/vehicle/vehicle';
 import { segmentLongG, segmentLatG, segmentDuration, type PathKind } from '../../core/tests/segments';
 import { LINE_VARIANTS, LINE_SHARES, type TestRun, type StateResult, type PlaybackFrame } from '../../core/tests/run';
 import { CHECK_IDS, CHECK_META, PROFILES, cloneProfile, effectiveChecks, rulesSummary, slowsFor, type CheckProfile, type CheckId, type Severity, type BuiltinProfile, type Finding } from '../../core/tests/checks';
-import { useApp, BRAKE_MORE_META, type Field, type AppState } from '../store';
-import { SEGMENT_PRESETS, TEST_PRESETS, newSegment, newTestId, planOption, plannedSpeeds, usesLine, driverSpeedOf, segmentSpec, SLOW_BACK_DEFAULT, SLOW_BACK_MAX, transitionGrades, isOff, OFF, styleOf, courseOf, STYLE_LABEL, type TestDesign, type TestSegment } from '../tests';
+import { useApp, BRAKE_MORE_META, mergedCorners, layoutOf, rootOf, type Field, type AppState } from '../store';
+import { useShallow } from 'zustand/react/shallow';
+import { goalOf, withGoal, newRow, metaOf, isScoped, rowCorners, scopeText } from '../goalList';
+import { SEGMENT_PRESETS, TEST_PRESETS, newSegment, newTestId, planOption, plannedSpeeds, usesLine, driverSpeedOf, segmentSpec, SLOW_BACK_DEFAULT, SLOW_BACK_MAX, transitionGrades, isOff, OFF, styleOf, courseOf, STYLE_LABEL, ROUNDINGS, ROUNDING_LABEL, DEFAULT_ROUNDING, BROKEN_KINDS, BROKEN_LABEL, type Rounding, type TestDesign, type TestSegment } from '../tests';
 import { buildVehicleProblem, runTestJob, isCancelled } from '../optimizer';
 import { POOL_SIZE, runLimited } from '../workerPool';
 import { recallRun, rememberRun, runKey } from '../runMemo';
@@ -26,6 +28,7 @@ import { useProfiles } from '../settings';
 import { switchWorkspace } from '../viewport/SafeHtml';
 import { carryPoseOver } from '../workspacePose';
 import { ValueInput } from './ValueInput';
+import { DEFAULT_STYLE_VALUES, type StyleValues, type BrokenKind } from '../../core/tests/segments';
 import { RoadEditor } from './RoadEditor';
 import { PlaybackBar, SegmentMap, liveFramesFor, endLive, usePlayback, seekToState } from './Playback';
 import { ScoreGraph } from './ScoreGraph';
@@ -649,7 +652,7 @@ function SegmentEditor({ test, seg, index, wheelbase }: { test: TestDesign; seg:
               : spec.trackWidth === undefined ? 'Off the line lane' : ''}</td>
           </tr>
           <tr className="seg-layer"><td colSpan={4}>Road</td></tr>
-          <RoadEditor seg={seg} upd={upd} {...(seg.transition ? { grades: transitionGrades(test, seg) } : {})} />
+          <RoadEditor seg={seg} upd={upd} testRounding={test.rounding} {...(seg.transition ? { grades: transitionGrades(test, seg) } : {})} />
           <tr className="seg-layer"><td colSpan={4}>Importance</td></tr>
           <tr title="Priority within the test when optimizing (P1 = most important; equal = same priority). Separate from the run order.">
             <td>Priority</td>
@@ -874,12 +877,22 @@ export function TestsSidebar() {
                 </td>
               </tr>
               <CourseTypeRow test={test} />
-              <tr title="Driving and braking at once (with the driver working the pedals). Auto: by the pass rules — Drift: the handbrake into each turn (0.5 s, the rear wheels braked to their grip, clutch in) to start the slide; Off-road: rally left-foot braking into turns and crests (the throttle kept on, 30 % of the braking); Drag: the line-lock burnout before the launch (not timed). Others: one pedal at a time.">
+              <tr title="Driving and braking at once (with the driver working the pedals). Auto: by the pass rules — Drift: the handbrake into each turn (0.5 s by default: Style values below, the rear wheels braked to their grip, clutch in) to start the slide; Off-road: rally left-foot braking into turns and crests (the throttle kept on, 30 % of the braking by default); Drag: the line-lock burnout before the launch (1.5 s by default; not timed). Others: one pedal at a time.">
                 <td>Driving style</td>
                 <td>
                   <select value={test.style ?? 'auto'} onChange={(e) => updateTest(test.id, (t) => { const v = e.target.value; const { style: _s, ...rest } = t; void _s; return v === 'auto' ? rest : { ...rest, style: v as NonNullable<TestDesign['style']> }; })}>
                     <option value="auto">Auto ({STYLE_LABEL[styleOf({ ...test, style: undefined }) ?? 'none'].split(' (')[0]})</option>
                     {(['none', 'drift', 'rally', 'drag'] as const).map((k) => <option key={k} value={k}>{STYLE_LABEL[k]}</option>)}
+                  </select>
+                </td>
+              </tr>
+              <StyleValuesRow test={test} />
+              <BrokenPartRow test={test} />
+              <tr title="Round 16: each change of grade between two segments rounded over a length each side (the grade changing evenly across it: a rounded crest or dip, as real roads are). None: sharp, as before — a sharp crest can launch the car. Up to the segment's end: as far as the segments go (half of one rounded at both ends). A segment can set its own (Road → Crests, dips), None included; a change takes the smaller of its two segments'. A transition segment rounds a change by itself.">
+                <td>Crests and dips</td>
+                <td>
+                  <select value={test.rounding ?? DEFAULT_ROUNDING} onChange={(e) => updateTest(test.id, (t) => ({ ...t, rounding: e.target.value as Rounding }))}>
+                    {ROUNDINGS.map((k) => <option key={k} value={k}>{ROUNDING_LABEL[k]}</option>)}
                   </select>
                 </td>
               </tr>
@@ -1073,6 +1086,10 @@ export function TestResults() {
       <AllTests />
       <EstimatedNote />
       <RulesLine test={test} ran={entry?.test} />
+      {(() => {
+        const b = (entry?.test ?? test).broken;
+        return b ? <p className="small-text warn-text" title="Round 17: the failure test (the test’s Broken part setting). Over time only.">Failure test: driven with the <b>{b.corner} {b.part === 'antiRollBar' ? (isFront(b.corner) ? 'front anti-roll bar' : 'rear anti-roll bar') : BROKEN_LABEL[b.part].split(' (')[0]}</b> broken.</p> : null;
+      })()}
       {stale && <p className="hint warn-text">The design changed since this run: run again.</p>}
       {r.ended && (
         <p className="small-text warn-text" title="Over time the car went more than twice its width off the line, turned more than 90° from the path, or rolled over (its CG passed over its outside contact patches): the run ends there (the model and the driver mean nothing past it). Slower, or a car that holds the line better.">
@@ -1112,6 +1129,7 @@ export function TestResults() {
                     {s.capped && <span className="muted" title="Grip only: at its grip this segment failed every way; its own set speeds passed at the full push, so it was driven at them"> (set speeds)</span>}
                     {s.drivenQuicker && <span className="muted" title={`Pushed to ${fmt((s.gripTarget ?? 0.95) * 100, 0)} % of the grip${s.pushFrom && def ? ` over its last ${disp.format(def.distance.value - s.pushFrom, 'm', 0)}` : ''}: the full push passed here but lost time as driven (slowing to stay on the line, or catching a slide), and the run was quicker this way`}> (eased: quicker as driven)</span>}
                     {s.wider && <span className="muted" title="Grip only: it failed at the full push, so its line uses more of the room (the car's edges as near the track's as the margin allows) at the speed its turn had: the bigger radius asks less grip"> (wider line)</span>}
+                    {s.crestKeep !== undefined && <span className="muted" title={`It failed over a crest (a wheel topping out or bottoming, or too few wheels down), so the crest is taken slower: the tires keep ${fmt(s.crestKeep * 100, 0)} % of their load over it instead of 30 % — the rest of the segment as it was`}> (crest {fmt(s.crestKeep * 100, 0)} %)</span>}
                     {s.cornerSpeed !== undefined && <span className="muted" title={`Grip only: it failed at the full push, so its turn is taken at ${fmt(s.cornerSpeed * 100, 0)} % of the speed the push corners at — braking into it and accelerating out still at the full push`}> (turn {fmt(s.cornerSpeed * 100, 0)} %)</span>}
                     {s.lineLevel ? <span className="muted" title={`The car couldn't hold the test's line here (off its path, off course, a spin or under- / oversteer), so its line was kept nearer the road's middle: ${fmt((1 - (LINE_SHARES[s.lineLevel] ?? 1)) * 100, 0)} % of the room used instead of ${fmt((1 - LINE_SHARES[0]!) * 100, 0)} %`}> (line nearer the middle)</span> : null}
                   </td>
@@ -1262,8 +1280,8 @@ export function TestsOptimizerSettings() {
   const loop = useLoop();
   const vo = useApp((s) => s.vehicleOptimizer);
   const useCase = useApp((s) => s.useCase);
-  const timeGoal = vo.goals.testTime;
-  const setTimeGoal = (patch: Partial<typeof timeGoal>) => useApp.getState().updateVehicleOptimizer((o) => ({ ...o, goals: { ...o.goals, testTime: { ...o.goals.testTime, ...patch } } }));
+  const timeGoal = goalOf(vo.goals, 'testTime') ?? newRow('testTime', undefined, false);
+  const setTimeGoal = (patch: Partial<typeof timeGoal>) => useApp.getState().updateVehicleOptimizer((o) => ({ ...o, goals: withGoal(o.goals, 'testTime', patch) }));
   return (
     <Section title="Tests optimizer">
       <p className="hint">Tests → Optimize (until it passes / Improve / Preview wider ranges) moves the free coordinates and adjustments (Vehicle → Locks), within the limits, for the tests' pass rules; the goals ticked above are kept too.</p>
@@ -1329,9 +1347,9 @@ function OptimizeSection({ test }: { test: TestDesign }) {
   const results = useRun((s) => s.results);
   const free = Object.keys(vo.ranges).length;
   const useCase = useApp((s) => s.useCase);
-  const goals = VEHICLE_GOAL_KINDS.filter((k) => vo.goals[k].on && k !== 'testPass' && k !== 'testReserve' && k !== 'testTime').map((k) => VEHICLE_GOAL_META[k].short);
+  const goals = vo.goals.filter((g) => g.on && g.kind !== 'testPass' && g.kind !== 'testReserve' && g.kind !== 'testTime').map((g) => `${metaOf(g.kind).short}${isScoped(g.kind) && rowCorners(g).length < 4 ? ` (${scopeText(g)})` : ''}`);
   // Speeds as maximums: score on time too (the Test time goal; its weight: how much time counts).
-  const timeGoal = vo.goals.testTime;
+  const timeGoal = goalOf(vo.goals, 'testTime') ?? newRow('testTime', undefined, false);
   const enabled = tests.filter((t) => t.enabled !== false);
   const inScope = scope === 'all' ? enabled : [test];
   const runs = inScope.map((t) => results[t.id]?.result).filter((x): x is TestRun => !!x);
@@ -1565,6 +1583,8 @@ export function RateTuningSettings() {
         <div className="jm-row" title="What to tune. Locked values (Locks tab) stay as they are.">
           <label className="check-label"><input type="checkbox" checked={r.springs} disabled={loop.running} onChange={(e) => setRateSettings({ springs: e.target.checked })} /> springs</label>
           <label className="check-label"><input type="checkbox" checked={r.dampers} disabled={loop.running} onChange={(e) => setRateSettings({ dampers: e.target.checked })} /> dampers</label>
+          <label className="check-label" title="With dampers: the knee speeds of two-stage dampers; a linear damper is tried two-stage from its own curve (high-speed rates = its rates, generic 0.1 m/s knees) and kept only if the tests score better. Dyno-curve dampers stay as they are.">
+            <input type="checkbox" checked={r.knees !== false} disabled={loop.running || !r.dampers} onChange={(e) => setRateSettings({ knees: e.target.checked })} /> damper knees</label>
           <label className="check-label"><input type="checkbox" checked={r.bars} disabled={loop.running} onChange={(e) => setRateSettings({ bars: e.target.checked })} /> anti-roll bars</label>
         </div>
         <div className="jm-row">
@@ -1582,6 +1602,64 @@ export function RateTuningSettings() {
         </label>
       </div>
     </Section>
+  );
+}
+
+/**
+ * Round 17, R10b: the failure test: a part broken through the whole test (over time). Only the parts this car has: a
+ * pushrod with a rocker layout, a bar on an axle that has one, a drive shaft on a powered corner driven through one.
+ */
+function BrokenPartRow({ test }: { test: TestDesign }) {
+  const settings = useApp((s) => s.settings);
+  const rocker = useApp(useShallow((s) => { const c = mergedCorners(s); return Object.fromEntries(CORNER_IDS.map((id) => [id, layoutOf(c[rootOf(id, s.links)].geom) === 'rocker'])) as Record<CornerId, boolean>; }));
+  const bars = useApp(useShallow((s) => ({ front: s.shared.front.antiRollBar !== 'none', rear: s.shared.rear.antiRollBar !== 'none' })));
+  const has = (id: CornerId, k: BrokenKind) => k === 'pushrod' ? rocker[id] : k === 'antiRollBar' ? (isFront(id) ? bars.front : bars.rear) && id.endsWith('L')
+    : k === 'driveShaft' ? settings[id].powered && settings[id].drive === 'chassis' : k === 'brake' ? settings[id].brake !== 'none' : true;
+  const value = test.broken ? `${test.broken.corner}:${test.broken.part}` : '';
+  return (
+    <tr title="Round 17: the failure test — drive the test with a part broken from its start (Ride over time only: the steady checks don’t see it). Damper: no damping on that corner. Spring: no spring, the corner sits on its bump stop. Pushrod: neither spring nor damper (the rocker carries both), the wheel goes up to its travel limit. Anti-roll bar: none on that axle. Brake: no braking on that wheel (the driver brakes the others). Drive shaft: no drive to that wheel, and with an open differential none to the other wheel of the axle either. Arms, ball joints and tie rods can’t be broken yet: the corner’s linkage would have to come apart in the model.">
+      <td>Broken part</td>
+      <td>
+        <select value={value} onChange={(e) => updateTest(test.id, (t) => {
+          const { broken: _b, ...rest } = t; void _b;
+          const [corner, part] = e.target.value.split(':');
+          return corner && part ? { ...rest, broken: { corner: corner as CornerId, part: part as BrokenKind } } : rest;
+        })}>
+          <option value="">None</option>
+          {CORNER_IDS.map((id) => (
+            <optgroup key={id} label={id}>
+              {BROKEN_KINDS.filter((k) => has(id, k) || value === `${id}:${k}`).map((k) => <option key={k} value={`${id}:${k}`}>{id} {k === 'antiRollBar' ? (isFront(id) ? 'front anti-roll bar' : 'rear anti-roll bar') : BROKEN_LABEL[k]}</option>)}
+            </optgroup>
+          ))}
+        </select>
+        {test.broken && !test.ride && <span className="warn-text small-text"> Ride over time is off: the steady checks don’t see a broken part.</span>}
+      </td>
+    </tr>
+  );
+}
+
+/** Round 16, R8: the driving styles' values (only those of the styles the test's segments use). */
+function StyleValuesRow({ test }: { test: TestDesign }) {
+  const used = new Set(test.segments.map((s) => styleOf(test, s)).filter(Boolean));
+  if (!used.size) return null;
+  const v = test.styleValues ?? DEFAULT_STYLE_VALUES;
+  const set = (key: keyof StyleValues, text: string, scale = 1) => {
+    const n = Number(text.replace(',', '.'));
+    if (!(n >= 0) || !Number.isFinite(n)) return;
+    updateTest(test.id, (t) => ({ ...t, styleValues: { ...(t.styleValues ?? DEFAULT_STYLE_VALUES), [key]: n / scale } }));
+  };
+  const fld = (x: number) => ({ text: String(Math.round(x * 1000) / 1000), value: x });
+  return (
+    <tr title="The driving styles' values: how long the handbrake is pulled into each turn and the drift angle the driver holds through it (Drift), how much throttle is kept on while left-foot braking, as a share of the braking (Rally), how long the line-lock holds the front brakes for the burnout (Drag).">
+      <td>Style values</td>
+      <td className="style-values">
+        {used.has('drift') && <span className="nowrap">handbrake <ValueInput field={fld(v.handbrake)} unit="s" width={44} onCommit={(t) => set('handbrake', t)} /> s </span>}
+        {used.has('drift') && ' '}{used.has('drift') && <span className="nowrap" title="The drift angle the driver holds through each turn (the car's sideslip): countersteering, with the throttle setting the angle. A car without driven rears can't hold one.">drift angle <ValueInput field={fld(v.driftAngle ?? DEFAULT_STYLE_VALUES.driftAngle)} unit="°" width={44} onCommit={(t) => set('driftAngle', t)} /> ° </span>}
+        {used.has('rally') && <span className="nowrap">left-foot throttle <ValueInput field={fld(v.leftFoot * 100)} unit="%" width={44} onCommit={(t) => set('leftFoot', t, 100)} /> % of the braking </span>}
+        {used.has('drag') && <span className="nowrap">line-lock <ValueInput field={fld(v.lineLock)} unit="s" width={44} onCommit={(t) => set('lineLock', t)} /> s </span>}
+        {' '}{test.styleValues && <button className="link-btn" onClick={() => updateTest(test.id, (t) => { const { styleValues: _v, ...rest } = t; void _v; return rest; })} title={`Back to ${DEFAULT_STYLE_VALUES.handbrake} s, ${DEFAULT_STYLE_VALUES.driftAngle}°, ${DEFAULT_STYLE_VALUES.leftFoot * 100} %, ${DEFAULT_STYLE_VALUES.lineLock} s`}>defaults</button>}
+      </td>
+    </tr>
   );
 }
 

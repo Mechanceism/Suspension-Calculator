@@ -7,8 +7,9 @@
 import { useMemo, useRef, useState, type ReactNode } from 'react';
 import { mfLateral, mfLongitudinal, mfPeaks, mfPeakSlips, nominalLoad, type TireGrip } from '../../core/tire/magicFormula';
 import type { TirModel } from '../../core/tire/tir';
-import { useApp, MF_KEYS, MF_META, GRIP_META, type MFKey, type TireAxle } from '../store';
-import { tireGripFor } from '../optimizer';
+import { useApp, MF_KEYS, MF_META, GRIP_META, CORNER_NAMES, type MFKey, type TireAxle } from '../store';
+import { tireGripFor, tireGripForCorner } from '../optimizer';
+import { CORNER_IDS, isFront, type CornerId } from '../../core/vehicle/vehicle';
 import { importTireFile, tirDimensions } from '../tireActions';
 import { TireFit } from './TireFitPanel';
 import { FieldRows, fmt } from './FieldRows';
@@ -39,9 +40,11 @@ export function TireGripLink({ children = 'Tire grip model' }: { children?: Reac
 export function TireGripBadge() {
   const front = useApp((s) => s.tireFile);
   const rear = useApp((s) => s.tireFileRear);
+  const own = useApp((s) => s.tireFileCorners);
   const f = front ? front.name : 'generic';
   const text = rear === null ? f : `${f} / ${rear === 'simple' ? 'generic' : rear.name}`;
-  return <span className="muted small-text">{text}</span>;
+  const ids = CORNER_IDS.filter((id) => own[id]);
+  return <span className="muted small-text">{text}{ids.length ? ` · own: ${ids.join(', ')}` : ''}</span>;
 }
 
 const DEG = Math.PI / 180;
@@ -111,6 +114,8 @@ export function TireGripFields() {
   const tireGrip = useApp((s) => s.tireGrip);
   const tireFile = useApp((s) => s.tireFile);
   const tireFileRear = useApp((s) => s.tireFileRear);
+  const tireFileCorners = useApp((s) => s.tireFileCorners);
+  const setCornerTireFile = useApp((s) => s.setCornerTireFile);
   const grip = useApp((s) => s.grip);
   const setField = useApp((s) => s.setTireGripField);
   const setGripField = useApp((s) => s.setGripField);
@@ -120,12 +125,17 @@ export function TireGripFields() {
   const reset = useApp((s) => s.resetTireGrip);
   const fileInput = useRef<HTMLInputElement>(null);
   const split = tireFileRear !== null;
-  const [tab, setTab] = useState<'front' | 'rear'>('front');
-  const axle: 'front' | 'rear' = split ? tab : 'front';
-  const importAxle: TireAxle = split ? axle : 'both';
-  const file = axle === 'rear' ? (tireFileRear && tireFileRear !== 'simple' ? tireFileRear : null) : tireFile;
-  const [lastFile, setLastFile] = useState<Record<'front' | 'rear', TirModel | null>>({ front: null, rear: null });
-  const m = useMemo(() => tireGripFor({ tireGrip, tireFile, tireFileRear }, axle), [tireGrip, tireFile, tireFileRear, axle]);
+  // Round 16, R6: a tab per axle and per corner with its own model.
+  const [tab, setTab] = useState<'front' | 'rear' | CornerId>('front');
+  const cornerTab = tab !== 'front' && tab !== 'rear' && tireFileCorners[tab] ? tab : null;
+  const axle: 'front' | 'rear' = split && tab === 'rear' ? 'rear' : 'front';
+  const view: 'front' | 'rear' | CornerId = cornerTab ?? axle;
+  const importAxle: TireAxle | CornerId = cornerTab ?? (split ? axle : 'both');
+  const ownM = cornerTab ? tireFileCorners[cornerTab] : undefined;
+  const file = cornerTab ? (ownM && ownM !== 'simple' ? ownM : null) : axle === 'rear' ? (tireFileRear && tireFileRear !== 'simple' ? tireFileRear : null) : tireFile;
+  const [lastFile, setLastFile] = useState<Partial<Record<string, TirModel | null>>>({});
+  const m = useMemo(() => (cornerTab ? tireGripForCorner({ tireGrip, tireFile, tireFileRear, tireFileCorners }, cornerTab) : tireGripFor({ tireGrip, tireFile, tireFileRear }, axle)),
+    [tireGrip, tireFile, tireFileRear, tireFileCorners, cornerTab, axle]);
   const fz0 = nominalLoad(m);
   const plots = useMemo(() => curves(m), [m]);
   const info = useMemo(() => {
@@ -137,15 +147,24 @@ export function TireGripFields() {
   const row = (k: MFKey) => ({ label: MF_META[k].label, field: tireGrip[k], unit: MF_META[k].unit, hint: MF_META[k].hint, onCommit: (t: string) => setField(k, t) });
   const scaleRow = (key: 'LMUY' | 'LMUX', label: string, hint: string) => {
     const v = file?.p[key] ?? 1;
-    return { label, field: { text: String(v), value: v }, unit: '×', hint, onCommit: (t: string) => { const n = Number(t); if (n > 0) setTireScale(key, n, axle); } };
+    return { label, field: { text: String(v), value: v }, unit: '×', hint, onCommit: (t: string) => { const n = Number(t); if (n > 0) setTireScale(key, n, cornerTab ?? axle); } };
   };
   const leanGain = (info.lean.peak / info.pk.y - 1) * 100;
-  const shown = file ?? lastFile[axle];
+  const shown = file ?? lastFile[view] ?? null;
+  const setModel = (t: TirModel | null) => { if (cornerTab) setCornerTireFile(cornerTab, t ?? 'simple'); else setTireFile(t, importAxle as TireAxle); };
   const useSimple = () => {
     if (!file) return;
-    setLastFile((l) => ({ ...l, [axle]: file }));
-    setTireFile(null, importAxle);
+    setLastFile((l) => ({ ...l, [view]: file }));
+    setModel(null);
   };
+  /** A corner's own model, starting as a copy of its axle's. */
+  const ownFor = (id: CornerId) => {
+    const ax = isFront(id) ? tireFile : tireFileRear === null ? tireFile : tireFileRear;
+    setCornerTireFile(id, ax && ax !== 'simple' ? ax : 'simple');
+    setTab(id);
+  };
+  const owned = CORNER_IDS.filter((id) => tireFileCorners[id]);
+  const notOwned = CORNER_IDS.filter((id) => !tireFileCorners[id]);
   return (
     <div className="tire-grip">
       <div className="jm-row" title="Front and rear can use different tires (e.g. different sizes or compounds)">
@@ -160,12 +179,21 @@ export function TireGripFields() {
               <button className={`chip${tab === 'rear' ? ' on' : ''}`} onClick={() => setTab('rear')}>Rear</button>
               <button className="chip" onClick={() => { if (confirm('Use the front tire model for the rear too?')) { setRearTireSame(); setTab('front'); } }}>Same as front</button>
             </>}
+        {owned.length > 0 && !split && <button className={`chip${!cornerTab ? ' on' : ''}`} onClick={() => setTab('front')} title="The model the corners without their own use">Axles</button>}
+        {owned.map((id) => <button key={id} className={`chip${cornerTab === id ? ' on' : ''}`} onClick={() => setTab(id)} title={`${CORNER_NAMES[id]}: its own tire model`}>{id}</button>)}
+        {notOwned.length > 0 && (
+          <select value="" onChange={(e) => { if (e.target.value) ownFor(e.target.value as CornerId); }} title="Give one corner its own tire model (e.g. a different compound or a worn tire); it starts as a copy of its axle's">
+            <option value="">Own tire on a corner…</option>
+            {notOwned.map((id) => <option key={id} value={id}>{CORNER_NAMES[id]}</option>)}
+          </select>
+        )}
+        {cornerTab && <button className="chip" onClick={() => { setCornerTireFile(cornerTab, null); setTab(isFront(cornerTab) ? 'front' : split ? 'rear' : 'front'); }} title={`${CORNER_NAMES[cornerTab]} uses its axle's model again`}>Same as axle</button>}
       </div>
       <div className="jm-row" title="The simple model has generic, editable coefficients. A .tir file is a fitted Magic Formula model of a real tire (MF 6.1 / 6.2 or 5.2).">
-        <span className="muted">Model{split ? ` (${axle})` : ''}</span>
+        <span className="muted">Model{cornerTab ? ` (${CORNER_NAMES[cornerTab].toLowerCase()})` : split ? ` (${axle})` : ''}</span>
         <button className={`chip${!file ? ' on' : ''}`} onClick={useSimple}>Simple (generic)</button>
         {shown && (
-          <button className={`chip${file ? ' on' : ''}`} onClick={() => { if (!file && lastFile[axle]) setTireFile(lastFile[axle], importAxle); }}>{shown.name}</button>
+          <button className={`chip${file ? ' on' : ''}`} onClick={() => { const l = lastFile[view]; if (!file && l) setModel(l); }}>{shown.name}</button>
         )}
         <button className="chip" onClick={() => fileInput.current?.click()} title="Load a .tir file (Magic Formula tire property file)">Import .tir</button>
         <input ref={fileInput} type="file" accept=".tir,.TIR,.txt" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) void importTireFile(f, importAxle); e.target.value = ''; }} />
@@ -175,12 +203,12 @@ export function TireGripFields() {
           <b>{file.name}</b>: Magic Formula {file.version} (FITTYP {file.fittyp || '—'}), nominal load {fmt(file.fnomin, 0)} N
           {file.nompres > 0 ? <Local text={`, nominal pressure ${fmt(file.nompres, 0)} kPa`} /> : ''}, {Object.keys(file.p).length} values. Saved in your project.
           Forces use the full model; the car uses each tire&apos;s peak in the direction it pushes (both directions averaged, since left and right tires are mirror images).
-          {tirDimensions(file) && <> <button className="link-btn" onClick={() => useApp.getState().applyTireDims(importAxle, tirDimensions(file)!)}>Use the file&apos;s tire size</button></>}
+          {!cornerTab && tirDimensions(file) && <> <button className="link-btn" onClick={() => useApp.getState().applyTireDims(importAxle as TireAxle, tirDimensions(file)!)}>Use the file&apos;s tire size</button></>}
         </p>
       ) : (
         <p className="hint">
           <b>Magic Formula</b> (Pacejka), simple form. The coefficients are <b>generic</b>: a plausible tire, not fitted to a real one.
-          Enter your tire&apos;s values, or <b>Import .tir</b> to use a fitted model of your tire.{split ? ' (The simple coefficients are shared by both axles.)' : ''}
+          Enter your tire&apos;s values, or <b>Import .tir</b> to use a fitted model of your tire.{split || owned.length ? ' (The simple coefficients are shared by every tire that uses them.)' : ''}
         </p>
       )}
       <div className="tire-plots">
@@ -209,7 +237,7 @@ export function TireGripFields() {
             scaleRow('LMUX', 'Braking / drive grip scale (λμx)', 'Scales the peak braking / drive force. 1 = as fitted.'),
           ]} />
           <div className="jm-row">
-            <button className="chip" onClick={() => { if (confirm(`Stop using ${file.name} and go back to the simple model?`)) { setLastFile((l) => ({ ...l, [axle]: null })); setTireFile(null, importAxle); } }}>Remove the file</button>
+            <button className="chip" onClick={() => { if (confirm(`Stop using ${file.name} and go back to the simple model?`)) { setLastFile((l) => ({ ...l, [view]: null })); setModel(null); } }}>Remove the file</button>
           </div>
         </>
       ) : (

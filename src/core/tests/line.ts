@@ -95,7 +95,7 @@ const BAND = 3;
 /** The planned line for a test's segments and a car. */
 export function plannedLine(segs: LineSegment[], o: LineOptions): PlannedLine {
   // O5: the same course, car and options solved before (the ladder and the optimizers ask again and again).
-  const key = JSON.stringify([segs.map((sg) => [sg.distance, sg.path, sg.radius, sg.grade, sg.gradeEnd ?? null, sg.trackWidth ?? null, sg.checks?.pathError?.threshold ?? null]),
+  const key = JSON.stringify([segs.map((sg) => [sg.distance, sg.path, sg.radius, sg.grade, sg.gradeEnd ?? null, sg.gradeIn ?? null, sg.gradeOut ?? null, sg.trackWidth ?? null, sg.checks?.pathError?.threshold ?? null]),
     o.carWidth, o.laneCar ?? null, o.margin ?? null, o.marginShare ?? null, o.shares ?? null, o.apex ?? 0, o.rateLength ?? null, o.distWeight ?? 0, o.step ?? null]);
   const hit = lineCache.get(key);
   if (hit) { lineCache.delete(key); lineCache.set(key, hit); return hit; }

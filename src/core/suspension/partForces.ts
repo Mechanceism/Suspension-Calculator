@@ -134,3 +134,63 @@ export function tireForceInCorner(spinAxis: Vec3, left: boolean, fx: number, fy:
   const side = left ? fy : -fy;
   return add(add(vec3(fwd.x * fx, fwd.y * fx, fwd.z * fx), vec3(out.x * side, out.y * side, out.z * side)), vec3(0, load, 0));
 }
+
+/** Round 17, R10: a part's worst way to be loaded: the tire force direction (unit, the corner's frame) that loads it most, and how much (N per N). */
+export interface WorstDirection { part: string; gain: number; dir: Vec3 }
+
+/**
+ * Round 17, R10: per part, the direction of tire force at the contact that loads it most per newton (docs/MATH.md
+ * § Tests: breaking). The joints' forces are linear in the force, so three solves (`basis`: under 1 N along x, y and z)
+ * give them under any force. The ground can only push up, and sideways only as far as the tire grips: the directions
+ * searched are those with |horizontal| ≤ `grip` × vertical (a cone about up; 2: the 1-2-3 braking case, 2 g on 1 g of load, is in it). A coarse sweep of the cone, then each
+ * part's best refined by a shrinking local search.
+ */
+export function worstDirections(basis: JointForce[][], parts: (j: JointForce) => PartForce[], grip = 2): WorstDirection[] {
+  if (basis.length !== 3) return [];
+  const at = (a: number, b: number): Vec3 => normalize(vec3(a, 1, b));
+  const gains = (d: Vec3): Map<string, number> => {
+    const m = new Map<string, number>();
+    basis[0]!.forEach((j, k) => {
+      const lam = j.lambda.map((_, i) => d.x * basis[0]![k]!.lambda[i]! + d.y * basis[1]![k]!.lambda[i]! + d.z * basis[2]![k]!.lambda[i]!);
+      for (const p of parts({ name: j.name, lambda: lam })) m.set(p.part, Math.max(m.get(p.part) ?? 0, p.force));
+    });
+    return m;
+  };
+  const clamp = (a: number, b: number): [number, number] => {
+    const r = Math.hypot(a, b);
+    return r > grip ? [(a * grip) / r, (b * grip) / r] : [a, b];
+  };
+  // (a, b): the horizontal per unit of vertical (x outboard, z forward).
+  const best = new Map<string, { gain: number; a: number; b: number }>();
+  const note = (a: number, b: number, g: Map<string, number>) => {
+    for (const [part, v] of g) { const o = best.get(part); if (!o || v > o.gain) best.set(part, { gain: v, a, b }); }
+  };
+  note(0, 0, gains(at(0, 0)));
+  const rings = 8, spokes = 32;
+  for (let i = 1; i <= rings; i++) for (let k = 0; k < spokes; k++) {
+    const r = (grip * i) / rings, t = (2 * Math.PI * k) / spokes;
+    note(r * Math.cos(t), r * Math.sin(t), gains(at(r * Math.cos(t), r * Math.sin(t))));
+  }
+  for (const [part, o] of best) {
+    let { a, b, gain } = o;
+    for (let h = grip / rings / 2; h > 1e-4; h /= 2) {
+      let moved = true;
+      while (moved) {
+        moved = false;
+        for (const [da, db] of [[h, 0], [-h, 0], [0, h], [0, -h]] as const) {
+          const [na, nb] = clamp(a + da, b + db);
+          const v = gains(at(na, nb)).get(part) ?? 0;
+          if (v > gain * (1 + 1e-9)) { a = na; b = nb; gain = v; moved = true; }
+        }
+      }
+    }
+    best.set(part, { gain, a, b });
+  }
+  return [...best].map(([part, o]) => ({ part, gain: o.gain, dir: at(o.a, o.b) }));
+}
+
+/** Round 17, R10: a tire force direction in words (the corner's frame: x outboard, y up, z forward), its larger parts first: "up 80 %, back 60 %". */
+export function directionWords(d: Vec3): string {
+  const parts: [number, string][] = [[d.y, d.y >= 0 ? 'up' : 'down'], [d.z, d.z >= 0 ? 'forward' : 'back'], [d.x, d.x >= 0 ? 'out' : 'in']];
+  return parts.filter(([v]) => Math.abs(v) >= 0.1).sort((p, q) => Math.abs(q[0]) - Math.abs(p[0])).map(([v, w]) => `${w} ${Math.round(Math.abs(v) * 100)} %`).join(', ');
+}

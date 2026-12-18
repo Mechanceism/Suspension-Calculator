@@ -13,11 +13,30 @@ import { parseAero } from '../core/vehicle/aero';
 import { importParts, importSettings } from './fileActions';
 import { importTireFile } from './tireActions';
 import { importAeroFile } from './panels/AeroPanel';
-import { importSnapshots } from './snapshots';
+import { importSnapshots, takenText } from './snapshots';
 
 export type DropKind = 'project' | 'tests' | 'settings' | 'tire' | 'aero' | 'unknown';
 export type DropChoice = 'open' | 'model' | 'tests-add' | 'tests-replace' | 'snapshot' | 'apply' | 'front' | 'rear' | 'both' | 'skip';
-export interface DropRow { file: File; kind: DropKind; choice: DropChoice; why?: string }
+/**
+ * A dropped file and its choice. `at` (round 16, R1; the user: snapshots of one project share a name): when the file
+ * was saved (its `savedAt`, which a snapshot taken from it keeps), else the file's own date (`atFile`).
+ */
+export interface DropRow { file: File; kind: DropKind; choice: DropChoice; why?: string; at?: string; atFile?: boolean }
+
+/** When `file` was saved: the `savedAt` it holds, else the file's own date (`atFile`). */
+export function fileTime(file: File, savedAt: unknown): { at?: string; atFile?: boolean } {
+  if (typeof savedAt === 'string' && !Number.isNaN(new Date(savedAt).getTime())) return { at: savedAt };
+  return file.lastModified > 0 ? { at: new Date(file.lastModified).toISOString(), atFile: true } : {};
+}
+/** The saved time as shown beside a file (*Dec 17 14:32*, *(file date)* when it is only the file's). */
+export const timeText = (r: { at?: string; atFile?: boolean }): string =>
+  r.at ? `${takenText(r.at, 1)}${r.atFile ? ' (file date)' : ''}` : '';
+/** A file's saved time (`fileTime`), read from it. */
+export async function readFileTime(file: File): Promise<{ at?: string; atFile?: boolean }> {
+  let data: unknown;
+  try { data = JSON.parse(await file.text()); } catch { data = undefined; }
+  return fileTime(file, data !== null && typeof data === 'object' ? (data as { savedAt?: unknown }).savedAt : undefined);
+}
 
 export const KIND_TEXT: Record<DropKind, string> = {
   project: 'Project', tests: 'Tests', settings: 'Settings', tire: 'Tire model', aero: 'Aero data', unknown: 'Not readable',
@@ -40,7 +59,7 @@ export const CHOICES: Record<DropKind, { value: DropChoice; label: string }[]> =
 };
 
 /** A file's kind, from what it holds (a .json can be a project, tests, settings or aero data; a .txt a tire or aero). */
-export async function dropKind(file: File): Promise<{ kind: DropKind; why?: string }> {
+export async function dropKind(file: File): Promise<{ kind: DropKind; why?: string; at?: string; atFile?: boolean }> {
   let text: string;
   try { text = await file.text(); } catch { return { kind: 'unknown', why: "couldn't be read" }; }
   const name = file.name.replace(/\.[^.]+$/, '');
@@ -48,14 +67,15 @@ export async function dropKind(file: File): Promise<{ kind: DropKind; why?: stri
   try { data = JSON.parse(text); } catch { data = undefined; }
   if (data !== null && typeof data === 'object') {
     const f = (data as { format?: unknown }).format;
-    if (f === FILE_FORMAT) return { kind: 'project' };
-    if (f === TESTS_FORMAT) return { kind: 'tests' };
-    if (f === SETTINGS_FORMAT) return { kind: 'settings' };
-    if (parseAero(text, name).model) return { kind: 'aero' };
+    const at = fileTime(file, (data as { savedAt?: unknown }).savedAt);
+    if (f === FILE_FORMAT) return { kind: 'project', ...at };
+    if (f === TESTS_FORMAT) return { kind: 'tests', ...at };
+    if (f === SETTINGS_FORMAT) return { kind: 'settings', ...at };
+    if (parseAero(text, name).model) return { kind: 'aero', ...at };
     return { kind: 'unknown', why: 'a JSON file this app doesn’t read' };
   }
-  if (parseTir(text, file.name).model) return { kind: 'tire' };
-  if (parseAero(text, name).model) return { kind: 'aero' };
+  if (parseTir(text, file.name).model) return { kind: 'tire', ...fileTime(file, undefined) };
+  if (parseAero(text, name).model) return { kind: 'aero', ...fileTime(file, undefined) };
   return { kind: 'unknown', why: 'not a project, tests, settings, tire (.tir) or aero file' };
 }
 
@@ -81,7 +101,7 @@ const overlaps = (a: Target[], b: Target[]) => a.some((t) => b.includes(t));
  * The rows as dropped. On Results project files come in as snapshots; elsewhere one project file opens, several come
  * in as snapshots (the main file picked in the dialog). A later file that would replace what an earlier one does falls back.
  */
-export function defaultRows(found: { file: File; kind: DropKind; why?: string }[], onResults: boolean): DropRow[] {
+export function defaultRows(found: { file: File; kind: DropKind; why?: string; at?: string; atFile?: boolean }[], onResults: boolean): DropRow[] {
   const projects = found.filter((f) => f.kind === 'project').length;
   const taken: Target[] = [];
   return found.map((f) => {

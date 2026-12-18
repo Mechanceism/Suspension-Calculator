@@ -26,6 +26,7 @@ const CONSTRUCTION: { key: VisKey; label: string; color: string }[] = [
   { key: 'ackermann', label: 'Ackermann lines (Vehicle view; drag to move the tie-rod joints)', color: COLORS.steering },
   { key: 'cg', label: 'CG, sprung (Vehicle view)', color: '#ffffff' },
   { key: 'arb', label: 'Anti-roll bar links (Vehicle view)', color: '#c77dff' },
+  { key: 'strength', label: 'Part strength (Corner view: each part’s weakest way, as the tire force that breaks it; red under 3×)', color: '#ff4d4d' },
   { key: 'ground', label: 'Ground plane', color: COLORS.ground },
   { key: 'datum', label: 'Origin axes', color: '#ffffff' },
   { key: 'labels', label: 'Labels (point and marker names; each shows only with its item)', color: '#ffffff' },

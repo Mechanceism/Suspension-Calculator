@@ -1,4 +1,5 @@
-import { useMemo, useRef, useState } from 'react';
+import { createContext, useContext, useMemo, useRef, useState } from 'react';
+import { useDesignApp } from '../designOverride';
 import { Grid } from '@react-three/drei';
 import type { ThreeEvent } from '@react-three/fiber';
 import type * as THREE from 'three';
@@ -11,7 +12,7 @@ import { anyAxisLocked } from '../locks';
 import { layoutOf, activePointKeys, useApp, mountedTireWidth, POINT_NAMES, forCorner, selectedPoints, rootOf, type AnchorId, type ComponentId, type PointKey, type VisKey } from '../store';
 import type { Model, Sample, Current } from '../useModel';
 import { STATE_KEY, anchorPosition } from '../anchors';
-import { Joint, Seg, Polyline, Tri, Wheel, Label, PatchMesh, Coilover, HitLink } from './primitives';
+import { Joint, Seg, Polyline, Tri, Wheel, Label, PatchMesh, Coilover, HitLink, Arrow } from './primitives';
 import { MoveGizmo, AxisGizmo } from './JointGizmo';
 import { componentDefs, ownersOf } from '../components';
 import { linkageShape, customShape } from './linkageShape';
@@ -59,14 +60,21 @@ function spindleFoot(p: CornerPoints): Vec3 {
   return closestPointOnLine(lineThrough(p.steerLower, p.steerUpper), p.wheelCenter);
 }
 
-/** Pointer handlers that select a component (or are inert while measuring / for ghosts). */
+/**
+ * Round 16, R2: false in Results → Corners — the corners are shown and measured, never selected or moved (that is
+ * the Corner page's work; the car drawn may be a snapshot).
+ */
+export const SceneEditable = createContext(true);
+
+/** Pointer handlers that select a component (or are inert while measuring / for ghosts / not editable). */
 function usePickComponent(id: ComponentId) {
   const select = useApp((s) => s.select);
   const measureMode = useApp((s) => s.measureMode);
+  const editable = useContext(SceneEditable);
   const [hover, setHover] = useState(false);
   return {
     hover,
-    handlers: measureMode ? {} : {
+    handlers: measureMode || !editable ? {} : {
       onClick: (e: ThreeEvent<MouseEvent>) => {
         if (isDrag(e) || jointUnderPointer(e)) return; // let the joint handle it
         e.stopPropagation();
@@ -83,8 +91,9 @@ function usePickComponent(id: ComponentId) {
 
 function Part({ id, children }: { id: ComponentId; children: (emphasis: number) => React.ReactNode }) {
   const selection = useApp((s) => s.selection);
+  const editable = useContext(SceneEditable);
   const { hover, handlers } = usePickComponent(id);
-  const selected = selection?.kind === 'component' && selection.id === id;
+  const selected = editable && selection?.kind === 'component' && selection.id === id;
   return <group {...handlers}>{children(selected ? 2 : hover ? 1 : 0)}</group>;
 }
 
@@ -280,7 +289,8 @@ function PickJoint({ id, p, color, r = 7 }: { id: AnchorId; p: Vec3; color: stri
   const measureMode = useApp((s) => s.measureMode);
   const select = useApp((s) => s.select);
   const addMeasureAnchor = useApp((s) => s.addMeasureAnchor);
-  const selection = useApp((s) => s.selection);
+  const editable = useContext(SceneEditable);
+  const selection = useApp((s) => (editable ? s.selection : null));
   const measure = useApp((s) => s.measure);
   const [hover, setHover] = useState(false);
   const isPoint = id in STATE_KEY;
@@ -296,6 +306,7 @@ function PickJoint({ id, p, color, r = 7 }: { id: AnchorId; p: Vec3; color: stri
         e.stopPropagation();
         const n = e.nativeEvent;
         if (measureMode) addMeasureAnchor(id, p);
+        else if (!editable) return;
         else if (isPoint && (n.shiftKey || n.ctrlKey || n.metaKey)) useApp.getState().toggleSelectPoints([id as PointKey]);
         else if (isPoint) select({ kind: 'point', id: id as PointKey });
       }}
@@ -474,6 +485,23 @@ function Ghosts({ sweep, radius }: { sweep: Sample[]; radius: number }) {
   );
 }
 
+/**
+ * Round 16, R2: another car's corner in Results → Corners — its linkage and wheel see-through in the car's color, at
+ * the same sliders.
+ */
+export function CornerGhost({ model, color }: { model: Model; color: string }) {
+  const vis = useApp((s) => s.visibility);
+  const st = model.current?.state;
+  if (!st) return null;
+  const radius = model.corner?.geometry.wheel.radius ?? 0;
+  return (
+    <group>
+      <Linkage state={st} faint tint={color} />
+      {vis.wheel && <Wheel center={st.points.wheelCenter} axis={st.spinAxis} radius={radius} width={0} color={color} ghost />}
+    </group>
+  );
+}
+
 /** A part's visibility switch (the rack is drawn with the chassis). */
 const visOf = (c: ComponentId): VisKey => (c === 'rack' ? 'chassis' : c);
 
@@ -493,22 +521,50 @@ function Labels({ state }: { state: CornerState }) {
   return <>{entries.map(([q, t]) => <Label key={t} p={q} text={t} />)}</>;
 }
 
-export function Scene({ model }: { model: Model }) {
+/**
+ * Round 17, R10: each part's strength as an arrow ending on the part, along the tire force (at the contact) that breaks it
+ * with the least force; red: it breaks under less than 3× the static load (the 1-2-3 bump), else amber. Labelled with
+ * the multiple. Drawn at the parts' places now (the strength is the design position's).
+ */
+function StrengthArrows({ model, state, labels }: { model: Model; state: CornerState; labels: boolean }) {
+  const st = model.strength, corner = model.corner;
+  if (!st || !corner) return null;
+  const L = 140;
+  return (
+    <group>
+      {st.parts.map((p) => {
+        const at = corner.partPoint(p.part, state.points);
+        if (!at) return null;
+        const color = p.multiple < 3 ? '#ff4d4d' : '#ffb347';
+        return (
+          <group key={p.part}>
+            <Arrow from={sub(at, scale(p.dir, L))} vec={scale(p.dir, L - 8)} color={color} width={2.5} />
+            {labels && <Label p={sub(at, scale(p.dir, L))} text={`${p.part} ${p.multiple.toFixed(1)}×`} />}
+          </group>
+        );
+      })}
+    </group>
+  );
+}
+
+export function Scene({ model, hideCar = false }: { model: Model; hideCar?: boolean }) {
   const vis = useApp((s) => s.visibility);
   const trails = useApp((s) => s.trails);
   const ghosts = useApp((s) => s.ghosts);
-  const rackLimit = useApp((s) => s.steer.rackLimit.value);
-  const width = useApp((s) => mountedTireWidth(s.geom.scalars));
-  const radius = useApp((s) => s.geom.scalars.tireDiameter.value / 2);
-  const shoulder = useApp((s) => s.geom.scalars.shoulderRadius.value);
+  // The design's values from the car drawn (Results → Corners: maybe a snapshot, under its DesignOverride).
+  const rackLimit = useDesignApp((s) => s.steer.rackLimit.value);
+  const width = useDesignApp((s) => mountedTireWidth(s.geom.scalars));
+  const radius = useDesignApp((s) => s.geom.scalars.tireDiameter.value / 2);
+  const shoulder = useDesignApp((s) => s.geom.scalars.shoulderRadius.value);
   const simpleTire = useApp((s) => s.simpleTire);
-  const damperArm = useApp((s) => s.geom.damperArm);
-  const kind = useApp((s) => s.geom.kind);
-  const layout = useApp((s) => layoutOf(s.geom));
-  const pushrodOn = useApp((s) => s.geom.pushrodOn ?? 'lca');
-  const steerMech = useApp((s) => s.geom.steerMechanism ?? 'rack');
-  const rimRadius = useApp((s) => s.geom.scalars.rimDiameter.value / 2);
-  const selection = useApp((s) => s.selection);
+  const damperArm = useDesignApp((s) => s.geom.damperArm);
+  const kind = useDesignApp((s) => s.geom.kind);
+  const layout = useDesignApp((s) => layoutOf(s.geom));
+  const pushrodOn = useDesignApp((s) => s.geom.pushrodOn ?? 'lca');
+  const steerMech = useDesignApp((s) => s.geom.steerMechanism ?? 'rack');
+  const rimRadius = useDesignApp((s) => s.geom.scalars.rimDiameter.value / 2);
+  const editable = useContext(SceneEditable);
+  const selection = useApp((s) => (editable ? s.selection : null));
   const measureMode = useApp((s) => s.measureMode);
   const cur = model.current;
   if (!cur || !model.corner) return null;
@@ -538,20 +594,21 @@ export function Scene({ model }: { model: Model }) {
           <Joint p={loaded.patch.centroid!} color={COLORS.patch} r={6} />
         </>
       )}
-      {vis.chassis && <Chassis state={state} rackLimit={rackLimit} rackAxis={model.corner.rackAxis} />}
-      <Linkage state={state} />
-      <OptimizedGhost travel={state.inputs.travel} rack={state.inputs.rack} />
-      {vis.wheel && (
+      {vis.chassis && !hideCar && <Chassis state={state} rackLimit={rackLimit} rackAxis={model.corner.rackAxis} />}
+      {!hideCar && <Linkage state={state} />}
+      {editable && <OptimizedGhost travel={state.inputs.travel} rack={state.inputs.rack} />}
+      {vis.wheel && !hideCar && (
         <Part id="wheel">{(e) => (
           <Wheel center={state.points.wheelCenter} axis={state.spinAxis} radius={radius} width={width} shoulder={simpleTire ? 0 : shoulder} rimRadius={rimRadius} simple={simpleTire} color={e === 2 ? COLORS.select : COLORS.wheel} />
         )}</Part>
       )}
-      <Joints state={state} cur={cur} />
-      <Construction state={state} chars={chars} loaded={loaded} />
+      {!hideCar && <Joints state={state} cur={cur} />}
+      {!hideCar && <Construction state={state} chars={chars} loaded={loaded} />}
+      {vis.strength && !hideCar && <StrengthArrows model={model} state={state} labels={vis.labels} />}
       {trails && <Trails sweep={model.sweep} />}
       {ghosts && <Ghosts sweep={model.sweep} radius={radius} />}
-      {vis.labels && <Labels state={state} />}
-      {!measureMode && selection && (
+      {vis.labels && !hideCar && <Labels state={state} />}
+      {!measureMode && editable && selection && (
         <MoveGizmo ids={selectedPoints(selection, (c) => componentDefs(damperArm, kind, layout, pushrodOn, steerMech)[c].points)} cur={cur} />
       )}
       {measureMode && <MeasureOverlay cur={cur} />}

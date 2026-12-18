@@ -27,7 +27,7 @@ export interface CoursePoint {
  * Centerline samples: about every `step` m (finer on arcs, and on rough or bumpy segments so their shape
  * shows), plus each segment's ends.
  */
-export function course(segs: Pick<SegmentSpec, 'distance' | 'path' | 'radius' | 'grade' | 'gradeEnd' | 'bank' | 'road'>[], step = 1): CoursePoint[] {
+export function course(segs: Pick<SegmentSpec, 'distance' | 'path' | 'radius' | 'grade' | 'gradeEnd' | 'gradeIn' | 'gradeOut' | 'bank' | 'road'>[], step = 1): CoursePoint[] {
   const out: CoursePoint[] = [];
   // The centerline as the ride drives it (round 11, M3a: surface.ts — a turn's angle by its road distance, over the
   // ground at cos(grade) of it, exact also where an arc changes grade).

@@ -3,7 +3,10 @@
  *
  *  - Static stability factor (SSF): half track ÷ total CG height — the lateral g a rigid car tips at.
  *  - Lift-off g: the lateral g at which the inside wheels unload, the whole car solved (body roll, tire squash,
- *    the CG moving out): lower than the SSF.
+ *    the CG moving out): lower than the SSF. Round 16, R4: "unloaded" = an inside tire carries no more than its own
+ *    wheel (unsprung weight) and 1 % of the car's weight: past that its spring is spent and the wheel hangs from the
+ *    body — before, 1 % of the car's weight alone, which a wheel at full droop never gets under (the solve gives up
+ *    first: no lift-off found on the default car).
  *  - Tipping angle: the roll (of the whole car, about the outside contact patches) at which the total CG is over
  *    the line through them: atan(half track ÷ CG height).
  *  - Trip speed: the least sideways speed that tips the car over when its tires are stopped at once (a curb, soft
@@ -11,9 +14,23 @@
  *    ½·I_c·ω² lifts the CG over the line: m·g·(√(h² + (t/2)²) − h). So v = √(2·m·g·Δh·I_c) ÷ (m·h), with
  *    I_c = I_roll + m·(h² + (t/2)²) the roll inertia about that line.
  */
-import { solveVehicle, type VehicleInput, type CornerId } from './vehicle';
+import { solveVehicle, type VehicleInput, type VehicleResult, type CornerId } from './vehicle';
 
 const G = 9.80665;
+
+/**
+ * R4: how far the inside wheels (left turn: FL, RL) are from lifting, as a share of the car's weight: the lighter
+ * one's tire load less its own wheel's weight, ÷ the car's weight, less 1 %. ≤ 0 = lifting.
+ */
+export function insideMargin(input: VehicleInput, r: VehicleResult): number {
+  const W = input.totalMass * G;
+  let least = Infinity;
+  for (const c of input.corners) {
+    if (c.id !== 'FL' && c.id !== 'RL') continue;
+    least = Math.min(least, (r.corners[c.id].tireLoad - c.unsprungMass * G) / W);
+  }
+  return least - 0.01;
+}
 
 export interface RolloverStats {
   /** Half track ÷ CG height (g). */
@@ -58,13 +75,12 @@ export function rolloverStats(input: VehicleInput, rollInertia: number): Rollove
   // starting from the last one's pose (straight at a high g the solve has no equilibrium to find: past the
   // tipping point there is none), then halving the step where the lighter inside tire first unloads.
   const inside = ids.filter((id) => id === 'FL' || id === 'RL') as CornerId[];
-  const W = m * G;
   let guess = rest.pose;
   const lightAt = (g: number): number | null => {
     const r = solveVehicle({ ...input, lateralG: g }, { guess });
     if (!r.converged) return null;
     guess = r.pose;
-    return Math.min(...inside.map((id) => r.corners[id].tireLoad));
+    return insideMargin({ ...input, lateralG: g }, r);
   };
   let liftOffG: number | null = null;
   if (inside.length) {
@@ -73,14 +89,14 @@ export function rolloverStats(input: VehicleInput, rollInertia: number): Rollove
     for (let g = step; g <= top + 1e-9; g += step) {
       const l = lightAt(g);
       if (l === null) break;
-      if (l < 0.01 * W) {
+      if (l <= 0) {
         let hi = g;
         const back = guess;
         for (let k = 0; k < 6; k++) {
           const mid = (lo + hi) / 2;
           guess = back;
           const lm = lightAt(mid);
-          if (lm === null || lm < 0.01 * W) hi = mid; else lo = mid;
+          if (lm === null || lm <= 0) hi = mid; else lo = mid;
         }
         liftOffG = (lo + hi) / 2;
         break;

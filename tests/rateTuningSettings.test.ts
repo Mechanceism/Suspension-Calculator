@@ -5,8 +5,11 @@ import { rateTuningSummary, RATE_SPREAD_CHOICES, RATE_BUDGET_CHOICES, setRateSet
 
 describe('rate tuning settings (L4k)', () => {
   it('says what is tuned, how far and how many tries', () => {
-    expect(rateTuningSummary({ springs: true, dampers: true, bars: false, spread: 2, budget: 30, withLoop: false }))
+    expect(rateTuningSummary({ springs: true, dampers: true, knees: false, bars: false, spread: 2, budget: 30, withLoop: false }))
       .toBe('springs, dampers · range ÷/× 2 · 30 tries');
+    // Round 16 R5d: the knees too (on unless unticked).
+    expect(rateTuningSummary({ springs: false, dampers: true, bars: false, spread: 2, budget: 30, withLoop: false }))
+      .toBe('dampers (with knees) · range ÷/× 2 · 30 tries');
     expect(rateTuningSummary({ springs: false, dampers: false, bars: true, spread: 1.5, budget: 15, withLoop: true }))
       .toBe('anti-roll bars · range ÷/× 1.5 · 15 tries · also inside Optimize / Improve');
     expect(rateTuningSummary({ springs: false, dampers: false, bars: false, spread: 4, budget: 100, withLoop: false }))

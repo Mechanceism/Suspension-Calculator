@@ -17,7 +17,12 @@ import { mul, fromRotationVector } from '../math/mat3';
 import { solveLinear } from '../math/linalg';
 import type { ConstraintSystem, Poses } from '../solver/system';
 
-export interface Bushing { name: string; body: string; p1: Vec3; p2: Vec3 }
+/**
+ * A rubber mount between the frame and a moving body: a hinge (p1, p2 on its axis: a spring at each, axial along it,
+ * radial across), a link's ends (round 17, R9: `along` the link from its frame end, a spring of half the radial rate —
+ * the two end bushings in series — at p1 on the body), or a point (a rubber ball mount, the radial rate every way).
+ */
+export interface Bushing { name: string; body: string; p1: Vec3; p2?: Vec3; along?: Vec3 }
 export interface BushingStiffness { radial: number; axial: number }
 
 /** Toe and camber change (deg) for a force (N) at the contact point. */
@@ -33,9 +38,11 @@ const camberOf = (a: Vec3) => Math.asin(Math.max(-1, Math.min(1, -a.y)));
  */
 export function complianceOf(
   sys: ConstraintSystem, bushings: Bushing[], poses: Poses, stiff: BushingStiffness, contact: Vec3, spinAxis: Vec3, forces: Vec3[],
+  /** Round 17, R9: the body carrying the wheel (a solid axle's: the axle, or its knuckle when it steers). */
+  target = 'upright',
 ): ComplianceResult[] | null {
   const moving = Object.keys(poses).filter((b) => b !== 'chassis' && b !== 'rack' && b !== 'carrier' && poses[b]);
-  if (!moving.includes('upright') || !bushings.length) return forces.map(() => ({ toe: 0, camber: 0 }));
+  if (!moving.includes(target) || !bushings.length) return forces.map(() => ({ toe: 0, camber: 0 }));
   const n = 6 * moving.length;
   const idx = (b: string) => moving.indexOf(b) * 6;
   // A body twist (dv, dω) moved onto the poses.
@@ -65,9 +72,11 @@ export function complianceOf(
   };
   const K: number[][] = Array.from({ length: n }, () => new Array<number>(n).fill(0));
   for (const bu of bushings) {
-    const u = normalize(sub(bu.p2, bu.p1));
-    const S = [0, 1, 2].map((i) => [0, 1, 2].map((j) => (i === j ? stiff.radial : 0) + (stiff.axial - stiff.radial) * [u.x, u.y, u.z][i]! * [u.x, u.y, u.z][j]!));
-    for (const pt of [bu.p1, bu.p2]) {
+    // Hinge: radial across its axis, axial along it; a link's ends: half the radial rate along the link; a point: radial.
+    const u = bu.p2 ? normalize(sub(bu.p2, bu.p1)) : bu.along ? normalize(bu.along) : vec3(1, 0, 0);
+    const kr = bu.p2 ? stiff.radial : bu.along ? 0 : stiff.radial, ka = bu.p2 ? stiff.axial : bu.along ? stiff.radial / 2 : stiff.radial;
+    const S = [0, 1, 2].map((i) => [0, 1, 2].map((j) => (i === j ? kr : 0) + (ka - kr) * [u.x, u.y, u.z][i]! * [u.x, u.y, u.z][j]!));
+    for (const pt of bu.p2 ? [bu.p1, bu.p2] : [bu.p1]) {
       const g = G(bu.body, pt), o = idx(bu.body);
       // Gᵀ S G into the body's 6 × 6 block.
       for (let a = 0; a < 6; a++) for (let c = 0; c < 6; c++) {
@@ -80,7 +89,7 @@ export function complianceOf(
   const scaleK = Math.max(stiff.radial, stiff.axial, 1);
   const out: ComplianceResult[] = [];
   for (const F of forces) {
-    const g = G('upright', contact), o = idx('upright');
+    const g = G(target, contact), o = idx(target);
     const f = new Array<number>(n + m).fill(0);
     for (let a = 0; a < 6; a++) f[o + a] = g[0]![a]! * F.x + g[1]![a]! * F.y + g[2]![a]! * F.z;
     // KKT, lightly regularized (redundant joints).
@@ -91,6 +100,8 @@ export function complianceOf(
     const x = solveLinear(A, f);
     if (!x) return null;
     const w = vec3(x[o + 3]!, x[o + 4]!, x[o + 5]!);
+    // A motion nothing resists (the regularization alone: a linkage not located by its bushings): none.
+    if (!(Math.hypot(w.x, w.y, w.z) < 0.05) || x.slice(0, n).some((v) => !(Math.abs(v) < 100))) return null;
     const a1 = normalize(add(spinAxis, cross(w, spinAxis)));
     out.push({ toe: ((toeOf(a1) - toeOf(spinAxis)) * 180) / Math.PI, camber: ((camberOf(a1) - camberOf(spinAxis)) * 180) / Math.PI });
   }

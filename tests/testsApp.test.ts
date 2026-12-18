@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { defaultDesign, type AppState } from '../src/app/store';
+import { withGoal } from '../src/app/goalList';
 import { serializeProject, importProject, FORMAT_VERSION } from '../src/app/project';
 import { TEST_PRESETS, newTestId, segmentSpec, isOff } from '../src/app/tests';
 import { buildVehicleProblem } from '../src/app/optimizer';
@@ -201,7 +202,7 @@ describe('priority ranks', () => {
     const { rateVars } = await import('../src/app/testOptimize');
     const d = defaultDesign();
     useApp.setState({ ...d });
-    const settings = { springs: true, dampers: true, bars: false, spread: 2, budget: 10, withLoop: true };
+    const settings = { springs: true, dampers: true, knees: false, bars: false, spread: 2, budget: 10, withLoop: true };
     const vars = rateVars(useApp.getState(), settings);
     expect(vars.map((v) => v.kind)).toEqual(['spring', 'bump', 'rebound']);
     expect(vars[0]!.lo).toBeCloseTo(vars[0]!.value / 2, 9);
@@ -221,7 +222,7 @@ describe('priority ranks', () => {
     d.vehicleOptimizer = {
       ...d.vehicleOptimizer,
       ranges: { 'FL.ucaOut.y': { lo: { text: '', value: d.geom.points.ucaOut[1].value - 20 }, hi: { text: '', value: d.geom.points.ucaOut[1].value + 20 } } },
-      goals: { ...d.vehicleOptimizer.goals, grip: { ...d.vehicleOptimizer.goals.grip, on: true } },
+      goals: withGoal(d.vehicleOptimizer.goals, 'grip', { on: true }),
       lateralG: { text: '0.8', value: 0.8 },
     };
     const { problem } = buildVehicleProblem(d as AppState);

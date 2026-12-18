@@ -12,14 +12,15 @@ import { testScore } from '../tests/score';
 import { BayesOpt } from './search';
 import { runStepsSync, type Steps } from './leastSquares';
 
-export type RateKind = 'spring' | 'bump' | 'rebound' | 'bumpHigh' | 'reboundHigh' | 'arb';
+/** R5d: the knees too (shaft speed, m/s, where a two-stage damper changes rate). */
+export type RateKind = 'spring' | 'bump' | 'rebound' | 'bumpHigh' | 'reboundHigh' | 'bumpKnee' | 'reboundKnee' | 'arb';
 
 export interface RateVar {
   kind: RateKind;
   /** Design (root corner) for springs and dampers; axle for anti-roll bars. */
   root?: CornerId;
   axle?: 'front' | 'rear';
-  /** Range and current value, in the problem's units (N/mm, N·s/m; bars: N/mm at the wheel or N·mm/rad). */
+  /** Range and current value, in the problem's units (N/mm, N·s/m, knees m/s; bars: N/mm at the wheel or N·mm/rad). */
   lo: number;
   hi: number;
   value: number;

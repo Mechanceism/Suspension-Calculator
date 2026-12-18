@@ -7,9 +7,11 @@
  * (motion ratio, wheel rate, ride rate, ride frequency).
  */
 import { useDesignApp } from './designOverride';
+import { useCompareView } from './compareView';
 import { useMemo, useRef } from 'react';
 import { ratioSpecOf, toGeometry, toProfile, toForceModel, sprungLoad, vehicleStaticLoads, mergedCorners } from './store';
-import { DoubleWishbone, type CornerState } from '../core/suspension/doubleWishbone';
+import { DoubleWishbone, type CornerState, type PartStrength } from '../core/suspension/doubleWishbone';
+import { PROFILES } from '../core/tests/checks';
 import { rollCamber, ackermann } from '../core/suspension/derived';
 import { steeringWheelAngle, inputPerRev } from '../core/tests/steer';
 
@@ -116,6 +118,8 @@ export interface Current extends Omit<Sample, 'spring'> {
 
 export interface Model {
   error: string | null;
+  /** Round 17, R10: each part's strength at the design position (weakest first) and the load it's a multiple of (N); null: no parts known. */
+  strength: { staticLoad: number; limit: number; parts: PartStrength[] } | null;
   corner: DoubleWishbone | null;
   sweep: Sample[];
   current: Current | null;
@@ -133,7 +137,9 @@ export function useModel(): Model {
   // playback moving the rack every frame) it doesn't follow the rack, so it isn't re-solved for nothing. It
   // keeps the rack it last had there (not straight ahead): the Corner view is still drawn while it fades out,
   // and its wheel snapped straight on leaving with the steering turned (user, round 4).
-  const cornerRack = useDesignApp((s) => (s.workspace === 'corner' ? s.rack : null));
+  // (Round 16, R2: and Results → Corners, which has the Corner page's sliders.)
+  const cornersInResults = useCompareView((v) => v.mode === 'corners');
+  const cornerRack = useDesignApp((s) => (s.workspace === 'corner' || (s.workspace === 'compare' && cornersInResults) ? s.rack : null));
   const heldRack = useRef(0);
   if (cornerRack !== null) heldRack.current = cornerRack;
   const rawRack = cornerRack ?? heldRack.current;
@@ -447,5 +453,13 @@ export function useModel(): Model {
   }, [built, armKey, heightDriver, rackLimit, cFactor, ratioSpec.cFactorLock, curTireLoad, interacting, wheelbase, playingTravel, playingSteer]);
   if (!interacting) lastSteerSweep.current = steerSweep;
 
-  return { error: live.error, corner: live.corner, sweep, current, steerSweep, damperLimits };
+  // Round 17, R10: the parts' strength (the settled corner's design position; cached on it).
+  const strength = useMemo(() => {
+    const limit = PROFILES.default.checks.partOverload?.threshold ?? 4.5;
+    let parts: PartStrength[] | null = null;
+    try { parts = built.corner?.partStrength(limit) ?? null; } catch { parts = null; }
+    return parts && parts.length ? { staticLoad, limit, parts } : null;
+  }, [built, staticLoad]);
+
+  return { error: live.error, corner: live.corner, strength, sweep, current, steerSweep, damperLimits };
 }

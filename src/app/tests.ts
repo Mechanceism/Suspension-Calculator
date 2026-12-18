@@ -40,6 +40,11 @@ export interface TestSegment {
    * grades the change is abrupt — a sharp crest can launch the car.
    */
   transition?: boolean;
+  /**
+   * Round 16, R7: how its grade changes are rounded (absent: the test's). A change between two segments is rounded
+   * by the smaller of their two settings, so *None* here keeps both its edges sharp (a ledge, a cliff).
+   */
+  rounding?: Rounding;
   /** deg (+ left side lower) */
   bank: Field;
   /** mm (+ bump, − pothole) */
@@ -130,6 +135,38 @@ export interface TestDesign {
    * Presets carry their matching kind, off, as a hint.
    */
   course?: { on: boolean; kind: CourseKind; width: Field };
+  /**
+   * Round 16, R7: crests and dips — each grade change rounded over a length each side (the grade changing evenly
+   * across it). Absent: *Slight* (files from before format 69 open with *None*: they weren't rounded).
+   */
+  rounding?: Rounding;
+}
+
+/** Round 16, R7: how a grade change is rounded. */
+export type Rounding = 'none' | 'slight' | 'large' | 'end';
+export const ROUNDINGS: readonly Rounding[] = ['none', 'slight', 'large', 'end'];
+/** The length each side of a change, m (*Up to the segment's end*: all of it, or half when its other end is rounded too). */
+export const ROUNDING_LENGTH: Record<Rounding, number> = { none: 0, slight: 2.5, large: 10, end: Infinity };
+export const ROUNDING_LABEL: Record<Rounding, string> = { none: 'None (sharp)', slight: 'Slight (2.5 m each side)', large: 'Large (10 m each side)', end: 'Up to the segment’s end' };
+export const DEFAULT_ROUNDING: Rounding = 'slight';
+
+/**
+ * Round 16, R7: the rounding of the grade change between segments i and i + 1, m each side (0: sharp, a transition
+ * next to it, or no change). The smaller of the two segments' settings; each side at most its segment's length (half,
+ * when its other end is rounded too), the same length both sides.
+ */
+export function junctionRounding(test: Pick<TestDesign, 'segments' | 'rounding'>, i: number): number {
+  const segs = test.segments;
+  const want = (j: number): number => {
+    const a = segs[j], b = segs[j + 1];
+    if (!a || !b || a.transition || b.transition || a.grade.value === b.grade.value) return 0;
+    const of = (s: TestSegment) => ROUNDING_LENGTH[s.rounding ?? test.rounding ?? DEFAULT_ROUNDING];
+    return Math.min(of(a), of(b));
+  };
+  const w = want(i);
+  if (!(w > 0)) return 0;
+  const room = (j: number, otherEnd: number) => { const d = Math.max(0, segs[j]!.distance.value); return want(otherEnd) > 0 ? d / 2 : d; };
+  return Math.min(w, room(i, i - 1), room(i + 1, i + 1));
 }
 
 /** The test's course type in the core's terms (null: none). */
@@ -218,6 +255,8 @@ export const SEGMENT_PRESETS: SegmentPreset[] = [
   { label: 'Incline 10%', make: () => ({ name: 'Incline', grade: f(10, 'percent') }) },
   { label: 'Transition (rounds a change of grade)', make: () => ({ name: 'Transition', transition: true, distance: f(20, 'distance') }) },
   { label: 'Decline 10%', make: () => ({ name: 'Decline', grade: f(-10, 'percent') }) },
+  // Round 16, R7: a ledge's edge stays sharp (its own rounding None), whatever the test's.
+  { label: 'Ledge (a sharp edge, −50 %)', make: () => ({ name: 'Ledge', grade: f(-50, 'percent'), distance: f(4, 'distance'), rounding: 'none' }) },
   { label: 'Speed bump (40 mm, both sides)', make: () => ({ name: 'Speed bump', speedStart: f(15 * MPH, 'speed'), speedEnd: f(15 * MPH, 'speed'), distance: f(30, 'distance'), features: [newFeature('bump', 12)] }) },
   { label: 'Pothole (right side, 50 mm)', make: () => ({ name: 'Pothole', features: [newFeature('pothole', 20)] }) },
   { label: 'Rough road', make: () => ({ name: 'Rough road', rough: { on: true, seed: newSeed(), maxHeight: f(30, 'length'), scale: f(1.5, 'distance'), coverage: f(60, 'percent') } }) },
@@ -392,12 +431,23 @@ export function segmentSpec(s: TestSegment, test?: TestDesign): TestSegmentSpec 
     longG: isOff(s.longG) ? null : s.longG.value,
     grade: Math.atan((tr ? tr.from : s.grade.value) / 100),
     ...(tr ? { gradeEnd: Math.atan(tr.to / 100) } : {}),
+    ...(!tr && test && idx >= 0 ? roundedEnds(test, idx) : {}),
     bank: (s.bank.value * Math.PI) / 180,
     bumps: Object.fromEntries(CORNER_IDS.filter((id) => s.bumps[id].value !== 0).map((id) => [id, s.bumps[id].value])),
     samples: 3,
     road: roadSpecOf(s),
     ...(s.coast ? { coast: true } : {}),
     ...(styleOf(test, s) ? { style: styleOf(test, s)! } : {}),
+  };
+}
+
+/** Round 16, R7: a segment's rounded start and end (halfway between the two grades at the change). */
+function roundedEnds(test: TestDesign, i: number): Pick<TestSegmentSpec, 'gradeIn' | 'gradeOut'> {
+  const g = (j: number) => Math.atan(test.segments[j]!.grade.value / 100);
+  const a = i > 0 ? junctionRounding(test, i - 1) : 0, b = junctionRounding(test, i);
+  return {
+    ...(a > 0 ? { gradeIn: { length: a, from: (g(i - 1) + g(i)) / 2 } } : {}),
+    ...(b > 0 ? { gradeOut: { length: b, to: (g(i) + g(i + 1)) / 2 } } : {}),
   };
 }
 

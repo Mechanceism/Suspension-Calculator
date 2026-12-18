@@ -47,7 +47,7 @@ import type { CustomLinkage, CustomJoint } from '../core/suspension/customLinkag
 import { parseValue, type Quantity } from '../core/units/units';
 import { CORNER_IDS, type CornerId } from '../core/vehicle/vehicle';
 import { DIM_MEASURES } from '../core/suspension/dimensions';
-import { newSegment, newTestId, newFeature, OFF, defaultChecks, SLOW_BACK_MAX, type TestDesign, type TestSegment } from './tests';
+import { newSegment, newTestId, newFeature, OFF, defaultChecks, SLOW_BACK_MAX, ROUNDINGS, type TestDesign, type TestSegment, type Rounding } from './tests';
 import { CHECK_IDS, CHECK_META, laneShare, type CheckProfile } from '../core/tests/checks';
 import { COURSE_KIND_IDS, type CourseKind } from '../core/tests/track';
 import type { TirModel } from '../core/tire/tir';
@@ -68,7 +68,7 @@ import { VEHICLE_GOAL_KINDS } from '../core/optimize/vehicle';
 import { LIST_KINDS, newRow, listKindOfCorner, isScoped, type GoalRow, type ListKind } from './goalList';
 
 export const FILE_FORMAT = 'suspension-calculator-project';
-export const FORMAT_VERSION = 68;
+export const FORMAT_VERSION = 69;
 export const APP_VERSION: string = pkg.version;
 
 type FieldJson = { text: string; value: number };
@@ -328,7 +328,10 @@ export function serializeTests(d: Pick<DesignState, 'tests'>, name: string) {
 export function importTests(data: unknown): { tests: TestDesign[]; warnings: string[] } {
   if (!isObj(data) || (data.format !== TESTS_FORMAT && data.format !== FILE_FORMAT)) throw new Error('Not a Suspension Calculator tests or project file');
   const warnings: string[] = [];
-  return { tests: readTests(data.tests, warnings), warnings };
+  // Round 16, R7: tests from before format 69 weren't rounded (open with None).
+  const old = typeof data.formatVersion !== 'number' || data.formatVersion < 69;
+  const raw = old && Array.isArray(data.tests) ? data.tests.map((t) => (isObj(t) && t.rounding === undefined ? { ...t, rounding: 'none' } : t)) : data.tests;
+  return { tests: readTests(raw, warnings), warnings };
 }
 
 /** Tests to add after the current ones: a name already taken gets a number (“Drop Test (2)”). */
@@ -513,6 +516,8 @@ const MIGRATIONS: Record<number, (f: Json) => Json> = {
   66: (f) => ({ ...f, formatVersion: 67 }),
   // 67 → 68: a tire grip model and a ride height per corner (round 16, R6). Older files: each corner uses its axle's.
   67: (f) => ({ ...f, formatVersion: 68 }),
+  // 68 → 69: crests and dips rounded (round 16, R7; new tests: Slight). Older files weren't: their tests open with None.
+  68: (f) => ({ ...f, formatVersion: 69, ...(Array.isArray(f.tests) ? { tests: f.tests.map((t) => (isObj(t) && t.rounding === undefined ? { ...t, rounding: 'none' } : t)) } : {}) }),
   39: (f) => ({ ...f, formatVersion: 40, ...(isObj(f.vehicle) && isObj(f.vehicle.fields) ? { vehicle: { ...f.vehicle, fields: { ...f.vehicle.fields, rollingResistance: { text: '0', value: 0 } } } } : {}) }),
   // 34 → 35: aero side force, roll sensitivity and balance shift off.
   34: (f) => ({ ...f, formatVersion: 35, ...(isObj(f.aero) && isObj(f.aero.fields) ? { aero: { ...f.aero, fields: { ...f.aero.fields, CsA: { text: '0', value: 0 }, sideCp: { text: '900', value: 900 }, rollSensF: { text: '0', value: 0 }, rollSensR: { text: '0', value: 0 }, yawBalance: { text: '0', value: 0 } } } } : {}) }),
@@ -579,6 +584,7 @@ function readTests(raw: unknown, warnings: string[]): TestDesign[] {
         lumpy: sr.lumpy === true,
         ...(sr.coast === true ? { coast: true } : {}),
         ...(sr.transition === true ? { transition: true } : {}),
+        ...((ROUNDINGS as readonly unknown[]).includes(sr.rounding) ? { rounding: sr.rounding as Rounding } : {}),
         rough: (() => {
           const r = isObj(sr.rough) ? sr.rough : null;
           // Format 8 "lumpy" becomes a rough surface.
@@ -625,6 +631,8 @@ function readTests(raw: unknown, warnings: string[]): TestDesign[] {
         ? { course: { on: t.course.on === true, kind: t.course.kind as CourseKind, width: fieldOr(t.course.width, 'distance', { text: '', value: NaN }, `test "${name}" course width`) } } : {}),
       ...(t.style === 'none' || t.style === 'drift' || t.style === 'rally' || t.style === 'drag' ? { style: t.style } : {}),
       speedMode: t.speedMode === 'max' || t.speedMode === 'grip' ? t.speedMode : 'hold',
+      // Round 16, R7 (format 69): crests and dips.
+      ...((ROUNDINGS as readonly unknown[]).includes(t.rounding) ? { rounding: t.rounding as Rounding } : {}),
       ...(t.speedMode === 'max' || t.speedMode === 'grip' ? { gripTarget: typeof t.gripTarget === 'number' && t.gripTarget > 0.2 && t.gripTarget <= 1 ? t.gripTarget : 0.95 } : {}),
       // Round 12, N7 (format 63): segments back the driver may slow down; missing = the default.
       ...(typeof t.slowBack === 'number' && Number.isFinite(t.slowBack) && t.slowBack >= 0 ? { slowBack: Math.min(SLOW_BACK_MAX, Math.round(t.slowBack)) } : {}),

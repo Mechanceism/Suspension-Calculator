@@ -261,7 +261,7 @@ export function planSpeeds(segments: SegmentSpec[], car: PlanCar, target: number
         ? (i === last && k === n ? sg.v1 : Infinity)
         : Math.sqrt(Math.max(0, sg.v0 * sg.v0 + ((sg.v1 * sg.v1 - sg.v0 * sg.v0) * k) / n));
       // Keeping the wheels down over a transition's crest (round 5).
-      const vCrest = opts.wheelsDown?.[i] ? crestSpeed(vertCurvature(sg), gradeAlong(sg, s)) : Infinity;
+      const vCrest = opts.wheelsDown?.[i] ? crestSpeed(vertCurvature(sg, s), gradeAlong(sg, s)) : Infinity;
       const cf = zone ? Math.min(1, Math.max(0.1, opts.corner?.[i] ?? 1)) : 1;
       const p: P = { seg: i, s, cap: Math.min(vSet, vLat * cf, car.gearTop ?? Infinity, vCrest), capT: tHere, t: tHere, zone, kappa: kHere, grade: gradeAlong(sg, s), bank: sg.bank, coast: !!sg.coast, st: ln ? Math.max(0.2, ln.stretch) : 1 };
       if (k === 0 && pts.length) {

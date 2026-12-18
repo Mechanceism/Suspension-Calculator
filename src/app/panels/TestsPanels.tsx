@@ -18,7 +18,7 @@ import { LINE_VARIANTS, LINE_SHARES, type TestRun, type StateResult, type Playba
 import { CHECK_IDS, CHECK_META, PROFILES, cloneProfile, effectiveChecks, rulesSummary, slowsFor, type CheckProfile, type CheckId, type Severity, type BuiltinProfile, type Finding } from '../../core/tests/checks';
 import { useApp, BRAKE_MORE_META, type Field, type AppState } from '../store';
 import { goalOf, withGoal, newRow, metaOf, isScoped, rowCorners, scopeText } from '../goalList';
-import { SEGMENT_PRESETS, TEST_PRESETS, newSegment, newTestId, planOption, plannedSpeeds, usesLine, driverSpeedOf, segmentSpec, SLOW_BACK_DEFAULT, SLOW_BACK_MAX, transitionGrades, isOff, OFF, styleOf, courseOf, STYLE_LABEL, type TestDesign, type TestSegment } from '../tests';
+import { SEGMENT_PRESETS, TEST_PRESETS, newSegment, newTestId, planOption, plannedSpeeds, usesLine, driverSpeedOf, segmentSpec, SLOW_BACK_DEFAULT, SLOW_BACK_MAX, transitionGrades, isOff, OFF, styleOf, courseOf, STYLE_LABEL, ROUNDINGS, ROUNDING_LABEL, DEFAULT_ROUNDING, type Rounding, type TestDesign, type TestSegment } from '../tests';
 import { buildVehicleProblem, runTestJob, isCancelled } from '../optimizer';
 import { POOL_SIZE, runLimited } from '../workerPool';
 import { recallRun, rememberRun, runKey } from '../runMemo';
@@ -650,7 +650,7 @@ function SegmentEditor({ test, seg, index, wheelbase }: { test: TestDesign; seg:
               : spec.trackWidth === undefined ? 'Off the line lane' : ''}</td>
           </tr>
           <tr className="seg-layer"><td colSpan={4}>Road</td></tr>
-          <RoadEditor seg={seg} upd={upd} {...(seg.transition ? { grades: transitionGrades(test, seg) } : {})} />
+          <RoadEditor seg={seg} upd={upd} testRounding={test.rounding} {...(seg.transition ? { grades: transitionGrades(test, seg) } : {})} />
           <tr className="seg-layer"><td colSpan={4}>Importance</td></tr>
           <tr title="Priority within the test when optimizing (P1 = most important; equal = same priority). Separate from the run order.">
             <td>Priority</td>
@@ -881,6 +881,14 @@ export function TestsSidebar() {
                   <select value={test.style ?? 'auto'} onChange={(e) => updateTest(test.id, (t) => { const v = e.target.value; const { style: _s, ...rest } = t; void _s; return v === 'auto' ? rest : { ...rest, style: v as NonNullable<TestDesign['style']> }; })}>
                     <option value="auto">Auto ({STYLE_LABEL[styleOf({ ...test, style: undefined }) ?? 'none'].split(' (')[0]})</option>
                     {(['none', 'drift', 'rally', 'drag'] as const).map((k) => <option key={k} value={k}>{STYLE_LABEL[k]}</option>)}
+                  </select>
+                </td>
+              </tr>
+              <tr title="Round 16: each change of grade between two segments rounded over a length each side (the grade changing evenly across it: a rounded crest or dip, as real roads are). None: sharp, as before — a sharp crest can launch the car. Up to the segment's end: as far as the segments go (half of one rounded at both ends). A segment can set its own (Road → Crests, dips), None included; a change takes the smaller of its two segments'. A transition segment rounds a change by itself.">
+                <td>Crests and dips</td>
+                <td>
+                  <select value={test.rounding ?? DEFAULT_ROUNDING} onChange={(e) => updateTest(test.id, (t) => ({ ...t, rounding: e.target.value as Rounding }))}>
+                    {ROUNDINGS.map((k) => <option key={k} value={k}>{ROUNDING_LABEL[k]}</option>)}
                   </select>
                 </td>
               </tr>

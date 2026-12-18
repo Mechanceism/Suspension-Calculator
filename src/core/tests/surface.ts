@@ -13,10 +13,10 @@
  * A lookup starts from the segment found last time (`hint`), so a car on a course that passes near itself
  * stays on the part it is driving; the others are searched only when that fails.
  */
-import { gradeAlong, heightAlong, type SegmentSpec } from './segments';
+import { gradeAlong, heightAlong, gradeParts, startGrade, endGrade, type SegmentSpec } from './segments';
 import { roadHeight } from './road';
 
-export type SurfaceSegment = Pick<SegmentSpec, 'distance' | 'path' | 'radius' | 'grade' | 'gradeEnd' | 'bank' | 'road'>;
+export type SurfaceSegment = Pick<SegmentSpec, 'distance' | 'path' | 'radius' | 'grade' | 'gradeEnd' | 'gradeIn' | 'gradeOut' | 'bank' | 'road'>;
 
 interface Piece {
   sg: SurfaceSegment;
@@ -103,6 +103,19 @@ function partInto(p: Piece, x: number, y: number, h: number, gA: number, gk: num
 }
 /** As plan, into out (round 14, the restructure: the lookups ask it in their Newton steps; the same arithmetic). */
 function planInto(p: Piece, s: number, out: Plan): Plan {
+  const parts = gradeParts(p.sg);
+  if (parts.length > 1) {
+    // Round 16, R7: a rounded segment, part by part (straight on at its end grade past the end).
+    if (s < 0) return partInto(p, p.x0, p.y0, p.h0, parts[0]!.g0, 0, s, out);
+    let x = p.x0, y = p.y0, h = p.h0, done = 0;
+    for (const q of parts) {
+      const L = Math.min(q.len, s - done);
+      partInto(p, x, y, h, q.g0, q.k, L, out);
+      done += L; x = out.x; y = out.y; h = out.h;
+      if (s - done <= 0) return out;
+    }
+    return partInto(p, x, y, h, endGrade(p.sg), 0, s - done, out);
+  }
   const g0 = p.sg.grade, k = p.sg.gradeEnd !== undefined && p.d > 0 ? (p.sg.gradeEnd - g0) / p.d : 0;
   if (s <= p.d || k === 0) return partInto(p, p.x0, p.y0, p.h0, g0, s < 0 ? 0 : k, s, out);
   partInto(p, p.x0, p.y0, p.h0, g0, k, p.d, out);
@@ -165,7 +178,7 @@ function tangentHit(ps: Piece[], i: number, atEnd: boolean, x: number, y: number
   const dx = x - e.x, dy = y - e.y;
   const a = dx * Math.cos(e.h) + dy * Math.sin(e.h);
   if (atEnd ? !(a > PICK_TOL) : !(a < -PICK_TOL)) return null;
-  const cg = Math.max(Math.cos(atEnd ? p.sg.gradeEnd ?? p.sg.grade : p.sg.grade), 0.05);
+  const cg = Math.max(Math.cos(atEnd ? endGrade(p.sg) : startGrade(p.sg)), 0.05);
   return { i, s: atEnd ? p.d + a / cg : a / cg, n: -dx * Math.sin(e.h) + dy * Math.cos(e.h), ext: true };
 }
 /** c if it is nearer the centerline than best (by more than 1e-9), else best. */
@@ -249,7 +262,7 @@ export function roadZ(m: SurfaceMap, x: number, y: number, hint = 0): { z: numbe
   const p = m.pieces[w.segment];
   if (!p) return { z: 0, where: w, bumps: 0 };
   // Centerline height: the segment's rise (straight on at its grade before the start / past the end).
-  const zc = w.s < 0 ? p.z0 + w.s * Math.sin(p.sg.grade) : p.z0 + heightAlong(p.sg, w.s);
+  const zc = w.s < 0 ? p.z0 + w.s * Math.sin(startGrade(p.sg)) : p.z0 + heightAlong(p.sg, w.s);
   // Across: the bank tilts it (+ = left lower); the rough surface and bumps / potholes by the distance across it.
   const across = w.lateral / Math.max(Math.cos(w.bank), 0.05);
   const onRoad = w.s >= 0 && w.s <= p.sg.distance;
@@ -269,7 +282,7 @@ function onSegment(m: SurfaceMap, i: number, s: number): { i: number; s: number 
 function baseZ(m: SurfaceMap, i0: number, s0: number, lateral: number): number {
   const { i, s } = onSegment(m, i0, s0);
   const p = m.pieces[i]!;
-  const zc = s < 0 ? p.z0 + s * Math.sin(p.sg.grade) : p.z0 + heightAlong(p.sg, s);
+  const zc = s < 0 ? p.z0 + s * Math.sin(startGrade(p.sg)) : p.z0 + heightAlong(p.sg, s);
   return zc - lateral * Math.tan(bankAt(m, i, s));
 }
 
@@ -388,7 +401,7 @@ export function centerAt(m: SurfaceMap, total: number): { x: number; y: number; 
   while (i < ps.length - 1 && total >= ps[i + 1]!.total0) i++;
   const p = ps[i]!;
   const s = total - p.total0;
-  const z = s < 0 ? p.z0 + s * Math.sin(p.sg.grade) : p.z0 + heightAlong(p.sg, s);
+  const z = s < 0 ? p.z0 + s * Math.sin(startGrade(p.sg)) : p.z0 + heightAlong(p.sg, s);
   // Before the start / past the end: straight on along the tangent at the end's grade.
   const ext = s < 0 ? 0 : s > p.d && i === ps.length - 1 ? p.d : null;
   if (ext !== null) {

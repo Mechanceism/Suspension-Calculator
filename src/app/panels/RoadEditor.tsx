@@ -7,7 +7,7 @@ import { parseValue, type Quantity } from '../../core/units/units';
 import { CORNER_IDS } from '../../core/vehicle/vehicle';
 import { roadHeight } from '../../core/tests/road';
 import { useApp, mergedCorners, rootOf, toGeometry, type Field } from '../store';
-import { newFeature, newSeed, roadSpecOf, type TestSegment } from '../tests';
+import { newFeature, newSeed, roadSpecOf, ROUNDINGS, ROUNDING_LABEL, DEFAULT_ROUNDING, type Rounding, type TestSegment } from '../tests';
 import { ValueInput } from './ValueInput';
 import { useDisplay } from '../units';
 
@@ -80,7 +80,7 @@ function RoadPreview({ seg }: { seg: TestSegment }) {
   );
 }
 
-export function RoadEditor({ seg, upd, grades }: { seg: TestSegment; upd: (fn: (s: TestSegment) => TestSegment) => void; /** A transition's grades (%), from → to. */ grades?: { from: number; to: number } }) {
+export function RoadEditor({ seg, upd, grades, testRounding }: { seg: TestSegment; upd: (fn: (s: TestSegment) => TestSegment) => void; /** A transition's grades (%), from → to. */ grades?: { from: number; to: number }; /** Round 16, R7: the test's rounding (the default). */ testRounding?: Rounding }) {
   const disp = useDisplay();
   const r = seg.rough;
   const setRough = (patch: Partial<TestSegment['rough']>) => upd((s) => ({ ...s, rough: { ...s.rough, ...patch } }));
@@ -99,6 +99,17 @@ export function RoadEditor({ seg, upd, grades }: { seg: TestSegment; upd: (fn: (
           <td>Grade</td>
           <td><ValueInput field={seg.grade} unit="%" width={56} onCommit={(t) => upd((s) => ({ ...s, grade: parse(t, 'percent', s.grade) }))} /></td>
           <td className="unit">%</td><td />
+        </tr>
+      )}
+      {!seg.transition && (
+        <tr title="How this segment's changes of grade (to the segment before and after) are rounded: over a length each side the grade changes evenly — a rounded crest or dip. Each change takes the smaller of its two segments' settings, so None keeps this segment's edges sharp (a ledge, a cliff). Test's: the test's setting.">
+          <td>Crests, dips</td>
+          <td colSpan={3}>
+            <select value={seg.rounding ?? 'test'} onChange={(e) => { const v = e.target.value; upd((s) => { const { rounding: _r, ...rest } = s; void _r; return v === 'test' ? rest : { ...rest, rounding: v as Rounding }; }); }}>
+              <option value="test">Test's ({ROUNDING_LABEL[testRounding ?? DEFAULT_ROUNDING].split(' (')[0]})</option>
+              {ROUNDINGS.map((k) => <option key={k} value={k}>{ROUNDING_LABEL[k]}</option>)}
+            </select>
+          </td>
         </tr>
       )}
       <tr title="+ = left side lower">

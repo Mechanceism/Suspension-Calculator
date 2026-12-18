@@ -1384,7 +1384,7 @@ export function playbackFrames(
       const wh = sg.road ? wheelHeights(sg.road, sAlong, dims.wheelbase / 1000, dims.halfTrack / 1000) : { FL: 0, FR: 0, RL: 0, RR: 0 };
       const ground: Partial<Record<CornerId, number>> = {};
       for (const id of CORNER_IDS) { const h = (sg.bumps?.[id] ?? 0) + wh[id]; if (Math.abs(h) > 1e-6) ground[id] = h; }
-      const st: RoadState = { name: `${i + 1}@${sAlong.toFixed(1)}m`, segment: i, speed: v, ay, ax, at: sAlong, ...roadEffective(ay, ax, gradeAlong(sg, sAlong), sg.bank, (v * v * vertCurvature(sg)) / G), groundOffset: ground, grade: gradeAlong(sg, sAlong), bank: sg.bank };
+      const st: RoadState = { name: `${i + 1}@${sAlong.toFixed(1)}m`, segment: i, speed: v, ay, ax, at: sAlong, ...roadEffective(ay, ax, gradeAlong(sg, sAlong), sg.bank, (v * v * vertCurvature(sg, sAlong)) / G), groundOffset: ground, grade: gradeAlong(sg, sAlong), bank: sg.bank };
       const r = evalState(p, asm, st, checks, guess, sg);
       if (r.pose) guess = r.pose;
       let brakeTemp: AxleTemps | undefined;

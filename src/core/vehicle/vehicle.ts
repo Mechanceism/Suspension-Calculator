@@ -152,9 +152,43 @@ export type AntiRollBar =
   | { kind: 'wheelRate'; rate: number }
   /**
    * Torsion bar with drop links to a point on each arm (the corner tables track that point).
-   * barRate in N·mm per radian of twist; lever = bar arm length (mm).
+   * barRate in N·mm per radian of twist; lever = bar arm length (mm). `ends` (round 17, R11a): the bar's geometry, its
+   * ends held on the chassis — the bar turns about the car's lateral axis through `pivot` (where the bar runs through
+   * its bushing on the chassis) and its arm ends at `tip`, the drop link from there to the mount on the suspension (each
+   * in the corner's frame, mirrored on the right): the twist from how far each arm turns as its drop link (of fixed
+   * length) follows the mount, exactly, in place of the mount's rise ÷ the lever (which assumes a vertical drop link and a
+   * level arm).
    */
-  | { kind: 'torsionBar'; barRate: number; lever: number };
+  | { kind: 'torsionBar'; barRate: number; lever: number; ends?: BarEnds };
+
+/** Round 17, R11a: a torsion bar's geometry (corner frame, mm): the bar's axis point on the chassis and its arm's tip. */
+export interface BarEnds { pivot: Vec3; tip: Vec3 }
+
+/**
+ * Round 17, R11a: how far a bar's arm has turned (rad, + = its tip up for an arm reaching forward) to keep its drop link's
+ * length L to the mount M (corner frame), and its derivative by M. The arm turns about the lateral (x) axis through the
+ * pivot; Newton's method from the design angle 0 (the drop link's length is the design's, so 0 solves the design mount).
+ */
+export function barArmAngle(e: BarEnds, M0: Vec3, M: Vec3): { angle: number; dM: Vec3 } | null {
+  const ry = e.tip.y - e.pivot.y, rz = e.tip.z - e.pivot.z, rx = e.tip.x - e.pivot.x;
+  const L2 = (e.tip.x - M0.x) ** 2 + (e.tip.y - M0.y) ** 2 + (e.tip.z - M0.z) ** 2;
+  let th = 0;
+  for (let i = 0; i < 30; i++) {
+    const c = Math.cos(th), s = Math.sin(th);
+    const d = vec3(e.pivot.x + rx - M.x, e.pivot.y + ry * c - rz * s - M.y, e.pivot.z + ry * s + rz * c - M.z);
+    const g = d.x * d.x + d.y * d.y + d.z * d.z - L2;
+    const gth = 2 * (d.y * (-ry * s - rz * c) + d.z * (ry * c - rz * s));
+    if (!(Math.abs(gth) > 1e-9)) return null;
+    const step = g / gth;
+    th -= Math.max(-0.3, Math.min(0.3, step));
+    if (Math.abs(step) < 1e-12) {
+      // g(θ, M) = 0: dθ/dM = −g_M / g_θ, g_M = −2 d.
+      return { angle: th, dM: vec3((2 * d.x) / gth, (2 * d.y) / gth, (2 * d.z) / gth) };
+    }
+  }
+  return null;
+}
+const dotV = (a: Vec3, b: Vec3) => a.x * b.x + a.y * b.y + a.z * b.z;
 
 /** Heave (third) spring shared by the two corners of an axle: rate at the wheel, N/mm, on the average travel. */
 export type HeaveSpring = { kind: 'none' } | { kind: 'wheelRate'; rate: number };
@@ -403,7 +437,18 @@ export function sharedForce(c: VehicleCorner, partnerC: VehicleCorner | undefine
   let f = 0;
   const arb = axle.antiRollBar;
   if (arb.kind === 'wheelRate') f -= arb.rate * (q - qOther);
-  else if (arb.kind === 'torsionBar' && partnerC && arb.lever > 0 && c.axle && partnerC.axle && c.axle.table === partnerC.axle.table) {
+  else if (arb.kind === 'torsionBar' && arb.ends && partnerC && c.axle && partnerC.axle && c.axle.table === partnerC.axle.table) {
+    // Round 17, R11a: the bar's own geometry on one axle: θ of each arm from its mount's place (both travels move both).
+    const t = c.axle.table, me = c.axle.side, it = partnerC.axle.side;
+    const a = t.at(me, q, qOther), b = t.at(it, qOther, q);
+    const A = barArmAngle(arb.ends, t.at(me, 0, 0).ex, a.ex), B = barArmAngle(arb.ends, t.at(it, 0, 0).ex, b.ex);
+    if (A && B) f -= arb.barRate * (A.angle - B.angle) * (dotV(A.dM, a.dex) - dotV(B.dM, b.dexX));
+  } else if (arb.kind === 'torsionBar' && arb.ends && partnerC) {
+    // Round 17, R11a: E = ½ k (θ_self − θ_other)², so the force on this travel is −k (θ_self − θ_other) dθ_self/dq.
+    const a = c.table.at(q), b = partnerC.table.at(qOther);
+    const A = barArmAngle(arb.ends, c.table.at(0).ex, a.ex), B = barArmAngle(arb.ends, partnerC.table.at(0).ex, b.ex);
+    if (A && B) f -= arb.barRate * (A.angle - B.angle) * dotV(A.dM, a.dex);
+  } else if (arb.kind === 'torsionBar' && partnerC && arb.lever > 0 && c.axle && partnerC.axle && c.axle.table === partnerC.axle.table) {
     // One axle (solid axle, twist beam): both mounts move with both travels. U = ½ k θ², θ = (Δy_self − Δy_other) / lever,
     // so the force on this travel is −k θ / lever · (∂y_self/∂q_self − ∂y_other/∂q_self).
     const t = c.axle.table, me = c.axle.side, it = partnerC.axle.side;

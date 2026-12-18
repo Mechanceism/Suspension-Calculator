@@ -121,6 +121,8 @@ export interface ProjectFile {
     fields: Record<string, FieldJson>; dropLink: { x: FieldJson; y: FieldJson; z: FieldJson };
     /** Format 29: what the drop link is fixed to. */
     dropLinkOn?: 'lca' | 'uca' | 'upright' | 'rocker';
+    /** Round 17, R11a: the bar's geometry (its pivot on the chassis and its arm's tip). */
+    barEnds?: { pivot: { x: FieldJson; y: FieldJson; z: FieldJson }; tip: { x: FieldJson; y: FieldJson; z: FieldJson } };
   }>;
   /** Locked values (keys as in locks.ts). */
   locks: string[];
@@ -248,6 +250,10 @@ export function serializeProject(d: DesignState, name: string, include: { tests:
         fields: { arbRate: fj(sh.arbRate), barRate: fj(sh.barRate), lever: fj(sh.lever), heaveRate: fj(sh.heaveRate) },
         dropLink: { x: fj(sh.dropLink[0]), y: fj(sh.dropLink[1]), z: fj(sh.dropLink[2]) },
         ...(sh.dropLinkOn && sh.dropLinkOn !== 'lca' ? { dropLinkOn: sh.dropLinkOn } : {}),
+        ...(sh.barEnds ? { barEnds: {
+          pivot: { x: fj(sh.barEnds.pivot[0]), y: fj(sh.barEnds.pivot[1]), z: fj(sh.barEnds.pivot[2]) },
+          tip: { x: fj(sh.barEnds.tip[0]), y: fj(sh.barEnds.tip[1]), z: fj(sh.barEnds.tip[2]) },
+        } } : {}),
       }];
     })) as unknown as ProjectFile['shared'],
     locks: Object.keys(d.locks).sort(),
@@ -1041,6 +1047,11 @@ function readShared(raw: unknown, axle: Axle, warnings: string[]): SharedDesign 
     heaveRate: readField(fields.heaveRate, SHARED_META.heaveRate.quantity, def.heaveRate, `shared.${axle}.heaveRate`, warnings),
     dropLink: (['x', 'y', 'z'] as const).map((k, i) => readField(dl[k], 'length', def.dropLink[i]!, `shared.${axle}.dropLink.${k}`, warnings)) as [Field, Field, Field],
     ...(a.dropLinkOn === 'uca' || a.dropLinkOn === 'upright' || a.dropLinkOn === 'rocker' ? { dropLinkOn: a.dropLinkOn } : {}),
+    // Round 17, R11a: the bar's geometry.
+    ...(isObj(a.barEnds) && isObj(a.barEnds.pivot) && isObj(a.barEnds.tip) ? { barEnds: {
+      pivot: (['x', 'y', 'z'] as const).map((k) => readField(((a.barEnds as Json).pivot as Json)[k], 'length', def.dropLink[0]!, `shared.${axle}.barEnds.pivot.${k}`, warnings)) as [Field, Field, Field],
+      tip: (['x', 'y', 'z'] as const).map((k) => readField(((a.barEnds as Json).tip as Json)[k], 'length', def.dropLink[0]!, `shared.${axle}.barEnds.tip.${k}`, warnings)) as [Field, Field, Field],
+    } } : {}),
   };
 }
 

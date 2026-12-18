@@ -659,6 +659,9 @@ export interface AppState extends DesignState {
   setShared(axle: Axle, patch: Partial<Pick<SharedDesign, 'antiRollBar' | 'heaveSpring' | 'dropLinkOn'>>): void;
   setSharedField(axle: Axle, key: SharedFieldKey, text: string): void;
   setDropLink(axle: Axle, axis: 0 | 1 | 2, text: string): void;
+  /** Round 17, R11a: a coordinate of the bar's pivot or arm tip (geometry on); `on`: turn the geometry on (from the lever model's: a level arm and a vertical drop link 150 mm long) or off. */
+  setBarEnd(axle: Axle, which: 'pivot' | 'tip', axis: 0 | 1 | 2, text: string): void;
+  setBarGeometry(axle: Axle, on: boolean): void;
   setVehicleField(key: VehicleKey, text: string): void;
   /** Set coordinates of any design's points (one step; e.g. a key dimension's value or link). */
   setDesignPoints(root: CornerId, updates: { key: PointKey; axis: 0 | 1 | 2; value: number }[]): void;
@@ -850,6 +853,12 @@ export interface SharedDesign {
   dropLink: [Field, Field, Field];
   /** What the drop link is fixed to: the lower arm (default), upper arm, knuckle or the rocker (pushrod layouts). */
   dropLinkOn?: 'lca' | 'uca' | 'upright' | 'rocker';
+  /**
+   * Round 17, R11a: the torsion bar's own geometry (corner frame, mirrored on the right; absent: the lever model): where
+   * the bar runs through its bushing on the chassis (it turns about the car's lateral axis there) and its arm's tip, the
+   * drop link from the tip to the mount.
+   */
+  barEnds?: { pivot: [Field, Field, Field]; tip: [Field, Field, Field] };
   heaveSpring: 'none' | 'wheelRate';
   /** Heave spring rate at the wheel, N/mm. */
   heaveRate: Field;
@@ -1716,6 +1725,22 @@ export const useApp = create<AppState>((set, get) => ({
     const p = [...a.dropLink] as [Field, Field, Field];
     p[axis] = parseField(text, 'length', p[axis]);
     set({ shared: { ...get().shared, [axle]: { ...a, dropLink: p } } });
+  },
+  setBarEnd: (axle, which, axis, text) => {
+    const a = get().shared[axle];
+    if (!a.barEnds) return;
+    const p = [...a.barEnds[which]] as [Field, Field, Field];
+    p[axis] = parseField(text, 'length', p[axis]);
+    set({ shared: { ...get().shared, [axle]: { ...a, barEnds: { ...a.barEnds, [which]: p } } } });
+  },
+  setBarGeometry: (axle, on) => {
+    const a = get().shared[axle];
+    if (!on) { const { barEnds: _e, ...rest } = a; void _e; set({ shared: { ...get().shared, [axle]: rest } }); return; }
+    if (a.barEnds) return;
+    // As the lever model has it: the drop link straight up 150 mm to the arm's tip, the arm level and reaching forward.
+    const [x, y, z] = a.dropLink.map((f) => f.value) as [number, number, number];
+    const L = a.lever.value > 0 ? a.lever.value : 100;
+    set({ shared: { ...get().shared, [axle]: { ...a, barEnds: { pivot: [field(x), field(y + 150), field(z - L)], tip: [field(x), field(y + 150), field(z)] } } } });
   },
 
   setActiveCorner: (id) => {

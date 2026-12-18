@@ -272,6 +272,8 @@ function SharedEditor({ axle }: { axle: Axle }) {
   const setShared = useApp((s) => s.setShared);
   const setSharedField = useApp((s) => s.setSharedField);
   const setDropLink = useApp((s) => s.setDropLink);
+  const setBarEnd = useApp((s) => s.setBarEnd);
+  const setBarGeometry = useApp((s) => s.setBarGeometry);
   const row = (k: keyof typeof SHARED_META) => ({
     label: SHARED_META[k].label, field: sh[k], unit: SHARED_META[k].unit, hint: SHARED_META[k].hint,
     onCommit: (t: string) => setSharedField(axle, k, t), lockKey: `shared.${axle}.${k}`,
@@ -288,7 +290,24 @@ function SharedEditor({ axle }: { axle: Axle }) {
       {sh.antiRollBar === 'wheelRate' && <FieldRows rows={[row('arbRate')]} />}
       {sh.antiRollBar === 'torsionBar' && (
         <>
-          <FieldRows rows={[row('barRate'), row('lever')]} />
+          <FieldRows rows={sh.barEnds ? [row('barRate')] : [row('barRate'), row('lever')]} />
+          <label className="row" title="Round 17: the bar as it is built — it runs across the car through bushings on the chassis (the bar's ends held there) and turns about the car's lateral axis; its arm reaches to a drop link, and the drop link to the mount below. The twist follows from how far each arm turns as its drop link (fixed length) follows the mount: an angled drop link or arm, and how they change through travel, change the rate at the wheel. Off: the lever model (the mount's rise ÷ the arm's length: a level arm and a vertical drop link).">
+            <input type="checkbox" checked={!!sh.barEnds} onChange={(e) => setBarGeometry(axle, e.target.checked)} />
+            <span>Bar geometry (its ends on the chassis)</span>
+          </label>
+          {sh.barEnds && (['pivot', 'tip'] as const).map((w) => (
+            <div key={w} className="row drop-link">
+              <span className="muted" title={w === 'pivot' ? 'Where the bar runs through its bushing on the chassis (corner frame; mirrored for the right side): it turns about the lateral axis through here' : 'The end of the bar’s arm, where the drop link attaches (corner frame; mirrored for the right side)'}>{w === 'pivot' ? 'Bar on the chassis' : 'Arm tip'}</span>
+              {(['X', 'Y', 'Z'] as const).map((ax, i) => (
+                <span key={ax}><ValueInput field={sh.barEnds![w][i]!} unit="mm" width={58} onCommit={(t) => setBarEnd(axle, w, i as 0 | 1 | 2, t)} /></span>
+              ))}
+            </div>
+          ))}
+          {sh.barEnds && (() => {
+            const e = sh.barEnds!, arm = Math.hypot(e.tip[1].value - e.pivot[1].value, e.tip[2].value - e.pivot[2].value);
+            const link = Math.hypot(e.tip[0].value - sh.dropLink[0].value, e.tip[1].value - sh.dropLink[1].value, e.tip[2].value - sh.dropLink[2].value);
+            return <p className="muted small-text">Arm {arm.toFixed(0)} mm · drop link {link.toFixed(0)} mm (to the mount below)</p>;
+          })()}
           <div className="row" title="What the drop link is fixed to. On a pushrod layout's rocker the bar works through the rocker's motion ratio (on corners without a rocker it goes on the knuckle).">
             <span className="muted">Drop link on</span>
             <select value={sh.dropLinkOn ?? 'lca'} onChange={(e) => setShared(axle, { dropLinkOn: e.target.value as NonNullable<SharedDesign['dropLinkOn']> })}>

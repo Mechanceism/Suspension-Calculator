@@ -155,10 +155,18 @@ function AntiRollBars({ model }: { model: VehicleModel }) {
   if (!r) return null;
   const P = poseFns(r.pose);
   const bars: [Vec3, Vec3][] = [];
+  // Round 17, R11a: with its geometry, the bar across the car between its pivots, each arm to its tip, the drop link down.
+  const solid: [Vec3, Vec3, number][] = [];
   for (const [l, rr] of [['FL', 'FR'], ['RL', 'RR']] as const) {
     const a = model.corners[l]?.dropLink;
     const b = model.corners[rr]?.dropLink;
-    if (a && b) bars.push([P.point(placement(l, model.wheelbase).point(a)), P.point(placement(rr, model.wheelbase).point(b))]);
+    const w = (id: CornerId, p: Vec3) => P.point(placement(id, model.wheelbase).point(p));
+    const ba = model.corners[l]?.bar, bb = model.corners[rr]?.bar;
+    if (a && b && ba && bb) {
+      solid.push([w(l, ba.pivot), w(rr, bb.pivot), 4], [w(l, ba.pivot), w(l, ba.tip), 3], [w(rr, bb.pivot), w(rr, bb.tip), 3], [w(l, ba.tip), w(l, a), 2], [w(rr, bb.tip), w(rr, b), 2]);
+      continue;
+    }
+    if (a && b) bars.push([w(l, a), w(rr, b)]);
   }
   return (
     <>
@@ -169,6 +177,7 @@ function AntiRollBars({ model }: { model: VehicleModel }) {
           <Joint p={b} color="#c77dff" r={8} />
         </group>
       ))}
+      {solid.map(([a, b, wd], i) => <Seg key={`s${i}`} a={a} b={b} color="#c77dff" width={wd} />)}
     </>
   );
 }

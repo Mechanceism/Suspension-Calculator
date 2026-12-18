@@ -20,7 +20,7 @@ import type { TireForceModel } from '../core/tire/model';
 import { CornerTable } from '../core/vehicle/cornerTable';
 import { AxleTable, AxleCornerTable } from '../core/vehicle/axleTable';
 import type { CornerTableLike } from '../core/vehicle/vehicle';
-import { brakeOnChassis } from '../core/vehicle/vehicle';
+import { brakeOnChassis, barArmAngle } from '../core/vehicle/vehicle';
 
 import { staticTravelFor } from '../core/optimize/vehicle';
 import {
@@ -48,6 +48,8 @@ export interface VehicleCornerView {
   profile: TireProfile;
   /** Anti-roll-bar drop-link mount (corner frame, moved with the arm), if a torsion bar is used. */
   dropLink: Vec3 | null;
+  /** Round 17, R11a: the torsion bar's pivot on the chassis and its arm's tip now (corner frame), with its geometry on. */
+  bar?: { pivot: Vec3; tip: Vec3 } | null;
   unsprungMass: number;
 }
 
@@ -309,7 +311,7 @@ export function useVehicle(enabled: boolean): VehicleModel | null {
         antiRollBar: a.antiRollBar === 'wheelRate' ? { kind: 'wheelRate', rate: a.arbRate.value }
           : a.antiRollBar === 'torsionBar'
             // N·m/deg → N·mm/rad
-            ? { kind: 'torsionBar', barRate: a.barRate.value * 1000 * (180 / Math.PI), lever: a.lever.value }
+            ? { kind: 'torsionBar', barRate: a.barRate.value * 1000 * (180 / Math.PI), lever: a.lever.value, ...(a.barEnds ? { ends: { pivot: vec3(a.barEnds.pivot[0].value, a.barEnds.pivot[1].value, a.barEnds.pivot[2].value), tip: vec3(a.barEnds.tip[0].value, a.barEnds.tip[1].value, a.barEnds.tip[2].value) } } : {}) }
             : { kind: 'none' },
         heaveSpring: a.heaveSpring === 'wheelRate' ? { kind: 'wheelRate', rate: a.heaveRate.value } : { kind: 'none' },
       });
@@ -359,7 +361,19 @@ export function useVehicle(enabled: boolean): VehicleModel | null {
         const dropLink = axleShared.antiRollBar === 'torsionBar'
           ? b.corner.pointOn(state, axleShared.dropLinkOn ?? 'lca', vec3(axleShared.dropLink[0].value, axleShared.dropLink[1].value, axleShared.dropLink[2].value))
           : null;
-        views[c.id] = { id: c.id, root: rootOf(c.id, s.links), rack: racks[c.id], state, chars: characteristics(state), patch, axisWorld, profile: b.profile, dropLink, unsprungMass: c.unsprungMass };
+        // Round 17, R11a: the bar's arm turned as its drop link follows the mount.
+        const be = axleShared.antiRollBar === 'torsionBar' ? axleShared.barEnds : undefined;
+        let bar: { pivot: Vec3; tip: Vec3 } | null = null;
+        if (be && dropLink) {
+          const f3 = (f: [{ value: number }, { value: number }, { value: number }]) => vec3(f[0].value, f[1].value, f[2].value);
+          const ends = { pivot: f3(be.pivot), tip: f3(be.tip) };
+          const a = barArmAngle(ends, f3(axleShared.dropLink), dropLink);
+          if (a) {
+            const ry = ends.tip.y - ends.pivot.y, rz = ends.tip.z - ends.pivot.z, cth = Math.cos(a.angle), sth = Math.sin(a.angle);
+            bar = { pivot: ends.pivot, tip: vec3(ends.tip.x, ends.pivot.y + ry * cth - rz * sth, ends.pivot.z + ry * sth + rz * cth) };
+          }
+        }
+        views[c.id] = { id: c.id, root: rootOf(c.id, s.links), rack: racks[c.id], state, chars: characteristics(state), patch, axisWorld, profile: b.profile, dropLink, bar, unsprungMass: c.unsprungMass };
       }
 
       // Roll centers from the actual left/right corners (front view, world).

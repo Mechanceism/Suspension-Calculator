@@ -35,8 +35,10 @@ import { lockKeys, pointAxisLocked } from '../locks';
 import { armMetrics } from '../../core/suspension/armGeometry';
 import {
   buildProblem, buildVehicleProblem, runOptimizer, runVehicleOptimizer, vehUpdatesOf, vehVarLabel, vehScalarKey, parseVehScalarKey, varKey, parseVarKey, vehVarKey, parseVehVarKey, customVarKey, parseCustomVarKey, customOfVariable,
-  pointKeyOf, designRoots, type RunHandle, type RunResult,
+  pointKeyOf, designRoots, runDropJob, type RunHandle, type RunResult,
 } from '../optimizer';
+import { useWorkerValue } from '../workerValue';
+import type { DropResult } from '../../core/tests/drop';
 import { ValueInput } from './ValueInput';
 import { KeyDimensions } from './KeyDimensions';
 import { parseDimRangeKey, DIM_LABEL, CAR_DIMS } from '../keyDims';
@@ -45,6 +47,7 @@ import { useDisplay } from '../units';
 import { SearchSelect, SensitivityReport } from './SearchTools';
 import { switchWorkspace } from '../viewport/SafeHtml';
 import { openOptimizeSettings } from '../optimizeMenuStore';
+import { dropCheckText, type DropCheck } from '../../core/tests/drop';
 
 const FREE_VALUES_ID = 'free-values';
 /** Go to a page's Locks tab, scrolled to its free values (from the Optimize menu, which stays open). */
@@ -114,7 +117,17 @@ function GoalTarget({ kind, m, g, ranged, onChange }: { kind: string; m: AnyMeta
 }
 
 /** A row's current value: one, or one a design (`label`) when the row covers designs that differ. */
-type NowCell = { label?: string; v: number | null };
+/** A Now value; `text` in place of the number (R4: the real drop height still being worked out, or why there is none). */
+type NowCell = { label?: string; v: number | null; text?: string };
+
+/** R4: the Survives-a-drop row's Now: the real drop height (as Vehicle results → Drop height), per design. */
+const dropNowCache = new WeakMap<object, DropResult | null>();
+function dropNowCell(d: DropResult | null | undefined): NowCell {
+  if (d === undefined) return { v: null, text: '…' };
+  if (d === null) return { v: null };
+  if ('why' in d) return { v: null, text: 'none' };
+  return { v: d.height, ...(d.above ? { label: '≥' } : {}) };
+}
 
 /** R3: a scoped row's corners: *All*, or the corners ticked (at least one). */
 function ScopeCell({ row, onChange }: { row: GoalRow; onChange: (corners: CornerId[] | undefined) => void }) {
@@ -162,7 +175,7 @@ function GoalList({ rows, show, now, onChange, kinds, addCorners, conflicts, emp
   const patch = (id: string, p: Partial<GoalRow>) => onChange(rows.map((r) => (r.id === id ? { ...r, ...p } : r)));
   const remove = (id: string) => onChange(rows.filter((r) => r.id !== id));
   const add = (k: string) => { if (k) onChange([...rows, newRow(k as ListKind, addCorners)]); };
-  const nowText = (m: { unit: string }, cells: NowCell[]) => cells.map((c) => `${c.label ? `${c.label} ` : ''}${disp.text(goalNumber(m.unit, c.v), m.unit).text}`).join(' · ');
+  const nowText = (m: { unit: string }, cells: NowCell[]) => cells.map((c) => `${c.label ? `${c.label} ` : ''}${c.text ?? disp.text(goalNumber(m.unit, c.v), m.unit).text}`).join(' · ');
   return (
     <>
       {shown.length > 0 ? (
@@ -329,6 +342,9 @@ type Report = {
   variables: (Variable & { root?: CornerId; before: number; after: number; atLimit: boolean })[];
   /** F28: the characteristic bounds the result is at (vehicle optimizer). */
   atBounds?: ActiveBound[];
+  /** R4: the Survives-a-drop goal's real drop of the result, and how many times a failed one sent the run on. */
+  dropCheck?: DropCheck;
+  dropRecheck?: number;
 };
 interface RunState {
   running: boolean;
@@ -455,6 +471,13 @@ function RunArea({ useRun, blockers, notes, label, start, current, meta, onApply
           {!!run.result.atBounds?.length && (
             <p className="hint warn-text" title="The result sits at (or past) these characteristic limits: widen them under Limits to let it go further">
               At a limit: {atBoundsText(run.result.atBounds)}.
+            </p>
+          )}
+          {run.result.dropCheck && (
+            <p className={`hint${run.result.dropCheck.passes ? '' : ' warn-text'}`}
+              title="The Survives-a-drop goal's real check: the result dropped flat from the goal's height (parts and the driver judged as in Vehicle results → Drop height). A failed one raises the energy goal 10 % and the run goes on (at most twice).">
+              {run.result.dropCheck.passes ? '✓' : '⚠'} Real drop from {disp.text(fmt(run.result.dropCheck.height, 2), 'm').text} {disp.conv('m').unit}: {dropCheckText(run.result.dropCheck)}
+              {run.result.dropRecheck ? ` (it failed before: the drop asked of the energy goal was raised ${run.result.dropRecheck}× and the run went on)` : ''}.
             </p>
           )}
           {stale && <p className="hint warn-text">The design changed since this run. Run again before applying.</p>}
@@ -1016,6 +1039,9 @@ export function VehicleOptimizeSettings({ extra }: { extra?: ReactNode }) {
 
   // "Now" values from the whole-car solve, debounced (one evaluation takes ~0.1–0.3 s).
   const [now, setNow] = useState<((r: GoalRow) => NowCell[]) | null>(null);
+  // R4: the drop row's Now is the real drop height (in a worker, 0.5–3 s), not the calibrated energy estimate.
+  const dropNow = useWorkerValue(o.goals.some((r) => r.kind === 'drop') ? built : undefined, dropNowCache, runDropJob, 800);
+  const nowRow = now && ((r: GoalRow): NowCell[] => (r.kind === 'drop' ? [dropNowCell(dropNow)] : now(r)));
   const [limitNow, setLimitNow] = useState<LateralLimit | null>(null);
   useEffect(() => {
     if (interacting) return;
@@ -1110,7 +1136,7 @@ export function VehicleOptimizeSettings({ extra }: { extra?: ReactNode }) {
         {conflicts.size > 0 && (
           <p className="hint warn-text">⚠ Rows marked ⚠ ask one design for two different values: the optimizer settles between them. Change a target or the corners.</p>
         )}
-        <GoalList rows={o.goals} now={now} onChange={(goals) => update((v) => ({ ...v, goals }))} kinds={LIST_KINDS} conflicts={conflicts}
+        <GoalList rows={o.goals} now={nowRow} onChange={(goals) => update((v) => ({ ...v, goals }))} kinds={LIST_KINDS} conflicts={conflicts}
           empty={<>No goals yet: add one below, or use a preset above.</>} />
         {goalOn(o.goals, 'lateralLimit') && limitNow && (
           <p className="hint">

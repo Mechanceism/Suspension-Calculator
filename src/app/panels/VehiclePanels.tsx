@@ -2,13 +2,14 @@ import { usePlayLoop } from '../playLoop';
 import { KeyDimensionsPage } from './KeyDimensionsPage';
 import { vehicleResultRows } from '../resultRows';
 import { steeringWheelAngle, inputForWheelAngle } from '../../core/tests/steer';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo } from 'react';
 import { Num, UnitLabel } from './UnitText';
 import { openWizard, EstimatedNote } from './SetupWizard';
 import { AeroPanel } from './AeroPanel';
 import { PowertrainPanel, PowertrainBadge } from './PowertrainPanel';
 import { RideHeightPanel } from './RideHeightPanel';
-import { brakesOf, buildVehicleProblem, runRolloverJob, runDropJob, isCancelled } from '../optimizer';
+import { brakesOf, buildVehicleProblem, runRolloverJob, runDropJob } from '../optimizer';
+import { useWorkerValue } from '../workerValue';
 import type { RolloverStats } from '../../core/vehicle/rollover';
 import type { DropResult } from '../../core/tests/drop';
 import { shimmyReport, shimmyKicks } from '../../core/optimize/shimmyOf';
@@ -321,26 +322,6 @@ function SharedEditor({ axle }: { axle: Axle }) {
 
 const STATUS: Record<string, string> = { 'droop-limit': 'droop limit', 'bump-limit': 'bump limit' };
 
-/**
- * A whole-car value worked out in a worker, kept per design key: the rollover stats (round 5: a dozen whole-car solves)
- * and the drop height (round 11, M4d: the car dropped from heights in turn).
- */
-function useWorkerValue<T>(key: object | undefined, cache: WeakMap<object, T | null>, run: (p: ReturnType<typeof buildVehicleProblem>['problem']) => { done: Promise<T | null>; cancel(): void }, wait: number): T | null | undefined {
-  const [, bump] = useState(0);
-  useEffect(() => {
-    if (!key || cache.has(key)) return;
-    let live = true;
-    // A little after the design stops changing (a drag changes it every frame).
-    const timer = setTimeout(() => {
-      const job = run(buildVehicleProblem(useApp.getState()).problem);
-      cancel = job.cancel;
-      job.done.then((r) => { cache.set(key, r); if (live) bump((x) => x + 1); }, (e: unknown) => { if (!isCancelled(e)) { cache.set(key, null); if (live) bump((x) => x + 1); } });
-    }, wait);
-    let cancel = () => {};
-    return () => { live = false; clearTimeout(timer); cancel(); };
-  }, [key, cache, run, wait]);
-  return key ? cache.get(key) : undefined;
-}
 const rolloverStatsCache = new WeakMap<object, RolloverStats | null>();
 const dropCache = new WeakMap<object, DropResult | null>();
 

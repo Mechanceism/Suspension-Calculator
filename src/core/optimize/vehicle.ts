@@ -15,6 +15,7 @@ import type { Powertrain } from '../vehicle/powertrain';
 import { DoubleWishbone, isBeam, solidAxleOf, twistBeamOf, type DoubleWishboneGeometry, type MountBody } from '../suspension/doubleWishbone';
 import type { TrailerSpec } from '../vehicle/towing';
 import { insideMargin } from '../vehicle/rollover';
+import { dropEnergy, type DropEnergy } from '../vehicle/dropEnergy';
 import { characteristics, deg, type Characteristics } from '../suspension/characteristics';
 import { fitFreeLength } from '../suspension/spring';
 import type { TireProfile } from '../tire/geometry';
@@ -49,7 +50,7 @@ const G = 9.80665;
 
 export type VehicleGoalKind =
   | 'grip' | 'lateralLimit' | 'contactArea' | 'inclination' | 'roll' | 'lltd' | 'rollStiffness' | 'pitch' | 'antiDive' | 'antiSquat' | 'bumpSteer' | 'testPass' | 'testReserve' | 'testTime'
-  | 'steeringEffort' | 'parkingEffort' | 'scrubLimit' | 'shimmy' | 'recentering' | 'rollover';
+  | 'steeringEffort' | 'parkingEffort' | 'scrubLimit' | 'shimmy' | 'recentering' | 'rollover' | 'drop';
 
 export interface VehicleGoalMeta {
   short: string; label: string; unit: string; target: number; tolerance: number; hint: string; maximize?: boolean;
@@ -63,7 +64,7 @@ export interface VehicleGoalMeta {
    * Load case the goal is evaluated in ('limit': its own steady cornering cases up to the grip limit; 'liftOff': its
    * own up to where the inside wheels lift).
    */
-  uses: 'all' | 'lateral' | 'braking' | 'accel' | 'geometry' | 'limit' | 'liftOff';
+  uses: 'all' | 'lateral' | 'braking' | 'accel' | 'geometry' | 'limit' | 'liftOff' | 'drop';
 }
 
 export const VEHICLE_GOAL_META: Record<VehicleGoalKind, VehicleGoalMeta> = {
@@ -86,6 +87,7 @@ export const VEHICLE_GOAL_META: Record<VehicleGoalKind, VehicleGoalMeta> = {
   shimmy: { short: 'Shimmy margin', label: 'Shimmy margin with worn parts (least damping ratio)', unit: '', target: 0.05, tolerance: 0.005, atLeast: true, uses: 'geometry', hint: 'The least damping of the front wheels’ oscillation about their steering axes (4–25 Hz) at any speed up to the shimmy check’s fastest, with worn parts (free play, softer steering, a weaker damper). Below 0 the wheels shimmy (death wobble on a solid axle). Only a value below the target counts. Inputs: Vehicle → Inputs → Shimmy.' },
   recentering: { short: 'Recentering', label: 'Recentering at speed, at least (steered designs)', unit: 'N·m', target: 1, tolerance: 0.05, atLeast: true, uses: 'geometry', hint: 'The torque at the steering wheel that turns both front wheels back to center at speed: the side force at the Effort check g (Steering panel) on the mechanical trail alone — caster makes it; the tire’s pneumatic trail adds to it. Slow, the weight lift must turn them back too (steered a quarter turn of the steering wheel, the front of the car rises — KPI, with caster and scrub — and its weight pushes the wheels back): it only has to be more than 0, being small on a light car (with the check g at 0 the target is for it). Only a value below the target counts. A caster of 0 with no trail is fine in theory but leaves the steering with no return at speed. Reported: the weakest steered design.' },
   rollover: { short: 'Rollover', label: 'Rollover: lift-off g, at least', unit: 'g', target: 1.2, tolerance: 0.01, atLeast: true, uses: 'liftOff', hint: 'The steady lateral g at which the inside wheels lift (the whole car solved: body roll, tire squash and the CG moving out; tires assumed to hold, so it is the margin against tipping, as in Vehicle results → Rollover). Only a value below the target counts. Several solves an evaluation.' },
+  drop: { short: 'Drop', label: 'Survives a drop of, at least', unit: 'm', target: 0.5, tolerance: 0.01, atLeast: true, uses: 'drop', hint: 'The flat drop (level, from a standstill) the car takes before its suspension runs out of travel: the energy the springs, bump stops and tires store from ride height to full bump against the car\'s weight falling the drop plus how far the body sinks (the dampers\' share left out: on the safe side). Ride height, the motion ratios and the bump travel move it. After a run the real drop from the target is driven (parts and the driver judged as in Vehicle results → Drop height); if it fails, the target goes up 10 % and the run continues (at most twice). Only a value below the target counts.' },
   bumpSteer: { short: 'Bump steer', label: 'Bump steer (every design)', unit: '°', target: 0, tolerance: 0.01, uses: 'geometry', hint: 'Keeps every corner design free of bump steer over the travel range while the rest is optimized. Reported: worst deviation, °.' },
 };
 export const VEHICLE_GOAL_KINDS = Object.keys(VEHICLE_GOAL_META) as VehicleGoalKind[];
@@ -208,6 +210,8 @@ export interface VehicleProblem {
   autoPreload: boolean;
   shared: { front: AxleShared; rear: AxleShared };
   dropLinks: { front: Vec3 | null; rear: Vec3 | null };
+  /** R4: the Survives-a-drop goal's calibration (× the stored energy: dropEnergy.ts), set before a run from the starting design's real drop. Omit = 1. */
+  dropCalibration?: number;
   /** What each axle's drop links are fixed to (default the lower arm). */
   dropLinkOn?: { front?: MountBody; rear?: MountBody };
   droop: number;
@@ -290,6 +294,8 @@ export interface VehicleEval {
   limit?: LateralLimit | null;
   /** R4: the lift-off g (only when a goal needs it). null = not found. */
   liftOff?: LiftOff | null;
+  /** R4: the drop the suspension takes by energy (only when a goal needs it). null = the car at rest didn't solve. */
+  drop?: DropEnergy | null;
 }
 
 /**
@@ -684,7 +690,15 @@ export function evaluateVehicle(p: VehicleProblem, geometries: Partial<Record<Co
     liftOff = liftOffG(p, asm, last);
     if (guesses && liftOff && !frozen) lastLiftOff.set(guesses, { g: liftOff.g, pose: liftOff.pose });
   }
-  return { geometries, cases, chars: asm.chars, ...(limit !== undefined ? { limit } : {}), ...(liftOff !== undefined ? { liftOff } : {}) };
+  // R4: the drop by energy, only when a goal asks for it (one solve at rest).
+  let drop: DropEnergy | null | undefined;
+  if (p.goals.some((g) => VEHICLE_GOAL_META[g.kind].uses === 'drop')) {
+    const input = vehicleInputOf(p, asm, { lateralG: 0, brakingG: 0, accelG: 0 });
+    const rest = solveVehicle(input, { guess: guesses?.dropRest });
+    if (guesses && rest.converged && !frozen) guesses.dropRest = rest.pose;
+    drop = dropEnergy(input, rest, p.dropCalibration ?? 1);
+  }
+  return { geometries, cases, chars: asm.chars, ...(limit !== undefined ? { limit } : {}), ...(liftOff !== undefined ? { liftOff } : {}), ...(drop !== undefined ? { drop } : {}) };
 }
 
 const mean = (v: number[]) => (v.length ? v.reduce((a, b) => a + b, 0) / v.length : NaN);
@@ -796,6 +810,7 @@ export function vehicleGoalValue(kind: VehicleGoalKind, p: VehicleProblem, e: Ve
       return v.some((x) => x === null) ? NaN : kind === 'recentering' ? Math.min(...(v as number[])) : Math.max(...(v as number[]));
     }
     case 'rollover': return e.liftOff ? e.liftOff.g : e.liftOff === null ? NaN : null;
+    case 'drop': return e.drop ? e.drop.height : e.drop === null ? NaN : null;
     case 'bumpSteer': {
       let worst = 0;
       for (const [root, g] of Object.entries(e.geometries)) {
@@ -965,6 +980,13 @@ export interface VehicleReport {
   designGoals?: DesignGoalReport[];
   /** F28: the characteristic bounds the result is at or past. */
   atBounds?: ActiveBound[];
+  /** The Shimmy margin goal's kick check sent the run on (how many times). */
+  shimmyRecheck?: number;
+  /** R4: the Survives-a-drop goal's real drop of the result from the target, and how many times a failed one raised the target and sent the run on. */
+  dropCheck?: import('../tests/drop').DropCheck;
+  dropRecheck?: number;
+  /** R4: the calibration the run used: the starting design's real drop height (m) and the factor on the energy. */
+  dropCalibration?: { k: number; real: number };
 }
 export interface VehicleOptimizeResult extends VehicleReport { lsq: LsqResult }
 

@@ -4,7 +4,7 @@
  */
 import { blendCurves, parseDamperCurve } from '../core/vehicle/vehicle';
 import type { RolloverStats } from '../core/vehicle/rollover';
-import type { DropResult } from '../core/tests/drop';
+import type { DropResult, DropCheck } from '../core/tests/drop';
 import { brakeCapacity, type BrakeSystem, type BrakeCapacity, type BrakeAxle, type BrakeDetail, type WheelRoom } from '../core/vehicle/brakes';
 import type { BrakeThermal } from '../core/vehicle/brakeThermal';
 import type { TrailerSpec } from '../core/vehicle/towing';
@@ -535,7 +535,7 @@ export function buildVehicleProblem(s: AppState, over: { caseSource?: string; pl
   if (weights.length && weights.every((w) => w <= 0)) blockers.push('Every goal has weight 0.');
   const c = problem.cases;
   const anyCase = c.lateralG || c.brakingG || c.accelG || (c.combined && c.combined.lateralG && c.combined.brakingG);
-  if (!problem.states?.length && !anyCase && goals.some((g) => !['geometry', 'limit', 'liftOff'].includes(VEHICLE_GOAL_META[g.kind].uses))) {
+  if (!problem.states?.length && !anyCase && goals.some((g) => !['geometry', 'limit', 'liftOff', 'drop'].includes(VEHICLE_GOAL_META[g.kind].uses))) {
     blockers.push('Turn on at least one load case (cornering, braking, accelerating or braking in a turn).');
   }
   return { problem, skippedLocked, blockers, skippedDims };
@@ -585,33 +585,89 @@ const runVehicleOnce = (problem: VehicleProblem, onProgress: (p: ProgressInfo) =
     : run('vehicle', problem, onProgress, (x) => reportVehicle(problem, x ?? (() => { const ride0 = problem.variables.some((v) => v.point === 'rideHeight') ? designRideHeight(problem) : undefined; return problem.variables.map((v) => vehicleVariableValue(problem, v, ride0)); })()));
 
 /**
- * The vehicle optimizer. With the Shimmy margin goal, a final check before the result is offered: the worn
- * kick test (real free play, imbalance) at the fastest speeds; if the wheels still wobble the margin asked
- * for goes up by 0.03 and the optimizer continues from there (at most twice).
+ * The vehicle optimizer. Final checks before the result is offered:
+ *  - with the Shimmy margin goal, the worn kick test (real free play, imbalance) at the fastest speeds; if the wheels
+ *    still wobble the margin asked for goes up by 0.03 and the optimizer continues from there (at most twice);
+ *  - R4: with the Survives-a-drop goal, first the calibration (the starting design's real drop height sets the factor
+ *    on the energy estimate: dropEnergy.ts), and after the run the real drop of the result from the goal's height (in
+ *    a worker: parts and the driver judged as Vehicle results → Drop height); if it fails, the energy goal's height goes
+ *    up 10 % and the optimizer continues (at most twice). The last check is in the result (`dropCheck`).
  */
 export function runVehicleOptimizer(problem: VehicleProblem, onProgress: (p: ProgressInfo) => void): RunHandle<VehicleReport> {
-  if (!problem.shimmy || !problem.goals.some((g) => g.kind === 'shimmy')) return runVehicleOnce(problem, onProgress);
-  let cur = runVehicleOnce(problem, onProgress);
+  const shimmyOn = !!problem.shimmy && problem.goals.some((g) => g.kind === 'shimmy');
+  const dropGoal = problem.goals.find((g) => g.kind === 'drop' && g.weight > 0);
+  if (!shimmyOn && !dropGoal) return runVehicleOnce(problem, onProgress);
+  let cur: RunHandle<VehicleReport> | null = null;
   let stopped = false;
+  let job: { cancel(): void } | null = null;
+  let finishEarly: (v: Awaited<RunHandle<VehicleReport>['done']>) => void = () => {};
+  const early = new Promise<Awaited<RunHandle<VehicleReport>['done']>>((res) => { finishEarly = res; });
+  type Geoms = Partial<Record<CornerId, import('../core/suspension/doubleWishbone').DoubleWishboneGeometry>>;
+  const withGeoms = (q: VehicleProblem, geoms: Geoms): VehicleProblem => ({
+    ...q, designs: Object.fromEntries(Object.entries(q.designs).map(([r, d]) => [r, { ...d!, geometry: geoms[r as CornerId] ?? d!.geometry }])),
+  });
   const wobbles = (geoms: VehicleReport['geometries']) => [1, 0.8, 0.6].some((k) => shimmyKicks(problem, problem.shimmy!.maxSpeed * k, geoms as never)?.worn.shimmies);
+  const dropped = async (geoms: Geoms): Promise<DropCheck | null> => {
+    if (!dropGoal) return null;
+    try {
+      const j = runDropCheckJob(withGeoms(problem, geoms), dropGoal.target);
+      job = j;
+      return await j.done;
+    } catch { return null; } finally { job = null; }
+  };
   const done = (async () => {
-    let q = problem;
+    // The calibration (once, before the run; the energy estimate alone is far on the safe side).
+    let base = problem;
+    let cal: { k: number; real: number } | null = null;
+    if (dropGoal && problem.dropCalibration === undefined) {
+      try {
+        const j = runDropCalibrationJob(problem);
+        job = j;
+        cal = await j.done;
+      } catch { cal = null; } finally { job = null; }
+      if (cal) base = { ...problem, dropCalibration: cal.k };
+    }
+    if (stopped) return early;
+    let q = base;
+    cur = runVehicleOnce(base, onProgress);
     let out = await cur.done;
-    for (let k = 0; k < 2 && !out.stopped && !stopped && wobbles(out.result.geometries); k++) {
-      const geoms = out.result.geometries as Partial<Record<CornerId, import('../core/suspension/doubleWishbone').DoubleWishboneGeometry>>;
-      q = {
-        ...q, goals: q.goals.map((g) => (g.kind === 'shimmy' ? { ...g, target: g.target + 0.03 } : g)),
-        designs: Object.fromEntries(Object.entries(q.designs).map(([r, d]) => [r, { ...d!, geometry: geoms[r as CornerId] ?? d!.geometry }])),
-      };
+    let shimmyK = 0, dropK = 0;
+    let check: DropCheck | null = null;
+    for (;;) {
+      if (out.stopped || stopped) break;
+      const geoms = out.result.geometries as Geoms;
+      const wob = shimmyOn && shimmyK < 2 && wobbles(geoms);
+      check = await dropped(geoms);
+      if (stopped) break;
+      const fell = !!check && !check.passes && !check.why && dropK < 2;
+      if (!wob && !fell) break;
+      if (wob) shimmyK++;
+      if (fell) dropK++;
+      q = withGeoms({
+        ...q, goals: q.goals.map((g) => (g.kind === 'shimmy' && wob ? { ...g, target: g.target + 0.03 } : g.kind === 'drop' && fell ? { ...g, target: g.target * 1.1 } : g)),
+      }, geoms);
       cur = runVehicleOnce(q, onProgress);
       const next = await cur.done;
       // Report against the original start (the moves add up).
-      const rep = reportVehicle(problem, next.result.variables.map((v) => v.after));
-      out = { result: { ...next.result, ...rep, shimmyRecheck: k + 1 } as RunResult<VehicleReport>, stopped: next.stopped };
+      const rep = reportVehicle(base, next.result.variables.map((v) => v.after));
+      out = { result: { ...next.result, ...rep, ...(shimmyK ? { shimmyRecheck: shimmyK } : {}), ...(dropK ? { dropRecheck: dropK } : {}) } as RunResult<VehicleReport>, stopped: next.stopped };
     }
+    if (check || cal) out = { ...out, result: { ...out.result, ...(check ? { dropCheck: check } : {}), ...(cal ? { dropCalibration: cal } : {}) } };
     return out;
   })();
-  return { done, stop: () => { stopped = true; cur.stop(); } };
+  return {
+    done,
+    stop: () => {
+      stopped = true;
+      job?.cancel();
+      if (cur) cur.stop();
+      else {
+        // Stopped during the calibration: nothing moved.
+        const x = problem.variables.length ? reportVehicle(problem, vehicleBounds(problem).x0) : reportVehicle(problem, []);
+        finishEarly({ result: { ...x, status: 'stopped', iterations: 0, cost0: NaN, cost: NaN } as RunResult<VehicleReport>, stopped: true });
+      }
+    },
+  };
 }
 
 /**
@@ -652,7 +708,7 @@ export class JobCancelled extends Error {
 export const isCancelled = (e: unknown) => e instanceof JobCancelled;
 
 /** One worker job with one answer (no progress), cancellable. */
-function runOneJob<T>(job: { kind: string; problem: VehicleProblem }, name: string): { done: Promise<T | null>; cancel(): void } {
+function runOneJob<T>(job: { kind: string; problem: VehicleProblem; height?: number }, name: string): { done: Promise<T | null>; cancel(): void } {
   const worker = new Worker(new URL('./optimizer.worker.ts', import.meta.url), { type: 'module' });
   let stop = () => {};
   const done = new Promise<T | null>((res, rej) => {
@@ -673,6 +729,10 @@ export const runRolloverJob = (problem: VehicleProblem) => runOneJob<RolloverSta
 
 /** Round 11, M4d: the drop height in the worker (the car dropped from heights in turn: about 0.5–3 s). */
 export const runDropJob = (problem: VehicleProblem) => runOneJob<DropResult>({ kind: 'drop', problem }, 'Drop height');
+/** R4: the Survives-a-drop goal's calibration (the start's real drop height and the factor on the energy), in the worker. */
+export const runDropCalibrationJob = (problem: VehicleProblem) => runOneJob<{ k: number; real: number }>({ kind: 'dropCal', problem }, 'Drop calibration');
+/** R4: one drop from `height` (the Survives-a-drop goal's real check), in the worker. */
+export const runDropCheckJob = (problem: VehicleProblem, height: number) => runOneJob<DropCheck>({ kind: 'dropAt', problem, height }, 'Drop check');
 
 /**
  * Run a test in the worker. Cancelling ends the wait (with JobCancelled) — it used to wait forever.

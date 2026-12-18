@@ -13,6 +13,7 @@
  */
 import { create } from 'zustand';
 import { goalOf, withGoal } from './goalList';
+import { dropCheckText } from '../core/tests/drop';
 import { planStartOf, type TestRun } from '../core/tests/run';
 import type { Severity } from '../core/tests/checks';
 import type { DoubleWishboneGeometry } from '../core/suspension/doubleWishbone';
@@ -1025,6 +1026,8 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
       const { result } = await h.done;
       currentCancel = null;
       const optTime = performance.now() - roundStart;
+      // R4: the Survives-a-drop goal's real drop of the points' move, once a round.
+      if (result.dropCheck) log(`Round ${round}: real drop from ${result.dropCheck.height.toFixed(2)} m (the points' move): ${dropCheckText(result.dropCheck)}${result.dropRecheck ? ` — the energy goal was raised ${result.dropRecheck}× after a failed one` : ''}.`);
       if (stopped) { useLoop.setState({ outcome: 'stopped' }); return; }
       lastAtLimit = result.variables.filter((v) => v.atLimit).map((v) => vehVarLabel(v));
       const moved = Math.max(0, ...result.variables.map((v) => Math.abs(v.after - v.before)));

@@ -8,7 +8,9 @@
  * and the driver on the seat by Brinkley's model against the limits for about 5 % risk of injury. The height is found by
  * dropping from heights in turn: doubling from 10 cm until one fails (to 3 m at most), then halving the gap to 1 cm.
  */
-import { assembleVehicle, type VehicleProblem, type AssembledVehicle } from '../optimize/vehicle';
+import { assembleVehicle, vehicleInputOf, type VehicleProblem, type AssembledVehicle } from '../optimize/vehicle';
+import { solveVehicle } from '../vehicle/vehicle';
+import { dropEnergy, calibrationFor } from '../vehicle/dropEnergy';
 import type { DoubleWishboneGeometry } from '../suspension/doubleWishbone';
 import { CORNER_IDS, type CornerId } from '../vehicle/vehicle';
 import { G } from './segments';
@@ -142,6 +144,57 @@ export function dropHeight(p: VehicleProblem, asm: AssembledVehicle, o: DropOpti
     if (ok(mid)) lo = mid; else hi = mid;
   }
   return { height: lo, above: false, at: dropOnce(q, asm, car, lo, o), past: dropOnce(q, asm, car, hi, o) };
+}
+
+/**
+ * Round 16, R4: the *Survives a drop* goal's real check — one drop of a design from H (followed through, not stopped
+ * at the first fail, for the margin): whether nothing broke and the driver was unhurt, and how close it came (`used`:
+ * the larger of the most force at a tire against the break rating and the driver's β; ≥ 1 near or past a limit).
+ */
+export interface DropCheck {
+  height: number;
+  passes: boolean;
+  used: number;
+  outcome: DropOutcome | null;
+  /** Why it couldn't be dropped (doesn't rest on all four tires, can't be assembled). */
+  why?: string;
+}
+export function dropCheck(p: VehicleProblem, geometries: Partial<Record<CornerId, DoubleWishboneGeometry>>, H: number, o: DropOptions = {}): DropCheck {
+  const asm = assembleVehicle(p, geometries);
+  if (!asm) return { height: H, passes: false, used: NaN, outcome: null, why: 'the design can’t be assembled' };
+  const q: VehicleProblem = p.trailer ? { ...p, trailer: undefined } : p;
+  const car = worldCar(q, asm, FLAT);
+  const why = notOnAllFour(car.staticLoad, car.totalMass);
+  if (why) return { height: H, passes: false, used: NaN, outcome: null, why };
+  const d = dropOnce(q, asm, car, H, o);
+  const breakAt = o.breakAt ?? PROFILES.default.checks.partOverload?.threshold ?? 4.5;
+  return { height: H, passes: !failed(d), used: Math.max(d.peak.r / breakAt, d.beta), outcome: d };
+}
+
+/** The check in words: "passes (62 % of the limits: FL 2.8× its static load, driver 0.31)" or what failed. */
+export function dropCheckText(c: DropCheck): string {
+  if (c.why) return `not driven: ${c.why}`;
+  const d = c.outcome!;
+  const peak = `${d.peak.id} ${d.peak.r.toFixed(1)}× its static load, driver ${d.beta.toFixed(2)} of the injury limit`;
+  if (c.passes) return `passes (${Math.round(100 * c.used)} % of the limits: ${peak})`;
+  if (d.unstable) return 'fails (the simulation went unstable)';
+  if (d.broke) return `fails: ${d.broke.id}${d.broke.part ? ` ${d.broke.part}` : ''} broke (${d.broke.ratio.toFixed(2)}× its rating, ${d.broke.t.toFixed(2)} s)${d.hurt ? ', and the driver is hurt' : ''}`;
+  return `fails: the driver is hurt (β ${d.hurt!.beta.toFixed(2)}, ${d.hurt!.t.toFixed(2)} s)`;
+}
+
+/**
+ * R4: the Survives-a-drop goal's calibration for a design: its real drop height and the energy estimate's factor that
+ * matches it (dropEnergy.ts). null: no drop height (it can't be assembled or doesn't rest on all four) or no energy.
+ */
+export function dropCalibrationOf(p: VehicleProblem, geometries: Partial<Record<CornerId, DoubleWishboneGeometry>>, o: DropOptions = {}): { k: number; real: number } | null {
+  const asm = assembleVehicle(p, geometries);
+  if (!asm) return null;
+  const real = dropHeight(p, asm, o);
+  if ('why' in real) return null;
+  const input = vehicleInputOf(p, asm, { lateralG: 0, brakingG: 0, accelG: 0 });
+  const e = dropEnergy(input, solveVehicle(input));
+  const k = e ? calibrationFor(e, real.height, input.totalMass) : null;
+  return k === null ? null : { k, real: real.height };
 }
 
 /** The drop height of a design (assembled here), or null if its geometry can't be assembled. */

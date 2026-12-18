@@ -423,7 +423,7 @@ function RunArea({ useRun, blockers, notes, label, start, current, meta, onApply
   const pct = (a: number, b: number) => (a > 0 ? `${fmt(100 * (1 - b / a), 1)}%` : '—');
   // (A whole-car result's other variables and key dimensions in words too.)
   const coordLabel = (v: Report['variables'][number]) => (v.root ? vehVarLabel(v as never) : keyDimOf(v.point) ? DIM_LABEL[keyDimOf(v.point)!] : `${POINT_LABELS[pointKeyOf(v.point as HardpointId)]} ${AXES[v.axis]}`);
-  const unitOf = (v: Report['variables'][number]) => (v.point === 'staticCamber' || v.point === 'staticToe' ? '°' : v.point === 'tirePressure' ? 'kPa' : 'mm');
+  const unitOf = (v: Report['variables'][number]) => (v.point === 'staticCamber' || v.point === 'staticToe' ? '°' : v.point === 'tirePressure' ? 'kPa' : v.point === 'springRate' ? 'N/mm' : v.point === 'barRate' ? barUnit(v.root === 'RL' ? 'rear' : 'front') : 'mm');
 
   return (
     <div className="opt-run">
@@ -1001,8 +1001,10 @@ function Limits() {
   );
 }
 
-const ADJ_LABEL: Record<VehScalar, string> = { staticCamber: 'Static camber', staticToe: 'Static toe', tirePressure: 'Tire pressure', rideHeight: 'Ride height' };
-const ADJ_UNIT: Record<VehScalar, string> = { staticCamber: '°', staticToe: '°', tirePressure: 'kPa', rideHeight: 'mm' };
+const ADJ_LABEL: Record<VehScalar, string> = { staticCamber: 'Static camber', staticToe: 'Static toe', tirePressure: 'Tire pressure', rideHeight: 'Ride height', springRate: 'Spring rate', barRate: 'Anti-roll bar' };
+const ADJ_UNIT: Record<VehScalar, string> = { staticCamber: '°', staticToe: '°', tirePressure: 'kPa', rideHeight: 'mm', springRate: 'N/mm', barRate: 'N/mm' };
+/** R5c: a bar's unit (a torsion bar's rate is N·m/°). */
+const barUnit = (axle: 'front' | 'rear') => (useApp.getState().shared[axle].antiRollBar === 'torsionBar' ? 'N·m/°' : 'N/mm');
 
 /**
  * Round 5: the vehicle optimizer's other variables — what a mechanic adjusts without moving a pickup point: each
@@ -1013,15 +1015,24 @@ function Adjustments({ roots, all, ranges, update }: {
   update: (fn: (r: Record<string, { lo: Field; hi: Field }>) => Record<string, { lo: Field; hi: Field }>) => void;
 }) {
   const rideHeight = useApp((s) => s.rideHeight);
-  const rows: { key: string; label: string; name: VehScalar; now: string }[] = [];
+  const shared = useApp((s) => s.shared);
+  const rows: { key: string; label: string; name: VehScalar; now: string; unit?: string }[] = [];
   for (const root of roots) {
     const d = all[root];
     rows.push({ key: vehScalarKey(root, 'staticCamber'), label: `${root} static camber`, name: 'staticCamber', now: d.geom.scalars.staticCamber.text });
     rows.push({ key: vehScalarKey(root, 'staticToe'), label: `${root} static toe`, name: 'staticToe', now: d.geom.scalars.staticToe.text });
     if (d.tireModel === 'gas') rows.push({ key: vehScalarKey(root, 'tirePressure'), label: `${root} tire pressure`, name: 'tirePressure', now: d.tire.pressure.text });
+    // R5c: the spring (a rigid design has none).
+    if (d.geom.kind !== 'rigid') rows.push({ key: vehScalarKey(root, 'springRate'), label: `${root} spring rate`, name: 'springRate', now: d.spring.springRate.text });
   }
   for (const [root, axle] of [['FL', 'front'], ['RL', 'rear']] as const) {
     rows.push({ key: vehScalarKey(root, 'rideHeight'), label: `Ride height, ${axle}`, name: 'rideHeight', now: rideHeight.on ? rideHeight[axle].text : 'design' });
+  }
+  // R5c: each axle's anti-roll bar, where it has one.
+  for (const [root, axle] of [['FL', 'front'], ['RL', 'rear']] as const) {
+    const a = shared[axle];
+    if (a.antiRollBar === 'none') continue;
+    rows.push({ key: vehScalarKey(root, 'barRate'), label: `Anti-roll bar, ${axle}`, name: 'barRate', now: a.antiRollBar === 'torsionBar' ? a.barRate.text : a.arbRate.text, unit: barUnit(axle) });
   }
   // (Open at first when one is free; unticking the last mustn't fold it.)
   const [startOpen] = useState(() => rows.some((x) => ranges[x.key]));
@@ -1036,7 +1047,7 @@ function Adjustments({ roots, all, ranges, update }: {
   });
   return (
     <Section title="Adjustments" open={startOpen}>
-      <p className="hint">What a mechanic sets without moving a pickup point: static camber and toe (the wheel's alignment at the design position — moving points changes how they change with travel, not these), tire pressure (gas tire model) and ride height (the spring preload). Free ones move with the points; locked ones (Locks tab) can't be freed.</p>
+      <p className="hint">What a mechanic sets without moving a pickup point: static camber and toe (the wheel's alignment at the design position — moving points changes how they change with travel, not these), tire pressure (gas tire model), ride height (the spring preload), and the spring and anti-roll bar rates (judged here in the steady cases; the Tests optimizer also tunes them on the tests driven over time). Free ones move with the points; locked ones (Locks tab) can't be freed.</p>
       <div className="jm-row">
         <button className="chip" onClick={() => update((r) => ({ ...r, ...adjustmentRanges(useApp.getState()) }))} title="Free every adjustment that isn't locked, with its default range">Free all</button>
         <button className="chip" onClick={() => update((r) => Object.fromEntries(Object.entries(r).filter(([k]) => !parseVehScalarKey(k))))} title="Fix every adjustment">Fix all</button>
@@ -1050,12 +1061,12 @@ function Adjustments({ roots, all, ranges, update }: {
               <tr key={x.key}>
                 <td><input type="checkbox" checked={!!r} onChange={(e) => free(x.key, e.target.checked)} /></td>
                 <td>{x.label}</td>
-                <td className="num">{x.now} {x.now !== 'design' ? ADJ_UNIT[x.name] : ''}</td>
+                <td className="num">{x.now} {x.now !== 'design' ? x.unit ?? ADJ_UNIT[x.name] : ''}</td>
                 <td className="nowrap">{r ? (
                   <>
                     <input type="number" style={{ width: 64 }} defaultValue={r.lo.text} onBlur={(e) => setBound(x.key, 'lo', e.target.value)} />
                     {' – '}
-                    <input type="number" style={{ width: 64 }} defaultValue={r.hi.text} onBlur={(e) => setBound(x.key, 'hi', e.target.value)} /> {ADJ_UNIT[x.name]}
+                    <input type="number" style={{ width: 64 }} defaultValue={r.hi.text} onBlur={(e) => setBound(x.key, 'hi', e.target.value)} /> {x.unit ?? ADJ_UNIT[x.name]}
                   </>
                 ) : <span className="muted">fixed</span>}</td>
               </tr>
@@ -1336,7 +1347,7 @@ export function VehicleOptimizeRun() {
           notes={<>{skippedNote(built.skippedLocked, (k) => {
             const dk = parseDimRangeKey(k);
             if (dk) return CAR_DIMS.includes(dk.dim) ? DIM_LABEL[dk.dim] : `${dk.root} ${DIM_LABEL[dk.dim]}`;
-            const sv = parseVehScalarKey(k); if (sv) return `${sv.name === 'rideHeight' ? (sv.root === 'FL' ? 'front' : 'rear') : sv.root} ${ADJ_LABEL[sv.name].toLowerCase()}`;
+            const sv = parseVehScalarKey(k); if (sv) return `${sv.name === 'rideHeight' || sv.name === 'barRate' ? (sv.root === 'FL' ? 'front' : 'rear') : sv.root} ${ADJ_LABEL[sv.name].toLowerCase()}`;
             const v = parseVehVarKey(k)!; return `${v.root} ${POINT_LABELS[v.k]} ${AXES[v.axis]}`;
           }, built.problem.holds ?? [], built.skippedDims, built.problem.ranges ?? [])}<GoalCheckNotes notes={check} /></>}
           start={(onP) => runVehicleOptimizer(built.problem, onP)}

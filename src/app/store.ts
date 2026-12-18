@@ -1408,13 +1408,17 @@ export const workingDesign = (s: CornerDesign): CornerDesign => ({
 
 /** All corner designs with the working fields written back into the active corner's root. */
 /** What a vehicle-optimizer update writes: a point, or (round 5) a design's static camber / toe / tire pressure, an axle's ride height. */
-export type VehScalar = 'staticCamber' | 'staticToe' | 'tirePressure' | 'rideHeight';
+export type VehScalar = 'staticCamber' | 'staticToe' | 'tirePressure' | 'rideHeight' | 'springRate' | 'barRate';
 /** (Round 9, K2: 'wheelbase' — the wheelbase, the CG kept at its share of it.) */
 export type VehUpdateKey = PointKey | VehScalar | 'wheelbase';
-export const VEH_SCALARS: readonly VehScalar[] = ['staticCamber', 'staticToe', 'tirePressure', 'rideHeight'];
+export const VEH_SCALARS: readonly VehScalar[] = ['staticCamber', 'staticToe', 'tirePressure', 'rideHeight', 'springRate', 'barRate'];
 export const isVehScalar = (k: string): k is VehScalar => (VEH_SCALARS as readonly string[]).includes(k);
 /** The vehicle optimizer's undo: each design's geometry and tire fields before, and the ride height. */
-export type VehOptUndo = { geoms: Partial<Record<CornerId, EditableGeometry>>; tires: Partial<Record<CornerId, Record<TireKey, Field>>>; rideHeight: DesignState['rideHeight']; vehicle?: Record<VehicleKey, Field> };
+export type VehOptUndo = {
+  geoms: Partial<Record<CornerId, EditableGeometry>>; tires: Partial<Record<CornerId, Record<TireKey, Field>>>; rideHeight: DesignState['rideHeight']; vehicle?: Record<VehicleKey, Field>;
+  /** R5c: the springs and the axles' bars the run changed. */
+  springs?: Partial<Record<CornerId, Record<SpringKey, Field>>>; shared?: DesignState['shared'];
+};
 
 export function mergedCorners(s: DesignState): Record<CornerId, CornerDesign> {
   return { ...s.corners, [rootOf(s.activeCorner, s.links)]: workingDesign(s) };
@@ -1589,29 +1593,41 @@ export function vehicleOptimizedPatch(s: AppState, updates: { root: CornerId; ke
   const activeRoot = rootOf(s.activeCorner, s.links);
   const before: VehOptUndo = { geoms: {}, tires: {}, rideHeight: s.rideHeight, vehicle: s.vehicle };
   const corners = { ...s.corners };
-  let working = s.geom, tire = s.tire, rideHeight = s.rideHeight;
-  const roots = new Set(updates.filter((u) => u.key !== 'rideHeight' && u.key !== 'wheelbase').map((u) => u.root));
+  let working = s.geom, tire = s.tire, rideHeight = s.rideHeight, spring = s.spring, shared = s.shared;
+  const roots = new Set(updates.filter((u) => u.key !== 'rideHeight' && u.key !== 'wheelbase' && u.key !== 'barRate').map((u) => u.root));
   for (const root of roots) {
     const isActive = root === activeRoot;
     const g0 = isActive ? s.geom : merged[root].geom;
     const t0 = isActive ? s.tire : merged[root].tire;
+    const s0 = isActive ? s.spring : merged[root].spring;
     before.geoms[root] = g0;
     before.tires[root] = t0;
     const points = { ...g0.points };
     const scalars = { ...g0.scalars };
-    let t1 = t0;
+    let t1 = t0, s1 = s0;
     for (const u of updates.filter((x) => x.root === root)) {
       if (u.key === 'staticCamber' || u.key === 'staticToe') scalars[u.key] = field(Number(u.value.toFixed(3)), 'angle');
       else if (u.key === 'tirePressure') t1 = { ...t1, pressure: field(Number(u.value.toFixed(2)), 'pressure') };
-      else if (u.key !== 'rideHeight' && u.key !== 'wheelbase') {
+      else if (u.key === 'springRate') {
+        // R5c: the spring rate (N/mm).
+        (before.springs ??= {})[root] = s0;
+        s1 = { ...s1, springRate: field(Number(u.value.toFixed(2)), 'rate') };
+      } else if (u.key !== 'rideHeight' && u.key !== 'wheelbase' && u.key !== 'barRate') {
         const triple = [...points[u.key]] as [Field, Field, Field];
         triple[u.axis] = field(Number(u.value.toFixed(2)));
         points[u.key] = triple;
       }
     }
     const g1 = { ...g0, points, scalars };
-    if (isActive) { working = g1; tire = t1; }
-    else corners[root] = { ...merged[root], geom: g1, tire: t1 };
+    if (isActive) { working = g1; tire = t1; spring = s1; }
+    else corners[root] = { ...merged[root], geom: g1, tire: t1, spring: s1 };
+  }
+  // R5c: an axle's anti-roll bar (N/mm at the wheel, or a torsion bar's N·m/°).
+  for (const u of updates.filter((x) => x.key === 'barRate')) {
+    const axle = isFront(u.root) ? 'front' : 'rear';
+    before.shared ??= s.shared;
+    const torsion = shared[axle].antiRollBar === 'torsionBar';
+    shared = { ...shared, [axle]: { ...shared[axle], ...(torsion ? { barRate: field(Number(u.value.toFixed(3)), 'torsion') } : { arbRate: field(Number(u.value.toFixed(2)), 'rate') }) } };
   }
   for (const u of updates.filter((x) => x.key === 'rideHeight')) {
     const axle = isFront(u.root) ? 'front' : 'rear';
@@ -1625,7 +1641,7 @@ export function vehicleOptimizedPatch(s: AppState, updates: { root: CornerId; ke
     const share = vehicle.wheelbase.value > 0 ? wb / vehicle.wheelbase.value : 1;
     vehicle = { ...vehicle, wheelbase: field(wb), cgZ: field(Number((vehicle.cgZ.value * share).toFixed(1))) };
   }
-  return { corners, geom: working, tire, rideHeight, vehicle, presetId: 'custom', vehOptUndo: before };
+  return { corners, geom: working, tire, spring, shared, rideHeight, vehicle, presetId: 'custom', vehOptUndo: before };
 }
 
 export const useApp = create<AppState>((set, get) => ({
@@ -1953,13 +1969,13 @@ export const useApp = create<AppState>((set, get) => ({
     const merged = mergedCorners(s);
     const activeRoot = rootOf(s.activeCorner, s.links);
     const corners = { ...s.corners };
-    let working = s.geom, tire = s.tire;
+    let working = s.geom, tire = s.tire, spring = s.spring;
     for (const root of Object.keys(snap.geoms) as CornerId[]) {
-      const t = snap.tires[root];
-      if (root === activeRoot) { working = snap.geoms[root]!; if (t) tire = t; }
-      else corners[root] = { ...merged[root], geom: snap.geoms[root]!, ...(t ? { tire: t } : {}) };
+      const t = snap.tires[root], sp = snap.springs?.[root];
+      if (root === activeRoot) { working = snap.geoms[root]!; if (t) tire = t; if (sp) spring = sp; }
+      else corners[root] = { ...merged[root], geom: snap.geoms[root]!, ...(t ? { tire: t } : {}), ...(sp ? { spring: sp } : {}) };
     }
-    set({ corners, geom: working, tire, rideHeight: snap.rideHeight, ...(snap.vehicle ? { vehicle: snap.vehicle } : {}), presetId: 'custom', vehOptUndo: null });
+    set({ corners, geom: working, tire, spring, ...(snap.shared ? { shared: snap.shared } : {}), rideHeight: snap.rideHeight, ...(snap.vehicle ? { vehicle: snap.vehicle } : {}), presetId: 'custom', vehOptUndo: null });
   },
   setCornerSetting: (id, key, value) => {
     const s = get();

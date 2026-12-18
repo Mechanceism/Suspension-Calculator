@@ -39,13 +39,14 @@ export type HardpointId =
   /** Custom linkage: a joint's point, `custom:<joint id>:p` or `:q`. */
   | `custom:${string}`
   /** Not points (axis 0): static camber and toe (deg), the tire's set pressure (kPa); the vehicle optimizer also
-   * an axle's static ride height (mm; its root 'FL' = front, 'RL' = rear — round 5). */
-  | 'staticCamber' | 'staticToe' | 'tirePressure' | 'rideHeight'
+   * an axle's static ride height (mm; its root 'FL' = front, 'RL' = rear — round 5); R5c: a design's spring rate
+   * (N/mm) and an axle's anti-roll bar rate (root 'FL' / 'RL': N/mm at the wheel, a torsion bar N·m/°). */
+  | 'staticCamber' | 'staticToe' | 'tirePressure' | 'rideHeight' | 'springRate' | 'barRate'
   /** Round 9, K2: a dimension variable (keyDims.ts): `dim:frameLower`, `dim:track`, `dim:wheelbase`… (axis 0). */
   | `dim:${string}`;
 
 /** Variables that aren't point coordinates. */
-export const SCALAR_VARIABLES = ['staticCamber', 'staticToe', 'tirePressure', 'rideHeight'] as const;
+export const SCALAR_VARIABLES = ['staticCamber', 'staticToe', 'tirePressure', 'rideHeight', 'springRate', 'barRate'] as const;
 const isScalar = (id: string) => (SCALAR_VARIABLES as readonly string[]).includes(id) || id.startsWith('dim:');
 /** Static camber and toe of a geometry, deg (from its spin axis). */
 export const staticCamberToe = (g: DoubleWishboneGeometry) => {

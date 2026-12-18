@@ -1481,7 +1481,7 @@ One evaluation of the vehicle optimizer (every load case or test state through t
 - ✅ **Steady-state cornering balance**: the *Cornering limit* goal finds the lateral g where the front or rear axle saturates and maximizes it (above).
 - ✅ **Combined cases**: braking in a turn and a weight per fixed case. A track-specific case list is the Tests workspace (*Use: Test …* as the load cases).
 - ✅ A **power-on exit** case (accelerating in a turn) and the cornering limit while braking (the g-g diagram's edge) — round 16, R5b (*Cornering limit* above).
-- Spring and bar rates in the steady geometry stage too (today they are tuned on the ride).
+- ✅ Spring and bar rates in the steady geometry stage too (round 16, R5c): variables `springRate` (a design's, N/mm) and `barRate` (an axle's, root FL / RL: a wheel-rate bar's N/mm, a torsion bar's N·m/° — ×1000·180/π to the problem's N·mm/rad, `BAR_UNIT`) set in `problemAt`; with auto preload the spring's free length is refitted to the ride height as for any spring change. They act through the whole-car solve: roll gradient, LLTD, the front roll-stiffness share, pitch, the grip goals and limits, lift-off, the drop. Tested (tests/steadyRates.test.ts): a roll-gradient goal raises the front bar and the roll falls; apply and Undo.
 - Damper knees and dyno curves as tuning variables; clicker positions when a damper's settings are known.
 
 ## Setup character ✅ (round 5, F29; `src/core/vehicle/character.ts`, `src/app/character.ts`)

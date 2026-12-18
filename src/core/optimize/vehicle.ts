@@ -305,6 +305,9 @@ export interface VehicleEval {
   drop?: DropEnergy | null;
 }
 
+/** R5c: a torsion bar's rate variable is in N·m/° (the app's unit); the problem's bar is N·mm/rad. */
+export const BAR_UNIT = 1000 * (180 / Math.PI);
+
 /**
  * The vehicle optimizer's variables beyond the points (round 5): a design's tire set pressure, an axle's static ride
  * height. The problem at x with them set (static camber / toe are in the geometry: geometriesFor).
@@ -319,6 +322,16 @@ export function problemAt(p: VehicleProblem, x: number[]): VehicleProblem {
       q = { ...q, designs: { ...q.designs, [v.root]: { ...d, model: { ...d.model, conditions: { ...d.model.conditions, setPressure: val } } } } };
     } else if (v.point === 'rideHeight') {
       q = { ...q, rideHeight: { ...q.rideHeight, [isFront(v.root) ? 'front' : 'rear']: val } };
+    } else if (v.point === 'springRate' && val > 0) {
+      // R5c: the spring (its preload refitted to the ride height as any spring change, when autoPreload).
+      const d = q.designs[v.root];
+      if (d) q = { ...q, designs: { ...q.designs, [v.root]: { ...d, springRate: val } } };
+    } else if (v.point === 'barRate') {
+      // R5c: the axle's anti-roll bar (a torsion bar's in N·m/° here, N·mm/rad in the problem).
+      const axle = isFront(v.root) ? 'front' : 'rear';
+      const a = q.shared[axle].antiRollBar;
+      const bar = a.kind === 'wheelRate' ? { ...a, rate: Math.max(0, val) } : a.kind === 'torsionBar' ? { ...a, barRate: Math.max(0, val) * BAR_UNIT } : a;
+      q = { ...q, shared: { ...q.shared, [axle]: { ...q.shared[axle], antiRollBar: bar } } };
     } else if (v.point === 'dim:wheelbase' && val > 0) {
       // Round 9, K2: the CG stays at the same share of the wheelbase (the weight split doesn't change).
       q = { ...q, wheelbase: val, cg: { ...q.cg, z: p.wheelbase > 0 ? (q.cg.z * val) / p.wheelbase : q.cg.z } };
@@ -335,6 +348,11 @@ export function problemAt(p: VehicleProblem, x: number[]): VehicleProblem {
 export function vehicleVariableValue(p: VehicleProblem, v: VehicleVariable, designRide?: { front: number; rear: number }): number {
   if (v.point === 'tirePressure') { const m = p.designs[v.root]?.model; return m && m.kind === 'gas' ? m.conditions.setPressure : NaN; }
   if (v.point === 'rideHeight') return (isFront(v.root) ? p.rideHeight?.front ?? designRide?.front : p.rideHeight?.rear ?? designRide?.rear) ?? NaN;
+  if (v.point === 'springRate') return p.designs[v.root]?.springRate ?? NaN;
+  if (v.point === 'barRate') {
+    const a = p.shared[isFront(v.root) ? 'front' : 'rear'].antiRollBar;
+    return a.kind === 'wheelRate' ? a.rate : a.kind === 'torsionBar' ? a.barRate / BAR_UNIT : NaN;
+  }
   if (v.point === 'dim:wheelbase') return p.wheelbase;
   if (v.point === 'dim:groundClearance') return v.ref ? Math.min(v.ref.front, v.ref.rear) : NaN;
   return variableValue(p.designs[v.root]!.geometry, v);

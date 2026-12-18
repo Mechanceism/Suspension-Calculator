@@ -76,7 +76,7 @@ describe('the optimizer\'s other variables', () => {
   it('freeing them: default ranges, locked ones left out', () => {
     const d = defaultDesign();
     const r = adjustmentRanges(d as unknown as AppState);
-    expect(Object.keys(r).sort()).toEqual(['FL.scalar.rideHeight', 'FL.scalar.staticCamber', 'FL.scalar.staticToe', 'FL.scalar.tirePressure', 'RL.scalar.rideHeight'].sort());
+    expect(Object.keys(r).sort()).toEqual(['FL.scalar.rideHeight', 'FL.scalar.springRate', 'FL.scalar.staticCamber', 'FL.scalar.staticToe', 'FL.scalar.tirePressure', 'RL.scalar.rideHeight'].sort());
     expect(r['FL.scalar.staticCamber']!.hi.value - r['FL.scalar.staticCamber']!.lo.value).toBeCloseTo(3, 9);
     const locked = adjustmentRanges({ ...d, locks: { 'FL.tire.pressure': true } } as unknown as AppState);
     expect(locked['FL.scalar.tirePressure']).toBeUndefined();

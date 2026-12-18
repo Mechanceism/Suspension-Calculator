@@ -87,14 +87,16 @@ export function vehVarRangeKey(v: { root?: CornerId; point: HardpointId | string
   return d ? dimRangeKey(v.root ?? 'FL', d) : vehRangeKeyOf(vehUpdateOf(v, 0));
 }
 const XYZ = ['X', 'Y', 'Z'] as const;
-const SCALAR_NAME: Record<VehScalar, string> = { staticCamber: 'static camber', staticToe: 'static toe', tirePressure: 'tire pressure', rideHeight: 'ride height' };
+const SCALAR_NAME: Record<VehScalar, string> = { staticCamber: 'static camber', staticToe: 'static toe', tirePressure: 'tire pressure', rideHeight: 'ride height', springRate: 'spring rate', barRate: 'anti-roll bar' };
 /** A vehicle optimizer variable in words: `FL Upper arm, front pivot X`, `front ride height`, `FL Frame width, lower`, `Wheelbase`. */
 export function vehVarLabel(v: { root?: CornerId; point: HardpointId | string; axis: 0 | 1 | 2 }): string {
   const d = keyDimOf(v.point);
   if (d) return CAR_DIMS.includes(d) ? DIM_LABEL[d] : `${v.root} ${DIM_LABEL[d]}`;
-  if (isVehScalar(v.point)) return v.point === 'rideHeight' ? `${v.root === 'FL' ? 'front' : 'rear'} ride height` : `${v.root} ${SCALAR_NAME[v.point]}`;
+  if (isVehScalar(v.point)) return v.point === 'rideHeight' || v.point === 'barRate' ? `${v.root === 'FL' ? 'front' : 'rear'} ${SCALAR_NAME[v.point]}` : `${v.root} ${SCALAR_NAME[v.point]}`;
   return `${v.root ? `${v.root} ` : ''}${POINT_LABELS[pointKeyOf(v.point as HardpointId)]} ${XYZ[v.axis]}`;
 }
+/** R5c: an axle's anti-roll bar lock (the rate its kind uses). */
+export const barLockKey = (s: Pick<AppState, 'shared'>, axle: 'front' | 'rear') => `shared.${axle}.${s.shared[axle].antiRollBar === 'torsionBar' ? 'barRate' : 'arbRate'}`;
 /** A vehicle variable's unit. */
 export const vehVarUnit = (point: string) =>
   (point === 'staticCamber' || point === 'staticToe' ? 'angle' : point === 'tirePressure' ? 'pressure' : 'length') as 'angle' | 'pressure' | 'length';
@@ -481,8 +483,13 @@ export function buildVehicleProblem(s: AppState, over: { caseSource?: string; pl
     if (sv?.name === 'rideHeight' && gcState !== 'unsure') { skippedDims.push(key); continue; }
     if (sv) {
       const d = all[sv.root];
-      const lock = sv.name === 'tirePressure' ? lockKeys.field(sv.root, 'tire', 'pressure') : sv.name === 'rideHeight' ? null : lockKeys.field(sv.root, 'scalar', sv.name);
-      const usable = sv.name === 'rideHeight' ? (sv.root === 'FL' || sv.root === 'RL') : roots.includes(sv.root) && (sv.name !== 'tirePressure' || d.tireModel === 'gas');
+      const axle = sv.root === 'FL' ? 'front' : 'rear';
+      const lock = sv.name === 'tirePressure' ? lockKeys.field(sv.root, 'tire', 'pressure') : sv.name === 'rideHeight' ? null
+        : sv.name === 'springRate' ? lockKeys.field(sv.root, 'spring', 'springRate') : sv.name === 'barRate' ? barLockKey(s, axle) : lockKeys.field(sv.root, 'scalar', sv.name);
+      // R5c: a spring on a design that has one; a bar on an axle that has one (its root FL / RL).
+      const usable = sv.name === 'rideHeight' ? (sv.root === 'FL' || sv.root === 'RL')
+        : sv.name === 'barRate' ? (sv.root === 'FL' || sv.root === 'RL') && s.shared[axle].antiRollBar !== 'none'
+        : roots.includes(sv.root) && (sv.name !== 'tirePressure' || d.tireModel === 'gas') && (sv.name !== 'springRate' || d.geom.kind !== 'rigid');
       if (!usable || (lock && s.locks[lock])) { skippedLocked.push(key); continue; }
       variables.push({ root: sv.root, point: sv.name, axis: 0, lo: r.lo.value, hi: r.hi.value });
       continue;

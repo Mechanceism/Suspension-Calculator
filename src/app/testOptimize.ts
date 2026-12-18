@@ -24,7 +24,7 @@ import { loopInUse, type LoopSettings, type RateSettings, type SearchMoves } fro
 import { layoutOf, useApp, vehicleOptimizedPatch, mergedCorners, rootOf, pickDesign, OPT_DEFAULT_RANGE, POINT_KEYS, CORNER_NAMES, type Field, type RateUpdate, type AppState, type DamperKey, type DesignState, isVehScalar, type VehUpdateKey } from './store';
 import { useSnapshots, activeSnapshot } from './snapshots';
 import { isOneAxle } from '../core/suspension/doubleWishbone';
-import { buildVehicleProblem, runVehicleOptimizer, runTestJob, runRatesJob, designRoots, vehVarKey, vehUpdatesOf, vehRangeKeyOf, vehVarRangeKey, vehVarLabel, vehScalarKey } from './optimizer';
+import { buildVehicleProblem, runVehicleOptimizer, runTestJob, runRatesJob, designRoots, vehVarKey, vehUpdatesOf, vehRangeKeyOf, vehVarRangeKey, vehVarLabel, vehScalarKey, barLockKey } from './optimizer';
 import { keyDimOf } from '../core/optimize/keyDims';
 import { DIM_LABEL } from './keyDims';
 import { testScore as coreTestScore, isUnfixable as coreUnfixable } from '../core/tests/score';
@@ -456,6 +456,18 @@ export function adjustmentRanges(s: AppState): Record<string, { lo: Field; hi: F
       const v = d.tire.pressure.value;
       out[vehScalarKey(root, 'tirePressure')] = { lo: f(v * 0.75, 1), hi: f(v * 1.25, 1) };
     }
+    // R5c: the spring, from half to twice its rate.
+    if (d.geom.kind !== 'rigid' && d.spring.springRate.value > 0 && !s.locks[lockKeys.field(root, 'spring', 'springRate')]) {
+      const v = d.spring.springRate.value;
+      out[vehScalarKey(root, 'springRate')] = { lo: f(v / 2, 1), hi: f(v * 2, 1) };
+    }
+  }
+  // R5c: each axle's anti-roll bar, from none to three times its rate (or 0–30 N/mm at the wheel when it is 0).
+  for (const [root, axle] of [['FL', 'front'], ['RL', 'rear']] as const) {
+    const a = s.shared[axle];
+    if (a.antiRollBar === 'none' || s.locks[barLockKey(s, axle)]) continue;
+    const v = a.antiRollBar === 'torsionBar' ? a.barRate.value : a.arbRate.value;
+    out[vehScalarKey(root, 'barRate')] = { lo: f(0, 1), hi: f(v > 0 ? v * 3 : a.antiRollBar === 'torsionBar' ? 10 : 30, 1) };
   }
   // Ride height: about the set height, else where the car rests at its design position.
   let design = { front: NaN, rear: NaN };
@@ -472,7 +484,8 @@ function ensureFreeCoordinates(): boolean {
   const s = useApp.getState();
   if (Object.keys(s.vehicleOptimizer.ranges).length) return true;
   if (!window.confirm('No free coordinates are chosen for the vehicle optimizer. Free all available (unlocked) coordinates (±25 mm), static camber and toe, tire pressure and ride height?')) return false;
-  const extra = adjustmentRanges(s);
+  // (R5c: not the springs and bars: freed only when asked.)
+  const extra = Object.fromEntries(Object.entries(adjustmentRanges(s)).filter(([k]) => !/\.scalar\.(springRate|barRate)$/.test(k)));
   const all = mergedCorners(s);
   const f = (x: number): Field => ({ text: String(Number(x.toFixed(2))), value: x });
   s.updateVehicleOptimizer((o) => {
@@ -544,7 +557,7 @@ function growRanges(moves: { key: string; value: number }[]) {
   });
 }
 
-const ADJ_NAME: Record<string, [string, string]> = { staticCamber: ['Static camber', '°'], staticToe: ['Static toe', '°'], tirePressure: ['Tire pressure', 'kPa'], rideHeight: ['Ride height', 'mm'] };
+const ADJ_NAME: Record<string, [string, string]> = { staticCamber: ['Static camber', '°'], staticToe: ['Static toe', '°'], tirePressure: ['Tire pressure', 'kPa'], rideHeight: ['Ride height', 'mm'], springRate: ['Spring rate', 'N/mm'], barRate: ['Anti-roll bar', ''] };
 const round2 = (x: number) => Number(x.toFixed(2));
 
 /** Round 10, L4d: one limit the loop offers to go past. */
@@ -620,10 +633,11 @@ export async function offerLimits(
     if (!r || declined.has(key) || items.some((i) => i.key === key)) continue;
     const lo = Math.min(r.lo.value, r.hi.value), hi = Math.max(r.lo.value, r.hi.value);
     const side: 'lo' | 'hi' = Math.abs(x.after - hi) <= Math.abs(x.after - lo) ? 'hi' : 'lo';
-    const next = round2(side === 'hi' ? hi + 0.2 * (hi - lo) : lo - 0.2 * (hi - lo));
+    // (R5c: a rate stays at or above 0.)
+    const next = round2(side === 'hi' ? hi + 0.2 * (hi - lo) : x.point === 'springRate' || x.point === 'barRate' ? Math.max(0, lo - 0.2 * (hi - lo)) : lo - 0.2 * (hi - lo));
     // (Round 9, K2: a key dimension too.)
     const [label, unit] = dim ? [DIM_LABEL[dim], 'mm'] : ADJ_NAME[x.point]!;
-    const who = dim === 'wheelbase' || dim === 'groundClearance' ? 'car' : x.point === 'rideHeight' ? (x.root === 'FL' ? 'front' : 'rear') : x.root;
+    const who = dim === 'wheelbase' || dim === 'groundClearance' ? 'car' : x.point === 'rideHeight' || x.point === 'barRate' ? (x.root === 'FL' ? 'front' : 'rear') : x.root;
     items.push({
       key,
       text: `${label} (${who}) reached its range end ${round2(side === 'hi' ? hi : lo)} ${unit} → allow ${side === 'hi' ? 'up to' : 'down to'} ${next} ${unit}`,

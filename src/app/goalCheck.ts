@@ -33,7 +33,7 @@ export interface GoalNote {
 /** The points that place the steering axis and the wheel on it (a strut's axis runs to its top mount). */
 const AXIS_POINTS = ['ucaOut', 'lcaOut', 'ucaOut2', 'lcaOut2', 'wheelCenter', 'damperChassis'];
 /** Goals after grip: a run for them may give up the rollover margin. */
-const GRIP_GOALS: readonly ListKind[] = ['grip', 'lateralLimit', 'contactArea', 'testReserve', 'testTime', 'testPass'];
+const GRIP_GOALS: readonly ListKind[] = ['grip', 'lateralLimit', 'brakingLimit', 'contactArea', 'testReserve', 'testTime', 'testPass'];
 
 export function goalCheck(o: {
   rows: readonly GoalRow[];

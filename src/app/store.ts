@@ -1169,6 +1169,9 @@ export interface VehicleOptimizerSetup {
   /** Braking in a turn (both g; off when either is 0). */
   combinedLatG?: Field;
   combinedBrakeG?: Field;
+  /** R5b: the power-on exit case (cornering and accelerating; off when either is 0). */
+  exitLatG?: Field;
+  exitAccelG?: Field;
   /** Weight of each fixed case in the averaged goals (default 1). */
   caseWeights?: Partial<Record<FixedCaseKind, number>>;
   keepClose: Field;

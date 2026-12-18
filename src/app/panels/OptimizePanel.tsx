@@ -14,7 +14,7 @@ import {
   type GoalMeta, type ProgressInfo, type HardpointId, type Variable, type Hold,
 } from '../../core/optimize/corner';
 import {
-  VEHICLE_GOAL_META, evaluateVehicle, vehicleGoalValue, designSamples, type LateralLimit, type FixedCaseKind,
+  VEHICLE_GOAL_META, evaluateVehicle, vehicleGoalValue, designSamples, LIMIT_BRAKING_G, type LateralLimit, type FixedCaseKind,
   type VehicleGoalMeta, BOUND_KINDS, BOUND_META, type ActiveBound,
 } from '../../core/optimize/vehicle';
 import {
@@ -1117,7 +1117,7 @@ export function VehicleOptimizeSettings({ extra }: { extra?: ReactNode }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [built, interacting]);
 
-  const setField = (k: 'lateralG' | 'brakingG' | 'accelG' | 'keepClose' | 'combinedLatG' | 'combinedBrakeG', text: string) =>
+  const setField = (k: 'lateralG' | 'brakingG' | 'accelG' | 'keepClose' | 'combinedLatG' | 'combinedBrakeG' | 'exitLatG' | 'exitAccelG', text: string) =>
     update((v) => ({ ...v, [k]: parseField(text, 'ratio', v[k] ?? { text: '0', value: 0 }) }));
   const zeroG = { text: '0', value: 0 };
   const weightCell = (k: FixedCaseKind, on: boolean) => (
@@ -1127,6 +1127,7 @@ export function VehicleOptimizeSettings({ extra }: { extra?: ReactNode }) {
     </td>
   );
   const combinedOn = !!(o.combinedLatG?.value && o.combinedBrakeG?.value);
+  const exitOn = !!(o.exitLatG?.value && o.exitAccelG?.value);
 
   return (
     <div className="inspector optimize-panel">
@@ -1165,9 +1166,17 @@ export function VehicleOptimizeSettings({ extra }: { extra?: ReactNode }) {
               </td>
               {weightCell('combined', combinedOn)}
             </tr>
+            <tr title="Power-on exit: cornering and accelerating at once (both on = the case is on; needs powered corners). The inside driven tire carries the least load: where it spins, and the rear squats.">
+              <td>Accelerating out of a turn</td>
+              <td className="nowrap">
+                <ValueInput field={o.exitLatG ?? zeroG} unit="g" width={44} onCommit={(t) => setField('exitLatG', t)} /> lat
+                {' '}<ValueInput field={o.exitAccelG ?? zeroG} unit="g" width={44} onCommit={(t) => setField('exitAccelG', t)} /> accel
+              </td>
+              {weightCell('exit', exitOn)}
+            </tr>
           </tbody>
         </table>
-        <p className="hint">0 = off. Grip, contact area and test reserve are averaged over the cases that are on, by weight. The cornering limit goal finds its own cases.</p>
+        <p className="hint">0 = off. Grip, contact area and test reserve are averaged over the cases that are on, by weight. The cornering limit goals find their own cases (while braking: at the braking g of Braking in a turn, else {LIMIT_BRAKING_G} g).</p>
       </Section>
       <Section title="Goals">
         <p className="hint small-text">

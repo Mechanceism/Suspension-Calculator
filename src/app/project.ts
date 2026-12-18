@@ -132,7 +132,7 @@ export interface ProjectFile {
     /** Format 67: the one goal list (before: a record of the whole-car goals by kind). */
     goals: GoalRowJson[] | Record<string, GoalJson>;
     lateralG: FieldJson; brakingG: FieldJson; accelG: FieldJson; keepClose: FieldJson; caseSource?: string; starts?: number;
-    combinedLatG?: FieldJson; combinedBrakeG?: FieldJson; caseWeights?: Record<string, number>;
+    combinedLatG?: FieldJson; combinedBrakeG?: FieldJson; exitLatG?: FieldJson; exitAccelG?: FieldJson; caseWeights?: Record<string, number>;
     /** F28 (format 52): characteristic bounds and asking at them. */
     bounds?: Record<string, { on: boolean; min: FieldJson; max: FieldJson }>; askLimits?: boolean;
     /** Round 12, N6 (format 62): the optimize loop's settings. */
@@ -264,6 +264,8 @@ export function serializeProject(d: DesignState, name: string, include: { tests:
       ...(d.vehicleOptimizer.starts && d.vehicleOptimizer.starts > 1 ? { starts: d.vehicleOptimizer.starts } : {}),
       ...(d.vehicleOptimizer.combinedLatG ? { combinedLatG: fj(d.vehicleOptimizer.combinedLatG) } : {}),
       ...(d.vehicleOptimizer.combinedBrakeG ? { combinedBrakeG: fj(d.vehicleOptimizer.combinedBrakeG) } : {}),
+      ...(d.vehicleOptimizer.exitLatG ? { exitLatG: fj(d.vehicleOptimizer.exitLatG) } : {}),
+      ...(d.vehicleOptimizer.exitAccelG ? { exitAccelG: fj(d.vehicleOptimizer.exitAccelG) } : {}),
       ...(d.vehicleOptimizer.caseWeights ? { caseWeights: { ...d.vehicleOptimizer.caseWeights } } : {}),
       bounds: Object.fromEntries(Object.entries(d.vehicleOptimizer.bounds ?? {}).map(([k, b]) => [k, { on: b.on, min: fj(b.min), max: fj(b.max) }])),
       askLimits: d.vehicleOptimizer.askLimits !== false,
@@ -765,7 +767,7 @@ function readVehicleOptimizer(raw: unknown, warnings: string[]): VehicleOptimize
   const goals = Array.isArray(raw.goals) ? readRows(raw.goals, rf) : [];
   const opt = (k: 'lateralG' | 'brakingG' | 'accelG' | 'keepClose') => (raw[k] ? rf(raw[k], 'ratio', d[k], k) : d[k]);
   const zero = { text: '0', value: 0 };
-  const cw = isObj(raw.caseWeights) ? Object.fromEntries((['lateral', 'braking', 'accel', 'combined'] as const)
+  const cw = isObj(raw.caseWeights) ? Object.fromEntries((['lateral', 'braking', 'accel', 'combined', 'exit'] as const)
     .filter((k) => typeof (raw.caseWeights as Json)[k] === 'number' && Number.isFinite((raw.caseWeights as Json)[k]))
     .map((k) => [k, Math.max(0, (raw.caseWeights as Json)[k] as number)])) : null;
   return {
@@ -774,6 +776,8 @@ function readVehicleOptimizer(raw: unknown, warnings: string[]): VehicleOptimize
     ...(typeof raw.starts === 'number' && raw.starts > 1 ? { starts: Math.min(16, Math.round(raw.starts)) } : {}),
     ...(raw.combinedLatG ? { combinedLatG: rf(raw.combinedLatG, 'ratio', zero, 'braking-in-a-turn lateral g') } : {}),
     ...(raw.combinedBrakeG ? { combinedBrakeG: rf(raw.combinedBrakeG, 'ratio', zero, 'braking-in-a-turn braking g') } : {}),
+    ...(raw.exitLatG ? { exitLatG: rf(raw.exitLatG, 'ratio', zero, 'power-on exit lateral g') } : {}),
+    ...(raw.exitAccelG ? { exitAccelG: rf(raw.exitAccelG, 'ratio', zero, 'power-on exit accelerating g') } : {}),
     ...(cw && Object.keys(cw).length ? { caseWeights: cw } : {}),
     bounds: Object.fromEntries((Object.keys(d.bounds) as (keyof typeof d.bounds)[]).map((k) => {
       const b = isObj(raw.bounds) && isObj((raw.bounds as Json)[k]) ? (raw.bounds as Json)[k] as Json : null;

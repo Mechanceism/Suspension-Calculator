@@ -532,8 +532,11 @@ export function buildVehicleProblem(s: AppState, over: { caseSource?: string; pl
     cases: {
       lateralG: Math.max(0, o.lateralG.value), brakingG: Math.max(0, o.brakingG.value), accelG: Math.max(0, o.accelG.value),
       ...(o.combinedLatG && o.combinedBrakeG ? { combined: { lateralG: Math.max(0, o.combinedLatG.value), brakingG: Math.max(0, o.combinedBrakeG.value) } } : {}),
+      ...(o.exitLatG && o.exitAccelG ? { exit: { lateralG: Math.max(0, o.exitLatG.value), accelG: Math.max(0, o.exitAccelG.value) } } : {}),
       ...(o.caseWeights ? { weights: o.caseWeights } : {}),
     },
+    // R5b: the cornering limit while braking brakes at the Braking-in-a-turn g (when set).
+    ...(o.combinedBrakeG && o.combinedBrakeG.value > 0 ? { limitBrakingG: o.combinedBrakeG.value } : {}),
     states: o.caseSource && (o.caseSource === 'all' || s.tests.some((x) => x.id === o.caseSource))
       ? statesForTests(s.tests, o.caseSource, { wheelbase: v.wheelbase.value, halfTrack: Math.abs(toGeometry(all[rootOf('FL', s.links)].geom).wheel.center.x) }, over.plans) : undefined,
     goals, ...(designGoals.length ? { designGoals } : {}), variables, holds, ...(keptRanges.length ? { ranges: keptRanges } : {}), aero: aeroOf(s), ...(powertrainOf(s) ? { powertrain: powertrainOf(s) } : {}),
@@ -554,7 +557,7 @@ export function buildVehicleProblem(s: AppState, over: { caseSource?: string; pl
   if (weights.length && weights.every((w) => w <= 0)) blockers.push('Every goal has weight 0.');
   const c = problem.cases;
   const anyCase = c.lateralG || c.brakingG || c.accelG || (c.combined && c.combined.lateralG && c.combined.brakingG);
-  if (!problem.states?.length && !anyCase && goals.some((g) => !['geometry', 'limit', 'liftOff', 'drop'].includes(VEHICLE_GOAL_META[g.kind].uses))) {
+  if (!problem.states?.length && !anyCase && goals.some((g) => !['geometry', 'limit', 'brakeLimit', 'liftOff', 'drop'].includes(VEHICLE_GOAL_META[g.kind].uses))) {
     blockers.push('Turn on at least one load case (cornering, braking, accelerating or braking in a turn).');
   }
   return { problem, skippedLocked, blockers, skippedDims };

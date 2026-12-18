@@ -49,7 +49,7 @@ import {
 const G = 9.80665;
 
 export type VehicleGoalKind =
-  | 'grip' | 'lateralLimit' | 'contactArea' | 'inclination' | 'roll' | 'lltd' | 'rollStiffness' | 'pitch' | 'antiDive' | 'antiSquat' | 'bumpSteer' | 'testPass' | 'testReserve' | 'testTime'
+  | 'grip' | 'lateralLimit' | 'brakingLimit' | 'contactArea' | 'inclination' | 'roll' | 'lltd' | 'rollStiffness' | 'pitch' | 'antiDive' | 'antiSquat' | 'bumpSteer' | 'testPass' | 'testReserve' | 'testTime'
   | 'steeringEffort' | 'parkingEffort' | 'scrubLimit' | 'shimmy' | 'recentering' | 'rollover' | 'drop';
 
 export interface VehicleGoalMeta {
@@ -61,15 +61,16 @@ export interface VehicleGoalMeta {
   /** A floor (the target is a minimum): only a value below it counts. */
   atLeast?: boolean;
   /**
-   * Load case the goal is evaluated in ('limit': its own steady cornering cases up to the grip limit; 'liftOff': its
-   * own up to where the inside wheels lift).
+   * Load case the goal is evaluated in ('limit': its own steady cornering cases up to the grip limit; 'brakeLimit': the
+   * same while braking; 'liftOff': its own up to where the inside wheels lift).
    */
-  uses: 'all' | 'lateral' | 'braking' | 'accel' | 'geometry' | 'limit' | 'liftOff' | 'drop';
+  uses: 'all' | 'lateral' | 'braking' | 'accel' | 'geometry' | 'limit' | 'brakeLimit' | 'liftOff' | 'drop';
 }
 
 export const VEHICLE_GOAL_META: Record<VehicleGoalKind, VehicleGoalMeta> = {
   grip: { short: 'Total grip', label: 'Total grip (largest)', unit: 'g', target: 0, tolerance: 0.01, maximize: true, uses: 'all', hint: 'Sum of the four tires\' peak force in the direction each must push ÷ vehicle weight, averaged over the load cases. Uses the tire grip model (Magic Formula): load sensitivity rewards even loads, and a wheel leaning into the turn gains camber thrust.' },
   lateralLimit: { short: 'Cornering limit', label: 'Cornering limit (largest)', unit: 'g', target: 0, tolerance: 0.01, maximize: true, uses: 'limit', hint: 'The steady lateral g at which the first axle runs out of grip (front first = the car pushes wide, rear first = it spins), found by solving the whole car at rising g. Load transfer, camber, roll and the tires\' load sensitivity all count. Independent of the load cases above.' },
+  brakingLimit: { short: 'Limit braking', label: 'Cornering limit while braking (largest)', unit: 'g', target: 0, tolerance: 0.01, maximize: true, uses: 'brakeLimit', hint: 'The steady lateral g at which the first axle runs out of grip while the car brakes at the braking g of *Braking in a turn* (0.5 g when that is 0): the edge of the g-g diagram on the way into a turn (trail braking). The brake balance decides which axle goes first. Independent of the load cases above.' },
   contactArea: { short: 'Total area', label: 'Total contact area (largest)', unit: 'cm²', target: 0, tolerance: 0.01, maximize: true, uses: 'all', hint: 'Sum of the four patch areas, averaged over the load cases. With the air-spring tire model the area is set mostly by load ÷ pressure; the stiffness model responds to inclination much more.' },
   inclination: { short: 'Outside incl.', label: 'Outside-tire inclination (cornering)', unit: '°', target: -1, tolerance: 0.05, uses: 'lateral', hint: 'Inclination to the ground of the two outside (loaded) tires in the cornering case. + = top outboard.' },
   roll: { short: 'Roll gradient', label: 'Roll gradient (cornering)', unit: '°/g', target: 1, tolerance: 0.02, uses: 'lateral', hint: 'Body roll per g of lateral acceleration.' },
@@ -210,6 +211,8 @@ export interface VehicleProblem {
   autoPreload: boolean;
   shared: { front: AxleShared; rear: AxleShared };
   dropLinks: { front: Vec3 | null; rear: Vec3 | null };
+  /** R5b: the braking g of the *Cornering limit while braking* goal (omit: LIMIT_BRAKING_G). */
+  limitBrakingG?: number;
   /** R4: the Survives-a-drop goal's calibration (× the stored energy: dropEnergy.ts), set before a run from the starting design's real drop. Omit = 1. */
   dropCalibration?: number;
   /** What each axle's drop links are fixed to (default the lower arm). */
@@ -221,6 +224,8 @@ export interface VehicleProblem {
     lateralG: number; brakingG: number; accelG: number;
     /** Braking in a turn: both at once (off when either is 0). */
     combined?: { lateralG: number; brakingG: number };
+    /** R5b: the power-on exit: cornering and accelerating at once (off when either is 0). */
+    exit?: { lateralG: number; accelG: number };
     /** Weight of each fixed case in the averaged goals (grip, contact area, test reserve) and in Test passes (default 1). */
     weights?: Partial<Record<FixedCaseKind, number>>;
   };
@@ -267,10 +272,10 @@ export interface VehicleProblem {
   tableSamples?: number;
 }
 
-export type FixedCaseKind = 'lateral' | 'braking' | 'accel' | 'combined';
+export type FixedCaseKind = 'lateral' | 'braking' | 'accel' | 'combined' | 'exit';
 
 export interface CaseEval {
-  /** 'lateral' | 'braking' | 'accel' | 'combined' for the fixed cases, or the test state's name. */
+  /** 'lateral' | 'braking' | 'accel' | 'combined' | 'exit' for the fixed cases, or the test state's name. */
   name: string;
   kind: FixedCaseKind | 'state';
   g: number;
@@ -292,6 +297,8 @@ export interface VehicleEval {
   chars: Record<CornerId, Characteristics>;
   /** The cornering limit (only when a goal needs it). null = not found. */
   limit?: LateralLimit | null;
+  /** R5b: the cornering limit while braking (only when a goal needs it). */
+  brakeLimit?: LateralLimit | null;
   /** R4: the lift-off g (only when a goal needs it). null = not found. */
   liftOff?: LiftOff | null;
   /** R4: the drop the suspension takes by energy (only when a goal needs it). null = the car at rest didn't solve. */
@@ -528,6 +535,8 @@ export function caseList(p: VehicleProblem): CaseSpec[] {
   if (p.cases.accelG) out.push({ name: 'accel', kind: 'accel', g: p.cases.accelG, lateralG: 0, brakingG: 0, accelG: p.cases.accelG, weight: w('accel') });
   const cb = p.cases.combined;
   if (cb && cb.lateralG && cb.brakingG) out.push({ name: 'combined', kind: 'combined', g: Math.hypot(cb.lateralG, cb.brakingG), lateralG: cb.lateralG, brakingG: cb.brakingG, accelG: 0, weight: w('combined') });
+  const ex = p.cases.exit;
+  if (ex && ex.lateralG && ex.accelG) out.push({ name: 'exit', kind: 'exit', g: Math.hypot(ex.lateralG, ex.accelG), lateralG: ex.lateralG, brakingG: 0, accelG: ex.accelG, weight: w('exit') });
   return out;
 }
 
@@ -564,20 +573,28 @@ export function solveCase(p: VehicleProblem, asm: AssembledVehicle, c: CaseSpec,
 /** Where the car runs out of cornering grip: the lateral g, the axle that goes first and the other axle's grip use then. */
 export interface LateralLimit { g: number; axle: 'front' | 'rear'; other: number; pose: ChassisPose; solves: number }
 
+/** R5b: the braking g of the cornering limit while braking, when the problem gives none. */
+export const LIMIT_BRAKING_G = 0.5;
+
 /**
- * The steady cornering limit (left turn, no braking): the lateral g at which the front or rear axle's grip use
- * reaches 1. Secant steps on the worst axle's use from a first guess of 1 g, kept inside a bracket.
+ * The steady cornering limit (left turn): the lateral g at which the front or rear axle's grip use reaches 1. Secant
+ * steps on the worst axle's use from a first guess of 1 g, kept inside a bracket. R5b: `brakingG` — the same while
+ * braking at that g (0 when the braking alone takes an axle's grip).
  */
-export function lateralLimit(p: VehicleProblem, asm: AssembledVehicle, warm?: { g: number; pose?: ChassisPose }): LateralLimit | null {
+export function lateralLimit(p: VehicleProblem, asm: AssembledVehicle, warm?: { g: number; pose?: ChassisPose }, brakingG = 0): LateralLimit | null {
   let guess = warm?.pose, solves = 0;
   const use = (g: number) => {
     solves++;
-    const e = solveCase(p, asm, { name: 'limit', kind: 'lateral', g, lateralG: g, brakingG: 0, accelG: 0 }, guess);
+    const e = solveCase(p, asm, { name: 'limit', kind: 'lateral', g, lateralG: g, brakingG, accelG: 0 }, guess);
     if (!e?.result.grip) return null;
     guess = e.result.pose;
     const a = e.result.grip.axles;
     return { u: Math.max(a.front, a.rear), a };
   };
+  if (brakingG > 0) {
+    const r = use(0.01);
+    if (r && r.u >= 1) return { g: 0, axle: r.a.front >= r.a.rear ? 'front' : 'rear', other: Math.min(r.a.front, r.a.rear), pose: guess!, solves };
+  }
   let lo = 0, hi = 5;
   let g0 = warm && warm.g > 0.05 && warm.g < hi ? warm.g : 1, r0 = use(g0);
   if (!r0) return null;
@@ -596,8 +613,9 @@ export function lateralLimit(p: VehicleProblem, asm: AssembledVehicle, warm?: { 
   return null;
 }
 
-/** The last cornering limit found per guesses object (warm start). */
+/** The last cornering limit found per guesses object (warm start); R5b: the one while braking. */
 const lastLimit = new WeakMap<object, { g: number; pose: ChassisPose }>();
+const lastBrakeLimit = new WeakMap<object, { g: number; pose: ChassisPose }>();
 
 /** R4: where the inside wheels lift: the lateral g, and the pose just below it (a warm start). */
 export interface LiftOff { g: number; pose?: ChassisPose; solves: number }
@@ -683,6 +701,13 @@ export function evaluateVehicle(p: VehicleProblem, geometries: Partial<Record<Co
     limit = lateralLimit(p, asm, last ?? { g: 1, pose: guesses?.lateral });
     if (guesses && limit && !frozen) lastLimit.set(guesses, { g: limit.g, pose: limit.pose });
   }
+  // R5b: the cornering limit while braking, likewise.
+  let brakeLimit: LateralLimit | null | undefined;
+  if (p.goals.some((g) => VEHICLE_GOAL_META[g.kind].uses === 'brakeLimit')) {
+    const last = guesses ? lastBrakeLimit.get(guesses) : undefined;
+    brakeLimit = lateralLimit(p, asm, last ?? { g: 0.8, pose: guesses?.combined ?? guesses?.lateral }, p.limitBrakingG ?? LIMIT_BRAKING_G);
+    if (guesses && brakeLimit && !frozen) lastBrakeLimit.set(guesses, { g: brakeLimit.g, pose: brakeLimit.pose });
+  }
   // R4: the lift-off g, only when a goal asks for it.
   let liftOff: LiftOff | null | undefined;
   if (p.goals.some((g) => VEHICLE_GOAL_META[g.kind].uses === 'liftOff')) {
@@ -698,7 +723,7 @@ export function evaluateVehicle(p: VehicleProblem, geometries: Partial<Record<Co
     if (guesses && rest.converged && !frozen) guesses.dropRest = rest.pose;
     drop = dropEnergy(input, rest, p.dropCalibration ?? 1);
   }
-  return { geometries, cases, chars: asm.chars, ...(limit !== undefined ? { limit } : {}), ...(liftOff !== undefined ? { liftOff } : {}), ...(drop !== undefined ? { drop } : {}) };
+  return { geometries, cases, chars: asm.chars, ...(limit !== undefined ? { limit } : {}), ...(brakeLimit !== undefined ? { brakeLimit } : {}), ...(liftOff !== undefined ? { liftOff } : {}), ...(drop !== undefined ? { drop } : {}) };
 }
 
 const mean = (v: number[]) => (v.length ? v.reduce((a, b) => a + b, 0) / v.length : NaN);
@@ -788,6 +813,7 @@ export function vehicleGoalValue(kind: VehicleGoalKind, p: VehicleProblem, e: Ve
     // Peak force each tire can carry in the direction it must push (Magic Formula, camber thrust included).
     case 'grip': return e.cases.length ? wmean(e, (c) => ids.reduce((a, id) => a + (c.result.grip?.corners[id].capacity ?? 0), 0)) / (p.mass * G) : null;
     case 'lateralLimit': return e.limit?.g ?? null;
+    case 'brakingLimit': return e.brakeLimit?.g ?? null;
     case 'contactArea': return e.cases.length ? wmean(e, (c) => ids.reduce((a, id) => a + c.grip[id].area, 0)) / 100 : null;
     case 'inclination': {
       if (!lat) return null;

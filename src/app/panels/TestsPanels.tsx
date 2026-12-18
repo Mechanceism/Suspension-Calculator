@@ -1566,6 +1566,8 @@ export function RateTuningSettings() {
         <div className="jm-row" title="What to tune. Locked values (Locks tab) stay as they are.">
           <label className="check-label"><input type="checkbox" checked={r.springs} disabled={loop.running} onChange={(e) => setRateSettings({ springs: e.target.checked })} /> springs</label>
           <label className="check-label"><input type="checkbox" checked={r.dampers} disabled={loop.running} onChange={(e) => setRateSettings({ dampers: e.target.checked })} /> dampers</label>
+          <label className="check-label" title="With dampers: the knee speeds of two-stage dampers; a linear damper is tried two-stage from its own curve (high-speed rates = its rates, generic 0.1 m/s knees) and kept only if the tests score better. Dyno-curve dampers stay as they are.">
+            <input type="checkbox" checked={r.knees !== false} disabled={loop.running || !r.dampers} onChange={(e) => setRateSettings({ knees: e.target.checked })} /> damper knees</label>
           <label className="check-label"><input type="checkbox" checked={r.bars} disabled={loop.running} onChange={(e) => setRateSettings({ bars: e.target.checked })} /> anti-roll bars</label>
         </div>
         <div className="jm-row">

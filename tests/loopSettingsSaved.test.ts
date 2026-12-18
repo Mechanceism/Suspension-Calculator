@@ -10,16 +10,16 @@ const inUse = () => loopSettingsOf(useLoop.getState());
 
 describe('the optimize loop’s settings, saved with the project (N6)', () => {
   beforeEach(() => {
-    useLoop.setState({ maxWiden: 5, minStep: 0.25, driveTries: 16, sizeBrakes: false, searchMoves: 'both', rates: { springs: true, dampers: true, bars: true, spread: 2.5, budget: 30, withLoop: true } });
+    useLoop.setState({ maxWiden: 5, minStep: 0.25, driveTries: 16, sizeBrakes: false, searchMoves: 'both', rates: { springs: true, dampers: true, knees: true, bars: true, spread: 2.5, budget: 30, withLoop: true } });
     useApp.getState().applyDesign(defaultDesign(), 'Mine', null);
   });
 
   it('a setting changed is an unsaved change; saved, and put back in use when the file is opened', () => {
     const before = modelSnapshot(pickDesign(useApp.getState()));
-    setMaxWiden(10); setMinStep(0.0625); setDriveTries(32); setRateSettings({ dampers: false, budget: 60 }); setSizeBrakes(true); setSearchMoves('assemblies');
+    setMaxWiden(10); setMinStep(0.0625); setDriveTries(32); setRateSettings({ dampers: false, knees: false, budget: 60 }); setSizeBrakes(true); setSearchMoves('assemblies');
     expect(modelSnapshot(pickDesign(useApp.getState()))).not.toBe(before);
     const saved = inUse();
-    expect(saved).toEqual({ maxWiden: 10, minStep: 0.0625, driveTries: 32, sizeBrakes: true, searchMoves: 'assemblies', rates: { springs: true, dampers: false, bars: true, spread: 2.5, budget: 60, withLoop: true } });
+    expect(saved).toEqual({ maxWiden: 10, minStep: 0.0625, driveTries: 32, sizeBrakes: true, searchMoves: 'assemblies', rates: { springs: true, dampers: false, knees: false, bars: true, spread: 2.5, budget: 60, withLoop: true } });
     const file = JSON.parse(JSON.stringify(serializeProject(pickDesign(useApp.getState()), 'P')));
     expect(file.formatVersion).toBe(FORMAT_VERSION);
     expect(file.vehicleOptimizer.loop).toEqual(saved);
@@ -70,6 +70,6 @@ describe('the optimize loop’s settings, saved with the project (N6)', () => {
     const r = importProject(file);
     useApp.getState().applyDesign(r.design, r.name, null);
     expect(inUse()).toMatchObject({ maxWiden: 4, minStep: 0.125, driveTries: 8, sizeBrakes: true, searchMoves: 'both' });
-    expect(inUse().rates).toMatchObject({ springs: false, dampers: true, budget: 30 });
+    expect(inUse().rates).toMatchObject({ springs: false, dampers: true, knees: true, budget: 30 });
   });
 });

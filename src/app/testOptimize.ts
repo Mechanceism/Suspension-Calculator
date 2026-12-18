@@ -65,7 +65,10 @@ export const DRIVE_TRIES_CHOICES = [0, 8, 16, 32, 64];
 
 export type { RateSettings } from './store';
 // Bars on by default (round 5): an axle's bar is tuned only when it has one (no bar, nothing added).
-const DEFAULT_RATES: RateSettings = { springs: true, dampers: true, bars: true, spread: 2.5, budget: 30, withLoop: true };
+const DEFAULT_RATES: RateSettings = { springs: true, dampers: true, knees: true, bars: true, spread: 2.5, budget: 30, withLoop: true };
+/** R5d: the generic knee speed a linear damper is tried two-stage from (m/s), and the knees' search limits. */
+export const GENERIC_KNEE = 0.1;
+const KNEE_MIN = 0.02, KNEE_MAX = 0.5;
 
 /** How far a round of the optimize loop has got: `part` 0–1 of the whole round, `label` what it's doing now. */
 export interface RoundProgress { part: number; label: string }
@@ -215,7 +218,7 @@ export const RATE_BUDGET_CHOICES = [15, 30, 60, 100];
 
 /** What the rate tuning will do, in words (the Tests page's line under its Tune button). */
 export function rateTuningSummary(r: RateSettings): string {
-  const what = [r.springs && 'springs', r.dampers && 'dampers', r.bars && 'anti-roll bars'].filter(Boolean).join(', ') || 'nothing (none ticked)';
+  const what = [r.springs && 'springs', r.dampers && (r.knees !== false ? 'dampers (with knees)' : 'dampers'), r.bars && 'anti-roll bars'].filter(Boolean).join(', ') || 'nothing (none ticked)';
   return `${what} · range ÷/× ${r.spread} · ${r.budget} tries${r.withLoop ? ' · also inside Optimize / Improve' : ''}`;
 }
 export function setRateSettings(patch: Partial<RateSettings>) {
@@ -281,7 +284,7 @@ const scoreOfResults = (tests: TestDesign[], results: ReturnType<typeof resultsO
   return runs.every(Boolean) ? scoreOfRuns(tests, runs as TestRun[], mode) : null;
 };
 /** The last applied rates tuning: the springs, dampers and bars it replaced and the tests' results then (to put back). */
-let lastRates: (Pick<AppState, 'corners' | 'spring' | 'damper' | 'shared' | 'presetId'> & { results: ReturnType<typeof resultsOf> }) | null = null;
+let lastRates: (Pick<AppState, 'corners' | 'spring' | 'damper' | 'damperMode' | 'shared' | 'presetId'> & { results: ReturnType<typeof resultsOf> }) | null = null;
 /** Put the rates (and the results) back as they were before the last tuning. */
 function revertRates() {
   if (!lastRates) return;
@@ -308,13 +311,29 @@ export function rateVars(s: AppState, settings: RateSettings): RateVar[] {
       const v = d.spring.springRate.value;
       if (v > 0) out.push({ kind: 'spring', root, ...range(v), value: v, label: `${name} spring rate` });
     }
-    if (settings.dampers) {
+    if (settings.dampers && d.damperMode !== 'curve') {
       const keys: [RateVar['kind'], DamperKey, string][] = [['bump', 'bumpDamping', 'bump'], ['rebound', 'reboundDamping', 'rebound']];
       if (d.damperMode === 'twoStage') keys.push(['bumpHigh', 'bumpDampingHigh', 'bump, high speed'], ['reboundHigh', 'reboundDampingHigh', 'rebound, high speed']);
       for (const [kind, key, label] of keys) {
         if (locked('damper', key)) continue;
         const v = Math.max(d.damper[key].value, 100);
         out.push({ kind, root, ...range(v), value: v, label: `${name} damping, ${label}` });
+      }
+      // R5d: the knees. A linear damper is tried two-stage from its own curve: the high-speed rates its rates (the
+      // same force everywhere: the first try is the car as it is), generic knees.
+      if (settings.knees !== false) {
+        const knee = (v: number) => ({ lo: Math.max(KNEE_MIN, v / k), hi: Math.min(KNEE_MAX, v * k) });
+        const linear = d.damperMode === 'linear';
+        for (const [dir, low, high, kn] of [['bump', 'bumpDamping', 'bumpDampingHigh', 'bumpKnee'], ['rebound', 'reboundDamping', 'reboundDampingHigh', 'reboundKnee']] as const) {
+          if (locked('damper', kn) || (linear && (locked('damper', high) || locked('damper', low)))) continue;
+          if (linear) {
+            const c = Math.max(d.damper[low].value, 100);
+            out.push({ kind: `${dir}High`, root, ...range(c), value: c, label: `${name} damping, ${dir}, high speed (two-stage)` });
+          }
+          const v0 = linear ? GENERIC_KNEE : d.damper[kn].value > 0 ? d.damper[kn].value : GENERIC_KNEE;
+          const v = Math.min(KNEE_MAX, Math.max(KNEE_MIN, v0));
+          out.push({ kind: `${dir}Knee`, root, ...knee(v), value: v, label: `${name} damper ${dir} knee` });
+        }
       }
     }
   }
@@ -335,7 +354,7 @@ export function rateVars(s: AppState, settings: RateSettings): RateVar[] {
 
 /** Store updates for tuned rates. */
 function rateUpdates(s: AppState, vars: RateVar[], x: number[]): RateUpdate[] {
-  const keyOf: Record<Exclude<RateVar['kind'], 'arb' | 'spring'>, DamperKey> = { bump: 'bumpDamping', rebound: 'reboundDamping', bumpHigh: 'bumpDampingHigh', reboundHigh: 'reboundDampingHigh' };
+  const keyOf: Record<Exclude<RateVar['kind'], 'arb' | 'spring'>, DamperKey> = { bump: 'bumpDamping', rebound: 'reboundDamping', bumpHigh: 'bumpDampingHigh', reboundHigh: 'reboundDampingHigh', bumpKnee: 'bumpKnee', reboundKnee: 'reboundKnee' };
   return vars.map((v, i): RateUpdate => {
     const val = x[i]!;
     if (v.kind === 'arb') {
@@ -347,7 +366,7 @@ function rateUpdates(s: AppState, vars: RateVar[], x: number[]): RateUpdate[] {
   });
 }
 
-const fmtRate = (v: RateVar, x: number) => (v.kind === 'spring' ? `${x.toFixed(1)} N/mm` : v.kind === 'arb' ? x.toFixed(1) : `${Math.round(x)} N·s/m`);
+const fmtRate = (v: RateVar, x: number) => (v.kind === 'spring' ? `${x.toFixed(1)} N/mm` : v.kind === 'arb' ? x.toFixed(1) : v.kind === 'bumpKnee' || v.kind === 'reboundKnee' ? `${x.toFixed(3)} m/s` : `${Math.round(x)} N·s/m`);
 
 /**
  * Tune springs / dampers / bars on the tests in scope (steady states + ride over time) by Bayesian
@@ -408,7 +427,7 @@ export async function tuneSpringsDampers(scope: Scope, active: TestDesign | null
     if (improved) {
       // (What it replaces, to put back exactly if the tests as driven turn out worse.)
       const s1 = useApp.getState();
-      lastRates = { corners: s1.corners, spring: s1.spring, damper: s1.damper, shared: s1.shared, presetId: s1.presetId, results: resultsOf(tests.map((t) => t.id)) };
+      lastRates = { corners: s1.corners, spring: s1.spring, damper: s1.damper, damperMode: s1.damperMode, shared: s1.shared, presetId: s1.presetId, results: resultsOf(tests.map((t) => t.id)) };
       useApp.getState().applyRateValues(rateUpdates(useApp.getState(), vars, x));
       const changes = vars.map((v, i) => `${v.label} ${fmtRate(v, v.value)} → ${fmtRate(v, x[i]!)}`).filter((_, i) => Math.abs(x[i]! - vars[i]!.value) / Math.max(vars[i]!.value, 1e-9) > 0.01);
       log(`Springs & dampers: score ${Number.isFinite(before) ? before.toFixed(2) : '…'} → ${after.toFixed(2)}. ${changes.join('; ')}`);

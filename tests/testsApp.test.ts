@@ -202,7 +202,7 @@ describe('priority ranks', () => {
     const { rateVars } = await import('../src/app/testOptimize');
     const d = defaultDesign();
     useApp.setState({ ...d });
-    const settings = { springs: true, dampers: true, bars: false, spread: 2, budget: 10, withLoop: true };
+    const settings = { springs: true, dampers: true, knees: false, bars: false, spread: 2, budget: 10, withLoop: true };
     const vars = rateVars(useApp.getState(), settings);
     expect(vars.map((v) => v.kind)).toEqual(['spring', 'bump', 'rebound']);
     expect(vars[0]!.lo).toBeCloseTo(vars[0]!.value / 2, 9);

@@ -1195,6 +1195,11 @@ export interface RateSettings {
   springs: boolean;
   dampers: boolean;
   bars: boolean;
+  /**
+   * R5d: the dampers' knees (with *dampers*): a two-stage damper's knee speeds; a linear one is tried two-stage from
+   * its own curve (the high-speed rates = its rates, generic 0.1 m/s knees), kept only if it scores better.
+   */
+  knees?: boolean;
   /** Search range: current value ÷ spread … × spread. */
   spread: number;
   /** Tests per tuning (each runs every test in scope, steady and over time). */
@@ -1939,7 +1944,7 @@ export const useApp = create<AppState>((set, get) => ({
     const merged = mergedCorners(s);
     const activeRoot = rootOf(s.activeCorner, s.links);
     const corners = { ...s.corners };
-    let spring = s.spring, damper = s.damper;
+    let spring = s.spring, damper = s.damper, damperMode = s.damperMode;
     const shared = { front: { ...s.shared.front }, rear: { ...s.shared.rear } };
     for (const u of updates) {
       if (u.section === 'shared' && u.axle) {
@@ -1948,18 +1953,22 @@ export const useApp = create<AppState>((set, get) => ({
         continue;
       }
       if (!u.root) continue;
-      const v = Number(u.value.toFixed(1));
+      // R5d: a knee is a shaft speed (m/s, 3 decimals); a two-stage value makes a linear damper two-stage.
+      const knee = u.key === 'bumpKnee' || u.key === 'reboundKnee';
+      const v = Number(u.value.toFixed(knee ? 3 : 1));
+      const f = u.section === 'spring' ? field(v, 'rate') : field(v, knee ? 'ratio' : 'damping');
+      const twoStage = u.section === 'damper' && (DAMPER_TWO_STAGE_KEYS as readonly string[]).includes(u.key);
       if (u.root === activeRoot) {
-        if (u.section === 'spring') spring = { ...spring, [u.key]: field(v, 'rate') };
-        else damper = { ...damper, [u.key]: field(v, 'damping') };
+        if (u.section === 'spring') spring = { ...spring, [u.key]: f };
+        else { damper = { ...damper, [u.key]: f }; if (twoStage && damperMode === 'linear') damperMode = 'twoStage'; }
       } else {
         const d = corners[u.root] ?? merged[u.root];
         corners[u.root] = u.section === 'spring'
-          ? { ...d, spring: { ...d.spring, [u.key]: field(v, 'rate') } }
-          : { ...d, damper: { ...d.damper, [u.key]: field(v, 'damping') } };
+          ? { ...d, spring: { ...d.spring, [u.key]: f } }
+          : { ...d, damper: { ...d.damper, [u.key]: f }, ...(twoStage && d.damperMode === 'linear' ? { damperMode: 'twoStage' as const } : {}) };
       }
     }
-    set({ corners, spring, damper, shared, presetId: 'custom' });
+    set({ corners, spring, damper, damperMode, shared, presetId: 'custom' });
   },
   applyVehicleOptimized: (updates) => set(vehicleOptimizedPatch(get(), updates)),
   undoVehicleOptimized: () => {

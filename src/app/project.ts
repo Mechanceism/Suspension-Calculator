@@ -798,7 +798,7 @@ function readLoop(raw: unknown): { loop?: LoopSettings } {
   const r = isObj(raw.rates) ? raw.rates : {};
   const bool = (x: unknown, fb: boolean | undefined) => (typeof x === 'boolean' ? x : fb);
   const rates = {
-    springs: bool(r.springs, cur?.rates.springs) ?? true, dampers: bool(r.dampers, cur?.rates.dampers) ?? true, bars: bool(r.bars, cur?.rates.bars) ?? true,
+    springs: bool(r.springs, cur?.rates.springs) ?? true, dampers: bool(r.dampers, cur?.rates.dampers) ?? true, knees: bool(r.knees, cur?.rates.knees) ?? true, bars: bool(r.bars, cur?.rates.bars) ?? true,
     spread: num(r.spread, cur?.rates.spread) ?? 2.5, budget: num(r.budget, cur?.rates.budget) ?? 30, withLoop: bool(r.withLoop, cur?.rates.withLoop) ?? true,
   };
   return { loop: {

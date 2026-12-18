@@ -423,7 +423,8 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
   // Round 14, P9: the mass matrix and its solve reuse these (a run allocated ~1.8 GB/s, mostly short-lived arrays in the
   // evaluation: with many runs at once they share the memory, not the cores). The returned M is valid until the next
   // evaluation (only the hard-stop impulses read it, right after).
-  const Mbuf: number[][] = Array.from({ length: NU }, () => new Array<number>(NU).fill(0));
+  // (Round 17, R12d: its rows typed arrays of doubles, cleared each evaluation: the same numbers.)
+  const Mbuf: number[][] = Array.from({ length: NU }, () => new Float64Array(NU) as unknown as number[]);
   const Abuf: number[][] = Array.from({ length: NU }, () => new Array<number>(NU + 1).fill(0));
   /** solveLinear(M, Q) (linalg.ts) on the reused buffer: the same operations in the same order, so the same result. */
   const solveM = (M: number[][], b: number[]): number[] | null => {
@@ -474,6 +475,15 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
   const slots: CornerSampleAt[] = CORNER_IDS.map(() => ({ wc: v3o(), cp: v3o(), axis: v3o(), L: 0, ex: v3o(), dwc: v3o(), dcp: v3o(), dcpm: v3o(), dL: 0, dex: v3o() }));
   const wcA = v3o(), wcO = v3o(), wcB = v3o();
   const sideOf = CORNER_IDS.map((id) => (isLeft(id) ? 1 : -1));
+  const cornerOf = CORNER_IDS.map((id) => byId[id]), partnerOf = CORNER_IDS.map((id) => CORNER_IDS.indexOf(PARTNER[id]));
+  /** Round 17, R12d: the records a Runge–Kutta stage's evaluation fills (see evaluate). */
+  const stageTire = (): WorldTire => ({ load: 0.5, normal: [0, 0, 1], contact: [0, 0, 0], wheelCenter: [0, 0, 0], axis: [1, 0, 0], h0: 0.5, tilt: 0.5, segment: 0, follows: false, fx: 0.5, fy: 0.5, slip: 0.5, vx: 0.5, vy: 0.5, gamma: 0.5, capX: 0.5, capY: 0.5, atLimit: false, driveAsk: 0.5, brakeAsk: 0.5, roll: 0.5, plane: [0, 0, 0], edge: false });
+  const stage = {
+    tires: Object.fromEntries(CORNER_IDS.map((id) => [id, stageTire()])) as Record<CornerId, WorldTire>,
+    spring: Object.fromEntries(CORNER_IDS.map((id) => [id, { force: 0.5, length: 0.5 }])) as Record<CornerId, { force: number; length: number }>,
+    rates: { eta: [0.5, 0.5, 0.5, 0.5], xi: [0.5, 0.5, 0.5, 0.5] },
+    wc: CORNER_IDS.map((): V3 => [0.5, 0.5, 0.5]),
+  };
   const dzOf = CORNER_IDS.map((id) => (isFront(id) ? 0 : -in0.wheelbase));
   const atBuf: ReturnType<typeof sample>[] = new Array(4);
   // (Arrays made with doubles, so their elements are kept as doubles from the start.)
@@ -534,7 +544,7 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
     return Q;
   };
 
-  const evaluate = (st: WorldState, drive?: WorldDrive): WorldEval => {
+  const evaluate = (st: WorldState, drive?: WorldDrive, scratch = false): WorldEval => {
     const R = matOfInto(st.o, Rbuf);
     const M = Mbuf;
     for (let i = 0; i < NU; i++) M[i]!.fill(0);
@@ -593,19 +603,25 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
     for (let k = 0; k < 4; k++) { const id = CORNER_IDS[k]!; at[k] = sampleInto(k, id, st.q[k]! * 1000, st.q[CORNER_IDS.indexOf(PARTNER[id])]! * 1000); }
     const Qi = internal(st.q, at);
     for (let k = 0; k < 4; k++) Q[6 + k] += Qi[k]!;
-    const tires = {} as Record<CornerId, WorldTire>;
-    const spring = {} as Record<CornerId, { force: number; length: number }>;
-    const rates = { eta: [0, 0, 0, 0], xi: [0, 0, 0, 0] };
+    // (Round 17, R12d: a Runge–Kutta stage's evaluation — only its rates read, never handed back — fills records kept
+    // here instead of new ones: the tires, the springs, the rates, the wheel centers.)
+    const tires = scratch ? stage.tires : ({} as Record<CornerId, WorldTire>);
+    const spring = scratch ? stage.spring : ({} as Record<CornerId, { force: number; length: number }>);
+    const rates = scratch ? stage.rates : { eta: [0, 0, 0, 0], xi: [0, 0, 0, 0] };
+    if (scratch) for (let k = 0; k < 4; k++) { rates.eta[k] = 0; rates.xi[k] = 0; }
     let diss = 0;
-    CORNER_IDS.forEach((id, k) => {
-      const c = byId[id];
-      const kp = CORNER_IDS.indexOf(PARTNER[id]);
+    // (Round 17, R12d: a plain loop, the corner and its partner by index.)
+    for (let k = 0; k < 4; k++) {
+      const id = CORNER_IDS[k]!;
+      const c = cornerOf[k]!;
+      const kp = partnerOf[k]!;
       const s = at[k]! as ReturnType<typeof sample> & { dwcX?: { x: number; y: number; z: number }; dcpmX?: { x: number; y: number; z: number }; dLX?: number };
       const P = pl[id];
       const sd = sideOf[k]!;
       // (P.point / P.dir then mul, into the corner's own vectors: side × x, z + the axle's offset.)
       const rWc = mulInto(R, sd * s.wc.x, s.wc.y, s.wc.z + dzOf[k]!, 1 / 1000, rWcBuf[k]!);
-      const wc = add3(st.p, rWc);
+      const wc = scratch ? stage.wc[k]! : ([0, 0, 0] as V3);
+      wc[0] = st.p[0] + rWc[0]; wc[1] = st.p[1] + rWc[1]; wc[2] = st.p[2] + rWc[2];
       const axis = mul(R, P.dir(s.axis));
       const rigid = !!c.rigid;
       const Dwc = rigid ? null : mulInto(R, sd * s.dwc.x, s.dwc.y, s.dwc.z, 1, DwcBuf[k]!);
@@ -662,7 +678,8 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
           Q[6 + k] += fm;
         }
       }
-      spring[id] = { force: springNow[id] && Number.isFinite(s.L) ? springForce(springNow[id]!, s.L) : 0, length: s.L };
+      const sForce = springNow[id] && Number.isFinite(s.L) ? springForce(springNow[id]!, s.L) : 0;
+      if (scratch) { const r = stage.spring[id]; r.force = sForce; r.length = s.L; } else spring[id] = { force: sForce, length: s.L };
       // The road under the wheel: one lookup, where the last evaluation put the contact (the wheel center pushed out along
       // that contact's direction and distance), then the contact on the road's plane there.
       const contactOn = (n: V3, z: number, at: V3) => contactOnAt(wc, axis, n, z, at);
@@ -749,8 +766,16 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
       if (load > 0) forceXYZ(dir[0] * load, dir[1] * load, dir[2] * load, rCp, colsCp);
       // Camber to the road, + top to the left (the steady solve's inclination, signed per side).
       const gamma = -Math.asin(Math.max(-1, Math.min(1, ct.tilt * (isLeft(id) ? 1 : -1))));
-      const tire: WorldTire = { load, normal: dir, contact: cp, wheelCenter: wc, axis, h0, tilt: ct.tilt, segment: sf.where.segment, follows, fx: 0, fy: 0, slip: 0, vx: 0, vy: 0, gamma, capX: 0, capY: 0, atLimit: false, driveAsk: 0, brakeAsk: 0, roll: 0, plane: onRoad, edge };
-      tires[id] = tire;
+      let tire: WorldTire;
+      if (scratch) {
+        tire = stage.tires[id];
+        tire.load = load; tire.normal = dir; tire.contact = cp; tire.wheelCenter = wc; tire.axis = axis; tire.h0 = h0; tire.tilt = ct.tilt; tire.segment = sf.where.segment;
+        tire.follows = follows; tire.fx = 0; tire.fy = 0; tire.slip = 0; tire.vx = 0; tire.vy = 0; tire.gamma = gamma; tire.capX = 0; tire.capY = 0; tire.atLimit = false;
+        tire.driveAsk = 0; tire.brakeAsk = 0; tire.roll = 0; tire.plane = onRoad; tire.edge = edge;
+      } else {
+        tire = { load, normal: dir, contact: cp, wheelCenter: wc, axis, h0, tilt: ct.tilt, segment: sf.where.segment, follows, fx: 0, fy: 0, slip: 0, vx: 0, vy: 0, gamma, capX: 0, capY: 0, atLimit: false, driveAsk: 0, brakeAsk: 0, roll: 0, plane: onRoad, edge };
+        tires[id] = tire;
+      }
       if (drive) {
         // The wheel's heading in the road's plane: its spin axis (to the left) flattened onto the plane, turned by its steer.
         // (scl3 / sub3 / norm3 / crs3 / add3 written out into reused vectors, the same sums.)
@@ -822,7 +847,7 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
           rates.xi[k] = -AIR_RATE * xi;
         }
       }
-    });
+    }
     // The air (M3e1): on the body's motion through it (the sprung CG's velocity; no wind), the ride heights over the road
     // under each axle (its tires' ground), the sideslip and the roll to the road.
     let aero: WorldEval['aero'] = null;
@@ -975,7 +1000,7 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
   };
   const deriv = (y: Y, drive?: WorldDrive): { d: Y; e: WorldEval } => {
     const st = unpackStage(y);
-    const e = evaluate(st, drive);
+    const e = evaluate(st, drive, true);
     const d: Y = new Array<number>(st.trailer ? 38 : 29);
     let i = put(d, 0, st.v); i = put(d, i, turnRate(st.o, st.w)); i = put(d, i, st.qd);
     for (let j = 0; j < 10; j++) d[i++] = e.acc[j]!;
@@ -1029,7 +1054,7 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
           const qd = u[6 + k]!;
           if (status[CORNER_IDS[k]!] === 'droop' ? qd >= 0 : qd <= 0) continue;
           const ek = new Array<number>(NU).fill(0); ek[6 + k] = 1;
-          const wv = solveLinear(e.M, ek);
+          const wv = solveLinear(e.M.map((r) => Array.from(r)), ek);
           if (!wv || !(Math.abs(wv[6 + k]!) > 1e-12)) { u[6 + k] = 0; continue; }
           const lam = -qd / wv[6 + k]!;
           u = u.map((ui, j) => ui + wv[j]! * lam);
@@ -1066,7 +1091,20 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
   /** As masses then Σ m r / Σ m and Σ m v / Σ m (round 14: written out, the same sums in the same order — the driver and
    * the tipping check ask it every step). */
   const comR = v3a(), comT = v3a(), comRm: number[][] = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+  // (Round 17, R12d: the last state's answer kept — the ride's tipping check and the driver ask it of the same state, one
+  // after the other — and given again, as new vectors, for the same numbers.)
+  const comKey = new Float64Array(21).fill(NaN), comP: V3 = [0, 0, 0], comV: V3 = [0, 0, 0];
   const centerOfMass = (st: WorldState) => {
+    let same = true, j = 0;
+    for (const a of [st.p, st.o, st.q, st.v, st.w, st.qd]) for (let i = 0; i < a.length; i++, j++) {
+      if (!Object.is(comKey[j], a[i])) { same = false; comKey[j] = a[i]!; }
+    }
+    if (same && j === 21) return { p: [comP[0], comP[1], comP[2]] as V3, v: [comV[0], comV[1], comV[2]] as V3 };
+    const out = centerOfMassOf(st);
+    comP[0] = out.p[0]; comP[1] = out.p[1]; comP[2] = out.p[2]; comV[0] = out.v[0]; comV[1] = out.v[1]; comV[2] = out.v[2];
+    return out;
+  };
+  const centerOfMassOf = (st: WorldState) => {
     const R = matOfInto(st.o, comRm), w = st.w;
     let m = 0, p0 = 0, p1 = 0, p2 = 0, v0 = 0, v1 = 0, v2 = 0;
     // A point of mass mi at r (from the body origin) moving at st.v + ω × r + e0..2.

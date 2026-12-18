@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { useApp, defaultDesign, mergedCorners, layoutOf, POINT_KEYS } from '../src/app/store';
+import { withGoal } from '../src/app/goalList';
 import { withUseCase } from '../src/app/useCases';
 import { buildVehicleProblem, designRoots, vehVarKey } from '../src/app/optimizer';
 import { pointAxisLocked } from '../src/app/locks';
@@ -24,7 +25,7 @@ it('a point gives the same residuals whatever was evaluated before it', () => {
         ranges[vehVarKey(root, k, a)] = { lo: f(v - 25), hi: f(v + 25) };
       }
     }
-    return { ...o, ranges, goals: { ...o.goals, testPass: { ...o.goals.testPass, on: true }, testReserve: { ...o.goals.testReserve, on: true } } };
+    return { ...o, ranges, goals: withGoal(withGoal(o.goals, 'testPass', { on: true }), 'testReserve', { on: true }) };
   });
   const t = useApp.getState().tests.find((x) => x.name === 'Autocross (simple)')!;
   const p = buildVehicleProblem(useApp.getState(), { caseSource: t.id }).problem;

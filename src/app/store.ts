@@ -18,8 +18,8 @@ import { add, sub } from '../core/math/vec3';
 import type { TireProfile } from '../core/tire/geometry';
 import type { TireForceModel } from '../core/tire/model';
 import { parseTireSize } from '../core/tire/size';
-import { GOAL_KINDS, GOAL_META, type GoalKind } from '../core/optimize/corner';
-import { VEHICLE_GOAL_KINDS, VEHICLE_GOAL_META, type VehicleGoalKind, type FixedCaseKind } from '../core/optimize/vehicle';
+import type { FixedCaseKind } from '../core/optimize/vehicle';
+import type { GoalRow } from './goalList';
 import { DEFAULT_GRIP } from '../core/tire/grip';
 import { DEFAULT_MF, type MFCoeffs } from '../core/tire/magicFormula';
 import type { TirModel } from '../core/tire/tir';
@@ -934,19 +934,13 @@ export const FORCE_META: Record<ForceKey, { label: string; color: string; hint: 
  */
 export interface GoalSetting { on: boolean; target: Field; weight: Field; lo?: Field; hi?: Field; range?: boolean }
 
-/** N3: the default lower limit of the steering effort at speed (N·m): not so light that a hair steers the car. */
-export const EFFORT_FLOOR = 2;
-/** N3: a goal's default settings: its target, weight 1; effort at speed with its lower limit. */
-const defaultGoal = (kind: string, target: number): GoalSetting => ({
-  on: false, target: field(target, 'ratio'), weight: field(1, 'ratio'), ...(kind === 'steeringEffort' ? { lo: field(EFFORT_FLOOR, 'ratio') } : {}),
-});
+export { EFFORT_FLOOR } from './goalList';
 
 /** Optimizer setup for one corner design (keyed by its root corner). */
 export interface OptimizerSetup {
   /** Free coordinates, key `${PointKey}.${x|y|z}` → allowed range (absolute, mm). */
   ranges: Record<string, { lo: Field; hi: Field }>;
-  goals: Record<GoalKind, GoalSetting>;
-  /** Body roll angle for the roll-camber goal, deg. */
+  /** Body roll angle for the roll-camber goal, deg. (Round 16, R3: the goals are the project's one list.) */
   rollAngle: Field;
   /** Also check bump steer at ± this rack travel (mm); 0 = only straight ahead. */
   rackCheck: Field;
@@ -1163,7 +1157,11 @@ export interface RateUpdate { root?: CornerId; axle?: Axle; section: 'spring' | 
 export interface VehicleOptimizerSetup {
   /** Free coordinates, key `${root}.${PointKey}.${x|y|z}` → allowed range (absolute, mm). */
   ranges: Record<string, { lo: Field; hi: Field }>;
-  goals: Record<VehicleGoalKind, GoalSetting>;
+  /**
+   * Round 16, R3: the project's one goal list (goalList.ts) — the Corner optimizer keeps the rows covering its design,
+   * the Whole car and Tests optimizers all of them.
+   */
+  goals: GoalRow[];
   /** Load cases, g (0 = off). */
   lateralG: Field;
   brakingG: Field;
@@ -1216,7 +1214,7 @@ export function defaultVehicleOptimizerSetup(): VehicleOptimizerSetup {
     bounds: defaultBounds(),
     askLimits: true,
     ranges: {},
-    goals: Object.fromEntries(VEHICLE_GOAL_KINDS.map((k) => [k, defaultGoal(k, VEHICLE_GOAL_META[k].target)])) as Record<VehicleGoalKind, GoalSetting>,
+    goals: [],
     lateralG: field(1, 'ratio'),
     brakingG: field(1, 'ratio'),
     accelG: field(0, 'ratio'),
@@ -1279,7 +1277,6 @@ export const newDimId = () => `dim-${Date.now().toString(36)}-${(dimCounter++).t
 export function defaultOptimizerSetup(): OptimizerSetup {
   return {
     ranges: {},
-    goals: Object.fromEntries(GOAL_KINDS.map((k) => [k, defaultGoal(k, GOAL_META[k].target)])) as Record<GoalKind, GoalSetting>,
     rollAngle: field(2, 'angle'),
     rackCheck: field(0),
     keepClose: field(0.01, 'ratio'),

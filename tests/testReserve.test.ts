@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { defaultDesign, type AppState } from '../src/app/store';
+import { newRow } from '../src/app/goalList';
 import { buildVehicleProblem } from '../src/app/optimizer';
 import { TEST_PRESETS } from '../src/app/tests';
-import { VEHICLE_GOAL_KINDS, evaluateVehicle, vehicleObjective } from '../src/core/optimize/vehicle';
+import { evaluateVehicle, vehicleObjective } from '../src/core/optimize/vehicle';
 
 // Round 4 (F3): the tests optimizer's *Improve* goal (Test reserve) is one residual per test state, the worst
 // states counting most — it had fallen into the generic "maximize" goals (one ratio to the start), where a 1 %
@@ -12,8 +13,7 @@ describe('Test reserve goal: per state', () => {
     const d = defaultDesign();
     const t = { ...TEST_PRESETS.find((x) => x.label.startsWith('Balanced'))!.make(), id: 'b' };
     d.tests = [t];
-    const goals = Object.fromEntries(VEHICLE_GOAL_KINDS.map((k) => [k, { ...d.vehicleOptimizer.goals[k], on: k === 'testReserve' }]));
-    d.vehicleOptimizer = { ...d.vehicleOptimizer, caseSource: 'b', ranges: {}, goals: goals as typeof d.vehicleOptimizer.goals };
+    d.vehicleOptimizer = { ...d.vehicleOptimizer, caseSource: 'b', ranges: {}, goals: [newRow('testReserve')] };
     const p = buildVehicleProblem(d as unknown as AppState).problem;
     expect(p.goals.map((g) => g.kind)).toEqual(['testReserve']);
     const geoms = Object.fromEntries(Object.entries(p.designs).map(([r, x]) => [r, x!.geometry]));

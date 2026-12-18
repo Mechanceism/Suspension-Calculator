@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { defaultDesign, type AppState } from '../src/app/store';
+import { withGoal } from '../src/app/goalList';
 import { serializeProject, importProject, FORMAT_VERSION } from '../src/app/project';
 import { TEST_PRESETS, newTestId, segmentSpec, isOff } from '../src/app/tests';
 import { buildVehicleProblem } from '../src/app/optimizer';
@@ -221,7 +222,7 @@ describe('priority ranks', () => {
     d.vehicleOptimizer = {
       ...d.vehicleOptimizer,
       ranges: { 'FL.ucaOut.y': { lo: { text: '', value: d.geom.points.ucaOut[1].value - 20 }, hi: { text: '', value: d.geom.points.ucaOut[1].value + 20 } } },
-      goals: { ...d.vehicleOptimizer.goals, grip: { ...d.vehicleOptimizer.goals.grip, on: true } },
+      goals: withGoal(d.vehicleOptimizer.goals, 'grip', { on: true }),
       lateralG: { text: '0.8', value: 0.8 },
     };
     const { problem } = buildVehicleProblem(d as AppState);

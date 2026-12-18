@@ -63,10 +63,12 @@ import {
 } from './store';
 
 import { KEY_DIMS } from '../core/optimize/keyDims';
-import { LOWER_LIMIT_GOALS } from '../core/optimize/corner';
+import { LOWER_LIMIT_GOALS, GOAL_KINDS, type GoalKind } from '../core/optimize/corner';
+import { VEHICLE_GOAL_KINDS } from '../core/optimize/vehicle';
+import { LIST_KINDS, newRow, listKindOfCorner, isScoped, type GoalRow, type ListKind } from './goalList';
 
 export const FILE_FORMAT = 'suspension-calculator-project';
-export const FORMAT_VERSION = 66;
+export const FORMAT_VERSION = 67;
 export const APP_VERSION: string = pkg.version;
 
 type FieldJson = { text: string; value: number };
@@ -127,7 +129,8 @@ export interface ProjectFile {
   optimizer: Partial<Record<CornerId, OptimizerJson>>;
   vehicleOptimizer: {
     ranges: Record<string, { lo: FieldJson; hi: FieldJson }>;
-    goals: Record<string, GoalJson>;
+    /** Format 67: the one goal list (before: a record of the whole-car goals by kind). */
+    goals: GoalRowJson[] | Record<string, GoalJson>;
     lateralG: FieldJson; brakingG: FieldJson; accelG: FieldJson; keepClose: FieldJson; caseSource?: string; starts?: number;
     combinedLatG?: FieldJson; combinedBrakeG?: FieldJson; caseWeights?: Record<string, number>;
     /** F28 (format 52): characteristic bounds and asking at them. */
@@ -185,7 +188,8 @@ export interface ProjectFile {
 
 interface OptimizerJson {
   ranges: Record<string, { lo: FieldJson; hi: FieldJson }>;
-  goals: Record<string, GoalJson>;
+  /** Before format 67: the design's Corner goals (now rows of the one list). */
+  goals?: Record<string, GoalJson>;
   rollAngle: FieldJson; rackCheck: FieldJson; keepClose: FieldJson; rollLoadFactor: FieldJson; starts?: number;
   lengthRanges?: Record<string, { lo: FieldJson; hi: FieldJson }>;
 }
@@ -247,14 +251,13 @@ export function serializeProject(d: DesignState, name: string, include: { tests:
     wizardLocks: Object.fromEntries(Object.entries(d.wizardLocks).filter(([k]) => d.locks[k]).sort(([a], [b]) => a.localeCompare(b))),
     optimizer: Object.fromEntries(Object.entries(d.optimizer).filter(([, o]) => o).map(([id, o]) => [id, {
       ranges: Object.fromEntries(Object.entries(o!.ranges).map(([k, r]) => [k, { lo: fj(r.lo), hi: fj(r.hi) }])),
-      goals: Object.fromEntries(Object.entries(o!.goals).map(([k, g]) => [k, goalJson(k, g)])),
       rollAngle: fj(o!.rollAngle), rackCheck: fj(o!.rackCheck), keepClose: fj(o!.keepClose), rollLoadFactor: fj(o!.rollLoadFactor),
       ...(o!.starts && o!.starts > 1 ? { starts: o!.starts } : {}),
       ...(o!.lengthRanges ? { lengthRanges: Object.fromEntries(Object.entries(o!.lengthRanges).map(([k, r]) => [k, { lo: fj(r!.lo), hi: fj(r!.hi) }])) } : {}),
     }])),
     vehicleOptimizer: {
       ranges: Object.fromEntries(Object.entries(d.vehicleOptimizer.ranges).map(([k, r]) => [k, { lo: fj(r.lo), hi: fj(r.hi) }])),
-      goals: Object.fromEntries(Object.entries(d.vehicleOptimizer.goals).map(([k, g]) => [k, goalJson(k, g)])),
+      goals: d.vehicleOptimizer.goals.map(rowJson),
       lateralG: fj(d.vehicleOptimizer.lateralG), brakingG: fj(d.vehicleOptimizer.brakingG),
       accelG: fj(d.vehicleOptimizer.accelG), keepClose: fj(d.vehicleOptimizer.keepClose),
       ...(d.vehicleOptimizer.caseSource ? { caseSource: d.vehicleOptimizer.caseSource } : {}),
@@ -500,6 +503,9 @@ const MIGRATIONS: Record<number, (f: Json) => Json> = {
   // 65 → 66: grip only has no top speed for a car without a powertrain (round 13, O5b): a test's top speed is dropped
   // (its grip and drag limit the straights).
   65: (f) => ({ ...f, formatVersion: 66 }),
+  // 66 → 67: one goal list (round 16, R3): the whole-car goals (a record by kind) and each design's Corner goals become
+  // rows — converted on reading (`legacyGoalRows`), where the links are known.
+  66: (f) => ({ ...f, formatVersion: 67 }),
   39: (f) => ({ ...f, formatVersion: 40, ...(isObj(f.vehicle) && isObj(f.vehicle.fields) ? { vehicle: { ...f.vehicle, fields: { ...f.vehicle.fields, rollingResistance: { text: '0', value: 0 } } } } : {}) }),
   // 34 → 35: aero side force, roll sensitivity and balance shift off.
   34: (f) => ({ ...f, formatVersion: 35, ...(isObj(f.aero) && isObj(f.aero.fields) ? { aero: { ...f.aero, fields: { ...f.aero.fields, CsA: { text: '0', value: 0 }, sideCp: { text: '900', value: 900 }, rollSensF: { text: '0', value: 0 }, rollSensR: { text: '0', value: 0 }, yawBalance: { text: '0', value: 0 } } } } : {}) }),
@@ -674,6 +680,55 @@ function readGoal(k: string, g: Json, d: GoalSetting, rf: (x: unknown, q: Quanti
   return { on: g.on === true, target: rf(g.target, 'ratio', d.target, `${k} target`), weight: rf(g.weight, 'ratio', d.weight, `${k} weight`), ...(lo ? { lo } : {}), ...(hi ? { hi } : {}), ...(g.range === true ? { range: true } : {}) };
 }
 
+/** Format 67: a goal row as saved (its kind, the corners it is about when not all four, its settings). */
+type GoalRowJson = GoalJson & { id?: string; kind: string; corners?: CornerId[] };
+const rowJson = (r: GoalRow): GoalRowJson => ({ id: r.id, kind: r.kind, ...(r.corners?.length && r.corners.length < 4 ? { corners: [...r.corners] } : {}), ...goalJson(r.kind, r) });
+/** The goal rows read back (unknown kinds dropped). */
+function readRows(raw: unknown[], rf: (x: unknown, q: Quantity, fb: Field, where: string) => Field): GoalRow[] {
+  const out: GoalRow[] = [];
+  for (const g of raw) {
+    if (!isObj(g) || typeof g.kind !== 'string' || !(LIST_KINDS as readonly string[]).includes(g.kind)) continue;
+    const kind = g.kind as ListKind;
+    const d = newRow(kind, undefined, false);
+    const corners = Array.isArray(g.corners) ? CORNER_IDS.filter((id) => (g.corners as unknown[]).includes(id)) : [];
+    const id = typeof g.id === 'string' && g.id && !out.some((r) => r.id === g.id) ? g.id : d.id;
+    out.push({ id, kind, ...readGoal(kind, g, d, rf), ...(isScoped(kind) && corners.length && corners.length < 4 ? { corners } : {}) });
+  }
+  return out;
+}
+/**
+ * Round 16, R3 (format 67): an older file's goals as rows — the whole-car goals switched on (all four corners), then
+ * each design's Corner goals switched on, about the corners that design is used at (`links`). Goals switched off are
+ * left out (their targets went with them).
+ */
+export function legacyGoalRows(vehicleGoals: unknown, cornerOptimizer: unknown, links: CornerLinks, rf: (x: unknown, q: Quantity, fb: Field, where: string) => Field): GoalRow[] {
+  const out: GoalRow[] = [];
+  const vg = isObj(vehicleGoals) ? vehicleGoals : {};
+  for (const k of VEHICLE_GOAL_KINDS) {
+    const g = vg[k];
+    if (!isObj(g) || g.on !== true) continue;
+    const d = newRow(k, undefined, false);
+    out.push({ id: d.id, kind: k, ...readGoal(k, g, d, rf) });
+  }
+  const co = isObj(cornerOptimizer) ? cornerOptimizer : {};
+  for (const root of CORNER_IDS) {
+    const o = co[root];
+    const goals = isObj(o) && isObj(o.goals) ? o.goals : null;
+    if (!goals) continue;
+    const corners = CORNER_IDS.filter((id) => rootOf(id, links) === root);
+    if (!corners.length) continue;
+    for (const k of GOAL_KINDS) {
+      const g = goals[k];
+      if (!isObj(g) || g.on !== true) continue;
+      const kind = listKindOfCorner(k as GoalKind);
+      if (!(LIST_KINDS as readonly string[]).includes(kind)) continue;
+      const d = newRow(kind, corners, false);
+      out.push({ id: d.id, kind, ...readGoal(k, g, d, rf), ...(corners.length < 4 ? { corners } : {}) });
+    }
+  }
+  return out;
+}
+
 /** Ranges and goals shared by both optimizer setups. */
 function readRangesGoals<G extends Record<string, { on: boolean; target: Field; weight: Field }>>(
   o: Json, goals: G, validKey: (k: string) => boolean, rf: (x: unknown, q: Quantity, fb: Field, where: string) => Field,
@@ -705,7 +760,9 @@ function readVehicleOptimizer(raw: unknown, warnings: string[]): VehicleOptimize
     if ((CORNER_IDS as string[]).includes(root!) && pk === 'dim') return (KEY_DIMS as readonly string[]).includes(ax!);
     return (CORNER_IDS as string[]).includes(root!) && (POINT_KEYS as readonly string[]).includes(pk!) && AXIS_KEYS.includes(ax!);
   };
-  const { ranges, goals } = readRangesGoals(raw, d.goals, valid, rf);
+  const { ranges } = readRangesGoals(raw, {}, valid, rf);
+  // Format 67: the rows; an older file's record is converted by the caller (`legacyGoalRows`, the links needed).
+  const goals = Array.isArray(raw.goals) ? readRows(raw.goals, rf) : [];
   const opt = (k: 'lateralG' | 'brakingG' | 'accelG' | 'keepClose') => (raw[k] ? rf(raw[k], 'ratio', d[k], k) : d[k]);
   const zero = { text: '0', value: 0 };
   const cw = isObj(raw.caseWeights) ? Object.fromEntries((['lateral', 'braking', 'accel', 'combined'] as const)
@@ -767,15 +824,8 @@ function readOptimizer(raw: unknown, warnings: string[]): Partial<Record<CornerI
       if (!ok || !isObj(r)) continue;
       ranges[k] = { lo: rf(r.lo, 'length', { text: '0', value: 0 }, `${k} min`), hi: rf(r.hi, 'length', { text: '0', value: 0 }, `${k} max`) };
     }
-    const goals = d.goals;
-    const gRaw = isObj(o.goals) ? o.goals : {};
-    for (const k of Object.keys(goals) as (keyof typeof goals)[]) {
-      const g = gRaw[k];
-      if (!isObj(g)) continue;
-      goals[k] = readGoal(k, g, goals[k], rf);
-    }
     out[id] = {
-      ranges, goals,
+      ranges,
       rollAngle: o.rollAngle ? rf(o.rollAngle, 'angle', d.rollAngle, 'roll angle') : d.rollAngle,
       rackCheck: o.rackCheck ? rf(o.rackCheck, 'length', d.rackCheck, 'rack check') : d.rackCheck,
       keepClose: o.keepClose ? rf(o.keepClose, 'ratio', d.keepClose, 'keep close') : d.keepClose,
@@ -1065,7 +1115,14 @@ export function importProject(data: unknown): ImportResult {
     wizardLocks: Object.fromEntries(Object.entries(isObj(f.wizardLocks) ? f.wizardLocks : {})
       .filter(([k, v]) => Array.isArray(f.locks) && f.locks.includes(k) && (v === 'profile' || (SETUP_STEPS as readonly string[]).includes(v as string)))) as DesignState['wizardLocks'],
     optimizer: readOptimizer(f.optimizer, warnings),
-    vehicleOptimizer: readVehicleOptimizer(f.vehicleOptimizer, warnings),
+    vehicleOptimizer: (() => {
+      const vo = readVehicleOptimizer(f.vehicleOptimizer, warnings);
+      // Round 16, R3: an older file's goals (by kind, and per design) as rows of the one list.
+      const raw = isObj(f.vehicleOptimizer) ? f.vehicleOptimizer.goals : undefined;
+      if (Array.isArray(raw)) return vo;
+      const rf = (x: unknown, q: Quantity, fb: Field, where: string) => readField(x, q, fb, `goal ${where}`, warnings);
+      return { ...vo, goals: legacyGoalRows(raw, f.optimizer, links, rf) };
+    })(),
     grip: isObj(f.grip) ? readRecord(f.grip, GRIP_KEYS, (k) => GRIP_META[k].quantity, defaultGrip(), 'grip', warnings) : defaultGrip(),
     // Missing coefficients take the generic defaults quietly (a migrated file carries only the ones it changed).
     tireGrip: isObj(f.tireGrip) ? readRecord(f.tireGrip, MF_KEYS, (k) => MF_META[k].quantity, defaultTireGrip(), 'tire grip', []) : defaultTireGrip(),

@@ -8,6 +8,12 @@ import {
 } from '../src/core';
 import { sampleCorner, goalValue } from '../src/core/optimize/corner';
 import { SAMPLE_LAYOUTS, SAMPLE_SPRING } from '../src/examples/sampleLayouts';
+import {
+  newRow, carGoalsOf, cornerGoalsOf, goalOf, withGoal, goalConflicts, scopeText, rowCovers, type GoalRow,
+} from '../src/app/goalList';
+import { defaultDesign, defaultOptimizerSetup, pickDesign, rootOf, type AppState } from '../src/app/store';
+import { serializeProject, importProject, FORMAT_VERSION } from '../src/app/project';
+import { buildProblem, buildVehicleProblem } from '../src/app/optimizer';
 
 const profile = { radius: 260, width: 205, shoulderRadius: 25, rimRadius: 165 };
 const gas: TireForceModel = { kind: 'gas', volumeChange: true, volumeFactor: 1, conditions: { setPressure: 83, setAltitude: 0, setTemperature: 20, operatingAltitude: 0, operatingTemperature: 20 } };
@@ -95,4 +101,94 @@ describe('Corner goals kept by the whole-car optimizer (R3)', () => {
     expect(r.variables[0]!.atLimit).toBe(true);
     expect(camberGain(r.geometries.FL!)).toBeCloseTo(rep.after!, 6);
   }, 180_000);
+});
+
+describe('the one goal list (R3)', () => {
+  const split = { frontPair: true, rearPair: true, rearFromFront: false }; // a front and a rear design
+  const rootIn = (id: Parameters<typeof rootOf>[0]) => rootOf(id, split);
+  const f = (v: number) => ({ text: String(v), value: v });
+
+  it('the whole-car optimizer: car goals with their corners, kinematic goals for each design in scope', () => {
+    const rows: GoalRow[] = [
+      newRow('lltd'),
+      newRow('grip', ['FL', 'FR']),
+      { ...newRow('camberGain', ['RL', 'RR']), target: f(-0.4) },
+      { ...newRow('roll'), on: false },
+    ];
+    const { goals, designGoals } = carGoalsOf(rows, rootIn);
+    expect(goals.map((g) => [g.kind, g.corners ?? 'all'])).toEqual([['lltd', 'all'], ['grip', ['FL', 'FR']]]);
+    expect(designGoals).toEqual([{ root: 'RL', goal: { kind: 'camberGain', target: -0.4, weight: 1 } }]);
+    // All corners: one goal for each design.
+    expect(carGoalsOf([newRow('kpi')], rootIn).designGoals.map((d) => d.root)).toEqual(['FL', 'RL']);
+  });
+
+  it('the Corner optimizer: the rows covering its design, in their Corner meaning (inclination → the outside wheel in roll)', () => {
+    const rows = [newRow('inclination', ['FL', 'FR']), newRow('camberGain', ['RL']), newRow('lltd'), newRow('bumpSteer')];
+    expect(cornerGoalsOf(rows, 'FL', rootIn).map((g) => g.kind)).toEqual(['rollCamber', 'bumpSteer']);
+    expect(cornerGoalsOf(rows, 'RL', rootIn).map((g) => g.kind)).toEqual(['camberGain', 'bumpSteer']);
+  });
+
+  it('scope text, the all-corners row, and conflicts (one design asked two values)', () => {
+    expect([scopeText(newRow('grip')), scopeText(newRow('grip', ['RL', 'RR'])), scopeText(newRow('grip', ['FR', 'FL'])), scopeText(newRow('grip', ['FL', 'RR']))])
+      .toEqual(['All', 'Rear', 'Front', 'FL RR']);
+    expect(scopeText(newRow('lltd', ['FL']))).toBe('All'); // the car's own: no corners
+    const front = newRow('grip', ['FL']);
+    expect(goalOf([front], 'grip')).toBeUndefined(); // only an all-corners row
+    const rows = withGoal([front], 'grip', { on: true });
+    expect(rows.length).toBe(2);
+    expect(rowCovers(rows[1]!, 'RR')).toBe(true);
+    const a = { ...newRow('kpi', ['FL']), target: f(10) }, b = { ...newRow('kpi', ['FR']), target: f(12) }, c = { ...newRow('kpi', ['RL']), target: f(14) };
+    // FL and FR share the front design: two targets for one design; the rear is on its own.
+    expect(goalConflicts([a, b, c], rootIn)).toEqual([{ a: a.id, b: b.id, root: 'FL' }]);
+    expect(goalConflicts([a, { ...b, target: f(10) }], rootIn)).toEqual([]);
+  });
+
+  it('the app hands both optimizers the list', () => {
+    const d = defaultDesign();
+    d.links = split;
+    d.corners.RL = d.corners.FL;
+    d.vehicleOptimizer.goals = [newRow('bumpSteer', ['RL', 'RR']), newRow('camberGain')];
+    d.vehicleOptimizer.ranges['FL.ucaFwd.y'] = { lo: f(250), hi: f(300) };
+    const v = buildVehicleProblem(d as AppState).problem;
+    expect(v.goals.map((g) => [g.kind, g.corners])).toEqual([['bumpSteer', ['RL', 'RR']]]);
+    expect(v.designGoals!.map((g) => `${g.root} ${g.goal.kind}`)).toEqual(['FL camberGain', 'RL camberGain']);
+    d.optimizer = { FL: defaultOptimizerSetup() };
+    expect(buildProblem({ ...d, activeCorner: 'FL' } as AppState).problem.goals.map((g) => g.kind)).toEqual(['camberGain']);
+    expect(buildProblem({ ...d, activeCorner: 'RR' } as AppState).problem.goals.map((g) => g.kind).sort()).toEqual(['bumpSteer', 'camberGain']);
+  });
+
+  it('saved as rows (format 67) and read back the same', () => {
+    const d = pickDesign(defaultDesign());
+    d.vehicleOptimizer.goals = [newRow('grip', ['FL', 'FR']), { ...newRow('kpi', ['RL', 'RR']), range: true, lo: f(8), hi: f(12) }, { ...newRow('lltd'), on: false }];
+    const file = JSON.parse(JSON.stringify(serializeProject(d, 'x')));
+    expect(file.formatVersion).toBe(FORMAT_VERSION);
+    expect(FORMAT_VERSION).toBe(67);
+    expect(file.vehicleOptimizer.goals.map((g: { kind: string; corners?: string[] }) => [g.kind, g.corners ?? 'all'])).toEqual([['grip', ['FL', 'FR']], ['kpi', ['RL', 'RR']], ['lltd', 'all']]);
+    const r = importProject(file);
+    expect(r.warnings).toEqual([]);
+    expect(r.design.vehicleOptimizer.goals).toEqual(d.vehicleOptimizer.goals);
+  });
+
+  it('an older file: the whole-car goals switched on (all corners), then each design’s Corner goals for its corners', () => {
+    const d = pickDesign(defaultDesign());
+    const file = JSON.parse(JSON.stringify(serializeProject(d, 'old')));
+    file.formatVersion = 66;
+    file.links = split;
+    const g = (on: boolean, v: number) => ({ on, target: f(v), weight: f(2) });
+    file.vehicleOptimizer.goals = { grip: g(true, 0), lltd: g(false, 50), steeringEffort: g(true, 4) };
+    const corner = (goals: Record<string, unknown>) => ({ ...JSON.parse(JSON.stringify(file.vehicleOptimizer)), goals, rollAngle: f(2), rackCheck: f(0), keepClose: f(0.01), rollLoadFactor: f(1.4) });
+    file.optimizer = { FL: corner({ rollCamber: g(true, -1.5), bumpSteer: g(false, 0) }), RL: corner({ camberGain: g(true, -0.6) }) };
+    const r = importProject(file);
+    expect(r.warnings).toContain('Upgraded from file format 66 to 67.');
+    const rows = r.design.vehicleOptimizer.goals;
+    expect(rows.map((x) => [x.kind, x.corners ?? 'all', x.target.value, x.weight.value, x.on])).toEqual([
+      ['grip', 'all', 0, 2, true],
+      ['steeringEffort', 'all', 4, 2, true],
+      ['inclination', ['FL', 'FR'], -1.5, 2, true],
+      ['camberGain', ['RL', 'RR'], -0.6, 2, true],
+    ]);
+    expect(rows.find((x) => x.kind === 'steeringEffort')!.lo?.value).toBe(2); // its default lower limit
+    expect(r.design.optimizer.FL).toBeDefined();
+    expect('goals' in r.design.optimizer.FL!).toBe(false);
+  });
 });

@@ -17,6 +17,7 @@ import { segmentLongG, segmentLatG, segmentDuration, type PathKind } from '../..
 import { LINE_VARIANTS, LINE_SHARES, type TestRun, type StateResult, type PlaybackFrame } from '../../core/tests/run';
 import { CHECK_IDS, CHECK_META, PROFILES, cloneProfile, effectiveChecks, rulesSummary, slowsFor, type CheckProfile, type CheckId, type Severity, type BuiltinProfile, type Finding } from '../../core/tests/checks';
 import { useApp, BRAKE_MORE_META, type Field, type AppState } from '../store';
+import { goalOf, withGoal, newRow, metaOf, isScoped, rowCorners, scopeText } from '../goalList';
 import { SEGMENT_PRESETS, TEST_PRESETS, newSegment, newTestId, planOption, plannedSpeeds, usesLine, driverSpeedOf, segmentSpec, SLOW_BACK_DEFAULT, SLOW_BACK_MAX, transitionGrades, isOff, OFF, styleOf, courseOf, STYLE_LABEL, type TestDesign, type TestSegment } from '../tests';
 import { buildVehicleProblem, runTestJob, isCancelled } from '../optimizer';
 import { POOL_SIZE, runLimited } from '../workerPool';
@@ -1262,8 +1263,8 @@ export function TestsOptimizerSettings() {
   const loop = useLoop();
   const vo = useApp((s) => s.vehicleOptimizer);
   const useCase = useApp((s) => s.useCase);
-  const timeGoal = vo.goals.testTime;
-  const setTimeGoal = (patch: Partial<typeof timeGoal>) => useApp.getState().updateVehicleOptimizer((o) => ({ ...o, goals: { ...o.goals, testTime: { ...o.goals.testTime, ...patch } } }));
+  const timeGoal = goalOf(vo.goals, 'testTime') ?? newRow('testTime', undefined, false);
+  const setTimeGoal = (patch: Partial<typeof timeGoal>) => useApp.getState().updateVehicleOptimizer((o) => ({ ...o, goals: withGoal(o.goals, 'testTime', patch) }));
   return (
     <Section title="Tests optimizer">
       <p className="hint">Tests → Optimize (until it passes / Improve / Preview wider ranges) moves the free coordinates and adjustments (Vehicle → Locks), within the limits, for the tests' pass rules; the goals ticked above are kept too.</p>
@@ -1329,9 +1330,9 @@ function OptimizeSection({ test }: { test: TestDesign }) {
   const results = useRun((s) => s.results);
   const free = Object.keys(vo.ranges).length;
   const useCase = useApp((s) => s.useCase);
-  const goals = VEHICLE_GOAL_KINDS.filter((k) => vo.goals[k].on && k !== 'testPass' && k !== 'testReserve' && k !== 'testTime').map((k) => VEHICLE_GOAL_META[k].short);
+  const goals = vo.goals.filter((g) => g.on && g.kind !== 'testPass' && g.kind !== 'testReserve' && g.kind !== 'testTime').map((g) => `${metaOf(g.kind).short}${isScoped(g.kind) && rowCorners(g).length < 4 ? ` (${scopeText(g)})` : ''}`);
   // Speeds as maximums: score on time too (the Test time goal; its weight: how much time counts).
-  const timeGoal = vo.goals.testTime;
+  const timeGoal = goalOf(vo.goals, 'testTime') ?? newRow('testTime', undefined, false);
   const enabled = tests.filter((t) => t.enabled !== false);
   const inScope = scope === 'all' ? enabled : [test];
   const runs = inScope.map((t) => results[t.id]?.result).filter((x): x is TestRun => !!x);

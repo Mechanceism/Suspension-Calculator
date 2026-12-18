@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { defaultDesign, defaultOptimizerSetup, type AppState, type DesignState } from '../src/app/store';
+import { newRow, withGoal } from '../src/app/goalList';
 import { buildProblem, buildVehicleProblem, varKey } from '../src/app/optimizer';
 import { serializeProject, importProject, FORMAT_VERSION } from '../src/app/project';
 
@@ -10,9 +11,9 @@ function withSetup(d: DesignState): DesignState {
   o.ranges[varKey('trInner', 1)] = { lo: f(80), hi: f(120) };
   o.ranges[varKey('trOuter', 1)] = { lo: f(80), hi: f(120) };
   o.ranges[varKey('ucaFwd', 0)] = { lo: f(100), hi: f(200) };
-  o.goals.bumpSteer = { ...o.goals.bumpSteer, on: true };
   o.rackCheck = f(20);
   d.optimizer = { FL: o };
+  d.vehicleOptimizer.goals = [newRow('bumpSteer')];
   return d;
 }
 
@@ -41,7 +42,7 @@ describe('optimizer setup (app)', () => {
   it('saves and loads both optimizer setups and the grip model with the project (format 6)', () => {
     const d = withSetup(defaultDesign());
     d.vehicleOptimizer.ranges['FL.ucaFwd.y'] = { lo: f(250), hi: f(300) };
-    d.vehicleOptimizer.goals.grip = { ...d.vehicleOptimizer.goals.grip, on: true };
+    d.vehicleOptimizer.goals = withGoal(d.vehicleOptimizer.goals, 'grip', { on: true });
     d.vehicleOptimizer.lateralG = f(1.2);
     d.grip.sensitivity = f(0.25);
     const file = JSON.parse(JSON.stringify(serializeProject(d, 'Opt')));
@@ -73,7 +74,7 @@ describe('optimizer setup (app)', () => {
     d.vehicleOptimizer.ranges['FL.ucaFwd.y'] = { lo: f(250), hi: f(300) };
     d.vehicleOptimizer.ranges['RL.ucaFwd.y'] = { lo: f(250), hi: f(300) };
     d.vehicleOptimizer.ranges['RL.trInner.y'] = { lo: f(80), hi: f(120) };
-    d.vehicleOptimizer.goals.lltd = { ...d.vehicleOptimizer.goals.lltd, on: true };
+    d.vehicleOptimizer.goals = withGoal(d.vehicleOptimizer.goals, 'lltd', { on: true });
     d.locks = { 'RL.part.tieRod': true };
     const b = buildVehicleProblem(d as AppState);
     expect(Object.keys(b.problem.designs).sort()).toEqual(['FL', 'RL']);

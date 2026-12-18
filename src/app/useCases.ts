@@ -4,6 +4,7 @@
  * Applying adds the use case's preset tests that are missing and turns them on; the other tests are turned off,
  * not deleted. Chosen in the setup wizard (its first step) or in Tests → Optimize; saved with the design.
  */
+import { goalOf, withGoal } from './goalList';
 import { useApp, type DesignState } from './store';
 import { TEST_PRESETS, newTestId, type TestDesign } from './tests';
 import { PROFILES, cloneProfile, type BuiltinProfile } from '../core/tests/checks';
@@ -63,9 +64,10 @@ export function withUseCase(d: Pick<DesignState, 'tests' | 'vehicleOptimizer' | 
       if (preset) tests.push(make({ ...preset.make(), id: newTestId('test') }));
     }
   }
-  const goals = { ...d.vehicleOptimizer.goals };
-  for (const k of EXTRA_GOALS) goals[k] = { ...goals[k], on: u.goals.includes(k) };
-  goals.testTime = { ...goals.testTime, on: true, weight: { text: String(u.timeWeight), value: u.timeWeight } };
+  // (Round 16, R3: the list's all-corners rows; a row for some corners only is the user's own, left as it is.)
+  let goals = d.vehicleOptimizer.goals;
+  for (const k of EXTRA_GOALS) if (u.goals.includes(k) || goalOf(goals, k)) goals = withGoal(goals, k, { on: u.goals.includes(k) });
+  goals = withGoal(goals, 'testTime', { on: true, weight: { text: String(u.timeWeight), value: u.timeWeight } });
   return { useCase: id, tests, vehicleOptimizer: { ...d.vehicleOptimizer, goals }, tow: { ...d.tow, on: u.trailer ? true : d.tow.on } };
 }
 

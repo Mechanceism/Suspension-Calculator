@@ -12,6 +12,7 @@
  *    tested without applying it and shown for the user to accept or reject.
  */
 import { create } from 'zustand';
+import { goalOf, withGoal } from './goalList';
 import { planStartOf, type TestRun } from '../core/tests/run';
 import type { Severity } from '../core/tests/checks';
 import type { DoubleWishboneGeometry } from '../core/suspension/doubleWishbone';
@@ -260,7 +261,7 @@ const smallGain = (a: number, b: number): string[] => (a > 0 && (a - b) / a < 0.
 /** Lower is better: fixable Fail findings dominate, then grip use over the limit, then (improve) average grip use, plus the ride measures. */
 /** The Test time goal (speeds as maximums): its weight (0 = off), and each test's time when the optimizing began. */
 // Lap tests (planned speeds) are always scored on their time (F9): weight 1 unless set (0 = time ignored).
-const timeWeight = () => { const g = useApp.getState().vehicleOptimizer.goals.testTime; return g?.on ? Math.max(0, g.weight.value) : 1; };
+const timeWeight = () => { const g = goalOf(useApp.getState().vehicleOptimizer.goals, 'testTime'); return g?.on ? Math.max(0, g.weight.value) : 1; };
 const timeRefs = new Map<string, number>();
 export const testScore = (r: TestRun, mode: 'pass' | 'improve' | 'explore', testId?: string): number => {
   const w = timeWeight();
@@ -492,11 +493,8 @@ function ensureFreeCoordinates(): boolean {
 function setupGoals(mode: 'pass' | 'improve') {
   useApp.getState().updateVehicleOptimizer((o) => ({
     ...o,
-    goals: {
-      ...o.goals,
-      testPass: { ...o.goals.testPass, on: true },
-      ...(mode === 'improve' ? { testReserve: { ...o.goals.testReserve, on: true } } : {}),
-    },
+    // (Round 16, R3: the all-corners rows of the list, added when missing.)
+    goals: mode === 'improve' ? withGoal(withGoal(o.goals, 'testPass', { on: true }), 'testReserve', { on: true }) : withGoal(o.goals, 'testPass', { on: true }),
   }));
 }
 

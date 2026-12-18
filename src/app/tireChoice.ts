@@ -6,6 +6,7 @@
  * room allowed, or another rim when rims are fixed) are left out with the reason. Optionally the geometry is
  * re-optimized for each one first (the vehicle optimizer with its goals and free coordinates).
  */
+import { goalOf } from './goalList';
 import { create } from 'zustand';
 import { useApp, mergedCorners, rootOf, type AppState, type CornerDesign, type Field } from './store';
 import { buildVehicleProblem, runVehicleOptimizer, runTestJob } from './optimizer';
@@ -183,7 +184,7 @@ export async function rankTires(tests: TestDesign[], texts: string[]): Promise<v
   let done = 0;
   // Speeds as maximums with the Test time goal on: the time counts too (grippier tires plan faster), each
   // test's against one reference time (the same for every candidate, so the ranking is fair).
-  const tg = useApp.getState().vehicleOptimizer.goals.testTime;
+  const tg = goalOf(useApp.getState().vehicleOptimizer.goals, 'testTime');
   const timeWeight = tg?.on ? Math.max(0, tg.weight.value) : 1; // lap tests: always on time unless set to 0 (F9)
   const refs = new Map<string, number>();
   const scoreOf = (t: TestDesign, run: TestRun) => {
@@ -196,7 +197,7 @@ export async function rankTires(tests: TestDesign[], texts: string[]): Promise<v
       try {
         const built = buildVehicleProblem(state, { caseSource: tests.length > 1 ? 'all' : tests[0]!.id });
         let problem = built.problem;
-        if (set.reoptimize && problem.variables.length && problem.goals.length && !built.blockers.length) {
+        if (set.reoptimize && problem.variables.length && (problem.goals.length || problem.designGoals?.length) && !built.blockers.length) {
           const h = runVehicleOptimizer({ ...problem, maxIterations: 20 }, () => {});
           cancels.add(h.stop);
           const { result } = await h.done;

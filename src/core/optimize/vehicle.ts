@@ -911,8 +911,8 @@ function designGoalGroups(p: VehicleProblem): Map<CornerId, Goal[]> {
   for (const { root, goal } of p.designGoals ?? []) out.set(root, [...(out.get(root) ?? []), goal]);
   return out;
 }
-/** R3: a design's sweep for its Corner goals (the travel range, the wheelbase for Ackermann). */
-const designSamples = (p: VehicleProblem, g: DoubleWishboneGeometry, goals: Goal[]) =>
+/** R3: a design's sweep for its Corner goals (the travel range, the wheelbase for Ackermann); the Optimize menu's Now too. */
+export const designSamples = (p: VehicleProblem, g: DoubleWishboneGeometry, goals: Goal[]) =>
   sampleCorner(g, { droop: -Math.abs(p.droop), bump: Math.abs(p.bump), samples: 9, wheelbase: p.wheelbase, goals });
 function designGoalReports(p: VehicleProblem, before: Partial<Record<CornerId, DoubleWishboneGeometry>>, after: Partial<Record<CornerId, DoubleWishboneGeometry>>): DesignGoalReport[] {
   const out: DesignGoalReport[] = [];

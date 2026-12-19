@@ -32,6 +32,7 @@ import { DEFAULT_STYLE_VALUES, type StyleValues, type BrokenKind } from '../../c
 import { RoadEditor } from './RoadEditor';
 import { PlaybackBar, SegmentMap, liveFramesFor, endLive, usePlayback, seekToState } from './Playback';
 import { ScoreGraph } from './ScoreGraph';
+import { AllDamperSheets } from './DamperSheet';
 import { MoveResponse } from './MoveResponse';
 import { Section, fmt, FieldRows } from './FieldRows';
 import { fromDisplay, localNow, toDisplay, useDisplay } from '../units';
@@ -1690,6 +1691,7 @@ function RateTuning({ test, busy }: { test: TestDesign; busy: boolean }) {
         </div>
       )}
       {rideOff && <p className="hint">Turn on Ride over time for this test to tune on it.</p>}
+      <AllDamperSheets />
     </details>
   );
 }

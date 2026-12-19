@@ -5,7 +5,8 @@ import { FieldRows, Fold, fmt } from './FieldRows';
 import { useDisplay } from '../units';
 import { useState } from 'react';
 import { dampingRatio, dampingForRatio } from '../../core/suspension/spring';
-import { damperForce, parseDamperCurve } from '../../core/vehicle/vehicle';
+import { damperForce, parseDamperCurve, DYNO_SPEEDS } from '../../core/vehicle/vehicle';
+import { DamperSheet } from './DamperSheet';
 import { damperOf } from '../optimizer';
 import { ValueInput } from './ValueInput';
 import { parseValue } from '../../core/units/units';
@@ -169,14 +170,19 @@ function DamperCurve() {
   const py = (f: number) => H / 2 - (f / fMax) * (H / 2 - pad);
   const pts = Array.from({ length: 81 }, (_, i) => -vMax + (2 * vMax * i) / 80).map((v) => `${px(v).toFixed(1)},${py(damperForce(spec, v)).toFixed(1)}`).join(' ');
   return (
+    <>
     <svg className="tire-plot damper-plot" viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Damper force vs shaft speed">
       <line x1={pad} x2={W - pad} y1={H / 2} y2={H / 2} className="grid-line" />
       <line x1={cx} x2={cx} y1={pad / 2} y2={H - pad / 2} className="grid-line" />
       <polyline points={pts} fill="none" stroke="#ffd166" strokeWidth={1.6} />
+      {/* Round 18, S5: the dyno sheet's speeds, marked on the curve. */}
+      {DYNO_SPEEDS.flatMap((v) => [-v, v]).map((v) => <circle key={v} cx={px(v)} cy={py(damperForce(spec, v))} r={2.5} fill="#ffd166" stroke="var(--bg)" strokeWidth={1} />)}
       <text x={pad} y={H - 3} className="axis-text">bump −{vMax} m/s</text>
       <text x={W - pad} y={H - 3} className="axis-text" textAnchor="end">rebound +{vMax} m/s</text>
       <text x={cx + 4} y={pad} className="axis-text"><Val v={Math.round(fMax)} unit="N" digits={0} /></text>
     </svg>
+    <DamperSheet spec={spec} />
+    </>
   );
 }
 

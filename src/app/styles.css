@@ -1019,3 +1019,10 @@ span.kd-dim { cursor: default; }
 .char-within { margin-right: 10px; white-space: nowrap; }
 .char-summary .car-swatch { margin-right: 4px; }
 .held-learning { flex: 1; min-width: 0; }
+.damper-sheet { margin: 4px 0 8px; }
+.damper-sheet-head { display: flex; align-items: center; gap: 6px; justify-content: space-between; margin: 2px 0; }
+.damper-sheet-table { border-collapse: collapse; width: 100%; }
+.damper-sheet-table th { text-align: right; color: var(--muted); font-weight: normal; padding: 1px 4px; }
+.damper-sheet-table th:first-child, .damper-sheet-table td:first-child { text-align: left; }
+.damper-sheet-table td { padding: 1px 4px; }
+.damper-sheet-table td.num { text-align: right; font-variant-numeric: tabular-nums; }

@@ -530,7 +530,7 @@ export function speedNote(sg: TestSegmentSpec, checks: CheckProfile, d: { lifted
 }
 
 /** What the driver did with both pedals (or the handbrake) in a segment, by the driving style (undefined: nothing). */
-export function techniqueText(tech: { hbPulls: number; hbTime: number; lfb: number; ll: number; slides?: number; slideTime?: number; driftTime?: number; driftSum?: number; llTread?: [number, number]; entries?: { flick: number; clutch: number; power: number } }, p: VehicleProblem): string | undefined {
+export function techniqueText(tech: { hbPulls: number; hbTime: number; lfb: number; ll: number; slides?: number; slideTime?: number; driftTime?: number; driftSum?: number; llTread?: [number, number]; entries?: { clutch: number; power: number } }, p: VehicleProblem): string | undefined {
   const did: string[] = [];
   // Round 17, R12c: a drift held through the turns.
   if ((tech.driftTime ?? 0) > 0.05) did.push(`held a drift (${tech.driftTime!.toFixed(1)} s at ${((tech.driftSum! / tech.driftTime!) * 180 / Math.PI).toFixed(0)}° on average: countersteering, the throttle setting the angle)`);
@@ -538,7 +538,6 @@ export function techniqueText(tech: { hbPulls: number; hbTime: number; lfb: numb
   if (tech.slides && (tech.slideTime ?? 0) > 0.05) did.push(`caught ${tech.slides === 1 ? 'a slide' : `${tech.slides} slides`} (${(tech.slideTime ?? 0).toFixed(1)} s: countersteering, a steady throttle, no braking)`);
   // Round 18, S9: the other ways into a drift, the countersteer begun with them.
   const into = (n: number) => (n === 1 ? 'the turn' : `${n} turns`);
-  if (tech.entries?.flick) did.push(`flicked into ${into(tech.entries.flick)} (steered away, then in, off the throttle) to start the slide`);
   if (tech.entries?.clutch) did.push(`clutch kick into ${into(tech.entries.clutch)} (the rears spun up) to start the slide`);
   if (tech.entries?.power) did.push(`powered over into ${into(tech.entries.power)} (the throttle past the rears' grip) to start the slide`);
   if (tech.hbPulls) did.push(`handbrake into ${tech.hbPulls === 1 ? 'the turn' : `${tech.hbPulls} turns`} (${tech.hbTime.toFixed(1)} s, the rear wheels braked to their grip${cut0(p) ? ', clutch in' : ''}) to start the slide`);

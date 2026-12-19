@@ -24,7 +24,7 @@ import { aeroForces } from '../vehicle/aero';
 import { wheelDrive, rpmTopSpeed } from '../vehicle/powertrain';
 import { powerUse, type PowerUse } from './powerUse';
 import { WheelSpin, wheelGroundSpeeds } from './wheelSpin';
-import { driftCarOf, driftPlan, driftText, canDrift, type DriftPlan } from './driftSteady';
+import { driftCarOf, driftPlan, driftText, driftAim, type DriftPlan } from './driftSteady';
 import { plannedLine, lineAt, LINE_MARGIN_SHARE, type PlannedLine, type LineOptions } from './line';
 
 export interface StateResult {
@@ -676,7 +676,7 @@ function runOnce(
           from: tries.map((t) => t?.from ?? 0), base: gripTarget, ...(lineOf ? { line: lineOf } : {}),
           ...(tries.some((t) => t?.corner !== undefined && t.corner < 1) ? { corner: tries.map((t) => t?.corner ?? 1) } : {}),
           // (S9: a drift turn at its drift's speed.)
-          ...(base.some((sg) => canDrift(sg.drift)) ? { drift: base.map((sg) => (canDrift(sg.drift) ? sg.drift.v ** 2 / sg.radius : null)) } : {}) }));
+          ...(base.some((sg) => driftAim(sg.drift)) ? { drift: base.map((sg) => { const a = driftAim(sg.drift); return a ? a.v ** 2 / sg.radius : null; }) } : {}) }));
       // O5: the line's variants planned as the ladder starts, the quickest by planned time kept (planning is cheap,
       // driving isn't); a run that starts from an earlier run's choices takes its variant.
       if (lineBase) {

@@ -21,6 +21,7 @@ import { mfLateral, mfPeaks, mfPeakSlips, DEFAULT_MF, type TireGrip } from '../t
 import { tirePressure, type CornerId } from '../vehicle/vehicle';
 import type { AssembledVehicle, VehicleProblem } from '../optimize/vehicle';
 import type { PlanCar } from './plan';
+import { aeroForces } from '../vehicle/aero';
 import { G } from './segments';
 import { steerTable } from './handling';
 
@@ -38,6 +39,9 @@ export interface DriftCar {
   drivenRear: boolean;
   /** The most the front wheels steer, rad (none: not checked). */
   lock?: number;
+  /** S11: at speed v (m/s) the aero drag (N) and downforce on each axle (N, + down); the rolling resistance coefficient. */
+  aero?: ((v: number) => { drag: number; front: number; rear: number }) | null;
+  rollingResistance?: number;
 }
 
 export interface DriftState {
@@ -52,10 +56,21 @@ export interface DriftState {
   rearSide: number;
   /** The fronts' side force against their peak (0–1). */
   frontUse: number;
+  /** S11: of the push, what holds the speed against the drag and the rolling resistance, N. */
+  resist: number;
 }
 /** Not held at the angle asked: why, and the largest angle (whole degrees, ≥ 2°) this car holds in that turn, if any. */
 export type DriftPlan = DriftState | { why: string; beta: number; most?: DriftState };
 export const canDrift = (d: DriftPlan | undefined | null): d is DriftState => !!d && !('why' in d);
+/** Round 18, S11: the least angle the driver aims for in place of one it can't hold (rad); below it, not committed to. */
+export const DRIFT_AIM_MIN = (5 * Math.PI) / 180;
+/** S11: the share of the steering's lock a steady drift may use: the rest kept to catch it with (the user's car at 14° of its 15° spun). */
+export const LOCK_SHARE = 0.75;
+/** The steady drift the driver aims for: the one asked when held, else the most it holds there (DRIFT_AIM_MIN or more), else none. */
+export function driftAim(d: DriftPlan | undefined | null): DriftState | null {
+  if (canDrift(d)) return d;
+  return d && d.most && d.most.beta >= DRIFT_AIM_MIN ? d.most : null;
+}
 
 const DEG = 180 / Math.PI;
 
@@ -73,6 +88,12 @@ export function driftCarOf(p: VehicleProblem, asm: AssembledVehicle, car: PlanCa
     ...(lock !== undefined ? { lock } : {}),
     mass: car.mass, wheelbase: L, toFront: L * (1 - car.frontShare), cgHeight: car.cgHeight / 1000,
     front: axle('FL'), rear: axle('RL'), drive: car.drive ?? null, drivenRear: car.drivenRear,
+    rollingResistance: car.rollingResistance ?? 0,
+    ...(p.aero ? { aero: (v: number) => {
+      const rh = { front: -asm.groundY, rear: -asm.groundY };
+      const f = aeroForces({ model: p.aero!.model, rho: p.aero!.rho, speed: v }, rh, rh);
+      return { drag: f.drag, front: -f.liftF, rear: -f.liftR };
+    } } : {}),
   };
 }
 
@@ -86,13 +107,17 @@ export function driftSteady(c: DriftCar, R: number, beta: number): DriftPlan {
   const alphaR = Math.atan(Math.tan(b0) + b / (R * cb)), thetaF = Math.atan(Math.tan(b0) - a / (R * cb));
   const fIn = (fz: number) => ({ fz, ...(c.front.pressure !== undefined ? { pressure: c.front.pressure } : {}) });
   const rIn = (fz: number) => ({ fz, ...(c.rear.pressure !== undefined ? { pressure: c.rear.pressure } : {}) });
-  let V2 = G * R, dc = 0, FxR = 0, FyR = 0, use = 0;
+  let V2 = G * R, dc = 0, FxR = 0, FyR = 0, use = 0, resist = 0;
   for (let it = 0; it < 60; it++) {
     const ac = V2 / R, ax = ac * sb, ay = ac * cb;
-    const Nr = Math.min(m * G, Math.max(0, (m * (G * a + ax * h)) / L)), Nf = m * G - Nr;
+    // (S11: the downforce on each axle, the drag and rolling resistance the push holds the speed against.)
+    const ae = c.aero ? c.aero(Math.sqrt(V2)) : { drag: 0, front: 0, rear: 0 };
+    const W = m * G + ae.front + ae.rear;
+    const Nr = Math.min(W, Math.max(0, (m * (G * a + ax * h)) / L + ae.rear)), Nf = W - Nr;
+    resist = ae.drag + (c.rollingResistance ?? 0) * W;
     FyR = (m * ay * a) / L;
     const FyF = (m * ay * b) / (L * Math.cos(dc));
-    FxR = m * ax - FyF * Math.sin(dc);
+    FxR = m * ax - FyF * Math.sin(dc) + resist;
     // The rears' limit: their drive peak and their side force at their slip angle (each of two tires).
     const px = 2 * mfPeaks(c.rear.grip, rIn(Nr / 2)).x, py = 2 * Math.abs(mfLateral(c.rear.grip, alphaR, rIn(Nr / 2)));
     if (!(px > 0) || !(py > 0)) return { why: 'the rears have no grip at that load', beta: b0 };
@@ -115,11 +140,11 @@ export function driftSteady(c: DriftCar, R: number, beta: number): DriftPlan {
   }
   const v = Math.sqrt(V2);
   if (!(use <= 1)) return { why: `the front tires can't hold the nose in (they'd need ${use.toFixed(2)}× their grip)`, beta: b0 };
-  if (!(FxR > 0)) return { why: 'the rears wouldn\'t need pushing past their grip at that angle (a grip turn, not a drift)', beta: b0 };
+  if (!(FxR - resist > 0)) return { why: 'the rears wouldn\'t need pushing past their grip at that angle (a grip turn, not a drift)', beta: b0 };
   const avail = c.drive ? c.drive(v) : Infinity;
   if (avail < FxR) return { why: `the engine can't push the rears past their grip at ${(v * 3.6).toFixed(0)} km/h (it needs ${(FxR / 1000).toFixed(1)} kN, it gives ${(avail / 1000).toFixed(1)} kN)`, beta: b0 };
-  if (c.lock !== undefined && dc > c.lock) return { why: `it needs ${(dc * DEG).toFixed(0)}° of countersteer and the steering stops at ${(c.lock * DEG).toFixed(0)}°`, beta: b0 };
-  return { beta: b0, v, countersteer: dc, push: FxR, rearSide: FyR, frontUse: use };
+  if (c.lock !== undefined && dc > LOCK_SHARE * c.lock) return { why: `it needs ${(dc * DEG).toFixed(0)}° of countersteer and the steering stops at ${(c.lock * DEG).toFixed(0)}° (a quarter kept to catch it with)`, beta: b0 };
+  return { beta: b0, v, countersteer: dc, push: FxR, rearSide: FyR, frontUse: use, resist };
 }
 
 /** The steady drift at β (rad) in a turn of radius R, else why not and the most it holds there (down a degree at a time). */
@@ -136,7 +161,10 @@ export function driftPlan(c: DriftCar, R: number, beta: number): DriftPlan {
 /** The plan in words: "25° at 32 km/h: 12° of countersteer, the rears pushing 2.1 kN" or why it can't be held. */
 export function driftText(d: DriftPlan): string {
   const ang = `${(d.beta * DEG).toFixed(0)}°`;
-  if (!canDrift(d)) return `this car can't hold a ${ang} drift here: ${d.why}${d.most ? ` (it holds ${(d.most.beta * DEG).toFixed(0)}° at ${(d.most.v * 3.6).toFixed(0)} km/h)` : ''}`;
+  if (!canDrift(d)) {
+    const aim = driftAim(d);
+    return `this car can't hold a ${ang} drift here: ${d.why}${aim ? `; the driver aims for ${driftText(aim)}` : d.most ? ` (it holds ${(d.most.beta * DEG).toFixed(0)}° at ${(d.most.v * 3.6).toFixed(0)} km/h: too little to aim for)` : ''}`;
+  }
   const steer = d.countersteer >= 0 ? `${(d.countersteer * DEG).toFixed(0)}° of countersteer` : `the wheels still ${(-d.countersteer * DEG).toFixed(0)}° into the turn`;
   return `a ${ang} drift held at ${(d.v * 3.6).toFixed(0)} km/h: ${steer}, the rears pushing ${(d.push / 1000).toFixed(1)} kN`;
 }

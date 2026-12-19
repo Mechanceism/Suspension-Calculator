@@ -1,9 +1,10 @@
 // Round 18, S9: a drift's steady state worked out ahead, the ways into it, and drift turns planned at its speed.
 import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'fs';
 import { runTest, DEFAULT_STYLE_VALUES } from '../src/core';
 import { assembleVehicle, type VehicleProblem } from '../src/core/optimize/vehicle';
 import { planCarOf } from '../src/core/tests/run';
-import { driftCarOf, driftPlan, driftSteady, driftText, canDrift, type DriftCar } from '../src/core/tests/driftSteady';
+import { driftCarOf, driftPlan, driftSteady, driftText, canDrift, driftAim, type DriftCar } from '../src/core/tests/driftSteady';
 import { mfLateral, mfPeaks } from '../src/core/tire/magicFormula';
 import { G, DRIFT_ENTRIES, type DriftEntry } from '../src/core/tests/segments';
 import { defaultDesign, type AppState } from '../src/app/store';
@@ -29,7 +30,8 @@ const turn = (driftAngle: number, driftEntry: DriftEntry): TestDesign => ({
 
 describe('the steady drift (S9)', () => {
   it('balances: no yaw moment, the speed steady, the rears on their limit, the fronts within theirs', () => {
-    const c = carOf(problemOf('formula')), R = 15, beta = 15 * DEG;
+    // (The balance without the aero and rolling resistance; those are checked below.)
+    const c = { ...carOf(problemOf('formula')), aero: null, rollingResistance: 0 }, R = 15, beta = 15 * DEG;
     const d = driftSteady(c, R, beta);
     expect(canDrift(d)).toBe(true);
     if (!canDrift(d)) return;
@@ -50,9 +52,13 @@ describe('the steady drift (S9)', () => {
     expect(d.frontUse).toBeGreaterThan(0);
     expect(d.frontUse).toBeLessThanOrEqual(1);
     // More angle: more countersteer and more push.
-    const d2 = driftSteady(c, R, 20 * DEG);
+    const d2 = driftSteady(c, R, 17 * DEG);
     expect(canDrift(d2) && d2.countersteer > d.countersteer && d2.push > d.push).toBe(true);
     expect(driftText(d)).toMatch(/^a 15° drift held at \d+ km\/h: \d+° of countersteer, the rears pushing \d+\.\d kN$/);
+    expect(d.resist).toBe(0);
+    // S11: with its wings the formula car's drift is quicker (downforce on the loads) and pushes against the drag too.
+    const w = driftSteady(carOf(problemOf('formula')), R, beta);
+    expect(canDrift(w) && w.v > d.v && w.resist > 0 && w.push > w.resist).toBe(true);
   });
 
   it("says why a car can't hold it: no driven rears, the fronts, the steering's lock — and the most it holds", () => {
@@ -60,11 +66,15 @@ describe('the steady drift (S9)', () => {
     // The default car's fronts would need more than their grip (the forward acceleration's load moves to the rears).
     const def = driftPlan(carOf(problemOf()), 15, 25 * DEG);
     expect(canDrift(def)).toBe(false);
-    expect(driftText(def)).toMatch(/the front tires can't hold the nose in \(they'd need 1\.\d\d× their grip\) \(it holds \d+° at \d+ km\/h\)/);
+    expect(driftText(def)).toMatch(/the front tires can't hold the nose in \(they'd need 1\.\d\d× their grip\) \(it holds \d° at \d+ km\/h: too little to aim for\)/);
     // The formula car at 25°: more countersteer than its steering has.
     const f = driftPlan(carOf(problemOf('formula')), 15, 25 * DEG);
     expect(driftText(f)).toMatch(/it needs \d+° of countersteer and the steering stops at \d+°/);
     expect(!canDrift(f) && f.most && f.most.beta < 25 * DEG).toBe(true);
+    // S11: the driver aims for the most it holds there (5° or more).
+    expect(driftAim(f)).toBe(!canDrift(f) ? f.most : null);
+    expect(driftText(f)).toMatch(/; the driver aims for a \d+° drift held at \d+ km\/h/);
+    expect(driftAim(def)).toBeNull();
     // Too weak an engine for the push.
     const weak = driftSteady({ ...carOf(problemOf('formula')), drive: () => 100 }, 15, 15 * DEG);
     expect(driftText(weak)).toMatch(/the engine can't push the rears past their grip at \d+ km\/h/);
@@ -101,8 +111,31 @@ describe('into the drift and through it (S9)', () => {
     const r = runIt(problemOf('supercar'), turn(25, 'power'));
     expect(r.ended).toBeUndefined();
     expect(r.segments[0]!.technique ?? '').toMatch(/powered over into the turn .*held a drift|held a drift .*powered over into the turn/);
-    expect(DRIFT_ENTRIES).toEqual(['handbrake', 'flick', 'clutch', 'power']);
+    expect(DRIFT_ENTRIES).toEqual(['handbrake', 'clutch', 'power']);
     expect(DEFAULT_STYLE_VALUES.driftEntry).toBeUndefined();
+  }, 300000);
+
+  // S11: the user's car (the Visceral 2 — its file's car, the test's road a drift turn).
+  it("the user's Visceral 2 holds a drift through a handbrake entry, at 15° and 25° (it aims for the most it holds)", () => {
+    const d = importProject(JSON.parse(readFileSync(new URL('./fixtures/betweenGates.susp.json', import.meta.url), 'utf8'))).design as unknown as AppState;
+    const p = buildVehicleProblem(d).problem;
+    for (const a of [15, 25]) {
+      const r = runIt(p, turn(a, 'handbrake'));
+      expect(r.ended).toBeUndefined();
+      const m = /held a drift \((\d+\.\d) s at (\d+)° on average/.exec(r.segments[0]!.technique ?? '');
+      expect(m).not.toBeNull();
+      expect(Number(m![1])).toBeGreaterThan(1.5);
+      expect(Number(m![2])).toBeGreaterThan(8);
+    }
+  }, 600000);
+
+  it("a car that can't hold one takes the handbrake in (R12c's way), not the kick, and says why", () => {
+    const r = runIt(problemOf(), turn(25, 'clutch'));
+    expect(r.ended).toBeUndefined();
+    const s = r.segments[0]!;
+    expect(s.drift).toMatch(/^this car can't hold a 25° drift here: .*too little to aim for\)$/);
+    expect(s.technique ?? '').not.toMatch(/clutch kick/);
+    expect(s.technique ?? '').toMatch(/handbrake into the turn/);
   }, 300000);
 
   it('saves and reads the way in (format 73)', () => {
@@ -112,5 +145,7 @@ describe('into the drift and through it (S9)', () => {
     const trip = (x: unknown) => importProject(JSON.parse(JSON.stringify(serializeProject(x as never, 'S')))).design;
     expect(trip({ ...d, tests: [t] }).tests[0]!.styleValues?.driftEntry).toBe('clutch');
     expect(trip({ ...d, tests: [{ ...t, styleValues: { ...DEFAULT_STYLE_VALUES } }] }).tests[0]!.styleValues?.driftEntry).toBeUndefined();
+    // (S11: the flick, dropped, reads as the handbrake.)
+    expect(trip({ ...d, tests: [{ ...t, styleValues: { ...DEFAULT_STYLE_VALUES, driftEntry: 'flick' as never } }] }).tests[0]!.styleValues?.driftEntry).toBeUndefined();
   });
 });

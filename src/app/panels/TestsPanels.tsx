@@ -1096,6 +1096,7 @@ export function TestResults() {
         return b ? <p className="small-text warn-text" title="Round 17: the failure test (the test’s Broken part setting). Over time only.">Failure test: driven with the <b>{b.corner} {b.part === 'antiRollBar' ? (isFront(b.corner) ? 'front anti-roll bar' : 'rear anti-roll bar') : BROKEN_LABEL[b.part].split(' (')[0]}</b> broken.</p> : null;
       })()}
       {stale && <p className="hint warn-text">The design changed since this run: run again.</p>}
+      <TireKindNote test={test} />
       {r.ended && (
         <p className="small-text warn-text" title="Over time the car went more than twice its width off the line, turned more than 90° from the path, or rolled over (its CG passed over its outside contact patches): the run ends there (the model and the driver mean nothing past it). Slower, or a car that holds the line better.">
           <b>Did not finish</b>: {r.ended.text} in segment {r.ended.segment + 1} ({test.segments[r.ended.segment]?.name ?? ''}); the run ended at {fmt(r.ended.t, 1)} s. The segments after it weren't driven.
@@ -1902,5 +1903,25 @@ function PowerSummary({ r, test }: { r: TestRun; test: TestDesign }) {
         </table>
       </Section>
     </>
+  );
+}
+
+/**
+ * Round 18, S12: a test whose times hang on the tires' temperature (its own weather, a line-lock, or Vary the road),
+ * driven over time with no kind of tire set on an axle: the tires grip the same at any temperature, so the results say
+ * so and link to where the kind is chosen.
+ */
+function TireKindNote({ test }: { test: TestDesign }) {
+  const tc = useApp((s) => s.tireCompound);
+  if (!test.ride || (tc.front !== 'none' && tc.rear !== 'none')) return null;
+  const warm = !!test.weather && (test.weather.air !== undefined || test.weather.track !== undefined);
+  const lineLock = test.segments.some((s) => styleOf(test, s) === 'drag');
+  if (!warm && !lineLock && !test.vary?.on) return null;
+  const why = [warm && 'its weather', lineLock && 'the line-lock', test.vary?.on && 'Vary the road'].filter(Boolean) as string[];
+  const whyText = why.length > 1 ? `${why.slice(0, -1).join(', ')} and ${why[why.length - 1]}` : why[0];
+  return (
+    <p className="small-text muted" title="Round 18: the tires' grip follows their tread temperature only for a kind of tire (slick, street, …). With None the grip is the model's at any temperature: cold tires don't grip less, and a burnout doesn't help.">
+      The tires grip the same at any temperature here ({whyText} would change that): the kind of tire isn&rsquo;t set{tc.front === tc.rear ? '' : ` on the ${tc.front === 'none' ? 'front' : 'rear'}`}. Choose one under <TireGripLink>Tire grip model → Grip vs temperature</TireGripLink>.
+    </p>
   );
 }

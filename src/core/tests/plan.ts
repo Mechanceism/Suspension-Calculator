@@ -129,6 +129,12 @@ export interface PlanOptions {
    * drift): through its turn no faster than the drift holds there (√(that ÷ the curvature)).
    */
   drift?: (number | null)[];
+  /**
+   * Round 18, S12: per segment, the share of their grip the tires have at their temperature as the driver feels it (the
+   * last drive's as it began the segment; on the first, soaked at the air's): its grip targets that much lower (cold
+   * slicks taken gently, warm ones pushed). Absent / 1: all of it.
+   */
+  gripFeel?: number[];
 }
 
 /** The most speed over a crest of curvature κ (1/m, < 0) that leaves the tires `keep` of their load (30 %): √((1 − keep)·g·cos γ ÷ |κ|). */
@@ -255,7 +261,9 @@ export function planSpeeds(segments: SegmentSpec[], car: PlanCar, target: number
     };
     const latAt = (t: number) => (k0 > 1e-9 ? latAtK(t, kappaOf(sg)) : Infinity);
     const onLine = !!opts.line && !hasLatG(sg);
-    const tIn = target[i] ?? 0.95, from = Math.max(0, opts.from?.[i] ?? 0), tOut = opts.base ?? tIn;
+    // (S12: the grip felt at the tires' temperature.)
+    const feel = Math.min(1, Math.max(0.05, opts.gripFeel?.[i] ?? 1));
+    const tIn = (target[i] ?? 0.95) * feel, from = Math.max(0, opts.from?.[i] ?? 0), tOut = opts.base !== undefined ? opts.base * feel : tIn;
     const vLatIn = latAt(tIn), vLatOut = from > 0 && Math.abs(tOut - tIn) > 1e-12 ? latAt(tOut) : vLatIn;
     for (let k = 0; k <= n; k++) {
       const s = (sg.distance * k) / n;

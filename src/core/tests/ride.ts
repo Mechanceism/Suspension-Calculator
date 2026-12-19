@@ -110,6 +110,8 @@ export interface RideRun {
   technique?: (string | undefined)[];
   /** Round 18, S8: each tire's temperatures and pressure at the end of each segment driven. */
   tireTemps?: (TireTemps | undefined)[];
+  /** Round 18, S12: each tire's temperatures as the driver began each segment driven (after a line-lock's burnout). */
+  tireStart?: (TireTemps | undefined)[];
   /** The run ended early: the car went off course or spun (round 4, F25) — in this segment, at this time. */
   ended?: RideEnd;
 }
@@ -166,6 +168,7 @@ export function joinRide(prev: RideRun, next: RideRun, from: number): RideRun {
     times: Array.from({ length: n }, (_, i) => (i < from ? prev.times?.[i] : next.times?.[i])),
     technique: Array.from({ length: n }, (_, i) => (i < from ? prev.technique?.[i] : next.technique?.[i])),
     tireTemps: Array.from({ length: n }, (_, i) => (i < from ? prev.tireTemps?.[i] : next.tireTemps?.[i])),
+    tireStart: Array.from({ length: n }, (_, i) => (i < from ? prev.tireStart?.[i] : next.tireStart?.[i])),
     ...(next.frameDt ?? prev.frameDt ? { frameDt: next.frameDt ?? prev.frameDt } : {}),
     ...(next.last !== undefined ? { last: next.last } : {}),
     // (A run that ended before `from` isn't resumed; the new part's end, if any, is the one that counts.)

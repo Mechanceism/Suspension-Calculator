@@ -194,6 +194,7 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
   const times: (number | undefined)[] = segments.map(() => undefined);
   const technique: (string | undefined)[] = segments.map(() => undefined);
   const tireTemps: (TireTemps | undefined)[] = segments.map(() => undefined);
+  const tireStart: (TireTemps | undefined)[] = segments.map(() => undefined);
 
   // Round 18, S8: each tire's tread and inflation-air temperatures (thermal.ts): soaked at the test's air temperature at
   // the start (absent: the tires' operating temperature), heated by the friction in its patch and its rolling
@@ -368,6 +369,8 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
         const rt = (heat.RL.tread + heat.RR.tread) / 2;
         if (!tech.llTread) tech.llTread = [rt, rt]; else tech.llTread[1] = rt;
       }
+      // (S12: the tires' temperatures as the driver begins the segment — after a line-lock's burnout.)
+      if (!tireStart[i] && note.tech !== 'll') tireStart[i] = tempsNow();
       // O6: the slides the driver caught (each one, and how long the pedals were held for them).
       if (note.slide) { if (!slidePrev) tech.slides++; tech.slideTime += h; }
       slidePrev = !!note.slide;
@@ -601,7 +604,7 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
     ...(rollMargin ? { rollMargin } : {}),
     bumpWork, dissipated, ...(kickback.count ? { maxKickback: maxKick } : {}),
   };
-  return { frames, findings, metrics, checkpoints, frameDt, last: stop, times, technique, tireTemps, ...(ended ? { ended } : {}) };
+  return { frames, findings, metrics, checkpoints, frameDt, last: stop, times, technique, tireTemps, tireStart, ...(ended ? { ended } : {}) };
 }
 
 /** The body's up axis in the world (unit). */

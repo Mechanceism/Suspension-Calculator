@@ -170,6 +170,8 @@ export interface WorldDrive {
 export const LOW_SPEED = 3;
 /** Shortest relaxation length (m), and per m/s of speed (s: the slip settles within two 2 ms steps at any speed). */
 const RELAX_MIN = 0.02, RELAX_PER_SPEED = 0.004;
+/** Round 18, S7: a rubber bump stop's hysteresis turns over within this speed of its compression, m/s (none at rest). */
+const HYST_SPEED = 0.01;
 /** The brake's stick deflection before it slips, m. */
 const HOLD = 0.005;
 /** Damping ratio of the tire's rest stiffness at low speed (on the corner's static share of the mass). */
@@ -235,6 +237,13 @@ export interface WorldCar {
   /** Round 17, R10b: a part broken from now on (the failure test), or none; `lost`: the wheels left without drive or brakes by it (read by the driver). */
   setBroken(b: BrokenPart | null): void;
   lost: { drive: Record<CornerId, boolean>; brake: Record<CornerId, boolean> };
+  /**
+   * Round 18, S7: the frame's rating at each wheel's bump travel stop (N at its tire; null: it never gives). Past it the frame
+   * gives way at that force and doesn't spring back: the wheel goes up into the body (corners on their own tables only).
+   */
+  setFrameGive(at: Partial<Record<CornerId, number>> | null): void;
+  /** What has given way since the car was placed: each corner's wheel moved up into the body (mm) and the energy it took (J). */
+  frameGave(): Record<CornerId, { mm: number; J: number }>;
   /** Round 11, M4a: each tire's patch length at its static load and its radius (m): the run eases a held block on over them (the tire envelopes a step edge). */
   footprint: Record<CornerId, { length: number; radius: number }>;
 }
@@ -454,15 +463,30 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
     return x;
   };
 
+  // Round 18, S7: the frame giving way at a wheel's bump travel stop, past its rating (giveAt, N at the tire; null: it never
+  // gives): the wheel pushed up into the body (crush, mm, body y; never back) at the rating's force, and the energy it took
+  // (J). Corners on their own tables only (an axle's wheels move together).
+  const crush = [0, 0, 0, 0], crushJ = [0, 0, 0, 0];
+  let giveAt: number[] | null = null, crushOn = false;
+  const kOf = Object.fromEntries(CORNER_IDS.map((id, k) => [id, k])) as Record<CornerId, number>;
+  /** A sample of a corner's own table with its crush added (its wheel center and contact raised; the slopes unchanged). */
+  const crushed = <S extends { wc: { y: number }; cp: { y: number } }>(s: S, k: number): S => {
+    const d = crush[k]!;
+    if (d) { (s.wc as { y: number }).y += d; (s.cp as { y: number }).y += d; }
+    return s;
+  };
+  const crushedWc = <V extends { y: number }>(v: V, k: number): V => { const d = crush[k]!; if (d) (v as { y: number }).y += d; return v; };
   /** A corner's kinematics at the travels (mm), in the vehicle frame. */
   const sample = (id: CornerId, qmm: number, qpmm: number) => {
     const c = byId[id];
-    return c.axle ? c.axle.table.at(c.axle.side, qmm, qpmm) : c.table.at(qmm);
+    return c.axle ? c.axle.table.at(c.axle.side, qmm, qpmm) : crushOn ? crushed(c.table.at(qmm), kOf[id]) : c.table.at(qmm);
   };
   /** Its wheel center alone (as `sample(…).wc`). */
   const wcOf = (id: CornerId, qmm: number, qpmm: number) => {
     const c = byId[id];
-    return c.axle ? c.axle.table.at(c.axle.side, qmm, qpmm).wc : c.table.wcAt ? c.table.wcAt(qmm) : c.table.at(qmm).wc;
+    if (c.axle) return c.axle.table.at(c.axle.side, qmm, qpmm).wc;
+    const v = c.table.wcAt ? c.table.wcAt(qmm) : c.table.at(qmm).wc;
+    return crushOn ? crushedWc(v, kOf[id]) : v;
   };
 
   // Round 14, the restructure (after P9): the evaluation's corner reads and short-lived vectors go into records kept here,
@@ -498,12 +522,17 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
   /** A corner's kinematics into its own record (as `sample`). */
   const sampleInto = (k: number, id: CornerId, qmm: number, qpmm: number) => {
     const c = byId[id];
-    return c.axle ? c.axle.table.at(c.axle.side, qmm, qpmm) : c.table.atInto ? c.table.atInto(qmm, slots[k]!) : c.table.at(qmm);
+    if (c.axle) return c.axle.table.at(c.axle.side, qmm, qpmm);
+    const s = c.table.atInto ? c.table.atInto(qmm, slots[k]!) : c.table.at(qmm);
+    return crushOn ? crushed(s, k) : s;
   };
   /** As `wcOf`, into out where the table can. */
   const wcInto = (id: CornerId, qmm: number, qpmm: number, out: { x: number; y: number; z: number }) => {
     const c = byId[id];
-    return c.axle ? c.axle.table.at(c.axle.side, qmm, qpmm).wc : c.table.wcInto ? c.table.wcInto(qmm, out) : wcOf(id, qmm, qpmm);
+    if (c.axle) return c.axle.table.at(c.axle.side, qmm, qpmm).wc;
+    if (!c.table.wcInto) return wcOf(id, qmm, qpmm);
+    const v = c.table.wcInto(qmm, out);
+    return crushOn ? crushedWc(v, kOf[id]) : v;
   };
   /** mul(R, a, s) into out (the same sums). */
   const mulInto = (R: number[][], ax: number, ay: number, az: number, s: number, out: V3): V3 => {
@@ -661,6 +690,19 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
         diss += fd * Ld;
         Q[6 + k] -= dL * fd;
         if (dLX) Q[6 + kp] -= dLX * fd;
+        // Round 18, S7: a bump stop that absorbs, while it's pressed: rubber / urethane by hysteresis (a third more force
+        // going on than coming off: half its energy given back), hydraulic by a damper over its travel (eased in over its
+        // first 5 mm; its rate is the gas spring that pushes it back out).
+        const sn = springNow[id];
+        if (sn?.bumpStopKind && sn.bumpStopKind !== 'elastic' && sn.bumpStopLength !== undefined && Number.isFinite(s.L) && s.L < sn.bumpStopLength) {
+          const x = sn.bumpStopLength - s.L;
+          const fb = sn.bumpStopKind === 'rubber'
+            ? ((sn.bumpStopRate ?? 0) * x / 3) * Math.tanh(-Ld / HYST_SPEED)
+            : (sn.bumpStopDamping ?? 0) * Math.max(0, -Ld) * Math.min(1, x / 5);
+          diss -= fb * Ld;
+          Q[6 + k] += dL * fb;
+          if (dLX) Q[6 + kp] += dLX * fb;
+        }
         // Round 17, R11c: a link's damper to the other axle, on the same motion as its spring.
         if (in0.links) for (const l of in0.links) {
           if (!l.damper || (l.a !== id && l.b !== id)) continue;
@@ -1064,6 +1106,22 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
       }
       e = evaluate(n, drive);
     }
+    // Round 18, S7: the frame gives way at a wheel on its bump travel stop whose tire pushes past the rating: the wheel goes
+    // up into the body by what brings its tire back to the rating (the tire's rate there), at the rating's force (the work
+    // taken, never given back).
+    if (giveAt) {
+      let gave = false;
+      for (let k = 0; k < 4; k++) {
+        const id = CORNER_IDS[k]!, c = byId[id], F = giveAt[k]!;
+        if (c.rigid || c.axle || !(F > 0) || !(n.q[k]! * 1000 >= c.table.hi - 1e-6)) continue;
+        const T = e.tires[id];
+        if (!(T.load > F) || !c.tireForceAt) continue;
+        const kt = Math.max(1, c.tireForceAt(T.h0 - 1, T.tilt) - c.tireForceAt(T.h0, T.tilt));
+        const dc = (T.load - F) / kt;
+        crush[k] += dc; crushJ[k] += (F * dc) / 1000; gave = true;
+      }
+      if (gave) e = evaluate(n, drive);
+    }
     Object.assign(st, n);
     return e;
   };
@@ -1195,6 +1253,7 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
   };
 
   const place = (total: number): WorldState => {
+    crush.fill(0); crushJ.fill(0); crushOn = giveAt !== null;
     const c = centerAt(map, total);
     const a = surfaceAt(map, c.x, c.y);
     const grade = a.where.grade, heading = c.heading, bank = a.where.bank;
@@ -1271,14 +1330,22 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
     const h = dot3(sub3(st.p, c), up);
     return { O: sub3(st.p, scl3(up, h)), left, up, fwd, h };
   };
-  const memory = () => structuredClone({ hints, lastContact, tHints });
+  const memory = () => structuredClone({ hints, lastContact, tHints, crush, crushJ });
   const hold = (offsets: Partial<Record<CornerId, number>>) => { for (const id of CORNER_IDS) held[id] = (offsets[id] ?? 0) / 1000; };
   const recall = (m: unknown) => {
     const x = m as { hints: typeof hints; lastContact: typeof lastContact; tHints?: number[] };
     Object.assign(hints, structuredClone(x.hints));
     Object.assign(lastContact, structuredClone(x.lastContact));
     if (x.tHints) tHints.splice(0, 2, ...x.tHints);
+    const y = m as { crush?: number[]; crushJ?: number[] };
+    for (let k = 0; k < 4; k++) { crush[k] = y.crush?.[k] ?? 0; crushJ[k] = y.crushJ?.[k] ?? 0; }
+    crushOn = giveAt !== null || crush.some((d) => d !== 0);
   };
+  const setFrameGive = (at: Partial<Record<CornerId, number>> | null) => {
+    giveAt = at ? CORNER_IDS.map((id) => at[id] ?? 0) : null;
+    crushOn = giveAt !== null || crush.some((d) => d !== 0);
+  };
+  const frameGave = () => Object.fromEntries(CORNER_IDS.map((id, k) => [id, { mm: crush[k]!, J: crushJ[k]! }])) as Record<CornerId, { mm: number; J: number }>;
   const result = (st: WorldState, e: WorldEval, o: { notes?: string[]; unmet?: VehicleResult['unmet'] } = {}): VehicleResult => {
     const R = matOf(st.o);
     const { O, left, up, fwd, h } = roadFrame(st, e);
@@ -1331,5 +1398,5 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
 
   const trailerInfo = tr ? { mass: tr.m, brakeShare: tr.beta, hitchToAxle: tr.Lt, size: { length: tr.Lt, hitchHeight: tr.hh, track: -2 * tr.wheels[1]!.x, cgUp: tr.cg.y } } : null;
   const trailerAt = (st: WorldState) => (tr && st.trailer ? { hitch: add3(st.p, mul(matOf(st.o), tr.hitch)), o: [...st.trailer.o] as Quat } : null);
-  return { corners, sprung: { mass: sp.mass, cg: sp.cg, inertia }, totalMass, staticLoad, steady, place, evaluate, step, centerOfMass, energy, angularMomentum, attitude, result, roadFrame, memory, recall, hold, setBroken, lost, footprint: Object.fromEntries(CORNER_IDS.map((id) => [id, { length: 2 * foot[id].half, radius: foot[id].reach }])) as Record<CornerId, { length: number; radius: number }>, trailer: trailerInfo, trailerAt };
+  return { corners, sprung: { mass: sp.mass, cg: sp.cg, inertia }, totalMass, staticLoad, steady, place, evaluate, step, centerOfMass, energy, angularMomentum, attitude, result, roadFrame, memory, recall, hold, setBroken, setFrameGive, frameGave, lost, footprint: Object.fromEntries(CORNER_IDS.map((id) => [id, { length: 2 * foot[id].half, radius: foot[id].reach }])) as Record<CornerId, { length: number; radius: number }>, trailer: trailerInfo, trailerAt };
 }

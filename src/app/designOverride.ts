@@ -35,7 +35,7 @@ export function withActiveCorner(d: DesignState, id: CornerId): DesignState {
   if (!out) {
     const corners = mergedCorners(d);
     const root = rootOf(id, d.links);
-    out = { ...d, corners, activeCorner: id, ...corners[root], damperCurve: corners[root].damperCurve };
+    out = { ...d, corners, activeCorner: id, ...corners[root], damperCurve: corners[root].damperCurve, bumpStopKind: corners[root].bumpStopKind };
     m.set(id, out);
   }
   return out;

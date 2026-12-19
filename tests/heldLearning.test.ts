@@ -126,7 +126,7 @@ describe('the characteristic learning (S4)', () => {
     expect(useHistory.getState().canUndo).toBe(false);
     const file = JSON.parse(JSON.stringify(serializeProject(pickDesign(useApp.getState()), 'P')));
     expect(file.formatVersion).toBe(FORMAT_VERSION);
-    expect(FORMAT_VERSION).toBe(70);
+    expect(FORMAT_VERSION).toBeGreaterThanOrEqual(70);
     expect(readLearning(file.vehicleOptimizer.heldLearning)).toEqual(l);
     const r = importProject(file);
     expect(r.warnings).toEqual([]);

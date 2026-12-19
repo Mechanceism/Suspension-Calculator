@@ -71,6 +71,18 @@ export interface PartMoment { fx: number; fy: number; load: number; travel: numb
  * cases at the design position, × the rating's safety factor limit ÷ 3), or null: no parts known (solid axles, the twist
  * beam) or the linkage doesn't solve there.
  */
+/** Round 18, S7: an energy in words: "24 J", "1.23 kJ", "12.3 kJ". */
+export const energyText = (J: number) => (J < 1000 ? `${J.toFixed(0)} J` : `${(J / 1000).toFixed(J < 10000 ? 2 : 1)} kJ`);
+/** Round 18, S7: each corner whose frame gave way this segment (from `before` to `after`): the energy it took, about how far it bent. */
+export function frameFindings(severity: Finding['severity'], x: number, before: Record<CornerId, { mm: number; J: number }>, after: Record<CornerId, { mm: number; J: number }>, when: Partial<Record<CornerId, number>>, out: Finding[]): void {
+  for (const id of CORNER_IDS) {
+    const mm = after[id].mm - before[id].mm, J = after[id].J - before[id].J;
+    if (!(mm > 0)) continue;
+    const t = when[id] ?? 0;
+    out.push({ check: 'frameGive', severity, corners: [id], t, text: `${id}: the frame gave way at its bump travel stop at ${t.toFixed(2)} s: ${energyText(J)} taken, bent about ${mm < 10 ? mm.toFixed(1) : mm.toFixed(0)} mm (it gives at ${+x.toFixed(2)}× its static load at the tire)` });
+  }
+}
+
 export function worstPart(p: VehicleProblem, asm: AssembledVehicle, id: CornerId, at: PartMoment, staticLoad: number, limit: number): (WorstPart & { past: WorstPart[] }) | null {
   const c = asm.built.get(p.roots[id]);
   const rated = c?.partRatings();
@@ -233,6 +245,12 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
     };
     let sEase = 0, kEase = easeHold(easing ? 0 : Infinity);
     const checks = sg.checks ?? PROFILES.default.checks;
+    // Round 18, S7: the frame gives way past its rating at a wheel's bump travel stop (it takes the landing's energy and
+    // doesn't spring back): a Fail, with the energy it took and about how far it bent.
+    const fg = (checks.frameGive ?? PROFILES.default.checks.frameGive)!;
+    const giveX = fg.threshold ?? 6, giving = fg.severity !== 'pass';
+    car.setFrameGive(giving ? Object.fromEntries(CORNER_IDS.map((id) => [id, giveX * Math.max(staticLoad[id], 1)])) : null);
+    const gave0 = car.frameGave(), gaveT: Partial<Record<CornerId, number>> = {};
     const offLimit = offCourseLimit(carWidth, laneShare(checks.pathError?.threshold), sg.trackWidth, o.laneCarWidth);
     const spells = spellBook(INSTANT, gripTime);
     const peak = landingPeaks(byId);
@@ -279,6 +297,7 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
       const e = car.step(st, h, cmd.drive);
       last = e;
       if (![...st.p, ...st.o, ...st.q].every(Number.isFinite)) return void findings[i]!.push({ check: 'noSolution', severity: 'fail', text: `The ride simulation became unstable at ${t.toFixed(2)} s` });
+      if (giving) { const g = car.frameGave(); for (const id of CORNER_IDS) if (gaveT[id] === undefined && g[id].mm > gave0[id].mm) gaveT[id] = t; }
       {
         const f = turn(st.o, add3(scl3(sub3(seatVel(st), vSeat), 1 / h), [0, 0, G]), true);
         spineStep(spine, [f[2], f[0], f[1]], h);
@@ -498,6 +517,7 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
     peak.judge(checks, findings[i]!);
     if (rated) { if (broken.size) brokeFindings(po, [...broken.values()], findings[i]!); else partFinding(po, part, findings[i]!, over); }
     injuryFinding(inj, injMed, injLow, findings[i]!);
+    if (giving) frameFindings(fg.severity, giveX, gave0, car.frameGave(), gaveT, findings[i]!);
     maxKick = Math.max(maxKick, kickSeg);
     kickbackFinding(checks, kickSeg, kickT, findings[i]!);
     if (gone) {

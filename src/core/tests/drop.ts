@@ -5,7 +5,7 @@
  * and let go from a standstill: it falls (its wheels drooping as their springs push them down), lands on its four tires
  * and is followed for a while after. Each step is judged as a run judges it (rideWorld.ts): each corner's force at its
  * tire against its static load, past *Part overloaded*'s rating (4.5×) part by part against their own ratings (a break),
- * and the driver on the seat by Brinkley's model against the limits for about 5 % risk of injury. The height is found by
+ * (round 18, S7: and the frame giving way past *Frame gave way*'s 6× at a wheel on its bump travel stop) and the driver on the seat by Brinkley's model against the limits for about 5 % risk of injury. The height is found by
  * dropping from heights in turn: doubling from 10 cm until one fails (to 3 m at most), then halving the gap to 1 cm.
  */
 import { assembleVehicle, vehicleInputOf, type VehicleProblem, type AssembledVehicle } from '../optimize/vehicle';
@@ -18,7 +18,7 @@ import { PROFILES } from './checks';
 import { surfaceMap } from './surface';
 import { worldCar, type WorldCar, type WorldState, type V3 } from './world';
 import { newSpine, spineStep, dynamicResponse, riskCriterion, type Axis } from './injury';
-import { worstPart, turn } from './rideWorld';
+import { worstPart, turn, energyText } from './rideWorld';
 
 /** One drop. */
 export interface DropOutcome {
@@ -30,6 +30,8 @@ export interface DropOutcome {
   broke: { id: CornerId; part: string | null; ratio: number; r: number; t: number } | null;
   /** The driver past the limits for about 5 % risk (β > 1): the axis that gives the most, its dynamic response and limit, when. */
   hurt: { beta: number; axis: Axis; dr: number; limit: number; t: number } | null;
+  /** Round 18, S7: the first corner whose frame gave way at its bump travel stop (past *Frame gave way*'s rating): by the end of the drop, how far it bent (mm) and the energy it took (J); when it began. */
+  bent?: { id: CornerId; mm: number; J: number; t: number } | null;
   /** The most force at a tire (× its static load) and where. */
   peak: { r: number; id: CornerId };
   /** The driver's most β against the 5 % limits. */
@@ -54,6 +56,8 @@ export type DropResult = DropHeight | { why: string };
 export interface DropOptions {
   /** The rating a corner breaks at (× its static load), default *Part overloaded*'s 4.5×. */
   breakAt?: number;
+  /** Round 18, S7: the rating the frame gives way at, at a wheel on its bump travel stop (× its static load), default *Frame gave way*'s 6×; null: it never gives. */
+  giveAt?: number | null;
   /** The highest drop tried, m (default 3). */
   top?: number;
   /** The search's resolution, m (default 0.01). */
@@ -64,7 +68,7 @@ export interface DropOptions {
   dt?: number;
 }
 
-const failed = (d: DropOutcome) => !!(d.broke || d.hurt || d.unstable);
+const failed = (d: DropOutcome) => !!(d.broke || d.hurt || d.bent || d.unstable);
 
 /** The level ground it falls on: a long flat straight (the car placed 10 m along it). */
 const FLAT = /* @__PURE__ */ surfaceMap([{ distance: 40, path: 'straight', radius: 0, grade: 0, bank: 0 }]);
@@ -76,6 +80,9 @@ export function dropOnce(p: VehicleProblem, asm: AssembledVehicle, car: WorldCar
   st.p = [st.p[0], st.p[1], st.p[2] + H];
   st.v = [0, 0, 0]; st.w = [0, 0, 0]; st.qd = [0, 0, 0, 0];
   const staticLoad = car.staticLoad;
+  // Round 18, S7: the frame gives way past *Frame gave way*'s rating at a wheel on its bump travel stop (a fail).
+  const giveX = o.giveAt === undefined ? PROFILES.default.checks.frameGive?.threshold ?? 6 : o.giveAt;
+  car.setFrameGive(giveX === null ? null : Object.fromEntries(CORNER_IDS.map((id) => [id, giveX * Math.max(staticLoad[id], 1)])));
   const seatB: V3 = [p.cg.x / 1000, (asm.groundY + p.cg.height + (p.seat?.above ?? 0)) / 1000, (p.cg.z + (p.seat?.ahead ?? 0)) / 1000];
   const seatVel = (s: WorldState): V3 => { const r = turn(s.o, seatB), w = s.w; return [s.v[0] + w[1] * r[2] - w[2] * r[1], s.v[1] + w[2] * r[0] - w[0] * r[2], s.v[2] + w[0] * r[1] - w[1] * r[0]]; };
   // The driver sat at rest before it was let go: settled under 1 g.
@@ -110,6 +117,13 @@ export function dropOnce(p: VehicleProblem, asm: AssembledVehicle, car: WorldCar
       const worst = worstPart(p, asm, id, { fx: T.fx, fy: T.fy, load: T.load, travel: st.q[k]! * 1000, rack: 0 }, staticLoad[id], breakAt);
       const past = worst ? worst.past.reduce<{ part: string; ratio: number } | null>((a, b) => (!a || b.ratio > a.ratio ? b : a), null) : r / breakAt > 1 ? { part: null, ratio: r / breakAt } : null;
       if (past) out.broke = { id, part: past.part, ratio: past.ratio, r, t };
+    }
+    {
+      const g = car.frameGave();
+      for (const id of CORNER_IDS) if (g[id].mm > 0) {
+        if (!out.bent) out.bent = { id, mm: g[id].mm, J: g[id].J, t };
+        else if (out.bent.id === id) { out.bent.mm = g[id].mm; out.bent.J = g[id].J; }
+      }
     }
     if (o.stopAtFail && failed(out)) return out;
     if (touched >= 0 && t > touched + (o.after ?? 1)) break;
@@ -179,6 +193,7 @@ export function dropCheckText(c: DropCheck): string {
   if (c.passes) return `passes (${Math.round(100 * c.used)} % of the limits: ${peak})`;
   if (d.unstable) return 'fails (the simulation went unstable)';
   if (d.broke) return `fails: ${d.broke.id}${d.broke.part ? ` ${d.broke.part}` : ''} broke (${d.broke.ratio.toFixed(2)}× its rating, ${d.broke.t.toFixed(2)} s)${d.hurt ? ', and the driver is hurt' : ''}`;
+  if (d.bent) return `fails: the ${d.bent.id} frame gave way at its bump travel stop (${energyText(d.bent.J)}, about ${d.bent.mm.toFixed(0)} mm, ${d.bent.t.toFixed(2)} s)${d.hurt ? ', and the driver is hurt' : ''}`;
   return `fails: the driver is hurt (β ${d.hurt!.beta.toFixed(2)}, ${d.hurt!.t.toFixed(2)} s)`;
 }
 

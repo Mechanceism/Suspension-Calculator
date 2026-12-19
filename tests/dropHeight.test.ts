@@ -43,14 +43,19 @@ describe('the drop height (round 11, M4d)', () => {
 
   it('stronger parts: the driver limits it (thrown down into the seat); weaker parts: lower', () => {
     const { p, asm } = carOf();
-    const strong = dropHeight(p, asm, { breakAt: 1e6 }) as DropHeight;
+    // (Round 18, S7: a frame that never gives way either; at its default 6× it gives way at about 0.3 m.)
+    const strong = dropHeight(p, asm, { breakAt: 1e6, giveAt: null }) as DropHeight;
     expect(strong.height).toBeGreaterThan(0.6);
     expect(strong.past!.broke).toBeNull();
     expect(strong.past!.hurt!.axis).toBe('z');
     expect(dropFailText(strong.past!)).toMatch(/^driver injury: thrown down into the seat \(the spine compressed\) \(a dynamic response of [\d.]+, past [\d.]+\)$/);
     const weak = dropHeight(p, asm, { breakAt: 3.5 }) as DropHeight;
     expect(weak.height).toBeLessThan(0.15);
-    const top = dropHeight(p, asm, { breakAt: 1e6, top: 0.3 }) as DropHeight;
+    const top = dropHeight(p, asm, { breakAt: 1e6, giveAt: null, top: 0.3 }) as DropHeight;
+    const bends = dropHeight(p, asm, { breakAt: 1e6 }) as DropHeight;
+    expect(bends.height).toBeLessThan(strong.height);
+    expect(bends.past!.bent).toBeTruthy();
+    expect(dropFailText(bends.past!)).toMatch(/^(FL|FR|RL|RR) frame gives way at its bump travel stop \([\d.]+ k?J taken, bent about \d+ mm\)$/);
     expect(top.above).toBe(true);
     expect(top.height).toBeCloseTo(0.3, 9);
     expect(top.past).toBeNull();

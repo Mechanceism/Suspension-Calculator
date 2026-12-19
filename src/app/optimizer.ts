@@ -560,7 +560,7 @@ export function buildVehicleProblem(s: AppState, over: { caseSource?: string; pl
       geometry: toGeometry(d.geom), profile: toProfile(d.geom), model: toForceModel(d.tireModel, d.tire, d.volumeChange) ?? RIGID_TIRE,
       springRate: d.spring.springRate.value, freeLength: d.spring.freeLength.value, unsprungMass: d.spring.unsprungMass.value,
       damping: damperOf(d),
-      bumpStop: d.bumpStop ? { length: d.damper.bumpStopLength.value, rate: d.damper.bumpStopRate.value } : undefined,
+      bumpStop: d.bumpStop ? { length: d.damper.bumpStopLength.value, rate: d.damper.bumpStopRate.value, ...(d.bumpStopKind && d.bumpStopKind !== 'elastic' ? { kind: d.bumpStopKind, damping: d.damper.bumpStopDamping.value } : {}) } : undefined,
     };
   }
   const variables: VehicleVariable[] = [];

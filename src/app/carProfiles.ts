@@ -264,7 +264,7 @@ function axleDesign(base: CornerDesign, a: AxleSpec, cornerLoad: number, droop: 
   const damper = {
     ...base.damper,
     maxLength: field(round(ext)), minLength: field(round(comp)), bumpStopLength: field(round(comp + 0.15 * (ext - comp))),
-    bumpStopRate: field(round(Math.max(50, springRate * 6), 10), 'rate'),
+    bumpStopRate: field(round(Math.max(50, springRate * 6), 10), 'rate'), bumpStopDamping: field(round(3 * bumpC, 10), 'damping'),
     bumpDamping: field(bumpC, 'damping'), reboundDamping: field(round(1.6 * bumpC, 10), 'damping'),
     bumpDampingHigh: field(round(bumpC / 2, 10), 'damping'), reboundDampingHigh: field(round(0.8 * bumpC, 10), 'damping'),
   };

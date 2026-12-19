@@ -72,6 +72,7 @@ export function DamperFields({ model }: { model: Model }) {
   const damper = useApp((s) => s.damper);
   const setDamperField = useApp((s) => s.setDamperField);
   const bumpStop = useApp((s) => s.bumpStop);
+  const bumpStopKind = useApp((s) => s.bumpStopKind ?? 'elastic');
   const damperMode = useApp((s) => s.damperMode);
   const set = useApp((s) => s.set);
   const lim = model.damperLimits;
@@ -90,7 +91,7 @@ export function DamperFields({ model }: { model: Model }) {
         <button className={`chip${damperMode === 'curve' ? ' on' : ''}`} title="Measured force vs shaft speed from a damper dyno, with a clicker between full soft and full firm" onClick={() => set('damperMode', 'curve')}>Dyno curve</button>
       </div>
       {damperMode === 'curve' && <DynoCurveFields />}
-      <FieldRows rows={DAMPER_KEYS.filter((k) => (bumpStop || !k.startsWith('bumpStop')) && (damperMode === 'twoStage' || !(DAMPER_TWO_STAGE_KEYS as readonly string[]).includes(k)) && !(damperMode === 'curve' && /Damping|Knee/.test(k))).map((k) => ({
+      <FieldRows rows={DAMPER_KEYS.filter((k) => (bumpStop || !k.startsWith('bumpStop')) && k !== 'bumpStopDamping' && (damperMode === 'twoStage' || !(DAMPER_TWO_STAGE_KEYS as readonly string[]).includes(k)) && !(damperMode === 'curve' && /Damping|Knee/.test(k))).map((k) => ({
         label: k === 'bumpDamping' && damperMode === 'twoStage' ? 'Bump, low speed' : k === 'reboundDamping' && damperMode === 'twoStage' ? 'Rebound, low speed' : DAMPER_META[k].label,
         field: damper[k], unit: DAMPER_META[k].unit, onCommit: (t: string) => setDamperField(k, t),
         lockKey: lockKeys.field(root, 'damper', k),
@@ -101,6 +102,22 @@ export function DamperFields({ model }: { model: Model }) {
         <input type="checkbox" checked={bumpStop} onChange={() => set('bumpStop', !bumpStop)} />
         Bump stop
       </label>
+      {bumpStop && (
+        <div className="jm-row" title="What the bump stop does with the energy it takes (the ride tests' world model). Elastic: gives it all back (a spring). Rubber / urethane: about half back (hysteresis: more force going on than coming off). Hydraulic: a damper over the stop's travel, eased in over its first 5 mm; its rate is the gas spring that pushes it back out.">
+          <span className="muted">Kind</span>
+          {(['elastic', 'rubber', 'hydraulic'] as const).map((k) => (
+            <button key={k} className={`chip${bumpStopKind === k ? ' on' : ''}`} onClick={() => set('bumpStopKind', k)}>
+              {k === 'elastic' ? 'Elastic' : k === 'rubber' ? 'Rubber / urethane' : 'Hydraulic'}
+            </button>
+          ))}
+        </div>
+      )}
+      {bumpStop && bumpStopKind === 'hydraulic' && (
+        <FieldRows rows={[{
+          label: DAMPER_META.bumpStopDamping.label, field: damper.bumpStopDamping, unit: DAMPER_META.bumpStopDamping.unit,
+          onCommit: (t: string) => setDamperField('bumpStopDamping', t), lockKey: lockKeys.field(root, 'damper', 'bumpStopDamping'),
+        }]} />
+      )}
       <FieldRows rows={[
         { label: 'Droop limit from damper', value: fmt(lim?.droop ?? null, 1), unit: 'mm', hint: 'wheel-center travel where the damper is fully extended' },
         { label: 'Bump limit from damper', value: fmt(lim?.bump ?? null, 1), unit: 'mm', hint: 'wheel-center travel where the damper is fully compressed' },

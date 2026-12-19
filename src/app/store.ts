@@ -10,7 +10,8 @@ import { customFromWishbone, type CustomLinkage } from '../core/suspension/custo
 import { parseSteerCurve } from '../core/tests/steer';
 import { DoubleWishbone, spinAxisFromCamberToe, SUSPENSION_LABELS, virtualPivot, isBeam, isOneAxle, type DoubleWishboneGeometry, type TravelDriver, type SuspensionKind } from '../core/suspension/doubleWishbone';
 import { SAMPLE_LAYOUTS, SAMPLE_SPRING, PRESET_LAYOUTS } from '../examples/sampleLayouts';
-import { fitFreeLength } from '../core/suspension/spring';
+import { fitFreeLength, type BumpStopKind } from '../core/suspension/spring';
+export type { BumpStopKind } from '../core/suspension/spring';
 import { rockerFromCoilover } from '../core/suspension/coilover';
 import { CORNER_IDS, isFront, staticCornerLoads, type CornerId, type BrakeMount, type ChassisPose } from '../core/vehicle/vehicle';
 import { setArmLength, setPivotInclination, setPivotPlanAngle, setArmFrontViewAngle, transferArmPoint } from '../core/suspension/armGeometry';
@@ -129,7 +130,7 @@ export const sprungLoad = (f: Record<SpringKey, Field>, loadFactor: number) =>
   Math.max(0, (f.cornerLoad.value - f.unsprungMass.value * G) * loadFactor);
 
 /** Damper stroke and bump stop (docs/MATH.md § L5). */
-export const DAMPER_KEYS = ['maxLength', 'minLength', 'bumpStopLength', 'bumpStopRate', 'bumpDamping', 'reboundDamping', 'bumpDampingHigh', 'reboundDampingHigh', 'bumpKnee', 'reboundKnee'] as const;
+export const DAMPER_KEYS = ['maxLength', 'minLength', 'bumpStopLength', 'bumpStopRate', 'bumpStopDamping', 'bumpDamping', 'reboundDamping', 'bumpDampingHigh', 'reboundDampingHigh', 'bumpKnee', 'reboundKnee'] as const;
 /** Damper inputs only the two-stage damper uses. */
 export const DAMPER_TWO_STAGE_KEYS = ['bumpDampingHigh', 'reboundDampingHigh', 'bumpKnee', 'reboundKnee'] as const;
 /** Damper force curve: one rate per direction (linear), or two-stage (low-speed rate up to a knee, then a high-speed rate). */
@@ -146,6 +147,7 @@ export const DAMPER_META: Record<DamperKey, { label: string; quantity: Quantity;
   minLength: { label: 'Damper fully compressed', quantity: 'length', unit: 'mm' },
   bumpStopLength: { label: 'Bump stop engages at', quantity: 'length', unit: 'mm' },
   bumpStopRate: { label: 'Bump stop rate', quantity: 'rate', unit: 'N/mm' },
+  bumpStopDamping: { label: 'Hydraulic stop damping', quantity: 'damping', unit: 'N·s/m' },
   bumpDamping: { label: 'Damping, bump (compression)', quantity: 'damping', unit: 'N·s/m' },
   reboundDamping: { label: 'Damping, rebound (extension)', quantity: 'damping', unit: 'N·s/m' },
   bumpDampingHigh: { label: 'Bump, high speed (past the knee)', quantity: 'damping', unit: 'N·s/m' },
@@ -578,6 +580,8 @@ export interface AppState extends DesignState {
   spring: Record<SpringKey, Field>;
   damper: Record<DamperKey, Field>;
   bumpStop: boolean;
+  /** Round 18, S7: what the bump stop is (none: elastic). */
+  bumpStopKind?: BumpStopKind;
   /** Damper force curve (linear, two-stage, or dyno curves). */
   damperMode: DamperMode;
   /** Dyno curves and clicker (damperMode 'curve'). */
@@ -818,6 +822,8 @@ export interface CornerDesign {
   spring: Record<SpringKey, Field>;
   damper: Record<DamperKey, Field>;
   bumpStop: boolean;
+  /** Round 18, S7: what the bump stop is (none: elastic). */
+  bumpStopKind?: BumpStopKind;
   /** Damper force curve (linear, two-stage, or dyno curves). */
   damperMode: DamperMode;
   /** Dyno curves and clicker (damperMode 'curve'). */
@@ -1328,6 +1334,8 @@ export interface DesignState {
   spring: Record<SpringKey, Field>;
   damper: Record<DamperKey, Field>;
   bumpStop: boolean;
+  /** Round 18, S7: what the bump stop is (none: elastic). */
+  bumpStopKind?: BumpStopKind;
   /** Damper force curve (linear, two-stage, or dyno curves). */
   damperMode: DamperMode;
   /** Dyno curves and clicker (damperMode 'curve'). */
@@ -1448,7 +1456,7 @@ export const isHeld = (d: Pick<HeldDimension, 'role'>) => !d.role;
 
 /** The working (active corner) fields as a CornerDesign. */
 export const workingDesign = (s: CornerDesign): CornerDesign => ({
-  geom: s.geom, spring: s.spring, damper: s.damper, bumpStop: s.bumpStop, damperMode: s.damperMode, ...(s.damperCurve ? { damperCurve: s.damperCurve } : {}), tireModel: s.tireModel,
+  geom: s.geom, spring: s.spring, damper: s.damper, bumpStop: s.bumpStop, ...(s.bumpStopKind && s.bumpStopKind !== 'elastic' ? { bumpStopKind: s.bumpStopKind } : {}), damperMode: s.damperMode, ...(s.damperCurve ? { damperCurve: s.damperCurve } : {}), tireModel: s.tireModel,
   tire: s.tire, volumeChange: s.volumeChange, tireSizeText: s.tireSizeText,
 });
 
@@ -1517,7 +1525,7 @@ export function oneDiffPerAxle(settings: Record<CornerId, CornerSettings>): Reco
 }
 
 export const pickDesign = (s: DesignState): DesignState => ({
-  presetId: s.presetId, geom: s.geom, spring: s.spring, damper: s.damper, bumpStop: s.bumpStop, damperMode: s.damperMode, ...(s.damperCurve ? { damperCurve: s.damperCurve } : {}), steer: s.steer, steerSaved: s.steerSaved,
+  presetId: s.presetId, geom: s.geom, spring: s.spring, damper: s.damper, bumpStop: s.bumpStop, ...(s.bumpStopKind && s.bumpStopKind !== 'elastic' ? { bumpStopKind: s.bumpStopKind } : {}), damperMode: s.damperMode, ...(s.damperCurve ? { damperCurve: s.damperCurve } : {}), steer: s.steer, steerSaved: s.steerSaved,
   tireModel: s.tireModel, tire: s.tire, volumeChange: s.volumeChange, tireSizeText: s.tireSizeText,
   droop: s.droop, bump: s.bump, driver: s.driver,
   corners: s.corners, links: s.links, settings: s.settings, activeCorner: s.activeCorner,
@@ -1570,7 +1578,7 @@ export function defaultDesign(presetId = 'C'): DesignState {
       freeLength: field(SAMPLE_SPRING.freeLength),
     },
     damper: {
-      maxLength: field(430), minLength: field(330), bumpStopLength: field(345), bumpStopRate: field(400, 'rate'),
+      maxLength: field(430), minLength: field(330), bumpStopLength: field(345), bumpStopRate: field(400, 'rate'), bumpStopDamping: field(5000, 'damping'),
       bumpDamping: field(1500, 'damping'), reboundDamping: field(2500, 'damping'),
       // Generic two-stage (digressive) curve: half the rate past a 0.1 m/s knee.
       bumpDampingHigh: field(750, 'damping'), reboundDampingHigh: field(1250, 'damping'), bumpKnee: field(0.1, 'ratio'), reboundKnee: field(0.1, 'ratio'),
@@ -1773,7 +1781,7 @@ export const useApp = create<AppState>((set, get) => ({
     const corners = mergedCorners(s);
     const root = rootOf(id, s.links);
     set({
-      corners, activeCorner: id, ...corners[root], damperCurve: corners[root].damperCurve,
+      corners, activeCorner: id, ...corners[root], damperCurve: corners[root].damperCurve, bumpStopKind: corners[root].bumpStopKind,
       selection: null, measure: [], rack: s.settings[id].steered ? s.rack : 0,
     });
   },
@@ -1813,7 +1821,7 @@ export const useApp = create<AppState>((set, get) => ({
         for (const d of s.dimensions) if (d.root === oldRoot) dimensions.push({ ...d, id: newDimId(), root: id });
       }
     }
-    set({ links, corners, locks, wizardLocks, optimizer, dimensions, ...corners[rootOf(s.activeCorner, links)] });
+    set({ links, corners, locks, wizardLocks, optimizer, dimensions, ...corners[rootOf(s.activeCorner, links)], bumpStopKind: corners[rootOf(s.activeCorner, links)].bumpStopKind });
   },
   setDesignPoints: (root, updates) => {
     if (!updates.length) return;
@@ -2079,7 +2087,7 @@ export const useApp = create<AppState>((set, get) => ({
     set({ vehicle: { ...v, [key]: parseField(text, VEHICLE_META[key].quantity, v[key]) } });
   },
   applyDesign: (design, fileName, savedModel, savedTests = null, base) => set({
-    ...design, ...design.corners[rootOf(design.activeCorner, design.links)], fileName, savedSnapshot: savedModel, savedTests, tireSizeError: null,
+    ...design, ...design.corners[rootOf(design.activeCorner, design.links)], bumpStopKind: design.corners[rootOf(design.activeCorner, design.links)].bumpStopKind, fileName, savedSnapshot: savedModel, savedTests, tireSizeError: null,
     // A kept base takes the opened design's tests (it's compared as a car; the tests are the work's).
     opened: base === 'keep' ? (get().opened ? { ...get().opened!, design: { ...get().opened!.design, tests: design.tests } } : { design, name: fileName, at: new Date().toISOString() })
       : base ? { design: base.design, name: fileName, at: base.at } : { design, name: fileName, at: new Date().toISOString() },

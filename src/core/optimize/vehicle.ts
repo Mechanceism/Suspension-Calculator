@@ -17,7 +17,7 @@ import type { TrailerSpec } from '../vehicle/towing';
 import { insideMargin } from '../vehicle/rollover';
 import { dropEnergy, type DropEnergy } from '../vehicle/dropEnergy';
 import { characteristics, deg, type Characteristics } from '../suspension/characteristics';
-import { fitFreeLength } from '../suspension/spring';
+import { fitFreeLength, type BumpStopKind } from '../suspension/spring';
 import type { TireProfile } from '../tire/geometry';
 import type { TireForceModel } from '../tire/model';
 import { patchGrip, DEFAULT_GRIP, type GripModel, type PatchGrip } from '../tire/grip';
@@ -125,13 +125,20 @@ export interface RideSpec {
   relaxation?: number;
 }
 
+/** A design's bump stop as the spring's fields. */
+const bumpStopSpec = (b: NonNullable<VehicleDesignIn['bumpStop']>) => ({
+  bumpStopLength: b.length, bumpStopRate: b.rate,
+  ...(b.kind && b.kind !== 'elastic' ? { bumpStopKind: b.kind, ...(b.kind === 'hydraulic' ? { bumpStopDamping: b.damping ?? 0 } : {}) } : {}),
+});
+
 export interface VehicleDesignIn {
   geometry: DoubleWishboneGeometry;
   profile: TireProfile;
   model: TireForceModel;
   springRate: number;
   freeLength: number;
-  bumpStop?: { length: number; rate: number };
+  /** (Round 18, S7: kind and a hydraulic one's damping, N·s/m: see SpringSpec.) */
+  bumpStop?: { length: number; rate: number; kind?: BumpStopKind; damping?: number };
   unsprungMass: number;
   /** Damper at the damper (ride model). */
   damping?: DamperSpec;
@@ -504,7 +511,7 @@ export function assembleVehicle(p: VehicleProblem, geometries: Partial<Record<Co
         id, table: new AxleCornerTable(ax.table, side), axle: { table: ax.table, side }, unsprungMass: d.unsprungMass,
         tire: { profile: d.profile, model: d.model, ...gripOf(id) },
         brake: p.settings[id].brake, drive: p.settings[id].drive, abs: p.settings[id].abs ?? true,
-        spring: { rate: d.springRate, freeLength, ...(d.bumpStop ? { bumpStopLength: d.bumpStop.length, bumpStopRate: d.bumpStop.rate } : {}) },
+        spring: { rate: d.springRate, freeLength, ...(d.bumpStop ? bumpStopSpec(d.bumpStop) : {}) },
         ...(d.damping ? { damper: d.damping } : {}),
       });
       continue;
@@ -521,7 +528,7 @@ export function assembleVehicle(p: VehicleProblem, geometries: Partial<Record<Co
     corners.push({
       id, table, unsprungMass: d.unsprungMass, ...(d.geometry.kind === 'rigid' ? { rigid: true } : {}), tire: { profile: d.profile, model: d.model, ...gripOf(id) },
       brake: p.settings[id].brake, drive: p.settings[id].drive, abs: p.settings[id].abs ?? true,
-      spring: { rate: d.springRate, freeLength, ...(d.bumpStop ? { bumpStopLength: d.bumpStop.length, bumpStopRate: d.bumpStop.rate } : {}) },
+      spring: { rate: d.springRate, freeLength, ...(d.bumpStop ? bumpStopSpec(d.bumpStop) : {}) },
       ...(d.damping ? { damper: d.damping } : {}),
     });
   }

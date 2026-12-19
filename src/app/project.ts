@@ -44,6 +44,7 @@ import { designFrameRail } from './frame';
 import { rockerFromCoilover } from '../core/suspension/coilover';
 import { SUSPENSION_KINDS, SUSPENSION_LABELS, isOneAxle, type SuspensionKind } from '../core/suspension/doubleWishbone';
 import type { CustomLinkage, CustomJoint } from '../core/suspension/customLinkage';
+import type { BumpStopKind } from '../core/suspension/spring';
 import { parseValue, type Quantity } from '../core/units/units';
 import { CORNER_IDS, isFront, type CornerId } from '../core/vehicle/vehicle';
 import { DIM_MEASURES } from '../core/suspension/dimensions';
@@ -70,7 +71,7 @@ import { VEHICLE_GOAL_KINDS } from '../core/optimize/vehicle';
 import { LIST_KINDS, newRow, listKindOfCorner, isScoped, type GoalRow, type ListKind } from './goalList';
 
 export const FILE_FORMAT = 'suspension-calculator-project';
-export const FORMAT_VERSION = 70;
+export const FORMAT_VERSION = 71;
 export const APP_VERSION: string = pkg.version;
 
 type FieldJson = { text: string; value: number };
@@ -94,7 +95,7 @@ export interface CornerJson {
   /** Custom linkage (format 27; mm). */
   custom?: unknown;
   spring: Record<string, FieldJson>;
-  damper: { fields: Record<string, FieldJson>; bumpStop: boolean; mode?: 'linear' | 'twoStage' | 'curve'; curve?: DamperCurveText };
+  damper: { fields: Record<string, FieldJson>; bumpStop: boolean; bumpStopKind?: BumpStopKind; mode?: 'linear' | 'twoStage' | 'curve'; curve?: DamperCurveText };
   tire: { model: DesignState['tireModel']; volumeChange: boolean; sizeText: string; fields: Record<string, FieldJson> };
 }
 
@@ -220,7 +221,7 @@ function cornerToJson(id: CornerId, c: CornerDesign): CornerJson {
     ...(c.geom.bushing ? { bushing: { radial: fj(c.geom.bushing.radial), axial: fj(c.geom.bushing.axial) } } : {}),
     ...(c.geom.custom ? { custom: JSON.parse(JSON.stringify(c.geom.custom)) as unknown } : {}),
     spring: mapFields(SPRING_KEYS, c.spring),
-    damper: { fields: mapFields(DAMPER_KEYS, c.damper), bumpStop: c.bumpStop, mode: c.damperMode, ...(c.damperCurve ? { curve: c.damperCurve } : {}) },
+    damper: { fields: mapFields(DAMPER_KEYS, c.damper), bumpStop: c.bumpStop, ...(c.bumpStopKind && c.bumpStopKind !== 'elastic' ? { bumpStopKind: c.bumpStopKind } : {}), mode: c.damperMode, ...(c.damperCurve ? { curve: c.damperCurve } : {}) },
     tire: { model: c.tireModel, volumeChange: c.volumeChange, sizeText: c.tireSizeText, fields: mapFields(TIRE_KEYS, c.tire) },
   };
 }
@@ -536,6 +537,9 @@ const MIGRATIONS: Record<number, (f: Json) => Json> = {
   // 69 → 70: the driving search's characteristic learning (round 18, S4; `vehicleOptimizer.heldLearning`) and its
   // *Characteristics* search moves (S3). Older files have neither: a fresh learning.
   69: (f) => ({ ...f, formatVersion: 70 }),
+  // 70 → 71: bump stop kinds (round 18, S7: elastic, rubber, hydraulic, with a hydraulic one's damping). Older files' stops
+  // were elastic (their damping takes the default quietly).
+  70: (f) => ({ ...f, formatVersion: 71 }),
   39: (f) => ({ ...f, formatVersion: 40, ...(isObj(f.vehicle) && isObj(f.vehicle.fields) ? { vehicle: { ...f.vehicle, fields: { ...f.vehicle.fields, rollingResistance: { text: '0', value: 0 } } } } : {}) }),
   // 34 → 35: aero side force, roll sensitivity and balance shift off.
   34: (f) => ({ ...f, formatVersion: 35, ...(isObj(f.aero) && isObj(f.aero.fields) ? { aero: { ...f.aero, fields: { ...f.aero.fields, CsA: { text: '0', value: 0 }, sideCp: { text: '900', value: 900 }, rollSensF: { text: '0', value: 0 }, rollSensR: { text: '0', value: 0 }, yawBalance: { text: '0', value: 0 } } } } : {}) }),
@@ -1027,10 +1031,11 @@ function readCorner(raw: unknown, id: CornerId, def: CornerDesign, warnings: str
       // Format 11 added the two-stage damper inputs: older files take the defaults quietly.
       const dw: string[] = [];
       const r = readRecord(damperRaw.fields, DAMPER_KEYS, (k) => DAMPER_META[k].quantity, def.damper, `${id}.damper`, dw);
-      if (original >= 8) w.push(...dw.filter((x) => original >= 11 || !DAMPER_TWO_STAGE_KEYS.some((k) => x.startsWith(`${id}.damper.${k}`))));
+      if (original >= 8) w.push(...dw.filter((x) => (original >= 11 || !DAMPER_TWO_STAGE_KEYS.some((k) => x.startsWith(`${id}.damper.${k}`))) && (original >= 71 || !x.startsWith(`${id}.damper.bumpStopDamping`))));
       return r;
     })(),
     bumpStop: typeof damperRaw.bumpStop === 'boolean' ? damperRaw.bumpStop : def.bumpStop,
+    ...(damperRaw.bumpStopKind === 'rubber' || damperRaw.bumpStopKind === 'hydraulic' ? { bumpStopKind: damperRaw.bumpStopKind } : {}),
     damperMode: damperRaw.mode === 'twoStage' || damperRaw.mode === 'curve' ? damperRaw.mode : 'linear',
     // Format 36: dyno curves and a clicker (older files: none, quietly).
     ...(isObj(damperRaw.curve) ? { damperCurve: {

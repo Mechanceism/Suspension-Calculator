@@ -31,7 +31,18 @@ export interface StyleValues {
   handbrake: number; leftFoot: number; lineLock: number;
   /** Round 17, R12c: the drift angle the driver holds through a turn (deg, the car's sideslip; drift). */
   driftAngle: number;
+  /** Round 18, S9: how the driver starts each drift (absent: the handbrake). */
+  driftEntry?: DriftEntry;
 }
+
+/**
+ * Round 18, S9: the ways into a drift: the handbrake (the rears locked a moment), a flick (steered away, then into the
+ * turn, off the throttle: the body's swing unloads the rear), a clutch kick (the drive's jolt spins the rears) or
+ * powering over (the throttle past the rears' grip in the turn).
+ */
+export type DriftEntry = 'handbrake' | 'flick' | 'clutch' | 'power';
+export const DRIFT_ENTRIES: DriftEntry[] = ['handbrake', 'flick', 'clutch', 'power'];
+export const DRIFT_ENTRY_LABEL: Record<DriftEntry, string> = { handbrake: 'Handbrake', flick: 'Flick', clutch: 'Clutch kick', power: 'Power over' };
 
 /**
  * Round 17, R10b: a part broken for a failure test, where the model can show it: the corner's damper (no damping), spring

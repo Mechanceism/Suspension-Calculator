@@ -7,7 +7,7 @@
 import { assembleVehicle, solveCase, type VehicleProblem, type AssembledVehicle } from '../optimize/vehicle';
 import type { DoubleWishboneGeometry } from '../suspension/doubleWishbone';
 import { CORNER_IDS, type CornerId, type ChassisPose, type CornerStatus, type GripSummary, type VehicleResult } from '../vehicle/vehicle';
-import { segmentStates, segmentLatG, roadEffective, topSpeed, G, type RoadState, type SegmentSpec, type CarDims, gradeAlong, vertCurvature } from './segments';
+import { segmentStates, segmentLatG, roadEffective, topSpeed, G, DEFAULT_STYLE_VALUES, type RoadState, type SegmentSpec, type CarDims, gradeAlong, vertCurvature } from './segments';
 import { planAt, planDuration, planSpeeds, SHAPE_LABEL, LAUNCH_SPEED, type PlanCar, type PlanShape, type SegmentPlan } from './plan';
 import { wheelHeights } from './road';
 import { frameClearance, groundPlane, railPlace } from '../vehicle/frame';
@@ -24,6 +24,7 @@ import { aeroForces } from '../vehicle/aero';
 import { wheelDrive, rpmTopSpeed } from '../vehicle/powertrain';
 import { powerUse, type PowerUse } from './powerUse';
 import { WheelSpin, wheelGroundSpeeds } from './wheelSpin';
+import { driftCarOf, driftPlan, driftText, canDrift, type DriftPlan } from './driftSteady';
 import { plannedLine, lineAt, LINE_MARGIN_SHARE, type PlannedLine, type LineOptions } from './line';
 
 export interface StateResult {
@@ -63,6 +64,8 @@ export interface SegmentResult {
   rideFail?: boolean;
   /** Round 5: driving and braking at once, by the driving style (the handbrake, left-foot braking, the line-lock). */
   technique?: string;
+  /** Round 18, S9: a drift turn's steady drift worked out ahead, in words (or why this car can't hold it). */
+  drift?: string;
   /** Round 18, S8: each tire's temperatures (tread, inflation air, °C) and pressure (kPa gauge) at the end of the segment (over time). */
   tireTemp?: TireTemps;
   /** Planned speeds: what it was planned at, how (the way of taking it and the grip target), and its time (s): as
@@ -216,7 +219,24 @@ export interface TestRun {
 }
 
 /** Segment physics plus the checks that decide its pass / fail. */
-export type TestSegmentSpec = SegmentSpec & { checks?: CheckProfile; weight?: number };
+export type TestSegmentSpec = SegmentSpec & {
+  checks?: CheckProfile; weight?: number;
+  /** Round 18, S9: a drift turn's steady drift, worked out ahead (the planner's speed there, the driver's countersteer and push). */
+  drift?: DriftPlan;
+};
+
+/**
+ * Round 18, S9: each drift turn's steady drift at the angle asked (driftSteady.ts), on the planner's car with the world
+ * model's tires; the segments returned carry it. Segments in no drift turn are left as they are.
+ */
+function withDriftPlans(p: VehicleProblem, asm: AssembledVehicle, segments: TestSegmentSpec[]): TestSegmentSpec[] {
+  const turns = segments.map((sg) => sg.style === 'drift' && sg.path !== 'straight' && sg.radius > 0 && !(sg.latG !== null && sg.latG !== undefined && Number.isFinite(sg.latG)));
+  if (!turns.some(Boolean)) return segments;
+  const car = planCarOf(p, asm, 0.95, []);
+  if (!car) return segments;
+  const dc = driftCarOf(p, asm, car);
+  return segments.map((sg, i) => (turns[i] ? { ...sg, drift: driftPlan(dc, sg.radius, ((sg.styleValues ?? DEFAULT_STYLE_VALUES).driftAngle * Math.PI) / 180) } : sg));
+}
 
 /** Front − rear mean slip angle (rad, + = understeer) of a solved state; 0 without grip data. */
 export function slipDifference(r: VehicleResult | null | undefined): number {
@@ -316,7 +336,7 @@ function speedLimitOf(p: VehicleProblem, asm: AssembledVehicle, seg: TestSegment
  * peak force over its load, at rest on the level), cornering from turns of the test's radii at the push the
  * driver plans to (`target`).
  */
-function planCarOf(p: VehicleProblem, asm: AssembledVehicle, target = 0.95, radii: number[] = []): PlanCar | null {
+export function planCarOf(p: VehicleProblem, asm: AssembledVehicle, target = 0.95, radii: number[] = []): PlanCar | null {
   const st: RoadState = { name: 'rest', segment: 0, speed: 10, ay: 0, ax: 0, lateralG: 0, brakingG: 0, accelG: 0, gravityScale: 1, groundOffset: {}, grade: 0, bank: 0 };
   const r = evalState(p, asm, st, PROFILES.default.checks);
   if (!r.grip || !r.corners) return null;
@@ -484,6 +504,7 @@ function runOnce(
 ): TestRun {
   const asm = assembleVehicle(p, geometries);
   if (!asm) return { severity: 'fail', passed: false, states: [], segments: [], error: 'The suspension geometry cannot be assembled.' };
+  segments = withDriftPlans(p, asm, segments);
   const states: StateResult[] = [];
   const segs: SegmentResult[] = [];
   let guess: ChassisPose | undefined;
@@ -653,7 +674,9 @@ function runOnce(
       const planned = () => (lineNow(), planSpeeds(base, car, base.map((_, i) => tryOf(i).target), base.map((_, i) => tryOf(i).shape),
         { ...(opts.plan?.gripOnly ? { gripOnly: { capped: tries.map((t) => !!t?.capped) } } : {}), wheelsDown, crestKeep: crestKeepOf(),
           from: tries.map((t) => t?.from ?? 0), base: gripTarget, ...(lineOf ? { line: lineOf } : {}),
-          ...(tries.some((t) => t?.corner !== undefined && t.corner < 1) ? { corner: tries.map((t) => t?.corner ?? 1) } : {}) }));
+          ...(tries.some((t) => t?.corner !== undefined && t.corner < 1) ? { corner: tries.map((t) => t?.corner ?? 1) } : {}),
+          // (S9: a drift turn at its drift's speed.)
+          ...(base.some((sg) => canDrift(sg.drift)) ? { drift: base.map((sg) => (canDrift(sg.drift) ? sg.drift.v ** 2 / sg.radius : null)) } : {}) }));
       // O5: the line's variants planned as the ladder starts, the quickest by planned time kept (planning is cheap,
       // driving isn't); a run that starts from an earlier run's choices takes its variant.
       if (lineBase) {
@@ -1125,6 +1148,8 @@ function runOnce(
       // The sample needing the most steering.
       steer: rs.reduce<SteerNeed | null>((a, x) => (x.steer && (!a || Math.abs(x.steer.wheelAngle) > Math.abs(a.wheelAngle)) ? x.steer : a), null),
       ...(brakeTemp ? { brakeTemp } : {}),
+      // (S9: a drift turn's steady drift, in words.)
+      ...(seg.drift ? { drift: driftText(seg.drift) } : {}),
     };
     if (!opts.plan && !res.passed && (opts.onFail === 'lift' || opts.speedLimits)) {
       res.speedLimit = speedLimitOf(p, asm, seg, i, checks);

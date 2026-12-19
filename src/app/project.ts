@@ -54,7 +54,7 @@ import { CHECK_IDS, CHECK_META, laneShare, type CheckProfile } from '../core/tes
 import { COURSE_KIND_IDS, type CourseKind } from '../core/tests/track';
 import type { TirModel } from '../core/tire/tir';
 import { parseAero, type AeroModel } from '../core/vehicle/aero';
-import { DEFAULT_STYLE_VALUES, type BrokenKind } from '../core/tests/segments';
+import { DEFAULT_STYLE_VALUES, DRIFT_ENTRIES, type BrokenKind, type DriftEntry } from '../core/tests/segments';
 import {
   defaultDesign, mergedCorners, layoutOf, rootOf, POINT_KEYS, POINT_NAMES, SCALAR_KEYS, SCALAR_META, SPRING_KEYS, SPRING_META,
   DAMPER_KEYS, DAMPER_META, STEER_KEYS, STEER_META, MECH_STEER_KEYS, TIRE_KEYS, TIRE_META, VEHICLE_KEYS, VEHICLE_META,
@@ -72,7 +72,7 @@ import { VEHICLE_GOAL_KINDS } from '../core/optimize/vehicle';
 import { LIST_KINDS, newRow, listKindOfCorner, isScoped, type GoalRow, type ListKind } from './goalList';
 
 export const FILE_FORMAT = 'suspension-calculator-project';
-export const FORMAT_VERSION = 72;
+export const FORMAT_VERSION = 73;
 export const APP_VERSION: string = pkg.version;
 
 type FieldJson = { text: string; value: number };
@@ -547,6 +547,8 @@ const MIGRATIONS: Record<number, (f: Json) => Json> = {
   // 71 → 72: tire temperature (round 18, S8): each axle's tires' grip against temperature (older files: none, the grip as
   // given) and a test's air and track temperatures (older files: none, the tires' operating temperature).
   71: (f) => ({ ...f, formatVersion: 72 }),
+  // 72 → 73: the way into a drift (round 18, S9; a test's `styleValues.driftEntry`). Older files: the handbrake.
+  72: (f) => ({ ...f, formatVersion: 73 }),
   39: (f) => ({ ...f, formatVersion: 40, ...(isObj(f.vehicle) && isObj(f.vehicle.fields) ? { vehicle: { ...f.vehicle, fields: { ...f.vehicle.fields, rollingResistance: { text: '0', value: 0 } } } } : {}) }),
   // 34 → 35: aero side force, roll sensitivity and balance shift off.
   34: (f) => ({ ...f, formatVersion: 35, ...(isObj(f.aero) && isObj(f.aero.fields) ? { aero: { ...f.aero, fields: { ...f.aero.fields, CsA: { text: '0', value: 0 }, sideCp: { text: '900', value: 900 }, rollSensF: { text: '0', value: 0 }, rollSensR: { text: '0', value: 0 }, yawBalance: { text: '0', value: 0 } } } } : {}) }),
@@ -667,6 +669,8 @@ function readTests(raw: unknown, warnings: string[]): TestDesign[] {
         handbrake: nonNeg(t.styleValues.handbrake, DEFAULT_STYLE_VALUES.handbrake), leftFoot: nonNeg(t.styleValues.leftFoot, DEFAULT_STYLE_VALUES.leftFoot), lineLock: nonNeg(t.styleValues.lineLock, DEFAULT_STYLE_VALUES.lineLock),
         // (Round 17, R12c: the drift angle held, 0–80°; files from before take the default.)
         driftAngle: Math.min(80, nonNeg(t.styleValues.driftAngle, DEFAULT_STYLE_VALUES.driftAngle)),
+        // (Round 18, S9: the way into the drift; absent or unknown: the handbrake.)
+        ...((DRIFT_ENTRIES as readonly unknown[]).includes(t.styleValues.driftEntry) && t.styleValues.driftEntry !== 'handbrake' ? { driftEntry: t.styleValues.driftEntry as DriftEntry } : {}),
       } } : {}),
       // Round 18, S8: the air and track temperatures (°C; each that reads).
       ...(isObj(t.weather) ? (() => {

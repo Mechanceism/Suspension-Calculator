@@ -28,7 +28,7 @@ import { useProfiles } from '../settings';
 import { switchWorkspace } from '../viewport/SafeHtml';
 import { carryPoseOver } from '../workspacePose';
 import { ValueInput } from './ValueInput';
-import { DEFAULT_STYLE_VALUES, type StyleValues, type BrokenKind } from '../../core/tests/segments';
+import { DEFAULT_STYLE_VALUES, DRIFT_ENTRIES, DRIFT_ENTRY_LABEL, type StyleValues, type BrokenKind, type DriftEntry } from '../../core/tests/segments';
 import { RoadEditor } from './RoadEditor';
 import { PlaybackBar, SegmentMap, liveFramesFor, endLive, usePlayback, seekToState } from './Playback';
 import { ScoreGraph } from './ScoreGraph';
@@ -1167,6 +1167,7 @@ export function TestResults() {
             {s.findings.some((f) => f.check === 'steerLimit' && f.severity === 'fail') && <div className="small-text warn-text">Slowing down doesn't help: enlarge the radius, or allow more rack travel / a longer-reach steering arm (Corner view → Steering rack).</div>}
             {s.lineTried ? <div className="small-text" title="After a lower push and slowing down before it didn't cure it">A line nearer the road's middle was tried here too ({s.lineTried === 1 ? 'one' : s.lineTried} step{s.lineTried === 1 ? '' : 's'}, up to {fmt((1 - (LINE_SHARES[s.lineTried] ?? 1)) * 100, 0)} % of the room): it didn't cure it either, so it's driven on the test's line.</div> : null}
             {s.rideFail && <div className="small-text warn-text">Passes as steady states but fails over time (bumps at speed, transients): softer / firmer damping, more travel or a lower speed can help. Play it back to watch.</div>}
+            {s.drift && <div className="small-text drift-plan" title="The turn's steady drift worked out ahead at the drift angle asked: the speed it holds at, the countersteer and the rears' push (the planner takes the turn at that speed; the driver begins the countersteer with the entry and holds around it), or why this car can't hold it there.">Drift: {s.drift}.</div>}
             {s.technique && <div className="small-text" title="Driving and braking at once, by the test's driving style">Driver: {s.technique}.</div>}
             {s.drivenScale !== undefined && (
               <div className="small-text">Driver lifts: driven at {fmt(s.drivenScale * 100, 0)}% of its speed (≈ {disp.format(vmax * s.drivenScale, 'm/s', 0)}) and judged there.</div>
@@ -1710,7 +1711,11 @@ function StyleValuesRow({ test }: { test: TestDesign }) {
   const used = new Set(test.segments.map((s) => styleOf(test, s)).filter(Boolean));
   if (!used.size) return null;
   const v = test.styleValues ?? DEFAULT_STYLE_VALUES;
-  const set = (key: keyof StyleValues, text: string, scale = 1) => {
+  const setEntry = (e: DriftEntry) => updateTest(test.id, (t) => {
+    const { driftEntry: _e, ...rest } = t.styleValues ?? DEFAULT_STYLE_VALUES; void _e;
+    return { ...t, styleValues: { ...rest, ...(e !== 'handbrake' ? { driftEntry: e } : {}) } };
+  });
+  const set = (key: Exclude<keyof StyleValues, 'driftEntry'>, text: string, scale = 1) => {
     const n = Number(text.replace(',', '.'));
     if (!(n >= 0) || !Number.isFinite(n)) return;
     updateTest(test.id, (t) => ({ ...t, styleValues: { ...(t.styleValues ?? DEFAULT_STYLE_VALUES), [key]: n / scale } }));
@@ -1720,7 +1725,8 @@ function StyleValuesRow({ test }: { test: TestDesign }) {
     <tr title="The driving styles' values: how long the handbrake is pulled into each turn and the drift angle the driver holds through it (Drift), how much throttle is kept on while left-foot braking, as a share of the braking (Rally), how long the line-lock holds the front brakes for the burnout (Drag).">
       <td>Style values</td>
       <td className="style-values">
-        {used.has('drift') && <span className="nowrap">handbrake <ValueInput field={fld(v.handbrake)} unit="s" width={44} onCommit={(t) => set('handbrake', t)} /> s </span>}
+        {used.has('drift') && <span className="nowrap" title="How the driver starts each drift: the handbrake (the rears locked a moment), a flick (steered away, then into the turn, off the throttle), a clutch kick (a jolt of drive spins the rears) or powering over (the throttle past the rears' grip). Where the turn's steady drift can be held, the countersteer is begun with it.">into it <select className="drift-entry" value={v.driftEntry ?? 'handbrake'} onChange={(e) => setEntry(e.target.value as DriftEntry)}>{DRIFT_ENTRIES.map((k) => <option key={k} value={k}>{DRIFT_ENTRY_LABEL[k]}</option>)}</select> </span>}
+        {used.has('drift') && (v.driftEntry ?? 'handbrake') === 'handbrake' && <span className="nowrap">handbrake <ValueInput field={fld(v.handbrake)} unit="s" width={44} onCommit={(t) => set('handbrake', t)} /> s </span>}
         {used.has('drift') && ' '}{used.has('drift') && <span className="nowrap" title="The drift angle the driver holds through each turn (the car's sideslip): countersteering, with the throttle setting the angle. A car without driven rears can't hold one.">drift angle <ValueInput field={fld(v.driftAngle ?? DEFAULT_STYLE_VALUES.driftAngle)} unit="°" width={44} onCommit={(t) => set('driftAngle', t)} /> ° </span>}
         {used.has('rally') && <span className="nowrap">left-foot throttle <ValueInput field={fld(v.leftFoot * 100)} unit="%" width={44} onCommit={(t) => set('leftFoot', t, 100)} /> % of the braking </span>}
         {used.has('drag') && <span className="nowrap">line-lock <ValueInput field={fld(v.lineLock)} unit="s" width={44} onCommit={(t) => set('lineLock', t)} /> s </span>}

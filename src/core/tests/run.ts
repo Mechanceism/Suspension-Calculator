@@ -18,6 +18,7 @@ import type { TrailerSize } from './world';
 import { classifyState, fadeFindings, pedalFindings, worstSeverity, slowsFor, PROFILES, CHECK_META, type CheckProfile, type CheckId, type Finding, type Severity } from './checks';
 import { brakeStep, padFactors, type AxleTemps } from '../vehicle/brakeThermal';
 import { gripAtTemperature, type TireTemps } from '../tire/thermal';
+import { surfaceMap, centerOn } from './surface';
 
 import { pedalTravel } from '../vehicle/brakes';
 import { shimmyKicks } from '../optimize/shimmyOf';
@@ -497,7 +498,7 @@ export function runTest(
 const variantPlanned = new WeakMap<TestRun, number>();
 /** Round 13, O7: the drives the driven-time pass may spend per test, the time a segment must lose to be tried (s), and the gain a change must make (s). */
 const O7_DRIVES = 12, O7_LOST = 0.1, O7_GAIN = 0.02;
-/** Round 18, S12: the drives again with what the driver felt (the tires' grip at their temperature). */
+/** Round 18, S12, S13: the drives again with what the driver felt (the tires' grip at their temperature, the wind). */
 const LEARN_DRIVES = 2;
 /** O5: driven over this share of its planned time, a picked variant is checked against the least curvature driven. */
 const VARIANT_SLACK = 1.04;
@@ -674,7 +675,7 @@ function runOnce(
       };
       // Round 18, S12: the grip the driver feels at the tires' temperature, per segment (the lesser axle's share of its grip,
       // to 2 %): on the first drive soaked at the air's, then as the last drive began each segment (over time only: the
-      // steady states have no temperatures).
+      // steady states have no temperatures). S13: the wind along the course, once a drive has felt it (aero on).
       const opTemp = (() => { const m = asm.corners[0]?.tire.model; return m?.kind === 'gas' ? m.conditions.operatingTemperature : 20; })();
       const soak = base[0]?.weather?.air ?? opTemp;
       const feelAt = (t: TireTemps | undefined) => {
@@ -683,12 +684,15 @@ function runOnce(
         return Math.round(Math.min(ax(['FL', 'FR'], 'front'), ax(['RL', 'RR'], 'rear')) * 50) / 50;
       };
       let feel = base.map(() => feelAt(undefined));
-      let learned = 0;
-      /** S12: what a drive felt — true when that changes what the driver plans with. */
+      const wind = p.aero?.wind;
+      const courseMap = opts.ride && wind && Math.hypot(wind[0], wind[1]) > 1e-6 ? surfaceMap(base) : null;
+      const headwind = courseMap && wind ? (i: number, s: number) => { const c = centerOn(courseMap, i, s); return -(wind[0] * Math.cos(c.heading) + wind[1] * Math.sin(c.heading)); } : null;
+      let windKnown = false, learned = 0;
+      /** S12, S13: what a drive felt — true when that changes what the driver plans with. */
       const learn = (r: RideRun): boolean => {
         const next = base.map((_, i) => feelAt(r.tireStart?.[i] ?? (i > 0 ? r.tireTemps?.[i - 1] : undefined)));
-        const changed = next.some((f, i) => f !== feel[i]);
-        feel = next;
+        const changed = next.some((f, i) => f !== feel[i]) || (!!headwind && !windKnown);
+        feel = next; windKnown = true;
         return changed;
       };
       // Round 13, O2b: where each segment's ladder started (a segment the one before it is slowed for starts over from here).
@@ -699,7 +703,7 @@ function runOnce(
           ...(tries.some((t) => t?.corner !== undefined && t.corner < 1) ? { corner: tries.map((t) => t?.corner ?? 1) } : {}),
           // (S9: a drift turn at its drift's speed.)
           ...(base.some((sg) => driftAim(sg.drift)) ? { drift: base.map((sg) => { const a = driftAim(sg.drift); return a ? a.v ** 2 / sg.radius : null; }) } : {}),
-          ...(feel.some((f) => f < 1) ? { gripFeel: feel } : {}) }));
+          ...(feel.some((f) => f < 1) ? { gripFeel: feel } : {}), ...(windKnown && headwind ? { headwind } : {}) }));
       // O5: the line's variants planned as the ladder starts, the quickest by planned time kept (planning is cheap,
       // driving isn't); a run that starts from an earlier run's choices takes its variant.
       if (lineBase) {
@@ -1072,8 +1076,8 @@ function runOnce(
             // (A run that went off course or spun isn't driven on: the test didn't finish.)
             if (run.ended) break;
             if (valid >= n) {
-              // Round 18, S12: driven to the end — again with what the driver felt (the tires' grip at their
-              // temperature), from the first segment that plans differently, at most LEARN_DRIVES times.
+              // Round 18, S12, S13: driven to the end — again with what the driver felt (the tires' grip at their
+              // temperature, the wind), from the first segment that plans differently, at most LEARN_DRIVES times.
               if (learned >= LEARN_DRIVES || !learn(run)) break;
               learned++;
               const before = segments;

@@ -26,7 +26,15 @@ export interface SpringSpec {
   readonly bumpStopLength?: number;
   /** Bump-stop rate once engaged, N/mm. */
   readonly bumpStopRate?: number;
+  /**
+   * Round 18, S7: what the bump stop is (the world model's runs): elastic (all its energy back; the default), rubber /
+   * urethane (hysteresis: about half back), hydraulic (a damper over its travel; its rate the gas spring that returns it).
+   */
+  readonly bumpStopKind?: BumpStopKind;
+  /** A hydraulic bump stop's damping, N·s/m (along the damper). */
+  readonly bumpStopDamping?: number;
 }
+export type BumpStopKind = 'elastic' | 'rubber' | 'hydraulic';
 
 /** Compression-only spring force plus bump stop, N (spring gives 0 when longer than free length). */
 export const springForce = (spec: SpringSpec, length: number): number =>

@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { defaultDesign, type AppState } from '../src/app/store';
 import { newRow } from '../src/app/goalList';
-import { buildVehicleProblem } from '../src/app/optimizer';
+import { buildVehicleProblem as buildVehicleProblem0 } from '../src/app/optimizer';
+import { onlyPicked } from './onlyPicked';
 import { TEST_PRESETS } from '../src/app/tests';
 import { evaluateVehicle, vehicleObjective } from '../src/core/optimize/vehicle';
+// Round 18, S1: written when only the picked coordinates were free.
+const buildVehicleProblem = (s: Parameters<typeof buildVehicleProblem0>[0], o?: Parameters<typeof buildVehicleProblem0>[1]) => buildVehicleProblem0(onlyPicked(s), o);
 
 // Round 4 (F3): the tests optimizer's *Improve* goal (Test reserve) is one residual per test state, the worst
 // states counting most — it had fallen into the generic "maximize" goals (one ratio to the start), where a 1 %

@@ -68,7 +68,10 @@ describe('over the limit: judged by what it costs', () => {
     const over = run.segments.flatMap((s) => s.findings).filter((f) => ['understeer', 'oversteer', 'wheelspin', 'lockup'].includes(f.check));
     for (const f of over) { expect(f.severity).toBe('warn'); expect(f.text).toMatch(/noted/); }
     // (Round 13, O7: a segment eased because the run was quicker so as driven notes its lower push; none other.)
-    expect(run.segments.filter((s) => !s.drivenQuicker).flatMap((s) => s.findings).some((f) => f.check === 'gripTarget')).toBe(false);
+    // (Round 18: the hairpin's exit is lowered by the ladder itself — no longer held at its set speeds first and then
+    // eased by O7 — to the same 80.7 % and 13.40 s; the others keep the full push.)
+    expect(run.segments.some((s) => s.drivenQuicker)).toBe(true);
+    expect(run.segments.slice(0, -1).filter((s) => !s.drivenQuicker).flatMap((s) => s.findings).some((f) => f.check === 'gripTarget')).toBe(false);
     expect(run.time!).toBeLessThan(capped.time! - 0.3);
   }, 240000);
 });

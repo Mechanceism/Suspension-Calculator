@@ -28,6 +28,16 @@ export type TireGrip = MFCoeffs | TirModel;
 const isTir = (m: TireGrip): m is TirModel => (m as TirModel).kind === 'tir';
 /** Nominal load of either model, N. */
 export const nominalLoad = (m: TireGrip) => (isTir(m) ? m.fnomin : m.fz0);
+/**
+ * Round 18, S6b: the tire on a road with f × the grip (a varied road's slightly different surface): its friction —
+ * the peak and the sliding force — × f, both ways, the stiffness unchanged. The simple model's μ terms (pDx1, pDx2,
+ * pDy1, pDy2: μ = pD1 + pD2·dfz) × f; a .tir's friction scaling factors LMUX, LMUY × f. f = 1: the model itself.
+ */
+export function scaleGrip(m: TireGrip, f: number): TireGrip {
+  if (f === 1 || !(f > 0)) return m;
+  if (isTir(m)) return { ...m, p: { ...m.p, LMUX: (m.p.LMUX ?? 1) * f, LMUY: (m.p.LMUY ?? 1) * f } };
+  return { ...m, pDx1: m.pDx1 * f, pDx2: m.pDx2 * f, pDy1: m.pDy1 * f, pDy2: m.pDy2 * f };
+}
 
 export interface MFCoeffs {
   /** Nominal load Fz0, N. */

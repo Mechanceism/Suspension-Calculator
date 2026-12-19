@@ -124,6 +124,22 @@ export interface PlanOptions {
    * `from`): the turn taken slower while the braking into it and the accelerating out keep the push. Absent / 1: all of it.
    */
   corner?: number[];
+  /**
+   * Round 18, S9: per segment, its steady drift's acceleration toward the turn's centre (V² / R, m/s²; null: not a
+   * drift): through its turn no faster than the drift holds there (√(that ÷ the curvature)).
+   */
+  drift?: (number | null)[];
+  /**
+   * Round 18, S12: per segment, the share of their grip the tires have at their temperature as the driver feels it (the
+   * last drive's as it began the segment; on the first, soaked at the air's): its grip targets that much lower (cold
+   * slicks taken gently, warm ones pushed). Absent / 1: all of it.
+   */
+  gripFeel?: number[];
+  /**
+   * Round 18, S13: the wind along the course felt (m/s, + against the car's motion) at a distance s along segment i: the
+   * drag on the speed through the air (v + it). Absent: still air.
+   */
+  headwind?: (segment: number, s: number) => number;
 }
 
 /** The most speed over a crest of curvature κ (1/m, < 0) that leaves the tires `keep` of their load (30 %): √((1 − keep)·g·cos γ ÷ |κ|). */
@@ -236,7 +252,7 @@ export function planSpeeds(segments: SegmentSpec[], car: PlanCar, target: number
   /** capT: the grip target of the segment whose limit `cap` is (at a boundary, the stricter side's). */
   /** t: the grip target here; zone: within its segment's stretch (`from`: its target and shape apply). */
   /** st: the line's length per metre of road from here to the next point (1 on the road's center). */
-  type P = { seg: number; s: number; cap: number; capT: number; t: number; zone: boolean; kappa: number; grade: number; bank: number; coast: boolean; st: number };
+  type P = { seg: number; s: number; cap: number; capT: number; t: number; zone: boolean; kappa: number; grade: number; bank: number; coast: boolean; st: number; hw: number };
   const pts: P[] = [];
   const crr = car.rollingResistance ?? 0;
   segments.forEach((sg, i) => {
@@ -250,7 +266,9 @@ export function planSpeeds(segments: SegmentSpec[], car: PlanCar, target: number
     };
     const latAt = (t: number) => (k0 > 1e-9 ? latAtK(t, kappaOf(sg)) : Infinity);
     const onLine = !!opts.line && !hasLatG(sg);
-    const tIn = target[i] ?? 0.95, from = Math.max(0, opts.from?.[i] ?? 0), tOut = opts.base ?? tIn;
+    // (S12: the grip felt at the tires' temperature.)
+    const feel = Math.min(1, Math.max(0.05, opts.gripFeel?.[i] ?? 1));
+    const tIn = (target[i] ?? 0.95) * feel, from = Math.max(0, opts.from?.[i] ?? 0), tOut = opts.base !== undefined ? opts.base * feel : tIn;
     const vLatIn = latAt(tIn), vLatOut = from > 0 && Math.abs(tOut - tIn) > 1e-12 ? latAt(tOut) : vLatIn;
     for (let k = 0; k <= n; k++) {
       const s = (sg.distance * k) / n;
@@ -268,7 +286,8 @@ export function planSpeeds(segments: SegmentSpec[], car: PlanCar, target: number
       // Keeping the wheels down over a transition's crest (round 5).
       const vCrest = opts.wheelsDown?.[i] ? crestSpeed(vertCurvature(sg, s), gradeAlong(sg, s), opts.crestKeep?.[i]) : Infinity;
       const cf = zone ? Math.min(1, Math.max(0.1, opts.corner?.[i] ?? 1)) : 1;
-      const p: P = { seg: i, s, cap: Math.min(vSet, vLat * cf, car.gearTop ?? Infinity, vCrest), capT: tHere, t: tHere, zone, kappa: kHere, grade: gradeAlong(sg, s), bank: sg.bank, coast: !!sg.coast, st: ln ? Math.max(0.2, ln.stretch) : 1 };
+      const ad = opts.drift?.[i], vDrift = ad && ad > 0 && Math.abs(kHere) > 1e-6 ? Math.sqrt(ad / Math.abs(kHere)) : Infinity;
+      const p: P = { seg: i, s, cap: Math.min(vSet, vLat * cf, vDrift, car.gearTop ?? Infinity, vCrest), capT: tHere, t: tHere, zone, kappa: kHere, grade: gradeAlong(sg, s), bank: sg.bank, coast: !!sg.coast, st: ln ? Math.max(0.2, ln.stretch) : 1, hw: opts.headwind ? opts.headwind(i, s) : 0 };
       if (k === 0 && pts.length) {
         // The boundary: the lower of both sides' limits.
         const prev = pts[pts.length - 1]!;
@@ -298,7 +317,7 @@ export function planSpeeds(segments: SegmentSpec[], car: PlanCar, target: number
   const accel = (p: P, v: number) => {
     const sh = shapeAt(p);
     const resist = Math.sin(p.grade) + crr;
-    const drag = (dragA * v * v) / mass;
+    const va = v + p.hw, drag = (dragA * va * Math.abs(va)) / mass; // (S13: on the speed through the air)
     if (p.coast || ((sh === 'brakeIn' || sh === 'coastIn') && firstHalf(p))) return -G * resist - drag; // no throttle
     const ay = (v * v * Math.abs(p.kappa)) / G;
     // The tires' drive at the push, within what the powertrain gives at this speed.
@@ -309,7 +328,7 @@ export function planSpeeds(segments: SegmentSpec[], car: PlanCar, target: number
   const decel = (p: P, v: number, t = tOf(p)) => {
     const sh = shapeAt(p);
     const resist = Math.sin(p.grade) + crr;
-    const drag = (dragA * v * v) / mass;
+    const va = v + p.hw, drag = (dragA * va * Math.abs(va)) / mass; // (S13: on the speed through the air)
     if (p.coast || (sh === 'coastIn' && firstHalf(p))) return Math.max(0, G * resist + drag); // no brakes
     const ay = (v * v * Math.abs(p.kappa)) / G;
     return Math.max(0, G * (combinedLimit(car, t, ay, 'brake', p.kappa) + resist) + drag);

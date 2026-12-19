@@ -462,10 +462,18 @@ input[type='range']:disabled { opacity: 0.4; }
 .scope-box { display: inline-flex; align-items: center; gap: 1px; cursor: pointer; }
 .scope-box input { margin: 0; width: 11px; height: 11px; }
 .opt-table tr.goal-clash td { background: rgba(230, 160, 40, 0.08); }
+/* Round 18, S2: the goal list's sections (by type or by corner). */
+.goal-list tr.goal-group td { padding: 8px 3px 2px; font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); border-bottom: 1px solid var(--border, rgba(255,255,255,0.08)); opacity: 1; }
+.goal-group-pick { margin: 2px 0 4px; gap: 4px; align-items: center; }
 .axis-chip { min-width: 28px; padding: 1px 6px; }
 .axis-chip.locked { border-color: #ffd60a66; color: #ffd60a; }
 .axis-chip:disabled { cursor: not-allowed; }
 .opt-picker summary { cursor: pointer; color: var(--accent); margin: 6px 0 2px; }
+/* Round 18, S1: the free list fits the left panel (labels wrap, small inputs). */
+.free-list .opt-table { font-size: 12px; table-layout: auto; }
+.free-list .opt-table td:first-child { white-space: normal; line-height: 1.2; }
+.free-list .opt-table td { padding: 1px 2px; }
+.free-list .opt-table .icon-btn { padding: 0 2px; }
 .opt-result { border: 1px solid var(--border); border-radius: 6px; padding: 6px; margin-top: 6px; }
 .wide-btn.primary { border-color: var(--accent); color: var(--accent); }
 .warn-text { color: #ffb703; }
@@ -931,6 +939,23 @@ span.kd-dim { cursor: default; }
 .score-graph-head { display: flex; align-items: center; gap: 6px; }
 .score-view { margin-left: auto; display: inline-flex; gap: 4px; flex: none; }
 .score-graph .pt-off { opacity: 0.9; }
+.pt-legend i.dot.ring { background: none; border: 1.5px solid; box-sizing: border-box; }
+.move-response { margin-top: 6px; }
+.move-response .mr-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 4px 8px; margin: 4px 0; }
+.move-response .mr-fit { stroke-width: 2; opacity: 0.8; }
+.move-response .mr-ring { fill: none; stroke-width: 1.5; opacity: 0.85; }
+.move-response .mr-cell { position: relative; min-width: 0; }
+.move-response .mr-title { line-height: 1.2; min-height: 2.4em; }
+.move-response .mr-hit { fill: none; stroke: var(--text); stroke-width: 1.5; }
+.move-response .mr-tip { position: absolute; z-index: 2; pointer-events: none; background: var(--panel-2); border: 1px solid var(--border); border-radius: 4px; padding: 3px 6px; max-width: 100%; line-height: 1.3; }
+.move-response .mr-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.move-response .mr-table th:first-child { width: auto; }
+.move-response .mr-table th:nth-child(2) { width: 4.5em; }
+.move-response .mr-table th:nth-child(3) { width: 3em; }
+.move-response .mr-table th:nth-child(4) { width: 2.2em; padding-right: 2px; }
+.move-response .mr-table td { overflow-wrap: anywhere; }
+.move-response .mr-table th { text-align: left; color: var(--muted); font-weight: normal; }
+.move-response .mr-table td.num, .move-response .mr-table th:not(:first-child) { text-align: right; font-variant-numeric: tabular-nums; }
 .live-opts { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
 .live-opts .check-label { margin: 0; }
 .limit-ask { border-left: 3px solid var(--accent); padding: 4px 0 4px 8px; margin: 6px 0; font-size: 12px; }
@@ -993,3 +1018,11 @@ span.kd-dim { cursor: default; }
 .char-axis span { position: absolute; top: 1px; white-space: nowrap; }
 .char-within { margin-right: 10px; white-space: nowrap; }
 .char-summary .car-swatch { margin-right: 4px; }
+.held-learning { flex: 1; min-width: 0; }
+.damper-sheet { margin: 4px 0 8px; }
+.damper-sheet-head { display: flex; align-items: center; gap: 6px; justify-content: space-between; margin: 2px 0; }
+.damper-sheet-table { border-collapse: collapse; width: 100%; }
+.damper-sheet-table th { text-align: right; color: var(--muted); font-weight: normal; padding: 1px 4px; }
+.damper-sheet-table th:first-child, .damper-sheet-table td:first-child { text-align: left; }
+.damper-sheet-table td { padding: 1px 4px; }
+.damper-sheet-table td.num { text-align: right; font-variant-numeric: tabular-nums; }

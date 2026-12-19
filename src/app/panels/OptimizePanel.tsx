@@ -19,23 +19,23 @@ import {
 } from '../../core/optimize/vehicle';
 import {
   LIST_KINDS, newRow, isScoped, cornerKindOf, metaOf, rangeable, rowCorners, rowCovers, scopeText, usedByCar, goalOn, goalConflicts,
-  cornerGoalsOf, type GoalRow, type ListKind,
+  cornerGoalsOf, goalSections, duplicateRow, removable, isPlaceholder, newRowId, type GoalRow, type ListKind, type GoalGroupMode,
 } from '../goalList';
 import { layoutOf, toGeometry,
   useApp, rootOf, defaultOptimizerSetup, defaultVehicleOptimizerSetup, defaultBounds, mergedCorners,
-  POINT_KEYS, POINT_NAMES, activeParam, activePointKeys, OPT_DEFAULT_RANGE, GRIP_KEYS, GRIP_META,
+  POINT_NAMES, activeParam, activePointKeys, OPT_DEFAULT_RANGE, GRIP_KEYS, GRIP_META,
   type Field, type OptimizerSetup, type PointKey, type GoalSetting, type CornerDesign,
   type VehScalar,
 } from '../store';
 import { adjustmentRanges } from '../testOptimize';
 import { CORNER_IDS, type CornerId } from '../../core/vehicle/vehicle';
 import { POINT_LABELS, pointLabel } from '../components';
-import type { SuspensionKind, DoubleWishboneGeometry } from '../../core/suspension/doubleWishbone';
-import { lockKeys, pointAxisLocked } from '../locks';
+import type { DoubleWishboneGeometry } from '../../core/suspension/doubleWishbone';
+import { lockKeys, pointAxisLocked, type Locks } from '../locks';
 import { armMetrics } from '../../core/suspension/armGeometry';
 import {
-  buildProblem, buildVehicleProblem, runOptimizer, runVehicleOptimizer, vehUpdatesOf, vehVarLabel, vehScalarKey, parseVehScalarKey, varKey, parseVarKey, vehVarKey, parseVehVarKey, customVarKey, parseCustomVarKey, customOfVariable,
-  pointKeyOf, designRoots, runDropJob, type RunHandle, type RunResult,
+  buildProblem, buildVehicleProblem, runOptimizer, runVehicleOptimizer, vehUpdatesOf, vehVarLabel, vehScalarKey, parseVehScalarKey, varKey, parseVarKey, vehVarKey, parseVehVarKey, customVarKey, customOfVariable,
+  pointKeyOf, designRoots, runDropJob, freeCornerRanges, freeVehicleRanges, type RunHandle, type RunResult,
 } from '../optimizer';
 import { useWorkerValue } from '../workerValue';
 import { goalCheck, checkDesigns, type GoalNote } from '../goalCheck';
@@ -169,10 +169,17 @@ function ScopeCell({ row, onChange }: { row: GoalRow; onChange: (corners: Corner
   );
 }
 
+/** Round 18, S2: how the goal lists are grouped (by type by default), kept in the browser. */
+const GROUP_KEY = 'susp.goalGroup';
+const readGroup = (): GoalGroupMode => { try { return localStorage.getItem(GROUP_KEY) === 'corner' ? 'corner' : 'type'; } catch { return 'type'; } };
+export const useGoalGroup = create<{ mode: GoalGroupMode }>(() => ({ mode: readGroup() }));
+const setGoalGroup = (mode: GoalGroupMode) => { useGoalGroup.setState({ mode }); try { localStorage.setItem(GROUP_KEY, mode); } catch { /* private mode */ } };
+
 /**
  * Round 16, R3: the one goal list. Each row: on/off, the goal, its corners (tick boxes and All, for the goals about
- * tires and corners), target (or max / min, or N3: a range), weight, current value, ✕. *Add goal* adds a row; a kind
- * may be added more than once (other corners, another target).
+ * tires and corners), target (or max / min, or N3: a range), weight, current value. Round 18, S2: every kind shows —
+ * its rows, or a placeholder (off) that becomes a row when ticked or edited; ⧉ duplicates a row (another scope or
+ * target); ✕ only while another row of the kind is shown (the last is unticked instead); grouped by type or by corner.
  */
 function GoalList({ rows, show, now, onChange, kinds, addCorners, conflicts, empty, metaFor = metaOf }: {
   rows: readonly GoalRow[];
@@ -182,7 +189,7 @@ function GoalList({ rows, show, now, onChange, kinds, addCorners, conflicts, emp
   show?: (r: GoalRow) => boolean;
   now: ((r: GoalRow) => NowCell[]) | null;
   onChange: (rows: GoalRow[]) => void;
-  /** The kinds *Add goal* offers. */
+  /** The kinds shown (a placeholder each when it has no row) and *Add goal* offers. */
   kinds: readonly ListKind[];
   /** A new row's corners (none: all four). */
   addCorners?: CornerId[];
@@ -191,40 +198,64 @@ function GoalList({ rows, show, now, onChange, kinds, addCorners, conflicts, emp
   empty: ReactNode;
 }) {
   const disp = useDisplay();
-  const shown = rows.filter((r) => !show || show(r));
-  const patch = (id: string, p: Partial<GoalRow>) => onChange(rows.map((r) => (r.id === id ? { ...r, ...p } : r)));
+  const mode = useGoalGroup((s) => s.mode);
+  const shownRows = rows.filter((r) => !show || show(r));
+  const sections = goalSections(shownRows.filter((r) => kinds.includes(r.kind)), kinds, mode, addCorners);
+  const allShown = sections.flatMap((s) => s.rows);
+  const patch = (id: string, p: Partial<GoalRow>) => {
+    // A placeholder becomes a row of its own when ticked or edited.
+    if (isPlaceholder(id)) {
+      const ph = allShown.find((r) => r.id === id);
+      if (ph) onChange([...rows, { ...ph, ...p, id: newRowId() }]);
+      return;
+    }
+    onChange(rows.map((r) => (r.id === id ? { ...r, ...p } : r)));
+  };
   const remove = (id: string) => onChange(rows.filter((r) => r.id !== id));
   const add = (k: string) => { if (k) onChange([...rows, newRow(k as ListKind, addCorners)]); };
   const nowText = (m: { unit: string }, cells: NowCell[]) => cells.map((c) => `${c.label ? `${c.label} ` : ''}${c.text ?? disp.text(goalNumber(m.unit, c.v), m.unit).text}`).join(' · ');
   return (
     <>
-      {shown.length > 0 ? (
+      <div className="jm-row goal-group-pick" title="How the goals are grouped (the same in every goal list)">
+        <span className="muted">Group by</span>
+        {(['type', 'corner'] as const).map((g) => (
+          <button key={g} className={`chip${mode === g ? ' on' : ''}`} onClick={() => setGoalGroup(g)}>{g === 'type' ? 'Type' : 'Corner'}</button>
+        ))}
+      </div>
+      {allShown.length > 0 ? (
         <table className="opt-table goal-list">
           <thead><tr><th /><th>Goal</th><th>Corners</th><th>Target</th><th>Wt</th><th>Now</th><th /><th /></tr></thead>
           <tbody>
-            {shown.map((g) => {
-              const m = metaFor(g.kind);
-              const clash = conflicts.has(g.id);
-              return (
-                <tr key={g.id} className={`${g.on ? '' : 'off'}${clash ? ' goal-clash' : ''}`}>
-                  <td><input type="checkbox" checked={g.on} onChange={() => patch(g.id, { on: !g.on })} aria-label={m.label} /></td>
-                  <td title={`${m.label}${m.unit ? ` (${m.unit})` : ''}. ${m.hint}${clash ? ' ⚠ Another row of this goal with another target covers a design this one covers: the optimizer settles between them.' : ''}`}>
-                    {clash && <span className="warn-text">⚠ </span>}{m.short}
-                  </td>
-                  <td className="nowrap"><ScopeCell row={g} onChange={(corners) => patch(g.id, { corners })} /></td>
-                  <td className="nowrap">
-                    {m.maximize
-                      ? <span className="muted" title="Maximized: as large as possible">max</span>
-                      : 'minimize' in m && m.minimize ? <span className="muted" title="Minimized: as short as possible">min</span>
-                      : <GoalTarget kind={g.kind} m={m} g={g} ranged={rangeable(g.kind)} onChange={(p) => patch(g.id, p)} />}
-                  </td>
-                  <td><ValueInput field={g.weight} unit="" width={36} onCommit={(t) => patch(g.id, { weight: parseField(t, 'ratio', g.weight) })} /></td>
-                  <td className="mono muted nowrap">{now ? nowText(m, now(g)) : '…'}</td>
-                  <td className="unit nowrap">{g.kind === 'bumpSteer' ? '° (max)' : disp.conv(m.unit).unit}</td>
-                  <td><button className="icon-btn" onClick={() => remove(g.id)} title="Remove this goal">✕</button></td>
-                </tr>
-              );
-            })}
+            {sections.flatMap((sec) => [
+              <tr key={`sec:${sec.key}`} className="goal-group"><td colSpan={8}>{sec.title}</td></tr>,
+              ...sec.rows.map((g) => {
+                const m = metaFor(g.kind);
+                const clash = conflicts.has(g.id);
+                const ph = isPlaceholder(g.id);
+                return (
+                  <tr key={g.id} className={`${g.on ? '' : 'off'}${clash ? ' goal-clash' : ''}${ph ? ' goal-new' : ''}`}>
+                    <td><input type="checkbox" checked={g.on} onChange={() => patch(g.id, { on: !g.on })} aria-label={m.label} /></td>
+                    <td title={`${m.label}${m.unit ? ` (${m.unit})` : ''}. ${m.hint}${clash ? ' ⚠ Another row of this goal with another target covers a design this one covers: the optimizer settles between them.' : ''}`}>
+                      {clash && <span className="warn-text">⚠ </span>}{m.short}
+                    </td>
+                    <td className="nowrap"><ScopeCell row={g} onChange={(corners) => patch(g.id, { corners })} /></td>
+                    <td className="nowrap">
+                      {m.maximize
+                        ? <span className="muted" title="Maximized: as large as possible">max</span>
+                        : 'minimize' in m && m.minimize ? <span className="muted" title="Minimized: as short as possible">min</span>
+                        : <GoalTarget kind={g.kind} m={m} g={g} ranged={rangeable(g.kind)} onChange={(p) => patch(g.id, p)} />}
+                    </td>
+                    <td><ValueInput field={g.weight} unit="" width={36} onCommit={(t) => patch(g.id, { weight: parseField(t, 'ratio', g.weight) })} /></td>
+                    <td className="mono muted nowrap">{ph ? '' : now ? nowText(m, now(g)) : '…'}</td>
+                    <td className="unit nowrap">{g.kind === 'bumpSteer' ? '° (max)' : disp.conv(m.unit).unit}</td>
+                    <td className="nowrap">
+                      {!ph && <button className="icon-btn" onClick={() => onChange(duplicateRow(rows, g.id))} title="Duplicate this goal (then give the copy other corners or another target)">⧉</button>}
+                      {removable(allShown, g) && <button className="icon-btn" onClick={() => remove(g.id)} title="Remove this goal">✕</button>}
+                    </td>
+                  </tr>
+                );
+              }),
+            ])}
           </tbody>
         </table>
       ) : <p className="hint">{empty}</p>}
@@ -242,115 +273,102 @@ function GoalList({ rows, show, now, onChange, kinds, addCorners, conflicts, emp
 const clashIds = (rows: readonly GoalRow[], links: Parameters<typeof rootOf>[1]): Set<string> =>
   new Set(goalConflicts(rows, (id) => rootOf(id, links)).flatMap((c) => [c.a, c.b]));
 
-interface CoordSpec {
-  /** Range key for a point axis. */
-  key: (k: PointKey, axis: 0 | 1 | 2) => string;
-  value: (k: PointKey, axis: 0 | 1 | 2) => number;
-  locked: (k: PointKey, axis: 0 | 1 | 2) => boolean;
-  /** Suspension type and spring layout of the design (its points; labels). */
-  kind: SuspensionKind;
-  layout: 'coilover' | 'rocker';
-  steer?: 'rack' | 'arm' | 'centerLink';
+type RangeMap = Record<string, { lo: Field; hi: Field }>;
+
+/**
+ * Round 18, S1: a coordinate in the free list. Every coordinate not locked is free (the user: "if the user didn't set
+ * a distance or lock something then it's fine to move"): within its own range when the user set one, else ±25 mm
+ * about where it is now.
+ */
+interface FreeRow {
+  key: string;
+  k?: PointKey;
+  label: string;
+  now: number;
+  /** The user's range (stored); none: ±25 mm about where it is now. */
+  range?: { lo: Field; hi: Field };
+  locked: boolean;
+  /** The lock the 🔒 button toggles (none: locked another way — with its part, in Locks). */
+  lockKey?: string;
 }
 
-/** Point grid with X/Y/Z toggles (locked ones show 🔒). */
-function CoordPicker({ spec, ranges, onToggle }: { spec: CoordSpec; ranges: Record<string, unknown>; onToggle: (k: PointKey, axis: 0 | 1 | 2) => void }) {
+/** A design's hardpoints (every one its type uses), free or locked. */
+function pointRows(root: CornerId, g: CornerDesign['geom'], locks: Locks, ranges: RangeMap, key: (k: PointKey, a: 0 | 1 | 2) => string): FreeRow[] {
+  const layout = layoutOf(g);
+  return activePointKeys(g.kind, layout, g.steerMechanism, g.steeredAxle).flatMap((k) => ([0, 1, 2] as const).map((a) => {
+    const locked = pointAxisLocked(locks, root, k, a, g.damperArm, g.kind, layout, g.steerMechanism, g.steeredAxle);
+    const lk = lockKeys.point(root, k, a);
+    return { key: key(k, a), k, label: `${pointLabel(k, g.kind, layout)} ${AXES[a]}`, now: g.points[k][a].value, range: ranges[key(k, a)], locked, ...(!locked || locks[lk] ? { lockKey: lk } : {}) };
+  }));
+}
+
+/** A custom linkage's joint points, free or locked. */
+function customRows(root: CornerId, g: CornerDesign['geom'], locks: Locks, ranges: RangeMap): FreeRow[] {
+  if (g.kind !== 'custom' || !g.custom) return [];
+  return g.custom.joints.flatMap((j) => (j.kind === 'ball' ? ['p'] as const : ['p', 'q'] as const).flatMap((w) => {
+    const pt = w === 'q' ? j.q : j.p;
+    if (!pt) return [];
+    return ([0, 1, 2] as const).map((a) => {
+      const lk = lockKeys.custom(root, j.id, w, a);
+      const key = customVarKey(j.id, w, a);
+      return { key, label: `${j.name}${j.kind === 'ball' ? '' : w === 'p' ? ' (1)' : ' (2)'} ${AXES[a]}`, now: [pt.x, pt.y, pt.z][a]!, range: ranges[key], locked: !!locks[lk], lockKey: lk };
+    });
+  }));
+}
+
+/** Round 18, S1: every coordinate of a design — free ones with their range (the user's or ±25 mm), locked ones greyed; 🔒 locks or unlocks one. */
+function FreeCoordinates({ rows, header, update }: { rows: FreeRow[]; header?: ReactNode; update: (fn: (r: RangeMap) => RangeMap) => void }) {
+  const disp = useDisplay();
+  const toggleLock = useApp((s) => s.toggleLock);
+  const free = rows.filter((r) => !r.locked);
+  const own = free.filter((r) => r.range);
+  const locked = rows.length - free.length;
+  const rangeOf = (r: FreeRow) => r.range ?? { lo: numField(r.now - OPT_DEFAULT_RANGE), hi: numField(r.now + OPT_DEFAULT_RANGE) };
+  const setRange = (r: FreeRow, which: 'lo' | 'hi', text: string) => update((m) => {
+    const cur = m[r.key] ?? rangeOf(r);
+    return { ...m, [r.key]: { ...cur, [which]: parseField(text, 'length', cur[which]) } };
+  });
+  const reset = (keys: string[]) => update((m) => { const n = { ...m }; for (const k of keys) delete n[k]; return n; });
   return (
-    <table className="opt-table">
-      <tbody>
-        {activePointKeys(spec.kind, spec.layout, spec.steer).map((k) => (
-          <tr key={k}>
-            <td><button className="link-btn" title={`${activeParam(POINT_NAMES[k])} — highlight in the view`} onClick={() => highlight(k)}>{pointLabel(k, spec.kind, spec.layout)}</button></td>
-            {([0, 1, 2] as const).map((a) => {
-              const locked = spec.locked(k, a);
-              const on = !!ranges[spec.key(k, a)];
+    <Section title={`Free coordinates (${free.length})`}>
+      {header}
+      <p className="hint">Every coordinate that isn&apos;t locked is free: the optimizer may move it within ±{OPT_DEFAULT_RANGE} mm of where it is, unless you give it its own range (Min / Max). 🔒 keeps one where it is.</p>
+      {own.length > 0 && (
+        <div className="jm-row">
+          <button className="chip" title="Forget the ranges you set (and the ones a Tests optimize run widened): back to ±25 mm about where each coordinate is now"
+            onClick={() => reset(own.map((r) => r.key))}>Reset {own.length} range{own.length === 1 ? '' : 's'} to ±{OPT_DEFAULT_RANGE} mm</button>
+        </div>
+      )}
+      <details className="opt-picker free-list">
+        <summary>{free.length} free{own.length ? ` · ${own.length} with their own range` : ''}{locked ? ` · ${locked} locked` : ''}</summary>
+        <table className="opt-table">
+          <thead><tr><th>Coordinate</th><th>Now</th><th>Min</th><th>Max</th><th /></tr></thead>
+          <tbody>
+            {rows.map((r) => {
+              const rg = rangeOf(r);
+              const outside = !r.locked && (r.now < Math.min(rg.lo.value, rg.hi.value) - 1e-9 || r.now > Math.max(rg.lo.value, rg.hi.value) + 1e-9);
               return (
-                <td key={a}>
-                  <button
-                    className={`chip axis-chip${on ? ' on' : ''}${locked ? ' locked' : ''}`}
-                    disabled={locked && !on}
-                    title={locked ? 'Locked — the optimizer keeps it' : on ? 'Free: click to fix' : 'Fixed: click to let the optimizer move it'}
-                    onClick={() => onToggle(k, a)}
-                  >
-                    {locked ? `${AXES[a]}🔒` : AXES[a]}
-                  </button>
-                </td>
+                <tr key={r.key} className={r.locked ? 'off' : r.range ? '' : 'free-default'}>
+                  <td>{r.k ? <button className="link-btn" title={`${activeParam(POINT_NAMES[r.k])} — highlight in the view`} onClick={() => highlight(r.k!)}>{r.label}</button> : <span>{r.label}</span>}</td>
+                  <td className={`mono nowrap${outside ? ' warn-text' : ''}`} title={outside ? 'Outside its range: the optimizer starts from the nearest limit' : undefined}>{disp.text(fmt(r.now, 1), 'mm').text}</td>
+                  {r.locked ? <td colSpan={2} className="muted">locked</td> : (
+                    <>
+                      <td title={r.range ? undefined : `±${OPT_DEFAULT_RANGE} mm about where it is (type to set its own)`}><ValueInput field={rg.lo} unit="mm" width={50} onCommit={(t) => setRange(r, 'lo', t)} /></td>
+                      <td title={r.range ? undefined : `±${OPT_DEFAULT_RANGE} mm about where it is (type to set its own)`}><ValueInput field={rg.hi} unit="mm" width={50} onCommit={(t) => setRange(r, 'hi', t)} /></td>
+                    </>
+                  )}
+                  <td className="nowrap">
+                    {r.range && !r.locked ? <button className="icon-btn" title={`Back to ±${OPT_DEFAULT_RANGE} mm about where it is`} onClick={() => reset([r.key])}>↺</button> : null}
+                    <button className="icon-btn" disabled={!r.lockKey}
+                      title={!r.lockKey ? 'Locked with its part (Locks above)' : r.locked ? 'Locked: click to free it' : 'Free: click to lock it where it is'}
+                      onClick={() => r.lockKey && toggleLock(r.lockKey)}>{r.locked ? '🔒' : '🔓'}</button>
+                  </td>
+                </tr>
               );
             })}
-          </tr>
-        ))}
-      </tbody>
-    </table>
-  );
-}
-
-interface RangeEntry { key: string; k?: PointKey; axis: 0 | 1 | 2; label: string; now: number; locked: boolean; lo: Field; hi: Field }
-
-/** The chosen free coordinates with their ranges. */
-function RangeTable({ entries, onRange, onRemove }: {
-  entries: RangeEntry[];
-  onRange: (key: string, which: 'lo' | 'hi', text: string) => void;
-  onRemove: (key: string) => void;
-}) {
-  const disp = useDisplay();
-  if (!entries.length) return <p className="muted">No free coordinates yet: pick some above, or use a preset (Optimize menu).</p>;
-  return (
-    <table className="opt-table">
-      <thead><tr><th>Coordinate</th><th>Now</th><th>Min</th><th>Max</th><th /></tr></thead>
-      <tbody>
-        {entries.map((e) => {
-          const outside = e.now < Math.min(e.lo.value, e.hi.value) - 1e-9 || e.now > Math.max(e.lo.value, e.hi.value) + 1e-9;
-          return (
-            <tr key={e.key} className={e.locked ? 'off' : ''}>
-              <td className="nowrap">
-                {e.k ? <button className="link-btn" onClick={() => highlight(e.k!)}>{e.label}</button> : <span>{e.label}</span>}
-                {e.locked && <span title="Locked: skipped"> 🔒</span>}
-              </td>
-              <td className={`mono nowrap${outside ? ' warn-text' : ''}`} title={outside ? 'Outside its range: the optimizer starts from the nearest limit' : undefined}>{disp.text(fmt(e.now, 1), 'mm').text}</td>
-              <td><ValueInput field={e.lo} unit="mm" width={56} onCommit={(t) => onRange(e.key, 'lo', t)} /></td>
-              <td><ValueInput field={e.hi} unit="mm" width={56} onCommit={(t) => onRange(e.key, 'hi', t)} /></td>
-              <td><button className="icon-btn" title="Fix this coordinate (remove from the free list)" onClick={() => onRemove(e.key)}>✕</button></td>
-            </tr>
-          );
-        })}
-      </tbody>
-    </table>
-  );
-}
-
-/** Picker first, chosen list below it, so toggling a coordinate never moves the picker. */
-function FreeCoordinates({ spec, ranges, entries, header, update }: {
-  spec: CoordSpec; ranges: Record<string, { lo: Field; hi: Field }>; entries: RangeEntry[]; header?: ReactNode;
-  update: (fn: (r: Record<string, { lo: Field; hi: Field }>) => Record<string, { lo: Field; hi: Field }>) => void;
-}) {
-  return (
-    <Section title={`Free coordinates (${entries.length})`}>
-      <details className="opt-picker">
-        <summary>Pick coordinates…</summary>
-        {header}
-        <div className="jm-row">
-          <button className="chip" title="Free every coordinate that isn't locked (±25 mm). Many free coordinates make each step slower."
-            onClick={() => update((r0) => {
-              const r = { ...r0 };
-              for (const k of POINT_KEYS) for (const a of [0, 1, 2] as const) {
-                const key = spec.key(k, a);
-                if (!spec.locked(k, a) && !r[key]) r[key] = { lo: numField(spec.value(k, a) - OPT_DEFAULT_RANGE), hi: numField(spec.value(k, a) + OPT_DEFAULT_RANGE) };
-              }
-              return r;
-            })}>Free all available</button>
-          <button className="chip" title="Fix every coordinate (clear the list)" onClick={() => update((r0) => Object.fromEntries(Object.entries(r0).filter(([key]) => !POINT_KEYS.some((k) => [0, 1, 2].some((a) => spec.key(k, a as 0 | 1 | 2) === key)))))}>Clear</button>
-        </div>
-        <CoordPicker spec={spec} ranges={ranges} onToggle={(k, a) => update((r0) => {
-          const key = spec.key(k, a);
-          const r = { ...r0 };
-          if (r[key]) delete r[key];
-          else r[key] = { lo: numField(spec.value(k, a) - OPT_DEFAULT_RANGE), hi: numField(spec.value(k, a) + OPT_DEFAULT_RANGE) };
-          return r;
-        })} />
+          </tbody>
+        </table>
       </details>
-      <RangeTable entries={entries}
-        onRange={(key, which, text) => update((r) => ({ ...r, [key]: { ...r[key]!, [which]: parseField(text, 'length', r[key]![which]) } }))}
-        onRemove={(key) => update((r0) => { const r = { ...r0 }; delete r[key]; return r; })} />
     </Section>
   );
 }
@@ -571,15 +589,8 @@ function CornerPresets() {
   const geom = useApp((s) => s.geom);
   const locks = useApp((s) => s.locks);
   const root = useApp((s) => rootOf(s.activeCorner, s.links));
-  const preset = (points: [PointKey, 0 | 1 | 2][], on: ListKind[]) => { update((o) => {
-    const ranges: OptimizerSetup['ranges'] = {};
-    for (const [k, a] of points) {
-      if (pointAxisLocked(locks, root, k, a, geom.damperArm, geom.kind, layoutOf(geom), geom.steerMechanism, geom.steeredAxle)) continue;
-      const v = geom.points[k][a].value;
-      ranges[varKey(k, a)] = { lo: numField(v - OPT_DEFAULT_RANGE), hi: numField(v + OPT_DEFAULT_RANGE) };
-    }
-    return { ...o, ranges };
-  });
+  // Round 18, S1: a preset sets goals only (every unlocked coordinate is free; it no longer replaces the free list).
+  const preset = (on: ListKind[]) => {
   // R3: the goals into the one list — switched on where a row covers this design, added for its corners where none does.
   updateVehicle((v) => {
     const st = useApp.getState();
@@ -595,13 +606,13 @@ function CornerPresets() {
   return (
     <div className="jm-row">
       {/* Classic bump-steer knobs: both tie-rod heights and the tie-rod length (inner end, along the rack). */}
-      <button className="chip on" onClick={() => preset([['trInner', 0], ['trInner', 1], ['trOuter', 1]], ['bumpSteer'])}
-        title="Free: tie-rod inner X (length) and Y, outer Y (heights), ±25 mm. Goal: bump steer (switched on, or added for this design). Locked coordinates are left out.">
-        Bump steer → tie-rod mounts
+      <button className="chip on" onClick={() => preset(['bumpSteer'])}
+        title="Goal: bump steer (switched on, or added for this design). It moves every free coordinate: lock what should stay (e.g. all but the tie-rod ends for the classic fix).">
+        Bump steer
       </button>
-      <button className="chip on" onClick={() => preset([['ucaFwd', 1], ['ucaAft', 1], ['ucaOut', 1], ['lcaOut', 0], ['trInner', 1], ['trOuter', 1]], ['grip', 'bumpSteer'])}
-        title="Free: UCA pivot and ball-joint heights, LCA ball joint X, tie-rod heights, ±25 mm. Goals: grip (static + outside wheel in roll) and bump steer (switched on, or added for this design).">
-        Grip → arm geometry
+      <button className="chip on" onClick={() => preset(['grip', 'bumpSteer'])}
+        title="Goals: grip (static + outside wheel in roll) and bump steer (switched on, or added for this design). It moves every free coordinate.">
+        Grip + bump steer
       </button>
       <button className="chip" onClick={() => update(() => defaultOptimizerSetup())}>Reset</button>
     </div>
@@ -720,7 +731,7 @@ export function CornerOptimizeSettings() {
           </tbody>
         </table>
       </Section>
-      <FreeLine count={Object.keys(setup.ranges).length + Object.keys(setup.lengthRanges ?? {}).length} what="Free coordinates, setup values and length ranges" workspace="corner" />
+      <FreeLine count={Object.keys(freeCornerRanges(useApp.getState()).ranges).length + Object.keys(setup.lengthRanges ?? {}).length} what="Free coordinates, setup values and length ranges" workspace="corner" />
     </div>
   );
 }
@@ -734,93 +745,52 @@ export function CornerFreeValues() {
   const gas = useApp((s) => s.tireModel === 'gas');
   const locks = useApp((s) => s.locks);
   const root = useApp((s) => rootOf(s.activeCorner, s.links));
-  const spec: CoordSpec = {
-    key: varKey,
-    value: (k, a) => geom.points[k][a].value,
-    locked: (k, a) => pointAxisLocked(locks, root, k, a, geom.damperArm, geom.kind, layoutOf(geom), geom.steerMechanism, geom.steeredAxle),
-    kind: geom.kind, layout: layoutOf(geom), steer: geom.steerMechanism,
-  };
-  const entries: RangeEntry[] = Object.keys(setup.ranges).map((key) => ({ key, v: parseVarKey(key) })).filter((e) => e.v)
-    .sort((a, b) => POINT_KEYS.indexOf(a.v!.k) - POINT_KEYS.indexOf(b.v!.k) || a.key.localeCompare(b.key))
-    .map(({ key, v }) => ({
-      key, k: v!.k, axis: v!.axis, label: `${POINT_LABELS[v!.k]} ${AXES[v!.axis]}`,
-      now: spec.value(v!.k, v!.axis), locked: spec.locked(v!.k, v!.axis), lo: setup.ranges[key]!.lo, hi: setup.ranges[key]!.hi,
-    } as RangeEntry));
+  const disp = useDisplay();
+  // Round 18, S1: every coordinate of the design (free unless locked) and a custom linkage's joint points.
+  const rows = [...pointRows(root, geom, locks, setup.ranges, varKey), ...customRows(root, geom, locks, setup.ranges)];
   // R5a: the design's key dimensions set to Find (shared with the Whole car optimizer).
   const vRanges = useApp((s) => s.vehicleOptimizer.ranges);
   const dimsFound = dimsOf(useApp.getState(), root).filter((d) => !CAR_DIMS.includes(d) && vRanges[dimRangeKey(root, d)]).length;
-  // Setup values: static camber / toe, tire pressure.
+  // Setup values (static camber / toe, tire pressure): free only when you free them.
   const scalarNow = (k: string) => (k === 'staticCamber' ? geom.scalars.staticCamber.value : k === 'staticToe' ? geom.scalars.staticToe.value : tirePr);
-  for (const key of Object.keys(setup.ranges)) {
-    const k = key.startsWith('scalar.') ? key.slice(7) : null;
-    if (!k || !SCALAR_LABEL[k]) continue;
-    entries.push({ key, axis: 0, label: SCALAR_LABEL[k]!.label, now: scalarNow(k), locked: false, lo: setup.ranges[key]!.lo, hi: setup.ranges[key]!.hi });
-  }
-  // Custom linkage joint points.
-  const customPoint = (joint: string, which: 'p' | 'q') => { const j = geom.custom?.joints.find((x) => x.id === joint); return j ? (which === 'q' ? j.q : j.p) : undefined; };
-  if (geom.kind === 'custom') {
-    for (const key of Object.keys(setup.ranges)) {
-      const cv = parseCustomVarKey(key);
-      const j = cv && geom.custom?.joints.find((x) => x.id === cv.joint);
-      const v = cv && customPoint(cv.joint, cv.which);
-      if (!cv || !j || !v) continue;
-      entries.push({ key, axis: cv.axis, label: `${j.name}${j.kind === 'ball' ? '' : cv.which === 'p' ? ' (1)' : ' (2)'} ${AXES[cv.axis]}`, now: [v.x, v.y, v.z][cv.axis]!, locked: false, lo: setup.ranges[key]!.lo, hi: setup.ranges[key]!.hi });
-    }
-  }
+  const scalarsOn = Object.keys(setup.ranges).filter((k) => k.startsWith('scalar.') && SCALAR_LABEL[k.slice(7)]).length;
+  const free = rows.filter((r) => !r.locked).length;
 
   return (
-    <FreeValues n={entries.length + Object.keys(setup.lengthRanges ?? {}).length + dimsFound}
-      hint={<>What the <b>{root}</b> design&apos;s optimizer (Optimize menu → Corner) may move, each within its range. Locked values can&apos;t be freed.</>}>
-      <FreeCoordinates spec={spec} ranges={setup.ranges} entries={entries} update={(fn) => update((o) => ({ ...o, ranges: fn(o.ranges) }))}
-        header={<><table className="opt-table">
-          <thead><tr><th>Setup values</th><th /></tr></thead>
+    <FreeValues n={free + scalarsOn + Object.keys(setup.lengthRanges ?? {}).length + dimsFound}
+      hint={<>What the <b>{root}</b> design&apos;s optimizer (Optimize menu → Corner) may move: every coordinate that isn&apos;t locked, and the setup values you free.</>}>
+      <FreeCoordinates rows={rows} update={(fn) => update((o) => ({ ...o, ranges: fn(o.ranges) }))} />
+      <Section title="Setup values">
+        <p className="hint">Not moved unless you free them.</p>
+        <table className="opt-table">
+          <thead><tr><th>Value</th><th /><th>Min</th><th>Max</th></tr></thead>
           <tbody>
             {Object.entries(SCALAR_LABEL).filter(([k]) => k !== 'tirePressure' || gas).map(([k, m]) => {
-              const key = `scalar.${k}`, on = !!setup.ranges[key];
+              const key = `scalar.${k}`, r = setup.ranges[key];
               const isLocked = !!locks[k === 'tirePressure' ? lockKeys.field(root, 'tire', 'pressure') : lockKeys.field(root, 'scalar', k)];
+              const q: Quantity = k === 'tirePressure' ? 'pressure' : 'angle';
+              const unit = k === 'tirePressure' ? 'kPa' : '°';
+              const setSide = (which: 'lo' | 'hi', text: string) => update((o) => ({ ...o, ranges: { ...o.ranges, [key]: { ...o.ranges[key]!, [which]: parseField(text, q, o.ranges[key]![which]) } } }));
               return (
-                <tr key={k} title={m.hint}>
-                  <td>{m.label}</td>
-                  <td><button className={`chip axis-chip${on ? ' on' : ''}${isLocked ? ' locked' : ''}`} disabled={isLocked && !on}
-                    title={isLocked ? 'Locked — the optimizer keeps it' : undefined} onClick={() => update((o) => {
-                    const r = { ...o.ranges };
-                    if (r[key]) delete r[key];
-                    else { const now = scalarNow(k); r[key] = { lo: numField(now - m.range), hi: numField(now + m.range) }; }
-                    return { ...o, ranges: r };
-                  })}>{isLocked ? 'fixed🔒' : on ? 'free' : 'fixed'}</button></td>
+                <tr key={k} title={m.hint} className={r ? '' : 'off'}>
+                  <td>{m.label} <span className="muted mono">{disp.text(fmt(scalarNow(k), 2), unit).text}</span></td>
+                  <td><button className={`chip axis-chip${r ? ' on' : ''}${isLocked ? ' locked' : ''}`} disabled={isLocked && !r}
+                    title={isLocked ? 'Locked — the optimizer keeps it' : r ? 'Free: click to keep it' : 'Kept: click to let the optimizer move it'} onClick={() => update((o) => {
+                    const n = { ...o.ranges };
+                    if (n[key]) delete n[key];
+                    else { const now = scalarNow(k); n[key] = { lo: numField(now - m.range), hi: numField(now + m.range) }; }
+                    return { ...o, ranges: n };
+                  })}>{isLocked ? 'kept🔒' : r ? 'free' : 'kept'}</button></td>
+                  {r ? <>
+                    <td><ValueInput field={r.lo} unit={unit} width={56} onCommit={(t) => setSide('lo', t)} /></td>
+                    <td><ValueInput field={r.hi} unit={unit} width={56} onCommit={(t) => setSide('hi', t)} /></td>
+                  </> : <td colSpan={2} />}
                 </tr>
               );
             })}
           </tbody>
         </table>
-        {geom.kind === 'custom' && geom.custom ? (
-          <table className="opt-table">
-            <thead><tr><th>Linkage points</th><th /><th /><th /></tr></thead>
-            <tbody>
-              {geom.custom.joints.flatMap((j) => (j.kind === 'ball' ? ['p'] as const : ['p', 'q'] as const).map((w) => (
-                <tr key={`${j.id}-${w}`}>
-                  <td>{j.name}{j.kind === 'ball' ? '' : w === 'p' ? ' (1)' : ' (2)'}</td>
-                  {([0, 1, 2] as const).map((a) => {
-                    const key = customVarKey(j.id, w, a);
-                    const on = !!setup.ranges[key];
-                    const v = customPoint(j.id, w);
-                    return (
-                      <td key={a}>
-                        <button className={`chip axis-chip${on ? ' on' : ''}`} title={on ? 'Free: click to fix' : 'Fixed: click to let the optimizer move it'}
-                          onClick={() => update((o) => {
-                            const r = { ...o.ranges };
-                            if (r[key]) delete r[key];
-                            else if (v) { const now = [v.x, v.y, v.z][a]!; r[key] = { lo: numField(now - OPT_DEFAULT_RANGE), hi: numField(now + OPT_DEFAULT_RANGE) }; }
-                            return { ...o, ranges: r };
-                          })}>{AXES[a]}</button>
-                      </td>
-                    );
-                  })}
-                </tr>
-              )))}
-            </tbody>
-          </table>
-        ) : null}</>} />
+      </Section>
       <LengthRanges setup={setup} update={update} />
       <KeyDimensions roots={[root]} geometryOnly />
     </FreeValues>
@@ -914,32 +884,22 @@ export function CornerOptimizeRun() {
 
 function VehiclePresets() {
   const update = useApp((s) => s.updateVehicleOptimizer);
-  const preset = (points: [PointKey, 0 | 1 | 2][], on: ListKind[]) => update((o) => {
-    const s = useApp.getState();
-    const all = mergedCorners(s);
-    const ranges: typeof o.ranges = {};
-    for (const { root } of designRoots(s)) {
-      const g = all[root].geom;
-      for (const [k, a] of points) {
-        if (pointAxisLocked(s.locks, root, k, a, g.damperArm, g.kind, layoutOf(g), g.steerMechanism, g.steeredAxle)) continue;
-        const v = g.points[k][a].value;
-        ranges[vehVarKey(root, k, a)] = { lo: numField(v - OPT_DEFAULT_RANGE), hi: numField(v + OPT_DEFAULT_RANGE) };
-      }
-    }
+  // Round 18, S1: a preset sets goals only (every unlocked coordinate is free; it no longer replaces the free list).
+  const preset = (on: ListKind[]) => update((o) => {
     // R3: only these goals on (rows for all four corners added where there are none).
     let goals = o.goals.map((r) => ({ ...r, on: on.includes(r.kind) }));
     for (const k of on) if (!goals.some((r) => r.kind === k)) goals = [...goals, newRow(k)];
-    return { ...o, ranges, goals };
+    return { ...o, goals };
   });
   return (
     <div className="jm-row">
-      <button className="chip on" onClick={() => preset([['ucaFwd', 1], ['ucaAft', 1], ['ucaOut', 1], ['lcaOut', 0], ['trInner', 1], ['trOuter', 1]], ['grip', 'bumpSteer'])}
-        title="Every design: UCA pivot and ball-joint heights, LCA ball joint X, tie-rod heights (±25 mm). Goals: total grip and bump steer.">
-        Grip → arm geometry
+      <button className="chip on" onClick={() => preset(['grip', 'bumpSteer'])}
+        title="Goals: total grip and bump steer. It moves every free coordinate of every design.">
+        Grip + bump steer
       </button>
-      <button className="chip on" onClick={() => preset([['ucaFwd', 1], ['ucaAft', 1], ['lcaFwd', 1], ['lcaAft', 1], ['trInner', 1], ['trOuter', 1]], ['lltd', 'bumpSteer'])}
-        title="Every design: arm pivot and tie-rod heights (roll centers). Goals: front share of lateral load transfer and bump steer.">
-        Load-transfer split → roll centers
+      <button className="chip on" onClick={() => preset(['lltd', 'bumpSteer'])}
+        title="Goals: front share of lateral load transfer and bump steer. It moves every free coordinate of every design.">
+        Load-transfer split + bump steer
       </button>
       <button className="chip" onClick={() => update(() => defaultVehicleOptimizerSetup())}>Reset</button>
     </div>
@@ -1219,7 +1179,7 @@ export function VehicleOptimizeSettings({ extra }: { extra?: ReactNode }) {
           </tbody>
         </table>
       </Section>
-      <FreeLine count={Object.keys(o.ranges).length} what="Free coordinates and adjustments" workspace="vehicle" />
+      <FreeLine count={Object.keys(freeVehicleRanges(useApp.getState()).ranges).length} what="Free coordinates and adjustments" workspace="vehicle" />
       <Limits />
       {extra}
     </div>
@@ -1240,31 +1200,16 @@ export function VehicleFreeValues() {
   const roots = designRoots({ links });
   const [pickRoot, setPickRoot] = useState<CornerId | null>(null);
   const picked = pickRoot && roots.some((r) => r.root === pickRoot) ? pickRoot : roots[0]!.root;
-  const g = all[picked].geom;
-  const spec: CoordSpec = {
-    key: (k, a) => vehVarKey(picked, k, a),
-    value: (k, a) => g.points[k][a].value,
-    locked: (k, a) => pointAxisLocked(locks, picked, k, a, g.damperArm, g.kind, layoutOf(g), g.steerMechanism, g.steeredAxle),
-    kind: g.kind, layout: layoutOf(g), steer: g.steerMechanism,
-  };
-  const entries: RangeEntry[] = Object.keys(o.ranges).map((key) => ({ key, v: parseVehVarKey(key) })).filter((e) => e.v)
-    .sort((a, b) => a.v!.root.localeCompare(b.v!.root) || POINT_KEYS.indexOf(a.v!.k) - POINT_KEYS.indexOf(b.v!.k) || a.key.localeCompare(b.key))
-    .map(({ key, v }) => {
-      const d: CornerDesign = all[v!.root];
-      const live = roots.some((r) => r.root === v!.root);
-      return {
-        key, k: v!.k, axis: v!.axis, label: `${v!.root} ${POINT_LABELS[v!.k]} ${AXES[v!.axis]}`,
-        now: d.geom.points[v!.k][v!.axis].value,
-        locked: !live || pointAxisLocked(locks, v!.root, v!.k, v!.axis, d.geom.damperArm, d.geom.kind, layoutOf(d.geom), d.geom.steerMechanism, d.geom.steeredAxle),
-        lo: o.ranges[key]!.lo, hi: o.ranges[key]!.hi,
-      };
-    });
+  // Round 18, S1: every coordinate of the picked design (free unless locked); the count over every design.
+  const rows = pointRows(picked, all[picked].geom, locks, o.ranges, (k, a) => vehVarKey(picked, k, a));
+  const freeAll = roots.reduce((n, r) => n + pointRows(r.root, all[r.root].geom, locks, o.ranges, (k, a) => vehVarKey(r.root, k, a)).filter((x) => !x.locked).length, 0);
+  const others = Object.keys(o.ranges).filter((k) => !parseVehVarKey(k)).length;
 
   return (
-    <FreeValues n={Object.keys(o.ranges).length}
-      hint={<>What the whole-car optimizer and the Tests optimizer (Optimize menu → Whole car) may move, each within its range. Locked values can&apos;t be freed.</>}>
+    <FreeValues n={freeAll + others}
+      hint={<>What the whole-car optimizer and the Tests optimizer (Optimize menu → Whole car) may move: every coordinate that isn&apos;t locked, and the adjustments you free.</>}>
       <FreeCoordinates
-        spec={spec} ranges={o.ranges} entries={entries} update={(fn) => update((v) => ({ ...v, ranges: fn(v.ranges) }))}
+        rows={rows} update={(fn) => update((v) => ({ ...v, ranges: fn(v.ranges) }))}
         header={roots.length > 1 && (
           <div className="jm-row">
             <span className="muted">Design</span>
@@ -1338,7 +1283,7 @@ export function VehicleOptimizeRun() {
       )}
       <Section title="Run">
         <p className="small-text opt-summary">
-          Goals: <b>{onGoals(o.goals.filter((r) => r.on).map((r) => `${metaOf(r.kind).short}${isScoped(r.kind) && rowCorners(r).length < 4 ? ` (${scopeText(r)})` : ''}`))}</b> · free: <b>{Object.keys(o.ranges).length || 'none'}</b> · load cases: <b>{cases}</b>.
+          Goals: <b>{onGoals(o.goals.filter((r) => r.on).map((r) => `${metaOf(r.kind).short}${isScoped(r.kind) && rowCorners(r).length < 4 ? ` (${scopeText(r)})` : ''}`))}</b> · free: <b>{built.problem.variables.length || 'none'}</b> · load cases: <b>{cases}</b>.
           Every step solves the whole car, so a run takes seconds to a minute.
         </p>
         <RunArea

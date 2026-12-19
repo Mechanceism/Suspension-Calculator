@@ -5,7 +5,8 @@ import { FieldRows, Fold, fmt } from './FieldRows';
 import { useDisplay } from '../units';
 import { useState } from 'react';
 import { dampingRatio, dampingForRatio } from '../../core/suspension/spring';
-import { damperForce, parseDamperCurve } from '../../core/vehicle/vehicle';
+import { damperForce, parseDamperCurve, DYNO_SPEEDS } from '../../core/vehicle/vehicle';
+import { DamperSheet } from './DamperSheet';
 import { damperOf } from '../optimizer';
 import { ValueInput } from './ValueInput';
 import { parseValue } from '../../core/units/units';
@@ -71,6 +72,7 @@ export function DamperFields({ model }: { model: Model }) {
   const damper = useApp((s) => s.damper);
   const setDamperField = useApp((s) => s.setDamperField);
   const bumpStop = useApp((s) => s.bumpStop);
+  const bumpStopKind = useApp((s) => s.bumpStopKind ?? 'elastic');
   const damperMode = useApp((s) => s.damperMode);
   const set = useApp((s) => s.set);
   const lim = model.damperLimits;
@@ -89,7 +91,7 @@ export function DamperFields({ model }: { model: Model }) {
         <button className={`chip${damperMode === 'curve' ? ' on' : ''}`} title="Measured force vs shaft speed from a damper dyno, with a clicker between full soft and full firm" onClick={() => set('damperMode', 'curve')}>Dyno curve</button>
       </div>
       {damperMode === 'curve' && <DynoCurveFields />}
-      <FieldRows rows={DAMPER_KEYS.filter((k) => (bumpStop || !k.startsWith('bumpStop')) && (damperMode === 'twoStage' || !(DAMPER_TWO_STAGE_KEYS as readonly string[]).includes(k)) && !(damperMode === 'curve' && /Damping|Knee/.test(k))).map((k) => ({
+      <FieldRows rows={DAMPER_KEYS.filter((k) => (bumpStop || !k.startsWith('bumpStop')) && k !== 'bumpStopDamping' && (damperMode === 'twoStage' || !(DAMPER_TWO_STAGE_KEYS as readonly string[]).includes(k)) && !(damperMode === 'curve' && /Damping|Knee/.test(k))).map((k) => ({
         label: k === 'bumpDamping' && damperMode === 'twoStage' ? 'Bump, low speed' : k === 'reboundDamping' && damperMode === 'twoStage' ? 'Rebound, low speed' : DAMPER_META[k].label,
         field: damper[k], unit: DAMPER_META[k].unit, onCommit: (t: string) => setDamperField(k, t),
         lockKey: lockKeys.field(root, 'damper', k),
@@ -100,6 +102,22 @@ export function DamperFields({ model }: { model: Model }) {
         <input type="checkbox" checked={bumpStop} onChange={() => set('bumpStop', !bumpStop)} />
         Bump stop
       </label>
+      {bumpStop && (
+        <div className="jm-row" title="What the bump stop does with the energy it takes (the ride tests' world model). Elastic: gives it all back (a spring). Rubber / urethane: about half back (hysteresis: more force going on than coming off). Hydraulic: a damper over the stop's travel, eased in over its first 5 mm; its rate is the gas spring that pushes it back out.">
+          <span className="muted">Kind</span>
+          {(['elastic', 'rubber', 'hydraulic'] as const).map((k) => (
+            <button key={k} className={`chip${bumpStopKind === k ? ' on' : ''}`} onClick={() => set('bumpStopKind', k)}>
+              {k === 'elastic' ? 'Elastic' : k === 'rubber' ? 'Rubber / urethane' : 'Hydraulic'}
+            </button>
+          ))}
+        </div>
+      )}
+      {bumpStop && bumpStopKind === 'hydraulic' && (
+        <FieldRows rows={[{
+          label: DAMPER_META.bumpStopDamping.label, field: damper.bumpStopDamping, unit: DAMPER_META.bumpStopDamping.unit,
+          onCommit: (t: string) => setDamperField('bumpStopDamping', t), lockKey: lockKeys.field(root, 'damper', 'bumpStopDamping'),
+        }]} />
+      )}
       <FieldRows rows={[
         { label: 'Droop limit from damper', value: fmt(lim?.droop ?? null, 1), unit: 'mm', hint: 'wheel-center travel where the damper is fully extended' },
         { label: 'Bump limit from damper', value: fmt(lim?.bump ?? null, 1), unit: 'mm', hint: 'wheel-center travel where the damper is fully compressed' },
@@ -169,14 +187,19 @@ function DamperCurve() {
   const py = (f: number) => H / 2 - (f / fMax) * (H / 2 - pad);
   const pts = Array.from({ length: 81 }, (_, i) => -vMax + (2 * vMax * i) / 80).map((v) => `${px(v).toFixed(1)},${py(damperForce(spec, v)).toFixed(1)}`).join(' ');
   return (
+    <>
     <svg className="tire-plot damper-plot" viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Damper force vs shaft speed">
       <line x1={pad} x2={W - pad} y1={H / 2} y2={H / 2} className="grid-line" />
       <line x1={cx} x2={cx} y1={pad / 2} y2={H - pad / 2} className="grid-line" />
       <polyline points={pts} fill="none" stroke="#ffd166" strokeWidth={1.6} />
+      {/* Round 18, S5: the dyno sheet's speeds, marked on the curve. */}
+      {DYNO_SPEEDS.flatMap((v) => [-v, v]).map((v) => <circle key={v} cx={px(v)} cy={py(damperForce(spec, v))} r={2.5} fill="#ffd166" stroke="var(--bg)" strokeWidth={1} />)}
       <text x={pad} y={H - 3} className="axis-text">bump −{vMax} m/s</text>
       <text x={W - pad} y={H - 3} className="axis-text" textAnchor="end">rebound +{vMax} m/s</text>
       <text x={cx + 4} y={pad} className="axis-text"><Val v={Math.round(fMax)} unit="N" digits={0} /></text>
     </svg>
+    <DamperSheet spec={spec} />
+    </>
   );
 }
 

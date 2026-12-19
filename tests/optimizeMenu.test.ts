@@ -80,7 +80,10 @@ describe('the Optimize menu', () => {
   });
   it('the free values: in the Locks tabs, under the locks and set apart from them (Locks stays blank with nothing locked)', () => {
     const c = html(CornerFreeValues);
-    for (const s of ['Free for the optimizer', 'Free coordinates (', 'Pick coordinates', 'Setup values', 'Length ranges (']) expect(c).toContain(s);
+    // Round 18, S1: every unlocked coordinate is free: no picking, a list with ranges and a lock each.
+    for (const s of ['Free for the optimizer', 'Free coordinates (', 'Setup values', 'Length ranges (']) expect(c).toContain(s);
+    expect(c).toMatch(/<summary>\d+ free/);
+    expect(c).not.toContain('Pick coordinates');
     const v = html(VehicleFreeValues);
     for (const s of ['Free for the optimizer', 'Free coordinates (', 'Adjustments']) expect(v).toContain(s);
     // Not drawn as locks: no lock rows, its own frame.

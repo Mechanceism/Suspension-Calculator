@@ -20,7 +20,7 @@ import type { DoubleWishboneGeometry } from '../core/suspension/doubleWishbone';
 import { CAR_DIMS, DIM_LABEL, dimRangeKey, dimState, isMirrored, parseDimRangeKey } from './keyDims';
 import { POINT_LABELS } from './components';
 import type { GripModel } from '../core/tire/grip';
-import type { MFCoeffs, TireGrip } from '../core/tire/magicFormula';
+import { scaleGrip, type MFCoeffs, type TireGrip } from '../core/tire/magicFormula';
 import type { TirModel } from '../core/tire/tir';
 import { airDensity, type AeroModel } from '../core/vehicle/aero';
 import type { Powertrain } from '../core/vehicle/powertrain';
@@ -31,7 +31,7 @@ import { vec3 } from '../core/math/vec3';
 import type { EffortSpec } from '../core/suspension/steeringEffort';
 import { shimmyKicks, type ShimmySpec } from '../core/optimize/shimmyOf';
 import { inputPerRev } from '../core/tests/steer';
-import { ratioSpecOf, layoutOf,
+import { ratioSpecOf, layoutOf, activePointKeys, OPT_DEFAULT_RANGE,
   POINT_KEYS, rootOf, toGeometry, toProfile, toForceModel, mergedCorners, vehicleStaticLoads, defaultOptimizerSetup, GRIP_KEYS, MF_KEYS,
   DEFAULT_DAMPER_CURVE, type DamperCurveText, type AppState, type FadeKey, type PointKey, type OptimizerSetup, type SharedDesign, type CornerLinkDesign, type GripKey, type MFKey, type Field, type DamperKey, type DamperMode,
   type BrakeKey, type BrakeMoreKey, isVehScalar, type VehScalar, type VehUpdateKey, isHeld } from './store';
@@ -150,6 +150,64 @@ export const pointKeyOf = (id: HardpointId): PointKey => POINT_OF[id];
 
 export const setupOf = (s: AppState): OptimizerSetup => s.optimizer[rootOf(s.activeCorner, s.links)] ?? defaultOptimizerSetup();
 
+type RangeMap = Record<string, { lo: Field; hi: Field }>;
+const rangeField = (x: number): Field => ({ text: String(Number(x.toFixed(2))), value: x });
+const around = (v: number) => ({ lo: rangeField(v - OPT_DEFAULT_RANGE), hi: rangeField(v + OPT_DEFAULT_RANGE) });
+
+/**
+ * Round 18, S1 (the user: "if the user didn't set a distance or lock something then it's fine to move"): every
+ * suspension hardpoint coordinate not locked is free — its range the user's (stored), else ±25 mm around where it is
+ * now. Setup values, springs, bars, tire size stay free only when the user frees them (stored ranges).
+ * `defaults` lists the keys added here (not the user's): the build doesn't report them as skipped.
+ */
+export function freeVehicleRanges(s: AppState): { ranges: RangeMap; defaults: Set<string> } {
+  const ranges: RangeMap = { ...s.vehicleOptimizer.ranges };
+  const defaults = new Set<string>();
+  const all = mergedCorners(s);
+  for (const { root } of designRoots(s)) {
+    const g = all[root].geom;
+    for (const k of activePointKeys(g.kind, layoutOf(g), g.steerMechanism, g.steeredAxle)) for (const a of [0, 1, 2] as const) {
+      const key = vehVarKey(root, k, a);
+      if (ranges[key] || pointAxisLocked(s.locks, root, k, a, g.damperArm, g.kind, layoutOf(g), g.steerMechanism, g.steeredAxle)) continue;
+      ranges[key] = around(g.points[k][a].value);
+      defaults.add(key);
+    }
+  }
+  return { ranges, defaults };
+}
+
+/** Round 18, S1: the Corner optimizer's free values — the active design's unlocked hardpoints (and a custom linkage's joint points), ±25 mm unless set. */
+export function freeCornerRanges(s: AppState): { ranges: RangeMap; defaults: Set<string> } {
+  const ranges: RangeMap = { ...setupOf(s).ranges };
+  const defaults = new Set<string>();
+  const g = s.geom;
+  const root = rootOf(s.activeCorner, s.links);
+  for (const k of activePointKeys(g.kind, layoutOf(g), g.steerMechanism, g.steeredAxle)) for (const a of [0, 1, 2] as const) {
+    const key = varKey(k, a);
+    if (ranges[key] || pointAxisLocked(s.locks, root, k, a, g.damperArm, g.kind, layoutOf(g), g.steerMechanism, g.steeredAxle)) continue;
+    ranges[key] = around(g.points[k][a].value);
+    defaults.add(key);
+  }
+  if (g.kind === 'custom') {
+    for (const j of g.custom?.joints ?? []) for (const w of j.kind === 'ball' ? ['p'] as const : ['p', 'q'] as const) {
+      const p = w === 'q' ? j.q : j.p;
+      if (!p) continue;
+      for (const a of [0, 1, 2] as const) {
+        const key = customVarKey(j.id, w, a);
+        if (ranges[key] || s.locks[lockKeys.custom(root, j.id, w, a)]) continue;
+        ranges[key] = around([p.x, p.y, p.z][a]!);
+        defaults.add(key);
+      }
+    }
+  }
+  return { ranges, defaults };
+}
+
+/** Round 18, S1: the default ranges written into the store (a Tests optimize run: its rounds and widening need them fixed, not following the design). */
+export function vehicleRangesFilled(s: AppState): RangeMap {
+  return freeVehicleRanges(s).ranges;
+}
+
 /** A "rigid" tire is modelled as a very stiff one so every corner has a defined tire force. */
 export const RIGID_TIRE: TireForceModel = { kind: 'stiffness', rate: 1e5 };
 
@@ -225,7 +283,7 @@ export function powertrainOf(s: Pick<AppState, 'powertrain'>): Powertrain | unde
   };
 }
 
-export function aeroOf(s: Pick<AppState, 'aero'>): { model: AeroModel; rho: number } | undefined {
+export function aeroOf(s: Pick<AppState, 'aero'>): { model: AeroModel; rho: number; wind?: [number, number, number] } | undefined {
   const a = s.aero;
   if (!a?.on) return undefined;
   // The side force, roll sensitivity and balance shift (generic values) also apply to an imported model that has none.
@@ -235,7 +293,29 @@ export function aeroOf(s: Pick<AppState, 'aero'>): { model: AeroModel; rho: numb
     ...(a.yawBalance.value ? { yawBalance: a.yawBalance.value } : {}),
   };
   const model: AeroModel = a.file ? { ...extra, ...a.file } : { name: 'generic', CdA: a.CdA.value, ClAf: -a.downF.value, ClAr: -a.downR.value, rideHeightRef: 'absolute', dragHeight: a.dragHeight.value, ...extra };
-  return { model, rho: airDensity(a.altitude.value, a.temperature.value) };
+  return { model, rho: airDensity(a.altitude.value, a.temperature.value), ...(a.wind && (a.wind[0] || a.wind[1]) ? { wind: a.wind } : {}) };
+}
+
+/**
+ * Round 18, S6b: the state a varied road with f × the grip drives — every tire model's friction × f (the simple
+ * Magic Formula's μ terms, each .tir's LMUX / LMUY, the contact-patch model's μ_ref). f = 1: the state itself.
+ */
+export function gripScaledState(s: AppState, f: number): AppState {
+  if (f === 1) return s;
+  const fieldTimes = (x: Field) => ({ ...x, text: String(x.value * f), value: x.value * f });
+  const tir = <T,>(m: T): T => (m && typeof m === 'object' && (m as { kind?: string }).kind === 'tir' ? scaleGrip(m as unknown as TireGrip, f) as unknown as T : m);
+  return {
+    ...s,
+    tireGrip: { ...s.tireGrip, pDx1: fieldTimes(s.tireGrip.pDx1), pDx2: fieldTimes(s.tireGrip.pDx2), pDy1: fieldTimes(s.tireGrip.pDy1), pDy2: fieldTimes(s.tireGrip.pDy2) },
+    tireFile: tir(s.tireFile), tireFileRear: tir(s.tireFileRear),
+    tireFileCorners: Object.fromEntries(Object.entries(s.tireFileCorners).map(([id, m]) => [id, tir(m)])) as AppState['tireFileCorners'],
+    grip: { ...s.grip, muRef: fieldTimes(s.grip.muRef) },
+  };
+}
+
+/** Round 18, S6c: the state a varied road's wind drives (world m/s; it acts only with aero on). */
+export function windState(s: AppState, wind: [number, number, number]): AppState {
+  return wind[0] || wind[1] ? { ...s, aero: { ...s.aero, wind } } : s;
 }
 
 /** The tire grip model of an axle: the rear's own setting, or the front / both-axle model. */
@@ -320,7 +400,9 @@ export function buildProblem(s: AppState): BuiltProblem<CornerProblem> {
   const gd = geometryDims(s, root, geometry, (k) => s.vehicleOptimizer.ranges[k]);
   const variables: Variable[] = [...gd.variables];
   const skippedDims: string[] = [];
-  for (const [key, r] of Object.entries(o.ranges)) {
+  // Round 18, S1: every unlocked hardpoint is free (±25 mm unless the user set its range).
+  const free = freeCornerRanges(s);
+  for (const [key, r] of Object.entries(free.ranges)) {
     // Setup values: static camber / toe (deg), the tire's set pressure (kPa).
     const sv = key.startsWith('scalar.') ? key.slice(7) : null;
     if (sv) {
@@ -333,12 +415,13 @@ export function buildProblem(s: AppState): BuiltProblem<CornerProblem> {
     const cv = parseCustomVarKey(key);
     if (cv) {
       // A custom linkage's joint point (only while the design is one).
+      if (s.locks[lockKeys.custom(root, cv.joint, cv.which, cv.axis)]) { skippedLocked.push(key); continue; }
       if (s.geom.kind === 'custom' && s.geom.custom?.joints.some((j) => j.id === cv.joint)) variables.push({ point: `custom:${cv.joint}:${cv.which}`, axis: cv.axis, lo: r.lo.value, hi: r.hi.value });
       continue;
     }
     const v = parseVarKey(key);
     if (!v) continue;
-    if (v.axis === 0 && gd.setBy.has(STATE_KEY[v.k] as HardpointId)) { skippedDims.push(key); continue; }
+    if (v.axis === 0 && gd.setBy.has(STATE_KEY[v.k] as HardpointId)) { if (!free.defaults.has(key)) skippedDims.push(key); continue; }
     if (pointAxisLocked(s.locks, root, v.k, v.axis, s.geom.damperArm, s.geom.kind, layoutOf(s.geom), s.geom.steerMechanism, s.geom.steeredAxle)) { skippedLocked.push(key); continue; }
     variables.push({ point: STATE_KEY[v.k] as HardpointId, axis: v.axis, lo: r.lo.value, hi: r.hi.value });
   }
@@ -364,7 +447,7 @@ export function buildProblem(s: AppState): BuiltProblem<CornerProblem> {
   };
   const blockers: string[] = [];
   if (!goals.length) blockers.push('Turn on at least one goal.');
-  if (!variables.length) blockers.push(skippedLocked.length ? 'Every free coordinate is locked.' : 'Add at least one free coordinate.');
+  if (!variables.length) blockers.push('Everything is locked: unlock a coordinate (Locks) or free a setup value.');
   if (goals.length && goals.every((g) => g.weight <= 0)) blockers.push('Every goal has weight 0.');
   if (!model && goals.some((g) => GOAL_META[g.kind].maximize)) blockers.push('Contact area and grip need a tire model (Tire: stiffness or air spring).');
   return { problem, skippedLocked, blockers, ...(skippedDims.length ? { skippedDims } : {}) };
@@ -477,7 +560,7 @@ export function buildVehicleProblem(s: AppState, over: { caseSource?: string; pl
       geometry: toGeometry(d.geom), profile: toProfile(d.geom), model: toForceModel(d.tireModel, d.tire, d.volumeChange) ?? RIGID_TIRE,
       springRate: d.spring.springRate.value, freeLength: d.spring.freeLength.value, unsprungMass: d.spring.unsprungMass.value,
       damping: damperOf(d),
-      bumpStop: d.bumpStop ? { length: d.damper.bumpStopLength.value, rate: d.damper.bumpStopRate.value } : undefined,
+      bumpStop: d.bumpStop ? { length: d.damper.bumpStopLength.value, rate: d.damper.bumpStopRate.value, ...(d.bumpStopKind && d.bumpStopKind !== 'elastic' ? { kind: d.bumpStopKind, damping: d.damper.bumpStopDamping.value } : {}) } : undefined,
     };
   }
   const variables: VehicleVariable[] = [];
@@ -501,7 +584,9 @@ export function buildVehicleProblem(s: AppState, over: { caseSource?: string; pl
   const gc = gcState === 'find' ? range(dimRangeKey(fl, 'groundClearance')) : null;
   const clearance: VehicleVariable | null = gc ? { root: 'FL', point: 'dim:groundClearance', axis: 0, lo: gc.lo.value, hi: gc.hi.value } : null;
   if (clearance) variables.push(clearance);
-  for (const [key, r] of Object.entries(o.ranges)) {
+  // Round 18, S1: every unlocked hardpoint of every design is free (±25 mm unless the user set its range).
+  const free = freeVehicleRanges(s);
+  for (const [key, r] of Object.entries(free.ranges)) {
     if (parseDimRangeKey(key)) { if (!usedDims.has(key)) skippedLocked.push(key); continue; }
     // Round 5: a design's static camber / toe / tire pressure, an axle's ride height.
     const sv = parseVehScalarKey(key);
@@ -521,7 +606,7 @@ export function buildVehicleProblem(s: AppState, over: { caseSource?: string; pl
     }
     const v = parseVehVarKey(key);
     if (!v) continue;
-    if (v.axis === 0 && setBy.has(`${v.root}.${STATE_KEY[v.k]}`)) { skippedDims.push(key); continue; }
+    if (v.axis === 0 && setBy.has(`${v.root}.${STATE_KEY[v.k]}`)) { if (!free.defaults.has(key)) skippedDims.push(key); continue; }
     if (!roots.includes(v.root) || pointAxisLocked(s.locks, v.root, v.k, v.axis, all[v.root].geom.damperArm, all[v.root].geom.kind, layoutOf(all[v.root].geom), all[v.root].geom.steerMechanism, all[v.root].geom.steeredAxle)) { skippedLocked.push(key); continue; }
     variables.push({ root: v.root, point: STATE_KEY[v.k] as HardpointId, axis: v.axis, lo: r.lo.value, hi: r.hi.value });
   }
@@ -551,6 +636,7 @@ export function buildVehicleProblem(s: AppState, over: { caseSource?: string; pl
     mass: v.mass.value, cg: { x: v.cgX.value, height: v.cgY.value, z: v.cgZ.value }, seat: { ahead: v.seatAhead.value, above: v.seatAbove.value }, wheelbase: v.wheelbase.value,
     rollingResistance: Math.max(0, v.rollingResistance.value), pneumaticTrail: s.steer.pneumaticTrail.value,
     shimmy: shimmySpecOf(s),
+    ...(s.tireCompound && (s.tireCompound.front !== 'none' || s.tireCompound.rear !== 'none') ? { tireCompound: { ...s.tireCompound } } : {}),
     brakeBias: brk?.useBias ?? v.brakeBias.value / 100, driveSplit: v.driveSplit.value / 100, autoPreload: s.autoPreload,
     ...(brk ? { brakeLimit: brk.limit } : {}),
     ...(s.brakes.tc ? { brakeTC: true } : {}),
@@ -586,7 +672,7 @@ export function buildVehicleProblem(s: AppState, over: { caseSource?: string; pl
   const blockers: string[] = [];
   const weights = [...goals.map((g) => g.weight), ...designGoals.map((d) => d.goal.weight)];
   if (!weights.length) blockers.push('Turn on at least one goal.');
-  if (!variables.length) blockers.push(skippedLocked.length ? 'Every free coordinate is locked.' : 'Add at least one free coordinate.');
+  if (!variables.length) blockers.push('Everything is locked: unlock a coordinate (Locks) or free an adjustment.');
   if (weights.length && weights.every((w) => w <= 0)) blockers.push('Every goal has weight 0.');
   const c = problem.cases;
   const anyCase = c.lateralG || c.brakingG || c.accelG || (c.combined && c.combined.lateralG && c.combined.brakingG);

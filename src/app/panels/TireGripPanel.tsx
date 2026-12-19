@@ -15,6 +15,8 @@ import { TireFit } from './TireFitPanel';
 import { FieldRows, fmt } from './FieldRows';
 import { Local, Val } from './UnitText';
 import { switchWorkspace } from '../viewport/SafeHtml';
+import { useDisplay } from '../units';
+import { TIRE_COMPOUNDS, COMPOUND_CURVES, COMPOUND_LABEL, gripAtTemperature, type TireCompound } from '../../core/tire/thermal';
 
 /** Round 7 (I2): the tire grip model is the whole car's (per axle) — Vehicle → Inputs → *Tire grip model*. */
 export const TIRE_GRIP_SECTION = 'tire-grip-model';
@@ -108,6 +110,29 @@ function bestLean(m: TireGrip) {
     if (y > peak) { peak = y; best = g; }
   }
   return { best, peak };
+}
+
+/** Round 18, S8: each axle's tires' grip against their tread temperature (a generic curve per kind of tire). */
+function TireCompoundRow() {
+  const tc = useApp((s) => s.tireCompound);
+  const set = useApp((s) => s.set);
+  const disp = useDisplay();
+  const pick = (axle: 'front' | 'rear', v: TireCompound) => set('tireCompound', { ...tc, [axle]: v, ...(axle === 'front' && tc.front === tc.rear ? { rear: v } : {}) });
+  const windowOf = (c: TireCompound) => (c === 'none' ? 'any temperature' : `best at ${disp.format(COMPOUND_CURVES[c].best, '°C', 0)}; ${Math.round(100 * gripAtTemperature(c, 20))} % at ${disp.format(20, '°C', 0)}`);
+  return (
+    <div className="tire-compound" title="Round 18: the grip the model above gives is the tire at its best temperature; over time (the test runs with ride over time) each tire's tread warms with the friction in its patch and its rolling resistance and cools in the air and on the road, and its grip follows a generic curve for its kind of tire (the compound: what physics can't give). None: the grip as given at any temperature. The pressure follows the inflation air's temperature by the ideal gas law whatever the kind (the tire's stiffness).">
+      <div className="jm-row"><span className="muted">Grip vs temperature</span></div>
+      {(['front', 'rear'] as const).map((axle) => (
+        <div className="jm-row" key={axle}>
+          <span className="small-text" style={{ width: 40 }}>{axle === 'front' ? 'Front' : 'Rear'}</span>
+          <select value={tc[axle]} onChange={(e) => pick(axle, e.target.value as TireCompound)}>
+            {TIRE_COMPOUNDS.map((c) => <option key={c} value={c}>{COMPOUND_LABEL[c]}</option>)}
+          </select>
+          <span className="small-text muted">{windowOf(tc[axle])}</span>
+        </div>
+      ))}
+    </div>
+  );
 }
 
 export function TireGripFields() {
@@ -252,6 +277,7 @@ export function TireGripFields() {
           </div>
         </>
       )}
+      <TireCompoundRow />
       <details className="tire-advanced">
         <summary>Contact patch (contact-area goal)</summary>
         <FieldRows rows={[{ label: GRIP_META.carcassShare.label, field: grip.carcassShare, unit: '', hint: GRIP_META.carcassShare.hint, onCommit: (t: string) => setGripField('carcassShare', t) }]} />

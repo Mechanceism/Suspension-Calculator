@@ -42,7 +42,9 @@ describe('the driving styles\' values', () => {
   it('the handbrake is pulled as long as set', () => {
     const p = problem();
     const t: TestDesign = {
-      ...TEST_PRESETS[0]!.make(), id: 'h', style: 'drift',
+      // (Speeds as maximums: grip only lowered *In* until the run spun in the turn, cutting the pull short — round 18's
+      // order of the ladder's ways; the pull's length is what's tested here.)
+      ...TEST_PRESETS[0]!.make(), id: 'h', style: 'drift', speedMode: 'max',
       segments: [
         newSegment({ name: 'In', distance: v(40), speedStart: v(35 * MPH), speedEnd: v(25 * MPH) }),
         newSegment({ name: 'Turn', path: 'left', radius: v(20), distance: v(30), speedStart: v(25 * MPH), speedEnd: v(25 * MPH) }),

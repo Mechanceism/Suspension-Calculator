@@ -31,9 +31,10 @@ import { steerTable, wheelAngles, pathOffset, steerStep, rackFor, effAt, KINEMAT
 import { powertrainForce } from './run';
 import type { WorldCar, WorldState, WorldDrive, WorldEval, WorldTire } from './world';
 import { lineAt, type PlannedLine } from './line';
+import { driftAim, type DriftPlan } from './driftSteady';
 
 /** What the driver reads off a segment: its distance, speeds and plan, coasting and style. */
-export type DriverSegment = Pick<SegmentSpec, 'distance' | 'v0' | 'v1' | 'plan' | 'coast' | 'style' | 'styleValues'>;
+export type DriverSegment = Pick<SegmentSpec, 'distance' | 'v0' | 'v1' | 'plan' | 'coast' | 'style' | 'styleValues'> & { drift?: DriftPlan };
 
 export interface WorldDriverOptions extends DriverSpec {
   /** Hold exactly: the set speeds by a stiff speed control (no grip estimate, no driving style). */
@@ -88,11 +89,13 @@ export interface DriverNote {
   lifted: boolean;
   slowed: boolean;
   /** Driving and braking at once: handbrake, left-foot braking, line-lock. */
-  tech: 'hb' | 'lfb' | 'll' | null;
+  tech: 'hb' | 'lfb' | 'll' | 'clutch' | 'power' | null;
   /** O6: catching a slide (a steady throttle, no braking). */
   slide?: boolean;
   /** Round 17, R12c: holding a drift (drift style, in a turn): the sideslip it held, rad (+ the car moving left of where it points). */
   drift?: number;
+  /** S11: a clutch kick or powering over begun into a turn (once a turn: the throttle may come and go in it). */
+  entry?: boolean;
 }
 
 export interface WorldDriverState {
@@ -107,8 +110,11 @@ export interface WorldDriverState {
   /** The lookups' segment hints (front axle, CG). */
   hint: number;
   hintCg: number;
-  /** The driving style's state: handbrake time left and the turn it was pulled for, line-lock time left and done. */
-  sty: { hb: number; turn: number; ll: number; llDone: boolean };
+  /**
+   * The driving style's state: handbrake time left and the turn it was pulled for, line-lock time left and done; S9: the
+   * time since the drift's entry began (s; Infinity: none) and the turn's side (+1 left).
+   */
+  sty: { hb: number; turn: number; ll: number; llDone: boolean; en: number; side: number; onset: number; kicked?: boolean };
   /** Not steered yet: the first command is taken at once (the car starts on its line). */
   fresh: boolean;
   /**
@@ -178,6 +184,49 @@ export const DRIFT_MIN_SPEED = 5;
 export const DRIFT_SPIN = 2;
 export const DRIFT_OVER = 1.1;
 /**
+ * Round 18, S9: starting the drift (StyleValues.driftEntry). The handbrake as before (R8), let go once the rear's swing
+ * read HB_LEAD s ahead (its sideslip plus its yaw rate past the line's for that long) reaches the angle aimed for. The
+ * clutch kick: for CLUTCH_TIME s the rears pushed at DRIFT_SPIN times their grip, within CLUTCH_KICK × the powertrain's
+ * push (the flywheel's jolt), ended sooner once the swing read ENTRY_LEAD s ahead reaches the angle. Powering over: the
+ * throttle at DRIFT_SPIN × the rears' grip (within the powertrain) until the rear lets go (past SLIDE_BETA) or swings out
+ * half the angle, at most POWER_TIME s. Where the turn's steady drift can be held (driftSteady.ts), the countersteer is
+ * begun with the entry, committed rather than answered: toward the steady drift's sideslip over ENTRY_RAMP s from the
+ * handbrake's pull (the other ways: from the moment the rear lets go), the larger of it and the sideslip felt, until
+ * ENTRY_MAX s or the rear is out past twice the angle.
+ *
+ * S11, held (the angle aimed for: the one asked, else the most the car holds there, not under 5°): the steering holds the
+ * yaw rate — the line's, but no more than what keeps the sideslip closing on the angle at DRIFT_BETA_RATE — through the
+ * fronts' slip angle (closed on at DRIFT_YAW_RATE, I_z ≈ m a b, at most DRIFT_FRONT_SLIP); the push holds the angle (the
+ * steady drift's push × 1 + DRIFT_PUSH_GAIN × the share short, read HOLD_LEAD s ahead, 0 to DRIFT_PUSH_MAX; off at the
+ * lock past the angle); the front brakes take off the speed past the drift's (DRIFT_SCRUB g per m/s, within the grip
+ * the fronts have left). A drift lost, or one that never got going with the car DRIFT_OVER × the plan's speed, hands
+ * back to the pedals. A turn the car can't hold a drift through is entered with the handbrake (R12c's hold).
+ * The probes (a 15 m turn at 20 mph, 15° and 25°; the Visceral 2, the formula car, the supercar): S9's push feed-forward
+ * and three variants of it (scanned) finished at most 9 of the 18 (handbrake, clutch, power), holding 4–8° (the flick,
+ * since dropped, started none). Holding the angle with the steering and the yaw with the push spun them (more front force
+ * turns the car faster too). These finish 16 of 18, most holding 6–16°, and the default car (which can't hold one) all 6
+ * through the handbrake (R12c's hold of its slide, 0.7 s at 11–12°); the Visceral 2's clutch kick still goes off (its kick swings the rear past what its 15° lock catches).
+ */
+export const ENTRY_RAMP = 0.4;
+export const ENTRY_MAX = 1.5;
+export const CLUTCH_TIME = 0.3;
+export const CLUTCH_KICK = 1.5;
+export const POWER_TIME = 1.0;
+export const ENTRY_LEAD = 0.5;
+/** S11: the handbrake let go once the rear's swing read HB_LEAD s ahead reaches the angle aimed for. */
+export const HB_LEAD = 0.3;
+/** S11: the angle a held drift's push answers, read HOLD_LEAD s ahead. */
+export const HOLD_LEAD = 0.3;
+export const DRIFT_PUSH_GAIN = 1.5;
+/** S11: the rate a held drift's sideslip closes on the angle aimed for (1/s), and the most of a rear's drive peak asked. */
+export const DRIFT_BETA_RATE = 1.5;
+export const DRIFT_PUSH_MAX = 1.2;
+/** S11: the rate a held drift's yaw rate closes on the path's (1/s), and the most front slip angle steered to (rad). */
+export const DRIFT_YAW_RATE = 4;
+export const DRIFT_FRONT_SLIP = 0.15;
+/** S11: the front braking per m/s a held drift is over its speed (in g), scrubbing it off. */
+export const DRIFT_SCRUB = 0.3;
+/**
  * Round 13, O8: running wide by the track's edges. The driver looks this far ahead (s) at where the car is going across
  * the road, and lifts / brakes when its outside edge would come within this margin of the track's edge (m) — on the
  * outside of the bend under the car, or on a straight; never for the inside (lifting tightens the turn).
@@ -227,6 +276,8 @@ const FRONTS: CornerId[] = ['FL', 'FR'];
 export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehicle, map: SurfaceMap, segments: DriverSegment[], o: WorldDriverOptions = {}): WorldDriver {
   const table = steerTable(p, asm);
   const L = Math.max(p.wheelbase, 1) / 1000;
+  // (S11: the CG to each axle, m, from the static loads.)
+  const bCg = Math.max(0.05 * L, (L * (car.staticLoad.FL + car.staticLoad.FR)) / Math.max(CORNER_IDS.reduce((a, id) => a + car.staticLoad[id], 0), 1e-6)), aCg = Math.max(0.05 * L, L - bCg);
   const mass = car.totalMass;
   // M3f, towing: the mass the car pulls (with the trailer's), and the share of the braking the trailer's brakes take (their
   // share of its own: an electric brake controller set to match).
@@ -314,7 +365,7 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
     return { y, psi };
   };
 
-  const st: WorldDriverState = { delta: 0, rack: 0, cmd: 0, atLock: false, want: 0, K: o.K0 ?? 0, hint: 0, hintCg: 0, sty: { hb: 0, turn: 0, ll: 0, llDone: false }, fresh: true, slide: { b: 0, since: Infinity }, pedal: { F: NaN, side: 0, off: Infinity, line: false, edge: false } };
+  const st: WorldDriverState = { delta: 0, rack: 0, cmd: 0, atLock: false, want: 0, K: o.K0 ?? 0, hint: 0, hintCg: 0, sty: { hb: 0, turn: 0, ll: 0, llDone: false, en: Infinity, side: 0, onset: Infinity }, fresh: true, slide: { b: 0, since: Infinity }, pedal: { F: NaN, side: 0, off: Infinity, line: false, edge: false } };
   /**
    * O10: the force the feet put on the pedals this step toward what's wanted (want, N): squeezed at PEDAL_APPLY, let off
    * at PEDAL_RELEASE, through zero only after PEDAL_SWITCH off both (none when left-footed). The first step takes it at once.
@@ -440,6 +491,8 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
     return out;
   };
 
+  /** S11: the steering's path curvature this step (the push in a drift holds the yaw rate to it). */
+  let kapNow = 0;
   const command = (s: WorldState, last: WorldEval | null, h: number) => {
     const on = onCourse(s);
     const T = (last ?? car.evaluate(s, {})).tires;
@@ -472,23 +525,57 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
     const kHold = lineK(w.total + 0.3 * Math.max(u, 0));
     const holdTurn = Math.abs(kHold) > 1 / 120 ? Math.sign(kHold) : 0;
     const beta = Math.atan2(on.v, Math.max(Math.abs(u), 0.5));
-    const asked = ((segments[i0]?.styleValues ?? DEFAULT_STYLE_VALUES).driftAngle * Math.PI) / 180;
+    // (S11: the steady drift aimed for — the angle asked when it can be held, else the most it holds there — and its angle.)
+    const dPlan = segments[i0]?.drift, held = driftAim(dPlan);
+    const asked = held ? held.beta : ((segments[i0]?.styleValues ?? DEFAULT_STYLE_VALUES).driftAngle * Math.PI) / 180;
     // (A drift test's slides aren't caught, as before; in its turns the drift is held once it is under way — the rear out
     // past a normal turn's sideslip, the handbrake let go — to the turn's end, while the rear is out less than twice the angle asked: past that
     // the countersteer only kept a long handbrake pull's spin going, and the car stopped across the road.)
-    const inDrift = segments[i0]?.style === 'drift' && o.catchSlides !== false && holdTurn !== 0 && u > DRIFT_MIN_SPEED && canDrive
+    // (S11: a drift turn the car can't hold a drift through — none to aim for — is entered with the handbrake, as R12c's
+    // driver did: the clutch kick and powering over ran those cars off.)
+    const driftTurn = segments[i0]?.style === 'drift';
+    const inDrift = driftTurn && o.catchSlides !== false && holdTurn !== 0 && u > DRIFT_MIN_SPEED && canDrive
       && REARS.some(drives) && (!(st.sty.hb > 0) || -holdTurn * beta > asked) && -holdTurn * beta < 2 * asked;
-    const catches = o.catchSlides !== false && segments[i0]?.style !== 'drift';
+    const catches = o.catchSlides !== false && !driftTurn;
     st.drift ??= { b: 0, on: false };
     st.drift.on = inDrift && (st.drift.on || -holdTurn * beta > SLIDE_BETA);
     const holding = st.drift.on;
-    st.drift.b += ((holding ? beta : 0) - st.drift.b) * Math.min(1, h / SLIDE_FEEL);
+    // S9: the entry's committed countersteer (toward the steady drift's sideslip from the entry's start); once held, S11's
+    // steering below.
+    const entryKind = dPlan && !held ? 'handbrake' : (segments[i0]?.styleValues ?? DEFAULT_STYLE_VALUES).driftEntry ?? 'handbrake';
+    const dSide = st.sty.side, out = -dSide * beta;
+    const entering = driftTurn && st.sty.en <= ENTRY_MAX && dSide !== 0 && canDrive && REARS.some(drives) && out < 2 * asked;
+    // (From the handbrake's pull; the other ways from the moment the rear lets go.)
+    if (entering && st.sty.onset === Infinity && (entryKind === 'handbrake' || out > SLIDE_BETA)) st.sty.onset = st.sty.en;
+    const t0 = st.sty.onset;
+    const commitTo = held ? held.beta : 0;
+    const committed = entering ? commitTo * Math.max(0, Math.min(1, (st.sty.en - t0) / ENTRY_RAMP)) : 0;
+    const bAim = entering && committed > out ? -dSide * committed : holding ? beta : 0;
+    st.drift.b += (bAim - st.drift.b) * Math.min(1, h / SLIDE_FEEL);
     const bx = catches && u >= KINEMATIC_SPEED ? beta - Math.max(-SLIDE_BETA, Math.min(SLIDE_BETA, beta)) : 0;
     st.slide.b += (bx - st.slide.b) * Math.min(1, h / SLIDE_FEEL);
     const sliding = Math.abs(st.slide.b) > SLIDE_PEDALS;
     st.slide.since = sliding ? 0 : st.slide.since + h;
     const yawX = (holding || (catches && u >= KINEMATIC_SPEED && (sliding || st.slide.since < SLIDE_BACK))) ? SLIDE_YAW * (s.w[2] - u * lineK(w.total)) : 0;
-    const cmd = Math.atan(L * kap) + (st.K * (u * u * kap - grav)) / G + st.slide.b + st.drift.b - yawX;
+    kapNow = kap;
+    let cmd = Math.atan(L * kap) + (st.K * (u * u * kap - grav)) / G + st.slide.b + st.drift.b - yawX;
+    if (holding && held && u > KINEMATIC_SPEED) {
+      // S11: a steady drift held by the front tires' slip angle: the yaw rate the path wants (the line's curvature at the
+      // look-ahead point, as above, times the speed) — no more than what keeps the sideslip closing on the angle aimed for
+      // at DRIFT_BETA_RATE (the motion turning with the tires' side force, Σ F_y ÷ m u: faster than the drift holds, the
+      // line goes wide rather than the car spin) — closed on at DRIFT_YAW_RATE; the fronts' side force that gives that yaw
+      // acceleration with the rears' side force now (I_z ≈ m a b); the slip angle for it from theirs now (their force per
+      // radian) and the wheels steered to it from the front axle's direction of motion (no lag: the driver feels it).
+      const FyR = REARS.reduce((a2, id) => a2 + T[id].fy, 0), FyAll = CORNER_IDS.reduce((a2, id) => a2 + T[id].fy, 0);
+      const rBeta = FyAll / (mass * Math.max(u, 0.5)) + DRIFT_BETA_RATE * (beta - -holdTurn * held.beta);
+      const rNow = s.w[2], rDes = holdTurn * Math.min(holdTurn * Math.max(u, 0) * kap, holdTurn * rBeta);
+      const FyF = (mass * aCg * bCg * -DRIFT_YAW_RATE * (rNow - rDes) + bCg * FyR) / aCg;
+      const fyNow = FRONTS.reduce((a2, id) => a2 + T[id].fy, 0), slipNow = (T.FL.slip + T.FR.slip) / 2;
+      const capY = FRONTS.reduce((a2, id) => a2 + Math.max(1e-6, T[id].capY), 0);
+      const per = Math.abs(slipNow) > 0.005 && fyNow * slipNow > 0 ? Math.max(fyNow / slipNow, capY / DRIFT_FRONT_SLIP) : capY / DRIFT_FRONT_SLIP;
+      const alpha = Math.max(-DRIFT_FRONT_SLIP, Math.min(DRIFT_FRONT_SLIP, Math.max(-0.95 * capY, Math.min(0.95 * capY, FyF)) / per));
+      cmd = Math.atan2(on.v + aCg * rNow, Math.max(u, 0.5)) + alpha;
+    }
     if (st.fresh) {
       const rk = rackFor(table, cmd);
       Object.assign(st, { delta: effAt(table, rk.rack, cmd), rack: rk.rack, cmd: rk.needed, atLock: rk.atLock, want: cmd, fresh: false });
@@ -604,9 +691,22 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
     for (const id of CORNER_IDS) need[id] = sumLoad > 0 ? (Fy * Math.max(0, T[id].load)) / sumLoad : 0;
     const turnNow = Math.abs(kAhead) > 1 / 120 ? Math.sign(kAhead) : 0;
     const sv = sg.styleValues ?? DEFAULT_STYLE_VALUES;
-    if (sg.style === 'drift' && u > 5 && turnNow !== 0 && turnNow !== st.sty.turn) st.sty.hb = Math.max(0, sv.handbrake);
+    const kind = dPlan && !held ? 'handbrake' : sv.driftEntry ?? 'handbrake';
+    const aimAngle = held ? held.beta : (sv.driftAngle * Math.PI) / 180;
+    // (S11: the speed the drift is held at: the steady drift's, within the plan.)
+    const vAim = held ? Math.min(vS, held.v) : vS;
+    if (driftTurn && u > 5 && turnNow !== 0 && turnNow !== st.sty.turn) {
+      if (kind === 'handbrake') st.sty.hb = Math.max(0, sv.handbrake);
+      st.sty.en = 0; st.sty.side = turnNow; st.sty.onset = Infinity; st.sty.kicked = false;
+    } else if (st.sty.en < Infinity) st.sty.en += h;
+    if (turnNow === 0 && st.sty.en > ENTRY_MAX) { st.sty.en = Infinity; st.sty.side = 0; }
     st.sty.turn = turnNow;
-    const hbOn = sg.style === 'drift' && st.sty.hb > 0 && REARS.some(brakes);
+    // (S11: the rear's swing read ahead — the sideslip it will reach ENTRY_LEAD s on at the yaw rate past the path's — and
+    // the handbrake let go, a clutch kick ended, once that reaches the angle aimed for.)
+    const yawOut = st.sty.side !== 0 ? -st.sty.side * beta : 0, yawAhead = st.sty.side !== 0 ? st.sty.side * (s.w[2] - u * lineK(on.total)) : 0;
+    const swing = yawOut + yawAhead * ENTRY_LEAD;
+    if (driftTurn && held && st.sty.hb > 0 && st.sty.side !== 0 && yawOut + yawAhead * HB_LEAD >= aimAngle) st.sty.hb = 0;
+    const hbOn = driftTurn && st.sty.hb > 0 && REARS.some(brakes);
     const cut = hbOn ? REARS.filter(drives) : [];
     const llOn = sg.style === 'drag' && !st.sty.llDone && canDrive && REARS.some(drives) && FRONTS.some(brakes)
       && (st.sty.ll > 0 || (on.segment === 0 && on.s <= 0.5 && u <= 0.5));
@@ -619,17 +719,46 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
     // speed down a slope, the user's car on Hills spun: 83°, where coasting caught the slide); after it the push comes
     // back over SLIDE_BACK seconds.
     const neutral = canDrive && !sg.coast ? Math.max(0, Math.min(gradeF + res, power ? power(Math.max(u, 0)) : Infinity)) : 0;
-    if (holding && !o.exact) {
+    // S9: the entry's pedals (the handbrake's below): the clutch's jolt, powering over.
+    const rearCap = REARS.filter(drives).reduce((a, id) => a + Math.max(0, T[id].capX), 0);
+    const pw = power ? power(Math.max(u, 0)) : Infinity;
+    const outNow = -st.sty.side * beta;
+    const inEntry = driftTurn && !o.exact && st.sty.side !== 0 && canDrive && REARS.some(drives);
+    let entryTech: DriverNote['tech'] = null;
+    if (inEntry && kind === 'clutch' && st.sty.en < CLUTCH_TIME && swing < aimAngle) { Ft = Math.min(DRIFT_SPIN * rearCap, CLUTCH_KICK * pw); entryTech = 'clutch'; }
+    else if (inEntry && kind === 'power' && st.sty.en < POWER_TIME && st.sty.onset === Infinity && swing < aimAngle / 2) { Ft = Math.min(DRIFT_SPIN * rearCap, pw); entryTech = 'power'; }
+    if (entryTech) { note.tech = entryTech; if (!st.sty.kicked) { note.entry = true; st.sty.kicked = true; } }
+    // (S11: a drift lost — the rear back in line — with the car faster than the plan, or one that never got going — the rear
+    // out less than half the angle — with it DRIFT_OVER × faster: the pedals' own, braking for it.)
+    else if (holding && !o.exact && !(held && u > vS && (-holdTurn * beta < SLIDE_BETA / 2 || (u > DRIFT_OVER * vS && -holdTurn * beta < aimAngle / 2)))) {
       // R12c: the drift held by the throttle: the angle short of the one asked (the car moving outward of where it points).
       // (Past the rears' grip — they spin, and a spinning tire holds less to the side: that is what swings the rear out —
       // up to DRIFT_SPIN times it, within the powertrain. Powering over into the turn, before the handbrake, only sent
       // the cars in faster: the handbrake starts the slide.)
-      const short = (sv.driftAngle * Math.PI) / 180 - -holdTurn * beta;
+      // (S11: with a drift aimed for, the angle read HOLD_LEAD s ahead at the yaw rate past the line's: the throttle eased
+      // as the rear swings out toward the angle, and back on as it swings in, before it gets there.)
+      const short = aimAngle - (-holdTurn * beta + (held ? holdTurn * (s.w[2] - u * lineK(on.total)) * HOLD_LEAD : 0));
       const spinMax = Math.min(power ? power(Math.max(u, 0)) : Infinity, DRIFT_SPIN * REARS.filter(drives).reduce((a, id) => a + Math.max(0, T[id].capX), 0));
       // (No faster than DRIFT_OVER × the plan: the throttle sets the angle, not the speed — given more, the cars sped up
       // and ran off the outside.)
       const top = u > DRIFT_OVER * vS ? neutral : spinMax;
-      Ft = Math.max(0, Math.min(top, neutral + pulled * G * DRIFT_GAIN * short));
+      if (held) {
+        // S11: the steady drift's push, scaled by the angle still short (DRIFT_PUSH_GAIN × the share short: none past 1.5×
+        // the angle, at most DRIFT_PUSH_MAX of it), with no cap by the speed: the throttle holds the angle, the steering the
+        // yaw and the front brakes the speed (below).
+        Ft = Math.max(0, Math.min(spinMax, neutral + (held.push - held.resist) * Math.max(0, Math.min(DRIFT_PUSH_MAX, 1 + (DRIFT_PUSH_GAIN * short) / held.beta))));
+        // (Past the angle with the steering at its lock: off the throttle, the rears gripping again to catch it.)
+        if (short < 0 && st.atLock) Ft = 0;
+      } else Ft = Math.max(0, Math.min(top, neutral + pulled * G * DRIFT_GAIN * short));
+      // (S11: faster than the drift holds — a kick gave it speed — the left foot on the front brakes scrubs it,
+      // DRIFT_SCRUB per m/s over, within the grip the fronts have left from holding the nose in; braking on the pedal
+      // instead took the push off and the rears gripped again, the car running wide at the speed it had.)
+      if (held && u > vAim && -holdTurn * beta > SLIDE_BETA) {
+        const fb = FRONTS.filter(brakes);
+        const left = fb.reduce((a, id) => a + Math.max(0, T[id].capX), 0) * Math.sqrt(Math.max(0, 1 - Math.min(1, held.frontUse) ** 2));
+        const Fb = Math.min(DRIFT_SCRUB * pulled * G * (u - vAim), left);
+        if (Fb > 0) { for (const id of fb) brake[id] = Fb / fb.length; note.tech = 'lfb'; }
+      }
       // (Reported while the rear is out past a normal turn's sideslip.)
       if (-holdTurn * beta > SLIDE_BETA) note.drift = beta;
     } else if (sliding && !o.exact) { Ft = neutral; note.slide = true; }

@@ -7,7 +7,7 @@
 import { assembleVehicle, solveCase, type VehicleProblem, type AssembledVehicle } from '../optimize/vehicle';
 import type { DoubleWishboneGeometry } from '../suspension/doubleWishbone';
 import { CORNER_IDS, type CornerId, type ChassisPose, type CornerStatus, type GripSummary, type VehicleResult } from '../vehicle/vehicle';
-import { segmentStates, segmentLatG, roadEffective, topSpeed, G, type RoadState, type SegmentSpec, type CarDims, gradeAlong, vertCurvature } from './segments';
+import { segmentStates, segmentLatG, roadEffective, topSpeed, G, DEFAULT_STYLE_VALUES, type RoadState, type SegmentSpec, type CarDims, gradeAlong, vertCurvature } from './segments';
 import { planAt, planDuration, planSpeeds, SHAPE_LABEL, LAUNCH_SPEED, type PlanCar, type PlanShape, type SegmentPlan } from './plan';
 import { wheelHeights } from './road';
 import { frameClearance, groundPlane, railPlace } from '../vehicle/frame';
@@ -17,12 +17,16 @@ import { rideWorld } from './rideWorld';
 import type { TrailerSize } from './world';
 import { classifyState, fadeFindings, pedalFindings, worstSeverity, slowsFor, PROFILES, CHECK_META, type CheckProfile, type CheckId, type Finding, type Severity } from './checks';
 import { brakeStep, padFactors, type AxleTemps } from '../vehicle/brakeThermal';
+import { gripAtTemperature, type TireTemps } from '../tire/thermal';
+import { surfaceMap, centerOn } from './surface';
+
 import { pedalTravel } from '../vehicle/brakes';
 import { shimmyKicks } from '../optimize/shimmyOf';
 import { aeroForces } from '../vehicle/aero';
 import { wheelDrive, rpmTopSpeed } from '../vehicle/powertrain';
 import { powerUse, type PowerUse } from './powerUse';
 import { WheelSpin, wheelGroundSpeeds } from './wheelSpin';
+import { driftCarOf, driftPlan, driftText, driftAim, type DriftPlan } from './driftSteady';
 import { plannedLine, lineAt, LINE_MARGIN_SHARE, type PlannedLine, type LineOptions } from './line';
 
 export interface StateResult {
@@ -62,6 +66,10 @@ export interface SegmentResult {
   rideFail?: boolean;
   /** Round 5: driving and braking at once, by the driving style (the handbrake, left-foot braking, the line-lock). */
   technique?: string;
+  /** Round 18, S9: a drift turn's steady drift worked out ahead, in words (or why this car can't hold it). */
+  drift?: string;
+  /** Round 18, S8: each tire's temperatures (tread, inflation air, °C) and pressure (kPa gauge) at the end of the segment (over time). */
+  tireTemp?: TireTemps;
   /** Planned speeds: what it was planned at, how (the way of taking it and the grip target), and its time (s): as
    * driven when the pedal driver drove it (`driven`), else the plan's; `plannedTime` the plan's. */
   plannedTime?: number;
@@ -213,7 +221,24 @@ export interface TestRun {
 }
 
 /** Segment physics plus the checks that decide its pass / fail. */
-export type TestSegmentSpec = SegmentSpec & { checks?: CheckProfile; weight?: number };
+export type TestSegmentSpec = SegmentSpec & {
+  checks?: CheckProfile; weight?: number;
+  /** Round 18, S9: a drift turn's steady drift, worked out ahead (the planner's speed there, the driver's countersteer and push). */
+  drift?: DriftPlan;
+};
+
+/**
+ * Round 18, S9: each drift turn's steady drift at the angle asked (driftSteady.ts), on the planner's car with the world
+ * model's tires; the segments returned carry it. Segments in no drift turn are left as they are.
+ */
+function withDriftPlans(p: VehicleProblem, asm: AssembledVehicle, segments: TestSegmentSpec[]): TestSegmentSpec[] {
+  const turns = segments.map((sg) => sg.style === 'drift' && sg.path !== 'straight' && sg.radius > 0 && !(sg.latG !== null && sg.latG !== undefined && Number.isFinite(sg.latG)));
+  if (!turns.some(Boolean)) return segments;
+  const car = planCarOf(p, asm, 0.95, []);
+  if (!car) return segments;
+  const dc = driftCarOf(p, asm, car);
+  return segments.map((sg, i) => (turns[i] ? { ...sg, drift: driftPlan(dc, sg.radius, ((sg.styleValues ?? DEFAULT_STYLE_VALUES).driftAngle * Math.PI) / 180) } : sg));
+}
 
 /** Front − rear mean slip angle (rad, + = understeer) of a solved state; 0 without grip data. */
 export function slipDifference(r: VehicleResult | null | undefined): number {
@@ -313,7 +338,7 @@ function speedLimitOf(p: VehicleProblem, asm: AssembledVehicle, seg: TestSegment
  * peak force over its load, at rest on the level), cornering from turns of the test's radii at the push the
  * driver plans to (`target`).
  */
-function planCarOf(p: VehicleProblem, asm: AssembledVehicle, target = 0.95, radii: number[] = []): PlanCar | null {
+export function planCarOf(p: VehicleProblem, asm: AssembledVehicle, target = 0.95, radii: number[] = []): PlanCar | null {
   const st: RoadState = { name: 'rest', segment: 0, speed: 10, ay: 0, ax: 0, lateralG: 0, brakingG: 0, accelG: 0, gravityScale: 1, groundOffset: {}, grade: 0, bank: 0 };
   const r = evalState(p, asm, st, PROFILES.default.checks);
   if (!r.grip || !r.corners) return null;
@@ -473,6 +498,8 @@ export function runTest(
 const variantPlanned = new WeakMap<TestRun, number>();
 /** Round 13, O7: the drives the driven-time pass may spend per test, the time a segment must lose to be tried (s), and the gain a change must make (s). */
 const O7_DRIVES = 12, O7_LOST = 0.1, O7_GAIN = 0.02;
+/** Round 18, S12, S13: the drives again with what the driver felt (the tires' grip at their temperature, the wind). */
+const LEARN_DRIVES = 2;
 /** O5: driven over this share of its planned time, a picked variant is checked against the least curvature driven. */
 const VARIANT_SLACK = 1.04;
 
@@ -481,6 +508,7 @@ function runOnce(
 ): TestRun {
   const asm = assembleVehicle(p, geometries);
   if (!asm) return { severity: 'fail', passed: false, states: [], segments: [], error: 'The suspension geometry cannot be assembled.' };
+  segments = withDriftPlans(p, asm, segments);
   const states: StateResult[] = [];
   const segs: SegmentResult[] = [];
   let guess: ChassisPose | undefined;
@@ -645,12 +673,37 @@ function runOnce(
         line = plannedLine(base, { ...lineBase, ...LINE_VARIANTS[variant]!.o, shares });
         rideOpts.line = line;
       };
+      // Round 18, S12: the grip the driver feels at the tires' temperature, per segment (the lesser axle's share of its grip,
+      // to 2 %): on the first drive soaked at the air's, then as the last drive began each segment (over time only: the
+      // steady states have no temperatures). S13: the wind along the course, once a drive has felt it (aero on).
+      const opTemp = (() => { const m = asm.corners[0]?.tire.model; return m?.kind === 'gas' ? m.conditions.operatingTemperature : 20; })();
+      const soak = base[0]?.weather?.air ?? opTemp;
+      const feelAt = (t: TireTemps | undefined) => {
+        if (!opts.ride) return 1;
+        const ax = (ids: CornerId[], k: 'front' | 'rear') => ids.reduce((a, id) => a + gripAtTemperature(p.tireCompound?.[k], t ? t[id].tread : soak), 0) / ids.length;
+        return Math.round(Math.min(ax(['FL', 'FR'], 'front'), ax(['RL', 'RR'], 'rear')) * 50) / 50;
+      };
+      let feel = base.map(() => feelAt(undefined));
+      const wind = p.aero?.wind;
+      const courseMap = opts.ride && wind && Math.hypot(wind[0], wind[1]) > 1e-6 ? surfaceMap(base) : null;
+      const headwind = courseMap && wind ? (i: number, s: number) => { const c = centerOn(courseMap, i, s); return -(wind[0] * Math.cos(c.heading) + wind[1] * Math.sin(c.heading)); } : null;
+      let windKnown = false, learned = 0;
+      /** S12, S13: what a drive felt — true when that changes what the driver plans with. */
+      const learn = (r: RideRun): boolean => {
+        const next = base.map((_, i) => feelAt(r.tireStart?.[i] ?? (i > 0 ? r.tireTemps?.[i - 1] : undefined)));
+        const changed = next.some((f, i) => f !== feel[i]) || (!!headwind && !windKnown);
+        feel = next; windKnown = true;
+        return changed;
+      };
       // Round 13, O2b: where each segment's ladder started (a segment the one before it is slowed for starts over from here).
       const initial = tries.map((t) => ({ ...t, ...(t.tried ? { tried: [...t.tried] } : {}) }));
       const planned = () => (lineNow(), planSpeeds(base, car, base.map((_, i) => tryOf(i).target), base.map((_, i) => tryOf(i).shape),
         { ...(opts.plan?.gripOnly ? { gripOnly: { capped: tries.map((t) => !!t?.capped) } } : {}), wheelsDown, crestKeep: crestKeepOf(),
           from: tries.map((t) => t?.from ?? 0), base: gripTarget, ...(lineOf ? { line: lineOf } : {}),
-          ...(tries.some((t) => t?.corner !== undefined && t.corner < 1) ? { corner: tries.map((t) => t?.corner ?? 1) } : {}) }));
+          ...(tries.some((t) => t?.corner !== undefined && t.corner < 1) ? { corner: tries.map((t) => t?.corner ?? 1) } : {}),
+          // (S9: a drift turn at its drift's speed.)
+          ...(base.some((sg) => driftAim(sg.drift)) ? { drift: base.map((sg) => { const a = driftAim(sg.drift); return a ? a.v ** 2 / sg.radius : null; }) } : {}),
+          ...(feel.some((f) => f < 1) ? { gripFeel: feel } : {}), ...(windKnown && headwind ? { headwind } : {}) }));
       // O5: the line's variants planned as the ladder starts, the quickest by planned time kept (planning is cheap,
       // driving isn't); a run that starts from an earlier run's choices takes its variant.
       if (lineBase) {
@@ -726,21 +779,18 @@ function runOnce(
             if (key !== now) ways.push({ kind, shape, time: pl.time });
             t.capped = keep.capped; t.shape = keep.shape; t.target = keep.target;
           };
-          // Grip only: its own set speeds at the full push first (round 4, F11: the ladder took the first way that passed —
-          // e.g. a kart's sweeper held at 44 km/h where its set 56 km/h passes — and ended slower than with the set speeds
-          // as caps; N8: the user's own speeds are tried before the quickest-planned way, which can end slower once raised).
-          if (opts.plan?.gripOnly && !t.capTried) {
-            t.capTried = true;
-            tryWay('cap', -1, () => { t.capped = true; t.shape = -1; });
-            if (ways.length) { t.capped = true; t.shape = -1; return 'cap'; }
-          }
+          // Grip only: its own set speeds at the full push are one of the ways, taken when they plan the quickest (ties: them
+          // first). Round 4, F11 / N8 tried them before anything else (a kart's sweeper held at 44 km/h where its set
+          // 56 km/h passes); round 18 (the user, 2026-12-19): only where they plan quicker — the Visceral 2's *Between the
+          // gates* ran 1 cm off its line at the full push and was held at its set 40 km/h (58 % of its grip, 1.79 s) where
+          // easing off there plans about 1.4 s; the small fixes first, the set speeds once those fail (the lowering's end).
+          if (opts.plan?.gripOnly && !t.capTried) tryWay('cap', -1, () => { t.capped = true; t.shape = -1; });
           for (let k = 0; k < PLAN_SHAPES.length; k++) if (!keep.tried.includes(k)) tryWay('shape', k, () => { t.capped = false; t.shape = k; });
           const lower = !t.lowEnd && t.target > 0.2 + 1e-9 ? lowerTarget(i) : t.target;
           if (lower < t.target - 1e-9) tryWay('lower', -1, () => { t.capped = false; t.shape = -1; t.target = lower; });
           // (Ties: the set speeds, then the ways in their old order, then a lower push.)
           const best = ways.reduce<Way | null>((b, w) => (!b || w.time < b.time - 1e-6 ? w : b), null);
-          if (opts.plan?.gripOnly) t.capTried = true;
-          if (best?.kind === 'cap') { t.capped = true; t.shape = -1; return 'cap'; }
+          if (best?.kind === 'cap') { t.capTried = true; t.capped = true; t.shape = -1; return 'cap'; }
           if (best?.kind === 'shape') { t.capped = false; t.shape = best.shape; (t.tried ??= []).push(best.shape); return 'shape'; }
           return best ? 'lower' : null;
         };
@@ -1024,7 +1074,21 @@ function runOnce(
           }
           if (i < 0) {
             // (A run that went off course or spun isn't driven on: the test didn't finish.)
-            if (valid >= n || run.ended) break;
+            if (run.ended) break;
+            if (valid >= n) {
+              // Round 18, S12, S13: driven to the end — again with what the driver felt (the tires' grip at their
+              // temperature, the wind), from the first segment that plans differently, at most LEARN_DRIVES times.
+              if (learned >= LEARN_DRIVES || !learn(run)) break;
+              learned++;
+              const before = segments;
+              segments = build();
+              const from = segments.findIndex((sg, k) => planKey(k, sg) !== planKey(k, before[k]!));
+              if (from < 0) break;
+              const cp = from > 0 ? run.checkpoints?.[from] : undefined;
+              run = cp ? joinRide(run, ride1(segments, { ...rideOpts, resume: cp, frameDt, stopWhen }), from) : ride1(segments, { ...rideOpts, frameDt, stopWhen });
+              valid = (run.last ?? n - 1) + 1;
+              continue;
+            }
             const cp = run.checkpoints?.[valid];
             run = cp ? joinRide(run, ride1(segments, { ...rideOpts, resume: cp, frameDt, stopWhen }), valid) : ride1(segments, { ...rideOpts, frameDt, stopWhen });
             valid = (run.last ?? n - 1) + 1;
@@ -1122,6 +1186,8 @@ function runOnce(
       // The sample needing the most steering.
       steer: rs.reduce<SteerNeed | null>((a, x) => (x.steer && (!a || Math.abs(x.steer.wheelAngle) > Math.abs(a.wheelAngle)) ? x.steer : a), null),
       ...(brakeTemp ? { brakeTemp } : {}),
+      // (S9: a drift turn's steady drift, in words.)
+      ...(seg.drift ? { drift: driftText(seg.drift) } : {}),
     };
     if (!opts.plan && !res.passed && (opts.onFail === 'lift' || opts.speedLimits)) {
       res.speedLimit = speedLimitOf(p, asm, seg, i, checks);
@@ -1164,6 +1230,7 @@ function runOnce(
     if (opts.handling && opts.driverSpeed && !rr.error) drivenTimes = rr.times;
     // Round 5: what the driver did with both pedals (or the handbrake) by the driving style.
     rr.technique?.forEach((t, i) => { if (t && segs[i]) segs[i]!.technique = t; });
+    rr.tireTemps?.forEach((t, i) => { if (t && segs[i]) segs[i]!.tireTemp = t; });
     if (rr.ended) {
       ended = rr.ended;
       segs.forEach((sr, i) => { if (i > rr.ended!.segment) sr.notReached = true; });
@@ -1346,6 +1413,8 @@ export interface PlaybackFrame {
   findings: string[];
   /** Brake fade modeled: rotor temperatures at this moment, °C. */
   brakeTemp?: AxleTemps;
+  /** Round 18, S8: each tire's temperatures and pressure at this moment (over time). */
+  tireTemp?: TireTemps;
   /** Round 10, L5: each wheel's angle (rad, + rolling forward), added up from the run's start: its own speed, so a locked one stops and a spinning one turns faster. */
   wheelRotation?: Record<CornerId, number>;
   /** Ride over time (Phase B): the body pose, each travel (mm) and tire load (N) at this moment. */

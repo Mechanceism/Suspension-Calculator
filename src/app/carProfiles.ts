@@ -126,7 +126,7 @@ export const CAR_PROFILES: CarProfileSpec[] = [
     hint: 'Long-travel double wishbones in front, a 4-link solid rear axle, 40 in tires, 2700 kg, soft springs and lots of travel; rear-wheel drive with a locked rear.',
     front: { layout: SAMPLE_LAYOUTS.find((l) => l.id === 'A')!.geometry, halfTrack: 1100, tire: { diameter: 1016, width: 343, rim: 431.8, text: '40x13.50R17', pressure: 140 }, unsprung: 140, rideHz: 1.0, zeta: 0.35, camber: 0 },
     rear: { layout: SAMPLE_BEAM4, halfTrack: 1080, tire: { diameter: 1016, width: 343, rim: 431.8, text: '40x13.50R17', pressure: 140 }, unsprung: 200, rideHz: 1.1, zeta: 0.35, camber: 0 },
-    mass: 2700, cgHeight: 800, frontShare: 0.5, wheelbase: 3050, brakeBias: 0.72, driveSplit: 0, drive: 'rear', brakes: 'all', abs: false, diff: 'locked',
+    mass: 2700, cgHeight: 800, frontShare: 0.5, wheelbase: 3050, brakeBias: 0.75, driveSplit: 0, drive: 'rear', brakes: 'all', abs: false, diff: 'locked',
     inertia: [1500, 5500, 6000], droop: 200, bump: 250, rack: [60, 70], bars: [25, 0],
     // A big V8 (≈ 870 hp) in one gear (≈ third: ≈ 215 km/h at the redline).
     engine: { torque: 1000, torqueRpm: 4800, power: 650, powerRpm: 6500, redline: 7000, idle: 900, clutch: 2500, ratio: 6, efficiency: 88 },
@@ -264,7 +264,7 @@ function axleDesign(base: CornerDesign, a: AxleSpec, cornerLoad: number, droop: 
   const damper = {
     ...base.damper,
     maxLength: field(round(ext)), minLength: field(round(comp)), bumpStopLength: field(round(comp + 0.15 * (ext - comp))),
-    bumpStopRate: field(round(Math.max(50, springRate * 6), 10), 'rate'),
+    bumpStopRate: field(round(Math.max(50, springRate * 6), 10), 'rate'), bumpStopDamping: field(round(3 * bumpC, 10), 'damping'),
     bumpDamping: field(bumpC, 'damping'), reboundDamping: field(round(1.6 * bumpC, 10), 'damping'),
     bumpDampingHigh: field(round(bumpC / 2, 10), 'damping'), reboundDampingHigh: field(round(0.8 * bumpC, 10), 'damping'),
   };

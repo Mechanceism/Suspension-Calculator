@@ -2,11 +2,16 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { defaultDesign, useApp, toGeometry, mergedCorners, type AppState } from '../src/app/store';
 import { newRow } from '../src/app/goalList';
-import { buildProblem, buildVehicleProblem } from '../src/app/optimizer';
+import { buildProblem as buildProblem0, buildVehicleProblem as buildVehicleProblem0 } from '../src/app/optimizer';
+import { onlyPicked } from './onlyPicked';
 import { chooseDim } from '../src/app/keyDimActions';
 import { geometryDimValue } from '../src/core/optimize/keyDims';
 import { optimizeCorner, withVariables, getPoint } from '../src/core/optimize/corner';
 import { dimRangeKey } from '../src/app/keyDims';
+// Round 18, S1: written when only the picked coordinates were free.
+const buildVehicleProblem = (s: Parameters<typeof buildVehicleProblem0>[0], o?: Parameters<typeof buildVehicleProblem0>[1]) => buildVehicleProblem0(onlyPicked(s), o);
+// Round 18, S1: written when only the picked coordinates were free.
+const buildProblem = (s: Parameters<typeof buildProblem0>[0]) => buildProblem0(onlyPicked(s));
 
 const reset = () => useApp.setState({ ...defaultDesign(), optUndo: null } as Partial<AppState>);
 const st = () => useApp.getState();
@@ -18,14 +23,14 @@ describe('key dimensions in the Corner optimizer', () => {
     chooseDim('FL', 'frameLower', 'find');
     chooseDim('FL', 'track', 'find');
     st().updateOptimizer((o) => ({ ...o, ranges: { 'lcaFwd.x': { lo: { text: '0', value: 0 }, hi: { text: '500', value: 500 } }, 'lcaFwd.y': { lo: { text: '0', value: 0 }, hi: { text: '500', value: 500 } } } }));
-    const c = buildProblem(st());
+    const c = buildProblem0(st());
     const pts = c.problem.variables.map((v) => `${v.point}.${v.axis}`);
     expect(pts).toContain('dim:frameLower.0');
     expect(pts).toContain('dim:track.0');
     expect(pts).toContain('lcaFwd.1');
     expect(pts).not.toContain('lcaFwd.0');
     expect(c.skippedDims).toEqual(['lcaFwd.x']);
-    const v = buildVehicleProblem(st()).problem.variables.filter((x) => x.point.startsWith('dim:'));
+    const v = buildVehicleProblem0(st()).problem.variables.filter((x) => x.point.startsWith('dim:'));
     const cv = c.problem.variables.filter((x) => x.point.startsWith('dim:'));
     expect(cv).toEqual(v.map(({ root: _r, ...rest }) => rest));
   });

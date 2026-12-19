@@ -1,7 +1,8 @@
 import { describe, expect, it, beforeEach } from 'vitest';
 import { defaultDesign, useApp, pickDesign, toGeometry, mergedCorners, type AppState, type DesignState } from '../src/app/store';
 import { withGoal } from '../src/app/goalList';
-import { buildVehicleProblem, vehUpdatesOf, vehVarLabel } from '../src/app/optimizer';
+import { buildVehicleProblem as buildVehicleProblem0, vehUpdatesOf, vehVarLabel } from '../src/app/optimizer';
+import { onlyPicked } from './onlyPicked';
 import { dimensionMoves, frameGroups, geometryDimValue, offeredDims, type KeyDim } from '../src/core/optimize/keyDims';
 import { getPoint, withVariables, type Variable } from '../src/core/optimize/corner';
 import { optimizeVehicle, problemAt, geometriesAt, type VehicleProblem } from '../src/core/optimize/vehicle';
@@ -9,6 +10,8 @@ import { dimRangeKey, dimState, dimValueNow, isMirrored } from '../src/app/keyDi
 import { chooseDim, setDimValue, setLinkOffset, findLinkOffset } from '../src/app/keyDimActions';
 import { lockKeys, describeLock } from '../src/app/locks';
 import { serializeProject, importProject, FORMAT_VERSION } from '../src/app/project';
+// Round 18, S1: written when only the picked coordinates were free.
+const buildVehicleProblem = (s: Parameters<typeof buildVehicleProblem0>[0], o?: Parameters<typeof buildVehicleProblem0>[1]) => buildVehicleProblem0(onlyPicked(s), o);
 
 const reset = () => useApp.setState({ ...defaultDesign(), vehOptUndo: null } as Partial<AppState>);
 const st = () => useApp.getState();

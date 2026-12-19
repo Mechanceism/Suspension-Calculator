@@ -145,6 +145,17 @@ export function damperForce(d: DamperSpec, v: number): number {
   return Math.sign(v) * f;
 }
 
+/** Round 18, S5: the shaft speeds a damper dyno sheet reads (m/s; about 2, 4, 10 and 20 in/s). */
+export const DYNO_SPEEDS = [0.05, 0.1, 0.25, 0.5] as const;
+
+/**
+ * Round 18, S5: a damper as a dyno sheet reads it — the force at the shock (N, not at the wheel) at each shaft speed,
+ * in bump (compressing) and rebound (extending): the values to look for in a shock, or to have one valved to.
+ */
+export function damperSheet(d: DamperSpec, speeds: readonly number[] = DYNO_SPEEDS): { v: number; bump: number; rebound: number }[] {
+  return speeds.map((v) => ({ v, bump: Math.abs(damperForce(d, -v)), rebound: Math.abs(damperForce(d, v)) }));
+}
+
 /** Anti-roll bar between the two corners of an axle. */
 export type AntiRollBar =
   | { kind: 'none' }

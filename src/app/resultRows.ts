@@ -7,6 +7,7 @@ import { deg } from '../core/suspension/characteristics';
 import type { RolloverStats } from '../core/vehicle/rollover';
 import type { DropResult, DropOutcome } from '../core/tests/drop';
 import { injuryDirection } from '../core/tests/injury';
+import { energyText } from '../core/tests/rideWorld';
 import { directionWords } from '../core/suspension/partForces';
 import { dampingRatio } from '../core/suspension/spring';
 import { CORNER_IDS, type VehicleResult } from '../core/vehicle/vehicle';
@@ -109,10 +110,11 @@ export function cornerResultRows(model: Model, damper: { bump: number; rebound: 
 }
 const fmtLimit = (v: number) => (Number.isInteger(v) ? String(v) : v.toFixed(1));
 
-const DROP_HINT = 'The highest flat drop with nothing broken and the driver unhurt: the car held level in its rest pose, raised this much over level ground and let go from a standstill (its wheels drop toward their droop as it falls). Judged as a test run judges it, by the Default pass rules: Part overloaded (past 4.5× a corner’s static load at its tire, its parts each against their own rating) and Driver injury (about 5 % risk). Found by dropping it from heights in turn, to 1 cm, up to 3 m';
+const DROP_HINT = 'The highest flat drop with nothing broken and the driver unhurt: the car held level in its rest pose, raised this much over level ground and let go from a standstill (its wheels drop toward their droop as it falls). Judged as a test run judges it, by the Default pass rules: Part overloaded (past 4.5× a corner’s static load at its tire, its parts each against their own rating), Frame gave way (past 6× at a wheel on its bump travel stop) and Driver injury (about 5 % risk). Found by dropping it from heights in turn, to 1 cm, up to 3 m';
 /** What fails in a drop: the first part that broke, or the driver. */
 export function dropFailText(d: DropOutcome): string {
   if (d.broke) return `${d.broke.id} ${d.broke.part ?? 'corner'} breaks (${d.broke.ratio.toFixed(2)}× its rating; ${d.broke.r.toFixed(2)}× the static load at its tire)`;
+  if (d.bent) return `${d.bent.id} frame gives way at its bump travel stop (${energyText(d.bent.J)} taken, bent about ${d.bent.mm.toFixed(0)} mm)`;
   if (d.hurt) return `driver injury: thrown ${injuryDirection(d.hurt.axis, d.hurt.dr)} (a dynamic response of ${Math.abs(d.hurt.dr).toFixed(1)}, past ${Math.abs(d.hurt.limit).toFixed(1)})`;
   return d.unstable ? 'the simulation became unstable' : 'nothing';
 }

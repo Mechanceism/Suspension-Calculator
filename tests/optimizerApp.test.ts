@@ -1,8 +1,13 @@
 import { describe, it, expect } from 'vitest';
 import { defaultDesign, defaultOptimizerSetup, type AppState, type DesignState } from '../src/app/store';
 import { newRow, withGoal } from '../src/app/goalList';
-import { buildProblem, buildVehicleProblem, varKey } from '../src/app/optimizer';
+import { buildProblem as buildProblem0, buildVehicleProblem as buildVehicleProblem0, varKey } from '../src/app/optimizer';
+import { onlyPicked } from './onlyPicked';
 import { serializeProject, importProject, FORMAT_VERSION } from '../src/app/project';
+// Round 18, S1: written when only the picked coordinates were free.
+const buildVehicleProblem = (s: Parameters<typeof buildVehicleProblem0>[0], o?: Parameters<typeof buildVehicleProblem0>[1]) => buildVehicleProblem0(onlyPicked(s), o);
+// Round 18, S1: written when only the picked coordinates were free.
+const buildProblem = (s: Parameters<typeof buildProblem0>[0]) => buildProblem0(onlyPicked(s));
 
 const f = (v: number) => ({ text: String(v), value: v });
 

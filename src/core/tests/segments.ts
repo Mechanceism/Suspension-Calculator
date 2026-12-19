@@ -31,7 +31,19 @@ export interface StyleValues {
   handbrake: number; leftFoot: number; lineLock: number;
   /** Round 17, R12c: the drift angle the driver holds through a turn (deg, the car's sideslip; drift). */
   driftAngle: number;
+  /** Round 18, S9: how the driver starts each drift (absent: the handbrake). */
+  driftEntry?: DriftEntry;
 }
+
+/**
+ * Round 18, S9: the ways into a drift: the handbrake (the rears locked a moment), a clutch kick (the drive's jolt spins
+ * the rears) or powering over (the throttle past the rears' grip in the turn). (S11: the flick — steered away, then into
+ * the turn, off the throttle — was dropped: on the probes it started no drift on any car, at 0.15 rad for 0.6 s or more,
+ * with or without a brake dab. A file that names it reads as the handbrake.)
+ */
+export type DriftEntry = 'handbrake' | 'clutch' | 'power';
+export const DRIFT_ENTRIES: DriftEntry[] = ['handbrake', 'clutch', 'power'];
+export const DRIFT_ENTRY_LABEL: Record<DriftEntry, string> = { handbrake: 'Handbrake', clutch: 'Clutch kick', power: 'Power over' };
 
 /**
  * Round 17, R10b: a part broken for a failure test, where the model can show it: the corner's damper (no damping), spring
@@ -69,6 +81,11 @@ export interface SegmentSpec {
   styleValues?: StyleValues;
   /** Round 17, R10b: a part broken through this segment (the failure test; absent: none). */
   broken?: BrokenPart;
+  /**
+   * Round 18, S8: the test's air and track temperatures, °C (the tires start soaked at the air's; absent: the air at the
+   * tires' operating temperature, the track at the air's).
+   */
+  weather?: { air?: number; track?: number };
   /** Road grade, rad (+ = uphill); with `gradeEnd`, the grade at its start. */
   grade: number;
   /**

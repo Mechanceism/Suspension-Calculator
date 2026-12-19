@@ -44,6 +44,8 @@ import { designFrameRail } from './frame';
 import { rockerFromCoilover } from '../core/suspension/coilover';
 import { SUSPENSION_KINDS, SUSPENSION_LABELS, isOneAxle, type SuspensionKind } from '../core/suspension/doubleWishbone';
 import type { CustomLinkage, CustomJoint } from '../core/suspension/customLinkage';
+import type { BumpStopKind } from '../core/suspension/spring';
+import { TIRE_COMPOUNDS, type TireCompound } from '../core/tire/thermal';
 import { parseValue, type Quantity } from '../core/units/units';
 import { CORNER_IDS, isFront, type CornerId } from '../core/vehicle/vehicle';
 import { DIM_MEASURES } from '../core/suspension/dimensions';
@@ -52,7 +54,7 @@ import { CHECK_IDS, CHECK_META, laneShare, type CheckProfile } from '../core/tes
 import { COURSE_KIND_IDS, type CourseKind } from '../core/tests/track';
 import type { TirModel } from '../core/tire/tir';
 import { parseAero, type AeroModel } from '../core/vehicle/aero';
-import { DEFAULT_STYLE_VALUES, type BrokenKind } from '../core/tests/segments';
+import { DEFAULT_STYLE_VALUES, DRIFT_ENTRIES, type BrokenKind, type DriftEntry } from '../core/tests/segments';
 import {
   defaultDesign, mergedCorners, layoutOf, rootOf, POINT_KEYS, POINT_NAMES, SCALAR_KEYS, SCALAR_META, SPRING_KEYS, SPRING_META,
   DAMPER_KEYS, DAMPER_META, STEER_KEYS, STEER_META, MECH_STEER_KEYS, TIRE_KEYS, TIRE_META, VEHICLE_KEYS, VEHICLE_META,
@@ -64,12 +66,13 @@ import {
 } from './store';
 
 import { KEY_DIMS } from '../core/optimize/keyDims';
+import { readLearning } from '../core/optimize/heldLearning';
 import { LOWER_LIMIT_GOALS, GOAL_KINDS, type GoalKind } from '../core/optimize/corner';
 import { VEHICLE_GOAL_KINDS } from '../core/optimize/vehicle';
 import { LIST_KINDS, newRow, listKindOfCorner, isScoped, type GoalRow, type ListKind } from './goalList';
 
 export const FILE_FORMAT = 'suspension-calculator-project';
-export const FORMAT_VERSION = 69;
+export const FORMAT_VERSION = 73;
 export const APP_VERSION: string = pkg.version;
 
 type FieldJson = { text: string; value: number };
@@ -93,7 +96,7 @@ export interface CornerJson {
   /** Custom linkage (format 27; mm). */
   custom?: unknown;
   spring: Record<string, FieldJson>;
-  damper: { fields: Record<string, FieldJson>; bumpStop: boolean; mode?: 'linear' | 'twoStage' | 'curve'; curve?: DamperCurveText };
+  damper: { fields: Record<string, FieldJson>; bumpStop: boolean; bumpStopKind?: BumpStopKind; mode?: 'linear' | 'twoStage' | 'curve'; curve?: DamperCurveText };
   tire: { model: DesignState['tireModel']; volumeChange: boolean; sizeText: string; fields: Record<string, FieldJson> };
 }
 
@@ -169,6 +172,8 @@ export interface ProjectFile {
   tow?: { on: boolean; fields: Record<string, FieldJson> };
   /** Format 41: shimmy inputs. */
   shimmy?: { check: boolean; handsOn: boolean; fields: Record<string, FieldJson> };
+  /** Format 72: each axle's tires' grip against temperature (absent: 'none', the grip as given). */
+  tireCompound?: { front: TireCompound; rear: TireCompound };
   /** Setup wizard status per step (format 14). */
   setupStatus?: Record<string, 'entered' | 'estimated'>;
   /** What the car is for (format 47). */
@@ -219,7 +224,7 @@ function cornerToJson(id: CornerId, c: CornerDesign): CornerJson {
     ...(c.geom.bushing ? { bushing: { radial: fj(c.geom.bushing.radial), axial: fj(c.geom.bushing.axial) } } : {}),
     ...(c.geom.custom ? { custom: JSON.parse(JSON.stringify(c.geom.custom)) as unknown } : {}),
     spring: mapFields(SPRING_KEYS, c.spring),
-    damper: { fields: mapFields(DAMPER_KEYS, c.damper), bumpStop: c.bumpStop, mode: c.damperMode, ...(c.damperCurve ? { curve: c.damperCurve } : {}) },
+    damper: { fields: mapFields(DAMPER_KEYS, c.damper), bumpStop: c.bumpStop, ...(c.bumpStopKind && c.bumpStopKind !== 'elastic' ? { bumpStopKind: c.bumpStopKind } : {}), mode: c.damperMode, ...(c.damperCurve ? { curve: c.damperCurve } : {}) },
     tire: { model: c.tireModel, volumeChange: c.volumeChange, sizeText: c.tireSizeText, fields: mapFields(TIRE_KEYS, c.tire) },
   };
 }
@@ -282,6 +287,7 @@ export function serializeProject(d: DesignState, name: string, include: { tests:
       bounds: Object.fromEntries(Object.entries(d.vehicleOptimizer.bounds ?? {}).map(([k, b]) => [k, { on: b.on, min: fj(b.min), max: fj(b.max) }])),
       askLimits: d.vehicleOptimizer.askLimits !== false,
       ...loopJson(d.vehicleOptimizer.loop ?? loopInUse.get()),
+      ...(d.vehicleOptimizer.heldLearning ? { heldLearning: JSON.parse(JSON.stringify(d.vehicleOptimizer.heldLearning)) as unknown } : {}),
     },
     grip: mapFields(GRIP_KEYS, d.grip),
     tireGrip: mapFields(MF_KEYS, d.tireGrip),
@@ -299,6 +305,7 @@ export function serializeProject(d: DesignState, name: string, include: { tests:
       more: { drumF: d.brakes.drumF, drumR: d.brakes.drumR, detail: d.brakes.detail, allowDiscF: d.brakes.allowDiscF, allowDiscR: d.brakes.allowDiscR, fields: mapFields(BRAKE_MORE_KEYS, d.brakes) } },
     tow: { on: d.tow.on, fields: mapFields(TOW_KEYS, d.tow) },
     shimmy: { check: d.shimmy.check, handsOn: d.shimmy.handsOn, fields: mapFields(SHIMMY_KEYS, d.shimmy) },
+    ...(d.tireCompound.front !== 'none' || d.tireCompound.rear !== 'none' ? { tireCompound: { ...d.tireCompound } } : {}),
     ...(include.tests ? { tests: JSON.parse(JSON.stringify(d.tests)) as unknown[] } : {}),
     dimensions: d.dimensions.map((x) => ({
       root: x.root, a: cornerParam(x.root, POINT_NAMES[x.a]), b: cornerParam(x.root, POINT_NAMES[x.b]),
@@ -531,6 +538,17 @@ const MIGRATIONS: Record<number, (f: Json) => Json> = {
   67: (f) => ({ ...f, formatVersion: 68 }),
   // 68 → 69: crests and dips rounded (round 16, R7; new tests: Slight). Older files weren't: their tests open with None.
   68: (f) => ({ ...f, formatVersion: 69, ...(Array.isArray(f.tests) ? { tests: f.tests.map((t) => (isObj(t) && t.rounding === undefined ? { ...t, rounding: 'none' } : t)) } : {}) }),
+  // 69 → 70: the driving search's characteristic learning (round 18, S4; `vehicleOptimizer.heldLearning`) and its
+  // *Characteristics* search moves (S3). Older files have neither: a fresh learning.
+  69: (f) => ({ ...f, formatVersion: 70 }),
+  // 70 → 71: bump stop kinds (round 18, S7: elastic, rubber, hydraulic, with a hydraulic one's damping). Older files' stops
+  // were elastic (their damping takes the default quietly).
+  70: (f) => ({ ...f, formatVersion: 71 }),
+  // 71 → 72: tire temperature (round 18, S8): each axle's tires' grip against temperature (older files: none, the grip as
+  // given) and a test's air and track temperatures (older files: none, the tires' operating temperature).
+  71: (f) => ({ ...f, formatVersion: 72 }),
+  // 72 → 73: the way into a drift (round 18, S9; a test's `styleValues.driftEntry`). Older files: the handbrake.
+  72: (f) => ({ ...f, formatVersion: 73 }),
   39: (f) => ({ ...f, formatVersion: 40, ...(isObj(f.vehicle) && isObj(f.vehicle.fields) ? { vehicle: { ...f.vehicle, fields: { ...f.vehicle.fields, rollingResistance: { text: '0', value: 0 } } } } : {}) }),
   // 34 → 35: aero side force, roll sensitivity and balance shift off.
   34: (f) => ({ ...f, formatVersion: 35, ...(isObj(f.aero) && isObj(f.aero.fields) ? { aero: { ...f.aero, fields: { ...f.aero.fields, CsA: { text: '0', value: 0 }, sideCp: { text: '900', value: 900 }, rollSensF: { text: '0', value: 0 }, rollSensR: { text: '0', value: 0 }, yawBalance: { text: '0', value: 0 } } } } : {}) }),
@@ -651,10 +669,21 @@ function readTests(raw: unknown, warnings: string[]): TestDesign[] {
         handbrake: nonNeg(t.styleValues.handbrake, DEFAULT_STYLE_VALUES.handbrake), leftFoot: nonNeg(t.styleValues.leftFoot, DEFAULT_STYLE_VALUES.leftFoot), lineLock: nonNeg(t.styleValues.lineLock, DEFAULT_STYLE_VALUES.lineLock),
         // (Round 17, R12c: the drift angle held, 0–80°; files from before take the default.)
         driftAngle: Math.min(80, nonNeg(t.styleValues.driftAngle, DEFAULT_STYLE_VALUES.driftAngle)),
+        // (Round 18, S9: the way into the drift; absent or unknown: the handbrake.)
+        ...((DRIFT_ENTRIES as readonly unknown[]).includes(t.styleValues.driftEntry) && t.styleValues.driftEntry !== 'handbrake' ? { driftEntry: t.styleValues.driftEntry as DriftEntry } : {}),
       } } : {}),
+      // Round 18, S8: the air and track temperatures (°C; each that reads).
+      ...(isObj(t.weather) ? (() => {
+        const T = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) && x > -80 && x < 120 ? x : undefined);
+        const air = T(t.weather.air), track = T(t.weather.track);
+        return air !== undefined || track !== undefined ? { weather: { ...(air !== undefined ? { air } : {}), ...(track !== undefined ? { track } : {}) } } : {};
+      })() : {}),
       // Round 17, R10b: the failure test's broken part.
       ...(isObj(t.broken) && (CORNER_IDS as readonly unknown[]).includes(t.broken.corner) && (BROKEN_KINDS as readonly unknown[]).includes(t.broken.part)
         ? { broken: { corner: t.broken.corner as CornerId, part: t.broken.part as BrokenKind } } : {}),
+      // Round 18, S6: the varied roads while optimizing.
+      ...(isObj(t.vary) && typeof t.vary.on === 'boolean'
+        ? { vary: { on: t.vary.on, ...(typeof t.vary.seed === 'number' && Number.isFinite(t.vary.seed) ? { seed: Math.floor(Math.abs(t.vary.seed)) } : {}), ...(t.vary.grip === true ? { grip: true } : {}), ...(t.vary.wind === true ? { wind: true } : {}) } } : {}),
       ...(t.speedMode === 'max' || t.speedMode === 'grip' ? { gripTarget: typeof t.gripTarget === 'number' && t.gripTarget > 0.2 && t.gripTarget <= 1 ? t.gripTarget : 0.95 } : {}),
       // Round 12, N7 (format 63): segments back the driver may slow down; missing = the default.
       ...(typeof t.slowBack === 'number' && Number.isFinite(t.slowBack) && t.slowBack >= 0 ? { slowBack: Math.min(SLOW_BACK_MAX, Math.round(t.slowBack)) } : {}),
@@ -820,6 +849,7 @@ function readVehicleOptimizer(raw: unknown, warnings: string[]): VehicleOptimize
     })) as VehicleOptimizerSetup['bounds'],
     askLimits: raw.askLimits !== false,
     ...readLoop(raw.loop),
+    ...(() => { const l = readLearning(raw.heldLearning); return l ? { heldLearning: l } : {}; })(),
   };
 }
 
@@ -840,7 +870,7 @@ function readLoop(raw: unknown): { loop?: LoopSettings } {
     maxWiden: num(raw.maxWiden, cur?.maxWiden) ?? 5, minStep: num(raw.minStep, cur?.minStep) ?? 0.25, driveTries: num(raw.driveTries, cur?.driveTries) ?? 16,
     rates, sizeBrakes: bool(raw.sizeBrakes, cur?.sizeBrakes) ?? false,
     // (Round 14, P12: absent in older files: the one in use, else both.)
-    searchMoves: raw.searchMoves === 'points' || raw.searchMoves === 'assemblies' || raw.searchMoves === 'both' ? raw.searchMoves : cur?.searchMoves ?? 'both',
+    searchMoves: raw.searchMoves === 'points' || raw.searchMoves === 'assemblies' || raw.searchMoves === 'both' || raw.searchMoves === 'characteristics' ? raw.searchMoves : cur?.searchMoves ?? 'both',
   } };
 }
 
@@ -1018,10 +1048,11 @@ function readCorner(raw: unknown, id: CornerId, def: CornerDesign, warnings: str
       // Format 11 added the two-stage damper inputs: older files take the defaults quietly.
       const dw: string[] = [];
       const r = readRecord(damperRaw.fields, DAMPER_KEYS, (k) => DAMPER_META[k].quantity, def.damper, `${id}.damper`, dw);
-      if (original >= 8) w.push(...dw.filter((x) => original >= 11 || !DAMPER_TWO_STAGE_KEYS.some((k) => x.startsWith(`${id}.damper.${k}`))));
+      if (original >= 8) w.push(...dw.filter((x) => (original >= 11 || !DAMPER_TWO_STAGE_KEYS.some((k) => x.startsWith(`${id}.damper.${k}`))) && (original >= 71 || !x.startsWith(`${id}.damper.bumpStopDamping`))));
       return r;
     })(),
     bumpStop: typeof damperRaw.bumpStop === 'boolean' ? damperRaw.bumpStop : def.bumpStop,
+    ...(damperRaw.bumpStopKind === 'rubber' || damperRaw.bumpStopKind === 'hydraulic' ? { bumpStopKind: damperRaw.bumpStopKind } : {}),
     damperMode: damperRaw.mode === 'twoStage' || damperRaw.mode === 'curve' ? damperRaw.mode : 'linear',
     // Format 36: dyno curves and a clicker (older files: none, quietly).
     ...(isObj(damperRaw.curve) ? { damperCurve: {
@@ -1248,6 +1279,11 @@ export function importProject(data: unknown): ImportResult {
       };
     })(),
     // Shimmy came with format 41: older files get the defaults, quietly.
+    tireCompound: (() => {
+      const m = isObj(f.tireCompound) ? f.tireCompound : {};
+      const one = (x: unknown): TireCompound => ((TIRE_COMPOUNDS as readonly unknown[]).includes(x) ? x as TireCompound : 'none');
+      return { front: one(m.front), rear: one(m.rear) };
+    })(),
     shimmy: (() => {
       const m = isObj(f.shimmy) ? f.shimmy : {};
       return { ...readRecord(m.fields, SHIMMY_KEYS, (k) => SHIMMY_META[k].quantity, defaultShimmy(), 'shimmy', isObj(f.shimmy) ? warnings : []), check: m.check !== false, handsOn: m.handsOn !== false };

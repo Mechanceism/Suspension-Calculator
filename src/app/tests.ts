@@ -144,6 +144,77 @@ export interface TestDesign {
   styleValues?: StyleValues;
   /** Round 17, R10b: the failure test: a part broken through the whole test (over time only; absent: none). */
   broken?: BrokenPart;
+  /**
+   * Round 18, S6: slight randomness while optimizing — between rounds (never within one) the rough patches get a new
+   * seed and the placed bumps move a little. `seed`: the roads' seed (absent: a new one each run, said in the log).
+   */
+  vary?: { on: boolean; seed?: number; grip?: boolean; wind?: boolean };
+  /**
+   * Round 18, S8: the air and track temperatures, °C, over time (the tires start soaked at the air's). Absent: the air at
+   * the tires' operating temperature (Tire inputs), the track at the air's.
+   */
+  weather?: { air?: number; track?: number };
+}
+
+/** Round 18, S6: how far a placed bump or pothole may move on a varied road: at most this (m) or this share of its segment. */
+export const VARY_SHIFT_MAX = 2;
+export const VARY_SHIFT_SHARE = 0.1;
+
+/** Round 18, S6b: a varied road's grip, 1 ± this (the whole car's tires alike). */
+export const GRIP_VARY = 0.03;
+/** Round 18, S6c: a varied road's wind, up to this (m/s, from any direction; with aero on). */
+export const WIND_MAX = 4;
+
+/** A 32-bit hash of a few integers → [0, 1). */
+function mixHash(...xs: number[]): number {
+  let h = 0x9e3779b9 | 0;
+  for (const x of xs) {
+    h = Math.imul(h ^ (Math.floor(x) | 0), 0x85ebca6b);
+    h ^= h >>> 13;
+    h = Math.imul(h, 0xc2b2ae35);
+    h ^= h >>> 16;
+  }
+  return (h >>> 0) / 4294967296;
+}
+
+/**
+ * Round 18, S6: the test on varied road `k` of `seed` (k = 0, or the option off: the road as designed). Each rough
+ * patch gets a seed of its own from (seed, k, its segment, its own seed); each placed bump or pothole moves by up to
+ * ±min(VARY_SHIFT_MAX, VARY_SHIFT_SHARE × its segment's length), staying on its segment. The same (seed, k) gives the
+ * same road (repeatable).
+ */
+/**
+ * Round 18, S6b/c: the weather on road k of `seed` for the tests in scope — the grip (1 ± GRIP_VARY, when a test has
+ * *grip* ticked) and an overall wind (a direction and up to WIND_MAX m/s, world frame, when one has *wind*: the loop
+ * applies it only with aero on). Road 0: none.
+ */
+export function roadWeather(tests: readonly TestDesign[], seed: number, k: number): { grip: number; wind: [number, number, number] } {
+  if (!k) return { grip: 1, wind: [0, 0, 0] };
+  const grip = tests.some((t) => t.vary?.grip) ? 1 + GRIP_VARY * (2 * mixHash(seed, k, 101) - 1) : 1;
+  if (!tests.some((t) => t.vary?.wind)) return { grip, wind: [0, 0, 0] };
+  const w = WIND_MAX * mixHash(seed, k, 202), th = 2 * Math.PI * mixHash(seed, k, 303);
+  return { grip, wind: [w * Math.cos(th), w * Math.sin(th), 0] };
+}
+
+export function variedTest(t: TestDesign, seed: number, k: number): TestDesign {
+  if (!k || !t.vary?.on) return t;
+  return {
+    ...t,
+    segments: t.segments.map((sg, i) => {
+      const d = Math.max(0, sg.distance.value);
+      const shift = Math.min(VARY_SHIFT_MAX, VARY_SHIFT_SHARE * d);
+      return {
+        ...sg,
+        rough: sg.rough.on ? { ...sg.rough, seed: Math.floor(mixHash(seed, k, i, sg.rough.seed) * 1e6) } : sg.rough,
+        features: sg.features.map((ft, j) => {
+          const u = mixHash(seed, k, i, j, 7) * 2 - 1;
+          const at = Math.min(Math.max(0, d - Math.max(0, ft.length.value)), Math.max(0, ft.at.value + u * shift));
+          const r = Math.round(at * 100) / 100;
+          return { ...ft, at: { ...ft.at, text: String(r), value: r } };
+        }),
+      };
+    }),
+  };
 }
 
 /** Round 17, R10b: the parts a failure test can break, as the test's setting names them. */
@@ -449,6 +520,7 @@ export function segmentSpec(s: TestSegment, test?: TestDesign): TestSegmentSpec 
     ...(s.coast ? { coast: true } : {}),
     ...(styleOf(test, s) ? { style: styleOf(test, s)!, ...(test?.styleValues ? { styleValues: { ...test.styleValues } } : {}) } : {}),
     ...(test?.broken ? { broken: { ...test.broken } } : {}),
+    ...(test?.weather && (test.weather.air !== undefined || test.weather.track !== undefined) ? { weather: { ...test.weather } } : {}),
   };
 }
 

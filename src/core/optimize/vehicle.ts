@@ -17,7 +17,8 @@ import type { TrailerSpec } from '../vehicle/towing';
 import { insideMargin } from '../vehicle/rollover';
 import { dropEnergy, type DropEnergy } from '../vehicle/dropEnergy';
 import { characteristics, deg, type Characteristics } from '../suspension/characteristics';
-import { fitFreeLength } from '../suspension/spring';
+import { fitFreeLength, type BumpStopKind } from '../suspension/spring';
+import type { TireCompound } from '../tire/thermal';
 import type { TireProfile } from '../tire/geometry';
 import type { TireForceModel } from '../tire/model';
 import { patchGrip, DEFAULT_GRIP, type GripModel, type PatchGrip } from '../tire/grip';
@@ -125,13 +126,20 @@ export interface RideSpec {
   relaxation?: number;
 }
 
+/** A design's bump stop as the spring's fields. */
+const bumpStopSpec = (b: NonNullable<VehicleDesignIn['bumpStop']>) => ({
+  bumpStopLength: b.length, bumpStopRate: b.rate,
+  ...(b.kind && b.kind !== 'elastic' ? { bumpStopKind: b.kind, ...(b.kind === 'hydraulic' ? { bumpStopDamping: b.damping ?? 0 } : {}) } : {}),
+});
+
 export interface VehicleDesignIn {
   geometry: DoubleWishboneGeometry;
   profile: TireProfile;
   model: TireForceModel;
   springRate: number;
   freeLength: number;
-  bumpStop?: { length: number; rate: number };
+  /** (Round 18, S7: kind and a hydraulic one's damping, N·s/m: see SpringSpec.) */
+  bumpStop?: { length: number; rate: number; kind?: BumpStopKind; damping?: number };
   unsprungMass: number;
   /** Damper at the damper (ride model). */
   damping?: DamperSpec;
@@ -188,7 +196,8 @@ export interface VehicleProblem {
   /** Ride model (Phase B): body inertias about the sprung CG (kg·m²) and tire damping (N·s/m). */
   ride?: RideSpec;
   /** Aerodynamics (applied at each test state's speed). Omit = none. */
-  aero?: { model: AeroModel; rho: number };
+  /** `wind` (round 18, S6c): the air's own motion, world frame (m/s; x, y the course's top view, z 0) — over time only. */
+  aero?: { model: AeroModel; rho: number; wind?: [number, number, number] };
   /** Motor / engine through one gear (round 4, F5): limits the drive at each speed. Omit = none (only the tires limit it). */
   powertrain?: Powertrain;
   /**
@@ -245,6 +254,8 @@ export interface VehicleProblem {
   grip?: GripModel;
   /** Tire grip model (Magic Formula): grip, slip and pass / fail. */
   tireGrip?: TireGrip;
+  /** Round 18, S8: each axle's tires' grip against their tread temperature (a generic curve per kind; absent or 'none': the grip as given). */
+  tireCompound?: { front: TireCompound; rear: TireCompound };
   /** The rear tires' grip model when they differ from the front (default: the same). */
   tireGripRear?: TireGrip;
   /** Round 16, R6: a corner's own grip model (default: its axle's). */
@@ -503,7 +514,7 @@ export function assembleVehicle(p: VehicleProblem, geometries: Partial<Record<Co
         id, table: new AxleCornerTable(ax.table, side), axle: { table: ax.table, side }, unsprungMass: d.unsprungMass,
         tire: { profile: d.profile, model: d.model, ...gripOf(id) },
         brake: p.settings[id].brake, drive: p.settings[id].drive, abs: p.settings[id].abs ?? true,
-        spring: { rate: d.springRate, freeLength, ...(d.bumpStop ? { bumpStopLength: d.bumpStop.length, bumpStopRate: d.bumpStop.rate } : {}) },
+        spring: { rate: d.springRate, freeLength, ...(d.bumpStop ? bumpStopSpec(d.bumpStop) : {}) },
         ...(d.damping ? { damper: d.damping } : {}),
       });
       continue;
@@ -520,7 +531,7 @@ export function assembleVehicle(p: VehicleProblem, geometries: Partial<Record<Co
     corners.push({
       id, table, unsprungMass: d.unsprungMass, ...(d.geometry.kind === 'rigid' ? { rigid: true } : {}), tire: { profile: d.profile, model: d.model, ...gripOf(id) },
       brake: p.settings[id].brake, drive: p.settings[id].drive, abs: p.settings[id].abs ?? true,
-      spring: { rate: d.springRate, freeLength, ...(d.bumpStop ? { bumpStopLength: d.bumpStop.length, bumpStopRate: d.bumpStop.rate } : {}) },
+      spring: { rate: d.springRate, freeLength, ...(d.bumpStop ? bumpStopSpec(d.bumpStop) : {}) },
       ...(d.damping ? { damper: d.damping } : {}),
     });
   }

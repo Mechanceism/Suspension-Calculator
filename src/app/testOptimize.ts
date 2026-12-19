@@ -17,22 +17,23 @@ import { dropCheckText } from '../core/tests/drop';
 import { planStartOf, type TestRun } from '../core/tests/run';
 import type { Severity } from '../core/tests/checks';
 import type { DoubleWishboneGeometry } from '../core/suspension/doubleWishbone';
-import { variableValue } from '../core/optimize/corner';
+import { variableValue, withVariables, type Variable } from '../core/optimize/corner';
+import { HELD_KINDS, HELD_META, designJacobian, heldCandidates, designCharacteristics, type HeldKind, type DesignJacobian } from '../core/optimize/characteristicMoves';
+import { learnBatch, learningFor, learningContext, samplingOf, type HeldLearning, type HeldTry } from '../core/optimize/heldLearning';
 import { BOUND_META, type VehicleProblem, type ActiveBound } from '../core/optimize/vehicle';
-import type { CornerId } from '../core/vehicle/vehicle';
+import { CORNER_IDS, type CornerId } from '../core/vehicle/vehicle';
 import { loopInUse, type LoopSettings, type RateSettings, type SearchMoves } from './store';
-import { layoutOf, useApp, vehicleOptimizedPatch, mergedCorners, rootOf, pickDesign, OPT_DEFAULT_RANGE, POINT_KEYS, CORNER_NAMES, type Field, type RateUpdate, type AppState, type DamperKey, type DesignState, isVehScalar, type VehUpdateKey } from './store';
+import { useApp, vehicleOptimizedPatch, mergedCorners, rootOf, pickDesign, CORNER_NAMES, type Field, type RateUpdate, type AppState, type DamperKey, type DesignState, isVehScalar, type VehUpdateKey } from './store';
 import { useSnapshots, activeSnapshot } from './snapshots';
 import { isOneAxle } from '../core/suspension/doubleWishbone';
-import { buildVehicleProblem, runVehicleOptimizer, runTestJob, runRatesJob, designRoots, vehVarKey, vehUpdatesOf, vehRangeKeyOf, vehVarRangeKey, vehVarLabel, vehScalarKey, barLockKey } from './optimizer';
+import { buildVehicleProblem, runVehicleOptimizer, runTestJob, runRatesJob, designRoots, gripScaledState, windState, vehicleRangesFilled, vehUpdatesOf, vehRangeKeyOf, vehVarRangeKey, vehVarLabel, vehScalarKey, barLockKey } from './optimizer';
 import { keyDimOf } from '../core/optimize/keyDims';
 import { DIM_LABEL } from './keyDims';
 import { testScore as coreTestScore, isUnfixable as coreUnfixable } from '../core/tests/score';
 import type { RateVar, RateTest, RateProgress } from '../core/optimize/rates';
 import { lockKeys } from './locks';
 import { designRideHeight, vehicleBounds, boundsGuard } from '../core/optimize/vehicle';
-import { planOption, rankWeight, segmentSpec, driverSpeedOf, plannedSpeeds, type TestDesign } from './tests';
-import { pointAxisLocked } from './locks';
+import { planOption, rankWeight, segmentSpec, driverSpeedOf, plannedSpeeds, variedTest, roadWeather, type TestDesign } from './tests';
 import { startTestRun, runTestsTogether, runDesigns, storeRuns, useRun, resultsOf, restoreResults, setOptimizeLaneCar } from './panels/TestsPanels';
 import { SEARCH_SIGMA0, SEARCH_SIGMA_MAX, SEARCH_WIDE_SIGMA, nextSigma, mixedCandidates, bestBelow, wideCount, nextTrend, trendTries, lineVertex } from '../core/optimize/driveSearch';
 import { assemblyMoves, assemblyCandidates } from '../core/optimize/assemblyMoves';
@@ -86,6 +87,18 @@ export function roundPart(optShare: number, at: { iteration: number; of: number 
 
 /** A design the optimize loop scored: when (s from the start), its score (lower is better), whether the loop kept it. */
 export interface ScorePoint { t: number; score: number; kept: boolean }
+/**
+ * Round 18, S3: a try of the driving search — what kind of move, its change in each design's characteristics
+ * (`"FL caster"` → Δ, in the kind's unit), the score's and the total time's change from the design it moved from
+ * (lower = better), and whether it was kept.
+ */
+export interface MoveRecord {
+  round: number; kind: 'near' | 'assembly' | 'held' | 'trend' | 'far'; name: string; dc: Record<string, number>; dScore: number; dTime: number; kept: boolean;
+  /** Round 18, S4: a held try's characteristic ("FL Caster") and its draw (δ in learned steps). */
+  aim?: { key: string; z: number };
+}
+/** The move log's length (the oldest dropped past it). */
+export const MOVE_LOG_MAX = 3000;
 
 interface LoopState {
   running: boolean;
@@ -119,6 +132,8 @@ interface LoopState {
   askDisc: ('front' | 'rear')[];
   /** Round 10, L4: each design the loop scored (s since it began, its score, kept or not) — the score-over-time graph. */
   trace: ScorePoint[];
+  /** Round 18, S3: the driving search's tries this run (their change in characteristics and in score). */
+  moves: MoveRecord[];
   /** When the loop began (performance.now()). */
   startedAt: number;
   /** Round 10, L4b: how far the round has got (0–1) and what it's doing; null between rounds. */
@@ -146,13 +161,13 @@ const loadMinStep = (): number => {
 const loadDriveTries = (): number => {
   try { const t = localStorage.getItem('susp.driveTries'); const v = Number(t); return t !== null && DRIVE_TRIES_CHOICES.includes(v) ? v : 16; } catch { return 16; }
 };
-export const SEARCH_MOVES_CHOICES: SearchMoves[] = ['both', 'points', 'assemblies'];
+export const SEARCH_MOVES_CHOICES: SearchMoves[] = ['both', 'points', 'assemblies', 'characteristics'];
 const loadSearchMoves = (): SearchMoves => {
   try { const t = localStorage.getItem('susp.searchMoves') as SearchMoves | null; return t && SEARCH_MOVES_CHOICES.includes(t) ? t : 'both'; } catch { return 'both'; }
 };
 export const useLoop = create<LoopState>(() => ({
   running: false, mode: null, scope: 'test', scopePick: null, maxWiden: loadWiden(), minStep: loadMinStep(), driveTries: loadDriveTries(), searchMoves: loadSearchMoves(), widen: 1, round: 0, log: [], outcome: null, explanation: [], exploration: null, cancel: null,
-  rates: loadRates(), rateProgress: null, trace: [], startedAt: 0, roundProgress: null, limitAsk: null, limitAskLater: false,
+  rates: loadRates(), rateProgress: null, trace: [], moves: [], startedAt: 0, roundProgress: null, limitAsk: null, limitAskLater: false,
   sizeBrakes: (() => { try { return localStorage.getItem('susp.sizeBrakes') === '1'; } catch { return false; } })(), askDisc: [],
 }));
 
@@ -229,6 +244,15 @@ export function setMaxWiden(v: number) { changeLoop({ maxWiden: v }, 'susp.maxWi
 export function setMinStep(v: number) { changeLoop({ minStep: v }, 'susp.minStep', String(v)); }
 export function setDriveTries(v: number) { changeLoop({ driveTries: v }, 'susp.driveTries', String(v)); }
 export function setSearchMoves(v: SearchMoves) { changeLoop({ searchMoves: v }, 'susp.searchMoves', v); }
+/** Round 18, S4: the driving search's learning, saved with the project (not an undo step: see history.ts). */
+function setHeldLearning(l: HeldLearning | undefined) {
+  useApp.getState().updateVehicleOptimizer((o) => {
+    const { heldLearning: _old, ...rest } = o;
+    return l ? { ...rest, heldLearning: l } : rest;
+  });
+}
+/** Round 18, S4: forget what the driving search learned about the characteristics (the next run starts anew). */
+export function resetHeldLearning() { setHeldLearning(undefined); }
 /** The driving search's designs driven at once: the pool's workers shared by the tests (at least 2: a mirrored pair). */
 export const searchBatch = (tests: number) => Math.max(2, Math.floor(POOL_SIZE / Math.max(1, tests)));
 /** A step's share as written: full, ½, ¼, ⅛, 1/16. */
@@ -378,7 +402,8 @@ export async function tuneSpringsDampers(scope: Scope, active: TestDesign | null
   lastRates = null;
   // On its own, times count against the current results (an earlier optimize run's references are stale).
   if (!inLoop) timeRefs.clear();
-  const tests = testsInScope(scope, active);
+  // (In the loop: on the round's road, S6.)
+  const tests = testsInScope(scope, active).map(roadNow);
   const s = useApp.getState();
   const settings = useLoop.getState().rates;
   const vars = rateVars(s, settings);
@@ -402,7 +427,7 @@ export async function tuneSpringsDampers(scope: Scope, active: TestDesign | null
       return plannedSpeeds(t) && ref && ref > 0 && timeWeight() > 0 ? { time: { weight: timeWeight(), ref } } : {};
     })(),
   }));
-  const { problem } = buildVehicleProblem(s);
+  const { problem } = buildVehicleProblem(weatherNow(s));
   let last: RateProgress | null = null;
   let stopped = false;
   if (!inLoop) useLoop.setState({ running: true, mode: 'rates', scope, log: [scopeLine(scope, tests)], outcome: null, explanation: [], exploration: null, rateProgress: null });
@@ -498,28 +523,15 @@ export function adjustmentRanges(s: AppState): Record<string, { lo: Field; hi: F
   return out;
 }
 
-/** Free every unlocked coordinate of every design (±25 mm) when nothing is free yet, and the other variables; asks first. */
-function ensureFreeCoordinates(): boolean {
+/**
+ * Round 18, S1: every unlocked hardpoint is free; before a Tests optimize run the default ranges (±25 mm about where
+ * each is now) are written into the store, so the run's rounds and widening work on fixed ranges, not ones that follow
+ * the design. Nothing is asked; the adjustments (camber, toe, pressure, ride height, springs, bars) stay as the user set them.
+ */
+function fillFreeRanges(): void {
   const s = useApp.getState();
-  if (Object.keys(s.vehicleOptimizer.ranges).length) return true;
-  if (!window.confirm('No free coordinates are chosen for the vehicle optimizer. Free all available (unlocked) coordinates (±25 mm), static camber and toe, tire pressure and ride height?')) return false;
-  // (R5c: not the springs and bars: freed only when asked.)
-  const extra = Object.fromEntries(Object.entries(adjustmentRanges(s)).filter(([k]) => !/\.scalar\.(springRate|barRate)$/.test(k)));
-  const all = mergedCorners(s);
-  const f = (x: number): Field => ({ text: String(Number(x.toFixed(2))), value: x });
-  s.updateVehicleOptimizer((o) => {
-    const ranges = { ...o.ranges };
-    for (const { root } of designRoots(s)) {
-      const g = all[root].geom;
-      for (const k of POINT_KEYS) for (const a of [0, 1, 2] as const) {
-        if (pointAxisLocked(s.locks, root, k, a, g.damperArm, g.kind, layoutOf(g), g.steerMechanism, g.steeredAxle)) continue;
-        const v = g.points[k][a].value;
-        ranges[vehVarKey(root, k, a)] = { lo: f(v - OPT_DEFAULT_RANGE), hi: f(v + OPT_DEFAULT_RANGE) };
-      }
-    }
-    return { ...o, ranges: { ...ranges, ...extra } };
-  });
-  return true;
+  const filled = vehicleRangesFilled(s);
+  if (Object.keys(filled).length !== Object.keys(s.vehicleOptimizer.ranges).length) s.updateVehicleOptimizer((o) => ({ ...o, ranges: { ...filled, ...o.ranges } }));
 }
 
 /** Turn on the test goals (the user's other goals are kept). */
@@ -676,11 +688,20 @@ export async function offerLimits(
 
 interface SetRun { runs: { test: TestDesign; run: TestRun }[]; passed: boolean; score: number }
 
+/**
+ * Round 18, S6: the road the optimize loop drives this round — a test as it is in the store, on the round's varied road
+ * (the road as designed outside a run with *Vary the road*, and on its first round).
+ */
+let roadNow: (t: TestDesign) => TestDesign = (t) => t;
+/** S6b/c: the car as driven this round — its tires' grip and the wind of the round's road (the state itself otherwise). */
+let weatherNow: (s: AppState) => AppState = (s) => s;
+
 /** Run the tests (several at once; the results show in the Tests panel); priority-weighted score. */
 async function runSet(tests: TestDesign[], mode: 'pass' | 'improve' | 'explore', isStopped: () => boolean, state?: AppState, onProgress?: (part: number) => void): Promise<SetRun | null> {
   if (isStopped()) return null;
-  const fresh = tests.map((t) => useApp.getState().tests.find((x) => x.id === t.id) ?? t);
-  const results = await runTestsTogether(fresh, { optimizing: true, ...(state ? { state } : {}), ...(onProgress ? { onProgress } : {}) });
+  const fresh = tests.map((t) => roadNow(useApp.getState().tests.find((x) => x.id === t.id) ?? t));
+  const st = weatherNow(state ?? useApp.getState());
+  const results = await runTestsTogether(fresh, { optimizing: true, ...(st !== useApp.getState() ? { state: st } : {}), ...(onProgress ? { onProgress } : {}) });
   if (isStopped()) return null;
   const runs: SetRun['runs'] = [];
   for (let i = 0; i < fresh.length; i++) {
@@ -827,7 +848,7 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
   if (useLoop.getState().running) return;
   const tests = testsInScope(scope, active);
   if (!tests.length) { useLoop.setState({ outcome: 'error', explanation: [scope === 'all' ? 'No enabled tests: tick at least one test.' : 'No test selected.'], log: [] }); return; }
-  if (!ensureFreeCoordinates()) return;
+  fillFreeRanges();
   setupGoals(mode);
   const caseSource = scope === 'all' ? 'all' : tests[0]!.id;
   const maxWiden = useLoop.getState().maxWiden || Infinity;
@@ -836,8 +857,32 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
   let stopped = false;
   let currentCancel: (() => void) | null = null;
   const isStopped = () => stopped;
-  useLoop.setState({ running: true, mode, scope, widen: 1, round: 0, log: [scopeLine(scope, tests)], outcome: null, explanation: [], exploration: null, trace: [], startedAt: performance.now(), roundProgress: null, cancel: () => { stopped = true; currentCancel?.(); useRun.getState().cancel?.(); answerLimitAsk(new Set()); } });
+  useLoop.setState({ running: true, mode, scope, widen: 1, round: 0, log: [scopeLine(scope, tests)], outcome: null, explanation: [], exploration: null, trace: [], moves: [], startedAt: performance.now(), roundProgress: null, cancel: () => { stopped = true; currentCancel?.(); useRun.getState().cancel?.(); answerLimitAsk(new Set()); } });
   timeRefs.clear(); // times count against where this optimizing began
+  // Round 18, S6: varied roads between rounds (tests with *Vary the road*): road k of the seed from round k + 1 on.
+  const varied = tests.filter((t) => t.vary?.on);
+  const givenSeed = varied.find((t) => t.vary?.seed !== undefined)?.vary?.seed;
+  const roadSeed = givenSeed ?? Math.floor(Math.random() * 1e6);
+  const roadsSeen: number[] = [];
+  let road = 0;
+  const setRoad = (k: number) => {
+    road = k;
+    roadNow = k ? (t) => variedTest(t, roadSeed, k) : (t) => t;
+    // S6b/c: the road's grip and wind (the wind only with aero on: aeroOf reads it only then).
+    const w = roadWeather(varied, roadSeed, k);
+    weatherNow = w.grip !== 1 || w.wind[0] || w.wind[1] ? (s) => windState(gripScaledState(s, w.grip), w.wind) : (s) => s;
+  };
+  const weatherText = (k: number) => {
+    const w = roadWeather(varied, roadSeed, k), parts: string[] = [];
+    const gp = Math.round((w.grip - 1) * 1000) / 10;
+    if (w.grip !== 1) parts.push(`grip ${gp > 0 ? '+' : gp < 0 ? '−' : '±'}${Math.abs(gp).toFixed(1)} %`);
+    if ((w.wind[0] || w.wind[1]) && useApp.getState().aero.on) parts.push(`wind ${Math.hypot(w.wind[0], w.wind[1]).toFixed(1)} m/s from ${Math.round(((Math.atan2(-w.wind[1], -w.wind[0]) * 180) / Math.PI + 360) % 360)}°`);
+    return parts.length ? `, ${parts.join(', ')}` : '';
+  };
+  setRoad(0);
+  const alsoVaried = [varied.some((t) => t.vary?.grip) ? 'the grip' : '', varied.some((t) => t.vary?.wind) ? (useApp.getState().aero.on ? 'the wind' : '') : ''].filter(Boolean);
+  if (varied.some((t) => t.vary?.wind) && !useApp.getState().aero.on) log('Wind: aero is off (Vehicle → Aero), so no wind.');
+  if (varied.length) log(`Roads vary between rounds${alsoVaried.length ? `, and ${alsoVaried.join(' and ')}` : ''} (${varied.map((t) => t.name).join(', ')}): seed ${roadSeed}${givenSeed === undefined ? ' (new each run; set it in the test to repeat these roads)' : ''}.`);
   // N1: at the end (stopped, done or failed), the best design found is the one left.
   let finishBest: (() => void) | null = null;
   try {
@@ -942,10 +987,43 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
       if (lastX) dir = nextTrend(dir, vs.map((v, i) => x0[i]! - (lastX!.get(varKey(v)) ?? x0[i]!)));
       if (dir && !dir.some((v) => v !== 0)) dir = null;
       // Round 14, P12: the assembly moves the free coordinates allow (none: points only).
-      const moves = useLoop.getState().searchMoves !== 'points' ? assemblyMoves(vs, (i) => scale[i]! > 0 && hi[i]! > lo[i]!) : [];
-      const sm = moves.length ? useLoop.getState().searchMoves : 'points';
+      const wanted = useLoop.getState().searchMoves;
+      const moves = wanted === 'both' || wanted === 'assemblies' ? assemblyMoves(vs, (i) => scale[i]! > 0 && hi[i]! > lo[i]!) : [];
+      // Round 18, S3: each design's characteristics and how they answer its free points (one sweep per coordinate),
+      // for the held moves and for the move log (every try's change in characteristics).
+      const travel = { droop: p.droop, bump: p.bump };
+      const isPt = (pt: string) => !isVehScalar(pt) && !keyDimOf(pt) && !pt.startsWith('custom:');
+      const jacs: { root: string; jac: DesignJacobian; sub: Variable[]; cols: number[] }[] = [];
+      for (const root of Object.keys(p.designs) as CornerId[]) {
+        const cols = vs.map((v, j) => (v.root === root && isPt(v.point) && scale[j]! > 0 ? j : -1)).filter((j) => j >= 0);
+        if (!cols.length) continue;
+        const steered = CORNER_IDS.some((id) => p.roots[id] === root && !!p.steering?.steered[id]);
+        const kinds = HELD_KINDS.filter((k) => !HELD_META[k].steered || steered);
+        const jac = designJacobian(p.designs[root]!.geometry, vs as unknown as Variable[], cols, x0, travel, kinds);
+        if (jac) jacs.push({ root, jac, sub: cols.map((j) => vs[j] as unknown as Variable), cols });
+      }
+      const charsAt = (xx: number[]) => {
+        const out: Record<string, number> = {};
+        for (const { root, jac, sub, cols } of jacs) {
+          const c = designCharacteristics(withVariables(p.designs[root as CornerId]!.geometry, sub, cols.map((j) => xx[j]!)), travel, jac.kinds);
+          if (c) for (const k of jac.kinds) if (c[k] !== undefined) out[`${root} ${HELD_META[k].label}`] = c[k]!;
+        }
+        return out;
+      };
+      const heldOk = wanted === 'both' || wanted === 'characteristics' ? jacs.length > 0 : false;
+      // Round 18, S4: the learning kept with the project (a new one for other tests or designs).
+      let learning: HeldLearning | null = null;
+      if (heldOk) {
+        const lf = learningFor(useApp.getState().vehicleOptimizer.heldLearning, learningContext(tests.map((t) => t.id), Object.keys(p.designs)));
+        learning = lf.learning;
+        if (lf.restarted) log(`Characteristic learning: started anew (${lf.restarted}).`);
+        if (lf.learning !== useApp.getState().vehicleOptimizer.heldLearning) setHeldLearning(lf.learning);
+      }
+      const learned = (root: string, kind: HeldKind) => samplingOf(learning?.stats[`${root} ${HELD_META[kind].label}`]);
+      const sm = wanted === 'characteristics' ? (heldOk ? 'characteristics' : 'points') : wanted !== 'points' && !moves.length ? 'points' : wanted;
+      const timeOf = (rs: readonly ({ run: TestRun } | TestRun)[]) => rs.reduce((a: number, r) => a + (('run' in r ? r.run.time : r.time) ?? 0), 0);
       let x = x0, used = 0, b = 0, kept = 0, keptFar = 0, keptTrend = 0, bestTried = Infinity;
-      const keptAsm: string[] = [];
+      const keptAsm: string[] = [], keptHeld: string[] = [];
       while (used < total) {
         if (stopped) return null;
         const n = Math.min(batch, total - used);
@@ -965,30 +1043,42 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
         // half the rest along assembly moves; with *assemblies*, all of them (the far ones too).
         const rest = n - along.length;
         let pts: number[][] = [], asm: number[][] = [], asmNames: string[][] = [], farC: number[][] = [], farNames: string[][] = [];
-        if (sm === 'assemblies') {
+        let held: number[][] = [], heldNames: string[] = [], heldAims: { root: string; kind: HeldKind; z: number }[] = [];
+        if (sm === 'characteristics') {
+          // S3: every try a held move (the far ones larger).
+          const nf = wideCount(rest);
+          const a = heldCandidates(x, lo, hi, scale, jacs, sigma, rest - nf, { ok, learned });
+          const f = heldCandidates(x, lo, hi, scale, jacs, Math.min(SEARCH_SIGMA_MAX, Math.max(SEARCH_WIDE_SIGMA, 2 * sigma)), nf, { ok });
+          held = a.cands; heldNames = a.names; heldAims = a.aims; farC = f.cands; farNames = f.names.map((nm) => [nm]);
+        } else if (sm === 'assemblies') {
           const nf = wideCount(rest);
           const a = assemblyCandidates(x, lo, hi, scale, moves, sigma, rest - nf, { ok });
           const f = assemblyCandidates(x, lo, hi, scale, moves, Math.min(SEARCH_SIGMA_MAX, Math.max(SEARCH_WIDE_SIGMA, 2 * sigma)), nf, { ok });
           asm = a.cands; asmNames = a.names; farC = f.cands; farNames = f.names;
         } else {
-          // (The far ones as many as without assemblies: half the near ones are assembly moves.)
-          const nf = wideCount(rest), na = sm === 'both' && rest >= 4 ? 2 * Math.round((rest - nf) / 4) : 0;
-          const m = mixedCandidates(x, lo, hi, scale, sigma, rest - na, { ok, farCount: nf });
+          // (The far ones as many as without assemblies: with *both*, a third of the near ones are assembly moves and,
+          // round 18, S3, a third held moves.)
+          const nf = wideCount(rest);
+          const third = sm === 'both' && rest >= 6 ? 2 * Math.round((rest - nf) / 6) : 0;
+          const na = sm === 'both' && moves.length ? (heldOk ? third : rest >= 4 ? 2 * Math.round((rest - nf) / 4) : 0) : 0;
+          const nh = sm === 'both' && heldOk ? (moves.length ? third : rest >= 4 ? 2 * Math.round((rest - nf) / 4) : 0) : 0;
+          if (nh) { const h = heldCandidates(x, lo, hi, scale, jacs, sigma, nh, { ok, learned }); held = h.cands; heldNames = h.names; heldAims = h.aims; }
+          const m = mixedCandidates(x, lo, hi, scale, sigma, rest - na - held.length, { ok, farCount: nf });
           pts = m.cands.slice(0, m.cands.length - m.far); farC = m.cands.slice(m.cands.length - m.far); farNames = farC.map(() => []);
           if (na) { const a = assemblyCandidates(x, lo, hi, scale, moves, sigma, na, { ok }); asm = a.cands; asmNames = a.names; }
         }
-        const nearN = pts.length, asmN = asm.length, nTrend = along.length, far = farC.length;
-        const cands = [...pts, ...asm, ...along, ...farC];
-        const kindOf = (j: number) => (j < nearN ? 'near' : j < nearN + asmN ? 'assembly' : j < nearN + asmN + nTrend ? 'trend' : 'far');
-        const namesOf = (j: number) => (kindOf(j) === 'assembly' ? asmNames[j - nearN]! : kindOf(j) === 'far' ? farNames[j - nearN - asmN - nTrend] ?? [] : []);
+        const nearN = pts.length, asmN = asm.length, heldN = held.length, nTrend = along.length, far = farC.length;
+        const cands = [...pts, ...asm, ...held, ...along, ...farC];
+        const kindOf = (j: number): MoveRecord['kind'] => (j < nearN ? 'near' : j < nearN + asmN ? 'assembly' : j < nearN + asmN + heldN ? 'held' : j < nearN + asmN + heldN + nTrend ? 'trend' : 'far');
+        const namesOf = (j: number) => (kindOf(j) === 'assembly' ? asmNames[j - nearN]! : kindOf(j) === 'held' ? [heldNames[j - nearN - asmN]!] : kindOf(j) === 'far' ? farNames[j - nearN - asmN - heldN - nTrend] ?? [] : []);
         if (!cands.length) break;
-        const label = `Driving search: tries ${used + 1}–${used + cands.length} of ${total} (moves ±${(sigma * 100).toFixed(1)} % of the ranges${asmN ? `, ${asmN} assembly` : ''}${far ? `, ${far} far` : ''}${nTrend ? `, ${nTrend} along the trend` : ''})`;
+        const label = `Driving search: tries ${used + 1}–${used + cands.length} of ${total} (moves ±${(sigma * 100).toFixed(1)} % of the ranges${asmN ? `, ${asmN} assembly` : ''}${heldN ? `, ${heldN} one characteristic` : ''}${far ? `, ${far} far` : ''}${nTrend ? `, ${nTrend} along the trend` : ''})`;
         used += cands.length;
         progress(b, 0, `${label}…`);
         const s0 = useApp.getState();
-        const fresh = tests.map((t) => s0.tests.find((x) => x.id === t.id) ?? t);
+        const fresh = tests.map((t) => roadNow(s0.tests.find((x) => x.id === t.id) ?? t));
         const updates = cands.map((c) => vehUpdatesOf(p, vars, c));
-        const runs = await runDesigns(updates.map((u) => ({ ...s0, ...vehicleOptimizedPatch(s0, u) })), fresh, {
+        const runs = await runDesigns(updates.map((u) => weatherNow({ ...s0, ...vehicleOptimizedPatch(s0, u) })), fresh, {
           onProgress: (part) => progress(b, part, `${label} · ${Math.round(part * 100)} %`),
           setCancel: (fn) => { currentCancel = fn; },
         });
@@ -996,6 +1086,33 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
         const scores = runs.map((r) => (r.every(Boolean) ? scoreOfRuns(fresh, r as TestRun[], mode) : null));
         for (const sc of scores) if (sc !== null) { trace(sc, false); bestTried = Math.min(bestTried, sc); }
         const i = bestBelow(scores, set.score * (1 - 1e-4));
+        // S3: the move log — each try's change in characteristics and in score / time from the design it moved from.
+        if (jacs.length) {
+          const base = charsAt(x), t0 = timeOf(set.runs);
+          const recs: MoveRecord[] = [];
+          cands.forEach((c, j) => {
+            if (scores[j] === null) return;
+            const cc = charsAt(c);
+            const dc: Record<string, number> = {};
+            for (const key of Object.keys(base)) if (cc[key] !== undefined) dc[key] = cc[key]! - base[key]!;
+            const aim = kindOf(j) === 'held' ? heldAims[j - nearN - asmN] : undefined;
+            recs.push({
+              round, kind: kindOf(j), name: namesOf(j).join(' + '), dc, dScore: scores[j]! - set.score, dTime: timeOf(runs[j] as TestRun[]) - t0, kept: j === i,
+              ...(aim ? { aim: { key: `${aim.root} ${HELD_META[aim.kind].label}`, z: aim.z } } : {}),
+            });
+          });
+          useLoop.setState((l) => ({ moves: [...l.moves, ...recs].slice(-MOVE_LOG_MAX) }));
+          // S4: learn from the batch's held tries (their step, momentum and fit; a misfit starts a new learning).
+          if (learning) {
+            const ht: HeldTry[] = recs.filter((r) => r.aim && r.dc[r.aim.key] !== undefined).map((r) => ({ key: r.aim!.key, z: r.aim!.z, dc: r.dc[r.aim!.key]!, dScore: r.dScore }));
+            if (ht.length) {
+              const lb = learnBatch(learning, ht);
+              learning = lb.next;
+              setHeldLearning(learning);
+              if (lb.restarted) log(`Characteristic learning: started anew (${lb.restarted}).`);
+            }
+          }
+        }
         // P11: the scores along the trend's line (from here, t = 0): its parabola's lowest point is tried next.
         if (dir) {
           const line = [{ t: 0, score: set.score }, ...alongT.map((t, j) => ({ t, score: scores[nearN + asmN + j] ?? NaN })).filter((q) => Number.isFinite(q.t))];
@@ -1014,7 +1131,8 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
           kept++;
           if (kindOf(i) === 'far') keptFar++;
           if (kindOf(i) === 'trend') keptTrend++;
-          if (namesOf(i).length) keptAsm.push(namesOf(i).join(' + '));
+          if (kindOf(i) === 'held' || (sm === 'characteristics' && kindOf(i) === 'far')) keptHeld.push(namesOf(i).join(''));
+          else if (namesOf(i).length) keptAsm.push(namesOf(i).join(' + '));
         }
         // (A far move or one along the trend kept says nothing about the near moves' size, which stays.)
         if (!(i >= 0 && (kindOf(i) === 'far' || kindOf(i) === 'trend'))) sigma = nextSigma(sigma, i >= 0);
@@ -1025,7 +1143,7 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
       trendDir = dir ? toMap(vs, dir) : null;
       if (!used) { log(`Round ${round}: driving search: no design near this one keeps within the limits.`); return false; }
       log(kept
-        ? `Round ${round}: driving search kept ${kept} of ${used} tries${keptFar || keptTrend || keptAsm.length ? ` (${[keptFar ? `${keptFar} a far move` : '', keptTrend ? `${keptTrend} along the trend` : '', keptAsm.length ? `assembly: ${keptAsm.join('; ')}` : ''].filter(Boolean).join(', ')})` : ''}: ${describe(set)} · score ${before.toFixed(2)} → ${set.score.toFixed(2)} (${(((before - set.score) / Math.max(before, 1e-9)) * 100).toFixed(1)}% better)`
+        ? `Round ${round}: driving search kept ${kept} of ${used} tries${keptFar || keptTrend || keptAsm.length || keptHeld.length ? ` (${[keptFar ? `${keptFar} a far move` : '', keptTrend ? `${keptTrend} along the trend` : '', keptAsm.length ? `assembly: ${keptAsm.join('; ')}` : '', keptHeld.length ? `one characteristic: ${keptHeld.join('; ')}` : ''].filter(Boolean).join(', ')})` : ''}: ${describe(set)} · score ${before.toFixed(2)} → ${set.score.toFixed(2)} (${(((before - set.score) / Math.max(before, 1e-9)) * 100).toFixed(1)}% better)`
         : `Round ${round}: driving search: none of ${used} tries better (best ${Number.isFinite(bestTried) ? bestTried.toFixed(2) : '—'} vs ${before.toFixed(2)}); next moves smaller`);
       if (kept) await sizeAndRerun();
       return kept > 0;
@@ -1033,6 +1151,17 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
     for (let round = 1; round <= MAX_ROUNDS; round++) {
       noteBest();
       if (stopped) { useLoop.setState({ outcome: 'stopped' }); return; }
+      // S6: a new road from the second round on; the design kept driven on it first (a round compares on its own road).
+      if (varied.length && round > 1) {
+        setRoad(round - 1);
+        const again = await runSet(tests, mode, isStopped);
+        if (!again) { useLoop.setState({ outcome: 'stopped' }); return; }
+        log(`Round ${round}: road ${road} (varied${weatherText(road)}) — the design kept scores ${set.score.toFixed(2)} → ${again.score.toFixed(2)} on it.`);
+        set = again;
+        bestKept = bestNow();
+        trace(set.score, true);
+        roadsSeen.push(road);
+      }
       if (mode === 'pass' && set.passed) { useLoop.setState({ outcome: 'passed' }); log(set.runs.length > 1 ? 'Every test passes.' : 'The test passes.'); return; }
       if (mode === 'pass' && set.runs.every(({ run }) => run.segments.every((s) => s.passed || s.impossible || s.findings.filter((f) => f.severity === 'fail').every(unfixable)))) {
         useLoop.setState({ outcome: 'stuck', explanation: ['The remaining failures can\'t be fixed by moving suspension points (no powered / braked wheels, more than the tires can give, too tight for the steering, or rollover). Change the corner or steering settings, the test, or the tires.'] });
@@ -1080,11 +1209,11 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
         // Round 14, P4: every step × test driven at once over the workers (one step after another before: with one
         // test, one worker busy and the rest idle). Nothing is stored until the best step is applied.
         const s0 = useApp.getState();
-        const fresh = tests.map((t) => s0.tests.find((x) => x.id === t.id) ?? t);
+        const fresh = tests.map((t) => roadNow(s0.tests.find((x) => x.id === t.id) ?? t));
         const label = `Driving the ${STEPS.map(stepLabel).join(', ')} steps together`;
         const at_ = (part: number) => { const sp = part * STEPS.length, i = Math.min(STEPS.length - 1, Math.floor(sp)); return roundPart(optShare, { step: i, of: parts, part: sp - i }); };
         show(at_(0), `${label}…`);
-        const stepRuns = await runDesigns(STEPS.map((f) => ({ ...s0, ...vehicleOptimizedPatch(s0, at(f)) })), fresh, {
+        const stepRuns = await runDesigns(STEPS.map((f) => weatherNow({ ...s0, ...vehicleOptimizedPatch(s0, at(f)) })), fresh, {
           onProgress: (part) => show(at_(part), `${label} · ${Math.round(part * 100)} %`),
           setCancel: (fn) => { currentCancel = fn; },
         });
@@ -1187,7 +1316,37 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
     useLoop.setState({ outcome: 'error', explanation: [e instanceof Error ? e.message : String(e)] });
   } finally {
     finishBest?.();
+    // S6: the result on the road as designed (the results shown) and on the last roads seen.
+    if (varied.length && roadsSeen.length) {
+      try {
+        if (stopped) log(`Stopped: the results shown are on varied road ${road}; run the tests to see the road as designed.`);
+        else await reportRoads();
+      } catch (e) {
+        log(`Varied roads: couldn't drive the result again (${e instanceof Error ? e.message : String(e)}).`);
+      }
+    }
+    setRoad(0);
     useLoop.setState({ running: false, cancel: null, roundProgress: null, limitAsk: null });
+  }
+
+  /** S6: the result driven on the last roads seen (up to 4) and, last (its results the ones shown), on the road as designed. */
+  async function reportRoads() {
+    const seen = [...new Set(roadsSeen)].slice(-4);
+    const scores: number[] = [];
+    for (const k of seen) {
+      setRoad(k);
+      const r = await runSet(tests, mode, isStopped);
+      if (!r) return;
+      scores.push(r.score);
+    }
+    setRoad(0);
+    const r0 = await runSet(tests, mode, isStopped);
+    if (!r0) return;
+    const mean = scores.reduce((a, b) => a + b, 0) / Math.max(1, scores.length);
+    log(`Varied roads: the result scores ${r0.score.toFixed(2)} on the road as designed (${describe(r0)}); ${scores.length === 1 ? `${scores[0]!.toFixed(2)} on the last road seen` : `mean ${mean.toFixed(2)} over the last ${scores.length} roads seen (${Math.min(...scores).toFixed(2)}–${Math.max(...scores).toFixed(2)})`}.`);
+    if (mode === 'pass' && useLoop.getState().outcome === 'passed' && !r0.passed) {
+      useLoop.setState({ outcome: 'stuck', explanation: ['It passed on a varied road but not on the road as designed: run Optimize again (another round on more roads), or turn Vary the road off.'] });
+    }
   }
 }
 
@@ -1201,7 +1360,7 @@ export async function exploreRanges(scope: Scope, active: TestDesign | null): Pr
 async function exploreRangesOnly(scope: Scope, active: TestDesign | null): Promise<void> {
   const tests = testsInScope(scope, active);
   if (!tests.length) return;
-  if (!ensureFreeCoordinates()) return;
+  fillFreeRanges();
   setupGoals('pass');
   const max = useLoop.getState().maxWiden;
   const k = max === 0 ? 1000 : Math.max(2, max);

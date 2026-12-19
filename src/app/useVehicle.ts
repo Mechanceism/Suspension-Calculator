@@ -112,7 +112,7 @@ export interface VehicleModel {
 }
 
 const pickVehicleInputs = (s: DesignState) => ({
-  geom: s.geom, spring: s.spring, damper: s.damper, bumpStop: s.bumpStop, damperMode: s.damperMode, damperCurve: s.damperCurve, tireModel: s.tireModel, tire: s.tire,
+  geom: s.geom, spring: s.spring, damper: s.damper, bumpStop: s.bumpStop, bumpStopKind: s.bumpStopKind, damperMode: s.damperMode, damperCurve: s.damperCurve, tireModel: s.tireModel, tire: s.tire,
   volumeChange: s.volumeChange, tireSizeText: s.tireSizeText, corners: s.corners, links: s.links,
   settings: s.settings, activeCorner: s.activeCorner, vehicle: s.vehicle, autoPreload: s.autoPreload,
   droop: s.droop, bump: s.bump, shared: s.shared, cornerLinks: s.cornerLinks,
@@ -180,7 +180,7 @@ export function useVehicle(enabled: boolean): VehicleModel | null {
     } catch (e) {
       return { all: null, built: null, error: e instanceof Error ? e.message : String(e) };
     }
-  }, [enabled, s.geom, s.spring, s.damper, s.bumpStop, s.tireModel, s.tire, s.volumeChange, s.tireSizeText, s.corners, s.links, s.activeCorner]);
+  }, [enabled, s.geom, s.spring, s.damper, s.bumpStop, s.bumpStopKind, s.tireModel, s.tire, s.volumeChange, s.tireSizeText, s.corners, s.links, s.activeCorner]);
 
   // Playback: each frame's pose object is stable, so a frame shown once is shown again from here (until
   // anything else about the car changes).
@@ -304,7 +304,7 @@ export function useVehicle(enabled: boolean): VehicleModel | null {
           drive: s.settings[id].powered ? s.settings[id].drive : 'none',
           spring: {
             rate: mono ? 0 : d.spring.springRate.value, freeLength,
-            ...(d.bumpStop ? { bumpStopLength: d.damper.bumpStopLength.value, bumpStopRate: d.damper.bumpStopRate.value } : {}),
+            ...(d.bumpStop ? { bumpStopLength: d.damper.bumpStopLength.value, bumpStopRate: d.damper.bumpStopRate.value, ...(d.bumpStopKind && d.bumpStopKind !== 'elastic' ? { bumpStopKind: d.bumpStopKind, bumpStopDamping: d.damper.bumpStopDamping.value } : {}) } : {}),
           },
         });
       }

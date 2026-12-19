@@ -20,7 +20,7 @@ import { useApp, BRAKE_MORE_META, mergedCorners, layoutOf, rootOf, type Field, t
 import { useShallow } from 'zustand/react/shallow';
 import { goalOf, withGoal, newRow, metaOf, isScoped, rowCorners, scopeText } from '../goalList';
 import { SEGMENT_PRESETS, TEST_PRESETS, newSegment, newTestId, planOption, plannedSpeeds, usesLine, driverSpeedOf, segmentSpec, SLOW_BACK_DEFAULT, SLOW_BACK_MAX, transitionGrades, isOff, OFF, styleOf, courseOf, STYLE_LABEL, ROUNDINGS, ROUNDING_LABEL, DEFAULT_ROUNDING, BROKEN_KINDS, BROKEN_LABEL, type Rounding, type TestDesign, type TestSegment } from '../tests';
-import { buildVehicleProblem, runTestJob, isCancelled } from '../optimizer';
+import { buildVehicleProblem, runTestJob, isCancelled, freeVehicleRanges } from '../optimizer';
 import { POOL_SIZE, runLimited } from '../workerPool';
 import { recallRun, rememberRun, runKey } from '../runMemo';
 import { useTireChoice, TIRE_CATALOG, rankTires, applyTire, currentTire, type TireAxleChoice } from '../tireChoice';
@@ -28,15 +28,18 @@ import { useProfiles } from '../settings';
 import { switchWorkspace } from '../viewport/SafeHtml';
 import { carryPoseOver } from '../workspacePose';
 import { ValueInput } from './ValueInput';
-import { DEFAULT_STYLE_VALUES, type StyleValues, type BrokenKind } from '../../core/tests/segments';
+import { DEFAULT_STYLE_VALUES, DRIFT_ENTRIES, DRIFT_ENTRY_LABEL, type StyleValues, type BrokenKind, type DriftEntry } from '../../core/tests/segments';
 import { RoadEditor } from './RoadEditor';
 import { PlaybackBar, SegmentMap, liveFramesFor, endLive, usePlayback, seekToState } from './Playback';
 import { ScoreGraph } from './ScoreGraph';
+import { AllDamperSheets } from './DamperSheet';
+import { MoveResponse } from './MoveResponse';
 import { Section, fmt, FieldRows } from './FieldRows';
 import { fromDisplay, localNow, toDisplay, useDisplay } from '../units';
 import { openOptimizeSettings } from '../optimizeMenuStore';
-import { useLoop, optimizeTests, exploreRanges, acceptExploration, acceptSplit, setMaxWiden, isUnfixable, WIDEN_CHOICES, widenLabel, MIN_STEP_CHOICES, setMinStep, stepLabel, DRIVE_TRIES_CHOICES, setDriveTries, SEARCH_MOVES_CHOICES, setSearchMoves, tuneSpringsDampers, setRateSettings, rateVars, RATE_SPREAD_CHOICES, RATE_BUDGET_CHOICES, rateTuningSummary, setSizeBrakes, sizeBrakesFrom, testsInScope, answerLimitAsk, pickScope, type Scope } from '../testOptimize';
+import { useLoop, optimizeTests, exploreRanges, acceptExploration, acceptSplit, setMaxWiden, isUnfixable, WIDEN_CHOICES, widenLabel, MIN_STEP_CHOICES, setMinStep, stepLabel, DRIVE_TRIES_CHOICES, setDriveTries, SEARCH_MOVES_CHOICES, setSearchMoves, resetHeldLearning, tuneSpringsDampers, setRateSettings, rateVars, RATE_SPREAD_CHOICES, RATE_BUDGET_CHOICES, rateTuningSummary, setSizeBrakes, sizeBrakesFrom, testsInScope, answerLimitAsk, pickScope, type Scope } from '../testOptimize';
 import type { RoundProgress, LimitAsk } from '../testOptimize';
+import { CHECK_MIN } from '../../core/optimize/heldLearning';
 import { SensitivityReport } from './SearchTools';
 import { EstimatedNote } from './SetupWizard';
 import { VEHICLE_GOAL_KINDS, VEHICLE_GOAL_META } from '../../core/optimize/vehicle';
@@ -888,6 +891,8 @@ export function TestsSidebar() {
               </tr>
               <StyleValuesRow test={test} />
               <BrokenPartRow test={test} />
+              <VaryRow test={test} />
+              <WeatherRow test={test} />
               <tr title="Round 16: each change of grade between two segments rounded over a length each side (the grade changing evenly across it: a rounded crest or dip, as real roads are). None: sharp, as before — a sharp crest can launch the car. Up to the segment's end: as far as the segments go (half of one rounded at both ends). A segment can set its own (Road → Crests, dips), None included; a change takes the smaller of its two segments'. A transition segment rounds a change by itself.">
                 <td>Crests and dips</td>
                 <td>
@@ -1091,6 +1096,7 @@ export function TestResults() {
         return b ? <p className="small-text warn-text" title="Round 17: the failure test (the test’s Broken part setting). Over time only.">Failure test: driven with the <b>{b.corner} {b.part === 'antiRollBar' ? (isFront(b.corner) ? 'front anti-roll bar' : 'rear anti-roll bar') : BROKEN_LABEL[b.part].split(' (')[0]}</b> broken.</p> : null;
       })()}
       {stale && <p className="hint warn-text">The design changed since this run: run again.</p>}
+      <TireKindNote test={test} />
       {r.ended && (
         <p className="small-text warn-text" title="Over time the car went more than twice its width off the line, turned more than 90° from the path, or rolled over (its CG passed over its outside contact patches): the run ends there (the model and the driver mean nothing past it). Slower, or a car that holds the line better.">
           <b>Did not finish</b>: {r.ended.text} in segment {r.ended.segment + 1} ({test.segments[r.ended.segment]?.name ?? ''}); the run ended at {fmt(r.ended.t, 1)} s. The segments after it weren't driven.
@@ -1111,7 +1117,7 @@ export function TestResults() {
       })()}
       {r.power && <PowerSummary r={r} test={test} />}
       <table className="corner-table test-table">
-        <thead><tr><th>#</th><th>Segment</th>{r.time !== undefined && <th title="Planned speed through the segment (lowest – highest) and its time">Speed</th>}<th title="Worst tire grip use">Grip</th>{r.segments.some((s) => s.brakeTemp) && <th title="Brake fade: rotor temperature at the end of the segment, front / rear">Brakes</th>}<th /></tr></thead>
+        <thead><tr><th>#</th><th>Segment</th>{r.time !== undefined && <th title="Planned speed through the segment (lowest – highest) and its time">Speed</th>}<th title="Worst tire grip use">Grip</th>{r.segments.some((s) => s.brakeTemp) && <th title="Brake fade: rotor temperature at the end of the segment, front / rear">Brakes</th>}{r.segments.some((s) => s.tireTemp) && <th title="Tire tread temperature at the end of the segment, front / rear (the axle's mean; hover for each tire's tread, air and pressure)">Tires</th>}<th /></tr></thead>
         <tbody>
           {r.segments.map((s) => {
             const def = test.segments[s.index];
@@ -1136,6 +1142,7 @@ export function TestResults() {
                 )}
                 <td>{Number.isFinite(s.maxUtilization) ? `${fmt(s.maxUtilization * 100, 0)} %` : '—'}</td>
                 {s.brakeTemp && <td className="small-text">{disp.format(s.brakeTemp.end.front, '°C', 0)} / {disp.format(s.brakeTemp.end.rear, '°C', 0)}</td>}
+                {r.segments.some((x) => x.tireTemp) && <td className="small-text" title={s.tireTemp ? (['FL', 'FR', 'RL', 'RR'] as const).map((id) => `${id}: tread ${disp.format(s.tireTemp![id].tread, '°C', 0)}, air ${disp.format(s.tireTemp![id].air, '°C', 0)}${s.tireTemp![id].pressure !== undefined ? `, ${disp.format(s.tireTemp![id].pressure!, 'kPa', 0)}` : ''}`).join(String.fromCharCode(10)) : undefined}>{s.tireTemp ? `${disp.format((s.tireTemp.FL.tread + s.tireTemp.FR.tread) / 2, '°C', 0)} / ${disp.format((s.tireTemp.RL.tread + s.tireTemp.RR.tread) / 2, '°C', 0)}` : ''}</td>}
                 <td>{s.notReached ? <span className="muted small-text nowrap" title="The car went off course or spun before it got here: not driven over time (only its steady states were checked)">not reached</span> : SEV_ICON[s.severity]}</td>
               </tr>
             );
@@ -1161,6 +1168,7 @@ export function TestResults() {
             {s.findings.some((f) => f.check === 'steerLimit' && f.severity === 'fail') && <div className="small-text warn-text">Slowing down doesn't help: enlarge the radius, or allow more rack travel / a longer-reach steering arm (Corner view → Steering rack).</div>}
             {s.lineTried ? <div className="small-text" title="After a lower push and slowing down before it didn't cure it">A line nearer the road's middle was tried here too ({s.lineTried === 1 ? 'one' : s.lineTried} step{s.lineTried === 1 ? '' : 's'}, up to {fmt((1 - (LINE_SHARES[s.lineTried] ?? 1)) * 100, 0)} % of the room): it didn't cure it either, so it's driven on the test's line.</div> : null}
             {s.rideFail && <div className="small-text warn-text">Passes as steady states but fails over time (bumps at speed, transients): softer / firmer damping, more travel or a lower speed can help. Play it back to watch.</div>}
+            {s.drift && <div className="small-text drift-plan" title="The turn's steady drift worked out ahead at the drift angle asked: the speed it holds at, the countersteer and the rears' push (the planner takes the turn at that speed; the driver begins the countersteer with the entry and holds around it), or why this car can't hold it there.">Drift: {s.drift}.</div>}
             {s.technique && <div className="small-text" title="Driving and braking at once, by the test's driving style">Driver: {s.technique}.</div>}
             {s.drivenScale !== undefined && (
               <div className="small-text">Driver lifts: driven at {fmt(s.drivenScale * 100, 0)}% of its speed (≈ {disp.format(vmax * s.drivenScale, 'm/s', 0)}) and judged there.</div>
@@ -1313,12 +1321,13 @@ export function TestsOptimizerSettings() {
           {DRIVE_TRIES_CHOICES.map((v) => <option key={v} value={v}>{v ? `${v} tries a round` : 'Off'}</option>)}
         </select>
       </div>
-      <div className="jm-row" title="What the driving search moves. Points: one coordinate at a time (a few at once). Assemblies: several points together — the upright, an arm's inner pivots, the tie rod or the damper moved as a whole, or a twist that turns one angle (caster, kingpin inclination, an arm's side-view angle). Both: some tries of each (the default).">
+      <div className="jm-row" title="What the driving search moves. Points: one coordinate at a time (a few at once). Assemblies: several points together — the upright, an arm's inner pivots, the tie rod or the damper moved as a whole, or a twist that turns one angle (caster, kingpin inclination, an arm's side-view angle). Characteristics: one characteristic changed (camber gain, roll center, caster…) and the others held, with a step and a direction learned per characteristic (kept with the project). Both: some tries of each (the default).">
         <span className="muted">Search moves</span>
         <select value={loop.searchMoves} onChange={(e) => setSearchMoves(e.target.value as typeof loop.searchMoves)} disabled={loop.running || !loop.driveTries}>
-          {SEARCH_MOVES_CHOICES.map((v) => <option key={v} value={v}>{v === 'both' ? 'Both (points and assemblies)' : v === 'points' ? 'Points' : 'Assemblies'}</option>)}
+          {SEARCH_MOVES_CHOICES.map((v) => <option key={v} value={v}>{v === 'both' ? 'Both (points, assemblies, characteristics)' : v === 'points' ? 'Points' : v === 'characteristics' ? 'Characteristics (one changed, the rest held)' : 'Assemblies'}</option>)}
         </select>
       </div>
+      {(loop.searchMoves === 'both' || loop.searchMoves === 'characteristics') && loop.driveTries > 0 && <HeldLearningRow busy={loop.running} />}
       <div className="jm-row" title="Lap tests (planned speeds) are scored on how long the car took as driven. The weight is how much time counts against the grip reserve — 0: time ignored; 1: 1 % faster ≈ 1 point; higher: time counts more. A Fail still rules a setup out (100 points); warnings cost nothing; of the ride only bump-stop time counts a little (bouncing and sliding show in the time).">
         <span className="muted">Time weight</span>
         <input className="value-input small" type="number" min={0} step={0.5} value={timeGoal.on ? timeGoal.weight.value : 1} disabled={loop.running}
@@ -1345,7 +1354,8 @@ function OptimizeSection({ test }: { test: TestDesign }) {
   const vo = useApp((s) => s.vehicleOptimizer);
   const tests = useApp((s) => s.tests);
   const results = useRun((s) => s.results);
-  const free = Object.keys(vo.ranges).length;
+  // Round 18, S1: every unlocked coordinate is free (and the adjustments freed).
+  const free = Object.keys(freeVehicleRanges(useApp.getState()).ranges).length;
   const useCase = useApp((s) => s.useCase);
   const goals = vo.goals.filter((g) => g.on && g.kind !== 'testPass' && g.kind !== 'testReserve' && g.kind !== 'testTime').map((g) => `${metaOf(g.kind).short}${isScoped(g.kind) && rowCorners(g).length < 4 ? ` (${scopeText(g)})` : ''}`);
   // Speeds as maximums: score on time too (the Test time goal; its weight: how much time counts).
@@ -1386,7 +1396,7 @@ function OptimizeSection({ test }: { test: TestDesign }) {
         </div>
       )}
       <p className="small-text opt-summary">
-        Free coordinates and adjustments (<button className="link-btn" onClick={() => goToFreeValues('vehicle')} title="Picked under the locks in Vehicle → Locks">Vehicle → Locks</button>): <b>{free || 'none yet (you\'ll be asked to free all available)'}</b>
+        Free coordinates and adjustments (<button className="link-btn" onClick={() => goToFreeValues('vehicle')} title="Picked under the locks in Vehicle → Locks">Vehicle → Locks</button>): <b>{free || 'none: everything is locked'}</b>
         {goals.length ? <> · other goals kept: <b>{goals.join(', ')}</b></> : ' · no other goals'}
         {' · '}use case: <b>{useCase ? useCaseSpec(useCase)?.label ?? useCase : 'none'}</b> · widening up to <b>{widenLabel(loop.maxWiden)}</b> · steps down to <b>{stepLabel(loop.minStep)}</b> · driving search <b>{loop.driveTries ? `${loop.driveTries} tries a round${loop.searchMoves === 'both' ? '' : `, ${loop.searchMoves} only`}` : 'off'}</b>
         {inScope.some(plannedSpeeds) && <> · time weight <b>{timeGoal.on ? timeGoal.weight.value : 1}</b></>}
@@ -1418,6 +1428,7 @@ function OptimizeSection({ test }: { test: TestDesign }) {
       {loop.running && loop.roundProgress && <RoundBar progress={loop.roundProgress} />}
       {loop.running && loop.limitAsk && <LimitAskBox ask={loop.limitAsk} />}
       {(loop.mode === 'pass' || loop.mode === 'improve') && loop.trace.length > 0 && <ScoreGraph points={loop.trace} {...(loop.running ? { now: elapsed } : {})} />}
+      {(loop.mode === 'pass' || loop.mode === 'improve') && loop.moves.length > 0 && <MoveResponse moves={loop.moves} />}
       {loop.log.length > 0 && <ol className="loop-log">{loop.log.map((l, i) => <li key={i} className="small-text"><Local text={l} /></li>)}</ol>}
       {loop.outcome === 'passed' && <p className="small-text ok-text">✓ Passes now. Each applied round can be undone (Ctrl+Z).</p>}
       {loop.outcome === 'improved' && <p className="small-text ok-text">Done improving. Each applied round can be undone (Ctrl+Z).</p>}
@@ -1638,12 +1649,74 @@ function BrokenPartRow({ test }: { test: TestDesign }) {
   );
 }
 
+/**
+ * Round 18, S6: slight randomness while optimizing — the road varied between rounds (rough patches reseeded, placed
+ * bumps moved a little), never within one; a seed makes the roads repeatable.
+ */
+function VaryRow({ test }: { test: TestDesign }) {
+  const on = !!test.vary?.on;
+  const aeroOn = useApp((s) => s.aero.on);
+  const rough = test.segments.some((sg) => sg.rough.on), placed = test.segments.some((sg) => sg.features.length);
+  return (
+    <tr title="Round 18: while optimizing (Optimize until it passes / Improve), each round from the second drives a slightly different road — every rough patch gets a new seed and every placed bump or pothole moves by up to ±2 m (at most a tenth of its segment) — so the design isn't tuned to one exact road. Never within a round: every try of a round drives the same road, and the design kept is driven again on the new road before the round compares with it. At the end the result is driven on the road as designed (the results shown) and on the last roads seen, and the log gives both scores. A seed makes the roads the same each run; blank: a new seed each run (in the log). Off by default; a plain Run always drives the road as designed.">
+      <td>Vary the road</td>
+      <td>
+        <label className="check-label"><input type="checkbox" checked={on} onChange={(e) => updateTest(test.id, (t) => ({ ...t, vary: { ...(t.vary ?? {}), on: e.target.checked } }))} /> between optimize rounds</label>
+        {on && (
+          <>
+            {' '}<span className="muted small-text">seed</span>{' '}
+            <input className="value-input small" style={{ width: 70 }} type="number" min={0} step={1} placeholder="new each run" value={test.vary?.seed ?? ''}
+              onChange={(e) => updateTest(test.id, (t) => {
+                const v = e.target.value.trim() === '' ? NaN : Math.floor(Math.abs(Number(e.target.value)));
+                const { seed: _s, ...rest } = t.vary ?? { on: true }; void _s;
+                return { ...t, vary: Number.isFinite(v) ? { ...rest, on: true, seed: v } : { ...rest, on: true } };
+              })} />
+            {!rough && !placed && <span className="warn-text small-text"> No rough patches or placed bumps: no road to vary.</span>}
+            <br />
+            <label className="check-label" title="Round 18: each varied road also has slightly different grip — every tire's friction × 1 ± up to 3 % (the same for the whole car that round)."><input type="checkbox" checked={!!test.vary?.grip} onChange={(e) => updateTest(test.id, (t) => ({ ...t, vary: { ...(t.vary ?? { on: true }), grip: e.target.checked } }))} /> grip ± 3 %</label>
+            {' '}<label className="check-label" title="Round 18: each varied road also has an overall wind — up to 4 m/s from any direction, the same over the whole test, on the car's motion through the air. Only with aero on (Vehicle → Aero); off by default."><input type="checkbox" checked={!!test.vary?.wind} onChange={(e) => updateTest(test.id, (t) => ({ ...t, vary: { ...(t.vary ?? { on: true }), wind: e.target.checked } }))} /> wind up to 4 m/s</label>
+            {test.vary?.wind && !aeroOn && <span className="warn-text small-text"> Aero is off (Vehicle → Aero): no wind.</span>}
+          </>
+        )}
+      </td>
+    </tr>
+  );
+}
+
+/** Round 18, S8: the test's air and track temperatures (the tires start soaked at the air's). */
+function WeatherRow({ test }: { test: TestDesign }) {
+  const opT = useApp((s) => s.tire.opTemperature.value);
+  const disp = useDisplay();
+  const w = test.weather ?? {};
+  const air = w.air ?? opT, track = w.track ?? air;
+  const set = (key: 'air' | 'track', text: string) => {
+    const r = parseValue(text, 'temperature');
+    if (!r.ok || !(r.value > -80 && r.value < 120)) return;
+    updateTest(test.id, (t) => ({ ...t, weather: { ...(t.weather ?? {}), [key]: r.value } }));
+  };
+  const fld = (x: number) => ({ text: String(Math.round(x * 10) / 10), value: x });
+  return (
+    <tr title="Round 18: over time each tire's tread and inflation air warm with the friction in its patch and its rolling resistance, and cool in the air (more with speed) and on the road (over its contact patch). The tires start soaked at the air's temperature; the pressure follows the air inside by the ideal gas law (from the pressure set at its set temperature, Tire inputs), and the grip the tire's kind (Tire grip model → Grip vs temperature). Not set: the air at the tires' operating temperature (Tire inputs), the track at the air's.">
+      <td>Temperatures</td>
+      <td className="style-values">
+        <span className="nowrap">air <ValueInput field={fld(air)} unit="°C" width={44} onCommit={(t) => set('air', t)} /> {disp.conv('°C').unit} </span>
+        {' '}<span className="nowrap">track <ValueInput field={fld(track)} unit="°C" width={44} onCommit={(t) => set('track', t)} /> {disp.conv('°C').unit} </span>
+        {' '}{test.weather && <button className="link-btn" onClick={() => updateTest(test.id, (t) => { const { weather: _w, ...rest } = t; void _w; return rest; })} title="Back to the tires' operating temperature for the air, the air's for the track">defaults</button>}
+      </td>
+    </tr>
+  );
+}
+
 /** Round 16, R8: the driving styles' values (only those of the styles the test's segments use). */
 function StyleValuesRow({ test }: { test: TestDesign }) {
   const used = new Set(test.segments.map((s) => styleOf(test, s)).filter(Boolean));
   if (!used.size) return null;
   const v = test.styleValues ?? DEFAULT_STYLE_VALUES;
-  const set = (key: keyof StyleValues, text: string, scale = 1) => {
+  const setEntry = (e: DriftEntry) => updateTest(test.id, (t) => {
+    const { driftEntry: _e, ...rest } = t.styleValues ?? DEFAULT_STYLE_VALUES; void _e;
+    return { ...t, styleValues: { ...rest, ...(e !== 'handbrake' ? { driftEntry: e } : {}) } };
+  });
+  const set = (key: Exclude<keyof StyleValues, 'driftEntry'>, text: string, scale = 1) => {
     const n = Number(text.replace(',', '.'));
     if (!(n >= 0) || !Number.isFinite(n)) return;
     updateTest(test.id, (t) => ({ ...t, styleValues: { ...(t.styleValues ?? DEFAULT_STYLE_VALUES), [key]: n / scale } }));
@@ -1653,7 +1726,8 @@ function StyleValuesRow({ test }: { test: TestDesign }) {
     <tr title="The driving styles' values: how long the handbrake is pulled into each turn and the drift angle the driver holds through it (Drift), how much throttle is kept on while left-foot braking, as a share of the braking (Rally), how long the line-lock holds the front brakes for the burnout (Drag).">
       <td>Style values</td>
       <td className="style-values">
-        {used.has('drift') && <span className="nowrap">handbrake <ValueInput field={fld(v.handbrake)} unit="s" width={44} onCommit={(t) => set('handbrake', t)} /> s </span>}
+        {used.has('drift') && <span className="nowrap" title="How the driver starts each drift: the handbrake (the rears locked a moment), a clutch kick (a jolt of drive spins the rears) or powering over (the throttle past the rears' grip). Where the turn's steady drift can be held, the countersteer is begun with it.">into it <select className="drift-entry" value={v.driftEntry ?? 'handbrake'} onChange={(e) => setEntry(e.target.value as DriftEntry)}>{DRIFT_ENTRIES.map((k) => <option key={k} value={k}>{DRIFT_ENTRY_LABEL[k]}</option>)}</select> </span>}
+        {used.has('drift') && (v.driftEntry ?? 'handbrake') === 'handbrake' && <span className="nowrap">handbrake <ValueInput field={fld(v.handbrake)} unit="s" width={44} onCommit={(t) => set('handbrake', t)} /> s </span>}
         {used.has('drift') && ' '}{used.has('drift') && <span className="nowrap" title="The drift angle the driver holds through each turn (the car's sideslip): countersteering, with the throttle setting the angle. A car without driven rears can't hold one.">drift angle <ValueInput field={fld(v.driftAngle ?? DEFAULT_STYLE_VALUES.driftAngle)} unit="°" width={44} onCommit={(t) => set('driftAngle', t)} /> ° </span>}
         {used.has('rally') && <span className="nowrap">left-foot throttle <ValueInput field={fld(v.leftFoot * 100)} unit="%" width={44} onCommit={(t) => set('leftFoot', t, 100)} /> % of the braking </span>}
         {used.has('drag') && <span className="nowrap">line-lock <ValueInput field={fld(v.lineLock)} unit="s" width={44} onCommit={(t) => set('lineLock', t)} /> s </span>}
@@ -1685,6 +1759,7 @@ function RateTuning({ test, busy }: { test: TestDesign; busy: boolean }) {
         </div>
       )}
       {rideOff && <p className="hint">Turn on Ride over time for this test to tune on it.</p>}
+      <AllDamperSheets />
     </details>
   );
 }
@@ -1746,6 +1821,32 @@ export function LimitAskDialog() {
 }
 
 /** Round 10, L4b: how far the optimize loop's round has got (the points' optimizer, then each step driven). */
+/**
+ * Round 18, S4: what the driving search has learned about the characteristic-held moves (kept with the project), and
+ * ↺ to forget it.
+ */
+function HeldLearningRow({ busy }: { busy: boolean }) {
+  const l = useApp((s) => s.vehicleOptimizer.heldLearning);
+  const stats = l ? Object.entries(l.stats) : [];
+  const tries = stats.reduce((a, [, st]) => a + st.tries, 0);
+  const leaning = stats.filter(([, st]) => st.tries >= 4 && Math.abs(st.path) >= 0.15).sort((a, b) => Math.abs(b[1].path) - Math.abs(a[1].path)).slice(0, 3);
+  const text = l && l.batches
+    ? [
+      `${tries} held tr${tries === 1 ? 'y' : 'ies'}, ${stats.length} characteristic${stats.length === 1 ? '' : 's'}`,
+      leaning.length ? `leaning ${leaning.map(([k, st]) => `${k} ${st.path > 0 ? '+' : '−'} (step ×${st.step.toFixed(1)})`).join(', ')}` : '',
+      l.checked >= CHECK_MIN ? `predictions ${Math.round((l.agree / l.checked) * 100)} % right` : '',
+      l.restarts && l.note ? `started anew ${l.restarts}× (last: ${l.note})` : '',
+    ].filter(Boolean).join(' · ')
+    : 'nothing yet: it learns from the held moves as the search runs';
+  return (
+    <div className="jm-row" title="The driving search learns, per characteristic, how big its held moves should be and which way has been helping (a cheap form of CMA-ES), and keeps that with the project for the next run. It starts anew by itself for other tests or designs, or when its predictions of the score keep coming out wrong.">
+      <span className="muted">Learned</span>
+      <span className="small-text held-learning">{text}</span>
+      <button type="button" className="chip" disabled={busy || !l} onClick={() => resetHeldLearning()} title="Forget what it learned: the next run starts anew">↺ Reset</button>
+    </div>
+  );
+}
+
 export function RoundBar({ progress }: { progress: RoundProgress }) {
   const pct = Math.round(Math.min(1, Math.max(0, progress.part)) * 100);
   return (
@@ -1802,5 +1903,25 @@ function PowerSummary({ r, test }: { r: TestRun; test: TestDesign }) {
         </table>
       </Section>
     </>
+  );
+}
+
+/**
+ * Round 18, S12: a test whose times hang on the tires' temperature (its own weather, a line-lock, or Vary the road),
+ * driven over time with no kind of tire set on an axle: the tires grip the same at any temperature, so the results say
+ * so and link to where the kind is chosen.
+ */
+function TireKindNote({ test }: { test: TestDesign }) {
+  const tc = useApp((s) => s.tireCompound);
+  if (!test.ride || (tc.front !== 'none' && tc.rear !== 'none')) return null;
+  const warm = !!test.weather && (test.weather.air !== undefined || test.weather.track !== undefined);
+  const lineLock = test.segments.some((s) => styleOf(test, s) === 'drag');
+  if (!warm && !lineLock && !test.vary?.on) return null;
+  const why = [warm && 'its weather', lineLock && 'the line-lock', test.vary?.on && 'Vary the road'].filter(Boolean) as string[];
+  const whyText = why.length > 1 ? `${why.slice(0, -1).join(', ')} and ${why[why.length - 1]}` : why[0];
+  return (
+    <p className="small-text muted" title="Round 18: the tires' grip follows their tread temperature only for a kind of tire (slick, street, …). With None the grip is the model's at any temperature: cold tires don't grip less, and a burnout doesn't help.">
+      The tires grip the same at any temperature here ({whyText} would change that): the kind of tire isn&rsquo;t set{tc.front === tc.rear ? '' : ` on the ${tc.front === 'none' ? 'front' : 'rear'}`}. Choose one under <TireGripLink>Tire grip model → Grip vs temperature</TireGripLink>.
+    </p>
   );
 }

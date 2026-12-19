@@ -32,6 +32,7 @@ import { DEFAULT_STYLE_VALUES, type StyleValues, type BrokenKind } from '../../c
 import { RoadEditor } from './RoadEditor';
 import { PlaybackBar, SegmentMap, liveFramesFor, endLive, usePlayback, seekToState } from './Playback';
 import { ScoreGraph } from './ScoreGraph';
+import { MoveResponse } from './MoveResponse';
 import { Section, fmt, FieldRows } from './FieldRows';
 import { fromDisplay, localNow, toDisplay, useDisplay } from '../units';
 import { openOptimizeSettings } from '../optimizeMenuStore';
@@ -1316,7 +1317,7 @@ export function TestsOptimizerSettings() {
       <div className="jm-row" title="What the driving search moves. Points: one coordinate at a time (a few at once). Assemblies: several points together — the upright, an arm's inner pivots, the tie rod or the damper moved as a whole, or a twist that turns one angle (caster, kingpin inclination, an arm's side-view angle). Both: some tries of each (the default).">
         <span className="muted">Search moves</span>
         <select value={loop.searchMoves} onChange={(e) => setSearchMoves(e.target.value as typeof loop.searchMoves)} disabled={loop.running || !loop.driveTries}>
-          {SEARCH_MOVES_CHOICES.map((v) => <option key={v} value={v}>{v === 'both' ? 'Both (points and assemblies)' : v === 'points' ? 'Points' : 'Assemblies'}</option>)}
+          {SEARCH_MOVES_CHOICES.map((v) => <option key={v} value={v}>{v === 'both' ? 'Both (points, assemblies, characteristics)' : v === 'points' ? 'Points' : v === 'characteristics' ? 'Characteristics (one changed, the rest held)' : 'Assemblies'}</option>)}
         </select>
       </div>
       <div className="jm-row" title="Lap tests (planned speeds) are scored on how long the car took as driven. The weight is how much time counts against the grip reserve — 0: time ignored; 1: 1 % faster ≈ 1 point; higher: time counts more. A Fail still rules a setup out (100 points); warnings cost nothing; of the ride only bump-stop time counts a little (bouncing and sliding show in the time).">
@@ -1419,6 +1420,7 @@ function OptimizeSection({ test }: { test: TestDesign }) {
       {loop.running && loop.roundProgress && <RoundBar progress={loop.roundProgress} />}
       {loop.running && loop.limitAsk && <LimitAskBox ask={loop.limitAsk} />}
       {(loop.mode === 'pass' || loop.mode === 'improve') && loop.trace.length > 0 && <ScoreGraph points={loop.trace} {...(loop.running ? { now: elapsed } : {})} />}
+      {(loop.mode === 'pass' || loop.mode === 'improve') && loop.moves.length > 0 && <MoveResponse moves={loop.moves} />}
       {loop.log.length > 0 && <ol className="loop-log">{loop.log.map((l, i) => <li key={i} className="small-text"><Local text={l} /></li>)}</ol>}
       {loop.outcome === 'passed' && <p className="small-text ok-text">✓ Passes now. Each applied round can be undone (Ctrl+Z).</p>}
       {loop.outcome === 'improved' && <p className="small-text ok-text">Done improving. Each applied round can be undone (Ctrl+Z).</p>}

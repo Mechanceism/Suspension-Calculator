@@ -19,6 +19,7 @@ import type { Severity } from '../core/tests/checks';
 import type { DoubleWishboneGeometry } from '../core/suspension/doubleWishbone';
 import { variableValue, withVariables, type Variable } from '../core/optimize/corner';
 import { HELD_KINDS, HELD_META, designJacobian, heldCandidates, designCharacteristics, type HeldKind, type DesignJacobian } from '../core/optimize/characteristicMoves';
+import { learnBatch, learningFor, learningContext, samplingOf, type HeldLearning, type HeldTry } from '../core/optimize/heldLearning';
 import { BOUND_META, type VehicleProblem, type ActiveBound } from '../core/optimize/vehicle';
 import { CORNER_IDS, type CornerId } from '../core/vehicle/vehicle';
 import { loopInUse, type LoopSettings, type RateSettings, type SearchMoves } from './store';
@@ -91,7 +92,11 @@ export interface ScorePoint { t: number; score: number; kept: boolean }
  * (`"FL caster"` → Δ, in the kind's unit), the score's and the total time's change from the design it moved from
  * (lower = better), and whether it was kept.
  */
-export interface MoveRecord { round: number; kind: 'near' | 'assembly' | 'held' | 'trend' | 'far'; name: string; dc: Record<string, number>; dScore: number; dTime: number; kept: boolean }
+export interface MoveRecord {
+  round: number; kind: 'near' | 'assembly' | 'held' | 'trend' | 'far'; name: string; dc: Record<string, number>; dScore: number; dTime: number; kept: boolean;
+  /** Round 18, S4: a held try's characteristic ("FL Caster") and its draw (δ in learned steps). */
+  aim?: { key: string; z: number };
+}
 /** The move log's length (the oldest dropped past it). */
 export const MOVE_LOG_MAX = 3000;
 
@@ -239,6 +244,15 @@ export function setMaxWiden(v: number) { changeLoop({ maxWiden: v }, 'susp.maxWi
 export function setMinStep(v: number) { changeLoop({ minStep: v }, 'susp.minStep', String(v)); }
 export function setDriveTries(v: number) { changeLoop({ driveTries: v }, 'susp.driveTries', String(v)); }
 export function setSearchMoves(v: SearchMoves) { changeLoop({ searchMoves: v }, 'susp.searchMoves', v); }
+/** Round 18, S4: the driving search's learning, saved with the project (not an undo step: see history.ts). */
+function setHeldLearning(l: HeldLearning | undefined) {
+  useApp.getState().updateVehicleOptimizer((o) => {
+    const { heldLearning: _old, ...rest } = o;
+    return l ? { ...rest, heldLearning: l } : rest;
+  });
+}
+/** Round 18, S4: forget what the driving search learned about the characteristics (the next run starts anew). */
+export function resetHeldLearning() { setHeldLearning(undefined); }
 /** The driving search's designs driven at once: the pool's workers shared by the tests (at least 2: a mirrored pair). */
 export const searchBatch = (tests: number) => Math.max(2, Math.floor(POOL_SIZE / Math.max(1, tests)));
 /** A step's share as written: full, ½, ¼, ⅛, 1/16. */
@@ -963,6 +977,15 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
         return out;
       };
       const heldOk = wanted === 'both' || wanted === 'characteristics' ? jacs.length > 0 : false;
+      // Round 18, S4: the learning kept with the project (a new one for other tests or designs).
+      let learning: HeldLearning | null = null;
+      if (heldOk) {
+        const lf = learningFor(useApp.getState().vehicleOptimizer.heldLearning, learningContext(tests.map((t) => t.id), Object.keys(p.designs)));
+        learning = lf.learning;
+        if (lf.restarted) log(`Characteristic learning: started anew (${lf.restarted}).`);
+        if (lf.learning !== useApp.getState().vehicleOptimizer.heldLearning) setHeldLearning(lf.learning);
+      }
+      const learned = (root: string, kind: HeldKind) => samplingOf(learning?.stats[`${root} ${HELD_META[kind].label}`]);
       const sm = wanted === 'characteristics' ? (heldOk ? 'characteristics' : 'points') : wanted !== 'points' && !moves.length ? 'points' : wanted;
       const timeOf = (rs: readonly ({ run: TestRun } | TestRun)[]) => rs.reduce((a: number, r) => a + (('run' in r ? r.run.time : r.time) ?? 0), 0);
       let x = x0, used = 0, b = 0, kept = 0, keptFar = 0, keptTrend = 0, bestTried = Infinity;
@@ -986,13 +1009,13 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
         // half the rest along assembly moves; with *assemblies*, all of them (the far ones too).
         const rest = n - along.length;
         let pts: number[][] = [], asm: number[][] = [], asmNames: string[][] = [], farC: number[][] = [], farNames: string[][] = [];
-        let held: number[][] = [], heldNames: string[] = [];
+        let held: number[][] = [], heldNames: string[] = [], heldAims: { root: string; kind: HeldKind; z: number }[] = [];
         if (sm === 'characteristics') {
           // S3: every try a held move (the far ones larger).
           const nf = wideCount(rest);
-          const a = heldCandidates(x, lo, hi, scale, jacs, sigma, rest - nf, { ok });
+          const a = heldCandidates(x, lo, hi, scale, jacs, sigma, rest - nf, { ok, learned });
           const f = heldCandidates(x, lo, hi, scale, jacs, Math.min(SEARCH_SIGMA_MAX, Math.max(SEARCH_WIDE_SIGMA, 2 * sigma)), nf, { ok });
-          held = a.cands; heldNames = a.names; farC = f.cands; farNames = f.names.map((nm) => [nm]);
+          held = a.cands; heldNames = a.names; heldAims = a.aims; farC = f.cands; farNames = f.names.map((nm) => [nm]);
         } else if (sm === 'assemblies') {
           const nf = wideCount(rest);
           const a = assemblyCandidates(x, lo, hi, scale, moves, sigma, rest - nf, { ok });
@@ -1005,7 +1028,7 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
           const third = sm === 'both' && rest >= 6 ? 2 * Math.round((rest - nf) / 6) : 0;
           const na = sm === 'both' && moves.length ? (heldOk ? third : rest >= 4 ? 2 * Math.round((rest - nf) / 4) : 0) : 0;
           const nh = sm === 'both' && heldOk ? (moves.length ? third : rest >= 4 ? 2 * Math.round((rest - nf) / 4) : 0) : 0;
-          if (nh) { const h = heldCandidates(x, lo, hi, scale, jacs, sigma, nh, { ok }); held = h.cands; heldNames = h.names; }
+          if (nh) { const h = heldCandidates(x, lo, hi, scale, jacs, sigma, nh, { ok, learned }); held = h.cands; heldNames = h.names; heldAims = h.aims; }
           const m = mixedCandidates(x, lo, hi, scale, sigma, rest - na - held.length, { ok, farCount: nf });
           pts = m.cands.slice(0, m.cands.length - m.far); farC = m.cands.slice(m.cands.length - m.far); farNames = farC.map(() => []);
           if (na) { const a = assemblyCandidates(x, lo, hi, scale, moves, sigma, na, { ok }); asm = a.cands; asmNames = a.names; }
@@ -1038,9 +1061,23 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
             const cc = charsAt(c);
             const dc: Record<string, number> = {};
             for (const key of Object.keys(base)) if (cc[key] !== undefined) dc[key] = cc[key]! - base[key]!;
-            recs.push({ round, kind: kindOf(j), name: namesOf(j).join(' + '), dc, dScore: scores[j]! - set.score, dTime: timeOf(runs[j] as TestRun[]) - t0, kept: j === i });
+            const aim = kindOf(j) === 'held' ? heldAims[j - nearN - asmN] : undefined;
+            recs.push({
+              round, kind: kindOf(j), name: namesOf(j).join(' + '), dc, dScore: scores[j]! - set.score, dTime: timeOf(runs[j] as TestRun[]) - t0, kept: j === i,
+              ...(aim ? { aim: { key: `${aim.root} ${HELD_META[aim.kind].label}`, z: aim.z } } : {}),
+            });
           });
           useLoop.setState((l) => ({ moves: [...l.moves, ...recs].slice(-MOVE_LOG_MAX) }));
+          // S4: learn from the batch's held tries (their step, momentum and fit; a misfit starts a new learning).
+          if (learning) {
+            const ht: HeldTry[] = recs.filter((r) => r.aim && r.dc[r.aim.key] !== undefined).map((r) => ({ key: r.aim!.key, z: r.aim!.z, dc: r.dc[r.aim!.key]!, dScore: r.dScore }));
+            if (ht.length) {
+              const lb = learnBatch(learning, ht);
+              learning = lb.next;
+              setHeldLearning(learning);
+              if (lb.restarted) log(`Characteristic learning: started anew (${lb.restarted}).`);
+            }
+          }
         }
         // P11: the scores along the trend's line (from here, t = 0): its parabola's lowest point is tried next.
         if (dir) {
@@ -1060,7 +1097,7 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
           kept++;
           if (kindOf(i) === 'far') keptFar++;
           if (kindOf(i) === 'trend') keptTrend++;
-          if (kindOf(i) === 'held') keptHeld.push(namesOf(i).join(''));
+          if (kindOf(i) === 'held' || (sm === 'characteristics' && kindOf(i) === 'far')) keptHeld.push(namesOf(i).join(''));
           else if (namesOf(i).length) keptAsm.push(namesOf(i).join(' + '));
         }
         // (A far move or one along the trend kept says nothing about the near moves' size, which stays.)

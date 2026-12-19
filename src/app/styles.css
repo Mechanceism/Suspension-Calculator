@@ -1018,3 +1018,4 @@ span.kd-dim { cursor: default; }
 .char-axis span { position: absolute; top: 1px; white-space: nowrap; }
 .char-within { margin-right: 10px; white-space: nowrap; }
 .char-summary .car-swatch { margin-right: 4px; }
+.held-learning { flex: 1; min-width: 0; }

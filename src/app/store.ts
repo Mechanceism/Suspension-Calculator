@@ -19,6 +19,7 @@ import type { TireProfile } from '../core/tire/geometry';
 import type { TireForceModel } from '../core/tire/model';
 import { parseTireSize } from '../core/tire/size';
 import type { FixedCaseKind } from '../core/optimize/vehicle';
+import type { HeldLearning } from '../core/optimize/heldLearning';
 import type { GoalRow } from './goalList';
 import { DEFAULT_GRIP } from '../core/tire/grip';
 import { DEFAULT_MF, type MFCoeffs } from '../core/tire/magicFormula';
@@ -1210,6 +1211,11 @@ export interface VehicleOptimizerSetup {
    * saved before format 62): the settings in use stay, and are what a save writes.
    */
   loop?: LoopSettings;
+  /**
+   * Round 18, S4: what the driving search learned about the characteristic-held moves (a step and a momentum per
+   * characteristic), kept across runs and saved with the project; not an undo step (undo keeps the learning).
+   */
+  heldLearning?: HeldLearning;
 }
 
 /** Springs / dampers / bars tuned on the ride (Bayesian optimization). */

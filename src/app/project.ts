@@ -64,12 +64,13 @@ import {
 } from './store';
 
 import { KEY_DIMS } from '../core/optimize/keyDims';
+import { readLearning } from '../core/optimize/heldLearning';
 import { LOWER_LIMIT_GOALS, GOAL_KINDS, type GoalKind } from '../core/optimize/corner';
 import { VEHICLE_GOAL_KINDS } from '../core/optimize/vehicle';
 import { LIST_KINDS, newRow, listKindOfCorner, isScoped, type GoalRow, type ListKind } from './goalList';
 
 export const FILE_FORMAT = 'suspension-calculator-project';
-export const FORMAT_VERSION = 69;
+export const FORMAT_VERSION = 70;
 export const APP_VERSION: string = pkg.version;
 
 type FieldJson = { text: string; value: number };
@@ -282,6 +283,7 @@ export function serializeProject(d: DesignState, name: string, include: { tests:
       bounds: Object.fromEntries(Object.entries(d.vehicleOptimizer.bounds ?? {}).map(([k, b]) => [k, { on: b.on, min: fj(b.min), max: fj(b.max) }])),
       askLimits: d.vehicleOptimizer.askLimits !== false,
       ...loopJson(d.vehicleOptimizer.loop ?? loopInUse.get()),
+      ...(d.vehicleOptimizer.heldLearning ? { heldLearning: JSON.parse(JSON.stringify(d.vehicleOptimizer.heldLearning)) as unknown } : {}),
     },
     grip: mapFields(GRIP_KEYS, d.grip),
     tireGrip: mapFields(MF_KEYS, d.tireGrip),
@@ -531,6 +533,9 @@ const MIGRATIONS: Record<number, (f: Json) => Json> = {
   67: (f) => ({ ...f, formatVersion: 68 }),
   // 68 → 69: crests and dips rounded (round 16, R7; new tests: Slight). Older files weren't: their tests open with None.
   68: (f) => ({ ...f, formatVersion: 69, ...(Array.isArray(f.tests) ? { tests: f.tests.map((t) => (isObj(t) && t.rounding === undefined ? { ...t, rounding: 'none' } : t)) } : {}) }),
+  // 69 → 70: the driving search's characteristic learning (round 18, S4; `vehicleOptimizer.heldLearning`) and its
+  // *Characteristics* search moves (S3). Older files have neither: a fresh learning.
+  69: (f) => ({ ...f, formatVersion: 70 }),
   39: (f) => ({ ...f, formatVersion: 40, ...(isObj(f.vehicle) && isObj(f.vehicle.fields) ? { vehicle: { ...f.vehicle, fields: { ...f.vehicle.fields, rollingResistance: { text: '0', value: 0 } } } } : {}) }),
   // 34 → 35: aero side force, roll sensitivity and balance shift off.
   34: (f) => ({ ...f, formatVersion: 35, ...(isObj(f.aero) && isObj(f.aero.fields) ? { aero: { ...f.aero, fields: { ...f.aero.fields, CsA: { text: '0', value: 0 }, sideCp: { text: '900', value: 900 }, rollSensF: { text: '0', value: 0 }, rollSensR: { text: '0', value: 0 }, yawBalance: { text: '0', value: 0 } } } } : {}) }),
@@ -820,6 +825,7 @@ function readVehicleOptimizer(raw: unknown, warnings: string[]): VehicleOptimize
     })) as VehicleOptimizerSetup['bounds'],
     askLimits: raw.askLimits !== false,
     ...readLoop(raw.loop),
+    ...(() => { const l = readLearning(raw.heldLearning); return l ? { heldLearning: l } : {}; })(),
   };
 }
 
@@ -840,7 +846,7 @@ function readLoop(raw: unknown): { loop?: LoopSettings } {
     maxWiden: num(raw.maxWiden, cur?.maxWiden) ?? 5, minStep: num(raw.minStep, cur?.minStep) ?? 0.25, driveTries: num(raw.driveTries, cur?.driveTries) ?? 16,
     rates, sizeBrakes: bool(raw.sizeBrakes, cur?.sizeBrakes) ?? false,
     // (Round 14, P12: absent in older files: the one in use, else both.)
-    searchMoves: raw.searchMoves === 'points' || raw.searchMoves === 'assemblies' || raw.searchMoves === 'both' ? raw.searchMoves : cur?.searchMoves ?? 'both',
+    searchMoves: raw.searchMoves === 'points' || raw.searchMoves === 'assemblies' || raw.searchMoves === 'both' || raw.searchMoves === 'characteristics' ? raw.searchMoves : cur?.searchMoves ?? 'both',
   } };
 }
 

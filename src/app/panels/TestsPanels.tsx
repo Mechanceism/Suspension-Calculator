@@ -36,8 +36,9 @@ import { MoveResponse } from './MoveResponse';
 import { Section, fmt, FieldRows } from './FieldRows';
 import { fromDisplay, localNow, toDisplay, useDisplay } from '../units';
 import { openOptimizeSettings } from '../optimizeMenuStore';
-import { useLoop, optimizeTests, exploreRanges, acceptExploration, acceptSplit, setMaxWiden, isUnfixable, WIDEN_CHOICES, widenLabel, MIN_STEP_CHOICES, setMinStep, stepLabel, DRIVE_TRIES_CHOICES, setDriveTries, SEARCH_MOVES_CHOICES, setSearchMoves, tuneSpringsDampers, setRateSettings, rateVars, RATE_SPREAD_CHOICES, RATE_BUDGET_CHOICES, rateTuningSummary, setSizeBrakes, sizeBrakesFrom, testsInScope, answerLimitAsk, pickScope, type Scope } from '../testOptimize';
+import { useLoop, optimizeTests, exploreRanges, acceptExploration, acceptSplit, setMaxWiden, isUnfixable, WIDEN_CHOICES, widenLabel, MIN_STEP_CHOICES, setMinStep, stepLabel, DRIVE_TRIES_CHOICES, setDriveTries, SEARCH_MOVES_CHOICES, setSearchMoves, resetHeldLearning, tuneSpringsDampers, setRateSettings, rateVars, RATE_SPREAD_CHOICES, RATE_BUDGET_CHOICES, rateTuningSummary, setSizeBrakes, sizeBrakesFrom, testsInScope, answerLimitAsk, pickScope, type Scope } from '../testOptimize';
 import type { RoundProgress, LimitAsk } from '../testOptimize';
+import { CHECK_MIN } from '../../core/optimize/heldLearning';
 import { SensitivityReport } from './SearchTools';
 import { EstimatedNote } from './SetupWizard';
 import { VEHICLE_GOAL_KINDS, VEHICLE_GOAL_META } from '../../core/optimize/vehicle';
@@ -1314,12 +1315,13 @@ export function TestsOptimizerSettings() {
           {DRIVE_TRIES_CHOICES.map((v) => <option key={v} value={v}>{v ? `${v} tries a round` : 'Off'}</option>)}
         </select>
       </div>
-      <div className="jm-row" title="What the driving search moves. Points: one coordinate at a time (a few at once). Assemblies: several points together — the upright, an arm's inner pivots, the tie rod or the damper moved as a whole, or a twist that turns one angle (caster, kingpin inclination, an arm's side-view angle). Both: some tries of each (the default).">
+      <div className="jm-row" title="What the driving search moves. Points: one coordinate at a time (a few at once). Assemblies: several points together — the upright, an arm's inner pivots, the tie rod or the damper moved as a whole, or a twist that turns one angle (caster, kingpin inclination, an arm's side-view angle). Characteristics: one characteristic changed (camber gain, roll center, caster…) and the others held, with a step and a direction learned per characteristic (kept with the project). Both: some tries of each (the default).">
         <span className="muted">Search moves</span>
         <select value={loop.searchMoves} onChange={(e) => setSearchMoves(e.target.value as typeof loop.searchMoves)} disabled={loop.running || !loop.driveTries}>
           {SEARCH_MOVES_CHOICES.map((v) => <option key={v} value={v}>{v === 'both' ? 'Both (points, assemblies, characteristics)' : v === 'points' ? 'Points' : v === 'characteristics' ? 'Characteristics (one changed, the rest held)' : 'Assemblies'}</option>)}
         </select>
       </div>
+      {(loop.searchMoves === 'both' || loop.searchMoves === 'characteristics') && loop.driveTries > 0 && <HeldLearningRow busy={loop.running} />}
       <div className="jm-row" title="Lap tests (planned speeds) are scored on how long the car took as driven. The weight is how much time counts against the grip reserve — 0: time ignored; 1: 1 % faster ≈ 1 point; higher: time counts more. A Fail still rules a setup out (100 points); warnings cost nothing; of the ride only bump-stop time counts a little (bouncing and sliding show in the time).">
         <span className="muted">Time weight</span>
         <input className="value-input small" type="number" min={0} step={0.5} value={timeGoal.on ? timeGoal.weight.value : 1} disabled={loop.running}
@@ -1749,6 +1751,32 @@ export function LimitAskDialog() {
 }
 
 /** Round 10, L4b: how far the optimize loop's round has got (the points' optimizer, then each step driven). */
+/**
+ * Round 18, S4: what the driving search has learned about the characteristic-held moves (kept with the project), and
+ * ↺ to forget it.
+ */
+function HeldLearningRow({ busy }: { busy: boolean }) {
+  const l = useApp((s) => s.vehicleOptimizer.heldLearning);
+  const stats = l ? Object.entries(l.stats) : [];
+  const tries = stats.reduce((a, [, st]) => a + st.tries, 0);
+  const leaning = stats.filter(([, st]) => st.tries >= 4 && Math.abs(st.path) >= 0.15).sort((a, b) => Math.abs(b[1].path) - Math.abs(a[1].path)).slice(0, 3);
+  const text = l && l.batches
+    ? [
+      `${tries} held tr${tries === 1 ? 'y' : 'ies'}, ${stats.length} characteristic${stats.length === 1 ? '' : 's'}`,
+      leaning.length ? `leaning ${leaning.map(([k, st]) => `${k} ${st.path > 0 ? '+' : '−'} (step ×${st.step.toFixed(1)})`).join(', ')}` : '',
+      l.checked >= CHECK_MIN ? `predictions ${Math.round((l.agree / l.checked) * 100)} % right` : '',
+      l.restarts && l.note ? `started anew ${l.restarts}× (last: ${l.note})` : '',
+    ].filter(Boolean).join(' · ')
+    : 'nothing yet: it learns from the held moves as the search runs';
+  return (
+    <div className="jm-row" title="The driving search learns, per characteristic, how big its held moves should be and which way has been helping (a cheap form of CMA-ES), and keeps that with the project for the next run. It starts anew by itself for other tests or designs, or when its predictions of the score keep coming out wrong.">
+      <span className="muted">Learned</span>
+      <span className="small-text held-learning">{text}</span>
+      <button type="button" className="chip" disabled={busy || !l} onClick={() => resetHeldLearning()} title="Forget what it learned: the next run starts anew">↺ Reset</button>
+    </div>
+  );
+}
+
 export function RoundBar({ progress }: { progress: RoundProgress }) {
   const pct = Math.round(Math.min(1, Math.max(0, progress.part)) * 100);
   return (

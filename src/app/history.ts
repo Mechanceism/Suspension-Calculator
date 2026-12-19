@@ -25,9 +25,12 @@ let started = false;
 
 const publish = () => useHistory.setState({ canUndo: past.length > 0, canRedo: future.length > 0 });
 
+/** Round 18, S4: the driving search's learning isn't an edit (no undo step, and undo keeps it). */
+const withoutLearning = (d: DesignState): DesignState => (d.vehicleOptimizer?.heldLearning ? { ...d, vehicleOptimizer: { ...d.vehicleOptimizer, heldLearning: undefined } } : d);
+
 function snapshot(): { d: DesignState; key: string } {
   const d = pickDesign(useApp.getState());
-  return { d, key: designSnapshot(d) };
+  return { d, key: designSnapshot(withoutLearning(d)) };
 }
 
 /** Start watching the store (once). */
@@ -57,9 +60,11 @@ export function initHistory(): void {
 
 function restore(d: DesignState) {
   restoring = true;
-  try { useApp.setState({ ...d, selection: null }); } finally { restoring = false; }
-  committed = d;
-  committedKey = designSnapshot(d);
+  const learning = useApp.getState().vehicleOptimizer?.heldLearning;
+  const next: DesignState = d.vehicleOptimizer ? { ...d, vehicleOptimizer: { ...d.vehicleOptimizer, heldLearning: learning } } : d;
+  try { useApp.setState({ ...next, selection: null }); } finally { restoring = false; }
+  committed = next;
+  committedKey = designSnapshot(withoutLearning(next));
   lastChange = 0;
   publish();
 }

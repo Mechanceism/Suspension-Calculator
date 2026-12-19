@@ -142,32 +142,45 @@ export function heldMove(jac: DesignJacobian, which: HeldKind, delta: number, sc
  * design's kinds in turn), δ = sigma × |∂ kind / ∂ (scaled coordinates)| × a normal draw (the change a move of
  * sigma's size along that kind's own direction would make); clamped to [lo, hi], drawn again when `ok` turns one
  * down. `names`: "FL caster +" and the like.
+ * Round 18, S4: `learned` (per design and characteristic) scales its step, shifts the pair's centre by its path
+ * (m ± z, in steps: momentum) and weighs how often it's picked. `aims[i].z`: the try's draw, m ± z.
  */
 export function heldCandidates(
   x: number[], lo: number[], hi: number[], scale: number[], jacs: { root: string; jac: DesignJacobian }[], sigma: number, count: number,
-  { rand = Math.random, ok = () => true, maxDraws = count * 6 }: { rand?: () => number; ok?: (x: number[]) => boolean; maxDraws?: number } = {},
-): { cands: number[][]; names: string[]; aims: { root: string; kind: HeldKind }[] } {
-  const out: number[][] = [], names: string[] = [], aims: { root: string; kind: HeldKind }[] = [];
-  const pool = jacs.flatMap(({ root, jac }) => jac.kinds.map((kind) => ({ root, jac, kind })));
+  { rand = Math.random, ok = () => true, maxDraws = count * 6, learned }: {
+    rand?: () => number; ok?: (x: number[]) => boolean; maxDraws?: number;
+    learned?: (root: string, kind: HeldKind) => { step: number; path: number; weight: number };
+  } = {},
+): { cands: number[][]; names: string[]; aims: { root: string; kind: HeldKind; z: number }[] } {
+  const out: number[][] = [], names: string[] = [], aims: { root: string; kind: HeldKind; z: number }[] = [];
+  const pool = jacs.flatMap(({ root, jac }) => jac.kinds.map((kind) => ({ root, jac, kind, ...(learned?.(root, kind) ?? { step: 1, path: 0, weight: 1 }) })));
   if (!pool.length || count < 1) return { cands: out, names, aims };
+  const totalW = pool.reduce((a, q) => a + Math.max(0, q.weight), 0);
+  const pickOne = () => {
+    if (!(totalW > 0)) return pool[Math.floor(rand() * pool.length) % pool.length]!;
+    let r = rand() * totalW;
+    for (const q of pool) { r -= Math.max(0, q.weight); if (r < 0) return q; }
+    return pool[pool.length - 1]!;
+  };
   const clamp = (v: number, i: number) => Math.min(hi[i]!, Math.max(lo[i]!, v));
   let draws = 0;
   while (out.length < count && draws < maxDraws) {
     draws++;
-    const pick = pool[Math.floor(rand() * pool.length) % pool.length]!;
+    const pick = pickOne();
     const i = pick.jac.kinds.indexOf(pick.kind);
     const rowScaled = Math.hypot(...pick.jac.cols.map((j, c) => pick.jac.J[i]![c]! * scale[j]!));
     const u1 = Math.max(1e-12, rand()), u2 = rand();
     const z = Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2);
-    const d = heldMove(pick.jac, pick.kind, sigma * rowScaled * z, scale, x.length);
-    if (!d) continue;
-    for (const sign of [1, -1]) {
+    // (The move is linear in δ: one solve for the unit step, the pair at m + z and m − z of it.)
+    const d1 = heldMove(pick.jac, pick.kind, sigma * rowScaled * pick.step, scale, x.length);
+    if (!d1) continue;
+    for (const zz of [pick.path + z, pick.path - z]) {
       if (out.length >= count) break;
-      const c = x.map((v, k) => clamp(v + sign * d[k]!, k));
+      const c = x.map((v, k) => clamp(v + zz * d1[k]!, k));
       if (!c.some((v, k) => Math.abs(v - x[k]!) > 1e-9) || !ok(c)) continue;
       out.push(c);
-      names.push(`${pick.root} ${HELD_META[pick.kind].label.toLowerCase()} ${sign * z > 0 ? '+' : '−'}`);
-      aims.push({ root: pick.root, kind: pick.kind });
+      names.push(`${pick.root} ${HELD_META[pick.kind].label.toLowerCase()} ${zz > 0 ? '+' : '−'}`);
+      aims.push({ root: pick.root, kind: pick.kind, z: zz });
     }
   }
   return { cands: out, names, aims };

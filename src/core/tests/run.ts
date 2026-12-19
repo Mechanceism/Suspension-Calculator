@@ -752,21 +752,18 @@ function runOnce(
             if (key !== now) ways.push({ kind, shape, time: pl.time });
             t.capped = keep.capped; t.shape = keep.shape; t.target = keep.target;
           };
-          // Grip only: its own set speeds at the full push first (round 4, F11: the ladder took the first way that passed —
-          // e.g. a kart's sweeper held at 44 km/h where its set 56 km/h passes — and ended slower than with the set speeds
-          // as caps; N8: the user's own speeds are tried before the quickest-planned way, which can end slower once raised).
-          if (opts.plan?.gripOnly && !t.capTried) {
-            t.capTried = true;
-            tryWay('cap', -1, () => { t.capped = true; t.shape = -1; });
-            if (ways.length) { t.capped = true; t.shape = -1; return 'cap'; }
-          }
+          // Grip only: its own set speeds at the full push are one of the ways, taken when they plan the quickest (ties: them
+          // first). Round 4, F11 / N8 tried them before anything else (a kart's sweeper held at 44 km/h where its set
+          // 56 km/h passes); round 18 (the user, 2026-12-19): only where they plan quicker — the Visceral 2's *Between the
+          // gates* ran 1 cm off its line at the full push and was held at its set 40 km/h (58 % of its grip, 1.79 s) where
+          // easing off there plans about 1.4 s; the small fixes first, the set speeds once those fail (the lowering's end).
+          if (opts.plan?.gripOnly && !t.capTried) tryWay('cap', -1, () => { t.capped = true; t.shape = -1; });
           for (let k = 0; k < PLAN_SHAPES.length; k++) if (!keep.tried.includes(k)) tryWay('shape', k, () => { t.capped = false; t.shape = k; });
           const lower = !t.lowEnd && t.target > 0.2 + 1e-9 ? lowerTarget(i) : t.target;
           if (lower < t.target - 1e-9) tryWay('lower', -1, () => { t.capped = false; t.shape = -1; t.target = lower; });
           // (Ties: the set speeds, then the ways in their old order, then a lower push.)
           const best = ways.reduce<Way | null>((b, w) => (!b || w.time < b.time - 1e-6 ? w : b), null);
-          if (opts.plan?.gripOnly) t.capTried = true;
-          if (best?.kind === 'cap') { t.capped = true; t.shape = -1; return 'cap'; }
+          if (best?.kind === 'cap') { t.capTried = true; t.capped = true; t.shape = -1; return 'cap'; }
           if (best?.kind === 'shape') { t.capped = false; t.shape = best.shape; (t.tried ??= []).push(best.shape); return 'shape'; }
           return best ? 'lower' : null;
         };

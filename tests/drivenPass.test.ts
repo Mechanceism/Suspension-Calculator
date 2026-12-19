@@ -22,8 +22,9 @@ describe('the ladder judges the driven time (O7)', () => {
     const r = run('Autocross (simple)');
     expect(r.ended).toBeUndefined();
     expect(r.time!).toBeLessThan(13.5);
+    // (Round 18: the ladder now lowers the hairpin's exit itself rather than holding it at its set speeds first, so O7
+    // has nothing left to ease here (13.10 s, was 13.11 s with O7's easing); overLimit.test.ts still sees O7 ease the launch.)
     const eased = r.segments.filter((s) => s.drivenQuicker);
-    expect(eased.length).toBeGreaterThan(0);
     for (const s of eased) {
       // A lower push than the full one, and still passing what the driver slows down for.
       expect(s.gripTarget!).toBeLessThan(0.95);

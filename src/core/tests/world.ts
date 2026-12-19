@@ -470,7 +470,7 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
 
   // Round 18, S7: the frame giving way at a wheel's bump travel stop, past its rating (giveAt, N at the tire; null: it never
   // gives): the wheel pushed up into the body (crush, mm, body y; never back) at the rating's force, and the energy it took
-  // (J). Corners on their own tables only (an axle's wheels move together).
+  // (J). S14: a solid axle's frame gives way as one — both its wheels pushed up by the more either needs.
   const crush = [0, 0, 0, 0], crushJ = [0, 0, 0, 0];
   let giveAt: number[] | null = null, crushOn = false;
   const kOf = Object.fromEntries(CORNER_IDS.map((id, k) => [id, k])) as Record<CornerId, number>;
@@ -487,12 +487,13 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
   /** A corner's kinematics at the travels (mm), in the vehicle frame. */
   const sample = (id: CornerId, qmm: number, qpmm: number) => {
     const c = byId[id];
-    return c.axle ? c.axle.table.at(c.axle.side, qmm, qpmm) : crushOn ? crushed(c.table.at(qmm), kOf[id]) : c.table.at(qmm);
+    if (c.axle) { const s = c.axle.table.at(c.axle.side, qmm, qpmm); return crushOn ? crushed(s, kOf[id]) : s; }
+    return crushOn ? crushed(c.table.at(qmm), kOf[id]) : c.table.at(qmm);
   };
   /** Its wheel center alone (as `sample(…).wc`). */
   const wcOf = (id: CornerId, qmm: number, qpmm: number) => {
     const c = byId[id];
-    if (c.axle) return c.axle.table.at(c.axle.side, qmm, qpmm).wc;
+    if (c.axle) { const v = c.axle.table.at(c.axle.side, qmm, qpmm).wc; return crushOn ? crushedWc(v, kOf[id]) : v; }
     const v = c.table.wcAt ? c.table.wcAt(qmm) : c.table.at(qmm).wc;
     return crushOn ? crushedWc(v, kOf[id]) : v;
   };
@@ -530,14 +531,14 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
   /** A corner's kinematics into its own record (as `sample`). */
   const sampleInto = (k: number, id: CornerId, qmm: number, qpmm: number) => {
     const c = byId[id];
-    if (c.axle) return c.axle.table.at(c.axle.side, qmm, qpmm);
+    if (c.axle) { const s = c.axle.table.at(c.axle.side, qmm, qpmm); return crushOn ? crushed(s, k) : s; }
     const s = c.table.atInto ? c.table.atInto(qmm, slots[k]!) : c.table.at(qmm);
     return crushOn ? crushed(s, k) : s;
   };
   /** As `wcOf`, into out where the table can. */
   const wcInto = (id: CornerId, qmm: number, qpmm: number, out: { x: number; y: number; z: number }) => {
     const c = byId[id];
-    if (c.axle) return c.axle.table.at(c.axle.side, qmm, qpmm).wc;
+    if (c.axle) return wcOf(id, qmm, qpmm);
     if (!c.table.wcInto) return wcOf(id, qmm, qpmm);
     const v = c.table.wcInto(qmm, out);
     return crushOn ? crushedWc(v, kOf[id]) : v;
@@ -1118,14 +1119,21 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
     // up into the body by what brings its tire back to the rating (the tire's rate there), at the rating's force (the work
     // taken, never given back).
     if (giveAt) {
-      let gave = false;
+      // (S14: a solid axle's two wheels by the more either needs, each at its own force through the frame.)
+      const own = [0, 0, 0, 0];
       for (let k = 0; k < 4; k++) {
         const id = CORNER_IDS[k]!, c = byId[id], F = giveAt[k]!;
-        if (c.rigid || c.axle || !(F > 0) || !(n.q[k]! * 1000 >= c.table.hi - 1e-6)) continue;
+        if (c.rigid || !(F > 0) || !(n.q[k]! * 1000 >= c.table.hi - 1e-6)) continue;
         const T = e.tires[id];
         if (!(T.load > F) || !c.tireForceAt) continue;
         const kt = Math.max(1, (c.tireForceAt(T.h0 - 1, T.tilt) - c.tireForceAt(T.h0, T.tilt)) * heatStiff[k]!);
-        const dc = (T.load - F) / kt;
+        own[k] = (T.load - F) / kt;
+      }
+      let gave = false;
+      for (let k = 0; k < 4; k++) {
+        const c = byId[CORNER_IDS[k]!], dc = c.axle ? Math.max(own[k]!, own[partnerOf[k]!]!) : own[k]!;
+        if (!(dc > 0)) continue;
+        const F = own[k]! > 0 ? giveAt[k]! : Math.max(0, Math.min(giveAt[k]!, e.tires[CORNER_IDS[k]!].load));
         crush[k] += dc; crushJ[k] += (F * dc) / 1000; gave = true;
       }
       if (gave) e = evaluate(n, drive);

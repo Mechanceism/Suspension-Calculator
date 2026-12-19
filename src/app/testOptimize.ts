@@ -21,10 +21,10 @@ import { variableValue } from '../core/optimize/corner';
 import { BOUND_META, type VehicleProblem, type ActiveBound } from '../core/optimize/vehicle';
 import type { CornerId } from '../core/vehicle/vehicle';
 import { loopInUse, type LoopSettings, type RateSettings, type SearchMoves } from './store';
-import { layoutOf, useApp, vehicleOptimizedPatch, mergedCorners, rootOf, pickDesign, OPT_DEFAULT_RANGE, POINT_KEYS, CORNER_NAMES, type Field, type RateUpdate, type AppState, type DamperKey, type DesignState, isVehScalar, type VehUpdateKey } from './store';
+import { useApp, vehicleOptimizedPatch, mergedCorners, rootOf, pickDesign, CORNER_NAMES, type Field, type RateUpdate, type AppState, type DamperKey, type DesignState, isVehScalar, type VehUpdateKey } from './store';
 import { useSnapshots, activeSnapshot } from './snapshots';
 import { isOneAxle } from '../core/suspension/doubleWishbone';
-import { buildVehicleProblem, runVehicleOptimizer, runTestJob, runRatesJob, designRoots, vehVarKey, vehUpdatesOf, vehRangeKeyOf, vehVarRangeKey, vehVarLabel, vehScalarKey, barLockKey } from './optimizer';
+import { buildVehicleProblem, runVehicleOptimizer, runTestJob, runRatesJob, designRoots, vehicleRangesFilled, vehUpdatesOf, vehRangeKeyOf, vehVarRangeKey, vehVarLabel, vehScalarKey, barLockKey } from './optimizer';
 import { keyDimOf } from '../core/optimize/keyDims';
 import { DIM_LABEL } from './keyDims';
 import { testScore as coreTestScore, isUnfixable as coreUnfixable } from '../core/tests/score';
@@ -32,7 +32,6 @@ import type { RateVar, RateTest, RateProgress } from '../core/optimize/rates';
 import { lockKeys } from './locks';
 import { designRideHeight, vehicleBounds, boundsGuard } from '../core/optimize/vehicle';
 import { planOption, rankWeight, segmentSpec, driverSpeedOf, plannedSpeeds, type TestDesign } from './tests';
-import { pointAxisLocked } from './locks';
 import { startTestRun, runTestsTogether, runDesigns, storeRuns, useRun, resultsOf, restoreResults, setOptimizeLaneCar } from './panels/TestsPanels';
 import { SEARCH_SIGMA0, SEARCH_SIGMA_MAX, SEARCH_WIDE_SIGMA, nextSigma, mixedCandidates, bestBelow, wideCount, nextTrend, trendTries, lineVertex } from '../core/optimize/driveSearch';
 import { assemblyMoves, assemblyCandidates } from '../core/optimize/assemblyMoves';
@@ -498,28 +497,15 @@ export function adjustmentRanges(s: AppState): Record<string, { lo: Field; hi: F
   return out;
 }
 
-/** Free every unlocked coordinate of every design (±25 mm) when nothing is free yet, and the other variables; asks first. */
-function ensureFreeCoordinates(): boolean {
+/**
+ * Round 18, S1: every unlocked hardpoint is free; before a Tests optimize run the default ranges (±25 mm about where
+ * each is now) are written into the store, so the run's rounds and widening work on fixed ranges, not ones that follow
+ * the design. Nothing is asked; the adjustments (camber, toe, pressure, ride height, springs, bars) stay as the user set them.
+ */
+function fillFreeRanges(): void {
   const s = useApp.getState();
-  if (Object.keys(s.vehicleOptimizer.ranges).length) return true;
-  if (!window.confirm('No free coordinates are chosen for the vehicle optimizer. Free all available (unlocked) coordinates (±25 mm), static camber and toe, tire pressure and ride height?')) return false;
-  // (R5c: not the springs and bars: freed only when asked.)
-  const extra = Object.fromEntries(Object.entries(adjustmentRanges(s)).filter(([k]) => !/\.scalar\.(springRate|barRate)$/.test(k)));
-  const all = mergedCorners(s);
-  const f = (x: number): Field => ({ text: String(Number(x.toFixed(2))), value: x });
-  s.updateVehicleOptimizer((o) => {
-    const ranges = { ...o.ranges };
-    for (const { root } of designRoots(s)) {
-      const g = all[root].geom;
-      for (const k of POINT_KEYS) for (const a of [0, 1, 2] as const) {
-        if (pointAxisLocked(s.locks, root, k, a, g.damperArm, g.kind, layoutOf(g), g.steerMechanism, g.steeredAxle)) continue;
-        const v = g.points[k][a].value;
-        ranges[vehVarKey(root, k, a)] = { lo: f(v - OPT_DEFAULT_RANGE), hi: f(v + OPT_DEFAULT_RANGE) };
-      }
-    }
-    return { ...o, ranges: { ...ranges, ...extra } };
-  });
-  return true;
+  const filled = vehicleRangesFilled(s);
+  if (Object.keys(filled).length !== Object.keys(s.vehicleOptimizer.ranges).length) s.updateVehicleOptimizer((o) => ({ ...o, ranges: { ...filled, ...o.ranges } }));
 }
 
 /** Turn on the test goals (the user's other goals are kept). */
@@ -827,7 +813,7 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
   if (useLoop.getState().running) return;
   const tests = testsInScope(scope, active);
   if (!tests.length) { useLoop.setState({ outcome: 'error', explanation: [scope === 'all' ? 'No enabled tests: tick at least one test.' : 'No test selected.'], log: [] }); return; }
-  if (!ensureFreeCoordinates()) return;
+  fillFreeRanges();
   setupGoals(mode);
   const caseSource = scope === 'all' ? 'all' : tests[0]!.id;
   const maxWiden = useLoop.getState().maxWiden || Infinity;
@@ -1201,7 +1187,7 @@ export async function exploreRanges(scope: Scope, active: TestDesign | null): Pr
 async function exploreRangesOnly(scope: Scope, active: TestDesign | null): Promise<void> {
   const tests = testsInScope(scope, active);
   if (!tests.length) return;
-  if (!ensureFreeCoordinates()) return;
+  fillFreeRanges();
   setupGoals('pass');
   const max = useLoop.getState().maxWiden;
   const k = max === 0 ? 1000 : Math.max(2, max);

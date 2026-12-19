@@ -466,6 +466,11 @@ input[type='range']:disabled { opacity: 0.4; }
 .axis-chip.locked { border-color: #ffd60a66; color: #ffd60a; }
 .axis-chip:disabled { cursor: not-allowed; }
 .opt-picker summary { cursor: pointer; color: var(--accent); margin: 6px 0 2px; }
+/* Round 18, S1: the free list fits the left panel (labels wrap, small inputs). */
+.free-list .opt-table { font-size: 12px; table-layout: auto; }
+.free-list .opt-table td:first-child { white-space: normal; line-height: 1.2; }
+.free-list .opt-table td { padding: 1px 2px; }
+.free-list .opt-table .icon-btn { padding: 0 2px; }
 .opt-result { border: 1px solid var(--border); border-radius: 6px; padding: 6px; margin-top: 6px; }
 .wide-btn.primary { border-color: var(--accent); color: var(--accent); }
 .warn-text { color: #ffb703; }

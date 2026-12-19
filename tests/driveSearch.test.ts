@@ -2,9 +2,12 @@ import { describe, expect, it } from 'vitest';
 import { searchCandidates, nextSigma, bestBelow, gaussian, SEARCH_SIGMA0, SEARCH_SIGMA_MIN, SEARCH_SIGMA_MAX } from '../src/core/optimize/driveSearch';
 import { boundsGuard, boundValues, evaluateVehicle, reportVehicle, vehicleBounds, type VehicleProblem } from '../src/core/optimize/vehicle';
 import { defaultDesign, defaultBounds, type AppState } from '../src/app/store';
-import { buildVehicleProblem } from '../src/app/optimizer';
+import { buildVehicleProblem as buildVehicleProblem0 } from '../src/app/optimizer';
+import { onlyPicked } from './onlyPicked';
 import { setDriveTries, useLoop, DRIVE_TRIES_CHOICES, searchBatch } from '../src/app/testOptimize';
 import { POOL_SIZE } from '../src/app/workerPool';
+// Round 18, S1: written when only the picked coordinates were free.
+const buildVehicleProblem = (s: Parameters<typeof buildVehicleProblem0>[0], o?: Parameters<typeof buildVehicleProblem0>[1]) => buildVehicleProblem0(onlyPicked(s), o);
 
 // Round 10, L4i: the optimize loop's driving search.
 /** A seeded uniform generator (mulberry32): the same draws every run. */

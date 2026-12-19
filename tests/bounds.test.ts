@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { boundValues, activeBounds, evaluateVehicle, vehicleObjective, reportVehicle, BOUND_KINDS, BOUND_META, type VehicleProblem } from '../src/core/optimize/vehicle';
 import { useApp, defaultDesign, defaultBounds, type AppState } from '../src/app/store';
-import { buildVehicleProblem } from '../src/app/optimizer';
+import { buildVehicleProblem as buildVehicleProblem0 } from '../src/app/optimizer';
+import { onlyPicked } from './onlyPicked';
 import { offerLimits, answerLimitAsk, useLoop, type LimitChoice, type LimitChooser } from '../src/app/testOptimize';
 import { serializeProject, importProject } from '../src/app/project';
+// Round 18, S1: written when only the picked coordinates were free.
+const buildVehicleProblem = (s: Parameters<typeof buildVehicleProblem0>[0], o?: Parameters<typeof buildVehicleProblem0>[1]) => buildVehicleProblem0(onlyPicked(s), o);
 
 // F28 (round 5): bounds on the characteristics — generic, wide, the same for every car.
 const geoms = (p: VehicleProblem) => Object.fromEntries(Object.entries(p.designs).map(([r, d]) => [r, d!.geometry]));

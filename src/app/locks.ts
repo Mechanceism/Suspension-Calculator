@@ -30,6 +30,8 @@ export const lockKeys = {
   part: (root: CornerId, c: ComponentId) => `${root}.part.${c}`,
   derived: (root: CornerId, arm: 'uca' | 'lca', which: string) => `${root}.derived.${arm}.${which}`,
   field: (root: CornerId, group: 'spring' | 'damper' | 'tire' | 'scalar', key: string) => `${root}.${group}.${key}`,
+  /** Round 18, S1: a custom linkage's joint point (every one is free unless locked). */
+  custom: (root: CornerId, joint: string, which: 'p' | 'q', axis: 0 | 1 | 2) => `${root}.custom.${joint}.${which}.${AXES[axis]}`,
 };
 
 /**

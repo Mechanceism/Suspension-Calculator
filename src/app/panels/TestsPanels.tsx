@@ -20,7 +20,7 @@ import { useApp, BRAKE_MORE_META, mergedCorners, layoutOf, rootOf, type Field, t
 import { useShallow } from 'zustand/react/shallow';
 import { goalOf, withGoal, newRow, metaOf, isScoped, rowCorners, scopeText } from '../goalList';
 import { SEGMENT_PRESETS, TEST_PRESETS, newSegment, newTestId, planOption, plannedSpeeds, usesLine, driverSpeedOf, segmentSpec, SLOW_BACK_DEFAULT, SLOW_BACK_MAX, transitionGrades, isOff, OFF, styleOf, courseOf, STYLE_LABEL, ROUNDINGS, ROUNDING_LABEL, DEFAULT_ROUNDING, BROKEN_KINDS, BROKEN_LABEL, type Rounding, type TestDesign, type TestSegment } from '../tests';
-import { buildVehicleProblem, runTestJob, isCancelled } from '../optimizer';
+import { buildVehicleProblem, runTestJob, isCancelled, freeVehicleRanges } from '../optimizer';
 import { POOL_SIZE, runLimited } from '../workerPool';
 import { recallRun, rememberRun, runKey } from '../runMemo';
 import { useTireChoice, TIRE_CATALOG, rankTires, applyTire, currentTire, type TireAxleChoice } from '../tireChoice';
@@ -1345,7 +1345,8 @@ function OptimizeSection({ test }: { test: TestDesign }) {
   const vo = useApp((s) => s.vehicleOptimizer);
   const tests = useApp((s) => s.tests);
   const results = useRun((s) => s.results);
-  const free = Object.keys(vo.ranges).length;
+  // Round 18, S1: every unlocked coordinate is free (and the adjustments freed).
+  const free = Object.keys(freeVehicleRanges(useApp.getState()).ranges).length;
   const useCase = useApp((s) => s.useCase);
   const goals = vo.goals.filter((g) => g.on && g.kind !== 'testPass' && g.kind !== 'testReserve' && g.kind !== 'testTime').map((g) => `${metaOf(g.kind).short}${isScoped(g.kind) && rowCorners(g).length < 4 ? ` (${scopeText(g)})` : ''}`);
   // Speeds as maximums: score on time too (the Test time goal; its weight: how much time counts).
@@ -1386,7 +1387,7 @@ function OptimizeSection({ test }: { test: TestDesign }) {
         </div>
       )}
       <p className="small-text opt-summary">
-        Free coordinates and adjustments (<button className="link-btn" onClick={() => goToFreeValues('vehicle')} title="Picked under the locks in Vehicle → Locks">Vehicle → Locks</button>): <b>{free || 'none yet (you\'ll be asked to free all available)'}</b>
+        Free coordinates and adjustments (<button className="link-btn" onClick={() => goToFreeValues('vehicle')} title="Picked under the locks in Vehicle → Locks">Vehicle → Locks</button>): <b>{free || 'none: everything is locked'}</b>
         {goals.length ? <> · other goals kept: <b>{goals.join(', ')}</b></> : ' · no other goals'}
         {' · '}use case: <b>{useCase ? useCaseSpec(useCase)?.label ?? useCase : 'none'}</b> · widening up to <b>{widenLabel(loop.maxWiden)}</b> · steps down to <b>{stepLabel(loop.minStep)}</b> · driving search <b>{loop.driveTries ? `${loop.driveTries} tries a round${loop.searchMoves === 'both' ? '' : `, ${loop.searchMoves} only`}` : 'off'}</b>
         {inScope.some(plannedSpeeds) && <> · time weight <b>{timeGoal.on ? timeGoal.weight.value : 1}</b></>}

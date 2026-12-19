@@ -69,13 +69,16 @@ describe('round 14, P7: far moves in the driving search', () => {
     vi.spyOn(Math, 'random').mockImplementation(seeded(7));
     const { useApp, defaultDesign } = await import('../src/app/store');
     const { withUseCase } = await import('../src/app/useCases');
-    const { optimizeTests, useLoop, setMaxWiden, setRateSettings, setDriveTries } = await import('../src/app/testOptimize');
+    const { optimizeTests, useLoop, setMaxWiden, setRateSettings, setDriveTries, adjustmentRanges } = await import('../src/app/testOptimize');
     const { useRun } = await import('../src/app/panels/TestsPanels');
     const d0 = defaultDesign();
     useApp.getState().applyDesign({ ...d0, ...withUseCase(d0, 'track') } as never, null, null);
     setMaxWiden(1);
     setRateSettings({ withLoop: false });
     setDriveTries(96);
+    // Round 18, S1: written when a run's first question freed the points and camber, toe, pressure and ride height too.
+    const adj = Object.fromEntries(Object.entries(adjustmentRanges(useApp.getState())).filter(([k]) => !/\.scalar\.(springRate|barRate)$/.test(k)));
+    useApp.getState().updateVehicleOptimizer((o) => ({ ...o, ranges: { ...o.ranges, ...adj } }));
     const active = useApp.getState().tests.find((t) => t.name === 'Autocross (simple)')!;
     await optimizeTests('test', active, 'improve');
     const log = useLoop.getState().log;

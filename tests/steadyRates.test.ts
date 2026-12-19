@@ -2,10 +2,13 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { defaultDesign, useApp, mergedCorners, vehicleOptimizedPatch, type AppState } from '../src/app/store';
 import { newRow } from '../src/app/goalList';
-import { buildVehicleProblem, vehScalarKey, vehUpdatesOf, vehVarLabel } from '../src/app/optimizer';
+import { buildVehicleProblem as buildVehicleProblem0, vehScalarKey, vehUpdatesOf, vehVarLabel } from '../src/app/optimizer';
+import { onlyPicked } from './onlyPicked';
 import { adjustmentRanges } from '../src/app/testOptimize';
 import { lockKeys } from '../src/app/locks';
 import { problemAt, vehicleVariableValue, optimizeVehicle, evaluateVehicle, vehicleGoalValue, BAR_UNIT, geometriesAt } from '../src/core/optimize/vehicle';
+// Round 18, S1: written when only the picked coordinates were free.
+const buildVehicleProblem = (s: Parameters<typeof buildVehicleProblem0>[0], o?: Parameters<typeof buildVehicleProblem0>[1]) => buildVehicleProblem0(onlyPicked(s), o);
 
 const reset = () => useApp.setState({ ...defaultDesign(), vehOptUndo: null } as Partial<AppState>);
 const st = () => useApp.getState();

@@ -1,9 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { problemAt, vehicleVariableValue, designRideHeight, optimizeVehicle, type VehicleProblem } from '../src/core/optimize/vehicle';
 import { useApp, defaultDesign, mergedCorners, type AppState } from '../src/app/store';
-import { buildVehicleProblem, vehScalarKey, parseVehScalarKey, vehUpdateOf } from '../src/app/optimizer';
+import { buildVehicleProblem as buildVehicleProblem0, vehScalarKey, parseVehScalarKey, vehUpdateOf } from '../src/app/optimizer';
+import { onlyPicked } from './onlyPicked';
 import { adjustmentRanges } from '../src/app/testOptimize';
 import { newRow, type ListKind } from '../src/app/goalList';
+// Round 18, S1: written when only the picked coordinates were free.
+const buildVehicleProblem = (s: Parameters<typeof buildVehicleProblem0>[0], o?: Parameters<typeof buildVehicleProblem0>[1]) => buildVehicleProblem0(onlyPicked(s), o);
 
 // Round 5: the vehicle (and Tests) optimizer's other variables — static camber, toe, tire pressure, ride height.
 const problemWith = (ranges: Record<string, { lo: number; hi: number }>, goals: Partial<Record<string, { on: boolean; target?: number; weight?: number }>> = {}) => {

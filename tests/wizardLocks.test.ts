@@ -2,8 +2,11 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { useApp, defaultDesign, defaultOptimizerSetup, type AppState } from '../src/app/store';
 import { serializeProject, importProject, FORMAT_VERSION } from '../src/app/project';
 import { axleRoots, wizardKeys, lockKeys } from '../src/app/locks';
-import { buildProblem } from '../src/app/optimizer';
+import { buildProblem as buildProblem0 } from '../src/app/optimizer';
+import { onlyPicked } from './onlyPicked';
 import { rateVars } from '../src/app/testOptimize';
+// Round 18, S1: written when only the picked coordinates were free.
+const buildProblem = (s: Parameters<typeof buildProblem0>[0]) => buildProblem0(onlyPicked(s));
 
 const f = (v: number) => ({ text: String(v), value: v });
 

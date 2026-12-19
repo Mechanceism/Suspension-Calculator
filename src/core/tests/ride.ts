@@ -9,6 +9,7 @@
 import type { VehicleProblem, AssembledVehicle } from '../optimize/vehicle';
 import { CORNER_IDS, isLeft, type CornerId, type CornerResult, type VehicleCorner, type VehicleResult } from '../vehicle/vehicle';
 import { localPatch } from '../tire/geometry';
+import type { TireTemps } from '../tire/thermal';
 import { tireForce } from '../tire/model';
 import { PROFILES, type Finding, type CheckProfile, type CheckSetting } from './checks';
 import { injuryDirection, type Axis } from './injury';
@@ -107,6 +108,8 @@ export interface RideRun {
   times?: (number | undefined)[];
   /** Round 5: what the driver did with both pedals (or the handbrake) in each segment, by the driving style. */
   technique?: (string | undefined)[];
+  /** Round 18, S8: each tire's temperatures and pressure at the end of each segment driven. */
+  tireTemps?: (TireTemps | undefined)[];
   /** The run ended early: the car went off course or spun (round 4, F25) — in this segment, at this time. */
   ended?: RideEnd;
 }
@@ -162,6 +165,7 @@ export function joinRide(prev: RideRun, next: RideRun, from: number): RideRun {
     checkpoints: cps,
     times: Array.from({ length: n }, (_, i) => (i < from ? prev.times?.[i] : next.times?.[i])),
     technique: Array.from({ length: n }, (_, i) => (i < from ? prev.technique?.[i] : next.technique?.[i])),
+    tireTemps: Array.from({ length: n }, (_, i) => (i < from ? prev.tireTemps?.[i] : next.tireTemps?.[i])),
     ...(next.frameDt ?? prev.frameDt ? { frameDt: next.frameDt ?? prev.frameDt } : {}),
     ...(next.last !== undefined ? { last: next.last } : {}),
     // (A run that ended before `from` isn't resumed; the new part's end, if any, is the one that counts.)
@@ -526,7 +530,7 @@ export function speedNote(sg: TestSegmentSpec, checks: CheckProfile, d: { lifted
 }
 
 /** What the driver did with both pedals (or the handbrake) in a segment, by the driving style (undefined: nothing). */
-export function techniqueText(tech: { hbPulls: number; hbTime: number; lfb: number; ll: number; slides?: number; slideTime?: number; driftTime?: number; driftSum?: number }, p: VehicleProblem): string | undefined {
+export function techniqueText(tech: { hbPulls: number; hbTime: number; lfb: number; ll: number; slides?: number; slideTime?: number; driftTime?: number; driftSum?: number; llTread?: [number, number] }, p: VehicleProblem): string | undefined {
   const did: string[] = [];
   // Round 17, R12c: a drift held through the turns.
   if ((tech.driftTime ?? 0) > 0.05) did.push(`held a drift (${tech.driftTime!.toFixed(1)} s at ${((tech.driftSum! / tech.driftTime!) * 180 / Math.PI).toFixed(0)}° on average: countersteering, the throttle setting the angle)`);
@@ -534,7 +538,9 @@ export function techniqueText(tech: { hbPulls: number; hbTime: number; lfb: numb
   if (tech.slides && (tech.slideTime ?? 0) > 0.05) did.push(`caught ${tech.slides === 1 ? 'a slide' : `${tech.slides} slides`} (${(tech.slideTime ?? 0).toFixed(1)} s: countersteering, a steady throttle, no braking)`);
   if (tech.hbPulls) did.push(`handbrake into ${tech.hbPulls === 1 ? 'the turn' : `${tech.hbPulls} turns`} (${tech.hbTime.toFixed(1)} s, the rear wheels braked to their grip${cut0(p) ? ', clutch in' : ''}) to start the slide`);
   if (tech.lfb > 0.05) did.push(`left-foot braking into the turns / crests (${tech.lfb.toFixed(1)} s, the throttle kept on)`);
-  if (tech.ll > 0.05) did.push(`line-lock burnout before the launch (${tech.ll.toFixed(1)} s, the front brakes holding the car while the rears spun; not timed — tire temperature isn't modeled)`);
+  // (Round 18, S8: the rears' tread warmed by it.)
+  const warmed = tech.llTread ? `, the rears' tread warmed from ${tech.llTread[0].toFixed(0)} to ${tech.llTread[1].toFixed(0)} °C` : '';
+  if (tech.ll > 0.05) did.push(`line-lock burnout before the launch (${tech.ll.toFixed(1)} s, the front brakes holding the car while the rears spun${warmed}; not timed)`);
   return did.length ? did.join('; ') : undefined;
 }
 

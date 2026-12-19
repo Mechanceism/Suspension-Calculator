@@ -17,6 +17,7 @@ import { rideWorld } from './rideWorld';
 import type { TrailerSize } from './world';
 import { classifyState, fadeFindings, pedalFindings, worstSeverity, slowsFor, PROFILES, CHECK_META, type CheckProfile, type CheckId, type Finding, type Severity } from './checks';
 import { brakeStep, padFactors, type AxleTemps } from '../vehicle/brakeThermal';
+import type { TireTemps } from '../tire/thermal';
 import { pedalTravel } from '../vehicle/brakes';
 import { shimmyKicks } from '../optimize/shimmyOf';
 import { aeroForces } from '../vehicle/aero';
@@ -62,6 +63,8 @@ export interface SegmentResult {
   rideFail?: boolean;
   /** Round 5: driving and braking at once, by the driving style (the handbrake, left-foot braking, the line-lock). */
   technique?: string;
+  /** Round 18, S8: each tire's temperatures (tread, inflation air, °C) and pressure (kPa gauge) at the end of the segment (over time). */
+  tireTemp?: TireTemps;
   /** Planned speeds: what it was planned at, how (the way of taking it and the grip target), and its time (s): as
    * driven when the pedal driver drove it (`driven`), else the plan's; `plannedTime` the plan's. */
   plannedTime?: number;
@@ -1164,6 +1167,7 @@ function runOnce(
     if (opts.handling && opts.driverSpeed && !rr.error) drivenTimes = rr.times;
     // Round 5: what the driver did with both pedals (or the handbrake) by the driving style.
     rr.technique?.forEach((t, i) => { if (t && segs[i]) segs[i]!.technique = t; });
+    rr.tireTemps?.forEach((t, i) => { if (t && segs[i]) segs[i]!.tireTemp = t; });
     if (rr.ended) {
       ended = rr.ended;
       segs.forEach((sr, i) => { if (i > rr.ended!.segment) sr.notReached = true; });
@@ -1346,6 +1350,8 @@ export interface PlaybackFrame {
   findings: string[];
   /** Brake fade modeled: rotor temperatures at this moment, °C. */
   brakeTemp?: AxleTemps;
+  /** Round 18, S8: each tire's temperatures and pressure at this moment (over time). */
+  tireTemp?: TireTemps;
   /** Round 10, L5: each wheel's angle (rad, + rolling forward), added up from the run's start: its own speed, so a locked one stops and a spinning one turns faster. */
   wheelRotation?: Record<CornerId, number>;
   /** Ride over time (Phase B): the body pose, each travel (mm) and tire load (N) at this moment. */

@@ -28,6 +28,7 @@ import type { TirModel } from '../core/tire/tir';
 import type { AeroModel } from '../core/vehicle/aero';
 import type { DimMeasure } from '../core/suspension/dimensions';
 import type { TestDesign } from './tests';
+import type { TireCompound } from '../core/tire/thermal';
 
 export interface Field {
   text: string;
@@ -1420,6 +1421,8 @@ export interface DesignState {
   brakes: BrakeSettings;
   /** Shimmy / death wobble inputs. */
   shimmy: ShimmySettings;
+  /** Round 18, S8: each axle's tires' grip against their tread temperature (a generic curve per kind; 'none': as given). */
+  tireCompound: { front: TireCompound; rear: TireCompound };
   /** Towing a trailer (off = no trailer). */
   tow: TowSettings;
   /** Setup wizard: which steps hold the user's own values and which are estimates (results say so). */
@@ -1530,7 +1533,7 @@ export const pickDesign = (s: DesignState): DesignState => ({
   droop: s.droop, bump: s.bump, driver: s.driver,
   corners: s.corners, links: s.links, settings: s.settings, activeCorner: s.activeCorner,
   vehicle: s.vehicle, autoPreload: s.autoPreload, cornerLoadMode: s.cornerLoadMode, shared: s.shared, ...(s.cornerLinks?.length ? { cornerLinks: s.cornerLinks } : {}), locks: s.locks, wizardLocks: s.wizardLocks, useCase: s.useCase,
-  optimizer: s.optimizer, vehicleOptimizer: s.vehicleOptimizer, grip: s.grip, tireGrip: s.tireGrip, tireFile: s.tireFile, tireFileRear: s.tireFileRear, tireFileCorners: s.tireFileCorners, setupStatus: s.setupStatus, aero: s.aero, powertrain: s.powertrain, rideHeight: s.rideHeight, frameLinks: s.frameLinks, keyDims: s.keyDims, brakes: s.brakes, shimmy: s.shimmy, tow: s.tow, dimensions: s.dimensions, tests: s.tests,
+  optimizer: s.optimizer, vehicleOptimizer: s.vehicleOptimizer, grip: s.grip, tireGrip: s.tireGrip, tireFile: s.tireFile, tireFileRear: s.tireFileRear, tireFileCorners: s.tireFileCorners, setupStatus: s.setupStatus, aero: s.aero, powertrain: s.powertrain, rideHeight: s.rideHeight, frameLinks: s.frameLinks, keyDims: s.keyDims, brakes: s.brakes, shimmy: s.shimmy, tireCompound: s.tireCompound, tow: s.tow, dimensions: s.dimensions, tests: s.tests,
 });
 
 /** The default layout (File → New). */
@@ -1626,6 +1629,7 @@ export function defaultDesign(presetId = 'C'): DesignState {
     keyDims: [],
     brakes: defaultBrakes(),
     shimmy: defaultShimmy(),
+    tireCompound: { front: 'none', rear: 'none' },
     tow: defaultTow(),
     dimensions: [],
     tests: [],

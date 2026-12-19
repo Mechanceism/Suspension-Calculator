@@ -636,6 +636,7 @@ export function buildVehicleProblem(s: AppState, over: { caseSource?: string; pl
     mass: v.mass.value, cg: { x: v.cgX.value, height: v.cgY.value, z: v.cgZ.value }, seat: { ahead: v.seatAhead.value, above: v.seatAbove.value }, wheelbase: v.wheelbase.value,
     rollingResistance: Math.max(0, v.rollingResistance.value), pneumaticTrail: s.steer.pneumaticTrail.value,
     shimmy: shimmySpecOf(s),
+    ...(s.tireCompound && (s.tireCompound.front !== 'none' || s.tireCompound.rear !== 'none') ? { tireCompound: { ...s.tireCompound } } : {}),
     brakeBias: brk?.useBias ?? v.brakeBias.value / 100, driveSplit: v.driveSplit.value / 100, autoPreload: s.autoPreload,
     ...(brk ? { brakeLimit: brk.limit } : {}),
     ...(s.brakes.tc ? { brakeTC: true } : {}),

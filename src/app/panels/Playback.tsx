@@ -459,6 +459,7 @@ export function PlaybackBar({ test, compare = false }: { test: TestDesign | null
             ))}
             {cur.handling?.trailer && <span title="Trailer: articulation (its heading vs the car's) and sway (its swing about the line it would follow without tire slip)"> · trailer {fmt(cur.handling.trailer.articulation, 1)}° · sway <span className={cur.handling.trailer.sway > 5 ? 'bad-text' : cur.handling.trailer.sway > 2.5 ? 'warn-text' : ''}>{fmt(cur.handling.trailer.sway, 1)}°</span></span>}
             {cur.brakeTemp && <span title="Brake fade: rotor temperature front / rear"> · brakes {disp.format(cur.brakeTemp.front, '°C', 0)} / {disp.format(cur.brakeTemp.rear, '°C', 0)}</span>}
+            {cur.tireTemp && <span title={`Tire tread temperature, front / rear (the axle's mean). Each tire: ${(['FL', 'FR', 'RL', 'RR'] as const).map((id) => `${id} tread ${disp.format(cur.tireTemp![id].tread, '°C', 0)}, air ${disp.format(cur.tireTemp![id].air, '°C', 0)}${cur.tireTemp![id].pressure !== undefined ? `, ${disp.format(cur.tireTemp![id].pressure!, 'kPa', 0)}` : ''}`).join(' · ')}`}> · tires {disp.format((cur.tireTemp.FL.tread + cur.tireTemp.FR.tread) / 2, '°C', 0)} / {disp.format((cur.tireTemp.RL.tread + cur.tireTemp.RR.tread) / 2, '°C', 0)}</span>}
             {cur.findings.length > 0 && <span style={{ color: SEV_COLOR[cur.severity] }}> · {cur.findings[0]}</span>}
             {stale && <span className="warn-text" title="The design or the test changed since this run: Play runs it again"> · old run</span>}
           </div>

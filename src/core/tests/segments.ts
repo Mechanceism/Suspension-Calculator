@@ -69,6 +69,11 @@ export interface SegmentSpec {
   styleValues?: StyleValues;
   /** Round 17, R10b: a part broken through this segment (the failure test; absent: none). */
   broken?: BrokenPart;
+  /**
+   * Round 18, S8: the test's air and track temperatures, °C (the tires start soaked at the air's; absent: the air at the
+   * tires' operating temperature, the track at the air's).
+   */
+  weather?: { air?: number; track?: number };
   /** Road grade, rad (+ = uphill); with `gradeEnd`, the grade at its start. */
   grade: number;
   /**

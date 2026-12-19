@@ -149,6 +149,11 @@ export interface TestDesign {
    * seed and the placed bumps move a little. `seed`: the roads' seed (absent: a new one each run, said in the log).
    */
   vary?: { on: boolean; seed?: number; grip?: boolean; wind?: boolean };
+  /**
+   * Round 18, S8: the air and track temperatures, °C, over time (the tires start soaked at the air's). Absent: the air at
+   * the tires' operating temperature (Tire inputs), the track at the air's.
+   */
+  weather?: { air?: number; track?: number };
 }
 
 /** Round 18, S6: how far a placed bump or pothole may move on a varied road: at most this (m) or this share of its segment. */
@@ -515,6 +520,7 @@ export function segmentSpec(s: TestSegment, test?: TestDesign): TestSegmentSpec 
     ...(s.coast ? { coast: true } : {}),
     ...(styleOf(test, s) ? { style: styleOf(test, s)!, ...(test?.styleValues ? { styleValues: { ...test.styleValues } } : {}) } : {}),
     ...(test?.broken ? { broken: { ...test.broken } } : {}),
+    ...(test?.weather && (test.weather.air !== undefined || test.weather.track !== undefined) ? { weather: { ...test.weather } } : {}),
   };
 }
 

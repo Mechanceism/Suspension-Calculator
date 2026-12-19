@@ -244,6 +244,11 @@ export interface WorldCar {
   setFrameGive(at: Partial<Record<CornerId, number>> | null): void;
   /** What has given way since the car was placed: each corner's wheel moved up into the body (mm) and the energy it took (J). */
   frameGave(): Record<CornerId, { mm: number; J: number }>;
+  /**
+   * Round 18, S8: each tire's grip as a share of its grip as given (its tread's temperature) and its stiffness as a share of
+   * its table's (its air's pressure against the operating one); null: 1. Kept until set again.
+   */
+  setTireHeat(grip: Partial<Record<CornerId, number>> | null, stiff: Partial<Record<CornerId, number>> | null): void;
   /** Round 11, M4a: each tire's patch length at its static load and its radius (m): the run eases a held block on over them (the tire envelopes a step edge). */
   footprint: Record<CornerId, { length: number; radius: number }>;
 }
@@ -469,6 +474,9 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
   const crush = [0, 0, 0, 0], crushJ = [0, 0, 0, 0];
   let giveAt: number[] | null = null, crushOn = false;
   const kOf = Object.fromEntries(CORNER_IDS.map((id, k) => [id, k])) as Record<CornerId, number>;
+  // Round 18, S8: each tire's grip (a share of its grip as given: its tread's temperature) and its stiffness (its air
+  // spring with its air's temperature against the operating temperature its table was made at), set by the run.
+  const heatGrip = [1, 1, 1, 1], heatStiff = [1, 1, 1, 1];
   /** A sample of a corner's own table with its crush added (its wheel center and contact raised; the slopes unchanged). */
   const crushed = <S extends { wc: { y: number }; cp: { y: number } }>(s: S, k: number): S => {
     const d = crush[k]!;
@@ -766,7 +774,7 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
         }
       }
       last.n = n; last.t = Math.min(Math.max(ct.t, 0), 2 * tireRadius[id]);
-      let h0 = ct.h * 1000, f0 = c.tireForceAt!(h0, ct.tilt), dir = n, cp = ct.cp;
+      let h0 = ct.h * 1000, f0 = c.tireForceAt!(h0, ct.tilt) * heatStiff[k]!, dir = n, cp = ct.cp;
       const follows = !!sf.rough;
       if (sf.rough) {
         // The road's own shape: the slices cut by the road over the plane (its rise along the normal under each point, the
@@ -782,7 +790,7 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
         };
         const rp = roadPatch(prof, h0, ct.tilt, rise, sf.rough.up * 1000 * n[2] + 2, (sf.rough.fine * 1000) / 6);
         const fr = (pt: typeof rp.patch) => (pt.inContact ? tireForce(c.tire.model, prof, pt).force : 0);
-        f0 = rp.patch.inContact ? Math.max(0, f0 + fr(rp.patch) - fr(rp.flat)) : 0;
+        f0 = rp.patch.inContact ? Math.max(0, f0 + (fr(rp.patch) - fr(rp.flat)) * heatStiff[k]!) : 0;
         if (rp.patch.inContact) {
           // Leaning back from the plane's normal, in the wheel's plane, by the buried outline; at the buried part's center.
           const cosG = Math.sqrt(Math.max(1e-12, 1 - ct.tilt * ct.tilt));
@@ -849,16 +857,16 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
           rates.eta[k] = de;
           rates.xi[k] = dx;
           const inp = { fz: load, gamma, pressure: pressure[id] };
-          const pk = peaks[id](load, gamma);
+          const pk = peaks[id](load, gamma), gT = heatGrip[k]!;
           const low = Math.max(0, 1 - ax / LOW_SPEED), mC = staticLoad[id] / G;
           const slip = Math.atan(eta / sigma);
           // At low speed both deflections are damped on their own rates (zero while the tire slides steadily, so a rolling
           // or sliding tire feels none of it): ζ = 0.5 on their stiffness at rest with the corner's static mass.
-          const lat = mfLateral(grip[id], slip, inp) + low * 2 * ZETA * Math.sqrt((Math.max(pk.ky, 0) / sigma) * mC) * de;
+          const lat = mfLateral(grip[id], slip, inp) * gT + low * 2 * ZETA * Math.sqrt((Math.max(pk.ky, 0) / sigma) * mC) * de;
           const B = lost.brake[id] ? 0 : Math.max(0, drive.brake?.[id] ?? 0), D = lost.drive[id] ? 0 : drive.drive?.[id] ?? 0;
           const brakeF = B > 0 ? (-B * xi) / hold - low * 2 * ZETA * Math.sqrt((B / hold) * mC) * dx : 0;
           const want = D + brakeF;
-          const capX = Math.max(pk.x, 0);
+          const capX = Math.max(pk.x, 0) * gT;
           // Friction ellipse (the handling model's rules): within the grip the side force keeps √(1 − (F_x / peak)²) of
           // itself; past it the forward force is held at the peak (ABS, traction) and 20 % of the side grip is left, a
           // locked wheel (no ABS) braking while it rolls slides at the sliding share and has no side grip.
@@ -878,7 +886,7 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
           forceXYZ(lw[0] * fy, lw[1] * fy, lw[2] * fy, rCp, colsCp);
           if (brakeF) { const f = brakeF * scale; forceXYZ(fw[0] * f, fw[1] * f, fw[2] * f, rCp, brakeOnChassis(c2.brake) ? colsWc : colsCp); }
           if (D) { const f = D * scale; forceXYZ(fw[0] * f, fw[1] * f, fw[2] * f, rCp, c2.drive === 'hub' ? colsCp : colsWc); }
-          tire.fx = want * scale; tire.fy = fy; tire.slip = slip; tire.capX = capX; tire.capY = Math.max(pk.y, 0); tire.atLimit = atLimit; tire.driveAsk = D; tire.brakeAsk = brakeF;
+          tire.fx = want * scale; tire.fy = fy; tire.slip = slip; tire.capX = capX; tire.capY = Math.max(pk.y, 0) * gT; tire.atLimit = atLimit; tire.driveAsk = D; tire.brakeAsk = brakeF;
           // Rolling resistance against the rolling (faded through rest), on the upright at the wheel center.
           if (crr > 0) {
             tire.roll = -crr * load * Math.tanh(vx / ROLL_FADE);
@@ -1116,7 +1124,7 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
         if (c.rigid || c.axle || !(F > 0) || !(n.q[k]! * 1000 >= c.table.hi - 1e-6)) continue;
         const T = e.tires[id];
         if (!(T.load > F) || !c.tireForceAt) continue;
-        const kt = Math.max(1, c.tireForceAt(T.h0 - 1, T.tilt) - c.tireForceAt(T.h0, T.tilt));
+        const kt = Math.max(1, (c.tireForceAt(T.h0 - 1, T.tilt) - c.tireForceAt(T.h0, T.tilt)) * heatStiff[k]!);
         const dc = (T.load - F) / kt;
         crush[k] += dc; crushJ[k] += (F * dc) / 1000; gave = true;
       }
@@ -1345,6 +1353,9 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
     giveAt = at ? CORNER_IDS.map((id) => at[id] ?? 0) : null;
     crushOn = giveAt !== null || crush.some((d) => d !== 0);
   };
+  const setTireHeat = (grip: Partial<Record<CornerId, number>> | null, stiff: Partial<Record<CornerId, number>> | null) => {
+    for (let k = 0; k < 4; k++) { heatGrip[k] = grip?.[CORNER_IDS[k]!] ?? 1; heatStiff[k] = stiff?.[CORNER_IDS[k]!] ?? 1; }
+  };
   const frameGave = () => Object.fromEntries(CORNER_IDS.map((id, k) => [id, { mm: crush[k]!, J: crushJ[k]! }])) as Record<CornerId, { mm: number; J: number }>;
   const result = (st: WorldState, e: WorldEval, o: { notes?: string[]; unmet?: VehicleResult['unmet'] } = {}): VehicleResult => {
     const R = matOf(st.o);
@@ -1398,5 +1409,5 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
 
   const trailerInfo = tr ? { mass: tr.m, brakeShare: tr.beta, hitchToAxle: tr.Lt, size: { length: tr.Lt, hitchHeight: tr.hh, track: -2 * tr.wheels[1]!.x, cgUp: tr.cg.y } } : null;
   const trailerAt = (st: WorldState) => (tr && st.trailer ? { hitch: add3(st.p, mul(matOf(st.o), tr.hitch)), o: [...st.trailer.o] as Quat } : null);
-  return { corners, sprung: { mass: sp.mass, cg: sp.cg, inertia }, totalMass, staticLoad, steady, place, evaluate, step, centerOfMass, energy, angularMomentum, attitude, result, roadFrame, memory, recall, hold, setBroken, setFrameGive, frameGave, lost, footprint: Object.fromEntries(CORNER_IDS.map((id) => [id, { length: 2 * foot[id].half, radius: foot[id].reach }])) as Record<CornerId, { length: number; radius: number }>, trailer: trailerInfo, trailerAt };
+  return { corners, sprung: { mass: sp.mass, cg: sp.cg, inertia }, totalMass, staticLoad, steady, place, evaluate, step, centerOfMass, energy, angularMomentum, attitude, result, roadFrame, memory, recall, hold, setBroken, setFrameGive, frameGave, setTireHeat, lost, footprint: Object.fromEntries(CORNER_IDS.map((id) => [id, { length: 2 * foot[id].half, radius: foot[id].reach }])) as Record<CornerId, { length: number; radius: number }>, trailer: trailerInfo, trailerAt };
 }

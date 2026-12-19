@@ -26,7 +26,7 @@
  */
 import { assembleVehicle, vehicleInputOf, type VehicleProblem, type AssembledVehicle } from '../optimize/vehicle';
 import type { DoubleWishboneGeometry } from '../suspension/doubleWishbone';
-import { CORNER_IDS, forceSetup, isLeft, type CornerId, type CornerResult, type VehicleCorner } from '../vehicle/vehicle';
+import { CORNER_IDS, forceSetup, isLeft, isFront, type CornerId, type CornerResult, type VehicleCorner } from '../vehicle/vehicle';
 import { tireForceInCorner } from '../suspension/partForces';
 import { aeroForces } from '../vehicle/aero';
 import { roadEffective, speedAlong, G, type RoadState } from './segments';
@@ -35,7 +35,8 @@ import { steerForTurn } from './steer';
 import { KINEMATIC_SPEED } from './handling';
 import { planDuration, planAt } from './plan';
 import { stateFacts, frameFacts, slipDifference, dimsOf, powertrainForce, type PlaybackFrame, type TestSegmentSpec } from './run';
-import { WheelSpin, wheelGroundSpeeds } from './wheelSpin';
+import { WheelSpin, wheelGroundSpeeds, spinSpeed, AIR_LOAD } from './wheelSpin';
+import { thermalSpec, heatStep, hotPressure, stiffnessAt, gripAtTemperature, type TireHeat, type TireTemps } from '../tire/thermal';
 import { surfaceMap, roadZ, centerAt } from './surface';
 import { lineAt } from './line';
 import { worldCar, type WorldEval, type WorldState, type V3 } from './world';
@@ -192,13 +193,30 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
   const wheelSpin = new WheelSpin(segments[from]?.v0 ?? 0);
   const times: (number | undefined)[] = segments.map(() => undefined);
   const technique: (string | undefined)[] = segments.map(() => undefined);
+  const tireTemps: (TireTemps | undefined)[] = segments.map(() => undefined);
 
+  // Round 18, S8: each tire's tread and inflation-air temperatures (thermal.ts): soaked at the test's air temperature at
+  // the start (absent: the tires' operating temperature), heated by the friction in its patch and its rolling
+  // resistance, cooled by the air and the road; its grip (its compound's curve) and stiffness (its air's pressure) follow.
+  const opTemp = (() => { const m = byId.FL.tire.model; return m.kind === 'gas' ? m.conditions.operatingTemperature : 20; })();
+  const airOf = (sg: TestSegmentSpec | undefined) => sg?.weather?.air ?? opTemp;
+  const trackOfSeg = (sg: TestSegmentSpec | undefined) => sg?.weather?.track ?? airOf(sg);
+  const heatSpec = Object.fromEntries(CORNER_IDS.map((id) => [id, thermalSpec(byId[id].tire.profile)])) as Record<CornerId, ReturnType<typeof thermalSpec>>;
+  const heat = Object.fromEntries(CORNER_IDS.map((id) => [id, { tread: airOf(segments[0]), air: airOf(segments[0]) }])) as Record<CornerId, TireHeat>;
+  const compoundOf = (id: CornerId) => p.tireCompound?.[isFront(id) ? 'front' : 'rear'];
+  const applyHeat = () => car.setTireHeat(
+    Object.fromEntries(CORNER_IDS.map((id) => [id, gripAtTemperature(compoundOf(id), heat[id].tread)])),
+    Object.fromEntries(CORNER_IDS.map((id) => [id, stiffnessAt(byId[id].tire.model, heat[id].air)])));
+  const tempsNow = (): TireTemps => Object.fromEntries(CORNER_IDS.map((id) => {
+    const pr = hotPressure(byId[id].tire.model, heat[id].air);
+    return [id, { tread: heat[id].tread, air: heat[id].air, ...(pr !== undefined ? { pressure: pr } : {}) }];
+  })) as TireTemps;
   const save = (segment: number): RideCheckpoint => ({
     segment, frameCount: (resume?.frameCount ?? 0) + frames.length, frameDt,
     state: structuredClone({
       st, last, driver: driver.st, memory: car.memory(), loadMean, liftTime, bumpStopTime, loadVarSum, accSum, metricCount, lastMetricT,
       bumpWork, dissipated, kickMean, maxKick, maxPathError, maxSideslip, rollMargin, t0, nextFrame, TS, maxSway, pedalSwaps, pedalSide,
-      wheels: { angle: wheelSpin.angle, tread: wheelSpin.tread }, spine,
+      wheels: { angle: wheelSpin.angle, tread: wheelSpin.tread }, spine, heat,
     }),
   });
   if (resume) {
@@ -206,7 +224,7 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
       st: WorldState; last: WorldEval | null; driver: typeof driver.st; memory: unknown; loadMean: typeof loadMean; liftTime: number; bumpStopTime: number;
       loadVarSum: number; accSum: number; metricCount: number; lastMetricT: number; bumpWork: number; dissipated: number; kickMean: number; maxKick: number;
       maxPathError: number; maxSideslip: number; rollMargin: typeof rollMargin; t0: number; nextFrame: number; wheels: { angle: WheelSpin['angle']; tread: WheelSpin['tread'] };
-      TS: typeof TS; maxSway: number; spine: SpineState; pedalSwaps?: number; pedalSide?: number;
+      TS: typeof TS; maxSway: number; spine: SpineState; pedalSwaps?: number; pedalSide?: number; heat?: typeof heat;
     };
     Object.assign(st, r.st);
     last = r.last;
@@ -218,7 +236,9 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
     if (TS && r.TS) Object.assign(TS, r.TS);
     Object.assign(spine, r.spine);
     Object.assign(wheelSpin.angle, r.wheels.angle); Object.assign(wheelSpin.tread, r.wheels.tread);
+    if (r.heat) for (const id of CORNER_IDS) Object.assign(heat[id], r.heat[id]);
   }
+  applyHeat();
 
   let ended: RideEnd | undefined;
   segments.forEach((sg, i) => {
@@ -245,6 +265,7 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
     };
     let sEase = 0, kEase = easeHold(easing ? 0 : Infinity);
     const checks = sg.checks ?? PROFILES.default.checks;
+    const airT = airOf(sg), trackT = trackOfSeg(sg);
     // Round 18, S7: the frame gives way past its rating at a wheel's bump travel stop (it takes the landing's energy and
     // doesn't spring back): a Fail, with the energy it took and about how far it bent.
     const fg = (checks.frameGive ?? PROFILES.default.checks.frameGive)!;
@@ -285,7 +306,7 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
     let gone: { why: RideEnd['why']; text: string } | null = null;
     let crawl = 0, nextCheck = t0, tEnd = T, segEnd = false;
     let lifted = 0, slowed = 0, held = 0, vMin = Infinity, kickSeg = 0, kickT = 0, uNow = 0;
-    const tech = { hbPulls: 0, hbTime: 0, lfb: 0, ll: 0, slides: 0, slideTime: 0, driftTime: 0, driftSum: 0 };
+    const tech = { hbPulls: 0, hbTime: 0, lfb: 0, ll: 0, slides: 0, slideTime: 0, driftTime: 0, driftSum: 0, llTread: undefined as [number, number] | undefined };
     let slidePrev = false;
     let techPrev: DriverNote['tech'] = null;
     for (let n = 1; n <= maxSteps && !segEnd; n++) {
@@ -341,7 +362,11 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
       if (note.held) held += h;
       if (note.tech === 'hb') { if (techPrev !== 'hb') tech.hbPulls++; tech.hbTime += h; }
       if (note.tech === 'lfb') tech.lfb += h;
-      if (note.tech === 'll') tech.ll += h;
+      if (note.tech === 'll') {
+        tech.ll += h;
+        const rt = (heat.RL.tread + heat.RR.tread) / 2;
+        if (!tech.llTread) tech.llTread = [rt, rt]; else tech.llTread[1] = rt;
+      }
       // O6: the slides the driver caught (each one, and how long the pedals were held for them).
       if (note.slide) { if (!slidePrev) tech.slides++; tech.slideTime += h; }
       slidePrev = !!note.slide;
@@ -465,6 +490,31 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
           const c = result.corners[id];
           return [id, { ground: ground[id], radius: (c.wheelCenter.y - c.contact.y) / 1000, grip: result.grip!.corners[id], load: c.tireLoad, brake: c.brakeForce }];
         })) as unknown as Parameters<WheelSpin['step']>[1], ptForce);
+        // Round 18, S8: in the line-lock the rears spin on the engine's power (the driver asks of them only what the front
+        // brakes hold, so the car stays): at full throttle the tread spins up until the powertrain's push falls to what
+        // the rears deliver sliding (v ≈ P ÷ F), as a burnout from rest does in wheelSpin.ts.
+        if (note.tech === 'll') {
+          const rears = CORNER_IDS.filter((id) => !isFront(id) && Math.abs(e.tires[id].fx) > 1);
+          const F = rears.reduce((a, id) => a + Math.abs(e.tires[id].fx), 0);
+          if (F > 0) {
+            const v = ptForce ? spinSpeed(ground.RL, F, Math.max(F, ptForce(0)), ptForce) : 15;
+            for (const id of rears) {
+              const r = Math.max((result.corners[id].wheelCenter.y - result.corners[id].contact.y) / 1000, 0.05);
+              wheelSpin.angle[id] += ((v - wheelSpin.tread[id]) / r) * dtm;
+              wheelSpin.tread[id] = v;
+            }
+          }
+        }
+        // Round 18, S8: the tires' heat over the check: the friction in each patch (its forces on their sliding speeds: the
+        // tread's speed against the ground's along it, tan α·v across it) and its rolling resistance.
+        if (dtm > 0) {
+          for (const id of CORNER_IDS) {
+            const T = e.tires[id], hs = heat[id], ax = Math.abs(T.vx);
+            const friction = T.load > AIR_LOAD ? Math.abs(T.fx) * Math.abs(wheelSpin.tread[id] - ground[id]) + Math.abs(T.fy) * ax * Math.abs(Math.tan(T.slip)) : 0;
+            heatStep(hs, heatSpec[id], { friction, rolling: Math.abs(T.roll * T.vx), speed: ax, load: T.load, pressure: hotPressure(byId[id].tire.model, hs.air) }, airT, trackT, dtm);
+          }
+          applyHeat();
+        }
       }
       const offsets = Object.fromEntries(CORNER_IDS.map((id) => [id, result.corners[id].contact.y - asm.groundY]).filter(([, d]) => Math.abs(d as number) > 1e-6)) as Partial<Record<CornerId, number>>;
       const rs: RoadState = { name: `${i + 1}@${t.toFixed(2)}s`, segment: i, speed: uNow, ay, ax, at: sNow, ...eff, groundOffset: offsets, grade: w.grade, bank: w.bank };
@@ -505,6 +555,7 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
         utilization: Object.fromEntries(CORNER_IDS.map((id) => { const u = result.grip?.corners[id].utilization ?? NaN; return [id, loads[id] > 25 && u < 100 ? u : NaN]; })) as Record<CornerId, number>,
         findings: fnd.filter((x) => x.severity !== 'pass').map((x) => x.text),
         wheelRotation: wheelSpin.snapshot(),
+        tireTemp: tempsNow(),
         // In the air (no tire on the road), a flight: the pose's heave over the road is its height, not the suspension's
         // (playback draws it as it is, not × the motion factor).
         ride: { pose: result.pose, travel, tireLoad: loads, ...(CORNER_IDS.every((id) => !(loads[id] > 0)) ? { lift: Math.max(0, result.pose.heave - car.steady.pose.heave) } : {}) },
@@ -520,6 +571,9 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
     if (giving) frameFindings(fg.severity, giveX, gave0, car.frameGave(), gaveT, findings[i]!);
     maxKick = Math.max(maxKick, kickSeg);
     kickbackFinding(checks, kickSeg, kickT, findings[i]!);
+    tireTemps[i] = tempsNow();
+    // (Round 18, S8: what the driver did is said for a segment the run ended in too: a line-lock before a spin.)
+    technique[i] = techniqueText(tech, p);
     if (gone) {
       ended = { segment: i, t: t0 + tEnd, why: gone.why, text: gone.text };
       findings[i]!.push(endFinding(ended));
@@ -532,7 +586,6 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
     // (The line-lock before the launch isn't part of the run's time: the clock starts when the car leaves the line.)
     times[i] = tEnd - tech.ll;
     t0 += tEnd;
-    technique[i] = techniqueText(tech, p);
     if (i < stop && o.stopWhen?.(i, findings[i]!)) stop = i;
   });
   if (!ended) checkpoints[stop + 1] = save(stop + 1);
@@ -547,7 +600,7 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
     ...(rollMargin ? { rollMargin } : {}),
     bumpWork, dissipated, ...(kickback.count ? { maxKickback: maxKick } : {}),
   };
-  return { frames, findings, metrics, checkpoints, frameDt, last: stop, times, technique, ...(ended ? { ended } : {}) };
+  return { frames, findings, metrics, checkpoints, frameDt, last: stop, times, technique, tireTemps, ...(ended ? { ended } : {}) };
 }
 
 /** The body's up axis in the world (unit). */

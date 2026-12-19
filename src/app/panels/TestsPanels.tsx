@@ -892,6 +892,7 @@ export function TestsSidebar() {
               <StyleValuesRow test={test} />
               <BrokenPartRow test={test} />
               <VaryRow test={test} />
+              <WeatherRow test={test} />
               <tr title="Round 16: each change of grade between two segments rounded over a length each side (the grade changing evenly across it: a rounded crest or dip, as real roads are). None: sharp, as before — a sharp crest can launch the car. Up to the segment's end: as far as the segments go (half of one rounded at both ends). A segment can set its own (Road → Crests, dips), None included; a change takes the smaller of its two segments'. A transition segment rounds a change by itself.">
                 <td>Crests and dips</td>
                 <td>
@@ -1115,7 +1116,7 @@ export function TestResults() {
       })()}
       {r.power && <PowerSummary r={r} test={test} />}
       <table className="corner-table test-table">
-        <thead><tr><th>#</th><th>Segment</th>{r.time !== undefined && <th title="Planned speed through the segment (lowest – highest) and its time">Speed</th>}<th title="Worst tire grip use">Grip</th>{r.segments.some((s) => s.brakeTemp) && <th title="Brake fade: rotor temperature at the end of the segment, front / rear">Brakes</th>}<th /></tr></thead>
+        <thead><tr><th>#</th><th>Segment</th>{r.time !== undefined && <th title="Planned speed through the segment (lowest – highest) and its time">Speed</th>}<th title="Worst tire grip use">Grip</th>{r.segments.some((s) => s.brakeTemp) && <th title="Brake fade: rotor temperature at the end of the segment, front / rear">Brakes</th>}{r.segments.some((s) => s.tireTemp) && <th title="Tire tread temperature at the end of the segment, front / rear (the axle's mean; hover for each tire's tread, air and pressure)">Tires</th>}<th /></tr></thead>
         <tbody>
           {r.segments.map((s) => {
             const def = test.segments[s.index];
@@ -1140,6 +1141,7 @@ export function TestResults() {
                 )}
                 <td>{Number.isFinite(s.maxUtilization) ? `${fmt(s.maxUtilization * 100, 0)} %` : '—'}</td>
                 {s.brakeTemp && <td className="small-text">{disp.format(s.brakeTemp.end.front, '°C', 0)} / {disp.format(s.brakeTemp.end.rear, '°C', 0)}</td>}
+                {r.segments.some((x) => x.tireTemp) && <td className="small-text" title={s.tireTemp ? (['FL', 'FR', 'RL', 'RR'] as const).map((id) => `${id}: tread ${disp.format(s.tireTemp![id].tread, '°C', 0)}, air ${disp.format(s.tireTemp![id].air, '°C', 0)}${s.tireTemp![id].pressure !== undefined ? `, ${disp.format(s.tireTemp![id].pressure!, 'kPa', 0)}` : ''}`).join(String.fromCharCode(10)) : undefined}>{s.tireTemp ? `${disp.format((s.tireTemp.FL.tread + s.tireTemp.FR.tread) / 2, '°C', 0)} / ${disp.format((s.tireTemp.RL.tread + s.tireTemp.RR.tread) / 2, '°C', 0)}` : ''}</td>}
                 <td>{s.notReached ? <span className="muted small-text nowrap" title="The car went off course or spun before it got here: not driven over time (only its steady states were checked)">not reached</span> : SEV_ICON[s.severity]}</td>
               </tr>
             );
@@ -1674,6 +1676,30 @@ function VaryRow({ test }: { test: TestDesign }) {
             {test.vary?.wind && !aeroOn && <span className="warn-text small-text"> Aero is off (Vehicle → Aero): no wind.</span>}
           </>
         )}
+      </td>
+    </tr>
+  );
+}
+
+/** Round 18, S8: the test's air and track temperatures (the tires start soaked at the air's). */
+function WeatherRow({ test }: { test: TestDesign }) {
+  const opT = useApp((s) => s.tire.opTemperature.value);
+  const disp = useDisplay();
+  const w = test.weather ?? {};
+  const air = w.air ?? opT, track = w.track ?? air;
+  const set = (key: 'air' | 'track', text: string) => {
+    const r = parseValue(text, 'temperature');
+    if (!r.ok || !(r.value > -80 && r.value < 120)) return;
+    updateTest(test.id, (t) => ({ ...t, weather: { ...(t.weather ?? {}), [key]: r.value } }));
+  };
+  const fld = (x: number) => ({ text: String(Math.round(x * 10) / 10), value: x });
+  return (
+    <tr title="Round 18: over time each tire's tread and inflation air warm with the friction in its patch and its rolling resistance, and cool in the air (more with speed) and on the road (over its contact patch). The tires start soaked at the air's temperature; the pressure follows the air inside by the ideal gas law (from the pressure set at its set temperature, Tire inputs), and the grip the tire's kind (Tire grip model → Grip vs temperature). Not set: the air at the tires' operating temperature (Tire inputs), the track at the air's.">
+      <td>Temperatures</td>
+      <td className="style-values">
+        <span className="nowrap">air <ValueInput field={fld(air)} unit="°C" width={44} onCommit={(t) => set('air', t)} /> {disp.conv('°C').unit} </span>
+        {' '}<span className="nowrap">track <ValueInput field={fld(track)} unit="°C" width={44} onCommit={(t) => set('track', t)} /> {disp.conv('°C').unit} </span>
+        {' '}{test.weather && <button className="link-btn" onClick={() => updateTest(test.id, (t) => { const { weather: _w, ...rest } = t; void _w; return rest; })} title="Back to the tires' operating temperature for the air, the air's for the track">defaults</button>}
       </td>
     </tr>
   );

@@ -45,6 +45,7 @@ import { rockerFromCoilover } from '../core/suspension/coilover';
 import { SUSPENSION_KINDS, SUSPENSION_LABELS, isOneAxle, type SuspensionKind } from '../core/suspension/doubleWishbone';
 import type { CustomLinkage, CustomJoint } from '../core/suspension/customLinkage';
 import type { BumpStopKind } from '../core/suspension/spring';
+import { TIRE_COMPOUNDS, type TireCompound } from '../core/tire/thermal';
 import { parseValue, type Quantity } from '../core/units/units';
 import { CORNER_IDS, isFront, type CornerId } from '../core/vehicle/vehicle';
 import { DIM_MEASURES } from '../core/suspension/dimensions';
@@ -71,7 +72,7 @@ import { VEHICLE_GOAL_KINDS } from '../core/optimize/vehicle';
 import { LIST_KINDS, newRow, listKindOfCorner, isScoped, type GoalRow, type ListKind } from './goalList';
 
 export const FILE_FORMAT = 'suspension-calculator-project';
-export const FORMAT_VERSION = 71;
+export const FORMAT_VERSION = 72;
 export const APP_VERSION: string = pkg.version;
 
 type FieldJson = { text: string; value: number };
@@ -171,6 +172,8 @@ export interface ProjectFile {
   tow?: { on: boolean; fields: Record<string, FieldJson> };
   /** Format 41: shimmy inputs. */
   shimmy?: { check: boolean; handsOn: boolean; fields: Record<string, FieldJson> };
+  /** Format 72: each axle's tires' grip against temperature (absent: 'none', the grip as given). */
+  tireCompound?: { front: TireCompound; rear: TireCompound };
   /** Setup wizard status per step (format 14). */
   setupStatus?: Record<string, 'entered' | 'estimated'>;
   /** What the car is for (format 47). */
@@ -302,6 +305,7 @@ export function serializeProject(d: DesignState, name: string, include: { tests:
       more: { drumF: d.brakes.drumF, drumR: d.brakes.drumR, detail: d.brakes.detail, allowDiscF: d.brakes.allowDiscF, allowDiscR: d.brakes.allowDiscR, fields: mapFields(BRAKE_MORE_KEYS, d.brakes) } },
     tow: { on: d.tow.on, fields: mapFields(TOW_KEYS, d.tow) },
     shimmy: { check: d.shimmy.check, handsOn: d.shimmy.handsOn, fields: mapFields(SHIMMY_KEYS, d.shimmy) },
+    ...(d.tireCompound.front !== 'none' || d.tireCompound.rear !== 'none' ? { tireCompound: { ...d.tireCompound } } : {}),
     ...(include.tests ? { tests: JSON.parse(JSON.stringify(d.tests)) as unknown[] } : {}),
     dimensions: d.dimensions.map((x) => ({
       root: x.root, a: cornerParam(x.root, POINT_NAMES[x.a]), b: cornerParam(x.root, POINT_NAMES[x.b]),
@@ -540,6 +544,9 @@ const MIGRATIONS: Record<number, (f: Json) => Json> = {
   // 70 → 71: bump stop kinds (round 18, S7: elastic, rubber, hydraulic, with a hydraulic one's damping). Older files' stops
   // were elastic (their damping takes the default quietly).
   70: (f) => ({ ...f, formatVersion: 71 }),
+  // 71 → 72: tire temperature (round 18, S8): each axle's tires' grip against temperature (older files: none, the grip as
+  // given) and a test's air and track temperatures (older files: none, the tires' operating temperature).
+  71: (f) => ({ ...f, formatVersion: 72 }),
   39: (f) => ({ ...f, formatVersion: 40, ...(isObj(f.vehicle) && isObj(f.vehicle.fields) ? { vehicle: { ...f.vehicle, fields: { ...f.vehicle.fields, rollingResistance: { text: '0', value: 0 } } } } : {}) }),
   // 34 → 35: aero side force, roll sensitivity and balance shift off.
   34: (f) => ({ ...f, formatVersion: 35, ...(isObj(f.aero) && isObj(f.aero.fields) ? { aero: { ...f.aero, fields: { ...f.aero.fields, CsA: { text: '0', value: 0 }, sideCp: { text: '900', value: 900 }, rollSensF: { text: '0', value: 0 }, rollSensR: { text: '0', value: 0 }, yawBalance: { text: '0', value: 0 } } } } : {}) }),
@@ -661,6 +668,12 @@ function readTests(raw: unknown, warnings: string[]): TestDesign[] {
         // (Round 17, R12c: the drift angle held, 0–80°; files from before take the default.)
         driftAngle: Math.min(80, nonNeg(t.styleValues.driftAngle, DEFAULT_STYLE_VALUES.driftAngle)),
       } } : {}),
+      // Round 18, S8: the air and track temperatures (°C; each that reads).
+      ...(isObj(t.weather) ? (() => {
+        const T = (x: unknown) => (typeof x === 'number' && Number.isFinite(x) && x > -80 && x < 120 ? x : undefined);
+        const air = T(t.weather.air), track = T(t.weather.track);
+        return air !== undefined || track !== undefined ? { weather: { ...(air !== undefined ? { air } : {}), ...(track !== undefined ? { track } : {}) } } : {};
+      })() : {}),
       // Round 17, R10b: the failure test's broken part.
       ...(isObj(t.broken) && (CORNER_IDS as readonly unknown[]).includes(t.broken.corner) && (BROKEN_KINDS as readonly unknown[]).includes(t.broken.part)
         ? { broken: { corner: t.broken.corner as CornerId, part: t.broken.part as BrokenKind } } : {}),
@@ -1262,6 +1275,11 @@ export function importProject(data: unknown): ImportResult {
       };
     })(),
     // Shimmy came with format 41: older files get the defaults, quietly.
+    tireCompound: (() => {
+      const m = isObj(f.tireCompound) ? f.tireCompound : {};
+      const one = (x: unknown): TireCompound => ((TIRE_COMPOUNDS as readonly unknown[]).includes(x) ? x as TireCompound : 'none');
+      return { front: one(m.front), rear: one(m.rear) };
+    })(),
     shimmy: (() => {
       const m = isObj(f.shimmy) ? f.shimmy : {};
       return { ...readRecord(m.fields, SHIMMY_KEYS, (k) => SHIMMY_META[k].quantity, defaultShimmy(), 'shimmy', isObj(f.shimmy) ? warnings : []), check: m.check !== false, handsOn: m.handsOn !== false };

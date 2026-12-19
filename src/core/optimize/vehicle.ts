@@ -18,6 +18,7 @@ import { insideMargin } from '../vehicle/rollover';
 import { dropEnergy, type DropEnergy } from '../vehicle/dropEnergy';
 import { characteristics, deg, type Characteristics } from '../suspension/characteristics';
 import { fitFreeLength, type BumpStopKind } from '../suspension/spring';
+import type { TireCompound } from '../tire/thermal';
 import type { TireProfile } from '../tire/geometry';
 import type { TireForceModel } from '../tire/model';
 import { patchGrip, DEFAULT_GRIP, type GripModel, type PatchGrip } from '../tire/grip';
@@ -253,6 +254,8 @@ export interface VehicleProblem {
   grip?: GripModel;
   /** Tire grip model (Magic Formula): grip, slip and pass / fail. */
   tireGrip?: TireGrip;
+  /** Round 18, S8: each axle's tires' grip against their tread temperature (a generic curve per kind; absent or 'none': the grip as given). */
+  tireCompound?: { front: TireCompound; rear: TireCompound };
   /** The rear tires' grip model when they differ from the front (default: the same). */
   tireGripRear?: TireGrip;
   /** Round 16, R6: a corner's own grip model (default: its axle's). */

@@ -19,7 +19,7 @@ import {
 } from '../../core/optimize/vehicle';
 import {
   LIST_KINDS, newRow, isScoped, cornerKindOf, metaOf, rangeable, rowCorners, rowCovers, scopeText, usedByCar, goalOn, goalConflicts,
-  cornerGoalsOf, type GoalRow, type ListKind,
+  cornerGoalsOf, goalSections, duplicateRow, removable, isPlaceholder, newRowId, type GoalRow, type ListKind, type GoalGroupMode,
 } from '../goalList';
 import { layoutOf, toGeometry,
   useApp, rootOf, defaultOptimizerSetup, defaultVehicleOptimizerSetup, defaultBounds, mergedCorners,
@@ -169,10 +169,17 @@ function ScopeCell({ row, onChange }: { row: GoalRow; onChange: (corners: Corner
   );
 }
 
+/** Round 18, S2: how the goal lists are grouped (by type by default), kept in the browser. */
+const GROUP_KEY = 'susp.goalGroup';
+const readGroup = (): GoalGroupMode => { try { return localStorage.getItem(GROUP_KEY) === 'corner' ? 'corner' : 'type'; } catch { return 'type'; } };
+export const useGoalGroup = create<{ mode: GoalGroupMode }>(() => ({ mode: readGroup() }));
+const setGoalGroup = (mode: GoalGroupMode) => { useGoalGroup.setState({ mode }); try { localStorage.setItem(GROUP_KEY, mode); } catch { /* private mode */ } };
+
 /**
  * Round 16, R3: the one goal list. Each row: on/off, the goal, its corners (tick boxes and All, for the goals about
- * tires and corners), target (or max / min, or N3: a range), weight, current value, ✕. *Add goal* adds a row; a kind
- * may be added more than once (other corners, another target).
+ * tires and corners), target (or max / min, or N3: a range), weight, current value. Round 18, S2: every kind shows —
+ * its rows, or a placeholder (off) that becomes a row when ticked or edited; ⧉ duplicates a row (another scope or
+ * target); ✕ only while another row of the kind is shown (the last is unticked instead); grouped by type or by corner.
  */
 function GoalList({ rows, show, now, onChange, kinds, addCorners, conflicts, empty, metaFor = metaOf }: {
   rows: readonly GoalRow[];
@@ -182,7 +189,7 @@ function GoalList({ rows, show, now, onChange, kinds, addCorners, conflicts, emp
   show?: (r: GoalRow) => boolean;
   now: ((r: GoalRow) => NowCell[]) | null;
   onChange: (rows: GoalRow[]) => void;
-  /** The kinds *Add goal* offers. */
+  /** The kinds shown (a placeholder each when it has no row) and *Add goal* offers. */
   kinds: readonly ListKind[];
   /** A new row's corners (none: all four). */
   addCorners?: CornerId[];
@@ -191,40 +198,64 @@ function GoalList({ rows, show, now, onChange, kinds, addCorners, conflicts, emp
   empty: ReactNode;
 }) {
   const disp = useDisplay();
-  const shown = rows.filter((r) => !show || show(r));
-  const patch = (id: string, p: Partial<GoalRow>) => onChange(rows.map((r) => (r.id === id ? { ...r, ...p } : r)));
+  const mode = useGoalGroup((s) => s.mode);
+  const shownRows = rows.filter((r) => !show || show(r));
+  const sections = goalSections(shownRows.filter((r) => kinds.includes(r.kind)), kinds, mode, addCorners);
+  const allShown = sections.flatMap((s) => s.rows);
+  const patch = (id: string, p: Partial<GoalRow>) => {
+    // A placeholder becomes a row of its own when ticked or edited.
+    if (isPlaceholder(id)) {
+      const ph = allShown.find((r) => r.id === id);
+      if (ph) onChange([...rows, { ...ph, ...p, id: newRowId() }]);
+      return;
+    }
+    onChange(rows.map((r) => (r.id === id ? { ...r, ...p } : r)));
+  };
   const remove = (id: string) => onChange(rows.filter((r) => r.id !== id));
   const add = (k: string) => { if (k) onChange([...rows, newRow(k as ListKind, addCorners)]); };
   const nowText = (m: { unit: string }, cells: NowCell[]) => cells.map((c) => `${c.label ? `${c.label} ` : ''}${c.text ?? disp.text(goalNumber(m.unit, c.v), m.unit).text}`).join(' · ');
   return (
     <>
-      {shown.length > 0 ? (
+      <div className="jm-row goal-group-pick" title="How the goals are grouped (the same in every goal list)">
+        <span className="muted">Group by</span>
+        {(['type', 'corner'] as const).map((g) => (
+          <button key={g} className={`chip${mode === g ? ' on' : ''}`} onClick={() => setGoalGroup(g)}>{g === 'type' ? 'Type' : 'Corner'}</button>
+        ))}
+      </div>
+      {allShown.length > 0 ? (
         <table className="opt-table goal-list">
           <thead><tr><th /><th>Goal</th><th>Corners</th><th>Target</th><th>Wt</th><th>Now</th><th /><th /></tr></thead>
           <tbody>
-            {shown.map((g) => {
-              const m = metaFor(g.kind);
-              const clash = conflicts.has(g.id);
-              return (
-                <tr key={g.id} className={`${g.on ? '' : 'off'}${clash ? ' goal-clash' : ''}`}>
-                  <td><input type="checkbox" checked={g.on} onChange={() => patch(g.id, { on: !g.on })} aria-label={m.label} /></td>
-                  <td title={`${m.label}${m.unit ? ` (${m.unit})` : ''}. ${m.hint}${clash ? ' ⚠ Another row of this goal with another target covers a design this one covers: the optimizer settles between them.' : ''}`}>
-                    {clash && <span className="warn-text">⚠ </span>}{m.short}
-                  </td>
-                  <td className="nowrap"><ScopeCell row={g} onChange={(corners) => patch(g.id, { corners })} /></td>
-                  <td className="nowrap">
-                    {m.maximize
-                      ? <span className="muted" title="Maximized: as large as possible">max</span>
-                      : 'minimize' in m && m.minimize ? <span className="muted" title="Minimized: as short as possible">min</span>
-                      : <GoalTarget kind={g.kind} m={m} g={g} ranged={rangeable(g.kind)} onChange={(p) => patch(g.id, p)} />}
-                  </td>
-                  <td><ValueInput field={g.weight} unit="" width={36} onCommit={(t) => patch(g.id, { weight: parseField(t, 'ratio', g.weight) })} /></td>
-                  <td className="mono muted nowrap">{now ? nowText(m, now(g)) : '…'}</td>
-                  <td className="unit nowrap">{g.kind === 'bumpSteer' ? '° (max)' : disp.conv(m.unit).unit}</td>
-                  <td><button className="icon-btn" onClick={() => remove(g.id)} title="Remove this goal">✕</button></td>
-                </tr>
-              );
-            })}
+            {sections.flatMap((sec) => [
+              <tr key={`sec:${sec.key}`} className="goal-group"><td colSpan={8}>{sec.title}</td></tr>,
+              ...sec.rows.map((g) => {
+                const m = metaFor(g.kind);
+                const clash = conflicts.has(g.id);
+                const ph = isPlaceholder(g.id);
+                return (
+                  <tr key={g.id} className={`${g.on ? '' : 'off'}${clash ? ' goal-clash' : ''}${ph ? ' goal-new' : ''}`}>
+                    <td><input type="checkbox" checked={g.on} onChange={() => patch(g.id, { on: !g.on })} aria-label={m.label} /></td>
+                    <td title={`${m.label}${m.unit ? ` (${m.unit})` : ''}. ${m.hint}${clash ? ' ⚠ Another row of this goal with another target covers a design this one covers: the optimizer settles between them.' : ''}`}>
+                      {clash && <span className="warn-text">⚠ </span>}{m.short}
+                    </td>
+                    <td className="nowrap"><ScopeCell row={g} onChange={(corners) => patch(g.id, { corners })} /></td>
+                    <td className="nowrap">
+                      {m.maximize
+                        ? <span className="muted" title="Maximized: as large as possible">max</span>
+                        : 'minimize' in m && m.minimize ? <span className="muted" title="Minimized: as short as possible">min</span>
+                        : <GoalTarget kind={g.kind} m={m} g={g} ranged={rangeable(g.kind)} onChange={(p) => patch(g.id, p)} />}
+                    </td>
+                    <td><ValueInput field={g.weight} unit="" width={36} onCommit={(t) => patch(g.id, { weight: parseField(t, 'ratio', g.weight) })} /></td>
+                    <td className="mono muted nowrap">{ph ? '' : now ? nowText(m, now(g)) : '…'}</td>
+                    <td className="unit nowrap">{g.kind === 'bumpSteer' ? '° (max)' : disp.conv(m.unit).unit}</td>
+                    <td className="nowrap">
+                      {!ph && <button className="icon-btn" onClick={() => onChange(duplicateRow(rows, g.id))} title="Duplicate this goal (then give the copy other corners or another target)">⧉</button>}
+                      {removable(allShown, g) && <button className="icon-btn" onClick={() => remove(g.id)} title="Remove this goal">✕</button>}
+                    </td>
+                  </tr>
+                );
+              }),
+            ])}
           </tbody>
         </table>
       ) : <p className="hint">{empty}</p>}

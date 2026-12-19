@@ -462,6 +462,9 @@ input[type='range']:disabled { opacity: 0.4; }
 .scope-box { display: inline-flex; align-items: center; gap: 1px; cursor: pointer; }
 .scope-box input { margin: 0; width: 11px; height: 11px; }
 .opt-table tr.goal-clash td { background: rgba(230, 160, 40, 0.08); }
+/* Round 18, S2: the goal list's sections (by type or by corner). */
+.goal-list tr.goal-group td { padding: 8px 3px 2px; font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--muted); border-bottom: 1px solid var(--border, rgba(255,255,255,0.08)); opacity: 1; }
+.goal-group-pick { margin: 2px 0 4px; gap: 4px; align-items: center; }
 .axis-chip { min-width: 28px; padding: 1px 6px; }
 .axis-chip.locked { border-color: #ffd60a66; color: #ffd60a; }
 .axis-chip:disabled { cursor: not-allowed; }

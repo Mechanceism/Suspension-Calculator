@@ -148,3 +148,85 @@ export function goalConflicts(rows: readonly GoalRow[], rootOf: (id: CornerId) =
   }
   return out;
 }
+
+// ---------------------------------------------------------------- round 18, S2: the list shown
+
+/**
+ * Round 18, S2 (the user: "keep the whole list of options visible like how it was before … create new ones or
+ * duplicate existing ones. By default group the same types of goals together, but also offer group by corner"):
+ * every kind has a row in the list shown — its rows, or one placeholder (off, defaults) until it is ticked or edited.
+ */
+export type GoalFamily = 'tires' | 'geometry' | 'body' | 'tests';
+export const FAMILY_TITLE: Record<GoalFamily, string> = { tires: 'Tires and grip', geometry: 'Geometry and steering', body: 'Body', tests: 'Tests' };
+const FAMILY_ORDER: readonly GoalFamily[] = ['tires', 'geometry', 'body', 'tests'];
+const FAMILY_OF: Partial<Record<ListKind, GoalFamily>> = {
+  grip: 'tires', lateralLimit: 'tires', brakingLimit: 'tires', contactArea: 'tires', inclination: 'tires',
+  roll: 'body', lltd: 'body', rollStiffness: 'body', pitch: 'body', antiDive: 'body', antiSquat: 'body', rollover: 'body', drop: 'body',
+  testPass: 'tests', testReserve: 'tests', testTime: 'tests',
+};
+/** A kind's family (the kinematic and steering ones: geometry and steering). */
+export const familyOf = (k: ListKind): GoalFamily => FAMILY_OF[k] ?? 'geometry';
+
+/** A placeholder's id: one per kind, stable (`new:<kind>`). */
+export const placeholderId = (k: ListKind): string => `new:${k}`;
+export const isPlaceholder = (id: string): boolean => id.startsWith('new:');
+
+/** A set of corners by name: *Front axle*, *Left side*, *FL + RR (diagonal)*, *All four corners*… */
+export function cornerSetName(corners: readonly CornerId[]): string {
+  const c = CORNER_IDS.filter((id) => corners.includes(id));
+  const key = c.join(',');
+  const named: Record<string, string> = {
+    FL: 'Front left (FL)', FR: 'Front right (FR)', RL: 'Rear left (RL)', RR: 'Rear right (RR)',
+    'FL,FR': 'Front axle (FL + FR)', 'RL,RR': 'Rear axle (RL + RR)', 'FL,RL': 'Left side (FL + RL)', 'FR,RR': 'Right side (FR + RR)',
+    'FL,RR': 'FL + RR (diagonal)', 'FR,RL': 'FR + RL (diagonal)', 'FL,FR,RL,RR': 'All four corners',
+  };
+  return named[key] ?? c.join(' + ');
+}
+/** The corner sections' order: each corner, each pair, three, all four. */
+function cornerSetRank(corners: readonly CornerId[]): number {
+  const key = CORNER_IDS.filter((id) => corners.includes(id)).join(',');
+  const order = ['FL', 'FR', 'RL', 'RR', 'FL,FR', 'RL,RR', 'FL,RL', 'FR,RR', 'FL,RR', 'FR,RL', 'FL,FR,RL', 'FL,FR,RR', 'FL,RL,RR', 'FR,RL,RR', 'FL,FR,RL,RR'];
+  const i = order.indexOf(key);
+  return i < 0 ? order.length : i;
+}
+
+export type GoalGroupMode = 'type' | 'corner';
+export interface GoalSection { key: string; title: string; rows: GoalRow[] }
+
+/**
+ * The list as shown: `rows` (those of `kinds`, in their order) and a placeholder for each of `kinds` with none,
+ * grouped by type (families; a kind's rows together in stored order, so a duplicate sits under its original) or by
+ * corner (a section per set of corners; the car's own goals under *Whole car*; a placeholder where its new row would
+ * go: `newCorners`, else all four).
+ */
+export function goalSections(rows: readonly GoalRow[], kinds: readonly ListKind[], mode: GoalGroupMode, newCorners?: readonly CornerId[]): GoalSection[] {
+  const order = (k: ListKind) => { const i = kinds.indexOf(k); return i < 0 ? kinds.length + LIST_KINDS.indexOf(k) : i; };
+  const have = new Set(rows.map((r) => r.kind));
+  const ph = kinds.filter((k) => !have.has(k)).map((k) => ({ ...newRow(k, newCorners ? [...newCorners] : undefined, false), id: placeholderId(k) }));
+  const shown = [...rows, ...ph];
+  // Stable: a kind's rows keep their stored order, placeholders last within their kind (there is none of a placeholder's kind).
+  const byKind = (a: GoalRow, b: GoalRow) => order(a.kind) - order(b.kind) || shown.indexOf(a) - shown.indexOf(b);
+  if (mode === 'type') {
+    return FAMILY_ORDER.map((f) => ({ key: f, title: FAMILY_TITLE[f], rows: shown.filter((r) => familyOf(r.kind) === f).sort(byKind) })).filter((s) => s.rows.length);
+  }
+  const groups = new Map<string, GoalSection & { rank: number }>();
+  for (const r of shown) {
+    const car = !isScoped(r.kind);
+    const corners = rowCorners(r);
+    const key = car ? 'car' : CORNER_IDS.filter((id) => corners.includes(id)).join(',');
+    if (!groups.has(key)) groups.set(key, { key, title: car ? 'Whole car' : cornerSetName(corners), rows: [], rank: car ? 99 : cornerSetRank(corners) });
+    groups.get(key)!.rows.push(r);
+  }
+  return [...groups.values()].sort((a, b) => a.rank - b.rank).map(({ rank: _r, ...s }) => ({ ...s, rows: s.rows.sort(byKind) }));
+}
+
+/** A copy of row `id` (a new id) right after it. */
+export function duplicateRow(rows: readonly GoalRow[], id: string): GoalRow[] {
+  const i = rows.findIndex((r) => r.id === id);
+  if (i < 0) return [...rows];
+  const copy: GoalRow = { ...rows[i]!, id: newRowId(), ...(rows[i]!.corners ? { corners: [...rows[i]!.corners!] } : {}) };
+  return [...rows.slice(0, i + 1), copy, ...rows.slice(i + 1)];
+}
+
+/** Whether ✕ may remove row `id`: only when another row of its kind is shown (the last one is unticked instead, so the list keeps every kind). */
+export const removable = (shown: readonly GoalRow[], row: GoalRow): boolean => !isPlaceholder(row.id) && shown.some((r) => r.id !== row.id && r.kind === row.kind && !isPlaceholder(r.id));

@@ -848,11 +848,11 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
         }
       }
     }
-    // The air (M3e1): on the body's motion through it (the sprung CG's velocity; no wind), the ride heights over the road
-    // under each axle (its tires' ground), the sideslip and the roll to the road.
+    // The air (M3e1): on the body's motion through it (the sprung CG's velocity less the wind, round 18, S6c), the ride
+    // heights over the road under each axle (its tires' ground), the sideslip and the roll to the road.
     let aero: WorldEval['aero'] = null;
     if (air && drive) {
-      const vCg = add3(st.v, crs3(w, rCg));
+      const vCg = air.wind ? sub3(add3(st.v, crs3(w, rCg)), air.wind) : add3(st.v, crs3(w, rCg));
       const speed = Math.hypot(...vCg);
       if (speed > 1e-3) {
         const left = mul(R, { x: 1, y: 0, z: 0 }), up = mul(R, { x: 0, y: 1, z: 0 }), fwd = mul(R, { x: 0, y: 0, z: 1 });

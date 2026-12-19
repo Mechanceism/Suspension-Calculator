@@ -891,6 +891,7 @@ export function TestsSidebar() {
               </tr>
               <StyleValuesRow test={test} />
               <BrokenPartRow test={test} />
+              <VaryRow test={test} />
               <tr title="Round 16: each change of grade between two segments rounded over a length each side (the grade changing evenly across it: a rounded crest or dip, as real roads are). None: sharp, as before — a sharp crest can launch the car. Up to the segment's end: as far as the segments go (half of one rounded at both ends). A segment can set its own (Road → Crests, dips), None included; a change takes the smaller of its two segments'. A transition segment rounds a change by itself.">
                 <td>Crests and dips</td>
                 <td>
@@ -1639,6 +1640,40 @@ function BrokenPartRow({ test }: { test: TestDesign }) {
           ))}
         </select>
         {test.broken && !test.ride && <span className="warn-text small-text"> Ride over time is off: the steady checks don’t see a broken part.</span>}
+      </td>
+    </tr>
+  );
+}
+
+/**
+ * Round 18, S6: slight randomness while optimizing — the road varied between rounds (rough patches reseeded, placed
+ * bumps moved a little), never within one; a seed makes the roads repeatable.
+ */
+function VaryRow({ test }: { test: TestDesign }) {
+  const on = !!test.vary?.on;
+  const aeroOn = useApp((s) => s.aero.on);
+  const rough = test.segments.some((sg) => sg.rough.on), placed = test.segments.some((sg) => sg.features.length);
+  return (
+    <tr title="Round 18: while optimizing (Optimize until it passes / Improve), each round from the second drives a slightly different road — every rough patch gets a new seed and every placed bump or pothole moves by up to ±2 m (at most a tenth of its segment) — so the design isn't tuned to one exact road. Never within a round: every try of a round drives the same road, and the design kept is driven again on the new road before the round compares with it. At the end the result is driven on the road as designed (the results shown) and on the last roads seen, and the log gives both scores. A seed makes the roads the same each run; blank: a new seed each run (in the log). Off by default; a plain Run always drives the road as designed.">
+      <td>Vary the road</td>
+      <td>
+        <label className="check-label"><input type="checkbox" checked={on} onChange={(e) => updateTest(test.id, (t) => ({ ...t, vary: { ...(t.vary ?? {}), on: e.target.checked } }))} /> between optimize rounds</label>
+        {on && (
+          <>
+            {' '}<span className="muted small-text">seed</span>{' '}
+            <input className="value-input small" style={{ width: 70 }} type="number" min={0} step={1} placeholder="new each run" value={test.vary?.seed ?? ''}
+              onChange={(e) => updateTest(test.id, (t) => {
+                const v = e.target.value.trim() === '' ? NaN : Math.floor(Math.abs(Number(e.target.value)));
+                const { seed: _s, ...rest } = t.vary ?? { on: true }; void _s;
+                return { ...t, vary: Number.isFinite(v) ? { ...rest, on: true, seed: v } : { ...rest, on: true } };
+              })} />
+            {!rough && !placed && <span className="warn-text small-text"> No rough patches or placed bumps: no road to vary.</span>}
+            <br />
+            <label className="check-label" title="Round 18: each varied road also has slightly different grip — every tire's friction × 1 ± up to 3 % (the same for the whole car that round)."><input type="checkbox" checked={!!test.vary?.grip} onChange={(e) => updateTest(test.id, (t) => ({ ...t, vary: { ...(t.vary ?? { on: true }), grip: e.target.checked } }))} /> grip ± 3 %</label>
+            {' '}<label className="check-label" title="Round 18: each varied road also has an overall wind — up to 4 m/s from any direction, the same over the whole test, on the car's motion through the air. Only with aero on (Vehicle → Aero); off by default."><input type="checkbox" checked={!!test.vary?.wind} onChange={(e) => updateTest(test.id, (t) => ({ ...t, vary: { ...(t.vary ?? { on: true }), wind: e.target.checked } }))} /> wind up to 4 m/s</label>
+            {test.vary?.wind && !aeroOn && <span className="warn-text small-text"> Aero is off (Vehicle → Aero): no wind.</span>}
+          </>
+        )}
       </td>
     </tr>
   );

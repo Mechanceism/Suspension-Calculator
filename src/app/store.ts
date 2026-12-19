@@ -1156,6 +1156,8 @@ export interface AeroSettings extends Record<AeroKey, Field> {
   on: boolean;
   /** Characteristics imported from a file (replace the generic values while set). */
   file: AeroModel | null;
+  /** Round 18, S6c: an optimize round's wind (world m/s), set only on the state a varied road drives (never saved). */
+  wind?: [number, number, number];
 }
 export const defaultAero = (): AeroSettings => ({
   on: false, file: null,

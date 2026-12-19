@@ -20,7 +20,7 @@ import type { DoubleWishboneGeometry } from '../core/suspension/doubleWishbone';
 import { CAR_DIMS, DIM_LABEL, dimRangeKey, dimState, isMirrored, parseDimRangeKey } from './keyDims';
 import { POINT_LABELS } from './components';
 import type { GripModel } from '../core/tire/grip';
-import type { MFCoeffs, TireGrip } from '../core/tire/magicFormula';
+import { scaleGrip, type MFCoeffs, type TireGrip } from '../core/tire/magicFormula';
 import type { TirModel } from '../core/tire/tir';
 import { airDensity, type AeroModel } from '../core/vehicle/aero';
 import type { Powertrain } from '../core/vehicle/powertrain';
@@ -283,7 +283,7 @@ export function powertrainOf(s: Pick<AppState, 'powertrain'>): Powertrain | unde
   };
 }
 
-export function aeroOf(s: Pick<AppState, 'aero'>): { model: AeroModel; rho: number } | undefined {
+export function aeroOf(s: Pick<AppState, 'aero'>): { model: AeroModel; rho: number; wind?: [number, number, number] } | undefined {
   const a = s.aero;
   if (!a?.on) return undefined;
   // The side force, roll sensitivity and balance shift (generic values) also apply to an imported model that has none.
@@ -293,7 +293,29 @@ export function aeroOf(s: Pick<AppState, 'aero'>): { model: AeroModel; rho: numb
     ...(a.yawBalance.value ? { yawBalance: a.yawBalance.value } : {}),
   };
   const model: AeroModel = a.file ? { ...extra, ...a.file } : { name: 'generic', CdA: a.CdA.value, ClAf: -a.downF.value, ClAr: -a.downR.value, rideHeightRef: 'absolute', dragHeight: a.dragHeight.value, ...extra };
-  return { model, rho: airDensity(a.altitude.value, a.temperature.value) };
+  return { model, rho: airDensity(a.altitude.value, a.temperature.value), ...(a.wind && (a.wind[0] || a.wind[1]) ? { wind: a.wind } : {}) };
+}
+
+/**
+ * Round 18, S6b: the state a varied road with f × the grip drives — every tire model's friction × f (the simple
+ * Magic Formula's μ terms, each .tir's LMUX / LMUY, the contact-patch model's μ_ref). f = 1: the state itself.
+ */
+export function gripScaledState(s: AppState, f: number): AppState {
+  if (f === 1) return s;
+  const fieldTimes = (x: Field) => ({ ...x, text: String(x.value * f), value: x.value * f });
+  const tir = <T,>(m: T): T => (m && typeof m === 'object' && (m as { kind?: string }).kind === 'tir' ? scaleGrip(m as unknown as TireGrip, f) as unknown as T : m);
+  return {
+    ...s,
+    tireGrip: { ...s.tireGrip, pDx1: fieldTimes(s.tireGrip.pDx1), pDx2: fieldTimes(s.tireGrip.pDx2), pDy1: fieldTimes(s.tireGrip.pDy1), pDy2: fieldTimes(s.tireGrip.pDy2) },
+    tireFile: tir(s.tireFile), tireFileRear: tir(s.tireFileRear),
+    tireFileCorners: Object.fromEntries(Object.entries(s.tireFileCorners).map(([id, m]) => [id, tir(m)])) as AppState['tireFileCorners'],
+    grip: { ...s.grip, muRef: fieldTimes(s.grip.muRef) },
+  };
+}
+
+/** Round 18, S6c: the state a varied road's wind drives (world m/s; it acts only with aero on). */
+export function windState(s: AppState, wind: [number, number, number]): AppState {
+  return wind[0] || wind[1] ? { ...s, aero: { ...s.aero, wind } } : s;
 }
 
 /** The tire grip model of an axle: the rear's own setting, or the front / both-axle model. */

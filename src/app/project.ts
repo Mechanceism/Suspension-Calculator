@@ -660,6 +660,9 @@ function readTests(raw: unknown, warnings: string[]): TestDesign[] {
       // Round 17, R10b: the failure test's broken part.
       ...(isObj(t.broken) && (CORNER_IDS as readonly unknown[]).includes(t.broken.corner) && (BROKEN_KINDS as readonly unknown[]).includes(t.broken.part)
         ? { broken: { corner: t.broken.corner as CornerId, part: t.broken.part as BrokenKind } } : {}),
+      // Round 18, S6: the varied roads while optimizing.
+      ...(isObj(t.vary) && typeof t.vary.on === 'boolean'
+        ? { vary: { on: t.vary.on, ...(typeof t.vary.seed === 'number' && Number.isFinite(t.vary.seed) ? { seed: Math.floor(Math.abs(t.vary.seed)) } : {}), ...(t.vary.grip === true ? { grip: true } : {}), ...(t.vary.wind === true ? { wind: true } : {}) } } : {}),
       ...(t.speedMode === 'max' || t.speedMode === 'grip' ? { gripTarget: typeof t.gripTarget === 'number' && t.gripTarget > 0.2 && t.gripTarget <= 1 ? t.gripTarget : 0.95 } : {}),
       // Round 12, N7 (format 63): segments back the driver may slow down; missing = the default.
       ...(typeof t.slowBack === 'number' && Number.isFinite(t.slowBack) && t.slowBack >= 0 ? { slowBack: Math.min(SLOW_BACK_MAX, Math.round(t.slowBack)) } : {}),

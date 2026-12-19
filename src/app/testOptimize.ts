@@ -26,14 +26,14 @@ import { loopInUse, type LoopSettings, type RateSettings, type SearchMoves } fro
 import { useApp, vehicleOptimizedPatch, mergedCorners, rootOf, pickDesign, CORNER_NAMES, type Field, type RateUpdate, type AppState, type DamperKey, type DesignState, isVehScalar, type VehUpdateKey } from './store';
 import { useSnapshots, activeSnapshot } from './snapshots';
 import { isOneAxle } from '../core/suspension/doubleWishbone';
-import { buildVehicleProblem, runVehicleOptimizer, runTestJob, runRatesJob, designRoots, vehicleRangesFilled, vehUpdatesOf, vehRangeKeyOf, vehVarRangeKey, vehVarLabel, vehScalarKey, barLockKey } from './optimizer';
+import { buildVehicleProblem, runVehicleOptimizer, runTestJob, runRatesJob, designRoots, gripScaledState, windState, vehicleRangesFilled, vehUpdatesOf, vehRangeKeyOf, vehVarRangeKey, vehVarLabel, vehScalarKey, barLockKey } from './optimizer';
 import { keyDimOf } from '../core/optimize/keyDims';
 import { DIM_LABEL } from './keyDims';
 import { testScore as coreTestScore, isUnfixable as coreUnfixable } from '../core/tests/score';
 import type { RateVar, RateTest, RateProgress } from '../core/optimize/rates';
 import { lockKeys } from './locks';
 import { designRideHeight, vehicleBounds, boundsGuard } from '../core/optimize/vehicle';
-import { planOption, rankWeight, segmentSpec, driverSpeedOf, plannedSpeeds, type TestDesign } from './tests';
+import { planOption, rankWeight, segmentSpec, driverSpeedOf, plannedSpeeds, variedTest, roadWeather, type TestDesign } from './tests';
 import { startTestRun, runTestsTogether, runDesigns, storeRuns, useRun, resultsOf, restoreResults, setOptimizeLaneCar } from './panels/TestsPanels';
 import { SEARCH_SIGMA0, SEARCH_SIGMA_MAX, SEARCH_WIDE_SIGMA, nextSigma, mixedCandidates, bestBelow, wideCount, nextTrend, trendTries, lineVertex } from '../core/optimize/driveSearch';
 import { assemblyMoves, assemblyCandidates } from '../core/optimize/assemblyMoves';
@@ -402,7 +402,8 @@ export async function tuneSpringsDampers(scope: Scope, active: TestDesign | null
   lastRates = null;
   // On its own, times count against the current results (an earlier optimize run's references are stale).
   if (!inLoop) timeRefs.clear();
-  const tests = testsInScope(scope, active);
+  // (In the loop: on the round's road, S6.)
+  const tests = testsInScope(scope, active).map(roadNow);
   const s = useApp.getState();
   const settings = useLoop.getState().rates;
   const vars = rateVars(s, settings);
@@ -426,7 +427,7 @@ export async function tuneSpringsDampers(scope: Scope, active: TestDesign | null
       return plannedSpeeds(t) && ref && ref > 0 && timeWeight() > 0 ? { time: { weight: timeWeight(), ref } } : {};
     })(),
   }));
-  const { problem } = buildVehicleProblem(s);
+  const { problem } = buildVehicleProblem(weatherNow(s));
   let last: RateProgress | null = null;
   let stopped = false;
   if (!inLoop) useLoop.setState({ running: true, mode: 'rates', scope, log: [scopeLine(scope, tests)], outcome: null, explanation: [], exploration: null, rateProgress: null });
@@ -687,11 +688,20 @@ export async function offerLimits(
 
 interface SetRun { runs: { test: TestDesign; run: TestRun }[]; passed: boolean; score: number }
 
+/**
+ * Round 18, S6: the road the optimize loop drives this round — a test as it is in the store, on the round's varied road
+ * (the road as designed outside a run with *Vary the road*, and on its first round).
+ */
+let roadNow: (t: TestDesign) => TestDesign = (t) => t;
+/** S6b/c: the car as driven this round — its tires' grip and the wind of the round's road (the state itself otherwise). */
+let weatherNow: (s: AppState) => AppState = (s) => s;
+
 /** Run the tests (several at once; the results show in the Tests panel); priority-weighted score. */
 async function runSet(tests: TestDesign[], mode: 'pass' | 'improve' | 'explore', isStopped: () => boolean, state?: AppState, onProgress?: (part: number) => void): Promise<SetRun | null> {
   if (isStopped()) return null;
-  const fresh = tests.map((t) => useApp.getState().tests.find((x) => x.id === t.id) ?? t);
-  const results = await runTestsTogether(fresh, { optimizing: true, ...(state ? { state } : {}), ...(onProgress ? { onProgress } : {}) });
+  const fresh = tests.map((t) => roadNow(useApp.getState().tests.find((x) => x.id === t.id) ?? t));
+  const st = weatherNow(state ?? useApp.getState());
+  const results = await runTestsTogether(fresh, { optimizing: true, ...(st !== useApp.getState() ? { state: st } : {}), ...(onProgress ? { onProgress } : {}) });
   if (isStopped()) return null;
   const runs: SetRun['runs'] = [];
   for (let i = 0; i < fresh.length; i++) {
@@ -849,6 +859,30 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
   const isStopped = () => stopped;
   useLoop.setState({ running: true, mode, scope, widen: 1, round: 0, log: [scopeLine(scope, tests)], outcome: null, explanation: [], exploration: null, trace: [], moves: [], startedAt: performance.now(), roundProgress: null, cancel: () => { stopped = true; currentCancel?.(); useRun.getState().cancel?.(); answerLimitAsk(new Set()); } });
   timeRefs.clear(); // times count against where this optimizing began
+  // Round 18, S6: varied roads between rounds (tests with *Vary the road*): road k of the seed from round k + 1 on.
+  const varied = tests.filter((t) => t.vary?.on);
+  const givenSeed = varied.find((t) => t.vary?.seed !== undefined)?.vary?.seed;
+  const roadSeed = givenSeed ?? Math.floor(Math.random() * 1e6);
+  const roadsSeen: number[] = [];
+  let road = 0;
+  const setRoad = (k: number) => {
+    road = k;
+    roadNow = k ? (t) => variedTest(t, roadSeed, k) : (t) => t;
+    // S6b/c: the road's grip and wind (the wind only with aero on: aeroOf reads it only then).
+    const w = roadWeather(varied, roadSeed, k);
+    weatherNow = w.grip !== 1 || w.wind[0] || w.wind[1] ? (s) => windState(gripScaledState(s, w.grip), w.wind) : (s) => s;
+  };
+  const weatherText = (k: number) => {
+    const w = roadWeather(varied, roadSeed, k), parts: string[] = [];
+    const gp = Math.round((w.grip - 1) * 1000) / 10;
+    if (w.grip !== 1) parts.push(`grip ${gp > 0 ? '+' : gp < 0 ? '−' : '±'}${Math.abs(gp).toFixed(1)} %`);
+    if ((w.wind[0] || w.wind[1]) && useApp.getState().aero.on) parts.push(`wind ${Math.hypot(w.wind[0], w.wind[1]).toFixed(1)} m/s from ${Math.round(((Math.atan2(-w.wind[1], -w.wind[0]) * 180) / Math.PI + 360) % 360)}°`);
+    return parts.length ? `, ${parts.join(', ')}` : '';
+  };
+  setRoad(0);
+  const alsoVaried = [varied.some((t) => t.vary?.grip) ? 'the grip' : '', varied.some((t) => t.vary?.wind) ? (useApp.getState().aero.on ? 'the wind' : '') : ''].filter(Boolean);
+  if (varied.some((t) => t.vary?.wind) && !useApp.getState().aero.on) log('Wind: aero is off (Vehicle → Aero), so no wind.');
+  if (varied.length) log(`Roads vary between rounds${alsoVaried.length ? `, and ${alsoVaried.join(' and ')}` : ''} (${varied.map((t) => t.name).join(', ')}): seed ${roadSeed}${givenSeed === undefined ? ' (new each run; set it in the test to repeat these roads)' : ''}.`);
   // N1: at the end (stopped, done or failed), the best design found is the one left.
   let finishBest: (() => void) | null = null;
   try {
@@ -1042,9 +1076,9 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
         used += cands.length;
         progress(b, 0, `${label}…`);
         const s0 = useApp.getState();
-        const fresh = tests.map((t) => s0.tests.find((x) => x.id === t.id) ?? t);
+        const fresh = tests.map((t) => roadNow(s0.tests.find((x) => x.id === t.id) ?? t));
         const updates = cands.map((c) => vehUpdatesOf(p, vars, c));
-        const runs = await runDesigns(updates.map((u) => ({ ...s0, ...vehicleOptimizedPatch(s0, u) })), fresh, {
+        const runs = await runDesigns(updates.map((u) => weatherNow({ ...s0, ...vehicleOptimizedPatch(s0, u) })), fresh, {
           onProgress: (part) => progress(b, part, `${label} · ${Math.round(part * 100)} %`),
           setCancel: (fn) => { currentCancel = fn; },
         });
@@ -1117,6 +1151,17 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
     for (let round = 1; round <= MAX_ROUNDS; round++) {
       noteBest();
       if (stopped) { useLoop.setState({ outcome: 'stopped' }); return; }
+      // S6: a new road from the second round on; the design kept driven on it first (a round compares on its own road).
+      if (varied.length && round > 1) {
+        setRoad(round - 1);
+        const again = await runSet(tests, mode, isStopped);
+        if (!again) { useLoop.setState({ outcome: 'stopped' }); return; }
+        log(`Round ${round}: road ${road} (varied${weatherText(road)}) — the design kept scores ${set.score.toFixed(2)} → ${again.score.toFixed(2)} on it.`);
+        set = again;
+        bestKept = bestNow();
+        trace(set.score, true);
+        roadsSeen.push(road);
+      }
       if (mode === 'pass' && set.passed) { useLoop.setState({ outcome: 'passed' }); log(set.runs.length > 1 ? 'Every test passes.' : 'The test passes.'); return; }
       if (mode === 'pass' && set.runs.every(({ run }) => run.segments.every((s) => s.passed || s.impossible || s.findings.filter((f) => f.severity === 'fail').every(unfixable)))) {
         useLoop.setState({ outcome: 'stuck', explanation: ['The remaining failures can\'t be fixed by moving suspension points (no powered / braked wheels, more than the tires can give, too tight for the steering, or rollover). Change the corner or steering settings, the test, or the tires.'] });
@@ -1164,11 +1209,11 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
         // Round 14, P4: every step × test driven at once over the workers (one step after another before: with one
         // test, one worker busy and the rest idle). Nothing is stored until the best step is applied.
         const s0 = useApp.getState();
-        const fresh = tests.map((t) => s0.tests.find((x) => x.id === t.id) ?? t);
+        const fresh = tests.map((t) => roadNow(s0.tests.find((x) => x.id === t.id) ?? t));
         const label = `Driving the ${STEPS.map(stepLabel).join(', ')} steps together`;
         const at_ = (part: number) => { const sp = part * STEPS.length, i = Math.min(STEPS.length - 1, Math.floor(sp)); return roundPart(optShare, { step: i, of: parts, part: sp - i }); };
         show(at_(0), `${label}…`);
-        const stepRuns = await runDesigns(STEPS.map((f) => ({ ...s0, ...vehicleOptimizedPatch(s0, at(f)) })), fresh, {
+        const stepRuns = await runDesigns(STEPS.map((f) => weatherNow({ ...s0, ...vehicleOptimizedPatch(s0, at(f)) })), fresh, {
           onProgress: (part) => show(at_(part), `${label} · ${Math.round(part * 100)} %`),
           setCancel: (fn) => { currentCancel = fn; },
         });
@@ -1271,7 +1316,37 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
     useLoop.setState({ outcome: 'error', explanation: [e instanceof Error ? e.message : String(e)] });
   } finally {
     finishBest?.();
+    // S6: the result on the road as designed (the results shown) and on the last roads seen.
+    if (varied.length && roadsSeen.length) {
+      try {
+        if (stopped) log(`Stopped: the results shown are on varied road ${road}; run the tests to see the road as designed.`);
+        else await reportRoads();
+      } catch (e) {
+        log(`Varied roads: couldn't drive the result again (${e instanceof Error ? e.message : String(e)}).`);
+      }
+    }
+    setRoad(0);
     useLoop.setState({ running: false, cancel: null, roundProgress: null, limitAsk: null });
+  }
+
+  /** S6: the result driven on the last roads seen (up to 4) and, last (its results the ones shown), on the road as designed. */
+  async function reportRoads() {
+    const seen = [...new Set(roadsSeen)].slice(-4);
+    const scores: number[] = [];
+    for (const k of seen) {
+      setRoad(k);
+      const r = await runSet(tests, mode, isStopped);
+      if (!r) return;
+      scores.push(r.score);
+    }
+    setRoad(0);
+    const r0 = await runSet(tests, mode, isStopped);
+    if (!r0) return;
+    const mean = scores.reduce((a, b) => a + b, 0) / Math.max(1, scores.length);
+    log(`Varied roads: the result scores ${r0.score.toFixed(2)} on the road as designed (${describe(r0)}); ${scores.length === 1 ? `${scores[0]!.toFixed(2)} on the last road seen` : `mean ${mean.toFixed(2)} over the last ${scores.length} roads seen (${Math.min(...scores).toFixed(2)}–${Math.max(...scores).toFixed(2)})`}.`);
+    if (mode === 'pass' && useLoop.getState().outcome === 'passed' && !r0.passed) {
+      useLoop.setState({ outcome: 'stuck', explanation: ['It passed on a varied road but not on the road as designed: run Optimize again (another round on more roads), or turn Vary the road off.'] });
+    }
   }
 }
 

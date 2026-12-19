@@ -188,7 +188,8 @@ export interface VehicleProblem {
   /** Ride model (Phase B): body inertias about the sprung CG (kg·m²) and tire damping (N·s/m). */
   ride?: RideSpec;
   /** Aerodynamics (applied at each test state's speed). Omit = none. */
-  aero?: { model: AeroModel; rho: number };
+  /** `wind` (round 18, S6c): the air's own motion, world frame (m/s; x, y the course's top view, z 0) — over time only. */
+  aero?: { model: AeroModel; rho: number; wind?: [number, number, number] };
   /** Motor / engine through one gear (round 4, F5): limits the drive at each speed. Omit = none (only the tires limit it). */
   powertrain?: Powertrain;
   /**

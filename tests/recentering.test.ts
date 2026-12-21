@@ -11,6 +11,7 @@ import { SAMPLE_LAYOUTS } from '../src/examples/sampleLayouts';
 import { defaultDesign, type AppState } from '../src/app/store';
 import { buildVehicleProblem } from '../src/app/optimizer';
 import { newRow } from '../src/app/goalList';
+import { slow } from './slow';
 
 const geom = SAMPLE_LAYOUTS.find((l) => l.id === 'C')!.geometry; // KPI 6.1°, caster 0, trail 0, scrub 25 mm
 const spec = { cFactor: 75, mu: 1, load: 3000, lateralG: 0.5, pneumaticTrail: 0 };
@@ -84,7 +85,7 @@ describe('recentering (R4)', () => {
     const s = sampleCorner(r.geometry, { droop: 0, bump: 0, goals: [{ kind: 'recentering', target: 1, weight: 1 }], steering: spec })!;
     expect(s.chars[s.i0]!.mechanicalTrail).toBeGreaterThan(3);
     expect(s.effort!.recenter!.speed!).toBeGreaterThan(0.95);
-  }, 60_000);
+  }, slow(60_000));
 });
 
 describe('rollover goal (R4)', () => {

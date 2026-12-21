@@ -5,16 +5,17 @@ import { autoWorkers, workersFor, setPoolSize, autoRamCapGB, workersInCap, ramCa
 import { runMemoBudget } from '../src/app/runMemo';
 import * as pool from '../src/app/workerPool';
 import { useDevice } from '../src/app/device';
-import { searchBatch } from '../src/app/testOptimize';
+import { searchBatch, setSearchBatch, setRateBatch, useLoop, SEARCH_BATCH_CHOICES, RATE_BATCH_CHOICES } from '../src/app/testOptimize';
+import { useApp } from '../src/app/store';
 import { DeviceMenu } from '../src/app/panels/DeviceMenu';
 
 describe('round 14, P1: the Device menu', () => {
-  it('Auto: half the threads, at least 8, one left for the page', () => {
+  it('Auto: half the threads (round 19: no longer at least 8)', () => {
     expect(autoWorkers(24)).toBe(12);
     expect(autoWorkers(32)).toBe(16);
     expect(autoWorkers(16)).toBe(8);
-    expect(autoWorkers(8)).toBe(7);
-    expect(autoWorkers(4)).toBe(3);
+    expect(autoWorkers(8)).toBe(4);
+    expect(autoWorkers(4)).toBe(2);
     expect(autoWorkers(2)).toBe(1);
     expect(autoWorkers(1)).toBe(1);
     // A number asked for: at most the threads.
@@ -47,14 +48,14 @@ describe('round 14, P1: the Device menu', () => {
     } finally { useDevice.getState().setRamCap(was); }
   });
 
-  it('the workers setting reaches every pool (a live binding), the driving search batch with it', () => {
+  it('the workers setting reaches every pool (a live binding); round 19: the driving search batch doesn\'t follow it', () => {
     const was = pool.POOL_SIZE;
     try {
       setPoolSize(12);
       expect(pool.POOL_SIZE).toBe(12);
       expect(searchBatch(3)).toBe(4);
       setPoolSize(8);
-      expect(searchBatch(3)).toBe(2);
+      expect(searchBatch(3)).toBe(4);
       // The store's setter saves it and sets the pool's size.
       useDevice.getState().setWorkers(2);
       expect(useDevice.getState().workers).toBe(2);
@@ -70,5 +71,24 @@ describe('round 14, P1: the Device menu', () => {
     const html = renderToStaticMarkup(createElement(DeviceMenu));
     expect(html).toContain('Device');
     expect(html).toMatch(/\d+ workers/);
+  });
+
+  it('round 19: the search plan — its setters change the project (an unsaved change), the batch the search uses', () => {
+    const l = useLoop.getState();
+    const before = useApp.getState().vehicleOptimizer.loop;
+    try {
+      setSearchBatch(24);
+      setRateBatch(4);
+      expect(useLoop.getState()).toMatchObject({ searchBatch: 24, rateBatch: 4 });
+      expect(useApp.getState().vehicleOptimizer.loop).toMatchObject({ searchBatch: 24, rateBatch: 4 });
+      expect(searchBatch(1)).toBe(24);
+      expect(searchBatch(5)).toBe(4);
+      expect(SEARCH_BATCH_CHOICES).toContain(12);
+      expect(RATE_BATCH_CHOICES).toContain(12);
+    } finally {
+      setSearchBatch(l.searchBatch);
+      setRateBatch(l.rateBatch);
+      if (before) useApp.getState().updateVehicleOptimizer((o) => ({ ...o, loop: before }));
+    }
   });
 });

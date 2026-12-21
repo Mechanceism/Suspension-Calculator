@@ -8,6 +8,7 @@ import { TEST_PRESETS, segmentSpec, defaultChecks, type TestDesign } from '../sr
 import { CHECK_IDS, effectiveChecks, rulesSummary, type CheckProfile } from '../src/core/tests/checks';
 import { serializeProject, importProject } from '../src/app/project';
 import { PassRules, ChecksTable, rulesKey, withoutIgnore, onlyIgnoreChanged, keepIgnored, ignoredChecks } from '../src/app/panels/TestsPanels';
+import { slow } from './slow';
 
 const ignoring = (c: CheckProfile, ...ids: (keyof CheckProfile)[]): CheckProfile => ({ ...c, ...Object.fromEntries(ids.map((id) => [id, { ...c[id], ignore: true }])) });
 
@@ -52,7 +53,7 @@ describe('ignoring a pass rule', () => {
     expect(before.some((f) => f.check === 'wheelLift')).toBe(true);
     const after = run({ ...t, checks: ignoring(t.checks, 'wheelLift') }).segments.flatMap((s) => s.findings);
     expect(after.some((f) => f.check === 'wheelLift')).toBe(false);
-  }, 120000);
+  }, slow(120000));
 
   it('is saved with the project, and the rules key changes with it', () => {
     const t = { ...TEST_PRESETS.find((x) => x.label.startsWith('Pothole'))!.make(), id: 't' } as TestDesign;

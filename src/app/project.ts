@@ -60,7 +60,7 @@ import {
   DAMPER_KEYS, DAMPER_META, STEER_KEYS, STEER_META, MECH_STEER_KEYS, TIRE_KEYS, TIRE_META, VEHICLE_KEYS, VEHICLE_META,
   DEFAULT_LINKS, DEFAULT_SETTINGS, oneDiffPerAxle, SHARED_META, defaultShared, defaultOptimizerSetup, defaultVehicleOptimizerSetup, defaultGrip, GRIP_KEYS, GRIP_META,
   defaultTireGrip, MF_KEYS, MF_META, RIDE_KEYS, DAMPER_TWO_STAGE_KEYS, SETUP_STEPS, AERO_KEYS, AERO_META, defaultAero, PT_KEYS, PT_META, defaultPowertrain, type PowertrainSettings, BRAKE_KEYS, BRAKE_META, FADE_KEYS, FADE_META, BRAKE_MORE_KEYS, BRAKE_MORE_META, SHIMMY_KEYS, SHIMMY_META, defaultShimmy, defaultBrakes, TOW_KEYS, TOW_META, defaultTow,
-  type VehicleOptimizerSetup, type HeldDimension, newDimId, loopInUse, type LoopSettings,
+  type VehicleOptimizerSetup, type HeldDimension, newDimId, loopInUse, type LoopSettings, DEFAULT_SEARCH_BATCH, DEFAULT_RATE_BATCH,
   type OptimizerSetup, type GoalSetting,
   type DesignState, type CornerDesign, type Field, type CornerLinks, type CornerSettings, type SharedDesign, type Axle, centerLinkDefaults, type DamperCurveText,
 } from './store';
@@ -72,7 +72,7 @@ import { VEHICLE_GOAL_KINDS } from '../core/optimize/vehicle';
 import { LIST_KINDS, newRow, listKindOfCorner, isScoped, type GoalRow, type ListKind } from './goalList';
 
 export const FILE_FORMAT = 'suspension-calculator-project';
-export const FORMAT_VERSION = 73;
+export const FORMAT_VERSION = 74;
 export const APP_VERSION: string = pkg.version;
 
 type FieldJson = { text: string; value: number };
@@ -549,6 +549,9 @@ const MIGRATIONS: Record<number, (f: Json) => Json> = {
   71: (f) => ({ ...f, formatVersion: 72 }),
   // 72 → 73: the way into a drift (round 18, S9; a test's `styleValues.driftEntry`). Older files: the handbrake.
   72: (f) => ({ ...f, formatVersion: 73 }),
+  // 73 → 74: the search plan (round 19: the driving search's batch and the tuning's, `vehicleOptimizer.loop.searchBatch` /
+  // `rateBatch`), which before came from the computer's workers. Older files: 12 each, what a 12-worker computer used.
+  73: (f) => ({ ...f, formatVersion: 74 }),
   39: (f) => ({ ...f, formatVersion: 40, ...(isObj(f.vehicle) && isObj(f.vehicle.fields) ? { vehicle: { ...f.vehicle, fields: { ...f.vehicle.fields, rollingResistance: { text: '0', value: 0 } } } } : {}) }),
   // 34 → 35: aero side force, roll sensitivity and balance shift off.
   34: (f) => ({ ...f, formatVersion: 35, ...(isObj(f.aero) && isObj(f.aero.fields) ? { aero: { ...f.aero, fields: { ...f.aero.fields, CsA: { text: '0', value: 0 }, sideCp: { text: '900', value: 900 }, rollSensF: { text: '0', value: 0 }, rollSensR: { text: '0', value: 0 }, yawBalance: { text: '0', value: 0 } } } } : {}) }),
@@ -862,6 +865,7 @@ function readLoop(raw: unknown): { loop?: LoopSettings } {
   const num = (x: unknown, fb: number | undefined) => (typeof x === 'number' && Number.isFinite(x) && x >= 0 ? x : fb);
   const r = isObj(raw.rates) ? raw.rates : {};
   const bool = (x: unknown, fb: boolean | undefined) => (typeof x === 'boolean' ? x : fb);
+  const whole = (x: unknown, min: number) => (typeof x === 'number' && Number.isInteger(x) && x >= min ? x : undefined);
   const rates = {
     springs: bool(r.springs, cur?.rates.springs) ?? true, dampers: bool(r.dampers, cur?.rates.dampers) ?? true, knees: bool(r.knees, cur?.rates.knees) ?? true, bars: bool(r.bars, cur?.rates.bars) ?? true,
     spread: num(r.spread, cur?.rates.spread) ?? 2.5, budget: num(r.budget, cur?.rates.budget) ?? 30, withLoop: bool(r.withLoop, cur?.rates.withLoop) ?? true,
@@ -871,6 +875,10 @@ function readLoop(raw: unknown): { loop?: LoopSettings } {
     rates, sizeBrakes: bool(raw.sizeBrakes, cur?.sizeBrakes) ?? false,
     // (Round 14, P12: absent in older files: the one in use, else both.)
     searchMoves: raw.searchMoves === 'points' || raw.searchMoves === 'assemblies' || raw.searchMoves === 'both' || raw.searchMoves === 'characteristics' ? raw.searchMoves : cur?.searchMoves ?? 'both',
+    // (Round 19: the search plan decides the result, so a file without one — older ones — gets the default, not the one
+    // in use: it then gives what it gave on a 12-worker computer, on any computer.)
+    searchBatch: whole(raw.searchBatch, 2) ?? DEFAULT_SEARCH_BATCH,
+    rateBatch: whole(raw.rateBatch, 1) ?? DEFAULT_RATE_BATCH,
   } };
 }
 

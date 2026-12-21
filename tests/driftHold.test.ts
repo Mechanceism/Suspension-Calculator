@@ -6,6 +6,7 @@ import type { VehicleProblem } from '../src/core/optimize/vehicle';
 import { defaultDesign, type AppState } from '../src/app/store';
 import { buildVehicleProblem } from '../src/app/optimizer';
 import { TEST_PRESETS, segmentSpec, planOption, driverSpeedOf, newSegment, type TestDesign } from '../src/app/tests';
+import { slow } from './slow';
 
 const problem = () => buildVehicleProblem(defaultDesign() as unknown as AppState).problem;
 const geoms = (p: VehicleProblem) => Object.fromEntries(Object.entries(p.designs).map(([r, x]) => [r, x!.geometry]));
@@ -31,10 +32,10 @@ describe('holding a drift (R12c)', () => {
       expect(Number(m![2])).toBeGreaterThan(5); // past a normal turn's sideslip
       expect(Number(m![2])).toBeLessThan(2 * angle);
     }
-  }, 300000);
+  }, slow(300000));
 
   it('only in the Drift style', () => {
     const r = runIt(problem(), turn('none'));
     expect(r.segments[0]!.technique ?? '').not.toMatch(/held a drift/);
-  }, 300000);
+  }, slow(300000));
 });

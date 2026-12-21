@@ -6,6 +6,7 @@ import { defaultDesign, type AppState } from '../src/app/store';
 import { buildVehicleProblem } from '../src/app/optimizer';
 import { TEST_PRESETS, segmentSpec, planOption, driverSpeedOf, newSegment, type TestDesign } from '../src/app/tests';
 import { serializeProject, importProject } from '../src/app/project';
+import { slow } from './slow';
 
 const problem = () => buildVehicleProblem(defaultDesign() as unknown as AppState).problem;
 const geoms = (p: VehicleProblem) => Object.fromEntries(Object.entries(p.designs).map(([r, x]) => [r, x!.geometry]));
@@ -37,7 +38,7 @@ describe('the driving styles\' values', () => {
     expect(runIt(p, t).segments[0]!.technique).toMatch(/line-lock burnout before the launch \(1\.5 s/);
     expect(runIt(p, { ...t, styleValues: { ...DEFAULT_STYLE_VALUES, lineLock: 0.8 } }).segments[0]!.technique).toMatch(/line-lock burnout before the launch \(0\.8 s/);
     expect(runIt(p, { ...t, styleValues: { ...DEFAULT_STYLE_VALUES, lineLock: 0 } }).segments[0]!.technique ?? '').not.toMatch(/line-lock/);
-  }, 240000);
+  }, slow(240000));
 
   it('the handbrake is pulled as long as set', () => {
     const p = problem();
@@ -55,5 +56,5 @@ describe('the driving styles\' values', () => {
     const long = secs(runIt(p, { ...t, styleValues: { ...DEFAULT_STYLE_VALUES, handbrake: 1.2 } }));
     expect(short).toBeCloseTo(0.5, 1);
     expect(long).toBeGreaterThan(short + 0.4);
-  }, 240000);
+  }, slow(240000));
 });

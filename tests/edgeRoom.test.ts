@@ -11,6 +11,7 @@ import { type AppState } from '../src/app/store';
 import { buildVehicleProblem } from '../src/app/optimizer';
 import { importProject } from '../src/app/project';
 import { segmentSpec, planOption, driverSpeedOf, TEST_PRESETS, type TestDesign } from '../src/app/tests';
+import { slow } from './slow';
 
 const user = importProject(JSON.parse(readFileSync(new URL('./fixtures/hairpinSpin.susp.json', import.meta.url), 'utf8'))).design as unknown as AppState;
 const { problem: p } = buildVehicleProblem(user);
@@ -33,5 +34,5 @@ describe('running wide judged by the room to the track (O8)', () => {
     const line = once(false), edges = once(true);
     expect(edges.ended).toBeUndefined();
     if (!line.ended) expect(edges.time!).toBeLessThan(line.time!);
-  }, 240000);
+  }, slow(240000));
 });

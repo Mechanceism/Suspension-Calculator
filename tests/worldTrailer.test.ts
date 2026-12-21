@@ -7,6 +7,7 @@ import { surfaceMap, roadZ } from '../src/core/tests/surface';
 import * as THREE from 'three';
 import { bodyQuaternion, trailerPlacement, trailerParts } from '../src/app/viewport/worldPose';
 import { SAMPLE_LAYOUTS, SAMPLE_SPRING } from '../src/examples/sampleLayouts';
+import { slow } from './slow';
 
 // Round 11, M3f: the trailer as a second body of the world model (world.ts), towed by the trailer-sway tests' car.
 const geom = SAMPLE_LAYOUTS.find((l) => l.id === 'C')!.geometry;
@@ -80,14 +81,14 @@ describe('the trailer on the world model (round 11, M3f)', () => {
     const light = rideWorld(base({ trailer: trailer(0.02) }), assembleVehicle(base({ trailer: trailer(0.02) }), { FL: geom })!, sBend(22), { handling: true });
     expect(light.metrics.maxSway!).toBeGreaterThan(b.world.metrics.maxSway!);
     expect(light.findings.flat().some((f) => f.check === 'trailerSway')).toBe(true);
-  }, 240000);
+  }, slow(240000));
 
   it('a light tongue at speed jackknifes', () => {
     const p = base({ trailer: trailer(-0.05) });
     const bad = rideWorld(p, assembleVehicle(p, { FL: geom })!, sBend(25), { handling: true });
     expect(bad.findings.flat().some((f) => f.check === 'trailerSway')).toBe(true);
     expect(bad.frames.some((f) => Math.abs(f.handling!.trailer!.articulation) > 30)).toBe(true);
-  }, 240000);
+  }, slow(240000));
 
   it('in a long slow turn the trailer sits at the kinematic articulation', () => {
     const R = 40, k = 1 / R;
@@ -97,7 +98,7 @@ describe('the trailer on the world model (round 11, M3f)', () => {
     const want = (-Math.asin((L * k) / Math.hypot(1, c * k)) - Math.atan(c * k)) * 180 / Math.PI;
     const got = r.frames.at(-1)!.handling!.trailer!.articulation;
     expect(Math.abs(got - want) / Math.abs(want)).toBeLessThan(0.1);
-  }, 240000);
+  }, slow(240000));
 
   it('braking: without trailer brakes the trailer pushes the car; with them taking its share it doesn\'t', () => {
     const push = (brakeShare: number) => {
@@ -119,7 +120,7 @@ describe('the trailer on the world model (round 11, M3f)', () => {
     expect(none.push).toBeGreaterThan(450);
     expect(none.push).toBeLessThan(750);
     expect(Math.abs(all.push)).toBeLessThan(100);
-  }, 120000);
+  }, slow(120000));
   it('drawn in 3D: every frame carries it, the drawn wheels stand on the road, the ball stays on the car', () => {
     const p = base({ trailer: trailer(0.12) });
     const segs = [seg('straight', 0, 15, 8), seg('left', 30, 20, 8)];
@@ -155,5 +156,5 @@ describe('the trailer on the world model (round 11, M3f)', () => {
     const last = r.frames.at(-1)!;
     const art = trailerPlacement(last, last, 0)!;
     expect(art.turn.angleTo(art.car)).toBeGreaterThan(0.05);
-  }, 240000);
+  }, slow(240000));
 });

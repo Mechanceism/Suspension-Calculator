@@ -15,6 +15,7 @@ import { buildVehicleProblem } from '../src/app/optimizer';
 import { segmentSpec, planOption, driverSpeedOf, type TestDesign } from '../src/app/tests';
 import { importProject } from '../src/app/project';
 import { saveResult, readResults } from '../src/app/savedResults';
+import { slow } from './slow';
 
 const car: PlanCar = {
   muFront: 1, muRear: 1, frontShare: 0.5, cgHeight: 500, wheelbase: 2500, track: 1500, brakeBias: 0.65, driveSplit: 0,
@@ -75,5 +76,5 @@ describe('the driver eases off over a stretch of a segment, not all of it (N8)',
     const back = readResults(JSON.parse(JSON.stringify({ x: saveResult('x', r) })));
     expect(back.x!.segments[3]!.pushFrom).toBeCloseTo(hp.pushFrom!, 9);
     expect(back.x!.segments[2]!.pushFrom).toBeUndefined();
-  }, 300000);
+  }, slow(300000));
 });

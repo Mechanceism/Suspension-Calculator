@@ -12,12 +12,12 @@
 export const deviceThreads = () => Math.max(1, (typeof navigator !== 'undefined' && navigator.hardwareConcurrency) || 2);
 
 /**
- * Round 14, P1: the Device menu's *Auto*: half the threads (about the physical cores), at least 8, at most the
- * threads less one (one left for the page). Measured on a 12-core / 24-thread CPU (GOALS round 14): each run slows
- * as more run at once (10.8 s alone, 19.8 s with 8, 26.7 s with 12, 50.7 s with 23), the runs per minute peak at
- * about 12 workers and fall past 16 — they share the memory, not only the cores.
+ * Round 14, P1: the Device menu's *Auto*: half the threads (about the physical cores). Measured on a 12-core / 24-thread
+ * CPU (GOALS round 14): each run slows as more run at once (10.8 s alone, 19.8 s with 8, 26.7 s with 12, 50.7 s with
+ * 23), the runs per minute peak at about 12 workers and fall past 16 — they share the memory, not only the cores.
+ * Round 19: no longer at least 8 (the workers only set the speed now; a 2-core / 4-thread laptop gets 2, its cores).
  */
-export const autoWorkers = (threads = deviceThreads()) => Math.max(1, Math.min(threads - 1, Math.max(8, Math.round(threads / 2))));
+export const autoWorkers = (threads = deviceThreads()) => Math.max(1, Math.round(threads / 2));
 
 /**
  * Round 14 (the user: a RAM cap in the Device menu, by default half the computer's): the memory the browser reports

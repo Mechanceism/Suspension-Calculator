@@ -12,6 +12,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { useApp } from '../src/app/store';
 import { RideHeightPanel } from '../src/app/panels/RideHeightPanel';
+import { slow } from './slow';
 
 const MPH = 0.44704;
 const geomsOf = (p: VehicleProblem) => Object.fromEntries(Object.entries(p.designs).map(([r, d]) => [r, d!.geometry]));
@@ -50,7 +51,7 @@ describe('the frame bottom', () => {
       const rest = solveCase(r, assembleVehicle(r, geomsOf(r))!, { name: 'rest', kind: 'lateral', g: 0, lateralG: 0, brakingG: 0, accelG: 0 })!;
       expect(rest.result.corners.FL.travel).toBeCloseTo(20, 0);
     }
-  }, 60000);
+  }, slow(60000));
 
   it('older files: a set ride height (then the chassis reference\'s) is converted, so the car sits where it did', () => {
     const d = withRide(defaultDesign(), { on: true, front: fld(90), rear: fld(95) });
@@ -72,7 +73,7 @@ describe('the frame bottom', () => {
     // Not set: nothing to convert.
     const off = importProject({ ...JSON.parse(JSON.stringify(serializeProject(defaultDesign(), 'R'))), formatVersion: 54 });
     expect(off.design.rideHeight.front.value).toBe(100);
-  }, 60000);
+  }, slow(60000));
 });
 
 describe('frame clearance', () => {
@@ -106,7 +107,7 @@ describe('frame clearance', () => {
     const at = (clearance: number) => classifyState({ ...facts, result: r, frame: { clearance, where: 'between the axles (left)' } }, defaultChecks()).filter((f) => f.check === 'frameGround');
     expect(at(5)).toEqual([]);
     expect(at(-12)).toEqual([{ check: 'frameGround', severity: 'fail', text: 'The frame hits the ground between the axles (left) (12 mm into it)', corners: undefined }]);
-  }, 60000);
+  }, slow(60000));
 });
 
 describe('in the tests', () => {
@@ -126,7 +127,7 @@ describe('in the tests', () => {
     expect(f.length).toBeGreaterThan(0);
     expect(f[0]!.text).toMatch(/^The frame hits the ground (at|behind) the front axle/);
     expect(frameFindings(d, test([brake]), false)).toEqual([]);
-  }, 120000);
+  }, slow(120000));
 
   it('over time: a sharp crest high-centres a low frame between the axles; a gentle one doesn\'t', () => {
     // The default car with its frame 60 mm under the lower arm pivots: ≈ 83 mm of frame clearance. A sharp
@@ -143,7 +144,7 @@ describe('in the tests', () => {
     expect(sharp[0]!.text).toMatch(/between the axles|ahead of the rear axle|behind the front axle/);
     expect(sharp[0]!.t).toBeGreaterThan(0);
     expect(frameFindings(d, crest(6), true)).toEqual([]);
-  }, 240000);
+  }, slow(240000));
 });
 
 describe('the Static ride height panel', () => {
@@ -154,5 +155,5 @@ describe('the Static ride height panel', () => {
     expect(h).toContain('Frame bottom: the lower arm pivots');
     const design = designRideHeight(buildVehicleProblem(useApp.getState()).problem);
     expect(h).toContain(`Design position: ${design.front.toFixed(1)}`);
-  }, 60000);
+  }, slow(60000));
 });

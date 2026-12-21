@@ -5,6 +5,7 @@ import { rideWorld } from '../src/core/tests/rideWorld';
 import { runTest } from '../src/core/tests/run';
 import { roadAngles, poseMatrix, bodyQuaternion } from '../src/app/viewport/worldPose';
 import { SAMPLE_LAYOUTS, SAMPLE_SPRING } from '../src/examples/sampleLayouts';
+import { slow } from './slow';
 
 const geom = SAMPLE_LAYOUTS.find((l) => l.id === 'C')!.geometry;
 const profile = { radius: 260, width: 205, shoulderRadius: 25, rimRadius: 165 };
@@ -33,7 +34,7 @@ describe('the swap to the world model (round 11, M3e3)', () => {
     const trailer: TrailerSpec = { mass: 300, tongueShare: 0.1, hitchHeight: 450, hitchBehindRear: 900, hitchToAxle: 3000, cgHeight: 600, brakeShare: 0 };
     const towed = runTest(base({ trailer }), { FL: geom }, segs, { onFail: 'report', ride: true });
     expect(towed.ride?.frames.every((f) => !!f.world)).toBe(true);
-  }, 120000);
+  }, slow(120000));
 
   it('playback places the body where the world model has it (a graded, banked turn)', () => {
     const p = base();
@@ -63,7 +64,7 @@ describe('the swap to the world model (round 11, M3e3)', () => {
     expect(a.bank).toBeCloseTo(0.12, 2);
     // The heading counts on through the turn (40 m of a 30 m radius: 1.33 rad), not wrapped.
     expect(last.heading).toBeGreaterThan(1.2);
-  }, 120000);
+  }, slow(120000));
 
   it('holds a segment\'s bumps under single wheels', () => {
     const p = base();
@@ -86,7 +87,7 @@ describe('the swap to the world model (round 11, M3e3)', () => {
     // kickback, its tire damper taking the 40 mm step within a 2 ms step; the world tire is damped by its own closing speed.)
     const cs = (r: typeof world) => r.findings.map((f) => f.map((x) => x.check).sort());
     expect(cs(world)).toEqual([[], ['wheelLift']]);
-  }, 120000);
+  }, slow(120000));
 
   it('held exactly, eases across steps in the set speeds (the old model jumped) and ends a stop once the car has stopped', () => {
     const p = base();
@@ -111,5 +112,5 @@ describe('the swap to the world model (round 11, M3e3)', () => {
     expect(last.segment).toBe(3);
     expect(last.s).toBeGreaterThan(24);
     expect(r.times?.[3]).toBeLessThan(8);
-  }, 120000);
+  }, slow(120000));
 });

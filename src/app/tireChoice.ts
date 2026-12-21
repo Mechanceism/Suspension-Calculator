@@ -194,10 +194,22 @@ export async function rankTires(tests: TestDesign[], texts: string[]): Promise<v
   // test's against one reference time (the same for every candidate, so the ranking is fair).
   const tg = goalOf(useApp.getState().vehicleOptimizer.goals, 'testTime');
   const timeWeight = tg?.on ? Math.max(0, tg.weight.value) : 1; // lap tests: always on time unless set to 0 (F9)
+  // Round 19: each candidate's runs kept, and the scores worked out after, in the list's order (the tire now first): each
+  // test's reference time is the first candidate's in the list with one — before, the first to finish, so the ranking
+  // could change with the workers and the timing.
   const refs = new Map<string, number>();
   const scoreOf = (t: TestDesign, run: TestRun) => {
     if (timeWeight > 0 && run.time && !refs.has(t.id)) refs.set(t.id, run.time);
     return testScore(run, 'improve', timeWeight > 0 ? { weight: timeWeight, ref: refs.get(t.id) } : undefined);
+  };
+  const driven = new Map<TireRank, TestRun[]>();
+  const scoreAll = () => {
+    for (const { r } of todo) {
+      const rs = driven.get(r);
+      if (!rs) continue;
+      r.score = tests.reduce((a, t, i) => a + w(t) * scoreOf(t, rs[i]!), 0) / tw;
+      r.passed = rs.every((x) => x.passed);
+    }
   };
   try {
     // Re-optimizing uses every core per candidate: one candidate at a time then; else several at once.
@@ -221,9 +233,7 @@ export async function rankTires(tests: TestDesign[], texts: string[]): Promise<v
           try { return await Promise.race([job.done, cancelled]); } finally { cancels.delete(stop); }
         }, () => stopped);
         if (runs.some((x) => !x)) return;
-        const rs = runs as TestRun[];
-        r.score = tests.reduce((a, t, i) => a + w(t) * scoreOf(t, rs[i]!), 0) / tw;
-        r.passed = rs.every((x) => x.passed);
+        driven.set(r, runs as TestRun[]);
       } catch (e) {
         r.error = e instanceof Error ? e.message : String(e);
       } finally {
@@ -232,6 +242,7 @@ export async function rankTires(tests: TestDesign[], texts: string[]): Promise<v
       }
     }, () => stopped);
   } finally {
+    scoreAll();
     const ranked = todo.map((t) => t.r).sort((a, b) => Number(!!b.passed) - Number(!!a.passed) || (a.score ?? Infinity) - (b.score ?? Infinity));
     useTireChoice.setState({ running: false, cancel: null, results: [...ranked, ...results] });
   }

@@ -3,6 +3,7 @@ import { rideRun, type SegmentSpec } from '../src/core';
 import { carProfileDesign } from '../src/app/carProfiles';
 import type { AppState } from '../src/app/store';
 import { buildVehicleProblem } from '../src/app/optimizer';
+import { slow } from './slow';
 
 // Round 6 follow-up (the riding mower on the Drop test, Grip only, played without a run of it): driven to a plan
 // made for 60 mph, the mower (9 km/h) ran out of the segment's step cap — a few times its planned time — 18 m short
@@ -29,7 +30,7 @@ describe('a driven segment lasts until the car covers it', () => {
     expect(along(last, segs)).toBeGreaterThan(89);
     // ~90 m at ≤ 9 km/h: over 35 s (the old cap allowed 23 s for the first segment).
     expect(last.t).toBeGreaterThan(35);
-  }, 120000);
+  }, slow(120000));
   it('a car that cannot move (no driven wheels, from standstill) is stuck: the run ends there, did not finish', () => {
     const p = mower();
     for (const id of ['FL', 'FR', 'RL', 'RR'] as const) p.settings[id] = { ...p.settings[id], drive: 'none' };
@@ -38,5 +39,5 @@ describe('a driven segment lasts until the car covers it', () => {
     expect(r.ended?.why).toBe('stuck');
     expect(r.findings[0]!.some((f) => f.severity === 'fail' && /Stuck/.test(f.text))).toBe(true);
     expect(r.ended!.t).toBeLessThan(10);
-  }, 120000);
+  }, slow(120000));
 });

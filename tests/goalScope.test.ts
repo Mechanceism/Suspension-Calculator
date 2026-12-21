@@ -14,6 +14,7 @@ import {
 import { defaultDesign, defaultOptimizerSetup, pickDesign, rootOf, type AppState } from '../src/app/store';
 import { serializeProject, importProject, FORMAT_VERSION } from '../src/app/project';
 import { buildProblem, buildVehicleProblem } from '../src/app/optimizer';
+import { slow } from './slow';
 
 const profile = { radius: 260, width: 205, shoulderRadius: 25, rimRadius: 165 };
 const gas: TireForceModel = { kind: 'gas', volumeChange: true, volumeFactor: 1, conditions: { setPressure: 83, setAltitude: 0, setTemperature: 20, operatingAltitude: 0, operatingTemperature: 20 } };
@@ -100,7 +101,7 @@ describe('Corner goals kept by the whole-car optimizer (R3)', () => {
     expect(rep.after!).toBeLessThan(start - 0.1);
     expect(r.variables[0]!.atLimit).toBe(true);
     expect(camberGain(r.geometries.FL!)).toBeCloseTo(rep.after!, 6);
-  }, 180_000);
+  }, slow(180_000));
 });
 
 describe('the one goal list (R3)', () => {

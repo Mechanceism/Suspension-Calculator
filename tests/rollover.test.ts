@@ -5,6 +5,7 @@ import { vehicleInputOf } from '../src/core/optimize/vehicle';
 import { defaultDesign, type AppState } from '../src/app/store';
 import { carProfileDesign } from '../src/app/carProfiles';
 import { buildVehicleProblem } from '../src/app/optimizer';
+import { slow } from './slow';
 
 // Round 5 (item 8): how close a car is to tipping.
 const statsOf = (d: unknown) => {
@@ -45,7 +46,7 @@ describe('rollover stats', () => {
     expect(mower.ssf).toBeLessThan(car.ssf);
     expect(mower.tippingAngle).toBeLessThan(car.tippingAngle);
     expect(mower.tripSpeed).toBeLessThan(car.tripSpeed);
-  }, 180000);
+  }, slow(180000));
 });
 
 describe('rolling over, over time', () => {
@@ -79,5 +80,5 @@ describe('rolling over, over time', () => {
     // 0.34 g on a car that tips at ≈ 0.65 g: well clear, but it leaned toward the outside.
     expect(slow.metrics.rollMargin!.margin).toBeGreaterThan(0.5);
     expect(slow.metrics.rollMargin!.margin).toBeLessThan(1);
-  }, 120000);
+  }, slow(120000));
 });

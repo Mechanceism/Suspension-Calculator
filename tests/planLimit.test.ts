@@ -6,6 +6,7 @@ import { carProfileDesign } from '../src/app/carProfiles';
 import { buildVehicleProblem } from '../src/app/optimizer';
 import type { SegmentSpec } from '../src/core/tests/segments';
 import { lateralMu, type PlanCar } from '../src/core/tests/plan';
+import { slow } from './slow';
 
 // Round 4 (F4): the planner reads the car's grip at the push it plans to, so a turn planned at 95 % is driven at
 // 95 % of the harder-working axle's grip (it was read at 60 % of the static grip, where geometry hardly shows).
@@ -20,7 +21,7 @@ describe('speeds as maximums: the grip is read at the planned push', () => {
       const inTurn = run.states.filter((s) => s.state.segment === 1 && Math.abs(s.state.ax) < 0.02);
       expect(inTurn.length).toBeGreaterThan(0);
       for (const s of inTurn) expect(s.grip!.maxUtilization).toBeCloseTo(0.95, 1);
-    }, 120000);
+    }, slow(120000));
   }
 
   it('the side grip by turn radius: between the measured turns by curvature, the nearest beyond them', () => {

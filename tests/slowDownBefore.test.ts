@@ -10,6 +10,7 @@ import type { AppState } from '../src/app/store';
 import { buildVehicleProblem } from '../src/app/optimizer';
 import { segmentSpec, planOption, driverSpeedOf, SLOW_BACK_DEFAULT, type TestDesign } from '../src/app/tests';
 import { importProject, serializeProject, FORMAT_VERSION } from '../src/app/project';
+import { slow } from './slow';
 
 const file = () => JSON.parse(readFileSync(new URL('./fixtures/hairpinSpin.susp.json', import.meta.url), 'utf8'));
 const drive = (slowBack?: number) => {
@@ -31,7 +32,7 @@ describe('slowing down in the segments before one that slowing alone doesn’t c
     expect(r.segments[EXIT]!.findings.some((f) => f.check === 'offCourse')).toBe(true);
     // (N8: tried every way and down to its lowest push, it is reported failing there.)
     expect(r.segments[EXIT]!.findings.find((f) => f.check === 'gripTarget')!.text).toMatch(/slowing down more didn't help|even at \d+ % it still fails there/);
-  }, 300000);
+  }, slow(300000));
 
   it('by default (2 back): the hairpin is slowed a little, the exit goes back up, the test finishes', () => {
     expect(SLOW_BACK_DEFAULT).toBe(2);
@@ -50,7 +51,7 @@ describe('slowing down in the segments before one that slowing alone doesn’t c
     // N8: the hairpin is slowed down only over its end, going into the exit.
     expect(hp.pushFrom!).toBeGreaterThan(0);
     expect(hp.findings.find((f) => f.check === 'gripTarget')!.text).toMatch(/\(from 95 %\) over its last \d+ m \(from \d+ m in\) so the car goes into it in shape/);
-  }, 300000);
+  }, slow(300000));
 
   it('the setting is saved with the test (format 63); a test without it has the default', () => {
     const f = file();

@@ -4,6 +4,7 @@
  */
 import { describe, expect, it } from 'vitest';
 import { plannedLine, lineAt, solveBoxQP, bandedCholeskySolve, LINE_MARGIN, LINE_MARGIN_SHARE, type LineSegment } from '../src/core/tests/line';
+import { slow } from './slow';
 
 const seg = (path: 'straight' | 'left' | 'right', distance: number, radius = 0, trackWidth?: number): LineSegment =>
   ({ distance, path, radius, grade: 0, bank: 0, ...(trackWidth !== undefined ? { trackWidth } : {}) });
@@ -102,6 +103,6 @@ describe('the planned line', () => {
     const t0 = performance.now();
     const l = plannedLine(segs, car);
     expect(l.n.length).toBeLessThanOrEqual(2000);
-    expect(performance.now() - t0).toBeLessThan(2000);
+    expect(performance.now() - t0).toBeLessThan(slow(2000));
   });
 });

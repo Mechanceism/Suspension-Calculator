@@ -9,6 +9,7 @@ import { runTest } from '../src/core';
 import { defaultDesign, type AppState } from '../src/app/store';
 import { buildVehicleProblem } from '../src/app/optimizer';
 import { segmentSpec, planOption, driverSpeedOf, TEST_PRESETS, type TestDesign } from '../src/app/tests';
+import { slow } from './slow';
 
 const { problem: p } = buildVehicleProblem({ ...defaultDesign(), tests: [] } as unknown as AppState);
 const geoms = Object.fromEntries(Object.entries(p.designs).map(([k, x]) => [k, x!.geometry]));
@@ -30,5 +31,5 @@ describe('the ladder judges the driven time (O7)', () => {
       expect(s.gripTarget!).toBeLessThan(0.95);
       expect(s.severity).not.toBe('fail');
     }
-  }, 240000);
+  }, slow(240000));
 });

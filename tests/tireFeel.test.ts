@@ -7,6 +7,7 @@ import type { VehicleProblem } from '../src/core/optimize/vehicle';
 import { defaultDesign, type AppState } from '../src/app/store';
 import { buildVehicleProblem } from '../src/app/optimizer';
 import { TEST_PRESETS, segmentSpec, planOption, driverSpeedOf, newSegment, type TestDesign } from '../src/app/tests';
+import { slow } from './slow';
 
 const car: PlanCar = {
   muFront: 1, muRear: 1, frontShare: 0.5, cgHeight: 500, wheelbase: 2500, track: 1500, brakeBias: 0.65, driveSplit: 0,
@@ -50,5 +51,5 @@ describe('round 18, S12: the tires’ grip by feel', () => {
     const none = time(0), burn = time(3);
     expect(Number.isFinite(none)).toBe(true);
     expect(burn).toBeLessThanOrEqual(none + 0.02);
-  }, 300000);
+  }, slow(300000));
 });

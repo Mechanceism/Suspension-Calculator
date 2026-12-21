@@ -6,6 +6,7 @@ import { TEST_PRESETS, segmentSpec, transitionGrades, newSegment } from '../src/
 import { serializeProject, importProject, FORMAT_VERSION } from '../src/app/project';
 import { defaultDesign } from '../src/app/store';
 import { PROFILES } from '../src/core/tests/checks';
+import { slow } from './slow';
 
 // Round 5 (item 8): the car isn't glued to the road — over a crest it can leave it and land through its tires and
 // suspension; a transition segment rounds a change of grade.
@@ -92,13 +93,13 @@ describe('the car leaves the road over a crest', () => {
       const peak = Math.max(...r.frames.map((f) => Math.max(...Object.values(f.ride!.tireLoad))));
       expect(peak).toBeGreaterThan(3 * 735); // ≈ 735 N per tire at rest
     }
-  }, 120000);
+  }, slow(120000));
   it('a transition rounds it: at 10 m/s over a 40 m crest (R 200 m, 0.05 g light) the wheels stay down', () => {
     const abrupt = rideRun(base(), { FL: geom }, [seg({ v0: 10, v1: 10, grade: 0.1 }), seg({ distance: 40, v0: 10, v1: 10, grade: -0.1 })], { hz: 200 });
     const round = rideRun(base(), { FL: geom }, [seg({ v0: 10, v1: 10, grade: 0.1 }), seg({ distance: 40, v0: 10, v1: 10, grade: 0.1, gradeEnd: -0.1 }), seg({ distance: 40, v0: 10, v1: 10, grade: -0.1 })], { hz: 200 });
     expect(offTime(abrupt)).toBeGreaterThan(0.2);
     expect(offTime(round)).toBe(0);
-  }, 120000);
+  }, slow(120000));
 });
 
 describe('landing checks (round 5)', () => {
@@ -117,7 +118,7 @@ describe('landing checks (round 5)', () => {
     // With the limit at 8 g it's the Warning (past 3 g).
     const lenient = { ...PROFILES.default.checks, impact: { severity: 'fail', threshold: 8, threshold2: 3 } };
     expect(jump({}, lenient).some((f) => f.check === 'impact' && f.severity === 'warn')).toBe(true);
-  }, 60000);
+  }, slow(60000));
   it('a tire\'s pressure over its sidewall maximum, its load over its rating', () => {
     const d = base().designs.FL!;
     const rated = { ...d, model: { ...d.model, maxPressure: 60, ratedLoad: 1000 } as typeof d.model };
@@ -128,7 +129,7 @@ describe('landing checks (round 5)', () => {
     // the rear rolls off the crest after the front — and the front tires bottom on their rims: ≈ 4.6× the estimate).
     const own = jump().filter((f) => f.check === 'blowout' || f.check === 'tireOverload');
     expect(own.every((f) => /cold pressure|estimated rated load/.test(f.text))).toBe(true);
-  }, 60000);
+  }, slow(60000));
 });
 
 describe('tire sidewall ratings (format 51)', () => {
@@ -172,5 +173,5 @@ describe('the driver at a crest, by the pass rules (round 5)', () => {
     const fly = (checks: unknown) => rideRun(base(), { FL: geom }, [seg({ v0: 20, v1: 20, grade: 0.1 }), seg({ distance: 40, v0: 20, v1: 20, grade: -0.1 })].map((s) => ({ ...s, checks: checks as never })), { hz: 200 }).findings.flat();
     expect(fly(PROFILES.default.checks).some((f) => f.check === 'airborne' && f.severity === 'fail')).toBe(true);
     expect(fly(PROFILES.offroad.checks).some((f) => f.check === 'airborne')).toBe(false);
-  }, 60000);
+  }, slow(60000));
 });

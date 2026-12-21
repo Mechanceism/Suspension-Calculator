@@ -1,0 +1,6 @@
+{
+  "ms": 116,
+  "computer": "Ryzen 9 3900X desktop, 12 cores / 24 threads",
+  "measured": false,
+  "note": "Round 19: estimated (from a 2-core / 4-thread i7-6500U laptop: 290 ms, where the Rally test needs at least 1.8x its limit). Run `npm run speed` on the desktop, put its time here and set measured to true."
+}

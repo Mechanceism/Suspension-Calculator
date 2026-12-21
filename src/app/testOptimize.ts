@@ -22,7 +22,7 @@ import { HELD_KINDS, HELD_META, designJacobian, heldCandidates, designCharacteri
 import { learnBatch, learningFor, learningContext, samplingOf, type HeldLearning, type HeldTry } from '../core/optimize/heldLearning';
 import { BOUND_META, type VehicleProblem, type ActiveBound } from '../core/optimize/vehicle';
 import { CORNER_IDS, type CornerId } from '../core/vehicle/vehicle';
-import { loopInUse, type LoopSettings, type RateSettings, type SearchMoves } from './store';
+import { loopInUse, DEFAULT_SEARCH_BATCH, DEFAULT_RATE_BATCH, type LoopSettings, type RateSettings, type SearchMoves } from './store';
 import { useApp, vehicleOptimizedPatch, mergedCorners, rootOf, pickDesign, CORNER_NAMES, type Field, type RateUpdate, type AppState, type DamperKey, type DesignState, isVehScalar, type VehUpdateKey } from './store';
 import { useSnapshots, activeSnapshot } from './snapshots';
 import { isOneAxle } from '../core/suspension/doubleWishbone';
@@ -63,6 +63,9 @@ export const WIDEN_CHOICES = [1, 2, 3, 4, 5, 10, 0];
 export const MIN_STEP_CHOICES = [0.5, 0.25, 0.125, 0.0625];
 /** Round 10, L4i: the driving search's tries per round (0 = off). */
 export const DRIVE_TRIES_CHOICES = [0, 8, 16, 32, 64];
+/** Round 19: the search plan's choices (test runs a driving search batch; rate sets the tuning suggests together). */
+export const SEARCH_BATCH_CHOICES = [4, 6, 8, 12, 16, 24, 32, 48];
+export const RATE_BATCH_CHOICES = [1, 2, 4, 6, 8, 12, 16, 24];
 
 export type { RateSettings } from './store';
 // Bars on by default (round 5): an axle's bar is tuned only when it has one (no bar, nothing added).
@@ -118,6 +121,9 @@ interface LoopState {
   driveTries: number;
   /** Round 14, P12: what the driving search moves. */
   searchMoves: SearchMoves;
+  /** Round 19: the search plan (see LoopSettings): the driving search's test runs a batch, the tuning's rate sets together. */
+  searchBatch: number;
+  rateBatch: number;
   /** Widening in use this round. */
   widen: number;
   round: number;
@@ -165,15 +171,19 @@ export const SEARCH_MOVES_CHOICES: SearchMoves[] = ['both', 'points', 'assemblie
 const loadSearchMoves = (): SearchMoves => {
   try { const t = localStorage.getItem('susp.searchMoves') as SearchMoves | null; return t && SEARCH_MOVES_CHOICES.includes(t) ? t : 'both'; } catch { return 'both'; }
 };
+const loadChoice = (key: string, choices: number[], fallback: number): number => {
+  try { const t = localStorage.getItem(key); const v = Number(t); return t !== null && choices.includes(v) ? v : fallback; } catch { return fallback; }
+};
 export const useLoop = create<LoopState>(() => ({
-  running: false, mode: null, scope: 'test', scopePick: null, maxWiden: loadWiden(), minStep: loadMinStep(), driveTries: loadDriveTries(), searchMoves: loadSearchMoves(), widen: 1, round: 0, log: [], outcome: null, explanation: [], exploration: null, cancel: null,
+  running: false, mode: null, scope: 'test', scopePick: null, maxWiden: loadWiden(), minStep: loadMinStep(), driveTries: loadDriveTries(), searchMoves: loadSearchMoves(),
+  searchBatch: loadChoice('susp.searchBatch', SEARCH_BATCH_CHOICES, DEFAULT_SEARCH_BATCH), rateBatch: loadChoice('susp.rateBatch', RATE_BATCH_CHOICES, DEFAULT_RATE_BATCH), widen: 1, round: 0, log: [], outcome: null, explanation: [], exploration: null, cancel: null,
   rates: loadRates(), rateProgress: null, trace: [], moves: [], startedAt: 0, roundProgress: null, limitAsk: null, limitAskLater: false,
   sizeBrakes: (() => { try { return localStorage.getItem('susp.sizeBrakes') === '1'; } catch { return false; } })(), askDisc: [],
 }));
 
 /** The loop's settings in use. */
-export const loopSettingsOf = (l: Pick<LoopState, 'maxWiden' | 'minStep' | 'driveTries' | 'rates' | 'sizeBrakes' | 'searchMoves'>): LoopSettings =>
-  ({ maxWiden: l.maxWiden, minStep: l.minStep, driveTries: l.driveTries, rates: { ...l.rates }, sizeBrakes: l.sizeBrakes, searchMoves: l.searchMoves });
+export const loopSettingsOf = (l: Pick<LoopState, 'maxWiden' | 'minStep' | 'driveTries' | 'rates' | 'sizeBrakes' | 'searchMoves' | 'searchBatch' | 'rateBatch'>): LoopSettings =>
+  ({ maxWiden: l.maxWiden, minStep: l.minStep, driveTries: l.driveTries, rates: { ...l.rates }, sizeBrakes: l.sizeBrakes, searchMoves: l.searchMoves, searchBatch: l.searchBatch, rateBatch: l.rateBatch });
 loopInUse.get = () => loopSettingsOf(useLoop.getState());
 /**
  * Round 12, N6: a project's own loop settings put in use (a file opened, undo / redo); one off the menu's choices
@@ -186,6 +196,9 @@ export function applyLoopSettings(s: LoopSettings) {
     maxWiden: pick(s.maxWiden, WIDEN_CHOICES, l.maxWiden), minStep: pick(s.minStep, MIN_STEP_CHOICES, l.minStep), driveTries: pick(s.driveTries, DRIVE_TRIES_CHOICES, l.driveTries),
     rates: { ...l.rates, ...s.rates }, sizeBrakes: s.sizeBrakes,
     searchMoves: SEARCH_MOVES_CHOICES.includes(s.searchMoves) ? s.searchMoves : l.searchMoves,
+    // (Round 19: any whole number the file gives — it decides the result, so it's kept even when off the menu.)
+    searchBatch: Number.isInteger(s.searchBatch) && s.searchBatch >= 2 ? s.searchBatch : DEFAULT_SEARCH_BATCH,
+    rateBatch: Number.isInteger(s.rateBatch) && s.rateBatch >= 1 ? s.rateBatch : DEFAULT_RATE_BATCH,
   };
   if (JSON.stringify(loopSettingsOf(next)) !== JSON.stringify(loopSettingsOf(l))) useLoop.setState(next);
 }
@@ -244,6 +257,9 @@ export function setMaxWiden(v: number) { changeLoop({ maxWiden: v }, 'susp.maxWi
 export function setMinStep(v: number) { changeLoop({ minStep: v }, 'susp.minStep', String(v)); }
 export function setDriveTries(v: number) { changeLoop({ driveTries: v }, 'susp.driveTries', String(v)); }
 export function setSearchMoves(v: SearchMoves) { changeLoop({ searchMoves: v }, 'susp.searchMoves', v); }
+/** Round 19: the search plan (in the Device menu; saved with the project). */
+export function setSearchBatch(v: number) { changeLoop({ searchBatch: v }, 'susp.searchBatch', String(v)); }
+export function setRateBatch(v: number) { changeLoop({ rateBatch: v }, 'susp.rateBatch', String(v)); }
 /** Round 18, S4: the driving search's learning, saved with the project (not an undo step: see history.ts). */
 function setHeldLearning(l: HeldLearning | undefined) {
   useApp.getState().updateVehicleOptimizer((o) => {
@@ -253,8 +269,12 @@ function setHeldLearning(l: HeldLearning | undefined) {
 }
 /** Round 18, S4: forget what the driving search learned about the characteristics (the next run starts anew). */
 export function resetHeldLearning() { setHeldLearning(undefined); }
-/** The driving search's designs driven at once: the pool's workers shared by the tests (at least 2: a mirrored pair). */
-export const searchBatch = (tests: number) => Math.max(2, Math.floor(POOL_SIZE / Math.max(1, tests)));
+/**
+ * The driving search's designs a batch: the search plan's test runs shared by the tests (at least 2: a mirrored pair).
+ * Round 19: from the project's search plan, not the workers (they were: a 4-thread laptop then searched differently from a
+ * 24-thread desktop — batches of 3 have no far moves and no trend tries). The workers drive a batch in as many passes as it takes.
+ */
+export const searchBatch = (tests: number, runs = useLoop.getState().searchBatch) => Math.max(2, Math.floor(runs / Math.max(1, tests)));
 /** A step's share as written: full, ½, ¼, ⅛, 1/16. */
 export const stepLabel = (f: number) => (f === 1 ? 'full' : f === 0.5 ? '½' : f === 0.25 ? '¼' : f === 0.125 ? '⅛' : `1/${Math.round(1 / f)}`);
 /** The steps a round drives: the full move, then halving down to the smallest (at least the full and ½). */
@@ -432,7 +452,7 @@ export async function tuneSpringsDampers(scope: Scope, active: TestDesign | null
   let stopped = false;
   if (!inLoop) useLoop.setState({ running: true, mode: 'rates', scope, log: [scopeLine(scope, tests)], outcome: null, explanation: [], exploration: null, rateProgress: null });
   log(`Springs & dampers: tuning ${vars.length} rate(s) on ${tests.length} test(s) over time, ${settings.budget} tries…`);
-  const job = runRatesJob(problem, rateTests, vars, settings.budget, mode, (info) => { last = info; useLoop.setState({ rateProgress: info }); });
+  const job = runRatesJob(problem, rateTests, vars, settings.budget, mode, useLoop.getState().rateBatch, (info) => { last = info; useLoop.setState({ rateProgress: info }); });
   const stop = () => { stopped = true; job.stop(); };
   if (inLoop) inLoop.setCancel(stop); else useLoop.setState({ cancel: stop });
   try {

@@ -4,6 +4,7 @@ import { defaultDesign, toGeometry, activePointKeys, layoutOf } from '../src/app
 import { STATE_KEY } from '../src/app/anchors';
 import { withVariables, type Variable } from '../src/core/optimize/corner';
 import { HELD_KINDS, designCharacteristics, designJacobian, heldMove, heldCandidates, responseSlopes, type HeldKind } from '../src/core/optimize/characteristicMoves';
+import { slow } from './slow';
 
 const d = defaultDesign();
 const g = toGeometry(d.geom);
@@ -24,7 +25,7 @@ describe('held moves', () => {
     expect(jac.kinds.length).toBeGreaterThanOrEqual(8);
     expect(jac.J[0]!.length).toBe(vars.length);
     // (One travel sweep per coordinate: well under a second for ~33 coordinates.)
-    expect(ms).toBeLessThan(3000);
+    expect(ms).toBeLessThan(slow(3000));
   });
 
   for (const [kind, delta] of [['caster', 1], ['rollCenter', 15], ['camberGain', 0.3], ['toeGain', 0.1]] as [HeldKind, number][]) {

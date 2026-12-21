@@ -5,6 +5,7 @@ import {
   assembleVehicle, vehicleInputOf, solveVehicle, liftedUnexpectedly, DoubleWishbone, lowerArmAngle, type ChassisPose,
 } from '../src/core';
 import { PRESET_LAYOUTS } from '../src/examples/sampleLayouts';
+import { slow } from './slow';
 
 const G = 9.80665;
 const carOf = (id: string) => {
@@ -49,7 +50,7 @@ describe('hard braking stays on the physical balance', () => {
       expect(liftedUnexpectedly(vehicleInputOf(problem, asm, { lateralG: 0, brakingG: lg < 0 ? -lg : 0, accelG: lg > 0 ? lg : 0 }), r)).toBe(false);
       guess = r.pose;
     }
-  }, 60_000);
+  }, slow(60_000));
 
   it('flags an axle off the ground that a rigid car would keep loaded', () => {
     const { problem, asm } = carOf('road');

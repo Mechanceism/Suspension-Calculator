@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { TestRun } from '../src/core/tests/run';
 import type { VehicleProblem } from '../src/core/optimize/vehicle';
 import { nextTrend, trendTries, lineVertex } from '../src/core/optimize/driveSearch';
+import { slow } from './slow';
 
 // Round 14, P11: the trend of the accepted changes. Here the points' optimizer moves one coordinate 1 mm in round 1
 // (the lap 0.2 % faster per mm along it, up to 10 mm, then slower again); any other coordinate moved costs time.
@@ -95,5 +96,5 @@ describe('round 14, P11: trend moves', () => {
     // The round's step gave 1 mm (−0.02 s); the trend went on to near the best, 10 mm (9.80 s).
     expect(useRun.getState().results[active.id]!.result.time).toBeLessThan(9.85);
     vi.restoreAllMocks();
-  }, 120000);
+  }, slow(120000));
 });

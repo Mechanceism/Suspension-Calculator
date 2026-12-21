@@ -7,6 +7,7 @@ import { SAMPLE_LAYOUTS, SAMPLE_SPRING } from '../src/examples/sampleLayouts';
 import { poseAt } from '../src/app/viewport/CourseView';
 import { poseMatrix, bodyQuaternion, roadAngles } from '../src/app/viewport/worldPose';
 import { usePlayback, shownHeave } from '../src/app/panels/Playback';
+import { slow } from './slow';
 
 // Round 6 follow-up (Drop test, played back): the car was placed on the road between frames but posed by the frame
 // before — off the drop the road falls ~1 m between frames under it, so it sank into the ground and snapped back up
@@ -136,5 +137,5 @@ describe('a flight drawn as the world model has it (round 11)', () => {
     // Up to ~27 m/s (20 along, falling 6 m): under 55 mm in 2 ms, smoothly (it went up and down by hundreds of mm between frames).
     expect(step).toBeLessThan(60);
     usePlayback.setState({ frames: [], motion: 1 });
-  }, 60000);
+  }, slow(60000));
 });

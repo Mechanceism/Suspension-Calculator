@@ -5,6 +5,7 @@ import type { AppState } from '../src/app/store';
 import { carProfileDesign } from '../src/app/carProfiles';
 import { buildVehicleProblem } from '../src/app/optimizer';
 import { TEST_PRESETS, segmentSpec } from '../src/app/tests';
+import { slow } from './slow';
 
 // The kart on Balanced: its rear-only brakes lock in "Brake 50–30", it enters the first turn sliding and
 // ends up at full lock getting back to the line (user review 4). Since round 4 (F25) the run ends there, off
@@ -43,5 +44,5 @@ describe('driver messages say what the driver is doing', () => {
     expect(run.ended?.why).toBe('spun');
     expect(run.segments[idx('Brake 50–30')]!.findings.some((f) => f.check === 'lockup')).toBe(true);
     expect(run.segments[idx('Accelerate 30–45')]!.notReached).toBe(true);
-  }, 120000);
+  }, slow(120000));
 });

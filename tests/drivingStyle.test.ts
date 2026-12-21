@@ -7,6 +7,7 @@ import { defaultDesign, type AppState } from '../src/app/store';
 import { buildVehicleProblem } from '../src/app/optimizer';
 import { TEST_PRESETS, segmentSpec, planOption, driverSpeedOf, styleOf, newSegment, type TestDesign } from '../src/app/tests';
 import { serializeProject, importProject, FORMAT_VERSION } from '../src/app/project';
+import { slow } from './slow';
 
 // Round 5: driving and braking at once, by the driving style; brake-based traction control.
 const problem = (tc = false) => {
@@ -130,5 +131,5 @@ describe('the driving style in the ride', () => {
     expect(drift.segments.flatMap((s) => s.findings).some((f) => f.check === 'oversteer' && /Rear axle at 2\d\d% of its grip/.test(f.text))).toBe(true);
     expect(rally.segments.map((s) => s.technique).join(' ')).toMatch(/left-foot braking into the turns/);
     expect(none.segments.every((s) => !s.technique)).toBe(true);
-  }, 240000);
+  }, slow(240000));
 });

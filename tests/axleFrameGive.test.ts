@@ -9,6 +9,7 @@ import { CORNER_IDS } from '../src/core/vehicle/vehicle';
 import { carProfileDesign } from '../src/app/carProfiles';
 import { buildVehicleProblem } from '../src/app/optimizer';
 import type { AppState } from '../src/app/store';
+import { slow } from './slow';
 
 const flat: SurfaceSegment[] = [{ distance: 400, path: 'straight', radius: 0, grade: 0, bank: 0 }];
 const geoms = (p: VehicleProblem) => Object.fromEntries(Object.entries(p.designs).map(([r, x]) => [r, x!.geometry]));
@@ -44,6 +45,6 @@ describe('round 18, S14: a solid axle’s frame gives way as one', () => {
       expect(give.gave.RR.J).toBeGreaterThan(0);
       // Less of the landing comes back.
       expect(give.back).toBeLessThan(stiff.back);
-    }, 120000);
+    }, slow(120000));
   }
 });

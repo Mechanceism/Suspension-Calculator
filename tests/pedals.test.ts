@@ -6,6 +6,7 @@ import { type AppState, defaultDesign } from '../src/app/store';
 import { buildVehicleProblem } from '../src/app/optimizer';
 import { segmentSpec, planOption, driverSpeedOf, TEST_PRESETS, type TestDesign } from '../src/app/tests';
 import { importProject } from '../src/app/project';
+import { slow } from './slow';
 
 // Round 13, O10: the driver's feet. Before O10 the force on the pedals was taken at once every 5 ms step, and the lift
 // rules (running wide) flicked it between the throttle and the brake: 545 moves on the user's Autocross (complex)
@@ -38,7 +39,7 @@ describe('O10: pedals like a person’s', () => {
     expect(after.ended).toBeFalsy();
     // (A person's feet cost a little time: 38.8 s against 37.7 s.)
     expect(after.time!).toBeLessThan(before.time! + 2);
-  }, 600000);
+  }, slow(600000));
 
   it('the default car on Autocross (complex), planned once: no more flicking between the pedals', () => {
     const before = drive({ ...defaultDesign(), tests: [] } as unknown as AppState, 'Autocross (complex)', false);
@@ -46,5 +47,5 @@ describe('O10: pedals like a person’s', () => {
     expect(before.ride!.metrics!.pedalSwaps!).toBeGreaterThan(200);
     expect(after.ride!.metrics!.pedalSwaps!).toBeLessThan(50);
     expect(after.ended).toBeFalsy();
-  }, 600000);
+  }, slow(600000));
 });

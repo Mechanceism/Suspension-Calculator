@@ -5,6 +5,7 @@ import { withUseCase } from '../src/app/useCases';
 import { buildVehicleProblem, designRoots, vehVarKey } from '../src/app/optimizer';
 import { pointAxisLocked } from '../src/app/locks';
 import { vehicleObjective } from '../src/core/optimize/vehicle';
+import { slow } from './slow';
 
 // Round 5: the optimizer's result didn't repeat (each pool worker warm-started its solves from the last point *it*
 // evaluated). Now every evaluation warm-starts from the start: a point's residuals don't depend on what came before.
@@ -37,5 +38,5 @@ it('a point gives the same residuals whatever was evaluated before it', () => {
   o2.residuals(far);
   const b = o2.residuals(x)!;
   expect(b).toEqual(a);
-}, 300000);
+}, slow(300000));
 });

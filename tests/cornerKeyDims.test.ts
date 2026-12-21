@@ -8,6 +8,7 @@ import { chooseDim } from '../src/app/keyDimActions';
 import { geometryDimValue } from '../src/core/optimize/keyDims';
 import { optimizeCorner, withVariables, getPoint } from '../src/core/optimize/corner';
 import { dimRangeKey } from '../src/app/keyDims';
+import { slow } from './slow';
 // Round 18, S1: written when only the picked coordinates were free.
 const buildVehicleProblem = (s: Parameters<typeof buildVehicleProblem0>[0], o?: Parameters<typeof buildVehicleProblem0>[1]) => buildVehicleProblem0(onlyPicked(s), o);
 // Round 18, S1: written when only the picked coordinates were free.
@@ -60,5 +61,5 @@ describe('key dimensions in the Corner optimizer', () => {
     expect(d('lcaFwd')).toBeCloseTo((L1 - L0) / 2, 6); // mirrored: half each side
     expect(d('lcaAft')).toBeCloseTo(d('lcaFwd'), 9);
     expect(getPoint(after, 'wheelCenter')!.x).toBeCloseTo(g.wheel.center.x, 9);
-  }, 60000);
+  }, slow(60000));
 });

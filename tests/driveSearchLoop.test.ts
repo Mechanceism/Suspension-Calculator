@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { TestRun } from '../src/core/tests/run';
 import type { VehicleProblem } from '../src/core/optimize/vehicle';
+import { slow } from './slow';
 
 // Round 10, L4i: the driving search in the optimize loop. Here the points' optimizer proposes no move at all, and
 // the lap is fastest 2.5 mm from where one coordinate started: only the driving search can find it.
@@ -92,5 +93,5 @@ describe('optimize loop: the driving search (L4i)', () => {
     expect(trace.filter((p) => !p.kept).length).toBeGreaterThanOrEqual(16);
     expect(searchBatch(1)).toBeGreaterThanOrEqual(2);
     vi.restoreAllMocks();
-  }, 120000);
+  }, slow(120000));
 });

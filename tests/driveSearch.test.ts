@@ -5,7 +5,7 @@ import { defaultDesign, defaultBounds, type AppState } from '../src/app/store';
 import { buildVehicleProblem as buildVehicleProblem0 } from '../src/app/optimizer';
 import { onlyPicked } from './onlyPicked';
 import { setDriveTries, useLoop, DRIVE_TRIES_CHOICES, searchBatch } from '../src/app/testOptimize';
-import { POOL_SIZE } from '../src/app/workerPool';
+import { POOL_SIZE, setPoolSize } from '../src/app/workerPool';
 // Round 18, S1: written when only the picked coordinates were free.
 const buildVehicleProblem = (s: Parameters<typeof buildVehicleProblem0>[0], o?: Parameters<typeof buildVehicleProblem0>[1]) => buildVehicleProblem0(onlyPicked(s), o);
 
@@ -118,13 +118,22 @@ describe('driving search guard: the characteristic limits', () => {
 });
 
 describe('driving search settings', () => {
-  it('tries a round: a choice, kept; designs at once share the pool', () => {
+  it('tries a round: a choice, kept; a batch: the search plan\'s runs shared by the tests, whatever the workers', () => {
     expect(DRIVE_TRIES_CHOICES).toContain(0);
     setDriveTries(32);
     expect(useLoop.getState().driveTries).toBe(32);
     setDriveTries(0);
     expect(useLoop.getState().driveTries).toBe(0);
-    expect(searchBatch(1)).toBe(Math.max(2, POOL_SIZE));
-    expect(searchBatch(100)).toBe(2);
+    // Round 19: from the project's search plan (12 by default), not the pool.
+    const was = POOL_SIZE;
+    try {
+      for (const n of [1, 2, 3, 12, 24]) {
+        setPoolSize(n);
+        expect(searchBatch(1)).toBe(12);
+        expect(searchBatch(3)).toBe(4);
+        expect(searchBatch(100)).toBe(2);
+      }
+    } finally { setPoolSize(was); }
+    expect(searchBatch(2, 24)).toBe(12);
   });
 });

@@ -5,6 +5,7 @@ import { runTest } from '../src/core';
 import type { AppState } from '../src/app/store';
 import { defaultDesign } from '../src/app/store';
 import { buildVehicleProblem } from '../src/app/optimizer';
+import { slow } from './slow';
 
 const car: PlanCar = {
   muFront: 1, muRear: 1, frontShare: 0.5, cgHeight: 500, wheelbase: 2500, track: 1500, brakeBias: 0.65, driveSplit: 0,
@@ -102,5 +103,5 @@ describe('speeds as maximums: the planner', () => {
     // Judged at the planned speed: its states run at the turn's planned speed.
     const states = run.states.filter((st) => st.state.segment === 1);
     expect(Math.max(...states.map((st) => st.state.speed))).toBeLessThan(28);
-  }, 120000);
+  }, slow(120000));
 });

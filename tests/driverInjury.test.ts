@@ -6,6 +6,7 @@ import { SAMPLE_LAYOUTS, SAMPLE_SPRING } from '../src/examples/sampleLayouts';
 import { useApp, VEHICLE_META } from '../src/app/store';
 import { buildVehicleProblem } from '../src/app/optimizer';
 import { serializeProject, importProject } from '../src/app/project';
+import { slow } from './slow';
 
 // Round 11, M4c: driver injury — Brinkley's dynamic response model (NASA/TM-2013-217380-REV1) on the seat's felt
 // acceleration; a Fail past the limits for about 5 % risk, a Warning past those for about 0.5 %.
@@ -122,7 +123,7 @@ describe('the driver on a crest jump (round 11, M4c)', () => {
     expect(reading(land)).toBeGreaterThan(reading(f[0]!));
     expect(reading(land)).toBeGreaterThan(1.5);
     expect(reading(land)).toBeLessThan(15.2);
-  }, 60000);
+  }, slow(60000));
 
   it('past the threshold it fails; the seat\'s place changes what the driver feels (the body pitches as it lands)', () => {
     const at = jump(rules(0.05));
@@ -134,7 +135,7 @@ describe('the driver on a crest jump (round 11, M4c)', () => {
     const ahead = jump(rules(1), { ahead: 1200, above: 0 }), behind = jump(rules(1), { ahead: -600, above: 300 });
     const l = (x: typeof at) => reading(injury(x.findings)[1]!);
     expect(l(ahead)).not.toBeCloseTo(l(behind), 1);
-  }, 120000);
+  }, slow(120000));
 });
 
 describe('the seat in the app (round 11, M4c)', () => {

@@ -4,7 +4,6 @@
  * comes out of the *Back to center* and *Overshoot* goals instead of a target.
  */
 import { describe, expect, it } from 'vitest';
-import { appendFileSync } from 'fs';
 import { steerReturn, type SteerReturnParams } from '../src/core/vehicle/steerReturn';
 import { steerReturnOf } from '../src/core/optimize/shimmyOf';
 import { vehicleGoalValue, evaluateVehicle } from '../src/core/optimize/vehicle';
@@ -36,7 +35,6 @@ describe('round 21: the steering let go mid-turn', () => {
     const root = p.roots.FL, g = p.designs[root]!.geometry;
     const back = (mm: number) => ({ [root]: { ...g, uca: { ...g.uca, out: { ...g.uca.out, z: g.uca.out.z - mm } } } });
     const r0 = steerReturnOf(p)!, r1 = steerReturnOf(p, back(15) as never)!, r2 = steerReturnOf(p, back(40) as never)!;
-    appendFileSync(new URL('../../steerProbe.txt', import.meta.url), `${JSON.stringify({ r0, r1, r2 })}\n`);
     expect(r0).not.toBeNull();
     // As the goal reads it: the time, or (stopped short by the friction) 5 s + where it stopped ÷ 10.
     const goal = (r: typeof r0) => (Number.isFinite(r.time) ? r.time : 5 + r.rest / 10);

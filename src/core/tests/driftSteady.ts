@@ -58,6 +58,11 @@ export interface DriftState {
   frontUse: number;
   /** S11: of the push, what holds the speed against the drag and the rolling resistance, N. */
   resist: number;
+  /**
+   * Round 21, V5: the largest sideslip the steering's full lock still holds in this turn, rad (≥ beta; driftPlan sets it,
+   * when the lock is known): how far past the angle the rear may swing on the way in and still be caught.
+   */
+  catch?: number;
 }
 /** Not held at the angle asked: why, and the largest angle (whole degrees, ≥ 2°) this car holds in that turn, if any. */
 export type DriftPlan = DriftState | { why: string; beta: number; most?: DriftState };
@@ -150,12 +155,32 @@ export function driftSteady(c: DriftCar, R: number, beta: number): DriftPlan {
 /** The steady drift at β (rad) in a turn of radius R, else why not and the most it holds there (down a degree at a time). */
 export function driftPlan(c: DriftCar, R: number, beta: number): DriftPlan {
   const d = driftSteady(c, R, beta);
-  if (canDrift(d) || !c.drivenRear) return d;
+  if (canDrift(d)) return withCatch(c, R, d);
+  if (!c.drivenRear) return d;
   for (let deg = Math.ceil(Math.abs(beta) * DEG) - 1; deg >= 2; deg--) {
     const m = driftSteady(c, R, deg / DEG);
-    if (canDrift(m)) return { ...d, most: m };
+    if (canDrift(m)) return { ...d, most: withCatch(c, R, m) };
   }
   return d;
+}
+
+/** V5: the steps (rad) and the most past the angle (rad) the catch is looked for over. */
+const CATCH_STEP = 0.25 / DEG, CATCH_MAX = 20 / DEG;
+/**
+ * Round 21, V5: the state with the largest sideslip the full lock holds in that turn (DriftState.catch): up from its angle
+ * in CATCH_STEP steps while the steady drift there needs no more countersteer than the lock (the whole lock: the quarter
+ * LOCK_SHARE keeps back is what catches the swing). Without a known lock, none.
+ */
+function withCatch(c: DriftCar, R: number, d: DriftState): DriftState {
+  if (c.lock === undefined) return d;
+  const full = { ...c, lock: c.lock / LOCK_SHARE };
+  let most = d.beta;
+  for (let b = d.beta + CATCH_STEP; b <= d.beta + CATCH_MAX; b += CATCH_STEP) {
+    const s = driftSteady(full, R, b);
+    if (!canDrift(s)) break;
+    most = b;
+  }
+  return { ...d, catch: most };
 }
 
 /** The plan in words: "25° at 32 km/h: 12° of countersteer, the rears pushing 2.1 kN" or why it can't be held. */

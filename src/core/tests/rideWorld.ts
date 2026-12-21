@@ -310,9 +310,11 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
     let crawl = 0, nextCheck = t0, tEnd = T, segEnd = false;
     let lifted = 0, slowed = 0, held = 0, vMin = Infinity, kickSeg = 0, kickT = 0, uNow = 0;
     let steerPeak = { share: 0, torque: 0, t: 0 }, steerHeld = 0, steerPushed = false;
-    const tech = { hbPulls: 0, hbTime: 0, lfb: 0, ll: 0, slides: 0, slideTime: 0, driftTime: 0, driftSum: 0, llTread: undefined as [number, number] | undefined, entries: { clutch: 0, power: 0 } };
+    const tech = { hbPulls: 0, hbTime: 0, lfb: 0, ll: 0, slides: 0, slideTime: 0, driftTime: 0, driftSum: 0, llTread: undefined as [number, number] | undefined, entries: { clutch: 0, power: 0, swapped: 0, sized: 0 } };
     let slidePrev = false;
     let techPrev: DriverNote['tech'] = null;
+    // (V5: this kick counted as held to the lock's catch already.)
+    let kickSized = false;
     for (let n = 1; n <= maxSteps && !segEnd; n++) {
       const tt = n * h;
       const t = t0 + tt;
@@ -367,6 +369,9 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
       if (note.tech === 'hb') { if (techPrev !== 'hb') tech.hbPulls++; tech.hbTime += h; }
       if (note.tech === 'lfb') tech.lfb += h;
       if ((note.tech === 'clutch' || note.tech === 'power') && note.entry) tech.entries[note.tech]++;
+      if (note.kickSwap) tech.entries.swapped++;
+      if (note.entry) kickSized = false;
+      if (note.kickSized && !kickSized) { tech.entries.sized++; kickSized = true; }
       if (note.tech === 'll') {
         tech.ll += h;
         const rt = (heat.RL.tread + heat.RR.tread) / 2;

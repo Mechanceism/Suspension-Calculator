@@ -98,6 +98,12 @@ export interface DriverNote {
   drift?: number;
   /** S11: a clutch kick or powering over begun into a turn (once a turn: the throttle may come and go in it). */
   entry?: boolean;
+  /**
+   * Round 21, V5: the clutch kick asked for this turn was swapped for the handbrake (even a kick at KICK_MIN of the rears'
+   * grip swings the rear past what the steering's lock catches), or held below its full spin to fit it (set while it kicks).
+   */
+  kickSwap?: boolean;
+  kickSized?: boolean;
 }
 
 export interface WorldDriverState {
@@ -116,7 +122,7 @@ export interface WorldDriverState {
    * The driving style's state: handbrake time left and the turn it was pulled for, line-lock time left and done; S9: the
    * time since the drift's entry began (s; Infinity: none) and the turn's side (+1 left).
    */
-  sty: { hb: number; turn: number; ll: number; llDone: boolean; en: number; side: number; onset: number; kicked?: boolean };
+  sty: { hb: number; turn: number; ll: number; llDone: boolean; en: number; side: number; onset: number; kicked?: boolean; swap?: boolean };
   /** Not steered yet: the first command is taken at once (the car starts on its line). */
   fresh: boolean;
   /**
@@ -213,7 +219,10 @@ export const DRIFT_OVER = 1.1;
  * and three variants of it (scanned) finished at most 9 of the 18 (handbrake, clutch, power), holding 4–8° (the flick,
  * since dropped, started none). Holding the angle with the steering and the yaw with the push spun them (more front force
  * turns the car faster too). These finish 16 of 18, most holding 6–16°, and the default car (which can't hold one) all 6
- * through the handbrake (R12c's hold of its slide, 0.7 s at 11–12°); the Visceral 2's clutch kick still goes off (its kick swings the rear past what its 15° lock catches).
+ * through the handbrake (R12c's hold of its slide, 0.7 s at 11–12°); the Visceral 2's clutch kick went off (its kick, at
+ * twice its rears' grip, swung the rear past what its 15° lock catches: 23° at 25° asked). Round 21, V5 (kickShare): the
+ * kick held to the swing the lock catches; the Visceral 2 finishes both (at 15° its hold settles near 5°: the hold's push,
+ * at most DRIFT_PUSH_MAX of the steady drift's, doesn't swing it further), the formula car as before.
  */
 export const ENTRY_RAMP = 0.4;
 export const ENTRY_MAX = 1.5;
@@ -223,6 +232,23 @@ export const POWER_TIME = 1.0;
 export const ENTRY_LEAD = 0.5;
 /** S11: the handbrake let go once the rear's swing read HB_LEAD s ahead reaches the angle aimed for. */
 export const HB_LEAD = 0.3;
+/**
+ * Round 21, V5: the clutch kick sized to the rotation the steering's lock can still catch. A drive share s of the rears'
+ * grip leaves them 1 − √(1 − s²) of their side force less (the friction ellipse; spinning, none); the side force the turn
+ * asked of them (m·a_y·a/L) then turns the car at α = (a_y / L)·(1 − √(1 − s²)) (I_z ≈ m·a·b, as the hold's steering
+ * has it), and over the kick (CLUTCH_TIME) and the lead its end reads ahead (ENTRY_LEAD: the countersteer coming on) the
+ * rear swings α·(½T² + T·lead). The share is kept to what lands within the steady drift's catch (DriftState.catch: the
+ * largest sideslip the full lock holds); below KICK_MIN of the grip it doesn't start a slide, and the handbrake is taken
+ * instead, said in the results.
+ */
+export const KICK_MIN = 0.8;
+/** V5: the most drive share of the rears' grip a clutch kick may use (Infinity: any), at side acceleration ay (m/s²) on wheelbase L (m) with the catch (rad). */
+export function kickShare(ay: number, L: number, room: number | undefined): number {
+  const per = (Math.abs(ay) / Math.max(L, 0.1)) * (0.5 * CLUTCH_TIME ** 2 + CLUTCH_TIME * ENTRY_LEAD);
+  if (room === undefined || !(per > 0)) return Infinity;
+  const f = room / per;
+  return f >= 1 ? Infinity : Math.sqrt(Math.max(0, 1 - (1 - f) ** 2));
+}
 /** S11: the angle a held drift's push answers, read HOLD_LEAD s ahead. */
 export const HOLD_LEAD = 0.3;
 export const DRIFT_PUSH_GAIN = 1.5;
@@ -250,6 +276,8 @@ const WIDE_STRAIGHT = 1 / 200;
  * benchmark 550.1 s, at 0.9 548.4 s (planned once 8 of 23 not finishing).
  */
 export const WIDE_AT_LIMIT = 0.9;
+/** Round 21: below this speed (m/s) the driver doesn't lift for running wide (there it tightens nothing). */
+export const LINE_CRAWL = 2;
 /**
  * Round 13, O10: pedals as a person's feet. How fast a pedal is squeezed on and let off (g of the car's pull per s), how
  * long the right foot takes from one pedal to the other (s: none after that long off both, none with the left foot on
@@ -556,7 +584,8 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
     const holding = st.drift.on;
     // S9: the entry's committed countersteer (toward the steady drift's sideslip from the entry's start); once held, S11's
     // steering below.
-    const entryKind = dPlan && !held ? 'handbrake' : (segments[i0]?.styleValues ?? DEFAULT_STYLE_VALUES).driftEntry ?? 'handbrake';
+    const entryKind0 = dPlan && !held ? 'handbrake' : (segments[i0]?.styleValues ?? DEFAULT_STYLE_VALUES).driftEntry ?? 'handbrake';
+    const entryKind = entryKind0 === 'clutch' && st.sty.swap ? 'handbrake' : entryKind0;
     const dSide = st.sty.side, out = -dSide * beta;
     const entering = driftTurn && st.sty.en <= ENTRY_MAX && dSide !== 0 && canDrive && REARS.some(drives) && out < 2 * asked;
     // (From the handbrake's pull; the other ways from the moment the rear lets go.)
@@ -703,7 +732,9 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
     const useMax = Math.max(...CORNER_IDS.map((id) => (T[id].load > 0 ? Math.hypot(T[id].capX > 1e-6 ? T[id].fx / T[id].capX : 0, T[id].capY > 1e-6 ? T[id].fy / T[id].capY : 0) : 0)));
     const wide = Math.abs(kNow) > 1e-6 ? -Math.sign(kNow) * (on.eY - lineN(w.total)) : 0;
     const atLimit = room === undefined || useMax > WIDE_AT_LIMIT;
-    P.line = !sliding && (P.line && band > 0 ? wide > 0.25 - band : wide > 0.25 && atLimit);
+    // (Round 21: not at a crawl — there lifting tightens nothing, and the Visceral 2, braked to a stop 1.5 m wide on a
+    // drift turn, sat there with the throttle held off until the run called it stuck.)
+    P.line = !sliding && u > LINE_CRAWL && (P.line && band > 0 ? wide > 0.25 - band : wide > 0.25 && atLimit);
     if (P.line) {
       if (wide > 0.25 && atLimit) aCmd = Math.min(aCmd, -G * Math.min(0.5, 0.15 + (wide - 0.25)));
       offThrottle = true; note.lifted = true;
@@ -720,12 +751,17 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
     for (const id of CORNER_IDS) need[id] = sumLoad > 0 ? (Fy * Math.max(0, T[id].load)) / sumLoad : 0;
     const turnNow = Math.abs(kAhead) > 1 / 120 ? Math.sign(kAhead) : 0;
     const sv = sg.styleValues ?? DEFAULT_STYLE_VALUES;
-    const kind = dPlan && !held ? 'handbrake' : sv.driftEntry ?? 'handbrake';
+    const asked0 = dPlan && !held ? 'handbrake' : sv.driftEntry ?? 'handbrake';
     const aimAngle = held ? held.beta : (sv.driftAngle * Math.PI) / 180;
     // (S11: the speed the drift is held at: the steady drift's, within the plan.)
     const vAim = held ? Math.min(vS, held.v) : vS;
-    if (driftTurn && u > 5 && turnNow !== 0 && turnNow !== st.sty.turn) {
+    const turnStart = driftTurn && u > 5 && turnNow !== 0 && turnNow !== st.sty.turn;
+    // (V5: a kick that can't fit the lock's catch — at the turn's start, at the speed then — swapped for the handbrake.)
+    if (turnStart) st.sty.swap = asked0 === 'clutch' && kickShare(u * u * Math.abs(kAhead), L, held?.catch) < KICK_MIN;
+    const kind = asked0 === 'clutch' && st.sty.swap ? 'handbrake' : asked0;
+    if (turnStart) {
       if (kind === 'handbrake') st.sty.hb = Math.max(0, sv.handbrake);
+      if (st.sty.swap) note.kickSwap = true;
       st.sty.en = 0; st.sty.side = turnNow; st.sty.onset = Infinity; st.sty.kicked = false;
     } else if (st.sty.en < Infinity) st.sty.en += h;
     if (turnNow === 0 && st.sty.en > ENTRY_MAX) { st.sty.en = Infinity; st.sty.side = 0; }
@@ -754,7 +790,13 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
     const outNow = -st.sty.side * beta;
     const inEntry = driftTurn && !o.exact && st.sty.side !== 0 && canDrive && REARS.some(drives);
     let entryTech: DriverNote['tech'] = null;
-    if (inEntry && kind === 'clutch' && st.sty.en < CLUTCH_TIME && swing < aimAngle) { Ft = Math.min(DRIFT_SPIN * rearCap, CLUTCH_KICK * pw); entryTech = 'clutch'; }
+    if (inEntry && kind === 'clutch' && st.sty.en < CLUTCH_TIME && swing < aimAngle) {
+      // (V5: within the share of the rears' grip whose swing the lock catches, at the turn's side acceleration now.)
+      const full = Math.min(DRIFT_SPIN * rearCap, CLUTCH_KICK * pw), fit = kickShare(u * u * Math.abs(kNow), L, held?.catch) * rearCap;
+      Ft = Math.min(full, fit);
+      if (fit < full) note.kickSized = true;
+      entryTech = 'clutch';
+    }
     else if (inEntry && kind === 'power' && st.sty.en < POWER_TIME && st.sty.onset === Infinity && swing < aimAngle / 2) { Ft = Math.min(DRIFT_SPIN * rearCap, pw); entryTech = 'power'; }
     if (entryTech) { note.tech = entryTech; if (!st.sty.kicked) { note.entry = true; st.sty.kicked = true; } }
     // (S11: a drift lost — the rear back in line — with the car faster than the plan, or one that never got going — the rear

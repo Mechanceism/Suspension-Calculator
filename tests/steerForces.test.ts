@@ -4,7 +4,6 @@
  * against the tires is slower than unwinding with them; a driver who can't hold the wheel is pushed back.
  */
 import { describe, expect, it } from 'vitest';
-import { appendFileSync } from 'fs';
 import { runTest } from '../src/core';
 import { defaultDesign, type AppState } from '../src/app/store';
 import { buildVehicleProblem } from '../src/app/optimizer';
@@ -97,7 +96,6 @@ describe('round 21: the default car drives with the steering\u2019s forces', () 
     const e = r.ride?.metrics?.steerEffort;
     const weak = run({ driverTorque: 1.2 });
     const w = weak.ride?.metrics?.steerEffort;
-    appendFileSync(new URL('../../steerProbe.txt', import.meta.url), `${JSON.stringify({ time: r.time, e, weak: { time: weak.time, w, f: weak.segments.flatMap((x) => x.findings.filter((f) => f.check === 'steerHeavy').map((f) => f.text)) } })}\n`);
     expect(e).toBeDefined();
     expect(e!.torque).toBeGreaterThan(0.5);
     expect(e!.share).toBeLessThan(1);

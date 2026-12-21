@@ -12,24 +12,53 @@ import { isFront, isLeft, type CornerId } from '../../core/vehicle/vehicle';
  * target, mm). The height is what carries the scale from one view to the next, so an orthographic view
  * (scale = its zoom) and a perspective one (scale = its distance) hand over without a jump in size.
  */
-export interface CamPose { pos: THREE.Vector3; target: THREE.Vector3; height?: number }
+export interface CamPose { pos: THREE.Vector3; target: THREE.Vector3; height?: number; rect?: ScreenRect }
+/** Where a view's canvas is on the page (CSS px): its pixels set the scale on screen with `height`. */
+export interface ScreenRect { left: number; top: number; width: number; height: number }
 
 const views = new Map<string, CamPose>();
 /** The last camera of any view, in the vehicle frame (mm; X left, Y up from the chassis datum, Z forward). */
 let lastInVehicle: CamPose | null = null;
-if (import.meta.env.DEV && typeof window !== 'undefined') (window as unknown as { __camMem?: unknown }).__camMem = () => ({ views: Object.fromEntries([...views].map(([k, v]) => [k, [v.pos.toArray().map(Math.round), v.target.toArray().map(Math.round), v.height && Math.round(v.height)]])), last: lastInVehicle && [lastInVehicle.pos.toArray().map(Math.round), lastInVehicle.target.toArray().map(Math.round), lastInVehicle.height && Math.round(lastInVehicle.height)] });
+if (import.meta.env.DEV && typeof window !== 'undefined') (window as unknown as { __camMem?: unknown }).__camMem = () => ({ views: Object.fromEntries([...views].map(([k, v]) => [k, [v.pos.toArray().map(Math.round), v.target.toArray().map(Math.round), v.height && Math.round(v.height), v.rect && [v.rect.left, v.rect.top, v.rect.width, v.rect.height].map(Math.round)]])), last: lastInVehicle && [lastInVehicle.pos.toArray().map(Math.round), lastInVehicle.target.toArray().map(Math.round), lastInVehicle.height && Math.round(lastInVehicle.height), lastInVehicle.rect && [lastInVehicle.rect.left, lastInVehicle.rect.top, lastInVehicle.rect.width, lastInVehicle.rect.height].map(Math.round)] });
 
-const copy = (p: CamPose): CamPose => ({ pos: p.pos.clone(), target: p.target.clone(), ...(p.height !== undefined ? { height: p.height } : {}) });
+const extras = (p: CamPose) => ({ ...(p.height !== undefined ? { height: p.height } : {}), ...(p.rect ? { rect: { ...p.rect } } : {}) });
+const copy = (p: CamPose): CamPose => ({ pos: p.pos.clone(), target: p.target.clone(), ...extras(p) });
 
 /** `own`: the pose as the view keeps it, when not the scene's (a chase camera keeps it in the car's frame). */
 export function rememberView(key: string, pose: CamPose, toVehicle: (v: THREE.Vector3) => THREE.Vector3, own?: CamPose): void {
   views.set(key, copy(own ?? pose));
-  lastInVehicle = { pos: toVehicle(pose.pos.clone()), target: toVehicle(pose.target.clone()), ...(pose.height !== undefined ? { height: pose.height } : {}) };
+  lastInVehicle = { pos: toVehicle(pose.pos.clone()), target: toVehicle(pose.target.clone()), ...extras(pose) };
 }
 export const recallView = (key: string): CamPose | null => { const p = views.get(key); return p ? copy(p) : null; };
 /** The last camera mapped into a view's own frame (null on the first view shown). */
 export function lastCamera(fromVehicle: (v: THREE.Vector3) => THREE.Vector3): CamPose | null {
-  return lastInVehicle ? { pos: fromVehicle(lastInVehicle.pos.clone()), target: fromVehicle(lastInVehicle.target.clone()), ...(lastInVehicle.height !== undefined ? { height: lastInVehicle.height } : {}) } : null;
+  return lastInVehicle ? { pos: fromVehicle(lastInVehicle.pos.clone()), target: fromVehicle(lastInVehicle.target.clone()), ...extras(lastInVehicle) } : null;
+}
+
+const WORLD_UP = new THREE.Vector3(0, 1, 0);
+/**
+ * Round 20: a camera shown in a canvas of another size or place — the same scale on screen (mm a pixel) and each point
+ * where it was on the page, so nothing jumps; the canvas shows more or less round it. The workspaces' panels under the
+ * views differ (the Vehicle tab's is taller: 562 px of view against the Corner tab's 701 on a 900 px window), and a
+ * camera handed over by its visible height alone was drawn 20 % smaller there, its middle 70 px higher — the car
+ * jumped, then swept. `up`: the camera's up (the world's unless it rolls with a part). Looking straight along `up`
+ * (Top, Bottom) only the scale is kept.
+ */
+export function onScreen(p: CamPose, rect: ScreenRect, up: THREE.Vector3 = WORLD_UP): CamPose {
+  if (!p.rect || !p.height || !(p.rect.height > 0) || !(rect.height > 0)) return p;
+  const mmPerPx = p.height / p.rect.height;
+  // The page's pixels from the old canvas's middle to the new one's (y down the page).
+  const dx = rect.left + rect.width / 2 - (p.rect.left + p.rect.width / 2);
+  const dy = rect.top + rect.height / 2 - (p.rect.top + p.rect.height / 2);
+  const fwd = p.target.clone().sub(p.pos).normalize();
+  const right = fwd.clone().cross(up);
+  const shift = new THREE.Vector3();
+  if (right.lengthSq() > 1e-10) {
+    right.normalize();
+    const camUp = right.clone().cross(fwd);
+    shift.addScaledVector(right, dx * mmPerPx).addScaledVector(camUp, -dy * mmPerPx);
+  }
+  return { pos: p.pos.clone().add(shift), target: p.target.clone().add(shift), height: mmPerPx * rect.height, rect: { ...rect } };
 }
 
 type AnyCamera = THREE.Camera & { isOrthographicCamera?: boolean; zoom?: number; fov?: number };

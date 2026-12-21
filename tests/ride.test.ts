@@ -4,6 +4,7 @@ import { defaultDesign } from '../src/app/store';
 import { serializeProject, importProject } from '../src/app/project';
 import { damperOf } from '../src/app/optimizer';
 import { SAMPLE_LAYOUTS, SAMPLE_SPRING } from '../src/examples/sampleLayouts';
+import { slow } from './slow';
 
 const geom = SAMPLE_LAYOUTS.find((l) => l.id === 'C')!.geometry;
 const profile = { radius: 260, width: 205, shoulderRadius: 25, rimRadius: 165 };
@@ -65,8 +66,8 @@ describe('ride over time (Phase B)', () => {
     // it. It took 37 s in the vmThreads pool.)
     const t0 = performance.now();
     rideRun(base(), { FL: geom }, [{ ...straight(150), road: { rough: { seed: 3, maxHeight: 20, scale: 1.5, coverage: 0.7 }, features: [] } }]);
-    expect(performance.now() - t0).toBeLessThan(15000);
-  }, 60000);
+    expect(performance.now() - t0).toBeLessThan(slow(15000));
+  }, slow(60000));
 
   it('two-stage dampers: low-speed rate up to the knee, high-speed rate past it; linear when the rates match', () => {
     const d = { bump: 1500, rebound: 2500, bumpHigh: 750, reboundHigh: 1250, bumpKnee: 0.1, reboundKnee: 0.1 };
@@ -106,5 +107,5 @@ describe('ride over time (Phase B)', () => {
     // Stiffer damping than the soft start was found.
     expect(r.x[0]! + r.x[1]!).toBeGreaterThan(400);
     expect(scoreTests(p, tests).score).toBeCloseTo(r.before, 6);
-  }, 400_000);
+  }, slow(400_000));
 });

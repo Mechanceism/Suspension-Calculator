@@ -928,12 +928,14 @@ export function runSensitivityJob(problem: VehicleProblem, samples: number, onPr
 }
 
 /** Tune springs / dampers / bars on the ride (Bayesian optimization), in the worker. */
-export function runRatesJob(problem: VehicleProblem, tests: RateTest[], vars: RateVar[], budget: number, mode: 'pass' | 'improve', onProgress: (p: RateProgress) => void): { done: Promise<RateResult>; stop(): void } {
-  if (POOL_SIZE < 2) return progressJob<RateResult, RateProgress>({ kind: 'rates', problem, tests, vars, budget, mode }, onProgress);
-  // Bayesian batches of rate sets ("constant liar"), one set per worker at a time.
+export function runRatesJob(problem: VehicleProblem, tests: RateTest[], vars: RateVar[], budget: number, mode: 'pass' | 'improve', batch: number, onProgress: (p: RateProgress) => void): { done: Promise<RateResult>; stop(): void } {
+  // Round 19: `batch` rate sets suggested together (the project's search plan), whatever the workers: one worker scores
+  // them one after another, more score them side by side — the same sets, the same result.
+  if (POOL_SIZE < 2) return progressJob<RateResult, RateProgress>({ kind: 'rates', problem, tests, vars, budget, mode, batch }, onProgress);
+  // Bayesian batches of rate sets ("constant liar"), spread over the workers.
   const pool = createPool({ type: 'rates', problem, tests, vars, mode });
   let stopped = false;
-  const steps = rateSteps(vars, { budget, batch: pool.size }, (i) => { onProgress(i); return !stopped; });
+  const steps = rateSteps(vars, { budget, batch }, (i) => { onProgress(i); return !stopped; });
   const done = runSteps(steps, (xs) => pool.map<number[]>(xs.map((x) => ({ kind: 'score', x })))).finally(() => pool.terminate());
   return { done, stop: () => { stopped = true; pool.terminate(); } };
 }

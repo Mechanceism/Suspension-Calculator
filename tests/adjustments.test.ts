@@ -5,6 +5,7 @@ import { buildVehicleProblem as buildVehicleProblem0, vehScalarKey, parseVehScal
 import { onlyPicked } from './onlyPicked';
 import { adjustmentRanges } from '../src/app/testOptimize';
 import { newRow, type ListKind } from '../src/app/goalList';
+import { slow } from './slow';
 // Round 18, S1: written when only the picked coordinates were free.
 const buildVehicleProblem = (s: Parameters<typeof buildVehicleProblem0>[0], o?: Parameters<typeof buildVehicleProblem0>[1]) => buildVehicleProblem0(onlyPicked(s), o);
 
@@ -52,7 +53,7 @@ describe('the optimizer\'s other variables', () => {
     expect(v.point).toBe('staticCamber');
     expect(v.after).toBeLessThan(v.before - 0.2); // more negative camber
     expect(Math.abs(v.after - v.before)).toBeGreaterThan(0.2);
-  }, 120000);
+  }, slow(120000));
 
   it('applied to the designs and undone in one step (camber, pressure, ride height)', () => {
     const d = defaultDesign();

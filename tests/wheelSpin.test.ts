@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { rideRun, DEFAULT_MF, type VehicleProblem, type TireForceModel, type SegmentSpec } from '../src/core';
 import { spinSpeed, treadSpeed, wheelGroundSpeeds, WheelSpin, ABS_SLIP, type WheelMoment } from '../src/core/tests/wheelSpin';
 import { SAMPLE_LAYOUTS, SAMPLE_SPRING } from '../src/examples/sampleLayouts';
+import { slow } from './slow';
 
 // Round 10, L5: each wheel turns by its own speed — a locked wheel stops, a spinning one turns faster than the car.
 const wheel = (over: Partial<WheelMoment> = {}): WheelMoment => ({ ground: 20, radius: 0.25, load: 1500, brake: 0, ...over });
@@ -89,7 +90,7 @@ describe('the wheels turn in a ride', () => {
     }
     // Increasing frame to frame.
     for (let k = 1; k < fr.length; k++) expect(fr[k]!.wheelRotation!.FL).toBeGreaterThanOrEqual(fr[k - 1]!.wheelRotation!.FL);
-  }, 120000);
+  }, slow(120000));
 });
 
 describe('the View menu switch (L5a)', () => {

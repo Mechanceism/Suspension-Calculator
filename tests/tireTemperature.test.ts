@@ -17,6 +17,7 @@ import { defaultDesign, type AppState } from '../src/app/store';
 import { buildVehicleProblem } from '../src/app/optimizer';
 import { TEST_PRESETS, segmentSpec, planOption, driverSpeedOf, newSegment, type TestDesign } from '../src/app/tests';
 import { serializeProject, importProject, FORMAT_VERSION } from '../src/app/project';
+import { slow } from './slow';
 
 const profile = { radius: 300, width: 225, shoulderRadius: 25, rimRadius: 210 };
 const gas = (setPressure = 220, setTemperature = 20, operatingTemperature = 20): Extract<TireForceModel, { kind: 'gas' }> => ({ kind: 'gas', volumeChange: true, volumeFactor: 1, conditions: { setPressure, setAltitude: 0, setTemperature, operatingAltitude: 0, operatingTemperature } });
@@ -128,7 +129,7 @@ describe('over a run (S8)', () => {
     expect(gripAtTemperature('slick', end.RL.tread)).toBeGreaterThan(gripAtTemperature('slick', 30));
     // The pressure followed the air inside.
     expect(end.RL.pressure).toBeCloseTo(hotPressure(p.designs[p.roots.RL]!.model, end.RL.air)!, 6);
-  }, 240000);
+  }, slow(240000));
 });
 
 describe('saved (S8)', () => {

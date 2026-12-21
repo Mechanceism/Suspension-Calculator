@@ -5,6 +5,7 @@ import { buildVehicleProblem as buildVehicleProblem0 } from '../src/app/optimize
 import { onlyPicked } from './onlyPicked';
 import { TEST_PRESETS } from '../src/app/tests';
 import { evaluateVehicle, vehicleObjective } from '../src/core/optimize/vehicle';
+import { slow } from './slow';
 // Round 18, S1: written when only the picked coordinates were free.
 const buildVehicleProblem = (s: Parameters<typeof buildVehicleProblem0>[0], o?: Parameters<typeof buildVehicleProblem0>[1]) => buildVehicleProblem0(onlyPicked(s), o);
 
@@ -28,5 +29,5 @@ describe('Test reserve goal: per state', () => {
     for (let i = 0; i < want.length; i++) expect(r[i]!).toBeCloseTo(want[i]!, 3); // the solver's tolerance (warm-started)
     // Its cost is far above the old single ratio's ½ · 1², so geometry that lowers grip use is worth moving for.
     expect(0.5 * want.reduce((a, v) => a + v * v, 0)).toBeGreaterThan(50);
-  }, 120000);
+  }, slow(120000));
 });

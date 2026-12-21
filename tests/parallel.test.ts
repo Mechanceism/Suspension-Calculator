@@ -59,6 +59,23 @@ describe('parallel evaluation: the same search in batches', () => {
     expect(r.after).toBeLessThan(0.05);
   });
 
+  it('round 19: the rate search\'s batch is the plan, not the workers — one worker or several, the same sets and result', async () => {
+    const vars = [{ kind: 'spring' as const, lo: 10, hi: 100, value: 50, label: 'k' }, { kind: 'bump' as const, lo: 1000, hi: 10000, value: 5000, label: 'c' }];
+    const score = (x: number[]) => [Math.log(x[0]! / 30) ** 2 + Math.log(x[1]! / 3000) ** 2];
+    // One worker: tuneRates in it, the batch's sets scored one after another (runStepsSync).
+    const one = runStepsSync(rateSteps(vars, { budget: 30, batch: 12 }), score);
+    // Several: the same batches over a pool that answers out of order (scored in order, as pool.map does).
+    const pool = async (xs: number[][]) => {
+      const out = await runLimited(xs, 5, async (x, i) => { await new Promise((res) => setTimeout(res, (xs.length - i) * 2)); return score(x); });
+      return out as number[][];
+    };
+    const many = await runSteps(rateSteps(vars, { budget: 30, batch: 12 }), pool);
+    expect(many.x).toEqual(one.x);
+    expect(many.history).toEqual(one.history);
+    // Another batch is another search (why it's saved with the project).
+    expect(runStepsSync(rateSteps(vars, { budget: 30, batch: 4 }), score).history).not.toEqual(one.history);
+  });
+
   it('several jobs at once: never more than the limit, results in order, stoppable', async () => {
     let running = 0, peak = 0;
     const out = await runLimited([5, 1, 4, 2, 3, 6], 3, async (v) => {

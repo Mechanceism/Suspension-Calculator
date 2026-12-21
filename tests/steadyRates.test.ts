@@ -7,6 +7,7 @@ import { onlyPicked } from './onlyPicked';
 import { adjustmentRanges } from '../src/app/testOptimize';
 import { lockKeys } from '../src/app/locks';
 import { problemAt, vehicleVariableValue, optimizeVehicle, evaluateVehicle, vehicleGoalValue, BAR_UNIT, geometriesAt } from '../src/core/optimize/vehicle';
+import { slow } from './slow';
 // Round 18, S1: written when only the picked coordinates were free.
 const buildVehicleProblem = (s: Parameters<typeof buildVehicleProblem0>[0], o?: Parameters<typeof buildVehicleProblem0>[1]) => buildVehicleProblem0(onlyPicked(s), o);
 
@@ -69,7 +70,7 @@ describe('spring and bar rates in the steady stage', () => {
     expect(st().shared.front.arbRate.value).toBeCloseTo(after, 1);
     st().undoVehicleOptimized();
     expect(st().shared.front.arbRate.value).toBe(15);
-  }, 120000);
+  }, slow(120000));
 
   it('a spring rate applies to its design, the others kept; Undo puts it back', () => {
     const k0 = mergedCorners(st()).FL.spring.springRate.value;

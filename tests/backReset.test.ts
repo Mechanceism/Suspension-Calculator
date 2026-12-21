@@ -11,6 +11,7 @@ import type { AppState } from '../src/app/store';
 import { buildVehicleProblem } from '../src/app/optimizer';
 import { segmentSpec, planOption, driverSpeedOf, type TestDesign } from '../src/app/tests';
 import { importProject } from '../src/app/project';
+import { slow } from './slow';
 
 describe('slowing down before a failing segment, a second pass (O2b)', () => {
   it('the FSAE car on Autocross (complex) with the SCCA course: finishes, the spin cured', () => {
@@ -29,5 +30,5 @@ describe('slowing down before a failing segment, a second pass (O2b)', () => {
     expect(r.segments[11]!.gripTarget!).toBeLessThan(0.9);
     expect(r.time!).toBeGreaterThan(38);
     expect(r.time!).toBeLessThan(45);
-  }, 300000);
+  }, slow(300000));
 });

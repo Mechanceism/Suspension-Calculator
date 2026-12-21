@@ -1247,7 +1247,18 @@ export interface RateSettings {
 /** Round 12, N6: the optimize loop's settings (see `useLoop`). */
 /** Round 14, P12: what the driving search moves — single coordinates, assemblies (rigid moves and twists), or both. */
 export type SearchMoves = 'points' | 'assemblies' | 'both' | 'characteristics';
-export interface LoopSettings { maxWiden: number; minStep: number; driveTries: number; rates: RateSettings; sizeBrakes: boolean; searchMoves: SearchMoves }
+export interface LoopSettings {
+  maxWiden: number; minStep: number; driveTries: number; rates: RateSettings; sizeBrakes: boolean; searchMoves: SearchMoves;
+  /**
+   * Round 19: the search plan — sizes that decide what the optimizer tries, saved with the project so the same project
+   * gives the same result on any device (the workers only set how fast). `searchBatch`: the driving search's test runs a
+   * batch (its tries = this ÷ the tests, at least 2); `rateBatch`: the spring / damper tuning's rate sets suggested together.
+   */
+  searchBatch: number; rateBatch: number;
+}
+/** Round 19: the search plan's defaults (what a 12-worker computer used before: older files give the same results). */
+export const DEFAULT_SEARCH_BATCH = 12;
+export const DEFAULT_RATE_BATCH = 12;
 /** The loop's settings in use (registered by the loop's module): what a project without its own saves. */
 export const loopInUse: { get: () => LoopSettings | undefined } = { get: () => undefined };
 

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { TestRun } from '../src/core/tests/run';
 import type { VehicleProblem } from '../src/core/optimize/vehicle';
+import { slow } from './slow';
 
 // Round 4 (F24): each optimizer round's move is tried at the full step, ½ and ¼ on the tests as driven, and the
 // best kept. Here the optimizer always proposes +10 mm on one coordinate, and the lap is fastest 2.5 mm from
@@ -76,5 +77,5 @@ describe('optimizer rounds: the best of the full step, ½ and ¼ on the driven t
     // Undo takes the design back to where the loop started.
     useApp.getState().undoVehicleOptimized();
     expect(now()).toBeCloseTo(probe.x0!, 2);
-  }, 120000);
+  }, slow(120000));
 });

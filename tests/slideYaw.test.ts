@@ -10,6 +10,7 @@ import type { AppState } from '../src/app/store';
 import { buildVehicleProblem } from '../src/app/optimizer';
 import { segmentSpec, planOption, driverSpeedOf, TEST_PRESETS, type TestDesign } from '../src/app/tests';
 import { carProfileDesign } from '../src/app/carProfiles';
+import { slow } from './slow';
 
 describe('R12b: catching a slide by the yaw rate too', () => {
   it('the kart planned once through Balanced’s first turn: caught, on the course', () => {
@@ -26,5 +27,5 @@ describe('R12b: catching a slide by the yaw rate too', () => {
     const beta = Math.max(...(r.ride?.frames ?? []).filter((f) => f.segment === 2).map((f) => Math.abs(f.handling?.sideslip ?? 0)));
     expect(beta).toBeGreaterThan(3.4);
     expect(beta).toBeLessThan(12);
-  }, 600000);
+  }, slow(600000));
 });

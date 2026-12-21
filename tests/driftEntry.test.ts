@@ -12,6 +12,7 @@ import { carProfileDesign } from '../src/app/carProfiles';
 import { buildVehicleProblem } from '../src/app/optimizer';
 import { FORMAT_VERSION, serializeProject, importProject } from '../src/app/project';
 import { TEST_PRESETS, segmentSpec, planOption, driverSpeedOf, newSegment, type TestDesign } from '../src/app/tests';
+import { slow } from './slow';
 
 const geoms = (p: VehicleProblem) => Object.fromEntries(Object.entries(p.designs).map(([r, x]) => [r, x!.geometry]));
 const problemOf = (id?: string) => buildVehicleProblem((id ? carProfileDesign(id) : defaultDesign()) as unknown as AppState).problem;
@@ -93,7 +94,7 @@ describe('into the drift and through it (S9)', () => {
     // 50 m at about the drift's speed (the plan's own time: the turn's speed capped there).
     expect(s.plannedTime).toBeGreaterThan(50 / (d.v * 1.03));
     expect(s.plannedTime).toBeLessThan(50 / (d.v * 0.9));
-  }, 300000);
+  }, slow(300000));
 
   it('the clutch kick starts a drift the formula car holds through the turn', () => {
     const r = runIt(problemOf('formula'), turn(15, 'clutch'));
@@ -105,7 +106,7 @@ describe('into the drift and through it (S9)', () => {
     expect(Number(m![1])).toBeGreaterThan(1.5);
     expect(Number(m![2])).toBeGreaterThan(8);
     expect(Number(m![2])).toBeLessThan(20);
-  }, 300000);
+  }, slow(300000));
 
   it('powering over starts one too; the handbrake stays the default', () => {
     const r = runIt(problemOf('supercar'), turn(25, 'power'));
@@ -113,7 +114,7 @@ describe('into the drift and through it (S9)', () => {
     expect(r.segments[0]!.technique ?? '').toMatch(/powered over into the turn .*held a drift|held a drift .*powered over into the turn/);
     expect(DRIFT_ENTRIES).toEqual(['handbrake', 'clutch', 'power']);
     expect(DEFAULT_STYLE_VALUES.driftEntry).toBeUndefined();
-  }, 300000);
+  }, slow(300000));
 
   // S11: the user's car (the Visceral 2 — its file's car, the test's road a drift turn).
   it("the user's Visceral 2 holds a drift through a handbrake entry, at 15° and 25° (it aims for the most it holds)", () => {
@@ -127,7 +128,7 @@ describe('into the drift and through it (S9)', () => {
       expect(Number(m![1])).toBeGreaterThan(1.5);
       expect(Number(m![2])).toBeGreaterThan(8);
     }
-  }, 600000);
+  }, slow(600000));
 
   it("a car that can't hold one takes the handbrake in (R12c's way), not the kick, and says why", () => {
     const r = runIt(problemOf(), turn(25, 'clutch'));
@@ -136,7 +137,7 @@ describe('into the drift and through it (S9)', () => {
     expect(s.drift).toMatch(/^this car can't hold a 25° drift here: .*too little to aim for\)$/);
     expect(s.technique ?? '').not.toMatch(/clutch kick/);
     expect(s.technique ?? '').toMatch(/handbrake into the turn/);
-  }, 300000);
+  }, slow(300000));
 
   it('saves and reads the way in (format 73)', () => {
     expect(FORMAT_VERSION).toBeGreaterThanOrEqual(73);

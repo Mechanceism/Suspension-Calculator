@@ -7,6 +7,7 @@ import { defaultDesign } from '../src/app/store';
 import { buildVehicleProblem } from '../src/app/optimizer';
 import { TEST_PRESETS, segmentSpec, planOption } from '../src/app/tests';
 import type { VehicleResult } from '../src/core/vehicle/vehicle';
+import { slow } from './slow';
 
 // Round 4 (F10): over the limit is judged by what it costs — a moment past the grip (a squeal) is noted; it fails
 // only when it loses speed in the direction the car is trying to go, or the car runs off the line.
@@ -73,5 +74,5 @@ describe('over the limit: judged by what it costs', () => {
     expect(run.segments.some((s) => s.drivenQuicker)).toBe(true);
     expect(run.segments.slice(0, -1).filter((s) => !s.drivenQuicker).flatMap((s) => s.findings).some((f) => f.check === 'gripTarget')).toBe(false);
     expect(run.time!).toBeLessThan(capped.time! - 0.3);
-  }, 240000);
+  }, slow(240000));
 });

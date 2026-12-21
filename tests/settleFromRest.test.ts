@@ -13,6 +13,7 @@ import { runTest } from '../src/core/tests/run';
 import { assembleVehicle, vehicleInputOf } from '../src/core/optimize/vehicle';
 import { solveVehicle, liftedUnexpectedly } from '../src/core/vehicle/vehicle';
 import { isUnfixable, testScore } from '../src/core/tests/score';
+import { slow } from './slow';
 
 // The design the loop kept in round 6 (front-left points, mirrored; camber, toe, tire pressure, ride height).
 const POINTS: Record<string, [number, number, number]> = {
@@ -56,7 +57,7 @@ describe('round 10 L4a: the car settles from where it sits at rest', () => {
     expect(Math.abs(turn.pose.heave - rest.pose.heave)).toBeLessThan(25);
     for (const id of ['FL', 'FR', 'RL', 'RR'] as const) expect(turn.corners[id].tireLoad).toBeGreaterThan(0);
     useApp.setState(initial, true);
-  }, 120000);
+  }, slow(120000));
 
   it("\"can't settle\" is a Fail the optimizer can fix, and costs a Fail in the score", () => {
     const f = { check: 'noSolution' as const, severity: 'fail' as const, text: "The car can't settle in this state" };

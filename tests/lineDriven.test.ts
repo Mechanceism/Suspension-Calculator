@@ -14,6 +14,7 @@ import { buildVehicleProblem } from '../src/app/optimizer';
 import { carWidthOf } from '../src/core/tests/rideWorld';
 import { TEST_PRESETS, segmentSpec, newSegment, planOption, driverSpeedOf, usesLine, type TestDesign } from '../src/app/tests';
 import { importProject, serializeProject, FORMAT_VERSION } from '../src/app/project';
+import { slow } from './slow';
 
 const car: PlanCar = {
   muFront: 1, muRear: 1, frontShare: 0.5, cgHeight: 300, wheelbase: 1550, brakeBias: 0.6, driveSplit: 0,
@@ -84,12 +85,12 @@ describe('the run on the line', () => {
     // (O6, O7: the center 0.11 m, the line 0.32 m.)
     expect(mean(lined)).toBeGreaterThan(2.5 * mean(centered));
     expect(mean(lined)).toBeGreaterThan(0.4 * half);
-  }, 120000);
+  }, slow(120000));
   it('a straight line (the drag strip, no width): the same time on the line as on the center', () => {
     const t = { ...TEST_PRESETS.find((x) => x.label.startsWith('Drag'))!.make(), id: 'd' } as TestDesign;
     const lined = run(t), centered = run({ ...t, centerLine: true });
     expect(lined.time!).toBeCloseTo(centered.time!, 1);
-  }, 120000);
+  }, slow(120000));
 });
 
 describe('the test option (format 65)', () => {

@@ -4,6 +4,7 @@ import {
   type TireForceModel, type VehicleProblem, type VehicleVariable,
 } from '../src/core';
 import { SAMPLE_LAYOUTS, SAMPLE_SPRING } from '../src/examples/sampleLayouts';
+import { slow } from './slow';
 
 const profile = { radius: 260, width: 205, shoulderRadius: 25, rimRadius: 165 };
 const gas: TireForceModel = { kind: 'gas', volumeChange: true, volumeFactor: 1, conditions: { setPressure: 83, setAltitude: 0, setTemperature: 20, operatingAltitude: 0, operatingTemperature: 20 } };
@@ -94,5 +95,5 @@ describe('maximizing the cornering limit', () => {
     const r = optimizeVehicle(p);
     expect(r.variables[0]!.after).toBeLessThan(-0.5);
     expect(r.goals[0]!.after!).toBeGreaterThan(r.goals[0]!.before! + 0.005);
-  }, 180_000);
+  }, slow(180_000));
 });

@@ -7,6 +7,7 @@ import { dropCheck, dropCheckText, dropCalibrationOf } from '../src/core/tests/d
 import { defaultDesign, type AppState } from '../src/app/store';
 import { buildVehicleProblem } from '../src/app/optimizer';
 import { newRow } from '../src/app/goalList';
+import { slow } from './slow';
 
 const G = 9.80665;
 
@@ -88,7 +89,7 @@ describe('the drop goal', () => {
     expect(cal.k).toBeLessThan(10);
     const e = evaluateVehicle({ ...p, dropCalibration: cal.k }, geoms)!;
     expect(e.drop!.height).toBeCloseTo(cal.real, 6);
-  }, 60000);
+  }, slow(60000));
   it('the real drop check passes low and fails high', () => {
     const { p, geoms } = car();
     const lo = dropCheck(p, geoms, 0.1), hi = dropCheck(p, geoms, 1.0);
@@ -99,5 +100,5 @@ describe('the drop goal', () => {
     expect(hi.passes).toBe(false);
     expect(dropCheckText(hi)).toMatch(/^fails/);
     expect(dropCheckText({ height: 1, passes: false, used: NaN, outcome: null, why: 'x' })).toBe('not driven: x');
-  }, 60000);
+  }, slow(60000));
 });

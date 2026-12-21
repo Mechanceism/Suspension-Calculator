@@ -5,6 +5,7 @@ import type { AppState } from '../src/app/store';
 import { defaultDesign } from '../src/app/store';
 import { buildVehicleProblem } from '../src/app/optimizer';
 import { TEST_PRESETS, segmentSpec } from '../src/app/tests';
+import { slow } from './slow';
 
 // Resuming the ride over time from the state saved at a segment's start gives exactly what driving the
 // whole test again gives (the ladder of speeds as maximums reruns only from where its plan changed).
@@ -38,5 +39,5 @@ describe('ride over time resumed from a segment', () => {
     const tail = rideRun(p, geoms, specs, { ...o, resume: part.checkpoints![k + 2]! });
     expect(joinRide(joinRide(full, part, k), tail, k + 2).frames).toEqual(full.frames);
   // (≈ 75 s alone; beside the world model's runs in the full suite it needs more.)
-  }, 240000);
+  }, slow(240000));
 });

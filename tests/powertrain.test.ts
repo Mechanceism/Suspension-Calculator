@@ -9,6 +9,7 @@ import { carProfileDesign } from '../src/app/carProfiles';
 import { buildVehicleProblem, powertrainOf } from '../src/app/optimizer';
 import { serializeProject, importProject, FORMAT_VERSION } from '../src/app/project';
 import { TEST_PRESETS, segmentSpec, planOption } from '../src/app/tests';
+import { slow } from './slow';
 
 const w = (rpm: number) => (rpm * 2 * Math.PI) / 60;
 
@@ -95,5 +96,5 @@ describe('powertrain', () => {
     const radius = 0.279 / 2 * 0.97; // about the rear tire's loaded radius
     expect(vmax).toBeLessThanOrEqual(rpmTopSpeed(powertrainOf(d)!, radius) * 1.05);
     expect(vmax).toBeGreaterThan(10);
-  }, 240000);
+  }, slow(240000));
 });

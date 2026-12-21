@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { TestRun } from '../src/core/tests/run';
 import type { VehicleProblem } from '../src/core/optimize/vehicle';
 import { assemblyMoves, assemblyCandidates } from '../src/core/optimize/assemblyMoves';
+import { slow } from './slow';
 
 // Round 14, P12: assembly moves in the driving search. Here the lap is faster only for more caster — the lower ball
 // joint forward and the upper one back together (0.3 % per mm, up to 5 mm); either alone, or both the same way, or
@@ -100,5 +101,5 @@ describe('round 14, P12: assembly moves', () => {
     expect(asm.log.some((l) => /driving search kept .*assembly: [^)]*caster/.test(l))).toBe(true);
     expect(asm.time).toBeLessThan(9.95);
     expect(asm.time).toBeLessThan(pts.time - 0.02);
-  }, 120000);
+  }, slow(120000));
 });

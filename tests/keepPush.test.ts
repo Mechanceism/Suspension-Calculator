@@ -10,6 +10,7 @@ import { segmentSpec, planOption, driverSpeedOf, TEST_PRESETS, type TestDesign }
 import { importProject } from '../src/app/project';
 import { slowsFor } from '../src/core/tests/checks';
 import { carProfileDesign } from '../src/app/carProfiles';
+import { slow } from './slow';
 
 // Round 13, O11: the grip-only ladder keeps the push (the user: "keep the target grip, maybe increase radius or decrease
 // speed at the current radius"): a failing segment is taken on a wider line at the turn's speed, then through its turn a
@@ -81,7 +82,7 @@ describe('O11: the ladder keeps the push', () => {
     // (Round 18: the set speeds taken only when they plan quickest made the run without O11 quicker too, 14.59 → 14.51 s,
     // about as quick as with it, 14.54 s.)
     expect(after.time!).toBeLessThan(before.time! + 0.05);
-  }, 600000);
+  }, slow(600000));
 
   it('the kart on Autocross (complex), segments 10–15: its last turn slower at the push', () => {
     const { p, geoms } = kart();
@@ -91,7 +92,7 @@ describe('O11: the ladder keeps the push', () => {
     expect(last.cornerSpeed!).toBeLessThan(1);
     expect(last.gripTarget).toBeCloseTo(0.95, 6);
     expect(r.ended).toBeFalsy();
-  }, 600000);
+  }, slow(600000));
 
   it('the user’s Balanced: the crest not bottoming (Bottoming slows the driver by default)', () => {
     const d = importProject(JSON.parse(readFileSync(new URL('./fixtures/hairpinSpin.susp.json', import.meta.url), 'utf8'))).design as unknown as AppState;
@@ -104,5 +105,5 @@ describe('O11: the ladder keeps the push', () => {
     expect(r.segments[8]!.findings.some((f) => f.check === 'bottoming' && f.severity === 'fail')).toBe(false);
     expect(r.severity).not.toBe('fail');
     expect(r.ended).toBeFalsy();
-  }, 600000);
+  }, slow(600000));
 });

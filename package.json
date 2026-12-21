@@ -13,7 +13,8 @@
     "pretest:watch": "node scripts/clear-test-cache.mjs",
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit",
-    "compare:layouts": "tsx scripts/compare-layouts.ts"
+    "compare:layouts": "tsx scripts/compare-layouts.ts",
+    "speed": "tsx scripts/speed.ts"
   },
   "devDependencies": {
     "@types/node": "^26.6.6",

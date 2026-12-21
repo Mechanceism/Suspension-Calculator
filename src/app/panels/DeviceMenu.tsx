@@ -1,11 +1,17 @@
 /**
  * Round 14, P1: the Device menu (top bar): this computer's settings — the workers that run tests and optimizer
  * evaluations at once, and how the 3D views use the GPU. Saved in this browser, not in the project.
+ * Round 19: also the search plan (the optimizer's batch sizes), which is saved with the project: it decides the result.
  */
 import { useEffect, useRef, useState } from 'react';
 import { autoWorkers, autoRamCapGB, deviceThreads, reportedRamGB, ramCapFor, workersInCap, RAM_CAP_CHOICES, useDevice, type GpuPreference } from '../device';
 import { RUN_MEMO_SHARE } from '../runMemo';
 import { workersFor } from '../workerPool';
+import { useLoop, setSearchBatch, setRateBatch, SEARCH_BATCH_CHOICES, RATE_BATCH_CHOICES } from '../testOptimize';
+import { DEFAULT_SEARCH_BATCH, DEFAULT_RATE_BATCH } from '../store';
+
+/** A menu's choices with the value in use added when a project file brings one off the menu. */
+const withValue = (choices: number[], v: number) => (choices.includes(v) ? choices : [...choices, v].sort((a, b) => a - b));
 
 const GPU_CHOICES: { id: GpuPreference; label: string; hint: string }[] = [
   { id: 'high-performance', label: 'High performance', hint: 'the faster GPU, on a computer with two' },
@@ -30,6 +36,10 @@ export function DeviceMenu() {
   const using = workersFor(workers, threads, cap);
   const reported = reportedRamGB();
   const gb = (v: number) => `${Number(v.toFixed(1))} GB`;
+  const searchBatch = useLoop((s) => s.searchBatch);
+  const rateBatch = useLoop((s) => s.rateBatch);
+  const running = useLoop((s) => s.running);
+  const passes = (n: number) => Math.ceil(n / Math.max(1, using));
 
   useEffect(() => {
     if (!open) return;
@@ -60,9 +70,31 @@ export function DeviceMenu() {
             This computer reports {threads} threads. Each test run and each optimizer evaluation runs in its own worker;
             the optimizer drives its tries and the tests side by side. More at once finish more per minute only up to
             about the physical cores (often half the threads): past that they slow each other, as they share the memory.
-            Measured on 12 cores / 24 threads: the most runs per minute at about 12. <i>Auto</i> = half the threads, at
-            least 8, one left for the page. A change applies to the runs started after it.
+            Measured on 12 cores / 24 threads: the most runs per minute at about 12. <i>Auto</i> = half the threads.
+            A change applies to the runs started after it. The workers only set how fast: the results are the same with any number.
             {using < workersFor(workers, threads, Infinity) && <> <b>Limited to {using} by the memory cap below.</b></>}
+          </p>
+          <div className="menu-sep" />
+          <div className="menu-head">Search plan <span className="muted small-text">saved with the project</span></div>
+          <label className="device-row">
+            <span>Driving search batch</span>
+            <select value={searchBatch} onChange={(e) => setSearchBatch(Number(e.target.value))} disabled={running} aria-label="Driving search batch">
+              {withValue(SEARCH_BATCH_CHOICES, searchBatch).map((n) => <option key={n} value={n}>{n} runs{n === DEFAULT_SEARCH_BATCH ? ' (default)' : ''}</option>)}
+            </select>
+          </label>
+          <label className="device-row">
+            <span>Spring / damper batch</span>
+            <select value={rateBatch} onChange={(e) => setRateBatch(Number(e.target.value))} disabled={running} aria-label="Spring and damper batch">
+              {withValue(RATE_BATCH_CHOICES, rateBatch).map((n) => <option key={n} value={n}>{n} sets{n === DEFAULT_RATE_BATCH ? ' (default)' : ''}</option>)}
+            </select>
+          </label>
+          <p className="hint device-hint">
+            What the optimizer tries, the same on every computer (unlike the workers above, these change the result).
+            <i> Driving search batch</i>: the test runs driven before the search picks the best and moves on (its tries =
+            this ÷ the tests, at least 2); a batch of 4 or more also tries along the trend, and about a quarter move far.
+            Larger: more kinds of move per decision, but fewer decisions for the same tries. <i>Spring / damper batch</i>:
+            the rate sets the tuning suggests together before it learns from their scores. With {using} worker{using === 1 ? '' : 's'},
+            a batch of {searchBatch} takes {passes(searchBatch)} pass{passes(searchBatch) === 1 ? '' : 'es'}.
           </p>
           <div className="menu-sep" />
           <div className="menu-head">Memory (RAM)</div>
@@ -95,7 +127,8 @@ export function DeviceMenu() {
           <p className="hint device-hint">
             The tests and the optimizer run on the CPU: a test is one long chain of small time steps, each from the
             last, in double precision, with the driver deciding as it goes. A GPU is fast at thousands of the same
-            short sums side by side, so it can't run them; it draws the 3D views. Saved in this browser, not in the project.
+            short sums side by side, so it can't run them; it draws the 3D views. Saved in this browser, not in the project
+            (except the search plan).
           </p>
         </div>
       )}

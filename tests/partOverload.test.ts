@@ -8,6 +8,7 @@ import { TEST_PRESETS, type TestDesign } from '../src/app/tests';
 import { useApp } from '../src/app/store';
 import { serializeProject, importProject } from '../src/app/project';
 import { ChecksTable } from '../src/app/panels/TestsPanels';
+import { slow } from './slow';
 
 // Round 11, M4a: each corner rated against the force at its tire (× its static load); past the limit its parts are
 // checked each against its own rating (M4b). A part past its own breaks: a Fail, with when; mended, the run goes on, so
@@ -62,7 +63,7 @@ describe('a part overloaded (round 11, M4a)', () => {
     expect(f[0]!.corners![0]![0]).toBe('F');
     expect(r.frames.at(-1)!.t).toBeGreaterThan(f.at(-1)!.t! + 0.5);
     expect(r.frames.at(-1)!.segment).toBe(1);
-  }, 60000);
+  }, slow(60000));
 
   it('parts set not to break: the run goes on, the overload noted with the rule\'s severity', () => {
     const r = jump(withRule({ severity: 'warn', threshold: 4.5, threshold2: 3, noBreak: true }));
@@ -80,7 +81,7 @@ describe('a part overloaded (round 11, M4a)', () => {
     const off = jump(withRule({ severity: 'pass', threshold: 4.5, threshold2: 3 }));
     expect(off.ended).toBeUndefined();
     expect(parts(off.findings)).toEqual([]);
-  }, 120000);
+  }, slow(120000));
 
   it('a smooth road: nothing near the rating; past the second threshold a Warning, not a break', () => {
     const smooth = rideRun(base(), { FL: geom }, [seg({ v0: 15, v1: 15 })], { hz: 50 });
@@ -93,7 +94,7 @@ describe('a part overloaded (round 11, M4a)', () => {
     expect(f).toHaveLength(1);
     expect(f[0]!.severity).toBe('warn');
     expect(f[0]!.text).toMatch(/loaded hard: the force at its tire reached [\d.]+× its static load at [\d.]+ s \(warn at 0\.9×, it breaks at 4\.5×\)$/);
-  }, 60000);
+  }, slow(60000));
 
   it('the finding: the highest force, against the limit and the second threshold', () => {
     const po: CheckSetting = { severity: 'fail', threshold: 4, threshold2: 2.5 };
@@ -178,5 +179,5 @@ describe('a held block eases on over the tire\'s patch (round 11, M4a)', () => {
     expect(part.some((f) => f.s > 0.14)).toBe(true);
     expect(off(on.at(-1)!)).toBeCloseTo(25, 0);
     expect(on.at(-1)!.groundOffset?.FR ?? 0).toBeCloseTo(0, 6);
-  }, 60000);
+  }, slow(60000));
 });

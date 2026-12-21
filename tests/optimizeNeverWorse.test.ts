@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { TestRun } from '../src/core/tests/run';
 import type { VehicleProblem } from '../src/core/optimize/vehicle';
+import { slow } from './slow';
 
 // Round 12, N1: the optimize loop keeps a design only when it is better. Here the points' optimizer proposes moving
 // one coordinate 10 mm, and every step of that move drives 0.03 % slower — within the 0.05 % that used to be kept
@@ -78,5 +79,5 @@ describe('optimize loop: never ends worse (N1)', () => {
     const kept = useLoop.getState().trace.filter((p) => p.kept).map((p) => p.score);
     for (let i = 1; i < kept.length; i++) expect(kept[i]!).toBeLessThanOrEqual(kept[i - 1]!);
     expect(useLoop.getState().trace.some((p) => !p.kept && p.score > kept[0]!)).toBe(true);
-  }, 120000);
+  }, slow(120000));
 });

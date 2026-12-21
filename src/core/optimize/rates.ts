@@ -83,7 +83,7 @@ const toUnit = (v: RateVar, x: number) => {
 };
 
 export function tuneRates(
-  p: VehicleProblem, tests: RateTest[], vars: RateVar[], opts: { budget: number; seed?: number; mode?: 'pass' | 'improve' },
+  p: VehicleProblem, tests: RateTest[], vars: RateVar[], opts: { budget: number; seed?: number; mode?: 'pass' | 'improve'; batch?: number },
   onProgress?: (i: RateProgress) => boolean | void,
 ): RateResult {
   const mode = opts.mode ?? 'pass';

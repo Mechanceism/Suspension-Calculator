@@ -4,6 +4,7 @@ import { testScore, rideScore, lapRideScore } from '../src/core/tests/score';
 import type { TestRun } from '../src/core/tests/run';
 import { SAMPLE_LAYOUTS, SAMPLE_SPRING } from '../src/examples/sampleLayouts';
 import { driverSpeedOf } from '../src/app/tests';
+import { slow } from './slow';
 
 // Round 4: a test's time is how long the car took as driven — the pedal driver within its tires as they are each
 // moment (not one grip estimate) and its powertrain — not the plan's; lap tests are scored on it (F9).
@@ -38,7 +39,7 @@ describe('the driven time', () => {
     // Without the pedal driver the speeds are held as set: about the plan's time. (M3f2: the old road-frame model took the
     // plan's 3.2 s exactly; the world car holds them by its own tires' push, 3.6 s.)
     expect(Math.abs(planned.times![0]! / (2 * 40 / 25) - 1)).toBeLessThan(0.15);
-  }, 120000);
+  }, slow(120000));
 
   it('planned speeds always use the pedal driver (with the driver steering over time); set speeds only when ticked', () => {
     expect(driverSpeedOf({ speedMode: 'grip', ride: true, handling: true })).toBe(true);

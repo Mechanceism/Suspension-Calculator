@@ -16,7 +16,7 @@ type Job =
   | { kind: 'test'; problem: VehicleProblem; segments: SegmentSpec[]; opts: TestRunOptions; stream?: boolean }
   | { kind: 'sensitivity'; problem: VehicleProblem; samples: number }
   | { kind: 'tirefit'; samples: TireSample[]; name: string; unloadedRadius?: number }
-  | { kind: 'rates'; problem: VehicleProblem; tests: RateTest[]; vars: RateVar[]; budget: number; mode: 'pass' | 'improve' }
+  | { kind: 'rates'; problem: VehicleProblem; tests: RateTest[]; vars: RateVar[]; budget: number; mode: 'pass' | 'improve'; batch?: number }
   | { kind: 'rollover'; problem: VehicleProblem }
   | { kind: 'drop'; problem: VehicleProblem }
   | { kind: 'dropAt'; problem: VehicleProblem; height: number }
@@ -80,7 +80,7 @@ self.onmessage = (e: MessageEvent<Job | { kind: 'pool-init'; ctx: PoolContext } 
       return;
     }
     if (j.kind === 'rates') {
-      const r = tuneRates(j.problem, j.tests, j.vars, { budget: j.budget, mode: j.mode }, (info) => { self.postMessage({ type: 'progress', info }); });
+      const r = tuneRates(j.problem, j.tests, j.vars, { budget: j.budget, mode: j.mode, ...(j.batch ? { batch: j.batch } : {}) }, (info) => { self.postMessage({ type: 'progress', info }); });
       self.postMessage({ type: 'done', result: r });
       return;
     }

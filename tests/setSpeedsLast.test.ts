@@ -9,6 +9,7 @@ import type { AppState } from '../src/app/store';
 import { buildVehicleProblem } from '../src/app/optimizer';
 import { importProject } from '../src/app/project';
 import { segmentSpec, planOption, driverSpeedOf, type TestDesign } from '../src/app/tests';
+import { slow } from './slow';
 
 describe('grip only: the set speeds after the small fixes', () => {
   it("the user's car between the offset gates isn't held at its set speed", () => {
@@ -26,5 +27,5 @@ describe('grip only: the set speeds after the small fixes', () => {
     expect(r.ended).toBeFalsy();
     // (Held at its set speeds: 1.79 s, the test 36.84 s; now 1.55 s, 36.60 s.)
     expect(r.time!).toBeLessThan(36.75);
-  }, 600000);
+  }, slow(600000));
 });

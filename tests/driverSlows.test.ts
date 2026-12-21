@@ -7,6 +7,7 @@ import { buildVehicleProblem } from '../src/app/optimizer';
 import { TEST_PRESETS, segmentSpec, planOption, driverSpeedOf, type TestDesign } from '../src/app/tests';
 import { serializeProject, importProject } from '../src/app/project';
 import { ChecksTable } from '../src/app/panels/TestsPanels';
+import { slow } from './slow';
 
 // Round 11 (the user, 2026-12-13): with speeds as maximums the driver slowed down (or took a segment another way) for
 // the driving Fails, and on the Rally stage that hid every break: the parts broke only at the full push. Now each rule
@@ -57,7 +58,7 @@ describe('what the driver slows down for (round 11)', () => {
     // Segment 8 taken slower (a lower push, or since O5b its own set speeds).
     expect(Math.max(...slows.segments[7]!.plan!.v)).toBeLessThan(Math.max(...r.segments[7]!.plan!.v) - 0.5);
     expect(slows.segments.every((s) => !/kept the speed/.test(s.findings.find((f) => f.check === 'gripTarget')?.text ?? ''))).toBe(true);
-  }, 240000);
+  }, slow(240000));
 
   it('the Slows column in the rules table, saved with the project only where it differs from the default', () => {
     const c = PROFILES.default.checks;

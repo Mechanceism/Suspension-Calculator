@@ -12,6 +12,7 @@ import { buildVehicleProblem } from '../src/app/optimizer';
 import { importProject } from '../src/app/project';
 import { segmentSpec, planOption, driverSpeedOf, TEST_PRESETS, type TestDesign } from '../src/app/tests';
 import { SLIDE_BETA } from '../src/core/tests/worldDriver';
+import { slow } from './slow';
 
 const user = importProject(JSON.parse(readFileSync(new URL('./fixtures/hairpinSpin.susp.json', import.meta.url), 'utf8'))).design as unknown as AppState;
 const { problem: p } = buildVehicleProblem(user);
@@ -29,11 +30,11 @@ describe('the driver catches slides (planned once, no ladder)', () => {
     expect(r.ended).toBeUndefined();
     expect(maxSlip(r)).toBeLessThan(8);
     expect(maxSlip(r)).toBeGreaterThan((SLIDE_BETA * 180) / Math.PI); // (it does slide: past a normal turn's)
-  }, 120000);
+  }, slow(120000));
   it('the user’s car on Autocross (complex) with the SCCA course finishes (it spun off); the slides it caught are noted', () => {
     const r = once('Autocross (complex)', true);
     expect(r.ended).toBeUndefined();
     const notes = r.segments.map((s) => s.technique ?? '').filter((x) => /caught (a slide|\d+ slides) \(\d+\.\d s: countersteering, a steady throttle, no braking\)/.test(x));
     expect(notes.length).toBeGreaterThan(0);
-  }, 120000);
+  }, slow(120000));
 });

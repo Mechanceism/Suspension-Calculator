@@ -7,6 +7,7 @@ import { serializeProject, importProject } from '../src/app/project';
 import { TEST_PRESETS, segmentSpec, planOption, driverSpeedOf } from '../src/app/tests';
 import { buildVehicleProblem } from '../src/app/optimizer';
 import { runTest } from '../src/core';
+import { slow } from './slow';
 
 // Round 4 (F20): what the car is for sets the tests, their pass rules and what the optimizer counts.
 describe('use cases', () => {
@@ -48,5 +49,5 @@ describe('use cases', () => {
     // ≈ 60 kW on 300 kg, one gear topping out ≈ 100 km/h: a quarter mile in roughly 14–25 s.
     expect(run.time!).toBeGreaterThan(12);
     expect(run.time!).toBeLessThan(30);
-  }, 240000);
+  }, slow(240000));
 });

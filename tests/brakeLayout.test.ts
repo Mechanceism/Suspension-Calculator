@@ -4,6 +4,7 @@ import { carProfileDesign } from '../src/app/carProfiles';
 import { defaultDesign, type AppState } from '../src/app/store';
 import { brakesOf } from '../src/app/optimizer';
 import { serializeProject, importProject, FORMAT_VERSION } from '../src/app/project';
+import { slow } from './slow';
 
 // Round 5 (6): braking shared between an axle's wheels as the wheels and brakes really do it.
 const input = (over: Partial<Record<CornerId, Partial<VehicleCorner>>>, diff: VehicleInput['diff'] = {}): VehicleInput =>
@@ -81,5 +82,5 @@ describe('the driver braking over time without ABS', () => {
     // Both slow down; the open-differential brake loses its braking whenever a rear wheel goes light.
     expect(end(each)).toBeLessThan(14);
     expect(end(each)).toBeLessThan(end(diff) - 0.2);
-  }, 120000);
+  }, slow(120000));
 });

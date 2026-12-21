@@ -8,6 +8,7 @@ import type { VehicleProblem } from '../src/core/optimize/vehicle';
 import { defaultDesign, type AppState } from '../src/app/store';
 import { buildVehicleProblem, windState } from '../src/app/optimizer';
 import { TEST_PRESETS, segmentSpec, planOption, driverSpeedOf, newSegment, type TestDesign } from '../src/app/tests';
+import { slow } from './slow';
 
 const car: PlanCar = {
   muFront: 1, muRear: 1, frontShare: 0.5, cgHeight: 500, wheelbase: 2500, track: 1500, brakeBias: 0.65, driveSplit: 0,
@@ -46,5 +47,5 @@ describe('round 18, S13: the wind by feel', () => {
     // eases off where its higher speeds fail: measured 10.85 s planned on the re-drive, 11.56 s after the ladder.)
     expect(head.time).toBeGreaterThan(still.time + 0.5);
     expect(tail.time).toBeLessThan(still.time);
-  }, 300000);
+  }, slow(300000));
 });

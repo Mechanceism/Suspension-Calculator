@@ -1,6 +1,7 @@
 import { describe, expect, it, vi, beforeEach } from 'vitest';
 import type { TestRun } from '../src/core/tests/run';
 import type { VehicleProblem } from '../src/core/optimize/vehicle';
+import { slow } from './slow';
 
 // Round 14, P2 / P3: the user's Improve on Visceral 2 drove the same round six times (rounds 4–9): nothing was kept,
 // so each round started from the same design, the points' optimizer found the same move (no coordinate at its range
@@ -71,7 +72,7 @@ describe('round 14: the loop doesn\'t repeat itself', () => {
     expect(log.some((l) => /wider ranges would repeat this round/.test(l))).toBe(true);
     expect(log.filter((l) => /^Round \d+: optimizing/.test(l)).length).toBe(1);
     expect(log.at(-1)).toMatch(/Stopped improving|reused/);
-  }, 120000);
+  }, slow(120000));
 
   it('P3: a coordinate at its range end: widened as before; P2: the same step designs not driven again', async () => {
     const log = await improve(true);
@@ -85,7 +86,7 @@ describe('round 14: the loop doesn\'t repeat itself', () => {
     // P4: the round's three steps driven together (one after another before: one run at a time with one test).
     expect(log.some((l) => /steps tried: full .*, ½ .*, ¼ /.test(l))).toBe(true);
     expect(probe.maxInFlight).toBe(Math.min(3, (await import('../src/app/workerPool')).POOL_SIZE));
-  }, 120000);
+  }, slow(120000));
 
   it('P4: the longest tests start first (by their last compute time; unknown last, else the order kept)', async () => {
     const { longestFirst } = await import('../src/app/panels/TestsPanels');

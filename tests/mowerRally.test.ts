@@ -9,6 +9,7 @@ import { carProfileDesign } from '../src/app/carProfiles';
 import type { AppState } from '../src/app/store';
 import { buildVehicleProblem } from '../src/app/optimizer';
 import { TEST_PRESETS, segmentSpec, planOption } from '../src/app/tests';
+import { slow } from './slow';
 
 // Round 4 (F26), found with the riding lawnmower on the Rally stage: (a) the plan let it roll down the 8 %
 // downhill to 3 × its top speed (it then spun); (b) every rough-ground steady state "couldn't settle".
@@ -44,7 +45,7 @@ describe('a powertrain caps the planned speed at its gearing (F26a)', () => {
     const all = run.segments.flatMap((s) => s.findings);
     expect(all.filter((f) => f.check === 'noSolution')).toEqual([]);
     expect(all.some((f) => /Infinity/.test(f.text))).toBe(false);
-  }, 240000);
+  }, slow(240000));
 });
 
 describe('resting on uneven ground (F26b)', () => {

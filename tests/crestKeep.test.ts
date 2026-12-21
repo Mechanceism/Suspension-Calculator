@@ -12,6 +12,7 @@ import type { AppState } from '../src/app/store';
 import { buildVehicleProblem } from '../src/app/optimizer';
 import { segmentSpec, planOption, driverSpeedOf, TEST_PRESETS, type TestDesign } from '../src/app/tests';
 import { importProject } from '../src/app/project';
+import { slow } from './slow';
 
 const car: PlanCar = {
   muFront: 1, muRear: 1, frontShare: 0.5, cgHeight: 500, wheelbase: 2500, track: 1500, brakeBias: 0.65, driveSplit: 0,
@@ -47,5 +48,5 @@ describe('R12a: the crest taken keeping more of the load', () => {
     expect(over.findings.some((f) => f.severity === 'fail' && (f.check === 'bottoming' || f.check === 'airborne'))).toBe(false);
     // Kept for a run started from this one's choices.
     expect(planStartOf(r)![2]!.crest).toBe(CREST_KEEPS.indexOf(over.crestKeep!) + 1);
-  }, 600000);
+  }, slow(600000));
 });

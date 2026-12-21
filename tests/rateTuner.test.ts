@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { TestRun } from '../src/core/tests/run';
 import type { VehicleProblem } from '../src/core/optimize/vehicle';
+import { slow } from './slow';
 
 // Round 4: the springs and dampers tuner plans once (no ladder, for speed); its runs now start from where the
 // last run's ladder left each segment, so its scores match the optimize loop's — and its rates are kept only
@@ -52,7 +53,7 @@ describe('the springs and dampers tuner', () => {
     expect(started.segments.map((s) => [s.approach, s.gripTarget])).toEqual(full.segments.map((s) => [s.approach, s.gripTarget]));
     expect(started.time).toBeCloseTo(full.time!, 6);
     expect(score(started)).toBeCloseTo(score(full), 6);
-  }, 240000);
+  }, slow(240000));
 
   it('rates that make the tests as driven worse are put back; better ones kept', async () => {
     (globalThis as unknown as { confirm: () => boolean }).confirm = () => true;
@@ -83,5 +84,5 @@ describe('the springs and dampers tuner', () => {
     expect(r2?.improved).toBe(true);
     expect(spring()).toBeCloseTo(k0 / 2, 1);
     expect(useRun.getState().results[active.id]!.result.time).toBeLessThan(10);
-  }, 120000);
+  }, slow(120000));
 });

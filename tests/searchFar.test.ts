@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { TestRun } from '../src/core/tests/run';
 import type { VehicleProblem } from '../src/core/optimize/vehicle';
 import { mixedCandidates, wideCount, SEARCH_WIDE_SIGMA } from '../src/core/optimize/driveSearch';
+import { slow } from './slow';
 
 // Round 14, P7: far moves in the driving search. GOALS P6 measured the user's Visceral 2: the lap time is flat on
 // one ladder rung, with walls of 1–4 % around it and a faster rung several mm away. Here the same shape: no change
@@ -85,5 +86,5 @@ describe('round 14, P7: far moves in the driving search', () => {
     expect(log.some((l) => /driving search kept \d+ of \d+ tries \(\d+ a far move\)/.test(l))).toBe(true);
     expect(useRun.getState().results[active.id]!.result.time).toBe(9.9);
     vi.restoreAllMocks();
-  }, 120000);
+  }, slow(120000));
 });

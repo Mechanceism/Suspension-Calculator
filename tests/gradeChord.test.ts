@@ -4,6 +4,7 @@ import type { AppState } from '../src/app/store';
 import { defaultDesign } from '../src/app/store';
 import { buildVehicleProblem } from '../src/app/optimizer';
 import type { SegmentSpec } from '../src/core/tests/segments';
+import { slow } from './slow';
 
 // Over a change of grade the car pitches as its wheelbase passes it, so both axles stay on the road as drawn
 // (user review 6: past a crest the rear sank into the road while the grade eased over a fixed 0.3 s).
@@ -29,5 +30,5 @@ describe('grade over a hill: the slope between the axles', () => {
     expect(off).toBeLessThan(0.3);
     const end = run.frames.at(-1)!.ride!.tireLoad, rest = run.frames[0]!.ride!.tireLoad;
     for (const id of ['RL', 'RR'] as const) expect(Math.abs(end[id] / rest[id] - 1)).toBeLessThan(0.02);
-  }, 120000);
+  }, slow(120000));
 });

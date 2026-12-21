@@ -1115,6 +1115,14 @@ export function TestResults() {
           </p>
         );
       })()}
+      {r.ride?.metrics?.steerEffort && (() => {
+        const e = r.ride!.metrics!.steerEffort!;
+        return (
+          <p className={`small-text${e.share >= 0.8 ? ' warn-text' : ''}`} title="Round 21: the driver's most torque on the steering wheel over the run — to turn it against the tires' forces and the friction, less any power steering — as a share of their strength (Steering → Power steering and the driver), and how long the steering held them back (the wheel turning slower than they wanted, or pushed back).">
+            Steering: most <b>{fmt(e.torque, e.torque < 10 ? 1 : 0)} N·m</b> at the wheel ({fmt(e.share * 100, 0)} % of the driver&rsquo;s strength){e.limited > 0.05 ? <> · held the driver back for <b>{fmt(e.limited, 1)} s</b></> : null}
+          </p>
+        );
+      })()}
       {r.power && <PowerSummary r={r} test={test} />}
       <table className="corner-table test-table">
         <thead><tr><th>#</th><th>Segment</th>{r.time !== undefined && <th title="Planned speed through the segment (lowest – highest) and its time">Speed</th>}<th title="Worst tire grip use">Grip</th>{r.segments.some((s) => s.brakeTemp) && <th title="Brake fade: rotor temperature at the end of the segment, front / rear">Brakes</th>}{r.segments.some((s) => s.tireTemp) && <th title="Tire tread temperature at the end of the segment, front / rear (the axle's mean; hover for each tire's tread, air and pressure)">Tires</th>}<th /></tr></thead>

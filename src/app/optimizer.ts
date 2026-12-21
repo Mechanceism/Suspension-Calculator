@@ -34,7 +34,8 @@ import { inputPerRev } from '../core/tests/steer';
 import { ratioSpecOf, layoutOf, activePointKeys, OPT_DEFAULT_RANGE,
   POINT_KEYS, rootOf, toGeometry, toProfile, toForceModel, mergedCorners, vehicleStaticLoads, defaultOptimizerSetup, GRIP_KEYS, MF_KEYS,
   DEFAULT_DAMPER_CURVE, type DamperCurveText, type AppState, type FadeKey, type PointKey, type OptimizerSetup, type SharedDesign, type CornerLinkDesign, type GripKey, type MFKey, type Field, type DamperKey, type DamperMode,
-  type BrakeKey, type BrakeMoreKey, isVehScalar, type VehScalar, type VehUpdateKey, isHeld } from './store';
+  type BrakeKey, type BrakeMoreKey, isVehScalar, type VehScalar, type VehUpdateKey, isHeld, STEER_META, type SteerKey } from './store';
+import type { SteerSystem } from '../core/tests/steerTorque';
 import { carGoalsOf, cornerGoalsOf } from './goalList';
 import { STATE_KEY } from './anchors';
 import { lockKeys, pointAxisLocked } from './locks';
@@ -455,9 +456,22 @@ export function buildProblem(s: AppState): BuiltProblem<CornerProblem> {
 
 /** The steering-effort goals' inputs: ratio at center, parking μ, pneumatic trail, the check's lateral g, the tire load. */
 export function effortSpecOf(s: Pick<AppState, 'steer' | 'steerCurve'>, load: number): EffortSpec {
+  const sys = steerSystemOf(s);
   return {
     cFactor: inputPerRev(0, ratioSpecOf(s)), mu: s.steer.mu.value, load,
     lateralG: s.steer.effortG.value, pneumaticTrail: s.steer.pneumaticTrail.value,
+    ...(sys.assistPower > 0 ? { assist: sys } : {}),
+  };
+}
+
+/** Round 21, V1 + V2: power steering and the driver's hands, from the steering inputs (W, shares, rad/s, N·m). */
+export function steerSystemOf(s: Pick<AppState, 'steer'>): SteerSystem {
+  const v = (k: SteerKey) => s.steer[k]?.value ?? STEER_META[k].initial;
+  const D = Math.PI / 180;
+  return {
+    assistPower: Math.max(0, v('assistPower')), assistFeel: Math.min(1, Math.max(0, v('assistFeel') / 100)),
+    assistTaper: Math.min(1, Math.max(0, v('assistTaper') / 100)), assistSpeed: Math.max(10, v('assistSpeed')) * D,
+    friction: Math.max(0, v('steerFriction')), driverTorque: Math.max(1, v('driverTorque')), handSpeed: Math.max(10, v('handSpeed')) * D,
   };
 }
 
@@ -635,6 +649,7 @@ export function buildVehicleProblem(s: AppState, over: { caseSource?: string; pl
     ride: { rollInertia: Math.max(0.1, v.rollInertia.value), pitchInertia: Math.max(0.1, v.pitchInertia.value), yawInertia: Math.max(0.1, v.yawInertia.value), tireDamping: Math.max(0, v.tireDamping.value), relaxation: Math.max(0, v.relaxation.value) },
     mass: v.mass.value, cg: { x: v.cgX.value, height: v.cgY.value, z: v.cgZ.value }, seat: { ahead: v.seatAhead.value, above: v.seatAbove.value }, wheelbase: v.wheelbase.value,
     rollingResistance: Math.max(0, v.rollingResistance.value), pneumaticTrail: s.steer.pneumaticTrail.value,
+    steerSystem: steerSystemOf(s),
     shimmy: shimmySpecOf(s),
     ...(s.tireCompound && (s.tireCompound.front !== 'none' || s.tireCompound.rear !== 'none') ? { tireCompound: { ...s.tireCompound } } : {}),
     brakeBias: brk?.useBias ?? v.brakeBias.value / 100, driveSplit: v.driveSplit.value / 100, autoPreload: s.autoPreload,

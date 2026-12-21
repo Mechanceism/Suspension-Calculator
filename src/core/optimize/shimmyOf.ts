@@ -42,6 +42,26 @@ export interface ShimmySpec {
 /** Hands lightly on the steering wheel: stiffness and damping there, N·m/rad and N·m·s/rad. */
 const HANDS = { stiffness: 20, damping: 2 };
 
+/**
+ * Round 21, V2: the front tires' pneumatic trail at small slip, m — the input, or the brush model's estimate from the
+ * patch (a / 3, a its half length √(2 R F_z / k_t) at the static load), as the shimmy model takes it. 0 when unknown.
+ */
+export function pneumaticTrailOf(p: VehicleProblem): number {
+  if ((p.pneumaticTrail ?? 0) > 0) return p.pneumaticTrail! / 1000;
+  const d = p.designs[p.roots.FL];
+  if (!d) return 0;
+  try {
+    const st = new DoubleWishbone(d.geometry).solve({ travel: 0 });
+    if (st.solve.status !== 'converged') return 0;
+    const R = d.profile.radius / 1000;
+    const frontShare = Math.min(1, Math.max(0, 1 + p.cg.z / Math.max(p.wheelbase, 1)));
+    const fz = (p.mass * G * frontShare) / 2;
+    const kt = tireRate(d.model, d.profile, st.spinAxis.y, fz) * 1000;
+    const a = Math.sqrt(Math.max(0, 2 * R * (fz / Math.max(kt, 1))));
+    return Number.isFinite(a) ? a / 3 : 0;
+  } catch { return 0; }
+}
+
 export function shimmyParams(p: VehicleProblem, geometries?: Partial<Record<CornerId, DoubleWishboneGeometry>>): ShimmyParams | null {
   const sp = p.shimmy;
   if (!sp || !p.steering?.steered.FL) return null;

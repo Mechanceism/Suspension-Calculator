@@ -57,7 +57,7 @@ import { parseAero, type AeroModel } from '../core/vehicle/aero';
 import { DEFAULT_STYLE_VALUES, DRIFT_ENTRIES, type BrokenKind, type DriftEntry } from '../core/tests/segments';
 import {
   defaultDesign, mergedCorners, layoutOf, rootOf, POINT_KEYS, POINT_NAMES, SCALAR_KEYS, SCALAR_META, SPRING_KEYS, SPRING_META,
-  DAMPER_KEYS, DAMPER_META, STEER_KEYS, STEER_META, MECH_STEER_KEYS, TIRE_KEYS, TIRE_META, VEHICLE_KEYS, VEHICLE_META,
+  DAMPER_KEYS, DAMPER_META, STEER_KEYS, STEER_META, MECH_STEER_KEYS, STEER_SYSTEM_KEYS, TIRE_KEYS, TIRE_META, VEHICLE_KEYS, VEHICLE_META,
   DEFAULT_LINKS, DEFAULT_SETTINGS, oneDiffPerAxle, SHARED_META, defaultShared, defaultOptimizerSetup, defaultVehicleOptimizerSetup, defaultGrip, GRIP_KEYS, GRIP_META,
   defaultTireGrip, MF_KEYS, MF_META, RIDE_KEYS, DAMPER_TWO_STAGE_KEYS, SETUP_STEPS, AERO_KEYS, AERO_META, defaultAero, PT_KEYS, PT_META, defaultPowertrain, type PowertrainSettings, BRAKE_KEYS, BRAKE_META, FADE_KEYS, FADE_META, BRAKE_MORE_KEYS, BRAKE_MORE_META, SHIMMY_KEYS, SHIMMY_META, defaultShimmy, defaultBrakes, TOW_KEYS, TOW_META, defaultTow,
   type VehicleOptimizerSetup, type HeldDimension, newDimId, loopInUse, type LoopSettings, DEFAULT_SEARCH_BATCH, DEFAULT_RATE_BATCH,
@@ -72,7 +72,7 @@ import { VEHICLE_GOAL_KINDS } from '../core/optimize/vehicle';
 import { LIST_KINDS, newRow, listKindOfCorner, isScoped, type GoalRow, type ListKind } from './goalList';
 
 export const FILE_FORMAT = 'suspension-calculator-project';
-export const FORMAT_VERSION = 74;
+export const FORMAT_VERSION = 75;
 export const APP_VERSION: string = pkg.version;
 
 type FieldJson = { text: string; value: number };
@@ -552,6 +552,9 @@ const MIGRATIONS: Record<number, (f: Json) => Json> = {
   // 73 → 74: the search plan (round 19: the driving search's batch and the tuning's, `vehicleOptimizer.loop.searchBatch` /
   // `rateBatch`), which before came from the computer's workers. Older files: 12 each, what a 12-worker computer used.
   73: (f) => ({ ...f, formatVersion: 74 }),
+  // 74 → 75: power steering and the driver's hands (round 21, V1 + V2: `steering.assistPower` … `handSpeed`). Older
+  // files: manual steering and the default driver (the readers fill them in).
+  74: (f) => ({ ...f, formatVersion: 75 }),
   39: (f) => ({ ...f, formatVersion: 40, ...(isObj(f.vehicle) && isObj(f.vehicle.fields) ? { vehicle: { ...f.vehicle, fields: { ...f.vehicle.fields, rollingResistance: { text: '0', value: 0 } } } } : {}) }),
   // 34 → 35: aero side force, roll sensitivity and balance shift off.
   34: (f) => ({ ...f, formatVersion: 35, ...(isObj(f.aero) && isObj(f.aero.fields) ? { aero: { ...f.aero, fields: { ...f.aero.fields, CsA: { text: '0', value: 0 }, sideCp: { text: '900', value: 900 }, rollSensF: { text: '0', value: 0 }, rollSensR: { text: '0', value: 0 }, yawBalance: { text: '0', value: 0 } } } } : {}) }),
@@ -1179,7 +1182,10 @@ export function importProject(data: unknown): ImportResult {
       const w: string[] = [];
       const r = readRecord(f.steering, STEER_KEYS, (k) => STEER_META[k].quantity, def.steer, 'steering', w);
       const older = isObj(f.steering) && !('cFactorLock' in f.steering);
-      warnings.push(...w.filter((x) => !(older && x.startsWith('steering.cFactorLock'))));
+      // Format 75 (round 21): power steering and the driver's hands; older files take the defaults quietly.
+      const noSystem = isObj(f.steering) && !('assistPower' in f.steering);
+      warnings.push(...w.filter((x) => !(older && x.startsWith('steering.cFactorLock'))
+        && !(noSystem && STEER_SYSTEM_KEYS.some((k) => x.startsWith(`steering.${k}`)))));
       return r;
     })(),
     droop: num(motion.droop, def.droop),

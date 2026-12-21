@@ -158,7 +158,10 @@ export const DAMPER_META: Record<DamperKey, { label: string; quantity: Quantity;
 };
 
 /** Steering system and tire-force inputs (docs/MATH.md § Steering). */
-export const STEER_KEYS = ['cFactor', 'cFactorLock', 'rackLimit', 'lateral', 'longitudinal', 'pneumaticTrail', 'mu', 'effortG'] as const;
+export const STEER_KEYS = ['cFactor', 'cFactorLock', 'rackLimit', 'lateral', 'longitudinal', 'pneumaticTrail', 'mu', 'effortG',
+  'assistPower', 'assistFeel', 'assistTaper', 'assistSpeed', 'steerFriction', 'driverTorque', 'handSpeed'] as const;
+/** Round 21, V1 + V2: power steering and the driver's hands (format 75; older files: the defaults, quietly). */
+export const STEER_SYSTEM_KEYS = ['assistPower', 'assistFeel', 'assistTaper', 'assistSpeed', 'steerFriction', 'driverTorque', 'handSpeed'] as const;
 /** Steering values that belong to a mechanism (their units change with it): each mechanism keeps its own. */
 export const MECH_STEER_KEYS = ['cFactor', 'cFactorLock', 'rackLimit'] as const;
 export type MechSteerKey = (typeof MECH_STEER_KEYS)[number];
@@ -172,6 +175,13 @@ export const STEER_META: Record<SteerKey, { label: string; quantity: Quantity; u
   pneumaticTrail: { label: 'Pneumatic trail', quantity: 'length', unit: 'mm', initial: 0 },
   mu: { label: 'Tire friction μ (parking)', quantity: 'ratio', unit: '×', initial: 1 },
   effortG: { label: 'Effort check at (lateral g)', quantity: 'ratio', unit: 'g', initial: 0.5, hint: 'The steering-effort-at-speed goal holds the front wheels at this lateral acceleration (side force = g × tire load on each wheel).' },
+  assistPower: { label: 'Power steering (0 = manual)', quantity: 'ratio', unit: 'W', initial: 0, hint: 'The assist\u2019s power. It adds at most power ÷ the steering-wheel speed (so it can\u2019t keep up with fast steering), and no more than at its rated speed below when turning slowly — the most torque it gives. Typical: a few hundred watts (a small electric column assist) to about a kilowatt (a hydraulic pump or a rack motor on a big car).' },
+  assistFeel: { label: 'Effort the driver still feels', quantity: 'percent', unit: '%', initial: 25, hint: 'With the assist working, the share of the effort left in the driver\u2019s hands (the steering\u2019s feel).' },
+  assistTaper: { label: 'Assist taken away at 100 km/h', quantity: 'percent', unit: '%', initial: 50, hint: 'Speed-sensitive assist: this share of it is gone at 100 km/h (less below, linearly), so the steering firms up at speed.' },
+  assistSpeed: { label: 'Assist rated at (steering-wheel speed)', quantity: 'ratio', unit: '°/s', initial: 360, hint: 'The steering-wheel speed its power is rated at: the most torque it adds is the power ÷ this speed. Slower than this, it adds no more; faster, less (power ÷ speed).' },
+  steerFriction: { label: 'Steering friction (at the wheel)', quantity: 'torque', unit: 'N·m', initial: 1, hint: 'Friction in the column, rack and joints, felt at the steering wheel. It works against every motion: it helps hold the wheel, and at low speed it decides whether the wheels come back to center by themselves.' },
+  driverTorque: { label: 'Driver\u2019s strength (at the wheel)', quantity: 'torque', unit: 'N·m', initial: 40, hint: 'The most torque the driver puts into the steering wheel (an estimate: a firm two-handed push). Less the faster the hands move.' },
+  handSpeed: { label: 'Driver\u2019s fastest hand speed', quantity: 'ratio', unit: '°/s', initial: 900, hint: 'The fastest the driver turns the steering wheel with no load on it (an estimate for a quick, practised driver). With load the hands are slower: their strength falls off linearly to nothing at this speed.' },
 };
 
 export const ARM_DERIVED = ['length', 'inclination', 'planAngle', 'frontViewAngle'] as const;

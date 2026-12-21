@@ -44,7 +44,7 @@ import { newSwayState, swayOf } from './trailerSway';
 import { newSpine, spineStep, dynamicResponse, riskCriterion, type SpineState } from './injury';
 import { worldDriver, type CarOnCourse, type DriverNote } from './worldDriver';
 import {
-  instantChecks, spellBook, landingPeaks, kickbackOf, kickbackFinding, endFinding, partFinding, brokeFindings, type Broken, type WorstPart, injuryFinding, type InjuryPeak, stuckText, type PartOver, speedNote, techniqueText, driverSteerNeed,
+  instantChecks, spellBook, landingPeaks, kickbackOf, kickbackFinding, steerHeavyFinding, endFinding, partFinding, brokeFindings, type Broken, type WorstPart, injuryFinding, type InjuryPeak, stuckText, type PartOver, speedNote, techniqueText, driverSteerNeed,
   offCourseLimit, offCourseOf, lostAcceleration,
   type RideOptions, type RideRun, type RideCheckpoint, type RideEnd, type RideMeasures,
 } from './ride';
@@ -183,6 +183,8 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
   const loadMean = { ...staticLoad };
   let liftTime = 0, bumpStopTime = 0, loadVarSum = 0, accSum = 0, metricCount = 0, lastMetricT = 0;
   let bumpWork = 0, dissipated = 0, kickMean = NaN, maxKick = 0, maxPathError = 0, maxSideslip = 0;
+  // Round 21, V2: the driver's most torque on the steering wheel over the run, its share of their strength, the time held back.
+  const steerRun = { torque: 0, share: 0, limited: 0 };
   let rollMargin: { margin: number; t: number; speed: number; ay: number } | null = null;
   // O10: the driver's moves between throttle and brake (the pedal last pushed past 0.02 g: +1, −1, 0 none yet).
   let pedalSwaps = 0, pedalSide = 0;
@@ -307,6 +309,7 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
     let gone: { why: RideEnd['why']; text: string } | null = null;
     let crawl = 0, nextCheck = t0, tEnd = T, segEnd = false;
     let lifted = 0, slowed = 0, held = 0, vMin = Infinity, kickSeg = 0, kickT = 0, uNow = 0;
+    let steerPeak = { share: 0, torque: 0, t: 0 }, steerHeld = 0, steerPushed = false;
     const tech = { hbPulls: 0, hbTime: 0, lfb: 0, ll: 0, slides: 0, slideTime: 0, driftTime: 0, driftSum: 0, llTread: undefined as [number, number] | undefined, entries: { clutch: 0, power: 0 } };
     let slidePrev = false;
     let techPrev: DriverNote['tech'] = null;
@@ -402,6 +405,13 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
         kickMean = Number.isFinite(kickMean) ? kickMean + (Tk - kickMean) * Math.min(1, h / 0.3) : Tk;
         const kick = Math.abs(Tk - kickMean);
         if (kick > kickSeg) { kickSeg = kick; kickT = t; }
+      }
+      // Round 21, V2: the steering's forces on the driver this step.
+      const sfx = driver.st.steerFx;
+      if (sfx) {
+        if (sfx.share > steerPeak.share) steerPeak = { share: sfx.share, torque: sfx.driver, t };
+        if (sfx.limited) steerHeld += h;
+        if (sfx.pushed) steerPushed = true;
       }
 
       // The lateral and longitudinal g the tires give (as the old model had them: the side force with the bank's share of gravity).
@@ -575,6 +585,11 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
     if (giving) frameFindings(fg.severity, giveX, gave0, car.frameGave(), gaveT, findings[i]!);
     maxKick = Math.max(maxKick, kickSeg);
     kickbackFinding(checks, kickSeg, kickT, findings[i]!);
+    if (p.steerSystem && steerPeak.share > 0) {
+      steerHeavyFinding(checks, steerPeak, steerHeld, steerPushed, findings[i]!);
+      if (steerPeak.share > steerRun.share) { steerRun.share = steerPeak.share; steerRun.torque = steerPeak.torque; }
+      steerRun.limited += steerHeld;
+    }
     tireTemps[i] = tempsNow();
     // (Round 18, S8: what the driver did is said for a segment the run ended in too: a line-lock before a spin.)
     technique[i] = techniqueText(tech, p);
@@ -603,6 +618,7 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
     ...(TS && handling ? { maxSway } : {}),
     ...(rollMargin ? { rollMargin } : {}),
     bumpWork, dissipated, ...(kickback.count ? { maxKickback: maxKick } : {}),
+    ...(p.steerSystem && steerRun.share > 0 ? { steerEffort: { ...steerRun } } : {}),
   };
   return { frames, findings, metrics, checkpoints, frameDt, last: stop, times, technique, tireTemps, tireStart, ...(ended ? { ended } : {}) };
 }

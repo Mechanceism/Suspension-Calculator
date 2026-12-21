@@ -131,10 +131,13 @@ export interface DriverSpec {
   rate?: number;
 }
 
+/** Round 21, V2: the fastest the road wheels may turn each way (rad/s of the effective angle, ≥ 0), or pushed back (±1) at `back` rad/s. */
+export interface SteerRates { up: number; down: number; pushed: number; back: number }
+
 /** The driver's hands: the steering's lag and rate limit toward the command, the rack stopped at full lock (the driver
  * asks at most 0.1 rad past it, so a need beyond it shows). Sets delta, rack, atLock, want and cmd (the rack the command
  * needs). Shared by the handling model and the world driver (round 11, M3d). */
-export function steerStep(t: SteerTable, st: SteerState, cmd: number, h: number, d: DriverSpec = {}) {
+export function steerStep(t: SteerTable, st: SteerState, cmd: number, h: number, d: DriverSpec = {}, lim?: SteerRates) {
   const rate = d.rate ?? 0.9, lag = d.lag ?? 0.05;
   if (!t.ideal && !t.none) {
     const lockL = effAt(t, t.limit, 0), lockR = effAt(t, -t.limit, 0);
@@ -142,7 +145,10 @@ export function steerStep(t: SteerTable, st: SteerState, cmd: number, h: number,
     cmd = Math.max(lo, Math.min(hi, cmd));
   }
   const want = (cmd - st.delta) / lag;
-  const next = st.delta + h * Math.max(-rate, Math.min(rate, want));
+  // Round 21, V2: the steering's forces bound the rate each way (road-wheel rad/s, + = + effective angle), or push it back.
+  const hiR = lim ? (lim.pushed ? lim.pushed * lim.back : Math.min(rate, lim.up)) : rate;
+  const loR = lim ? (lim.pushed ? lim.pushed * lim.back : -Math.min(rate, lim.down)) : -rate;
+  const next = st.delta + h * Math.max(loR, Math.min(hiR, want));
   const rk = rackFor(t, next);
   st.want = cmd;
   st.cmd = t.ideal ? NaN : rackFor(t, cmd).needed;

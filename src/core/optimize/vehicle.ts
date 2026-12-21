@@ -42,6 +42,7 @@ import { checkResiduals } from '../tests/checks';
 import type { EffortSpec } from '../suspension/steeringEffort';
 import type { BrakeSystem, BrakeDetail } from '../vehicle/brakes';
 import { shimmyReport, type ShimmySpec } from './shimmyOf';
+import type { SteerSystem } from '../tests/steerTorque';
 import {
   withVariables, variableValue, sampleCorner, cornerGoalResiduals, goalValue, holdValue, holdTarget, getPoint, goalMiss, limitMiss,
   type Variable, type Hold, type ProgressInfo, type Goal, type CornerSamples,
@@ -268,6 +269,8 @@ export interface VehicleProblem {
   rollingResistance?: number;
   /** Pneumatic trail of the front tires, mm (steering kickback over time; 0 = estimated where needed). */
   pneumaticTrail?: number;
+  /** Round 21, V1 + V2: power steering and the driver's hands (steerTorque.ts); omitted = the steering's forces aren't felt in the drive (the fixed hand rate only). */
+  steerSystem?: SteerSystem;
   /** Shimmy inputs (steering stiffness, damper, wear…); omitted = no shimmy model. */
   shimmy?: ShimmySpec;
   /** Detailed brake hydraulics (with brakeLimit): the system and its fluid volumes, for pedal travel in tests. */

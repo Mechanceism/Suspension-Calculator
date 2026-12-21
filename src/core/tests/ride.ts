@@ -207,6 +207,11 @@ export interface RideMeasures {
   /** Largest steering-wheel kick (N·m): the jolt above the 0.3 s running mean (front tires' forces). */
   maxKickback?: number;
   /**
+   * Round 21, V2 (the steering's forces in the drive): the driver's most torque on the steering wheel (N·m), as a share
+   * of their strength, and how long the steering held them back (turning slower than they wanted, or pushed back), s.
+   */
+  steerEffort?: { torque: number; share: number; limited: number };
+  /**
    * Closest to tipping over (round 5): the smallest margin — where the whole car's CG is between the lines through
    * its left and right contact patches, 1 = centered, 0 = over one of them (tipping) — when, the speed and the
    * lateral g then.
@@ -418,6 +423,20 @@ export function kickbackOf(p: VehicleProblem, asm: AssembledVehicle) {
 export function kickbackFinding(checks: CheckProfile, kick: number, t: number, out: Finding[]) {
   const kc = checks.kickback ?? PROFILES.default.checks.kickback;
   if (kc && kc.severity !== 'pass' && kick > (kc.threshold ?? 5)) out.push({ check: 'kickback', severity: kc.severity, text: `Kickback: a ${kick.toFixed(1)} N·m jolt at the steering wheel (bump / braking forces through the scrub radius and the kingpin offset) at ${t.toFixed(1)} s`, t });
+}
+
+/**
+ * Round 21, V2: *Steering too heavy* over a segment — the driver's most torque on the steering wheel as a share of their
+ * strength, when, and how long the steering held them back (pushed: the tires turned the wheel against them).
+ */
+export function steerHeavyFinding(checks: CheckProfile, peak: { share: number; torque: number; t: number }, limited: number, pushed: boolean, out: Finding[]) {
+  const c = checks.steerHeavy ?? PROFILES.default.checks.steerHeavy;
+  if (!c || c.severity === 'pass' || !(peak.share > 0)) return;
+  const failAt = (c.threshold ?? 100) / 100, warnAt = (c.threshold2 ?? 80) / 100;
+  const pct = Math.round(peak.share * 100), nm = peak.torque < 10 ? peak.torque.toFixed(1) : peak.torque.toFixed(0);
+  const held = limited > 0.05 ? `; the steering held the driver back for ${limited.toFixed(1)} s${pushed ? ' (the tires pushed the wheel back against them)' : ''}` : pushed ? '; the tires pushed the wheel back against them' : '';
+  if (peak.share >= failAt - 0.005 || pushed) out.push({ check: 'steerHeavy', severity: c.severity, t: peak.t, text: `Steering too heavy: the driver needed ${nm} N·m at the steering wheel at ${peak.t.toFixed(1)} s (${pct} % of their strength)${held}` });
+  else if (peak.share > warnAt) out.push({ check: 'steerHeavy', severity: 'warn', t: peak.t, text: `Heavy steering: ${nm} N·m at the steering wheel at ${peak.t.toFixed(1)} s (${pct} % of the driver's strength; warn at ${Math.round(warnAt * 100)} %)${held}` });
 }
 
 /** The run ended (did not finish): its finding. */

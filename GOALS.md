@@ -43,7 +43,18 @@ Calculating and visualizing come first. **Later:** export to modeling software (
 ## Current status and handoff (2026-12-18)
 Read this first when picking the work up again; the details of each item are in the sections below and in [docs/MATH.md](docs/MATH.md).
 
-**Newest (2026-12-21): round 20 on branch `feature/round-20`** (from main after the round 19 merge): U1 below (the camera snapping on changing tabs), then what's still to do (the user: "let's look at changes that still need to be implemented").
+**Newest (2026-12-21): round 21 on branch `feature/round-21`** (from main after the round 20 merge; the user asked for all six, agreed in discussion). The user: caster never changes — the steering effort ignores power steering; a caster target isn't how to find the right caster (it should come from the effort and how the wheel returns: too much overshoots and oscillates, too little is slow); some goals should be on by default; the driver can't turn the wheel instantly, and in a turn winding in is harder than unwinding (the ground's forces fight one way and help the other); a part that would break should only be recorded and the test go on, so every later issue is still seen.
+
+| # | Item | Status |
+|---|---|---|
+| V1 | **Power steering** in watts (the user: "you would have the driver steering speed and just need the watts"): the assist ≤ power ÷ rack speed, capped by a maximum force worked out from the watts at a typical rack speed (under *More…*), a boost (the share the driver still feels) and a taper with speed. Into the effort goals and the drive. | |
+| V2 | **Steering forces in the drive simulation**: each step the torque at the steering wheel from each front tire's forces and aligning moment about its steering axis, plus friction; the driver's strength and hand speed (less torque the faster the hands move) with the assist set how fast the wheel turns each way, so winding in against the tires is slower than unwinding. Reported: peak steering torque, share of the driver's strength, time steering-limited; pass rule *Steering too heavy*. Replaces the fixed 0.9 rad/s. | |
+| V3 | **Return to center**: a linear check (the car's turning response with the steering system: inertia, friction, damping, the trail's torque), the wheel let go mid-turn at speed: time back to center and overshoot. Goals *Back to center within* and *Overshoot at most*; caster comes from these and *Effort at speed*. | |
+| V4 | **Goals on by default** per use case (return to center, overshoot, effort at speed, parking effort without power steering, scrub radius limit, shimmy margin). | |
+| V5 | **Clutch kick (S11's gap)**: the kick sized to the rotation the steering lock can still catch; else the handbrake, said in the results. | |
+| V6 | **Would-have-broken parts**: arms, ball joints, tie rods (and the parts Part strength rates) loaded against their strength each step; a finding per part (first time, worst ratio), the test going on as if it held; a failing pass rule by default. | |
+
+**Round 20 (2026-12-21), merged to main (bf40a3c); `feature/round-20` deleted.** U1 below (the camera snapping on changing tabs), then what's still to do (the user: "let's look at changes that still need to be implemented").
 
 | # | Item | Status |
 |---|---|---|

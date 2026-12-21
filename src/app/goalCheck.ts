@@ -53,7 +53,7 @@ export function goalCheck(o: {
     const moves = (axis: number) => o.free.some((v) => v.root === d.root && v.axis === axis && AXIS_POINTS.includes(v.point));
     const name = d.steered.length > 1 ? `${d.root} design (${d.steered.join(', ')})` : `${d.root} design`;
     const corners = d.steered.length < 4 ? [...d.steered] : undefined;
-    const trailHeld = held(['recentering', 'caster', 'trail']) || (['caster', 'trail'] as const).some((k) => (bound(k)?.min ?? -Infinity) > 0);
+    const trailHeld = held(['recentering', 'caster', 'trail', 'returnTime']) || (['caster', 'trail'] as const).some((k) => (bound(k)?.min ?? -Infinity) > 0);
     if (moves(2) && !trailHeld) {
       notes.push({
         key: `recenter.${d.root}`,

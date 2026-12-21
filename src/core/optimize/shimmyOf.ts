@@ -16,6 +16,7 @@ import {
   shimmyScan, shimmyKick, wornParams, type ShimmyParams, type ShimmyScan, type ShimmyKick, type Wear,
 } from '../vehicle/shimmy';
 import type { CornerId } from '../vehicle/vehicle';
+import { steerReturn, type SteerReturn } from '../vehicle/steerReturn';
 
 const G = 9.80665;
 
@@ -140,4 +141,31 @@ export function shimmyKicks(p: VehicleProblem, u: number, geometries?: Partial<R
   const imbalanceTorque = sp.imbalance * omega * omega * Math.max(params.kingpinOffset ?? 0, 0.01);
   const worn = { ...params, stiffness: params.stiffness * sp.wear.stiffness, damper: params.damper * sp.wear.damper, freePlay: sp.wear.freePlay };
   return { fresh: shimmyKick(params, u), worn: shimmyKick(worn, u, { imbalance: imbalanceTorque }) };
+}
+
+/**
+ * Round 21, V3: the steering let go mid-turn (vehicle/steerReturn.ts) for a design: the speed and lateral g the
+ * problem's steering system gives, the car's mass, yaw inertia and CG, each axle's cornering stiffness at its static
+ * load, the front's trail (mechanical + pneumatic) and the steering's inertia and damper at the knuckles from the shimmy
+ * inputs (hands off), its friction carried from the steering wheel to the knuckles by the ratio. Null when it can't be
+ * worked out (no steering system or shimmy inputs, the front not steered).
+ */
+export function steerReturnOf(p: VehicleProblem, geometries?: Partial<Record<CornerId, DoubleWishboneGeometry>>): SteerReturn | null {
+  const sys = p.steerSystem, sp = p.shimmy;
+  if (!sys || !sp || !(sys.returnSpeed > 0)) return null;
+  const sh = shimmyParams({ ...p, shimmy: { ...sp, handsOn: false } }, geometries);
+  if (!sh) return null;
+  const L = Math.max(p.wheelbase, 1) / 1000;
+  const frontShare = Math.min(0.95, Math.max(0.05, 1 + p.cg.z / Math.max(p.wheelbase, 1)));
+  const fzR = (p.mass * G * (1 - frontShare)) / 2;
+  const mfR = p.tireGripRear ?? p.tireGrip ?? DEFAULT_MF;
+  const Cr = (2 * Math.abs(mfLateral(mfR, 0.005, { fz: fzR }))) / 0.005;
+  // The ratio (knuckle turn per steering-wheel turn) from the steering wheel's inertia seen at the knuckles.
+  const ratio = sh.wheelInertia > 0 ? Math.sqrt(Math.max(1e-6, sp.steeringWheelInertia) / sh.wheelInertia) : 1 / 15;
+  return steerReturn({
+    u: sys.returnSpeed, ay: sys.returnG * G, m: p.mass, Iz: Math.max(1, p.ride?.yawInertia ?? p.mass * L * L / 4),
+    a: L * (1 - frontShare), b: L * frontShare, Cf: sh.cornering, Cr,
+    trail: sh.trail + sh.pneumaticTrail, inertia: sh.knuckleInertia + sh.wheelInertia, damping: sh.damper,
+    friction: sys.friction / Math.max(ratio, 1e-3),
+  });
 }

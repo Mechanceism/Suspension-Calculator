@@ -41,7 +41,7 @@ import type { RoadState } from '../tests/segments';
 import { checkResiduals } from '../tests/checks';
 import type { EffortSpec } from '../suspension/steeringEffort';
 import type { BrakeSystem, BrakeDetail } from '../vehicle/brakes';
-import { shimmyReport, type ShimmySpec } from './shimmyOf';
+import { shimmyReport, steerReturnOf, type ShimmySpec } from './shimmyOf';
 import type { SteerSystem } from '../tests/steerTorque';
 import {
   withVariables, variableValue, sampleCorner, cornerGoalResiduals, goalValue, holdValue, holdTarget, getPoint, goalMiss, limitMiss,
@@ -52,7 +52,7 @@ const G = 9.80665;
 
 export type VehicleGoalKind =
   | 'grip' | 'lateralLimit' | 'brakingLimit' | 'contactArea' | 'inclination' | 'roll' | 'lltd' | 'rollStiffness' | 'pitch' | 'antiDive' | 'antiSquat' | 'bumpSteer' | 'testPass' | 'testReserve' | 'testTime'
-  | 'steeringEffort' | 'parkingEffort' | 'scrubLimit' | 'shimmy' | 'recentering' | 'rollover' | 'drop';
+  | 'steeringEffort' | 'parkingEffort' | 'scrubLimit' | 'shimmy' | 'recentering' | 'rollover' | 'drop' | 'returnTime' | 'returnOvershoot';
 
 export interface VehicleGoalMeta {
   short: string; label: string; unit: string; target: number; tolerance: number; hint: string; maximize?: boolean;
@@ -91,6 +91,8 @@ export const VEHICLE_GOAL_META: Record<VehicleGoalKind, VehicleGoalMeta> = {
   recentering: { short: 'Recentering', label: 'Recentering at speed, at least (steered designs)', unit: 'N·m', target: 1, tolerance: 0.05, atLeast: true, uses: 'geometry', hint: 'The torque at the steering wheel that turns both front wheels back to center at speed: the side force at the Effort check g (Steering panel) on the mechanical trail alone — caster makes it; the tire’s pneumatic trail adds to it. Slow, the weight lift must turn them back too (steered a quarter turn of the steering wheel, the front of the car rises — KPI, with caster and scrub — and its weight pushes the wheels back): it only has to be more than 0, being small on a light car (with the check g at 0 the target is for it). Only a value below the target counts. A caster of 0 with no trail is fine in theory but leaves the steering with no return at speed. Reported: the weakest steered design.' },
   rollover: { short: 'Rollover', label: 'Rollover: lift-off g, at least', unit: 'g', target: 1.2, tolerance: 0.01, atLeast: true, uses: 'liftOff', hint: 'The steady lateral g at which the inside wheels lift (the whole car solved: body roll, tire squash and the CG moving out; tires assumed to hold, so it is the margin against tipping, as in Vehicle results → Rollover). Only a value below the target counts. Several solves an evaluation.' },
   drop: { short: 'Drop', label: 'Survives a drop of, at least', unit: 'm', target: 0.5, tolerance: 0.01, atLeast: true, uses: 'drop', hint: 'The flat drop (level, from a standstill) the car takes before its suspension runs out of travel: the energy the springs, bump stops and tires store from ride height to full bump against the car\'s weight falling the drop plus how far the body sinks (the dampers\' share left out: on the safe side). Ride height, the motion ratios and the bump travel move it. After a run the real drop from the target is driven (parts and the driver judged as in Vehicle results → Drop height); if it fails, the target goes up 10 % and the run continues (at most twice). Only a value below the target counts.' },
+  returnTime: { short: 'Back to center', label: 'Back to center within (steering let go mid-turn)', unit: 's', target: 1.5, tolerance: 0.02, limit: true, uses: 'geometry', hint: 'Round 21: the steering wheel let go mid-turn (Steering → Power steering and the driver: the speed and lateral g of the check), hands off: the time until the wheels are back within 10 % of where they were — the trail (caster and the tire\u2019s pneumatic trail) turns them back against the steering\u2019s friction and inertia. Too little trail and it is slow or stops short (the friction holds it); only above the limit counts. With Overshoot at most and Effort at speed, caster comes from these instead of a target.' },
+  returnOvershoot: { short: 'Overshoot', label: 'Overshoot past center at most (steering let go mid-turn)', unit: '%', target: 15, tolerance: 0.5, limit: true, uses: 'geometry', hint: 'Round 21: in the same check, how far the wheels swing past center after coming back, as a share of where they started: too much trail (or too little damping) and the steering overshoots and oscillates. Only above the limit counts.' },
   bumpSteer: { short: 'Bump steer', label: 'Bump steer (every design)', unit: '°', target: 0, tolerance: 0.01, uses: 'geometry', hint: 'Keeps every corner design free of bump steer over the travel range while the rest is optimized. Reported: worst deviation, °.' },
 };
 export const VEHICLE_GOAL_KINDS = Object.keys(VEHICLE_GOAL_META) as VehicleGoalKind[];
@@ -910,6 +912,9 @@ export function vehicleGoalValue(kind: VehicleGoalKind, p: VehicleProblem, e: Ve
     case 'pitch': return brk ? deg(brk.result.pose.pitch) : null;
     case 'antiDive': case 'antiSquat': return antiOf(p, e, kind);
     case 'shimmy': return shimmyReport(p, e.geometries, 15)?.worn.minZeta ?? null;
+    // Round 21, V3: the steering let go mid-turn (not within the check's 5 s: 5 s + where it stopped, so it still points the way).
+    case 'returnTime': { const r = steerReturnOf(p, e.geometries); return r ? (Number.isFinite(r.time) ? r.time : 5 + r.rest / 10) : null; }
+    case 'returnOvershoot': return steerReturnOf(p, e.geometries)?.overshoot ?? null;
     case 'steeringEffort': case 'parkingEffort': case 'scrubLimit': case 'recentering': {
       const v = steeredValues(kind, p, e, roots);
       if (!v.length) return null;
@@ -1055,6 +1060,12 @@ function vehicleResiduals(goal: VehicleGoal, p: VehicleProblem, e: VehicleEval, 
   if (goal.kind === 'recentering') {
     // R4: every steered design (in scope) as the Corner optimizer judges it (at speed, and slow back to center).
     return steeredSamples(goal.kind, p, e, scoped).flatMap((s) => (s ? cornerGoalResiduals({ kind: 'recentering', target: goal.target, weight: 1 }, s) : [BAD]));
+  }
+  if (goal.kind === 'returnTime' || goal.kind === 'returnOvershoot') {
+    // Round 21, V3: only above the limit counts.
+    const v = vehicleGoalValue(goal.kind, p, e);
+    if (v === null) return [];
+    return [Number.isFinite(v) ? limitMiss(v, goal.target, goal.lo) / meta.tolerance : BAD];
   }
   if (meta.atLeast) {
     const v = vehicleGoalValue(goal.kind, p, e);

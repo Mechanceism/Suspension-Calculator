@@ -21,7 +21,7 @@ import type { TireForceModel } from '../core/tire/model';
 import { parseTireSize } from '../core/tire/size';
 import type { FixedCaseKind } from '../core/optimize/vehicle';
 import type { HeldLearning } from '../core/optimize/heldLearning';
-import type { GoalRow } from './goalList';
+import { starterGoals, type GoalRow } from './goalList';
 import { DEFAULT_GRIP } from '../core/tire/grip';
 import { DEFAULT_MF, type MFCoeffs } from '../core/tire/magicFormula';
 import type { TirModel } from '../core/tire/tir';
@@ -159,9 +159,9 @@ export const DAMPER_META: Record<DamperKey, { label: string; quantity: Quantity;
 
 /** Steering system and tire-force inputs (docs/MATH.md § Steering). */
 export const STEER_KEYS = ['cFactor', 'cFactorLock', 'rackLimit', 'lateral', 'longitudinal', 'pneumaticTrail', 'mu', 'effortG',
-  'assistPower', 'assistFeel', 'assistTaper', 'assistSpeed', 'steerFriction', 'driverTorque', 'handSpeed'] as const;
+  'assistPower', 'assistFeel', 'assistTaper', 'assistSpeed', 'steerFriction', 'driverTorque', 'handSpeed', 'returnSpeed', 'returnG'] as const;
 /** Round 21, V1 + V2: power steering and the driver's hands (format 75; older files: the defaults, quietly). */
-export const STEER_SYSTEM_KEYS = ['assistPower', 'assistFeel', 'assistTaper', 'assistSpeed', 'steerFriction', 'driverTorque', 'handSpeed'] as const;
+export const STEER_SYSTEM_KEYS = ['assistPower', 'assistFeel', 'assistTaper', 'assistSpeed', 'steerFriction', 'driverTorque', 'handSpeed', 'returnSpeed', 'returnG'] as const;
 /** Steering values that belong to a mechanism (their units change with it): each mechanism keeps its own. */
 export const MECH_STEER_KEYS = ['cFactor', 'cFactorLock', 'rackLimit'] as const;
 export type MechSteerKey = (typeof MECH_STEER_KEYS)[number];
@@ -182,6 +182,8 @@ export const STEER_META: Record<SteerKey, { label: string; quantity: Quantity; u
   steerFriction: { label: 'Steering friction (at the wheel)', quantity: 'torque', unit: 'N·m', initial: 1, hint: 'Friction in the column, rack and joints, felt at the steering wheel. It works against every motion: it helps hold the wheel, and at low speed it decides whether the wheels come back to center by themselves.' },
   driverTorque: { label: 'Driver\u2019s strength (at the wheel)', quantity: 'torque', unit: 'N·m', initial: 40, hint: 'The most torque the driver puts into the steering wheel (an estimate: a firm two-handed push). Less the faster the hands move.' },
   handSpeed: { label: 'Driver\u2019s fastest hand speed', quantity: 'ratio', unit: '°/s', initial: 900, hint: 'The fastest the driver turns the steering wheel with no load on it (an estimate for a quick, practised driver). With load the hands are slower: their strength falls off linearly to nothing at this speed.' },
+  returnSpeed: { label: 'Return check: let go at', quantity: 'speed', unit: 'km/h', initial: 80 / 3.6, hint: 'Round 21: the return-to-center check lets go of the steering wheel mid-turn at this speed (and the lateral g below), hands off: how long the wheels take to come back and how far past center they swing (the goals Back to center within and Overshoot at most).' },
+  returnG: { label: 'Return check: from a turn at', quantity: 'ratio', unit: 'g', initial: 0.4, hint: 'The lateral acceleration of the turn the return-to-center check lets go in.' },
 };
 
 export const ARM_DERIVED = ['length', 'inclination', 'planAngle', 'frontViewAngle'] as const;
@@ -1280,7 +1282,8 @@ export function defaultVehicleOptimizerSetup(): VehicleOptimizerSetup {
     bounds: defaultBounds(),
     askLimits: true,
     ranges: {},
-    goals: [],
+    // Round 21, V4: the steering's limits on by default (goalList.ts STARTER_GOALS).
+    goals: starterGoals(),
     lateralG: field(1, 'ratio'),
     brakingG: field(1, 'ratio'),
     accelG: field(0, 'ratio'),

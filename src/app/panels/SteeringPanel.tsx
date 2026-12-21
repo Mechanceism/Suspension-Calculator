@@ -152,7 +152,7 @@ export function PowerSteeringFields() {
   return (
     <More label={`Power steering and the driver… (${power > 0 ? `${Math.round(power)} W assist` : 'manual'})`}>
       <p className="muted small-text">The tests&rsquo; driver turns the steering wheel against the tires&rsquo; forces (their side force on the trail, the loads through the kingpin angle and caster, brake and drive forces through the scrub radius) and the friction, with their strength — less the faster their hands move — and the assist&rsquo;s help. The effort goals take the assist too.</p>
-      <SteerFields keys={['assistPower', 'assistSpeed', 'assistFeel', 'assistTaper', 'steerFriction', 'driverTorque', 'handSpeed']} />
+      <SteerFields keys={['assistPower', 'assistSpeed', 'assistFeel', 'assistTaper', 'steerFriction', 'driverTorque', 'handSpeed', 'returnSpeed', 'returnG']} />
       {power > 0 && <p className="muted small-text">Most it adds: {fmt(power / ((useApp.getState().steer.assistSpeed?.value ?? 360) * Math.PI / 180), 0)} N·m at the steering wheel turning slowly (power ÷ its rated speed); half that at twice the speed.</p>}
     </More>
   );

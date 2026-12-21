@@ -472,6 +472,7 @@ export function steerSystemOf(s: Pick<AppState, 'steer'>): SteerSystem {
     assistPower: Math.max(0, v('assistPower')), assistFeel: Math.min(1, Math.max(0, v('assistFeel') / 100)),
     assistTaper: Math.min(1, Math.max(0, v('assistTaper') / 100)), assistSpeed: Math.max(10, v('assistSpeed')) * D,
     friction: Math.max(0, v('steerFriction')), driverTorque: Math.max(1, v('driverTorque')), handSpeed: Math.max(10, v('handSpeed')) * D,
+    returnSpeed: Math.max(0, v('returnSpeed')), returnG: Math.max(0.01, v('returnG')),
   };
 }
 

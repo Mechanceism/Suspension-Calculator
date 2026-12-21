@@ -37,12 +37,16 @@ export interface SteerSystem {
   driverTorque: number;
   /** The driver's fastest hand speed at the steering wheel, rad/s. */
   handSpeed: number;
+  /** V3: the return-to-center check — let go at this speed (m/s) from a turn at this lateral g. */
+  returnSpeed: number;
+  returnG: number;
 }
 
 const DEG = Math.PI / 180;
 /** Defaults: manual steering; estimates for the driver (see docs/MATH.md: a firm two-handed push, a quick hand). */
 export const DEFAULT_STEER_SYSTEM: SteerSystem = {
   assistPower: 0, assistFeel: 0.25, assistTaper: 0.5, assistSpeed: 360 * DEG, friction: 1, driverTorque: 40, handSpeed: 900 * DEG,
+  returnSpeed: 80 / 3.6, returnG: 0.4,
 };
 
 /** The assist's speed fade: its share left at a road speed (m/s). */

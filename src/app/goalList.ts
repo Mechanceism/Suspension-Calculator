@@ -68,6 +68,15 @@ export function newRow(kind: ListKind, corners?: CornerId[], on = true): GoalRow
   };
 }
 
+/**
+ * Round 21, V4 (the user: some goals should be on by default to help set up the vehicle optimizer): a new design's
+ * goals — the steering's limits, all "only past the limit counts", so they don't pull a design that is within them: back
+ * to center, overshoot, effort at speed and parking, the scrub radius. Caster comes from these (with the tests), not a
+ * target. A use case sets its own (useCases.ts).
+ */
+export const STARTER_GOALS: readonly ListKind[] = ['returnTime', 'returnOvershoot', 'steeringEffort', 'parkingEffort', 'scrubLimit'];
+export const starterGoals = (): GoalRow[] => STARTER_GOALS.map((k) => ({ ...newRow(k), id: `start:${k}` }));
+
 /** The corners a row is about (all four when it has none, or for the car's own kinds). */
 export const rowCorners = (r: Pick<GoalRow, 'kind' | 'corners'>): readonly CornerId[] => (isScoped(r.kind) && r.corners?.length ? r.corners : CORNER_IDS);
 /** Whether a row is about `id`. */

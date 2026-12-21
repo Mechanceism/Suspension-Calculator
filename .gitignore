@@ -3,3 +3,12 @@ dist/
 coverage/
 *.log
 .DS_Store
+
+# Secrets and credentials
+.env
+.env.*
+*.pem
+*.key
+.npmrc
+id_rsa*
+id_ed25519*

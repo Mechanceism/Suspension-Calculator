@@ -10,7 +10,7 @@ import { Scene, SceneEditable, CornerGhost } from './Scene';
 import { DesignOverride, type DesignOverrideValue } from '../designOverride';
 import { SceneFrame } from './JointGizmo';
 import { isLeft } from '../../core/vehicle/vehicle';
-import { between, cornerFrame, ease, lastCamera, placeFor, recallView, rememberView, sameFrame, sweepStep, viewHeight, type CamPose } from './cameraMemory';
+import { between, cornerFrame, ease, lastCamera, onScreen, placeFor, recallView, rememberView, sameFrame, sweepStep, viewHeight, type CamPose } from './cameraMemory';
 import { FadeRoot, fadeIn, isLeaving } from './viewFade';
 import { Local } from '../panels/UnitText';
 import { useCanvasSettings } from '../device';
@@ -167,7 +167,10 @@ export function CameraRig({ target, memoryKey, fallbackKey, frame = sameFrame, a
   const from = useRef<ReturnType<typeof lastCamera>>(null);
   const size = useThree((s) => s.size);
   // Show a remembered camera with this camera: its direction, and its scale as a zoom (orthographic) or a distance.
-  const put = (c: NonNullable<typeof controls.current>, p: CamPose, animate: boolean) => {
+  // (Round 20: a pose kept with its canvas's size is shown at its scale on screen in this canvas as it is now — the
+  // canvas can change size just after a tab change, so this is done each time, not once at the handover.)
+  const put = (c: NonNullable<typeof controls.current>, p0: CamPose, animate: boolean) => {
+    const p = onScreen(p0, rectOf(), camera.up);
     const at = placeFor(p, camera, size.height, 6000);
     void c.setLookAt(at.pos.x, at.pos.y, at.pos.z, p.target.x, p.target.y, p.target.z, animate);
     if (at.zoom) void c.zoomTo(at.zoom, animate);
@@ -177,8 +180,11 @@ export function CameraRig({ target, memoryKey, fallbackKey, frame = sameFrame, a
     const q = { pos: new THREE.Vector3(), target: new THREE.Vector3() };
     c.getPosition(q.pos, heading);
     c.getTarget(q.target, heading);
-    return { ...q, height: viewHeight(camera, q.pos, q.target, size.height) };
+    return { ...q, height: viewHeight(camera, q.pos, q.target, size.height), rect: rectOf() };
   };
+  // This canvas on the page (round 20: a camera handed over keeps its scale and place on screen, `onScreen`).
+  const rectOf = () => ({ left: size.left, top: size.top, width: size.width, height: size.height });
+  const lastHere = () => lastCamera(frameRef.current.fromVehicle);
   // The other side's corner chosen (the scene mirrored in X): sweep the camera to the mirrored place, so it
   // looks at the new corner from the same side of it as it did at the old one.
   const lastMirror = useRef(mirror);
@@ -201,13 +207,13 @@ export function CameraRig({ target, memoryKey, fallbackKey, frame = sameFrame, a
     // Still drawn under the view now shown (fading out): follow its camera around the car.
     if (phase.current === 'off') {
       if (isLeaving(memoryKey)) {
-        const last = lastCamera(frameRef.current.fromVehicle);
+        const last = lastHere();
         if (last) { put(c, last, false); c.update(0); }
       } else if (active && !t) fadeIn(memoryKey, 1); // nothing to show the camera round
       return;
     }
     if (phase.current === 'jump' && t) {
-      from.current = lastCamera(frameRef.current.fromVehicle);
+      from.current = lastHere();
       const f = from.current;
       if (f) {
         put(c, f, false);
@@ -251,7 +257,7 @@ export function CameraRig({ target, memoryKey, fallbackKey, frame = sameFrame, a
     const sw = sweep.current;
     if (sw) {
       sw.u = Math.min(1, sw.u + sweepStep(delta));
-      put(c, between(sw.from, sw.to, ease(sw.u)), false);
+      put(c, between(onScreen(sw.from, rectOf(), camera.up), onScreen(sw.to, rectOf(), camera.up), ease(sw.u)), false);
       c.update(0);
       fadeIn(memoryKey, sw.u);
       if (sw.u >= 1) { sweep.current = null; c.enabled = true; }

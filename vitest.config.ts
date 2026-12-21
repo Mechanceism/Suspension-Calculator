@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { defineConfig } from 'vitest/config';
-import { measureSpeed } from './scripts/speedCheck';
+import { measureSpeed } from './scripts/speedCheck.ts';
 
 /**
  * Round 19: the tests' time limits scaled by this computer's speed — a slower one takes longer, and that's no failure.

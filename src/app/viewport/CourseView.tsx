@@ -28,7 +28,7 @@ import { Line } from './primitives';
 import { plannedLine } from '../../core/tests/line';
 import { carWidthOf } from '../../core/tests/rideWorld';
 import { buildVehicleProblem } from '../optimizer';
-import { between, ease, lastCamera, placeFor, recallView, rememberView, sweepStep, viewHeight } from './cameraMemory';
+import { between, ease, lastCamera, onScreen, placeFor, recallView, rememberView, sweepStep, viewHeight, type ScreenRect } from './cameraMemory';
 import { VIEWS } from './Viewport';
 import type { ViewName } from '../store';
 import { FadeRoot, fadeIn, isLeaving } from './viewFade';
@@ -285,7 +285,7 @@ function carMatrix(p: Pose, groundY: number, out = new THREE.Matrix4()): THREE.M
 }
 
 /** A camera view: where it is, what it looks at, how much it shows there (visible height at the target, mm). */
-type View = { pos: THREE.Vector3; target: THREE.Vector3; height: number };
+type View = { pos: THREE.Vector3; target: THREE.Vector3; height: number; rect?: ScreenRect };
 const UP = new THREE.Vector3(0, 1, 0), ACROSS = new THREE.Vector3(1, 0, 0);
 /** This view's slot in the view stack (viewFade.ts). */
 const SLOT = 'testsDynamic';
@@ -353,6 +353,9 @@ function CourseCamera({ active, mode, follow, lockTo, focus, spread, followPose,
   const gl = useThree((st) => st.gl);
   const vh = useThree((st) => st.size.height);
   const vw = useThree((st) => st.size.width);
+  // This canvas on the page (round 20: a camera handed over keeps its scale and place on screen, `onScreen`).
+  const vsize = useThree((st) => st.size);
+  const rectOf = () => ({ left: vsize.left, top: vsize.top, width: vsize.width, height: vsize.height });
   const ortho = (cam as THREE.OrthographicCamera).isOrthographicCamera === true;
   const controls = useRef<{ target: THREE.Vector3; update: () => void; enabled: boolean } | null>(null);
   const prev = useRef<Pose | null>(null);
@@ -414,8 +417,10 @@ function CourseCamera({ active, mode, follow, lockTo, focus, spread, followPose,
   // Views are kept in the pivot's own frame (turned with its heading and tilt; locked, with the part's whole turn).
   const toWorld = (p: Pose, v: THREE.Vector3) => (p.quat ? v.clone().applyQuaternion(p.quat).add(p.pos) : v.clone().applyAxisAngle(ACROSS, p.tilt ?? 0).applyAxisAngle(UP, p.heading).add(p.pos));
   const toLocal = (p: Pose, v: THREE.Vector3) => (p.quat ? v.clone().sub(p.pos).applyQuaternion(p.quat.clone().invert()) : v.clone().sub(p.pos).applyAxisAngle(UP, -p.heading).applyAxisAngle(ACROSS, -(p.tilt ?? 0)));
-  const local = (p: Pose, v: View): View => ({ pos: toLocal(p, v.pos), target: toLocal(p, v.target), height: v.height });
-  const world = (p: Pose, v: View): View => ({ pos: toWorld(p, v.pos), target: toWorld(p, v.target), height: v.height });
+  const local = (p: Pose, v: View): View => ({ pos: toLocal(p, v.pos), target: toLocal(p, v.target), height: v.height, ...(v.rect ? { rect: v.rect } : {}) });
+  const world = (p: Pose, v: View): View => ({ pos: toWorld(p, v.pos), target: toWorld(p, v.target), height: v.height, ...(v.rect ? { rect: v.rect } : {}) });
+  // (Round 20: a view kept with its canvas's size, shown at its scale on screen in this canvas as it is now.)
+  const here = (v: View): View => onScreen(v, rectOf(), cam.up) as View;
   const view = (pos: THREE.Vector3, target: THREE.Vector3): View => ({ pos, target, height: 2 * pos.distanceTo(target) * TAN_HALF_45 });
   const home = (): View => (mode === 'chase'
     ? view(new THREE.Vector3(0, size * 0.9, -size * 2.2), new THREE.Vector3(0, size * 0.25, 0))
@@ -449,8 +454,9 @@ function CourseCamera({ active, mode, follow, lockTo, focus, spread, followPose,
     return fitted(now.pos.clone().sub(now.target).normalize());
   };
   // The camera now, and showing a view with this camera (its direction; its scale as a distance or a zoom).
-  const current = (): View => ({ pos: cam.position.clone(), target: controls.current!.target.clone(), height: viewHeight(cam, cam.position, controls.current!.target, vh) });
-  const show = (v: View) => {
+  const current = (): View => ({ pos: cam.position.clone(), target: controls.current!.target.clone(), height: viewHeight(cam, cam.position, controls.current!.target, vh), rect: rectOf() });
+  const show = (v0: View) => {
+    const v = here(v0);
     const c = controls.current!;
     const at = placeFor(v, cam, vh, reach);
     cam.position.copy(at.pos);
@@ -633,7 +639,7 @@ function CourseCamera({ active, mode, follow, lockTo, focus, spread, followPose,
   const lastAroundCar = (): View | null => {
     const car = carPose();
     const last = car ? lastCamera((v) => v.applyMatrix4(carMatrix(car, groundY))) : null;
-    return last ? { pos: last.pos, target: last.target, height: last.height ?? 2 * last.pos.distanceTo(last.target) * TAN_HALF_45 } : null;
+    return last ? { pos: last.pos, target: last.target, height: last.height ?? 2 * last.pos.distanceTo(last.target) * TAN_HALF_45, ...(last.rect ? { rect: last.rect } : {}) } : null;
   };
   useFrame((_, delta) => {
     const c = controls.current;
@@ -661,7 +667,7 @@ function CourseCamera({ active, mode, follow, lockTo, focus, spread, followPose,
       // Sweep: the target slides across, the camera orbits round it, the scale eases (log); the view fades in with it.
       a.u = Math.min(1, a.u + sweepStep(delta));
       fitK.current = 1;
-      show(between(world(p, a.from), world(p, a.dest), ease(a.u)) as View);
+      show(between(here(world(p, a.from)), here(world(p, a.dest)), ease(a.u)) as View);
       fadeIn(SLOT, a.u);
       if (a.u >= 1) { anim.current = null; c.enabled = true; }
     } else {

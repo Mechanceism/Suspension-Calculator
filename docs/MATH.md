@@ -1264,6 +1264,44 @@ In short:
   - **The breaks.** Every part past its own rating (its force ÷ its rating > 1) at a check breaks. Over a segment each is kept with when it first broke, the most its ratio and the force at its tire reached, and when it broke again: in a later *spell* of its corner past the corner's rating (the force falls back under the rating between spells; within one spell a part breaks once). At the segment's end, one Fail per corner, in the order they first broke: when, the times it broke again (to 0.1 s; at most 5 listed, then *and N more times*), its broken parts furthest past their own ratings first (one that first broke later than the corner: *from* when), and the most the force at its tire reached: *RR broke at 7.3 s, again at 9.0, 11.5 s: lower ball joint 1.31× its own rating · upper arm, front leg 1.10× · tie rod 1.02× (from 9.0 s); the force at its tire reached 5.2× its static load (it breaks at 4.5×); mended each time, the run went on*. With *breaks* unticked the same is noted as *overloaded*. A run that ends for another reason (off course, rolled over, stuck) still reports the breaks of its last segment. Past the corner's rating with every part within its own, it held: a Warning (*… past its rating (4.5×), but none of its parts past their own (the most, its coilover and its mounts: 0.98×): it held*).
   - **Cost**: a check solves the linkage (≈ 0.8 ms), so a corner past its rating is checked at each new high and at least every 10 ms while it stays past it.
   - **Not included**: the anti-roll bar's drop link (the bar's force on the arm), the parts' own weight and inertia, and fatigue: the ratings are one-off strengths relative to the design's own 1-2-3 loads, not material strengths.
+
+### Part strength: each part's own (round 23, step 1; `src/core/suspension/strength.ts`, `partForces.ts`, `DoubleWishbone.partLoads`)
+The ratings above are the same margin for every part. Round 23 lets each part have its own strength, and keeps each load's sign and direction so a pushed link can be judged by buckling.
+
+- **Each part's load with its sign** (`partLoads`, a `PartLoad` per part). From the same multipliers λ as above. `jointForces` solves Jᵀλ = −Gᵀ F, so a relation acts on its bodies as +Jᵀλ:
+  - **a rod** (|a − b| − L): +λ along b → a on a, so λ > 0 pushes its ends apart. Its force along it, + pulled, is −λ (`linkForce`). Tie rods, pushrods, coilovers, struts and multilink links.
+  - **a frame hinge** (an arm's chassis pivots): the force on the arm at each pivot is +λ (three rows at the first point; two across the axis at the second, plus half the force along the axis, shared by the two bushings; `hingeForces`).
+  - **an arm leg** (pivot → ball joint): that pivot's force split along the leg (+ pulled: −F·û, û from the pivot to the ball joint) and across it (`legLoad`). The across part bends the leg, the most at the ball joint end: V × the leg's length. `midLoad`: a coilover, pushrod or drop link is mounted on this arm, so its bending along the leg isn't worked out.
+  - **a ball joint**: its force across the steering axis (radial) and along it (axial; the axis from the lower ball joint to the upper, a strut's top for MacPherson; `jointLoad`). A rocker's pivot and a kingpin likewise about their own axes.
+  - Checked against a hand view: in bump the coilover is pushed; a cornering force pushing the tire in pushes the lower arm's legs and pulls the upper's (the reverse for one pushing it out). The sizes match the forces used by *Part overloaded* exactly. Tested: `tests/strength.test.ts`.
+- **Where a strength comes from** (`StrengthSource`):
+  - **estimate**: the rating above (the worst of the 1-2-3 cases × limit ÷ 3, per N of static load). Judged by the force's size, as *Part overloaded* has always done. The default for every part.
+  - **entered**: the user's own figures, N: pulled and pushed for a link or leg, radial and axial for a joint (pushed absent: the same as pulled).
+  - **tube**: a round tube's material, outside diameter D and wall t, and the part's length L from the geometry (ends pinned, K = 1).
+    - Section: A = π/4 (D² − d²), I = π/64 (D⁴ − d⁴), r = √(I/A), d = D − 2t.
+    - Pulled: σ_y A (yield).
+    - Pushed: buckling. With slenderness λ = L / r and λc = √(2π² E / σ_y): Euler's π² E A / λ² when λ ≥ λc; Johnson's parabola A (σ_y − (σ_y λ / 2π)² / E) when shorter (Euler's would overstate a short tube; the two meet at λc, where both are σ_y A / 2).
+    - Example: 3/4 in × 0.049 in 4130 (19.05 × 1.24 mm) at 300 mm: λ = 47.3 < λc = 93.7, so Johnson: ≈ 27.8 kN pushed against 32.0 kN pulled.
+  - **catalog**: a ball joint's or rod end's static radial rating and its axial (absent: the radial for both).
+- **How much of its strength a load uses** (`strengthUse`; 1 = at its strength):
+  - link or leg: |force along it| ÷ its strength that way (pulled or pushed);
+  - a tube leg adds its bending as a stress, V L c / I ÷ σ_y (c = D/2). Linear: a conservative interaction, as the beam-column's amplification isn't included;
+  - joint: radial ÷ radial strength + axial ÷ axial strength (linear, the usual check when the combined rating isn't known);
+  - the margin is 1 ÷ the use; the part needs at least its required safety factor: its own, or the overall one (default 1.5×).
+- **Materials** (`MATERIALS`; typical handbook values, not suppliers' minimums):
+
+  | Material | Yield (MPa) | E (GPa) | Note |
+  |---|---|---|---|
+  | Mild steel 1020, hot rolled | 210 | 200 | |
+  | DOM 1020, cold drawn | 350 | 200 | |
+  | Chromoly 4130, normalized | 460 | 205 | weaker beside a weld unless heat treated after |
+  | Aluminium 6061-T6 | 276 | 68.9 | about half as strong beside a weld (to T4-like) |
+  | Aluminium 7075-T6 | 503 | 71.7 | not for welding |
+  | Titanium Ti-6Al-4V, annealed | 880 | 113.8 | |
+
+  Sources: ASM / MatWeb data sheets for each alloy and temper. For a welded part, enter your own figure.
+- **Saved** in the project file (format 78, `strength`): the overall factor, the left / right strength links (front, rear: apart from the dimension links, so a symmetrical suspension can have different parts each side), and each part's own by its group (FL / RL while linked). Older files get the estimates at 1.5×.
+- **Still to come** (round 23, steps 2–5): the Strength menu (the table, the links, picking a part both ways), the tests' worst load per part and its margin (a pass rule), Results → Strength (parts coloured by use), and an optimizer goal.
 - **A held block eases on** (M4a). A segment's held bumps (a block or a hole under single wheels) used to step the ground under the tire by the whole height in one 2 ms step: an infinitely fast rise, which spiked the tire's force (a 25 mm block from a standstill read 5.7× the static load; a 40 mm block at 36 km/h, 6.7×). A rolling tire meets a step edge gradually: its tread first touches an edge h high at √(2·R·h) ahead of the axle, and its patch then rides over it (Schmeitz's tandem-cam enveloping model spreads a step over about the patch length and that reach). The held height now eases linearly from the previous segment's to the new one's over
 
   L = l_patch + √(2 · R · |Δh|)

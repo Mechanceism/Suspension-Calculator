@@ -221,8 +221,10 @@ export function App() {
   const compareRuns = useCompare((s) => s.runs);
   // Round 15: the reference first (driven, drawn solid), whatever its place in the list.
   const listCars = useComparedCars();
-  // Round 22, W3: Corners and Vehicles show the current design alone when nothing is ticked.
-  const cars = useMemo(() => refFirst(shownCars(listCars, compareMode)), [listCars, compareMode]);
+  // Round 22, W3: Results → Corners and Vehicles show the current design alone when nothing is ticked (in Results only:
+  // round 23 — the other tabs' views had been handed that one car too).
+  const inCompare = workspace === 'compare';
+  const cars = useMemo(() => refFirst(inCompare ? shownCars(listCars, compareMode) : listCars), [listCars, compareMode, inCompare]);
   const compareTests = workspace === 'compare' && compareMode === 'tests';
   // Round 16, R2: Results → Corners shows the Corner view (every car's corner), with the Corner page's sliders.
   const compareCorners = workspace === 'compare' && compareMode === 'corners';

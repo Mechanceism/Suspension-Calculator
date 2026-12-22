@@ -53,7 +53,8 @@ import { mulVec, transpose, fromAxisAngle, type Mat3 } from '../math/mat3';
 import { TwistBeam, type TwistBeamGeometry } from './twistBeam';
 import { centerLinkPose, type CenterLinkGeometry } from './steering';
 import { complianceOf, DEFAULT_BUSHING, type Bushing, type BushingStiffness, type ComplianceResult } from './compliance';
-import { jointForces, partsOf, worstDirections, RATED_CASES, type PartForce, type JointForce } from './partForces';
+import { jointForces, partsOf, worstDirections, RATED_CASES, hingeForces, jointLoad, legLoad, linkForce, type PartForce, type JointForce } from './partForces';
+import { loadSize, type PartLoad } from './strength';
 import { buildCustom, customOrigin, customProblems, movingBodies, screwBetween, type CustomLinkage, type CustomJoint } from './customLinkage';
 import { SolidAxle, axleCharacteristics, mirroredLinks, type SolidAxleGeometry, type AxleState, type AxleCharacteristics } from './solidAxle';
 import {
@@ -710,6 +711,100 @@ export class DoubleWishbone {
       });
       return all ? { all, parts } : null;
     } catch { return null; } finally { this.springHeld = undefined; }
+  }
+
+  /**
+   * Round 23, step 1: each part's load (strength.ts PartLoad: a link's force along it with its sign, an arm leg's along
+   * and across it, a joint's radial and axial) under each force at the contact point (N, the corner's frame), the
+   * coilover holding the wheel as in partForces. Null as partForces. The parts, by group:
+   *   arms       — each leg (pivot → ball joint), each pivot's bushing, the ball joint (axis: the steering axis);
+   *   tie rod, pushrod, multilink links — the rod, and the joint at each end (its force across it: radial);
+   *   coilover (or strut) and its mounts; rocker pivot; kingpin; the strut's side load at its top mount;
+   *   a custom linkage's joints — by their force's size only.
+   */
+  partLoads(state: CornerState, forces: Vec3[]): PartLoad[][] | null {
+    const r = this.partJoints(state, forces);
+    if (!r) return null;
+    const p = state.points, g = this.geometry;
+    const custom = new Set((g.custom?.joints ?? []).map((j) => j.name));
+    // What else is mounted on each arm (bending its legs between their ends, not worked out).
+    const onArm = new Set<string>();
+    if (g.damper) onArm.add(this.mountBody(g.damper.arm));
+    if (g.rocker) onArm.add(this.mountBody(g.rocker.pushrodBody === 'rocker' ? 'lca' : g.rocker.pushrodBody));
+    const steerAxis = this.kind === 'macpherson' && p.strutTop ? sub(p.strutTop, p.lcaOut) : sub(p.ucaOut, p.lcaOut);
+    const rodEnds = (part: string, ends: [string, string], N: number): PartLoad[] =>
+      [{ part: `${part}, ${ends[0]}`, kind: 'joint', radial: Math.abs(N), axial: 0 }, { part: `${part}, ${ends[1]}`, kind: 'joint', radial: Math.abs(N), axial: 0 }];
+    const arm = (j: JointForce, name: string, body: 'uca' | 'lca', fwd: Vec3, aft: Vec3, apex: Vec3, ends: [string, string]): PartLoad[] => {
+      const h = hingeForces(j, fwd, aft);
+      const mid = onArm.has(body);
+      const leg = (e: string) => e.replace('pivot', 'leg');
+      return [
+        legLoad(`${name}, ${leg(ends[0])}`, h.at1, fwd, apex, mid), legLoad(`${name}, ${leg(ends[1])}`, h.at2, aft, apex, mid),
+        jointLoad(`${name}, ${ends[0]}`, scale(h.at1, -1), h.axis), jointLoad(`${name}, ${ends[1]}`, scale(h.at2, -1), h.axis),
+      ];
+    };
+    const loadsOf = (j: JointForce): PartLoad[] => {
+      if (custom.has(j.name)) return r.parts(j).map((q) => ({ part: q.part, kind: 'other' as const, force: q.force }));
+      const l = j.lambda;
+      switch (j.name) {
+        case 'UCA pivot': return arm(j, 'upper arm', 'uca', p.ucaFwd, p.ucaAft, p.ucaOut, ['front pivot', 'rear pivot']);
+        case 'LCA pivot': return arm(j, 'lower arm', 'lca', p.lcaFwd, p.lcaAft, p.lcaOut, ['front pivot', 'rear pivot']);
+        case 'arm pivot': { const e = this.armEnds(); return arm(j, 'arm', 'lca', p.lcaFwd, p.lcaAft, p.lcaOut, e); }
+        case 'UCA ball joint': return [jointLoad('upper ball joint', vec3(l[0]!, l[1]!, l[2]!), steerAxis)];
+        case 'LCA ball joint': return [jointLoad('lower ball joint', vec3(l[0]!, l[1]!, l[2]!), steerAxis)];
+        case 'tie rod': { const N = linkForce(j); return [{ part: 'tie rod', kind: 'link', axial: N, length: dist(p.trInner, p.trOuter) }, ...rodEnds('tie rod', ['inner end', 'outer end'], N)]; }
+        case 'pushrod': {
+          const N = linkForce(j), a = p.pushrodLower, b = p.pushrodUpper;
+          return [{ part: 'pushrod', kind: 'link', axial: N, length: a && b ? dist(a, b) : 0 }, ...rodEnds('pushrod', ['lower end', 'upper end'], N)];
+        }
+        case 'spring / damper': {
+          const N = linkForce(j), a = p.damperChassis, b = p.damperArm;
+          return [{ part: this.kind === 'macpherson' ? 'strut' : 'coilover and its mounts', kind: 'link', axial: N, length: a && b ? dist(a, b) : 0 }];
+        }
+        case 'strut through the top mount': return [{ part: 'strut (side load)', kind: 'joint', radial: Math.hypot(...l), axial: 0 }];
+        case 'rocker pivot': case 'kingpin': {
+          const [a, b] = j.name === 'kingpin' ? [p.lcaOut, p.ucaOut] : [p.rockerPivot1, p.rockerPivot2];
+          if (!a || !b) return [{ part: j.name, kind: 'other', force: Math.hypot(...l) }];
+          const h = hingeForces(j, a, b);
+          // One part with two bearings: the more loaded across, and the whole thrust.
+          const r1 = jointLoad(j.name, h.at1, h.axis), r2 = jointLoad(j.name, h.at2, h.axis);
+          return [{ part: j.name, kind: 'joint', radial: Math.max((r1 as { radial: number }).radial, (r2 as { radial: number }).radial), axial: (r1 as { axial: number }).axial + (r2 as { axial: number }).axial }];
+        }
+      }
+      if (j.name.startsWith('travel')) return [];
+      const link = multiLinks(g).find((k) => `${k.name} link` === j.name);
+      if (link) {
+        const N = linkForce(j);
+        return [{ part: j.name, kind: 'link', axial: N, length: dist(link.chassis, link.upright) }, ...rodEnds(j.name, ['chassis end', 'upright end'], N)];
+      }
+      return r.parts(j).map((q) => ({ part: q.part, kind: 'other' as const, force: q.force }));
+    };
+    return r.all.map((js) => js.flatMap(loadsOf));
+  }
+
+  private loadRatingCache: Map<string, number> | null | undefined = undefined;
+  /**
+   * Round 23: each part's largest load (loadSize, N) over the 1-2-3 cases at the design position, per newton of the
+   * corner's static load — the generic estimate's basis, as partRatings is for the tests' part check (× limit ÷ 3 × the
+   * static load: the estimate's strength, N). `extra`: other cases' forces per newton (the tie rod's steering case),
+   * the tie rod and its ends rated for the larger.
+   */
+  loadRatings(extra?: ReadonlyMap<string, number>): Map<string, number> | null {
+    if (this.loadRatingCache === undefined) {
+      const st = this.design();
+      const f = st.solve.status === 'converged' ? this.partLoads(st, RATED_CASES) : null;
+      let out: Map<string, number> | null = null;
+      if (f) {
+        out = new Map();
+        for (const list of f) for (const l of list) out.set(l.part, Math.max(out.get(l.part) ?? 0, loadSize(l)));
+      }
+      this.loadRatingCache = out;
+    }
+    const base = this.loadRatingCache;
+    if (!base || !extra?.size) return base;
+    const out = new Map(base);
+    for (const [part, f] of extra) for (const k of out.keys()) if ((k === part || k.startsWith(`${part}, `)) && f > (out.get(k) ?? 0)) out.set(k, f);
+    return out;
   }
 
   private strengthCache = new Map<string, PartStrength[] | null>();

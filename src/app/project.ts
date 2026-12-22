@@ -66,13 +66,14 @@ import {
 } from './store';
 
 import { KEY_DIMS } from '../core/optimize/keyDims';
+import { strengthToJson, readStrength } from '../core/suspension/strength';
 import { readLearning } from '../core/optimize/heldLearning';
 import { LOWER_LIMIT_GOALS, GOAL_KINDS, type GoalKind } from '../core/optimize/corner';
 import { VEHICLE_GOAL_KINDS } from '../core/optimize/vehicle';
 import { LIST_KINDS, newRow, listKindOfCorner, isScoped, type GoalRow, type ListKind } from './goalList';
 
 export const FILE_FORMAT = 'suspension-calculator-project';
-export const FORMAT_VERSION = 77;
+export const FORMAT_VERSION = 78;
 export const APP_VERSION: string = pkg.version;
 
 type FieldJson = { text: string; value: number };
@@ -174,6 +175,8 @@ export interface ProjectFile {
   shimmy?: { check: boolean; handsOn: boolean; fields: Record<string, FieldJson> };
   /** Format 72: each axle's tires' grip against temperature (absent: 'none', the grip as given). */
   tireCompound?: { front: TireCompound; rear: TireCompound };
+  /** Format 78: the parts' strengths (absent: the estimates, at a factor of 1.5, left and right linked). */
+  strength?: Record<string, unknown>;
   /** Setup wizard status per step (format 14). */
   setupStatus?: Record<string, 'entered' | 'estimated'>;
   /** What the car is for (format 47). */
@@ -306,6 +309,7 @@ export function serializeProject(d: DesignState, name: string, include: { tests:
     tow: { on: d.tow.on, fields: mapFields(TOW_KEYS, d.tow) },
     shimmy: { check: d.shimmy.check, handsOn: d.shimmy.handsOn, fields: mapFields(SHIMMY_KEYS, d.shimmy) },
     ...(d.tireCompound.front !== 'none' || d.tireCompound.rear !== 'none' ? { tireCompound: { ...d.tireCompound } } : {}),
+    ...((() => { const j = strengthToJson(d.strength); return j ? { strength: j } : {}; })()),
     ...(include.tests ? { tests: JSON.parse(JSON.stringify(d.tests)) as unknown[] } : {}),
     dimensions: d.dimensions.map((x) => ({
       root: x.root, a: cornerParam(x.root, POINT_NAMES[x.a]), b: cornerParam(x.root, POINT_NAMES[x.b]),
@@ -568,6 +572,8 @@ const MIGRATIONS: Record<number, (f: Json) => Json> = {
       ...(isObj(f.settings) ? { settings: Object.fromEntries(Object.entries(f.settings).map(([k, v]) => [k, isObj(v) && !('powerSteering' in v) ? { ...v, powerSteering: had && v.steered === true } : v])) } : {}),
     };
   },
+  // 77 → 78: the parts' strengths (round 23). Older files have none set: every part takes the estimate, as before.
+  77: (f) => ({ ...f, formatVersion: 78 }),
   39: (f) => ({ ...f, formatVersion: 40, ...(isObj(f.vehicle) && isObj(f.vehicle.fields) ? { vehicle: { ...f.vehicle, fields: { ...f.vehicle.fields, rollingResistance: { text: '0', value: 0 } } } } : {}) }),
   // 34 → 35: aero side force, roll sensitivity and balance shift off.
   34: (f) => ({ ...f, formatVersion: 35, ...(isObj(f.aero) && isObj(f.aero.fields) ? { aero: { ...f.aero, fields: { ...f.aero.fields, CsA: { text: '0', value: 0 }, sideCp: { text: '900', value: 900 }, rollSensF: { text: '0', value: 0 }, rollSensR: { text: '0', value: 0 }, yawBalance: { text: '0', value: 0 } } } } : {}) }),
@@ -1317,6 +1323,8 @@ export function importProject(data: unknown): ImportResult {
       const one = (x: unknown): TireCompound => ((TIRE_COMPOUNDS as readonly unknown[]).includes(x) ? x as TireCompound : 'none');
       return { front: one(m.front), rear: one(m.rear) };
     })(),
+    // Part strengths came with format 78: older files get the estimates, quietly.
+    strength: readStrength(f.strength),
     shimmy: (() => {
       const m = isObj(f.shimmy) ? f.shimmy : {};
       return { ...readRecord(m.fields, SHIMMY_KEYS, (k) => SHIMMY_META[k].quantity, defaultShimmy(), 'shimmy', isObj(f.shimmy) ? warnings : []), check: m.check !== false, handsOn: m.handsOn !== false };

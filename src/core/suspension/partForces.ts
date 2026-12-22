@@ -12,7 +12,8 @@
  * (two points coincide) the force through it, a hinge's the force at each of its two axis points. With exactly as many
  * relations as freedoms (a determinate linkage) λ is unique; with more it is the least-squares (smallest) one.
  */
-import { type Vec3, vec3, add, sub, normalize, cross, Y_AXIS } from '../math/vec3';
+import { type Vec3, vec3, add, sub, normalize, cross, dot, scale, length, perpendicular, Y_AXIS } from '../math/vec3';
+import type { PartLoad } from './strength';
 import { mul, fromRotationVector } from '../math/mat3';
 import { solveLinear } from '../math/linalg';
 import type { ConstraintSystem, Poses } from '../solver/system';
@@ -117,6 +118,49 @@ export function partsOf(j: JointForce, o: { strut?: boolean; kind?: string; axis
   if (k === 'hinge' && l.length === 5) return [{ part: j.name, force: Math.max(mag(l, 0, 3), mag(l, 3, 5)) }];
   if ((k === 'cylinder' || k === 'slider') && l.length >= 4) return [{ part: j.name, force: Math.max(mag(l, 0, 2), mag(l, 2, 4)) }];
   return [{ part: j.name, force: mag(l) }];
+}
+
+// ---------------------------------------------------------------------------------------------
+// Round 23, step 1: each part's load with its sign and its direction kept (strength.ts PartLoad). jointForces solves
+// Jᵀλ = −Gᵀ F (its f holds −F), so the relations act on the bodies as +Jᵀλ, holding the applied F: for a rod
+// (|a − b| − L) that is +λ along b → a on a, so λ > 0 pushes its ends apart — the rod is pushed (compression); for a
+// ball joint (a − b), +λ on a and −λ on b; for a frame hinge (chassis → body: b₁ − a₁ at its first point, then
+// (b₂ − a₂)·e₁, ·e₂ across the axis at its second), +λ on the body at each point. (Checked: bump pushes the coilover,
+// a cornering force pushing the tire in pushes the lower arm and pulls the upper — tests/strength.test.ts.)
+
+/** A rod's force along it (N; + pulled). */
+export const linkForce = (j: JointForce): number => -(j.lambda[0] ?? 0);
+
+/**
+ * A hinge between the chassis (or a body, `p1` → `p2` where it is now) and the body it carries: the force on the
+ * carried body at each point (N), the thrust along the axis shared by the two (as partsOf does: the bushings share it).
+ */
+export function hingeForces(j: JointForce, p1: Vec3, p2: Vec3): { at1: Vec3; at2: Vec3; axis: Vec3 } {
+  const l = j.lambda;
+  const u = normalize(sub(p2, p1));
+  const e1 = perpendicular(u), e2 = cross(u, e1);
+  const v1 = vec3(l[0] ?? 0, l[1] ?? 0, l[2] ?? 0);
+  const v2 = add(scale(e1, l[3] ?? 0), scale(e2, l[4] ?? 0));
+  const ax = dot(v1, u);
+  return { at1: add(sub(v1, scale(u, ax)), scale(u, ax / 2)), at2: add(v2, scale(u, ax / 2)), axis: u };
+}
+
+/** A joint's load from the force through it: across its axis (radial) and along it (axial); no axis: all radial. */
+export function jointLoad(part: string, F: Vec3, axis?: Vec3): PartLoad {
+  if (!axis) return { part, kind: 'joint', radial: length(F), axial: 0 };
+  const k = normalize(axis), a = dot(F, k);
+  return { part, kind: 'joint', radial: length(sub(F, scale(k, a))), axial: a };
+}
+
+/**
+ * An arm leg's load from the force on the arm at its pivot end (`pivot` → `apex`, the ball joint): along it (+ pulled:
+ * a force at the pivot pointing away from the apex) and across it.
+ */
+export function legLoad(part: string, F: Vec3, pivot: Vec3, apex: Vec3, midLoad = false): PartLoad {
+  const d = sub(apex, pivot), L = length(d);
+  const u = L > 1e-9 ? scale(d, 1 / L) : vec3(1, 0, 0);
+  const a = dot(F, u);
+  return { part, kind: 'leg', axial: -a, transverse: length(sub(F, scale(u, a))), length: L, ...(midLoad ? { midLoad: true } : {}) };
 }
 
 /**

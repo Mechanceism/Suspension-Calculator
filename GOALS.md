@@ -43,7 +43,20 @@ Calculating and visualizing come first. **Later:** export to modeling software (
 ## Current status and handoff (2026-12-22)
 Read this first when picking the work up again; the details of each item are in the sections below and in [docs/MATH.md](docs/MATH.md).
 
-**Newest (2026-12-22): round 22, merged to main; `feature/round-22` deleted** (started from main after the round 21 merge; W1–W5 done; the full suite passed before the merge: 238 files, 1228 tests, 1063 s). Next: ask the user (the part strength ideas below are still waiting on their choice; the desktop's `npm run speed` reference is still to be updated). The user: running *Autocross (complex)* on the laptop takes long and "looks like it finishes and then starts over". Found: O5's check (round 13) — the line picked by planned time driving more than 4 % over its plan — drives the whole test again on the least curvature, and the live playback showed the second drive from the start with nothing said (the default car: the restart at 10 s of 12.8 s; the road car's run 14.6 s, the second drive kept).
+**Newest (2026-12-22): round 23 on `feature/round-23`** (from main after the round 22 merge; not pushed). The user chose ideas A–D below, as one round in five steps, committed one at a time: a top-bar **Strength** menu like Optimize (no tab of its own) with a list of every part grouped by its connections — strength, length, material and so on, editable — picked both ways with the 3D view; left / right strength links apart from the dimension links ("if someone wanted symetrical suspension but non-symetrical strength"); a safety factor per part with an easy overall one "for when a user hasn't decided all the setings"; Results → a Strength view colouring parts by how near they came to breaking; an optimizer goal. The menu groups by strength group (a linked axle once, else each corner), whatever tab is open.
+
+| # | Item | Status |
+|---|---|---|
+| X0 | **Small changes first** (the user): power steering under *Steers*, gone when it doesn't steer; one look for every fold (some were smaller and coloured, "hard to find settings"); the setup wizard from File and the starting choice only. | ✅ 36c5033 |
+| X1 | **Step 1, the physics:** each part's load with its sign (pulled / pushed; joints radial / axial; legs along and across), strength by estimate / entered / tube (yield, Johnson–Euler buckling, the leg's bending) / catalog; the factor per part and overall; saved (format 78). | ✅ `strength.ts`, `partLoads` / `loadRatings` (doubleWishbone.ts), docs/MATH.md § Part strength: each part's own. tests/strength.test.ts. |
+| X2 | Step 2, the Strength menu: the table, the strength links, picking both ways. | |
+| X3 | Step 3, the tests' worst load per part, its margin, a pass rule. | |
+| X4 | Step 4, Results → Strength (parts coloured by use, the grip legend's scale). | |
+| X5 | Step 5, an optimizer goal. | |
+
+Found on the way: round 22 had handed Results' "current design alone" car (`shownCars`) to every tab's views; now Results only. The user: in Tests the car "no longer visually goes down the track. It seems to be stuck in place at the start" — not reproduced in headless Edge (live and playback both move, with or without that fix; round 21's code behaves the same): asked the user for details.
+
+**Round 22, merged to main; `feature/round-22` deleted** (started from main after the round 21 merge; W1–W5 done; the full suite passed before the merge: 238 files, 1228 tests, 1063 s). Next: ask the user (the part strength ideas below are still waiting on their choice; the desktop's `npm run speed` reference is still to be updated). The user: running *Autocross (complex)* on the laptop takes long and "looks like it finishes and then starts over". Found: O5's check (round 13) — the line picked by planned time driving more than 4 % over its plan — drives the whole test again on the least curvature, and the live playback showed the second drive from the start with nothing said (the default car: the restart at 10 s of 12.8 s; the road car's run 14.6 s, the second drive kept).
 
 | # | Item | Status |
 |---|---|---|

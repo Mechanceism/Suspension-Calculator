@@ -84,6 +84,13 @@ function ViewStack({ corner, vehicle, active, cars = [], course }: {
   const activeCorner = useApp((s) => s.activeCorner);
   // Joints are moved in the Corner and Vehicle tabs only: Results (and Tests) show the car (measuring still works).
   const inResults = useApp((s) => s.workspace === 'compare');
+  // Round 22, W3: All (the Corner tab, Results → Corners) draws the four corners in a grid — Results' cars, the
+  // Corner tab's current design.
+  const allCorners = useCompareView((s) => s.allCorners), resultsCorners = useCompareView((s) => s.mode === 'corners');
+  const inCorner = useApp((s) => s.workspace === 'corner');
+  const gridOn = allCorners && (inCorner || (inResults && resultsCorners));
+  const gridCars = inResults ? cars : ALONE;
+  const sGrid = [useCarModelsStore(), useCarModelsStore(), useCarModelsStore(), useCarModelsStore()];
   // Build the others a little after start, one at a time, so the first visit to each doesn't flash either.
   useEffect(() => {
     const timers = VIEW_KEYS.map((k, i) => window.setTimeout(() => setBuilt((b) => (b[k] ? b : { ...b, [k]: true })), 2500 + i * 700));
@@ -94,13 +101,18 @@ function ViewStack({ corner, vehicle, active, cars = [], course }: {
       {built.corner && <Keep viewKey="corner" state={st('corner')}>
         {/* Round 16, R2: in Results, each car's corner (the reference solid, the others see-through in their colors). */}
         <EachCarTo store={sCorner} cars={cars} on={inResults && cars.length > 0 && drawn('corner')} withCorner="only" current={cornerCurrent} />
+        {/* Round 22, W3: All four — every car at each corner, for the grid. */}
+        {CORNER_IDS.map((id, i) => <EachCarTo key={id} store={sGrid[i]!} cars={gridCars} on={gridOn && gridCars.length > 0 && drawn('corner')} withCorner="only" corner={id} current={cornerCurrent} />)}
         <CarsFrom store={sCorner}>{(ms) => {
           const shown = inResults ? ms : [];
           const main = shown[0];
           return (
-            <Viewport model={main?.corner ?? corner} active={active === 'corner'} editable={!inResults}
-              design={main?.car.snap ? withActiveCorner(main.car.snap.design, activeCorner) : null} mainHidden={!!main?.car.hidden}
-              ghosts={shown.slice(1).filter((m) => !m.car.hidden && m.corner).map((m) => ({ model: m.corner!, color: m.car.color, id: m.car.id }))} />
+            <GridFrom stores={sGrid} on={gridOn}>{(grid) => (
+              <Viewport model={main?.corner ?? corner} active={active === 'corner'} editable={!inResults}
+                design={main?.car.snap ? withActiveCorner(main.car.snap.design, activeCorner) : null} mainHidden={!!main?.car.hidden}
+                ghosts={shown.slice(1).filter((m) => !m.car.hidden && m.corner).map((m) => ({ model: m.corner!, color: m.car.color, id: m.car.id }))}
+                {...(grid ? { grid } : {})} />
+            )}</GridFrom>
           );
         }}</CarsFrom>
       </Keep>}
@@ -123,6 +135,32 @@ function ViewStack({ corner, vehicle, active, cars = [], course }: {
     </div>
   );
 }
+
+/** The Corner tab's one car (its grid: the current design at each corner). */
+const ALONE = [CURRENT_ALONE];
+/** The Corner tab's curves (round 22, W3: a line a corner with All). */
+const CornerCurvesM = memo(CornerCurves);
+
+/**
+ * Round 22, W3: All four's grid from the four corners' models — each corner's first car drawn as the car (a
+ * snapshot's design at that corner), the others see-through in their colors; none until every corner has its models.
+ */
+function GridFrom({ stores, on, children }: { stores: CarModelsStore[]; on: boolean; children: (grid: GridCorner[] | null) => ReactNode }) {
+  const l0 = stores[0]!((s) => s.models), l1 = stores[1]!((s) => s.models), l2 = stores[2]!((s) => s.models), l3 = stores[3]!((s) => s.models);
+  const grid = useMemo(() => {
+    if (!on) return null;
+    const out = [l0, l1, l2, l3].map((ms, i): GridCorner | null => {
+      const id = CORNER_IDS[i]!, main = ms[0];
+      if (!main?.corner) return null;
+      return {
+        id, model: main.corner, design: main.car.snap ? withActiveCorner(main.car.snap.design, id) : null, mainHidden: !!main.car.hidden,
+        ghosts: ms.slice(1).filter((m) => !m.car.hidden && m.corner).map((m) => ({ model: m.corner!, color: m.car.color, id: m.car.id })),
+      };
+    });
+    return out.every((c) => c) ? (out as GridCorner[]) : null;
+  }, [on, l0, l1, l2, l3]);
+  return <>{children(grid)}</>;
+}
 import { HelpOverlay } from './panels/HelpOverlay';
 import { BusyIndicator } from './panels/BusyIndicator';
 import { SetupWizard } from './panels/SetupWizard';
@@ -132,11 +170,11 @@ import { openStartChoice, startsWithChoice } from './startChoice';
 import { initHistory, undo, redo, useHistory } from './history';
 import { initHeldDimensions } from './heldDimensions';
 import { save, useDirty } from './fileActions';
-import { Viewport } from './viewport/Viewport';
+import { Viewport, type GridCorner } from './viewport/Viewport';
+import { CORNER_IDS } from '../core/vehicle/vehicle';
 import { LeftSidebar as LeftSidebarLive } from './panels/LeftSidebar';
 import { MotionBar } from './panels/MotionBar';
 import { Readout as ReadoutLive } from './panels/Readout';
-import { Plots as PlotsLive } from './panels/Plots';
 import { useCalm } from './playLoop';
 import { useVehicle } from './useVehicle';
 import { VehicleViewport } from './viewport/VehicleView';
@@ -144,8 +182,8 @@ import { switchWorkspace } from './viewport/SafeHtml';
 import { SettingsSearch } from './panels/SettingsSearch';
 import { VehicleSidebar as VehicleSidebarLive, VehicleResults as VehicleResultsLive, VehicleMotionBar } from './panels/VehiclePanels';
 import { withActiveCorner } from './designOverride';
-import { CompareSidebar, CompareResults, EachCarTo, CarsFrom, useCarModelsStore, useCompareView, pickedRow, carFrames, type CarModels } from './panels/ComparePanels';
-import { useComparedCars, refFirst, type ComparedCar } from './snapshots';
+import { CompareSidebar, CompareResults, CornerCurves, EachCarTo, CarsFrom, useCarModelsStore, useCompareView, pickedRow, carFrames, type CarModels, type CarModelsStore } from './panels/ComparePanels';
+import { useComparedCars, refFirst, shownCars, CURRENT_ALONE, type ComparedCar } from './snapshots';
 import { useCompare } from './compare';
 import { PlaybackBar } from './panels/Playback';
 import type { TestDesign } from './tests';
@@ -159,7 +197,6 @@ installWorkspacePoses();
 // snapshot about four times a second (useCalm) while the 3D view and the motion bar get every step.
 const LeftSidebar = memo(LeftSidebarLive);
 const Readout = memo(ReadoutLive);
-const Plots = memo(PlotsLive);
 const VehicleSidebar = memo(VehicleSidebarLive);
 const VehicleResults = memo(VehicleResultsLive);
 
@@ -184,7 +221,8 @@ export function App() {
   const compareRuns = useCompare((s) => s.runs);
   // Round 15: the reference first (driven, drawn solid), whatever its place in the list.
   const listCars = useComparedCars();
-  const cars = useMemo(() => refFirst(listCars), [listCars]);
+  // Round 22, W3: Corners and Vehicles show the current design alone when nothing is ticked.
+  const cars = useMemo(() => refFirst(shownCars(listCars, compareMode)), [listCars, compareMode]);
   const compareTests = workspace === 'compare' && compareMode === 'tests';
   // Round 16, R2: Results → Corners shows the Corner view (every car's corner), with the Corner page's sliders.
   const compareCorners = workspace === 'compare' && compareMode === 'corners';
@@ -301,7 +339,7 @@ export function App() {
           <Splitter area="rsplit" width={rightW} setWidth={setRightW} sign={-1} />
           <aside className="right">
             <Readout model={panelModel} />
-            <Plots model={panelModel} />
+            <CornerCurvesM model={panelModel} />
           </aside>
         </>
       ) : workspace === 'compare' ? (

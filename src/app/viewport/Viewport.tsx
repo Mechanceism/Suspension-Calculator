@@ -1,15 +1,17 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, type ComponentRef } from 'react';
-import { Canvas, useFrame, useThree } from '@react-three/fiber';
+import { useEffect, useLayoutEffect, useMemo, useRef, type ComponentRef, type ReactNode } from 'react';
+import { Canvas, useFrame, useThree, events as pointerEvents } from '@react-three/fiber';
 import { CameraControls, CameraControlsImpl, OrthographicCamera, PerspectiveCamera } from '@react-three/drei';
 import * as THREE from 'three';
 import { MeasurePanel } from '../panels/MeasurePanel';
 import { useApp, type FocusKey, type ViewName } from '../store';
 import type { Model } from '../useModel';
 import type { Vec3 } from '../../core/math/vec3';
-import { Scene, SceneEditable, CornerGhost } from './Scene';
-import { DesignOverride, type DesignOverrideValue } from '../designOverride';
+import { Scene, SceneEditable, SceneActive, CornerGhost } from './Scene';
+import { DesignOverride, withActiveCorner, type DesignOverrideValue } from '../designOverride';
 import { SceneFrame } from './JointGizmo';
-import { isLeft } from '../../core/vehicle/vehicle';
+import { CORNER_IDS, isLeft, type CornerId } from '../../core/vehicle/vehicle';
+import { CORNER_COLORS } from '../compareView';
+import { QuarterView, type QuarterViewValue } from './SafeHtml';
 import { between, cornerFrame, ease, lastCamera, onScreen, placeFor, recallView, rememberView, sameFrame, sweepStep, viewHeight, type CamPose } from './cameraMemory';
 import { FadeRoot, fadeIn, isLeaving } from './viewFade';
 import { Local } from '../panels/UnitText';
@@ -74,6 +76,13 @@ export function middleDragZooms(c: { mouseButtons: { middle: number } }, camera:
 /** An orthographic middle-drag's zoom: `up` px dragged up from where it began (at `start`) — the controls' dolly rate (0.95 per 8 px). */
 export const orthoDragZoom = (start: number, up: number, speed = 1) => start * Math.pow(0.95, (up / 8) * speed);
 /**
+ * Round 22, W4: a touchpad pinch — a wheel event with Ctrl held, its deltaY about −100·ln(the fingers' spread) — as
+ * a scale: the picture grows as far as the fingers spread. (The camera controls took a pinch at a tenth of a wheel
+ * step, so a pinch barely zoomed; in perspective it changed the lens, not the distance, and from far off the
+ * narrowed lens magnified the ground grid's rounding into shaking, broken lines.)
+ */
+export const pinchScale = (deltaY: number, deltaMode = 0) => Math.exp(-(deltaMode === 1 ? deltaY * 33 : deltaY) / 100);
+/**
  * Round 15, Q21: the perspective camera's near plane follows its distance (1 % of it, at least 1 mm). At 1 mm with
  * the far plane at 200 m the depth buffer's steps were millimetres at the car, and what lies on the ground a hair above
  * the grid (the front arrow 1 mm, the contact patches 0.6 mm) fought it: the ground flickered as the camera moved.
@@ -115,6 +124,24 @@ export function CameraRig({ target, memoryKey, fallbackKey, frame = sameFrame, a
     window.addEventListener('pointerup', up);
     return () => { gl.domElement.removeEventListener('pointerdown', down); window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); };
   }, [camera, gl]);
+  // Round 22, W4: a touchpad pinch zooms by the fingers' spread — orthographic: the zoom; perspective: the camera's
+  // distance, as the wheel does (never the lens). Taken before the controls see it (they listen further out).
+  const connected = useThree((s) => s.events.connected) as HTMLElement | null | undefined;
+  useEffect(() => {
+    const el = connected ?? gl.domElement;
+    const pinch = (e: WheelEvent) => {
+      const c = controls.current;
+      if (!e.ctrlKey || !c || !c.enabled) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      const k = pinchScale(e.deltaY, e.deltaMode);
+      const o = camera as THREE.OrthographicCamera;
+      if (o.isOrthographicCamera) void c.zoomTo(o.zoom * k, false);
+      else void c.dollyTo(c.distance / k, false);
+    };
+    el.addEventListener('wheel', pinch, { capture: true, passive: false });
+    return () => el.removeEventListener('wheel', pinch, { capture: true });
+  }, [camera, gl, connected]);
   useFrame(() => {
     const c = controls.current, cam = camera as THREE.PerspectiveCamera;
     if (!c || !cam.isPerspectiveCamera) return;
@@ -291,6 +318,7 @@ export function DevProjectBridge() {
   useFrame(() => {
     if (!import.meta.env.DEV && !window.location.search.includes('debug')) return;
     (window as unknown as { __project?: typeof project }).__project = project;
+    (window as unknown as { __camZoom?: () => number }).__camZoom = () => (camera as THREE.PerspectiveCamera).zoom;
   });
   return null;
 }
@@ -335,13 +363,146 @@ export function ViewButtons({ measure = true }: { measure?: boolean }) {
   );
 }
 
+type Ghost = { model: Model; color: string; id: string };
+/** Round 22, W3: one corner of All four's grid — its first car (`design`: a snapshot's, else the current design's), the others see-through. */
+export interface GridCorner { id: CornerId; model: Model; design: DesignOverrideValue | null; ghosts: Ghost[]; mainHidden: boolean }
+
+const MIRROR_X = new THREE.Matrix4().makeScale(-1, 1, 1);
+/** A right-hand corner's left-hand partner (All's camera works in the left-hand corners' coordinates). */
+const leftOf = (id: CornerId): CornerId => (id === 'FR' ? 'FL' : id === 'RR' ? 'RL' : id);
+
+/** Round 22, W3: what picking in All's grid needs — filled in by the grid while it is drawn (off otherwise). */
+interface GridPick { on: boolean; ids: CornerId[]; flip: boolean[]; groups: (THREE.Group | null)[]; mirrored: THREE.Camera | null; quarter: number; held: number | null; down: boolean }
+const newGridPick = (): GridPick => ({ on: false, ids: [], flip: [], groups: [], mirrored: null, quarter: 0, held: null, down: false });
+
+type Events = ReturnType<typeof pointerEvents>;
+/**
+ * Round 22, W3: the pointer over All's grid. It is in one quarter: its ray is cast through that quarter's camera from
+ * its place in the quarter, and only that corner's parts are hit. A press on a part of a corner other than the active
+ * one makes that corner the active one first (the selection, the move arrows and a measurement are the active
+ * corner's), then the click or drag goes on as in the one-corner view. A drag stays with the quarter it began in.
+ */
+function quarterEvents(pick: { current: GridPick }) {
+  return (store: Parameters<typeof pointerEvents>[0]): Events => {
+    const base = pointerEvents(store);
+    const compute: NonNullable<Events['compute']> = (event, state) => {
+      const p = pick.current;
+      if (!p.on) {
+        state.pointer.set((event.offsetX / state.size.width) * 2 - 1, -(event.offsetY / state.size.height) * 2 + 1);
+        state.raycaster.setFromCamera(state.pointer, state.camera);
+        return;
+      }
+      const w = state.size.width / 2, h = state.size.height / 2;
+      const here = (event.offsetY < h ? 0 : 2) + (event.offsetX < w ? 0 : 1);
+      if (event.type === 'pointerdown') p.held = here;
+      const i = p.held ?? here;
+      if (event.type === 'pointerup' || event.type === 'pointercancel') p.held = null;
+      p.quarter = i;
+      p.down = event.type === 'pointerdown';
+      const qx = i % 2, qy = i >> 1;
+      state.pointer.set(((event.offsetX - qx * w) / w) * 2 - 1, 1 - ((event.offsetY - qy * h) / h) * 2);
+      state.raycaster.setFromCamera(state.pointer, p.flip[i] && p.mirrored ? p.mirrored : state.camera);
+    };
+    const filter: NonNullable<Events['filter']> = (hits) => {
+      const p = pick.current;
+      if (!p.on) return hits;
+      const g = p.groups[p.quarter];
+      const mine = hits.filter((it) => { for (let o: THREE.Object3D | null = it.object; o; o = o.parent) if (o === g) return true; return false; });
+      const id = p.ids[p.quarter], s = useApp.getState();
+      if (p.down && mine.length && id && id !== s.activeCorner) s.setActiveCorner(id);
+      return mine;
+    };
+    return { ...base, compute, filter };
+  };
+}
+
+/**
+ * Round 22, W3: All in one canvas — each corner drawn in its quarter (FL FR above, RL RR below) by the one camera, so
+ * the four turn and zoom together. The camera works in a left-hand corner's coordinates; a right-hand corner is drawn
+ * mirrored (as on the car) by the camera mirrored in X, so each corner is seen from its own outboard side. Each quarter
+ * places its labels and sizes its move arrows by its own camera (QuarterView), and is picked through it (quarterEvents).
+ */
+function CornerGrid({ grid, editable, active, pick }: { grid: GridCorner[]; editable: boolean; active: CornerId; pick: { current: GridPick } }) {
+  const camera = useThree((s) => s.camera);
+  const mirrored = useMemo(() => { const c = camera.clone(); c.matrixAutoUpdate = false; c.matrixWorldAutoUpdate = false; return c; }, [camera]);
+  const groups = useRef<(THREE.Group | null)[]>([]);
+  const frames = useMemo(() => CORNER_IDS.map(() => ({ current: null as THREE.Group | null })), []);
+  const ids = grid.map((c) => c.id).join();
+  const views = useMemo(() => grid.map((c, i): QuarterViewValue => ({ index: i, camera: () => (isLeft(c.id) ? camera : mirrored) })), [ids, camera, mirrored]); // eslint-disable-line react-hooks/exhaustive-deps
+  useLayoutEffect(() => { Object.assign(pick.current, { on: true, ids: grid.map((c) => c.id), flip: grid.map((c) => !isLeft(c.id)), groups: groups.current, mirrored }); });
+  useEffect(() => () => { pick.current.on = false; pick.current.held = null; }, [pick]);
+  // The mirrored camera follows the one camera: after the controls move it, before the labels and arrows are placed.
+  const follow = () => {
+    camera.updateMatrixWorld();
+    mirrored.matrixWorld.copy(MIRROR_X).multiply(camera.matrixWorld).multiply(MIRROR_X);
+    mirrored.matrixWorldInverse.copy(mirrored.matrixWorld).invert();
+    mirrored.projectionMatrix.copy(camera.projectionMatrix);
+    mirrored.projectionMatrixInverse.copy(camera.projectionMatrixInverse);
+  };
+  useFrame(follow, -0.5);
+  useFrame(({ gl, scene, size }) => {
+    follow();
+    const w = size.width / 2, h = size.height / 2, gs = groups.current;
+    gl.setScissorTest(true);
+    for (let i = 0; i < 4; i++) {
+      const x = (i % 2) * w, y = i < 2 ? h : 0; // (the GL viewport's y counts from the bottom)
+      gs.forEach((g, k) => { if (g) g.visible = k === i; });
+      gl.setViewport(x, y, w, h);
+      gl.setScissor(x, y, w, h);
+      gl.render(scene, isLeft(grid[i]!.id) ? camera : mirrored);
+    }
+    gs.forEach((g) => { if (g) g.visible = true; });
+    gl.setScissorTest(false);
+    gl.setViewport(0, 0, size.width, size.height);
+  }, 1);
+  return (
+    <>
+      {grid.map((c, i) => (
+        <group key={c.id} ref={(g) => { groups.current[i] = g; frames[i]!.current = g; }} scale={[isLeft(c.id) ? 1 : -1, 1, 1]}>
+          <QuarterView.Provider value={views[i]!}>
+            <SceneFrame.Provider value={frames[i]!}>
+              <AtCorner id={c.id} design={c.design}>
+                <SceneEditable.Provider value={editable}>
+                  <SceneActive.Provider value={c.id === active}><Scene model={c.model} hideCar={c.mainHidden} /></SceneActive.Provider>
+                </SceneEditable.Provider>
+              </AtCorner>
+              {c.ghosts.map((g) => <CornerGhost key={g.id} model={g.model} color={g.color} />)}
+            </SceneFrame.Provider>
+          </QuarterView.Provider>
+        </group>
+      ))}
+    </>
+  );
+}
+/** The current design at corner `id` (no override at the active corner), or the snapshot's design given. */
+function AtCorner({ id, design, children }: { id: CornerId; design: DesignOverrideValue | null; children: ReactNode }) {
+  const own = useApp((s) => (s.activeCorner === id ? null : withActiveCorner(s, id)));
+  return <DesignOverride.Provider value={design ?? own}>{children}</DesignOverride.Provider>;
+}
+/** Round 22, W3: the grid's labels, each corner in its color (a click makes it the active corner: the sliders' and the camera's). */
+function GridLabels({ active }: { active: CornerId }) {
+  return (
+    <div className="quarter-grid" aria-label="The four corners">
+      {CORNER_IDS.map((id) => (
+        <div key={id} className="quarter-cell">
+          <button className={`corner-tag${id === active ? ' on' : ''}`} style={{ borderColor: CORNER_COLORS[id] }}
+            onClick={() => useApp.getState().setActiveCorner(id)} title={`The ${id} corner${id === active ? ' (the active one: the camera fits it, the sliders and the Corner page work on it)' : ': make it the active corner'}`}>
+            <span className="corner-key" style={{ background: CORNER_COLORS[id] }} />{id}
+          </button>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 /**
  * The Corner view. Round 16, R2 (Results → Corners): `design` the car drawn when it isn't the current design (a
  * snapshot: its tire, parts and rack from it), `ghosts` the other cars' corners in their colors, `editable` false (the
- * corners are shown and measured, not selected or moved), `mainHidden` the first car hidden with its 👁.
+ * corners are shown and measured, not selected or moved), `mainHidden` the first car hidden with its 👁. Round 22, W3:
+ * `grid` the four corners at once (All four), a quarter each.
  */
-export function Viewport({ model, active = true, design = null, ghosts = [], editable = true, mainHidden = false }: {
-  model: Model; active?: boolean; design?: DesignOverrideValue | null; ghosts?: { model: Model; color: string; id: string }[]; editable?: boolean; mainHidden?: boolean;
+export function Viewport({ model, active = true, design = null, ghosts = [], editable = true, mainHidden = false, grid }: {
+  model: Model; active?: boolean; design?: DesignOverrideValue | null; ghosts?: Ghost[]; editable?: boolean; mainHidden?: boolean; grid?: GridCorner[];
 }) {
   const projection = useApp((s) => s.projection);
   const measureMode = useApp((s) => s.measureMode);
@@ -350,21 +511,24 @@ export function Viewport({ model, active = true, design = null, ghosts = [], edi
   const focus = useApp((s) => s.focus);
   const radius = useApp((s) => s.geom.scalars.tireDiameter.value / 2);
   const focused = focusSphere(model, focus, radius);
-  const mirrorX = !isLeft(useApp((s) => s.activeCorner));
-  // Focus points are in the design's (left-hand) coordinates: mirrored with the scene for a right-hand corner.
-  const target = useMemo(() => (focused && mirrorX ? { ...focused, center: { ...focused.center, x: -focused.center.x } } : focused), [focused?.center.x, focused?.center.y, focused?.center.z, focused?.radius, mirrorX]); // eslint-disable-line react-hooks/exhaustive-deps
+  const gridOn = !!grid && grid.length === 4;
   const corner = useApp((s) => s.activeCorner);
+  // Focus points are in the design's (left-hand) coordinates: mirrored with the scene for a right-hand corner. (All's
+  // grid: the camera stays in the left-hand coordinates, a right-hand quarter drawn by its mirror image.)
+  const mirror = !isLeft(corner) && !gridOn;
+  const target = useMemo(() => (focused && mirror ? { ...focused, center: { ...focused.center, x: -focused.center.x } } : focused), [focused?.center.x, focused?.center.y, focused?.center.z, focused?.radius, mirror]); // eslint-disable-line react-hooks/exhaustive-deps
   const wheelbase = useApp((s) => s.vehicle.wheelbase.value);
-  const frame = useMemo(() => cornerFrame(corner, wheelbase), [corner, wheelbase]);
-  const mirror = !isLeft(corner);
+  const frame = useMemo(() => cornerFrame(gridOn ? leftOf(corner) : corner, wheelbase), [corner, wheelbase, gridOn]);
   const sceneFrame = useRef<THREE.Group>(null);
   const bg = useMemo(() => getComputedStyle(document.documentElement).getPropertyValue('--viewport-bg').trim() || '#16191e', []);
   const onMiddle = useMiddleDoubleClick();
   const gpu = useCanvasSettings();
+  const pick = useRef<GridPick>(newGridPick());
+  const events = useMemo(() => quarterEvents(pick), []);
   return (
     <div className="viewport" onMouseDown={onMiddle}>
       <Canvas
-        key={`${projection}-${gpu.key}`} dpr={gpu.dpr} gl={gpu.gl} style={{ position: 'absolute', inset: 0 }} frameloop={active ? 'always' : 'never'}
+        key={`${projection}-${gpu.key}`} dpr={gpu.dpr} gl={gpu.gl} style={{ position: 'absolute', inset: 0 }} frameloop={active ? 'always' : 'never'} events={events}
         onPointerMissed={(e) => { if (e.type === 'click' && !measureMode) select(null); }}
       >
         <color attach="background" args={[bg]} />
@@ -375,15 +539,20 @@ export function Viewport({ model, active = true, design = null, ghosts = [], edi
         <FadeRoot viewKey="corner" />
         <DevProjectBridge />
         {/* A right-hand corner is drawn mirrored (its design is the left one's): the right side, as on the car. */}
-        <group ref={sceneFrame} scale={[mirror ? -1 : 1, 1, 1]}>
-          <SceneFrame.Provider value={sceneFrame}>
-            <DesignOverride.Provider value={design}>
-              <SceneEditable.Provider value={editable}><Scene model={model} hideCar={mainHidden} /></SceneEditable.Provider>
-            </DesignOverride.Provider>
-            {ghosts.map((g) => <CornerGhost key={g.id} model={g.model} color={g.color} />)}
-          </SceneFrame.Provider>
-        </group>
+        {gridOn ? (
+          <CornerGrid grid={grid} editable={editable} active={corner} pick={pick} />
+        ) : (
+          <group ref={sceneFrame} scale={[mirror ? -1 : 1, 1, 1]}>
+            <SceneFrame.Provider value={sceneFrame}>
+              <DesignOverride.Provider value={design}>
+                <SceneEditable.Provider value={editable}><Scene model={model} hideCar={mainHidden} /></SceneEditable.Provider>
+              </DesignOverride.Provider>
+              {ghosts.map((g) => <CornerGhost key={g.id} model={g.model} color={g.color} />)}
+            </SceneFrame.Provider>
+          </group>
+        )}
       </Canvas>
+      {gridOn && <GridLabels active={corner} />}
       <ViewButtons />
       {measureMode && (
         <div className="viewport-banner">

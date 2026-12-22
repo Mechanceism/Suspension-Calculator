@@ -72,12 +72,12 @@ describe('Results → Corners (R2)', () => {
     expect(r(atRear[1]!) - r(atRear[0]!)).toBeCloseTo(25, 6);
   });
 
-  it('the picker: the four corners, the active one on, and All four', () => {
+  it('the picker: the four corners, the active one on, and All (round 22, W3: the Corner tab\'s buttons)', () => {
     const html = renderToStaticMarkup(h(CornerPickerView, { active: 'RL', all: false }));
-    for (const id of CORNER_IDS) expect(html).toContain(`>${id}</button>`);
-    expect(html).toContain('class="chip on" title="The RL corner');
-    expect(html).toContain('All four');
-    expect(html).not.toContain('checked');
-    expect(renderToStaticMarkup(h(CornerPickerView, { active: 'FL', all: true }))).toContain('checked');
+    for (const id of CORNER_IDS) expect(html).toContain(`>${id}<span class="corner-flags">`);
+    expect(html).toContain('aria-pressed="true" class="on" title="The RL corner');
+    expect(html).toContain('class="all-btn"');
+    expect(html).toContain('>All<');
+    expect(renderToStaticMarkup(h(CornerPickerView, { active: 'FL', all: true }))).toContain('class="all-btn on"');
   });
 });

@@ -19,6 +19,7 @@ import { layoutOf, useApp, rootOf, type PointKey } from '../store';
 import { pointAxisLocked } from '../locks';
 import { STATE_KEY } from '../anchors';
 import type { Current } from '../useModel';
+import { QuarterView } from './SafeHtml';
 
 const AXES = [
   { label: 'X', color: '#ff5c5c', dir: new THREE.Vector3(1, 0, 0) },
@@ -210,18 +211,20 @@ export function MoveGizmo({ ids, cur }: { ids: PointKey[]; cur: Current }) {
     origin.multiplyScalar(1 / positions.length);
   }
 
-  // Constant on-screen size.
-  useFrame(({ camera, size }) => {
+  // Constant on-screen size (round 22, W3: in All's quarter, half the canvas's height, by the quarter's camera).
+  const quarter = useContext(QuarterView);
+  useFrame(({ camera: main, size }) => {
     const g = group.current;
     if (!g) return;
+    const camera = quarter ? quarter.camera() : main, height = quarter ? size.height / 2 : size.height;
     let mmPerPx: number;
     if ((camera as THREE.OrthographicCamera).isOrthographicCamera) {
       const c = camera as THREE.OrthographicCamera;
-      mmPerPx = (c.top - c.bottom) / c.zoom / size.height;
+      mmPerPx = (c.top - c.bottom) / c.zoom / height;
     } else {
       const c = camera as THREE.PerspectiveCamera;
-      const dist = c.position.distanceTo(g.position);
-      mmPerPx = (2 * dist * Math.tan(THREE.MathUtils.degToRad(c.fov) / 2)) / size.height;
+      const dist = new THREE.Vector3().setFromMatrixPosition(c.matrixWorld).distanceTo(g.getWorldPosition(new THREE.Vector3()));
+      mmPerPx = (2 * dist * Math.tan(THREE.MathUtils.degToRad(c.fov) / 2)) / height;
     }
     g.scale.setScalar(SCREEN_PX * mmPerPx);
   });

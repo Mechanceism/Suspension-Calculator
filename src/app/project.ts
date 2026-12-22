@@ -72,7 +72,7 @@ import { VEHICLE_GOAL_KINDS } from '../core/optimize/vehicle';
 import { LIST_KINDS, newRow, listKindOfCorner, isScoped, type GoalRow, type ListKind } from './goalList';
 
 export const FILE_FORMAT = 'suspension-calculator-project';
-export const FORMAT_VERSION = 75;
+export const FORMAT_VERSION = 76;
 export const APP_VERSION: string = pkg.version;
 
 type FieldJson = { text: string; value: number };
@@ -555,6 +555,8 @@ const MIGRATIONS: Record<number, (f: Json) => Json> = {
   // 74 → 75: power steering and the driver's hands (round 21, V1 + V2: `steering.assistPower` … `handSpeed`). Older
   // files: manual steering and the default driver (the readers fill them in).
   74: (f) => ({ ...f, formatVersion: 75 }),
+  // 75 → 76: drifts can be turned off for a test (`noDrifts`) or a segment (`noDrift`). Older files: allowed, as before.
+  75: (f) => ({ ...f, formatVersion: 76 }),
   39: (f) => ({ ...f, formatVersion: 40, ...(isObj(f.vehicle) && isObj(f.vehicle.fields) ? { vehicle: { ...f.vehicle, fields: { ...f.vehicle.fields, rollingResistance: { text: '0', value: 0 } } } } : {}) }),
   // 34 → 35: aero side force, roll sensitivity and balance shift off.
   34: (f) => ({ ...f, formatVersion: 35, ...(isObj(f.aero) && isObj(f.aero.fields) ? { aero: { ...f.aero, fields: { ...f.aero.fields, CsA: { text: '0', value: 0 }, sideCp: { text: '900', value: 900 }, rollSensF: { text: '0', value: 0 }, rollSensR: { text: '0', value: 0 }, yawBalance: { text: '0', value: 0 } } } } : {}) }),
@@ -620,6 +622,8 @@ function readTests(raw: unknown, warnings: string[]): TestDesign[] {
         bumps: Object.fromEntries(CORNER_IDS.map((id) => [id, fieldOr(bumpsRaw[id], 'length', d.bumps[id], where(`bump ${id}`))])) as TestSegment['bumps'],
         lumpy: sr.lumpy === true,
         ...(sr.coast === true ? { coast: true } : {}),
+        // (Round 21, format 76: no drift in this segment.)
+        ...(sr.noDrift === true ? { noDrift: true } : {}),
         ...(sr.transition === true ? { transition: true } : {}),
         ...((ROUNDINGS as readonly unknown[]).includes(sr.rounding) ? { rounding: sr.rounding as Rounding } : {}),
         rough: (() => {
@@ -667,6 +671,8 @@ function readTests(raw: unknown, warnings: string[]): TestDesign[] {
       ...(isObj(t.course) && (t.course.kind === 'custom' || (COURSE_KIND_IDS as string[]).includes(String(t.course.kind)))
         ? { course: { on: t.course.on === true, kind: t.course.kind as CourseKind, width: fieldOr(t.course.width, 'distance', { text: '', value: NaN }, `test "${name}" course width`) } } : {}),
       ...(t.style === 'none' || t.style === 'drift' || t.style === 'rally' || t.style === 'drag' ? { style: t.style } : {}),
+      // (Round 21, format 76: drifts not allowed in this test.)
+      ...(t.noDrifts === true ? { noDrifts: true } : {}),
       speedMode: t.speedMode === 'max' || t.speedMode === 'grip' ? t.speedMode : 'hold',
       // Round 16, R7 (format 69): crests and dips.
       ...((ROUNDINGS as readonly unknown[]).includes(t.rounding) ? { rounding: t.rounding as Rounding } : {}),

@@ -57,6 +57,8 @@ export interface TestSegment {
   features: RoadFeatureDesign[];
   /** Coast: no throttle, no brakes (with the driver working the pedals the speed follows the forces). */
   coast?: boolean;
+  /** Round 21: no drift in this segment (with the test's Drift style it is driven by grip, one pedal at a time). */
+  noDrift?: boolean;
   /** Priority rank within its test (1 = most important; equal ranks = equal priority). Not the run order. */
   rank: number;
   /** Check override for this segment (null = the test's checks). */
@@ -117,6 +119,11 @@ export interface TestDesign {
    * handbrake into turns, Off-road → rally left-foot braking, Drag → the line-lock before the launch; others none).
    */
   style?: 'none' | DrivingStyle;
+  /**
+   * Round 21: drifts not allowed in this test (the *Allow drifts* tick off): where the Drift style would apply — set, or
+   * Auto by the Drift pass rules — the segments are driven by grip, one pedal at a time. Absent: allowed.
+   */
+  noDrifts?: boolean;
   /** Also drive the test over time (Phase B ride: bumps at speed, transients) and check every moment. */
   ride: boolean;
   /** Over time, a driver steers the car along the path (Phase C handling: slip angles, yaw, sideslip). */
@@ -534,8 +541,16 @@ function roundedEnds(test: TestDesign, i: number): Pick<TestSegmentSpec, 'gradeI
   };
 }
 
-/** The driving style a segment is driven with: the test's, or by its pass rules (Auto). */
+/**
+ * The driving style a segment is driven with: the test's, or by its pass rules (Auto). Round 21: a drift where the test
+ * doesn't allow drifts, or the segment has none, is driven by grip instead (one pedal at a time).
+ */
 export function styleOf(test: TestDesign | undefined, s?: TestSegment): DrivingStyle | undefined {
+  const st = styleAsked(test, s);
+  return st === 'drift' && (test?.noDrifts || s?.noDrift) ? undefined : st;
+}
+/** The style the test's setting (or its pass rules) asks for a segment, before the drift ticks. */
+export function styleAsked(test: TestDesign | undefined, s?: TestSegment): DrivingStyle | undefined {
   if (!test) return undefined;
   if (test.style === 'none') return undefined;
   if (test.style) return test.style;

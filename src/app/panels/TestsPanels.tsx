@@ -19,7 +19,7 @@ import { CHECK_IDS, CHECK_META, PROFILES, cloneProfile, effectiveChecks, rulesSu
 import { useApp, BRAKE_MORE_META, mergedCorners, layoutOf, rootOf, type Field, type AppState } from '../store';
 import { useShallow } from 'zustand/react/shallow';
 import { goalOf, withGoal, newRow, metaOf, isScoped, rowCorners, scopeText } from '../goalList';
-import { SEGMENT_PRESETS, TEST_PRESETS, newSegment, newTestId, planOption, plannedSpeeds, usesLine, driverSpeedOf, segmentSpec, SLOW_BACK_DEFAULT, SLOW_BACK_MAX, transitionGrades, isOff, OFF, styleOf, courseOf, STYLE_LABEL, ROUNDINGS, ROUNDING_LABEL, DEFAULT_ROUNDING, BROKEN_KINDS, BROKEN_LABEL, type Rounding, type TestDesign, type TestSegment } from '../tests';
+import { SEGMENT_PRESETS, TEST_PRESETS, newSegment, newTestId, planOption, plannedSpeeds, usesLine, driverSpeedOf, segmentSpec, SLOW_BACK_DEFAULT, SLOW_BACK_MAX, transitionGrades, isOff, OFF, styleOf, styleAsked, courseOf, STYLE_LABEL, ROUNDINGS, ROUNDING_LABEL, DEFAULT_ROUNDING, BROKEN_KINDS, BROKEN_LABEL, type Rounding, type TestDesign, type TestSegment } from '../tests';
 import { buildVehicleProblem, runTestJob, isCancelled, freeVehicleRanges } from '../optimizer';
 import { POOL_SIZE, runLimited } from '../workerPool';
 import { recallRun, rememberRun, runKey } from '../runMemo';
@@ -612,6 +612,10 @@ function SegmentEditor({ test, seg, index, wheelbase }: { test: TestDesign; seg:
             <td>Coast</td>
             <td colSpan={3}><label className="check-label"><input type="checkbox" checked={!!seg.coast} onChange={(e) => upd((s) => ({ ...s, coast: e.target.checked || undefined }))} /> no throttle or brakes (with the driver working the pedals)</label></td>
           </tr>
+          <tr title={styleAsked(test, seg) === 'drift' ? 'No drift here: this segment is driven by grip, one pedal at a time, though the test drifts (a fast sweeper, a hairpin the car shouldn’t slide through, a straight before a drift turn).' : 'Only with the Drift driving style (Driving style, or Auto with the Drift pass rules): this segment isn’t drifted.'}>
+            <td>Drift</td>
+            <td colSpan={3}><label className="check-label"><input type="checkbox" disabled={styleAsked(test, seg) !== 'drift'} checked={!!seg.noDrift} onChange={(e) => upd((s) => ({ ...s, noDrift: e.target.checked || undefined }))} /> no drift in this segment (driven by grip){styleAsked(test, seg) === 'drift' && test.noDrifts ? ' — the test allows none' : ''}</label></td>
+          </tr>
           <tr>
             <td>Distance</td>
             <td><ValueInput field={seg.distance} unit="m" width={56} onCommit={(t) => upd((s) => ({ ...s, distance: parse(t, 'distance', s.distance) }))} /></td>
@@ -877,6 +881,9 @@ export function TestsSidebar() {
                   <label className="check-label" title="The driver also works the throttle and brakes: the segments' speeds become targets; the driver brakes ahead of bends the tires can't take at the set speed, lifts when the car runs wide, and accelerates within the grip left. Ending a segment well short of its speed is reported (Speed not reached).">
                     <input type="checkbox" disabled={test.ride === false || test.handling === false || plannedSpeeds(test)} checked={driverSpeedOf(test)} onChange={(e) => updateTest(test.id, (t) => ({ ...t, driverSpeed: e.target.checked }))} /> driver works the pedals{plannedSpeeds(test) && test.ride !== false && test.handling !== false ? ' (always with planned speeds: the time is how long it took)' : ''}
                   </label>
+                  <label className="check-label" title="Allow drifts: with the Drift driving style (set, or Auto by the Drift pass rules) the driver drifts through the turns. Unticked: no drifts in this test — those segments are driven by grip, one pedal at a time, whatever the style says. A segment can turn its own drift off too (Segment → Drift). Not every car or track can or should drift.">
+                    <input type="checkbox" checked={!test.noDrifts} onChange={(e) => updateTest(test.id, (t) => ({ ...t, noDrifts: !e.target.checked || undefined }))} /> allow drifts{test.noDrifts && test.segments.some((s) => styleAsked(test, s) === 'drift') ? ' (off: the Drift style’s turns driven by grip)' : ''}
+                  </label>
                 </td>
               </tr>
               <CourseTypeRow test={test} />
@@ -885,7 +892,7 @@ export function TestsSidebar() {
                 <td>
                   <select value={test.style ?? 'auto'} onChange={(e) => updateTest(test.id, (t) => { const v = e.target.value; const { style: _s, ...rest } = t; void _s; return v === 'auto' ? rest : { ...rest, style: v as NonNullable<TestDesign['style']> }; })}>
                     <option value="auto">Auto ({STYLE_LABEL[styleOf({ ...test, style: undefined }) ?? 'none'].split(' (')[0]})</option>
-                    {(['none', 'drift', 'rally', 'drag'] as const).map((k) => <option key={k} value={k}>{STYLE_LABEL[k]}</option>)}
+                    {(['none', 'drift', 'rally', 'drag'] as const).map((k) => <option key={k} value={k}>{STYLE_LABEL[k]}{k === 'drift' && test.noDrifts ? ' — drifts not allowed (Handling)' : ''}</option>)}
                   </select>
                 </td>
               </tr>

@@ -7,13 +7,17 @@ import { dropHeightOf, dropCheck, dropCalibrationOf } from '../core/tests/drop';
 import { tuneRates, scoreTests, withRates, type RateVar, type RateTest } from '../core/optimize/rates';
 import type { PoolContext, PoolTask } from './workerPool';
 import { fitTire, type TireSample } from '../core/tire/fit';
-import { runTest, type TestRunOptions, type PlaybackFrame } from '../core/tests/run';
+import { runTest, runChosenLine, runSmoothestLine, type TestRunOptions, type PlaybackFrame } from '../core/tests/run';
 import type { SegmentSpec } from '../core/tests/segments';
 
 type Job =
   | { kind: 'corner'; problem: CornerProblem }
   | { kind: 'vehicle'; problem: VehicleProblem }
-  | { kind: 'test'; problem: VehicleProblem; segments: SegmentSpec[]; opts: TestRunOptions; stream?: boolean }
+  /**
+   * A test; round 22, `line`: only the run on the line picked (posting when it runs late, and answering whether O5's
+   * check is due) or only the run on the least curvature — the page drives the two at once (runTestJob).
+   */
+  | { kind: 'test'; problem: VehicleProblem; segments: SegmentSpec[]; opts: TestRunOptions; stream?: boolean; line?: 'chosen' | 'smoothest' }
   | { kind: 'sensitivity'; problem: VehicleProblem; samples: number }
   | { kind: 'tirefit'; samples: TireSample[]; name: string; unloadedRadius?: number }
   | { kind: 'rates'; problem: VehicleProblem; tests: RateTest[]; vars: RateVar[]; budget: number; mode: 'pass' | 'improve'; batch?: number }
@@ -107,7 +111,13 @@ self.onmessage = (e: MessageEvent<Job | { kind: 'pool-init'; ctx: PoolContext } 
     }
     if (j.kind === 'test') {
       const geometries = Object.fromEntries(Object.entries(j.problem.designs).map(([r, d]) => [r, d!.geometry]));
-      self.postMessage({ type: 'done', result: runTest(j.problem, geometries, j.segments, j.stream ? { ...j.opts, onFrame: streamFrames() } : j.opts) });
+      const opts = j.stream ? { ...j.opts, onFrame: streamFrames() } : j.opts;
+      if (j.line === 'chosen') {
+        self.postMessage({ type: 'done', result: runChosenLine(j.problem, geometries, j.segments, { ...opts, onLine: (variant) => { self.postMessage({ type: 'line', variant }); }, onLate: () => { self.postMessage({ type: 'late' }); } }) });
+        return;
+      }
+      if (j.line === 'smoothest') { self.postMessage({ type: 'done', result: runSmoothestLine(j.problem, geometries, j.segments, opts) }); return; }
+      self.postMessage({ type: 'done', result: runTest(j.problem, geometries, j.segments, opts) });
       return;
     }
     const progress = (info: unknown) => { self.postMessage({ type: 'progress', info }); };

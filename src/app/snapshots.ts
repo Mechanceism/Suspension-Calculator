@@ -254,6 +254,13 @@ export function comparedCars(st: ListState = useSnapshots.getState()): ComparedC
 export const refOf = <T extends ComparedCar>(cars: T[]): T | undefined => cars.find((c) => c.ref) ?? cars[0];
 /** The cars with the reference first (the one driven and drawn solid; the others alongside). */
 export const refFirst = <T extends ComparedCar>(cars: T[]): T[] => { const r = refOf(cars); return r ? [r, ...cars.filter((c) => c !== r)] : cars; };
+/**
+ * Round 22, W3: the current design alone, as Results → Corners and Vehicles show it with nothing ticked (one object,
+ * so what compares cars by identity sees the same car each time).
+ */
+export const CURRENT_ALONE: ComparedCar = { id: CURRENT, label: 'Current', color: CURRENT_COLOR, snap: null, num: 1, badge: carBadge(1), tag: `${carBadge(1)} Current`, ref: true, hidden: false };
+/** The cars a Results view shows: those compared, or (Corners, Vehicles) the current design alone when none is ticked. */
+export const shownCars = (cars: ComparedCar[], mode: string): ComparedCar[] => (cars.length || (mode !== 'corners' && mode !== 'vehicles') ? cars : [CURRENT_ALONE]);
 /** The cars compared, following the ticks (a stable list while they don't change). */
 export function useComparedCars(): ComparedCar[] {
   const list = useSnapshots((st) => st.list), shown = useSnapshots((st) => st.shown), currentOn = useSnapshots((st) => st.currentOn);

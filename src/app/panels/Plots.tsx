@@ -1,4 +1,4 @@
-import { Fragment } from 'react';
+import { Fragment, type ReactNode } from 'react';
 import { deg } from '../../core/suspension/characteristics';
 import { useDisplay, toDisplay, digitsFor } from '../units';
 import type { Model, Sample, SteerSample } from '../useModel';
@@ -16,10 +16,16 @@ function niceRange(lo: number, hi: number): [number, number] {
   return [lo - pad, hi + pad];
 }
 
-function Chart({ title, unit: baseUnit, data: raw, current: rawCurrent, digits: baseDigits = 2, xUnit: baseX = 'mm', others: rawOthers = [] }: {
-  title: string; unit: string; data: { x: number; y: number }[]; current: { x: number; y: number } | null; digits?: number; xUnit?: string;
+type XY = { x: number; y: number };
+/** Round 22, W3: one line of a chart: its color and dashes (a car), its own point now (a dot) — All four's corners. */
+export interface ChartLine { color: string; dash?: string; width?: number; data: XY[]; current?: XY | null }
+
+function Chart({ title, unit: baseUnit, data: raw, current: rawCurrent, digits: baseDigits = 2, xUnit: baseX = 'mm', others: rawOthers = [], lines: rawLines }: {
+  title: string; unit: string; data: XY[]; current: XY | null; digits?: number; xUnit?: string;
   /** Compare: the other designs' curves, drawn dashed over this one, each in its car's color (all in the same scale). */
-  others?: { color: string; data: { x: number; y: number }[] }[];
+  others?: { color: string; data: XY[] }[];
+  /** Round 22, W3 (All four): these lines instead of `data` and `others`, each with its dot; no value in the caption. */
+  lines?: ChartLine[];
 }) {
   // Display units (Units menu): convert both axes.
   const disp = useDisplay();
@@ -28,11 +34,13 @@ function Chart({ title, unit: baseUnit, data: raw, current: rawCurrent, digits: 
   const unit = cy.unit;
   const xUnit = cx.unit;
   const digits = digitsFor(baseDigits, cy);
-  const data = raw.map((d) => ({ x: toDisplay(d.x, cx), y: toDisplay(d.y, cy) }));
-  const current = rawCurrent ? { x: toDisplay(rawCurrent.x, cx), y: toDisplay(rawCurrent.y, cy) } : null;
+  const conv = (d: XY) => ({ x: toDisplay(d.x, cx), y: toDisplay(d.y, cy) });
+  const data = (rawLines ? [] : raw).map(conv);
+  const current = !rawLines && rawCurrent ? conv(rawCurrent) : null;
   const pts = data.filter((d) => Number.isFinite(d.y));
-  const others = rawOthers.map((o) => ({ color: o.color, pts: o.data.map((d) => ({ x: toDisplay(d.x, cx), y: toDisplay(d.y, cy) })).filter((d) => Number.isFinite(d.y)) }));
-  const opts = others.flatMap((o) => o.pts);
+  const others = rawOthers.map((o) => ({ color: o.color, pts: o.data.map(conv).filter((d) => Number.isFinite(d.y)) }));
+  const lines = (rawLines ?? []).map((l) => ({ color: l.color, dash: l.dash, width: l.width, pts: l.data.map(conv).filter((d) => Number.isFinite(d.y)), dot: l.current && Number.isFinite(l.current.y) ? conv(l.current) : null }));
+  const opts = [...others.flatMap((o) => o.pts), ...lines.flatMap((l) => l.pts)];
   if (pts.length < 2 && opts.length < 2) return null;
   const xs = [...pts, ...opts].map((d) => d.x);
   const ys = [...pts, ...opts].map((d) => d.y);
@@ -59,6 +67,9 @@ function Chart({ title, unit: baseUnit, data: raw, current: rawCurrent, digits: 
         <text className="tick" x={W - PAD.r} y={H - 6} textAnchor="end">{x1.toFixed(digitsFor(0, cx))} {xUnit}</text>
         {pts.length > 1 && <path className="series" d={path} />}
         {others.map((o, i) => o.pts.length > 1 && <path key={i} className="series other" style={{ stroke: o.color }} d={line(o.pts)} />)}
+        {lines[0]?.dot && <line className="cursor" x1={sx(lines[0].dot.x)} x2={sx(lines[0].dot.x)} y1={PAD.t} y2={H - PAD.b} />}
+        {lines.map((l, i) => l.pts.length > 1 && <path key={`l${i}`} className="series corner-line" style={{ stroke: l.color, ...(l.dash ? { strokeDasharray: l.dash } : {}), ...(l.width ? { strokeWidth: l.width } : {}) }} d={line(l.pts)} />)}
+        {lines.map((l, i) => l.dot && <circle key={`d${i}`} className="dot corner-dot" style={{ fill: l.color }} cx={sx(l.dot.x)} cy={sy(l.dot.y)} r={3} />)}
         {current && Number.isFinite(current.y) && (
           <>
             <line className="cursor" x1={sx(current.x)} x2={sx(current.x)} y1={PAD.t} y2={H - PAD.b} />
@@ -72,20 +83,33 @@ function Chart({ title, unit: baseUnit, data: raw, current: rawCurrent, digits: 
 
 type Getter = (s: Sample) => number;
 
+/** A model's sample nearest zero travel (its design position). */
+const staticSample = (m: Model) => m.sweep.reduce<Sample | null>((b, q) => (!b || Math.abs(q.travel) < Math.abs(b.travel) ? q : b), null);
+/** Round 22, W3 (All four): a line of every chart — one corner of one car, in the corner's color, dashed by its car. */
+export interface PlotLine { model: Model; color: string; dash?: string; width?: number }
+
 /**
  * `others` (Compare): the other cars' corners, their curves drawn dashed over this one's, each in its car's color;
- * `label`: this one's name (the first of the cars compared).
+ * `label`: this one's name (the first of the cars compared). `lines` (round 22, W3: All four): every chart draws these
+ * instead (each corner of each car, a dot at each one's point now), `legend` saying which is which.
  */
-export function Plots({ model, others = [], label = 'current' }: { model: Model; others?: { model: Model; color: string; label: string }[]; label?: string }) {
+export function Plots({ model, others = [], label = 'current', lines, legend }: {
+  model: Model; others?: { model: Model; color: string; label: string }[]; label?: string; lines?: PlotLine[]; legend?: ReactNode;
+}) {
   // The current travel from the model given (during a play, its snapshot), not the store: the plots needn't redraw every step.
   const cur = model.current;
   const travel = cur?.travel ?? 0;
-  const base = model.sweep.reduce<Sample | null>((b, q) => (!b || Math.abs(q.travel) < Math.abs(b.travel) ? q : b), null);
-  const baseTrack = base?.chars.halfTrack ?? 0;
+  const baseTrack = staticSample(model)?.chars.halfTrack ?? 0;
   // Half-track change is from each design's own static half track.
-  const otherOf = (get: Getter, title: string) => others.map(({ model: other, color }) => {
-    const otherBase = other.sweep.reduce<Sample | null>((b, q) => (!b || Math.abs(q.travel) < Math.abs(b.travel) ? q : b), null);
-    return { color, data: other.sweep.map((q) => ({ x: q.travel, y: title === 'Half track change' ? q.chars.halfTrack - (otherBase?.chars.halfTrack ?? 0) : get(q) })) };
+  const travelData = (m: Model, get: Getter, title: string) => {
+    const track = staticSample(m)?.chars.halfTrack ?? 0;
+    return m.sweep.map((q) => ({ x: q.travel, y: title === 'Half track change' ? q.chars.halfTrack - track : get(q) }));
+  };
+  const otherOf = (get: Getter, title: string) => others.map(({ model: other, color }) => ({ color, data: travelData(other, get, title) }));
+  const travelLines = (get: Getter, title: string): ChartLine[] | undefined => lines?.map((l) => {
+    const c = l.model.current, track = staticSample(l.model)?.chars.halfTrack ?? 0;
+    const now = c ? (title === 'Half track change' ? c.chars.halfTrack - track : get(c)) : NaN;
+    return { color: l.color, ...(l.dash ? { dash: l.dash } : {}), ...(l.width ? { width: l.width } : {}), data: travelData(l.model, get, title), current: c ? { x: c.travel, y: now } : null };
   });
   const series: { title: string; unit: string; get: Getter; digits?: number }[] = [
     { title: 'Camber', unit: '°', get: (s) => deg(s.chars.camber), digits: 3 },
@@ -119,11 +143,18 @@ export function Plots({ model, others = [], label = 'current' }: { model: Model;
     { title: 'Steering jacking (body rise)', unit: 'mm', get: (s) => s.jacking, digits: 2 },
     { title: 'Self-centering wheel torque (vertical load)', unit: 'N·m', get: (s) => s.centeringTorque, digits: 2 },
   ];
-  const nearestSteer = (x: number) => model.steerSweep.reduce<SteerSample | null>((b, q) => (!b || Math.abs(q.steeringWheelAngle - x) < Math.abs(b.steeringWheelAngle - x) ? q : b), null);
-  const ns = nearestSteer(sw);
+  const nearestSteer = (m: Model, x: number) => m.steerSweep.reduce<SteerSample | null>((b, q) => (!b || Math.abs(q.steeringWheelAngle - x) < Math.abs(b.steeringWheelAngle - x) ? q : b), null);
+  const ns = nearestSteer(model, sw);
+  // All four: the corners that steer (a rear corner that doesn't has no steering sweep).
+  const steerLines = (s: (typeof steerSeries)[number]): ChartLine[] | undefined => lines?.filter((l) => l.model.steerSweep.length > 1).map((l) => {
+    const at = l.model.current?.steering?.steeringWheelAngle ?? 0, n = nearestSteer(l.model, at);
+    const now = s.title === 'Road-wheel angle' && l.model.current?.steering ? deg(l.model.current.steering.roadWheelAngle) : n ? s.get(n) : NaN;
+    return { color: l.color, ...(l.dash ? { dash: l.dash } : {}), ...(l.width ? { width: l.width } : {}), data: l.model.steerSweep.map((q) => ({ x: q.steeringWheelAngle, y: s.get(q) })), current: { x: at, y: now } };
+  });
+  const steers = lines ? lines.some((l) => l.model.steerSweep.length > 1) : model.steerSweep.length > 1;
   return (
     <section className="panel">
-      <h2>Curves{others.length > 0 && <span className="muted small-text"> — {label}{others.map((o) => <Fragment key={o.label}> · <span className="dash-key" style={{ color: o.color }}>- - -</span> {o.label}</Fragment>)}</span>}</h2>
+      <h2>Curves{lines ? legend : others.length > 0 && <span className="muted small-text"> — {label}{others.map((o) => <Fragment key={o.label}> · <span className="dash-key" style={{ color: o.color }}>- - -</span> {o.label}</Fragment>)}</span>}</h2>
       <Section title="Through travel">
         {series.map((s) => (
           <Chart
@@ -131,10 +162,11 @@ export function Plots({ model, others = [], label = 'current' }: { model: Model;
             data={model.sweep.map((q) => ({ x: q.travel, y: s.get(q) }))}
             current={cur ? { x: curTravel, y: s.get(cur) } : null}
             others={otherOf(s.get, s.title)}
+            {...(lines ? { lines: travelLines(s.get, s.title) } : {})}
           />
         ))}
       </Section>
-      {model.steerSweep.length > 1 && (
+      {steers && (
         <Section title="Through steering (at current travel)">
           {steerSeries.map((s) => (
             <Chart
@@ -142,6 +174,7 @@ export function Plots({ model, others = [], label = 'current' }: { model: Model;
               data={model.steerSweep.map((q) => ({ x: q.steeringWheelAngle, y: s.get(q) }))}
               others={others.map(({ model: other, color }) => ({ color, data: other.steerSweep.map((q) => ({ x: q.steeringWheelAngle, y: s.get(q) })) }))}
               current={ns ? { x: sw, y: s.now ?? s.get(ns) } : null}
+              {...(lines ? { lines: steerLines(s) } : {})}
             />
           ))}
         </Section>

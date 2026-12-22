@@ -29,7 +29,7 @@ import { plannedLine } from '../../core/tests/line';
 import { carWidthOf } from '../../core/tests/rideWorld';
 import { buildVehicleProblem } from '../optimizer';
 import { between, ease, lastCamera, onScreen, placeFor, recallView, rememberView, sweepStep, viewHeight, type ScreenRect } from './cameraMemory';
-import { VIEWS } from './Viewport';
+import { VIEWS, pinchScale } from './Viewport';
 import type { ViewName } from '../store';
 import { FadeRoot, fadeIn, isLeaving } from './viewFade';
 import { useCanvasSettings } from '../device';
@@ -702,6 +702,9 @@ function CourseCamera({ active, mode, follow, lockTo, focus, spread, followPose,
   });
   // Middle-drag up zooms out, as in the other views (round 15, Q21).
   useEffect(() => (controls.current ? dragUpZoomsOut(controls.current as unknown as DollyControls, gl.domElement) : undefined), [cam, gl]);
+  // The wheel and a touchpad pinch zoom by their size (round 22, W5), heard where the controls listen, before them.
+  const connected = useThree((st) => st.events.connected) as HTMLElement | null | undefined;
+  useEffect(() => (controls.current ? wheelZoomsBySize(controls.current as unknown as WheelControls, connected ?? gl.domElement) : undefined), [cam, gl, connected]);
   // (Panning: the controls' own following the car — the carry above keeps it in the car's frame; along the track, the drag above.)
   return <OrbitControls ref={controls as never} makeDefault enableDamping={false} enablePan={!alongTrack}
     maxDistance={size * 40} minDistance={size * 0.3} minZoom={vh / (size * 60)} maxZoom={vh / (size * 0.4)} />;
@@ -736,6 +739,38 @@ export function dragUpZoomsOut(c: DollyControls, el: EventTarget, win: EventTarg
   win.addEventListener('pointermove', move);
   win.addEventListener('pointerup', up);
   return () => { el.removeEventListener('pointerdown', down); win.removeEventListener('pointermove', move); win.removeEventListener('pointerup', up); };
+}
+
+/**
+ * Round 22, W5 (user: "now tests tab dynamic perspective moves way too sensitive"): how much one wheel event zooms
+ * in (> 1) or out (< 1). The orbit controls took a 5 % step for every event, however small: right for a mouse
+ * notch (one event of about 100 px), far too much for a touchpad, which sends a swipe as dozens of small events.
+ * The page can't tell the two apart, so each event counts by its size: 100 px (or more) the controls' one step,
+ * less a share of it. With Ctrl held it is a touchpad pinch, taken by the fingers' spread (`pinchScale`, as in the
+ * other views). (Lines, as some mice send: a notch of 3 lines is 100 px; pages: 800 px.)
+ */
+export function wheelZoomFactor(e: { deltaY: number; deltaMode: number; ctrlKey: boolean }, zoomSpeed = 1): number {
+  if (e.ctrlKey) return pinchScale(e.deltaY, e.deltaMode);
+  const px = e.deltaMode === 1 ? (e.deltaY * 100) / 3 : e.deltaMode === 2 ? e.deltaY * 800 : e.deltaY;
+  return Math.pow(0.95, Math.sign(px) * Math.min(Math.abs(px) / 100, 1) * zoomSpeed);
+}
+/** What `wheelZoomsBySize` uses of the orbit controls. */
+export interface WheelControls { enabled: boolean; enableZoom: boolean; zoomSpeed: number; dollyIn(scale?: number): void }
+/**
+ * The wheel on `el` (where the orbit controls listen) zooms by `wheelZoomFactor`; the controls' own wheel zoom
+ * never sees it (taken in the capture phase, before their listener). Returns the undo.
+ */
+export function wheelZoomsBySize(c: WheelControls, el: EventTarget): () => void {
+  const wheel = (ev: Event) => {
+    if (!c.enabled || !c.enableZoom) return;
+    const e = ev as WheelEvent;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    const k = wheelZoomFactor(e, c.zoomSpeed);
+    if (k !== 1) c.dollyIn(1 / k);
+  };
+  el.addEventListener('wheel', wheel, { capture: true, passive: false });
+  return () => el.removeEventListener('wheel', wheel, { capture: true });
 }
 
 export function CourseViewport({ model, test, ghosts = [], active = true, mainLabel = 'Current', tags, mainHidden = false }: {

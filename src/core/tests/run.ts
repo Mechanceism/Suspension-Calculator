@@ -167,6 +167,18 @@ export interface TestRunOptions {
    * (Not sent to the worker: the worker sets it to post the frames.)
    */
   onFrame?: (frame: PlaybackFrame, index: number) => void;
+  /**
+   * Round 22: called once, over time, when the line picked by planned time (not the least curvature) is running late —
+   * a frame's time past VARIANT_SLACK × the plan's time at the end of its segment — so O5's check is likely due: the page
+   * starts the drive on the least curvature alongside then (started at the pick, it slowed runs that didn't need it: two
+   * cores shared). Not sent to the worker.
+   */
+  onLate?: () => void;
+  /**
+   * Round 22: called once the line's variant is picked by planned time, before any driving (an index in LINE_VARIANTS;
+   * above 0, O5's check may come due) — with workers to spare the page starts the least curvature alongside then.
+   */
+  onLine?: (variant: number) => void;
 }
 
 /** A segment's place on the ladder (TestRunOptions.plan.start): from a run's segment results. */
@@ -218,6 +230,12 @@ export interface TestRun {
    * and the run ended there. A Fail; the segments after it weren't driven (their time is the plan's).
    */
   ended?: { segment: number; t: number; why: 'offCourse' | 'spun' | 'rolledOver' | 'stuck'; text: string };
+  /**
+   * Round 22 (O5's check, said): the line picked by planned time drove more than VARIANT_SLACK over its plan, so the
+   * test was driven again on the least curvature — the chosen line's planned and driven times (s), the other's driven
+   * time (absent: it didn't finish) and which was kept.
+   */
+  lineCheck?: { planned: number; driven: number; other?: number; kept: 'chosen' | 'smoothest' };
 }
 
 /** Segment physics plus the checks that decide its pass / fail. */
@@ -482,17 +500,39 @@ export const O11_STEPS = 5;
 export function runTest(
   p: VehicleProblem, geometries: Partial<Record<CornerId, DoubleWishboneGeometry>>, segments: TestSegmentSpec[], opts: TestRunOptions,
 ): TestRun {
+  const { run: r, check } = runChosenLine(p, geometries, segments, opts);
+  return check ? keepBetterLine(r, runSmoothestLine(p, geometries, segments, opts), check) : r;
+}
+
+/**
+ * Round 13, O5: a variant other than the least curvature, picked by its planned time, that drove well over its plan
+ * (the ladder had to slow it: the default car's Oval on the shorter line planned 0.2 s quicker, drove 2.2 s slower) —
+ * the least curvature driven too, the better kept (finished, then the severity, then the time). Round 22: in three
+ * parts, so the page can drive the two lines at once (runTest drives them one after the other): the run on the line
+ * picked, and whether the check is due (its planned and driven times); the run on the least curvature; the better.
+ */
+export function runChosenLine(
+  p: VehicleProblem, geometries: Partial<Record<CornerId, DoubleWishboneGeometry>>, segments: TestSegmentSpec[], opts: TestRunOptions,
+): { run: TestRun; check: { planned: number; driven: number } | null } {
   const r = runOnce(p, geometries, segments, opts);
-  // Round 13, O5: a variant other than the least curvature, picked by its planned time, that drove well over its plan
-  // (the ladder had to slow it: the default car's Oval on the shorter line planned 0.2 s quicker, drove 2.2 s slower) —
-  // the least curvature driven too, the better kept (finished, then the severity, then the time).
   const planned = variantPlanned.get(r);
-  if (planned === undefined || !(r.segments[0]?.lineVariant! > 0) || r.time === undefined || r.time <= planned * VARIANT_SLACK) return r;
+  const due = planned !== undefined && r.segments[0]?.lineVariant! > 0 && r.time !== undefined && r.time > planned * VARIANT_SLACK;
+  return { run: r, check: due ? { planned: planned!, driven: r.time! } : null };
+}
+/** O5's second run: the test on the least curvature (the same options, its start on variant 0). */
+export function runSmoothestLine(
+  p: VehicleProblem, geometries: Partial<Record<CornerId, DoubleWishboneGeometry>>, segments: TestSegmentSpec[], opts: TestRunOptions,
+): TestRun {
   const start = segments.map((_, i) => (i ? null : { shape: 'plan' as const, target: Math.min(1, Math.max(0.3, opts.plan?.gripTarget ?? 0.95)), lineVariant: 0 }));
-  const alt = runOnce(p, geometries, segments, { ...opts, plan: { ...opts.plan!, start } });
+  return runOnce(p, geometries, segments, { ...opts, plan: { ...opts.plan!, start } });
+}
+/** O5: the better of the two lines' runs, with the check said on it (`lineCheck`). */
+export function keepBetterLine(r: TestRun, alt: TestRun, check: { planned: number; driven: number }): TestRun {
   const rank = (x: TestRun) => [x.ended ? 1 : 0, x.severity === 'fail' ? 2 : x.severity === 'warn' ? 1 : 0, x.time ?? Infinity];
   const a = rank(alt), b = rank(r);
-  return a[0]! < b[0]! || (a[0] === b[0] && (a[1]! < b[1]! || (a[1] === b[1] && a[2]! < b[2]! - 1e-6))) ? alt : r;
+  const smooth = a[0]! < b[0]! || (a[0] === b[0] && (a[1]! < b[1]! || (a[1] === b[1] && a[2]! < b[2]! - 1e-6)));
+  const lineCheck: NonNullable<TestRun['lineCheck']> = { ...check, ...(!alt.ended && alt.time !== undefined ? { other: alt.time } : {}), kept: smooth ? 'smoothest' : 'chosen' };
+  return { ...(smooth ? alt : r), lineCheck };
 }
 /** O5: a run's planned time on the variant it picked, before its ladder (runTest drives the least curvature too past VARIANT_SLACK of it). */
 const variantPlanned = new WeakMap<TestRun, number>();
@@ -579,7 +619,17 @@ function runOnce(
     lineBase = { carWidth, ...(opts.laneCarWidth ? { laneCar: opts.laneCarWidth } : {}) };
     line = plannedLine(segments, lineBase);
   }
-  const rideOpts: RideOptions = { handling: !!opts.handling, driverSpeed: !!opts.handling && !!opts.driverSpeed, ...(opts.onFrame ? { onFrame: opts.onFrame } : {}), ...(opts.laneCarWidth ? { laneCarWidth: opts.laneCarWidth } : {}), ...(line ? { line } : {}), ...(opts.catchSlides === false ? { catchSlides: false } : {}), ...(opts.edgeRoom === false ? { edgeRoom: false } : {}), ...(opts.feet === false ? { feet: false } : {}) };
+  // Round 22: each segment's latest on time for the line picked (cumulative planned time × VARIANT_SLACK), set at the
+  // pick; a segment begun past the one before's says the run is late (opts.onLate), once — the check's own test, so
+  // far. (Autocross (complex): the default car 4 % behind by segment 4 of 21, the road car by 19.)
+  let lateEnds: number[] | null = null, lateSaid = false;
+  const onFrame = opts.onLate
+    ? (f: PlaybackFrame, i: number) => {
+      opts.onFrame?.(f, i);
+      if (lateEnds && !lateSaid && f.segment > 0 && f.t > lateEnds[f.segment - 1]!) { lateSaid = true; opts.onLate!(); }
+    }
+    : opts.onFrame;
+  const rideOpts: RideOptions = { handling: !!opts.handling, driverSpeed: !!opts.handling && !!opts.driverSpeed, ...(onFrame ? { onFrame } : {}), ...(opts.laneCarWidth ? { laneCarWidth: opts.laneCarWidth } : {}), ...(line ? { line } : {}), ...(opts.catchSlides === false ? { catchSlides: false } : {}), ...(opts.edgeRoom === false ? { edgeRoom: false } : {}), ...(opts.feet === false ? { feet: false } : {}) };
   const ride1 = (segs: TestSegmentSpec[], o: RideOptions): RideRun => rideWorld(p, asm, segs, o);
   let planRide: RideRun | null = null;
   /**
@@ -714,6 +764,8 @@ function runOnce(
           for (let k = 0; k < LINE_VARIANTS.length; k++) { variant = k; const tm = planned().time; if (tm < best - 1e-6) { best = tm; pick = k; } }
           variant = pick;
           firstPlanned = best;
+          if (opts.onLate && pick > 0) { let acc = 0; lateEnds = planned().plans.map((pl) => (acc += pl ? planDuration(pl) : 0) * VARIANT_SLACK); }
+          opts.onLine?.(pick);
         }
       }
       const build = () => { const pl = planned(); return base.map((sg, i) => ({ ...sg, plan: pl.plans[i]! })); };

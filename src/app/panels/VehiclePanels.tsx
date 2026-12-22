@@ -22,6 +22,8 @@ import type { GripSummary, SlipState } from '../../core/vehicle/vehicle';
 import { LocksPanel } from './LocksPanel';
 import { VehicleFreeValues } from './OptimizePanel';
 import { CORNER_IDS, type CornerId } from '../../core/vehicle/vehicle';
+import { CornerButtons, cornerFlags } from './CornerButtons';
+import { useCompareView } from '../compareView';
 import { deg } from '../../core/suspension/characteristics';
 import { isOneAxle, SUSPENSION_LABELS } from '../../core/suspension/doubleWishbone';
 import { angleInput, ratioSpecOf,
@@ -50,7 +52,7 @@ export function CornerSetup({ compact = false }: { compact?: boolean }) {
   const active = useApp((s) => s.activeCorner);
   const links = useApp((s) => s.links);
   const settings = useApp((s) => s.settings);
-  const setActiveCorner = useApp((s) => s.setActiveCorner);
+  const allCorners = useCompareView((s) => s.allCorners);
   const setLink = useApp((s) => s.setLink);
   const setCornerSetting = useApp((s) => s.setCornerSetting);
   // A solid axle or twist beam is one part under both wheels: its left / right link can't be undone.
@@ -63,14 +65,8 @@ export function CornerSetup({ compact = false }: { compact?: boolean }) {
   const sharedWith = CORNER_IDS.filter((id) => id !== active && rootOf(id, links) === root);
   return (
     <div className="corner-setup">
-      <div className="corner-picker" role="tablist" aria-label="Corner being edited">
-        {CORNER_IDS.map((id) => (
-          <button key={id} role="tab" aria-selected={id === active} className={id === active ? 'on' : ''} onClick={() => setActiveCorner(id)} title={CORNER_NAMES[id]}>
-            {id}
-            <span className="corner-flags">{settings[id].steered ? 'S' : ''}{settings[id].powered ? 'P' : ''}{settings[id].brake === 'inboard' ? 'i' : settings[id].brake === 'driveline' ? 'd' : settings[id].brake === 'none' ? '–' : ''}</span>
-          </button>
-        ))}
-      </div>
+      <CornerButtons active={active} all={allCorners} label="Corner being edited" titleOf={(id) => CORNER_NAMES[id]}
+        flagsOf={(id) => cornerFlags(settings[id])} />
       <p className="hint">
         Editing <b>{CORNER_NAMES[active]}</b>
         {sharedWith.length > 0 && <> — dimensions shared with {sharedWith.join(', ')} (linked)</>}

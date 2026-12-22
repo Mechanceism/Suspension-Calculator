@@ -83,6 +83,23 @@ select, input[type='number'] {
 /* Viewport */
 .viewport { position: relative; flex: 1; min-height: 0; }
 .viewport canvas { display: block; }
+/* Round 22, W3: All four's grid — a quarter a corner (FL FR above, RL RR below), each labelled in its color. */
+/* (Not .corner-grid: that is the Vehicle tab's static corner weights table.) */
+.quarter-grid { position: absolute; inset: 0; display: grid; grid-template: 1fr 1fr / 1fr 1fr; pointer-events: none; }
+.quarter-cell { position: relative; border: 0 solid var(--border); }
+.quarter-cell:nth-child(odd) { border-right-width: 1px; }
+.quarter-cell:nth-child(-n + 2) { border-bottom-width: 1px; }
+.corner-tag {
+  position: absolute; left: 8px; bottom: 8px; pointer-events: auto; cursor: pointer; font-weight: 600;
+  background: rgba(37, 41, 50, 0.9); border: 1px solid; border-radius: 4px; padding: 2px 8px; opacity: 0.75;
+}
+.corner-tag { color: var(--text); }
+.corner-tag.on { opacity: 1; border-width: 2px; }
+.chart .corner-line { stroke-width: 1.8; }
+.chart .corner-dot { stroke: var(--panel); stroke-width: 1.5; }
+.corner-key { display: inline-block; width: 10px; height: 3px; border-radius: 2px; margin: 0 3px 2px 4px; vertical-align: middle; }
+.dash-sample { vertical-align: middle; margin: 0 2px; }
+.dash-sample line { stroke: var(--text); stroke-width: 2; }
 .view-buttons {
   position: absolute; top: 10px; right: 10px; display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end;
 }
@@ -367,6 +384,10 @@ input[type='range']:disabled { opacity: 0.4; }
   font-weight: 600; display: flex; flex-direction: column; align-items: center; line-height: 1.1;
 }
 .corner-picker button.on { border-color: var(--accent); color: var(--accent); }
+/* Round 22, W3: the four corners and All (a little apart from them). */
+.corner-picker.with-all { grid-template-columns: repeat(4, 1fr) 1.25fr; }
+.corner-picker .all-btn { margin-left: 4px; }
+.compare-side .corner-picker { margin-top: 8px; }
 .corner-flags { font-size: 9.5px; color: var(--muted); font-weight: 500; min-height: 10px; }
 .setting-row { display: flex; gap: 16px; margin: 4px 0; }
 .link-rows .check-row { margin: 3px 0; }

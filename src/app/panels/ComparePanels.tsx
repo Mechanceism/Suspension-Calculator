@@ -11,7 +11,7 @@
  */
 import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { create, type StoreApi, type UseBoundStore } from 'zustand';
-import { useApp, pickDesign } from '../store';
+import { useApp, pickDesign, type CornerSettings } from '../store';
 import { useShallow } from 'zustand/react/shallow';
 import { DesignOverride, withActiveCorner, type DesignOverrideValue } from '../designOverride';
 import { useModel, type Model } from '../useModel';
@@ -19,17 +19,18 @@ import { useVehicle, type VehicleModel } from '../useVehicle';
 import { cornerResultRows, vehicleResultRows, type ResultRow } from '../resultRows';
 import {
   useSnapshots, takeSnapshot, importSnapshots, removeSnapshot, listCurrent, usePendingAdopt, setShown, compareWithBase, compareWithProfile, snapshotOrigin, comparedCars, useComparedCars, carsKey, renameSnapshot,
-  CURRENT, CURRENT_COLOR, DEFAULT_CAR_ID, moveCar, moveCarTo, makeReference, setVisible, refOf, refFirst, useListedCars, type ComparedCar,
+  CURRENT, CURRENT_COLOR, DEFAULT_CAR_ID, moveCar, moveCarTo, makeReference, setVisible, refOf, refFirst, useListedCars, shownCars, CURRENT_ALONE, type ComparedCar,
 } from '../snapshots';
 import { CAR_PROFILES } from '../carProfiles';
-import { useCompareView, type CompareMode } from '../compareView';
+import { useCompareView, CORNER_COLORS, carDash, type CompareMode } from '../compareView';
 import { CORNER_IDS, type CornerId } from '../../core/vehicle/vehicle';
 import { useCompare, runCompare, keptRun, designDifferences, compareTests, testSets, type CompareTest } from '../compare';
 import { useRun, currentResult } from './TestsPanels';
 import { Section, fmt } from './FieldRows';
 import { CharacterPanel } from './CharacterPanel';
 import { Swatch, CarBadge, CarName } from './CarName';
-import { Plots } from './Plots';
+import { Plots, type PlotLine } from './Plots';
+import { CornerButtons, cornerFlags } from './CornerButtons';
 import { useDisplay } from '../units';
 import type { TestRun, PlaybackFrame } from '../../core/tests/run';
 import { usePlayback, framePatch, frameAt, GHOST_COLOR, type PlaybackState } from './Playback';
@@ -237,6 +238,7 @@ export function CompareSidebar() {
           <button className={`chip${mode === 'tests' ? ' on' : ''}`} onClick={() => setCompareMode('tests')} title="Every car on all their tests: the scores side by side, and the whole car's results">Tests</button>
           <button className={`chip${mode === 'character' ? ' on' : ''}`} onClick={() => setCompareMode('character')} title="The setup's character: each axle's characteristics against the ranges typical for each kind of driving (the current design, and the first other car ticked)">Character</button>
         </div>
+        {mode === 'corners' && <CornerPicker />}
         {mode === 'tests' && (
           <>
             {!cmp.running
@@ -245,7 +247,7 @@ export function CompareSidebar() {
             {cmp.error && <p className="hint warn-text">{cmp.error}</p>}
           </>
         )}
-        {!cars.length && <p className="hint">Nothing ticked: tick a car above to see its results.</p>}
+        {!cars.length && <p className="hint">{mode === 'corners' || mode === 'vehicles' ? 'Nothing ticked: the current design is shown on its own; tick cars above to compare them.' : 'Nothing ticked: tick a car above to see its results.'}</p>}
         {cars.length === 1 && <p className="hint">{cars[0]!.snap ? `“${cars[0]!.tag}”` : 'The current design'} alone; tick others above to see them beside it.</p>}
       </Section>
     </div>
@@ -386,11 +388,13 @@ const usePlaying = () => {
 
 /** Right: the comparison (the cars' models worked out here; while playing, 5 times a second). */
 export function CompareResults({ corner, vehicle }: { corner: Model; vehicle: VehicleModel | null }) {
-  const cars = useComparedCars();
+  const mode = useCompareView((s) => s.mode);
+  // Round 22, W3: Corners and Vehicles show the current design alone when nothing is ticked.
+  const listed = useComparedCars();
+  const cars = useMemo(() => shownCars(listed, mode), [listed, mode]);
   const playing = usePlaying();
   const cornerT = useThrottled(corner, 200, playing), vehicleT = useThrottled(vehicle, 200, playing);
   const current = useMemo(() => ({ corner: cornerT, vehicle: vehicleT }), [cornerT, vehicleT]);
-  const mode = useCompareView((s) => s.mode);
   // F29 / N5: the setup's character of every car ticked, each in its color.
   if (mode === 'character') return <CharacterPanel cars={cars} />;
   if (!cars.length) return <section className="panel compare-panel"><h2>Results</h2><p className="muted small-text">Nothing ticked: add or tick a car (left) to see its results.</p></section>;
@@ -406,34 +410,83 @@ export const cornerRowsOf = (m: CarModels, corner: CornerId): ResultRow[] => {
   return cornerResultRows(m.corner, { bump: d.bumpDamping.value, rebound: d.reboundDamping.value });
 };
 
-/** Round 16, R2: which corner Results → Corners shows (the app's active corner, as the Corner page's), or all four. */
+/**
+ * Round 16, R2: which corner Results → Corners shows (the app's active corner, as the Corner page's), or all four.
+ * Round 22, W3: beside the Corners button (left), in the Corner tab's buttons.
+ */
 function CornerPicker() {
   const active = useApp((s) => s.activeCorner);
   const all = useCompareView((s) => s.allCorners);
-  return <CornerPickerView active={active} all={all} />;
+  // The flags (steers, powered, brakes) of the car drawn solid: the reference, or the current design alone.
+  const listed = useComparedCars();
+  const ref = refOf(shownCars(listed, 'corners'));
+  const own = useApp((s) => s.settings);
+  const settings = ref?.snap ? ref.snap.design.settings : own;
+  return <CornerPickerView active={active} all={all} settings={settings} />;
 }
-export function CornerPickerView({ active, all }: { active: CornerId; all: boolean }) {
+export function CornerPickerView({ active, all, settings }: { active: CornerId; all: boolean; settings?: Record<CornerId, CornerSettings> }) {
   return (
-    <div className="jm-row corner-pick" role="group" aria-label="Corner">
-      {CORNER_IDS.map((id) => (
-        <button key={id} className={`chip${id === active ? ' on' : ''}`} onClick={() => useApp.getState().setActiveCorner(id)}
-          title={`The ${id} corner: the view, the sliders, the curves and the table (the Corner page's corner too)`}>{id}</button>
-      ))}
-      <label className="chip-check" title="The four corners' tables, one under another (each a column per car); the view and the curves stay on the corner picked">
-        <input type="checkbox" checked={all} onChange={(e) => useCompareView.setState({ allCorners: e.target.checked })} /> All four
-      </label>
-    </div>
+    <CornerButtons active={active} all={all} label="Corner shown" titleOf={(id) => `The ${id} corner: the view, the sliders, the curves and the table (the Corner page's corner too)`}
+      {...(settings ? { flagsOf: (id: CornerId) => cornerFlags(settings[id]) } : {})} />
   );
 }
 
-/** Round 16, R2: another corner's table (every car worked out at that corner). */
-function OtherCornerTable({ corner, cars }: { corner: CornerId; cars: ComparedCar[] }) {
+/**
+ * Round 16, R2 / round 22, W3: every car at each corner — the active corner's models as already worked out, the
+ * other three's worked out here (each car under its design at that corner) — handed to `children` by corner.
+ */
+function EachCorner({ cars, active, models, children }: { cars: ComparedCar[]; active: CornerId; models: CarModels[]; children: (by: Record<CornerId, CarModels[]>) => ReactNode }) {
   const none = useMemo(() => ({ corner: null, vehicle: null }), []);
+  const rest = CORNER_IDS.filter((id) => id !== active);
+  const step = (i: number, got: Partial<Record<CornerId, CarModels[]>>): ReactNode => (i >= rest.length
+    ? children({ ...got, [active]: models } as Record<CornerId, CarModels[]>)
+    : <EachCar cars={cars} on withCorner="only" corner={rest[i]!} slow current={none}>{(ms) => step(i + 1, { ...got, [rest[i]!]: ms })}</EachCar>);
+  return <>{step(0, {})}</>;
+}
+
+const CORNER_WIDTHS = [5, 3.6, 2.3, 1.2];
+/** Round 22, W3: All four — the four corners' tables, then the curves with a line for each corner (of each car). */
+function AllCorners({ by, cars }: { by: Record<CornerId, CarModels[]>; cars: ComparedCar[] }) {
   return (
-    <EachCar cars={cars} on withCorner="only" corner={corner} slow current={none}>
-      {(ms) => <MultiTable title={`Corner results (${corner})`} rows={multiRows('corner', ms.map((m) => cornerRowsOf(m, corner)))} cars={cars} />}
-    </EachCar>
+    <>
+      {CORNER_IDS.map((id) => <MultiTable key={id} title={`Corner results (${id})`} rows={multiRows('corner', by[id].map((m) => cornerRowsOf(m, id)))} cars={cars} />)}
+      <AllCornerPlots by={by} cars={cars} />
+    </>
   );
+}
+
+/** Round 22, W3: the Corner tab's curves — the active corner's, or with All a line for each corner of the current design. */
+export function CornerCurves({ model }: { model: Model }) {
+  const all = useCompareView((s) => s.allCorners);
+  const active = useApp((s) => s.activeCorner);
+  return <CornerCurvesView model={model} all={all} active={active} />;
+}
+export function CornerCurvesView({ model, all, active }: { model: Model; all: boolean; active: CornerId }) {
+  const cars = useMemo(() => [CURRENT_ALONE], []);
+  const models = useMemo(() => [{ car: CURRENT_ALONE, corner: model, vehicle: null }], [model]);
+  if (!all) return <Plots model={model} />;
+  return <EachCorner cars={cars} active={active} models={models}>{(by) => <AllCornerPlots by={by} cars={cars} />}</EachCorner>;
+}
+
+/** All four's curves: a line for each corner (its color) of each car (its dashes), FL widest. */
+function AllCornerPlots({ by, cars }: { by: Record<CornerId, CarModels[]>; cars: ComparedCar[] }) {
+  const order = refFirst(cars);
+  // Each corner a little narrower than the one before (FL widest), so corners with the same curve — a symmetric car's
+  // left and right — show as stripes of their colors, not the last one drawn alone.
+  const lines: PlotLine[] = CORNER_IDS.flatMap((id, c) => order.flatMap((car, k) => {
+    const m = by[id].find((x) => x.car === car)?.corner;
+    return m && !car.hidden ? [{ model: m, color: CORNER_COLORS[id], width: CORNER_WIDTHS[c]!, ...(carDash(k) ? { dash: carDash(k) } : {}) }] : [];
+  }));
+  const main = by[CORNER_IDS[0]].find((x) => x.car === order[0])?.corner ?? lines[0]?.model;
+  const legend = (
+    <span className="muted small-text corner-legend">
+      {' — '}{CORNER_IDS.map((id) => <Fragment key={id}><span className="corner-key" style={{ background: CORNER_COLORS[id] }} />{id} </Fragment>)}
+      {order.length > 1 && order.map((car, k) => (
+        <Fragment key={car.id}> · <svg className="dash-sample" width="22" height="6" aria-hidden><line x1="0" x2="22" y1="3" y2="3" strokeDasharray={carDash(k) || undefined} /></svg> {car.tag}</Fragment>
+      ))}
+    </span>
+  );
+  return main ? <Plots model={main} lines={lines} legend={legend} /> : null;
 }
 
 /** One result row of every car (a value each, by the cars' order). */
@@ -482,11 +535,12 @@ const CompareBody = memo(function CompareBody({ models }: { models: CarModels[] 
       </p>
       {mode === 'corners' ? (
         <>
-          <CornerPicker />
           {allCorners
-            ? CORNER_IDS.map((id) => (id === activeCorner ? <MultiTable key={id} title={`Corner results (${id})`} rows={cornerRows} cars={cars} /> : <OtherCornerTable key={id} corner={id} cars={cars} />))
-            : <MultiTable title={`Corner results (${activeCorner})`} rows={cornerRows} cars={cars} />}
-          {main.corner && <Plots model={main.corner} label={main.car.tag} others={models.filter((m) => m !== main).flatMap((m) => (m.corner ? [{ model: m.corner, color: m.car.color, label: m.car.tag }] : []))} />}
+            ? <EachCorner cars={cars} active={activeCorner} models={models}>{(by) => <AllCorners by={by} cars={cars} />}</EachCorner>
+            : <>
+                <MultiTable title={`Corner results (${activeCorner})`} rows={cornerRows} cars={cars} />
+                {main.corner && <Plots model={main.corner} label={main.car.tag} others={models.filter((m) => m !== main).flatMap((m) => (m.corner ? [{ model: m.corner, color: m.car.color, label: m.car.tag }] : []))} />}
+              </>}
         </>
       ) : mode === 'vehicles' ? (
         <>

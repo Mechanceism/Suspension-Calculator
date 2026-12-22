@@ -20,7 +20,7 @@ import { useApp, BRAKE_MORE_META, mergedCorners, layoutOf, rootOf, type Field, t
 import { useShallow } from 'zustand/react/shallow';
 import { goalOf, withGoal, newRow, metaOf, isScoped, rowCorners, scopeText } from '../goalList';
 import { SEGMENT_PRESETS, TEST_PRESETS, newSegment, newTestId, planOption, plannedSpeeds, usesLine, driverSpeedOf, segmentSpec, SLOW_BACK_DEFAULT, SLOW_BACK_MAX, transitionGrades, isOff, OFF, styleOf, styleAsked, courseOf, STYLE_LABEL, ROUNDINGS, ROUNDING_LABEL, DEFAULT_ROUNDING, BROKEN_KINDS, BROKEN_LABEL, type Rounding, type TestDesign, type TestSegment } from '../tests';
-import { buildVehicleProblem, runTestJob, isCancelled, freeVehicleRanges } from '../optimizer';
+import { buildVehicleProblem, runTestJob, isCancelled, freeVehicleRanges, lineSlowText, type LineAsk } from '../optimizer';
 import { POOL_SIZE, runLimited } from '../workerPool';
 import { recallRun, rememberRun, runKey } from '../runMemo';
 import { useTireChoice, TIRE_CATALOG, rankTires, applyTire, currentTire, type TireAxleChoice } from '../tireChoice';
@@ -79,8 +79,10 @@ interface RunStore {
   batch: { index: number; total: number } | null;
   /** Tests running now (several at once, one per worker). */
   runningIds: string[];
+  /** Round 22: what a single run is doing besides driving (O5's second line), for its Running line; null: nothing. */
+  stage: string | null;
 }
-export const useRun = create<RunStore>(() => ({ running: false, testId: null, results: {}, error: null, cancel: null, batch: null, runningIds: [] }));
+export const useRun = create<RunStore>(() => ({ running: false, testId: null, results: {}, error: null, cancel: null, batch: null, runningIds: [], stage: null }));
 
 /** What a result depends on: when any of these change, the result is stale. */
 type DesignRef = { geom: unknown; corners: unknown; settings: unknown; steer: unknown; vehicle: unknown };
@@ -158,12 +160,12 @@ const runOptionsOf = (test: TestDesign, frames: boolean, optimizing = false) =>
  * A test run in a worker; with `memo` (the optimize loop's runs, round 14 P2) a run with the same inputs as one done
  * since the loop started is given back at once, without driving it again.
  */
-function testJob(problem: Parameters<typeof runTestJob>[0], segments: Parameters<typeof runTestJob>[1], opts: Parameters<typeof runTestJob>[2], onFrames: Parameters<typeof runTestJob>[3], memo: boolean): ReturnType<typeof runTestJob> & { hit?: true } {
-  if (!memo) return runTestJob(problem, segments, opts, onFrames);
+function testJob(problem: Parameters<typeof runTestJob>[0], segments: Parameters<typeof runTestJob>[1], opts: Parameters<typeof runTestJob>[2], onFrames: Parameters<typeof runTestJob>[3], memo: boolean, lines?: LineAsk): ReturnType<typeof runTestJob> & { hit?: true } {
+  if (!memo) return runTestJob(problem, segments, opts, onFrames, lines);
   const key = runKey(problem, segments, opts);
   const hit = recallRun(key);
   if (hit) return { done: Promise.resolve(hit), cancel: () => {}, hit: true };
-  const job = runTestJob(problem, segments, opts, onFrames);
+  const job = runTestJob(problem, segments, opts, onFrames, lines);
   return { done: job.done.then((r) => { rememberRun(key, r); return r; }), cancel: job.cancel };
 }
 
@@ -244,18 +246,20 @@ export function startTestRun(test: TestDesign, { frames = false, state, onProgre
   const s = state ?? useApp.getState();
   const { problem } = buildVehicleProblem(s);
   const live = liveFor(test, frames, optimizing, state);
-  const job = testJob(problem, test.segments.map((sg) => segmentSpec(sg, test)), runOptionsOf(test, frames || !!live, optimizing), frameStream(live, test, onProgress), optimizing);
+  // Round 22: O5's two lines at once when the Device menu's workers allow (runTestJob), said as it goes.
+  const lines: LineAsk = { onStage: (stage) => { if (useRun.getState().testId === test.id) useRun.setState({ stage }); } };
+  const job = testJob(problem, test.segments.map((sg) => segmentSpec(sg, test)), runOptionsOf(test, frames || !!live, optimizing), frameStream(live, test, onProgress), optimizing, lines);
   const from = designRef(s);
-  useRun.setState({ running: true, testId: test.id, runningIds: [test.id], error: null, cancel: job.cancel });
+  useRun.setState({ running: true, testId: test.id, runningIds: [test.id], error: null, cancel: job.cancel, stage: null });
   return timed(test.id, job)
     .then((result) => {
-      useRun.setState((r) => ({ running: false, cancel: null, runningIds: [], results: { ...r.results, [test.id]: { result, from, test, ranAt: new Date().toISOString() } } }));
+      useRun.setState((r) => ({ running: false, cancel: null, runningIds: [], stage: null, results: { ...r.results, [test.id]: { result, from, test, ranAt: new Date().toISOString() } } }));
       if (live) endLive(test, result.ride?.frames ?? result.frames);
       useApp.getState().set('testView', null);
       return result;
     })
     .catch((e: unknown) => {
-      useRun.setState({ running: false, runningIds: [], error: isCancelled(e) ? null : e instanceof Error ? e.message : String(e), cancel: null });
+      useRun.setState({ running: false, runningIds: [], stage: null, error: isCancelled(e) ? null : e instanceof Error ? e.message : String(e), cancel: null });
       if (live) endLive(test, null);
       return null;
     });
@@ -280,7 +284,8 @@ export async function runTestsTogether(tests: TestDesign[], { frames = false, st
   const ran = await runLimited(order, POOL_SIZE, async (test) => {
     // (Only the test the playback shows streams into it.)
     const live = liveFor(test, frames, optimizing, state);
-    const job = testJob(problem, test.segments.map((sg) => segmentSpec(sg, test)), runOptionsOf(test, frames || !!live, optimizing), frameStream(live, test, partOf(tests.indexOf(test))), optimizing);
+    // (Round 22: O5's second line alongside when workers are free — fewer tests than workers, or the round's last.)
+    const job = testJob(problem, test.segments.map((sg) => segmentSpec(sg, test)), runOptionsOf(test, frames || !!live, optimizing), frameStream(live, test, partOf(tests.indexOf(test))), optimizing, {});
     useRun.setState((r) => ({ runningIds: [...r.runningIds, test.id] }));
     // Stopping ends the wait too (a terminated worker never answers).
     let stop = () => {};
@@ -326,7 +331,7 @@ export async function runDesigns(states: AppState[], tests: TestDesign[], { onPr
   try {
     await runLimited(jobs, POOL_SIZE, async ({ d, t, test, state }) => {
       const live = d === 0 ? liveFor(test, false, true, state) : undefined;
-      const job = testJob(problems[d]!, test.segments.map((sg) => segmentSpec(sg, test)), runOptionsOf(test, !!live, true), frameStream(live, test), true);
+      const job = testJob(problems[d]!, test.segments.map((sg) => segmentSpec(sg, test)), runOptionsOf(test, !!live, true), frameStream(live, test), true, {});
       let stop = () => {};
       const cancelled = new Promise<null>((res) => { stop = () => { job.cancel(); res(null); }; });
       stops.add(stop);
@@ -857,7 +862,7 @@ export function TestsSidebar() {
                   title="Work out the results and the playback (▶ Play under the view replays this run)">▶ Run test</button>
               : <button className="wide-btn" onClick={stopRuns}>■ Stop</button>}
           </div>
-          {run.running && !run.batch && <p className="muted small-text run-line"><span className="spinner" /> Running {tests.find((t) => t.id === run.testId)?.name ?? 'the test'}…</p>}
+          {run.running && !run.batch && <p className="muted small-text run-line"><span className="spinner" /> Running {tests.find((t) => t.id === run.testId)?.name ?? 'the test'}{run.stage ? <>: {run.stage}</> : '…'}</p>}
           {run.error && <p className="hint warn-text">Test failed to run: <Local text={run.error} /></p>}
           <PassRules test={test} />
           <table className="opt-table">
@@ -1116,6 +1121,14 @@ export function TestResults() {
           Time <b>{fmt(r.time, 2)} s</b>{r.driven && r.plannedTime ? <span className="muted"> as driven (planned {fmt(r.plannedTime, 2)} s)</span> : null} · average <b>{disp.format((r.distance ?? 0) / r.time, 'm/s', 0)}</b> over {disp.format(r.distance ?? 0, 'm', 0)} · driver pushing to {fmt((test.gripTarget ?? 0.95) * 100, 0)} % of the grip
         </p>
       )}
+      {r.lineCheck && (() => {
+        const c = r.lineCheck;
+        return (
+          <p className="small-text muted" title="Round 22: the driver picks the racing line by planned time; a line that drives more than 4 % slower than its plan gets the test driven again on the smoothest line (the least curvature), and the better drive is kept — finished first, then the fewest failures, then the time.">
+            Line: {lineSlowText(c)} ({fmt(c.planned, 2)} s planned, {fmt(c.driven, 2)} s driven), so it was also driven on the smoothest line{c.other !== undefined ? <> ({fmt(c.other, 2)} s)</> : <> (that drive didn&rsquo;t finish)</>}; kept: <b>{c.kept === 'smoothest' ? 'the smoothest line' : 'the chosen line'}</b>.
+          </p>
+        );
+      })()}
       {r.ride?.metrics?.rollMargin && (() => {
         const m = r.ride!.metrics!.rollMargin!;
         return (

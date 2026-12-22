@@ -1,6 +1,7 @@
 import { createContext, useContext, useMemo, useRef, useState } from 'react';
 import { useDesignApp } from '../designOverride';
 import { GroundGrid } from './GroundGrid';
+import { useStrengthHover } from '../strengthTable';
 import type { ThreeEvent } from '@react-three/fiber';
 import type * as THREE from 'three';
 import { vec3, sub, add, scale, normalize, length, type Vec3 } from '../../core/math/vec3';
@@ -95,12 +96,23 @@ function usePickComponent(id: ComponentId) {
   };
 }
 
+/**
+ * Round 23, step 2: the Strength menu's row under the pointer, when it is one of this corner's parts (the corner drawn:
+ * each of All's quarters its own); the car drawn in the design being edited only.
+ */
+function useStrengthLit() {
+  const corner = useDesignApp((s) => s.activeCorner);
+  const editable = useContext(SceneEditable);
+  return useStrengthHover((h) => (editable && h.hover && h.hover.corners.includes(corner) ? h.hover : null));
+}
+
 function Part({ id, children }: { id: ComponentId; children: (emphasis: number) => React.ReactNode }) {
   const selection = useApp((s) => s.selection);
   const editable = useContext(SceneEditable), active = useContext(SceneActive);
   const { hover, handlers } = usePickComponent(id);
+  const lit = useStrengthLit()?.component === id;
   const selected = editable && active && selection?.kind === 'component' && selection.id === id;
-  return <group {...handlers}>{children(selected ? 2 : hover ? 1 : 0)}</group>;
+  return <group {...handlers}>{children(selected ? 2 : hover || lit ? 1 : 0)}</group>;
 }
 
 /** Width/colour emphasis for hover (1) and selection (2). */
@@ -299,7 +311,9 @@ function PickJoint({ id, p, color, r = 7 }: { id: AnchorId; p: Vec3; color: stri
   const editable = useContext(SceneEditable), active = useContext(SceneActive);
   const selection = useApp((s) => (editable && active ? s.selection : null));
   const measure = useApp((s) => (active ? s.measure : NO_MEASURE));
-  const [hover, setHover] = useState(false);
+  const [hoverHere, setHover] = useState(false);
+  const lit = useStrengthLit()?.point === id;
+  const hover = hoverHere || lit;
   const isPoint = id in STATE_KEY;
   const locked = useApp((s) => isPoint && anyAxisLocked(s.locks, rootOf(s.activeCorner, s.links), id as PointKey, s.geom.damperArm, s.geom.kind, layoutOf(s.geom), s.geom.steerMechanism));
   const selected = (selection?.kind === 'point' && selection.id === id)

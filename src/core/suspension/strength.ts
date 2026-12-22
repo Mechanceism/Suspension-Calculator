@@ -108,6 +108,27 @@ export function readStrength(raw: unknown): StrengthSettings {
   };
 }
 
+/** One part's strength set (round 23, step 2), or cleared (undefined: the estimate at the overall factor). */
+export function withPartSpec(s: StrengthSettings, root: 'FL' | 'FR' | 'RL' | 'RR', part: string, spec: PartStrengthSpec | undefined): StrengthSettings {
+  const group = { ...(s.parts[root] ?? {}) };
+  if (spec && (spec.source !== 'estimate' || spec.factor! > 0)) group[part] = spec; else delete group[part];
+  const parts = { ...s.parts, [root]: group };
+  if (!Object.keys(group).length) delete parts[root];
+  return { ...s, parts };
+}
+
+/**
+ * An axle's left / right strength link on or off (round 23, step 2). Unlinking gives the right side a copy of the
+ * left's parts (they start the same and then go their own ways); linking keeps the left's and drops the right's.
+ */
+export function withStrengthLink(s: StrengthSettings, axle: 'front' | 'rear', on: boolean): StrengthSettings {
+  const [l, r] = axle === 'front' ? (['FL', 'FR'] as const) : (['RL', 'RR'] as const);
+  const parts = { ...s.parts };
+  if (on) delete parts[r];
+  else if (parts[l]) parts[r] = JSON.parse(JSON.stringify(parts[l])) as Record<string, PartStrengthSpec>;
+  return { ...s, links: { ...s.links, [axle]: on }, parts };
+}
+
 /** Where a corner's part strengths are kept: the axle's left corner while its sides are linked. */
 export function strengthRoot(id: 'FL' | 'FR' | 'RL' | 'RR', links: StrengthSettings['links']): 'FL' | 'FR' | 'RL' | 'RR' {
   if (id === 'FR' && links.front) return 'FL';
@@ -235,6 +256,75 @@ export function strengthUse(load: PartLoad, spec: PartStrengthSpec | undefined, 
   // Entered: only the force along it is rated (its across is said apart: bendingNote).
   if (!t || !sec) return along;
   return along + (load.transverse * load.length * sec.c) / sec.inertia / t.yieldMPa;
+}
+
+/**
+ * Round 23, step 2: the assembly a part belongs to, for the Strength menu's list (the user: "grouped by their
+ * connections"): an arm with its legs, pivots and ball joint; a rod with its ends; the spring and damper; the rest.
+ */
+export function assemblyOf(part: string): string {
+  if (part.startsWith('upper arm') || part === 'upper ball joint') return 'Upper arm';
+  if (part.startsWith('lower arm') || part === 'lower ball joint') return 'Lower arm';
+  if (part.startsWith('arm, ') || part === 'kingpin') return 'Arm and kingpin';
+  if (part.startsWith('tie rod')) return 'Tie rod';
+  if (part.startsWith('pushrod') || part === 'rocker pivot') return 'Pushrod and rocker';
+  if (part === 'coilover and its mounts') return 'Spring and damper';
+  if (part.startsWith('strut')) return 'Strut';
+  const link = /^(.+ link)(, .+)?$/.exec(part);
+  if (link) return link[1]!.charAt(0).toUpperCase() + link[1]!.slice(1);
+  return 'Other joints';
+}
+
+/** One part's line in the Strength menu (round 23, step 2). Forces N, lengths mm. */
+export interface PartRow {
+  part: string;
+  assembly: string;
+  kind: LoadKind;
+  /** A link's or leg's length (its tube's buckling length); null for a joint. */
+  length: number | null;
+  /** Something else is mounted on this arm, bending its legs between their ends (not worked out). */
+  midLoad: boolean;
+  /** The app's generic estimate (the 1-2-3 rating × limit ÷ 3 × the static load); null: the design cases barely load it. */
+  estimate: number | null;
+  spec: PartStrengthSpec | undefined;
+  /** What it holds as set (a joint: radial and axial); null: not enough set (or barely loaded on the estimate). */
+  holds: { tension: number; compression: number } | { radial: number; axial: number } | null;
+  /** A tube's way of giving way pushed. */
+  mode?: 'yield' | 'johnson' | 'euler';
+  /** The safety factor it needs, and whether it is its own. */
+  factor: number; ownFactor: boolean;
+}
+
+/**
+ * Each part's row (round 23, step 2): from a corner's parts at the design position (`loads`: one PartLoad per part,
+ * for its kind and length), its ratings per newton of static load (DoubleWishbone.loadRatings), the static load (N)
+ * and the limit (the *Part overloaded* rule's, 4.5). A part the cases load under 2 % of the most loaded one has no
+ * estimate (as the tests' part check: it isn't judged unless given its own strength).
+ */
+export function partRows(loads: readonly PartLoad[], ratings: ReadonlyMap<string, number> | null, staticLoad: number, limit: number, specs: Readonly<Record<string, PartStrengthSpec>> | undefined, s: StrengthSettings): PartRow[] {
+  const top = ratings && ratings.size ? Math.max(...ratings.values()) : 0;
+  const seen = new Set<string>();
+  const out: PartRow[] = [];
+  for (const l of loads) {
+    if (seen.has(l.part)) continue;
+    seen.add(l.part);
+    const r = ratings?.get(l.part) ?? 0;
+    const estimate = r > 0 && r >= 0.02 * top && staticLoad > 0 ? (r * limit) / 3 * staticLoad : null;
+    const spec = specs?.[l.part];
+    const length = l.kind === 'link' || l.kind === 'leg' ? l.length : null;
+    const holds = strengthForces(spec, l.kind, length ?? 0, estimate);
+    const t = spec?.source === 'tube' ? tubeOf(spec) : null;
+    const mode = t && length !== null ? tubeAxialStrength(t, length)?.mode : undefined;
+    out.push({
+      part: l.part, assembly: assemblyOf(l.part), kind: l.kind, length, midLoad: l.kind === 'leg' && !!l.midLoad, estimate, spec, holds,
+      ...(mode ? { mode } : {}), factor: factorOf(spec, s), ownFactor: spec?.factor! > 0,
+    });
+  }
+  // Each assembly's parts together, the assemblies in the order they first come (an arm's ball joint comes after
+  // the other arm's pivots in the linkage's own order).
+  const first = new Map<string, number>();
+  out.forEach((r, i) => { if (!first.has(r.assembly)) first.set(r.assembly, i); });
+  return out.map((r, i) => ({ r, i })).sort((a, b) => first.get(a.r.assembly)! - first.get(b.r.assembly)! || a.i - b.i).map((x) => x.r);
 }
 
 /** The required factor of a part: its own, or the overall one. */

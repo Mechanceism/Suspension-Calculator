@@ -8,6 +8,7 @@ import { ViewMenu } from './panels/ViewMenu';
 import { UnitsMenu } from './panels/UnitsMenu';
 import { DeviceMenu } from './panels/DeviceMenu';
 import { OptimizeMenu } from './panels/OptimizeMenu';
+import { StrengthMenu } from './panels/StrengthMenu';
 import { TestsSidebar as TestsSidebarRaw, TestResults as TestResultsRaw, TestViewBar as TestViewBarRaw, useActiveTest } from './panels/TestsPanels';
 import { CourseViewport, useTestView, setTestView } from './viewport/CourseView';
 
@@ -306,6 +307,7 @@ export function App() {
         <FileMenu />
         <ViewMenu />
         <OptimizeMenu />
+        <StrengthMenu />
         <UnitsMenu />
         <DeviceMenu />
         <div className="history-btns">

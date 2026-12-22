@@ -80,6 +80,10 @@ export function CornerSetup({ compact = false }: { compact?: boolean }) {
           <input type="checkbox" checked={settings[active].steered} disabled={!canSteer(activeKind) && !settings[active].steered} onChange={(e) => setCornerSetting(active, 'steered', e.target.checked)} />
           Steers
         </label>
+        <label className="check-inline" title={settings[active].steered ? 'Power steering on this axle: the assist (Steering → Power steering: its watts) takes part of the driver’s effort. Ticked with Steers; both sides of the axle take it.' : 'Only a corner that steers has power steering'}>
+          <input type="checkbox" disabled={!settings[active].steered} checked={settings[active].steered && settings[active].powerSteering !== false} onChange={(e) => setCornerSetting(active, 'powerSteering', e.target.checked)} />
+          Power steering
+        </label>
         <label className="check-inline" title="Drive forces come later; this marks the corner as powered">
           <input type="checkbox" checked={settings[active].powered} onChange={(e) => setCornerSetting(active, 'powered', e.target.checked)} />
           Powered

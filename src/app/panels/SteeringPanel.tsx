@@ -6,6 +6,7 @@ import { lockKeys } from '../locks';
 import { deg } from '../../core/suspension/characteristics';
 import type { Model } from '../useModel';
 import { FieldRows, Fold, More, fmt } from './FieldRows';
+import { powerSteeringOn } from '../optimizer';
 
 const SYSTEM: SteerKey[] = ['cFactor', 'cFactorLock', 'rackLimit'];
 /** Labels and units of the steering inputs for the mechanism (arm: degrees instead of mm). */
@@ -148,11 +149,15 @@ export const TireForceFields = () => <SteerFields keys={FORCES} />;
  * driver's hands — what the tests' driver turns the steering wheel with against the tires' forces.
  */
 export function PowerSteeringFields() {
-  const power = useApp((s) => s.steer.assistPower?.value ?? 0);
+  const set = useApp((s) => s.steer.assistPower?.value ?? 0);
+  // (Round 21: on where a steered corner has *Power steering* ticked: Vehicle → the corner.)
+  const on = useApp((s) => powerSteeringOn(s.settings));
+  const power = on ? set : 0;
   return (
-    <More label={`Power steering and the driver… (${power > 0 ? `${Math.round(power)} W assist` : 'manual'})`}>
+    <More label={`Power steering and the driver… (${power > 0 ? `${Math.round(power)} W assist` : on ? 'manual: 0 W' : 'manual: no corner has power steering'})`}>
       <p className="muted small-text">The tests&rsquo; driver turns the steering wheel against the tires&rsquo; forces (their side force on the trail, the loads through the kingpin angle and caster, brake and drive forces through the scrub radius) and the friction, with their strength — less the faster their hands move — and the assist&rsquo;s help. The effort goals take the assist too.</p>
       <SteerFields keys={['assistPower', 'assistSpeed', 'assistFeel', 'assistTaper', 'steerFriction', 'driverTorque', 'handSpeed', 'returnSpeed', 'returnG']} />
+      {!on && <p className="muted small-text">No steered corner has <i>Power steering</i> ticked (Vehicle → the corner, beside <i>Steers</i>): the power below isn&rsquo;t used.</p>}
       {power > 0 && <p className="muted small-text">Most it adds: {fmt(power / ((useApp.getState().steer.assistSpeed?.value ?? 360) * Math.PI / 180), 0)} N·m at the steering wheel turning slowly (power ÷ its rated speed); half that at twice the speed.</p>}
     </More>
   );

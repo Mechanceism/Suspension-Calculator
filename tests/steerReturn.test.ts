@@ -63,8 +63,23 @@ describe('round 21: the steering let go mid-turn', () => {
   });
   // The user: caster never changed. The default car with its default goals and free points: the optimizer gives it caster,
   // back to center well within the goal, the overshoot held at its limit.
+  // (Manual steering: with the default power steering the efforts sit far under their goals and the optimizer stops
+  // sooner, on less caster — the assisted case below.)
+  const withPower = (on: boolean) => {
+    const s = defaultDesign() as unknown as AppState;
+    return { ...s, settings: Object.fromEntries(Object.entries(s.settings).map(([k, v]) => [k, { ...v, powerSteering: on && v.steered }])) } as AppState;
+  };
+  it('with power steering (the default), the optimizer still brings the wheel back within the goals', () => {
+    const { problem: p0 } = buildVehicleProblem(withPower(true));
+    const r = optimizeVehicle({ ...p0, maxIterations: 20 });
+    const caster = goalValue('caster', sampleCorner(r.geometries[p0.roots.FL]! as never, { droop: -50, bump: 50, samples: 9, goals: [{ kind: 'caster', target: 0, weight: 1 }] })!)!;
+    expect(caster).toBeGreaterThan(0.5);
+    const e = evaluateVehicle(p0, r.geometries as never)!;
+    expect(vehicleGoalValue('returnTime', p0, e)!).toBeLessThan(1.5);
+    expect(vehicleGoalValue('returnOvershoot', p0, e)!).toBeLessThan(16);
+  }, slow(300000));
   it('the optimizer gives the default car caster under the default goals (no caster target)', () => {
-    const { problem: p0 } = buildVehicleProblem(defaultDesign() as unknown as AppState);
+    const { problem: p0 } = buildVehicleProblem(withPower(false));
     expect(p0.goals.map((g) => g.kind)).toEqual(expect.arrayContaining(['returnTime', 'returnOvershoot']));
     expect(p0.goals.some((g) => (g.kind as string) === 'caster')).toBe(false);
     const root = p0.roots.FL;

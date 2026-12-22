@@ -136,7 +136,7 @@ const TypeStep: StepView = ({ apply }) => {
   );
 };
 
-/** Which corners steer, are powered and have brakes (and how). */
+/** Which corners steer (and with power steering), are powered and have brakes (and how). */
 const DriveStep: StepView = ({ apply }) => {
   const settings = useApp((s) => s.settings);
   const setSetting = useApp((s) => s.setCornerSetting);
@@ -145,7 +145,7 @@ const DriveStep: StepView = ({ apply }) => {
     <>
       <p>Which wheels steer, which are driven, and which have brakes. These decide how the car turns, accelerates and stops in the tests.</p>
       <table className="opt-table">
-        <thead><tr><th /><th>Steers</th><th>Powered</th><th>Drive</th><th>Brake</th><th>ABS</th></tr></thead>
+        <thead><tr><th /><th>Steers</th><th title="Power steering (Steering → Power steering: its watts); ticked with Steers">Power steering</th><th>Powered</th><th>Drive</th><th>Brake</th><th>ABS</th></tr></thead>
         <tbody>
           {ids.map((id) => {
             const c = settings[id];
@@ -153,6 +153,7 @@ const DriveStep: StepView = ({ apply }) => {
               <tr key={id}>
                 <td><b>{id}</b></td>
                 <td><input type="checkbox" checked={c.steered} onChange={(e) => setSetting(id, 'steered', e.target.checked)} /></td>
+                <td><input type="checkbox" checked={c.steered && c.powerSteering !== false} disabled={!c.steered} onChange={(e) => setSetting(id, 'powerSteering', e.target.checked)} /></td>
                 <td><input type="checkbox" checked={c.powered} onChange={(e) => setSetting(id, 'powered', e.target.checked)} /></td>
                 <td>
                   <select value={c.drive} disabled={!c.powered} onChange={(e) => setSetting(id, 'drive', e.target.value as 'chassis' | 'hub')} title="Chassis: a differential and halfshaft; hub: a motor in the wheel">

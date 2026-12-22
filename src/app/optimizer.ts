@@ -455,7 +455,7 @@ export function buildProblem(s: AppState): BuiltProblem<CornerProblem> {
 }
 
 /** The steering-effort goals' inputs: ratio at center, parking μ, pneumatic trail, the check's lateral g, the tire load. */
-export function effortSpecOf(s: Pick<AppState, 'steer' | 'steerCurve'>, load: number): EffortSpec {
+export function effortSpecOf(s: Pick<AppState, 'steer' | 'steerCurve'> & Partial<Pick<AppState, 'settings'>>, load: number): EffortSpec {
   const sys = steerSystemOf(s);
   return {
     cFactor: inputPerRev(0, ratioSpecOf(s)), mu: s.steer.mu.value, load,
@@ -464,12 +464,19 @@ export function effortSpecOf(s: Pick<AppState, 'steer' | 'steerCurve'>, load: nu
   };
 }
 
-/** Round 21, V1 + V2: power steering and the driver's hands, from the steering inputs (W, shares, rad/s, N·m). */
-export function steerSystemOf(s: Pick<AppState, 'steer'>): SteerSystem {
+/** Round 21: power steering is on where a steered corner has it ticked (absent: as *Steers*); without settings, on. */
+export const powerSteeringOn = (settings: AppState['settings'] | undefined) =>
+  !settings || CORNER_IDS.some((id) => settings[id].steered && settings[id].powerSteering !== false);
+
+/**
+ * Round 21, V1 + V2: power steering and the driver's hands, from the steering inputs (W, shares, rad/s, N·m). Its power is
+ * 0 (manual) when no steered corner has power steering ticked.
+ */
+export function steerSystemOf(s: Pick<AppState, 'steer'> & Partial<Pick<AppState, 'settings'>>): SteerSystem {
   const v = (k: SteerKey) => s.steer[k]?.value ?? STEER_META[k].initial;
   const D = Math.PI / 180;
   return {
-    assistPower: Math.max(0, v('assistPower')), assistFeel: Math.min(1, Math.max(0, v('assistFeel') / 100)),
+    assistPower: powerSteeringOn(s.settings) ? Math.max(0, v('assistPower')) : 0, assistFeel: Math.min(1, Math.max(0, v('assistFeel') / 100)),
     assistTaper: Math.min(1, Math.max(0, v('assistTaper') / 100)), assistSpeed: Math.max(10, v('assistSpeed')) * D,
     friction: Math.max(0, v('steerFriction')), driverTorque: Math.max(1, v('driverTorque')), handSpeed: Math.max(10, v('handSpeed')) * D,
     returnSpeed: Math.max(0, v('returnSpeed')), returnG: Math.max(0.01, v('returnG')),

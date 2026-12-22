@@ -72,7 +72,7 @@ import { VEHICLE_GOAL_KINDS } from '../core/optimize/vehicle';
 import { LIST_KINDS, newRow, listKindOfCorner, isScoped, type GoalRow, type ListKind } from './goalList';
 
 export const FILE_FORMAT = 'suspension-calculator-project';
-export const FORMAT_VERSION = 76;
+export const FORMAT_VERSION = 77;
 export const APP_VERSION: string = pkg.version;
 
 type FieldJson = { text: string; value: number };
@@ -557,6 +557,17 @@ const MIGRATIONS: Record<number, (f: Json) => Json> = {
   74: (f) => ({ ...f, formatVersion: 75 }),
   // 75 → 76: drifts can be turned off for a test (`noDrifts`) or a segment (`noDrift`). Older files: allowed, as before.
   75: (f) => ({ ...f, formatVersion: 76 }),
+  // 76 → 77: power steering per corner (round 21), on by default with the steering at 400 W. Older files steered by
+  // hand (their assist was 0 W unless set): their corners read as without it, unless a power was set (then its steered
+  // corners have it), so their results stay as they were.
+  76: (f) => {
+    const st = isObj(f.steering) && isObj(f.steering.assistPower) ? f.steering.assistPower.value : 0;
+    const had = typeof st === 'number' && st > 0;
+    return {
+      ...f, formatVersion: 77,
+      ...(isObj(f.settings) ? { settings: Object.fromEntries(Object.entries(f.settings).map(([k, v]) => [k, isObj(v) && !('powerSteering' in v) ? { ...v, powerSteering: had && v.steered === true } : v])) } : {}),
+    };
+  },
   39: (f) => ({ ...f, formatVersion: 40, ...(isObj(f.vehicle) && isObj(f.vehicle.fields) ? { vehicle: { ...f.vehicle, fields: { ...f.vehicle.fields, rollingResistance: { text: '0', value: 0 } } } } : {}) }),
   // 34 → 35: aero side force, roll sensitivity and balance shift off.
   34: (f) => ({ ...f, formatVersion: 35, ...(isObj(f.aero) && isObj(f.aero.fields) ? { aero: { ...f.aero, fields: { ...f.aero.fields, CsA: { text: '0', value: 0 }, sideCp: { text: '900', value: 900 }, rollSensF: { text: '0', value: 0 }, rollSensR: { text: '0', value: 0 }, yawBalance: { text: '0', value: 0 } } } } : {}) }),
@@ -1157,6 +1168,8 @@ export function importProject(data: unknown): ImportResult {
     const r = isObj(settingsRaw[id]) ? settingsRaw[id] as Json : {};
     return [id, {
       steered: typeof r.steered === 'boolean' ? r.steered : DEFAULT_SETTINGS[id].steered,
+      // (Round 21, format 77: power steering on this corner; absent: as *Steers*.)
+      ...(typeof r.powerSteering === 'boolean' ? { powerSteering: r.powerSteering } : {}),
       powered: typeof r.powered === 'boolean' ? r.powered : DEFAULT_SETTINGS[id].powered,
       brake: r.brake === 'none' || r.brake === 'inboard' || r.brake === 'outboard' || r.brake === 'driveline' ? r.brake : DEFAULT_SETTINGS[id].brake,
       drive: r.drive === 'hub' ? 'hub' : 'chassis',

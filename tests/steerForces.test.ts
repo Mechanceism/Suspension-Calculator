@@ -82,8 +82,10 @@ describe('round 21: the tires\u2019 torque on the steering wheel', () => {
     expect(Math.abs(T(0.02, 1000) - T(0.02, 0))).toBeCloseTo(eff.atSpeed, 1);
   });
 });
-const run = (steer: Partial<Record<string, number>>, label = 'Autocross (simple)') => {
-  const s = { ...d0, steer: { ...d0.steer, ...Object.fromEntries(Object.entries(steer).map(([k, v]) => [k, { text: String(v), value: v! }])) } } as AppState;
+// (Manual steering unless `assisted`: the default car's fronts have power steering ticked since the per-corner tick.)
+const run = (steer: Partial<Record<string, number>>, label = 'Autocross (simple)', assisted = false) => {
+  const settings = Object.fromEntries(Object.entries(d0.settings).map(([k, v]) => [k, { ...v, powerSteering: assisted && v.steered }]));
+  const s = { ...d0, settings, steer: { ...d0.steer, ...Object.fromEntries(Object.entries(steer).map(([k, v]) => [k, { text: String(v), value: v! }])) } } as AppState;
   const { problem: p } = buildVehicleProblem(s);
   const geoms = Object.fromEntries(Object.entries(p.designs).map(([k, x]) => [k, x!.geometry]));
   const t = { ...TEST_PRESETS.find((x) => x.label.startsWith(label))!.make(), id: 't' } as TestDesign;
@@ -102,5 +104,10 @@ describe('round 21: the default car drives with the steering\u2019s forces', () 
     expect(w!.share).toBeGreaterThan(e!.share);
     expect(w!.limited).toBeGreaterThan(e!.limited);
     expect(weak.segments.some((x) => x.findings.some((f) => f.check === 'steerHeavy' && f.severity === 'fail'))).toBe(true);
-  }, slow(240000));
+    // The default power steering (400 W on the fronts) takes most of it: the same weak driver drives it.
+    const helped = run({ driverTorque: 1.2 }, undefined, true);
+    const h = helped.ride?.metrics?.steerEffort;
+    expect(h!.torque).toBeLessThan(w!.torque);
+    expect(h!.limited).toBeLessThan(w!.limited);
+  }, slow(360000));
 });

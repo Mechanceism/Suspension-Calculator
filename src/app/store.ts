@@ -175,7 +175,7 @@ export const STEER_META: Record<SteerKey, { label: string; quantity: Quantity; u
   pneumaticTrail: { label: 'Pneumatic trail', quantity: 'length', unit: 'mm', initial: 0 },
   mu: { label: 'Tire friction μ (parking)', quantity: 'ratio', unit: '×', initial: 1 },
   effortG: { label: 'Effort check at (lateral g)', quantity: 'ratio', unit: 'g', initial: 0.5, hint: 'The steering-effort-at-speed goal holds the front wheels at this lateral acceleration (side force = g × tire load on each wheel).' },
-  assistPower: { label: 'Power steering (0 = manual)', quantity: 'ratio', unit: 'W', initial: 0, hint: 'The assist\u2019s power. It adds at most power ÷ the steering-wheel speed (so it can\u2019t keep up with fast steering), and no more than at its rated speed below when turning slowly — the most torque it gives. Typical: a few hundred watts (a small electric column assist) to about a kilowatt (a hydraulic pump or a rack motor on a big car).' },
+  assistPower: { label: 'Power steering power', quantity: 'ratio', unit: 'W', initial: 400, hint: 'The assist\u2019s power. It adds at most power ÷ the steering-wheel speed (so it can\u2019t keep up with fast steering), and no more than at its rated speed below when turning slowly — the most torque it gives. Typical: ATV / UTV electric kits 220–600 W, a small car\u2019s column assist about 400 W, a big car\u2019s rack motor or hydraulic pump about a kilowatt. On or off per corner: Vehicle → corner → *Power steering* (ticked with *Steers*). Default 400 W.' },
   assistFeel: { label: 'Effort the driver still feels', quantity: 'percent', unit: '%', initial: 25, hint: 'With the assist working, the share of the effort left in the driver\u2019s hands (the steering\u2019s feel).' },
   assistTaper: { label: 'Assist taken away at 100 km/h', quantity: 'percent', unit: '%', initial: 50, hint: 'Speed-sensitive assist: this share of it is gone at 100 km/h (less below, linearly), so the steering firms up at speed.' },
   assistSpeed: { label: 'Assist rated at (steering-wheel speed)', quantity: 'ratio', unit: '°/s', initial: 360, hint: 'The steering-wheel speed its power is rated at: the most torque it adds is the power ÷ this speed. Slower than this, it adds no more; faster, less (power ÷ speed).' },
@@ -850,6 +850,11 @@ export interface CornerDesign {
 /** Per-corner settings that are never linked. */
 export interface CornerSettings {
   steered: boolean;
+  /**
+   * Round 21: the steering on this corner is power assisted (Steering → Power steering: its watts). Ticked with *Steers*
+   * (one system per axle: both sides take it). Absent: as *Steers* (files from before format 77 read it as off: manual).
+   */
+  powerSteering?: boolean;
   powered: boolean;
   /** Brake mounting: outboard (torque into the upright) or inboard (into the chassis), or none. */
   brake: BrakeMount;
@@ -1536,7 +1541,7 @@ export const AXLE_PARTNER = { FL: 'FR', FR: 'FL', RL: 'RR', RR: 'RL' } as const 
 export function axleSettings<K extends keyof CornerSettings>(settings: Record<CornerId, CornerSettings>, id: CornerId, key: K, value: CornerSettings[K]): Record<CornerId, CornerSettings> {
   const next = { ...settings, [id]: { ...settings[id], [key]: value } };
   const p = AXLE_PARTNER[id];
-  const both = key === 'diff' || (key === 'brake' && (value === 'driveline' || settings[p].brake === 'driveline'));
+  const both = key === 'diff' || key === 'powerSteering' || (key === 'brake' && (value === 'driveline' || settings[p].brake === 'driveline'));
   return both ? { ...next, [p]: { ...settings[p], [key]: value } } : next;
 }
 
@@ -1563,8 +1568,8 @@ export const pickDesign = (s: DesignState): DesignState => ({
 /** The default layout (File → New). */
 export const DEFAULT_LINKS: CornerLinks = { frontPair: true, rearPair: true, rearFromFront: true };
 export const DEFAULT_SETTINGS: Record<CornerId, CornerSettings> = {
-  FL: { steered: true, powered: false, brake: 'outboard', drive: 'chassis', abs: true, diff: 'open' }, FR: { steered: true, powered: false, brake: 'outboard', drive: 'chassis', abs: true, diff: 'open' },
-  RL: { steered: false, powered: true, brake: 'outboard', drive: 'chassis', abs: true, diff: 'open' }, RR: { steered: false, powered: true, brake: 'outboard', drive: 'chassis', abs: true, diff: 'open' },
+  FL: { steered: true, powerSteering: true, powered: false, brake: 'outboard', drive: 'chassis', abs: true, diff: 'open' }, FR: { steered: true, powerSteering: true, powered: false, brake: 'outboard', drive: 'chassis', abs: true, diff: 'open' },
+  RL: { steered: false, powerSteering: false, powered: true, brake: 'outboard', drive: 'chassis', abs: true, diff: 'open' }, RR: { steered: false, powerSteering: false, powered: true, brake: 'outboard', drive: 'chassis', abs: true, diff: 'open' },
 };
 export const defaultShared = (): SharedDesign => ({
   antiRollBar: 'none',
@@ -2097,6 +2102,8 @@ export const useApp = create<AppState>((set, get) => ({
       return;
     }
     set({ settings: axleSettings(s.settings, id, key, value), ...(key === 'steered' && !value && id === s.activeCorner ? { rack: 0 } : {}) });
+    // (Round 21: power steering comes on with the steering, and goes with it.)
+    if (key === 'steered') set({ settings: axleSettings(get().settings, id, 'powerSteering', value as boolean) });
     if (key !== 'steered' || !value) return;
     // A steered corner needs a type that steers: a solid axle gets its knuckles, a twist beam can't.
     const root = rootOf(id, s.links);

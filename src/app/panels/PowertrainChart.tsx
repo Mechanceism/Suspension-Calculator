@@ -13,7 +13,12 @@ const PAD = { l: 42, r: 10, t: 14, b: 20 };
 const PUSH = '#5b9cf5'; // (the app's accent)
 const DRAG = '#d9784a'; // (validated against the panel surface with the push blue: CVD and lightness)
 
-export interface ChartSeries { name: string; color: string; points: { x: number; y: number }[]; unit: string }
+/**
+ * A line. Round 21, V9 (all the tests' curves on one chart): its stroke width; faint (thin, muted: context, drawn under
+ * the rest); left out of the hover readout; broken where it has no value (NaN) over more than `breaks` along x, rather
+ * than joined across.
+ */
+export interface ChartSeries { name: string; color: string; points: { x: number; y: number }[]; unit: string; width?: number; faint?: boolean; noTip?: boolean; breaks?: number }
 export interface ChartMark { x: number; label: string }
 export interface ChartDot { x: number; y: number; label: string; series: number }
 
@@ -43,7 +48,19 @@ export function LineChart({ title, series, xLabel, xDigits = 0, yDigits = 0, mar
   const xs = step(x1 - x0);
   const xticks: number[] = [];
   for (let x = Math.ceil(x0 / xs) * xs; x <= x1 + xs * 1e-6; x += xs) xticks.push(x);
-  const path = (ps: { x: number; y: number }[]) => ps.filter((p) => Number.isFinite(p.y)).map((p, i) => `${i ? 'L' : 'M'}${sx(p.x).toFixed(1)},${sy(p.y).toFixed(1)}`).join('');
+  const path = (ps: { x: number; y: number }[], breaks = Infinity) => {
+    let out = '', pen = false, last = -Infinity;
+    for (const p of ps) {
+      if (!Number.isFinite(p.y)) continue;
+      if (p.x - last > breaks) pen = false;
+      last = p.x;
+      out += `${pen ? 'L' : 'M'}${sx(p.x).toFixed(1)},${sy(p.y).toFixed(1)}`;
+      pen = true;
+    }
+    return out;
+  };
+  const tipped = series.map((s, i) => ({ s, i })).filter((x) => !x.s.noTip);
+  const legend = series.filter((s, i) => series.findIndex((o) => o.name === s.name) === i);
   const base = series[0]!.points;
   const onMove = (e: PointerEvent<SVGSVGElement>) => {
     const r = e.currentTarget.getBoundingClientRect();
@@ -56,7 +73,7 @@ export function LineChart({ title, series, xLabel, xDigits = 0, yDigits = 0, mar
   const fmt = (v: number, d: number) => v.toFixed(d);
   // The readout box: right of the cursor, or left of it past the middle; at the bottom when the hovered point
   // is in the upper half (so it doesn't cover the curve there), else at the top.
-  const tipW = 118, tipH = 14 + 12 * series.length;
+  const tipW = 118, tipH = 14 + 12 * tipped.length;
   const tipX = h ? (sx(h.x) > W / 2 ? sx(h.x) - tipW - 6 : sx(h.x) + 6) : 0;
   const hy = h && Number.isFinite(h.y) ? sy(h.y) : H;
   const tipY = hy < (PAD.t + H - PAD.b) / 2 ? H - PAD.b - tipH - 2 : PAD.t;
@@ -66,9 +83,9 @@ export function LineChart({ title, series, xLabel, xDigits = 0, yDigits = 0, mar
     <figure className="chart pt-chart">
       <figcaption>
         {title}
-        {series.length > 1 && (
+        {legend.length > 1 && (
           <span className="pt-legend">
-            {series.map((s) => <span key={s.name}><i style={{ background: s.color }} />{s.name}</span>)}
+            {legend.map((s) => <span key={s.name}><i style={{ background: s.color, ...(s.faint ? { opacity: 0.5 } : {}) }} />{s.name}</span>)}
           </span>
         )}
       </figcaption>
@@ -88,7 +105,9 @@ export function LineChart({ title, series, xLabel, xDigits = 0, yDigits = 0, mar
             <text className="tick" x={sx(m.x) + (sx(m.x) > W - 40 ? -3 : 3)} y={PAD.t + 7} textAnchor={sx(m.x) > W - 40 ? 'end' : 'start'}>{m.label}</text>
           </g>
         ))}
-        {series.map((s) => <path key={s.name} className="pt-line" d={path(s.points)} style={{ stroke: s.color }} />)}
+        {[...series.map((s, i) => ({ s, i })).filter((x) => x.s.faint), ...series.map((s, i) => ({ s, i })).filter((x) => !x.s.faint)].map(({ s, i }) => (
+          <path key={i} className="pt-line" d={path(s.points, s.breaks)} style={{ stroke: s.color, ...(s.width ? { strokeWidth: s.width } : {}), ...(s.faint ? { opacity: 0.45 } : {}) }} />
+        ))}
         {dots.map((d) => (
           <g key={d.label}>
             <circle className="pt-dot" cx={sx(d.x)} cy={sy(d.y)} r={4} style={{ fill: series[d.series]?.color }} />
@@ -98,10 +117,10 @@ export function LineChart({ title, series, xLabel, xDigits = 0, yDigits = 0, mar
         {h && (
           <g className="pt-hover" pointerEvents="none">
             <line className="cursor" x1={sx(h.x)} x2={sx(h.x)} y1={PAD.t} y2={H - PAD.b} />
-            {series.map((s) => { const p = s.points[hover!]; return p && Number.isFinite(p.y) ? <circle key={s.name} cx={sx(p.x)} cy={sy(p.y)} r={3.5} style={{ fill: s.color }} className="pt-hover-dot" /> : null; })}
+            {tipped.map(({ s, i }) => { const p = s.points[hover!]; return p && Number.isFinite(p.y) ? <circle key={i} cx={sx(p.x)} cy={sy(p.y)} r={3.5} style={{ fill: s.color }} className="pt-hover-dot" /> : null; })}
             <rect className="pt-tip" x={tipX} y={tipY} width={tipW} height={tipH} rx={4} />
             <text className="pt-tip-text" x={tipX + 6} y={tipY + 11}>{fmt(h.x, xDigits)} {xLabel}</text>
-            {series.map((s, i) => { const p = s.points[hover!]; return <text key={s.name} className="pt-tip-text" x={tipX + 6} y={tipY + 23 + 12 * i}>{series.length > 1 ? `${s.name} ` : ''}{p ? fmt(p.y, yDigits) : '—'} {s.unit}</text>; })}
+            {tipped.map(({ s, i }, j) => { const p = s.points[hover!]; return <text key={i} className="pt-tip-text" x={tipX + 6} y={tipY + 23 + 12 * j}>{tipped.length > 1 ? `${s.name} ` : ''}{p && Number.isFinite(p.y) ? fmt(p.y, yDigits) : '—'} {s.unit}</text>; })}
           </g>
         )}
       </svg>
@@ -134,6 +153,37 @@ export function PowertrainCurves({ points, peakT, peakP, marks }: {
         series={[{ name: 'Power', color: PUSH, points: pw, unit: cp.unit }]}
         dots={peakP ? [{ x: peakP.rpm, y: toDisplay(peakP.power, cp), label: `${toDisplay(peakP.power, cp).toFixed(0)} ${cp.unit} @ ${rpm(peakP.rpm)}`, series: 0 }] : []}
       />
+    </div>
+  );
+}
+
+/** One run's curve of the drive as used: the most torque (N·m) and power (W) at each rpm of the driven wheels. */
+export interface DriveCurveLine { name: string; points: { rpm: number; torque: number; power: number }[] }
+
+/**
+ * Round 21, V9: the torque and power the driveline delivered as each test was driven, against the driven wheels' rpm —
+ * every test that ran (thin, muted: context), the overall (the most of all; blue, the readout's first) and the open
+ * test (orange) highlighted. Two charts, one axis each. On one rpm grid (5 rpm bins), each line broken where it didn't
+ * drive over more than 25 rpm. With only the open test run there is no overall beside it.
+ */
+export function DriveUseCharts({ overall, current, others }: { overall: DriveCurveLine['points']; current: DriveCurveLine['points']; others: DriveCurveLine[] }) {
+  const disp = useDisplay();
+  const ct = disp.conv('N·m'), cp = disp.conv('kW');
+  const grid = overall.map((p) => p.rpm);
+  const on = (pts: DriveCurveLine['points'], key: 'torque' | 'power', c: Conversion) => {
+    const m = new Map(pts.map((p) => [p.rpm, p]));
+    return grid.map((x) => { const p = m.get(x); return { x, y: p ? toDisplay(key === 'power' ? p.power / 1000 : p.torque, c) : NaN }; });
+  };
+  const alone = others.length === 0;
+  const lines = (key: 'torque' | 'power', c: Conversion): ChartSeries[] => [
+    ...(alone ? [] : [{ name: 'Overall', color: PUSH, points: on(overall, key, c), unit: c.unit, width: 2.5, breaks: 25 }]),
+    { name: 'This test', color: DRAG, points: on(current, key, c), unit: c.unit, breaks: 25 },
+    ...others.map((o) => ({ name: 'Others', color: 'var(--muted)', points: on(o.points, key, c), unit: c.unit, width: 1, faint: true, noTip: true, breaks: 25 })),
+  ];
+  return (
+    <div className="pt-charts">
+      <LineChart title={`Torque used (${ct.unit})`} xLabel="wheel rpm" ariaLabel="Torque used against the driven wheels' rpm, this test and the others" series={lines('torque', ct)} />
+      <LineChart title={`Power used (${cp.unit})`} xLabel="wheel rpm" ariaLabel="Power used against the driven wheels' rpm, this test and the others" yDigits={1} series={lines('power', cp)} />
     </div>
   );
 }

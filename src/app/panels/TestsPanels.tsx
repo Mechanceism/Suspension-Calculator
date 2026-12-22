@@ -34,6 +34,8 @@ import { PlaybackBar, SegmentMap, liveFramesFor, endLive, usePlayback, seekToSta
 import { ScoreGraph } from './ScoreGraph';
 import { AllDamperSheets } from './DamperSheet';
 import { MoveResponse } from './MoveResponse';
+import { DriveUseCharts } from './PowertrainChart';
+import { driveEnvelope } from '../../core/tests/driveUse';
 import { Section, fmt, FieldRows } from './FieldRows';
 import { fromDisplay, localNow, toDisplay, useDisplay } from '../units';
 import { openOptimizeSettings } from '../optimizeMenuStore';
@@ -1131,6 +1133,7 @@ export function TestResults() {
         );
       })()}
       {r.power && <PowerSummary r={r} test={test} />}
+      {r.ride?.metrics?.driveUse && <DriveUse r={r} test={test} />}
       <table className="corner-table test-table">
         <thead><tr><th>#</th><th>Segment</th>{r.time !== undefined && <th title="Planned speed through the segment (lowest – highest) and its time">Speed</th>}<th title="Worst tire grip use">Grip</th>{r.segments.some((s) => s.brakeTemp) && <th title="Brake fade: rotor temperature at the end of the segment, front / rear">Brakes</th>}{r.segments.some((s) => s.tireTemp) && <th title="Tire tread temperature at the end of the segment, front / rear (the axle's mean; hover for each tire's tread, air and pressure)">Tires</th>}<th /></tr></thead>
         <tbody>
@@ -1918,6 +1921,60 @@ function PowerSummary({ r, test }: { r: TestRun; test: TestDesign }) {
         </table>
       </Section>
     </>
+  );
+}
+
+/**
+ * Round 21, V9 (the user: "use the real value maximums that were used in the test from the real wheel's rpm at that
+ * moment"): the torque and power the driveline delivered as driven — all the driven wheels together, after every gear
+ * — against the driven wheels' real rpm; this test, every other test's last run (on this design), and the overall (the
+ * most of all). Only what the tests used: a real car at or above the overall can drive them all as they were driven.
+ */
+function DriveUse({ r, test }: { r: TestRun; test: TestDesign }) {
+  const disp = useDisplay();
+  const tests = useApp((s) => s.tests);
+  useRun((s) => s.results);
+  const current = r.ride!.metrics!.driveUse!;
+  const others = tests.filter((t) => t.id !== test.id).map((t) => ({ name: t.name, points: currentResult(t.id)?.ride?.metrics?.driveUse ?? [] })).filter((o) => o.points.length > 0);
+  const overall = driveEnvelope([current, ...others.map((o) => o.points)]);
+  const peak = (c: typeof current, k: 'torque' | 'power') => c.reduce((a, p) => (p[k] > a[k] ? p : a), c[0]!);
+  const tT = peak(current, 'torque'), tP = peak(current, 'power'), oT = peak(overall, 'torque'), oP = peak(overall, 'power');
+  // The table: the overall in about 20 rpm ranges, the most in each (a peak never hidden between rows).
+  const per = Math.max(1, Math.ceil(overall.length / 20));
+  const rows: { lo: number; hi: number; torque: number; power: number; tT: number; tP: number }[] = [];
+  const mine = new Map(current.map((p) => [p.rpm, p]));
+  for (let i = 0; i < overall.length; i += per) {
+    const g = overall.slice(i, i + per);
+    const m = g.map((p) => mine.get(p.rpm)).filter((p): p is NonNullable<typeof p> => !!p);
+    rows.push({ lo: g[0]!.rpm, hi: g[g.length - 1]!.rpm, torque: Math.max(...g.map((p) => p.torque)), power: Math.max(...g.map((p) => p.power)), tT: m.length ? Math.max(...m.map((p) => p.torque)) : NaN, tP: m.length ? Math.max(...m.map((p) => p.power)) : NaN });
+  }
+  const at = (p: { rpm: number }) => `${fmt(p.rpm, 0)} rpm`;
+  return (
+    <Section title="Torque and power used, against wheel rpm" open={false}>
+      <p className="small-text" title="The torque and power the driveline delivered to the road as the test was driven (the drive force each driven tire passed on, held at its grip — past it the wheel spins up — times its loaded radius, and times its tread's real speed), all the driven wheels together, against the driven wheels' rpm at that moment (their mean, as a differential's output turns). After every gear and the final drive, so the gears don't matter: a real driveline that gives at least this torque at each wheel rpm drives the tests as they were driven. Only what the tests used — no top speed asked for. Other tests: their last runs on this design (run them to add them).">
+        This test: most <b>{disp.format(tT.torque, 'N·m', 0)}</b> at {at(tT)}, <b>{disp.format(tP.power / 1000, 'kW', 1)}</b> at {at(tP)}
+        {others.length > 0
+          ? <> · overall ({others.length + 1} tests): <b>{disp.format(oT.torque, 'N·m', 0)}</b> at {at(oT)}, <b>{disp.format(oP.power / 1000, 'kW', 1)}</b> at {at(oP)}</>
+          : <span className="muted"> · run the other tests to see the overall</span>}
+        . At the driven wheels, all together.
+      </p>
+      <DriveUseCharts overall={overall} current={current} others={others} />
+      <Section title="As numbers" open={false}>
+        <table className="corner-table test-table small-text">
+          <thead><tr><th>Wheel rpm</th><th title="The most torque used over these rpm, of all the tests">Overall torque</th><th title="The most power used over these rpm, of all the tests">Overall power</th><th>This test</th></tr></thead>
+          <tbody>
+            {rows.map((x) => (
+              <tr key={x.lo}>
+                <td>{x.lo === x.hi ? fmt(x.lo, 0) : `${fmt(x.lo, 0)}–${fmt(x.hi, 0)}`}</td>
+                <td className="num">{disp.format(x.torque, 'N·m', 0)}</td>
+                <td className="num">{disp.format(x.power / 1000, 'kW', 1)}</td>
+                <td className="num">{Number.isFinite(x.tT) ? `${disp.format(x.tT, 'N·m', 0)}, ${disp.format(x.tP / 1000, 'kW', 1)}` : '—'}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </Section>
+    </Section>
   );
 }
 

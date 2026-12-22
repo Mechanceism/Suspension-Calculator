@@ -17,6 +17,7 @@ import { steeringWheelAngle, type SteerNeed } from './steer';
 import { effAt, type DriverSpec, type SteerTable } from './handling';
 import type { PlaybackFrame, TestSegmentSpec } from './run';
 import type { PlannedLine } from './line';
+import type { DrivePoint } from './driveUse';
 import { steeringEffort } from '../suspension/steeringEffort';
 import { steeringLoads } from '../suspension/steering';
 import { characteristics } from '../suspension/characteristics';
@@ -211,6 +212,11 @@ export interface RideMeasures {
    * of their strength, and how long the steering held them back (turning slower than they wanted, or pushed back), s.
    */
   steerEffort?: { torque: number; share: number; limited: number };
+  /**
+   * Round 21, V9: the most torque (N·m) and power (W) the driveline delivered — all the driven wheels together, after
+   * every gear — at each rpm of the driven wheels (their real spin), by rpm (driveUse.ts). Absent: it never drove.
+   */
+  driveUse?: DrivePoint[];
   /**
    * Closest to tipping over (round 5): the smallest margin — where the whole car's CG is between the lines through
    * its left and right contact patches, 1 = centered, 0 = over one of them (tipping) — when, the speed and the

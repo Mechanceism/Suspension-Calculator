@@ -45,6 +45,7 @@ import { newSpine, spineStep, dynamicResponse, riskCriterion, type SpineState } 
 import { worldDriver, type CarOnCourse, type DriverNote } from './worldDriver';
 import { tieRodParkingForce } from '../suspension/steeringEffort';
 import { inputPerRev } from './steer';
+import { addDrive, driveNow, driveCurve, type DriveBins } from './driveUse';
 import {
   instantChecks, spellBook, landingPeaks, kickbackOf, kickbackFinding, steerHeavyFinding, endFinding, partFinding, brokeFindings, type Broken, type WorstPart, injuryFinding, type InjuryPeak, stuckText, type PartOver, speedNote, techniqueText, driverSteerNeed,
   offCourseLimit, offCourseOf, lostAcceleration,
@@ -212,6 +213,8 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
   let bumpWork = 0, dissipated = 0, kickMean = NaN, maxKick = 0, maxPathError = 0, maxSideslip = 0;
   // Round 21, V2: the driver's most torque on the steering wheel over the run, its share of their strength, the time held back.
   const steerRun = { torque: 0, share: 0, limited: 0 };
+  // Round 21, V9: the most torque and power the driveline delivered at each rpm of the driven wheels.
+  const driveBins: DriveBins = {};
   let rollMargin: { margin: number; t: number; speed: number; ay: number } | null = null;
   // O10: the driver's moves between throttle and brake (the pedal last pushed past 0.02 g: +1, −1, 0 none yet).
   let pedalSwaps = 0, pedalSide = 0;
@@ -246,7 +249,7 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
     state: structuredClone({
       st, last, driver: driver.st, memory: car.memory(), loadMean, liftTime, bumpStopTime, loadVarSum, accSum, metricCount, lastMetricT,
       bumpWork, dissipated, kickMean, maxKick, maxPathError, maxSideslip, rollMargin, t0, nextFrame, TS, maxSway, pedalSwaps, pedalSide,
-      wheels: { angle: wheelSpin.angle, tread: wheelSpin.tread }, spine, heat, steerRun,
+      wheels: { angle: wheelSpin.angle, tread: wheelSpin.tread }, spine, heat, steerRun, driveBins,
     }),
   });
   if (resume) {
@@ -254,10 +257,11 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
       st: WorldState; last: WorldEval | null; driver: typeof driver.st; memory: unknown; loadMean: typeof loadMean; liftTime: number; bumpStopTime: number;
       loadVarSum: number; accSum: number; metricCount: number; lastMetricT: number; bumpWork: number; dissipated: number; kickMean: number; maxKick: number;
       maxPathError: number; maxSideslip: number; rollMargin: typeof rollMargin; t0: number; nextFrame: number; wheels: { angle: WheelSpin['angle']; tread: WheelSpin['tread'] };
-      TS: typeof TS; maxSway: number; spine: SpineState; pedalSwaps?: number; pedalSide?: number; heat?: typeof heat; steerRun?: typeof steerRun;
+      TS: typeof TS; maxSway: number; spine: SpineState; pedalSwaps?: number; pedalSide?: number; heat?: typeof heat; steerRun?: typeof steerRun; driveBins?: DriveBins;
     };
-    // (Round 21: the steering's run-wide most and time held back, carried on.)
+    // (Round 21: the steering's run-wide most and time held back, and the drive's curve so far, carried on.)
     if (r.steerRun) Object.assign(steerRun, r.steerRun);
+    if (r.driveBins) Object.assign(driveBins, r.driveBins);
     Object.assign(st, r.st);
     last = r.last;
     Object.assign(driver.st, r.driver);
@@ -553,6 +557,11 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
             }
           }
         }
+        // Round 21, V9: the torque and power the driveline delivered, at the driven wheels' real rpm (driveUse.ts).
+        if (canDrive) addDrive(driveBins, driveNow(Object.fromEntries(CORNER_IDS.filter((id) => byId[id].drive !== 'none').map((id) => {
+          const T = e.tires[id], c = result.corners[id];
+          return [id, { driveAsk: T.driveAsk, brakeAsk: T.brakeAsk, fx: T.fx, radius: (c.wheelCenter.y - c.contact.y) / 1000, tread: wheelSpin.tread[id] }];
+        }))));
         // Round 18, S8: the tires' heat over the check: the friction in each patch (its forces on their sliding speeds: the
         // tread's speed against the ground's along it, tan α·v across it) and its rolling resistance.
         if (dtm > 0) {
@@ -653,6 +662,7 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
     ...(rollMargin ? { rollMargin } : {}),
     bumpWork, dissipated, ...(kickback.count ? { maxKickback: maxKick } : {}),
     ...(p.steerSystem && steerRun.share > 0 ? { steerEffort: { ...steerRun } } : {}),
+    ...(Object.keys(driveBins).length ? { driveUse: driveCurve(driveBins) } : {}),
   };
   return { frames, findings, metrics, checkpoints, frameDt, last: stop, times, technique, tireTemps, tireStart, ...(ended ? { ended } : {}) };
 }

@@ -43,6 +43,8 @@ import { worldCar, type WorldEval, type WorldState, type V3 } from './world';
 import { newSwayState, swayOf } from './trailerSway';
 import { newSpine, spineStep, dynamicResponse, riskCriterion, type SpineState } from './injury';
 import { worldDriver, type CarOnCourse, type DriverNote } from './worldDriver';
+import { tieRodParkingForce } from '../suspension/steeringEffort';
+import { inputPerRev } from './steer';
 import {
   instantChecks, spellBook, landingPeaks, kickbackOf, kickbackFinding, steerHeavyFinding, endFinding, partFinding, brokeFindings, type Broken, type WorstPart, injuryFinding, type InjuryPeak, stuckText, type PartOver, speedNote, techniqueText, driverSteerNeed,
   offCourseLimit, offCourseOf, lostAcceleration,
@@ -84,9 +86,34 @@ export function frameFindings(severity: Finding['severity'], x: number, before: 
   }
 }
 
+/** Round 21: each assembly's steered corners' tie rod steering case (per newton of static load), worked out once. */
+const steerRatings = new WeakMap<AssembledVehicle, Map<string, ReadonlyMap<string, number> | undefined>>();
+/**
+ * Round 21 (V6's gap): a steered corner's other rated cases — the tie rod's force turning the wheels at standstill
+ * (steeringEffort.ts tieRodParkingForce), per newton of its static load — or none.
+ */
+export function steerRatingOf(p: VehicleProblem, asm: AssembledVehicle, id: CornerId, staticLoad: number): ReadonlyMap<string, number> | undefined {
+  if (!p.steering?.steered[id] || !(staticLoad > 0)) return undefined;
+  let byCorner = steerRatings.get(asm);
+  if (!byCorner) steerRatings.set(asm, (byCorner = new Map()));
+  const key = `${id}|${staticLoad.toFixed(1)}`;
+  if (byCorner.has(key)) return byCorner.get(key);
+  let out: ReadonlyMap<string, number> | undefined;
+  try {
+    const c = asm.built.get(p.roots[id]), tire = asm.corners.find((x) => x.id === id)?.tire;
+    const st = c?.design();
+    const f = c && st && st.solve.status === 'converged'
+      ? tieRodParkingForce(c, st, { cFactor: inputPerRev(0, p.steering), load: staticLoad, ...(tire ? { tire: { profile: tire.profile, model: tire.model } } : {}) })
+      : null;
+    if (f !== null && f > 0) out = new Map([['tie rod', f / staticLoad]]);
+  } catch { out = undefined; }
+  byCorner.set(key, out);
+  return out;
+}
+
 export function worstPart(p: VehicleProblem, asm: AssembledVehicle, id: CornerId, at: PartMoment, staticLoad: number, limit: number): (WorstPart & { past: WorstPart[] }) | null {
   const c = asm.built.get(p.roots[id]);
-  const rated = c?.partRatings();
+  const rated = c?.partRatings(steerRatingOf(p, asm, id, staticLoad));
   if (!c || !rated || !rated.size) return null;
   const rack = p.steering?.steered[id] ? (isLeft(id) ? at.rack : -at.rack) : 0;
   let s;

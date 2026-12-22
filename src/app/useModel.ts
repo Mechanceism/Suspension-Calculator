@@ -14,6 +14,7 @@ import { DoubleWishbone, type CornerState, type PartStrength } from '../core/sus
 import { PROFILES } from '../core/tests/checks';
 import { rollCamber, ackermann } from '../core/suspension/derived';
 import { steeringWheelAngle, inputPerRev } from '../core/tests/steer';
+import { tieRodParkingForce } from '../core/suspension/steeringEffort';
 
 const mechanismOf = steeringMechanism;
 import { characteristics, deg, type Characteristics } from '../core/suspension/characteristics';
@@ -457,9 +458,19 @@ export function useModel(): Model {
   const strength = useMemo(() => {
     const limit = PROFILES.default.checks.partOverload?.threshold ?? 4.5;
     let parts: PartStrength[] | null = null;
-    try { parts = built.corner?.partStrength(limit) ?? null; } catch { parts = null; }
+    try {
+      // (Round 21: a steered corner's tie rod also rated for turning the wheels at standstill.)
+      const c = built.corner;
+      let extra: Map<string, number> | undefined;
+      if (c && steered && staticLoad > 0) {
+        const st = c.design();
+        const f = st.solve.status === 'converged' ? tieRodParkingForce(c, st, { cFactor: inputPerRev(0, ratioSpec), load: staticLoad, ...(tireSetup ? { tire: tireSetup } : {}) }) : null;
+        if (f !== null && f > 0) extra = new Map([['tie rod', f / staticLoad]]);
+      }
+      parts = c?.partStrength(limit, undefined, extra) ?? null;
+    } catch { parts = null; }
     return parts && parts.length ? { staticLoad, limit, parts } : null;
-  }, [built, staticLoad]);
+  }, [built, staticLoad, steered, tireSetup, cFactor, ratioSpec.cFactorLock]);
 
   return { error: live.error, corner: live.corner, strength, sweep, current, steerSweep, damperLimits };
 }

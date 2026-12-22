@@ -219,7 +219,7 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
     state: structuredClone({
       st, last, driver: driver.st, memory: car.memory(), loadMean, liftTime, bumpStopTime, loadVarSum, accSum, metricCount, lastMetricT,
       bumpWork, dissipated, kickMean, maxKick, maxPathError, maxSideslip, rollMargin, t0, nextFrame, TS, maxSway, pedalSwaps, pedalSide,
-      wheels: { angle: wheelSpin.angle, tread: wheelSpin.tread }, spine, heat,
+      wheels: { angle: wheelSpin.angle, tread: wheelSpin.tread }, spine, heat, steerRun,
     }),
   });
   if (resume) {
@@ -227,8 +227,10 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
       st: WorldState; last: WorldEval | null; driver: typeof driver.st; memory: unknown; loadMean: typeof loadMean; liftTime: number; bumpStopTime: number;
       loadVarSum: number; accSum: number; metricCount: number; lastMetricT: number; bumpWork: number; dissipated: number; kickMean: number; maxKick: number;
       maxPathError: number; maxSideslip: number; rollMargin: typeof rollMargin; t0: number; nextFrame: number; wheels: { angle: WheelSpin['angle']; tread: WheelSpin['tread'] };
-      TS: typeof TS; maxSway: number; spine: SpineState; pedalSwaps?: number; pedalSide?: number; heat?: typeof heat;
+      TS: typeof TS; maxSway: number; spine: SpineState; pedalSwaps?: number; pedalSide?: number; heat?: typeof heat; steerRun?: typeof steerRun;
     };
+    // (Round 21: the steering's run-wide most and time held back, carried on.)
+    if (r.steerRun) Object.assign(steerRun, r.steerRun);
     Object.assign(st, r.st);
     last = r.last;
     Object.assign(driver.st, r.driver);

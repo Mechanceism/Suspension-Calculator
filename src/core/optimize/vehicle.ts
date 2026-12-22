@@ -42,6 +42,7 @@ import { checkResiduals } from '../tests/checks';
 import type { EffortSpec } from '../suspension/steeringEffort';
 import type { BrakeSystem, BrakeDetail } from '../vehicle/brakes';
 import { shimmyReport, steerReturnOf, type ShimmySpec } from './shimmyOf';
+import { returnTimeValue } from '../vehicle/steerReturn';
 import type { SteerSystem } from '../tests/steerTorque';
 import {
   withVariables, variableValue, sampleCorner, cornerGoalResiduals, goalValue, holdValue, holdTarget, getPoint, goalMiss, limitMiss,
@@ -913,7 +914,7 @@ export function vehicleGoalValue(kind: VehicleGoalKind, p: VehicleProblem, e: Ve
     case 'antiDive': case 'antiSquat': return antiOf(p, e, kind);
     case 'shimmy': return shimmyReport(p, e.geometries, 15)?.worn.minZeta ?? null;
     // Round 21, V3: the steering let go mid-turn (not within the check's 5 s: 5 s + where it stopped, so it still points the way).
-    case 'returnTime': { const r = steerReturnOf(p, e.geometries); return r ? (Number.isFinite(r.time) ? r.time : 5 + r.rest / 10) : null; }
+    case 'returnTime': { const r = steerReturnOf(p, e.geometries); return r ? returnTimeValue(r) : null; }
     case 'returnOvershoot': return steerReturnOf(p, e.geometries)?.overshoot ?? null;
     case 'steeringEffort': case 'parkingEffort': case 'scrubLimit': case 'recentering': {
       const v = steeredValues(kind, p, e, roots);

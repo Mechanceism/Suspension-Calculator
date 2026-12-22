@@ -43,6 +43,21 @@ export interface SteerReturn {
   rest: number;
   /** The road-wheel angle at release, rad. */
   delta0: number;
+  /**
+   * The trail's torque at release toward center, as a multiple of the friction (over 1: it starts back; −1 to 1: the
+   * friction holds it; under −1: it turns further in). What the goal reads when the wheel doesn't come back (returnTimeValue).
+   */
+  pull: number;
+}
+
+/**
+ * Round 21: the *Back to center* goal's reading (s): the time back; not back within the check, 5 + where it ended ÷ 10
+ * plus 10 × how far the trail's pull at release is short of the friction (0 once it beats it). The last part gives a
+ * wheel the friction holds a slope toward more trail (else every caster short of moving it read the same, and the
+ * optimizer, freeing 33 points on the default car, saw nothing to follow). It meets the other readings at pull ±1.
+ */
+export function returnTimeValue(r: Pick<SteerReturn, 'time' | 'rest' | 'pull'>): number {
+  return Number.isFinite(r.time) ? r.time : 5 + r.rest / 10 + 10 * Math.max(0, 1 - r.pull);
 }
 
 const T_END = 5, DT = 0.0005;
@@ -57,6 +72,8 @@ export function steerReturn(q: SteerReturnParams): SteerReturn | null {
   const v0 = u * ar0 + b * r0;
   const d0 = (v0 + a * r0) / u - af0;
   if (!(Math.abs(d0) > 1e-6)) return null;
+  // (The trail's torque at release toward center, −sign(δ0)·(−trail·Ff0), against the friction.)
+  const pull = Math.max(-100, Math.min(100, (trail * Ff0 * Math.sign(d0)) / Math.max(friction, 1e-9)));
   const f = (s: number[], stuck: boolean): number[] => {
     const [v, r, d, w] = s as [number, number, number, number];
     const Ff = -Cf * ((v + a * r) / u - d), Fr = -Cr * ((v - b * r) / u);
@@ -84,5 +101,5 @@ export function steerReturn(q: SteerReturnParams): SteerReturn | null {
     if (time !== Infinity) overshoot = Math.max(overshoot, -d1 / Math.abs(d0));
     if (!s.every(Number.isFinite)) return null;
   }
-  return { time, overshoot: 100 * overshoot, rest: (100 * Math.abs(s[2]!)) / Math.abs(d0), delta0: d0 };
+  return { time, overshoot: 100 * overshoot, rest: (100 * Math.abs(s[2]!)) / Math.abs(d0), delta0: d0, pull };
 }

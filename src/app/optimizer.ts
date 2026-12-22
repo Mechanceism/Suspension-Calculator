@@ -41,7 +41,7 @@ import { STATE_KEY } from './anchors';
 import { lockKeys, pointAxisLocked } from './locks';
 import { toSpec } from './heldDimensions';
 import type { SegmentSpec } from '../core/tests/segments';
-import type { TestRun, TestRunOptions, PlaybackFrame } from '../core/tests/run';
+import { keepBetterLine, type TestRun, type TestRunOptions, type PlaybackFrame } from '../core/tests/run';
 import type { VehicleSensitivity } from '../core/optimize/vehicle';
 import { rateSteps, type RateVar, type RateTest, type RateProgress, type RateResult } from '../core/optimize/rates';
 import { runSteps } from '../core/optimize/leastSquares';
@@ -903,21 +903,87 @@ export const runDropCheckJob = (problem: VehicleProblem, height: number) => runO
  * `onFrames` (round 10, L4): the run's frames over time as they're worked out — the frames from index `from` on
  * (replacing any there were from there), about every 100 ms.
  */
-export function runTestJob(problem: VehicleProblem, segments: SegmentSpec[], opts: TestRunOptions, onFrames?: (from: number, frames: PlaybackFrame[]) => void): { done: Promise<TestRun>; cancel(): void } {
+export function runTestJob(problem: VehicleProblem, segments: SegmentSpec[], opts: TestRunOptions, onFrames?: (from: number, frames: PlaybackFrame[]) => void, lines?: LineAsk): { done: Promise<TestRun>; cancel(): void } {
+  if (lines) return twoLineJob(problem, segments, opts, onFrames, lines);
+  const job = testWorker<TestRun>({ kind: 'test', problem, segments, opts, ...(onFrames ? { stream: true } : {}) }, onFrames);
+  return { done: job.done, cancel: job.cancel };
+}
+
+/**
+ * Round 22 (the user: running *Autocross (complex)* "looks like it finishes and then starts over"): runTestJob drives
+ * O5's two lines as their own jobs, the least curvature in a second worker started by how many of the Device menu's
+ * workers (POOL_SIZE) are free (`freeTestWorkers`) at the time:
+ * - two or more free when the line is picked (before any driving; a big machine, or a batch with room): at once;
+ * - one free when the drive on the line picked falls behind (TestRunOptions.onLate: the check likely due): then;
+ * - else after the first drive, only when the check is due (as runTest drives them).
+ * Dropped if the check isn't due after all. The answer is runTest's either way. Why not always at once: measured on a
+ * 2-core, 4-thread laptop (POOL_SIZE 2), the road car's *Autocross (complex)* took 15.6 s one after the other and
+ * 11.5 s with both started together — but a run that didn't need the second (the FSAE car's) went from 6.3 to 9.1 s,
+ * the two sharing the cores; so with one worker to spare it waits for the run to fall behind (the default car: by
+ * segment 4 of 21). `onStage` gets what's happening, for the progress line (null: nothing to add).
+ */
+export interface LineAsk { onStage?: (text: string | null) => void }
+
+/** Round 22: test workers running now (runTestJob's), to judge whether a second line has a worker to spare. */
+let busyTestWorkers = 0;
+/** The Device menu's workers not running a test now (round 22). */
+export const freeTestWorkers = () => POOL_SIZE - busyTestWorkers;
+const STAGE_EARLY = 'also driving the smoothest line alongside, in case the chosen one drives slower than planned';
+const STAGE_LATE = 'the chosen line is driving slower than planned: also driving the smoothest line alongside';
+
+/** O5's check in words: how much slower than planned the chosen line drove. */
+export const lineSlowText = (c: { planned: number; driven: number }) => `the chosen line drove ${Math.round((c.driven / c.planned - 1) * 100)} % slower than planned`;
+
+/**
+ * One test job in its own worker (counted busy until it answers or is stopped): its answer, its streamed frames, and
+ * round 22's line pick and running late; cancel ends the wait.
+ */
+function testWorker<R>(msg: object, onFrames?: (from: number, frames: PlaybackFrame[]) => void, on?: { line?: (variant: number) => void; late?: () => void }): { done: Promise<R>; cancel(): void } {
   const worker = new Worker(new URL('./optimizer.worker.ts', import.meta.url), { type: 'module' });
+  busyTestWorkers++;
+  let busy = true;
+  const end = () => { worker.terminate(); if (busy) { busy = false; busyTestWorkers--; } };
   let stop = () => {};
-  const done = new Promise<TestRun>((res, rej) => {
+  const done = new Promise<R>((res, rej) => {
     stop = () => rej(new JobCancelled());
     worker.onmessage = (e: MessageEvent) => {
-      const m = e.data as { type: 'done'; result: TestRun } | { type: 'error'; message: string } | { type: 'frames'; from: number; frames: PlaybackFrame[] };
+      const m = e.data as { type: 'done'; result: R } | { type: 'error'; message: string } | { type: 'frames'; from: number; frames: PlaybackFrame[] } | { type: 'line'; variant: number } | { type: 'late' };
       if (m.type === 'frames') { onFrames?.(m.from, m.frames); return; }
-      worker.terminate();
+      if (m.type === 'line') { on?.line?.(m.variant); return; }
+      if (m.type === 'late') { on?.late?.(); return; }
+      end();
       if (m.type === 'error') rej(new Error(m.message)); else res(m.result);
     };
-    worker.onerror = (e) => { worker.terminate(); rej(new Error(e.message || 'Test worker failed')); };
+    worker.onerror = (e) => { end(); rej(new Error(e.message || 'Test worker failed')); };
   });
-  worker.postMessage({ kind: 'test', problem, segments, opts, ...(onFrames ? { stream: true } : {}) });
-  return { done, cancel: () => { worker.terminate(); stop(); } };
+  worker.postMessage(msg);
+  return { done, cancel: () => { end(); stop(); } };
+}
+
+/** Round 22: the test with O5's two lines as their own jobs (runTest's answer, the same run for run). */
+function twoLineJob(problem: VehicleProblem, segments: SegmentSpec[], opts: TestRunOptions, onFrames: ((from: number, frames: PlaybackFrame[]) => void) | undefined, { onStage }: LineAsk): { done: Promise<TestRun>; cancel(): void } {
+  let other: ReturnType<typeof testWorker<TestRun>> | null = null;
+  let cancelled = false;
+  const startOther = () => { other ??= testWorker<TestRun>({ kind: 'test', problem, segments, opts, line: 'smoothest' }); return other; };
+  // (Started alongside only with a worker free for it: two free at the pick, one once the first falls behind.)
+  const alongside = (need: number, stage: string) => {
+    if (cancelled || other || freeTestWorkers() < need) return;
+    startOther();
+    onStage?.(stage);
+  };
+  const chosen = testWorker<{ run: TestRun; check: { planned: number; driven: number } | null }>(
+    { kind: 'test', problem, segments, opts, line: 'chosen', ...(onFrames ? { stream: true } : {}) }, onFrames,
+    { line: (variant) => { if (variant > 0) alongside(2, STAGE_EARLY); }, late: () => alongside(1, STAGE_LATE) });
+  const done = chosen.done.then(async ({ run, check }) => {
+    if (!check) { other?.cancel(); other?.done.catch(() => {}); onStage?.(null); return run; }
+    const o = other;
+    onStage?.(o ? `${lineSlowText(check)}: finishing the drive on the smoothest line…` : `driving it again on the smoothest line (${lineSlowText(check)})…`);
+    const alt = await startOther().done;
+    onStage?.(null);
+    return keepBetterLine(run, alt, check);
+  });
+  done.catch(() => { other?.cancel(); other?.done.catch(() => {}); onStage?.(null); });
+  return { done, cancel: () => { cancelled = true; chosen.cancel(); other?.cancel(); other?.done.catch(() => {}); } };
 }
 
 /** A worker job with progress messages; stop() ends it (the caller keeps the last progress). */

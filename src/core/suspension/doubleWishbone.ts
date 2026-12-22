@@ -719,12 +719,12 @@ export class DoubleWishbone {
    * the corner's static load: its rating (partRatings, × `limit` ÷ 3) ÷ its force per newton that way. Weakest first;
    * parts the rated cases barely load (as the tests' part check) have no rating and are left out. Null: no parts.
    */
-  partStrength(limit = 4.5, grip = 2): PartStrength[] | null {
-    const key = `${limit}|${grip}`;
+  partStrength(limit = 4.5, grip = 2, extra?: ReadonlyMap<string, number>): PartStrength[] | null {
+    const key = `${limit}|${grip}|${extra ? [...extra].map(([k, v]) => `${k}=${v}`).join(',') : ''}`;
     if (this.strengthCache.has(key)) return this.strengthCache.get(key)!;
     let out: PartStrength[] | null = null;
     const st = this.design();
-    const rated = st.solve.status === 'converged' ? this.partRatings() : null;
+    const rated = st.solve.status === 'converged' ? this.partRatings(extra) : null;
     const r = rated && rated.size ? this.partJoints(st, [vec3(1, 0, 0), vec3(0, 1, 0), vec3(0, 0, 1)]) : null;
     if (rated && r) {
       const top = Math.max(...rated.values());
@@ -774,9 +774,18 @@ export class DoubleWishbone {
   private ratingCache: Map<string, number> | null | undefined = undefined;
   /**
    * Round 11, M4b: each part's largest force (N) over the 1-2-3 load cases at the design position, per newton of the
-   * corner's static load (× limit ÷ 3: its rating). Null: no parts (see partForces).
+   * corner's static load (× limit ÷ 3: its rating). Null: no parts (see partForces). Round 21: `extra`, other cases'
+   * forces per newton of static load (the tie rod's steering case, steeringEffort.ts tieRodParkingForce), each part
+   * rated for the larger.
    */
-  partRatings(): Map<string, number> | null {
+  partRatings(extra?: ReadonlyMap<string, number>): Map<string, number> | null {
+    const base = this.baseRatings();
+    if (!base || !extra?.size) return base;
+    const out = new Map(base);
+    for (const [part, f] of extra) if (out.has(part) && f > (out.get(part) ?? 0)) out.set(part, f);
+    return out;
+  }
+  private baseRatings(): Map<string, number> | null {
     if (this.ratingCache !== undefined) return this.ratingCache;
     const st = this.design();
     const f = st.solve.status === 'converged' ? this.partForces(st, RATED_CASES) : null;

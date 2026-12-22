@@ -57,7 +57,7 @@ import { parseAero, type AeroModel } from '../core/vehicle/aero';
 import { DEFAULT_STYLE_VALUES, DRIFT_ENTRIES, type BrokenKind, type DriftEntry } from '../core/tests/segments';
 import {
   defaultDesign, mergedCorners, layoutOf, rootOf, POINT_KEYS, POINT_NAMES, SCALAR_KEYS, SCALAR_META, SPRING_KEYS, SPRING_META,
-  DAMPER_KEYS, DAMPER_META, STEER_KEYS, STEER_META, MECH_STEER_KEYS, TIRE_KEYS, TIRE_META, VEHICLE_KEYS, VEHICLE_META,
+  DAMPER_KEYS, DAMPER_META, STEER_KEYS, STEER_META, MECH_STEER_KEYS, STEER_SYSTEM_KEYS, TIRE_KEYS, TIRE_META, VEHICLE_KEYS, VEHICLE_META,
   DEFAULT_LINKS, DEFAULT_SETTINGS, oneDiffPerAxle, SHARED_META, defaultShared, defaultOptimizerSetup, defaultVehicleOptimizerSetup, defaultGrip, GRIP_KEYS, GRIP_META,
   defaultTireGrip, MF_KEYS, MF_META, RIDE_KEYS, DAMPER_TWO_STAGE_KEYS, SETUP_STEPS, AERO_KEYS, AERO_META, defaultAero, PT_KEYS, PT_META, defaultPowertrain, type PowertrainSettings, BRAKE_KEYS, BRAKE_META, FADE_KEYS, FADE_META, BRAKE_MORE_KEYS, BRAKE_MORE_META, SHIMMY_KEYS, SHIMMY_META, defaultShimmy, defaultBrakes, TOW_KEYS, TOW_META, defaultTow,
   type VehicleOptimizerSetup, type HeldDimension, newDimId, loopInUse, type LoopSettings, DEFAULT_SEARCH_BATCH, DEFAULT_RATE_BATCH,
@@ -72,7 +72,7 @@ import { VEHICLE_GOAL_KINDS } from '../core/optimize/vehicle';
 import { LIST_KINDS, newRow, listKindOfCorner, isScoped, type GoalRow, type ListKind } from './goalList';
 
 export const FILE_FORMAT = 'suspension-calculator-project';
-export const FORMAT_VERSION = 74;
+export const FORMAT_VERSION = 77;
 export const APP_VERSION: string = pkg.version;
 
 type FieldJson = { text: string; value: number };
@@ -552,6 +552,22 @@ const MIGRATIONS: Record<number, (f: Json) => Json> = {
   // 73 → 74: the search plan (round 19: the driving search's batch and the tuning's, `vehicleOptimizer.loop.searchBatch` /
   // `rateBatch`), which before came from the computer's workers. Older files: 12 each, what a 12-worker computer used.
   73: (f) => ({ ...f, formatVersion: 74 }),
+  // 74 → 75: power steering and the driver's hands (round 21, V1 + V2: `steering.assistPower` … `handSpeed`). Older
+  // files: manual steering and the default driver (the readers fill them in).
+  74: (f) => ({ ...f, formatVersion: 75 }),
+  // 75 → 76: drifts can be turned off for a test (`noDrifts`) or a segment (`noDrift`). Older files: allowed, as before.
+  75: (f) => ({ ...f, formatVersion: 76 }),
+  // 76 → 77: power steering per corner (round 21), on by default with the steering at 400 W. Older files steered by
+  // hand (their assist was 0 W unless set): their corners read as without it, unless a power was set (then its steered
+  // corners have it), so their results stay as they were.
+  76: (f) => {
+    const st = isObj(f.steering) && isObj(f.steering.assistPower) ? f.steering.assistPower.value : 0;
+    const had = typeof st === 'number' && st > 0;
+    return {
+      ...f, formatVersion: 77,
+      ...(isObj(f.settings) ? { settings: Object.fromEntries(Object.entries(f.settings).map(([k, v]) => [k, isObj(v) && !('powerSteering' in v) ? { ...v, powerSteering: had && v.steered === true } : v])) } : {}),
+    };
+  },
   39: (f) => ({ ...f, formatVersion: 40, ...(isObj(f.vehicle) && isObj(f.vehicle.fields) ? { vehicle: { ...f.vehicle, fields: { ...f.vehicle.fields, rollingResistance: { text: '0', value: 0 } } } } : {}) }),
   // 34 → 35: aero side force, roll sensitivity and balance shift off.
   34: (f) => ({ ...f, formatVersion: 35, ...(isObj(f.aero) && isObj(f.aero.fields) ? { aero: { ...f.aero, fields: { ...f.aero.fields, CsA: { text: '0', value: 0 }, sideCp: { text: '900', value: 900 }, rollSensF: { text: '0', value: 0 }, rollSensR: { text: '0', value: 0 }, yawBalance: { text: '0', value: 0 } } } } : {}) }),
@@ -617,6 +633,8 @@ function readTests(raw: unknown, warnings: string[]): TestDesign[] {
         bumps: Object.fromEntries(CORNER_IDS.map((id) => [id, fieldOr(bumpsRaw[id], 'length', d.bumps[id], where(`bump ${id}`))])) as TestSegment['bumps'],
         lumpy: sr.lumpy === true,
         ...(sr.coast === true ? { coast: true } : {}),
+        // (Round 21, format 76: no drift in this segment.)
+        ...(sr.noDrift === true ? { noDrift: true } : {}),
         ...(sr.transition === true ? { transition: true } : {}),
         ...((ROUNDINGS as readonly unknown[]).includes(sr.rounding) ? { rounding: sr.rounding as Rounding } : {}),
         rough: (() => {
@@ -664,6 +682,8 @@ function readTests(raw: unknown, warnings: string[]): TestDesign[] {
       ...(isObj(t.course) && (t.course.kind === 'custom' || (COURSE_KIND_IDS as string[]).includes(String(t.course.kind)))
         ? { course: { on: t.course.on === true, kind: t.course.kind as CourseKind, width: fieldOr(t.course.width, 'distance', { text: '', value: NaN }, `test "${name}" course width`) } } : {}),
       ...(t.style === 'none' || t.style === 'drift' || t.style === 'rally' || t.style === 'drag' ? { style: t.style } : {}),
+      // (Round 21, format 76: drifts not allowed in this test.)
+      ...(t.noDrifts === true ? { noDrifts: true } : {}),
       speedMode: t.speedMode === 'max' || t.speedMode === 'grip' ? t.speedMode : 'hold',
       // Round 16, R7 (format 69): crests and dips.
       ...((ROUNDINGS as readonly unknown[]).includes(t.rounding) ? { rounding: t.rounding as Rounding } : {}),
@@ -1148,6 +1168,8 @@ export function importProject(data: unknown): ImportResult {
     const r = isObj(settingsRaw[id]) ? settingsRaw[id] as Json : {};
     return [id, {
       steered: typeof r.steered === 'boolean' ? r.steered : DEFAULT_SETTINGS[id].steered,
+      // (Round 21, format 77: power steering on this corner; absent: as *Steers*.)
+      ...(typeof r.powerSteering === 'boolean' ? { powerSteering: r.powerSteering } : {}),
       powered: typeof r.powered === 'boolean' ? r.powered : DEFAULT_SETTINGS[id].powered,
       brake: r.brake === 'none' || r.brake === 'inboard' || r.brake === 'outboard' || r.brake === 'driveline' ? r.brake : DEFAULT_SETTINGS[id].brake,
       drive: r.drive === 'hub' ? 'hub' : 'chassis',
@@ -1179,7 +1201,10 @@ export function importProject(data: unknown): ImportResult {
       const w: string[] = [];
       const r = readRecord(f.steering, STEER_KEYS, (k) => STEER_META[k].quantity, def.steer, 'steering', w);
       const older = isObj(f.steering) && !('cFactorLock' in f.steering);
-      warnings.push(...w.filter((x) => !(older && x.startsWith('steering.cFactorLock'))));
+      // Format 75 (round 21): power steering and the driver's hands; older files take the defaults quietly.
+      const noSystem = isObj(f.steering) && !('assistPower' in f.steering);
+      warnings.push(...w.filter((x) => !(older && x.startsWith('steering.cFactorLock'))
+        && !(noSystem && STEER_SYSTEM_KEYS.some((k) => x.startsWith(`steering.${k}`)))));
       return r;
     })(),
     droop: num(motion.droop, def.droop),

@@ -20,6 +20,7 @@ import { characteristics } from './characteristics';
 import { rotatePointAboutAxis } from '../math/geom';
 import { patchSamples, type TireProfile } from '../tire/geometry';
 import { solveLoadedHeight, type TireForceModel } from '../tire/model';
+import { driverShare, type SteerSystem } from '../tests/steerTorque';
 
 export interface EffortSpec {
   /** Steering input per steering-wheel revolution at center: rack mm/rev (steering arm: arm deg/rev). */
@@ -34,6 +35,11 @@ export interface EffortSpec {
   pneumaticTrail: number;
   /** Tire: the patch for the parking torque (without one, the rigid contact point). */
   tire?: { profile: TireProfile; model: TireForceModel };
+  /**
+   * Round 21, V1: power steering. Given, the parking and at-speed efforts are what's left for the driver (steerTorque.ts
+   * driverShare): parking at its rated steering-wheel speed and standing still; at speed at 100 km/h (its taper there).
+   */
+  assist?: SteerSystem;
 }
 
 export interface SteeringEffort {
@@ -50,6 +56,8 @@ export interface SteeringEffort {
   atSpeed: number;
   /** Knuckle rotation about the steering axis per steering-wheel rotation, at center. */
   ratio: number;
+  /** Round 21, V1: with power steering, the efforts without it (parking and atSpeed are then the driver's share). */
+  unassisted?: { parking: number; atSpeed: number };
 }
 
 interface Solvable { solve(inputs: CornerInputs, initial?: Poses): CornerState; geometry: DoubleWishboneGeometry }
@@ -87,7 +95,11 @@ export function steeringEffort(corner: Solvable, state: CornerState, s: EffortSp
   // Side force on the outside (loaded) wheel points inboard; only its torque about the axis.
   const contact = vec3(chars.contactPoint.x, groundY, chars.contactPoint.z);
   const lat = steeringLoads(state, contact, { vertical: 0, lateral: -s.lateralG * s.load, longitudinal: 0, pneumaticTrail: s.pneumaticTrail }, vec3(1, 0, 0), s.cFactor).axisTorque;
-  const out: SteeringEffort = { parking: (2 * Math.abs(park) * ratio) / 1000, atSpeed: (2 * Math.abs(lat) * ratio) / 1000, ratio };
+  const parking = (2 * Math.abs(park) * ratio) / 1000, atSpeed = (2 * Math.abs(lat) * ratio) / 1000;
+  const A = s.assist;
+  const out: SteeringEffort = A && A.assistPower > 0
+    ? { parking: driverShare(A, parking, A.assistSpeed, 0), atSpeed: driverShare(A, atSpeed, A.assistSpeed, 100 / 3.6), ratio, unassisted: { parking, atSpeed } }
+    : { parking, atSpeed, ratio };
   if (!recenter) return out;
   // R4, at speed: the side force on the mechanical trail only (+ trail = the axis meets the ground ahead of the patch:
   // the force behind it turns the wheel back).
@@ -98,6 +110,31 @@ export function steeringEffort(corner: Solvable, state: CornerState, s: EffortSp
   const slow = weightLift(corner, state, s);
   if (slow === null) return out;
   return { ...out, recenter: { slow, speed } };
+}
+
+/** Round 21: the tire friction the tie rod's steering case turns the wheels against at standstill (a dry road, rubber). */
+export const PARK_RATE_MU = 1;
+
+/**
+ * Round 21 (V6's gap): the tie rod's force (N) in the steering case — the wheel turned at standstill on a dry road
+ * (PARK_RATE_MU), the patch twisted about the steering axis, the parking torque above. That is what sizes a real tie
+ * rod; the 1-2-3 load cases barely load one on a design with little scrub or trail (it then had no rating and its
+ * overloads went unjudged). By virtual work the rack's push for this wheel is the parking torque at the steering wheel
+ * for both wheels ÷ 2 × 2π ÷ c (c: rack m per steering-wheel turn); along the tie rod it is that ÷ |cos| of the tie rod's
+ * angle to the rack's travel (no less than 0.2). Rack steering only (a steering arm's input is an angle): else null.
+ * `load`: the corner's static tire load (N); with a tire, its patch (else the rigid contact point).
+ */
+export function tieRodParkingForce(corner: Solvable, state: CornerState, s: { cFactor: number; load: number; tire?: EffortSpec['tire']; mu?: number }): number | null {
+  const g = corner.geometry;
+  if (g.steering && g.steering.kind !== 'rack') return null;
+  const e = steeringEffort(corner, state, { cFactor: s.cFactor, mu: s.mu ?? PARK_RATE_MU, load: s.load, lateralG: 0, pneumaticTrail: 0, ...(s.tire ? { tire: s.tire } : {}) });
+  if (!e || !(e.parking > 0)) return null;
+  const rack = (e.parking / 2) * (2 * Math.PI) / (s.cFactor / 1000);
+  const p = state.points;
+  const tr = sub(p.trOuter, p.trInner), ax = g.rackAxis ?? vec3(1, 0, 0);
+  if (!(length(tr) > 0) || !(length(ax) > 0)) return null;
+  const cos = Math.abs(dot(normalize(tr), normalize(ax)));
+  return rack / Math.max(cos, 0.2);
 }
 
 /**

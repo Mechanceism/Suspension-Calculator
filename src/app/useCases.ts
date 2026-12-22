@@ -24,26 +24,28 @@ export interface UseCaseSpec {
   timeWeight: number;
   /** Optimizer goals switched on (the rest of the extra goals off). */
   goals: VehicleGoalKind[];
+  /** Round 21, V4: targets for some of its goals (else the goal's default). */
+  targets?: Partial<Record<VehicleGoalKind, number>>;
   /** Towing: the trailer switched on. */
   trailer?: boolean;
 }
 
 /** The goals a use case may switch on or off (the test goals are the optimize loop's own). */
-const EXTRA_GOALS: VehicleGoalKind[] = ['steeringEffort', 'parkingEffort', 'scrubLimit', 'bumpSteer'];
+const EXTRA_GOALS: VehicleGoalKind[] = ['steeringEffort', 'parkingEffort', 'scrubLimit', 'bumpSteer', 'returnTime', 'returnOvershoot', 'shimmy'];
 
 export const USE_CASES: UseCaseSpec[] = [
   { id: 'track', label: 'Autocross / track', hint: 'Fastest around a course: lap tests at the grip limit (Grip only), scored on how long they take; the ride counts only as a tie-breaker.',
-    tests: ['Autocross (simple)', 'Autocross (complex)', 'Balanced'], speedMode: 'grip', profile: 'track', timeWeight: 1, goals: [] },
+    tests: ['Autocross (simple)', 'Autocross (complex)', 'Balanced'], speedMode: 'grip', profile: 'track', timeWeight: 1, goals: ['steeringEffort', 'scrubLimit', 'returnTime', 'returnOvershoot'] },
   { id: 'road', label: 'Road car', hint: 'Comfort and safety at everyday speeds: the tests at their set speeds (Maximums) with the street pass rules; the ride, steering effort, scrub radius and bump steer count; time a little.',
-    tests: ['Balanced', 'Pothole while braking', 'Hills'], speedMode: 'max', profile: 'street', timeWeight: 0.25, goals: ['steeringEffort', 'scrubLimit', 'bumpSteer'] },
+    tests: ['Balanced', 'Pothole while braking', 'Hills'], speedMode: 'max', profile: 'street', timeWeight: 0.25, goals: ['steeringEffort', 'parkingEffort', 'scrubLimit', 'bumpSteer', 'returnTime', 'returnOvershoot', 'shimmy'], targets: { returnTime: 1, returnOvershoot: 10 } },
   { id: 'offroad', label: 'Off-road', hint: 'Rough ground and hills: travel and bump stops matter, a wheel lifting is fine; time counts half.',
-    tests: ['Hills', 'Rally stage'], speedMode: 'grip', profile: 'offroad', timeWeight: 0.5, goals: [] },
+    tests: ['Hills', 'Rally stage'], speedMode: 'grip', profile: 'offroad', timeWeight: 0.5, goals: ['steeringEffort', 'parkingEffort', 'returnTime', 'returnOvershoot', 'shimmy'], targets: { returnOvershoot: 25 } },
   { id: 'drift', label: 'Drift', hint: 'Sliding on purpose: the Drift pass rules (a wider lane, slides and wheelspin noted); lap tests scored on time.',
-    tests: ['Autocross (simple)', 'Autocross (complex)'], speedMode: 'grip', profile: 'drift', timeWeight: 1, goals: [] },
+    tests: ['Autocross (simple)', 'Autocross (complex)'], speedMode: 'grip', profile: 'drift', timeWeight: 1, goals: ['steeringEffort', 'returnTime'] },
   { id: 'towing', label: 'Towing / utility', hint: 'Pulling a trailer: the trailer switched on (Vehicle → Towing), hills and turns at their set speeds with the street pass rules; hitch load and sway are checked; time a little.',
-    tests: ['Hills', 'Balanced'], speedMode: 'max', profile: 'street', timeWeight: 0.25, goals: [], trailer: true },
+    tests: ['Hills', 'Balanced'], speedMode: 'max', profile: 'street', timeWeight: 0.25, goals: ['steeringEffort', 'parkingEffort', 'scrubLimit', 'returnTime', 'returnOvershoot', 'shimmy'], targets: { returnTime: 1, returnOvershoot: 10 }, trailer: true },
   { id: 'drag', label: 'Drag', hint: 'Straight-line acceleration: a quarter mile from standing, scored on how long it takes; the front lifting is fine, the rear stepping out is not.',
-    tests: ['Drag strip'], speedMode: 'grip', profile: 'drag', timeWeight: 1, goals: [] },
+    tests: ['Drag strip'], speedMode: 'grip', profile: 'drag', timeWeight: 1, goals: ['returnTime', 'returnOvershoot'], targets: { returnOvershoot: 10 } },
 ];
 
 export const useCaseSpec = (id: UseCase | undefined) => USE_CASES.find((u) => u.id === id);
@@ -66,7 +68,12 @@ export function withUseCase(d: Pick<DesignState, 'tests' | 'vehicleOptimizer' | 
   }
   // (Round 16, R3: the list's all-corners rows; a row for some corners only is the user's own, left as it is.)
   let goals = d.vehicleOptimizer.goals;
-  for (const k of EXTRA_GOALS) if (u.goals.includes(k) || goalOf(goals, k)) goals = withGoal(goals, k, { on: u.goals.includes(k) });
+  // (Round 21, V4: each use case's steering goals, some with their own targets.)
+  for (const k of EXTRA_GOALS) {
+    if (!u.goals.includes(k) && !goalOf(goals, k)) continue;
+    const t = u.targets?.[k];
+    goals = withGoal(goals, k, { on: u.goals.includes(k), ...(t !== undefined && u.goals.includes(k) ? { target: { text: String(t), value: t } } : {}) });
+  }
   goals = withGoal(goals, 'testTime', { on: true, weight: { text: String(u.timeWeight), value: u.timeWeight } });
   return { useCase: id, tests, vehicleOptimizer: { ...d.vehicleOptimizer, goals }, tow: { ...d.tow, on: u.trailer ? true : d.tow.on } };
 }

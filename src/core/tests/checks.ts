@@ -10,7 +10,7 @@ export type Severity = 'pass' | 'warn' | 'fail';
 
 export type CheckId =
   | 'nearLimit' | 'understeer' | 'oversteer' | 'wheelspin' | 'absActive' | 'lockup' | 'speedNotReached'
-  | 'bumpStop' | 'bottoming' | 'frameGround' | 'wheelLift' | 'rollover' | 'noSolution' | 'beyondGrip' | 'steerLimit' | 'pathError' | 'spin' | 'offCourse' | 'airborne' | 'blowout' | 'impact' | 'tireOverload' | 'brakeLimit' | 'brakeFade' | 'longPedal' | 'mcStroke' | 'kickback' | 'shimmy' | 'trailerSway' | 'hitchLoad' | 'lightTongue' | 'gripTarget' | 'partOverload' | 'driverInjury' | 'frameGive';
+  | 'bumpStop' | 'bottoming' | 'frameGround' | 'wheelLift' | 'rollover' | 'noSolution' | 'beyondGrip' | 'steerLimit' | 'pathError' | 'spin' | 'offCourse' | 'airborne' | 'blowout' | 'impact' | 'tireOverload' | 'brakeLimit' | 'brakeFade' | 'longPedal' | 'mcStroke' | 'kickback' | 'shimmy' | 'trailerSway' | 'hitchLoad' | 'lightTongue' | 'gripTarget' | 'partOverload' | 'driverInjury' | 'frameGive' | 'steerHeavy';
 
 export interface CheckSetting {
   severity: Severity;
@@ -86,6 +86,7 @@ export const CHECK_META: Record<CheckId, CheckMeta> = {
   driverInjury: { holds: true, label: 'Driver injury', hint: 'Over time (round 11): the driver on the seat (Vehicle → Inputs → More: where the seat is) as Brinkley\'s model, the one NASA uses for crew seats: along each direction (up and down, along the car, across it) the body is a spring and damper driven by the seat\'s motion, and its dynamic response is held against the limits for a risk of injury, the three directions together (β = √Σ (response ÷ limit)²). A Fail past the limits for about 5 % risk (up and down, into the seat: 18, the axis best backed by data, from USAF ejection seats\' spinal injuries), a Warning past those for about 0.5 %. A Fail keeps the driver\'s speed (with speeds as maximums the driver won\'t slow down that segment to avoid it) unless *Slows* is ticked. The thresholds scale the limits.', threshold: { label: 'fails at', unit: '× 5 % limits' }, threshold2: { label: 'warn at', unit: '× 0.5 % limits' } },
   frameGive: { holds: true, label: 'Frame gave way', hint: "Over time (round 18): a wheel on its bump travel stop (the damper fully compressed) whose tire pushes harder than this multiple of its static load: past it the frame gives way at that force and doesn't spring back — it takes the landing's energy instead of handing it back as a bounce. A Fail with the energy it took and about how far it bent (nothing is drawn bent). A solid axle's frame gives way as one: both its wheels pushed up by the more either needs.", threshold: { label: 'gives at', unit: '× static' } },
   tireOverload: { label: 'Tire overload', hint: 'Over time (round 5): a tire\'s largest load as a multiple of its rated load (Tire → Load rating; when not given, estimated as its load at 15 % of its section height squashed at the set pressure) — a Warning above the second threshold, this rule\'s severity above the first.', threshold: { label: 'limit', unit: '× rated' }, threshold2: { label: 'warn at', unit: '× rated' } },
+  steerHeavy: { label: 'Steering too heavy', hint: 'Over time with the steering\u2019s forces in the drive (round 21): the driver\u2019s torque on the steering wheel — to turn it against the tires (their side force on the trail, the loads through the kingpin angle and caster, brake and drive forces through the scrub radius) and the friction, less what power steering gives — as a share of the driver\u2019s strength (Vehicle → Steering). At the first threshold the driver is at their limit (the wheel turns slower than they want, or the tires push it back): this rule\u2019s severity; past the second a Warning. Says how long the steering held the driver back. Power steering, less caster or scrub radius, or a slower steering ratio lighten it.', threshold: { label: 'fails at', unit: '% of strength' }, threshold2: { label: 'warn at', unit: '% of strength' } },
   offCourse: { slows: true, label: 'Off course / spun', hint: 'Driving over time with the driver steering: the car went more than twice its width off the line (and at least one width past the lane), or turned more than 90° from the path (across it or backwards). The run ends there: the test did not finish.', fixed: true },
 };
 export const CHECK_IDS = Object.keys(CHECK_META) as CheckId[];
@@ -151,6 +152,8 @@ const base: CheckProfile = {
   driverInjury: { severity: 'fail', threshold: 1, threshold2: 1 },
   // The frame giving way at a travel stop (round 18, S7): a Fail; well past a part's rating (a frame is built stronger).
   frameGive: { severity: 'fail', threshold: 6 },
+  // Round 21, V2: the steering's forces against the driver's strength (% of it): a Fail at their limit, a Warning past 80 %.
+  steerHeavy: { severity: 'fail', threshold: 100, threshold2: 80 },
 };
 
 export type BuiltinProfile = 'default' | 'street' | 'track' | 'drift' | 'offroad' | 'drag';

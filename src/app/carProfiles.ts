@@ -86,6 +86,13 @@ export interface CarProfileSpec {
   aero?: { CdA: number; downF: number; downR: number };
   /** Towing: the hitch's rated tongue load (kg; the trailer itself stays off). */
   hitchRating?: number;
+  /**
+   * Round 21: the steering system — power steering (W; 0: none, the front corners' *Power steering* unticked) and the
+   * return-to-center check's speed (km/h) and turn (g), within what the car does. Estimates for the class: ATV / UTV
+   * electric kits are sold at 220–600 W; a small car's column assist is about 400 W; a big car's rack motor or
+   * hydraulic pump about a kilowatt. Race cars without it: none.
+   */
+  steering: { assist: number; returnKmh: number; returnG: number };
 }
 
 const FSAE_TIRE = { diameter: 457, width: 190, rim: 254, text: '18x7.5-10', pressure: 83 };
@@ -97,6 +104,7 @@ export const CAR_PROFILES: CarProfileSpec[] = [
     front: { layout: SAMPLE_MACPHERSON, halfTrack: 760, tire: { diameter: 632, width: 205, rim: 406.4, text: '205/55R16', pressure: 230 }, unsprung: 40, rideHz: 1.3, zeta: 0.3, camber: -0.5 },
     rear: { layout: SAMPLE_MULTILINK, halfTrack: 750, tire: { diameter: 632, width: 205, rim: 406.4, text: '205/55R16', pressure: 220 }, unsprung: 35, rideHz: 1.5, zeta: 0.3, camber: -1.2 },
     mass: 1300, cgHeight: 540, frontShare: 0.61, wheelbase: 2600, brakeBias: 0.7, driveSplit: 1, drive: 'front', brakes: 'all', abs: true, diff: 'open',
+    steering: { assist: 400, returnKmh: 80, returnG: 0.4 },
     inertia: [450, 1800, 2000], droop: 80, bump: 80, rack: [50, 75], bars: [30, 12],
     // A 1.6 l four; one gear at about second's overall ratio (≈ 100 km/h at the redline).
     engine: { torque: 160, torqueRpm: 4000, power: 90, powerRpm: 6000, redline: 6500, idle: 800, clutch: 2000, ratio: 7.5, efficiency: 90 },
@@ -107,6 +115,7 @@ export const CAR_PROFILES: CarProfileSpec[] = [
     front: { layout: SAMPLE_LAYOUTS.find((l) => l.id === 'C')!.geometry, halfTrack: 610, tire: FSAE_TIRE, unsprung: 12, rideHz: 3.0, zeta: 0.6, camber: -1.5 },
     rear: { layout: SAMPLE_LAYOUTS.find((l) => l.id === 'C')!.geometry, halfTrack: 590, tire: FSAE_TIRE, unsprung: 13, rideHz: 3.2, zeta: 0.6, camber: -1 },
     mass: 300, cgHeight: 280, frontShare: 0.47, wheelbase: 1550, brakeBias: 0.62, driveSplit: 0, drive: 'rear', brakes: 'all', abs: false, diff: 'lsd',
+    steering: { assist: 0, returnKmh: 50, returnG: 0.6 },
     inertia: [35, 100, 140], droop: 30, bump: 30, rack: [75, 30], bars: [15, 10],
     // A 600 cc motorcycle engine in one gear (≈ second: ≈ 100 km/h at the redline).
     engine: { torque: 55, torqueRpm: 9500, power: 60, powerRpm: 11500, redline: 13000, idle: 1500, clutch: 5000, ratio: 11, efficiency: 88 },
@@ -117,6 +126,7 @@ export const CAR_PROFILES: CarProfileSpec[] = [
     front: { layout: SAMPLE_LAYOUTS.find((l) => l.id === 'C')!.geometry, halfTrack: 540, tire: { diameter: 254, width: 114, rim: 127, text: '10x4.50-5', pressure: 75 }, unsprung: 3, rideHz: 9, zeta: 0.2, camber: -1 },
     rear: { layout: SAMPLE_BEAM4, halfTrack: 600, tire: { diameter: 279, width: 180, rim: 127, text: '11x7.10-5', pressure: 75 }, unsprung: 6, rideHz: 9, zeta: 0.2, camber: 0 },
     mass: 165, cgHeight: 260, frontShare: 0.42, wheelbase: 1040, brakeBias: 0, driveSplit: 0, drive: 'rear', brakes: 'rear', abs: false, diff: 'locked',
+    steering: { assist: 0, returnKmh: 50, returnG: 0.6 },
     inertia: [8, 14, 18], droop: 10, bump: 10, rack: [60, 25], bars: [0, 0],
     // A 206 cc four-stroke kart engine (≈ 9 hp), a centrifugal clutch, 18 : 60 chain drive.
     engine: { torque: 12.5, torqueRpm: 3800, power: 6.7, powerRpm: 5600, redline: 6100, idle: 1800, clutch: 2400, ratio: 60 / 18, efficiency: 92 },
@@ -127,6 +137,7 @@ export const CAR_PROFILES: CarProfileSpec[] = [
     front: { layout: SAMPLE_LAYOUTS.find((l) => l.id === 'A')!.geometry, halfTrack: 1100, tire: { diameter: 1016, width: 343, rim: 431.8, text: '40x13.50R17', pressure: 140 }, unsprung: 140, rideHz: 1.0, zeta: 0.35, camber: 0 },
     rear: { layout: SAMPLE_BEAM4, halfTrack: 1080, tire: { diameter: 1016, width: 343, rim: 431.8, text: '40x13.50R17', pressure: 140 }, unsprung: 200, rideHz: 1.1, zeta: 0.35, camber: 0 },
     mass: 2700, cgHeight: 800, frontShare: 0.5, wheelbase: 3050, brakeBias: 0.75, driveSplit: 0, drive: 'rear', brakes: 'all', abs: false, diff: 'locked',
+    steering: { assist: 1200, returnKmh: 80, returnG: 0.3 },
     inertia: [1500, 5500, 6000], droop: 200, bump: 250, rack: [60, 70], bars: [25, 0],
     // A big V8 (≈ 870 hp) in one gear (≈ third: ≈ 215 km/h at the redline).
     engine: { torque: 1000, torqueRpm: 4800, power: 650, powerRpm: 6500, redline: 7000, idle: 900, clutch: 2500, ratio: 6, efficiency: 88 },
@@ -137,6 +148,7 @@ export const CAR_PROFILES: CarProfileSpec[] = [
     front: { layout: SAMPLE_LAYOUTS.find((l) => l.id === 'C')!.geometry, halfTrack: 830, tire: { diameter: 680, width: 245, rim: 508, text: '245/35R20', pressure: 220 }, unsprung: 40, rideHz: 1.9, zeta: 0.35, camber: -1.5 },
     rear: { layout: SAMPLE_LAYOUTS.find((l) => l.id === 'C')!.geometry, halfTrack: 820, tire: { diameter: 691, width: 305, rim: 508, text: '305/30R20', pressure: 220 }, unsprung: 45, rideHz: 2.1, zeta: 0.35, camber: -2 },
     mass: 1500, cgHeight: 440, frontShare: 0.42, wheelbase: 2650, brakeBias: 0.62, driveSplit: 0, drive: 'rear', brakes: 'all', abs: true, diff: 'lsd',
+    steering: { assist: 800, returnKmh: 100, returnG: 0.5 },
     inertia: [450, 1800, 2000], droop: 60, bump: 60, rack: [55, 70], bars: [40, 25],
     // ≈ 600 hp in one gear (≈ third: ≈ 250 km/h at the redline).
     engine: { torque: 770, torqueRpm: 3500, power: 450, powerRpm: 7000, redline: 8000, idle: 900, clutch: 2000, ratio: 4.3, efficiency: 88 },
@@ -148,6 +160,7 @@ export const CAR_PROFILES: CarProfileSpec[] = [
     front: { layout: SAMPLE_LAYOUTS.find((l) => l.id === 'C')!.geometry, halfTrack: 400, tire: { diameter: 381, width: 152, rim: 152.4, text: '15x6.00-6', pressure: 100 }, unsprung: 6, rideHz: 6, zeta: 0.2, camber: 0 },
     rear: { layout: SAMPLE_BEAM4, halfTrack: 430, tire: { diameter: 508, width: 203, rim: 203.2, text: '20x8.00-8', pressure: 70 }, unsprung: 15, rideHz: 6, zeta: 0.2, camber: 0 },
     mass: 200, cgHeight: 420, frontShare: 0.35, wheelbase: 1200, brakeBias: 0, driveSplit: 0, drive: 'rear', brakes: 'rear', rearDriveline: true, abs: false, diff: 'open',
+    steering: { assist: 0, returnKmh: 8, returnG: 0.15 },
     inertia: [12, 25, 30], droop: 10, bump: 10, rack: [40, 30], bars: [0, 0],
     // A 13 hp single, governed at 3600 rpm, through a big reduction (≈ 9 km/h at full throttle).
     engine: { torque: 27, torqueRpm: 2600, power: 9.7, powerRpm: 3400, redline: 3600, idle: 1200, clutch: 1500, ratio: 38, efficiency: 80 },
@@ -158,6 +171,7 @@ export const CAR_PROFILES: CarProfileSpec[] = [
     front: { layout: SAMPLE_MACPHERSON, halfTrack: 770, tire: { diameter: 632, width: 205, rim: 406.4, text: '205/55R16', pressure: 250 }, unsprung: 42, rideHz: 1.4, zeta: 0.3, camber: -0.7 },
     rear: { layout: SAMPLE_TWIST_BEAM, halfTrack: 765, tire: { diameter: 632, width: 205, rim: 406.4, text: '205/55R16', pressure: 250 }, unsprung: 38, rideHz: 1.6, zeta: 0.3, camber: -1 },
     mass: 1600, cgHeight: 500, frontShare: 0.56, wheelbase: 2700, brakeBias: 0.7, driveSplit: 1, drive: 'front', brakes: 'all', abs: true, diff: 'open',
+    steering: { assist: 500, returnKmh: 80, returnG: 0.4 },
     inertia: [550, 2200, 2400], droop: 80, bump: 80, rack: [50, 75], bars: [25, 0],
     // 150 kW, 310 N·m from standstill, 14 000 rpm, one gear (≈ 160 km/h at the most rpm).
     engine: { torque: 310, torqueRpm: 0, power: 150, powerRpm: 0, redline: 14000, idle: 0, clutch: 0, ratio: 10.5, efficiency: 94, electric: true },
@@ -168,6 +182,7 @@ export const CAR_PROFILES: CarProfileSpec[] = [
     front: { layout: SAMPLE_LAYOUTS.find((l) => l.id === 'A')!.geometry, halfTrack: 860, tire: { diameter: 802, width: 265, rim: 431.8, text: '265/70R17', pressure: 240 }, unsprung: 70, rideHz: 1.2, zeta: 0.3, camber: 0 },
     rear: { layout: SAMPLE_LEAF, halfTrack: 860, tire: { diameter: 802, width: 265, rim: 431.8, text: '265/70R17', pressure: 280 }, unsprung: 110, rideHz: 1.5, zeta: 0.3, camber: 0 },
     mass: 2300, cgHeight: 720, frontShare: 0.57, wheelbase: 3550, brakeBias: 0.68, driveSplit: 0, drive: 'rear', brakes: 'all', abs: true, diff: 'open',
+    steering: { assist: 1000, returnKmh: 80, returnG: 0.3 },
     inertia: [1100, 4800, 5200], droop: 110, bump: 110, rack: [55, 75], bars: [30, 0],
     // A 5.0 l V8 in one gear (≈ second: ≈ 120 km/h at the redline).
     engine: { torque: 540, torqueRpm: 4000, power: 300, powerRpm: 6000, redline: 6500, idle: 700, clutch: 1600, ratio: 7.5, efficiency: 88 },
@@ -179,6 +194,7 @@ export const CAR_PROFILES: CarProfileSpec[] = [
     front: { layout: SAMPLE_LAYOUTS.find((l) => l.id === 'A')!.geometry, halfTrack: 780, tire: { diameter: 762, width: 254, rim: 355.6, text: '30x10-14', pressure: 100 }, unsprung: 30, rideHz: 1.3, zeta: 0.4, camber: 0 },
     rear: { layout: SAMPLE_TRAILING_ARM, halfTrack: 760, tire: { diameter: 762, width: 254, rim: 355.6, text: '30x10-14', pressure: 100 }, unsprung: 35, rideHz: 1.4, zeta: 0.4, camber: 0 },
     mass: 800, cgHeight: 600, frontShare: 0.42, wheelbase: 2300, brakeBias: 0.6, driveSplit: 0.35, drive: 'all', brakes: 'all', abs: false, diff: 'locked',
+    steering: { assist: 600, returnKmh: 50, returnG: 0.4 },
     inertia: [250, 800, 900], droop: 180, bump: 200, rack: [60, 70], bars: [15, 0],
     // ≈ 100 hp through a CVT, taken as one ratio (≈ 110 km/h at the most rpm).
     engine: { torque: 95, torqueRpm: 6000, power: 75, powerRpm: 8000, redline: 8500, idle: 1300, clutch: 2500, ratio: 10, efficiency: 82 },
@@ -189,6 +205,7 @@ export const CAR_PROFILES: CarProfileSpec[] = [
     front: { layout: SAMPLE_LAYOUTS.find((l) => l.id === 'C')!.geometry, halfTrack: 790, tire: { diameter: 550, width: 230, rim: 330.2, text: '230/550R13', pressure: 140 }, unsprung: 14, rideHz: 3.5, zeta: 0.5, camber: -2.5 },
     rear: { layout: SAMPLE_LAYOUTS.find((l) => l.id === 'C')!.geometry, halfTrack: 760, tire: { diameter: 570, width: 290, rim: 330.2, text: '290/570R13', pressure: 140 }, unsprung: 16, rideHz: 3.8, zeta: 0.5, camber: -1.5 },
     mass: 580, cgHeight: 270, frontShare: 0.45, wheelbase: 2750, brakeBias: 0.58, driveSplit: 0, drive: 'rear', brakes: 'all', abs: false, diff: 'lsd',
+    steering: { assist: 0, returnKmh: 100, returnG: 0.6 },
     inertia: [60, 400, 450], droop: 25, bump: 30, rack: [70, 25], bars: [60, 40],
     // ≈ 220 hp in one gear (≈ 200 km/h at the redline).
     engine: { torque: 250, torqueRpm: 5500, power: 164, powerRpm: 7000, redline: 7500, idle: 1500, clutch: 3000, ratio: 4.1, efficiency: 90 },
@@ -300,7 +317,7 @@ export function carProfileDesign(id: string): DesignState {
   const rear = axleDesign(base, p.rear, loads.RL, p.droop, p.bump, ground);
   const powered = (id: CornerId) => p.drive === 'all' || (p.drive === 'front') === id.startsWith('F');
   const settings = Object.fromEntries((['FL', 'FR', 'RL', 'RR'] as CornerId[]).map((id) => [id, {
-    ...d.settings[id], steered: id.startsWith('F'), powered: powered(id),
+    ...d.settings[id], steered: id.startsWith('F'), powerSteering: id.startsWith('F') && p.steering.assist > 0, powered: powered(id),
     brake: p.brakes === 'rear' && id.startsWith('F') ? 'none' : p.rearDriveline && id.startsWith('R') ? 'driveline' : 'outboard', abs: p.abs, diff: p.diff,
   } satisfies CornerSettings])) as Record<CornerId, CornerSettings>;
   // The tire grip model's nominal load and pressure at this car's static tire load and set pressure (the
@@ -313,7 +330,12 @@ export function carProfileDesign(id: string): DesignState {
     ...d,
     ...front,
     presetId: 'custom',
-    steer: { ...d.steer, cFactor: field(p.rack[0]), rackLimit: field(p.rack[1]) },
+    steer: {
+      ...d.steer, cFactor: field(p.rack[0]), rackLimit: field(p.rack[1]),
+      // (Round 21: the power steering's watts — none: the default's, unused — and the return check's speed and turn.)
+      ...(p.steering.assist > 0 ? { assistPower: field(p.steering.assist, 'ratio') } : {}),
+      returnSpeed: field(p.steering.returnKmh / 3.6, 'speed'), returnG: field(p.steering.returnG, 'ratio'),
+    },
     droop: p.droop, bump: p.bump,
     corners: { FL: front, FR: front, RL: rear, RR: rear },
     links, settings, vehicle, tireGrip,

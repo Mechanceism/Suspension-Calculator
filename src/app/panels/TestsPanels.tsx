@@ -19,7 +19,7 @@ import { CHECK_IDS, CHECK_META, PROFILES, cloneProfile, effectiveChecks, rulesSu
 import { useApp, BRAKE_MORE_META, mergedCorners, layoutOf, rootOf, type Field, type AppState } from '../store';
 import { useShallow } from 'zustand/react/shallow';
 import { goalOf, withGoal, newRow, metaOf, isScoped, rowCorners, scopeText } from '../goalList';
-import { SEGMENT_PRESETS, TEST_PRESETS, newSegment, newTestId, planOption, plannedSpeeds, usesLine, driverSpeedOf, segmentSpec, SLOW_BACK_DEFAULT, SLOW_BACK_MAX, transitionGrades, isOff, OFF, styleOf, courseOf, STYLE_LABEL, ROUNDINGS, ROUNDING_LABEL, DEFAULT_ROUNDING, BROKEN_KINDS, BROKEN_LABEL, type Rounding, type TestDesign, type TestSegment } from '../tests';
+import { SEGMENT_PRESETS, TEST_PRESETS, newSegment, newTestId, planOption, plannedSpeeds, usesLine, driverSpeedOf, segmentSpec, SLOW_BACK_DEFAULT, SLOW_BACK_MAX, transitionGrades, isOff, OFF, styleOf, styleAsked, courseOf, STYLE_LABEL, ROUNDINGS, ROUNDING_LABEL, DEFAULT_ROUNDING, BROKEN_KINDS, BROKEN_LABEL, type Rounding, type TestDesign, type TestSegment } from '../tests';
 import { buildVehicleProblem, runTestJob, isCancelled, freeVehicleRanges } from '../optimizer';
 import { POOL_SIZE, runLimited } from '../workerPool';
 import { recallRun, rememberRun, runKey } from '../runMemo';
@@ -34,6 +34,8 @@ import { PlaybackBar, SegmentMap, liveFramesFor, endLive, usePlayback, seekToSta
 import { ScoreGraph } from './ScoreGraph';
 import { AllDamperSheets } from './DamperSheet';
 import { MoveResponse } from './MoveResponse';
+import { DriveUseCharts } from './PowertrainChart';
+import { driveEnvelope } from '../../core/tests/driveUse';
 import { Section, fmt, FieldRows } from './FieldRows';
 import { fromDisplay, localNow, toDisplay, useDisplay } from '../units';
 import { openOptimizeSettings } from '../optimizeMenuStore';
@@ -612,6 +614,10 @@ function SegmentEditor({ test, seg, index, wheelbase }: { test: TestDesign; seg:
             <td>Coast</td>
             <td colSpan={3}><label className="check-label"><input type="checkbox" checked={!!seg.coast} onChange={(e) => upd((s) => ({ ...s, coast: e.target.checked || undefined }))} /> no throttle or brakes (with the driver working the pedals)</label></td>
           </tr>
+          <tr title={styleAsked(test, seg) === 'drift' ? 'No drift here: this segment is driven by grip, one pedal at a time, though the test drifts (a fast sweeper, a hairpin the car shouldn’t slide through, a straight before a drift turn).' : 'Only with the Drift driving style (Driving style, or Auto with the Drift pass rules): this segment isn’t drifted.'}>
+            <td>Drift</td>
+            <td colSpan={3}><label className="check-label"><input type="checkbox" disabled={styleAsked(test, seg) !== 'drift'} checked={!!seg.noDrift} onChange={(e) => upd((s) => ({ ...s, noDrift: e.target.checked || undefined }))} /> no drift in this segment (driven by grip){styleAsked(test, seg) === 'drift' && test.noDrifts ? ' — the test allows none' : ''}</label></td>
+          </tr>
           <tr>
             <td>Distance</td>
             <td><ValueInput field={seg.distance} unit="m" width={56} onCommit={(t) => upd((s) => ({ ...s, distance: parse(t, 'distance', s.distance) }))} /></td>
@@ -877,6 +883,9 @@ export function TestsSidebar() {
                   <label className="check-label" title="The driver also works the throttle and brakes: the segments' speeds become targets; the driver brakes ahead of bends the tires can't take at the set speed, lifts when the car runs wide, and accelerates within the grip left. Ending a segment well short of its speed is reported (Speed not reached).">
                     <input type="checkbox" disabled={test.ride === false || test.handling === false || plannedSpeeds(test)} checked={driverSpeedOf(test)} onChange={(e) => updateTest(test.id, (t) => ({ ...t, driverSpeed: e.target.checked }))} /> driver works the pedals{plannedSpeeds(test) && test.ride !== false && test.handling !== false ? ' (always with planned speeds: the time is how long it took)' : ''}
                   </label>
+                  <label className="check-label" title="Allow drifts: with the Drift driving style (set, or Auto by the Drift pass rules) the driver drifts through the turns. Unticked: no drifts in this test — those segments are driven by grip, one pedal at a time, whatever the style says. A segment can turn its own drift off too (Segment → Drift). Not every car or track can or should drift.">
+                    <input type="checkbox" checked={!test.noDrifts} onChange={(e) => updateTest(test.id, (t) => ({ ...t, noDrifts: !e.target.checked || undefined }))} /> allow drifts{test.noDrifts && test.segments.some((s) => styleAsked(test, s) === 'drift') ? ' (off: the Drift style’s turns driven by grip)' : ''}
+                  </label>
                 </td>
               </tr>
               <CourseTypeRow test={test} />
@@ -885,7 +894,7 @@ export function TestsSidebar() {
                 <td>
                   <select value={test.style ?? 'auto'} onChange={(e) => updateTest(test.id, (t) => { const v = e.target.value; const { style: _s, ...rest } = t; void _s; return v === 'auto' ? rest : { ...rest, style: v as NonNullable<TestDesign['style']> }; })}>
                     <option value="auto">Auto ({STYLE_LABEL[styleOf({ ...test, style: undefined }) ?? 'none'].split(' (')[0]})</option>
-                    {(['none', 'drift', 'rally', 'drag'] as const).map((k) => <option key={k} value={k}>{STYLE_LABEL[k]}</option>)}
+                    {(['none', 'drift', 'rally', 'drag'] as const).map((k) => <option key={k} value={k}>{STYLE_LABEL[k]}{k === 'drift' && test.noDrifts ? ' — drifts not allowed (Handling)' : ''}</option>)}
                   </select>
                 </td>
               </tr>
@@ -1115,7 +1124,16 @@ export function TestResults() {
           </p>
         );
       })()}
+      {r.ride?.metrics?.steerEffort && (() => {
+        const e = r.ride!.metrics!.steerEffort!;
+        return (
+          <p className={`small-text${e.share >= 0.8 ? ' warn-text' : ''}`} title="Round 21: the driver's most torque on the steering wheel over the run — to turn it against the tires' forces and the friction, less any power steering — as a share of their strength (Steering → Power steering and the driver), and how long the steering held them back (the wheel turning slower than they wanted, or pushed back).">
+            Steering: most <b>{fmt(e.torque, e.torque < 10 ? 1 : 0)} N·m</b> at the wheel ({fmt(e.share * 100, 0)} % of the driver&rsquo;s strength){e.limited > 0.05 ? <> · held the driver back for <b>{fmt(e.limited, 1)} s</b></> : null}
+          </p>
+        );
+      })()}
       {r.power && <PowerSummary r={r} test={test} />}
+      {r.ride?.metrics?.driveUse && <DriveUse r={r} test={test} />}
       <table className="corner-table test-table">
         <thead><tr><th>#</th><th>Segment</th>{r.time !== undefined && <th title="Planned speed through the segment (lowest – highest) and its time">Speed</th>}<th title="Worst tire grip use">Grip</th>{r.segments.some((s) => s.brakeTemp) && <th title="Brake fade: rotor temperature at the end of the segment, front / rear">Brakes</th>}{r.segments.some((s) => s.tireTemp) && <th title="Tire tread temperature at the end of the segment, front / rear (the axle's mean; hover for each tire's tread, air and pressure)">Tires</th>}<th /></tr></thead>
         <tbody>
@@ -1903,6 +1921,60 @@ function PowerSummary({ r, test }: { r: TestRun; test: TestDesign }) {
         </table>
       </Section>
     </>
+  );
+}
+
+/**
+ * Round 21, V9 (the user: "use the real value maximums that were used in the test from the real wheel's rpm at that
+ * moment"): the torque and power the driveline delivered as driven — all the driven wheels together, after every gear
+ * — against the driven wheels' real rpm; this test, every other test's last run (on this design), and the overall (the
+ * most of all). Only what the tests used: a real car at or above the overall can drive them all as they were driven.
+ */
+function DriveUse({ r, test }: { r: TestRun; test: TestDesign }) {
+  const disp = useDisplay();
+  const tests = useApp((s) => s.tests);
+  useRun((s) => s.results);
+  const current = r.ride!.metrics!.driveUse!;
+  const others = tests.filter((t) => t.id !== test.id).map((t) => ({ name: t.name, points: currentResult(t.id)?.ride?.metrics?.driveUse ?? [] })).filter((o) => o.points.length > 0);
+  const overall = driveEnvelope([current, ...others.map((o) => o.points)]);
+  const peak = (c: typeof current, k: 'torque' | 'power') => c.reduce((a, p) => (p[k] > a[k] ? p : a), c[0]!);
+  const tT = peak(current, 'torque'), tP = peak(current, 'power'), oT = peak(overall, 'torque'), oP = peak(overall, 'power');
+  // The table: the overall in about 20 rpm ranges, the most in each (a peak never hidden between rows).
+  const per = Math.max(1, Math.ceil(overall.length / 20));
+  const rows: { lo: number; hi: number; torque: number; power: number; tT: number; tP: number }[] = [];
+  const mine = new Map(current.map((p) => [p.rpm, p]));
+  for (let i = 0; i < overall.length; i += per) {
+    const g = overall.slice(i, i + per);
+    const m = g.map((p) => mine.get(p.rpm)).filter((p): p is NonNullable<typeof p> => !!p);
+    rows.push({ lo: g[0]!.rpm, hi: g[g.length - 1]!.rpm, torque: Math.max(...g.map((p) => p.torque)), power: Math.max(...g.map((p) => p.power)), tT: m.length ? Math.max(...m.map((p) => p.torque)) : NaN, tP: m.length ? Math.max(...m.map((p) => p.power)) : NaN });
+  }
+  const at = (p: { rpm: number }) => `${fmt(p.rpm, 0)} rpm`;
+  return (
+    <Section title="Torque and power used, against wheel rpm" open={false}>
+      <p className="small-text" title="The torque and power the driveline delivered to the road as the test was driven (the drive force each driven tire passed on, held at its grip — past it the wheel spins up — times its loaded radius, and times its tread's real speed), all the driven wheels together, against the driven wheels' rpm at that moment (their mean, as a differential's output turns). After every gear and the final drive, so the gears don't matter: a real driveline that gives at least this torque at each wheel rpm drives the tests as they were driven. Only what the tests used — no top speed asked for. Other tests: their last runs on this design (run them to add them).">
+        This test: most <b>{disp.format(tT.torque, 'N·m', 0)}</b> at {at(tT)}, <b>{disp.format(tP.power / 1000, 'kW', 1)}</b> at {at(tP)}
+        {others.length > 0
+          ? <> · overall ({others.length + 1} tests): <b>{disp.format(oT.torque, 'N·m', 0)}</b> at {at(oT)}, <b>{disp.format(oP.power / 1000, 'kW', 1)}</b> at {at(oP)}</>
+          : <span className="muted"> · run the other tests to see the overall</span>}
+        . At the driven wheels, all together.
+      </p>
+      <DriveUseCharts overall={overall} current={current} others={others} />
+      <Section title="As numbers" open={false}>
+        <table className="corner-table test-table small-text">
+          <thead><tr><th>Wheel rpm</th><th title="The most torque used over these rpm, of all the tests">Overall torque</th><th title="The most power used over these rpm, of all the tests">Overall power</th><th>This test</th></tr></thead>
+          <tbody>
+            {rows.map((x) => (
+              <tr key={x.lo}>
+                <td>{x.lo === x.hi ? fmt(x.lo, 0) : `${fmt(x.lo, 0)}–${fmt(x.hi, 0)}`}</td>
+                <td className="num">{disp.format(x.torque, 'N·m', 0)}</td>
+                <td className="num">{disp.format(x.power / 1000, 'kW', 1)}</td>
+                <td className="num">{Number.isFinite(x.tT) ? `${disp.format(x.tT, 'N·m', 0)}, ${disp.format(x.tP / 1000, 'kW', 1)}` : '—'}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </Section>
+    </Section>
   );
 }
 

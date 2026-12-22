@@ -932,7 +932,9 @@ span.kd-dim { cursor: default; }
 .pt-chart .pt-hover-dot { stroke: var(--bg); stroke-width: 2; }
 .pt-chart .pt-tip { fill: var(--panel-2); stroke: var(--border); }
 .pt-chart .pt-tip-text { fill: var(--text); font-size: 9px; }
-.pt-legend { display: inline-flex; gap: 10px; margin-left: 8px; color: var(--muted); font-weight: normal; }
+.pt-legend { display: inline-flex; flex-wrap: wrap; gap: 0 10px; margin-left: 8px; color: var(--muted); font-weight: normal; }
+.pt-legend > span { white-space: nowrap; }
+.chart figcaption { flex-wrap: wrap; }
 .pt-legend i { display: inline-block; width: 10px; height: 3px; border-radius: 2px; margin-right: 4px; vertical-align: middle; }
 .pt-legend i.dot { width: 7px; height: 7px; border-radius: 50%; }
 .score-graph { margin-top: 6px; }

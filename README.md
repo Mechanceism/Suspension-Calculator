@@ -80,6 +80,8 @@ A driver steers along the path and plans its braking and acceleration to the gri
 
 Over time the tires warm up and cool down, and their grip follows their temperature once you choose a kind of tire (street to race slick) under *Tire grip model*. A test can set the air and track temperatures, and a drag launch can warm the rear tires with a line-lock burnout. The driver learns from each drive: it takes cold tires gently and, with aero on, plans for the wind it felt. In a drift test you choose how the driver starts each drift (handbrake, clutch kick or power over). The results show the drift angle the car can hold. Hard landings are absorbed by the bump stops (elastic, rubber or hydraulic). Past a set force the frame gives way and is reported as a failure.
 
+The driver turns the steering wheel against the tires' forces with their own strength and hand speed, so a heavy steering slows them down or is pushed back. Each steered corner can have power steering, set in watts. Drifting can be switched off for a whole test or for a single segment. The results also plot the torque and power the car actually used against the driven wheels' rpm, for each test and for all of them together, so you can size a real drivetrain to match.
+
 ![An FSAE car partway through the complex autocross, with the course in 3D and the track map](docs/images/tests.webp)
 
 ### 6. Let the optimizer improve it

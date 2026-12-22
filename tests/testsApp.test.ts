@@ -222,7 +222,8 @@ describe('priority ranks', () => {
     d.vehicleOptimizer = {
       ...d.vehicleOptimizer,
       ranges: { 'FL.ucaOut.y': { lo: { text: '', value: d.geom.points.ucaOut[1].value - 20 }, hi: { text: '', value: d.geom.points.ucaOut[1].value + 20 } } },
-      goals: withGoal(d.vehicleOptimizer.goals, 'grip', { on: true }),
+      // (Round 21: grip alone — a new design's steering goals left out.)
+      goals: withGoal([], 'grip', { on: true }),
       lateralG: { text: '0.8', value: 0.8 },
     };
     const { problem } = buildVehicleProblem(d as AppState);

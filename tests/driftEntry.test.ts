@@ -4,7 +4,9 @@ import { readFileSync } from 'fs';
 import { runTest, DEFAULT_STYLE_VALUES } from '../src/core';
 import { assembleVehicle, type VehicleProblem } from '../src/core/optimize/vehicle';
 import { planCarOf } from '../src/core/tests/run';
-import { driftCarOf, driftPlan, driftSteady, driftText, canDrift, driftAim, type DriftCar } from '../src/core/tests/driftSteady';
+import { driftCarOf, driftPlan, driftSteady, driftText, canDrift, driftAim, LOCK_SHARE, type DriftCar } from '../src/core/tests/driftSteady';
+import { kickShare, KICK_MIN, CLUTCH_TIME, ENTRY_LEAD } from '../src/core/tests/worldDriver';
+import { techniqueText } from '../src/core/tests/ride';
 import { mfLateral, mfPeaks } from '../src/core/tire/magicFormula';
 import { G, DRIFT_ENTRIES, type DriftEntry } from '../src/core/tests/segments';
 import { defaultDesign, type AppState } from '../src/app/store';
@@ -127,6 +129,46 @@ describe('into the drift and through it (S9)', () => {
       expect(m).not.toBeNull();
       expect(Number(m![1])).toBeGreaterThan(1.5);
       expect(Number(m![2])).toBeGreaterThan(8);
+    }
+  }, slow(600000));
+
+  // Round 21, V5: the kick sized to what the steering's lock catches.
+  it('the catch: the largest sideslip the full lock holds, past the angle aimed for', () => {
+    for (const id of ['formula', undefined]) {
+      const c = carOf(problemOf(id));
+      const h = driftAim(driftPlan(c, 15, 15 * DEG));
+      if (!h) continue;
+      expect(h.catch).toBeGreaterThan(h.beta);
+      // At the catch the steady drift needs no more than the whole lock; a step past it, more (or it can't be held).
+      const at = driftSteady({ ...c, lock: c.lock! / LOCK_SHARE }, 15, h.catch!);
+      expect(canDrift(at) && at.countersteer <= c.lock! + 1e-9).toBe(true);
+      expect(canDrift(driftSteady({ ...c, lock: c.lock! / LOCK_SHARE }, 15, h.catch! + 0.5 * DEG))).toBe(false);
+    }
+  });
+
+  it('kickShare: any spin when the lock catches its swing, less as the catch shrinks, under KICK_MIN the handbrake', () => {
+    const per = (ay: number, L: number) => (ay / L) * (0.5 * CLUTCH_TIME ** 2 + CLUTCH_TIME * ENTRY_LEAD);
+    expect(kickShare(5, 2, per(5, 2) * 1.01)).toBe(Infinity);
+    expect(kickShare(5, 2, undefined)).toBe(Infinity);
+    // The share's swing lands on the catch: α·(½T² + T·lead) with α = (a_y / L)(1 − √(1 − s²)).
+    const s = kickShare(5.3, 1.83, 22 * DEG);
+    expect(per(5.3, 1.83) * (1 - Math.sqrt(1 - s * s))).toBeCloseTo(22 * DEG, 9);
+    expect(s).toBeGreaterThan(KICK_MIN);
+    expect(kickShare(5.3, 1.83, 8 * DEG)).toBeLessThan(KICK_MIN);
+    // Said in the results.
+    const tech = { hbPulls: 1, hbTime: 0.2, lfb: 0, ll: 0, entries: { clutch: 0, power: 0, swapped: 1, sized: 0 } };
+    expect(techniqueText(tech, problemOf('formula'))).toMatch(/the handbrake in place of the clutch kick asked for into the turn \(even a gentle kick would swing the rear past what the steering's lock can catch\)/);
+  });
+
+  it("the user's Visceral 2: its clutch kick held to what its lock catches, at 15° and 25°, finishes the turn", () => {
+    const d = importProject(JSON.parse(readFileSync(new URL('./fixtures/betweenGates.susp.json', import.meta.url), 'utf8'))).design as unknown as AppState;
+    const p = buildVehicleProblem(d).problem;
+    for (const a of [15, 25]) {
+      const r = runIt(p, turn(a, 'clutch'));
+      expect(r.ended).toBeUndefined();
+      const t = r.segments[0]!.technique ?? '';
+      expect(t).toMatch(/clutch kick into the turn \(the rears spun up, held to the swing the steering's lock can catch\)/);
+      expect(t).toMatch(/held a drift \(\d+\.\d s/);
     }
   }, slow(600000));
 

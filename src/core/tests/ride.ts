@@ -17,6 +17,7 @@ import { steeringWheelAngle, type SteerNeed } from './steer';
 import { effAt, type DriverSpec, type SteerTable } from './handling';
 import type { PlaybackFrame, TestSegmentSpec } from './run';
 import type { PlannedLine } from './line';
+import type { DrivePoint } from './driveUse';
 import { steeringEffort } from '../suspension/steeringEffort';
 import { steeringLoads } from '../suspension/steering';
 import { characteristics } from '../suspension/characteristics';
@@ -206,6 +207,16 @@ export interface RideMeasures {
   dissipated?: number;
   /** Largest steering-wheel kick (N·m): the jolt above the 0.3 s running mean (front tires' forces). */
   maxKickback?: number;
+  /**
+   * Round 21, V2 (the steering's forces in the drive): the driver's most torque on the steering wheel (N·m), as a share
+   * of their strength, and how long the steering held them back (turning slower than they wanted, or pushed back), s.
+   */
+  steerEffort?: { torque: number; share: number; limited: number };
+  /**
+   * Round 21, V9: the most torque (N·m) and power (W) the driveline delivered — all the driven wheels together, after
+   * every gear — at each rpm of the driven wheels (their real spin), by rpm (driveUse.ts). Absent: it never drove.
+   */
+  driveUse?: DrivePoint[];
   /**
    * Closest to tipping over (round 5): the smallest margin — where the whole car's CG is between the lines through
    * its left and right contact patches, 1 = centered, 0 = over one of them (tipping) — when, the speed and the
@@ -420,6 +431,20 @@ export function kickbackFinding(checks: CheckProfile, kick: number, t: number, o
   if (kc && kc.severity !== 'pass' && kick > (kc.threshold ?? 5)) out.push({ check: 'kickback', severity: kc.severity, text: `Kickback: a ${kick.toFixed(1)} N·m jolt at the steering wheel (bump / braking forces through the scrub radius and the kingpin offset) at ${t.toFixed(1)} s`, t });
 }
 
+/**
+ * Round 21, V2: *Steering too heavy* over a segment — the driver's most torque on the steering wheel as a share of their
+ * strength, when, and how long the steering held them back (pushed: the tires turned the wheel against them).
+ */
+export function steerHeavyFinding(checks: CheckProfile, peak: { share: number; torque: number; t: number }, limited: number, pushed: boolean, out: Finding[]) {
+  const c = checks.steerHeavy ?? PROFILES.default.checks.steerHeavy;
+  if (!c || c.severity === 'pass' || !(peak.share > 0)) return;
+  const failAt = (c.threshold ?? 100) / 100, warnAt = (c.threshold2 ?? 80) / 100;
+  const pct = Math.round(peak.share * 100), nm = peak.torque < 10 ? peak.torque.toFixed(1) : peak.torque.toFixed(0);
+  const held = limited > 0.05 ? `; the steering held the driver back for ${limited.toFixed(1)} s${pushed ? ' (the tires pushed the wheel back against them)' : ''}` : pushed ? '; the tires pushed the wheel back against them' : '';
+  if (peak.share >= failAt - 0.005 || pushed) out.push({ check: 'steerHeavy', severity: c.severity, t: peak.t, text: `Steering too heavy: the driver needed ${nm} N·m at the steering wheel at ${peak.t.toFixed(1)} s (${pct} % of their strength)${held}` });
+  else if (peak.share > warnAt) out.push({ check: 'steerHeavy', severity: 'warn', t: peak.t, text: `Heavy steering: ${nm} N·m at the steering wheel at ${peak.t.toFixed(1)} s (${pct} % of the driver's strength; warn at ${Math.round(warnAt * 100)} %)${held}` });
+}
+
 /** The run ended (did not finish): its finding. */
 export const endFinding = (e: RideEnd): Finding => ({ check: e.why === 'rolledOver' ? 'rollover' : e.why === 'stuck' ? 'speedNotReached' : 'offCourse', severity: 'fail', t: e.t, text: `${e.text}: the run ended at ${e.t.toFixed(1)} s (did not finish)` });
 
@@ -533,7 +558,7 @@ export function speedNote(sg: TestSegmentSpec, checks: CheckProfile, d: { lifted
 }
 
 /** What the driver did with both pedals (or the handbrake) in a segment, by the driving style (undefined: nothing). */
-export function techniqueText(tech: { hbPulls: number; hbTime: number; lfb: number; ll: number; slides?: number; slideTime?: number; driftTime?: number; driftSum?: number; llTread?: [number, number]; entries?: { clutch: number; power: number } }, p: VehicleProblem): string | undefined {
+export function techniqueText(tech: { hbPulls: number; hbTime: number; lfb: number; ll: number; slides?: number; slideTime?: number; driftTime?: number; driftSum?: number; llTread?: [number, number]; entries?: { clutch: number; power: number; swapped?: number; sized?: number } }, p: VehicleProblem): string | undefined {
   const did: string[] = [];
   // Round 17, R12c: a drift held through the turns.
   if ((tech.driftTime ?? 0) > 0.05) did.push(`held a drift (${tech.driftTime!.toFixed(1)} s at ${((tech.driftSum! / tech.driftTime!) * 180 / Math.PI).toFixed(0)}° on average: countersteering, the throttle setting the angle)`);
@@ -541,7 +566,9 @@ export function techniqueText(tech: { hbPulls: number; hbTime: number; lfb: numb
   if (tech.slides && (tech.slideTime ?? 0) > 0.05) did.push(`caught ${tech.slides === 1 ? 'a slide' : `${tech.slides} slides`} (${(tech.slideTime ?? 0).toFixed(1)} s: countersteering, a steady throttle, no braking)`);
   // Round 18, S9: the other ways into a drift, the countersteer begun with them.
   const into = (n: number) => (n === 1 ? 'the turn' : `${n} turns`);
-  if (tech.entries?.clutch) did.push(`clutch kick into ${into(tech.entries.clutch)} (the rears spun up) to start the slide`);
+  if (tech.entries?.clutch) did.push(`clutch kick into ${into(tech.entries.clutch)} (the rears spun up${tech.entries.sized ? `, ${tech.entries.sized === tech.entries.clutch ? '' : `${tech.entries.sized} of them `}held to the swing the steering's lock can catch` : ''}) to start the slide`);
+  // (Round 21, V5: the kick asked for, swapped for the handbrake: even a gentle one swings the rear past what the lock catches.)
+  if (tech.entries?.swapped) did.push(`the handbrake in place of the clutch kick asked for into ${into(tech.entries.swapped)} (even a gentle kick would swing the rear past what the steering's lock can catch)`);
   if (tech.entries?.power) did.push(`powered over into ${into(tech.entries.power)} (the throttle past the rears' grip) to start the slide`);
   if (tech.hbPulls) did.push(`handbrake into ${tech.hbPulls === 1 ? 'the turn' : `${tech.hbPulls} turns`} (${tech.hbTime.toFixed(1)} s, the rear wheels braked to their grip${cut0(p) ? ', clutch in' : ''}) to start the slide`);
   if (tech.lfb > 0.05) did.push(`left-foot braking into the turns / crests (${tech.lfb.toFixed(1)} s, the throttle kept on)`);

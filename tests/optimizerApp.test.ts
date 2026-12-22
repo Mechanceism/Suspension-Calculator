@@ -68,7 +68,8 @@ describe('optimizer setup (app)', () => {
     const r = importProject(file);
     expect(r.warnings).toEqual(Array.from({ length: FORMAT_VERSION - 4 }, (_, i) => `Upgraded from file format ${i + 4} to ${i + 5}.`));
     expect(r.design.optimizer).toEqual({});
-    expect(r.design.vehicleOptimizer).toEqual(defaultDesign().vehicleOptimizer);
+    // (Round 21: a new design starts with the steering goals on; an older file keeps the goals it had — none here.)
+    expect(r.design.vehicleOptimizer).toEqual({ ...defaultDesign().vehicleOptimizer, goals: [] });
     expect(r.design.grip).toEqual(defaultDesign().grip);
   });
 

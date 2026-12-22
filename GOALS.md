@@ -43,7 +43,7 @@ Calculating and visualizing come first. **Later:** export to modeling software (
 ## Current status and handoff (2026-12-22)
 Read this first when picking the work up again; the details of each item are in the sections below and in [docs/MATH.md](docs/MATH.md).
 
-**Newest (2026-12-22): round 22 on branch `feature/round-22`** (from main after the round 21 merge; W1–W5 done, not pushed — ask the user before pushing or merging). The user: running *Autocross (complex)* on the laptop takes long and "looks like it finishes and then starts over". Found: O5's check (round 13) — the line picked by planned time driving more than 4 % over its plan — drives the whole test again on the least curvature, and the live playback showed the second drive from the start with nothing said (the default car: the restart at 10 s of 12.8 s; the road car's run 14.6 s, the second drive kept).
+**Newest (2026-12-22): round 22, merged to main; `feature/round-22` deleted** (started from main after the round 21 merge; W1–W5 done; the full suite passed before the merge: 238 files, 1228 tests, 1063 s). Next: ask the user (the part strength ideas below are still waiting on their choice; the desktop's `npm run speed` reference is still to be updated). The user: running *Autocross (complex)* on the laptop takes long and "looks like it finishes and then starts over". Found: O5's check (round 13) — the line picked by planned time driving more than 4 % over its plan — drives the whole test again on the least curvature, and the live playback showed the second drive from the start with nothing said (the default car: the restart at 10 s of 12.8 s; the road car's run 14.6 s, the second drive kept).
 
 | # | Item | Status |
 |---|---|---|

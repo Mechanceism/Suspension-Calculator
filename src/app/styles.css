@@ -230,8 +230,21 @@ kbd { background: var(--panel-2); border: 1px solid var(--border); border-radius
 .fold-sum { color: var(--muted); font-size: 11.5px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fold[open] > summary > .fold-sum { display: none; }
 .more { margin: 6px 0 4px; }
-.more > summary { cursor: pointer; color: var(--accent); font-size: 12px; margin: 2px 0 4px; }
 .more-body { padding-left: 2px; }
+/*
+ * Round 23 (user: "Why are some sub dropdowns like power steering and tire forces at the patch a different color and
+ * smaller text? I find it hard to find settings"): every fold inside a panel has one look — the field labels' size
+ * and colour, a little bolder, with the sections' ▸ / ▾ — where they had been small blue, small grey or plain.
+ */
+.more > summary, .ratio-curve > summary, .tire-advanced > summary, .presets > summary, .damper-sheet > summary, .sub-fold > summary {
+  cursor: pointer; list-style: none; color: var(--text); font-size: 13px; font-weight: 600; margin: 4px 0; padding: 2px 0;
+}
+.more > summary::-webkit-details-marker, .ratio-curve > summary::-webkit-details-marker, .tire-advanced > summary::-webkit-details-marker,
+.presets > summary::-webkit-details-marker, .damper-sheet > summary::-webkit-details-marker, .sub-fold > summary::-webkit-details-marker { display: none; }
+.more > summary::before, .ratio-curve > summary::before, .tire-advanced > summary::before, .presets > summary::before,
+.damper-sheet > summary::before, .sub-fold > summary::before { content: '▸ '; color: var(--muted); }
+.more[open] > summary::before, .ratio-curve[open] > summary::before, .tire-advanced[open] > summary::before, .presets[open] > summary::before,
+.damper-sheet[open] > summary::before, .sub-fold[open] > summary::before { content: '▾ '; }
 
 /* Collapsible sections */
 .section { border-top: 1px solid var(--border); padding: 6px 0; }
@@ -390,6 +403,8 @@ input[type='range']:disabled { opacity: 0.4; }
 .compare-side .corner-picker { margin-top: 8px; }
 .corner-flags { font-size: 9.5px; color: var(--muted); font-weight: 500; min-height: 10px; }
 .setting-row { display: flex; gap: 16px; margin: 4px 0; }
+/* Round 23: an option of the setting above it (Power steering under Steers), indented under it. */
+.setting-row.sub-setting { margin-left: 20px; }
 .link-rows .check-row { margin: 3px 0; }
 .corner-grid { width: 100%; border-collapse: collapse; margin-bottom: 4px; }
 .corner-grid td { padding: 4px 6px; border: 1px solid var(--border); font-variant-numeric: tabular-nums; }
@@ -661,7 +676,6 @@ input[type='range']:disabled { opacity: 0.4; }
 
 /* Test list + priority ranks */
 .rank-select { font-size: 11px; padding: 0 2px; color: #ffd166; background: var(--panel-2); border: 1px solid var(--border); border-radius: 4px; }
-.presets summary { cursor: pointer; color: var(--muted); margin: 6px 0 4px; }
 .presets .wide-btn { margin-bottom: 4px; }
 .test-head { margin-top: 10px; }
 
@@ -729,7 +743,6 @@ input[type='range']:disabled { opacity: 0.4; }
 .tire-legend span { margin-right: 10px; white-space: nowrap; }
 .tire-legend i { display: inline-block; width: 12px; height: 2px; vertical-align: middle; margin-right: 4px; }
 .tire-legend i.dash { background: repeating-linear-gradient(90deg, #ffd166 0 3px, transparent 3px 5px); }
-.tire-advanced summary { cursor: pointer; color: var(--muted); margin: 6px 0 4px; }
 
 /* What matters most (DOE sensitivity) */
 .sens-table td:first-child { white-space: nowrap; }

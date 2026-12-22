@@ -73,7 +73,7 @@ export function AllDamperSheets() {
   const sheets = rows.map((r) => damperSheet(r.spec));
   return (
     <details className="damper-sheet">
-      <summary className="small-text">Dampers at the shock (bump / rebound, as a dyno sheet reads)</summary>
+      <summary>Dampers at the shock (bump / rebound, as a dyno sheet reads)</summary>
       <div className="damper-sheet-head small-text">
         <span className="muted">Force at each shaft speed — what to look for in a shock, or to have one valved to.</span>
         <CopyButton text={sheetText(rows, sp)} />

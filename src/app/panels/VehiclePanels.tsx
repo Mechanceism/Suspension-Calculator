@@ -4,7 +4,7 @@ import { vehicleResultRows } from '../resultRows';
 import { steeringWheelAngle, inputForWheelAngle } from '../../core/tests/steer';
 import { useMemo } from 'react';
 import { Num, UnitLabel } from './UnitText';
-import { openWizard, EstimatedNote } from './SetupWizard';
+import { EstimatedNote } from './SetupWizard';
 import { AeroPanel } from './AeroPanel';
 import { PowertrainPanel, PowertrainBadge } from './PowertrainPanel';
 import { RideHeightPanel } from './RideHeightPanel';
@@ -76,15 +76,20 @@ export function CornerSetup({ compact = false }: { compact?: boolean }) {
           <input type="checkbox" checked={settings[active].steered} disabled={!canSteer(activeKind) && !settings[active].steered} onChange={(e) => setCornerSetting(active, 'steered', e.target.checked)} />
           Steers
         </label>
-        <label className="check-inline" title={settings[active].steered ? 'Power steering on this axle: the assist (Steering → Power steering: its watts) takes part of the driver’s effort. Ticked with Steers; both sides of the axle take it.' : 'Only a corner that steers has power steering'}>
-          <input type="checkbox" disabled={!settings[active].steered} checked={settings[active].steered && settings[active].powerSteering !== false} onChange={(e) => setCornerSetting(active, 'powerSteering', e.target.checked)} />
-          Power steering
-        </label>
         <label className="check-inline" title="Drive forces come later; this marks the corner as powered">
           <input type="checkbox" checked={settings[active].powered} onChange={(e) => setCornerSetting(active, 'powered', e.target.checked)} />
           Powered
         </label>
       </div>
+      {/* Round 23: under Steers, and only while the corner steers (as Powered's drive and differential). */}
+      {settings[active].steered && (
+        <div className="setting-row sub-setting">
+          <label className="check-inline" title="Power steering on this axle: the assist (Steering → Power steering: its watts) takes part of the driver’s effort. Ticked with Steers; both sides of the axle take it.">
+            <input type="checkbox" checked={settings[active].powerSteering !== false} onChange={(e) => setCornerSetting(active, 'powerSteering', e.target.checked)} />
+            Power steering
+          </label>
+        </div>
+      )}
       {settings[active].powered && (
         <div className="row">
           <span className="muted">Drive</span>
@@ -191,9 +196,7 @@ export function VehicleInputs({ model }: { model: VehicleModel | null }) {
   }));
   return (
     <div className="inspector">
-      <div className="jm-row">
-        <button className="wide-btn" onClick={() => openWizard()} title="Enter your car step by step: easy values first, measuring tools included (corner-scale CG, spring rate from a weight)">Setup wizard</button>
-      </div>
+      {/* (Round 23: the Setup wizard is opened from File and the starting choice only.) */}
       <Section title="Vehicle" extra={<span className="muted small-text">{disp.format(vehicle.mass.value, 'kg', 0)} · wheelbase {disp.format(vehicle.wheelbase.value, 'mm', 0)}</span>}>
         <FieldRows rows={rows(VEHICLE_MAIN_KEYS)} />
         <More label="More… (inertias, tire damping, rolling resistance, the driver's seat)">

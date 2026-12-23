@@ -323,7 +323,9 @@ input[type='range']:disabled { opacity: 0.4; }
 .file-menu { position: relative; display: flex; align-items: center; gap: 10px; }
 .menu-btn { background: none; border: 1px solid transparent; border-radius: 4px; padding: 3px 10px; cursor: pointer; }
 .menu-btn:hover, .menu-btn.on { background: var(--panel-2); border-color: var(--border); }
-.file-title { color: var(--muted); max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The project name shortens with … on a narrow window (about 1125 px is what the rest of the top bar needs). */
+.file-title { color: var(--muted); display: inline-flex; white-space: nowrap; }
+.file-name { max-width: clamp(48px, calc(100vw - 1125px), 260px); overflow: hidden; text-overflow: ellipsis; }
 .dirty-dot { color: var(--warn); font-weight: 700; }
 .menu {
   position: absolute; top: calc(100% + 4px); left: 0; min-width: 230px; background: var(--panel);
@@ -556,7 +558,9 @@ input[type='range']:disabled { opacity: 0.4; }
 .history-btns { display: flex; gap: 2px; }
 .history-btns .menu-btn { font-size: 15px; padding: 1px 8px; }
 .menu-btn:disabled { opacity: 0.35; cursor: default; }
-.help-btn { margin-left: 8px; font-weight: 600; }
+.help-btn { margin-left: 0; }
+/* Units and Device sit at the right end of the top bar: their menus open leftward, so they stay on screen. */
+.menu-right > .menu { left: auto; right: 0; }
 .help-backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.45); z-index: 50; display: flex; align-items: center; justify-content: center; }
 .help-panel { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 14px 18px; width: min(860px, 92vw); max-height: 86vh; overflow-y: auto; }
 .help-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
@@ -753,10 +757,22 @@ input[type='range']:disabled { opacity: 0.4; }
 .rate-tuning .check-label { margin-right: 10px; }
 .damper-plot { margin: 4px 0 6px; }
 
-/* Workspace switch centered in the top bar; while busy, the busy pill takes the note's place on the right. */
-.topbar { position: relative; }
-.topbar .workspace-switch { position: absolute; left: 50%; transform: translateX(-50%); margin-left: 0; }
-.busy-pill { margin-left: auto; max-width: 360px; }
+/* The top bar in three columns: the menus, the workspace switch centered, the note, Keybinds, Units and Device.
+   With too little room the switch moves over instead of overlapping, and the note shortens with … first.
+   While busy, the busy pill takes the note's place. */
+.topbar { position: relative; display: grid; grid-template-columns: 1fr auto 1fr; column-gap: 12px; }
+/* The buttons close together (their own padding spaces them); a little more after the app's name and the project's. */
+.topbar-left, .topbar-right { display: flex; align-items: center; gap: 4px; white-space: nowrap; }
+.topbar-left > *, .topbar-right > * { flex-shrink: 0; }
+.topbar-left > h1, .topbar-left > .file-title { margin-right: 8px; }
+.topbar-right > .topbar-status { margin-right: 8px; }
+.topbar .menu { white-space: normal; }
+.topbar-right { justify-content: flex-end; }
+.topbar .workspace-switch { margin-left: 0; }
+/* The busy pill or the note: only the room left over (width 0, then grow), so it never widens the bar. */
+.topbar .topbar-status { flex: 1 1 auto; width: 0; min-width: 0; display: flex; justify-content: flex-end; }
+.topbar .topbar-note { margin-left: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.busy-pill { min-width: 0; max-width: 360px; }
 .busy-pill ~ .topbar-note { display: none; }
 
 /* Setup wizard */

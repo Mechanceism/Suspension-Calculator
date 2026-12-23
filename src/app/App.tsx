@@ -3,7 +3,7 @@ import { showView, slotRef, useViewFade } from './viewport/viewFade';
 import { useModel } from './useModel';
 import { useApp, pickDesign } from './store';
 import { modelSnapshot, testsSnapshot } from './project';
-import { FileMenu, Notice } from './panels/FileMenu';
+import { FileMenu, FileTitle, Notice } from './panels/FileMenu';
 import { ViewMenu } from './panels/ViewMenu';
 import { UnitsMenu } from './panels/UnitsMenu';
 import { DeviceMenu } from './panels/DeviceMenu';
@@ -262,6 +262,8 @@ export function App() {
     if (startsWithChoice(window.location.search, s.fileName)) openStartChoice(true);
   }, []);
   const [help, setHelp] = useState(false);
+  // The top bar's note on the tab shown (shortened with … when the bar is narrow; the full text on hover).
+  const note = workspace === 'corner' ? 'Chassis fixed · one corner' : workspace === 'vehicle' ? 'Whole car · quasi-static' : workspace === 'compare' ? (cars.length > 1 ? `Results · ${cars.length} cars compared` : cars.length ? `Results · ${cars[0]!.snap ? cars[0]!.label : 'current design'}` : 'Results · nothing ticked') : 'Tests · steady states + ride over time';
   const canUndo = useHistory((h) => h.canUndo);
   const canRedo = useHistory((h) => h.canRedo);
 
@@ -310,16 +312,17 @@ export function App() {
     // --left-w: the Optimize menu sits beside the left panel and follows its edge (round 8, J2).
     <div className="app" style={{ gridTemplateColumns: `${leftW}px 5px minmax(200px, 1fr) 5px ${rightW}px`, ['--left-w' as string]: `${leftW}px` }}>
       <header className="topbar">
-        <h1>Suspension Calculator</h1>
-        <FileMenu />
-        <ViewMenu />
-        <OptimizeMenu />
-        <StrengthMenu />
-        <UnitsMenu />
-        <DeviceMenu />
-        <div className="history-btns">
-          <button className="menu-btn" onClick={undo} disabled={!canUndo} title="Undo (Ctrl+Z)">↶</button>
-          <button className="menu-btn" onClick={redo} disabled={!canRedo} title="Redo (Ctrl+Y)">↷</button>
+        <div className="topbar-left">
+          <h1>Suspension Calculator</h1>
+          <FileTitle />
+          <FileMenu />
+          <div className="history-btns">
+            <button className="menu-btn" onClick={undo} disabled={!canUndo} title="Undo (Ctrl+Z)">↶</button>
+            <button className="menu-btn" onClick={redo} disabled={!canRedo} title="Redo (Ctrl+Y)">↷</button>
+          </div>
+          <ViewMenu />
+          <OptimizeMenu />
+          <StrengthMenu />
         </div>
         <nav className="workspace-switch" role="tablist" aria-label="Workspace">
           <button role="tab" aria-selected={workspace === 'corner'} className={workspace === 'corner' ? 'on' : ''} onClick={() => setWorkspace('corner')}>Corner</button>
@@ -327,9 +330,15 @@ export function App() {
           <button role="tab" aria-selected={workspace === 'tests'} className={workspace === 'tests' ? 'on' : ''} onClick={() => setWorkspace('tests')} title="Chains of driving segments run on the whole car">Tests</button>
           <button role="tab" aria-selected={workspace === 'compare'} className={workspace === 'compare' ? 'on' : ''} onClick={() => setWorkspace('compare')} title="The current design's results — vehicles, tests, setup character — on their own, or beside a snapshot (another design: File → Take snapshot / Import snapshot)">Results</button>
         </nav>
-        <BusyIndicator />
-        <span className="muted topbar-note">{workspace === 'corner' ? 'Chassis fixed · one corner' : workspace === 'vehicle' ? 'Whole car · quasi-static' : workspace === 'compare' ? (cars.length > 1 ? `Results · ${cars.length} cars compared` : cars.length ? `Results · ${cars[0]!.snap ? cars[0]!.label : 'current design'}` : 'Results · nothing ticked') : 'Tests · steady states + ride over time'}</span>
-        <button className="menu-btn help-btn" onClick={() => setHelp(true)} title="Keyboard & mouse help (?)">?</button>
+        <div className="topbar-right">
+          <div className="topbar-status">
+            <BusyIndicator />
+            <span className="muted topbar-note" title={note}>{note}</span>
+          </div>
+          <button className="menu-btn help-btn" onClick={() => setHelp(true)} title="Keyboard & mouse controls (?)">Keybinds</button>
+          <UnitsMenu />
+          <DeviceMenu />
+        </div>
       </header>
       {help && <HelpOverlay onClose={() => setHelp(false)} />}
       <SetupWizard />

@@ -27,7 +27,7 @@ export function UnitsMenu() {
   }, [open]);
 
   return (
-    <div className="file-menu" ref={root}>
+    <div className="file-menu menu-right" ref={root}>
       <button className={`menu-btn${open ? ' on' : ''}`} onClick={() => setOpen(!open)} aria-haspopup="menu" aria-expanded={open}
         title="Display units (the math always runs in mm, kg, N…)">
         Units <span className="muted small-text">{SYSTEMS.find((s) => s.id === system)!.label}</span>

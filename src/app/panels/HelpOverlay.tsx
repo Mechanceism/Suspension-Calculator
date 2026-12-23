@@ -30,6 +30,7 @@ const SECTIONS: { title: string; rows: [string, string][] }[] = [
       ['Double-click a corner design / Tab', 'Open it: its parts, wired joint by joint'],
       ['Tab / Car', 'Back to the whole car'],
       ['Click a node / a point’s row', 'Pick that part or point (as clicking it in 3D)'],
+      ['Type in a node’s box', 'Edit that value (Enter or click away to set it, Esc to leave it), as in the panels'],
       ['Drag a node', 'Move it (saved with the project; Undo puts it back)'],
       ['Drag the background / scroll', 'Pan / zoom'],
     ],

@@ -10,26 +10,61 @@
  * Values are written in base units (mm, kg, N/mm…): the view puts them in the display units.
  */
 import {
-  resolvedCorner, rootOf, type CornerDesign, type DesignState, type ComponentId, type PointKey, type Axle,
+  resolvedCorner, rootOf, canSteer, rockerAllowed, layoutOf, STEER_META, SPRING_META, DAMPER_META, SHARED_META, AERO_META, PT_META, TOW_META, VEHICLE_META,
+  type CornerDesign, type DesignState, type ComponentId, type PointKey, type Axle, type Field, type VehicleKey, type SteerKey,
+  type SpringKey, type DamperKey, type ScalarKey, type SharedFieldKey, type AeroKey, type PtKey, type TowKey,
 } from '../store';
 import { componentDefs, pointLabel } from '../components';
-import { SUSPENSION_LABELS } from '../../core/suspension/doubleWishbone';
+import { lockKeys } from '../locks';
+import { SUSPENSION_KINDS, SUSPENSION_LABELS, type SuspensionKind } from '../../core/suspension/doubleWishbone';
+import { strengthRoot, type PartStrengthSpec } from '../../core/suspension/strength';
+import { partPlace } from '../strengthTable';
 import { CORNER_IDS, isFront, type CornerId } from '../../core/vehicle/vehicle';
 
 /** What a socket carries (its colour): a joint's kind inside a corner, or what reaches a corner on the car. */
 export type SocketKind = 'pivot' | 'ball' | 'mount' | 'hub' | 'body' | 'steer' | 'drive' | 'brake' | 'bar' | 'grip' | 'contact' | 'link' | 'air' | 'hitch';
 
+/**
+ * Round 24, Y2: what a row's typed value changes, as data (the view makes the store call — the same one the panels
+ * make, so Undo, locks and the held dimensions work as there). A corner design's value is written to the design the
+ * node is on (the view makes its corner the active one first).
+ */
+export type EditTo =
+  | { op: 'vehicle'; key: VehicleKey } | { op: 'steer'; key: SteerKey } | { op: 'spring'; key: SpringKey }
+  | { op: 'damper'; key: DamperKey } | { op: 'scalar'; key: ScalarKey } | { op: 'shared'; axle: Axle; key: SharedFieldKey }
+  | { op: 'aero'; key: AeroKey } | { op: 'powertrain'; key: PtKey } | { op: 'tow'; key: TowKey }
+  | { op: 'point'; key: PointKey; axis: 0 | 1 | 2 } | { op: 'factor' };
+/** A typed value on a row: its field (base units), the unit it's in, what it changes, its lock. */
+export interface RowInput { field: Field; unit: string; to: EditTo; lockKey?: string; title?: string }
+/** What a row's drop-down or tick box changes. */
+export type ChoiceTo =
+  | { op: 'aeroOn' } | { op: 'towOn' } | { op: 'brakesOn' } | { op: 'steerMech' } | { op: 'ptKind' }
+  | { op: 'diff'; corner: CornerId } | { op: 'arb'; axle: Axle } | { op: 'heave'; axle: Axle }
+  | { op: 'kind'; corner: CornerId } | { op: 'layout' } | { op: 'steered'; corner: CornerId } | { op: 'powered'; corner: CornerId };
+export interface RowChoice { value: string; options: [string, string][]; to: ChoiceTo }
+export interface RowCheck { label: string; value: boolean; to: ChoiceTo; disabled?: boolean; title?: string }
+
 export interface NodeRow {
   /** Unique within its node (a socket's id). */
   id: string;
   label: string;
-  /** Its value, in base units (the view localizes it). */
+  /** Its value, in base units (the view localizes it; shown when the row has nothing to edit). */
   text?: string;
   /** A socket on the left (something reaches the node here) or the right (it goes on from here). */
   in?: SocketKind;
   out?: SocketKind;
   /** The hardpoint this row is (picked with it). */
   point?: PointKey;
+  /** Y2: values typed here (a point: its X, Y, Z). */
+  inputs?: RowInput[];
+  /** Y2: a lock for the whole row (a point: its three coordinates). */
+  lockKeys?: string[];
+  /** Y2: a drop-down. */
+  choice?: RowChoice;
+  /** Y2: tick boxes. */
+  checks?: RowCheck[];
+  /** Y2: a button (opens the Strength menu at the node's corner). */
+  action?: { label: string; to: 'strength'; title?: string };
 }
 
 /** What a node is (its header colour): a part of a corner, or one of the car's. */
@@ -73,11 +108,24 @@ export interface DesignGroup { root: CornerId; corners: CornerId[]; title: strin
 const COL_GAP = 90;
 const GAP = 28;
 /** About how tall a node is (its header and rows), for stacking a column. */
-export const nodeHeight = (n: Pick<GraphNode, 'rows' | 'subtitle'>) => 34 + (n.subtitle ? 16 : 0) + n.rows.length * 24 + 8;
-/** About how wide a node is drawn (its widest row or title; 12 px text), between its least and most width. */
-export const nodeWidth = (n: Pick<GraphNode, 'rows' | 'title' | 'subtitle'>) => Math.min(340, Math.max(230,
+export const nodeHeight = (n: Pick<GraphNode, 'rows' | 'subtitle'>) => 34 + (n.subtitle ? 16 : 0) + n.rows.length * 26 + 8;
+/** What a row's value part takes (12 px text; a typed value's box 58 px, a lock 22, a drop-down its longest option). */
+const valueWidth = (r: NodeRow) => {
+  if (r.inputs?.length) return r.inputs.length * (r.inputs.length > 1 ? 56 : 66) + (r.lockKeys || r.inputs.some((i) => i.lockKey) ? 24 : 0) + (r.inputs.length > 1 ? 0 : 34);
+  if (r.choice) return 30 + 6.4 * Math.max(...r.choice.options.map((o) => o[1].length));
+  if (r.checks) return r.checks.reduce((w, c) => w + 26 + 6.4 * c.label.length, 0) + (r.text ? 6.6 * r.text.length : 0);
+  if (r.action) return 20 + 6.6 * r.action.label.length + (r.text ? 6.6 * r.text.length : 0);
+  return r.text ? 6.6 * r.text.length : 0;
+};
+/** About how wide a node is drawn (its widest row or title), between its least and most width. */
+export const nodeWidth = (n: Pick<GraphNode, 'rows' | 'title' | 'subtitle'>) => Math.min(400, Math.max(230,
   24 + 7.2 * n.title.length, 24 + 6 * (n.subtitle?.length ?? 0),
-  ...n.rows.map((r) => 34 + 6.4 * r.label.length + (r.text ? 6.6 * r.text.length : 0))));
+  ...n.rows.map((r) => 34 + 6.4 * r.label.length + valueWidth(r))));
+
+/** A typed value from its field (and the lock the panels give it). */
+const input = (field: Field, unit: string, to: EditTo, lockKey?: string): RowInput => ({ field, unit, to, ...(lockKey ? { lockKey } : {}) });
+/** A row with one typed value. */
+const valueRow = (id: string, label: string, i: RowInput): NodeRow => ({ id, label, inputs: [i] });
 
 const f1 = (v: number) => (Math.abs(v) < 0.05 ? 0 : v).toFixed(1);
 const f0 = (v: number) => (Math.abs(v) < 0.5 ? 0 : v).toFixed(0);
@@ -104,11 +152,11 @@ const kindName = (c: CornerDesign) => SUSPENSION_LABELS[c.geom.kind ?? 'doubleWi
 /** The suspension type a corner design is (short). */
 export const designTypeName = (d: DesignState, root: CornerId) => kindName(resolvedCorner(d, root));
 
-/** A corner's role in a few words: steers, powered, its brake. */
-function roleOf(d: DesignState, id: CornerId): string {
+/** A corner's brake (and hub motor) in a few words. */
+function brakeWords(d: DesignState, id: CornerId): string {
   const s = d.settings[id];
-  const brake = s.brake === 'none' ? 'no brake' : s.brake === 'inboard' ? 'inboard brake' : s.brake === 'driveline' ? 'brake before the diff' : 'brake';
-  return [s.steered ? 'steers' : '', s.powered ? (s.drive === 'hub' ? 'hub motor' : 'powered') : '', brake].filter(Boolean).join(', ');
+  const brake = s.brake === 'none' ? 'no brake' : s.brake === 'inboard' ? 'inboard brake' : s.brake === 'driveline' ? 'brake before diff' : 'brake';
+  return [s.powered && s.drive === 'hub' ? 'hub motor' : '', brake].filter(Boolean).join(', ');
 }
 
 /** Each axle's shared parts (bar, heave spring) in use. */
@@ -136,60 +184,69 @@ function carGraph(d: DesignState): NodeGraph {
   const anyPowerSteering = CORNER_IDS.some((id) => d.settings[id].steered && d.settings[id].powerSteering !== false);
   const angleSteer = d.geom.steerMechanism === 'arm' || d.geom.steerMechanism === 'centerLink';
 
+  const veh = (id: string, label: string, k: VehicleKey): NodeRow => valueRow(id, label, input(v[k], VEHICLE_META[k].unit, { op: 'vehicle', key: k }, `vehicle.${k}`));
+  const factor = d.strength.factor;
   const body: GraphNode = {
     id: 'body', tone: 'body', title: 'Body', subtitle: 'Sprung mass and chassis', x: 0, y: 0,
     rows: [
       ...(d.aero.on ? [{ id: 'aero', label: 'Aero', in: 'air' as const }] : []),
       ...(d.tow.on ? [{ id: 'hitch', label: 'Trailer hitch', in: 'hitch' as const }] : []),
-      { id: 'mass', label: 'Mass', text: `${f0(v.mass.value)} kg` },
-      { id: 'cgY', label: 'CG height', text: `${f0(v.cgY.value)} mm` },
-      { id: 'cgZ', label: 'CG behind the front axle', text: `${f0(-v.cgZ.value)} mm` },
-      { id: 'wb', label: 'Wheelbase', text: `${f0(v.wheelbase.value)} mm` },
+      veh('mass', 'Mass (all of it)', 'mass'),
+      veh('cgY', 'CG height', 'cgY'),
+      veh('cgZ', 'CG from front axle (+ ahead)', 'cgZ'),
+      veh('wb', 'Wheelbase', 'wheelbase'),
+      { id: 'factor', label: 'Parts’ safety factor', inputs: [{ field: { text: String(factor), value: factor }, unit: '×', to: { op: 'factor' }, title: 'The factor every part needs unless it has its own (Strength menu)' }] },
       { id: 'chassis', label: 'Chassis mounts', out: 'body' },
     ],
   };
+  const onCheck = (label: string, value: boolean, to: ChoiceTo): NodeRow => ({ id: 'on', label, checks: [{ label: 'On', value, to }] });
   const aero: GraphNode = {
     id: 'aero', tone: 'system', title: 'Aero', x: 0, y: 0, off: !d.aero.on,
-    rows: d.aero.on
-      ? [{ id: 'cda', label: 'Drag area', text: `${d.aero.CdA.value.toFixed(2)} m²` }, { id: 'down', label: 'Downforce area F / R', text: `${d.aero.downF.value.toFixed(2)} / ${d.aero.downR.value.toFixed(2)} m²` }, { id: 'air', label: 'On the body', out: 'air' }]
-      : [{ id: 'off', label: 'Off (negligible)' }],
+    rows: [
+      onCheck(d.aero.on ? 'Aerodynamics' : 'Off (negligible)', d.aero.on, { op: 'aeroOn' }),
+      ...(d.aero.on
+        ? [
+          ...(['CdA', 'downF', 'downR'] as const).map((k) => valueRow(k, k === 'CdA' ? 'Drag area' : k === 'downF' ? 'Downforce area, front' : 'Downforce area, rear', input(d.aero[k], AERO_META[k].unit, { op: 'aero', key: k }))),
+          { id: 'air', label: 'On the body', out: 'air' as const },
+        ]
+        : []),
+    ],
   };
   const tow: GraphNode = {
     id: 'tow', tone: 'system', title: 'Trailer', x: 0, y: 0, off: !d.tow.on,
-    rows: d.tow.on ? [{ id: 'mass', label: 'Trailer mass', text: `${f0(d.tow.trailerMass.value)} kg` }, { id: 'hitch', label: 'At the hitch', out: 'hitch' }] : [{ id: 'off', label: 'No trailer' }],
+    rows: [
+      onCheck(d.tow.on ? 'Towing' : 'No trailer', d.tow.on, { op: 'towOn' }),
+      ...(d.tow.on ? [valueRow('mass', 'Trailer mass', input(d.tow.trailerMass, TOW_META.trailerMass.unit, { op: 'tow', key: 'trailerMass' })), { id: 'hitch', label: 'At the hitch', out: 'hitch' as const }] : []),
+    ],
   };
+  const steerIn = (k: SteerKey) => input(d.steer[k], angleSteer ? (k === 'rackLimit' ? '°' : '°/rev') : STEER_META[k].unit, { op: 'steer', key: k }, `steer.${k}`);
   const steering: GraphNode = {
     id: 'steering', tone: 'system', title: 'Steering', x: 0, y: 0,
     off: !CORNER_IDS.some((id) => d.settings[id].steered),
     rows: [
-      { id: 'mech', label: 'Mechanism', text: d.geom.steerMechanism === 'arm' ? 'Steering arm' : d.geom.steerMechanism === 'centerLink' ? 'Pitman arm and center link' : 'Rack' },
-      { id: 'ratio', label: 'Per steering-wheel turn', text: angleSteer ? `${f1(d.steer.cFactor.value)}°` : `${f1(d.steer.cFactor.value)} mm` },
-      { id: 'limit', label: 'Travel limit', text: angleSteer ? `±${f1(d.steer.rackLimit.value)}°` : `±${f1(d.steer.rackLimit.value)} mm` },
-      { id: 'assist', label: 'Power steering', text: anyPowerSteering ? `${f0(d.steer.assistPower.value)} W` : 'By hand' },
+      { id: 'mech', label: 'Mechanism', choice: { value: d.geom.steerMechanism ?? 'rack', options: [['rack', 'Rack'], ['arm', 'Steering arm'], ['centerLink', 'Pitman arm, center link']], to: { op: 'steerMech' } } },
+      valueRow('ratio', 'Per steering-wheel turn', steerIn('cFactor')),
+      valueRow('limit', 'Travel limit (±)', steerIn('rackLimit')),
+      anyPowerSteering ? valueRow('assist', 'Power steering', steerIn('assistPower')) : { id: 'assist', label: 'Power steering', text: 'By hand' },
       { id: 'steer', label: 'To the steered corners', out: 'steer' },
     ],
   };
   const pt = d.powertrain;
+  const ptIn = (id: string, label: string, k: PtKey) => valueRow(id, label, input(pt[k], PT_META[k].unit, { op: 'powertrain', key: k }));
   const powertrain: GraphNode = {
     id: 'powertrain', tone: 'system', title: 'Powertrain', x: 0, y: 0,
     off: !CORNER_IDS.some((id) => d.settings[id].powered),
     rows: [
-      ...(pt.kind === 'none'
-        ? [{ id: 'kind', label: 'Engine', text: 'None: the tires set the drive' }]
-        : [
-          { id: 'kind', label: 'Engine', text: pt.kind === 'electric' ? 'Electric motor' : 'Gas engine' },
-          { id: 'power', label: 'Peak power', text: `${f0(pt.peakPower.value)} kW` },
-          { id: 'torque', label: 'Peak torque', text: `${f0(pt.peakTorque.value)} N·m` },
-          { id: 'ratio', label: 'Gear ratio', text: `${pt.ratio.value.toFixed(2)}:1` },
-        ]),
+      { id: 'kind', label: 'Engine', choice: { value: pt.kind, options: [['none', 'None: the tires set the drive'], ['electric', 'Electric motor'], ['gas', 'Gas engine']], to: { op: 'ptKind' } } },
+      ...(pt.kind === 'none' ? [] : [ptIn('power', 'Peak power', 'peakPower'), ptIn('torque', 'Peak torque', 'peakTorque'), ptIn('ratio', 'Gear ratio', 'ratio')]),
       { id: 'drive', label: 'Drive', out: 'drive' },
     ],
   };
   const brakes: GraphNode = {
     id: 'brakes', tone: 'system', title: 'Brakes', x: 0, y: 0,
     rows: [
-      { id: 'hyd', label: 'Hydraulics', text: d.brakes.on ? 'Modelled' : 'Off (always strong enough)' },
-      { id: 'bias', label: 'Brake bias, front', text: `${f0(v.brakeBias.value)} %` },
+      { id: 'hyd', label: d.brakes.on ? 'Hydraulics modelled' : 'Hydraulics off (always enough)', checks: [{ label: 'On', value: d.brakes.on, to: { op: 'brakesOn' } }] },
+      veh('bias', 'Brake bias, front', 'brakeBias'),
       { id: 'brake', label: 'To the brakes', out: 'brake' },
     ],
   };
@@ -201,19 +258,27 @@ function carGraph(d: DesignState): NodeGraph {
   for (const axle of ['front', 'rear'] as const) {
     const ids = CORNER_IDS.filter((id) => axleOf(id) === axle);
     const name = axle === 'front' ? 'Front' : 'Rear';
-    if (ids.some((id) => d.settings[id].powered && d.settings[id].drive !== 'hub')) {
-      const diff = d.settings[ids[0]!].diff;
+    const driven = ids.find((id) => d.settings[id].powered && d.settings[id].drive !== 'hub');
+    if (driven) {
+      const diff = d.settings[driven].diff;
       diffs.push({
         id: `diff-${axle}`, tone: 'system', title: `${name} differential`, x: 0, y: 0,
-        rows: [{ id: 'in', label: 'From the powertrain', in: 'drive' }, { id: 'type', label: 'Type', text: diff === 'locked' ? 'Locked' : diff === 'lsd' ? 'Limited-slip' : 'Open' }, { id: 'drive', label: 'Halfshafts', out: 'drive' }],
+        rows: [
+          { id: 'in', label: 'From the powertrain', in: 'drive' },
+          { id: 'type', label: 'Type', choice: { value: diff, options: [['open', 'Open'], ['lsd', 'Limited-slip'], ['locked', 'Locked / spool']], to: { op: 'diff', corner: driven } } },
+          { id: 'drive', label: 'Halfshafts', out: 'drive' },
+        ],
       });
     }
     const sh = d.shared[axle];
+    const shIn = (id: string, label: string, k: SharedFieldKey) => valueRow(id, label, input(sh[k], SHARED_META[k].unit, { op: 'shared', axle, key: k }, `shared.${axle}.${k}`));
     axles.push({
       id: `axle-${axle}`, tone: 'axle', title: `${name} axle`, subtitle: 'Shared by left and right', x: 0, y: 0, off: !axleOn(d, axle),
       rows: [
-        { id: 'arb', label: 'Anti-roll bar', text: sh.antiRollBar === 'none' ? 'None' : sh.antiRollBar === 'torsionBar' ? `${f1(sh.barRate.value)} N·m/°` : `${f1(sh.arbRate.value)} N/mm` },
-        { id: 'heave', label: 'Heave spring', text: sh.heaveSpring === 'none' ? 'None' : sh.heaveSpring === 'monoshock' ? `Monoshock, ${f1(sh.heaveRate.value)} N/mm` : `${f1(sh.heaveRate.value)} N/mm` },
+        { id: 'arbType', label: 'Anti-roll bar', choice: { value: sh.antiRollBar, options: [['none', 'None'], ['wheelRate', 'Rate at the wheel'], ['torsionBar', 'Torsion bar']], to: { op: 'arb', axle } } },
+        ...(sh.antiRollBar === 'wheelRate' ? [shIn('arb', 'Bar rate at the wheel', 'arbRate')] : sh.antiRollBar === 'torsionBar' ? [shIn('arb', 'Torsion bar rate', 'barRate')] : []),
+        { id: 'heaveType', label: 'Heave spring', choice: { value: sh.heaveSpring, options: [['none', 'None'], ['wheelRate', 'Rate at the wheel'], ['monoshock', 'Monoshock']], to: { op: 'heave', axle } } },
+        ...(sh.heaveSpring !== 'none' ? [shIn('heave', 'Heave rate at the wheel', 'heaveRate')] : []),
         { id: 'bar', label: 'To both corners', out: 'bar' },
       ],
     });
@@ -246,8 +311,15 @@ function carGraph(d: DesignState): NodeGraph {
         ...(brakesOn ? [{ id: 'brake', label: 'Brake', in: 'brake' as const }] : []),
         { id: 'grip', label: 'Tire grip', in: 'grip' },
         ...(linked ? [{ id: 'link', label: 'Link to another corner', in: 'link' as const, out: 'link' as const }] : []),
-        ...g.corners.map((id) => ({ id: `role-${id}`, label: id, text: roleOf(d, id) })),
-        { id: 'spring', label: 'Spring rate', text: `${f1(c.spring.springRate.value)} N/mm` },
+        { id: 'kind', label: 'Type', choice: { value: c.geom.kind ?? 'doubleWishbone', options: SUSPENSION_KINDS.map((k): [string, string] => [k, SUSPENSION_LABELS[k].replace(/\s*\(.*$/, '')]), to: { op: 'kind', corner: g.root } } },
+        ...g.corners.map((id): NodeRow => ({
+          id: `role-${id}`, label: id, text: brakeWords(d, id),
+          checks: [
+            { label: 'Steers', value: d.settings[id].steered, to: { op: 'steered', corner: id }, disabled: !canSteer(c.geom.kind) && !d.settings[id].steered, ...(canSteer(c.geom.kind) ? {} : { title: 'A twist beam doesn’t steer' }) },
+            { label: 'Powered', value: d.settings[id].powered, to: { op: 'powered', corner: id } },
+          ],
+        })),
+        valueRow('spring', 'Spring rate', input(c.spring.springRate, SPRING_META.springRate.unit, { op: 'spring', key: 'springRate' }, lockKeys.field(g.root, 'spring', 'springRate'))),
         { id: 'tire', label: 'Tire', text: c.tireSizeText || `${f0(c.geom.scalars.tireDiameter.value)} mm` },
         { id: 'contact', label: 'Contact patch', out: 'contact' },
       ],
@@ -298,9 +370,12 @@ const MOUNTS = new Set<PointKey>(['dmpChassis', 'dmpArm']);
 export const jointKind = (k: PointKey): SocketKind => (k === 'wheelCenter' ? 'hub' : PIVOTS.has(k) ? 'pivot' : MOUNTS.has(k) ? 'mount' : 'ball');
 
 const PART_ORDER: ComponentId[] = ['chassis', 'rack', 'uca', 'lca', 'tieRod', 'spring', 'upright', 'wheel'];
+/** The parts the Strength menu lists rows for (its arms, links, joints, tie rod, pushrod and coilover). */
+const STRENGTH_PARTS: ComponentId[] = ['uca', 'lca', 'tieRod', 'spring'];
+const BEAMS: SuspensionKind[] = ['twistBeam', 'beamLeaf', 'beam4', 'beam3', 'beamWatts'];
 
-function groupGraph(d: DesignState, root: CornerId): NodeGraph {
-  const group = designGroups(d).find((g) => g.root === rootOf(root, d.links)) ?? { root, corners: [root], title: ONE_NAME[root] };
+function groupGraph(d: DesignState, level: CornerId): NodeGraph {
+  const group = designGroups(d).find((g) => g.root === rootOf(level, d.links)) ?? { root: level, corners: [level], title: ONE_NAME[level] };
   const c = resolvedCorner(d, group.root);
   const g = c.geom;
   const kind = g.kind ?? 'doubleWishbone';
@@ -330,27 +405,44 @@ function groupGraph(d: DesignState, root: CornerId): NodeGraph {
     { id: 'grip', label: 'Tire grip', kind: 'grip', part: 'wheel' },
   ] as Input[]).filter((i) => present.includes(i.part));
 
+  const root = group.root;
+  // The parts' own strengths (the Strength menu's: its groups follow the strength links, not the dimension links).
+  const specs = Object.entries(d.strength.parts[strengthRoot(root, d.strength.links)] ?? {}) as [string, PartStrengthSpec][];
+  const strengthRow = (id: ComponentId): NodeRow[] => {
+    if (!STRENGTH_PARTS.includes(id) || kind === 'custom' || BEAMS.includes(kind)) return [];
+    const own = specs.filter(([part, s]) => partPlace(part).component === id && (s.source !== 'estimate' || s.factor! > 0)).length;
+    return [{ id: 'strength', label: 'Strength', text: own ? `${own} set by you` : 'Estimate', action: { label: 'Edit…', to: 'strength', title: 'Open the Strength menu at this corner' } }];
+  };
+  const pointRow = (k: PointKey, ins: Set<PointKey>, outs: Set<PointKey>): NodeRow => ({
+    id: `pt-${k}`, label: pointLabel(k, kind, layout), text: xyz(g.points[k]), point: k,
+    inputs: ([0, 1, 2] as const).map((axis) => ({ field: g.points[k][axis], unit: 'mm', to: { op: 'point', key: k, axis } as EditTo, title: `${'XYZ'[axis]}` })),
+    lockKeys: ([0, 1, 2] as const).map((axis) => lockKeys.point(root, k, axis)),
+    ...(ins.has(k) ? { in: jointKind(k) } : {}), ...(outs.has(k) ? { out: jointKind(k) } : {}),
+  });
   const partNodes: GraphNode[] = present.map((id) => {
     const def = defs[id];
     const ins = new Set(parentsOf(id).flatMap((p) => shared(id, p)));
     const outs = new Set(childrenOf(id).flatMap((ch) => shared(id, ch)));
     const rows: NodeRow[] = [
       ...inputs.filter((i) => i.part === id).map((i) => ({ id: `in-${i.id}`, label: i.label, in: i.kind })),
-      ...[...new Set(def.points)].map((k) => ({
-        id: `pt-${k}`, label: pointLabel(k, kind, layout), text: xyz(g.points[k]), point: k,
-        ...(ins.has(k) ? { in: jointKind(k) } : {}), ...(outs.has(k) ? { out: jointKind(k) } : {}),
-      })),
+      ...[...new Set(def.points)].map((k) => pointRow(k, ins, outs)),
     ];
     if (id === 'spring') {
-      rows.push({ id: 'rate', label: 'Spring rate', text: `${f1(c.spring.springRate.value)} N/mm` });
-      rows.push({ id: 'damper', label: 'Damper', text: c.damperMode === 'curve' ? 'Dyno curves' : c.damperMode === 'twoStage' ? 'Two-stage' : `${f0(c.damper.bumpDamping.value)} / ${f0(c.damper.reboundDamping.value)} N·s/m` });
+      if (rockerAllowed(kind)) rows.push({ id: 'layout', label: 'Layout', choice: { value: layoutOf(g), options: [['coilover', kind === 'multilink' ? 'Coilover, upright → chassis' : 'Coilover, arm → chassis'], ['rocker', 'Pushrod / pullrod + rocker']], to: { op: 'layout' } } });
+      const sp = (k: SpringKey, label: string) => valueRow(k, label, input(c.spring[k], SPRING_META[k].unit, { op: 'spring', key: k }, lockKeys.field(root, 'spring', k)));
+      const dm = (k: DamperKey, label: string) => valueRow(k, label, input(c.damper[k], DAMPER_META[k].unit, { op: 'damper', key: k }, lockKeys.field(root, 'damper', k)));
+      rows.push(sp('springRate', 'Spring rate'), sp('freeLength', 'Free length'));
+      if (c.damperMode === 'curve') rows.push({ id: 'damper', label: 'Damper', text: 'Dyno curves (Inspector)' });
+      else rows.push(dm('bumpDamping', c.damperMode === 'twoStage' ? 'Bump, low speed' : 'Damping, bump'), dm('reboundDamping', c.damperMode === 'twoStage' ? 'Rebound, low speed' : 'Damping, rebound'));
     }
     if (id === 'wheel') {
+      const sc = (k: ScalarKey, label: string, unit: string) => valueRow(k, label, input(g.scalars[k], unit, { op: 'scalar', key: k }, lockKeys.field(root, 'scalar', k)));
       rows.push({ id: 'tire', label: 'Tire', text: c.tireSizeText || `${f0(g.scalars.tireDiameter.value)} mm` });
-      rows.push({ id: 'camber', label: 'Static camber / toe', text: `${g.scalars.staticCamber.value.toFixed(2)}° / ${g.scalars.staticToe.value.toFixed(2)}°` });
+      rows.push(sc('staticCamber', 'Static camber', 'deg'), sc('staticToe', 'Static toe (+ in)', 'deg'));
       rows.push({ id: 'contact', label: 'Contact patch', out: 'contact' });
     }
-    return { id: `part-${id}`, tone: id, title: def.label, x: 0, y: 0, rows, pick: { corner: group.root, component: id } };
+    rows.push(...strengthRow(id));
+    return { id: `part-${id}`, tone: id, title: def.label, x: 0, y: 0, rows, pick: { corner: root, component: id } };
   });
   const linkage: GraphNode[] = kind === 'custom'
     ? [{ id: 'linkage', tone: 'linkage', title: 'Linkage', subtitle: 'Edit it in the Linkage editor', x: 0, y: 0, rows: [{ id: 'bodies', label: 'Bodies', text: String(g.custom?.bodies.length ?? 0) }, { id: 'joints', label: 'Joints', text: String(g.custom?.joints.length ?? 0) }], pick: { corner: group.root } }]

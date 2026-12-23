@@ -3,7 +3,7 @@
  * car's level with a group node per corner design (double-click or Tab to open one, Tab or the path at the top
  * left to go back). Clicking a node picks its part (and makes its corner the active one), clicking a point's row
  * picks the point, as clicking them in the 3D view does; what's picked there is lit here. Nodes can be dragged:
- * where they were left is saved with the project.
+ * where they were left is saved with the project. Y2: the values are edited on the nodes (nodes/edits.ts).
  */
 import { memo, useCallback, useEffect, useMemo, useRef, type KeyboardEvent } from 'react';
 import {
@@ -13,11 +13,16 @@ import {
 import '@xyflow/react/dist/style.css';
 import { useShallow } from 'zustand/react/shallow';
 import { useApp, pickDesign, rootOf, selectedPoints, type ComponentId } from '../store';
-import { nodeGraph, placed, layoutKey, designGroups, designTypeName, nodeWidth, nodeHeight, type GraphNode, type NodeRow, type NodeLevel, type SocketKind, type NodeTone } from './graph';
+import {
+  nodeGraph, placed, layoutKey, designGroups, designTypeName, nodeWidth, nodeHeight,
+  type GraphNode, type NodeRow, type NodeLevel, type SocketKind, type NodeTone,
+} from './graph';
+import { activate, applyEdit, applyChoice } from './edits';
 import { useNodeView, setNodeLevel } from './nodeViewStore';
 import { COLORS } from '../viewport/Scene';
 import { Local } from '../panels/UnitText';
-import type { CornerId } from '../../core/vehicle/vehicle';
+import { ValueInput, LockButton } from '../panels/ValueInput';
+import { useStrengthMenu } from '../strengthTable';
 
 /** Each socket kind's colour (what the wire carries). */
 export const SOCKET_COLORS: Record<SocketKind, string> = {
@@ -39,6 +44,41 @@ interface NodeData extends Record<string, unknown> {
 }
 type FlowNode = Node<NodeData, 'part'>;
 
+/** A row's values: typed boxes, a drop-down, tick boxes, a button, or its plain value. */
+function RowValue({ n, r }: { n: GraphNode; r: NodeRow }) {
+  const corner = n.pick?.corner;
+  const many = (r.inputs?.length ?? 0) > 1;
+  return (
+    <span className="gnode-edit nodrag nowheel" onDoubleClick={(e) => e.stopPropagation()}>
+      {r.inputs?.map((i, ix) => (
+        <span key={ix} title={i.title}>
+          <ValueInput field={i.field} unit={i.unit} width={many ? 52 : 62} lockKey={i.lockKey} onCommit={(t) => applyEdit(i.to, t, corner)} />
+        </span>
+      ))}
+      {r.lockKeys && <LockButton keys={r.lockKeys} />}
+      {r.choice && (
+        <select value={r.choice.value} onChange={(e) => applyChoice(r.choice!.to, e.target.value, corner)} onClick={(e) => e.stopPropagation()}>
+          {r.choice.options.map(([v, label]) => <option key={v} value={v}>{label}</option>)}
+        </select>
+      )}
+      {r.checks?.map((c) => (
+        <label key={c.label} className="gnode-check" title={c.title} onClick={(e) => e.stopPropagation()}>
+          <input type="checkbox" checked={c.value} disabled={c.disabled} onChange={(e) => applyChoice(c.to, e.target.checked, corner)} />{c.label}
+        </label>
+      ))}
+      {r.text && !r.inputs && !r.choice && <span className="gnode-val"><Local text={r.text} /></span>}
+      {r.action && (
+        <button className="chip" title={r.action.title} onClick={(e) => {
+          e.stopPropagation();
+          if (corner) activate(corner);
+          if (n.pick?.component) useApp.getState().select({ kind: 'component', id: n.pick.component });
+          useStrengthMenu.setState({ open: true });
+        }}>{r.action.label}</button>
+      )}
+    </span>
+  );
+}
+
 const PartNode = memo(function PartNode({ data }: NodeProps<FlowNode>) {
   const n = data.node;
   return (
@@ -49,11 +89,11 @@ const PartNode = memo(function PartNode({ data }: NodeProps<FlowNode>) {
         {n.subtitle && <small>{n.subtitle}</small>}
       </div>
       {n.rows.map((r) => (
-        <div key={r.id} className={`gnode-row${data.lit.includes(r.id) ? ' lit' : ''}${r.point ? ' pickable' : ''}${r.out && !r.in ? ' out' : ''}`}
+        <div key={r.id} className={`gnode-row${data.lit.includes(r.id) ? ' lit' : ''}${r.point ? ' pickable' : ''}${r.out && !r.in && !r.inputs && !r.choice && !r.checks ? ' out' : ''}`}
           onClick={r.point ? (e) => { e.stopPropagation(); data.onRow(n, r); } : undefined} title={r.point ? 'Pick this point' : undefined}>
           {r.in && <Handle type="target" position={Position.Left} id={`${r.id}:in`} isConnectable={false} className="sock" style={{ background: SOCKET_COLORS[r.in] }} />}
           <span className="gnode-label">{r.label}</span>
-          {r.text && <span className="gnode-val"><Local text={r.text} /></span>}
+          <RowValue n={n} r={r} />
           {r.out && <Handle type="source" position={Position.Right} id={`${r.id}:out`} isConnectable={false} className="sock" style={{ background: SOCKET_COLORS[r.out] }} />}
         </div>
       ))}
@@ -61,12 +101,6 @@ const PartNode = memo(function PartNode({ data }: NodeProps<FlowNode>) {
   );
 });
 const NODE_TYPES = { part: PartNode };
-
-/** Make a corner the active one when it isn't (or another corner sharing its design isn't). */
-function activate(corner: CornerId) {
-  const s = useApp.getState();
-  if (rootOf(s.activeCorner, s.links) !== rootOf(corner, s.links)) s.setActiveCorner(corner);
-}
 
 function NodeCanvas() {
   const design = useApp(useShallow(pickDesign));
@@ -121,7 +155,8 @@ function NodeCanvas() {
     const pad = 40, W = el.clientWidth, H = el.clientHeight;
     const x0 = Math.min(...ns.map((n) => n.x)), y0 = Math.min(...ns.map((n) => n.y));
     const bw = Math.max(...ns.map((n) => n.x + nodeWidth(n))) - x0, bh = Math.max(...ns.map((n) => n.y + nodeHeight(n))) - y0;
-    const zoom = Math.min(1.1, Math.max(0.6, Math.min((W - 2 * pad) / bw, (H - 2 * pad - 40) / bh)));
+    // (Y2: no smaller than 0.8 — the values typed on the nodes must stay readable.)
+    const zoom = Math.min(1.1, Math.max(0.8, Math.min((W - 2 * pad) / bw, (H - 2 * pad - 40) / bh)));
     const x = bw * zoom <= W - 2 * pad ? (W - bw * zoom) / 2 - x0 * zoom : pad - x0 * zoom;
     const y = bh * zoom <= H - 2 * pad - 40 ? (H - bh * zoom) / 2 - y0 * zoom + 10 : pad + 40 - y0 * zoom;
     void rf.setViewport({ x, y, zoom }, { duration });

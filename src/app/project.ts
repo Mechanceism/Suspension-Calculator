@@ -73,7 +73,7 @@ import { VEHICLE_GOAL_KINDS } from '../core/optimize/vehicle';
 import { LIST_KINDS, newRow, listKindOfCorner, isScoped, type GoalRow, type ListKind } from './goalList';
 
 export const FILE_FORMAT = 'suspension-calculator-project';
-export const FORMAT_VERSION = 78;
+export const FORMAT_VERSION = 79;
 export const APP_VERSION: string = pkg.version;
 
 type FieldJson = { text: string; value: number };
@@ -177,6 +177,8 @@ export interface ProjectFile {
   tireCompound?: { front: TireCompound; rear: TireCompound };
   /** Format 78: the parts' strengths (absent: the estimates, at a factor of 1.5, left and right linked). */
   strength?: Record<string, unknown>;
+  /** Format 79 (round 24): where nodes were dragged in the node view, `level/node id` → [x, y] (absent: the layout's). */
+  nodeLayout?: Record<string, [number, number]>;
   /** Setup wizard status per step (format 14). */
   setupStatus?: Record<string, 'entered' | 'estimated'>;
   /** What the car is for (format 47). */
@@ -310,6 +312,7 @@ export function serializeProject(d: DesignState, name: string, include: { tests:
     shimmy: { check: d.shimmy.check, handsOn: d.shimmy.handsOn, fields: mapFields(SHIMMY_KEYS, d.shimmy) },
     ...(d.tireCompound.front !== 'none' || d.tireCompound.rear !== 'none' ? { tireCompound: { ...d.tireCompound } } : {}),
     ...((() => { const j = strengthToJson(d.strength); return j ? { strength: j } : {}; })()),
+    ...(d.nodeLayout && Object.keys(d.nodeLayout).length ? { nodeLayout: Object.fromEntries(Object.entries(d.nodeLayout).map(([k, [x, y]]) => [k, [Math.round(x), Math.round(y)]])) } : {}),
     ...(include.tests ? { tests: JSON.parse(JSON.stringify(d.tests)) as unknown[] } : {}),
     dimensions: d.dimensions.map((x) => ({
       root: x.root, a: cornerParam(x.root, POINT_NAMES[x.a]), b: cornerParam(x.root, POINT_NAMES[x.b]),
@@ -576,6 +579,8 @@ const MIGRATIONS: Record<number, (f: Json) => Json> = {
   // (Also round 23: a model-and-tests file's saved results keep each part's worst load, `partUse`; older files have
   // none, so Results → Strength has nothing to show for them until their tests are run again.)
   77: (f) => ({ ...f, formatVersion: 78 }),
+  // 78 → 79: where nodes were dragged in the node view (round 24). Older files have none: each node where the layout puts it.
+  78: (f) => ({ ...f, formatVersion: 79 }),
   39: (f) => ({ ...f, formatVersion: 40, ...(isObj(f.vehicle) && isObj(f.vehicle.fields) ? { vehicle: { ...f.vehicle, fields: { ...f.vehicle.fields, rollingResistance: { text: '0', value: 0 } } } } : {}) }),
   // 34 → 35: aero side force, roll sensitivity and balance shift off.
   34: (f) => ({ ...f, formatVersion: 35, ...(isObj(f.aero) && isObj(f.aero.fields) ? { aero: { ...f.aero, fields: { ...f.aero.fields, CsA: { text: '0', value: 0 }, sideCp: { text: '900', value: 900 }, rollSensF: { text: '0', value: 0 }, rollSensR: { text: '0', value: 0 }, yawBalance: { text: '0', value: 0 } } } } : {}) }),
@@ -1130,6 +1135,16 @@ function readShared(raw: unknown, axle: Axle, warnings: string[]): SharedDesign 
   };
 }
 
+/** Round 24: the node view's dragged positions (only finite pairs; none: undefined). */
+function readNodeLayout(raw: unknown): Record<string, [number, number]> | undefined {
+  if (!isObj(raw)) return undefined;
+  const out: Record<string, [number, number]> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (Array.isArray(v) && v.length === 2 && v.every((n) => typeof n === 'number' && Number.isFinite(n))) out[k] = [v[0] as number, v[1] as number];
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
 export function importProject(data: unknown): ImportResult {
   if (!isObj(data) || data.format !== FILE_FORMAT) throw new Error('Not a Suspension Calculator project file');
   const warnings: string[] = [];
@@ -1327,6 +1342,8 @@ export function importProject(data: unknown): ImportResult {
     })(),
     // Part strengths came with format 78: older files get the estimates, quietly.
     strength: readStrength(f.strength),
+    // Node positions came with format 79: older files place every node where the layout puts it, quietly.
+    ...((() => { const n = readNodeLayout(f.nodeLayout); return n ? { nodeLayout: n } : {}; })()),
     shimmy: (() => {
       const m = isObj(f.shimmy) ? f.shimmy : {};
       return { ...readRecord(m.fields, SHIMMY_KEYS, (k) => SHIMMY_META[k].quantity, defaultShimmy(), 'shimmy', isObj(f.shimmy) ? warnings : []), check: m.check !== false, handsOn: m.handsOn !== false };

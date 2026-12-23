@@ -1,0 +1,207 @@
+/**
+ * Round 24, Y1: the node view, like Blender's node editor — every part a node, wires for how they connect, the
+ * car's level with a group node per corner design (double-click or Tab to open one, Tab or the path at the top
+ * left to go back). Clicking a node picks its part (and makes its corner the active one), clicking a point's row
+ * picks the point, as clicking them in the 3D view does; what's picked there is lit here. Nodes can be dragged:
+ * where they were left is saved with the project.
+ */
+import { memo, useCallback, useEffect, useMemo, useRef, type KeyboardEvent } from 'react';
+import {
+  ReactFlow, ReactFlowProvider, Background, BackgroundVariant, Controls, Handle, Panel, Position, useNodesState, useReactFlow,
+  type Edge, type Node, type NodeProps,
+} from '@xyflow/react';
+import '@xyflow/react/dist/style.css';
+import { useShallow } from 'zustand/react/shallow';
+import { useApp, pickDesign, rootOf, selectedPoints, type ComponentId } from '../store';
+import { nodeGraph, placed, layoutKey, designGroups, designTypeName, nodeWidth, nodeHeight, type GraphNode, type NodeRow, type NodeLevel, type SocketKind, type NodeTone } from './graph';
+import { useNodeView, setNodeLevel } from './nodeViewStore';
+import { COLORS } from '../viewport/Scene';
+import { Local } from '../panels/UnitText';
+import type { CornerId } from '../../core/vehicle/vehicle';
+
+/** Each socket kind's colour (what the wire carries). */
+export const SOCKET_COLORS: Record<SocketKind, string> = {
+  pivot: '#9aa3b2', ball: '#e9c46a', mount: '#ff7eb6', hub: '#8ecae6', body: '#e76f51', steer: '#f5d547', drive: '#06d6a0',
+  brake: '#ef476f', bar: '#c77dff', grip: '#ffb347', contact: '#90be6d', link: '#c77dff', air: '#adb5bd', hitch: '#bc8a5f',
+};
+const TONE_COLORS: Record<NodeTone, string> = {
+  ...COLORS, rack: COLORS.steering,
+  body: '#b5523b', system: '#3f6fa8', axle: '#7a5aa8', grip: '#b7832f', group: '#2f8a5c', road: '#55606e', groupIo: '#4a5160', linkage: '#6b7f3a',
+} as Record<NodeTone, string>;
+
+interface NodeData extends Record<string, unknown> {
+  node: GraphNode;
+  /** Its part is the one picked (or, for a group, it holds the active corner). */
+  picked: boolean;
+  /** Rows whose point is picked. */
+  lit: string[];
+  onRow: (node: GraphNode, row: NodeRow) => void;
+}
+type FlowNode = Node<NodeData, 'part'>;
+
+const PartNode = memo(function PartNode({ data }: NodeProps<FlowNode>) {
+  const n = data.node;
+  return (
+    <div className={`gnode${n.off ? ' off' : ''}${data.picked ? ' picked' : ''}${n.opens ? ' group' : ''}`} style={{ ['--tone' as string]: TONE_COLORS[n.tone], width: nodeWidth(n) }}
+      title={n.opens ? 'Double-click (or Tab) to open this corner design' : undefined}>
+      <div className="gnode-head">
+        <b>{n.opens ? '▣ ' : ''}{n.title}</b>
+        {n.subtitle && <small>{n.subtitle}</small>}
+      </div>
+      {n.rows.map((r) => (
+        <div key={r.id} className={`gnode-row${data.lit.includes(r.id) ? ' lit' : ''}${r.point ? ' pickable' : ''}${r.out && !r.in ? ' out' : ''}`}
+          onClick={r.point ? (e) => { e.stopPropagation(); data.onRow(n, r); } : undefined} title={r.point ? 'Pick this point' : undefined}>
+          {r.in && <Handle type="target" position={Position.Left} id={`${r.id}:in`} isConnectable={false} className="sock" style={{ background: SOCKET_COLORS[r.in] }} />}
+          <span className="gnode-label">{r.label}</span>
+          {r.text && <span className="gnode-val"><Local text={r.text} /></span>}
+          {r.out && <Handle type="source" position={Position.Right} id={`${r.id}:out`} isConnectable={false} className="sock" style={{ background: SOCKET_COLORS[r.out] }} />}
+        </div>
+      ))}
+    </div>
+  );
+});
+const NODE_TYPES = { part: PartNode };
+
+/** Make a corner the active one when it isn't (or another corner sharing its design isn't). */
+function activate(corner: CornerId) {
+  const s = useApp.getState();
+  if (rootOf(s.activeCorner, s.links) !== rootOf(corner, s.links)) s.setActiveCorner(corner);
+}
+
+function NodeCanvas() {
+  const design = useApp(useShallow(pickDesign));
+  const selection = useApp((s) => s.selection);
+  const level = useNodeView((s) => s.level);
+  const rf = useReactFlow();
+  // A corner design that's gone (a link was made): back to the car.
+  const groups = useMemo(() => designGroups(design), [design]);
+  const shownLevel: NodeLevel = level !== 'car' && !groups.some((g) => g.root === level) ? 'car' : level;
+  useEffect(() => { if (shownLevel !== level) setNodeLevel(shownLevel); }, [shownLevel, level]);
+
+  const graph = useMemo(() => placed(nodeGraph(design, shownLevel), shownLevel, design.nodeLayout), [design, shownLevel]);
+  const activeRoot = rootOf(design.activeCorner, design.links);
+  const pickedPoints = useMemo(() => selectedPoints(selection, () => []), [selection]);
+
+  const onRow = useCallback((node: GraphNode, row: NodeRow) => {
+    if (!row.point || !node.pick) return;
+    activate(node.pick.corner);
+    useApp.getState().select({ kind: 'point', id: row.point });
+  }, []);
+
+  const flowNodes = useMemo<FlowNode[]>(() => graph.nodes.map((n) => {
+    const inActive = n.pick ? rootOf(n.pick.corner, design.links) === activeRoot : false;
+    const picked = n.opens ? inActive : !!n.pick?.component && inActive && selection?.kind === 'component' && selection.id === n.pick.component;
+    const lit = inActive ? n.rows.filter((r) => r.point && pickedPoints.includes(r.point)).map((r) => r.id) : [];
+    return { id: n.id, type: 'part', position: { x: n.x, y: n.y }, data: { node: n, picked, lit, onRow }, deletable: false, connectable: false };
+  }), [graph, selection, pickedPoints, activeRoot, design.links, onRow]);
+
+  const [nodes, setNodes, onNodesChange] = useNodesState<FlowNode>(flowNodes);
+  // The graph changed (an edit, the level, a pick): the new nodes, keeping what React Flow measured and a drag in hand.
+  useEffect(() => {
+    setNodes((prev) => flowNodes.map((n) => {
+      const p = prev.find((q) => q.id === n.id);
+      return p ? { ...p, data: n.data, position: p.dragging ? p.position : n.position } : n;
+    }));
+  }, [flowNodes, setNodes]);
+
+  const edges = useMemo<Edge[]>(() => graph.edges.map((e) => ({
+    id: e.id, source: e.from, sourceHandle: `${e.fromRow}:out`, target: e.to, targetHandle: `${e.toRow}:in`,
+    style: { stroke: SOCKET_COLORS[e.kind], strokeWidth: 2 }, focusable: false, selectable: false,
+  })), [graph]);
+
+  // Opening a group (or coming back) shows all of it — no smaller than the text stays readable: a graph too wide
+  // for that starts at its left (where the car's side is) and pans. On first showing with a part picked, that part.
+  const box = useRef<HTMLDivElement>(null);
+  const graphRef = useRef(graph);
+  graphRef.current = graph;
+  const fit = useCallback((duration = 200) => {
+    const el = box.current;
+    const ns = graphRef.current.nodes;
+    if (!el || !ns.length) return;
+    const pad = 40, W = el.clientWidth, H = el.clientHeight;
+    const x0 = Math.min(...ns.map((n) => n.x)), y0 = Math.min(...ns.map((n) => n.y));
+    const bw = Math.max(...ns.map((n) => n.x + nodeWidth(n))) - x0, bh = Math.max(...ns.map((n) => n.y + nodeHeight(n))) - y0;
+    const zoom = Math.min(1.1, Math.max(0.6, Math.min((W - 2 * pad) / bw, (H - 2 * pad - 40) / bh)));
+    const x = bw * zoom <= W - 2 * pad ? (W - bw * zoom) / 2 - x0 * zoom : pad - x0 * zoom;
+    const y = bh * zoom <= H - 2 * pad - 40 ? (H - bh * zoom) / 2 - y0 * zoom + 10 : pad + 40 - y0 * zoom;
+    void rf.setViewport({ x, y, zoom }, { duration });
+  }, [rf]);
+  // Shown with something picked (in 3D): open the active corner's design, centred on its part.
+  useEffect(() => {
+    const s = useApp.getState();
+    if (s.selection) setNodeLevel(rootOf(s.activeCorner, s.links));
+  }, []);
+  const first = useRef(true);
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      const sel = useApp.getState().selection;
+      const pts = selectedPoints(sel, () => []);
+      const target = !first.current || !sel || shownLevel === 'car' ? undefined
+        : sel.kind === 'component' ? graphRef.current.nodes.find((n) => n.pick?.component === sel.id)
+          : graphRef.current.nodes.find((n) => n.rows.some((r) => r.point && pts.includes(r.point)));
+      first.current = false;
+      if (target) void rf.fitView({ nodes: [{ id: target.id }], padding: 0.6, maxZoom: 1.1, duration: 200 });
+      else fit();
+    }, 60);
+    return () => window.clearTimeout(t);
+  }, [shownLevel, rf, fit]);
+
+  const onNodeClick = useCallback((_: unknown, node: FlowNode) => {
+    const pick = node.data.node.pick;
+    if (!pick) return;
+    activate(pick.corner);
+    if (pick.component) useApp.getState().select({ kind: 'component', id: pick.component as ComponentId });
+  }, []);
+  const onNodeDoubleClick = useCallback((_: unknown, node: FlowNode) => {
+    const opens = node.data.node.opens;
+    if (opens) { activate(opens); setNodeLevel(opens); }
+  }, []);
+  const onNodeDragStop = useCallback((_: unknown, _node: FlowNode, moved: FlowNode[]) => {
+    const s = useApp.getState();
+    const layout = { ...(s.nodeLayout ?? {}) };
+    for (const m of moved) layout[layoutKey(shownLevel, m.id)] = [Math.round(m.position.x), Math.round(m.position.y)];
+    useApp.setState({ nodeLayout: layout });
+  }, [shownLevel]);
+  const onKeyDown = useCallback((e: KeyboardEvent) => {
+    if (e.key !== 'Tab' || e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
+    e.preventDefault();
+    if (shownLevel === 'car') setNodeLevel(rootOf(useApp.getState().activeCorner, useApp.getState().links));
+    else setNodeLevel('car');
+  }, [shownLevel]);
+
+  const group = shownLevel === 'car' ? null : groups.find((g) => g.root === shownLevel);
+  const dragged = Object.keys(design.nodeLayout ?? {}).some((k) => k.startsWith(`${shownLevel}/`));
+  const resetLayout = () => {
+    const layout = Object.fromEntries(Object.entries(useApp.getState().nodeLayout ?? {}).filter(([k]) => !k.startsWith(`${shownLevel}/`)));
+    useApp.setState({ nodeLayout: Object.keys(layout).length ? layout : undefined });
+    window.setTimeout(() => fit(), 60);
+  };
+
+  return (
+    <div className="node-view" ref={box} tabIndex={0} onKeyDown={onKeyDown}>
+      <ReactFlow<FlowNode, Edge>
+        nodes={nodes} edges={edges} nodeTypes={NODE_TYPES} onNodesChange={onNodesChange}
+        onNodeClick={onNodeClick} onNodeDoubleClick={onNodeDoubleClick} onNodeDragStop={onNodeDragStop}
+        onPaneClick={() => useApp.getState().select(null)}
+        nodesConnectable={false} deleteKeyCode={null} zoomOnDoubleClick={false} minZoom={0.15} maxZoom={2.5}
+        forceColorMode="dark"
+      >
+        <Background variant={BackgroundVariant.Dots} gap={24} size={1.2} color="#3a4150" />
+        <Controls showInteractive={false} position="bottom-left" onFitView={() => fit()} />
+        <Panel position="top-left" className="node-path">
+          <button className={`chip${group ? '' : ' on'}`} onClick={() => setNodeLevel('car')} title="The whole car (Tab)">Car</button>
+          {group && <><span className="muted">›</span><span className="chip on" title="This corner design's parts">{group.title} · {designTypeName(design, group.root)}</span></>}
+          {dragged && <button className="chip" onClick={resetLayout} title="Put this level's nodes back where the layout puts them">Reset layout</button>}
+        </Panel>
+        <Panel position="bottom-center" className="node-hint muted">
+          {group ? 'Click a part or a point to pick it · drag to move · Tab or Car to go back' : 'Double-click a corner design (or Tab) to open it · click to pick · drag to move'}
+        </Panel>
+      </ReactFlow>
+    </div>
+  );
+}
+
+/** The node view (its own React Flow state). */
+export function NodeView() {
+  return <ReactFlowProvider><NodeCanvas /></ReactFlowProvider>;
+}

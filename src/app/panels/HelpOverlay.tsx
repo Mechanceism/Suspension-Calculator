@@ -25,6 +25,16 @@ const SECTIONS: { title: string; rows: [string, string][] }[] = [
     ],
   },
   {
+    title: 'Nodes (3D | Nodes at the top of the view)',
+    rows: [
+      ['Double-click a corner design / Tab', 'Open it: its parts, wired joint by joint'],
+      ['Tab / Car', 'Back to the whole car'],
+      ['Click a node / a point’s row', 'Pick that part or point (as clicking it in 3D)'],
+      ['Drag a node', 'Move it (saved with the project; Undo puts it back)'],
+      ['Drag the background / scroll', 'Pan / zoom'],
+    ],
+  },
+  {
     title: 'Measure & set',
     rows: [
       ['M / 📏 Measure', 'The measure tool (top right of a view): click any two points'],

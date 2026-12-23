@@ -12,6 +12,8 @@ import { StrengthMenu, useCarsPartWorst } from './panels/StrengthMenu';
 import { partPaint, useStrengthBy } from './strengthPaint';
 import { TestsSidebar as TestsSidebarRaw, TestResults as TestResultsRaw, TestViewBar as TestViewBarRaw, useActiveTest } from './panels/TestsPanels';
 import { CourseViewport, useTestView, setTestView } from './viewport/CourseView';
+import { NodeView } from './nodes/NodeView';
+import { useNodeView, setNodesOn } from './nodes/nodeViewStore';
 
 // The Tests panels read the store themselves: memoized so the vehicle model changing (every playback
 // frame) doesn't re-render them.
@@ -26,6 +28,23 @@ function TestsViewSwitch() {
     <div className="view-mode-switch" role="tablist" aria-label="Test view">
       <button role="tab" aria-selected={mode === 'static'} className={`chip${mode === 'static' ? ' on' : ''}`} onClick={() => setTestView({ mode: 'static' })} title="The car in place, posed for the selected segment or the playback moment">Static</button>
       <button role="tab" aria-selected={mode === 'dynamic'} className={`chip${mode === 'dynamic' ? ' on' : ''}`} onClick={() => setTestView({ mode: 'dynamic' })} title="The course in 3D with the car driving it (Play)">Dynamic</button>
+    </div>
+  );
+}
+
+/**
+ * Round 24, Y1: the view area shows the 3D view or the node view (in every tab); in Tests, with the 3D view, the
+ * Static / Dynamic switch beside it.
+ */
+function ViewModeBar({ tests }: { tests: boolean }) {
+  const on = useNodeView((s) => s.on);
+  return (
+    <div className="view-mode-bar">
+      <div className="view-mode-switch" role="tablist" aria-label="View area">
+        <button role="tab" aria-selected={!on} className={`chip${!on ? ' on' : ''}`} onClick={() => setNodesOn(false)} title="The 3D view">3D</button>
+        <button role="tab" aria-selected={on} className={`chip${on ? ' on' : ''}`} onClick={() => setNodesOn(true)} title="The node view: every part as a node, wired as they connect (like Blender's node editor)">Nodes</button>
+      </div>
+      {tests && !on && <TestsViewSwitch />}
     </div>
   );
 }
@@ -100,6 +119,9 @@ function ViewStack({ corner, vehicle, active, cars = [], course }: {
   const by = useStrengthBy((s) => s.by);
   const paint = useMemo(() => (strengthOn ? (refParts ? partPaint(refParts.worst, refParts.strength, by) : null) : undefined), [strengthOn, refParts, by]);
   const sGrid = [useCarModelsStore(), useCarModelsStore(), useCarModelsStore(), useCarModelsStore()];
+  // Round 24, Y1: with the node view shown, no 3D view draws (it stays underneath, as it was).
+  const nodesOn = useNodeView((s) => s.on);
+  const live = (k: ViewKey) => active === k && !nodesOn;
   // Build the others a little after start, one at a time, so the first visit to each doesn't flash either.
   useEffect(() => {
     const timers = VIEW_KEYS.map((k, i) => window.setTimeout(() => setBuilt((b) => (b[k] ? b : { ...b, [k]: true })), 2500 + i * 700));
@@ -117,7 +139,7 @@ function ViewStack({ corner, vehicle, active, cars = [], course }: {
           const main = shown[0];
           return (
             <GridFrom stores={sGrid} on={gridOn}>{(grid) => (
-              <Viewport model={main?.corner ?? corner} active={active === 'corner'} editable={!inResults}
+              <Viewport model={main?.corner ?? corner} active={live('corner')} editable={!inResults}
                 design={main?.car.snap ? withActiveCorner(main.car.snap.design, activeCorner) : null} mainHidden={!!main?.car.hidden}
                 ghosts={shown.slice(1).filter((m) => !m.car.hidden && m.corner).map((m) => ({ model: m.corner!, color: m.car.color, id: m.car.id }))}
                 {...(grid ? { grid } : {})} />
@@ -127,20 +149,21 @@ function ViewStack({ corner, vehicle, active, cars = [], course }: {
       </Keep>}
       {built.vehicle && <Keep viewKey="vehicle" state={st('vehicle')}>
         <EachCarTo store={sVehicle} cars={cars} on={cars.length > 0 && drawn('vehicle')} current={current} />
-        <CarsFrom store={sVehicle}>{(ms) => <VehicleViewport model={ms[0]?.vehicle ?? vehicle} active={active === 'vehicle'} ghosts={ghostsOf(ms)} tags={tagsOf(ms)} mainHidden={!!ms[0]?.car.hidden} editable={!inResults} paint={paint} />}</CarsFrom>
+        <CarsFrom store={sVehicle}>{(ms) => <VehicleViewport model={ms[0]?.vehicle ?? vehicle} active={live('vehicle')} ghosts={ghostsOf(ms)} tags={tagsOf(ms)} mainHidden={!!ms[0]?.car.hidden} editable={!inResults} paint={paint} />}</CarsFrom>
       </Keep>}
       {built.testsStatic && <Keep viewKey="testsStatic" state={st('testsStatic')}>
         <EachCarTo store={sStatic} cars={cars} on={cars.length > 0 && drawn('testsStatic')} current={current} />
-        <CarsFrom store={sStatic}>{(ms) => <VehicleViewport model={ms[0]?.vehicle ?? vehicle} memoryKey="testsStatic" active={active === 'testsStatic'} ghosts={ghostsOf(ms)} tags={tagsOf(ms)} mainHidden={!!ms[0]?.car.hidden} editable={false} />}</CarsFrom>
+        <CarsFrom store={sStatic}>{(ms) => <VehicleViewport model={ms[0]?.vehicle ?? vehicle} memoryKey="testsStatic" active={live('testsStatic')} ghosts={ghostsOf(ms)} tags={tagsOf(ms)} mainHidden={!!ms[0]?.car.hidden} editable={false} />}</CarsFrom>
       </Keep>}
       {built.testsDynamic && <Keep viewKey="testsDynamic" state={st('testsDynamic')}>
         <EachCarTo store={sDynamic} cars={cars} on={cars.length > 0 && !!course && drawn('testsDynamic')} current={current} />
         <CarsFrom store={sDynamic}>{(ms) => (
-          <CourseViewport model={ms[0]?.vehicle ?? vehicle} test={test} active={active === 'testsDynamic'} {...(ms[0] ? { mainLabel: ms[0].car.tag } : {})} tags={tagsOf(ms)} mainHidden={!!ms[0]?.car.hidden}
+          <CourseViewport model={ms[0]?.vehicle ?? vehicle} test={test} active={live('testsDynamic')} {...(ms[0] ? { mainLabel: ms[0].car.tag } : {})} tags={tagsOf(ms)} mainHidden={!!ms[0]?.car.hidden}
             ghosts={course?.ghosts.map((x) => ({ ...x, model: ms.find((m) => m.car.id === x.id)?.vehicle ?? null }))} />
         )}</CarsFrom>
       </Keep>}
-      {(active === 'testsStatic' || active === 'testsDynamic') && <TestsViewSwitch />}
+      {nodesOn && <div className="node-slot"><NodeView /></div>}
+      <ViewModeBar tests={active === 'testsStatic' || active === 'testsDynamic'} />
     </div>
   );
 }

@@ -1466,6 +1466,11 @@ export interface DesignState {
   dimensions: HeldDimension[];
   /** Tests (chains of segments) for the Tests workspace. */
   tests: TestDesign[];
+  /**
+   * Round 24, Y1: where the nodes were dragged in the node view, `level/node id` → [x, y] (absent: each where the
+   * layout puts it). Saved with the project; moving a node is an edit like any other (Undo puts it back).
+   */
+  nodeLayout?: Record<string, [number, number]>;
 }
 
 /** A held dimension of one corner design. travel null = permanent (part dimension). */
@@ -1569,6 +1574,8 @@ export const pickDesign = (s: DesignState): DesignState => ({
   corners: s.corners, links: s.links, settings: s.settings, activeCorner: s.activeCorner,
   vehicle: s.vehicle, autoPreload: s.autoPreload, cornerLoadMode: s.cornerLoadMode, shared: s.shared, ...(s.cornerLinks?.length ? { cornerLinks: s.cornerLinks } : {}), locks: s.locks, wizardLocks: s.wizardLocks, useCase: s.useCase,
   optimizer: s.optimizer, vehicleOptimizer: s.vehicleOptimizer, grip: s.grip, tireGrip: s.tireGrip, tireFile: s.tireFile, tireFileRear: s.tireFileRear, tireFileCorners: s.tireFileCorners, setupStatus: s.setupStatus, aero: s.aero, powertrain: s.powertrain, rideHeight: s.rideHeight, frameLinks: s.frameLinks, keyDims: s.keyDims, brakes: s.brakes, shimmy: s.shimmy, tireCompound: s.tireCompound, strength: s.strength, tow: s.tow, dimensions: s.dimensions, tests: s.tests,
+  // (Always a key, even when absent, so the history watches it from the start.)
+  nodeLayout: s.nodeLayout,
 });
 
 /** The default layout (File → New). */
@@ -2129,7 +2136,7 @@ export const useApp = create<AppState>((set, get) => ({
     set({ vehicle: { ...v, [key]: parseField(text, VEHICLE_META[key].quantity, v[key]) } });
   },
   applyDesign: (design, fileName, savedModel, savedTests = null, base) => set({
-    ...design, ...design.corners[rootOf(design.activeCorner, design.links)], bumpStopKind: design.corners[rootOf(design.activeCorner, design.links)].bumpStopKind, fileName, savedSnapshot: savedModel, savedTests, tireSizeError: null,
+    ...design, ...design.corners[rootOf(design.activeCorner, design.links)], bumpStopKind: design.corners[rootOf(design.activeCorner, design.links)].bumpStopKind, nodeLayout: design.nodeLayout, fileName, savedSnapshot: savedModel, savedTests, tireSizeError: null,
     // A kept base takes the opened design's tests (it's compared as a car; the tests are the work's).
     opened: base === 'keep' ? (get().opened ? { ...get().opened!, design: { ...get().opened!.design, tests: design.tests } } : { design, name: fileName, at: new Date().toISOString() })
       : base ? { design: base.design, name: fileName, at: base.at } : { design, name: fileName, at: new Date().toISOString() },

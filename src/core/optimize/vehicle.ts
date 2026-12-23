@@ -19,6 +19,7 @@ import { dropEnergy, type DropEnergy } from '../vehicle/dropEnergy';
 import { characteristics, deg, type Characteristics } from '../suspension/characteristics';
 import { fitFreeLength, type BumpStopKind } from '../suspension/spring';
 import type { TireCompound } from '../tire/thermal';
+import type { StrengthSettings } from '../suspension/strength';
 import type { TireProfile } from '../tire/geometry';
 import type { TireForceModel } from '../tire/model';
 import { patchGrip, DEFAULT_GRIP, type GripModel, type PatchGrip } from '../tire/grip';
@@ -260,6 +261,11 @@ export interface VehicleProblem {
   tireGrip?: TireGrip;
   /** Round 18, S8: each axle's tires' grip against their tread temperature (a generic curve per kind; absent or 'none': the grip as given). */
   tireCompound?: { front: TireCompound; rear: TireCompound };
+  /**
+   * Round 23, step 3: the parts' own strengths and safety factors (suspension/strength.ts; absent: every part on the
+   * estimate at 1.5×). The tests record each part's worst load against it (tests/partUse.ts).
+   */
+  strength?: StrengthSettings;
   /** The rear tires' grip model when they differ from the front (default: the same). */
   tireGripRear?: TireGrip;
   /** Round 16, R6: a corner's own grip model (default: its axle's). */

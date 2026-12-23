@@ -29,6 +29,7 @@ import type { TireForceModel } from '../core/tire/model';
 import { CORNER_IDS, tirePressure, type AxleShared, type CornerId, type DamperSpec, type CornerLink } from '../core/vehicle/vehicle';
 import { vec3 } from '../core/math/vec3';
 import type { EffortSpec } from '../core/suspension/steeringEffort';
+import { strengthToJson } from '../core/suspension/strength';
 import { shimmyKicks, type ShimmySpec } from '../core/optimize/shimmyOf';
 import { inputPerRev } from '../core/tests/steer';
 import { ratioSpecOf, layoutOf, activePointKeys, OPT_DEFAULT_RANGE,
@@ -660,6 +661,8 @@ export function buildVehicleProblem(s: AppState, over: { caseSource?: string; pl
     steerSystem: steerSystemOf(s),
     shimmy: shimmySpecOf(s),
     ...(s.tireCompound && (s.tireCompound.front !== 'none' || s.tireCompound.rear !== 'none') ? { tireCompound: { ...s.tireCompound } } : {}),
+    // Round 23, step 3: the parts' own strengths (absent while every part is on the estimate at 1.5×: the runs' keys unchanged).
+    ...(s.strength && strengthToJson(s.strength) ? { strength: s.strength } : {}),
     brakeBias: brk?.useBias ?? v.brakeBias.value / 100, driveSplit: v.driveSplit.value / 100, autoPreload: s.autoPreload,
     ...(brk ? { brakeLimit: brk.limit } : {}),
     ...(s.brakes.tc ? { brakeTC: true } : {}),

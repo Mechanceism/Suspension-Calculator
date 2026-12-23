@@ -46,6 +46,8 @@ import { worldDriver, type CarOnCourse, type DriverNote } from './worldDriver';
 import { tieRodParkingForce } from '../suspension/steeringEffort';
 import { inputPerRev } from './steer';
 import { addDrive, driveNow, driveCurve, type DriveBins } from './driveUse';
+import { partUseTracker, partMarginFindings, ownStrength, type PartUseState } from './partUse';
+import { strengthRoot } from '../suspension/strength';
 import {
   instantChecks, spellBook, landingPeaks, kickbackOf, kickbackFinding, steerHeavyFinding, endFinding, partFinding, brokeFindings, type Broken, type WorstPart, injuryFinding, type InjuryPeak, stuckText, type PartOver, speedNote, techniqueText, driverSteerNeed,
   offCourseLimit, offCourseOf, lostAcceleration,
@@ -125,7 +127,10 @@ export function worstPart(p: VehicleProblem, asm: AssembledVehicle, id: CornerId
   const k = (Math.max(staticLoad, 1) * limit) / 3, top = Math.max(...rated.values());
   let best: WorstPart | null = null;
   const past: WorstPart[] = [];
+  // Round 23, step 3: a part with a strength of its own is judged by it (*Part under its safety factor*), not the estimate.
+  const specs = p.strength ? p.strength.parts[strengthRoot(id, p.strength.links)] : undefined;
   for (const { part, force } of f) {
+    if (specs && ownStrength(specs[part]) && specs[part]!.source !== 'estimate') continue;
     const r0 = rated.get(part);
     // A part the rated cases barely load (e.g. a tie rod with no bump steer) has no rating to judge it by.
     if (!r0 || r0 < 0.02 * top) continue;
@@ -208,6 +213,10 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
   }
   let last: WorldEval | null = null;
   const staticLoad = { ...car.staticLoad };
+  // Round 23, step 3: each part's worst share of its own strength through the drive (the estimate's limit: the
+  // default *Part overloaded* rule's, as the Strength menu shows it).
+  const uses = partUseTracker(p, asm, staticLoad, PROFILES.default.checks.partOverload?.threshold ?? 4.5,
+    (id, c) => c.loadRatings(steerRatingOf(p, asm, id, staticLoad[id])));
   const loadMean = { ...staticLoad };
   let liftTime = 0, bumpStopTime = 0, loadVarSum = 0, accSum = 0, metricCount = 0, lastMetricT = 0;
   let bumpWork = 0, dissipated = 0, kickMean = NaN, maxKick = 0, maxPathError = 0, maxSideslip = 0;
@@ -249,7 +258,7 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
     state: structuredClone({
       st, last, driver: driver.st, memory: car.memory(), loadMean, liftTime, bumpStopTime, loadVarSum, accSum, metricCount, lastMetricT,
       bumpWork, dissipated, kickMean, maxKick, maxPathError, maxSideslip, rollMargin, t0, nextFrame, TS, maxSway, pedalSwaps, pedalSide,
-      wheels: { angle: wheelSpin.angle, tread: wheelSpin.tread }, spine, heat, steerRun, driveBins,
+      wheels: { angle: wheelSpin.angle, tread: wheelSpin.tread }, spine, heat, steerRun, driveBins, partUse: uses.save(),
     }),
   });
   if (resume) {
@@ -258,10 +267,13 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
       loadVarSum: number; accSum: number; metricCount: number; lastMetricT: number; bumpWork: number; dissipated: number; kickMean: number; maxKick: number;
       maxPathError: number; maxSideslip: number; rollMargin: typeof rollMargin; t0: number; nextFrame: number; wheels: { angle: WheelSpin['angle']; tread: WheelSpin['tread'] };
       TS: typeof TS; maxSway: number; spine: SpineState; pedalSwaps?: number; pedalSide?: number; heat?: typeof heat; steerRun?: typeof steerRun; driveBins?: DriveBins;
+      partUse?: PartUseState;
     };
-    // (Round 21: the steering's run-wide most and time held back, and the drive's curve so far, carried on.)
+    // (Round 21: the steering's run-wide most and time held back, and the drive's curve so far, carried on; round 23:
+    // each part's worst so far, and when each corner was last looked at.)
     if (r.steerRun) Object.assign(steerRun, r.steerRun);
     if (r.driveBins) Object.assign(driveBins, r.driveBins);
+    uses.restore(r.partUse);
     Object.assign(st, r.st);
     last = r.last;
     Object.assign(driver.st, r.driver);
@@ -319,6 +331,8 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
     // M4b: past the corner's rating, part by part (each against its own rating): the furthest past, and when it was. Each
     // corner's spell past its rating is checked at each new high and at least every 10 ms (a check solves the linkage).
     let over: PartOver | null = null;
+    uses.startSegment();
+    const pm = (checks.partMargin ?? PROFILES.default.checks.partMargin)!;
     const spell = Object.fromEntries(CORNER_IDS.map((id) => [id, { max: 0, last: -Infinity, n: 0 }])) as Record<CornerId, { max: number; last: number; n: number }>;
     // The user (2026-12-13): a part past its own rating breaks, is mended and the run goes on: every part that broke this
     // segment, when it first did and again (a later spell of its corner past its rating: `spell` the last one it broke in).
@@ -366,6 +380,10 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
           if (!injMed || m.beta > injMed.beta) injMed = { ...m, t };
           if (!injLow || l.beta > injLow.beta) injLow = { ...l, t };
         }
+      }
+      for (let k = 0; k < CORNER_IDS.length; k++) {
+        const T = e.tires[CORNER_IDS[k]!];
+        uses.step(k, { fx: T.fx, fy: T.fy, load: T.load, travel: st.q[k]! * 1000, rack: driver.st.rack }, t, i);
       }
       if (rated) {
         for (let k = 0; k < CORNER_IDS.length; k++) {
@@ -624,6 +642,7 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
     spells.report(findings[i]!, handling);
     peak.judge(checks, findings[i]!);
     if (rated) { if (broken.size) brokeFindings(po, [...broken.values()], findings[i]!); else partFinding(po, part, findings[i]!, over); }
+    if (pm.severity !== 'pass') partMarginFindings(pm.severity, uses, findings[i]!);
     injuryFinding(inj, injMed, injLow, findings[i]!);
     if (giving) frameFindings(fg.severity, giveX, gave0, car.frameGave(), gaveT, findings[i]!);
     maxKick = Math.max(maxKick, kickSeg);
@@ -663,6 +682,7 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
     bumpWork, dissipated, ...(kickback.count ? { maxKickback: maxKick } : {}),
     ...(p.steerSystem && steerRun.share > 0 ? { steerEffort: { ...steerRun } } : {}),
     ...(Object.keys(driveBins).length ? { driveUse: driveCurve(driveBins) } : {}),
+    ...(Object.keys(uses.run).length ? { partUse: uses.run } : {}),
   };
   return { frames, findings, metrics, checkpoints, frameDt, last: stop, times, technique, tireTemps, tireStart, ...(ended ? { ended } : {}) };
 }

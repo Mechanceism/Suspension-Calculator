@@ -18,6 +18,7 @@ import { effAt, type DriverSpec, type SteerTable } from './handling';
 import type { PlaybackFrame, TestSegmentSpec } from './run';
 import type { PlannedLine } from './line';
 import type { DrivePoint } from './driveUse';
+import type { PartUse } from './partUse';
 import { steeringEffort } from '../suspension/steeringEffort';
 import { steeringLoads } from '../suspension/steering';
 import { characteristics } from '../suspension/characteristics';
@@ -217,6 +218,11 @@ export interface RideMeasures {
    * every gear — at each rpm of the driven wheels (their real spin), by rpm (driveUse.ts). Absent: it never drove.
    */
   driveUse?: DrivePoint[];
+  /**
+   * Round 23, step 3: each corner's parts' worst moment — the most of its strength a part used (1: at it), when, in which
+   * segment, and its load then (partUse.ts). Absent: no corner with parts of its own.
+   */
+  partUse?: PartUse;
   /**
    * Closest to tipping over (round 5): the smallest margin — where the whole car's CG is between the lines through
    * its left and right contact patches, 1 = centered, 0 = over one of them (tipping) — when, the speed and the

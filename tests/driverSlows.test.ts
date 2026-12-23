@@ -29,7 +29,8 @@ describe('what the driver slows down for (round 11)', () => {
   it('by default the driving Fails; a break and the driver hurt hold the speed; the driver\'s own note has no tick', () => {
     const c = PROFILES.default.checks;
     expect(CHECK_IDS.filter((id) => slowsFor(c, id)).sort()).toEqual([...DEFAULT_SLOWS].sort());
-    expect(CHECK_IDS.filter((id) => CHECK_META[id].holds).sort()).toEqual(['driverInjury', 'frameGive', 'partOverload']);
+    // (Round 23: a part under its own safety factor holds the speed too, as one overloaded.)
+    expect(CHECK_IDS.filter((id) => CHECK_META[id].holds).sort()).toEqual(['driverInjury', 'frameGive', 'partMargin', 'partOverload']);
     for (const id of ['gripTarget', 'noSolution', 'beyondGrip'] as const) {
       expect(CHECK_META[id].noSlow).toBe(true);
       expect(slowsFor({ ...c, [id]: { ...c[id], slows: true } }, id)).toBe(false);

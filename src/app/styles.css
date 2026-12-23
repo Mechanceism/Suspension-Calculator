@@ -905,6 +905,11 @@ tr.clickable:hover { background: var(--panel-2); }
 .strength-table tr.strength-edit select { max-width: 250px; }
 .strength-table td:first-child { max-width: 190px; }
 .strength-table .warn-mark { color: var(--warn); }
+/* Round 23, steps 3–4: a test's weakest parts; Results → Strength. */
+.part-margins tr, .strength-results-table tr { cursor: pointer; }
+.part-margins tr.warn td, .strength-results-table tr.warn td { color: var(--warn); }
+.strength-results-table td.mono { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.strength-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; vertical-align: middle; }
 .optimize-corner .hint { margin: 4px 0 2px; }
 .corner-picker button.linked { border-style: dashed; }
 .opt-summary { margin: 4px 0 8px; }

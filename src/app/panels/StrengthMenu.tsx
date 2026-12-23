@@ -11,15 +11,31 @@
  * on, as the Optimize menu: it closes with ✕, Esc, its button, or another top-bar menu opened.
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { create } from 'zustand';
 import { useApp, pickDesign, CORNER_NAMES } from '../store';
 import { MATERIALS, sourcesFor, withPartSpec, withStrengthLink, type PartStrengthSpec, type StrengthSource } from '../../core/suspension/strength';
 import { parseValue, type Quantity } from '../../core/units/units';
 import { useConversion, isPlainNumber, toDisplay, fromDisplay, type Conversion } from '../units';
-import { strengthGroups, rowPicked, useStrengthHover, type StrengthGroup, type StrengthTableRow } from '../strengthTable';
+import { strengthGroups, rowPicked, useStrengthHover, useStrengthMenu, type StrengthGroup, type StrengthTableRow } from '../strengthTable';
 import type { CornerId } from '../../core/vehicle/vehicle';
+import { useRun, currentResult } from './TestsPanels';
+import { worstOver, marginText, type PartWorstAt } from './PartMargins';
+import { loadText } from '../../core/tests/partUse';
+import { localNow } from '../units';
 
-export const useStrengthMenu = create<{ open: boolean }>(() => ({ open: false }));
+export { useStrengthMenu };
+
+/**
+ * Round 23, step 3: each part's worst over every test's last run on the design as it is (stale runs left out), keyed
+ * `${corner} ${part}` — the Strength menu's Margin, Results → Strength.
+ */
+export function useTestsPartWorst(on = true): Map<string, PartWorstAt> {
+  const results = useRun((s) => s.results);
+  const tests = useApp((s) => s.tests);
+  const geom = useApp((s) => s.geom), corners = useApp((s) => s.corners), settings = useApp((s) => s.settings), steer = useApp((s) => s.steer), vehicle = useApp((s) => s.vehicle);
+  return useMemo(() => (on ? worstOver(tests.flatMap((t) => { const r = currentResult(t.id); return r ? [{ name: t.name, run: r }] : []; })) : new Map()),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [on, results, tests, geom, corners, settings, steer, vehicle]);
+}
 
 const SOURCE_LABELS: Record<StrengthSource, string> = { estimate: 'Estimate', entered: 'My figures', tube: 'Tube', catalog: 'Catalog rating' };
 const SOURCE_TIPS: Record<StrengthSource, string> = {
@@ -112,12 +128,14 @@ function StrengthBody() {
   const groups = useMemo(() => strengthGroups(pickDesign(useApp.getState())),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [design, geomKey, corners, links, vehicle, settings, steer, active]);
+  // Step 3: each part's worst over every test's last run on the design as it is.
+  const worst = useTestsPartWorst();
   const st = design;
   const factorConv = null;
   return (
     <div className="strength-body">
       <p className="hint">
-        Each part&apos;s strength, and the safety factor it needs: the tests&apos; worst load × the factor must stay within it (the tests check it from the next step on).
+        Each part&apos;s strength, and the safety factor it needs: the tests&apos; worst load × the factor must stay within it. Margin: its strength ÷ the most any test loaded it (each test&apos;s last run). A part on the estimate with no factor of its own is checked by <i>Part overloaded</i>; one with its own strength or factor by <i>Part under its safety factor</i>.
         Hover a row to light its part in the 3D view, click it to select the part; a part picked in the view marks its rows.
       </p>
       <div className="strength-overall">
@@ -132,7 +150,8 @@ function StrengthBody() {
           </label>
         ))}
       </div>
-      {groups.map((g) => <GroupTable key={g.root} g={g} />)}
+      {worst.size === 0 && <p className="muted small-text">Run the tests (Tests tab) to see the most each part is loaded, and its margin.</p>}
+      {groups.map((g) => <GroupTable key={g.root} g={g} worst={worst} />)}
     </div>
   );
 }
@@ -141,7 +160,7 @@ const groupTitle = (g: StrengthGroup) => (g.corners.length > 1
   ? `${g.root.startsWith('F') ? 'Front' : 'Rear'}: ${g.corners.join(' and ')} (the same strengths)`
   : `${g.root}: ${CORNER_NAMES[g.root]}`);
 
-function GroupTable({ g }: { g: StrengthGroup }) {
+function GroupTable({ g, worst }: { g: StrengthGroup; worst: Map<string, PartWorstAt> }) {
   const disp = useForceConv();
   const len = useConversion('mm');
   const sel = useApp((s) => s.selection);
@@ -158,8 +177,10 @@ function GroupTable({ g }: { g: StrengthGroup }) {
   const rows: ReactNode[] = [];
   let last = '';
   for (const r of g.rows) {
-    if (r.assembly !== last) { last = r.assembly; rows.push(<tr key={`a:${r.assembly}`} className="assembly"><td colSpan={5}>{r.assembly}</td></tr>); }
-    rows.push(<PartLine key={r.part} g={g} r={r} picked={here && rowPicked(r, sel)} fmtF={fmtF} forceUnit={disp.unit} len={len} />);
+    if (r.assembly !== last) { last = r.assembly; rows.push(<tr key={`a:${r.assembly}`} className="assembly"><td colSpan={6}>{r.assembly}</td></tr>); }
+    // (A linked group: the worse of its corners.)
+    const w = g.corners.map((id) => worst.get(`${id} ${r.part}`)).filter((x): x is PartWorstAt => !!x).sort((a, b) => b.w.use - a.w.use)[0];
+    rows.push(<PartLine key={r.part} g={g} r={r} worst={w} picked={here && rowPicked(r, sel)} fmtF={fmtF} forceUnit={disp.unit} len={len} />);
   }
   return (
     <section className="strength-group">
@@ -172,6 +193,7 @@ function GroupTable({ g }: { g: StrengthGroup }) {
             <th>Strength from</th>
             <th title={`What it holds pulled / pushed (a joint: across / along its axis), ${disp.unit}`}>Holds ({disp.unit})</th>
             <th title="The safety factor it needs (blank: the overall one)">Factor</th>
+            <th title="Its strength ÷ the most any test loaded it (each test's last run on the design as it is); red: under the factor it needs">Margin</th>
           </tr>
         </thead>
         <tbody ref={body}>{rows}</tbody>
@@ -180,7 +202,7 @@ function GroupTable({ g }: { g: StrengthGroup }) {
   );
 }
 
-function PartLine({ g, r, picked, fmtF, forceUnit, len }: { g: StrengthGroup; r: StrengthTableRow; picked: boolean; fmtF: (v: number) => string; forceUnit: string; len: Conversion }) {
+function PartLine({ g, r, worst, picked, fmtF, forceUnit, len }: { g: StrengthGroup; r: StrengthTableRow; worst: PartWorstAt | undefined; picked: boolean; fmtF: (v: number) => string; forceUnit: string; len: Conversion }) {
   const st = useApp((s) => s.strength);
   const set = useApp((s) => s.set);
   const fconv = useForceConv();
@@ -235,10 +257,14 @@ function PartLine({ g, r, picked, fmtF, forceUnit, len }: { g: StrengthGroup; r:
           <NumIn value={spec?.factor} conv={null} quantity={null} width={44} placeholder={String(st.factor)}
             title="This part's own safety factor (blank: the overall one)" onCommit={(v) => patch({ factor: v })} />
         </td>
+        <td className={`mono${worst && worst.w.use * r.factor > 1 ? ' warn-text' : ''}`}
+          title={worst ? localNow(`${worst.test}: ${worst.id} at ${worst.w.t.toFixed(1)} s, ${loadText(worst.w.load)}${worst.w.use * r.factor > 1 ? ` — under the ${+r.factor.toFixed(2)}× it needs` : ''}`) : 'Not loaded in any test run on the design as it is (or not run yet)'}>
+          {worst ? marginText(worst.w.use) : '—'}
+        </td>
       </tr>
       {source !== 'estimate' && (
         <tr className={`strength-edit${picked ? ' picked' : ''}`}>
-          <td colSpan={5}>
+          <td colSpan={6}>
             {source === 'entered' && <>
               {joint ? 'Across' : 'Pulled'} <NumIn value={spec?.tension} conv={fconv} quantity="force" onCommit={(v) => patch({ tension: v })} /> {forceUnit}
               {' · '}{joint ? 'Along' : 'Pushed'} <NumIn value={spec?.compression} conv={fconv} quantity="force" placeholder="same" onCommit={(v) => patch({ compression: v })} /> {forceUnit}

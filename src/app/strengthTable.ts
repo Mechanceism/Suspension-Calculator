@@ -135,5 +135,8 @@ export function strengthGroups(d: DesignState): StrengthGroup[] {
   });
 }
 
+/** The Strength menu open or not (top bar). */
+export const useStrengthMenu = create<{ open: boolean }>(() => ({ open: false }));
+
 /** The row the pointer is over in the Strength menu (its corners and its part's place), lit in the 3D view. */
 export const useStrengthHover = create<{ hover: { corners: CornerId[]; component: ComponentId | null; point: PointKey | null } | null }>(() => ({ hover: null }));

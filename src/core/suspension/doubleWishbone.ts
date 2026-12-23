@@ -725,6 +725,29 @@ export class DoubleWishbone {
   partLoads(state: CornerState, forces: Vec3[]): PartLoad[][] | null {
     const r = this.partJoints(state, forces);
     if (!r) return null;
+    const toLoads = this.loadMapper(state, r.parts);
+    return r.all.map(toLoads);
+  }
+
+  /**
+   * Round 23, step 3: the parts' loads at a state for any force at the contact point, from one solve: the joints'
+   * multipliers are linear in the force (the linkage's Jacobian is the state's), so those for the three unit forces,
+   * combined, give any force's (exactly as partLoads would). Null as partLoads.
+   */
+  partLoadBasis(state: CornerState): ((F: Vec3) => PartLoad[]) | null {
+    const r = this.partJoints(state, [vec3(1, 0, 0), vec3(0, 1, 0), vec3(0, 0, 1)]);
+    if (!r) return null;
+    const toLoads = this.loadMapper(state, r.parts);
+    const [a, b, c] = r.all as [JointForce[], JointForce[], JointForce[]];
+    return (F) => toLoads(a.map((j, i) => {
+      const lb = b[i]!.lambda, lc = c[i]!.lambda;
+      return { name: j.name, lambda: j.lambda.map((x, k) => F.x * x + F.y * lb[k]! + F.z * lc[k]!) };
+    }));
+  }
+
+  /** The parts' loads (PartLoad, see partLoads) from the joints' forces at a state. */
+  private loadMapper(state: CornerState, partsOfJoint: (j: JointForce) => PartForce[]): (js: JointForce[]) => PartLoad[] {
+    const r = { parts: partsOfJoint };
     const p = state.points, g = this.geometry;
     const custom = new Set((g.custom?.joints ?? []).map((j) => j.name));
     // What else is mounted on each arm (bending its legs between their ends, not worked out).
@@ -779,7 +802,7 @@ export class DoubleWishbone {
       }
       return r.parts(j).map((q) => ({ part: q.part, kind: 'other' as const, force: q.force }));
     };
-    return r.all.map((js) => js.flatMap(loadsOf));
+    return (js) => js.flatMap(loadsOf);
   }
 
   private loadRatingCache: Map<string, number> | null | undefined = undefined;

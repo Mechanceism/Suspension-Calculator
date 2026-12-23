@@ -37,6 +37,17 @@ const SECTIONS: { title: string; rows: [string, string][] }[] = [
     ],
   },
   {
+    title: 'Windows (the Window menu)',
+    rows: [
+      ['⇤ / ⇥ on a title bar', 'Dock it at the left / right side (a side with more than one shows tabs)'],
+      ['❐', 'Float it over the page: drag its title bar to move it, its corner to size it'],
+      ['Drag a floating window to a page edge', 'Dock it at that side'],
+      ['⧉', 'A browser window of its own (drag it to another screen); closing it docks it again'],
+      ['✕', 'Close it (the Window menu opens it again)'],
+      ['Drag a side’s edge', 'Its width (double-click: back to the default)'],
+    ],
+  },
+  {
     title: 'Measure & set',
     rows: [
       ['M / 📏 Measure', 'The measure tool (top right of a view): click any two points'],

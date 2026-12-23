@@ -162,15 +162,14 @@ function SensitivityPanel({ row, design, onClose }: { row: NodeRow; design: Desi
   );
 }
 
-function NodeCanvas() {
+function NodeCanvas({ level, setNodeLevel }: { level: NodeLevel; setNodeLevel: (l: NodeLevel) => void }) {
   const design = useApp(useShallow(pickDesign));
   const selection = useApp((s) => s.selection);
-  const level = useNodeView((s) => s.level);
   const rf = useReactFlow();
   // A corner design that's gone (a link was made): back to the car.
   const groups = useMemo(() => designGroups(design), [design]);
   const shownLevel: NodeLevel = level !== 'car' && !groups.some((g) => g.root === level) ? 'car' : level;
-  useEffect(() => { if (shownLevel !== level) setNodeLevel(shownLevel); }, [shownLevel, level]);
+  useEffect(() => { if (shownLevel !== level) setNodeLevel(shownLevel); }, [shownLevel, level, setNodeLevel]);
 
   const graph = useMemo(() => placed(nodeGraph(design, shownLevel), shownLevel, design.nodeLayout), [design, shownLevel]);
   const activeRoot = rootOf(design.activeCorner, design.links);
@@ -259,7 +258,7 @@ function NodeCanvas() {
   const onNodeDoubleClick = useCallback((_: unknown, node: FlowNode) => {
     const opens = node.data.node.opens;
     if (opens) { activate(opens); setNodeLevel(opens); }
-  }, []);
+  }, [setNodeLevel]);
   const onNodeDragStop = useCallback((_: unknown, _node: FlowNode, moved: FlowNode[]) => {
     const s = useApp.getState();
     const layout = { ...(s.nodeLayout ?? {}) };
@@ -267,11 +266,12 @@ function NodeCanvas() {
     useApp.setState({ nodeLayout: layout });
   }, [shownLevel]);
   const onKeyDown = useCallback((e: KeyboardEvent) => {
-    if (e.key !== 'Tab' || e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
+    // (By tag name: in a window of its own the boxes belong to that window's document.)
+    if (e.key !== 'Tab' || /^(INPUT|SELECT|TEXTAREA)$/.test((e.target as HTMLElement).tagName)) return;
     e.preventDefault();
     if (shownLevel === 'car') setNodeLevel(rootOf(useApp.getState().activeCorner, useApp.getState().links));
     else setNodeLevel('car');
-  }, [shownLevel]);
+  }, [shownLevel, setNodeLevel]);
 
   const group = shownLevel === 'car' ? null : groups.find((g) => g.root === shownLevel);
   const dragged = Object.keys(design.nodeLayout ?? {}).some((k) => k.startsWith(`${shownLevel}/`));
@@ -308,7 +308,16 @@ function NodeCanvas() {
   );
 }
 
-/** The node view (its own React Flow state). */
-export function NodeView() {
-  return <ReactFlowProvider><NodeCanvas /></ReactFlowProvider>;
+/**
+ * The node view (its own React Flow state). In the view area its level is the switch's (kept across tabs); as a
+ * window (`own`) it keeps its own, so the two can show different levels.
+ */
+export function NodeView({ own = false }: { own?: boolean }) {
+  const shared = useNodeView((s) => s.level);
+  const [mine, setMine] = useState<NodeLevel>('car');
+  return (
+    <ReactFlowProvider>
+      <NodeCanvas level={own ? mine : shared} setNodeLevel={own ? setMine : setNodeLevel} />
+    </ReactFlowProvider>
+  );
 }

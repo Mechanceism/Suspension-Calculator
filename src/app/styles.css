@@ -175,6 +175,7 @@ input[type='range'] { accent-color: var(--accent); width: 100%; }
 
 /* ---- Left sidebar tabs ---- */
 .left { display: flex; flex-direction: column; overflow: hidden; }
+.right.dock { display: flex; flex-direction: column; overflow: hidden; }
 .tabs { display: flex; border-bottom: 1px solid var(--border); background: var(--panel); flex: none; }
 .tabs button {
   flex: 1; background: none; border: none; border-bottom: 2px solid transparent; padding: 9px 4px;
@@ -520,6 +521,48 @@ input[type='range']:disabled { opacity: 0.4; }
 /* Resizable panels */
 .splitter { cursor: col-resize; background: transparent; position: relative; z-index: 5; touch-action: none; }
 .splitter:hover, .splitter.active { background: var(--accent); opacity: 0.6; }
+
+/* ---- Windows (round 24): docks with tabs, floating windows, windows of their own ---- */
+.dock { min-width: 0; min-height: 0; background: var(--bg); }
+.win-head {
+  display: flex; align-items: center; gap: 4px; flex: none; min-height: 28px;
+  padding: 0 4px 0 6px; background: var(--panel); border-bottom: 1px solid var(--border);
+}
+.win-tabs { display: flex; gap: 2px; flex: 1; min-width: 0; overflow: hidden; align-self: stretch; }
+.win-tab {
+  background: none; border: none; border-bottom: 2px solid transparent; padding: 4px 8px; cursor: pointer;
+  color: var(--muted); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.win-tab:hover { color: var(--text); }
+.win-tab.on { color: var(--text); border-bottom-color: var(--accent); }
+.win-title { flex: 1; min-width: 0; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.win-tools { display: flex; gap: 1px; flex: none; }
+.win-tools .icon-btn { padding: 0 4px; font-size: 12px; }
+.win-body { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
+.win-body.scroll { display: block; overflow-y: auto; }
+.win-body.win-nodes { position: relative; }
+.float-win {
+  position: fixed; display: flex; flex-direction: column; background: var(--bg);
+  border: 1px solid var(--border); border-radius: 6px; overflow: hidden; box-shadow: 0 8px 28px rgba(0, 0, 0, 0.5);
+}
+.float-win > .win-head { cursor: move; touch-action: none; user-select: none; }
+.float-win.dragging { opacity: 0.92; }
+.float-size {
+  position: absolute; right: 0; bottom: 0; width: 14px; height: 14px; cursor: nwse-resize; touch-action: none;
+  background: linear-gradient(135deg, transparent 50%, var(--muted) 50%, var(--muted) 60%, transparent 60%, transparent 72%, var(--muted) 72%, var(--muted) 82%, transparent 82%);
+}
+.dock-hint {
+  position: fixed; top: 40px; bottom: 0; width: 300px; z-index: 55; pointer-events: none;
+  background: color-mix(in srgb, var(--accent) 22%, transparent); border: 2px dashed var(--accent);
+}
+.dock-hint.left { left: 0; }
+.dock-hint.right { right: 0; }
+.popout-body { margin: 0; height: 100vh; overflow: hidden; }
+.popout-root { height: 100%; display: flex; flex-direction: column; }
+.window-menu { min-width: 330px; }
+.window-row { display: flex; flex-direction: column; gap: 3px; padding: 5px 8px; }
+.window-name { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+.window-places { display: flex; gap: 4px; flex-wrap: wrap; padding-left: 22px; }
 .center { min-width: 0; }
 
 /* View menu */

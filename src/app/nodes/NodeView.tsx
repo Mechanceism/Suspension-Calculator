@@ -208,7 +208,9 @@ function NodeCanvas({ level, setNodeLevel }: { level: NodeLevel; setNodeLevel: (
 
   const edges = useMemo<Edge[]>(() => graph.edges.map((e) => ({
     id: e.id, source: e.from, sourceHandle: `${e.fromRow}:out`, target: e.to, targetHandle: `${e.toRow}:in`,
-    style: { stroke: SOCKET_COLORS[e.kind], strokeWidth: 2 }, focusable: false, selectable: false,
+    // A wire whose feature is off: faint and dashed, still connected.
+    style: e.off ? { stroke: SOCKET_COLORS[e.kind], strokeWidth: 1.5, strokeDasharray: '5 5', opacity: 0.35 } : { stroke: SOCKET_COLORS[e.kind], strokeWidth: 2 },
+    focusable: false, selectable: false,
   })), [graph]);
 
   // Opening a group (or coming back) shows all of it — no smaller than the text stays readable: a graph too wide

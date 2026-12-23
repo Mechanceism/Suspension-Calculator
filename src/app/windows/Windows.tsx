@@ -1,13 +1,16 @@
 /**
- * Round 24, windows: the side docks (their tabs), floating windows, windows popped out into a browser window of their
- * own, and the Window menu. What each window shows comes from the app (it changes with the tab: Corner, Vehicle…).
+ * Round 24, windows: the docks (left, right, bottom; their tabs), floating windows, windows popped out into a browser
+ * window of their own, and the Window menu. What each window shows comes from the app (it changes with the tab:
+ * Corner, Vehicle…). Any window can be dragged around the page: a floating one by its title bar, a docked one by its
+ * tab or title bar (it comes out floating under the pointer); dropped near the left, right or bottom edge it docks
+ * there.
  */
 import { useEffect, useRef, useState, type PointerEvent as RPointerEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { useShallow } from 'zustand/react/shallow';
 import {
-  useWindows, updateWindows, resetWindows, placeWin, openWin, raiseWin, setRect, setDockWidth, docked, shownAt, WIN_IDS, DEFAULT_WIDTH,
-  type WinId, type Dock, type Place,
+  useWindows, useDropHint, updateWindows, resetWindows, placeWin, openWin, raiseWin, setRect, setDockSize, edgeAt, docked, shownAt,
+  WIN_IDS, DEFAULT_SIZE, type WinId, type Dock, type Place,
 } from './windowStore';
 import { useApp } from '../store';
 
@@ -15,14 +18,66 @@ import { useApp } from '../store';
 export interface WinContent { title: string; body: ReactNode; scroll?: boolean }
 export type WinContents = Record<WinId, WinContent>;
 
-const PLACE_WORDS: Record<Place, string> = { left: 'Docked left', right: 'Docked right', float: 'Floating', popout: 'Own window', closed: 'Closed' };
+const PLACE_WORDS: Record<Place, string> = { left: 'Docked left', right: 'Docked right', bottom: 'Docked at the bottom', float: 'Floating', popout: 'Own window', closed: 'Closed' };
+const PLACE_CHIPS: [Place, string, string][] = [
+  ['left', 'Left', 'Docked at the left side'], ['right', 'Right', 'Docked at the right side'], ['bottom', 'Bottom', 'Docked at the bottom, under the view'],
+  ['float', 'Float', 'Floating over the page'], ['popout', 'Own window', 'In a window of its own (drag it to another screen)'],
+];
 
-/** The buttons on a window's title bar: dock left / right, float, pop out, close. */
+const page = () => ({ w: window.innerWidth, h: window.innerHeight });
+
+/**
+ * Drag a floating window with the pointer (from where it was grabbed); dropped near a page edge, it docks there. The
+ * pointer is followed on the whole page, so the window can be re-rendered (or come out of a dock) mid-drag.
+ */
+function dragWindow(id: WinId, grab: { dx: number; dy: number }) {
+  document.body.classList.add('win-dragging');
+  const move = (e: PointerEvent) => {
+    const r = useWindows.getState().wins[id].rect;
+    updateWindows((s) => setRect(s, id, { ...r, x: e.clientX - grab.dx, y: e.clientY - grab.dy }, page()));
+    const dock = edgeAt(e.clientX, e.clientY, page());
+    if (useDropHint.getState().dock !== dock) useDropHint.setState({ dock });
+  };
+  const end = (e: PointerEvent) => {
+    window.removeEventListener('pointermove', move);
+    window.removeEventListener('pointerup', end);
+    window.removeEventListener('pointercancel', end);
+    document.body.classList.remove('win-dragging');
+    const dock = e.type === 'pointerup' ? edgeAt(e.clientX, e.clientY, page()) : null;
+    useDropHint.setState({ dock: null });
+    if (dock) updateWindows((s) => placeWin(s, id, dock));
+  };
+  window.addEventListener('pointermove', move);
+  window.addEventListener('pointerup', end);
+  window.addEventListener('pointercancel', end);
+}
+
+/** Pressing on a docked window's tab or title bar: a click as before; moved a few pixels, it comes out floating and follows. */
+function undockOnDrag(id: WinId, e: RPointerEvent) {
+  if (e.button !== 0 || (e.target as HTMLElement).closest('.win-tools')) return;
+  const x0 = e.clientX, y0 = e.clientY;
+  const move = (m: PointerEvent) => {
+    if (Math.hypot(m.clientX - x0, m.clientY - y0) < 6) return;
+    stop();
+    const grab = { dx: 60, dy: 14 };
+    updateWindows((s) => {
+      const r = s.wins[id].rect;
+      return setRect(placeWin(s, id, 'float'), id, { ...r, x: m.clientX - grab.dx, y: m.clientY - grab.dy }, page());
+    });
+    dragWindow(id, grab);
+  };
+  const stop = () => { window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', stop); };
+  window.addEventListener('pointermove', move);
+  window.addEventListener('pointerup', stop);
+}
+
+/** The buttons on a window's title bar: dock left / bottom / right, float, pop out, close. */
 function WinTools({ id, place }: { id: WinId; place: Place }) {
   const to = (p: Place) => () => updateWindows((s) => placeWin(s, id, p));
   return (
     <span className="win-tools">
       {place !== 'left' && <button className="icon-btn" onClick={to('left')} title="Dock at the left side">⇤</button>}
+      {place !== 'bottom' && <button className="icon-btn" onClick={to('bottom')} title="Dock at the bottom, under the view">⤓</button>}
       {place !== 'right' && <button className="icon-btn" onClick={to('right')} title="Dock at the right side">⇥</button>}
       {place !== 'float' && <button className="icon-btn" onClick={to('float')} title="Float over the page (move it by its title bar, size it from its corner)">❐</button>}
       {place !== 'popout' && <button className="icon-btn" onClick={to('popout')} title="Open in a window of its own (drag it to another screen); closing that window docks it again">⧉</button>}
@@ -33,18 +88,19 @@ function WinTools({ id, place }: { id: WinId; place: Place }) {
 
 const Body = ({ id, c }: { id: WinId; c: WinContent }) => <div className={`win-body win-${id}${c.scroll ? ' scroll' : ''}`}>{c.body}</div>;
 
-/** A side: its windows as tabs, the shown one's contents. */
+/** A dock: its windows as tabs (drag one out to move it), the shown one's contents. */
 export function DockArea({ side, contents }: { side: Dock; contents: WinContents }) {
   const s = useWindows();
   const ids = docked(s, side);
   const shown = shownAt(s, side);
   if (!shown) return null;
   return (
-    <aside className={`${side} dock`} data-dock={side}>
-      <div className="win-head">
+    <aside className={`${side === 'bottom' ? 'dock-bottom' : side} dock`} data-dock={side} style={{ gridArea: side }}>
+      <div className="win-head" onPointerDown={(e) => undockOnDrag(shown, e)} title="Drag a tab (or here) to move the window: to an edge to dock it there, anywhere else to float it">
         <span className="win-tabs" role="tablist">
           {ids.map((id) => (
             <button key={id} role="tab" aria-selected={id === shown} className={`win-tab${id === shown ? ' on' : ''}`}
+              onPointerDown={(e) => { e.stopPropagation(); undockOnDrag(id, e); }}
               onClick={() => updateWindows((x) => ({ ...x, active: { ...x.active, [side]: id } }))}>{contents[id].title}</button>
           ))}
         </span>
@@ -55,75 +111,61 @@ export function DockArea({ side, contents }: { side: Dock; contents: WinContents
   );
 }
 
-/** Drag handle between a side and the view (its width saved with the layout). */
+/** Drag handle between a dock and the view (its size saved with the layout). */
 export function DockSplitter({ side }: { side: Dock }) {
-  const width = useWindows((s) => s.width[side]);
-  const [drag, setDrag] = useState<{ x: number; w: number } | null>(null);
-  const sign = side === 'left' ? 1 : -1;
-  const set = (w: number) => updateWindows((s) => setDockWidth(s, side, Math.min(w, window.innerWidth * 0.6)));
+  const size = useWindows((s) => s.size[side]);
+  const [drag, setDrag] = useState<{ at: number; size: number } | null>(null);
+  const across = side === 'bottom';
+  const sign = side === 'right' || side === 'bottom' ? -1 : 1;
+  const at = (e: RPointerEvent) => (across ? e.clientY : e.clientX);
+  const set = (px: number) => updateWindows((s) => setDockSize(s, side, Math.min(px, (across ? window.innerHeight : window.innerWidth) * 0.6)));
   return (
     <div
-      className={`splitter${drag ? ' active' : ''}`} style={{ gridArea: side === 'left' ? 'lsplit' : 'rsplit' }}
-      role="separator" aria-orientation="vertical" title="Drag to resize · double-click to reset"
-      onPointerDown={(e: RPointerEvent) => { (e.target as Element).setPointerCapture(e.pointerId); setDrag({ x: e.clientX, w: width }); }}
-      onPointerMove={(e: RPointerEvent) => { if (drag) set(drag.w + sign * (e.clientX - drag.x)); }}
+      className={`splitter${across ? ' across' : ''}${drag ? ' active' : ''}`} style={{ gridArea: side === 'left' ? 'lsplit' : side === 'right' ? 'rsplit' : 'bsplit' }}
+      role="separator" aria-orientation={across ? 'horizontal' : 'vertical'} title="Drag to resize · double-click to reset"
+      onPointerDown={(e: RPointerEvent) => { (e.target as Element).setPointerCapture(e.pointerId); setDrag({ at: at(e), size }); }}
+      onPointerMove={(e: RPointerEvent) => { if (drag) set(drag.size + sign * (at(e) - drag.at)); }}
       onPointerUp={(e: RPointerEvent) => { (e.target as Element).releasePointerCapture(e.pointerId); setDrag(null); }}
-      onDoubleClick={() => set(DEFAULT_WIDTH[side])}
+      onDoubleClick={() => set(DEFAULT_SIZE[side])}
     />
   );
 }
 
-const page = () => ({ w: window.innerWidth, h: window.innerHeight });
-
 /** A floating window: moved by its title bar (to a page edge: docked there), sized from its corner. */
 function FloatWin({ id, c }: { id: WinId; c: WinContent }) {
   const w = useWindows((s) => s.wins[id]);
-  const [drag, setDrag] = useState<{ kind: 'move' | 'size'; x: number; y: number; r: typeof w.rect } | null>(null);
-  const [edge, setEdge] = useState<Dock | null>(null);
+  const [size, setSize] = useState<{ x: number; y: number; r: typeof w.rect } | null>(null);
   const r = w.rect;
-  const start = (kind: 'move' | 'size') => (e: RPointerEvent) => {
-    if ((e.target as HTMLElement).closest('button')) return;
-    (e.currentTarget as Element).setPointerCapture(e.pointerId);
+  const startMove = (e: RPointerEvent) => {
+    if (e.button !== 0 || (e.target as HTMLElement).closest('button')) return;
+    e.preventDefault();
     updateWindows((s) => raiseWin(s, id));
-    setDrag({ kind, x: e.clientX, y: e.clientY, r });
-  };
-  const move = (e: RPointerEvent) => {
-    if (!drag) return;
-    const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
-    const next = drag.kind === 'move' ? { ...drag.r, x: drag.r.x + dx, y: drag.r.y + dy } : { ...drag.r, w: drag.r.w + dx, h: drag.r.h + dy };
-    updateWindows((s) => setRect(s, id, next, page()));
-    if (drag.kind === 'move') setEdge(e.clientX < 24 ? 'left' : e.clientX > window.innerWidth - 24 ? 'right' : null);
-  };
-  const end = (e: RPointerEvent) => {
-    if (!drag) return;
-    (e.currentTarget as Element).releasePointerCapture(e.pointerId);
-    if (drag.kind === 'move' && edge) updateWindows((s) => placeWin(s, id, edge));
-    setDrag(null); setEdge(null);
+    dragWindow(id, { dx: e.clientX - r.x, dy: e.clientY - r.y });
   };
   return (
-    <>
-      {edge && <div className={`dock-hint ${edge}`} />}
-      <div className={`float-win${drag ? ' dragging' : ''}`} style={{ left: r.x, top: r.y, width: r.w, height: r.h, zIndex: 60 + w.z }}
-        onPointerDownCapture={() => updateWindows((s) => raiseWin(s, id))} role="dialog" aria-label={c.title}>
-        <div className="win-head" onPointerDown={start('move')} onPointerMove={move} onPointerUp={end} title="Drag to move · to a page edge to dock it there">
-          <span className="win-title">{c.title}</span>
-          <WinTools id={id} place="float" />
-        </div>
-        <Body id={id} c={c} />
-        <div className="float-size" onPointerDown={start('size')} onPointerMove={move} onPointerUp={end} title="Drag to size" />
+    <div className={`float-win${size ? ' sizing' : ''}`} style={{ left: r.x, top: r.y, width: r.w, height: r.h, zIndex: 60 + w.z }}
+      onPointerDownCapture={() => updateWindows((s) => raiseWin(s, id))} role="dialog" aria-label={c.title}>
+      <div className="win-head" onPointerDown={startMove} title="Drag to move · to the left, right or bottom edge to dock it there">
+        <span className="win-title">{c.title}</span>
+        <WinTools id={id} place="float" />
       </div>
-    </>
+      <Body id={id} c={c} />
+      <div className="float-size" title="Drag to size"
+        onPointerDown={(e) => { (e.currentTarget as Element).setPointerCapture(e.pointerId); setSize({ x: e.clientX, y: e.clientY, r }); }}
+        onPointerMove={(e) => { if (size) updateWindows((s) => setRect(s, id, { ...size.r, w: size.r.w + e.clientX - size.x, h: size.r.h + e.clientY - size.y }, page())); }}
+        onPointerUp={(e) => { (e.currentTarget as Element).releasePointerCapture(e.pointerId); setSize(null); }} />
+    </div>
   );
 }
+
+/** Windows of their own about to close (closed a moment later, so one put back at once is kept, not flashed shut). */
+const closing = new Map<WinId, { win: Window; timer: ReturnType<typeof setTimeout> }>();
 
 /**
  * A window popped out into a browser window of its own (to drag to another screen): the page's styles copied into it
  * and the contents drawn there (the same app, so it stays live). Closing it docks the window again; Ctrl+Z / Ctrl+Y
  * there undo and redo the design as in the page.
  */
-/** Windows of their own about to close (closed a moment later, so one put back at once is kept, not flashed shut). */
-const closing = new Map<WinId, { win: Window; timer: ReturnType<typeof setTimeout> }>();
-
 function PopoutWin({ id, c }: { id: WinId; c: WinContent }) {
   const [root, setRoot] = useState<HTMLElement | null>(null);
   const title = useRef(c.title);
@@ -178,7 +220,15 @@ function PopoutWin({ id, c }: { id: WinId; c: WinContent }) {
   return root ? createPortal(<><div className="win-head"><span className="win-title">{c.title}</span><WinTools id={id} place="popout" /></div><Body id={id} c={c} /></>, root) : null;
 }
 
-/** The floating and popped-out windows (drawn over the page, or in their own windows). */
+/** Where a dragged window would dock if dropped now. */
+function DropHint() {
+  const dock = useDropHint((s) => s.dock);
+  const size = useWindows((s) => (dock ? s.size[dock] : 0));
+  if (!dock) return null;
+  return <div className={`dock-hint ${dock}`} style={dock === 'bottom' ? { height: size } : { width: size }} />;
+}
+
+/** The floating and popped-out windows (drawn over the page, or in their own windows), and the drop hint. */
 export function WindowLayer({ contents }: { contents: WinContents }) {
   // (Only where each is: a floating window's moves re-render it alone.)
   const places = useWindows(useShallow((s) => WIN_IDS.map((id) => s.wins[id].place)));
@@ -186,6 +236,7 @@ export function WindowLayer({ contents }: { contents: WinContents }) {
     <>
       {WIN_IDS.filter((_, i) => places[i] === 'float').map((id) => <FloatWin key={id} id={id} c={contents[id]} />)}
       {WIN_IDS.filter((_, i) => places[i] === 'popout').map((id) => <PopoutWin key={id} id={id} c={contents[id]} />)}
+      <DropHint />
     </>
   );
 }
@@ -207,7 +258,7 @@ export function WindowMenu({ titles }: { titles: Record<WinId, string> }) {
   return (
     <div className="file-menu" ref={root}>
       <button className={`menu-btn${open ? ' on' : ''}`} onClick={() => setOpen(!open)} aria-haspopup="menu" aria-expanded={open}
-        title="The windows: the inputs, the results and the node view — open or close them, dock them left or right, float them, or give them a window of their own">Window</button>
+        title="The windows: the inputs, the results and the node view — open or close them, dock them left, right or at the bottom, float them, or give them a window of their own">Window</button>
       {open && (
         <div className="menu window-menu" role="menu">
           {WIN_IDS.map((id) => {
@@ -219,11 +270,8 @@ export function WindowMenu({ titles }: { titles: Record<WinId, string> }) {
                   <b>{titles[id]}</b> <span className="muted small-text">{PLACE_WORDS[p]}</span>
                 </label>
                 <span className="window-places">
-                  {(['left', 'right', 'float', 'popout'] as const).map((to) => (
-                    <button key={to} className={`chip${p === to ? ' on' : ''}`} onClick={() => go(id, to)}
-                      title={to === 'popout' ? 'In a window of its own (drag it to another screen)' : PLACE_WORDS[to]}>
-                      {to === 'left' ? 'Left' : to === 'right' ? 'Right' : to === 'float' ? 'Float' : 'Own window'}
-                    </button>
+                  {PLACE_CHIPS.map(([to, label, title]) => (
+                    <button key={to} className={`chip${p === to ? ' on' : ''}`} onClick={() => go(id, to)} title={title}>{label}</button>
                   ))}
                 </span>
               </div>
@@ -231,7 +279,7 @@ export function WindowMenu({ titles }: { titles: Record<WinId, string> }) {
           })}
           <div className="menu-sep" />
           <button role="menuitem" onClick={() => { resetWindows(); setOpen(false); }} title="The inputs on the left, the results on the right, the node view closed">Reset the layout</button>
-          <p className="hint">A side with more than one window shows them as tabs. Saved in this browser, not in the project.</p>
+          <p className="hint">Drag a window by its tab or title bar to move it: to the left, right or bottom edge to dock it there. A dock with more than one window shows them as tabs. Saved in this browser, not in the project.</p>
         </div>
       )}
     </div>

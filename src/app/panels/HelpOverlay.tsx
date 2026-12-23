@@ -39,12 +39,12 @@ const SECTIONS: { title: string; rows: [string, string][] }[] = [
   {
     title: 'Windows (the Window menu)',
     rows: [
-      ['⇤ / ⇥ on a title bar', 'Dock it at the left / right side (a side with more than one shows tabs)'],
-      ['❐', 'Float it over the page: drag its title bar to move it, its corner to size it'],
-      ['Drag a floating window to a page edge', 'Dock it at that side'],
+      ['Drag a window’s tab or title bar', 'Move it around the page; near the left, right or bottom edge it docks there'],
+      ['⇤ / ⤓ / ⇥ on a title bar', 'Dock it at the left / bottom / right (a dock with more than one shows tabs)'],
+      ['❐', 'Float it over the page (size it from its corner)'],
       ['⧉', 'A browser window of its own (drag it to another screen); closing it docks it again'],
       ['✕', 'Close it (the Window menu opens it again)'],
-      ['Drag a side’s edge', 'Its width (double-click: back to the default)'],
+      ['Drag a dock’s edge', 'Its size (double-click: back to the default)'],
     ],
   },
   {

@@ -46,9 +46,30 @@ describe('the car’s level', () => {
     expect(x('body')).toBeLessThan(x('steering'));
     expect(x('steering')).toBeLessThan(x(`group-${groups[0]!.root}`));
     expect(x(`group-${groups[0]!.root}`)).toBeLessThan(x('road'));
-    // Off: no aero, no trailer (drawn dim, no wire).
+    // Off: no aero, no trailer — the nodes dim, their sockets and wires still there (the wires faint).
     expect(g.nodes.find((n) => n.id === 'aero')!.off).toBe(true);
-    expect(g.edges.some((e) => e.from === 'aero' || e.from === 'tow')).toBe(false);
+    expect(g.edges.filter((e) => e.from === 'aero' || e.from === 'tow').map((e) => [e.toRow, e.off])).toEqual([['aero', true], ['hitch', true]]);
+    const body = g.nodes.find((n) => n.id === 'body')!;
+    expect(body.rows.filter((r) => r.in).map((r) => r.id)).toEqual(['aero', 'hitch']);
+    expect(g.nodes.find((n) => n.id === 'aero')!.rows.some((r) => r.out === 'air')).toBe(true);
+    // Turned on: the same wire, no longer faint.
+    const on = nodeGraph({ ...unlinked(), aero: { ...unlinked().aero, on: true } }, 'car');
+    expect(on.edges.find((e) => e.from === 'aero')!.off).toBeUndefined();
+  });
+
+  it('a socket never disappears when its feature is off (the user): every corner keeps steering, bar, drive, brake and link', () => {
+    const d = unlinked();
+    d.settings = { ...d.settings, RL: { ...d.settings.RL, steered: false, powered: false, brake: 'none' } };
+    const g = nodeGraph(d, 'car');
+    for (const n of g.nodes.filter((x) => x.id.startsWith('group-'))) {
+      expect(n.rows.filter((r) => r.in).map((r) => r.id)).toEqual(['body', 'steer', 'bar', 'drive', 'brake', 'grip', 'link']);
+    }
+    // Both differentials always, off where the axle isn't driven; the powertrain's wire to it faint.
+    expect(g.nodes.filter((n) => n.id.startsWith('diff-')).map((n) => n.id)).toEqual(['diff-front', 'diff-rear']);
+    // Inside a corner: the car's inputs all kept on "From the car".
+    const inside = nodeGraph(d, 'RL');
+    expect(inside.nodes.find((n) => n.id === 'in')!.rows.map((r) => r.id)).toEqual(['body', 'steer', 'bar', 'drive', 'brake', 'grip']);
+    expect(inside.edges.some((e) => e.kind === 'drive' || e.kind === 'brake' || e.kind === 'steer')).toBe(false);
   });
 
   it('the steering reaches only the corners that steer; the drive only the powered ones (through their axle’s differential)', () => {
@@ -59,12 +80,14 @@ describe('the car’s level', () => {
     expect(designGroups(d).map((x) => x.root)).toEqual(['FL', 'FR', 'RL', 'RR']);
     const to = (from: string) => g.edges.filter((e) => e.from === from).map((e) => e.to).sort();
     expect(to('steering')).toEqual(['group-FL', 'group-FR']);
-    expect(to('powertrain')).toEqual(['diff-rear']);
+    expect(to('powertrain')).toEqual(['diff-front', 'diff-rear']);
+    expect(g.edges.filter((e) => e.from === 'powertrain').map((e) => [e.to, !!e.off])).toEqual([['diff-front', true], ['diff-rear', false]]);
     expect(to('diff-rear')).toEqual(['group-RL', 'group-RR']);
-    expect(g.nodes.some((n) => n.id === 'diff-front')).toBe(false);
+    expect(to('diff-front')).toEqual([]);
+    expect(g.nodes.find((n) => n.id === 'diff-front')!.off).toBe(true);
     // A hub motor: straight from the powertrain.
     d.settings = { ...d.settings, RL: { ...d.settings.RL, drive: 'hub' }, RR: { ...d.settings.RR, drive: 'hub' } };
-    expect(nodeGraph(d, 'car').edges.filter((e) => e.from === 'powertrain').map((e) => e.to).sort()).toEqual(['group-RL', 'group-RR']);
+    expect(nodeGraph(d, 'car').edges.filter((e) => e.from === 'powertrain' && !e.off).map((e) => e.to).sort()).toEqual(['group-RL', 'group-RR']);
   });
 
   it('linked corners share one group node (the dimension links)', () => {

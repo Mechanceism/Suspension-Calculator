@@ -334,12 +334,15 @@ export function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  // Round 24, windows: the side panels are windows (docked left or right — a side with two shows tabs —, floating,
-  // in a window of their own, or closed), as is the node view. Each side's width (drag its edge) is saved with the
-  // layout in this browser; a side with nothing docked takes no room.
-  const sides = useWindows(useShallow((s) => ({ left: shownAt(s, 'left'), right: shownAt(s, 'right'), lw: s.width.left, rw: s.width.right })));
+  // Round 24, windows: the side panels are windows (docked left, right or at the bottom under the view — a dock with
+  // two shows tabs —, floating, in a window of their own, or closed), as is the node view. Each dock's size (drag its
+  // edge) is saved with the layout in this browser; a dock with nothing in it takes no room.
+  const sides = useWindows(useShallow((s) => ({
+    left: shownAt(s, 'left'), right: shownAt(s, 'right'), bottom: shownAt(s, 'bottom'), lw: s.size.left, rw: s.size.right, bh: s.size.bottom,
+  })));
   const leftW = sides.left ? sides.lw : 0;
   const rightW = sides.right ? sides.rw : 0;
+  const bottomH = sides.bottom ? sides.bh : 0;
   const contents: WinContents = {
     inputs: workspace === 'corner' ? { title: 'Inputs', body: <><SettingsSearch /><LeftSidebar model={panelModel} /></> }
       : workspace === 'compare' ? { title: 'Cars', body: <div className="tab-body"><CompareSidebar /></div> }
@@ -357,7 +360,11 @@ export function App() {
 
   return (
     // --left-w: the Optimize menu sits beside the left panel and follows its edge (round 8, J2).
-    <div className="app" style={{ gridTemplateColumns: `${leftW}px ${leftW ? 5 : 0}px minmax(200px, 1fr) ${rightW ? 5 : 0}px ${rightW}px`, ['--left-w' as string]: `${leftW}px` }}>
+    <div className="app" style={{
+      gridTemplateColumns: `${leftW}px ${leftW ? 5 : 0}px minmax(200px, 1fr) ${rightW ? 5 : 0}px ${rightW}px`,
+      gridTemplateRows: `40px minmax(120px, 1fr) ${bottomH ? 5 : 0}px ${bottomH}px`,
+      ['--left-w' as string]: `${leftW}px`,
+    }}>
       <header className="topbar">
         <div className="topbar-left">
           <h1>Suspension Calculator</h1>
@@ -402,6 +409,8 @@ export function App() {
       </main>
       {rightW > 0 && <DockSplitter side="right" />}
       <DockArea side="right" contents={contents} />
+      {bottomH > 0 && <DockSplitter side="bottom" />}
+      <DockArea side="bottom" contents={contents} />
       <WindowLayer contents={contents} />
     </div>
   );

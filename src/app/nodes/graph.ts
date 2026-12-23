@@ -100,6 +100,8 @@ export interface GraphEdge {
   to: string;
   toRow: string;
   kind: SocketKind;
+  /** What it carries is off (aero off, no bar, an axle not driven): drawn faint, still connected. */
+  off?: boolean;
 }
 
 export interface NodeGraph { nodes: GraphNode[]; edges: GraphEdge[] }
@@ -189,7 +191,8 @@ function stack(columns: GraphNode[][]): void {
   }
 }
 
-const edge = (from: string, fromRow: string, to: string, toRow: string, kind: SocketKind): GraphEdge => ({ id: `${from}:${fromRow}->${to}:${toRow}`, from, fromRow, to, toRow, kind });
+const edge = (from: string, fromRow: string, to: string, toRow: string, kind: SocketKind, off = false): GraphEdge =>
+  ({ id: `${from}:${fromRow}->${to}:${toRow}`, from, fromRow, to, toRow, kind, ...(off ? { off } : {}) });
 
 // ── The car ──────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -204,9 +207,11 @@ function carGraph(d: DesignState): NodeGraph {
   const factor = d.strength.factor;
   const body: GraphNode = {
     id: 'body', tone: 'body', title: 'Body', subtitle: 'Sprung mass and chassis', x: 0, y: 0,
+    // Every socket is always there (the user: a connection shouldn't disappear when a feature is off; the node
+    // says it's off and its wire is faint).
     rows: [
-      ...(d.aero.on ? [{ id: 'aero', label: 'Aero', in: 'air' as const }] : []),
-      ...(d.tow.on ? [{ id: 'hitch', label: 'Trailer hitch', in: 'hitch' as const }] : []),
+      { id: 'aero', label: 'Aero', in: 'air' },
+      { id: 'hitch', label: 'Trailer hitch', in: 'hitch' },
       veh('mass', 'Mass (all of it)', 'mass'),
       veh('cgY', 'CG height', 'cgY'),
       veh('cgZ', 'CG from front axle (+ ahead)', 'cgZ'),
@@ -221,18 +226,17 @@ function carGraph(d: DesignState): NodeGraph {
     rows: [
       onCheck(d.aero.on ? 'Aerodynamics' : 'Off (negligible)', d.aero.on, { op: 'aeroOn' }),
       ...(d.aero.on
-        ? [
-          ...(['CdA', 'downF', 'downR'] as const).map((k) => valueRow(k, k === 'CdA' ? 'Drag area' : k === 'downF' ? 'Downforce area, front' : 'Downforce area, rear', input(d.aero[k], AERO_META[k].unit, { op: 'aero', key: k }))),
-          { id: 'air', label: 'On the body', out: 'air' as const },
-        ]
+        ? (['CdA', 'downF', 'downR'] as const).map((k) => valueRow(k, k === 'CdA' ? 'Drag area' : k === 'downF' ? 'Downforce area, front' : 'Downforce area, rear', input(d.aero[k], AERO_META[k].unit, { op: 'aero', key: k })))
         : []),
+      { id: 'air', label: 'On the body', out: 'air' },
     ],
   };
   const tow: GraphNode = {
     id: 'tow', tone: 'system', title: 'Trailer', x: 0, y: 0, off: !d.tow.on,
     rows: [
       onCheck(d.tow.on ? 'Towing' : 'No trailer', d.tow.on, { op: 'towOn' }),
-      ...(d.tow.on ? [valueRow('mass', 'Trailer mass', input(d.tow.trailerMass, TOW_META.trailerMass.unit, { op: 'tow', key: 'trailerMass' })), { id: 'hitch', label: 'At the hitch', out: 'hitch' as const }] : []),
+      ...(d.tow.on ? [valueRow('mass', 'Trailer mass', input(d.tow.trailerMass, TOW_META.trailerMass.unit, { op: 'tow', key: 'trailerMass' }))] : []),
+      { id: 'hitch', label: 'At the hitch', out: 'hitch' },
     ],
   };
   const steerIn = (k: SteerKey) => input(d.steer[k], angleSteer ? (k === 'rackLimit' ? '°' : '°/rev') : STEER_META[k].unit, { op: 'steer', key: k }, `steer.${k}`);
@@ -274,18 +278,17 @@ function carGraph(d: DesignState): NodeGraph {
   for (const axle of ['front', 'rear'] as const) {
     const ids = CORNER_IDS.filter((id) => axleOf(id) === axle);
     const name = axle === 'front' ? 'Front' : 'Rear';
+    // Each axle's differential is always there: off when no corner on the axle is driven through it.
     const driven = ids.find((id) => d.settings[id].powered && d.settings[id].drive !== 'hub');
-    if (driven) {
-      const diff = d.settings[driven].diff;
-      diffs.push({
-        id: `diff-${axle}`, tone: 'system', title: `${name} differential`, x: 0, y: 0,
-        rows: [
-          { id: 'in', label: 'From the powertrain', in: 'drive' },
-          { id: 'type', label: 'Type', choice: { value: diff, options: [['open', 'Open'], ['lsd', 'Limited-slip'], ['locked', 'Locked / spool']], to: { op: 'diff', corner: driven } } },
-          { id: 'drive', label: 'Halfshafts', out: 'drive' },
-        ],
-      });
-    }
+    const diffCorner = driven ?? ids[0]!;
+    diffs.push({
+      id: `diff-${axle}`, tone: 'system', title: `${name} differential`, x: 0, y: 0, off: !driven,
+      rows: [
+        { id: 'in', label: 'From the powertrain', in: 'drive' },
+        { id: 'type', label: driven ? 'Type' : 'Not driven · type', choice: { value: d.settings[diffCorner].diff, options: [['open', 'Open'], ['lsd', 'Limited-slip'], ['locked', 'Locked / spool']], to: { op: 'diff', corner: diffCorner } } },
+        { id: 'drive', label: 'Halfshafts', out: 'drive' },
+      ],
+    });
     const sh = d.shared[axle];
     const shIn = (id: string, label: string, k: SharedFieldKey) => valueRow(id, label, input(sh[k], SHARED_META[k].unit, { op: 'shared', axle, key: k }, `shared.${axle}.${k}`));
     axles.push({
@@ -319,21 +322,17 @@ function carGraph(d: DesignState): NodeGraph {
   const links = d.cornerLinks ?? [];
   const groupNodes: GraphNode[] = groups.map((g) => {
     const c = resolvedCorner(d, g.root);
-    const steers = g.corners.some((id) => d.settings[id].steered);
-    const drives = g.corners.some((id) => d.settings[id].powered);
-    const brakesOn = g.corners.some((id) => d.settings[id].brake !== 'none');
-    const bar = g.corners.some((id) => axleOn(d, axleOf(id)));
-    const linked = links.some((l) => rootOf(l.a, d.links) !== rootOf(l.b, d.links) && (rootOf(l.a, d.links) === g.root || rootOf(l.b, d.links) === g.root));
+    // Every input always has its socket; its wire shows whether it reaches this corner.
     return {
       id: `group-${g.root}`, tone: 'group', title: g.title, subtitle: kindName(c), x: 0, y: 0, opens: g.root, pick: { corner: g.root },
       rows: [
         { id: 'body', label: 'Body', in: 'body' },
-        ...(steers ? [{ id: 'steer', label: 'Steering', in: 'steer' as const }] : []),
-        ...(bar ? [{ id: 'bar', label: 'Axle bar / heave', in: 'bar' as const }] : []),
-        ...(drives ? [{ id: 'drive', label: 'Drive', in: 'drive' as const }] : []),
-        ...(brakesOn ? [{ id: 'brake', label: 'Brake', in: 'brake' as const }] : []),
+        { id: 'steer', label: 'Steering', in: 'steer' },
+        { id: 'bar', label: 'Axle bar / heave', in: 'bar' },
+        { id: 'drive', label: 'Drive', in: 'drive' },
+        { id: 'brake', label: 'Brake', in: 'brake' },
         { id: 'grip', label: 'Tire grip', in: 'grip' },
-        ...(linked ? [{ id: 'link', label: 'Link to another corner', in: 'link' as const, out: 'link' as const }] : []),
+        { id: 'link', label: 'Link to another corner', in: 'link', out: 'link' },
         { id: 'kind', label: 'Type', choice: { value: c.geom.kind ?? 'doubleWishbone', options: SUSPENSION_KINDS.map((k): [string, string] => [k, SUSPENSION_LABELS[k].replace(/\s*\(.*$/, '')]), to: { op: 'kind', corner: g.root } } },
         ...g.corners.map((id): NodeRow => ({
           id: `role-${id}`, label: id, text: brakeWords(d, id),
@@ -356,27 +355,28 @@ function carGraph(d: DesignState): NodeGraph {
   stack([[body, aero, tow], [steering, powertrain, brakes], [...diffs, ...axles, ...grips], groupNodes, [road]]);
   const nodes = [body, aero, tow, steering, powertrain, brakes, ...diffs, ...axles, ...grips, ...groupNodes, road];
 
+  // Two kinds of wire. Between the car's own systems (aero and the trailer on the body, the powertrain to each
+  // differential, each axle's bar to its corners) the wire is always drawn, faint while what it carries is off. To a
+  // corner from steering, the brakes or the drive, the wire shows which corners get it: none, no wire (the socket stays).
   const edges: GraphEdge[] = [];
-  if (d.aero.on) edges.push(edge('aero', 'air', 'body', 'aero', 'air'));
-  if (d.tow.on) edges.push(edge('tow', 'hitch', 'body', 'hitch', 'hitch'));
+  edges.push(edge('aero', 'air', 'body', 'aero', 'air', !d.aero.on));
+  edges.push(edge('tow', 'hitch', 'body', 'hitch', 'hitch', !d.tow.on));
   for (const g of groups) {
     const gid = `group-${g.root}`;
-    const node = groupNodes.find((n) => n.id === gid)!;
-    const has = (row: string) => node.rows.some((r) => r.id === row);
     edges.push(edge('body', 'chassis', gid, 'body', 'body'));
-    if (has('steer')) edges.push(edge('steering', 'steer', gid, 'steer', 'steer'));
-    if (has('brake')) edges.push(edge('brakes', 'brake', gid, 'brake', 'brake'));
+    if (g.corners.some((id) => d.settings[id].steered)) edges.push(edge('steering', 'steer', gid, 'steer', 'steer'));
+    if (g.corners.some((id) => d.settings[id].brake !== 'none')) edges.push(edge('brakes', 'brake', gid, 'brake', 'brake'));
     for (const axle of ['front', 'rear'] as const) {
       const here = g.corners.filter((id) => axleOf(id) === axle);
       if (!here.length) continue;
-      if (has('bar') && axleOn(d, axle)) edges.push(edge(`axle-${axle}`, 'bar', gid, 'bar', 'bar'));
+      edges.push(edge(`axle-${axle}`, 'bar', gid, 'bar', 'bar', !axleOn(d, axle)));
       edges.push(edge(`grip-${axle}`, 'grip', gid, 'grip', 'grip'));
       if (here.some((id) => d.settings[id].powered && d.settings[id].drive !== 'hub')) edges.push(edge(`diff-${axle}`, 'drive', gid, 'drive', 'drive'));
       if (here.some((id) => d.settings[id].powered && d.settings[id].drive === 'hub')) edges.push(edge('powertrain', 'drive', gid, 'drive', 'drive'));
     }
     edges.push(edge(gid, 'contact', 'road', 'contact', 'contact'));
   }
-  for (const n of diffs) edges.push(edge('powertrain', 'drive', n.id, 'in', 'drive'));
+  for (const n of diffs) edges.push(edge('powertrain', 'drive', n.id, 'in', 'drive', !!n.off));
   for (const l of links) {
     const a = groupOfCorner(l.a), b = groupOfCorner(l.b);
     if (a !== b) edges.push(edge(a, 'link', b, 'link', 'link'));
@@ -418,16 +418,20 @@ function groupGraph(d: DesignState, level: CornerId): NodeGraph {
   const barPart: ComponentId = dropOn === 'rocker' ? 'spring' : present.includes(dropOn) ? dropOn : 'upright';
   const brakePart: ComponentId = brakes.some((b) => b === 'outboard') ? 'upright' : 'chassis';
 
-  // Where each input from the car lands.
-  type Input = { id: string; label: string; kind: SocketKind; part: ComponentId };
-  const inputs = ([
-    { id: 'body', label: 'Body', kind: 'body', part: 'chassis' },
-    ...(steers && present.includes('rack') ? [{ id: 'steer', label: 'Steering', kind: 'steer', part: 'rack' }] : []),
-    ...(barAxles.length ? [{ id: 'bar', label: 'Axle bar / heave', kind: 'bar', part: barPart }] : []),
-    ...(powered ? [{ id: 'drive', label: 'Drive', kind: 'drive', part: 'upright' }] : []),
-    ...(brakes.length ? [{ id: 'brake', label: 'Brake', kind: 'brake', part: brakePart }] : []),
-    { id: 'grip', label: 'Tire grip', kind: 'grip', part: 'wheel' },
-  ] as Input[]).filter((i) => present.includes(i.part));
+  // Where each input from the car lands. Every one keeps its socket (the user: a connection shouldn't disappear when
+  // a feature is off): the wire shows whether it reaches this corner (none when it doesn't steer, isn't driven or has
+  // no brake; faint when its axle has no bar or heave spring).
+  type Input = { id: string; label: string; kind: SocketKind; part: ComponentId; wire: boolean; off?: boolean };
+  const allInputs: Input[] = [
+    { id: 'body', label: 'Body', kind: 'body', part: 'chassis', wire: true },
+    { id: 'steer', label: 'Steering', kind: 'steer', part: 'rack', wire: steers },
+    { id: 'bar', label: 'Axle bar / heave', kind: 'bar', part: barPart, wire: true, off: !barAxles.length },
+    { id: 'drive', label: 'Drive', kind: 'drive', part: 'upright', wire: powered },
+    { id: 'brake', label: 'Brake', kind: 'brake', part: brakePart, wire: brakes.length > 0 },
+    { id: 'grip', label: 'Tire grip', kind: 'grip', part: 'wheel', wire: true },
+  ];
+  /** The inputs whose part this design has (a corner that doesn't steer has no rack). */
+  const inputs = allInputs.filter((i) => present.includes(i.part));
 
   const root = group.root;
   // The parts' own strengths (the Strength menu's: its groups follow the strength links, not the dimension links).
@@ -475,7 +479,7 @@ function groupGraph(d: DesignState, level: CornerId): NodeGraph {
   const linkage: GraphNode[] = kind === 'custom'
     ? [{ id: 'linkage', tone: 'linkage', title: 'Linkage', subtitle: 'Edit it in the Linkage editor', x: 0, y: 0, rows: [{ id: 'bodies', label: 'Bodies', text: String(g.custom?.bodies.length ?? 0) }, { id: 'joints', label: 'Joints', text: String(g.custom?.joints.length ?? 0) }], pick: { corner: group.root } }]
     : [];
-  const groupIn: GraphNode = { id: 'in', tone: 'groupIo', title: 'From the car', x: 0, y: 0, rows: inputs.map((i) => ({ id: i.id, label: i.label, out: i.kind })) };
+  const groupIn: GraphNode = { id: 'in', tone: 'groupIo', title: 'From the car', x: 0, y: 0, rows: allInputs.map((i) => ({ id: i.id, label: i.label, out: i.kind })) };
   const groupOut: GraphNode = { id: 'out', tone: 'groupIo', title: 'To the car', x: 0, y: 0, rows: [{ id: 'contact', label: 'Contact patch', in: 'contact' }, ...resultRows(out, ['rcHeight', 'rcMigration'], root)] };
 
   // Columns by how far each part is from the chassis (its longest chain of parents).
@@ -495,7 +499,7 @@ function groupGraph(d: DesignState, level: CornerId): NodeGraph {
   stack(columns);
 
   const edges: GraphEdge[] = [];
-  for (const i of inputs) edges.push(edge('in', i.id, `part-${i.part}`, `in-${i.id}`, i.kind));
+  for (const i of inputs) if (i.wire) edges.push(edge('in', i.id, `part-${i.part}`, `in-${i.id}`, i.kind, !!i.off));
   for (const id of present) {
     for (const p of parentsOf(id)) {
       for (const k of shared(id, p)) edges.push(edge(`part-${p}`, `pt-${k}`, `part-${id}`, `pt-${k}`, jointKind(k)));

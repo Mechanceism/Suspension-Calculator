@@ -24,8 +24,9 @@ code, .mono { font-family: 'JetBrains Mono', ui-monospace, Consolas, monospace; 
 .app {
   display: grid;
   grid-template-columns: 330px 1fr 320px;
-  grid-template-rows: 40px 1fr;
-  grid-template-areas: 'top top top top top' 'left lsplit center rsplit right';
+  grid-template-rows: 40px 1fr 0 0;
+  /* Round 24: the bottom dock sits under the view, between the side docks. */
+  grid-template-areas: 'top top top top top' 'left lsplit center rsplit right' 'left lsplit bsplit rsplit right' 'left lsplit bottom rsplit right';
   height: 100%;
 }
 .topbar {
@@ -524,6 +525,11 @@ input[type='range']:disabled { opacity: 0.4; }
 
 /* ---- Windows (round 24): docks with tabs, floating windows, windows of their own ---- */
 .dock { min-width: 0; min-height: 0; background: var(--bg); }
+.dock-bottom { display: flex; flex-direction: column; overflow: hidden; border-top: 1px solid var(--border); }
+.dock > .win-head { cursor: grab; touch-action: none; user-select: none; }
+.dock .win-tab { touch-action: none; }
+.splitter.across { cursor: row-resize; }
+body.win-dragging, body.win-dragging * { cursor: grabbing !important; user-select: none !important; }
 .win-head {
   display: flex; align-items: center; gap: 4px; flex: none; min-height: 28px;
   padding: 0 4px 0 6px; background: var(--panel); border-bottom: 1px solid var(--border);
@@ -546,17 +552,18 @@ input[type='range']:disabled { opacity: 0.4; }
   border: 1px solid var(--border); border-radius: 6px; overflow: hidden; box-shadow: 0 8px 28px rgba(0, 0, 0, 0.5);
 }
 .float-win > .win-head { cursor: move; touch-action: none; user-select: none; }
-.float-win.dragging { opacity: 0.92; }
+body.win-dragging .float-win { opacity: 0.92; }
 .float-size {
   position: absolute; right: 0; bottom: 0; width: 14px; height: 14px; cursor: nwse-resize; touch-action: none;
   background: linear-gradient(135deg, transparent 50%, var(--muted) 50%, var(--muted) 60%, transparent 60%, transparent 72%, var(--muted) 72%, var(--muted) 82%, transparent 82%);
 }
 .dock-hint {
-  position: fixed; top: 40px; bottom: 0; width: 300px; z-index: 55; pointer-events: none;
+  position: fixed; z-index: 200; pointer-events: none;
   background: color-mix(in srgb, var(--accent) 22%, transparent); border: 2px dashed var(--accent);
 }
-.dock-hint.left { left: 0; }
-.dock-hint.right { right: 0; }
+.dock-hint.left { left: 0; top: 40px; bottom: 0; }
+.dock-hint.right { right: 0; top: 40px; bottom: 0; }
+.dock-hint.bottom { left: 0; right: 0; bottom: 0; }
 .popout-body { margin: 0; height: 100vh; overflow: hidden; }
 .popout-root { height: 100%; display: flex; flex-direction: column; }
 .window-menu { min-width: 330px; }

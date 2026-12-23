@@ -58,7 +58,7 @@ Useful tools on this page:
 - **Measure** (<kbd>M</kbd>): the distance and angles between any two points. You can also type a new value to move one of them.
 - **Locks** 🔒: lock what you've already built or bought, so the optimizer works around it.
 - **Nodes**: switch the view from **3D** to **Nodes** to see the whole car as a node graph, like Blender's node editor: what feeds each corner, and inside each corner every part wired joint by joint. Click a node to pick that part.
-- **Windows**: the inputs, the results and the node view are windows. Dock them left or right (as tabs when they share a side), float them over the page, give them a browser window of their own to drag to another screen, or close them. The **Window** menu opens them again or resets the layout.
+- **Windows**: the inputs, the results and the node view are windows. Drag one by its tab or title bar to move it around the page, or to the left, right or bottom edge to dock it there (as tabs when they share a dock). You can also give one a browser window of its own to drag to another screen, or close it. The **Window** menu opens them again or resets the layout.
 - **Undo / redo**: <kbd>Ctrl+Z</kbd> / <kbd>Ctrl+Y</kbd>.
 - **Help**: press <kbd>?</kbd> or **Keybinds** for every keyboard and mouse control.
 

@@ -151,7 +151,7 @@ export const TireForceFields = () => <SteerFields keys={FORCES} />;
 export function PowerSteeringFields() {
   const set = useApp((s) => s.steer.assistPower?.value ?? 0);
   // (Round 21: on where a steered corner has *Power steering* ticked: Vehicle → the corner.)
-  const on = useApp((s) => powerSteeringOn(s.settings));
+  const on = useApp((s) => powerSteeringOn(s.settings, s.nodeModes));
   const power = on ? set : 0;
   return (
     <More label={`Power steering and the driver… (${power > 0 ? `${Math.round(power)} W assist` : on ? 'manual: 0 W' : 'manual: no corner has power steering'})`}>

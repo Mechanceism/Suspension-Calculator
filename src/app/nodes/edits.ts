@@ -5,12 +5,12 @@
  */
 import {
   useApp, rootOf, PT_KEYS, PT_META, ELECTRIC_DEFAULTS, defaultPowertrain,
-  type DiffType, type SharedDesign, type SpringLayout, type SteerMechanism, type PowertrainSettings,
+  type DiffType, type SharedDesign, type SpringLayout, type SteerMechanism, type PowertrainSettings, type NodeMode,
 } from '../store';
 import { formatValue } from '../../core/units/units';
 import type { SuspensionKind } from '../../core/suspension/doubleWishbone';
 import type { CornerId } from '../../core/vehicle/vehicle';
-import type { EditTo, ChoiceTo } from './graph';
+import type { EditTo, ChoiceTo, WireOp, ModeTo } from './graph';
 
 /** Make a corner the active one when it isn't (or another corner sharing its design isn't). */
 export function activate(corner: CornerId) {
@@ -74,5 +74,28 @@ export function applyChoice(to: ChoiceTo, value: string | boolean, corner?: Corn
     case 'layout': if (corner) activate(corner); return useApp.getState().setSpringLayout(value as SpringLayout);
     case 'steered': return s.setCornerSetting(to.corner, 'steered', !!value);
     case 'powered': return s.setCornerSetting(to.corner, 'powered', !!value);
+  }
+}
+
+/**
+ * Round 24, W3: a wire drawn or taken away. The steering: the corner steers (straight, or through the power
+ * steering) or doesn't. The brakes: the corner gets a brake (at the wheel) or none.
+ */
+export function applyWire(op: WireOp) {
+  const s = useApp.getState();
+  if (op.op === 'steer') return s.wireSteer(op.corner, op.via);
+  if (op.on === (s.settings[op.corner].brake !== 'none')) return;
+  return s.setCornerSetting(op.corner, 'brake', op.on ? 'outboard' : 'none');
+}
+
+/** Round 24, W3: a node's mode switched (On / Off / Bypass). */
+export function applyMode(to: ModeTo, mode: NodeMode) {
+  const s = useApp.getState();
+  switch (to) {
+    case 'aero': return s.setAero({ on: mode === 'on' });
+    case 'tow': return s.setTow({ on: mode === 'on' });
+    // (The hydraulics bypassed: always enough pressure.)
+    case 'hydraulics': return s.setBrakes({ on: mode === 'on' });
+    case 'powerSteering': return s.setPowerSteeringMode(mode);
   }
 }

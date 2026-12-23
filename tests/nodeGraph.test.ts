@@ -26,17 +26,17 @@ const unlinked = (): DesignState => {
 };
 
 describe('the car’s level', () => {
-  it('the body, the systems, each axle, a group node per corner design, the road; wired as the car is built', () => {
+  it('the body, the systems, each axle, a node per corner (W3), the road; wired as the car is built', () => {
     const d = defaultDesign();
     const g = nodeGraph(d, 'car');
     expectWired(g);
     const ids = g.nodes.map((n) => n.id);
-    for (const id of ['body', 'aero', 'tow', 'steering', 'powertrain', 'brakes', 'axle-front', 'axle-rear', 'grip-front', 'grip-rear', 'road']) expect(ids).toContain(id);
-    const groups = designGroups(d);
-    for (const grp of groups) {
-      const id = `group-${grp.root}`;
+    for (const id of ['body', 'aero', 'tow', 'steering', 'psteer', 'powertrain', 'brakes', 'axle-front', 'axle-rear', 'grip-front', 'grip-rear', 'road']) expect(ids).toContain(id);
+    for (const c of ['FL', 'FR', 'RL', 'RR'] as const) {
+      const id = `corner-${c}`;
       expect(ids).toContain(id);
-      expect(g.nodes.find((n) => n.id === id)!.opens).toBe(grp.root);
+      // Opening it opens the design it uses (all four share one by default).
+      expect(g.nodes.find((n) => n.id === id)!.opens).toBe('FL');
       // Every corner hangs from the body and stands on the road.
       expect(g.edges.some((e) => e.from === 'body' && e.to === id && e.kind === 'body')).toBe(true);
       expect(g.edges.some((e) => e.from === id && e.to === 'road' && e.kind === 'contact')).toBe(true);
@@ -44,8 +44,8 @@ describe('the car’s level', () => {
     // Left to right: the body before the corners, the corners before the road.
     const x = (id: string) => g.nodes.find((n) => n.id === id)!.x;
     expect(x('body')).toBeLessThan(x('steering'));
-    expect(x('steering')).toBeLessThan(x(`group-${groups[0]!.root}`));
-    expect(x(`group-${groups[0]!.root}`)).toBeLessThan(x('road'));
+    expect(x('steering')).toBeLessThan(x('corner-FL'));
+    expect(x('corner-FL')).toBeLessThan(x('road'));
     // Off: no aero, no trailer — the nodes dim, their sockets and wires still there (the wires faint).
     expect(g.nodes.find((n) => n.id === 'aero')!.off).toBe(true);
     expect(g.edges.filter((e) => e.from === 'aero' || e.from === 'tow').map((e) => [e.toRow, e.off])).toEqual([['aero', true], ['hitch', true]]);
@@ -61,7 +61,7 @@ describe('the car’s level', () => {
     const d = unlinked();
     d.settings = { ...d.settings, RL: { ...d.settings.RL, steered: false, powered: false, brake: 'none' } };
     const g = nodeGraph(d, 'car');
-    for (const n of g.nodes.filter((x) => x.id.startsWith('group-'))) {
+    for (const n of g.nodes.filter((x) => x.id.startsWith('corner-'))) {
       expect(n.rows.filter((r) => r.in).map((r) => r.id)).toEqual(['body', 'steer', 'bar', 'drive', 'brake', 'grip', 'link']);
     }
     // Both differentials always, off where the axle isn't driven; the powertrain's wire to it faint.
@@ -72,31 +72,39 @@ describe('the car’s level', () => {
     expect(inside.edges.some((e) => e.kind === 'drive' || e.kind === 'brake' || e.kind === 'steer')).toBe(false);
   });
 
-  it('the steering reaches only the corners that steer; the drive only the powered ones (through their axle’s differential)', () => {
+  it('the steering reaches only the corners wired to it (through the power steering by default); the drive only the powered ones', () => {
     const d = unlinked();
     d.settings = { ...d.settings, FL: { ...d.settings.FL, steered: true, powered: false }, FR: { ...d.settings.FR, steered: true, powered: false }, RL: { ...d.settings.RL, steered: false, powered: true, drive: 'chassis' }, RR: { ...d.settings.RR, steered: false, powered: true, drive: 'chassis' } };
     const g = nodeGraph(d, 'car');
     expectWired(g);
     expect(designGroups(d).map((x) => x.root)).toEqual(['FL', 'FR', 'RL', 'RR']);
     const to = (from: string) => g.edges.filter((e) => e.from === from).map((e) => e.to).sort();
-    expect(to('steering')).toEqual(['group-FL', 'group-FR']);
+    // (The default: the front corners steer with power steering — through the power steering node.)
+    expect(to('steering')).toEqual(['psteer']);
+    expect(to('psteer')).toEqual(['corner-FL', 'corner-FR']);
     expect(to('powertrain')).toEqual(['diff-front', 'diff-rear']);
     expect(g.edges.filter((e) => e.from === 'powertrain').map((e) => [e.to, !!e.off])).toEqual([['diff-front', true], ['diff-rear', false]]);
-    expect(to('diff-rear')).toEqual(['group-RL', 'group-RR']);
+    expect(to('diff-rear')).toEqual(['corner-RL', 'corner-RR']);
     expect(to('diff-front')).toEqual([]);
     expect(g.nodes.find((n) => n.id === 'diff-front')!.off).toBe(true);
     // A hub motor: straight from the powertrain.
     d.settings = { ...d.settings, RL: { ...d.settings.RL, drive: 'hub' }, RR: { ...d.settings.RR, drive: 'hub' } };
-    expect(nodeGraph(d, 'car').edges.filter((e) => e.from === 'powertrain' && !e.off).map((e) => e.to).sort()).toEqual(['group-RL', 'group-RR']);
+    expect(nodeGraph(d, 'car').edges.filter((e) => e.from === 'powertrain' && !e.off).map((e) => e.to).sort()).toEqual(['corner-RL', 'corner-RR']);
   });
 
-  it('linked corners share one group node (the dimension links)', () => {
+  it('four corner nodes, linked ones sharing a design (W3: as a Blender node group used more than once)', () => {
     const d = defaultDesign();
     const both = { ...d, links: { frontPair: true, rearPair: true, rearFromFront: false } };
     expect(designGroups(both).map((x) => [x.root, x.corners, x.title])).toEqual([['FL', ['FL', 'FR'], 'Front, left and right'], ['RL', ['RL', 'RR'], 'Rear, left and right']]);
+    const g = nodeGraph(both, 'car');
+    const corner = (id: string) => g.nodes.find((n) => n.id === `corner-${id}`)!;
+    expect(['FL', 'FR', 'RL', 'RR'].map((c) => [corner(c).opens, corner(c).subtitle?.split(' · ')[0]])).toEqual([['FL', 'Design A'], ['FL', 'Design A'], ['RL', 'Design B'], ['RL', 'Design B']]);
+    expect(corner('FR').rows.find((r) => r.id === 'shared')!.text).toBe('FL');
+    expect(corner('RL').rows.find((r) => r.id === 'shared')!.text).toBe('RR');
     const all = { ...d, links: { frontPair: true, rearPair: true, rearFromFront: true } };
     expect(designGroups(all).map((x) => x.title)).toEqual(['All four corners']);
-    expect(nodeGraph(all, 'car').nodes.filter((n) => n.opens).length).toBe(1);
+    expect(nodeGraph(all, 'car').nodes.filter((n) => n.opens).length).toBe(4);
+    expect(nodeGraph(unlinked(), 'car').nodes.find((n) => n.id === 'corner-RR')!.rows.find((r) => r.id === 'shared')!.text).toBe('none (its own)');
   });
 });
 

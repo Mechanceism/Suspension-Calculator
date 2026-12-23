@@ -31,13 +31,15 @@ describe('round 21: power steering per corner', () => {
     // A steered corner with the field absent has it (as Steers).
     const { powerSteering: _, ...bare } = d.settings.FL;
     expect(powerSteeringOn({ ...d.settings, FL: bare, FR: { ...d.settings.FR, powerSteering: false } } as never)).toBe(true);
-    // Through the store: Steers off takes the axle's power steering with it; on again brings it back.
-    useApp.setState({ settings: d.settings } as never);
+    // Through the store: Steers off takes the corner's power steering with it; on again brings it back. (Round 24, W3:
+    // per corner, as the node view wires it — the other side still steers through the power steering, and a corner
+    // that doesn't steer isn't given it.)
+    useApp.setState({ settings: d.settings, nodeModes: undefined } as never);
     useApp.getState().setCornerSetting('FL', 'steered', false);
-    expect(CORNER_IDS.filter((id) => useApp.getState().settings[id].powerSteering)).toEqual([]);
+    expect(CORNER_IDS.filter((id) => useApp.getState().settings[id].powerSteering)).toEqual(['FR']);
     useApp.getState().setCornerSetting('RL', 'steered', true);
     expect(useApp.getState().settings.RL.powerSteering).toBe(true);
-    expect(useApp.getState().settings.RR.powerSteering).toBe(true);
+    expect(useApp.getState().settings.RR.powerSteering).toBe(false);
   });
 
   it(`saves the tick (format ${FORMAT_VERSION}); older files steer by hand unless they had set a power`, () => {

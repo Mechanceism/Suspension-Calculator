@@ -8,18 +8,18 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import {
   ReactFlow, ReactFlowProvider, Background, BackgroundVariant, Controls, Handle, Panel, Position, useNodesState, useReactFlow,
-  type Edge, type Node, type NodeProps,
+  type Edge, type OnEdgesChange, type Node, type NodeProps, type Connection, type FinalConnectionState, type HandleType,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { useShallow } from 'zustand/react/shallow';
-import { useApp, pickDesign, rootOf, selectedPoints, resolvedCorner, layoutOf, activePointKeys, type ComponentId, type DesignState } from '../store';
+import { useApp, pickDesign, rootOf, selectedPoints, resolvedCorner, layoutOf, activePointKeys, type ComponentId, type DesignState, type NodeMode } from '../store';
 import { pointLabel } from '../components';
 import { sensitivities, OUTPUT_META, type OutputKey, type Sensitivity } from './outputs';
 import {
-  nodeGraph, placed, layoutKey, designGroups, designTypeName, nodeWidth, nodeHeight,
-  type GraphNode, type NodeRow, type NodeLevel, type SocketKind, type NodeTone,
+  nodeGraph, placed, layoutKey, designGroups, designTypeName, nodeWidth, nodeHeight, wireFor,
+  type GraphNode, type GraphEdge, type NodeRow, type NodeLevel, type SocketKind, type NodeTone, type NodeModeSwitch,
 } from './graph';
-import { activate, applyEdit, applyChoice } from './edits';
+import { activate, applyEdit, applyChoice, applyWire, applyMode } from './edits';
 import { useNodeView, setNodeLevel } from './nodeViewStore';
 import { COLORS } from '../viewport/Scene';
 import { Local } from '../panels/UnitText';
@@ -47,6 +47,20 @@ interface NodeData extends Record<string, unknown> {
   onResult: (row: NodeRow) => void;
 }
 type FlowNode = Node<NodeData, 'part'>;
+/** A wire, with the graph's edge (what taking it away does). */
+type WireEdge = Edge<{ edge: GraphEdge }>;
+
+/** W3: what a connection the user is drawing would do (its sockets' ids are `row:in` / `row:out`). */
+const wireOfConnection = (c: { source: string | null; sourceHandle?: string | null; target: string | null; targetHandle?: string | null }) =>
+  (c.source && c.target
+    ? wireFor({ node: c.source, row: (c.sourceHandle ?? '').replace(/:out$/, '') }, { node: c.target, row: (c.targetHandle ?? '').replace(/:in$/, '') })
+    : { refused: '' });
+/** The same, from the two sockets a drag ended between (started at either end). */
+const wireOfHandles = (a: { nodeId: string; id?: string | null; type: HandleType }, b: { nodeId: string; id?: string | null; type: HandleType }) => {
+  const [src, dst] = a.type === 'source' ? [a, b] : [b, a];
+  if (src.type !== 'source' || dst.type !== 'target') return { refused: 'A wire goes from an output (right side) to an input (left side).' };
+  return wireOfConnection({ source: src.nodeId, sourceHandle: src.id, target: dst.nodeId, targetHandle: dst.id });
+};
 
 /** A row's values: typed boxes, a drop-down, tick boxes, a button, or its plain value. */
 function RowValue({ n, r, onResult }: { n: GraphNode; r: NodeRow; onResult: (row: NodeRow) => void }) {
@@ -86,22 +100,39 @@ function RowValue({ n, r, onResult }: { n: GraphNode; r: NodeRow; onResult: (row
   );
 }
 
+const MODE_WORDS: Record<NodeMode, string> = { on: 'On', off: 'Off', bypass: 'Bypass' };
+
+/** W3: a node's mode in its header — On, Off, Bypass (those it has), each with what it means there. */
+function ModeSwitch({ m }: { m: NodeModeSwitch }) {
+  return (
+    <span className="gnode-mode nodrag" role="radiogroup" aria-label="Mode" onDoubleClick={(e) => e.stopPropagation()}>
+      {m.options.map((o) => (
+        <button key={o} role="radio" aria-checked={m.value === o} className={`${o}${m.value === o ? ' on-now' : ''}`} title={`${MODE_WORDS[o]}: ${m.hints[o] ?? ''}`}
+          onClick={(e) => { e.stopPropagation(); applyMode(m.to, o); }}>{MODE_WORDS[o]}</button>
+      ))}
+    </span>
+  );
+}
+
 const PartNode = memo(function PartNode({ data }: NodeProps<FlowNode>) {
   const n = data.node;
   return (
-    <div className={`gnode${n.off ? ' off' : ''}${data.picked ? ' picked' : ''}${n.opens ? ' group' : ''}`} style={{ ['--tone' as string]: TONE_COLORS[n.tone], width: nodeWidth(n) }}
-      title={n.opens ? 'Double-click (or Tab) to open this corner design' : undefined}>
+    <div className={`gnode${n.off ? ' off' : ''}${n.mode?.value === 'bypass' ? ' bypass' : ''}${data.picked ? ' picked' : ''}${n.opens ? ' group' : ''}`} style={{ ['--tone' as string]: TONE_COLORS[n.tone], width: nodeWidth(n) }}
+      title={n.opens ? 'Double-click (or Tab) to open this corner’s design' : undefined}>
       <div className="gnode-head">
         <b>{n.opens ? '▣ ' : ''}{n.title}</b>
+        {n.mode && <ModeSwitch m={n.mode} />}
         {n.subtitle && <small>{n.subtitle}</small>}
       </div>
       {n.rows.map((r) => (
         <div key={r.id} className={`gnode-row${data.lit.includes(r.id) ? ' lit' : ''}${r.point ? ' pickable' : ''}${r.result ? ' result' : ''}${r.out && !r.in && !r.inputs && !r.choice && !r.checks ? ' out' : ''}`}
           onClick={r.point ? (e) => { e.stopPropagation(); data.onRow(n, r); } : undefined} title={r.point ? 'Pick this point' : undefined}>
-          {r.in && <Handle type="target" position={Position.Left} id={`${r.id}:in`} isConnectable={false} className="sock" style={{ background: SOCKET_COLORS[r.in] }} />}
+          {/* W3: a socket that takes wires is round and ringed: drag from an output to it, or off it to take the wire away. */}
+          {r.in && <Handle type="target" position={Position.Left} id={`${r.id}:in`} isConnectable={!!r.wire} className={`sock${r.wire ? ' wire' : ''}`} style={{ background: SOCKET_COLORS[r.in] }} />}
           <span className="gnode-label">{r.label}</span>
           <RowValue n={n} r={r} onResult={data.onResult} />
-          {r.out && <Handle type="source" position={Position.Right} id={`${r.id}:out`} isConnectable={false} className="sock" style={{ background: SOCKET_COLORS[r.out] }} />}
+          {r.out && <Handle type="source" position={Position.Right} id={`${r.id}:out`} isConnectable={!!r.wire} className={`sock${r.wire ? ' wire' : ''}`} style={{ background: SOCKET_COLORS[r.out] }}
+            title={r.wire ? 'Drag from here to a corner to wire it' : undefined} />}
         </div>
       ))}
     </div>
@@ -194,7 +225,8 @@ function NodeCanvas({ level, setNodeLevel }: { level: NodeLevel; setNodeLevel: (
     const inActive = n.pick ? rootOf(n.pick.corner, design.links) === activeRoot : false;
     const picked = n.opens ? inActive : !!n.pick?.component && inActive && selection?.kind === 'component' && selection.id === n.pick.component;
     const lit = inActive ? n.rows.filter((r) => r.point && pickedPoints.includes(r.point)).map((r) => r.id) : [];
-    return { id: n.id, type: 'part', position: { x: n.x, y: n.y }, data: { node: n, picked, lit, onRow, onResult }, deletable: false, connectable: false };
+    // (W3: its sockets say whether they take wires.)
+    return { id: n.id, type: 'part', position: { x: n.x, y: n.y }, data: { node: n, picked, lit, onRow, onResult }, deletable: false, connectable: n.rows.some((r) => r.wire) };
   }), [graph, selection, pickedPoints, activeRoot, design.links, onRow, onResult]);
 
   const [nodes, setNodes, onNodesChange] = useNodesState<FlowNode>(flowNodes);
@@ -206,12 +238,63 @@ function NodeCanvas({ level, setNodeLevel }: { level: NodeLevel; setNodeLevel: (
     }));
   }, [flowNodes, setNodes]);
 
-  const edges = useMemo<Edge[]>(() => graph.edges.map((e) => ({
+  // The wire picked (to Delete): the edges are drawn from the design, so React Flow's own pick is kept here.
+  const [pickedWire, setPickedWire] = useState<string | null>(null);
+  const edgesRef = useRef<WireEdge[]>([]);
+  const onEdgesChange = useCallback<OnEdgesChange<WireEdge>>((changes) => {
+    setPickedWire(changes.applyTo(edgesRef.current).find((e) => e.selected)?.id ?? null);
+  }, []);
+  const edges = useMemo<WireEdge[]>(() => graph.edges.map((e) => ({
     id: e.id, source: e.from, sourceHandle: `${e.fromRow}:out`, target: e.to, targetHandle: `${e.toRow}:in`,
+    selected: !!e.cut && e.id === pickedWire,
     // A wire whose feature is off: faint and dashed, still connected.
     style: e.off ? { stroke: SOCKET_COLORS[e.kind], strokeWidth: 1.5, strokeDasharray: '5 5', opacity: 0.35 } : { stroke: SOCKET_COLORS[e.kind], strokeWidth: 2 },
-    focusable: false, selectable: false,
-  })), [graph]);
+    // W3: a wire the user drew can be dragged off its input (to another corner, or away to take it out) or picked
+    // and deleted; the others are fixed.
+    data: { edge: e }, focusable: !!e.cut, selectable: !!e.cut, deletable: !!e.cut, reconnectable: e.cut ? 'target' as const : false,
+    interactionWidth: e.cut ? 14 : 0, className: e.cut ? 'wire-edge' : undefined,
+  })), [graph, pickedWire]);
+  edgesRef.current = edges;
+
+  // W3: wiring. A wire may be drawn where `wireFor` says what it does; dropped on a socket it can't go to, the
+  // reason is shown.
+  const isValidConnection = useCallback((c: Connection | Edge) => !('refused' in wireOfConnection(c)), []);
+  const onConnect = useCallback((c: Connection) => {
+    const w = wireOfConnection(c);
+    if (!('refused' in w)) applyWire(w);
+  }, []);
+  const onConnectEnd = useCallback((_: MouseEvent | TouchEvent, st: FinalConnectionState) => {
+    if (st.isValid || !st.fromHandle) return;
+    // From a wired input dropped on nothing (as in Blender, dragging a wire off its input): that wire is taken away.
+    if (!st.toHandle) {
+      if (st.fromHandle.type !== 'target') return;
+      const row = (st.fromHandle.id ?? '').replace(/:in$/, '');
+      const e = graphRef.current.edges.find((x) => x.to === st.fromHandle!.nodeId && x.toRow === row && x.cut);
+      if (e?.cut) applyWire(e.cut);
+      return;
+    }
+    const w = wireOfHandles(st.fromHandle, st.toHandle);
+    if ('refused' in w) useApp.getState().notify(w.refused, 'warn');
+  }, []);
+  // Dragged off its input: onto another corner's socket, the wire moves there; dropped on nothing, it's taken away.
+  const onReconnect = useCallback((old: WireEdge, c: Connection) => {
+    const w = wireOfConnection(c);
+    if ('refused' in w) return;
+    if (old.data?.edge.cut) applyWire(old.data.edge.cut);
+    applyWire(w);
+  }, []);
+  const onReconnectEnd = useCallback((_: MouseEvent | TouchEvent, e: WireEdge, _h: HandleType, st: FinalConnectionState) => {
+    if (st.isValid) return;
+    if (st.toHandle && st.fromHandle) {
+      const w = wireOfHandles(st.fromHandle, st.toHandle);
+      if ('refused' in w) useApp.getState().notify(w.refused, 'warn');
+      return;
+    }
+    if (e.data?.edge.cut) applyWire(e.data.edge.cut);
+  }, []);
+  const onEdgesDelete = useCallback((gone: WireEdge[]) => {
+    for (const e of gone) if (e.data?.edge.cut) applyWire(e.data.edge.cut);
+  }, []);
 
   // Opening a group (or coming back) shows all of it — no smaller than the text stays readable: a graph too wide
   // for that starts at its left (where the car's side is) and pans. On first showing with a part picked, that part.
@@ -285,25 +368,29 @@ function NodeCanvas({ level, setNodeLevel }: { level: NodeLevel; setNodeLevel: (
 
   return (
     <div className="node-view" ref={box} tabIndex={0} onKeyDown={onKeyDown}>
-      <ReactFlow<FlowNode, Edge>
-        nodes={nodes} edges={edges} nodeTypes={NODE_TYPES} onNodesChange={onNodesChange}
+      <ReactFlow<FlowNode, WireEdge>
+        nodes={nodes} edges={edges} nodeTypes={NODE_TYPES} onNodesChange={onNodesChange} onEdgesChange={onEdgesChange}
         onNodeClick={onNodeClick} onNodeDoubleClick={onNodeDoubleClick} onNodeDragStop={onNodeDragStop}
         onPaneClick={() => useApp.getState().select(null)}
-        nodesConnectable={false} deleteKeyCode={null} zoomOnDoubleClick={false} minZoom={0.15} maxZoom={2.5}
+        isValidConnection={isValidConnection} onConnect={onConnect} onConnectEnd={onConnectEnd}
+        onReconnect={onReconnect} onReconnectEnd={onReconnectEnd} onEdgesDelete={onEdgesDelete}
+        connectionLineStyle={{ stroke: '#e4e7ec', strokeWidth: 2, strokeDasharray: '6 4' }}
+        deleteKeyCode={['Delete', 'Backspace']} zoomOnDoubleClick={false} minZoom={0.15} maxZoom={2.5}
         forceColorMode="dark"
       >
         <Background variant={BackgroundVariant.Dots} gap={24} size={1.2} color="#3a4150" />
         <Controls showInteractive={false} position="bottom-left" onFitView={() => fit()} />
         <Panel position="top-left" className="node-path">
           <button className={`chip${group ? '' : ' on'}`} onClick={() => setNodeLevel('car')} title="The whole car (Tab)">Car</button>
-          {group && <><span className="muted">›</span><span className="chip on" title="This corner design's parts">{group.title} · {designTypeName(design, group.root)}</span></>}
+          {group && <><span className="muted">›</span><span className="chip on" title="This design's parts (the corners that share it all change with it)">Design {'ABCD'[groups.indexOf(group)]}: {group.corners.join(', ')} · {designTypeName(design, group.root)}</span></>}
           {dragged && <button className="chip" onClick={resetLayout} title="Put this level's nodes back where the layout puts them">Reset layout</button>}
         </Panel>
         {hoveredRow?.result && (
           <Panel position="top-right"><SensitivityPanel row={hoveredRow} design={design} onClose={() => setHovered(null)} /></Panel>
         )}
         <Panel position="bottom-center" className="node-hint muted">
-          {group ? 'Click a part or a point to pick it · drag to move · Tab or Car to go back' : 'Double-click a corner design (or Tab) to open it · click to pick · drag to move'}
+          {group ? 'Click a part or a point to pick it · drag to move · Tab or Car to go back'
+            : 'Double-click a corner (or Tab) to open its design · drag from a ringed socket to wire it · drag a wire off its end (or pick it, Delete) to take it away'}
         </Panel>
       </ReactFlow>
     </div>

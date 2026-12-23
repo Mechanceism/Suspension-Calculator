@@ -29,7 +29,7 @@ describe('the design’s characteristics', () => {
     expect(rowText(d, 'FL', 'part-wheel', 'out-camberGain')).toBe('-0.0286 °/mm');
     expect(rowText(d, 'FL', 'part-spring', 'out-motionRatio')).toMatch(/^\d\.\d{3}$/);
     expect(rowText(d, 'FL', 'out', 'out-rcHeight')).toBe('50.0 mm');
-    expect(rowText(d, 'car', 'group-FL', 'out-rcHeight')).toBe('50.0 mm');
+    expect(rowText(d, 'car', 'corner-FL', 'out-rcHeight')).toBe('50.0 mm');
     expect(rowText(d, 'car', 'axle-front', 'out-roll')).toMatch(/^\d+ N·m\/°$/);
     const up = nodeGraph(d, 'FL').nodes.find((n) => n.id === 'part-upright')!.rows.find((r) => r.id === 'out-kpi')!;
     expect(up.result).toMatchObject({ key: 'kpi', corner: 'FL' });

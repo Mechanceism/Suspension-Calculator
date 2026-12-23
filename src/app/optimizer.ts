@@ -35,7 +35,8 @@ import { inputPerRev } from '../core/tests/steer';
 import { ratioSpecOf, layoutOf, activePointKeys, OPT_DEFAULT_RANGE,
   POINT_KEYS, rootOf, toGeometry, toProfile, toForceModel, mergedCorners, vehicleStaticLoads, defaultOptimizerSetup, GRIP_KEYS, MF_KEYS,
   DEFAULT_DAMPER_CURVE, type DamperCurveText, type AppState, type FadeKey, type PointKey, type OptimizerSetup, type SharedDesign, type CornerLinkDesign, type GripKey, type MFKey, type Field, type DamperKey, type DamperMode,
-  type BrakeKey, type BrakeMoreKey, isVehScalar, type VehScalar, type VehUpdateKey, isHeld, STEER_META, type SteerKey } from './store';
+  type BrakeKey, type BrakeMoreKey, isVehScalar, type VehScalar, type VehUpdateKey, isHeld, STEER_META, type SteerKey,
+  powerSteeringMode, type NodeModes } from './store';
 import type { SteerSystem } from '../core/tests/steerTorque';
 import { carGoalsOf, cornerGoalsOf } from './goalList';
 import { STATE_KEY } from './anchors';
@@ -456,7 +457,7 @@ export function buildProblem(s: AppState): BuiltProblem<CornerProblem> {
 }
 
 /** The steering-effort goals' inputs: ratio at center, parking μ, pneumatic trail, the check's lateral g, the tire load. */
-export function effortSpecOf(s: Pick<AppState, 'steer' | 'steerCurve'> & Partial<Pick<AppState, 'settings'>>, load: number): EffortSpec {
+export function effortSpecOf(s: Pick<AppState, 'steer' | 'steerCurve'> & Partial<Pick<AppState, 'settings' | 'nodeModes'>>, load: number): EffortSpec {
   const sys = steerSystemOf(s);
   return {
     cFactor: inputPerRev(0, ratioSpecOf(s)), mu: s.steer.mu.value, load,
@@ -465,19 +466,22 @@ export function effortSpecOf(s: Pick<AppState, 'steer' | 'steerCurve'> & Partial
   };
 }
 
-/** Round 21: power steering is on where a steered corner has it ticked (absent: as *Steers*); without settings, on. */
-export const powerSteeringOn = (settings: AppState['settings'] | undefined) =>
-  !settings || CORNER_IDS.some((id) => settings[id].steered && settings[id].powerSteering !== false);
+/**
+ * Round 21: power steering is on where a steered corner has it ticked (absent: as *Steers*); without settings, on.
+ * Round 24, W3: not with the power steering node bypassed (by hand) or Off.
+ */
+export const powerSteeringOn = (settings: AppState['settings'] | undefined, modes?: NodeModes) =>
+  powerSteeringMode(modes) === 'on' && (!settings || CORNER_IDS.some((id) => settings[id].steered && settings[id].powerSteering !== false));
 
 /**
  * Round 21, V1 + V2: power steering and the driver's hands, from the steering inputs (W, shares, rad/s, N·m). Its power is
  * 0 (manual) when no steered corner has power steering ticked.
  */
-export function steerSystemOf(s: Pick<AppState, 'steer'> & Partial<Pick<AppState, 'settings'>>): SteerSystem {
+export function steerSystemOf(s: Pick<AppState, 'steer'> & Partial<Pick<AppState, 'settings' | 'nodeModes'>>): SteerSystem {
   const v = (k: SteerKey) => s.steer[k]?.value ?? STEER_META[k].initial;
   const D = Math.PI / 180;
   return {
-    assistPower: powerSteeringOn(s.settings) ? Math.max(0, v('assistPower')) : 0, assistFeel: Math.min(1, Math.max(0, v('assistFeel') / 100)),
+    assistPower: powerSteeringOn(s.settings, s.nodeModes) ? Math.max(0, v('assistPower')) : 0, assistFeel: Math.min(1, Math.max(0, v('assistFeel') / 100)),
     assistTaper: Math.min(1, Math.max(0, v('assistTaper') / 100)), assistSpeed: Math.max(10, v('assistSpeed')) * D,
     friction: Math.max(0, v('steerFriction')), driverTorque: Math.max(1, v('driverTorque')), handSpeed: Math.max(10, v('handSpeed')) * D,
     returnSpeed: Math.max(0, v('returnSpeed')), returnG: Math.max(0.01, v('returnG')),

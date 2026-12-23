@@ -63,6 +63,7 @@ import {
   type VehicleOptimizerSetup, type HeldDimension, newDimId, loopInUse, type LoopSettings, DEFAULT_SEARCH_BATCH, DEFAULT_RATE_BATCH,
   type OptimizerSetup, type GoalSetting,
   type DesignState, type CornerDesign, type Field, type CornerLinks, type CornerSettings, type SharedDesign, type Axle, centerLinkDefaults, type DamperCurveText,
+  type NodeModes,
 } from './store';
 
 import { KEY_DIMS } from '../core/optimize/keyDims';
@@ -73,7 +74,7 @@ import { VEHICLE_GOAL_KINDS } from '../core/optimize/vehicle';
 import { LIST_KINDS, newRow, listKindOfCorner, isScoped, type GoalRow, type ListKind } from './goalList';
 
 export const FILE_FORMAT = 'suspension-calculator-project';
-export const FORMAT_VERSION = 79;
+export const FORMAT_VERSION = 80;
 export const APP_VERSION: string = pkg.version;
 
 type FieldJson = { text: string; value: number };
@@ -179,6 +180,8 @@ export interface ProjectFile {
   strength?: Record<string, unknown>;
   /** Format 79 (round 24): where nodes were dragged in the node view, `level/node id` → [x, y] (absent: the layout's). */
   nodeLayout?: Record<string, [number, number]>;
+  /** Format 80 (round 24, W3): the nodes not On, e.g. `{ powerSteering: 'bypass' }` (absent: all On). */
+  nodeModes?: NodeModes;
   /** Setup wizard status per step (format 14). */
   setupStatus?: Record<string, 'entered' | 'estimated'>;
   /** What the car is for (format 47). */
@@ -313,6 +316,7 @@ export function serializeProject(d: DesignState, name: string, include: { tests:
     ...(d.tireCompound.front !== 'none' || d.tireCompound.rear !== 'none' ? { tireCompound: { ...d.tireCompound } } : {}),
     ...((() => { const j = strengthToJson(d.strength); return j ? { strength: j } : {}; })()),
     ...(d.nodeLayout && Object.keys(d.nodeLayout).length ? { nodeLayout: Object.fromEntries(Object.entries(d.nodeLayout).map(([k, [x, y]]) => [k, [Math.round(x), Math.round(y)]])) } : {}),
+    ...(d.nodeModes && Object.keys(d.nodeModes).length ? { nodeModes: d.nodeModes } : {}),
     ...(include.tests ? { tests: JSON.parse(JSON.stringify(d.tests)) as unknown[] } : {}),
     dimensions: d.dimensions.map((x) => ({
       root: x.root, a: cornerParam(x.root, POINT_NAMES[x.a]), b: cornerParam(x.root, POINT_NAMES[x.b]),
@@ -581,6 +585,8 @@ const MIGRATIONS: Record<number, (f: Json) => Json> = {
   77: (f) => ({ ...f, formatVersion: 78 }),
   // 78 → 79: where nodes were dragged in the node view (round 24). Older files have none: each node where the layout puts it.
   78: (f) => ({ ...f, formatVersion: 79 }),
+  // 79 → 80: the node view's node modes (round 24, W3: the power steering On / Off / Bypass). Older files: all On.
+  79: (f) => ({ ...f, formatVersion: 80 }),
   39: (f) => ({ ...f, formatVersion: 40, ...(isObj(f.vehicle) && isObj(f.vehicle.fields) ? { vehicle: { ...f.vehicle, fields: { ...f.vehicle.fields, rollingResistance: { text: '0', value: 0 } } } } : {}) }),
   // 34 → 35: aero side force, roll sensitivity and balance shift off.
   34: (f) => ({ ...f, formatVersion: 35, ...(isObj(f.aero) && isObj(f.aero.fields) ? { aero: { ...f.aero, fields: { ...f.aero.fields, CsA: { text: '0', value: 0 }, sideCp: { text: '900', value: 900 }, rollSensF: { text: '0', value: 0 }, rollSensR: { text: '0', value: 0 }, yawBalance: { text: '0', value: 0 } } } } : {}) }),
@@ -1145,6 +1151,13 @@ function readNodeLayout(raw: unknown): Record<string, [number, number]> | undefi
   return Object.keys(out).length ? out : undefined;
 }
 
+/** Format 80 (round 24, W3): the nodes not On (anything else: On). */
+function readNodeModes(raw: unknown): NodeModes | undefined {
+  if (!isObj(raw)) return undefined;
+  const ps = raw.powerSteering;
+  return ps === 'off' || ps === 'bypass' ? { powerSteering: ps } : undefined;
+}
+
 export function importProject(data: unknown): ImportResult {
   if (!isObj(data) || data.format !== FILE_FORMAT) throw new Error('Not a Suspension Calculator project file');
   const warnings: string[] = [];
@@ -1344,6 +1357,7 @@ export function importProject(data: unknown): ImportResult {
     strength: readStrength(f.strength),
     // Node positions came with format 79: older files place every node where the layout puts it, quietly.
     ...((() => { const n = readNodeLayout(f.nodeLayout); return n ? { nodeLayout: n } : {}; })()),
+    ...((() => { const m = readNodeModes(f.nodeModes); return m ? { nodeModes: m } : {}; })()),
     shimmy: (() => {
       const m = isObj(f.shimmy) ? f.shimmy : {};
       return { ...readRecord(m.fields, SHIMMY_KEYS, (k) => SHIMMY_META[k].quantity, defaultShimmy(), 'shimmy', isObj(f.shimmy) ? warnings : []), check: m.check !== false, handsOn: m.handsOn !== false };

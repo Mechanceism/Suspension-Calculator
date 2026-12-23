@@ -2,8 +2,11 @@
 // same store call the panels make (on the design the node is on), so Undo, locks and held dimensions work as there.
 import { beforeEach, describe, expect, it } from 'vitest';
 import { useApp, defaultDesign, resolvedCorner, pickDesign, convertGeometry } from '../src/app/store';
-import { nodeGraph, nodeWidth, type NodeRow } from '../src/app/nodes/graph';
-import { applyEdit, applyChoice } from '../src/app/nodes/edits';
+import { nodeGraph, nodeWidth, wireFor, steerVia, type NodeRow } from '../src/app/nodes/graph';
+import { applyEdit, applyChoice, applyMode, applyWire } from '../src/app/nodes/edits';
+import { powerSteeringOn, steerSystemOf } from '../src/app/optimizer';
+import { serializeProject, importProject } from '../src/app/project';
+import { undo, initHistory, resetHistory } from '../src/app/history';
 import { SUSPENSION_KINDS } from '../src/core/suspension/doubleWishbone';
 
 const row = (level: 'car' | 'FL' | 'RL', node: string, id: string): NodeRow => {
@@ -31,9 +34,14 @@ describe('the rows carry the design’s own fields', () => {
     expect(row('car', 'steering', 'mech').choice!.to).toEqual({ op: 'steerMech' });
     expect(row('car', 'axle-front', 'arbType').choice!.value).toBe(s.shared.front.antiRollBar);
     expect(row('car', 'body', 'factor').inputs![0]!.field.value).toBe(s.strength.factor);
-    expect(row('car', 'aero', 'on').checks![0]).toMatchObject({ value: false, to: { op: 'aeroOn' } });
-    expect(row('car', 'group-RL', 'kind').choice!.to).toEqual({ op: 'kind', corner: 'RL' });
-    expect(row('car', 'group-FR', 'role-FR').checks!.map((c) => c.to)).toEqual([{ op: 'steered', corner: 'FR' }, { op: 'powered', corner: 'FR' }]);
+    // W3: on / off in the node's header; the steering is wired, so a corner has no Steers box (Powered stays for now).
+    const g = nodeGraph(pickDesign(useApp.getState()), 'car');
+    expect(g.nodes.find((n) => n.id === 'aero')!.mode).toMatchObject({ value: 'off', options: ['on', 'off'], to: 'aero' });
+    expect(g.nodes.find((n) => n.id === 'psteer')!.mode).toMatchObject({ value: 'on', options: ['on', 'off', 'bypass'], to: 'powerSteering' });
+    expect(g.nodes.find((n) => n.id === 'brakes')!.mode).toMatchObject({ value: s.brakes.on ? 'on' : 'bypass', options: ['on', 'bypass'], to: 'hydraulics' });
+    expect(row('car', 'corner-RL', 'kind').choice!.to).toEqual({ op: 'kind', corner: 'RL' });
+    expect(row('car', 'corner-FR', 'role').checks!.map((c) => c.to)).toEqual([{ op: 'powered', corner: 'FR' }]);
+    expect(row('car', 'corner-FR', 'steer')).toMatchObject({ in: 'steer', wire: true });
   });
 
   it('inside a corner: each point’s X / Y / Z with the point’s locks; the spring, damper and wheel values', () => {
@@ -91,7 +99,7 @@ describe('editing on a node', () => {
     const steered = useApp.getState().settings.RR.steered;
     applyChoice({ op: 'steered', corner: 'RR' }, !steered);
     expect(useApp.getState().settings.RR.steered).toBe(!steered);
-    applyChoice({ op: 'aeroOn' }, true);
+    applyMode('aero', 'on');
     expect(useApp.getState().aero.on).toBe(true);
     expect(row('car', 'aero', 'CdA').inputs![0]!.to).toEqual({ op: 'aero', key: 'CdA' });
   });
@@ -101,5 +109,97 @@ describe('editing on a node', () => {
     s.set('strength', { ...s.strength, parts: { RL: { 'upper ball joint': { source: 'entered', tension: 9000, compression: 9000 } } } } as never);
     expect(row('RL', 'part-uca', 'strength').text).toBe('1 set by you');
     expect(row('RL', 'part-lca', 'strength').text).toBe('Estimate');
+  });
+});
+
+// Round 24, W3 (the user: "If a steering node goes to a corner, then that corner steers. Then a power steering node can
+// be put inbetween if it has power steering. Each node like that can have an on/off/or passthrough option").
+describe('wiring the car', () => {
+  const wires = () => nodeGraph(pickDesign(useApp.getState()), 'car').edges;
+  const steerWires = () => wires().filter((e) => e.kind === 'steer' && e.to.startsWith('corner-')).map((e) => `${e.from}→${e.to}${e.off ? ' (off)' : ''}`).sort();
+
+  it('what a wire may be drawn between: steering and power steering to a corner’s Steering, the brakes to its Brake', () => {
+    expect(wireFor({ node: 'steering', row: 'steer' }, { node: 'corner-RL', row: 'steer' })).toEqual({ op: 'steer', corner: 'RL', via: 'direct' });
+    expect(wireFor({ node: 'psteer', row: 'steer' }, { node: 'corner-FR', row: 'steer' })).toEqual({ op: 'steer', corner: 'FR', via: 'assist' });
+    expect(wireFor({ node: 'brakes', row: 'brake' }, { node: 'corner-RR', row: 'brake' })).toEqual({ op: 'brake', corner: 'RR', on: true });
+    expect(wireFor({ node: 'steering', row: 'steer' }, { node: 'corner-RL', row: 'brake' })).toHaveProperty('refused');
+    expect(wireFor({ node: 'body', row: 'chassis' }, { node: 'corner-RL', row: 'body' })).toHaveProperty('refused');
+  });
+
+  it('a wire from the steering to a corner makes it steer (by hand); taken away, it doesn’t; through the power steering, with assist', () => {
+    expect(steerWires()).toEqual(['psteer→corner-FL', 'psteer→corner-FR']);
+    applyWire({ op: 'steer', corner: 'RL', via: 'direct' });
+    let st = useApp.getState().settings;
+    expect([st.RL.steered, st.RL.powerSteering]).toEqual([true, false]);
+    expect(steerWires()).toEqual(['psteer→corner-FL', 'psteer→corner-FR', 'steering→corner-RL']);
+    // Its other side isn't touched (a corner each).
+    expect(st.RR.steered).toBe(false);
+    applyWire({ op: 'steer', corner: 'FL', via: 'direct' });
+    expect(steerVia(pickDesign(useApp.getState()), 'FL')).toBe('direct');
+    expect(steerVia(pickDesign(useApp.getState()), 'FR')).toBe('assist');
+    applyWire({ op: 'steer', corner: 'RL', via: null });
+    st = useApp.getState().settings;
+    expect([st.RL.steered, st.RL.powerSteering]).toEqual([false, false]);
+    expect(steerWires()).toEqual(['psteer→corner-FR', 'steering→corner-FL']);
+  });
+
+  it('Undo takes a wire back (and the power steering’s mode is saved with the design: an undo step too)', () => {
+    initHistory();
+    resetHistory();
+    applyWire({ op: 'steer', corner: 'RL', via: 'direct' });
+    expect(steerWires()).toContain('steering→corner-RL');
+    undo();
+    expect(steerWires()).not.toContain('steering→corner-RL');
+    expect(useApp.getState().settings.RL.steered).toBe(false);
+  });
+
+  it('the power steering: Bypass steers its corners by hand, Off stops them steering (still wired, faint); saved with the project', () => {
+    const assist = () => steerSystemOf(useApp.getState()).assistPower;
+    expect(assist()).toBeGreaterThan(0);
+    applyMode('powerSteering', 'bypass');
+    expect(useApp.getState().nodeModes).toEqual({ powerSteering: 'bypass' });
+    expect(assist()).toBe(0);
+    expect(powerSteeringOn(useApp.getState().settings, useApp.getState().nodeModes)).toBe(false);
+    expect(useApp.getState().settings.FL.steered).toBe(true);
+    applyMode('powerSteering', 'off');
+    let st = useApp.getState().settings;
+    expect([st.FL.steered, st.FR.steered]).toEqual([false, false]);
+    expect(steerWires()).toEqual(['psteer→corner-FL (off)', 'psteer→corner-FR (off)']);
+    // A corner wired to it while it's Off: wired, not steering.
+    applyWire({ op: 'steer', corner: 'RR', via: 'assist' });
+    expect(useApp.getState().settings.RR.steered).toBe(false);
+    // Saved and opened again: the same.
+    const back = importProject(JSON.parse(JSON.stringify(serializeProject(pickDesign(useApp.getState()), 'w3')))).design;
+    expect(back.nodeModes).toEqual({ powerSteering: 'off' });
+    expect(steerVia(back, 'RR')).toBe('assist');
+    // On again: every corner behind it steers, with assist.
+    applyMode('powerSteering', 'on');
+    st = useApp.getState().settings;
+    expect([st.FL.steered, st.FR.steered, st.RR.steered]).toEqual([true, true, true]);
+    expect(useApp.getState().nodeModes).toEqual({});
+    expect(assist()).toBeGreaterThan(0);
+  });
+
+  it('the brakes: a wire gives a corner a brake, taking it away leaves it with none; a twist beam refuses the steering', () => {
+    applyWire({ op: 'brake', corner: 'RR', on: false });
+    expect(useApp.getState().settings.RR.brake).toBe('none');
+    expect(wires().some((e) => e.from === 'brakes' && e.to === 'corner-RR')).toBe(false);
+    applyWire({ op: 'brake', corner: 'RR', on: true });
+    expect(useApp.getState().settings.RR.brake).toBe('outboard');
+    applyChoice({ op: 'kind', corner: 'RL' }, 'twistBeam');
+    applyWire({ op: 'steer', corner: 'RL', via: 'direct' });
+    expect(useApp.getState().settings.RL.steered).toBe(false);
+  });
+
+  it('the Steers box on the Corner page wires the corner straight to the steering while the power steering is Off', () => {
+    applyMode('powerSteering', 'off');
+    useApp.getState().setCornerSetting('RL', 'steered', true);
+    expect(steerVia(pickDesign(useApp.getState()), 'RL')).toBe('direct');
+    // Ticking Steers on one side doesn't wire the other side's corner to the power steering.
+    applyMode('powerSteering', 'on');
+    useApp.getState().setCornerSetting('RL', 'steered', false);
+    useApp.getState().setCornerSetting('RL', 'steered', true);
+    expect(useApp.getState().settings.RR.powerSteering).toBe(false);
+    expect(steerVia(pickDesign(useApp.getState()), 'RR')).toBeNull();
   });
 });

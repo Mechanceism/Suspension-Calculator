@@ -3,7 +3,7 @@
  * equilibrium, and derives the results shown in the Vehicle view.
  */
 import { rollStiffness, ackermannLinesCross } from '../core/suspension/derived';
-import { brakesOf, trailerOf } from './optimizer';
+import { brakesOf, brakeBiasOf, trailerOf } from './optimizer';
 import { useDesignApp } from './designOverride';
 import { useMemo, useRef } from 'react';
 import { useShallow } from 'zustand/react/shallow';
@@ -320,7 +320,8 @@ export function useVehicle(enabled: boolean): VehicleModel | null {
           : a.heaveSpring === 'monoshock' ? { kind: 'monoshock', rate: a.heaveRate.value, damper: { bump: a.monoBump.value, rebound: a.monoRebound.value } } : { kind: 'none' },
       });
       const brk = brakesOf({ ...s, brakes: brakeSettings } as never);
-      const bias = brk && brakeSettings.useBias && Number.isFinite(brk.capacity.bias) ? brk.capacity.bias : v.brakeBias.value / 100;
+      // (Round 24, W5: as the brakes are wired — the valve's bias, the hydraulics' own split, or between.)
+      const bias = brakeBiasOf({ ...s, brakes: brakeSettings } as never, brk);
       // Round 24, W4: the center differential as wired (undefined: by the drive split).
       const center = centerDiffOf(s);
       const vin = {

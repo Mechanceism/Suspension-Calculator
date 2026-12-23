@@ -38,7 +38,11 @@ describe('the rows carry the design’s own fields', () => {
     const g = nodeGraph(pickDesign(useApp.getState()), 'car');
     expect(g.nodes.find((n) => n.id === 'aero')!.mode).toMatchObject({ value: 'off', options: ['on', 'off'], to: 'aero' });
     expect(g.nodes.find((n) => n.id === 'psteer')!.mode).toMatchObject({ value: 'on', options: ['on', 'off', 'bypass'], to: 'powerSteering' });
-    expect(g.nodes.find((n) => n.id === 'brakes')!.mode).toMatchObject({ value: s.brakes.on ? 'on' : 'bypass', options: ['on', 'off', 'bypass'], to: 'brakes' });
+    // (W5: the master cylinder On / Off, the hydraulics modelled its own drop-down; the valve On / Off / Bypass; the handbrake.)
+    expect(g.nodes.find((n) => n.id === 'mc')!.mode).toMatchObject({ value: 'on', options: ['on', 'off'], to: 'brakes' });
+    expect(row('car', 'mc', 'hyd').choice).toMatchObject({ value: s.brakes.on ? 'on' : 'off', to: { op: 'hydraulics' } });
+    expect(g.nodes.find((n) => n.id === 'valve')!.mode).toMatchObject({ value: 'on', options: ['on', 'off', 'bypass'], to: 'valve' });
+    expect(g.nodes.find((n) => n.id === 'handbrake')!.mode).toMatchObject({ value: 'on', options: ['on', 'off'], to: 'handbrake' });
     expect(row('car', 'corner-RL', 'kind').choice!.to).toEqual({ op: 'kind', corner: 'RL' });
     // (W4: the drive and the brake each on its own socket, saying what it is — no Powered tick box: the wire is it.)
     expect([row('car', 'corner-FR', 'drive').text, row('car', 'corner-FR', 'brake').text, row('car', 'corner-RR', 'drive').text]).toEqual(['not driven', 'outboard', 'through a differential']);
@@ -123,7 +127,10 @@ describe('wiring the car', () => {
   it('what a wire may be drawn between: steering and power steering to a corner’s Steering, the brakes to its Brake', () => {
     expect(wireFor({ node: 'steering', row: 'steer' }, { node: 'corner-RL', row: 'steer' })).toEqual({ op: 'steer', corner: 'RL', via: 'direct' });
     expect(wireFor({ node: 'psteer', row: 'steer' }, { node: 'corner-FR', row: 'steer' })).toEqual({ op: 'steer', corner: 'FR', via: 'assist' });
-    expect(wireFor({ node: 'brakes', row: 'brake' }, { node: 'corner-RR', row: 'brake' })).toEqual({ op: 'brake', corner: 'RR', on: true });
+    expect(wireFor({ node: 'valve', row: 'brake' }, { node: 'corner-RR', row: 'brake' })).toEqual({ op: 'brake', corner: 'RR', from: 'valve' });
+    expect(wireFor({ node: 'mc', row: 'brake' }, { node: 'corner-FL', row: 'brake' })).toEqual({ op: 'brake', corner: 'FL', from: 'mc' });
+    expect(wireFor({ node: 'handbrake', row: 'hand' }, { node: 'corner-FL', row: 'hand' })).toEqual({ op: 'hand', corner: 'FL', on: true });
+    expect(wireFor({ node: 'handbrake', row: 'hand' }, { node: 'corner-FL', row: 'brake' })).toHaveProperty('refused');
     expect(wireFor({ node: 'steering', row: 'steer' }, { node: 'corner-RL', row: 'brake' })).toHaveProperty('refused');
     expect(wireFor({ node: 'body', row: 'chassis' }, { node: 'corner-RL', row: 'body' })).toHaveProperty('refused');
   });
@@ -183,11 +190,12 @@ describe('wiring the car', () => {
   });
 
   it('the brakes: a wire gives a corner a brake, taking it away leaves it with none; a twist beam refuses the steering', () => {
-    applyWire({ op: 'brake', corner: 'RR', on: false });
+    applyWire({ op: 'brake', corner: 'RR', from: null });
     expect(useApp.getState().settings.RR.brake).toBe('none');
-    expect(wires().some((e) => e.from === 'brakes' && e.to === 'corner-RR')).toBe(false);
-    applyWire({ op: 'brake', corner: 'RR', on: true });
+    expect(wires().some((e) => (e.from === 'valve' || e.from === 'mc') && e.to === 'corner-RR')).toBe(false);
+    applyWire({ op: 'brake', corner: 'RR', from: 'valve' });
     expect(useApp.getState().settings.RR.brake).toBe('outboard');
+    expect(wires().some((e) => e.from === 'valve' && e.to === 'corner-RR' && e.toRow === 'brake')).toBe(true);
     applyChoice({ op: 'kind', corner: 'RL' }, 'twistBeam');
     applyWire({ op: 'steer', corner: 'RL', via: 'direct' });
     expect(useApp.getState().settings.RL.steered).toBe(false);

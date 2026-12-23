@@ -92,7 +92,7 @@ export interface RideCheckpoint {
 }
 
 /** Whether the rear wheels are powered (the handbrake note: the clutch goes in). */
-const cut0 = (p: VehicleProblem) => (['RL', 'RR'] as const).some((id) => (p.settings[id]?.drive ?? 'none') !== 'none');
+const cut0 = (p: VehicleProblem) => (p.handbrake ?? ['RL', 'RR'] as const).some((id) => (p.settings[id]?.drive ?? 'none') !== 'none');
 
 export interface RideRun {
   frames: PlaybackFrame[];
@@ -576,7 +576,7 @@ export function techniqueText(tech: { hbPulls: number; hbTime: number; lfb: numb
   // (Round 21, V5: the kick asked for, swapped for the handbrake: even a gentle one swings the rear past what the lock catches.)
   if (tech.entries?.swapped) did.push(`the handbrake in place of the clutch kick asked for into ${into(tech.entries.swapped)} (even a gentle kick would swing the rear past what the steering's lock can catch)`);
   if (tech.entries?.power) did.push(`powered over into ${into(tech.entries.power)} (the throttle past the rears' grip) to start the slide`);
-  if (tech.hbPulls) did.push(`handbrake into ${tech.hbPulls === 1 ? 'the turn' : `${tech.hbPulls} turns`} (${tech.hbTime.toFixed(1)} s, the rear wheels braked to their grip${cut0(p) ? ', clutch in' : ''}) to start the slide`);
+  if (tech.hbPulls) did.push(`handbrake into ${tech.hbPulls === 1 ? 'the turn' : `${tech.hbPulls} turns`} (${tech.hbTime.toFixed(1)} s, ${p.handbrake ? `${p.handbrake.join(', ')} braked` : 'the rear wheels braked'} to their grip${cut0(p) ? ', clutch in' : ''}) to start the slide`);
   if (tech.lfb > 0.05) did.push(`left-foot braking into the turns / crests (${tech.lfb.toFixed(1)} s, the throttle kept on)`);
   // (Round 18, S8: the rears' tread warmed by it.)
   const warmed = tech.llTread ? `, the rears' tread warmed from ${tech.llTread[0].toFixed(0)} to ${tech.llTread[1].toFixed(0)} °C` : '';

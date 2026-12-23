@@ -133,8 +133,9 @@ describe('brakes in the app: sizing to the tests', () => {
     const z3 = sizeBrakes(st(), { front: 0.8, rear: 3 })!;
     expect(z3.patch.drumR).toBe(false);
     expect(z3.changes.join(' ')).toMatch(/drums → discs/);
-    // Bias from the hydraulics with a balance bar: re-set so the bias stays.
-    useApp.getState().setBrakes({ drumR: false, useBias: true, dualMc: true });
+    // Bias from the hydraulics (W5: the brakes wired straight from the master cylinder) with a balance bar: re-set so the bias stays.
+    useApp.getState().setBrakes({ drumR: false, dualMc: true });
+    useApp.getState().setBrakeSplit(true);
     const target = brakesOf(st())!.capacity.bias;
     const zb = sizeBrakes(st(), { front: 1.4, rear: 0.6 })!;
     useApp.getState().setBrakes(zb.patch);

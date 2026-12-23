@@ -10,11 +10,13 @@
  * Values are written in base units (mm, kg, N/mm…): the view puts them in the display units.
  */
 import { drivelineOf, driven, sourceOf, wireDrive, isCornerTarget, isCenter, driveSettings, type Driveline } from '../driveline';
+import { brakeWired, brakeSource, pressureReaches, valveMode, handbrakeWired, handbrakeCorners, type BrakeSource } from '../brakeLines';
 import {
-  resolvedCorner, rootOf, canSteer, rockerAllowed, layoutOf, powerSteeringMode, brakesMode, STEER_META, SPRING_META, DAMPER_META, SHARED_META, AERO_META, PT_META, TOW_META, VEHICLE_META,
+  resolvedCorner, rootOf, canSteer, rockerAllowed, layoutOf, powerSteeringMode, brakesMode, STEER_META, SPRING_META, DAMPER_META, SHARED_META, AERO_META, PT_META, TOW_META, VEHICLE_META, BRAKE_META,
   type CornerDesign, type DesignState, type ComponentId, type PointKey, type Axle, type Field, type VehicleKey, type SteerKey,
-  type SpringKey, type DamperKey, type ScalarKey, type SharedFieldKey, type AeroKey, type PtKey, type TowKey, type NodeMode,
+  type SpringKey, type DamperKey, type ScalarKey, type SharedFieldKey, type AeroKey, type PtKey, type TowKey, type NodeMode, type BrakeKey,
 } from '../store';
+import { brakesOf } from '../optimizer';
 import { componentDefs, pointLabel } from '../components';
 import { lockKeys } from '../locks';
 import { SUSPENSION_KINDS, SUSPENSION_LABELS, type SuspensionKind } from '../../core/suspension/doubleWishbone';
@@ -24,7 +26,7 @@ import { outputsOf, axleRollStiffness, OUTPUT_META, type OutputKey, type DesignO
 import { CORNER_IDS, isFront, type CornerId } from '../../core/vehicle/vehicle';
 
 /** What a socket carries (its colour): a joint's kind inside a corner, or what reaches a corner on the car. */
-export type SocketKind = 'pivot' | 'ball' | 'mount' | 'hub' | 'body' | 'steer' | 'drive' | 'brake' | 'bar' | 'grip' | 'contact' | 'link' | 'air' | 'hitch';
+export type SocketKind = 'pivot' | 'ball' | 'mount' | 'hub' | 'body' | 'steer' | 'drive' | 'brake' | 'hand' | 'bar' | 'grip' | 'contact' | 'link' | 'air' | 'hitch';
 
 /**
  * Round 24, Y2: what a row's typed value changes, as data (the view makes the store call — the same one the panels
@@ -35,7 +37,7 @@ export type EditTo =
   | { op: 'vehicle'; key: VehicleKey } | { op: 'steer'; key: SteerKey } | { op: 'spring'; key: SpringKey }
   | { op: 'damper'; key: DamperKey } | { op: 'scalar'; key: ScalarKey } | { op: 'shared'; axle: Axle; key: SharedFieldKey }
   | { op: 'aero'; key: AeroKey } | { op: 'powertrain'; key: PtKey } | { op: 'tow'; key: TowKey }
-  | { op: 'point'; key: PointKey; axis: 0 | 1 | 2 } | { op: 'factor' };
+  | { op: 'point'; key: PointKey; axis: 0 | 1 | 2 } | { op: 'factor' } | { op: 'brake'; key: BrakeKey };
 /** A typed value on a row: its field (base units), the unit it's in, what it changes, its lock. */
 export interface RowInput { field: Field; unit: string; to: EditTo; lockKey?: string; title?: string }
 /** What a row's drop-down or tick box changes. */
@@ -43,7 +45,7 @@ export type ChoiceTo =
   | { op: 'aeroOn' } | { op: 'towOn' } | { op: 'brakesOn' } | { op: 'steerMech' } | { op: 'ptKind' }
   | { op: 'diff'; corner: CornerId } | { op: 'arb'; axle: Axle } | { op: 'heave'; axle: Axle }
   | { op: 'kind'; corner: CornerId } | { op: 'layout' } | { op: 'steered'; corner: CornerId } | { op: 'powered'; corner: CornerId }
-  | { op: 'diffType'; id: string };
+  | { op: 'diffType'; id: string } | { op: 'hydraulics' } | { op: 'mcKind' };
 export interface RowChoice { value: string; options: [string, string][]; to: ChoiceTo }
 export interface RowCheck { label: string; value: boolean; to: ChoiceTo; disabled?: boolean; title?: string }
 
@@ -82,12 +84,14 @@ export interface NodeRow {
  * steering or through the power steering, or (`via` null) doesn't. Brake: the corner has a brake or none.
  */
 export type WireOp =
-  | { op: 'steer'; corner: CornerId; via: 'direct' | 'assist' | null } | { op: 'brake'; corner: CornerId; on: boolean }
+  | { op: 'steer'; corner: CornerId; via: 'direct' | 'assist' | null }
+  // W5: a corner's brake from the master cylinder or the proportioning valve (null: none); the handbrake on a corner.
+  | { op: 'brake'; corner: CornerId; from: BrakeSource | null } | { op: 'hand'; corner: CornerId; on: boolean }
   // W4: the drive — from the motor or a differential's output to a corner (the motor straight to one: a hub motor) or
   // to a differential; `to` a corner or a differential's id. A cut takes the wire into `to` away.
   | { op: 'drive'; from: 'motor' | { diff: string; out: 0 | 1 }; to: string } | { op: 'driveCut'; to: string };
-/** W3: what a node's mode switch changes (W4: the Brakes, a differential). */
-export type ModeTo = 'aero' | 'tow' | 'powerSteering' | 'brakes' | { diff: string };
+/** W3: what a node's mode switch changes (W4: the Brakes — W5: the master cylinder —, a differential; W5: the valve, the handbrake). */
+export type ModeTo = 'aero' | 'tow' | 'powerSteering' | 'brakes' | 'valve' | 'handbrake' | { diff: string };
 /** W3: a node's mode (On / Off / Bypass, those it has) and what it means there. */
 export interface NodeModeSwitch { value: NodeMode; options: NodeMode[]; to: ModeTo; hints: Partial<Record<NodeMode, string>> }
 
@@ -124,7 +128,9 @@ export const ONE_ONLY = [
   { label: 'Motor (Powertrain)', hint: 'The simulation drives the car with one motor or engine' },
   { label: 'Steering', hint: 'One steering wheel' },
   { label: 'Power steering', hint: 'One power steering system: wire it to each corner it assists' },
-  { label: 'Brakes', hint: 'One brake system: wire it to each corner with a brake' },
+  { label: 'Master cylinder', hint: 'One brake pedal: wire it to the corners (or through the proportioning valve)' },
+  { label: 'Proportioning valve', hint: 'It sets the bias between the front and rear circuits' },
+  { label: 'Handbrake', hint: 'One lever: wire it to each corner it holds' },
   { label: 'Aero', hint: 'One set of aero forces on the body' },
   { label: 'Trailer', hint: 'One trailer at the hitch' },
 ] as const;
@@ -247,18 +253,24 @@ export function wireFor(from: { node: string; row: string }, to: { node: string;
     if (!corner || to.row !== 'steer') return { refused: 'Steering goes to a corner’s Steering socket.' };
     return { op: 'steer', corner, via: from.node === 'psteer' ? 'assist' : 'direct' };
   }
-  if (src === 'brakes:brake') {
-    if (!corner || to.row !== 'brake') return { refused: 'The brakes go to a corner’s Brake socket.' };
-    return { op: 'brake', corner, on: true };
+  // W5: a corner's brake from the master cylinder (its full pressure) or the proportioning valve; the handbrake.
+  if (src === 'mc:brake' || src === 'valve:brake') {
+    if (!corner || to.row !== 'brake') return { refused: src === 'mc:brake' ? 'The master cylinder goes to a corner’s Brake socket (it always feeds the proportioning valve).' : 'The proportioning valve goes to a corner’s Brake socket.' };
+    return { op: 'brake', corner, from: from.node === 'mc' ? 'mc' : 'valve' };
   }
-  return { refused: 'This wire is fixed: the steering, the power steering, the brakes and the drive can be wired.' };
+  if (src === 'handbrake:hand') {
+    if (!corner || to.row !== 'hand') return { refused: 'The handbrake goes to a corner’s Handbrake socket.' };
+    return { op: 'hand', corner, on: true };
+  }
+  return { refused: 'This wire is fixed: the steering, the power steering, the brakes, the handbrake and the drive can be wired.' };
 }
 
-/** W4: a corner's brake in a word or two (shown on its Brake socket). */
+/** W4: a corner's brake in a word or two (shown on its Brake socket; W5: and where it's wired from). */
 function brakeWords(d: DesignState, id: CornerId): string {
-  const b = d.settings[id].brake;
-  if (b === 'none') return brakesMode(d) === 'off' && d.nodeModes?.brakesWired?.[id] ? 'off' : 'none';
-  return b === 'inboard' ? 'inboard' : b === 'driveline' ? 'before the diff' : 'outboard';
+  const m = brakeWired(d, id);
+  if (!m) return 'none';
+  if (d.settings[id].brake === 'none') return 'off';
+  return m === 'inboard' ? 'inboard' : m === 'driveline' ? 'before the diff' : 'outboard';
 }
 /** W4: how a corner is driven (shown on its Drive socket). */
 function driveWords(d: DesignState, dl: Driveline, id: CornerId): string {
@@ -374,19 +386,60 @@ function carGraph(d: DesignState): NodeGraph {
       { id: 'drive', label: 'Drive', out: 'drive', wire: true },
     ],
   };
-  // W4: On / Off / Bypass (the user: "the whole brakes on/off/passthrough"). Bypass: always enough pressure (the
-  // hydraulics not modelled); Off: no brakes (the corners wired to it keep their wires, faint).
-  const bMode = brakesMode(d);
-  const brakes: GraphNode = {
-    id: 'brakes', tone: 'system', title: 'Brakes', x: 0, y: 0, off: bMode === 'off',
+  // W5 (the user: "a master brake cylinder note that goes to a proportional valve that then goes to the corners. The
+  // master cylinder can go straight to the corners but that would just bypass setting brake proportioning"; "Powered
+  // … its own setting from the whole brakes on/off/passthrough"): the master cylinder (On / Off; the hydraulics
+  // modelled or not its own setting), the proportioning valve (On / Off / Bypass) and the handbrake (On / Off).
+  const mcOn = brakesMode(d) === 'on';
+  const vMode = valveMode(d);
+  const b = d.brakes;
+  const brIn = (id: string, label: string, k: BrakeKey) => valueRow(id, label, input(b[k], BRAKE_META[k].unit, { op: 'brake', key: k }));
+  // (The hydraulics' own split, front: from the master cylinders and calipers, even with them not modelled.)
+  const own = brakesOf({ ...d, brakes: { ...b, on: true } })?.capacity.bias;
+  const wiredFrom = (src: BrakeSource) => CORNER_IDS.filter((id) => brakeWired(d, id) && brakeSource(d, id) === src);
+  const mc: GraphNode = {
+    id: 'mc', tone: 'system', title: 'Master cylinder', subtitle: 'The brake pedal', x: 0, y: 0, off: !mcOn,
     mode: {
-      value: bMode, options: ['on', 'off', 'bypass'], to: 'brakes',
-      hints: { on: 'The hydraulics modelled (pedal, master cylinder, calipers)', off: 'No brakes: the corners wired to it don’t brake (their wires stay, faint)', bypass: 'The hydraulics bypassed: always enough pressure' },
+      value: mcOn ? 'on' : 'off', options: ['on', 'off'], to: 'brakes',
+      hints: { on: 'The pedal’s pressure to the corners wired to it and the proportioning valve', off: 'No brakes: the corners wired to it or the valve don’t brake (their wires stay, faint)' },
     },
     rows: [
-      { id: 'hyd', label: 'Hydraulics', text: bMode === 'on' ? 'Modelled' : bMode === 'bypass' ? 'Bypassed (always enough)' : 'Off: no braking' },
-      veh('bias', 'Brake bias, front', 'brakeBias'),
+      { id: 'hyd', label: 'Hydraulics', choice: { value: b.on ? 'on' : 'off', options: [['on', 'Modelled'], ['off', 'Not modelled: always enough']], to: { op: 'hydraulics' } } },
+      ...(b.on ? [
+        brIn('pedal', 'Most pedal force', 'maxPedalForce'), brIn('ratio', 'Pedal ratio', 'pedalRatio'), brIn('boost', 'Booster gain', 'boost'),
+        { id: 'mcs', label: 'Master cylinders', choice: { value: b.dualMc ? 'dual' : 'tandem', options: [['tandem', 'One (tandem)'], ['dual', 'Two, on a balance bar']], to: { op: 'mcKind' } } } as NodeRow,
+        ...(b.dualMc ? [brIn('balance', 'Balance bar, front', 'balanceFront')] : []),
+      ] : []),
+      ...(own !== undefined && Number.isFinite(own) ? [{ id: 'own', label: 'Its own split, front', text: `${(own * 100).toFixed(1)} %` } as NodeRow] : []),
+      // Wired by the user: straight to a corner (its full pressure), and always to the valve.
+      { id: 'brake', label: 'Pressure', out: 'brake', wire: true },
+    ],
+  };
+  const valveUsed = wiredFrom('valve').length > 0;
+  const valve: GraphNode = {
+    id: 'valve', tone: 'system', title: 'Proportioning valve', subtitle: 'Sets the brake bias', x: 0, y: 0, off: !mcOn || vMode === 'off' || !valveUsed,
+    mode: {
+      value: vMode, options: ['on', 'off', 'bypass'], to: 'valve',
+      hints: {
+        on: 'Lowers the pressure of the circuit that would get too much, to the bias set (it can’t raise one)',
+        off: 'Passes no pressure: the corners wired from it don’t brake (their wires stay, faint)',
+        bypass: 'Passes the pressure straight through: those corners brake as if wired from the master cylinder',
+      },
+    },
+    rows: [
+      { id: 'in', label: 'Pressure in', in: 'brake' },
+      vMode === 'on' ? veh('bias', 'Brake bias, front', 'brakeBias') : { id: 'bias', label: 'Brake bias', text: vMode === 'bypass' ? 'Bypassed: the hydraulics’ own' : 'Off: no pressure' },
       { id: 'brake', label: 'To the corners', out: 'brake', wire: true },
+    ],
+  };
+  const hbWired = handbrakeWired(d);
+  const hbOn = d.nodeModes?.handbrake !== 'off';
+  const handbrake: GraphNode = {
+    id: 'handbrake', tone: 'system', title: 'Handbrake', subtitle: 'Its own lever', x: 0, y: 0, off: !hbOn || !hbWired.length,
+    mode: { value: hbOn ? 'on' : 'off', options: ['on', 'off'], to: 'handbrake', hints: { on: 'Locks the corners wired to it when pulled', off: 'No handbrake' } },
+    rows: [
+      { id: 'use', label: 'Pulled', text: 'by the Drift style, into each turn' },
+      { id: 'hand', label: 'To the corners', out: 'hand', wire: true },
     ],
   };
 
@@ -472,6 +525,8 @@ function carGraph(d: DesignState): NodeGraph {
         // setting"): wired from the motor (a hub motor) or a differential; from the brakes.
         { id: 'drive', label: 'Drive', in: 'drive', wire: true, text: driveWords(d, dl, id) },
         { id: 'brake', label: 'Brake', in: 'brake', wire: true, text: brakeWords(d, id) },
+        // W5: the handbrake, on its own socket.
+        { id: 'hand', label: 'Handbrake', in: 'hand', wire: true, text: hbWired.includes(id) ? (hbOn ? 'held when pulled' : 'off') : 'none' },
         { id: 'grip', label: 'Tire grip', in: 'grip' },
         { id: 'link', label: 'Link to another corner', in: 'link', out: 'link' },
         { id: 'shared', label: 'Design shared with', text: others.length ? others.join(', ') : 'none (its own)' },
@@ -487,8 +542,8 @@ function carGraph(d: DesignState): NodeGraph {
 
   // Left to right as the car is built: the body and what acts on it, the systems, what each axle shares (the diffs
   // the powertrain feeds, the bars, the tires' grip), the corners, the road under them.
-  stack([[body, aero, tow], [steering, psteer, powertrain, brakes], [...diffs, ...axles, ...grips], cornerNodes, [road]]);
-  const nodes = [body, aero, tow, steering, psteer, powertrain, brakes, ...diffs, ...axles, ...grips, ...cornerNodes, road];
+  stack([[body, aero, tow], [steering, psteer, powertrain, mc], [valve, handbrake, ...diffs], [...axles, ...grips], cornerNodes, [road]]);
+  const nodes = [body, aero, tow, steering, psteer, powertrain, mc, valve, handbrake, ...diffs, ...axles, ...grips, ...cornerNodes, road];
 
   // Two kinds of wire. Between the car's own systems (aero and the trailer on the body, the steering into the power
   // steering, the powertrain to each differential, each axle's bar to its corners) the wire is always drawn, faint
@@ -498,6 +553,8 @@ function carGraph(d: DesignState): NodeGraph {
   edges.push(edge('aero', 'air', 'body', 'aero', 'air', !d.aero.on));
   edges.push(edge('tow', 'hitch', 'body', 'hitch', 'hitch', !d.tow.on));
   edges.push(edge('steering', 'steer', 'psteer', 'in', 'steer', !psUsed));
+  // W5: the master cylinder always feeds the valve.
+  edges.push(edge('mc', 'brake', 'valve', 'in', 'brake', !mcOn || !valveUsed));
   for (const id of CORNER_IDS) {
     const cid = cornerNode(id);
     const s = d.settings[id];
@@ -505,9 +562,12 @@ function carGraph(d: DesignState): NodeGraph {
     edges.push(edge('body', 'chassis', cid, 'body', 'body'));
     const via = steerVia(d, id);
     if (via) edges.push({ ...edge(via === 'assist' ? 'psteer' : 'steering', 'steer', cid, 'steer', 'steer', via === 'assist' && psMode === 'off'), cut: { op: 'steer', corner: id, via: null } });
-    // (W4: with the Brakes Off, the corners wired to them keep their wire, faint.)
-    const brakeOff = bMode === 'off' && !!d.nodeModes?.brakesWired?.[id];
-    if (s.brake !== 'none' || brakeOff) edges.push({ ...edge('brakes', 'brake', cid, 'brake', 'brake', brakeOff), cut: { op: 'brake', corner: id, on: false } });
+    // (W4–W5: from the master cylinder or the valve; where the pressure doesn't reach — either Off — the wire stays, faint.)
+    if (brakeWired(d, id)) {
+      const src = brakeSource(d, id);
+      edges.push({ ...edge(src, 'brake', cid, 'brake', 'brake', !pressureReaches(d, src)), cut: { op: 'brake', corner: id, from: null } });
+    }
+    if (hbWired.includes(id)) edges.push({ ...edge('handbrake', 'hand', cid, 'hand', 'hand', !hbOn), cut: { op: 'hand', corner: id, on: false } });
     edges.push(edge(`axle-${axle}`, 'bar', cid, 'bar', 'bar', !axleOn(d, axle)));
     edges.push(edge(`grip-${axle}`, 'grip', cid, 'grip', 'grip'));
     edges.push(edge(cid, 'contact', 'road', 'contact', 'contact'));
@@ -569,6 +629,8 @@ function groupGraph(d: DesignState, level: CornerId): NodeGraph {
     { id: 'bar', label: 'Axle bar / heave', kind: 'bar', part: barPart, wire: true, off: !barAxles.length },
     { id: 'drive', label: 'Drive', kind: 'drive', part: 'upright', wire: powered },
     { id: 'brake', label: 'Brake', kind: 'brake', part: brakePart, wire: brakes.length > 0 },
+    // (W5: the handbrake works the corner's brake at the wheel or inboard, as its brake is.)
+    { id: 'hand', label: 'Handbrake', kind: 'hand', part: brakePart, wire: group.corners.some((id) => handbrakeCorners(d).includes(id)) },
     { id: 'grip', label: 'Tire grip', kind: 'grip', part: 'wheel', wire: true },
   ];
   /** The inputs whose part this design has (a corner that doesn't steer has no rack). */

@@ -7,6 +7,7 @@
  * holds: a balance bar is re-set to it, a tandem master cylinder picks the front / rear pair nearest to it.
  */
 import { brakesOf, type BrakesModel } from './optimizer';
+import { hydraulicSplit } from './brakeLines';
 import type { AppState, BrakeSettings, Field } from './store';
 import {
   brakeLadder, pickStep, pedalTravel, wheelTorque, area, brakeCapacity,
@@ -91,8 +92,8 @@ export function sizeBrakes(s: AppState, use: { front: number; rear: number }): B
     }
     picks[axle] = { step: pick.step, ladder, need };
   }
-  // Hold the bias when it comes from the hydraulics.
-  const target = b.useBias ? m.capacity.bias : NaN;
+  // Hold the bias when it comes from the hydraulics (W5: no axle through the proportioning valve).
+  const target = hydraulicSplit(s) ? m.capacity.bias : NaN;
   const apply = (axle: Axle, st: BrakeStep) => { sys[axle] = { ...sys[axle], ...st.patch }; };
   if (Number.isFinite(target) && !b.dualMc && picks.front && picks.rear) {
     // Tandem master cylinder: the pair nearest the bias among the first few steps that are enough.

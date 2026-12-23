@@ -9,6 +9,7 @@ import { brakeCapacity, type BrakeSystem, type BrakeCapacity, type BrakeAxle, ty
 import type { BrakeThermal } from '../core/vehicle/brakeThermal';
 import type { TrailerSpec } from '../core/vehicle/towing';
 import { centerDiffOf } from './driveline';
+import { axleCircuit, brakeBias, handbrakeFor } from './brakeLines';
 import {
   GOAL_META, reportCorner, variableValue, getPoint,
   type CornerProblem, type CornerReport, type HardpointId, type ProgressInfo, type Variable, type Hold,
@@ -263,6 +264,20 @@ export function brakesOf(s: Pick<AppState, 'brakes'> & Partial<Pick<AppState, 's
   const tireRadius = { front: r('FL'), rear: r('RL') };
   return { system, capacity: brakeCapacity(system, tireRadius), ...(thermal ? { thermal } : {}), ...(detail ? { detail } : {}), room: { front: room('FL'), rear: room('RL') }, tireRadius };
 }
+
+/**
+ * Round 24, W5: the brake bias the tests use (front share, 0–1), as the brakes are wired: the proportioning valve's
+ * bias, the hydraulics' own split (the master cylinders and calipers; worked out even with the hydraulics not
+ * modelled) for an axle wired straight from the master cylinder, or between them (`brakeLines.ts` § brakeBias).
+ */
+export function brakeBiasOf(s: Parameters<typeof brakesOf>[0] & Pick<AppState, 'vehicle' | 'settings' | 'nodeModes' | 'brakeLines'>, brakes?: BrakesModel | null): number {
+  const set = s.vehicle.brakeBias.value / 100;
+  if (hydraulicSplitOff(s)) return set;
+  const nat = (brakes ?? brakesOf({ ...s, brakes: { ...s.brakes, on: true } }))?.capacity.bias ?? NaN;
+  return brakeBias(s, set, nat);
+}
+/** Both axles through the valve (or one braked through it): the bias set, nothing else needed. */
+const hydraulicSplitOff = (s: Parameters<typeof brakeBias>[0]) => axleCircuit(s, true) !== 'mc' && axleCircuit(s, false) !== 'mc';
 
 /** The trailer from the towing inputs, or undefined when not towing. */
 export function trailerOf(s: Pick<AppState, 'tow'>): TrailerSpec | undefined {
@@ -576,7 +591,6 @@ export function buildVehicleProblem(s: AppState, over: { caseSource?: string; pl
   const brakes = brakesOf(s);
   const brk = brakes ? {
     limit: { front: brakes.capacity.axleForce.front, rear: brakes.capacity.axleForce.rear, maxPedal: brakes.system.maxPedalForce },
-    useBias: s.brakes.useBias && Number.isFinite(brakes.capacity.bias) ? brakes.capacity.bias : undefined,
   } : null;
   const o = { ...s.vehicleOptimizer, ...(over.caseSource ? { caseSource: over.caseSource } : {}) };
   const all = mergedCorners(s);
@@ -670,8 +684,10 @@ export function buildVehicleProblem(s: AppState, over: { caseSource?: string; pl
     ...(s.tireCompound && (s.tireCompound.front !== 'none' || s.tireCompound.rear !== 'none') ? { tireCompound: { ...s.tireCompound } } : {}),
     // Round 23, step 3: the parts' own strengths (absent while every part is on the estimate at 1.5×: the runs' keys unchanged).
     ...(s.strength && strengthToJson(s.strength) ? { strength: s.strength } : {}),
-    brakeBias: brk?.useBias ?? v.brakeBias.value / 100, driveSplit: v.driveSplit.value / 100, autoPreload: s.autoPreload,
+    brakeBias: brakeBiasOf(s, brakes), driveSplit: v.driveSplit.value / 100, autoPreload: s.autoPreload,
     ...(brk ? { brakeLimit: brk.limit } : {}),
+    // (Round 24, W5: the handbrake as wired.)
+    ...(handbrakeFor(s) ? { handbrake: handbrakeFor(s) } : {}),
     ...(s.brakes.tc ? { brakeTC: true } : {}),
     ...(brakes?.thermal ? { brakeThermal: brakes.thermal } : {}),
     ...(brakes?.detail ? { brakeDetail: { system: brakes.system, detail: brakes.detail } } : {}),

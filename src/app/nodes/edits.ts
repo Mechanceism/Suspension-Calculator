@@ -50,6 +50,7 @@ export function applyEdit(to: EditTo, text: string, corner?: CornerId) {
     case 'aero': return s.setAeroField(to.key, text);
     case 'powertrain': return s.setPowertrainField(to.key, text);
     case 'tow': return s.setTowField(to.key, text);
+    case 'brake': return s.setBrakeField(to.key, text);
     case 'point': return s.setPoint(to.key, to.axis, text);
     case 'factor': {
       const v = Number(text.replace(/[×x]\s*$/, ''));
@@ -76,6 +77,9 @@ export function applyChoice(to: ChoiceTo, value: string | boolean, corner?: Corn
     case 'steered': return s.setCornerSetting(to.corner, 'steered', !!value);
     case 'powered': return s.setCornerSetting(to.corner, 'powered', !!value);
     case 'diffType': return editDiff(to.id, (d) => ({ ...d, type: value as DiffType }));
+    // W5: the master cylinder's hydraulics modelled or not, one or two master cylinders.
+    case 'hydraulics': return s.setBrakes({ on: value === 'on' });
+    case 'mcKind': return s.setBrakes({ dualMc: value === 'dual' });
   }
 }
 
@@ -94,7 +98,8 @@ function editDiff(id: string, f: (d: DiffSpec) => DiffSpec) {
 export function applyWire(op: WireOp) {
   const s = useApp.getState();
   if (op.op === 'steer') return s.wireSteer(op.corner, op.via);
-  if (op.op === 'brake') return s.wireBrake(op.corner, op.on);
+  if (op.op === 'brake') return s.wireBrake(op.corner, op.from);
+  if (op.op === 'hand') return s.wireHandbrake(op.corner, op.on);
   const dl = drivelineOf(s);
   if (op.op === 'driveCut') return s.setDriveline(cutDrive(dl, op.to));
   const next = wireDrive(dl, op.from, op.to);
@@ -109,8 +114,10 @@ export function applyMode(to: ModeTo, mode: NodeMode) {
   switch (to) {
     case 'aero': return s.setAero({ on: mode === 'on' });
     case 'tow': return s.setTow({ on: mode === 'on' });
-    // (W4: On, the hydraulics modelled; Bypass, always enough pressure; Off, no brakes.)
-    case 'brakes': return s.setBrakesMode(mode);
+    // (W5: the master cylinder On or Off; the valve On, Off or Bypass; the handbrake On or Off.)
+    case 'brakes': return s.setBrakesMode(mode === 'off' ? 'off' : 'on');
+    case 'valve': return s.setValveMode(mode);
+    case 'handbrake': return s.setHandbrakeMode(mode === 'off' ? 'off' : 'on');
     case 'powerSteering': return s.setPowerSteeringMode(mode);
   }
 }

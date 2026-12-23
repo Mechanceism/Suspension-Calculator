@@ -5,10 +5,11 @@
  * picks the point, as clicking them in the 3D view does; what's picked there is lit here. Nodes can be dragged:
  * where they were left is saved with the project. Y2: the values are edited on the nodes (nodes/edits.ts).
  */
-import { memo, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent as RPointerEvent } from 'react';
 import {
   ReactFlow, ReactFlowProvider, Background, BackgroundVariant, Controls, Handle, Panel, Position, useNodesState, useReactFlow,
-  type Edge, type OnEdgesChange, type Node, type NodeProps, type Connection, type FinalConnectionState, type HandleType,
+  BaseEdge, EdgeLabelRenderer, getBezierPath,
+  type Edge, type EdgeProps, type OnEdgesChange, type Node, type NodeProps, type Connection, type FinalConnectionState, type HandleType,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { create } from 'zustand';
@@ -18,7 +19,7 @@ import { pointLabel } from '../components';
 import { sensitivities, OUTPUT_META, type OutputKey, type Sensitivity } from './outputs';
 import {
   nodeGraph, placed, layoutKey, designGroups, designTypeName, nodeWidth, nodeHeight, wireFor, ADDABLE, ONE_ONLY,
-  type GraphNode, type GraphEdge, type NodeRow, type NodeLevel, type SocketKind, type NodeTone, type NodeModeSwitch,
+  type GraphNode, type GraphEdge, type NodeRow, type NodeLevel, type SocketKind, type NodeTone, type NodeModeSwitch, type WireOp,
 } from './graph';
 import { activate, applyEdit, applyChoice, applyWire, applyMode, addDiff, removeDiffNode } from './edits';
 import { useNodeView, setNodeLevel } from './nodeViewStore';
@@ -30,7 +31,7 @@ import { useStrengthMenu } from '../strengthTable';
 /** Each socket kind's colour (what the wire carries). */
 export const SOCKET_COLORS: Record<SocketKind, string> = {
   pivot: '#9aa3b2', ball: '#e9c46a', mount: '#ff7eb6', hub: '#8ecae6', body: '#e76f51', steer: '#f5d547', drive: '#06d6a0',
-  brake: '#ef476f', bar: '#c77dff', grip: '#ffb347', contact: '#90be6d', link: '#c77dff', air: '#adb5bd', hitch: '#bc8a5f',
+  brake: '#ef476f', hand: '#f4a261', bar: '#c77dff', grip: '#ffb347', contact: '#90be6d', link: '#c77dff', air: '#adb5bd', hitch: '#bc8a5f',
 };
 const TONE_COLORS: Record<NodeTone, string> = {
   ...COLORS, rack: COLORS.steering,
@@ -198,6 +199,67 @@ const PartNode = memo(function PartNode({ data }: NodeProps<FlowNode>) {
 });
 const NODE_TYPES = { part: PartNode };
 
+/** W5: the wire the pointer is over (its ✕ shown), kept a moment after it leaves so the ✕ can be reached. */
+const useWireHover = create<{ id: string | null }>(() => ({ id: null }));
+let hoverTimer = 0;
+const hoverWire = (id: string | null) => {
+  window.clearTimeout(hoverTimer);
+  if (id) useWireHover.setState({ id });
+  else hoverTimer = window.setTimeout(() => useWireHover.setState({ id: null }), 250);
+};
+
+/**
+ * W5 (the user: "I need a way to remove wires to a node"): a wire the user drew, with a ✕ at its middle while the
+ * pointer is over it or it's picked — click it to take the wire away.
+ */
+function WireEdgeView({ id, sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, style, selected, data, interactionWidth }: EdgeProps<WireEdge>) {
+  const [path, lx, ly] = getBezierPath({ sourceX, sourceY, sourcePosition, targetX, targetY, targetPosition });
+  const hovered = useWireHover((s) => s.id === id);
+  const cut = data?.edge.cut;
+  return (
+    <>
+      <BaseEdge id={id} path={path} style={style} interactionWidth={interactionWidth} />
+      {cut && (selected || hovered) && (
+        <EdgeLabelRenderer>
+          <button className="wire-cut nodrag nopan" style={{ transform: `translate(-50%, -50%) translate(${lx}px, ${ly}px)` }}
+            title="Take this wire away (or right-click it; Ctrl+right-drag across wires cuts them)" aria-label="Take this wire away"
+            onMouseEnter={() => hoverWire(id)} onMouseLeave={() => hoverWire(null)}
+            onClick={(e) => { e.stopPropagation(); hoverWire(null); applyWire(cut); }}>✕</button>
+        </EdgeLabelRenderer>
+      )}
+    </>
+  );
+}
+const EDGE_TYPES = { wire: WireEdgeView };
+
+/** Two segments cross (page coordinates). */
+function crosses(a: [number, number], b: [number, number], c: [number, number], d: [number, number]): boolean {
+  const o = (p: [number, number], q: [number, number], r: [number, number]) => (q[0] - p[0]) * (r[1] - p[1]) - (q[1] - p[1]) * (r[0] - p[0]);
+  const d1 = o(c, d, a), d2 = o(c, d, b), d3 = o(a, b, c), d4 = o(a, b, d);
+  return ((d1 > 0) !== (d2 > 0)) && ((d3 > 0) !== (d4 > 0));
+}
+/** W5, as Blender's knife: the drawn wires (their ids) a stroke across the view (page px) crosses. */
+function wiresCrossed(root: HTMLElement, stroke: [number, number][]): string[] {
+  const out: string[] = [];
+  root.querySelectorAll<SVGGElement>('.react-flow__edge').forEach((g) => {
+    const id = g.getAttribute('data-id');
+    const p = g.querySelector<SVGPathElement>('path.react-flow__edge-path');
+    const m = p?.getScreenCTM();
+    if (!id || !p || !m) return;
+    const L = p.getTotalLength();
+    const n = Math.max(8, Math.ceil(L / 10));
+    const pts: [number, number][] = [];
+    for (let k = 0; k <= n; k++) {
+      const q = p.getPointAtLength((L * k) / n);
+      pts.push([m.a * q.x + m.c * q.y + m.e, m.b * q.x + m.d * q.y + m.f]);
+    }
+    for (let i = 1; i < stroke.length; i++) for (let j = 1; j < pts.length; j++) {
+      if (crosses(stroke[i - 1]!, stroke[i]!, pts[j - 1]!, pts[j]!)) { out.push(id); return; }
+    }
+  });
+  return out;
+}
+
 const AXIS = ['X', 'Y', 'Z'] as const;
 /** A signed number to two significant figures (a sensitivity). */
 const sig = (v: number) => (v > 0 ? '+' : v < 0 ? '−' : '') + Number(Math.abs(v).toPrecision(2)).toString();
@@ -313,6 +375,8 @@ function NodeCanvas({ level, setNodeLevel }: { level: NodeLevel; setNodeLevel: (
     // and deleted; the others are fixed.
     data: { edge: e }, focusable: !!e.cut, selectable: !!e.cut, deletable: !!e.cut, reconnectable: e.cut ? 'target' as const : false,
     interactionWidth: e.cut ? 14 : 0, className: e.cut ? 'wire-edge' : undefined,
+    // (W5: with a ✕ to take it away.)
+    ...(e.cut ? { type: 'wire' } : {}),
   })), [graph, pickedWire]);
   edgesRef.current = edges;
 
@@ -357,6 +421,39 @@ function NodeCanvas({ level, setNodeLevel }: { level: NodeLevel; setNodeLevel: (
     const ids = new Set(goneNodes.map((n) => n.id));
     for (const e of gone) if (e.data?.edge.cut && !ids.has(e.source) && !ids.has(e.target)) applyWire(e.data.edge.cut);
     for (const id of ids) removeDiffNode(id);
+  }, []);
+
+  // W5 (the user: "I need a way to remove wires to a node"): besides dragging a wire off its input and Delete, its ✕,
+  // its right-click menu, and Blender's knife — Ctrl+right-drag across wires cuts every wire the stroke crosses.
+  const [wireMenu, setWireMenu] = useState<{ x: number; y: number; cut: WireOp } | null>(null);
+  const [knife, setKnife] = useState<[number, number][] | null>(null);
+  const knifeRef = useRef<[number, number][] | null>(null);
+  const knifeEnded = useRef(0);
+  const onKnifeDown = useCallback((e: RPointerEvent<HTMLDivElement>) => {
+    if (e.button !== 2 || !e.ctrlKey) return;
+    e.preventDefault(); e.stopPropagation();
+    knifeRef.current = [[e.clientX, e.clientY]];
+    setKnife(knifeRef.current);
+    e.currentTarget.setPointerCapture(e.pointerId);
+  }, []);
+  const onKnifeMove = useCallback((e: RPointerEvent<HTMLDivElement>) => {
+    const k = knifeRef.current;
+    if (!k) return;
+    const last = k[k.length - 1]!;
+    if (Math.hypot(e.clientX - last[0], e.clientY - last[1]) < 4) return;
+    knifeRef.current = [...k, [e.clientX, e.clientY]];
+    setKnife(knifeRef.current);
+  }, []);
+  const onKnifeUp = useCallback(() => {
+    const k = knifeRef.current;
+    if (!k) return;
+    knifeRef.current = null;
+    setKnife(null);
+    knifeEnded.current = Date.now();
+    if (!box.current || k.length < 2) return;
+    const ids = wiresCrossed(box.current, k);
+    const cuts = ids.map((id) => graphRef.current.edges.find((x) => x.id === id)?.cut).filter((c): c is WireOp => !!c);
+    for (const c of cuts) applyWire(c);
   }, []);
 
   // W4: the Add menu (the + Add button, Shift+A, or a right-click on the background), where it opens (page px).
@@ -440,12 +537,12 @@ function NodeCanvas({ level, setNodeLevel }: { level: NodeLevel; setNodeLevel: (
       openAdd(at.x, at.y);
       return;
     }
-    if (e.key === 'Escape' && addAt) { setAddAt(null); return; }
+    if (e.key === 'Escape' && (addAt || wireMenu)) { setAddAt(null); setWireMenu(null); return; }
     if (e.key !== 'Tab') return;
     e.preventDefault();
     if (shownLevel === 'car') setNodeLevel(rootOf(useApp.getState().activeCorner, useApp.getState().links));
     else setNodeLevel('car');
-  }, [shownLevel, setNodeLevel, rf, openAdd, addAt]);
+  }, [shownLevel, setNodeLevel, rf, openAdd, addAt, wireMenu]);
 
   const group = shownLevel === 'car' ? null : groups.find((g) => g.root === shownLevel);
   const dragged = Object.keys(design.nodeLayout ?? {}).some((k) => k.startsWith(`${shownLevel}/`));
@@ -462,12 +559,16 @@ function NodeCanvas({ level, setNodeLevel }: { level: NodeLevel; setNodeLevel: (
   return (
     <div className="node-view" ref={box} tabIndex={0} onKeyDown={onKeyDown}
       style={{ ['--off-node' as string]: display.offNodes, ['--off-wire' as string]: display.offWires }}
-      onMouseMove={(e) => { pointer.current = { x: e.clientX, y: e.clientY }; }}>
+      onMouseMove={(e) => { pointer.current = { x: e.clientX, y: e.clientY }; }}
+      onPointerDownCapture={onKnifeDown} onPointerMove={onKnifeMove} onPointerUp={onKnifeUp}
+      onContextMenuCapture={(e) => { if (knifeRef.current || Date.now() - knifeEnded.current < 400) { e.preventDefault(); e.stopPropagation(); } }}>
       <ReactFlow<FlowNode, WireEdge>
-        nodes={nodes} edges={edges} nodeTypes={NODE_TYPES} onNodesChange={onNodesChange} onEdgesChange={onEdgesChange}
+        nodes={nodes} edges={edges} nodeTypes={NODE_TYPES} edgeTypes={EDGE_TYPES} onNodesChange={onNodesChange} onEdgesChange={onEdgesChange}
         onNodeClick={onNodeClick} onNodeDoubleClick={onNodeDoubleClick} onNodeDragStop={onNodeDragStop}
-        onPaneClick={() => { setAddAt(null); setShowDisplay(false); useApp.getState().select(null); }}
-        onPaneContextMenu={(e) => { e.preventDefault(); if (shownLevel === 'car') openAdd(e.clientX, e.clientY); }}
+        onPaneClick={() => { setAddAt(null); setWireMenu(null); setShowDisplay(false); useApp.getState().select(null); }}
+        onPaneContextMenu={(e) => { e.preventDefault(); setWireMenu(null); if (shownLevel === 'car') openAdd(e.clientX, e.clientY); }}
+        onEdgeContextMenu={(e, ed) => { e.preventDefault(); setAddAt(null); if (ed.data?.edge.cut) setWireMenu({ x: e.clientX, y: e.clientY, cut: ed.data.edge.cut }); }}
+        onEdgeMouseEnter={(_, ed) => { if (ed.data?.edge.cut) hoverWire(ed.id); }} onEdgeMouseLeave={() => hoverWire(null)}
         isValidConnection={isValidConnection} onConnect={onConnect} onConnectEnd={onConnectEnd}
         onReconnect={onReconnect} onReconnectEnd={onReconnectEnd} onDelete={onDelete}
         connectionLineStyle={{ stroke: '#e4e7ec', strokeWidth: 2, strokeDasharray: '6 4' }}
@@ -510,9 +611,19 @@ function NodeCanvas({ level, setNodeLevel }: { level: NodeLevel; setNodeLevel: (
         )}
         <Panel position="bottom-center" className="node-hint muted">
           {group ? 'Click a part or a point to pick it · drag to move · Tab or Car to go back'
-            : 'Double-click a corner (or Tab) to open its design · drag from a ringed socket to wire it · drag a wire off its end (or pick it, Delete) to take it away · Shift+A to add'}
+            : 'Double-click a corner (or Tab) to open its design · drag from a ringed socket to wire it · a wire’s ✕, a right-click on it, dragging it off its end or Ctrl+right-drag across wires takes them away · Shift+A to add'}
         </Panel>
       </ReactFlow>
+      {knife && knife.length > 1 && (
+        <svg className="node-knife" aria-hidden>
+          <polyline points={knife.map(([x, y]) => `${x - (boxRect?.left ?? 0)},${y - (boxRect?.top ?? 0)}`).join(' ')} />
+        </svg>
+      )}
+      {wireMenu && (
+        <div className="node-add-menu" role="menu" style={{ left: wireMenu.x - (boxRect?.left ?? 0), top: wireMenu.y - (boxRect?.top ?? 0) }}>
+          <button role="menuitem" onClick={() => { applyWire(wireMenu.cut); setWireMenu(null); }}>✕ Take the wire away</button>
+        </div>
+      )}
       {addAt && (
         <div className="node-add-menu" role="menu" style={{ left: addAt.x - (boxRect?.left ?? 0), top: addAt.y - (boxRect?.top ?? 0) }}>
           <div className="node-add-head">Add</div>

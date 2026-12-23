@@ -73,9 +73,10 @@ import { LOWER_LIMIT_GOALS, GOAL_KINDS, type GoalKind } from '../core/optimize/c
 import { VEHICLE_GOAL_KINDS } from '../core/optimize/vehicle';
 import { LIST_KINDS, newRow, listKindOfCorner, isScoped, type GoalRow, type ListKind } from './goalList';
 import { checkDriveline, matchesSettings, type Driveline } from './driveline';
+import type { BrakeLines } from './brakeLines';
 
 export const FILE_FORMAT = 'suspension-calculator-project';
-export const FORMAT_VERSION = 81;
+export const FORMAT_VERSION = 82;
 export const APP_VERSION: string = pkg.version;
 
 type FieldJson = { text: string; value: number };
@@ -166,7 +167,8 @@ export interface ProjectFile {
   /** Powertrain (format 45): none / electric / gas and its values. */
   powertrain?: { kind: 'none' | 'electric' | 'gas'; fields: Record<string, FieldJson> };
   brakes?: {
-    on: boolean; dualMc: boolean; useBias: boolean; fields: Record<string, FieldJson>; fade?: { on: boolean; fields: Record<string, FieldJson> };
+    /** `useBias` (before format 82): the bias from the hydraulics — now the brakes wired straight from the master cylinder (`brakeLines`). */
+    on: boolean; dualMc: boolean; useBias?: boolean; fields: Record<string, FieldJson>; fade?: { on: boolean; fields: Record<string, FieldJson> };
     /** Format 53: brake-based traction control. */
     tc?: boolean;
     /** Format 39: drums, wheel room, detailed hydraulics, the ladder's reserve and permissions. */
@@ -187,6 +189,8 @@ export interface ProjectFile {
   driveline?: Driveline;
   /** Format 81: the names given nodes, `level/node id` → name. */
   nodeNames?: Record<string, string>;
+  /** Format 82 (round 24, W5): the brakes as wired — the corners straight from the master cylinder, the handbrake's. */
+  brakeLines?: BrakeLines;
   /** Setup wizard status per step (format 14). */
   setupStatus?: Record<string, 'entered' | 'estimated'>;
   /** What the car is for (format 47). */
@@ -314,7 +318,7 @@ export function serializeProject(d: DesignState, name: string, include: { tests:
     rideHeight: { on: d.rideHeight.on, front: { ...d.rideHeight.front }, rear: { ...d.rideHeight.rear }, offset: { ...d.rideHeight.offset }, ...(Object.keys(d.rideHeight.corners ?? {}).length ? { corners: Object.fromEntries(Object.entries(d.rideHeight.corners!).map(([k, f]) => [k, { ...f! }])) } : {}) },
     frameLinks: Object.fromEntries(Object.entries(d.frameLinks).filter(([, l]) => l).map(([k, l]) => [k, { kind: l!.kind, offset: { ...l!.offset } }])),
     keyDims: [...d.keyDims],
-    brakes: { on: d.brakes.on, ...(d.brakes.tc ? { tc: true } : {}), dualMc: d.brakes.dualMc, useBias: d.brakes.useBias, fields: mapFields(BRAKE_KEYS, d.brakes), fade: { on: d.brakes.fade, fields: mapFields(FADE_KEYS, d.brakes) },
+    brakes: { on: d.brakes.on, ...(d.brakes.tc ? { tc: true } : {}), dualMc: d.brakes.dualMc, fields: mapFields(BRAKE_KEYS, d.brakes), fade: { on: d.brakes.fade, fields: mapFields(FADE_KEYS, d.brakes) },
       more: { drumF: d.brakes.drumF, drumR: d.brakes.drumR, detail: d.brakes.detail, allowDiscF: d.brakes.allowDiscF, allowDiscR: d.brakes.allowDiscR, fields: mapFields(BRAKE_MORE_KEYS, d.brakes) } },
     tow: { on: d.tow.on, fields: mapFields(TOW_KEYS, d.tow) },
     shimmy: { check: d.shimmy.check, handsOn: d.shimmy.handsOn, fields: mapFields(SHIMMY_KEYS, d.shimmy) },
@@ -325,6 +329,7 @@ export function serializeProject(d: DesignState, name: string, include: { tests:
     // (W4: the wired drive while it's the one in use: one its settings no longer make isn't.)
     ...(d.driveline && matchesSettings(d.driveline, d.settings) ? { driveline: JSON.parse(JSON.stringify(d.driveline)) as Driveline } : {}),
     ...(d.nodeNames && Object.keys(d.nodeNames).length ? { nodeNames: { ...d.nodeNames } } : {}),
+    ...(d.brakeLines && Object.keys(d.brakeLines).length ? { brakeLines: JSON.parse(JSON.stringify(d.brakeLines)) as BrakeLines } : {}),
     ...(include.tests ? { tests: JSON.parse(JSON.stringify(d.tests)) as unknown[] } : {}),
     dimensions: d.dimensions.map((x) => ({
       root: x.root, a: cornerParam(x.root, POINT_NAMES[x.a]), b: cornerParam(x.root, POINT_NAMES[x.b]),
@@ -596,6 +601,13 @@ const MIGRATIONS: Record<number, (f: Json) => Json> = {
   // 79 → 80: the node view's node modes (round 24, W3: the power steering On / Off / Bypass). Older files: all On.
   79: (f) => ({ ...f, formatVersion: 80 }),
   80: (f) => ({ ...f, formatVersion: 81 }),
+  // 81 → 82: the brakes wired (round 24, W5: the master cylinder, the proportioning valve, the handbrake). The brake bias
+  // from the hydraulics (`useBias`, with them modelled) is now every corner wired straight from the master cylinder; the
+  // others go through the valve, at the bias set, as before.
+  81: (f) => ({
+    ...f, formatVersion: 82,
+    ...(isObj(f.brakes) && f.brakes.useBias === true && f.brakes.on === true ? { brakeLines: { direct: [...CORNER_IDS] } } : {}),
+  }),
   39: (f) => ({ ...f, formatVersion: 40, ...(isObj(f.vehicle) && isObj(f.vehicle.fields) ? { vehicle: { ...f.vehicle, fields: { ...f.vehicle.fields, rollingResistance: { text: '0', value: 0 } } } } : {}) }),
   // 34 → 35: aero side force, roll sensitivity and balance shift off.
   34: (f) => ({ ...f, formatVersion: 35, ...(isObj(f.aero) && isObj(f.aero.fields) ? { aero: { ...f.aero, fields: { ...f.aero.fields, CsA: { text: '0', value: 0 }, sideCp: { text: '900', value: 900 }, rollSensF: { text: '0', value: 0 }, rollSensR: { text: '0', value: 0 }, yawBalance: { text: '0', value: 0 } } } } : {}) }),
@@ -1160,16 +1172,30 @@ function readNodeLayout(raw: unknown): Record<string, [number, number]> | undefi
   return Object.keys(out).length ? out : undefined;
 }
 
-/** Format 80 (round 24, W3): the nodes not On (anything else: On). Format 81: the Brakes Off and the brakes they had. */
+/**
+ * Format 80 (round 24, W3): the nodes not On (anything else: On). Format 81: the Brakes Off and the brakes they had.
+ * Format 82: the proportioning valve Off or Bypassed, the handbrake Off, and the brakes of the corners the pressure
+ * doesn't reach.
+ */
 function readNodeModes(raw: unknown): NodeModes | undefined {
   if (!isObj(raw)) return undefined;
   const ps = raw.powerSteering;
   const out: NodeModes = ps === 'off' || ps === 'bypass' ? { powerSteering: ps } : {};
-  if (raw.brakes === 'off') {
-    const wired: Partial<Record<CornerId, BrakeMount>> = {};
-    if (isObj(raw.brakesWired)) for (const id of CORNER_IDS) { const b = raw.brakesWired[id]; if (b === 'outboard' || b === 'inboard' || b === 'driveline') wired[id] = b; }
-    Object.assign(out, { brakes: 'off', brakesWired: wired });
-  }
+  if (raw.brakes === 'off') out.brakes = 'off';
+  if (raw.valve === 'off' || raw.valve === 'bypass') out.valve = raw.valve;
+  if (raw.handbrake === 'off') out.handbrake = 'off';
+  const wired: Partial<Record<CornerId, BrakeMount>> = {};
+  if (isObj(raw.brakesWired)) for (const id of CORNER_IDS) { const b = raw.brakesWired[id]; if (b === 'outboard' || b === 'inboard' || b === 'driveline') wired[id] = b; }
+  if (Object.keys(wired).length) out.brakesWired = wired;
+  return Object.keys(out).length ? out : undefined;
+}
+
+/** Format 82 (round 24, W5): the brakes as wired (corner lists; anything else dropped). */
+function readBrakeLines(raw: unknown): BrakeLines | undefined {
+  if (!isObj(raw)) return undefined;
+  const list = (x: unknown): CornerId[] | undefined => (Array.isArray(x) ? CORNER_IDS.filter((id) => x.includes(id)) : undefined);
+  const direct = list(raw.direct), handbrake = list(raw.handbrake);
+  const out: BrakeLines = { ...(direct?.length ? { direct } : {}), ...(handbrake ? { handbrake } : {}) };
   return Object.keys(out).length ? out : undefined;
 }
 
@@ -1383,7 +1409,7 @@ export function importProject(data: unknown): ImportResult {
       const mo = isObj(b.more) ? b.more : {};
       const more = readRecord(mo.fields, BRAKE_MORE_KEYS, (k) => BRAKE_MORE_META[k].quantity, defaultBrakes(), 'brakes.more', isObj(b.more) ? warnings : []);
       return {
-        ...fields, ...fade, ...more, on: b.on === true, tc: b.tc === true, fade: fd.on === true, dualMc: b.dualMc === true, useBias: b.useBias === true,
+        ...fields, ...fade, ...more, on: b.on === true, tc: b.tc === true, fade: fd.on === true, dualMc: b.dualMc === true,
         drumF: mo.drumF === true, drumR: mo.drumR === true, detail: mo.detail === true, allowDiscF: mo.allowDiscF === true, allowDiscR: mo.allowDiscR === true,
       };
     })(),
@@ -1400,6 +1426,7 @@ export function importProject(data: unknown): ImportResult {
     ...((() => { const m = readNodeModes(f.nodeModes); return m ? { nodeModes: m } : {}; })()),
     ...((() => { const dl = readDriveline(f.driveline); return dl ? { driveline: dl } : {}; })()),
     ...((() => { const n = readNodeNames(f.nodeNames); return n ? { nodeNames: n } : {}; })()),
+    ...((() => { const l = readBrakeLines(f.brakeLines); return l ? { brakeLines: l } : {}; })()),
     shimmy: (() => {
       const m = isObj(f.shimmy) ? f.shimmy : {};
       return { ...readRecord(m.fields, SHIMMY_KEYS, (k) => SHIMMY_META[k].quantity, defaultShimmy(), 'shimmy', isObj(f.shimmy) ? warnings : []), check: m.check !== false, handsOn: m.handsOn !== false };

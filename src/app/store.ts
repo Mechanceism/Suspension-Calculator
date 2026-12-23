@@ -31,6 +31,7 @@ import type { DimMeasure } from '../core/suspension/dimensions';
 import type { TestDesign } from './tests';
 import type { TireCompound } from '../core/tire/thermal';
 import { driveSettings, matchesSettings, reconcileDrive, type Driveline } from './driveline';
+import { mcMode, settleBrakes, wireBrakeLines, wireHandbrake, brakeSource, type BrakeLines, type BrakeSource } from './brakeLines';
 
 export interface Field {
   text: string;
@@ -689,12 +690,23 @@ export interface AppState extends DesignState {
    * hub or chassis and each axle's differential worked out from it. One edit (one Undo step).
    */
   setDriveline(dl: Driveline): void;
-  /** W4: the Brakes node On (the hydraulics modelled), Bypass (always enough pressure) or Off (no brakes: the corners wired keep their wires). */
-  setBrakesMode(mode: NodeMode): void;
+  /** W4–W5: the master cylinder On or Off (no brakes: the corners wired keep their wires). */
+  setBrakesMode(mode: 'on' | 'off'): void;
+  /** W5: the proportioning valve On (to the bias set), Bypass (the pressure straight through) or Off (its corners don't brake). */
+  setValveMode(mode: NodeMode): void;
+  /** W5: the handbrake On or Off. */
+  setHandbrakeMode(mode: 'on' | 'off'): void;
   /** W4: a node's own name (`level/node id`; empty: its usual name back). */
   renameNode(key: string, name: string): void;
-  /** W3–W4: a brake wire to a corner (outboard) or taken away; with the Brakes Off, remembered for when they're on. */
-  wireBrake(id: CornerId, on: boolean): void;
+  /**
+   * W3–W5: a brake wire to a corner from the master cylinder or the valve (its brake kept, else outboard), or taken
+   * away. The other corner of the axle moves with it (one circuit); where the pressure doesn't reach, remembered.
+   */
+  wireBrake(id: CornerId, from: BrakeSource | null): void;
+  /** W5: the handbrake wired to a corner, or taken off it. */
+  wireHandbrake(id: CornerId, on: boolean): void;
+  /** W5: every braked corner wired from the master cylinder (the hydraulics' own split) or through the valve (the bias set). */
+  setBrakeSplit(fromHydraulics: boolean): void;
   /** Round 17, R11c: the links between corners on different axles (empty: none). */
   setCornerLinks(links: CornerLinkDesign[]): void;
   setShared(axle: Axle, patch: Partial<Pick<SharedDesign, 'antiRollBar' | 'heaveSpring' | 'dropLinkOn'>>): void;
@@ -1102,14 +1114,12 @@ export interface BrakeSettings extends Record<BrakeKey, Field>, Record<FadeKey, 
   fade: boolean;
   /** Two master cylinders on a balance bar (else one tandem master cylinder). */
   dualMc: boolean;
-  /** Use the hydraulics' front / rear split as the brake bias. */
-  useBias: boolean;
 }
 export const defaultBrakes = (): BrakeSettings => ({
   ...(Object.fromEntries(BRAKE_KEYS.map((k) => [k, field(BRAKE_META[k].initial, BRAKE_META[k].quantity)])) as Record<BrakeKey, Field>),
   ...(Object.fromEntries(FADE_KEYS.map((k) => [k, field(FADE_META[k].initial, FADE_META[k].quantity)])) as Record<FadeKey, Field>),
   ...(Object.fromEntries(BRAKE_MORE_KEYS.map((k) => [k, field(BRAKE_MORE_META[k].initial, BRAKE_MORE_META[k].quantity)])) as Record<BrakeMoreKey, Field>),
-  on: false, tc: false, fade: false, dualMc: false, useBias: false, drumF: false, drumR: false, detail: false, allowDiscF: false, allowDiscR: false,
+  on: false, tc: false, fade: false, dualMc: false, drumF: false, drumR: false, detail: false, allowDiscF: false, allowDiscR: false,
 });
 
 /** Shimmy / death wobble inputs (round 3, R8; docs/MATH.md § Shimmy). */
@@ -1504,20 +1514,28 @@ export interface DesignState {
   driveline?: Driveline;
   /** W4: the names the user gave nodes, `level/node id` → name (absent: each its usual name). */
   nodeNames?: Record<string, string>;
+  /** W5: the brakes as wired — the corners straight from the master cylinder, the handbrake's (`brakeLines.ts`). */
+  brakeLines?: BrakeLines;
 }
 
 /** Round 24, W3: a node's mode — On (as set), Off (nothing comes out), Bypass (the input goes straight through). */
 export type NodeMode = 'on' | 'off' | 'bypass';
 export interface NodeModes {
   powerSteering?: Exclude<NodeMode, 'on'>;
-  /** W4: the Brakes Off: no corner brakes; `brakesWired` the brake each wired corner had (back when they're on). */
+  /**
+   * W4: the master cylinder Off (W5; the Brakes before): no corner brakes. W5: the proportioning valve Off (its corners
+   * don't brake) or Bypassed; the handbrake Off. `brakesWired`: the brake of each wired corner the pressure doesn't
+   * reach now (back when it does).
+   */
   brakes?: 'off';
+  valve?: 'off' | 'bypass';
+  handbrake?: 'off';
   brakesWired?: Partial<Record<CornerId, BrakeMount>>;
 }
 /** The power steering node's mode. */
 export const powerSteeringMode = (m: NodeModes | undefined): NodeMode => m?.powerSteering ?? 'on';
-/** W4: the Brakes node's mode (Bypass: the hydraulics not modelled). */
-export const brakesMode = (d: { nodeModes?: NodeModes; brakes: { on: boolean } }): NodeMode => (d.nodeModes?.brakes === 'off' ? 'off' : d.brakes.on ? 'on' : 'bypass');
+/** W4: the master cylinder's mode (W5: On or Off; the hydraulics modelled or not is its own setting). */
+export const brakesMode = (d: { nodeModes?: NodeModes }): 'on' | 'off' => mcMode(d as never);
 
 /** A held dimension of one corner design. travel null = permanent (part dimension). */
 export interface HeldDimension {
@@ -1627,6 +1645,7 @@ export const pickDesign = (s: DesignState): DesignState => ({
   nodeModes: s.nodeModes,
   driveline: s.driveline,
   nodeNames: s.nodeNames,
+  brakeLines: s.brakeLines,
 });
 
 /** The default layout (File → New). */
@@ -1811,6 +1830,19 @@ function fitSteeredAxle(id: CornerId) {
     useApp.setState({ corners: { ...s.corners, [root]: { ...s.corners[root], geom: next } } });
     s.notify(`${CORNER_NAMES[id]}: its solid axle is now a steered axle (knuckles on kingpins at the axle ends, a cross tie rod and a drag link) so it can steer.`, 'info');
   }
+}
+
+/** W5: the brake a corner is wired for (braking now, or remembered while the pressure doesn't reach it). */
+const brakeWiredOf = (s: Pick<AppState, 'settings' | 'nodeModes'>, id: CornerId) => (s.settings[id].brake !== 'none' ? s.settings[id].brake : s.nodeModes?.brakesWired?.[id]);
+/**
+ * W5: the brakes' modes and wiring set, and each corner's brake worked out from them (`settleBrakes`): one edit.
+ */
+function setBrakeState(nodeModes: NodeModes | undefined, lines: BrakeLines | undefined, settings = useApp.getState().settings) {
+  const { brakesWired: _w, ...modes } = nodeModes ?? {};
+  // (What's remembered stays remembered until it's settled again from the corners' brakes as wired.)
+  const settled = settleBrakes(settings, nodeModes, lines);
+  const next: NodeModes = { ...modes, ...(settled.brakesWired ? { brakesWired: settled.brakesWired } : {}) };
+  useApp.setState({ settings: settled.settings, nodeModes: Object.keys(next).length ? next : undefined, brakeLines: lines });
 }
 
 export const useApp = create<AppState>((set, get) => ({
@@ -2180,9 +2212,21 @@ export const useApp = create<AppState>((set, get) => ({
       s.notify(`${CORNER_NAMES[id]} is a twist beam, which doesn't steer (the hub is fixed to the trailing arm: no knuckle or tie rod). Choose a type that steers for it first.`, 'warn');
       return;
     }
-    // (W4: a brake set while the Brakes are Off turns them back on, the others' brakes with it.)
-    if (key === 'brake' && value !== 'none' && s.nodeModes?.brakes === 'off') get().setBrakesMode(s.brakes.on ? 'on' : 'bypass');
+    // (W4: a brake set while the master cylinder is Off turns it back on, the others' brakes with it; W5, and the valve
+    // its corner is wired through.)
+    if (key === 'brake' && value !== 'none') {
+      if (s.nodeModes?.brakes === 'off') get().setBrakesMode('on');
+      if (brakeSource(get(), id) === 'valve' && get().nodeModes?.valve === 'off') get().setValveMode('on');
+    }
     const settings = axleSettings(get().settings, id, key, value);
+    // (W5: no brake now: none remembered for those corners either.)
+    if (key === 'brake' && value === 'none' && get().nodeModes?.brakesWired) {
+      const nm = get().nodeModes!;
+      const wired = { ...nm.brakesWired };
+      for (const c of CORNER_IDS) if (settings[c].brake === 'none' && (c === id || get().settings[c].brake !== 'none')) delete wired[c];
+      const { brakesWired: _w, ...rest } = nm;
+      set({ nodeModes: Object.keys(wired).length ? { ...rest, brakesWired: wired } : Object.keys(rest).length ? rest : undefined });
+    }
     // (W4: the drive changed here — Powered, hub or chassis, the axle's differential — changes the wired drive to match;
     // one that can't keep it gives way to the one the settings make.)
     const s2 = get();
@@ -2244,36 +2288,33 @@ export const useApp = create<AppState>((set, get) => ({
     set({ driveline: dl, settings: driveSettings(dl, s.settings).settings });
   },
   setBrakesMode: (mode) => {
-    const s = get();
-    const was = brakesMode(s);
-    if (mode === was) return;
-    const { brakes: _b, brakesWired, ...rest } = s.nodeModes ?? {};
-    const settings = { ...s.settings };
-    let nodeModes: NodeModes = rest;
-    if (mode === 'off') {
-      // Off: no corner brakes; each wired corner's brake remembered (its wire stays, faint).
-      const wired: Partial<Record<CornerId, BrakeMount>> = {};
-      for (const id of CORNER_IDS) if (settings[id].brake !== 'none') { wired[id] = settings[id].brake; settings[id] = { ...settings[id], brake: 'none' }; }
-      nodeModes = { ...rest, brakes: 'off', brakesWired: wired };
-    } else if (was === 'off') {
-      for (const id of CORNER_IDS) { const b = brakesWired?.[id]; if (b) settings[id] = { ...settings[id], brake: b }; }
-    }
-    set({
-      settings, nodeModes: Object.keys(nodeModes).length ? nodeModes : undefined,
-      // On or Bypass: the hydraulics modelled or not (kept as they were while Off).
-      ...(mode !== 'off' && s.brakes.on !== (mode === 'on') ? { brakes: { ...s.brakes, on: mode === 'on' } } : {}),
-    });
+    const { brakes: _b, ...rest } = get().nodeModes ?? {};
+    setBrakeState(mode === 'off' ? { ...rest, brakes: 'off' } : rest, get().brakeLines);
   },
-  wireBrake: (id, on) => {
+  setValveMode: (mode) => {
+    const { valve: _v, ...rest } = get().nodeModes ?? {};
+    setBrakeState(mode === 'on' ? rest : { ...rest, valve: mode }, get().brakeLines);
+  },
+  setHandbrakeMode: (mode) => {
+    const { handbrake: _h, ...rest } = get().nodeModes ?? {};
+    setBrakeState(mode === 'off' ? { ...rest, handbrake: 'off' } : rest, get().brakeLines);
+  },
+  wireBrake: (id, from) => {
     const s = get();
-    if (s.nodeModes?.brakes === 'off') {
-      const wired = { ...(s.nodeModes.brakesWired ?? {}) };
-      if (on) wired[id] = wired[id] ?? 'outboard'; else delete wired[id];
-      set({ nodeModes: { ...s.nodeModes, brakesWired: wired } });
-      return;
-    }
-    if ((s.settings[id].brake !== 'none') === on) return;
-    s.setCornerSetting(id, 'brake', on ? 'outboard' : 'none');
+    const mount = brakeWiredOf(s, id) ?? 'outboard';
+    const { lines, moved } = wireBrakeLines(s, id, from);
+    // The corner's brake (wired or not), then the pressure as it reaches it.
+    const settings = { ...s.settings, [id]: { ...s.settings[id], brake: from ? mount : 'none' } };
+    const nm = s.nodeModes?.brakesWired?.[id] ? { ...s.nodeModes, brakesWired: Object.fromEntries(Object.entries(s.nodeModes.brakesWired).filter(([k]) => k !== id)) } : s.nodeModes;
+    setBrakeState(nm, lines, settings);
+    if (moved) s.notify(`${CORNER_NAMES[moved]} moved with it: an axle’s two brakes share one circuit, so both are wired from the ${from === 'mc' ? 'master cylinder' : 'proportioning valve'}.`, 'info');
+  },
+  wireHandbrake: (id, on) => set({ brakeLines: wireHandbrake(get(), id, on) }),
+  setBrakeSplit: (fromHydraulics) => {
+    const s = get();
+    const { direct: _d, ...rest } = s.brakeLines ?? {};
+    const lines: BrakeLines = fromHydraulics ? { ...rest, direct: [...CORNER_IDS] } : rest;
+    setBrakeState(s.nodeModes, Object.keys(lines).length ? lines : undefined);
   },
   renameNode: (key, name) => {
     const names = { ...(get().nodeNames ?? {}) };
@@ -2286,7 +2327,7 @@ export const useApp = create<AppState>((set, get) => ({
     set({ vehicle: { ...v, [key]: parseField(text, VEHICLE_META[key].quantity, v[key]) } });
   },
   applyDesign: (design, fileName, savedModel, savedTests = null, base) => set({
-    ...design, ...design.corners[rootOf(design.activeCorner, design.links)], bumpStopKind: design.corners[rootOf(design.activeCorner, design.links)].bumpStopKind, nodeLayout: design.nodeLayout, nodeModes: design.nodeModes, driveline: design.driveline, nodeNames: design.nodeNames, fileName, savedSnapshot: savedModel, savedTests, tireSizeError: null,
+    ...design, ...design.corners[rootOf(design.activeCorner, design.links)], bumpStopKind: design.corners[rootOf(design.activeCorner, design.links)].bumpStopKind, nodeLayout: design.nodeLayout, nodeModes: design.nodeModes, driveline: design.driveline, nodeNames: design.nodeNames, brakeLines: design.brakeLines, fileName, savedSnapshot: savedModel, savedTests, tireSizeError: null,
     // A kept base takes the opened design's tests (it's compared as a car; the tests are the work's).
     opened: base === 'keep' ? (get().opened ? { ...get().opened!, design: { ...get().opened!.design, tests: design.tests } } : { design, name: fileName, at: new Date().toISOString() })
       : base ? { design: base.design, name: fileName, at: base.at } : { design, name: fileName, at: new Date().toISOString() },

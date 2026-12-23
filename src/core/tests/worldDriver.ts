@@ -331,6 +331,9 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
   const drives = (id: CornerId) => (byId[id].drive ?? 'none') !== 'none' && !car.lost.drive[id];
   const brakes = (id: CornerId) => (byId[id].brake ?? 'none') !== 'none' && !car.lost.brake[id];
   const canDrive = CORNER_IDS.some(drives), canBrake = CORNER_IDS.some(brakes);
+  // Round 24, W5: the corners the handbrake holds — those wired to it (absent: the rears with a brake, as before; a
+  // wheel lost to a broken part isn't held).
+  const hbIds = (p.handbrake ?? REARS.filter((id) => (byId[id].brake ?? 'none') !== 'none')).filter((id) => !car.lost.brake[id]);
   const power = o.power === undefined ? powertrainForce(p, asm) : o.power;
   const resist = o.resist ?? (() => 0);
   const grip = car.steady.grip;
@@ -785,8 +788,8 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
     const yawOut = st.sty.side !== 0 ? -st.sty.side * beta : 0, yawAhead = st.sty.side !== 0 ? st.sty.side * (s.w[2] - u * lineK(on.total)) : 0;
     const swing = yawOut + yawAhead * ENTRY_LEAD;
     if (driftTurn && held && st.sty.hb > 0 && st.sty.side !== 0 && yawOut + yawAhead * HB_LEAD >= aimAngle) st.sty.hb = 0;
-    const hbOn = driftTurn && st.sty.hb > 0 && REARS.some(brakes);
-    const cut = hbOn ? REARS.filter(drives) : [];
+    const hbOn = driftTurn && st.sty.hb > 0 && hbIds.length > 0;
+    const cut = hbOn ? hbIds.filter(drives) : [];
     const llOn = sg.style === 'drag' && !st.sty.llDone && canDrive && REARS.some(drives) && FRONTS.some(brakes)
       && (st.sty.ll > 0 || (on.segment === 0 && on.s <= 0.5 && u <= 0.5));
     if (llOn && st.sty.ll <= 0) st.sty.ll = Math.max(0, sv.lineLock);
@@ -862,8 +865,8 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
     }
     if (hbOn) {
       // The handbrake pulled hard (twice the rears' grip: they lock and slide, the rear lets go); no pedal braking; a
-      // powered front may still pull.
-      for (const id of REARS) if (brakes(id)) brake[id] = 2 * Math.max(0, T[id].capX);
+      // powered front may still pull. (W5: on the corners wired to it.)
+      for (const id of hbIds) brake[id] = 2 * Math.max(0, T[id].capX);
       if (Ft > 0) shareOut(Ft, 'drive', T, cut, driveF);
       st.sty.hb -= h; note.tech = 'hb'; P.F = NaN;
       return { drive: { steer, drive: driveF, brake }, on, note };

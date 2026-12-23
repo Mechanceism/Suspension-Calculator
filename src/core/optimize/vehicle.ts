@@ -198,6 +198,11 @@ export interface VehicleProblem {
    * (`driveBand`). Absent or open: shared by the drive split, as before.
    */
   centerDiff?: DiffType;
+  /**
+   * Round 24, W5: the corners the handbrake holds (wired to it in the node view; empty: no handbrake). Absent: the
+   * rear wheels with a brake, as before.
+   */
+  handbrake?: CornerId[];
   /** Brake-based traction control on open differentials (round 5; off by default). */
   brakeTC?: boolean;
   /** R3: Corner goals kept for each design (absent: none). */

@@ -64,8 +64,12 @@ describe('the car’s level', () => {
     for (const n of g.nodes.filter((x) => x.id.startsWith('corner-'))) {
       expect(n.rows.filter((r) => r.in).map((r) => r.id)).toEqual(['body', 'steer', 'bar', 'drive', 'brake', 'grip', 'link']);
     }
-    // Both differentials always, off where the axle isn't driven; the powertrain's wire to it faint.
-    expect(g.nodes.filter((n) => n.id.startsWith('diff-')).map((n) => n.id)).toEqual(['diff-front', 'diff-rear']);
+    // (W4: the differentials are nodes the user adds and takes out — here the rear's, which still drives RR; a
+    // differential keeps its input and both outputs, wired or not.)
+    const diffs = g.nodes.filter((n) => n.id.startsWith('diff-'));
+    expect(diffs.map((n) => [n.id, n.title, n.removable])).toEqual([['diff-rear', 'Differential', true]]);
+    expect(diffs[0]!.rows.filter((r) => r.in || r.out).map((r) => r.id)).toEqual(['in', 'out0', 'out1']);
+    expect(g.edges.filter((e) => e.from === 'diff-rear').map((e) => [e.fromRow, e.to])).toEqual([['out1', 'corner-RR']]);
     // Inside a corner: the car's inputs all kept on "From the car".
     const inside = nodeGraph(d, 'RL');
     expect(inside.nodes.find((n) => n.id === 'in')!.rows.map((r) => r.id)).toEqual(['body', 'steer', 'bar', 'drive', 'brake', 'grip']);
@@ -82,11 +86,11 @@ describe('the car’s level', () => {
     // (The default: the front corners steer with power steering — through the power steering node.)
     expect(to('steering')).toEqual(['psteer']);
     expect(to('psteer')).toEqual(['corner-FL', 'corner-FR']);
-    expect(to('powertrain')).toEqual(['diff-front', 'diff-rear']);
-    expect(g.edges.filter((e) => e.from === 'powertrain').map((e) => [e.to, !!e.off])).toEqual([['diff-front', true], ['diff-rear', false]]);
+    // (W4: the drive as the settings make it — the motor into the rear differential, its outputs to RL and RR.)
+    expect(to('powertrain')).toEqual(['diff-rear']);
+    expect(g.edges.filter((e) => e.from === 'powertrain').map((e) => [e.to, !!e.off, e.cut])).toEqual([['diff-rear', false, { op: 'driveCut', to: 'diff-rear' }]]);
     expect(to('diff-rear')).toEqual(['corner-RL', 'corner-RR']);
-    expect(to('diff-front')).toEqual([]);
-    expect(g.nodes.find((n) => n.id === 'diff-front')!.off).toBe(true);
+    expect(g.nodes.some((n) => n.id === 'diff-front')).toBe(false);
     // A hub motor: straight from the powertrain.
     d.settings = { ...d.settings, RL: { ...d.settings.RL, drive: 'hub' }, RR: { ...d.settings.RR, drive: 'hub' } };
     expect(nodeGraph(d, 'car').edges.filter((e) => e.from === 'powertrain' && !e.off).map((e) => e.to).sort()).toEqual(['corner-RL', 'corner-RR']);

@@ -22,7 +22,7 @@
  * The push is shared out to the wheels by the drive split / brake bias, within an axle as its differential or brakes
  * would (open: equal; limited-slip, locked, hub motors, brake traction control, ABS: by each wheel's grip left).
  */
-import { CORNER_IDS, type CornerId, type VehicleCorner } from '../vehicle/vehicle';
+import { CORNER_IDS, driveBand, type CornerId, type VehicleCorner } from '../vehicle/vehicle';
 import type { AssembledVehicle, VehicleProblem } from '../optimize/vehicle';
 import { G, gradeAlong, DEFAULT_STYLE_VALUES, type SegmentSpec } from './segments';
 import { planAt } from './plan';
@@ -505,6 +505,12 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
     if (f === null && r === null) return 0;
     if (f === null) return r!;
     if (r === null) return f;
+    // (Round 24, W4: a center differential that isn't open lets the front share be anything in its band — locked,
+    // each axle as much as its grip takes: F ≤ f + r, F·lo ≤ f, F·(1 − hi) ≤ r.)
+    if (which === 'drive') {
+      const [lo, hi] = driveBand(p.centerDiff, p.driveSplit);
+      if (hi - lo > 1e-9) return Math.min(f + r, lo > 1e-6 ? f / lo : Infinity, hi < 1 - 1e-6 ? r / (1 - hi) : Infinity);
+    }
     const share = Math.min(0.999, Math.max(0.001, which === 'drive' ? p.driveSplit : p.brakeBias));
     return Math.min(f / share, r / (1 - share));
   };
@@ -518,6 +524,14 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
     const f = FRONTS.filter(has), r = REARS.filter(has);
     if (!f.length && !r.length) return out;
     let sf = Math.min(1, Math.max(0, which === 'drive' ? p.driveSplit : p.brakeBias));
+    // (W4: through a center differential that isn't open, by each axle's grip left, within its band.)
+    if (which === 'drive' && f.length && r.length) {
+      const [lo, hi] = driveBand(p.centerDiff, p.driveSplit);
+      if (hi - lo > 1e-9) {
+        const cf = f.reduce((a, id) => a + leftOf(T[id], id, true), 0), cr = r.reduce((a, id) => a + leftOf(T[id], id, true), 0);
+        sf = Math.min(hi, Math.max(lo, cf + cr > 1e-6 ? cf / (cf + cr) : p.driveSplit));
+      }
+    }
     if (!f.length) sf = 0;
     if (!r.length) sf = 1;
     for (const [ids, part, front] of [[f, F * sf, true], [r, F * (1 - sf), false]] as const) {

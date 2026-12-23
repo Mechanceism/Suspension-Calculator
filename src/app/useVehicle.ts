@@ -20,7 +20,8 @@ import type { TireForceModel } from '../core/tire/model';
 import { CornerTable } from '../core/vehicle/cornerTable';
 import { AxleTable, AxleCornerTable } from '../core/vehicle/axleTable';
 import type { CornerTableLike } from '../core/vehicle/vehicle';
-import { brakeOnChassis, barArmAngle } from '../core/vehicle/vehicle';
+import { brakeOnChassis, barArmAngle, driveBand } from '../core/vehicle/vehicle';
+import { centerDiffOf } from './driveline';
 
 import { staticTravelFor, fitMonoshocks } from '../core/optimize/vehicle';
 import {
@@ -320,6 +321,8 @@ export function useVehicle(enabled: boolean): VehicleModel | null {
       });
       const brk = brakesOf({ ...s, brakes: brakeSettings } as never);
       const bias = brk && brakeSettings.useBias && Number.isFinite(brk.capacity.bias) ? brk.capacity.bias : v.brakeBias.value / 100;
+      // Round 24, W4: the center differential as wired (undefined: by the drive split).
+      const center = centerDiffOf(s);
       const vin = {
         corners, totalMass: v.mass.value, cg, wheelbase, groundY, lateralG, brakingG, brakeBias: bias,
         accelG, driveSplit: v.driveSplit.value / 100,
@@ -327,6 +330,7 @@ export function useVehicle(enabled: boolean): VehicleModel | null {
         shared: fitMonoshocks({ front: toAxle(s.shared.front), rear: toAxle(s.shared.rear) }, corners, (id) => Math.max(0, staticLoads[id] - all[rootOf(id, s.links)].spring.unsprungMass.value * G), restTravel, s.autoPreload),
         gravityScale: road.gravityScale, groundOffset: wheelBumps, tireGrip: tireGripFor({ tireGrip: gripFields, tireFile, tireFileRear }, 'front'),
         diff: { front: s.settings.FL.diff, rear: s.settings.RL.diff },
+        ...(center && center !== 'open' ? { centerDiff: center } : {}),
         ...(aeroOf({ aero: aeroSettings }) && speed > 0 ? { aero: { ...aeroOf({ aero: aeroSettings })!, speed } } : {}),
         ...(speed > 0 && v.rollingResistance.value > 0 ? { rollingResistance: v.rollingResistance.value } : {}),
         ...(brk ? { brakeLimit: { front: brk.capacity.axleForce.front, rear: brk.capacity.axleForce.rear, maxPedal: brk.system.maxPedalForce } } : {}),
@@ -430,7 +434,10 @@ export function useVehicle(enabled: boolean): VehicleModel | null {
       const poweredIds = CORNER_IDS.filter((id) => s.settings[id].powered);
       const frontPowered = poweredIds.filter((id) => isFront(id));
       const rearPowered = poweredIds.filter((id) => !isFront(id));
-      const split = frontPowered.length && rearPowered.length ? v.driveSplit.value / 100 : frontPowered.length ? 1 : 0;
+      // (W4: through a center differential that isn't open, the static loads' split within its band.)
+      const [blo, bhi] = driveBand(center, v.driveSplit.value / 100);
+      const frontShareStatic = frontStatic / Math.max(1e-9, frontStatic + staticLoads.RL + staticLoads.RR);
+      const split = frontPowered.length && rearPowered.length ? (bhi - blo > 1e-9 ? Math.min(bhi, Math.max(blo, frontShareStatic)) : blo) : frontPowered.length ? 1 : 0;
       const driveAnti = (ids: CornerId[], share: number, sign: number) => {
         const vals = ids.map((id) => {
           const ch = views[id]!.chars;

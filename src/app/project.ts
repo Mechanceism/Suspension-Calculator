@@ -47,7 +47,7 @@ import type { CustomLinkage, CustomJoint } from '../core/suspension/customLinkag
 import type { BumpStopKind } from '../core/suspension/spring';
 import { TIRE_COMPOUNDS, type TireCompound } from '../core/tire/thermal';
 import { parseValue, type Quantity } from '../core/units/units';
-import { CORNER_IDS, isFront, type CornerId } from '../core/vehicle/vehicle';
+import { CORNER_IDS, isFront, type CornerId, type BrakeMount } from '../core/vehicle/vehicle';
 import { DIM_MEASURES } from '../core/suspension/dimensions';
 import { newSegment, newTestId, newFeature, OFF, defaultChecks, SLOW_BACK_MAX, ROUNDINGS, BROKEN_KINDS, type TestDesign, type TestSegment, type Rounding } from './tests';
 import { CHECK_IDS, CHECK_META, laneShare, type CheckProfile } from '../core/tests/checks';
@@ -72,9 +72,10 @@ import { readLearning } from '../core/optimize/heldLearning';
 import { LOWER_LIMIT_GOALS, GOAL_KINDS, type GoalKind } from '../core/optimize/corner';
 import { VEHICLE_GOAL_KINDS } from '../core/optimize/vehicle';
 import { LIST_KINDS, newRow, listKindOfCorner, isScoped, type GoalRow, type ListKind } from './goalList';
+import { checkDriveline, matchesSettings, type Driveline } from './driveline';
 
 export const FILE_FORMAT = 'suspension-calculator-project';
-export const FORMAT_VERSION = 80;
+export const FORMAT_VERSION = 81;
 export const APP_VERSION: string = pkg.version;
 
 type FieldJson = { text: string; value: number };
@@ -182,6 +183,10 @@ export interface ProjectFile {
   nodeLayout?: Record<string, [number, number]>;
   /** Format 80 (round 24, W3): the nodes not On, e.g. `{ powerSteering: 'bypass' }` (absent: all On). */
   nodeModes?: NodeModes;
+  /** Format 81 (round 24, W4): the drive as wired (absent: as the corners' settings make it). */
+  driveline?: Driveline;
+  /** Format 81: the names given nodes, `level/node id` → name. */
+  nodeNames?: Record<string, string>;
   /** Setup wizard status per step (format 14). */
   setupStatus?: Record<string, 'entered' | 'estimated'>;
   /** What the car is for (format 47). */
@@ -317,6 +322,9 @@ export function serializeProject(d: DesignState, name: string, include: { tests:
     ...((() => { const j = strengthToJson(d.strength); return j ? { strength: j } : {}; })()),
     ...(d.nodeLayout && Object.keys(d.nodeLayout).length ? { nodeLayout: Object.fromEntries(Object.entries(d.nodeLayout).map(([k, [x, y]]) => [k, [Math.round(x), Math.round(y)]])) } : {}),
     ...(d.nodeModes && Object.keys(d.nodeModes).length ? { nodeModes: d.nodeModes } : {}),
+    // (W4: the wired drive while it's the one in use: one its settings no longer make isn't.)
+    ...(d.driveline && matchesSettings(d.driveline, d.settings) ? { driveline: JSON.parse(JSON.stringify(d.driveline)) as Driveline } : {}),
+    ...(d.nodeNames && Object.keys(d.nodeNames).length ? { nodeNames: { ...d.nodeNames } } : {}),
     ...(include.tests ? { tests: JSON.parse(JSON.stringify(d.tests)) as unknown[] } : {}),
     dimensions: d.dimensions.map((x) => ({
       root: x.root, a: cornerParam(x.root, POINT_NAMES[x.a]), b: cornerParam(x.root, POINT_NAMES[x.b]),
@@ -587,6 +595,7 @@ const MIGRATIONS: Record<number, (f: Json) => Json> = {
   78: (f) => ({ ...f, formatVersion: 79 }),
   // 79 → 80: the node view's node modes (round 24, W3: the power steering On / Off / Bypass). Older files: all On.
   79: (f) => ({ ...f, formatVersion: 80 }),
+  80: (f) => ({ ...f, formatVersion: 81 }),
   39: (f) => ({ ...f, formatVersion: 40, ...(isObj(f.vehicle) && isObj(f.vehicle.fields) ? { vehicle: { ...f.vehicle, fields: { ...f.vehicle.fields, rollingResistance: { text: '0', value: 0 } } } } : {}) }),
   // 34 → 35: aero side force, roll sensitivity and balance shift off.
   34: (f) => ({ ...f, formatVersion: 35, ...(isObj(f.aero) && isObj(f.aero.fields) ? { aero: { ...f.aero, fields: { ...f.aero.fields, CsA: { text: '0', value: 0 }, sideCp: { text: '900', value: 900 }, rollSensF: { text: '0', value: 0 }, rollSensR: { text: '0', value: 0 }, yawBalance: { text: '0', value: 0 } } } } : {}) }),
@@ -1151,11 +1160,42 @@ function readNodeLayout(raw: unknown): Record<string, [number, number]> | undefi
   return Object.keys(out).length ? out : undefined;
 }
 
-/** Format 80 (round 24, W3): the nodes not On (anything else: On). */
+/** Format 80 (round 24, W3): the nodes not On (anything else: On). Format 81: the Brakes Off and the brakes they had. */
 function readNodeModes(raw: unknown): NodeModes | undefined {
   if (!isObj(raw)) return undefined;
   const ps = raw.powerSteering;
-  return ps === 'off' || ps === 'bypass' ? { powerSteering: ps } : undefined;
+  const out: NodeModes = ps === 'off' || ps === 'bypass' ? { powerSteering: ps } : {};
+  if (raw.brakes === 'off') {
+    const wired: Partial<Record<CornerId, BrakeMount>> = {};
+    if (isObj(raw.brakesWired)) for (const id of CORNER_IDS) { const b = raw.brakesWired[id]; if (b === 'outboard' || b === 'inboard' || b === 'driveline') wired[id] = b; }
+    Object.assign(out, { brakes: 'off', brakesWired: wired });
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+/** Format 81 (round 24, W4): the drive as wired — kept only as the simulation can drive it (else: the settings'). */
+function readDriveline(raw: unknown): Driveline | undefined {
+  if (!isObj(raw) || !Array.isArray(raw.motor) || !Array.isArray(raw.diffs)) return undefined;
+  const ok = (t: unknown): t is string => typeof t === 'string' && /^(FL|FR|RL|RR|diff-[\w-]{1,24})$/.test(t);
+  const diffs: Driveline['diffs'] = [];
+  for (const d of raw.diffs) {
+    if (!isObj(d) || typeof d.id !== 'string' || !/^diff-[\w-]{1,24}$/.test(d.id) || diffs.some((x) => x.id === d.id)) continue;
+    const outs = Array.isArray(d.outs) ? d.outs : [];
+    diffs.push({
+      id: d.id, type: d.type === 'lsd' || d.type === 'locked' ? d.type : 'open',
+      ...(d.mode === 'off' || d.mode === 'bypass' ? { mode: d.mode } : {}),
+      outs: [ok(outs[0]) ? outs[0] : null, ok(outs[1]) ? outs[1] : null],
+    });
+  }
+  const dl: Driveline = { motor: [...new Set(raw.motor.filter(ok))], diffs };
+  return checkDriveline(dl) ? undefined : dl;
+}
+
+/** Format 81: the nodes' names (strings, up to 60 characters). */
+function readNodeNames(raw: unknown): Record<string, string> | undefined {
+  if (!isObj(raw)) return undefined;
+  const out = Object.fromEntries(Object.entries(raw).filter(([k, v]) => typeof v === 'string' && v.trim() && k.length < 80).map(([k, v]) => [k, (v as string).trim().slice(0, 60)]));
+  return Object.keys(out).length ? out : undefined;
 }
 
 export function importProject(data: unknown): ImportResult {
@@ -1358,6 +1398,8 @@ export function importProject(data: unknown): ImportResult {
     // Node positions came with format 79: older files place every node where the layout puts it, quietly.
     ...((() => { const n = readNodeLayout(f.nodeLayout); return n ? { nodeLayout: n } : {}; })()),
     ...((() => { const m = readNodeModes(f.nodeModes); return m ? { nodeModes: m } : {}; })()),
+    ...((() => { const dl = readDriveline(f.driveline); return dl ? { driveline: dl } : {}; })()),
+    ...((() => { const n = readNodeNames(f.nodeNames); return n ? { nodeNames: n } : {}; })()),
     shimmy: (() => {
       const m = isObj(f.shimmy) ? f.shimmy : {};
       return { ...readRecord(m.fields, SHIMMY_KEYS, (k) => SHIMMY_META[k].quantity, defaultShimmy(), 'shimmy', isObj(f.shimmy) ? warnings : []), check: m.check !== false, handsOn: m.handsOn !== false };

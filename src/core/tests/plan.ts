@@ -39,6 +39,8 @@ export interface PlanCar {
   /** Front shares of the braking and of the drive (0–1). */
   brakeBias: number;
   driveSplit: number;
+  /** Round 24, W4: a center differential that isn't open: the front shares of the drive it allows (the best is taken). */
+  driveBand?: [number, number];
   brakesFront: boolean;
   brakesRear: boolean;
   drivenFront: boolean;
@@ -177,11 +179,15 @@ export function longLimits(car: PlanCar, target: number, kappa = 0): { brake: nu
   // Driving.
   let drive = top;
   const d = !car.drivenRear ? 1 : !car.drivenFront ? 0 : Math.min(1, Math.max(0, car.driveSplit));
+  const driveAt = (d: number) => {
+    let x = top;
+    if (d > 0) x = Math.min(x, (mf * f) / (d + mf * hL));
+    if (d < 1) { const den = (1 - d) - mr * hL; if (den > 1e-9) x = Math.min(x, (mr * r) / den); }
+    return x;
+  };
   if (!car.drivenFront && !car.drivenRear) drive = 0;
-  else {
-    if (d > 0) drive = Math.min(drive, (mf * f) / (d + mf * hL));
-    if (d < 1) { const den = (1 - d) - mr * hL; if (den > 1e-9) drive = Math.min(drive, (mr * r) / den); }
-  }
+  else if (car.drivenFront && car.drivenRear && car.driveBand) drive = bestInBand(driveAt, car.driveBand);
+  else drive = driveAt(d);
   const lat = lateralMu(car, kappa);
   return { brake: Math.max(0, brake), drive: Math.max(0, drive), lateral: target * Math.min(lat.front, lat.rear) };
 }
@@ -198,6 +204,11 @@ export function combinedLimit(car: PlanCar, target: number, ay: number, kind: 'b
   const brake = kind === 'brake';
   const onF = brake ? car.brakesFront : car.drivenFront, onR = brake ? car.brakesRear : car.drivenRear;
   if (!onF && !onR) return 0;
+  // (W4: through a center differential that isn't open, the best front share in its band.)
+  if (!brake && onF && onR && car.driveBand && car.driveBand[1] - car.driveBand[0] > 1e-9) {
+    const { driveBand: _, ...fixed } = car;
+    return bestInBand((s) => combinedLimit({ ...fixed, driveSplit: s }, target, ay, kind, kappa), car.driveBand);
+  }
   const share = !onR ? 1 : !onF ? 0 : Math.min(1, Math.max(0, brake ? car.brakeBias : car.driveSplit));
   const W = car.mass * G;
   // Each axle's lighter (inside) wheel: half the axle's braking / driving (shared equally between its wheels)
@@ -225,6 +236,21 @@ export function combinedLimit(car: PlanCar, target: number, ay: number, kind: 'b
   if (use(hi) <= 1) return hi;
   for (let k = 0; k < 30; k++) { const m = (lo + hi) / 2; if (use(m) <= 1) lo = m; else hi = m; }
   return lo;
+}
+
+/**
+ * W4: the most of `limit(share)` over a band of front shares. Each axle's own limit falls (the front) or rises (the
+ * rear) with the share, so their smaller one has a single peak: a golden-section search, the band's ends checked.
+ */
+function bestInBand(limit: (share: number) => number, [lo, hi]: [number, number]): number {
+  if (hi - lo <= 1e-9) return limit(lo);
+  const g = (Math.sqrt(5) - 1) / 2;
+  let a = lo, b = hi, c = b - g * (b - a), d = a + g * (b - a), fc = limit(c), fd = limit(d);
+  for (let k = 0; k < 24; k++) {
+    if (fc < fd) { a = c; c = d; fc = fd; d = a + g * (b - a); fd = limit(d); }
+    else { b = d; d = c; fd = fc; c = b - g * (b - a); fc = limit(c); }
+  }
+  return Math.max(fc, fd, limit(lo), limit(hi));
 }
 
 /** A segment starting slower than this (m/s) starts from rest: only its own plan applies (see planSpeeds). */

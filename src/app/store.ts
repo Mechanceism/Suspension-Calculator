@@ -30,6 +30,7 @@ import type { AeroModel } from '../core/vehicle/aero';
 import type { DimMeasure } from '../core/suspension/dimensions';
 import type { TestDesign } from './tests';
 import type { TireCompound } from '../core/tire/thermal';
+import { driveSettings, matchesSettings, reconcileDrive, type Driveline } from './driveline';
 
 export interface Field {
   text: string;
@@ -683,6 +684,17 @@ export interface AppState extends DesignState {
   wireSteer(id: CornerId, via: 'direct' | 'assist' | null): void;
   /** Round 24, W3: the power steering node On (assisting), Bypass (by hand) or Off (the corners behind it don't steer). */
   setPowerSteeringMode(mode: NodeMode): void;
+  /**
+   * Round 24, W4: the drive as wired in the node view (the motor's wires, the differentials); the corners' Powered,
+   * hub or chassis and each axle's differential worked out from it. One edit (one Undo step).
+   */
+  setDriveline(dl: Driveline): void;
+  /** W4: the Brakes node On (the hydraulics modelled), Bypass (always enough pressure) or Off (no brakes: the corners wired keep their wires). */
+  setBrakesMode(mode: NodeMode): void;
+  /** W4: a node's own name (`level/node id`; empty: its usual name back). */
+  renameNode(key: string, name: string): void;
+  /** W3–W4: a brake wire to a corner (outboard) or taken away; with the Brakes Off, remembered for when they're on. */
+  wireBrake(id: CornerId, on: boolean): void;
   /** Round 17, R11c: the links between corners on different axles (empty: none). */
   setCornerLinks(links: CornerLinkDesign[]): void;
   setShared(axle: Axle, patch: Partial<Pick<SharedDesign, 'antiRollBar' | 'heaveSpring' | 'dropLinkOn'>>): void;
@@ -1485,13 +1497,27 @@ export interface DesignState {
    * the steering of the corners behind it (they keep their wire: `powerSteering` set, `steered` not).
    */
   nodeModes?: NodeModes;
+  /**
+   * Round 24, W4: the drive as the user wired it (`driveline.ts`): the motor's wires and the differentials. Absent: the
+   * one the corners' settings make. Kept while it still makes the corners' settings (changed elsewhere, it gives way).
+   */
+  driveline?: Driveline;
+  /** W4: the names the user gave nodes, `level/node id` → name (absent: each its usual name). */
+  nodeNames?: Record<string, string>;
 }
 
 /** Round 24, W3: a node's mode — On (as set), Off (nothing comes out), Bypass (the input goes straight through). */
 export type NodeMode = 'on' | 'off' | 'bypass';
-export interface NodeModes { powerSteering?: Exclude<NodeMode, 'on'> }
+export interface NodeModes {
+  powerSteering?: Exclude<NodeMode, 'on'>;
+  /** W4: the Brakes Off: no corner brakes; `brakesWired` the brake each wired corner had (back when they're on). */
+  brakes?: 'off';
+  brakesWired?: Partial<Record<CornerId, BrakeMount>>;
+}
 /** The power steering node's mode. */
 export const powerSteeringMode = (m: NodeModes | undefined): NodeMode => m?.powerSteering ?? 'on';
+/** W4: the Brakes node's mode (Bypass: the hydraulics not modelled). */
+export const brakesMode = (d: { nodeModes?: NodeModes; brakes: { on: boolean } }): NodeMode => (d.nodeModes?.brakes === 'off' ? 'off' : d.brakes.on ? 'on' : 'bypass');
 
 /** A held dimension of one corner design. travel null = permanent (part dimension). */
 export interface HeldDimension {
@@ -1599,6 +1625,8 @@ export const pickDesign = (s: DesignState): DesignState => ({
   // (Always a key, even when absent, so the history watches it from the start.)
   nodeLayout: s.nodeLayout,
   nodeModes: s.nodeModes,
+  driveline: s.driveline,
+  nodeNames: s.nodeNames,
 });
 
 /** The default layout (File → New). */
@@ -2152,7 +2180,18 @@ export const useApp = create<AppState>((set, get) => ({
       s.notify(`${CORNER_NAMES[id]} is a twist beam, which doesn't steer (the hub is fixed to the trailing arm: no knuckle or tie rod). Choose a type that steers for it first.`, 'warn');
       return;
     }
-    set({ settings: axleSettings(s.settings, id, key, value), ...(key === 'steered' && !value && id === s.activeCorner ? { rack: 0 } : {}) });
+    // (W4: a brake set while the Brakes are Off turns them back on, the others' brakes with it.)
+    if (key === 'brake' && value !== 'none' && s.nodeModes?.brakes === 'off') get().setBrakesMode(s.brakes.on ? 'on' : 'bypass');
+    const settings = axleSettings(get().settings, id, key, value);
+    // (W4: the drive changed here — Powered, hub or chassis, the axle's differential — changes the wired drive to match;
+    // one that can't keep it gives way to the one the settings make.)
+    const s2 = get();
+    const wired = s2.driveline && (key === 'powered' || key === 'drive' || key === 'diff') ? reconcileDrive(s2.driveline, settings, id) : undefined;
+    const keepWired = wired && matchesSettings(wired, settings);
+    set({
+      settings, ...(key === 'steered' && !value && id === s.activeCorner ? { rack: 0 } : {}),
+      ...(key === 'powered' || key === 'drive' || key === 'diff' ? { driveline: keepWired ? wired : undefined } : {}),
+    });
     // (Round 21: power steering comes on with the steering, and goes with it. Round 24, W3: on this corner only — a
     // corner behind the power steering is wired to it, so the other side isn't touched; with the power steering Off,
     // ticking Steers wires the corner straight to the steering.)
@@ -2200,12 +2239,54 @@ export const useApp = create<AppState>((set, get) => ({
     set({ nodeModes, settings, ...(mode === 'off' && behind.includes(s.activeCorner) ? { rack: 0 } : {}) });
     if (was === 'off') for (const id of behind) fitSteeredAxle(id);
   },
+  setDriveline: (dl) => {
+    const s = get();
+    set({ driveline: dl, settings: driveSettings(dl, s.settings).settings });
+  },
+  setBrakesMode: (mode) => {
+    const s = get();
+    const was = brakesMode(s);
+    if (mode === was) return;
+    const { brakes: _b, brakesWired, ...rest } = s.nodeModes ?? {};
+    const settings = { ...s.settings };
+    let nodeModes: NodeModes = rest;
+    if (mode === 'off') {
+      // Off: no corner brakes; each wired corner's brake remembered (its wire stays, faint).
+      const wired: Partial<Record<CornerId, BrakeMount>> = {};
+      for (const id of CORNER_IDS) if (settings[id].brake !== 'none') { wired[id] = settings[id].brake; settings[id] = { ...settings[id], brake: 'none' }; }
+      nodeModes = { ...rest, brakes: 'off', brakesWired: wired };
+    } else if (was === 'off') {
+      for (const id of CORNER_IDS) { const b = brakesWired?.[id]; if (b) settings[id] = { ...settings[id], brake: b }; }
+    }
+    set({
+      settings, nodeModes: Object.keys(nodeModes).length ? nodeModes : undefined,
+      // On or Bypass: the hydraulics modelled or not (kept as they were while Off).
+      ...(mode !== 'off' && s.brakes.on !== (mode === 'on') ? { brakes: { ...s.brakes, on: mode === 'on' } } : {}),
+    });
+  },
+  wireBrake: (id, on) => {
+    const s = get();
+    if (s.nodeModes?.brakes === 'off') {
+      const wired = { ...(s.nodeModes.brakesWired ?? {}) };
+      if (on) wired[id] = wired[id] ?? 'outboard'; else delete wired[id];
+      set({ nodeModes: { ...s.nodeModes, brakesWired: wired } });
+      return;
+    }
+    if ((s.settings[id].brake !== 'none') === on) return;
+    s.setCornerSetting(id, 'brake', on ? 'outboard' : 'none');
+  },
+  renameNode: (key, name) => {
+    const names = { ...(get().nodeNames ?? {}) };
+    const n = name.trim().slice(0, 60);
+    if (n) names[key] = n; else delete names[key];
+    set({ nodeNames: Object.keys(names).length ? names : undefined });
+  },
   setVehicleField: (key, text) => {
     const v = get().vehicle;
     set({ vehicle: { ...v, [key]: parseField(text, VEHICLE_META[key].quantity, v[key]) } });
   },
   applyDesign: (design, fileName, savedModel, savedTests = null, base) => set({
-    ...design, ...design.corners[rootOf(design.activeCorner, design.links)], bumpStopKind: design.corners[rootOf(design.activeCorner, design.links)].bumpStopKind, nodeLayout: design.nodeLayout, nodeModes: design.nodeModes, fileName, savedSnapshot: savedModel, savedTests, tireSizeError: null,
+    ...design, ...design.corners[rootOf(design.activeCorner, design.links)], bumpStopKind: design.corners[rootOf(design.activeCorner, design.links)].bumpStopKind, nodeLayout: design.nodeLayout, nodeModes: design.nodeModes, driveline: design.driveline, nodeNames: design.nodeNames, fileName, savedSnapshot: savedModel, savedTests, tireSizeError: null,
     // A kept base takes the opened design's tests (it's compared as a car; the tests are the work's).
     opened: base === 'keep' ? (get().opened ? { ...get().opened!, design: { ...get().opened!.design, tests: design.tests } } : { design, name: fileName, at: new Date().toISOString() })
       : base ? { design: base.design, name: fileName, at: base.at } : { design, name: fileName, at: new Date().toISOString() },

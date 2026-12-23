@@ -38,9 +38,11 @@ describe('the rows carry the design’s own fields', () => {
     const g = nodeGraph(pickDesign(useApp.getState()), 'car');
     expect(g.nodes.find((n) => n.id === 'aero')!.mode).toMatchObject({ value: 'off', options: ['on', 'off'], to: 'aero' });
     expect(g.nodes.find((n) => n.id === 'psteer')!.mode).toMatchObject({ value: 'on', options: ['on', 'off', 'bypass'], to: 'powerSteering' });
-    expect(g.nodes.find((n) => n.id === 'brakes')!.mode).toMatchObject({ value: s.brakes.on ? 'on' : 'bypass', options: ['on', 'bypass'], to: 'hydraulics' });
+    expect(g.nodes.find((n) => n.id === 'brakes')!.mode).toMatchObject({ value: s.brakes.on ? 'on' : 'bypass', options: ['on', 'off', 'bypass'], to: 'brakes' });
     expect(row('car', 'corner-RL', 'kind').choice!.to).toEqual({ op: 'kind', corner: 'RL' });
-    expect(row('car', 'corner-FR', 'role').checks!.map((c) => c.to)).toEqual([{ op: 'powered', corner: 'FR' }]);
+    // (W4: the drive and the brake each on its own socket, saying what it is — no Powered tick box: the wire is it.)
+    expect([row('car', 'corner-FR', 'drive').text, row('car', 'corner-FR', 'brake').text, row('car', 'corner-RR', 'drive').text]).toEqual(['not driven', 'outboard', 'through a differential']);
+    expect(g.nodes.find((n) => n.id === 'corner-FR')!.rows.some((r) => r.checks)).toBe(false);
     expect(row('car', 'corner-FR', 'steer')).toMatchObject({ in: 'steer', wire: true });
   });
 

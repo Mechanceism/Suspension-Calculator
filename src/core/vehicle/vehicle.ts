@@ -84,6 +84,18 @@ export interface VehicleCorner {
 export type DiffType = 'open' | 'locked' | 'lsd';
 
 /**
+ * Round 24, W4: the front share of the push a center differential lets through, as [least, most]: open, the drive
+ * split (as the model always shared it); limited-slip, a torque bias of up to 3.5 either way (as an axle's
+ * limited-slip, 3.5 × the lighter); locked, any (each axle as much as its grip takes).
+ */
+export function driveBand(center: DiffType | undefined, split: number): [number, number] {
+  const s = Math.min(1, Math.max(0, split));
+  if (center === 'locked') return [0, 1];
+  if (center === 'lsd') return [Math.min(s, 1 / 4.5), Math.max(s, 3.5 / 4.5)];
+  return [s, s];
+}
+
+/**
  * Damper force curve, N·s/m and m/s. Linear: F = c·v. Two-stage (digressive when the high-speed rate is
  * lower): F = c_low·v up to the knee speed, then c_low·v_knee + c_high·(v − v_knee). Bump = compression
  * (the damper shortens), rebound = extension.
@@ -296,6 +308,8 @@ export interface VehicleInput {
   aero?: AeroInput;
   /** Differential per axle for chassis-driven corners (default open). */
   diff?: { front?: DiffType; rear?: DiffType };
+  /** Round 24, W4: the center differential (both axles driven through differentials; absent: by the drive split). */
+  centerDiff?: DiffType;
   /** Limited-slip torque bias ratio (default 2.5). */
   lsdBias?: number;
   /**
@@ -864,7 +878,10 @@ export function forceSetup(input: VehicleInput): ForceSetup {
     const live = powered.filter((c) => !ov?.cut?.includes(c.id));
     const fp = live.filter((c) => isFront(c.id));
     const rp = live.filter((c) => !isFront(c.id));
-    const split = fp.length && rp.length ? Math.min(1, Math.max(0, input.driveSplit ?? 0.5)) : fp.length ? 1 : 0;
+    // (Round 24, W4: through a center differential that isn't open, steady: by the static loads, within its band.)
+    const [blo, bhi] = driveBand(input.centerDiff, input.driveSplit ?? 0.5);
+    const staticFront = input.wheelbase > 0 ? Math.min(1, Math.max(0, (input.wheelbase + input.cg.z) / input.wheelbase)) : 0.5;
+    const split = fp.length && rp.length ? (bhi - blo > 1e-9 ? Math.min(bhi, Math.max(blo, staticFront)) : blo) : fp.length ? 1 : 0;
     for (const c of fp) driveShares[c.id] = split / fp.length;
     for (const c of rp) driveShares[c.id] = (1 - split) / rp.length;
   }

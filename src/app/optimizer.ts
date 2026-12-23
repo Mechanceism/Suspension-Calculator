@@ -8,6 +8,7 @@ import type { DropResult, DropCheck } from '../core/tests/drop';
 import { brakeCapacity, type BrakeSystem, type BrakeCapacity, type BrakeAxle, type BrakeDetail, type WheelRoom } from '../core/vehicle/brakes';
 import type { BrakeThermal } from '../core/vehicle/brakeThermal';
 import type { TrailerSpec } from '../core/vehicle/towing';
+import { centerDiffOf } from './driveline';
 import {
   GOAL_META, reportCorner, variableValue, getPoint,
   type CornerProblem, type CornerReport, type HardpointId, type ProgressInfo, type Variable, type Hold,
@@ -653,6 +654,8 @@ export function buildVehicleProblem(s: AppState, over: { caseSource?: string; pl
       brake: s.settings[id].brake, drive: s.settings[id].powered ? s.settings[id].drive : 'none', abs: s.settings[id].abs,
     }])) as VehicleProblem['settings'],
     diff: { front: s.settings.FL.diff, rear: s.settings.RL.diff },
+    // Round 24, W4: the center differential as wired (absent when open or not there: the runs' keys unchanged).
+    ...((() => { const c = centerDiffOf(s); return c && c !== 'open' ? { centerDiff: c } : {}; })()),
     steering: {
       steered: Object.fromEntries(CORNER_IDS.map((id) => [id, s.settings[id].steered])),
       rackLimit: Math.abs(s.steer.rackLimit.value), cFactor: s.steer.cFactor.value, cFactorLock: s.steer.cFactorLock.value,

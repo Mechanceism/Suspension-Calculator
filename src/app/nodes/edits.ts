@@ -11,6 +11,7 @@ import { formatValue } from '../../core/units/units';
 import type { SuspensionKind } from '../../core/suspension/doubleWishbone';
 import type { CornerId } from '../../core/vehicle/vehicle';
 import type { EditTo, ChoiceTo, WireOp, ModeTo } from './graph';
+import { drivelineOf, cutDrive, wireDrive, newDiffId, removeDiff, type DiffSpec } from '../driveline';
 
 /** Make a corner the active one when it isn't (or another corner sharing its design isn't). */
 export function activate(corner: CornerId) {
@@ -74,28 +75,58 @@ export function applyChoice(to: ChoiceTo, value: string | boolean, corner?: Corn
     case 'layout': if (corner) activate(corner); return useApp.getState().setSpringLayout(value as SpringLayout);
     case 'steered': return s.setCornerSetting(to.corner, 'steered', !!value);
     case 'powered': return s.setCornerSetting(to.corner, 'powered', !!value);
+    case 'diffType': return editDiff(to.id, (d) => ({ ...d, type: value as DiffType }));
   }
+}
+
+/** W4: one differential changed (its type, its mode), as one edit of the wired drive. */
+function editDiff(id: string, f: (d: DiffSpec) => DiffSpec) {
+  const s = useApp.getState();
+  const dl = drivelineOf(s);
+  s.setDriveline({ ...dl, diffs: dl.diffs.map((d) => (d.id === id ? f(d) : d)) });
 }
 
 /**
  * Round 24, W3: a wire drawn or taken away. The steering: the corner steers (straight, or through the power
- * steering) or doesn't. The brakes: the corner gets a brake (at the wheel) or none.
+ * steering) or doesn't. The brakes: the corner gets a brake (at the wheel) or none. W4, the drive: a wire from the
+ * motor or a differential's output (one that the simulation can't drive is refused, with why).
  */
 export function applyWire(op: WireOp) {
   const s = useApp.getState();
   if (op.op === 'steer') return s.wireSteer(op.corner, op.via);
-  if (op.on === (s.settings[op.corner].brake !== 'none')) return;
-  return s.setCornerSetting(op.corner, 'brake', op.on ? 'outboard' : 'none');
+  if (op.op === 'brake') return s.wireBrake(op.corner, op.on);
+  const dl = drivelineOf(s);
+  if (op.op === 'driveCut') return s.setDriveline(cutDrive(dl, op.to));
+  const next = wireDrive(dl, op.from, op.to);
+  if ('refused' in next) return s.notify(next.refused, 'warn');
+  s.setDriveline(next);
 }
 
 /** Round 24, W3: a node's mode switched (On / Off / Bypass). */
 export function applyMode(to: ModeTo, mode: NodeMode) {
   const s = useApp.getState();
+  if (typeof to === 'object') return editDiff(to.diff, (d) => { const { mode: _, ...rest } = d; return mode === 'on' ? rest : { ...rest, mode }; });
   switch (to) {
     case 'aero': return s.setAero({ on: mode === 'on' });
     case 'tow': return s.setTow({ on: mode === 'on' });
-    // (The hydraulics bypassed: always enough pressure.)
-    case 'hydraulics': return s.setBrakes({ on: mode === 'on' });
+    // (W4: On, the hydraulics modelled; Bypass, always enough pressure; Off, no brakes.)
+    case 'brakes': return s.setBrakesMode(mode);
     case 'powerSteering': return s.setPowerSteeringMode(mode);
   }
+}
+
+/** W4: a differential added on the car (unwired, where it's put: `at`, in the view's coordinates). */
+export function addDiff(at?: [number, number]): string {
+  const s = useApp.getState();
+  const dl = drivelineOf(s);
+  const id = newDiffId(dl);
+  s.setDriveline({ ...dl, diffs: [...dl.diffs, { id, type: 'open', outs: [null, null] }] });
+  if (at) useApp.setState({ nodeLayout: { ...(useApp.getState().nodeLayout ?? {}), [`car/${id}`]: [Math.round(at[0]), Math.round(at[1])] } });
+  return id;
+}
+
+/** W4: a differential taken out (its wires with it: what it drove isn't driven). */
+export function removeDiffNode(id: string) {
+  const s = useApp.getState();
+  s.setDriveline(removeDiff(drivelineOf(s), id));
 }

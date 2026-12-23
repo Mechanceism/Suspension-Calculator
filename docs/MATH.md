@@ -1042,6 +1042,14 @@ The bullets below record how it was built, step by step (GOALS round 11, M3a–M
     - It is shared out to the wheels across the axles by the split or bias. Within an axle:
       - Equally: open differential, or brakes without ABS.
       - By each wheel's grip left: limited-slip, locked or hub motors, brake traction control, ABS.
+    - **Center differential** (round 24, W4: both axles driven through differentials, wired in the node view). It allows a band of front shares s ∈ [lo, hi] of the push (`driveBand`):
+      - Open: [σ, σ], the drive split σ (as before; also when a hub motor drives one end).
+      - Limited-slip: a torque bias of up to 3.5 either way, as an axle's limited-slip: [min(σ, 1/4.5), max(σ, 3.5/4.5)], at most [0.22, 0.78].
+      - Locked (or bypassed, or both ends' differentials wired straight from the motor, their shafts tied): [0, 1].
+      - The driver's limit is the most push F some s in the band can share: F ≤ f + r, F·lo ≤ f, F·(1 − hi) ≤ r, with f and r the axles' own limits. Open, that is min(f/σ, r/(1 − σ)) as before.
+      - It shares the push by the axles' grip left, f / (f + r), kept within the band.
+      - The plan's limits (`longLimits`, `combinedLimit`) take the best s in the band: a golden-section search (each axle's limit falls or rises with s, so the smaller of the two has one peak).
+      - The steady solve and anti-squat take the static loads' front share, kept within the band.
   - **Driving styles** go straight to the wheels:
     - Drift: for 0.5 s into each turn, the rears are braked at twice their grip (they let go) and their drive is cut.
     - Drag: at the launch, the front brakes are held at their grip while the driven rears push up to the front brakes' hold, for 1.5 s.

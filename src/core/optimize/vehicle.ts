@@ -34,7 +34,7 @@ import { lineThrough } from '../math/geom';
 import { frameRail, frameBottomY, type FrameRail } from '../vehicle/frame';
 import { keyDimOf, framePointsOf } from './keyDims';
 import {
-  CORNER_IDS, isFront, isLeft, placement, poseFns, solveVehicle, staticCornerLoads, designGroundY, brakeOnChassis,
+  CORNER_IDS, isFront, isLeft, placement, poseFns, solveVehicle, staticCornerLoads, designGroundY, brakeOnChassis, driveBand,
   type AxleShared, type CornerLink, type BrakeMount, type CornerId, type DriveMount, type VehicleCorner, type VehicleResult, type ChassisPose, type DiffType, type VehicleInput, type DamperSpec,
 } from '../vehicle/vehicle';
 import { runStepsSync, type LsqResult } from './leastSquares';
@@ -193,6 +193,11 @@ export interface VehicleProblem {
   settings: Record<CornerId, { brake: BrakeMount; drive: DriveMount; abs?: boolean }>;
   /** Differential per axle (chassis-driven axles). */
   diff?: { front?: DiffType; rear?: DiffType };
+  /**
+   * Round 24, W4: the differential between the front and the rear, when both are driven through differentials
+   * (`driveBand`). Absent or open: shared by the drive split, as before.
+   */
+  centerDiff?: DiffType;
   /** Brake-based traction control on open differentials (round 5; off by default). */
   brakeTC?: boolean;
   /** R3: Corner goals kept for each design (absent: none). */
@@ -649,6 +654,7 @@ export const vehicleInputOf = (p: VehicleProblem, asm: AssembledVehicle, c: Omit
   lateralG: c.lateralG, brakingG: c.brakingG, brakeBias: p.brakeBias, accelG: c.accelG, driveSplit: p.driveSplit, shared: asm.shared ?? p.shared,
   ...(p.links?.length ? { links: p.links } : {}),
   gravityScale: c.gravityScale, groundOffset: c.groundOffset, tireGrip: p.tireGrip ?? DEFAULT_MF, diff: p.diff,
+  ...(p.centerDiff && p.centerDiff !== 'open' ? { centerDiff: p.centerDiff } : {}),
   ...(p.brakeLimit ? { brakeLimit: p.brakeLimit } : {}),
   ...(p.trailer ? { trailer: p.trailer } : {}),
   ...(p.rollingResistance && (c.speed ?? c.state?.speed ?? 0) > 0 ? { rollingResistance: p.rollingResistance } : {}),
@@ -914,7 +920,11 @@ function antiOf(p: VehicleProblem, e: VehicleEval, kind: 'antiDive' | 'antiSquat
   const rear = (['RL', 'RR'] as CornerId[]).filter((id) => p.settings[id].drive !== 'none');
   const front = (['FL', 'FR'] as CornerId[]).filter((id) => p.settings[id].drive !== 'none');
   if (!rear.length) return null;
-  const share = front.length ? 1 - p.driveSplit : 1;
+  // (Round 24, W4: through a center differential that isn't open, the static loads' split within its band, as the
+  // steady solver takes it.)
+  const [blo, bhi] = driveBand(p.centerDiff, p.driveSplit);
+  const staticFront = p.wheelbase > 0 ? Math.min(1, Math.max(0, (p.wheelbase + p.cg.z) / p.wheelbase)) : 0.5;
+  const share = front.length ? 1 - (bhi - blo > 1e-9 ? Math.min(bhi, Math.max(blo, staticFront)) : blo) : 1;
   return mean(rear.map((id) => {
     const ch = e.chars[id];
     const th = p.settings[id].drive === 'hub' ? ch.antiAngleContact : ch.antiAngleWheelCenter;

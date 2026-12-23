@@ -259,8 +259,11 @@ export const refFirst = <T extends ComparedCar>(cars: T[]): T[] => { const r = r
  * so what compares cars by identity sees the same car each time).
  */
 export const CURRENT_ALONE: ComparedCar = { id: CURRENT, label: 'Current', color: CURRENT_COLOR, snap: null, num: 1, badge: carBadge(1), tag: `${carBadge(1)} Current`, ref: true, hidden: false };
-/** The cars a Results view shows: those compared, or (Corners, Vehicles) the current design alone when none is ticked. */
-export const shownCars = (cars: ComparedCar[], mode: string): ComparedCar[] => (cars.length || (mode !== 'corners' && mode !== 'vehicles') ? cars : [CURRENT_ALONE]);
+/**
+ * The cars a Results view shows: those compared, or (Corners, Vehicles) the current design alone when none is ticked.
+ * Round 23, step 4: Strength, always the current design alone (its parts' loads come from the Tests tab's runs).
+ */
+export const shownCars = (cars: ComparedCar[], mode: string): ComparedCar[] => (mode === 'strength' ? [CURRENT_ALONE] : cars.length || (mode !== 'corners' && mode !== 'vehicles') ? cars : [CURRENT_ALONE]);
 /** The cars compared, following the ticks (a stable list while they don't change). */
 export function useComparedCars(): ComparedCar[] {
   const list = useSnapshots((st) => st.list), shown = useSnapshots((st) => st.shown), currentOn = useSnapshots((st) => st.currentOn);

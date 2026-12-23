@@ -8,7 +8,8 @@ import { ViewMenu } from './panels/ViewMenu';
 import { UnitsMenu } from './panels/UnitsMenu';
 import { DeviceMenu } from './panels/DeviceMenu';
 import { OptimizeMenu } from './panels/OptimizeMenu';
-import { StrengthMenu } from './panels/StrengthMenu';
+import { StrengthMenu, useTestsPartWorst } from './panels/StrengthMenu';
+import { partPaint, useStrengthBy } from './strengthPaint';
 import { TestsSidebar as TestsSidebarRaw, TestResults as TestResultsRaw, TestViewBar as TestViewBarRaw, useActiveTest } from './panels/TestsPanels';
 import { CourseViewport, useTestView, setTestView } from './viewport/CourseView';
 
@@ -91,6 +92,12 @@ function ViewStack({ corner, vehicle, active, cars = [], course }: {
   const inCorner = useApp((s) => s.workspace === 'corner');
   const gridOn = allCorners && (inCorner || (inResults && resultsCorners));
   const gridCars = inResults ? cars : ALONE;
+  // Round 23, step 4: Results → Strength colours the car's parts by the tests' worst loads (undefined: not shown).
+  const strengthOn = useCompareView((s) => s.mode === 'strength') && inResults;
+  const worst = useTestsPartWorst(strengthOn);
+  const strength = useApp((s) => s.strength);
+  const by = useStrengthBy((s) => s.by);
+  const paint = useMemo(() => (strengthOn ? partPaint(worst, strength, by) : undefined), [strengthOn, worst, strength, by]);
   const sGrid = [useCarModelsStore(), useCarModelsStore(), useCarModelsStore(), useCarModelsStore()];
   // Build the others a little after start, one at a time, so the first visit to each doesn't flash either.
   useEffect(() => {
@@ -119,7 +126,7 @@ function ViewStack({ corner, vehicle, active, cars = [], course }: {
       </Keep>}
       {built.vehicle && <Keep viewKey="vehicle" state={st('vehicle')}>
         <EachCarTo store={sVehicle} cars={cars} on={cars.length > 0 && drawn('vehicle')} current={current} />
-        <CarsFrom store={sVehicle}>{(ms) => <VehicleViewport model={ms[0]?.vehicle ?? vehicle} active={active === 'vehicle'} ghosts={ghostsOf(ms)} tags={tagsOf(ms)} mainHidden={!!ms[0]?.car.hidden} editable={!inResults} />}</CarsFrom>
+        <CarsFrom store={sVehicle}>{(ms) => <VehicleViewport model={ms[0]?.vehicle ?? vehicle} active={active === 'vehicle'} ghosts={ghostsOf(ms)} tags={tagsOf(ms)} mainHidden={!!ms[0]?.car.hidden} editable={!inResults} paint={paint} />}</CarsFrom>
       </Keep>}
       {built.testsStatic && <Keep viewKey="testsStatic" state={st('testsStatic')}>
         <EachCarTo store={sStatic} cars={cars} on={cars.length > 0 && drawn('testsStatic')} current={current} />

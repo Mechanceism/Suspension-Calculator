@@ -28,6 +28,7 @@ import { useCompare, runCompare, keptRun, designDifferences, compareTests, testS
 import { useRun, currentResult } from './TestsPanels';
 import { Section, fmt } from './FieldRows';
 import { CharacterPanel } from './CharacterPanel';
+import { StrengthResults } from './StrengthResults';
 import { Swatch, CarBadge, CarName } from './CarName';
 import { Plots, type PlotLine } from './Plots';
 import { CornerButtons, cornerFlags } from './CornerButtons';
@@ -237,6 +238,7 @@ export function CompareSidebar() {
           <button className={`chip${mode === 'vehicles' ? ' on' : ''}`} onClick={() => setCompareMode('vehicles')} title="The whole cars at the Vehicle view's sliders: their results and the design values that differ">Vehicles</button>
           <button className={`chip${mode === 'tests' ? ' on' : ''}`} onClick={() => setCompareMode('tests')} title="Every car on all their tests: the scores side by side, and the whole car's results">Tests</button>
           <button className={`chip${mode === 'character' ? ' on' : ''}`} onClick={() => setCompareMode('character')} title="The setup's character: each axle's characteristics against the ranges typical for each kind of driving (the current design, and the first other car ticked)">Character</button>
+          <button className={`chip${mode === 'strength' ? ' on' : ''}`} onClick={() => setCompareMode('strength')} title="Round 23: the current design's parts coloured by how near the tests brought them to breaking (each test's last run; the Strength menu sets each part's strength and safety factor)">Strength</button>
         </div>
         {mode === 'corners' && <CornerPicker />}
         {mode === 'tests' && (
@@ -247,8 +249,9 @@ export function CompareSidebar() {
             {cmp.error && <p className="hint warn-text">{cmp.error}</p>}
           </>
         )}
-        {!cars.length && <p className="hint">{mode === 'corners' || mode === 'vehicles' ? 'Nothing ticked: the current design is shown on its own; tick cars above to compare them.' : 'Nothing ticked: tick a car above to see its results.'}</p>}
-        {cars.length === 1 && <p className="hint">{cars[0]!.snap ? `“${cars[0]!.tag}”` : 'The current design'} alone; tick others above to see them beside it.</p>}
+        {mode === 'strength' && <p className="hint">The current design alone, from each test&apos;s last run on it as it is (the Tests tab, or Run all there). Snapshots keep only their tests&apos; scores, so they aren&apos;t shown here.</p>}
+        {mode !== 'strength' && !cars.length && <p className="hint">{mode === 'corners' || mode === 'vehicles' ? 'Nothing ticked: the current design is shown on its own; tick cars above to compare them.' : 'Nothing ticked: tick a car above to see its results.'}</p>}
+        {mode !== 'strength' && cars.length === 1 && <p className="hint">{cars[0]!.snap ? `“${cars[0]!.tag}”` : 'The current design'} alone; tick others above to see them beside it.</p>}
       </Section>
     </div>
   );
@@ -397,6 +400,7 @@ export function CompareResults({ corner, vehicle }: { corner: Model; vehicle: Ve
   const current = useMemo(() => ({ corner: cornerT, vehicle: vehicleT }), [cornerT, vehicleT]);
   // F29 / N5: the setup's character of every car ticked, each in its color.
   if (mode === 'character') return <CharacterPanel cars={cars} />;
+  if (mode === 'strength') return <StrengthResults />;
   if (!cars.length) return <section className="panel compare-panel"><h2>Results</h2><p className="muted small-text">Nothing ticked: add or tick a car (left) to see its results.</p></section>;
   // Round 16, R2: the corners worked out for Results → Corners only (Vehicles and Tests show whole cars).
   return <EachCar cars={cars} on withCorner={mode === 'corners' ? 'only' : false} slow current={current}>{(models) => <CompareBody models={models} />}</EachCar>;

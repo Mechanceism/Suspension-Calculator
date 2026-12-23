@@ -14,7 +14,8 @@ export const CORNER_COLORS: Record<CornerId, string> = { FL: '#338ced', FR: '#e7
 export const CAR_DASHES = ['', '6 4', '2 3', '10 3 2 3'];
 export const carDash = (i: number) => CAR_DASHES[i % CAR_DASHES.length]!;
 
-export type CompareMode = 'corners' | 'vehicles' | 'tests' | 'character';
+/** Round 23, step 4: Strength — the current design's parts coloured by the tests' worst loads. */
+export type CompareMode = 'corners' | 'vehicles' | 'tests' | 'character' | 'strength';
 const loadPins = (): string[] => { try { return JSON.parse(localStorage.getItem('susp.comparePins') ?? '[]') as string[]; } catch { return []; } };
 export const useCompareView = create<{ mode: CompareMode; pins: string[]; onlyDiff: boolean; picked: string | null; allCorners: boolean }>(() => ({
   mode: 'vehicles', pins: loadPins(), onlyDiff: false, picked: null, allCorners: false,

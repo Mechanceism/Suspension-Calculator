@@ -31,6 +31,7 @@ const SECTIONS: { title: string; rows: [string, string][] }[] = [
       ['Tab / Car', 'Back to the whole car'],
       ['Click a node / a point’s row', 'Pick that part or point (as clicking it in 3D)'],
       ['Type in a node’s box', 'Edit that value (Enter or click away to set it, Esc to leave it), as in the panels'],
+      ['Hover a blue result', 'What moves it: each point’s X / Y / Z per mm (click a line to pick the point)'],
       ['Drag a node', 'Move it (saved with the project; Undo puts it back)'],
       ['Drag the background / scroll', 'Pan / zoom'],
     ],

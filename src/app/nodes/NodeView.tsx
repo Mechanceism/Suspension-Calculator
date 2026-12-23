@@ -5,14 +5,16 @@
  * picks the point, as clicking them in the 3D view does; what's picked there is lit here. Nodes can be dragged:
  * where they were left is saved with the project. Y2: the values are edited on the nodes (nodes/edits.ts).
  */
-import { memo, useCallback, useEffect, useMemo, useRef, type KeyboardEvent } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import {
   ReactFlow, ReactFlowProvider, Background, BackgroundVariant, Controls, Handle, Panel, Position, useNodesState, useReactFlow,
   type Edge, type Node, type NodeProps,
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
 import { useShallow } from 'zustand/react/shallow';
-import { useApp, pickDesign, rootOf, selectedPoints, type ComponentId } from '../store';
+import { useApp, pickDesign, rootOf, selectedPoints, resolvedCorner, layoutOf, activePointKeys, type ComponentId, type DesignState } from '../store';
+import { pointLabel } from '../components';
+import { sensitivities, OUTPUT_META, type OutputKey, type Sensitivity } from './outputs';
 import {
   nodeGraph, placed, layoutKey, designGroups, designTypeName, nodeWidth, nodeHeight,
   type GraphNode, type NodeRow, type NodeLevel, type SocketKind, type NodeTone,
@@ -41,13 +43,18 @@ interface NodeData extends Record<string, unknown> {
   /** Rows whose point is picked. */
   lit: string[];
   onRow: (node: GraphNode, row: NodeRow) => void;
+  /** Y3: the pointer is over a result (its sensitivities shown). */
+  onResult: (row: NodeRow) => void;
 }
 type FlowNode = Node<NodeData, 'part'>;
 
 /** A row's values: typed boxes, a drop-down, tick boxes, a button, or its plain value. */
-function RowValue({ n, r }: { n: GraphNode; r: NodeRow }) {
+function RowValue({ n, r, onResult }: { n: GraphNode; r: NodeRow; onResult: (row: NodeRow) => void }) {
   const corner = n.pick?.corner;
   const many = (r.inputs?.length ?? 0) > 1;
+  if (r.result) {
+    return <span className="gnode-val result" title={`${r.result.hint} · hover: what moves it`} onMouseEnter={() => onResult(r)}>{r.text && <Local text={r.text} />}</span>;
+  }
   return (
     <span className="gnode-edit nodrag nowheel" onDoubleClick={(e) => e.stopPropagation()}>
       {r.inputs?.map((i, ix) => (
@@ -89,11 +96,11 @@ const PartNode = memo(function PartNode({ data }: NodeProps<FlowNode>) {
         {n.subtitle && <small>{n.subtitle}</small>}
       </div>
       {n.rows.map((r) => (
-        <div key={r.id} className={`gnode-row${data.lit.includes(r.id) ? ' lit' : ''}${r.point ? ' pickable' : ''}${r.out && !r.in && !r.inputs && !r.choice && !r.checks ? ' out' : ''}`}
+        <div key={r.id} className={`gnode-row${data.lit.includes(r.id) ? ' lit' : ''}${r.point ? ' pickable' : ''}${r.result ? ' result' : ''}${r.out && !r.in && !r.inputs && !r.choice && !r.checks ? ' out' : ''}`}
           onClick={r.point ? (e) => { e.stopPropagation(); data.onRow(n, r); } : undefined} title={r.point ? 'Pick this point' : undefined}>
           {r.in && <Handle type="target" position={Position.Left} id={`${r.id}:in`} isConnectable={false} className="sock" style={{ background: SOCKET_COLORS[r.in] }} />}
           <span className="gnode-label">{r.label}</span>
-          <RowValue n={n} r={r} />
+          <RowValue n={n} r={r} onResult={data.onResult} />
           {r.out && <Handle type="source" position={Position.Right} id={`${r.id}:out`} isConnectable={false} className="sock" style={{ background: SOCKET_COLORS[r.out] }} />}
         </div>
       ))}
@@ -101,6 +108,59 @@ const PartNode = memo(function PartNode({ data }: NodeProps<FlowNode>) {
   );
 });
 const NODE_TYPES = { part: PartNode };
+
+const AXIS = ['X', 'Y', 'Z'] as const;
+/** A signed number to two significant figures (a sensitivity). */
+const sig = (v: number) => (v > 0 ? '+' : v < 0 ? '−' : '') + Number(Math.abs(v).toPrecision(2)).toString();
+
+/**
+ * Y3: what moves a result — the design's points' coordinates, the largest first (per mm each is moved). Stays shown
+ * until another result is hovered or it is closed; a row picks its point.
+ */
+function SensitivityPanel({ row, design, onClose }: { row: NodeRow; design: DesignState; onClose: () => void }) {
+  const res = row.result!;
+  const [list, setList] = useState<Sensitivity[] | null | 'working'>('working');
+  const c = resolvedCorner(design, res.corner);
+  const g = c.geom;
+  const kind = g.kind ?? 'doubleWishbone';
+  const layout = layoutOf(g);
+  useEffect(() => {
+    if (res.key === 'rollStiffness') { setList(null); return; }
+    setList('working');
+    // (After a frame: worked out once per design, and kept.)
+    const t = window.setTimeout(() => {
+      const pts = activePointKeys(kind, layout, g.steerMechanism ?? 'rack', !!g.steeredAxle);
+      const all = sensitivities(g, c.spring.springRate.value, pts)?.[res.key as OutputKey] ?? null;
+      // (The ones that matter: a thousandth of the largest or more.)
+      const top = Math.abs(all?.[0]?.perMm ?? 0);
+      setList(all ? all.filter((x) => Math.abs(x.perMm) > Math.max(1e-9, top * 1e-3)).slice(0, 6) : null);
+    }, 30);
+    return () => window.clearTimeout(t);
+  }, [row, g, c.spring.springRate.value, kind, layout, res.key]);
+  const unit = res.key === 'rollStiffness' ? '' : OUTPUT_META[res.key].unit;
+  return (
+    <div className="node-sens">
+      <div className="node-sens-head"><b>{row.label}</b> <span className="gnode-val result"><Local text={row.text ?? ''} /></span><button className="icon-btn" onClick={onClose} aria-label="Close">✕</button></div>
+      <div className="muted node-sens-hint">{res.hint}</div>
+      {res.key === 'rollStiffness' ? <div className="muted">Set by the corners’ wheel rates, the bar and the track: change the spring rates or the bar.</div>
+        : list === 'working' ? <div className="muted">Working out what moves it…</div>
+          : !list?.length ? <div className="muted">Nothing moves it here (or the linkage can’t be solved).</div>
+            : (
+              <>
+                <div className="muted">Moving a point 1 mm changes it by:</div>
+                <table><tbody>
+                  {list.map((s) => (
+                    <tr key={`${s.point}${s.axis}`} className="pickable" title="Pick this point" onClick={() => { activate(res.corner); useApp.getState().select({ kind: 'point', id: s.point }); }}>
+                      <td>{pointLabel(s.point, kind, layout)} {AXIS[s.axis]}</td>
+                      <td className="num">{sig(s.perMm)} {unit}</td>
+                    </tr>
+                  ))}
+                </tbody></table>
+              </>
+            )}
+    </div>
+  );
+}
 
 function NodeCanvas() {
   const design = useApp(useShallow(pickDesign));
@@ -122,12 +182,21 @@ function NodeCanvas() {
     useApp.getState().select({ kind: 'point', id: row.point });
   }, []);
 
+  // Y3: the result hovered (its sensitivities shown in the top-right panel), by its node and row.
+  const [hovered, setHovered] = useState<{ node: string; row: string } | null>(null);
+  const onResult = useCallback((row: NodeRow) => {
+    const node = graphRef.current.nodes.find((n) => n.rows.includes(row));
+    if (node) setHovered({ node: node.id, row: row.id });
+  }, []);
+  const hoveredRow = hovered ? graph.nodes.find((n) => n.id === hovered.node)?.rows.find((r) => r.id === hovered.row) : undefined;
+  useEffect(() => setHovered(null), [shownLevel]);
+
   const flowNodes = useMemo<FlowNode[]>(() => graph.nodes.map((n) => {
     const inActive = n.pick ? rootOf(n.pick.corner, design.links) === activeRoot : false;
     const picked = n.opens ? inActive : !!n.pick?.component && inActive && selection?.kind === 'component' && selection.id === n.pick.component;
     const lit = inActive ? n.rows.filter((r) => r.point && pickedPoints.includes(r.point)).map((r) => r.id) : [];
-    return { id: n.id, type: 'part', position: { x: n.x, y: n.y }, data: { node: n, picked, lit, onRow }, deletable: false, connectable: false };
-  }), [graph, selection, pickedPoints, activeRoot, design.links, onRow]);
+    return { id: n.id, type: 'part', position: { x: n.x, y: n.y }, data: { node: n, picked, lit, onRow, onResult }, deletable: false, connectable: false };
+  }), [graph, selection, pickedPoints, activeRoot, design.links, onRow, onResult]);
 
   const [nodes, setNodes, onNodesChange] = useNodesState<FlowNode>(flowNodes);
   // The graph changed (an edit, the level, a pick): the new nodes, keeping what React Flow measured and a drag in hand.
@@ -228,6 +297,9 @@ function NodeCanvas() {
           {group && <><span className="muted">›</span><span className="chip on" title="This corner design's parts">{group.title} · {designTypeName(design, group.root)}</span></>}
           {dragged && <button className="chip" onClick={resetLayout} title="Put this level's nodes back where the layout puts them">Reset layout</button>}
         </Panel>
+        {hoveredRow?.result && (
+          <Panel position="top-right"><SensitivityPanel row={hoveredRow} design={design} onClose={() => setHovered(null)} /></Panel>
+        )}
         <Panel position="bottom-center" className="node-hint muted">
           {group ? 'Click a part or a point to pick it · drag to move · Tab or Car to go back' : 'Double-click a corner design (or Tab) to open it · click to pick · drag to move'}
         </Panel>

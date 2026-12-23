@@ -839,6 +839,18 @@ tr.clickable:hover { background: var(--panel-2); }
 .gnode-edit .chip { padding: 0 8px; height: 20px; font-size: 11px; }
 .gnode-check { display: inline-flex; align-items: center; gap: 3px; margin-right: 6px; color: var(--text); white-space: nowrap; }
 .gnode-check input { margin: 0; }
+.gnode-row.result .gnode-label { font-style: italic; }
+.gnode-val.result { color: #8ecae6; cursor: help; }
+.gnode-row.result:hover { background: rgba(142, 202, 230, 0.08); }
+.node-sens { width: 300px; background: rgba(28, 32, 39, 0.96); border: 1px solid #3a4150; border-radius: 6px; padding: 8px 10px; font-size: 12px; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4); }
+.node-sens-head { display: flex; align-items: center; gap: 8px; }
+.node-sens-head .icon-btn { margin-left: auto; }
+.node-sens-hint { margin: 3px 0 6px; font-size: 11.5px; }
+.node-sens table { width: 100%; border-collapse: collapse; margin-top: 4px; }
+.node-sens td { padding: 2px 4px; }
+.node-sens td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.node-sens tr.pickable { cursor: pointer; }
+.node-sens tr.pickable:hover { background: rgba(255, 255, 255, 0.06); }
 .gnode-row.out { justify-content: flex-end; }
 .gnode-row.pickable { cursor: pointer; }
 .gnode-row.pickable:hover { background: rgba(255, 255, 255, 0.05); }

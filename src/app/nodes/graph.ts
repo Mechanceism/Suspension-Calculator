@@ -19,6 +19,7 @@ import { lockKeys } from '../locks';
 import { SUSPENSION_KINDS, SUSPENSION_LABELS, type SuspensionKind } from '../../core/suspension/doubleWishbone';
 import { strengthRoot, type PartStrengthSpec } from '../../core/suspension/strength';
 import { partPlace } from '../strengthTable';
+import { outputsOf, axleRollStiffness, OUTPUT_META, type OutputKey, type DesignOutputs } from './outputs';
 import { CORNER_IDS, isFront, type CornerId } from '../../core/vehicle/vehicle';
 
 /** What a socket carries (its colour): a joint's kind inside a corner, or what reaches a corner on the car. */
@@ -65,6 +66,11 @@ export interface NodeRow {
   checks?: RowCheck[];
   /** Y2: a button (opens the Strength menu at the node's corner). */
   action?: { label: string; to: 'strength'; title?: string };
+  /**
+   * Y3: a characteristic this node sets (its value in `text`), of the design `corner` uses; hovering it shows how
+   * much each of that design's points moves it (none for the axle's roll stiffness: `of` is the axle then).
+   */
+  result?: { key: OutputKey | 'rollStiffness'; corner: CornerId; hint: string };
 }
 
 /** What a node is (its header colour): a part of a corner, or one of the car's. */
@@ -126,6 +132,16 @@ export const nodeWidth = (n: Pick<GraphNode, 'rows' | 'title' | 'subtitle'>) => 
 const input = (field: Field, unit: string, to: EditTo, lockKey?: string): RowInput => ({ field, unit, to, ...(lockKey ? { lockKey } : {}) });
 /** A row with one typed value. */
 const valueRow = (id: string, label: string, i: RowInput): NodeRow => ({ id, label, inputs: [i] });
+
+/** Y3: result rows for these characteristics of a design (those it has: none when the linkage can't be solved). */
+const resultRows = (out: DesignOutputs | null, keys: OutputKey[], corner: CornerId): NodeRow[] => keys.flatMap((k) => {
+  const v = out?.[k];
+  if (v === undefined) return [];
+  const m = OUTPUT_META[k];
+  return [{ id: `out-${k}`, label: m.label, text: `${(Math.abs(v) < 0.5 * 10 ** -m.digits ? 0 : v).toFixed(m.digits)}${m.unit ? ` ${m.unit}` : ''}`, result: { key: k, corner, hint: m.hint } }];
+});
+/** A design's characteristics (its spring rate for the wheel rate). */
+const designOut = (c: CornerDesign) => outputsOf(c.geom, c.spring.springRate.value);
 
 const f1 = (v: number) => (Math.abs(v) < 0.05 ? 0 : v).toFixed(1);
 const f0 = (v: number) => (Math.abs(v) < 0.5 ? 0 : v).toFixed(0);
@@ -279,6 +295,13 @@ function carGraph(d: DesignState): NodeGraph {
         ...(sh.antiRollBar === 'wheelRate' ? [shIn('arb', 'Bar rate at the wheel', 'arbRate')] : sh.antiRollBar === 'torsionBar' ? [shIn('arb', 'Torsion bar rate', 'barRate')] : []),
         { id: 'heaveType', label: 'Heave spring', choice: { value: sh.heaveSpring, options: [['none', 'None'], ['wheelRate', 'Rate at the wheel'], ['monoshock', 'Monoshock']], to: { op: 'heave', axle } } },
         ...(sh.heaveSpring !== 'none' ? [shIn('heave', 'Heave rate at the wheel', 'heaveRate')] : []),
+        ...((): NodeRow[] => {
+          const k = axleRollStiffness(d, axle);
+          return k === null ? [] : [{
+            id: 'out-roll', label: 'Roll stiffness ≈', text: `${f0(k)} N·m/°`,
+            result: { key: 'rollStiffness', corner: ids[0]!, hint: 'The springs (wheel rate) and the bar over the track, as built (a torsion bar by its lever model). The Vehicle results give it from the whole car in a turn.' },
+          }];
+        })(),
         { id: 'bar', label: 'To both corners', out: 'bar' },
       ],
     });
@@ -320,6 +343,7 @@ function carGraph(d: DesignState): NodeGraph {
           ],
         })),
         valueRow('spring', 'Spring rate', input(c.spring.springRate, SPRING_META.springRate.unit, { op: 'spring', key: 'springRate' }, lockKeys.field(g.root, 'spring', 'springRate'))),
+        ...resultRows(designOut(c), ['rcHeight', 'camberGain'], g.root),
         { id: 'tire', label: 'Tire', text: c.tireSizeText || `${f0(c.geom.scalars.tireDiameter.value)} mm` },
         { id: 'contact', label: 'Contact patch', out: 'contact' },
       ],
@@ -419,6 +443,7 @@ function groupGraph(d: DesignState, level: CornerId): NodeGraph {
     lockKeys: ([0, 1, 2] as const).map((axis) => lockKeys.point(root, k, axis)),
     ...(ins.has(k) ? { in: jointKind(k) } : {}), ...(outs.has(k) ? { out: jointKind(k) } : {}),
   });
+  const out = designOut(c);
   const partNodes: GraphNode[] = present.map((id) => {
     const def = defs[id];
     const ins = new Set(parentsOf(id).flatMap((p) => shared(id, p)));
@@ -434,11 +459,14 @@ function groupGraph(d: DesignState, level: CornerId): NodeGraph {
       rows.push(sp('springRate', 'Spring rate'), sp('freeLength', 'Free length'));
       if (c.damperMode === 'curve') rows.push({ id: 'damper', label: 'Damper', text: 'Dyno curves (Inspector)' });
       else rows.push(dm('bumpDamping', c.damperMode === 'twoStage' ? 'Bump, low speed' : 'Damping, bump'), dm('reboundDamping', c.damperMode === 'twoStage' ? 'Rebound, low speed' : 'Damping, rebound'));
+      rows.push(...resultRows(out, ['motionRatio', 'wheelRate'], root));
     }
+    if (id === 'upright') rows.push(...resultRows(out, ['kpi', 'caster', 'scrub', 'trail'], root));
     if (id === 'wheel') {
       const sc = (k: ScalarKey, label: string, unit: string) => valueRow(k, label, input(g.scalars[k], unit, { op: 'scalar', key: k }, lockKeys.field(root, 'scalar', k)));
       rows.push({ id: 'tire', label: 'Tire', text: c.tireSizeText || `${f0(g.scalars.tireDiameter.value)} mm` });
       rows.push(sc('staticCamber', 'Static camber', 'deg'), sc('staticToe', 'Static toe (+ in)', 'deg'));
+      rows.push(...resultRows(out, ['camberGain', 'bumpSteer'], root));
       rows.push({ id: 'contact', label: 'Contact patch', out: 'contact' });
     }
     rows.push(...strengthRow(id));
@@ -448,7 +476,7 @@ function groupGraph(d: DesignState, level: CornerId): NodeGraph {
     ? [{ id: 'linkage', tone: 'linkage', title: 'Linkage', subtitle: 'Edit it in the Linkage editor', x: 0, y: 0, rows: [{ id: 'bodies', label: 'Bodies', text: String(g.custom?.bodies.length ?? 0) }, { id: 'joints', label: 'Joints', text: String(g.custom?.joints.length ?? 0) }], pick: { corner: group.root } }]
     : [];
   const groupIn: GraphNode = { id: 'in', tone: 'groupIo', title: 'From the car', x: 0, y: 0, rows: inputs.map((i) => ({ id: i.id, label: i.label, out: i.kind })) };
-  const groupOut: GraphNode = { id: 'out', tone: 'groupIo', title: 'To the car', x: 0, y: 0, rows: [{ id: 'contact', label: 'Contact patch', in: 'contact' }] };
+  const groupOut: GraphNode = { id: 'out', tone: 'groupIo', title: 'To the car', x: 0, y: 0, rows: [{ id: 'contact', label: 'Contact patch', in: 'contact' }, ...resultRows(out, ['rcHeight', 'rcMigration'], root)] };
 
   // Columns by how far each part is from the chassis (its longest chain of parents).
   const depth = new Map<ComponentId, number>();

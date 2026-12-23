@@ -3,11 +3,13 @@ import { showView, slotRef, useViewFade } from './viewport/viewFade';
 import { useModel } from './useModel';
 import { useApp, pickDesign } from './store';
 import { modelSnapshot, testsSnapshot } from './project';
-import { FileMenu, Notice } from './panels/FileMenu';
+import { FileMenu, FileTitle, Notice } from './panels/FileMenu';
 import { ViewMenu } from './panels/ViewMenu';
 import { UnitsMenu } from './panels/UnitsMenu';
 import { DeviceMenu } from './panels/DeviceMenu';
 import { OptimizeMenu } from './panels/OptimizeMenu';
+import { StrengthMenu, useCarsPartWorst } from './panels/StrengthMenu';
+import { partPaint, useStrengthBy } from './strengthPaint';
 import { TestsSidebar as TestsSidebarRaw, TestResults as TestResultsRaw, TestViewBar as TestViewBarRaw, useActiveTest } from './panels/TestsPanels';
 import { CourseViewport, useTestView, setTestView } from './viewport/CourseView';
 
@@ -90,6 +92,13 @@ function ViewStack({ corner, vehicle, active, cars = [], course }: {
   const inCorner = useApp((s) => s.workspace === 'corner');
   const gridOn = allCorners && (inCorner || (inResults && resultsCorners));
   const gridCars = inResults ? cars : ALONE;
+  // Round 23, step 4: Results → Strength colours the car's parts by the tests' worst loads (undefined: not shown) —
+  // the reference car's (the solid one; a snapshot's from the part loads saved with its results).
+  const strengthOn = useCompareView((s) => s.mode === 'strength') && inResults;
+  const refCar = useMemo(() => cars.slice(0, 1), [cars]);
+  const [refParts] = useCarsPartWorst(refCar, strengthOn);
+  const by = useStrengthBy((s) => s.by);
+  const paint = useMemo(() => (strengthOn ? (refParts ? partPaint(refParts.worst, refParts.strength, by) : null) : undefined), [strengthOn, refParts, by]);
   const sGrid = [useCarModelsStore(), useCarModelsStore(), useCarModelsStore(), useCarModelsStore()];
   // Build the others a little after start, one at a time, so the first visit to each doesn't flash either.
   useEffect(() => {
@@ -118,7 +127,7 @@ function ViewStack({ corner, vehicle, active, cars = [], course }: {
       </Keep>}
       {built.vehicle && <Keep viewKey="vehicle" state={st('vehicle')}>
         <EachCarTo store={sVehicle} cars={cars} on={cars.length > 0 && drawn('vehicle')} current={current} />
-        <CarsFrom store={sVehicle}>{(ms) => <VehicleViewport model={ms[0]?.vehicle ?? vehicle} active={active === 'vehicle'} ghosts={ghostsOf(ms)} tags={tagsOf(ms)} mainHidden={!!ms[0]?.car.hidden} editable={!inResults} />}</CarsFrom>
+        <CarsFrom store={sVehicle}>{(ms) => <VehicleViewport model={ms[0]?.vehicle ?? vehicle} active={active === 'vehicle'} ghosts={ghostsOf(ms)} tags={tagsOf(ms)} mainHidden={!!ms[0]?.car.hidden} editable={!inResults} paint={paint} />}</CarsFrom>
       </Keep>}
       {built.testsStatic && <Keep viewKey="testsStatic" state={st('testsStatic')}>
         <EachCarTo store={sStatic} cars={cars} on={cars.length > 0 && drawn('testsStatic')} current={current} />
@@ -221,8 +230,10 @@ export function App() {
   const compareRuns = useCompare((s) => s.runs);
   // Round 15: the reference first (driven, drawn solid), whatever its place in the list.
   const listCars = useComparedCars();
-  // Round 22, W3: Corners and Vehicles show the current design alone when nothing is ticked.
-  const cars = useMemo(() => refFirst(shownCars(listCars, compareMode)), [listCars, compareMode]);
+  // Round 22, W3: Results → Corners and Vehicles show the current design alone when nothing is ticked (in Results only:
+  // round 23 — the other tabs' views had been handed that one car too).
+  const inCompare = workspace === 'compare';
+  const cars = useMemo(() => refFirst(inCompare ? shownCars(listCars, compareMode) : listCars), [listCars, compareMode, inCompare]);
   const compareTests = workspace === 'compare' && compareMode === 'tests';
   // Round 16, R2: Results → Corners shows the Corner view (every car's corner), with the Corner page's sliders.
   const compareCorners = workspace === 'compare' && compareMode === 'corners';
@@ -252,6 +263,8 @@ export function App() {
     if (startsWithChoice(window.location.search, s.fileName)) openStartChoice(true);
   }, []);
   const [help, setHelp] = useState(false);
+  // The top bar's note on the tab shown (shortened with … when the bar is narrow; the full text on hover).
+  const note = workspace === 'corner' ? 'Chassis fixed · one corner' : workspace === 'vehicle' ? 'Whole car · quasi-static' : workspace === 'compare' ? (cars.length > 1 ? `Results · ${cars.length} cars compared` : cars.length ? `Results · ${cars[0]!.snap ? cars[0]!.label : 'current design'}` : 'Results · nothing ticked') : 'Tests · steady states + ride over time';
   const canUndo = useHistory((h) => h.canUndo);
   const canRedo = useHistory((h) => h.canRedo);
 
@@ -300,15 +313,17 @@ export function App() {
     // --left-w: the Optimize menu sits beside the left panel and follows its edge (round 8, J2).
     <div className="app" style={{ gridTemplateColumns: `${leftW}px 5px minmax(200px, 1fr) 5px ${rightW}px`, ['--left-w' as string]: `${leftW}px` }}>
       <header className="topbar">
-        <h1>Suspension Calculator</h1>
-        <FileMenu />
-        <ViewMenu />
-        <OptimizeMenu />
-        <UnitsMenu />
-        <DeviceMenu />
-        <div className="history-btns">
-          <button className="menu-btn" onClick={undo} disabled={!canUndo} title="Undo (Ctrl+Z)">↶</button>
-          <button className="menu-btn" onClick={redo} disabled={!canRedo} title="Redo (Ctrl+Y)">↷</button>
+        <div className="topbar-left">
+          <h1>Suspension Calculator</h1>
+          <FileTitle />
+          <FileMenu />
+          <div className="history-btns">
+            <button className="menu-btn" onClick={undo} disabled={!canUndo} title="Undo (Ctrl+Z)">↶</button>
+            <button className="menu-btn" onClick={redo} disabled={!canRedo} title="Redo (Ctrl+Y)">↷</button>
+          </div>
+          <ViewMenu />
+          <OptimizeMenu />
+          <StrengthMenu />
         </div>
         <nav className="workspace-switch" role="tablist" aria-label="Workspace">
           <button role="tab" aria-selected={workspace === 'corner'} className={workspace === 'corner' ? 'on' : ''} onClick={() => setWorkspace('corner')}>Corner</button>
@@ -316,9 +331,15 @@ export function App() {
           <button role="tab" aria-selected={workspace === 'tests'} className={workspace === 'tests' ? 'on' : ''} onClick={() => setWorkspace('tests')} title="Chains of driving segments run on the whole car">Tests</button>
           <button role="tab" aria-selected={workspace === 'compare'} className={workspace === 'compare' ? 'on' : ''} onClick={() => setWorkspace('compare')} title="The current design's results — vehicles, tests, setup character — on their own, or beside a snapshot (another design: File → Take snapshot / Import snapshot)">Results</button>
         </nav>
-        <BusyIndicator />
-        <span className="muted topbar-note">{workspace === 'corner' ? 'Chassis fixed · one corner' : workspace === 'vehicle' ? 'Whole car · quasi-static' : workspace === 'compare' ? (cars.length > 1 ? `Results · ${cars.length} cars compared` : cars.length ? `Results · ${cars[0]!.snap ? cars[0]!.label : 'current design'}` : 'Results · nothing ticked') : 'Tests · steady states + ride over time'}</span>
-        <button className="menu-btn help-btn" onClick={() => setHelp(true)} title="Keyboard & mouse help (?)">?</button>
+        <div className="topbar-right">
+          <div className="topbar-status">
+            <BusyIndicator />
+            <span className="muted topbar-note" title={note}>{note}</span>
+          </div>
+          <button className="menu-btn help-btn" onClick={() => setHelp(true)} title="Keyboard & mouse controls (?)">Keybinds</button>
+          <UnitsMenu />
+          <DeviceMenu />
+        </div>
       </header>
       {help && <HelpOverlay onClose={() => setHelp(false)} />}
       <SetupWizard />

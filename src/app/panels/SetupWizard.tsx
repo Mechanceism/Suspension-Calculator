@@ -153,7 +153,7 @@ const DriveStep: StepView = ({ apply }) => {
               <tr key={id}>
                 <td><b>{id}</b></td>
                 <td><input type="checkbox" checked={c.steered} onChange={(e) => setSetting(id, 'steered', e.target.checked)} /></td>
-                <td><input type="checkbox" checked={c.steered && c.powerSteering !== false} disabled={!c.steered} onChange={(e) => setSetting(id, 'powerSteering', e.target.checked)} /></td>
+                <td>{c.steered && <input type="checkbox" checked={c.powerSteering !== false} onChange={(e) => setSetting(id, 'powerSteering', e.target.checked)} />}</td>
                 <td><input type="checkbox" checked={c.powered} onChange={(e) => setSetting(id, 'powered', e.target.checked)} /></td>
                 <td>
                   <select value={c.drive} disabled={!c.powered} onChange={(e) => setSetting(id, 'drive', e.target.value as 'chassis' | 'hub')} title="Chassis: a differential and halfshaft; hub: a motor in the wheel">

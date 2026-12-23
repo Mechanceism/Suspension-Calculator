@@ -19,6 +19,8 @@ import { dropEnergy, type DropEnergy } from '../vehicle/dropEnergy';
 import { characteristics, deg, type Characteristics } from '../suspension/characteristics';
 import { fitFreeLength, type BumpStopKind } from '../suspension/spring';
 import type { TireCompound } from '../tire/thermal';
+import type { StrengthSettings } from '../suspension/strength';
+import { partUseTracker, steerRatingOf } from '../tests/partUse';
 import type { TireProfile } from '../tire/geometry';
 import type { TireForceModel } from '../tire/model';
 import { patchGrip, DEFAULT_GRIP, type GripModel, type PatchGrip } from '../tire/grip';
@@ -53,7 +55,8 @@ const G = 9.80665;
 
 export type VehicleGoalKind =
   | 'grip' | 'lateralLimit' | 'brakingLimit' | 'contactArea' | 'inclination' | 'roll' | 'lltd' | 'rollStiffness' | 'pitch' | 'antiDive' | 'antiSquat' | 'bumpSteer' | 'testPass' | 'testReserve' | 'testTime'
-  | 'steeringEffort' | 'parkingEffort' | 'scrubLimit' | 'shimmy' | 'recentering' | 'rollover' | 'drop' | 'returnTime' | 'returnOvershoot';
+  | 'steeringEffort' | 'parkingEffort' | 'scrubLimit' | 'shimmy' | 'recentering' | 'rollover' | 'drop' | 'returnTime' | 'returnOvershoot'
+  | 'partStrength';
 
 export interface VehicleGoalMeta {
   short: string; label: string; unit: string; target: number; tolerance: number; hint: string; maximize?: boolean;
@@ -94,6 +97,7 @@ export const VEHICLE_GOAL_META: Record<VehicleGoalKind, VehicleGoalMeta> = {
   drop: { short: 'Drop', label: 'Survives a drop of, at least', unit: 'm', target: 0.5, tolerance: 0.01, atLeast: true, uses: 'drop', hint: 'The flat drop (level, from a standstill) the car takes before its suspension runs out of travel: the energy the springs, bump stops and tires store from ride height to full bump against the car\'s weight falling the drop plus how far the body sinks (the dampers\' share left out: on the safe side). Ride height, the motion ratios and the bump travel move it. After a run the real drop from the target is driven (parts and the driver judged as in Vehicle results → Drop height); if it fails, the target goes up 10 % and the run continues (at most twice). Only a value below the target counts.' },
   returnTime: { short: 'Back to center', label: 'Back to center within (steering let go mid-turn)', unit: 's', target: 1.5, tolerance: 0.02, limit: true, uses: 'geometry', hint: 'Round 21: the steering wheel let go mid-turn (Steering → Power steering and the driver: the speed and lateral g of the check), hands off: the time until the wheels are back within 10 % of where they were — the trail (caster and the tire\u2019s pneumatic trail) turns them back against the steering\u2019s friction and inertia. Too little trail and it is slow or stops short (the friction holds it); only above the limit counts. With Overshoot at most and Effort at speed, caster comes from these instead of a target.' },
   returnOvershoot: { short: 'Overshoot', label: 'Overshoot past center at most (steering let go mid-turn)', unit: '%', target: 15, tolerance: 0.5, limit: true, uses: 'geometry', hint: 'Round 21: in the same check, how far the wheels swing past center after coming back, as a share of where they started: too much trail (or too little damping) and the steering overshoots and oscillates. Only above the limit counts.' },
+  partStrength: { short: 'Part strength', label: 'Parts with their own strength within their safety factor (load cases)', unit: '%', target: 100, tolerance: 1, limit: true, uses: 'all', hint: 'Round 23: in every load case (a test\u2019s steady states when one is selected), each part with a strength or a safety factor of its own (Strength menu: your figures, a tube, a catalog rating) \u2014 its load \u00d7 the factor it needs, as a share of its strength. 100 % = right at its factor; only above the limit counts. Reported: the nearest part. Parts left on the estimate aren\u2019t judged: the estimate is rated for what the part\u2019s own geometry puts on it, so moving points moves it too (as the tests\u2019 *Part under its safety factor*). The tests\u2019 own drives can load parts harder than these steady states (bumps, landings): check *Weakest parts* in the results.' },
   bumpSteer: { short: 'Bump steer', label: 'Bump steer (every design)', unit: '°', target: 0, tolerance: 0.01, uses: 'geometry', hint: 'Keeps every corner design free of bump steer over the travel range while the rest is optimized. Reported: worst deviation, °.' },
 };
 export const VEHICLE_GOAL_KINDS = Object.keys(VEHICLE_GOAL_META) as VehicleGoalKind[];
@@ -105,7 +109,7 @@ export const VEHICLE_GOAL_KINDS = Object.keys(VEHICLE_GOAL_META) as VehicleGoalK
  */
 export interface VehicleGoal { kind: VehicleGoalKind; target: number; weight: number; lo?: number; hi?: number; corners?: CornerId[] }
 /** R3: the whole-car goals about tires and corners, which take a scope (the rest are the car's own). */
-export const SCOPED_GOALS: readonly VehicleGoalKind[] = ['grip', 'contactArea', 'inclination', 'bumpSteer', 'steeringEffort', 'parkingEffort', 'scrubLimit', 'recentering'];
+export const SCOPED_GOALS: readonly VehicleGoalKind[] = ['grip', 'contactArea', 'inclination', 'bumpSteer', 'steeringEffort', 'parkingEffort', 'scrubLimit', 'recentering', 'partStrength'];
 /**
  * R3: a Corner goal (kinematic: camber gain, roll center, KPI, caster…) kept by the whole-car optimizer for one
  * design (its root corner), its value from that design's own travel sweep as the Corner optimizer works it out.
@@ -260,6 +264,11 @@ export interface VehicleProblem {
   tireGrip?: TireGrip;
   /** Round 18, S8: each axle's tires' grip against their tread temperature (a generic curve per kind; absent or 'none': the grip as given). */
   tireCompound?: { front: TireCompound; rear: TireCompound };
+  /**
+   * Round 23, step 3: the parts' own strengths and safety factors (suspension/strength.ts; absent: every part on the
+   * estimate at 1.5×). The tests record each part's worst load against it (tests/partUse.ts).
+   */
+  strength?: StrengthSettings;
   /** The rear tires' grip model when they differ from the front (default: the same). */
   tireGripRear?: TireGrip;
   /** Round 16, R6: a corner's own grip model (default: its axle's). */
@@ -324,7 +333,17 @@ export interface VehicleEval {
   liftOff?: LiftOff | null;
   /** R4: the drop the suspension takes by energy (only when a goal needs it). null = the car at rest didn't solve. */
   drop?: DropEnergy | null;
+  /**
+   * Round 23, step 5: each part's worst over the load cases, as its load × the safety factor it needs ÷ its strength
+   * (only when a goal needs it). null = the car at rest didn't solve (no static loads for the estimates).
+   */
+  parts?: PartShare[] | null;
 }
+/**
+ * A part's worst share in the load cases (1 = at its safety factor). `own`: it has a strength or a factor of its own,
+ * so the goal judges it (an estimate is rated for what its own geometry puts on it: moving points moves it too).
+ */
+export interface PartShare { id: CornerId; part: string; share: number; case: string; own: boolean }
 
 /** R5c: a torsion bar's rate variable is in N·m/° (the app's unit); the problem's bar is N·mm/rad. */
 export const BAR_UNIT = 1000 * (180 / Math.PI);
@@ -807,8 +826,44 @@ export function evaluateVehicle(p: VehicleProblem, geometries: Partial<Record<Co
     if (guesses && rest.converged && !frozen) guesses.dropRest = rest.pose;
     drop = dropEnergy(input, rest, p.dropCalibration ?? 1);
   }
-  return { geometries, cases, chars: asm.chars, ...(limit !== undefined ? { limit } : {}), ...(brakeLimit !== undefined ? { brakeLimit } : {}), ...(liftOff !== undefined ? { liftOff } : {}), ...(drop !== undefined ? { drop } : {}) };
+  // Round 23, step 5: each part's worst in the load cases, only when a goal asks for it.
+  const parts = p.goals.some((g) => g.kind === 'partStrength') ? partShares(p, asm, cases, guesses, frozen) : undefined;
+  return { geometries, cases, chars: asm.chars, ...(limit !== undefined ? { limit } : {}), ...(brakeLimit !== undefined ? { brakeLimit } : {}), ...(liftOff !== undefined ? { liftOff } : {}), ...(drop !== undefined ? { drop } : {}), ...(parts !== undefined ? { parts } : {}) };
 }
+
+/**
+ * Round 23, step 5: each part's worst share in the load cases (its load × the safety factor it needs ÷ its strength),
+ * judged as the tests judge it (partUse.ts: the same strengths, estimates and positions). Each case's tire forces
+ * (world) are turned into the chassis, then each corner's frame (x outboard), at the corner's solved travel and the
+ * case's rack.
+ */
+function partShares(p: VehicleProblem, asm: AssembledVehicle, cases: CaseEval[], guesses?: Partial<Record<string, ChassisPose>>, frozen = false): PartShare[] | null {
+  const rest = solveVehicle(vehicleInputOf(p, asm, { lateralG: 0, brakingG: 0, accelG: 0 }), { guess: guesses?.partRest });
+  if (!rest.converged) return null;
+  if (guesses && !frozen) guesses.partRest = rest.pose;
+  const staticLoad = Object.fromEntries(CORNER_IDS.map((id) => [id, rest.corners[id].tireLoad])) as Record<CornerId, number>;
+  const uses = partUseTracker(p, asm, staticLoad, PART_LIMIT, (id, c) => c.loadRatings(steerRatingOf(p, asm, id, staticLoad[id])));
+  const caseOf = new Map<string, string>();
+  cases.forEach((c, i) => {
+    const { roll, pitch } = c.result.pose;
+    const cr = Math.cos(roll), sr = Math.sin(roll), cp = Math.cos(pitch), sp = Math.sin(pitch);
+    CORNER_IDS.forEach((id, k) => {
+      const r = c.result.corners[id];
+      // World → chassis (the inverse of poseFns: un-roll, then un-pitch), then the corner's frame (x outboard).
+      const x = r.lateralForce, y = r.tireLoad, z = r.longitudinalForce;
+      const x1 = x * cr + y * sr, y1 = -x * sr + y * cr;
+      const force = vec3(isLeft(id) ? x1 : -x1, y1 * cp + z * sp, -y1 * sp + z * cp);
+      uses.step(k, { fx: 0, fy: 0, load: r.tireLoad, travel: r.travel, rack: c.state?.rack ?? 0, force }, i, i);
+    });
+    caseOf.set(String(i), c.name);
+  });
+  return CORNER_IDS.flatMap((id) => Object.entries(uses.run[id] ?? {}).map(([part, w]) => {
+    const s = uses.specOf(id, part);
+    return { id, part, share: w.use * s.factor, case: caseOf.get(String(w.segment)) ?? '', own: s.own };
+  }));
+}
+/** The estimate's basis (as the tests' Part overloaded rates parts). */
+const PART_LIMIT = 4.5;
 
 const mean = (v: number[]) => (v.length ? v.reduce((a, b) => a + b, 0) / v.length : NaN);
 
@@ -921,6 +976,13 @@ export function vehicleGoalValue(kind: VehicleGoalKind, p: VehicleProblem, e: Ve
       if (!v.length) return null;
       // The heaviest steered design (R4: recentering, the weakest).
       return v.some((x) => x === null) ? NaN : kind === 'recentering' ? Math.min(...(v as number[])) : Math.max(...(v as number[]));
+    }
+    // Round 23, step 5: the nearest part with a strength or factor of its own (in scope), as a share of what it may
+    // take (100 % = at its safety factor); none of its own: nothing to judge.
+    case 'partStrength': {
+      if (e.parts === null) return NaN;
+      const list = (e.parts ?? []).filter((x) => x.own && ids.includes(x.id));
+      return list.length ? 100 * Math.max(...list.map((x) => x.share)) : null;
     }
     case 'rollover': return e.liftOff ? e.liftOff.g : e.liftOff === null ? NaN : null;
     case 'drop': return e.drop ? e.drop.height : e.drop === null ? NaN : null;
@@ -1061,6 +1123,13 @@ function vehicleResiduals(goal: VehicleGoal, p: VehicleProblem, e: VehicleEval, 
   if (goal.kind === 'recentering') {
     // R4: every steered design (in scope) as the Corner optimizer judges it (at speed, and slow back to center).
     return steeredSamples(goal.kind, p, e, scoped).flatMap((s) => (s ? cornerGoalResiduals({ kind: 'recentering', target: goal.target, weight: 1 }, s) : [BAD]));
+  }
+  if (goal.kind === 'partStrength') {
+    // Round 23, step 5: every part with a strength or factor of its own (in scope) at or under the limit; only each
+    // one's excess counts.
+    if (e.parts === null) return [BAD];
+    const ids = scopeOf(c);
+    return (e.parts ?? []).filter((x) => x.own && ids.includes(x.id)).map((x) => limitMiss(100 * x.share, goal.target, goal.lo) / meta.tolerance);
   }
   if (goal.kind === 'returnTime' || goal.kind === 'returnOvershoot') {
     // Round 21, V3: only above the limit counts.

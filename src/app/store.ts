@@ -13,6 +13,7 @@ import { SAMPLE_LAYOUTS, SAMPLE_SPRING, PRESET_LAYOUTS } from '../examples/sampl
 import { fitFreeLength, type BumpStopKind } from '../core/suspension/spring';
 export type { BumpStopKind } from '../core/suspension/spring';
 import { rockerFromCoilover } from '../core/suspension/coilover';
+import { DEFAULT_STRENGTH, type StrengthSettings } from '../core/suspension/strength';
 import { CORNER_IDS, isFront, staticCornerLoads, type CornerId, type BrakeMount, type ChassisPose } from '../core/vehicle/vehicle';
 import { setArmLength, setPivotInclination, setPivotPlanAngle, setArmFrontViewAngle, transferArmPoint } from '../core/suspension/armGeometry';
 import { add, sub } from '../core/math/vec3';
@@ -1452,6 +1453,11 @@ export interface DesignState {
   shimmy: ShimmySettings;
   /** Round 18, S8: each axle's tires' grip against their tread temperature (a generic curve per kind; 'none': as given). */
   tireCompound: { front: TireCompound; rear: TireCompound };
+  /**
+   * Round 23: the parts' strengths — the overall safety factor, the left / right strength links (apart from the
+   * dimension links) and each part's own (core/suspension/strength.ts).
+   */
+  strength: StrengthSettings;
   /** Towing a trailer (off = no trailer). */
   tow: TowSettings;
   /** Setup wizard: which steps hold the user's own values and which are estimates (results say so). */
@@ -1562,7 +1568,7 @@ export const pickDesign = (s: DesignState): DesignState => ({
   droop: s.droop, bump: s.bump, driver: s.driver,
   corners: s.corners, links: s.links, settings: s.settings, activeCorner: s.activeCorner,
   vehicle: s.vehicle, autoPreload: s.autoPreload, cornerLoadMode: s.cornerLoadMode, shared: s.shared, ...(s.cornerLinks?.length ? { cornerLinks: s.cornerLinks } : {}), locks: s.locks, wizardLocks: s.wizardLocks, useCase: s.useCase,
-  optimizer: s.optimizer, vehicleOptimizer: s.vehicleOptimizer, grip: s.grip, tireGrip: s.tireGrip, tireFile: s.tireFile, tireFileRear: s.tireFileRear, tireFileCorners: s.tireFileCorners, setupStatus: s.setupStatus, aero: s.aero, powertrain: s.powertrain, rideHeight: s.rideHeight, frameLinks: s.frameLinks, keyDims: s.keyDims, brakes: s.brakes, shimmy: s.shimmy, tireCompound: s.tireCompound, tow: s.tow, dimensions: s.dimensions, tests: s.tests,
+  optimizer: s.optimizer, vehicleOptimizer: s.vehicleOptimizer, grip: s.grip, tireGrip: s.tireGrip, tireFile: s.tireFile, tireFileRear: s.tireFileRear, tireFileCorners: s.tireFileCorners, setupStatus: s.setupStatus, aero: s.aero, powertrain: s.powertrain, rideHeight: s.rideHeight, frameLinks: s.frameLinks, keyDims: s.keyDims, brakes: s.brakes, shimmy: s.shimmy, tireCompound: s.tireCompound, strength: s.strength, tow: s.tow, dimensions: s.dimensions, tests: s.tests,
 });
 
 /** The default layout (File → New). */
@@ -1659,6 +1665,7 @@ export function defaultDesign(presetId = 'C'): DesignState {
     brakes: defaultBrakes(),
     shimmy: defaultShimmy(),
     tireCompound: { front: 'none', rear: 'none' },
+    strength: { ...DEFAULT_STRENGTH, links: { ...DEFAULT_STRENGTH.links }, parts: {} },
     tow: defaultTow(),
     dimensions: [],
     tests: [],

@@ -51,7 +51,7 @@ export function DeviceMenu() {
   }, [open]);
 
   return (
-    <div className="file-menu" ref={root}>
+    <div className="file-menu menu-right" ref={root}>
       <button className={`menu-btn${open ? ' on' : ''}`} onClick={() => setOpen(!open)} aria-haspopup="menu" aria-expanded={open}
         title="This computer's settings: workers (CPU), memory (RAM) and the 3D views (GPU)">
         Device <span className="muted small-text">{using} workers</span>

@@ -257,8 +257,8 @@ function DynoCurveFields() {
     <div className="dyno-fields">
       <p className="hint small-text">Pairs of shaft speed (mm/s) and force (N), one per line, from a dyno sheet; straight between the points and the last slope beyond them.</p>
       <div className="jm-row">{area('softBump', firm ? 'Bump, full soft' : 'Bump')}{area('softRebound', firm ? 'Rebound, full soft' : 'Rebound')}</div>
-      <details open={firm}>
-        <summary className="small-text">Clicker (full firm curves)</summary>
+      <details className="sub-fold" open={firm}>
+        <summary>Clicker (full firm curves)</summary>
         <div className="jm-row">{area('firmBump', 'Bump, full firm')}{area('firmRebound', 'Rebound, full firm')}</div>
         <div className="row small-text">
           <span className="muted">Clicks</span>

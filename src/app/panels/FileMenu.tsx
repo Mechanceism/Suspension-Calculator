@@ -18,14 +18,25 @@ const when = (iso: string) => {
   return Number.isNaN(d.getTime()) ? '' : d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
 };
 
+/** The project's name in the top bar, left of File, with a dot while there are unsaved changes. */
+export function FileTitle() {
+  const fileName = useApp((s) => s.fileName);
+  const parts = useDirtyParts();
+  const dirty = parts.model || parts.tests;
+  return (
+    <span className="file-title" title={`${fileName ?? 'Untitled'}: ${dirty ? `unsaved changes to ${[parts.model && 'the model', parts.tests && 'the tests'].filter(Boolean).join(' and ')} since the last save / export` : 'saved'}`}>
+      <span className="file-name">{fileName ?? 'Untitled'}</span>
+      {dirty && <span className="dirty-dot" aria-label="Unsaved changes"> •</span>}
+    </span>
+  );
+}
+
 export function FileMenu() {
   const [open, setOpen] = useState(false);
   const [recentsOpen, setRecentsOpen] = useState(false);
   const [profilesOpen, setProfilesOpen] = useState(false);
   const [recents, setRecents] = useState<LibraryEntry[]>([]);
-  const fileName = useApp((s) => s.fileName);
   const parts = useDirtyParts();
-  const dirty = parts.model || parts.tests;
   const importInput = useRef<HTMLInputElement>(null);
   const settingsInput = useRef<HTMLInputElement>(null);
   const tireInput = useRef<HTMLInputElement>(null);
@@ -49,10 +60,6 @@ export function FileMenu() {
   return (
     <div className="file-menu" ref={root}>
       <button className={`menu-btn${open ? ' on' : ''}`} onClick={() => setOpen(!open)} aria-haspopup="menu" aria-expanded={open}>File</button>
-      <span className="file-title" title={dirty ? `Unsaved changes to ${[parts.model && 'the model', parts.tests && 'the tests'].filter(Boolean).join(' and ')} since the last save / export` : 'Saved'}>
-        {fileName ?? 'Untitled'}
-        {dirty && <span className="dirty-dot" aria-label="Unsaved changes"> •</span>}
-      </span>
       {open && (
         <div className="menu" role="menu">
           <button role="menuitem" onClick={run(() => openStartChoice())} title="Start a project: design a car (Key dimensions), model your car (setup wizard) or explore a car profile">New…</button>
@@ -102,7 +109,7 @@ export function FileMenu() {
           <button role="menuitem" onClick={run(() => aeroInput.current?.click())} title="Aerodynamic characteristics: constant coefficients or a ride-height map (JSON or CSV, e.g. from a CFD tool)">Aero data</button>
           <div className="menu-sep" />
           <div className="menu-head">Snapshots (to compare){snapshots ? <span className="muted"> · {snapshots} this session</span> : null}</div>
-          <button role="menuitem" onClick={run(() => { takeSnapshot(); })} title="Save the current design (model, tests and their up-to-date results — scores only) as a file, and add it to the snapshots to compare with (Results tab)">Take snapshot</button>
+          <button role="menuitem" onClick={run(() => { takeSnapshot(); })} title="Save the current design (model, tests and their up-to-date results: scores and each part's worst load) as a file, and add it to the snapshots to compare with (Results tab)">Take snapshot</button>
           <button role="menuitem" onClick={run(() => snapshotInput.current?.click())} title="Project files as snapshots to compare with — one or several at once (the current design stays as it is)">Import snapshots…</button>
           <div className="menu-sep" />
           <div className="menu-head">Settings (units, view, pass-rule profiles)</div>

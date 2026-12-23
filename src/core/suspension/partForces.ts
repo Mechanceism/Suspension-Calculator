@@ -12,7 +12,8 @@
  * (two points coincide) the force through it, a hinge's the force at each of its two axis points. With exactly as many
  * relations as freedoms (a determinate linkage) λ is unique; with more it is the least-squares (smallest) one.
  */
-import { type Vec3, vec3, add, sub, normalize, cross, Y_AXIS } from '../math/vec3';
+import { type Vec3, vec3, add, sub, normalize, cross, dot, scale, length, perpendicular, Y_AXIS } from '../math/vec3';
+import type { PartLoad } from './strength';
 import { mul, fromRotationVector } from '../math/mat3';
 import { solveLinear } from '../math/linalg';
 import type { ConstraintSystem, Poses } from '../solver/system';
@@ -117,6 +118,90 @@ export function partsOf(j: JointForce, o: { strut?: boolean; kind?: string; axis
   if (k === 'hinge' && l.length === 5) return [{ part: j.name, force: Math.max(mag(l, 0, 3), mag(l, 3, 5)) }];
   if ((k === 'cylinder' || k === 'slider') && l.length >= 4) return [{ part: j.name, force: Math.max(mag(l, 0, 2), mag(l, 2, 4)) }];
   return [{ part: j.name, force: mag(l) }];
+}
+
+// ---------------------------------------------------------------------------------------------
+// Round 23, step 1: each part's load with its sign and its direction kept (strength.ts PartLoad). jointForces solves
+// Jᵀλ = −Gᵀ F (its f holds −F), so the relations act on the bodies as +Jᵀλ, holding the applied F: for a rod
+// (|a − b| − L) that is +λ along b → a on a, so λ > 0 pushes its ends apart — the rod is pushed (compression); for a
+// ball joint (a − b), +λ on a and −λ on b; for a frame hinge (chassis → body: b₁ − a₁ at its first point, then
+// (b₂ − a₂)·e₁, ·e₂ across the axis at its second), +λ on the body at each point. (Checked: bump pushes the coilover,
+// a cornering force pushing the tire in pushes the lower arm and pulls the upper — tests/strength.test.ts.)
+
+/** A rod's force along it (N; + pulled). */
+export const linkForce = (j: JointForce): number => -(j.lambda[0] ?? 0);
+
+/**
+ * A hinge between the chassis (or a body, `p1` → `p2` where it is now) and the body it carries: the force on the
+ * carried body at each point (N), the thrust along the axis shared by the two (as partsOf does: the bushings share it).
+ */
+export function hingeForces(j: JointForce, p1: Vec3, p2: Vec3): { at1: Vec3; at2: Vec3; axis: Vec3 } {
+  const l = j.lambda;
+  const u = normalize(sub(p2, p1));
+  const e1 = perpendicular(u), e2 = cross(u, e1);
+  const v1 = vec3(l[0] ?? 0, l[1] ?? 0, l[2] ?? 0);
+  const v2 = add(scale(e1, l[3] ?? 0), scale(e2, l[4] ?? 0));
+  const ax = dot(v1, u);
+  return { at1: add(sub(v1, scale(u, ax)), scale(u, ax / 2)), at2: add(v2, scale(u, ax / 2)), axis: u };
+}
+
+/** A joint's load from the force through it: across its axis (radial) and along it (axial); no axis: all radial. */
+export function jointLoad(part: string, F: Vec3, axis?: Vec3): PartLoad {
+  if (!axis) return { part, kind: 'joint', radial: length(F), axial: 0 };
+  const k = normalize(axis), a = dot(F, k);
+  return { part, kind: 'joint', radial: length(sub(F, scale(k, a))), axial: a };
+}
+
+/** Something mounted on an arm leg (round 23): what it is, its force on the arm (N) and where it acts (mm). */
+export interface LegMount { what: string; at: Vec3; F: Vec3 }
+
+/**
+ * An arm leg's load from the force on the arm at its pivot end (`pivot` → `apex`, the ball joint): along it (+ pulled:
+ * a force at the pivot pointing away from the apex) and across it.
+ *
+ * Round 23 (the user: "Please support bending between the ends"): with `mounts` (a coilover or pushrod on this leg,
+ * see DoubleWishbone's loadMapper), the leg is the same beam held at the ball joint, now loaded at its pivot and at each
+ * mount where it really is (off the leg's line too: through its tab). Each section's moment is that of the forces on
+ * its pivot side, M(x) = Σ (rᵢ − c(x)) × Fᵢ; split into bending (across the leg) and twist (about it). The worst
+ * section is the one with the most equivalent moment √(M² + ¾ T²) (a round tube's von Mises, σ = M c / I and
+ * τ = T c / 2I), looked for just before and after each mount and at the ball joint (M is piecewise linear in x). Past
+ * the mounts the force along the leg is theirs and the pivot's together (`axialOut`). With no mount: bending = across ×
+ * length, no twist, as before.
+ */
+export function legLoad(part: string, F: Vec3, pivot: Vec3, apex: Vec3, mounts: readonly LegMount[] = []): PartLoad {
+  const d = sub(apex, pivot), L = length(d);
+  const u = L > 1e-9 ? scale(d, 1 / L) : vec3(1, 0, 0);
+  const a = dot(F, u);
+  const base = { part, kind: 'leg' as const, axial: -a, transverse: length(sub(F, scale(u, a))), length: L };
+  if (!mounts.length) return base;
+  const along = (r: Vec3) => Math.min(L, Math.max(0, dot(sub(r, pivot), u)));
+  const ms = mounts.map((m) => ({ ...m, s: along(m.at) })).sort((x, y) => x.s - y.s);
+  const forces = [{ r: pivot, F }, ...ms.map((m) => ({ r: m.at, F: m.F }))];
+  let bending = 0, torsion = 0, worst = -1;
+  const look = (x: number, upTo: number) => {
+    const c = add(pivot, scale(u, x));
+    let M = vec3(0, 0, 0);
+    for (let i = 0; i < upTo; i++) M = add(M, cross(sub(forces[i]!.r, c), forces[i]!.F));
+    const t = dot(M, u), b = length(sub(M, scale(u, t)));
+    const eq = Math.hypot(b, Math.sqrt(0.75) * t);
+    if (eq > worst) { worst = eq; bending = b; torsion = Math.abs(t); }
+  };
+  ms.forEach((m, k) => { look(m.s, k + 1); look(m.s, k + 2); });
+  look(L, forces.length);
+  const all = forces.reduce((s, f) => add(s, f.F), vec3(0, 0, 0));
+  const first = ms[0]!;
+  const off = length(sub(sub(first.at, pivot), scale(u, dot(sub(first.at, pivot), u))));
+  return { ...base, bending, torsion, axialOut: -dot(all, u), mount: { what: ms.map((m) => m.what).join(' and '), along: L > 0 ? first.s / L : 0, off } };
+}
+
+/** Which of an arm's legs (pivot → apex) a mount at `at` is on: the nearer (0 or 1). */
+export function nearerLeg(at: Vec3, pivots: readonly [Vec3, Vec3], apex: Vec3): 0 | 1 {
+  const gap = (p: Vec3) => {
+    const d = sub(apex, p), L2 = dot(d, d);
+    const s = L2 > 1e-12 ? Math.min(1, Math.max(0, dot(sub(at, p), d) / L2)) : 0;
+    return length(sub(at, add(p, scale(d, s))));
+  };
+  return gap(pivots[1]) < gap(pivots[0]) ? 1 : 0;
 }
 
 /**

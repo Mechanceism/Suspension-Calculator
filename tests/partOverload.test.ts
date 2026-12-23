@@ -3,6 +3,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { rideRun, DEFAULT_MF, PROFILES, CHECK_META, type VehicleProblem, type TireForceModel, type TestSegmentSpec, type CheckProfile, type CheckSetting, type Finding } from '../src/core';
 import { partFinding, brokeFindings, type Broken } from '../src/core/tests/ride';
+import { partWarnAt, DEFAULT_STRENGTH } from '../src/core/suspension/strength';
 import { SAMPLE_LAYOUTS, SAMPLE_SPRING } from '../src/examples/sampleLayouts';
 import { TEST_PRESETS, type TestDesign } from '../src/app/tests';
 import { useApp } from '../src/app/store';
@@ -35,9 +36,14 @@ const jump = (c: CheckProfile = PROFILES.default.checks) =>
 const parts = (fs: Finding[][]) => fs.flat().filter((f) => f.check === 'partOverload');
 
 describe('a part overloaded (round 11, M4a)', () => {
-  it('the rule: a Warning, breaks at 4.5× the static load, warns at 3×, breaking on', () => {
+  it('the rule: a Warning, breaks at 4.5× the static load, warns at 3× (÷ the overall safety factor), breaking on', () => {
     const po = PROFILES.default.checks.partOverload!;
-    expect(po).toEqual({ severity: 'warn', threshold: 4.5, threshold2: 3 });
+    expect(po).toEqual({ severity: 'warn', threshold: 4.5 });
+    // Round 23: no warning threshold of its own — the limit ÷ the overall safety factor (1.5 to start).
+    expect(CHECK_META.partOverload.threshold2).toBeUndefined();
+    expect(partWarnAt(4.5, DEFAULT_STRENGTH)).toBe(3);
+    expect(partWarnAt(4.5, { ...DEFAULT_STRENGTH, factor: 2 })).toBe(2.25);
+    expect(partWarnAt(4.5, undefined)).toBe(3);
     expect(po.noBreak).toBeUndefined();
     expect(CHECK_META.partOverload.breaks).toBe(true);
     for (const p of Object.values(PROFILES)) expect(p.checks.partOverload).toBeDefined();
@@ -83,12 +89,13 @@ describe('a part overloaded (round 11, M4a)', () => {
     expect(parts(off.findings)).toEqual([]);
   }, slow(120000));
 
-  it('a smooth road: nothing near the rating; past the second threshold a Warning, not a break', () => {
+  it('a smooth road: nothing near the rating; past the limit ÷ the overall safety factor a Warning, not a break', () => {
     const smooth = rideRun(base(), { FL: geom }, [seg({ v0: 15, v1: 15 })], { hz: 50 });
     expect(smooth.ended).toBeUndefined();
     expect(parts(smooth.findings)).toEqual([]);
-    // Warn at 0.9×: the static load itself is past it.
-    const low = rideRun(base(), { FL: geom }, [seg({ v0: 15, v1: 15, checks: withRule({ severity: 'warn', threshold: 4.5, threshold2: 0.9 }) })], { hz: 50 });
+    // An overall factor of 5 warns at 0.9× (4.5 ÷ 5): the static load itself is past it. (A threshold of its own is
+    // no longer read.)
+    const low = rideRun({ ...base(), strength: { ...DEFAULT_STRENGTH, factor: 5 } }, { FL: geom }, [seg({ v0: 15, v1: 15, checks: withRule({ severity: 'warn', threshold: 4.5, threshold2: 3 }) })], { hz: 50 });
     expect(low.ended).toBeUndefined();
     const f = parts(low.findings);
     expect(f).toHaveLength(1);

@@ -1,4 +1,4 @@
-/** Keyboard & mouse help (press ? or click the ? button). */
+/** Keyboard & mouse help (press ? or click Keybinds in the top bar). */
 import { useEffect } from 'react';
 
 const SECTIONS: { title: string; rows: [string, string][] }[] = [

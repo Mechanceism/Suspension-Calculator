@@ -5,9 +5,9 @@ import { useDirtyParts } from '../fileActions';
 import { useStartChoice, closeStartChoice, startWith, showAtStart, setShowAtStart, type StartPath } from '../startChoice';
 
 const PATHS: { id: StartPath; title: string; text: string }[] = [
-  { id: 'design', title: 'Design a car', text: 'Choose the numbers (wheelbase, track, frame widths, ground clearance) on the Key dimensions page; the points follow.' },
-  { id: 'model', title: 'Model my car', text: 'Enter a car that exists with the setup wizard: easy values first, measuring tools included.' },
-  { id: 'explore', title: 'Just explore', text: 'Start from a car profile with nothing locked and change anything.' },
+  { id: 'design', title: 'Design a car', text: 'For a new design that doesn\u2019t exist yet: set the sizes you\u2019re aiming for (wheelbase, track, frame width, ground clearance) on the Key dimensions page, and the suspension points are laid out to fit them.' },
+  { id: 'model', title: 'Model my car', text: 'For a car you already have: the setup wizard asks for what you can measure on it, the easy values first, with tips and helpers for measuring them.' },
+  { id: 'explore', title: 'Just explore', text: 'Start from a ready-made car with nothing locked, and change anything you like.' },
 ];
 
 export function StartChoice() {

@@ -28,6 +28,7 @@ import { FadeRoot } from './viewFade';
 import { COLORS, CustomDrawing } from './Scene';
 import { Joint, Seg, Polyline, Tri, Wheel, PatchMesh, Coilover, Arrow } from './primitives';
 import { tireColors, GRIP_STOPS, GRIP_OVER, LOAD_STOPS } from '../gripColors';
+import { PAINT_NONE, useStrengthBy, type PartPaint, type PieceKey } from '../strengthPaint';
 import { GHOST_COLOR } from '../panels/Playback';
 import { useCanvasSettings } from '../device';
 import { CarTagsSync, CarTagsLayer, useCarTagRefs, useCarFlags, carRef, carBox, type CarTag } from './CarTags';
@@ -52,7 +53,9 @@ function PartGroup({ name, pts, pick, children }: { name?: string | undefined; p
 /** One corner drawn in the vehicle frame. Right corners are mirrored point-by-point (a negative
  *  scale on the group would flip the line quads' winding and cull them). `tags`: name its parts (the main car on a course);
  *  `pickPart`: clicking a part picks it (the Locked camera's *Select on vehicle*). */
-function CornerDrawing({ view, onOpen, active, wheelbase, tint, spin, hubName, tags = false, pickPart }: { view: VehicleCornerView; onOpen: () => void; active: boolean; wheelbase: number; tint?: string | null; spin?: number; hubName?: string; tags?: boolean; pickPart?: PartPick | undefined }) {
+function CornerDrawing({ view, onOpen, active, wheelbase, tint, spin, hubName, tags = false, pickPart, paint }: { view: VehicleCornerView; onOpen: () => void; active: boolean; wheelbase: number; tint?: string | null; spin?: number; hubName?: string; tags?: boolean; pickPart?: PartPick | undefined; paint?: Partial<Record<PieceKey, string>> | null | undefined }) {
+  // Round 23, step 4 (Results → Strength): each piece in its parts' colour, the rest dim.
+  const col = (key: PieceKey, normal: string) => (paint ? paint[key] ?? PAINT_NONE : normal);
   const simpleTire = useApp((s) => s.simpleTire);
   const vis = useApp((s) => s.visibility);
   const pl = placement(view.id, wheelbase);
@@ -73,13 +76,13 @@ function CornerDrawing({ view, onOpen, active, wheelbase, tint, spin, hubName, t
   const arm = (k: 'uca' | 'lca', tri: [Vec3, Vec3, Vec3] | null, segs: [Vec3, Vec3][], color: string, out: ReactNode) => (
     tri ? (
       <PartGroup name={nm(k)} pts={[...tri]} pick={pickPart}>
-        <Tri a={tri[0]} b={tri[1]} c={tri[2]} color={color} opacity={0.22} />
-        {segs.map(([a, b], i) => <Seg key={i} a={a} b={b} color={color} width={w} />)}
+        <Tri a={tri[0]} b={tri[1]} c={tri[2]} color={paint ? PAINT_NONE : color} opacity={0.22} />
+        {segs.map(([a, b], i) => <Seg key={i} a={a} b={b} color={col(`${k}${i}` as PieceKey, color)} width={paint ? w + 1.5 : w} />)}
         {out}
       </PartGroup>
     ) : (
       <>
-        {segs.map(([a, b], i) => <PartGroup key={i} name={nm(`${k}${i}`)} pts={[a, b]} pick={pickPart}><Seg a={a} b={b} color={color} width={w} /></PartGroup>)}
+        {segs.map(([a, b], i) => <PartGroup key={i} name={nm(`${k}${i}`)} pts={[a, b]} pick={pickPart}><Seg a={a} b={b} color={col(`${k}${i}` as PieceKey, color)} width={paint ? w + 1.5 : w} /></PartGroup>)}
         {out && <PartGroup name={nm('hub')} pick={pickPart}>{out}</PartGroup>}
       </>
     )
@@ -90,37 +93,37 @@ function CornerDrawing({ view, onOpen, active, wheelbase, tint, spin, hubName, t
       onPointerOver={(e) => { e.stopPropagation(); document.body.style.cursor = 'pointer'; }}
       onPointerOut={() => { document.body.style.cursor = ''; }}
     >
-      {vis.uca && arm('uca', sh.ucaTri, sh.uca, COLORS.uca, (vis.uca || vis.upright) && view.state.kind !== 'macpherson' && view.state.kind !== 'custom' ? <Joint p={p.ucaOut} color={COLORS.uca} r={8} /> : null)}
-      {!vis.uca && (vis.upright) && view.state.kind !== 'macpherson' && view.state.kind !== 'custom' && <Joint p={p.ucaOut} color={COLORS.uca} r={8} />}
-      {vis.lca && arm('lca', sh.lcaTri, sh.lca, COLORS.lca, (vis.lca || vis.upright) && view.state.kind !== 'custom' ? <Joint p={p.lcaOut} color={COLORS.lca} r={8} /> : null)}
-      {!vis.lca && vis.upright && view.state.kind !== 'custom' && <Joint p={p.lcaOut} color={COLORS.lca} r={8} />}
+      {vis.uca && arm('uca', sh.ucaTri, sh.uca, COLORS.uca, (vis.uca || vis.upright) && view.state.kind !== 'macpherson' && view.state.kind !== 'custom' ? <Joint p={p.ucaOut} color={col('ucaOut', COLORS.uca)} r={paint ? 13 : 8} /> : null)}
+      {!vis.uca && (vis.upright) && view.state.kind !== 'macpherson' && view.state.kind !== 'custom' && <Joint p={p.ucaOut} color={col('ucaOut', COLORS.uca)} r={paint ? 13 : 8} />}
+      {vis.lca && arm('lca', sh.lcaTri, sh.lca, COLORS.lca, (vis.lca || vis.upright) && view.state.kind !== 'custom' ? <Joint p={p.lcaOut} color={col('lcaOut', COLORS.lca)} r={paint ? 13 : 8} /> : null)}
+      {!vis.lca && vis.upright && view.state.kind !== 'custom' && <Joint p={p.lcaOut} color={col('lcaOut', COLORS.lca)} r={paint ? 13 : 8} />}
       {vis.upright && (
         // The upright and the wheel's hub are one body: picking either locks to the hub.
         <PartGroup name={nm('hub')} pick={pickPart}>
-          <Polyline pts={sh.upright} color={COLORS.upright} width={w} />
-          <Seg a={foot} b={p.wheelCenter} color={COLORS.upright} width={w} />
+          <Polyline pts={sh.upright} color={col('upright', COLORS.upright)} width={w} />
+          <Seg a={foot} b={p.wheelCenter} color={col('upright', COLORS.upright)} width={w} />
         </PartGroup>
       )}
       {view.state.kind === 'custom' && raw.customJoints && <CustomDrawing p={{ ...p, customJoints: raw.customJoints.map((j) => ({ ...j, pts: j.pts.map((q) => pl.point(q)) })) }} width={w} />}
       {vis.tieRod && (!oneAxle && view.state.kind !== 'custom' || (!!p.crossTieRod && isLeft(view.id))) && (
-        <PartGroup name={nm('tieRod')} pts={[p.trInner, p.trOuter]} pick={pickPart}><Seg a={p.trInner} b={p.trOuter} color={COLORS.tieRod} width={w} /></PartGroup>
+        <PartGroup name={nm('tieRod')} pts={[p.trInner, p.trOuter]} pick={pickPart}><Seg a={p.trInner} b={p.trOuter} color={col('tieRod', COLORS.tieRod)} width={paint ? w + 1.5 : w} /></PartGroup>
       )}
       {vis.tieRod && p.crossTieRod && isLeft(view.id) && (
-        <PartGroup name={nm('crossTieRod')} pts={[p.crossTieRod[0], p.crossTieRod[1]]} pick={pickPart}><Seg a={p.crossTieRod[0]} b={p.crossTieRod[1]} color={COLORS.tieRod} width={w} /></PartGroup>
+        <PartGroup name={nm('crossTieRod')} pts={[p.crossTieRod[0], p.crossTieRod[1]]} pick={pickPart}><Seg a={p.crossTieRod[0]} b={p.crossTieRod[1]} color={paint ? PAINT_NONE : COLORS.tieRod} width={w} /></PartGroup>
       )}
       {vis.spring && p.damperChassis && p.damperArm && (
-        <PartGroup name={nm('spring')} pts={[p.damperChassis, p.damperArm]} pick={pickPart}><Coilover a={p.damperChassis} b={p.damperArm} color={COLORS.spring} radius={22} coils={7} /></PartGroup>
+        <PartGroup name={nm('spring')} pts={[p.damperChassis, p.damperArm]} pick={pickPart}><Coilover a={p.damperChassis} b={p.damperArm} color={col('spring', COLORS.spring)} radius={22} coils={7} /></PartGroup>
       )}
       {vis.spring && p.rockerPivot1 && p.rockerPivot2 && p.pushrodUpper && p.pushrodLower && p.damperArm && (
         <>
-          <PartGroup name={nm('rocker')} pts={[p.rockerPivot1, p.pushrodUpper, p.damperArm]} pick={pickPart}><Polyline pts={[p.rockerPivot1, p.pushrodUpper, p.damperArm, p.rockerPivot1]} color={COLORS.spring} width={w} /></PartGroup>
-          <PartGroup name={nm('pushrod')} pts={[p.pushrodLower, p.pushrodUpper]} pick={pickPart}><Seg a={p.pushrodLower} b={p.pushrodUpper} color={COLORS.tieRod} width={w} /></PartGroup>
+          <PartGroup name={nm('rocker')} pts={[p.rockerPivot1, p.pushrodUpper, p.damperArm]} pick={pickPart}><Polyline pts={[p.rockerPivot1, p.pushrodUpper, p.damperArm, p.rockerPivot1]} color={col('rocker', COLORS.spring)} width={w} /></PartGroup>
+          <PartGroup name={nm('pushrod')} pts={[p.pushrodLower, p.pushrodUpper]} pick={pickPart}><Seg a={p.pushrodLower} b={p.pushrodUpper} color={col('pushrod', COLORS.tieRod)} width={paint ? w + 1.5 : w} /></PartGroup>
         </>
       )}
       {vis.wheel && <PartGroup name={nm('hub')} pick={pickPart}><Wheel
         center={p.wheelCenter} axis={axis} radius={view.profile.radius} width={view.profile.width}
-        rimRadius={view.profile.rimRadius} color={active ? '#ffffff' : tint ?? COLORS.wheel} simple={simpleTire}
-        shoulder={simpleTire ? 0 : view.profile.shoulderRadius} {...(tint ? { fill: tint } : {})}
+        rimRadius={view.profile.rimRadius} color={paint ? PAINT_NONE : active ? '#ffffff' : tint ?? COLORS.wheel} simple={simpleTire}
+        shoulder={simpleTire ? 0 : view.profile.shoulderRadius} {...(tint && !paint ? { fill: tint } : {})}
         {...(spin !== undefined ? { spin: isLeft(view.id) ? spin : -spin } : {})}
         {...(hubName ? { name: hubName } : {})}
       /></PartGroup>}
@@ -335,6 +338,36 @@ export function GripKey({ model }: { model: VehicleModel | null }) {
   );
 }
 
+/**
+ * Round 23, step 4: the key to Results → Strength's colours (the grip key's scale), with its switch: against the
+ * safety factor each part needs, or against its strength alone.
+ */
+function StrengthKey({ any }: { any: boolean }) {
+  const by = useStrengthBy((s) => s.by);
+  const sw = (
+    <span className="grip-key-switch">
+      {(['factor', 'strength'] as const).map((b) => (
+        <button key={b} className={by === b ? 'on' : ''} onClick={() => useStrengthBy.setState({ by: b })}
+          title={b === 'factor' ? 'Red: the worst load × the safety factor it needs is past its strength (under its factor)' : 'Red: the worst load is past its strength (it would have broken)'}>{b === 'factor' ? 'With factor' : 'Breaking'}</button>
+      ))}
+    </span>
+  );
+  if (!any) return <div className="grip-key">{sw}<span className="grip-key-none">Run the tests to colour the parts</span></div>;
+  const [g0, g1, g2] = GRIP_STOPS;
+  return (
+    <div className="grip-key" title="Each part's colour: the most any test loaded it (each test's last run on the design as it is), as a share of its strength — times the safety factor it needs with *With factor*. Dim grey: not loaded in any test run.">
+      {sw}
+      <span className="grip-key-title">{by === 'factor' ? 'Load × factor vs. strength · red = under its factor' : 'Load vs. strength · red = would break'}</span>
+      <span className="grip-key-bar" style={{ background: `linear-gradient(to right, ${g0!.color} 0%, ${g1!.color} 60%, ${g2!.color} 90%, ${g2!.color} 100%)` }} />
+      <span className="grip-key-over" style={{ background: GRIP_OVER }} />
+      <span className="grip-key-ticks">
+        {[g0!, g1!, g2!].map((g) => <span key={g.at} style={{ left: g.at * 120 }}>{Math.round(g.at * 100)}</span>)}
+        <span style={{ left: 120 + 6 + 11 }}>100+ %</span>
+      </span>
+    </div>
+  );
+}
+
 function useTireTints(model: VehicleModel, allowed: boolean) {
   const on = useApp((s) => s.gripColors) && allowed;
   const by = useApp((s) => s.tireColorBy);
@@ -343,8 +376,10 @@ function useTireTints(model: VehicleModel, allowed: boolean) {
 }
 
 /** The car (and its forces, markers). `ground`: its own ground grid (off when it sits on a course). */
-export function VehicleScene({ model, arrows, ground = true, gripColors: gripAllowed = true, lockTags = false, editable = true, pickPart, hideCar = false }: {
+export function VehicleScene({ model, arrows, ground = true, gripColors: gripAllowed = true, lockTags = false, editable = true, pickPart, hideCar = false, paint }: {
   model: VehicleModel; arrows: ForceArrow[]; ground?: boolean;
+  /** Round 23, step 4 (Results → Strength): each corner's pieces coloured by how near the tests brought them to breaking. */
+  paint?: PartPaint | null | undefined;
   /** Round 15: the car hidden (its 👁 in Results), its ground and lights kept. */
   hideCar?: boolean;
   /** Name the chassis and the hubs (`lock:frame`, `lock:hub:FL`…) for the dynamic view's Locked camera: the main car only. */
@@ -359,7 +394,7 @@ export function VehicleScene({ model, arrows, ground = true, gripColors: gripAll
   const setActiveCorner = useApp((s) => s.setActiveCorner);
   const activeCorner = useApp((s) => s.activeCorner);
   const vis = useApp((s) => s.visibility);
-  const tints = useTireTints(model, gripAllowed);
+  const tints = useTireTints(model, gripAllowed && !paint);
   const r = model.result;
   if (!r) return null;
   const pose = r.pose;
@@ -387,7 +422,7 @@ export function VehicleScene({ model, arrows, ground = true, gripColors: gripAll
         {CORNER_IDS.map((id) => {
           const v = model.corners[id];
           if (!v) return null;
-          return <CornerDrawing key={id} view={v} active={id === activeCorner} onOpen={() => open(id)} wheelbase={model.wheelbase} tint={tints?.[id]} {...(model.spin ? { spin: model.spin[id] } : {})} {...(lockTags ? { hubName: `lock:hub:${id}` } : {})} tags={lockTags} pickPart={pickPart} />;
+          return <CornerDrawing key={id} view={v} active={id === activeCorner} onOpen={() => open(id)} wheelbase={model.wheelbase} tint={tints?.[id]} {...(model.spin ? { spin: model.spin[id] } : {})} {...(lockTags ? { hubName: `lock:hub:${id}` } : {})} tags={lockTags} pickPart={pickPart} paint={paint ? paint[id] ?? {} : null} />;
         })}
       </group>
       {/* World-space results */}
@@ -939,7 +974,7 @@ export function GhostScene({ model, color = GHOST_COLOR }: { model: VehicleModel
  * `ghosts` (Compare): other designs' cars, drawn see-through over this one, each in its own color. `tags` (round 15,
  * Q6): every car drawn, this one first, for their number flags and the hover (with two or more).
  */
-export function VehicleViewport({ model, memoryKey = 'vehicle', active = true, ghosts = [], editable = true, tags, mainHidden = false }: { model: VehicleModel | null; memoryKey?: string; active?: boolean; ghosts?: { model: VehicleModel | null; color: string; id: string }[]; editable?: boolean; tags?: CarTag[] | undefined; mainHidden?: boolean }) {
+export function VehicleViewport({ model, memoryKey = 'vehicle', active = true, ghosts = [], editable = true, tags, mainHidden = false, paint }: { model: VehicleModel | null; memoryKey?: string; active?: boolean; ghosts?: { model: VehicleModel | null; color: string; id: string }[]; editable?: boolean; tags?: CarTag[] | undefined; mainHidden?: boolean; paint?: PartPaint | null | undefined }) {
   const projection = useApp((s) => s.projection);
   const bg = useMemo(() => getComputedStyle(document.documentElement).getPropertyValue('--viewport-bg').trim() || '#16191e', []);
   const target = vehicleTarget(model);
@@ -971,7 +1006,7 @@ export function VehicleViewport({ model, memoryKey = 'vehicle', active = true, g
         <CameraRig target={target} memoryKey={memoryKey} fallbackKey={memoryKey === 'vehicle' ? 'testsStatic' : 'vehicle'} active={active} />
         <FadeRoot viewKey={memoryKey} />
         <DevProjectBridge />
-        <group ref={carRef(tagRefs.objs, tags?.find((t) => t.main)?.id ?? 'main')}>{model && (mainHidden ? <VehicleScene model={model} arrows={[]} editable={false} hideCar /> : <VehicleScene model={model} arrows={arrows} editable={editable} />)}</group>
+        <group ref={carRef(tagRefs.objs, tags?.find((t) => t.main)?.id ?? 'main')}>{model && (mainHidden ? <VehicleScene model={model} arrows={[]} editable={false} hideCar /> : <VehicleScene model={model} arrows={arrows} editable={editable} paint={paint} />)}</group>
         {/* Compare: the snapshot's car stands on the same ground as this one (each car's frame has its ground at its own
             groundY: a car whose tires sit lower or higher in its frame — e.g. moved wheel centers — would otherwise
             sink into the ground or float; round 4). */}
@@ -985,7 +1020,7 @@ export function VehicleViewport({ model, memoryKey = 'vehicle', active = true, g
       </div>
       <ViewButtons />
       <ForceToggles />
-      <GripKey model={mainHidden ? null : model} />
+      {paint !== undefined ? <StrengthKey any={!!paint} /> : <GripKey model={mainHidden ? null : model} />}
       <div className="viewport-hint">{editable ? 'Click a joint to move it (linked corners move mirrored) · ' : ''}📏 Measure between any points · double-click a corner to edit it in the Corner view · arrows start where each force acts</div>
       {model?.error && <div className="viewport-error">{disp.local(model.error)}</div>}
     </div>

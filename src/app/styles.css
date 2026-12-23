@@ -230,8 +230,21 @@ kbd { background: var(--panel-2); border: 1px solid var(--border); border-radius
 .fold-sum { color: var(--muted); font-size: 11.5px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .fold[open] > summary > .fold-sum { display: none; }
 .more { margin: 6px 0 4px; }
-.more > summary { cursor: pointer; color: var(--accent); font-size: 12px; margin: 2px 0 4px; }
 .more-body { padding-left: 2px; }
+/*
+ * Round 23 (user: "Why are some sub dropdowns like power steering and tire forces at the patch a different color and
+ * smaller text? I find it hard to find settings"): every fold inside a panel has one look — the field labels' size
+ * and colour, a little bolder, with the sections' ▸ / ▾ — where they had been small blue, small grey or plain.
+ */
+.more > summary, .ratio-curve > summary, .tire-advanced > summary, .presets > summary, .damper-sheet > summary, .sub-fold > summary {
+  cursor: pointer; list-style: none; color: var(--text); font-size: 13px; font-weight: 600; margin: 4px 0; padding: 2px 0;
+}
+.more > summary::-webkit-details-marker, .ratio-curve > summary::-webkit-details-marker, .tire-advanced > summary::-webkit-details-marker,
+.presets > summary::-webkit-details-marker, .damper-sheet > summary::-webkit-details-marker, .sub-fold > summary::-webkit-details-marker { display: none; }
+.more > summary::before, .ratio-curve > summary::before, .tire-advanced > summary::before, .presets > summary::before,
+.damper-sheet > summary::before, .sub-fold > summary::before { content: '▸ '; color: var(--muted); }
+.more[open] > summary::before, .ratio-curve[open] > summary::before, .tire-advanced[open] > summary::before, .presets[open] > summary::before,
+.damper-sheet[open] > summary::before, .sub-fold[open] > summary::before { content: '▾ '; }
 
 /* Collapsible sections */
 .section { border-top: 1px solid var(--border); padding: 6px 0; }
@@ -310,7 +323,9 @@ input[type='range']:disabled { opacity: 0.4; }
 .file-menu { position: relative; display: flex; align-items: center; gap: 10px; }
 .menu-btn { background: none; border: 1px solid transparent; border-radius: 4px; padding: 3px 10px; cursor: pointer; }
 .menu-btn:hover, .menu-btn.on { background: var(--panel-2); border-color: var(--border); }
-.file-title { color: var(--muted); max-width: 260px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* The project name shortens with … on a narrow window (about 1125 px is what the rest of the top bar needs). */
+.file-title { color: var(--muted); display: inline-flex; white-space: nowrap; }
+.file-name { max-width: clamp(48px, calc(100vw - 1125px), 260px); overflow: hidden; text-overflow: ellipsis; }
 .dirty-dot { color: var(--warn); font-weight: 700; }
 .menu {
   position: absolute; top: calc(100% + 4px); left: 0; min-width: 230px; background: var(--panel);
@@ -390,6 +405,8 @@ input[type='range']:disabled { opacity: 0.4; }
 .compare-side .corner-picker { margin-top: 8px; }
 .corner-flags { font-size: 9.5px; color: var(--muted); font-weight: 500; min-height: 10px; }
 .setting-row { display: flex; gap: 16px; margin: 4px 0; }
+/* Round 23: an option of the setting above it (Power steering under Steers), indented under it. */
+.setting-row.sub-setting { margin-left: 20px; }
 .link-rows .check-row { margin: 3px 0; }
 .corner-grid { width: 100%; border-collapse: collapse; margin-bottom: 4px; }
 .corner-grid td { padding: 4px 6px; border: 1px solid var(--border); font-variant-numeric: tabular-nums; }
@@ -541,7 +558,9 @@ input[type='range']:disabled { opacity: 0.4; }
 .history-btns { display: flex; gap: 2px; }
 .history-btns .menu-btn { font-size: 15px; padding: 1px 8px; }
 .menu-btn:disabled { opacity: 0.35; cursor: default; }
-.help-btn { margin-left: 8px; font-weight: 600; }
+.help-btn { margin-left: 0; }
+/* Units and Device sit at the right end of the top bar: their menus open leftward, so they stay on screen. */
+.menu-right > .menu { left: auto; right: 0; }
 .help-backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.45); z-index: 50; display: flex; align-items: center; justify-content: center; }
 .help-panel { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 14px 18px; width: min(860px, 92vw); max-height: 86vh; overflow-y: auto; }
 .help-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
@@ -661,7 +680,6 @@ input[type='range']:disabled { opacity: 0.4; }
 
 /* Test list + priority ranks */
 .rank-select { font-size: 11px; padding: 0 2px; color: #ffd166; background: var(--panel-2); border: 1px solid var(--border); border-radius: 4px; }
-.presets summary { cursor: pointer; color: var(--muted); margin: 6px 0 4px; }
 .presets .wide-btn { margin-bottom: 4px; }
 .test-head { margin-top: 10px; }
 
@@ -729,7 +747,6 @@ input[type='range']:disabled { opacity: 0.4; }
 .tire-legend span { margin-right: 10px; white-space: nowrap; }
 .tire-legend i { display: inline-block; width: 12px; height: 2px; vertical-align: middle; margin-right: 4px; }
 .tire-legend i.dash { background: repeating-linear-gradient(90deg, #ffd166 0 3px, transparent 3px 5px); }
-.tire-advanced summary { cursor: pointer; color: var(--muted); margin: 6px 0 4px; }
 
 /* What matters most (DOE sensitivity) */
 .sens-table td:first-child { white-space: nowrap; }
@@ -740,10 +757,22 @@ input[type='range']:disabled { opacity: 0.4; }
 .rate-tuning .check-label { margin-right: 10px; }
 .damper-plot { margin: 4px 0 6px; }
 
-/* Workspace switch centered in the top bar; while busy, the busy pill takes the note's place on the right. */
-.topbar { position: relative; }
-.topbar .workspace-switch { position: absolute; left: 50%; transform: translateX(-50%); margin-left: 0; }
-.busy-pill { margin-left: auto; max-width: 360px; }
+/* The top bar in three columns: the menus, the workspace switch centered, the note, Keybinds, Units and Device.
+   With too little room the switch moves over instead of overlapping, and the note shortens with … first.
+   While busy, the busy pill takes the note's place. */
+.topbar { position: relative; display: grid; grid-template-columns: 1fr auto 1fr; column-gap: 12px; }
+/* The buttons close together (their own padding spaces them); a little more after the app's name and the project's. */
+.topbar-left, .topbar-right { display: flex; align-items: center; gap: 4px; white-space: nowrap; }
+.topbar-left > *, .topbar-right > * { flex-shrink: 0; }
+.topbar-left > h1, .topbar-left > .file-title { margin-right: 8px; }
+.topbar-right > .topbar-status { margin-right: 8px; }
+.topbar .menu { white-space: normal; }
+.topbar-right { justify-content: flex-end; }
+.topbar .workspace-switch { margin-left: 0; }
+/* The busy pill or the note: only the room left over (width 0, then grow), so it never widens the bar. */
+.topbar .topbar-status { flex: 1 1 auto; width: 0; min-width: 0; display: flex; justify-content: flex-end; }
+.topbar .topbar-note { margin-left: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.busy-pill { min-width: 0; max-width: 360px; }
 .busy-pill ~ .topbar-note { display: none; }
 
 /* Setup wizard */
@@ -876,6 +905,27 @@ tr.clickable:hover { background: var(--panel-2); }
 .optimize-menu-body { overflow-y: auto; padding: 4px 10px 10px; }
 .optimize-menu-body .optimize-panel { padding: 0; }
 .optimize-corner { padding: 6px 0 2px; border-bottom: 1px solid var(--border); margin-bottom: 4px; }
+/* Round 23, step 2: the Strength menu, in the Optimize menu's place. */
+/* Over the right-hand panel, so the 3D view beside it shows the part a row lights. */
+.strength-panel { left: auto; right: 8px; width: min(580px, calc(100vw - var(--left-w, 330px) - 21px)); }
+.strength-overall { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; padding: 4px 0 8px; border-bottom: 1px solid var(--border); }
+.strength-group { margin-top: 10px; }
+.strength-group h4 { margin: 4px 0; font-size: 13px; }
+.strength-table tr.assembly td { color: var(--muted); font-weight: 600; font-size: 11.5px; padding-top: 6px; border-bottom: 1px solid var(--border); }
+.strength-table tr.strength-row { cursor: pointer; }
+.strength-table tr.strength-row:hover td { background: var(--panel-2); }
+.strength-table tr.picked td { background: rgba(80, 160, 255, 0.14); }
+.strength-table tr.strength-edit td { padding: 0 3px 5px 14px; font-size: 12px; color: var(--muted); }
+.strength-table td.mono { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.strength-table tr.strength-row select { width: 118px; }
+.strength-table tr.strength-edit select { max-width: 250px; }
+.strength-table td:first-child { max-width: 190px; }
+.strength-table .warn-mark { color: var(--warn); }
+/* Round 23, steps 3–4: a test's weakest parts; Results → Strength. */
+.part-margins tr, .strength-results-table tr { cursor: pointer; }
+.part-margins tr.warn td, .strength-results-table tr.warn td { color: var(--warn); }
+.strength-results-table td.mono { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.strength-dot { display: inline-block; width: 10px; height: 10px; border-radius: 50%; vertical-align: middle; }
 .optimize-corner .hint { margin: 4px 0 2px; }
 .corner-picker button.linked { border-style: dashed; }
 .opt-summary { margin: 4px 0 8px; }

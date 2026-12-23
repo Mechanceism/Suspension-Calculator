@@ -35,6 +35,7 @@ import { ScoreGraph } from './ScoreGraph';
 import { AllDamperSheets } from './DamperSheet';
 import { MoveResponse } from './MoveResponse';
 import { DriveUseCharts } from './PowertrainChart';
+import { PartMargins } from './PartMargins';
 import { driveEnvelope } from '../../core/tests/driveUse';
 import { Section, fmt, FieldRows } from './FieldRows';
 import { fromDisplay, localNow, toDisplay, useDisplay } from '../units';
@@ -1147,6 +1148,7 @@ export function TestResults() {
       })()}
       {r.power && <PowerSummary r={r} test={test} />}
       {r.ride?.metrics?.driveUse && <DriveUse r={r} test={test} />}
+      {r.ride?.metrics?.partUse && <PartMargins r={r} />}
       <table className="corner-table test-table">
         <thead><tr><th>#</th><th>Segment</th>{r.time !== undefined && <th title="Planned speed through the segment (lowest – highest) and its time">Speed</th>}<th title="Worst tire grip use">Grip</th>{r.segments.some((s) => s.brakeTemp) && <th title="Brake fade: rotor temperature at the end of the segment, front / rear">Brakes</th>}{r.segments.some((s) => s.tireTemp) && <th title="Tire tread temperature at the end of the segment, front / rear (the axle's mean; hover for each tire's tread, air and pressure)">Tires</th>}<th /></tr></thead>
         <tbody>

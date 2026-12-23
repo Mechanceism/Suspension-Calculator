@@ -12,13 +12,14 @@
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useApp, pickDesign, CORNER_NAMES } from '../store';
-import { MATERIALS, sourcesFor, withPartSpec, withStrengthLink, type PartStrengthSpec, type StrengthSource } from '../../core/suspension/strength';
+import { MATERIALS, sourcesFor, withPartSpec, withStrengthLink, partWarnAt, DEFAULT_STRENGTH, type PartStrengthSpec, type StrengthSource, type StrengthSettings } from '../../core/suspension/strength';
+import type { ComparedCar } from '../snapshots';
 import { parseValue, type Quantity } from '../../core/units/units';
 import { useConversion, isPlainNumber, toDisplay, fromDisplay, type Conversion } from '../units';
-import { strengthGroups, rowPicked, useStrengthHover, useStrengthMenu, type StrengthGroup, type StrengthTableRow } from '../strengthTable';
+import { strengthGroups, rowPicked, useStrengthHover, useStrengthMenu, STRENGTH_LIMIT, type StrengthGroup, type StrengthTableRow } from '../strengthTable';
 import type { CornerId } from '../../core/vehicle/vehicle';
 import { useRun, currentResult } from './TestsPanels';
-import { worstOver, marginText, type PartWorstAt } from './PartMargins';
+import { worstOver, marginText, snapshotPartWorst, type PartWorstAt } from './PartMargins';
 import { loadText } from '../../core/tests/partUse';
 import { localNow } from '../units';
 
@@ -35,6 +36,22 @@ export function useTestsPartWorst(on = true): Map<string, PartWorstAt> {
   return useMemo(() => (on ? worstOver(tests.flatMap((t) => { const r = currentResult(t.id); return r ? [{ name: t.name, run: r }] : []; })) : new Map()),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [on, results, tests, geom, corners, settings, steer, vehicle]);
+}
+
+/** A car's parts' worst over its tests, and the strengths they are judged by. */
+export interface CarParts { car: ComparedCar; worst: Map<string, PartWorstAt>; strength: StrengthSettings }
+
+/**
+ * Round 23 (the user: "Snapshots and exports should save part loads as it is part of the vehicle"): each car's parts'
+ * worst — the current design's from the Tests tab's runs on it as it is, a snapshot's from the results saved with it —
+ * with its own strength settings (Results → Strength).
+ */
+export function useCarsPartWorst(cars: readonly ComparedCar[], on = true): CarParts[] {
+  const current = useTestsPartWorst(on && cars.some((c) => !c.snap));
+  const strength = useApp((s) => s.strength);
+  return useMemo(() => (on ? cars.map((car) => (car.snap
+    ? { car, worst: snapshotPartWorst(car.snap), strength: car.snap.design.strength ?? DEFAULT_STRENGTH }
+    : { car, worst: current, strength })) : []), [on, cars, current, strength]);
 }
 
 const SOURCE_LABELS: Record<StrengthSource, string> = { estimate: 'Estimate', entered: 'My figures', tube: 'Tube', catalog: 'Catalog rating' };
@@ -139,7 +156,7 @@ function StrengthBody() {
         Hover a row to light its part in the 3D view, click it to select the part; a part picked in the view marks its rows.
       </p>
       <div className="strength-overall">
-        <label title="The factor every part needs unless it has its own: the most a test loads it × this must stay within its strength">
+        <label title={`The factor every part needs unless it has its own: the most a test loads it × this must stay within its strength. For the parts left on the estimate it sets where Part overloaded warns: its limit ÷ this (${Number(partWarnAt(STRENGTH_LIMIT, st).toFixed(2))}× the static load now).`}>
           Safety factor, every part:{' '}
           <NumIn value={st.factor} conv={factorConv} quantity={null} width={52} onCommit={(v) => v && set('strength', { ...st, factor: v })} />×
         </label>
@@ -234,9 +251,12 @@ function PartLine({ g, r, worst, picked, fmtF, forceUnit, len }: { g: StrengthGr
   const holdsTip = r.holds
     ? `${joint ? 'Across its axis / along it' : 'Pulled / pushed'}${r.mode ? ` (pushed: ${r.mode === 'euler' ? 'buckles (Euler: a slender tube)' : r.mode === 'johnson' ? 'buckles (Johnson: a short tube, near its yield)' : 'at yield'})` : ''}`
     : source === 'estimate' ? 'The design cases barely load it, so it has no estimate and isn\u2019t judged unless you give it its own strength.' : 'Not enough set yet.';
+  const mountTip = r.mount
+    ? `It carries the ${r.mount.what} ${Math.round(r.mount.along * 100)} % of the way from its pivot to the ball joint, ${r.mount.off < 0.5 ? 'on its line' : `${Number(toDisplay(r.mount.off, len).toPrecision(3))} ${len.unit} off its line`}: that force bends ${r.mount.off < 0.5 ? '' : '(and twists) '}it between its ends, and changes its push or pull past the mount.`
+    : '';
   const bendTip = r.kind === 'leg'
-    ? source === 'tube' ? `The tube's bending is checked too (the force across the leg × its length).${r.midLoad ? ' Something else is mounted on this arm: the bending between its ends from that isn\u2019t worked out.' : ''}`
-      : 'Only its force along it is judged: a tube also checks its bending.'
+    ? source === 'tube' ? `The tube's bending is checked too${r.mount ? `, at its worst point along it. ${mountTip}` : ' (the force across the leg × its length).'}`
+      : `Only its force along it is judged: a tube also checks its bending.${r.mount ? ` ${mountTip}` : ''}`
     : '';
   const m = spec?.source === 'tube' ? spec.material ?? '4130' : null;
   return (
@@ -245,7 +265,7 @@ function PartLine({ g, r, worst, picked, fmtF, forceUnit, len }: { g: StrengthGr
         onMouseEnter={() => useStrengthHover.setState({ hover: { corners: g.corners, component: r.component, point: r.point } })}
         onMouseLeave={() => useStrengthHover.setState({ hover: null })}
         title={bendTip || undefined}>
-        <td>{r.part}{r.midLoad && <span className="warn-mark" title="Something else is mounted on this arm (a coilover, pushrod or drop link): its bending between the leg's ends isn't worked out"> ⚠</span>}</td>
+        <td>{r.part}{r.mount && <span className="muted small-text" title={mountTip}> · {r.mount.what}</span>}</td>
         <td className="mono">{r.length !== null ? `${Number(toDisplay(r.length, len).toPrecision(4))} ${len.unit}` : ''}</td>
         <td>
           <select value={source} onClick={(e) => e.stopPropagation()} onChange={(e) => setSource(e.target.value as StrengthSource)} title={SOURCE_TIPS[source]}>

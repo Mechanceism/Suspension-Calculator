@@ -573,6 +573,8 @@ const MIGRATIONS: Record<number, (f: Json) => Json> = {
     };
   },
   // 77 → 78: the parts' strengths (round 23). Older files have none set: every part takes the estimate, as before.
+  // (Also round 23: a model-and-tests file's saved results keep each part's worst load, `partUse`; older files have
+  // none, so Results → Strength has nothing to show for them until their tests are run again.)
   77: (f) => ({ ...f, formatVersion: 78 }),
   39: (f) => ({ ...f, formatVersion: 40, ...(isObj(f.vehicle) && isObj(f.vehicle.fields) ? { vehicle: { ...f.vehicle, fields: { ...f.vehicle.fields, rollingResistance: { text: '0', value: 0 } } } } : {}) }),
   // 34 → 35: aero side force, roll sensitivity and balance shift off.

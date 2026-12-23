@@ -45,7 +45,7 @@ import { newSpine, spineStep, dynamicResponse, riskCriterion, type SpineState } 
 import { worldDriver, type CarOnCourse, type DriverNote } from './worldDriver';
 import { addDrive, driveNow, driveCurve, type DriveBins } from './driveUse';
 import { partUseTracker, partMarginFindings, ownStrength, steerRatingOf, type PartUseState } from './partUse';
-import { strengthRoot } from '../suspension/strength';
+import { strengthRoot, partWarnAt } from '../suspension/strength';
 import {
   instantChecks, spellBook, landingPeaks, kickbackOf, kickbackFinding, steerHeavyFinding, endFinding, partFinding, brokeFindings, type Broken, type WorstPart, injuryFinding, type InjuryPeak, stuckText, type PartOver, speedNote, techniqueText, driverSteerNeed,
   offCourseLimit, offCourseOf, lostAcceleration,
@@ -300,7 +300,10 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
     const spells = spellBook(INSTANT, gripTime);
     const peak = landingPeaks(byId);
     // Round 11, M4a: each corner's force at its tire against its rating (× its static load); past it the corner breaks.
-    const po = (checks.partOverload ?? PROFILES.default.checks.partOverload)!;
+    // Round 23 (the user chose it): the warning comes at the limit ÷ the overall safety factor (3× at 1.5, 4.5 ÷ 1.5),
+    // so the overall factor reaches the parts left on the estimate too.
+    const po0 = (checks.partOverload ?? PROFILES.default.checks.partOverload)!;
+    const po = { ...po0, threshold2: partWarnAt(po0.threshold ?? 4.5, p.strength) };
     const rated = po.severity !== 'pass';
     const breakAt = po.threshold ?? 4.5;
     let part = { r: 0, id: 'FL' as CornerId, t: 0 };

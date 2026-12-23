@@ -5,7 +5,8 @@
  */
 import { useApp } from '../store';
 import { strengthRoot, factorOf } from '../../core/suspension/strength';
-import { loadText, type PartWorst } from '../../core/tests/partUse';
+import { loadText, type PartWorst, type PartUse } from '../../core/tests/partUse';
+import type { Snapshot } from '../snapshots';
 import { CORNER_IDS, type CornerId } from '../../core/vehicle/vehicle';
 import type { TestRun } from '../../core/tests/run';
 import { useStrengthMenu } from '../strengthTable';
@@ -14,15 +15,15 @@ import { Local } from './UnitText';
 /** A part's worst in one run, or over several: its corner, the test's name, and its moment. */
 export interface PartWorstAt { id: CornerId; part: string; test?: string; w: PartWorst }
 
-/** A run's parts, weakest first (the smallest margin). */
-export function weakestParts(r: TestRun): PartWorstAt[] {
-  const use = r.ride?.metrics?.partUse;
+/** A run's parts (or a saved run's, `PartUse`), weakest first (the smallest margin). */
+export function weakestParts(r: TestRun | PartUse | undefined): PartWorstAt[] {
+  const use = r && 'segments' in r ? (r as TestRun).ride?.metrics?.partUse : (r as PartUse | undefined);
   if (!use) return [];
   return CORNER_IDS.flatMap((id) => Object.entries(use[id] ?? {}).map(([part, w]) => ({ id, part, w }))).sort((a, b) => b.w.use - a.w.use);
 }
 
-/** Each part's worst over runs (name and run each), keyed `${corner} ${part}`. */
-export function worstOver(runs: { name: string; run: TestRun }[]): Map<string, PartWorstAt> {
+/** Each part's worst over runs (name and run, or a saved run's part loads, each), keyed `${corner} ${part}`. */
+export function worstOver(runs: { name: string; run: TestRun | PartUse | undefined }[]): Map<string, PartWorstAt> {
   const out = new Map<string, PartWorstAt>();
   for (const { name, run } of runs) for (const x of weakestParts(run)) {
     const k = `${x.id} ${x.part}`, was = out.get(k);
@@ -30,6 +31,13 @@ export function worstOver(runs: { name: string; run: TestRun }[]): Map<string, P
   }
   return out;
 }
+
+/**
+ * Round 23 (the user: "Snapshots and exports should save part loads"): a snapshot's parts' worst over its saved
+ * results (each test's, as saved with it), keyed `${corner} ${part}`.
+ */
+export const snapshotPartWorst = (sn: Snapshot): Map<string, PartWorstAt> =>
+  worstOver(sn.design.tests.map((t) => ({ name: t.name, run: sn.results[t.id]?.partUse })));
 
 /** A margin in words: "2.05×" (∞ for no load). */
 export const marginText = (use: number) => (use > 0 ? `${(1 / use).toFixed(1 / use < 10 ? 2 : 1)}×` : '∞');

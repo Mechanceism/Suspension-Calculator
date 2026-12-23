@@ -53,7 +53,7 @@ import { mulVec, transpose, fromAxisAngle, type Mat3 } from '../math/mat3';
 import { TwistBeam, type TwistBeamGeometry } from './twistBeam';
 import { centerLinkPose, type CenterLinkGeometry } from './steering';
 import { complianceOf, DEFAULT_BUSHING, type Bushing, type BushingStiffness, type ComplianceResult } from './compliance';
-import { jointForces, partsOf, worstDirections, RATED_CASES, hingeForces, jointLoad, legLoad, linkForce, type PartForce, type JointForce } from './partForces';
+import { jointForces, partsOf, worstDirections, RATED_CASES, hingeForces, jointLoad, legLoad, nearerLeg, linkForce, type PartForce, type JointForce, type LegMount } from './partForces';
 import { loadSize, type PartLoad } from './strength';
 import { buildCustom, customOrigin, customProblems, movingBodies, screwBetween, type CustomLinkage, type CustomJoint } from './customLinkage';
 import { SolidAxle, axleCharacteristics, mirroredLinks, type SolidAxleGeometry, type AxleState, type AxleCharacteristics } from './solidAxle';
@@ -750,19 +750,34 @@ export class DoubleWishbone {
     const r = { parts: partsOfJoint };
     const p = state.points, g = this.geometry;
     const custom = new Set((g.custom?.joints ?? []).map((j) => j.name));
-    // What else is mounted on each arm (bending its legs between their ends, not worked out).
-    const onArm = new Set<string>();
-    if (g.damper) onArm.add(this.mountBody(g.damper.arm));
-    if (g.rocker) onArm.add(this.mountBody(g.rocker.pushrodBody === 'rocker' ? 'lca' : g.rocker.pushrodBody));
+    // What else is mounted on each arm (round 23: its force bends the leg it is on between the leg's ends): the
+    // coilover's lower end, a pushrod's lower end — each rod's force on the arm (N; + pulled: towards its other end).
+    const damperBody = g.damper ? this.mountBody(g.damper.arm) : null;
+    const pushrodBody = g.rocker ? this.mountBody(g.rocker.pushrodBody === 'rocker' ? 'lca' : g.rocker.pushrodBody) : null;
+    let mounts: Partial<Record<'uca' | 'lca', LegMount[]>> = {};
+    const mountsOf = (js: JointForce[]) => {
+      const out: Partial<Record<'uca' | 'lca', LegMount[]>> = {};
+      const put = (body: MountBody | null, what: string, at: Vec3 | undefined, to: Vec3 | undefined, j: JointForce) => {
+        if ((body !== 'uca' && body !== 'lca') || !at || !to) return;
+        (out[body] ??= []).push({ what, at, F: scale(normalize(sub(to, at)), linkForce(j)) });
+      };
+      for (const j of js) {
+        if (j.name === 'spring / damper') put(damperBody, this.kind === 'macpherson' ? 'strut' : 'coilover', p.damperArm, p.damperChassis, j);
+        else if (j.name === 'pushrod') put(pushrodBody, 'pushrod', p.pushrodLower, p.pushrodUpper, j);
+      }
+      return out;
+    };
     const steerAxis = this.kind === 'macpherson' && p.strutTop ? sub(p.strutTop, p.lcaOut) : sub(p.ucaOut, p.lcaOut);
     const rodEnds = (part: string, ends: [string, string], N: number): PartLoad[] =>
       [{ part: `${part}, ${ends[0]}`, kind: 'joint', radial: Math.abs(N), axial: 0 }, { part: `${part}, ${ends[1]}`, kind: 'joint', radial: Math.abs(N), axial: 0 }];
     const arm = (j: JointForce, name: string, body: 'uca' | 'lca', fwd: Vec3, aft: Vec3, apex: Vec3, ends: [string, string]): PartLoad[] => {
       const h = hingeForces(j, fwd, aft);
-      const mid = onArm.has(body);
+      // Each mount on the arm goes on the nearer leg (one between the legs, on a brace or plate, is taken as on it).
+      const on: [LegMount[], LegMount[]] = [[], []];
+      for (const m of mounts[body] ?? []) on[nearerLeg(m.at, [fwd, aft], apex)].push(m);
       const leg = (e: string) => e.replace('pivot', 'leg');
       return [
-        legLoad(`${name}, ${leg(ends[0])}`, h.at1, fwd, apex, mid), legLoad(`${name}, ${leg(ends[1])}`, h.at2, aft, apex, mid),
+        legLoad(`${name}, ${leg(ends[0])}`, h.at1, fwd, apex, on[0]), legLoad(`${name}, ${leg(ends[1])}`, h.at2, aft, apex, on[1]),
         jointLoad(`${name}, ${ends[0]}`, scale(h.at1, -1), h.axis), jointLoad(`${name}, ${ends[1]}`, scale(h.at2, -1), h.axis),
       ];
     };
@@ -802,7 +817,7 @@ export class DoubleWishbone {
       }
       return r.parts(j).map((q) => ({ part: q.part, kind: 'other' as const, force: q.force }));
     };
-    return (js) => js.flatMap(loadsOf);
+    return (js) => { mounts = mountsOf(js); return js.flatMap(loadsOf); };
   }
 
   private loadRatingCache: Map<string, number> | null | undefined = undefined;

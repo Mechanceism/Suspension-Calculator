@@ -57,9 +57,9 @@ describe('the colours', () => {
     expect(PAINT_NONE).not.toBe(gripColor(0));
   });
 
-  it('Results → Strength shows the current design alone, whatever is ticked', () => {
+  it('Results → Strength shows the cars ticked (snapshots keep their part loads), the current design alone with none', () => {
     const other = { ...CURRENT_ALONE, id: 'x', snap: {} as never };
-    expect(shownCars([other], 'strength')).toEqual([CURRENT_ALONE]);
+    expect(shownCars([other], 'strength')).toEqual([other]);
     expect(shownCars([], 'strength')).toEqual([CURRENT_ALONE]);
     expect(shownCars([other], 'tests')).toEqual([other]);
   });

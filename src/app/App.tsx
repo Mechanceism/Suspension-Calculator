@@ -8,7 +8,7 @@ import { ViewMenu } from './panels/ViewMenu';
 import { UnitsMenu } from './panels/UnitsMenu';
 import { DeviceMenu } from './panels/DeviceMenu';
 import { OptimizeMenu } from './panels/OptimizeMenu';
-import { StrengthMenu, useTestsPartWorst } from './panels/StrengthMenu';
+import { StrengthMenu, useCarsPartWorst } from './panels/StrengthMenu';
 import { partPaint, useStrengthBy } from './strengthPaint';
 import { TestsSidebar as TestsSidebarRaw, TestResults as TestResultsRaw, TestViewBar as TestViewBarRaw, useActiveTest } from './panels/TestsPanels';
 import { CourseViewport, useTestView, setTestView } from './viewport/CourseView';
@@ -92,12 +92,13 @@ function ViewStack({ corner, vehicle, active, cars = [], course }: {
   const inCorner = useApp((s) => s.workspace === 'corner');
   const gridOn = allCorners && (inCorner || (inResults && resultsCorners));
   const gridCars = inResults ? cars : ALONE;
-  // Round 23, step 4: Results → Strength colours the car's parts by the tests' worst loads (undefined: not shown).
+  // Round 23, step 4: Results → Strength colours the car's parts by the tests' worst loads (undefined: not shown) —
+  // the reference car's (the solid one; a snapshot's from the part loads saved with its results).
   const strengthOn = useCompareView((s) => s.mode === 'strength') && inResults;
-  const worst = useTestsPartWorst(strengthOn);
-  const strength = useApp((s) => s.strength);
+  const refCar = useMemo(() => cars.slice(0, 1), [cars]);
+  const [refParts] = useCarsPartWorst(refCar, strengthOn);
   const by = useStrengthBy((s) => s.by);
-  const paint = useMemo(() => (strengthOn ? partPaint(worst, strength, by) : undefined), [strengthOn, worst, strength, by]);
+  const paint = useMemo(() => (strengthOn ? (refParts ? partPaint(refParts.worst, refParts.strength, by) : null) : undefined), [strengthOn, refParts, by]);
   const sGrid = [useCarModelsStore(), useCarModelsStore(), useCarModelsStore(), useCarModelsStore()];
   // Build the others a little after start, one at a time, so the first visit to each doesn't flash either.
   useEffect(() => {

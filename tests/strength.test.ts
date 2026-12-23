@@ -6,8 +6,9 @@ import { vec3 } from '../src/core/math/vec3';
 import { SAMPLE_LAYOUTS, SAMPLE_MACPHERSON, SAMPLE_MULTILINK } from '../src/examples/sampleLayouts';
 import {
   tubeSection, tubeAxialStrength, strengthUse, strengthForces, factorOf, marginOf, strengthRoot, sourcesFor, loadSize,
-  MATERIALS, DEFAULT_STRENGTH, readStrength, strengthToJson, type PartLoad,
+  MATERIALS, DEFAULT_STRENGTH, readStrength, strengthToJson, legMoments, type PartLoad,
 } from '../src/core/suspension/strength';
+import { legLoad, nearerLeg } from '../src/core/suspension/partForces';
 import { defaultDesign } from '../src/app/store';
 import { FORMAT_VERSION, serializeProject, importProject } from '../src/app/project';
 
@@ -69,6 +70,32 @@ describe('how much of a part’s strength a load uses', () => {
     const leg: PartLoad = { part: 'lower arm, front leg', kind: 'leg', axial: -5000, transverse: 200, length: 300 };
     const along = 5000 / tubeAxialStrength(T, 300)!.compression;
     expect(strengthUse(leg, tube, null)).toBeCloseTo(along + (200 * 300 * s.c) / s.inertia / 460, 9);
+  });
+
+  it('a leg with a mount on it, by hand: the moment along it, the worst section, the twist from its offset', () => {
+    // A 300 mm leg along x, 100 N up at its pivot, 400 N down at a mount 100 mm along it.
+    const P = vec3(0, 0, 0), A = vec3(300, 0, 0), F0 = vec3(0, 100, 0), Fm = vec3(0, -400, 0);
+    const none = legLoad('leg', F0, P, A) as Extract<PartLoad, { kind: 'leg' }>;
+    expect(none.bending).toBeUndefined();
+    expect(legMoments(none)).toEqual({ bending: 100 * 300, torsion: 0 });
+    // On its line: 100 × 100 at the mount, |100 × 300 − 400 × 200| = 50 000 at the ball joint: the worst.
+    const on = legLoad('leg', F0, P, A, [{ what: 'coilover', at: vec3(100, 0, 0), F: Fm }]) as Extract<PartLoad, { kind: 'leg' }>;
+    expect(on.bending).toBeCloseTo(50000, 6);
+    expect(on.torsion).toBeCloseTo(0, 6);
+    expect(on.axialOut).toBeCloseTo(0, 9);
+    expect(on.mount).toEqual({ what: 'coilover', along: 1 / 3, off: 0 });
+    // 50 mm off its line: the mount's force twists it, 400 × 50 = 20 000 from the mount on; the worst section still the
+    // ball joint's (√(50 000² + ¾ 20 000²) against √(10 000² + ¾ 20 000²) at the mount).
+    const off = legLoad('leg', F0, P, A, [{ what: 'coilover', at: vec3(100, 0, 50), F: Fm }]) as Extract<PartLoad, { kind: 'leg' }>;
+    expect(off.bending).toBeCloseTo(50000, 6);
+    expect(off.torsion).toBeCloseTo(20000, 6);
+    expect(off.mount!.off).toBeCloseTo(50, 9);
+    // As a tube: the two as one stress.
+    const s = tubeSection(T.od, T.wall)!;
+    const along = Math.max(100 / tubeAxialStrength(T, 300)!.tension, 0);
+    expect(strengthUse({ ...off, axial: 100, axialOut: 0 }, tube, null)).toBeCloseTo(along + (Math.hypot(50000, Math.sqrt(0.75) * 20000) * s.c) / s.inertia / 460, 9);
+    // The nearer leg: a point by the rear leg of a triangle goes on it.
+    expect(nearerLeg(vec3(100, 0, -95), [vec3(0, 0, 100), vec3(0, 0, -100)], vec3(300, 0, 0))).toBe(1);
   });
 
   it('a joint: radial and axial shares added; an axial rating left out counts as the radial', () => {
@@ -141,10 +168,23 @@ describe('each part’s load, with its sign (double wishbone C)', () => {
     expect(['front', 'rear'].reduce((a, e) => a + (o.get(`lower arm, ${e} leg`) as { axial: number }).axial, 0)).toBeGreaterThan(0);
   });
 
-  it('the legs know a load mounted along the arm (the coilover on the lower arm)', () => {
+  it('the coilover on the lower arm: on the nearer of its legs, its force bending that leg between its ends', () => {
     const m = loadsUnder(vec3(0, 1000, 0));
-    expect((m.get('lower arm, front leg') as { midLoad?: boolean }).midLoad).toBe(true);
-    expect((m.get('upper arm, front leg') as { midLoad?: boolean }).midLoad).toBeUndefined();
+    type Leg = Extract<PartLoad, { kind: 'leg' }>;
+    const legs = ['front', 'rear'].map((e) => m.get(`lower arm, ${e} leg`) as Leg);
+    const on = legs.filter((l) => l.mount);
+    expect(on).toHaveLength(1);
+    expect(on[0]!.mount!.what).toBe('coilover');
+    expect(on[0]!.mount!.along).toBeGreaterThan(0);
+    expect(on[0]!.mount!.along).toBeLessThan(1);
+    expect(on[0]!.bending).toBeGreaterThan(0);
+    // Bump pushes the coilover, so it pushes the arm down hard: the leg's bending is far from the pivot's alone.
+    expect(Math.abs(on[0]!.bending! - on[0]!.transverse * on[0]!.length)).toBeGreaterThan(0.1 * on[0]!.bending!);
+    for (const e of ['front', 'rear']) expect((m.get(`upper arm, ${e} leg`) as Leg).mount).toBeUndefined();
+    // A tube there: judged by the bending at its worst point, not the pivot's force × its length.
+    const tube = { source: 'tube' as const, material: '4130', od: T.od, wall: T.wall };
+    const plain: PartLoad = { ...on[0]!, bending: undefined, torsion: undefined, axialOut: undefined, mount: undefined };
+    expect(strengthUse(on[0]!, tube, null)).not.toBeCloseTo(strengthUse(plain, tube, null)!, 3);
   });
 
   it('the ball joints: across and along the steering axis, adding up to the force through them', () => {

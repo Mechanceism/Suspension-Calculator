@@ -140,18 +140,25 @@ export function strengthRoot(id: 'FL' | 'FR' | 'RL' | 'RR', links: StrengthSetti
  * A part's load (N; lengths mm):
  *   link  — a rod with a joint at each end (tie rod, pushrod, coilover, a multilink link): its force along it, + pulled;
  *   leg   — an arm's leg from a chassis pivot to the ball joint: its force along it (+ pulled) and across it at the pivot
- *           (bending the leg, most at the ball joint end: × its length); `midLoad`: something else is mounted on this arm
- *           (a coilover, pushrod or drop link), whose bending along the leg isn't worked out;
+ *           (bending the leg, most at the ball joint end: × its length). With something mounted on it (`mount`: a
+ *           coilover or pushrod; round 23), its worst section's `bending` and `torsion` (N·mm) from the pivot's force and
+ *           the mount's together, and its force along it past the mount (`axialOut`) — see partForces.ts legLoad;
  *   joint — a ball joint, rod end or bushing: its force across its axis (radial) and along it (axial);
  *   other — a part known only by the size of its force (a custom linkage's joint).
  */
 export type PartLoad =
   | { part: string; kind: 'link'; axial: number; length: number }
-  | { part: string; kind: 'leg'; axial: number; transverse: number; length: number; midLoad?: boolean }
+  | { part: string; kind: 'leg'; axial: number; transverse: number; length: number; bending?: number; torsion?: number; axialOut?: number; mount?: LegMountAt }
   | { part: string; kind: 'joint'; radial: number; axial: number }
   | { part: string; kind: 'other'; force: number };
 
 export type LoadKind = PartLoad['kind'];
+
+/** What is mounted on a leg and where: its share of the way from the pivot to the ball joint, and how far off the leg's line (mm). */
+export interface LegMountAt { what: string; along: number; off: number }
+
+/** A leg's worst bending and twist (N·mm): its own, or the force across it × its length (nothing mounted on it). */
+export const legMoments = (l: Extract<PartLoad, { kind: 'leg' }>) => ({ bending: l.bending ?? l.transverse * l.length, torsion: l.torsion ?? 0 });
 
 /** A part's load in a few words (its biggest force, N, for tables). */
 export function loadSize(l: PartLoad): number {
@@ -231,8 +238,10 @@ export function strengthForces(spec: PartStrengthSpec | undefined, kind: LoadKin
 /**
  * How much of a part's strength a load uses (1: at its strength). Each way the strength is given, its share, added
  * (a linear interaction: conservative, the usual check when the combined rating isn't known):
- *   link / leg — |force along it| ÷ its strength that way (pulled or pushed); a tube leg adds its bending, the force
- *                across it × its length (the most moment, at the ball joint end) as a stress M c / I, ÷ the yield;
+ *   link / leg — |force along it| ÷ its strength that way (pulled or pushed; a leg with a mount on it, the worse of
+ *                its two stretches); a tube leg adds its bending, the force across it × its length (the most moment, at
+ *                the ball joint end) as a stress M c / I, ÷ the yield — with a mount on it, its worst section's bending
+ *                and twist as one stress √(σ² + 3τ²);
  *   joint      — radial ÷ the radial strength + axial ÷ the axial strength;
  *   estimate / entered on other parts — the force's size ÷ the strength.
  * Null: the strength isn't known.
@@ -249,13 +258,18 @@ export function strengthUse(load: PartLoad, spec: PartStrengthSpec | undefined, 
     return load.radial / f.radial + Math.abs(load.axial) / f.axial;
   }
   if (load.kind === 'joint' || load.kind === 'other') return loadSize(load) / f.tension;
-  const along = load.axial >= 0 ? load.axial / f.tension : -load.axial / f.compression;
-  if (load.kind !== 'leg' || !(load.transverse > 0)) return along;
+  const alongOf = (x: number) => (x >= 0 ? x / f.tension : -x / f.compression);
+  // A leg with a mount on it: the worse of its force along it at the pivot and past the mount.
+  const along = Math.max(alongOf(load.axial), load.kind === 'leg' && load.axialOut !== undefined ? alongOf(load.axialOut) : 0);
+  if (load.kind !== 'leg') return along;
+  const { bending, torsion } = legMoments(load);
+  if (!(bending > 0) && !(torsion > 0)) return along;
   const t = tubeOf(s);
   const sec = t ? tubeSection(t.od, t.wall) : null;
   // Entered: only the force along it is rated (its across is said apart: bendingNote).
   if (!t || !sec) return along;
-  return along + (load.transverse * load.length * sec.c) / sec.inertia / t.yieldMPa;
+  // The worst section's bending and twist as one stress (von Mises: σ = M c / I, τ = T c / 2I).
+  return along + (Math.hypot(bending, Math.sqrt(0.75) * torsion) * sec.c) / sec.inertia / t.yieldMPa;
 }
 
 /**
@@ -282,8 +296,8 @@ export interface PartRow {
   kind: LoadKind;
   /** A link's or leg's length (its tube's buckling length); null for a joint. */
   length: number | null;
-  /** Something else is mounted on this arm, bending its legs between their ends (not worked out). */
-  midLoad: boolean;
+  /** What is mounted on this leg and where (its bending between the ends is worked out with it); none: nothing. */
+  mount?: LegMountAt;
   /** The app's generic estimate (the 1-2-3 rating × limit ÷ 3 × the static load); null: the design cases barely load it. */
   estimate: number | null;
   spec: PartStrengthSpec | undefined;
@@ -316,7 +330,7 @@ export function partRows(loads: readonly PartLoad[], ratings: ReadonlyMap<string
     const t = spec?.source === 'tube' ? tubeOf(spec) : null;
     const mode = t && length !== null ? tubeAxialStrength(t, length)?.mode : undefined;
     out.push({
-      part: l.part, assembly: assemblyOf(l.part), kind: l.kind, length, midLoad: l.kind === 'leg' && !!l.midLoad, estimate, spec, holds,
+      part: l.part, assembly: assemblyOf(l.part), kind: l.kind, length, ...(l.kind === 'leg' && l.mount ? { mount: l.mount } : {}), estimate, spec, holds,
       ...(mode ? { mode } : {}), factor: factorOf(spec, s), ownFactor: spec?.factor! > 0,
     });
   }
@@ -329,6 +343,12 @@ export function partRows(loads: readonly PartLoad[], ratings: ReadonlyMap<string
 
 /** The required factor of a part: its own, or the overall one. */
 export const factorOf = (spec: PartStrengthSpec | undefined, s: StrengthSettings) => (spec?.factor! > 0 ? spec!.factor! : s.factor > 0 ? s.factor : 1);
+
+/**
+ * Round 23: where *Part overloaded* warns (× the static load): its limit ÷ the overall safety factor (4.5 ÷ 1.5 = 3×,
+ * as it always warned), so the overall factor reaches the parts left on the estimate too.
+ */
+export const partWarnAt = (limit: number, s: StrengthSettings | undefined) => limit / (s?.factor! > 0 ? s!.factor : DEFAULT_STRENGTH.factor);
 
 /** The margin a use leaves: how many times the load the part would hold (∞ for no load). */
 export const marginOf = (use: number | null) => (use === null ? null : use > 0 ? 1 / use : Infinity);

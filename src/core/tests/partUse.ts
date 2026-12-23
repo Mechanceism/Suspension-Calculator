@@ -195,7 +195,12 @@ export function loadText(l: PartLoad): string {
   const kN = (n: number) => `${(Math.abs(n) / 1000).toFixed(Math.abs(n) < 10000 ? 2 : 1)} kN`;
   switch (l.kind) {
     case 'link': return `${l.axial >= 0 ? 'pulled' : 'pushed'} ${kN(l.axial)}`;
-    case 'leg': return `${l.axial >= 0 ? 'pulled' : 'pushed'} ${kN(l.axial)}${l.transverse > 1 ? `, ${kN(l.transverse)} across` : ''}`;
+    case 'leg': {
+      // With a mount on it: the worse stretch along it, and its worst bending (N·m).
+      const ax = l.axialOut !== undefined && Math.abs(l.axialOut) > Math.abs(l.axial) ? l.axialOut : l.axial;
+      const bend = l.bending !== undefined && l.bending > 1000 ? `, bent ${(l.bending / 1000).toFixed(0)} N·m by the ${l.mount?.what ?? 'mount'}` : '';
+      return `${ax >= 0 ? 'pulled' : 'pushed'} ${kN(ax)}${l.transverse > 1 && !bend ? `, ${kN(l.transverse)} across` : ''}${bend}`;
+    }
     case 'joint': return `${kN(l.radial)} across${Math.abs(l.axial) > 1 ? `, ${kN(l.axial)} along` : ''}`;
     case 'other': return kN(l.force);
   }

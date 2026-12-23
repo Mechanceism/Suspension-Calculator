@@ -165,12 +165,14 @@ export function goalConflicts(rows: readonly GoalRow[], rootOf: (id: CornerId) =
  * duplicate existing ones. By default group the same types of goals together, but also offer group by corner"):
  * every kind has a row in the list shown — its rows, or one placeholder (off, defaults) until it is ticked or edited.
  */
-export type GoalFamily = 'tires' | 'geometry' | 'body' | 'tests';
-export const FAMILY_TITLE: Record<GoalFamily, string> = { tires: 'Tires and grip', geometry: 'Geometry and steering', body: 'Body', tests: 'Tests' };
-const FAMILY_ORDER: readonly GoalFamily[] = ['tires', 'geometry', 'body', 'tests'];
+export type GoalFamily = 'tires' | 'geometry' | 'body' | 'strength' | 'tests';
+export const FAMILY_TITLE: Record<GoalFamily, string> = { tires: 'Tires and grip', geometry: 'Geometry and steering', body: 'Body', strength: 'Part strength', tests: 'Tests' };
+const FAMILY_ORDER: readonly GoalFamily[] = ['tires', 'geometry', 'body', 'strength', 'tests'];
 const FAMILY_OF: Partial<Record<ListKind, GoalFamily>> = {
   grip: 'tires', lateralLimit: 'tires', brakingLimit: 'tires', contactArea: 'tires', inclination: 'tires',
   roll: 'body', lltd: 'body', rollStiffness: 'body', pitch: 'body', antiDive: 'body', antiSquat: 'body', rollover: 'body', drop: 'body',
+  // Round 23, step 5 (the user: a safety margin "would be a good idea for a goal").
+  partStrength: 'strength',
   testPass: 'tests', testReserve: 'tests', testTime: 'tests',
 };
 /** A kind's family (the kinematic and steering ones: geometry and steering). */

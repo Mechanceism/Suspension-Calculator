@@ -11,6 +11,8 @@
  */
 import { CORNER_IDS, isLeft, type CornerId } from '../vehicle/vehicle';
 import { tireForceInCorner } from '../suspension/partForces';
+import { tieRodParkingForce } from '../suspension/steeringEffort';
+import { inputPerRev } from './steer';
 import { strengthRoot, strengthUse, factorOf, DEFAULT_STRENGTH, type PartLoad, type PartStrengthSpec, type StrengthSettings } from '../suspension/strength';
 import type { DoubleWishbone } from '../suspension/doubleWishbone';
 import type { AssembledVehicle, VehicleProblem } from '../optimize/vehicle';
@@ -25,8 +27,37 @@ export type PartUse = Partial<Record<CornerId, Record<string, PartWorst>>>;
 /** A tracker's state at a checkpoint (`save` / `restore`). */
 export interface PartUseState { run: PartUse; gate: ([number, number, number] | null)[] }
 
-/** The tire's force on a corner at a moment (N, in the tire's frame) and its travel (mm) and rack (mm). */
-export interface PartMomentIn { fx: number; fy: number; load: number; travel: number; rack: number }
+/**
+ * The tire's force on a corner at a moment (N, in the tire's frame) and its travel (mm) and rack (mm). `force`: the
+ * force already in the corner's frame (x outboard, y up, z forward; the optimizer's solved cases), used instead.
+ */
+export interface PartMomentIn { fx: number; fy: number; load: number; travel: number; rack: number; force?: Vec3 }
+
+/** Round 21: each assembly's steered corners' tie rod steering case (per newton of static load), worked out once. */
+const steerRatings = new WeakMap<AssembledVehicle, Map<string, ReadonlyMap<string, number> | undefined>>();
+/**
+ * Round 21 (V6's gap): a steered corner's other rated cases — the tie rod's force turning the wheels at standstill
+ * (steeringEffort.ts tieRodParkingForce), per newton of its static load — or none. (Round 23, step 5: here from
+ * rideWorld.ts, for the optimizer's part goal too.)
+ */
+export function steerRatingOf(p: VehicleProblem, asm: AssembledVehicle, id: CornerId, staticLoad: number): ReadonlyMap<string, number> | undefined {
+  if (!p.steering?.steered[id] || !(staticLoad > 0)) return undefined;
+  let byCorner = steerRatings.get(asm);
+  if (!byCorner) steerRatings.set(asm, (byCorner = new Map()));
+  const key = `${id}|${staticLoad.toFixed(1)}`;
+  if (byCorner.has(key)) return byCorner.get(key);
+  let out: ReadonlyMap<string, number> | undefined;
+  try {
+    const c = asm.built.get(p.roots[id]), tire = asm.corners.find((x) => x.id === id)?.tire;
+    const st = c?.design();
+    const f = c && st && st.solve.status === 'converged'
+      ? tieRodParkingForce(c, st, { cFactor: inputPerRev(0, p.steering), load: staticLoad, ...(tire ? { tire: { profile: tire.profile, model: tire.model } } : {}) })
+      : null;
+    if (f !== null && f > 0) out = new Map([['tie rod', f / staticLoad]]);
+  } catch { out = undefined; }
+  byCorner.set(key, out);
+  return out;
+}
 
 // (Measured on the default car, Autocross (simple): the tracking 0.37 s of a 7.6 s run, 0.17 s with the positions
 // already solved; each part's worst within 0.5 % of looking every 5 ms at 4 mm / 1 mm.)
@@ -119,7 +150,7 @@ export function partUseTracker(p: VehicleProblem, asm: AssembledVehicle, staticL
         c.basis.set(key, b);
       }
       if (!b) return;
-      const loads = b.at(tireForceInCorner(b.spin, isLeft(c.id), at.fx, at.fy, at.load));
+      const loads = b.at(at.force ?? tireForceInCorner(b.spin, isLeft(c.id), at.fx, at.fy, at.load));
       for (const l of loads) {
         const use = strengthUse(l, c.specs[l.part], c.estimate(l.part));
         if (use === null || !(use > 0)) continue;

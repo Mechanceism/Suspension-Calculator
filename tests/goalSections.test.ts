@@ -10,11 +10,11 @@ import {
 const titles = (s: ReturnType<typeof goalSections>) => s.map((x) => x.title);
 
 describe('the goal list shown', () => {
-  it('by type: every kind once at least, in four families; a kind\'s rows together, a duplicate under its original', () => {
+  it('by type: every kind once at least, in five families; a kind\'s rows together, a duplicate under its original', () => {
     const a = newRow('grip'), b = newRow('roll'), c = { ...newRow('grip', ['FL', 'FR']), target: { text: '2', value: 2 } };
     const rows: GoalRow[] = [a, b, c];
     const s = goalSections(rows, LIST_KINDS, 'type');
-    expect(titles(s)).toEqual(['Tires and grip', 'Geometry and steering', 'Body', 'Tests']);
+    expect(titles(s)).toEqual(['Tires and grip', 'Geometry and steering', 'Body', 'Part strength', 'Tests']);
     const all = s.flatMap((x) => x.rows);
     // Every kind shows; the ones without a row as one placeholder, off.
     for (const k of LIST_KINDS) expect(all.some((r) => r.kind === k)).toBe(true);

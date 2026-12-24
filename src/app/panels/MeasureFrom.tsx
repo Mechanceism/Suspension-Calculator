@@ -46,8 +46,8 @@ function Mm({ value, onChange, title }: { value: number; onChange: (v: number) =
   );
 }
 
-/** The controls. `corner`: whose axle's references show (on the car). */
-export function MeasureFromPanel({ corner }: { corner: CornerId }) {
+/** The controls. `corner`: whose axle's references show (on the car); `cadOnly`: just My CAD's frame (the CAD exports). */
+export function MeasureFromPanel({ corner, cadOnly = false }: { corner: CornerId; cadOnly?: boolean }) {
   const mf = useApp((s) => s.measureFrame) ?? defaultMeasureFrame();
   const links = useApp((s) => s.links);
   const wb = useApp((s) => s.vehicle.wheelbase.value);
@@ -69,16 +69,18 @@ export function MeasureFromPanel({ corner }: { corner: CornerId }) {
   const setOrigin = (o: [number, number, number]) => set({ ...mf, cad: { ...mf.cad, origin: o } });
   return (
     <div className="measure-from">
-      <div className="row">
-        <span className="muted">Measured from</span>
-        <select value={mf.mode} onChange={(e) => set(frameFor(useApp.getState(), e.target.value as MeasureMode))}>
-          <option value="tool">The tool&apos;s frame</option>
-          <option value="car">On the car (tape measure)</option>
-          <option value="cad">My CAD (its origin and axes)</option>
-        </select>
-      </div>
-      {mf.mode === 'tool' && <p className="hint">Each corner&apos;s own frame: X outboard from the car&apos;s centerline, Y up from the frame bottom, Z forward from its axle.</p>}
-      {mf.mode === 'car' && (
+      {!cadOnly && (
+        <div className="row">
+          <span className="muted">Measured from</span>
+          <select value={mf.mode} onChange={(e) => set(frameFor(useApp.getState(), e.target.value as MeasureMode))}>
+            <option value="tool">The tool&apos;s frame</option>
+            <option value="car">On the car (tape measure)</option>
+            <option value="cad">My CAD (its origin and axes)</option>
+          </select>
+        </div>
+      )}
+      {!cadOnly && mf.mode === 'tool' && <p className="hint">Each corner&apos;s own frame: X outboard from the car&apos;s centerline, Y up from the frame bottom, Z forward from its axle.</p>}
+      {!cadOnly && mf.mode === 'car' && (
         <>
           <p className="hint">The {axle} axle&apos;s references{both ? ' (the rear uses its own when you enter its points from a file)' : ''}. Taken from your design; change them to how the car stood when you measured it.</p>
           <table className="opt-table"><tbody>
@@ -95,7 +97,7 @@ export function MeasureFromPanel({ corner }: { corner: CornerId }) {
           <div className="jm-row"><button className="chip" onClick={() => setRef(carRefOf(useApp.getState(), axle))}>Take from the design again</button></div>
         </>
       )}
-      {mf.mode === 'cad' && (
+      {(cadOnly || mf.mode === 'cad') && (
         <>
           <table className="opt-table"><tbody>
             <tr><td>Axes</td><td>

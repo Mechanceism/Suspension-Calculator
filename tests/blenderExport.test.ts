@@ -145,7 +145,7 @@ describe('the Blender script', () => {
     const py = blenderPython(d);
     const json = /DATA = json\.loads\(r'''([\s\S]*?)'''\)/.exec(py)![1]!;
     expect(JSON.parse(json).points.length).toBe(d.points.length);
-    expect(py).toContain('def run():');
+    expect(py).toContain('def run(live=False):');
     const zip = blenderZip(st(), DEFAULT_BLENDER, 'Test car');
     const text = new TextDecoder().decode(zip);
     expect(text).toContain(`${BLENDER_SCRIPT}/${BLENDER_SCRIPT}.py`);

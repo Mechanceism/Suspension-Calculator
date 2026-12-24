@@ -91,7 +91,7 @@ export function quatOf(m: number[]): [number, number, number, number] {
 }
 
 /** One frame's inputs: each corner's travel and the main rack's travel. */
-interface FrameInput { travel: Record<CornerId, number>; rack: number }
+export interface FrameInput { travel: Record<CornerId, number>; rack: number }
 
 /** The sweeps' frames and their markers. */
 export function sweepFrames(opts: BlenderOptions, range: { bump: number; droop: number; rack: number }): { frames: FrameInput[]; markers: [string, number][] } {
@@ -176,25 +176,13 @@ function strengthPartOf(part: string, a: PointKey, b: PointKey, multi: boolean):
 }
 
 /**
- * The script's data: the points, the solver's bodies' motions, the bones, the wheels, through the sweeps. `s` is the
- * design with the motion's range (the app's droop and bump; 50 mm each when absent).
+ * Each corner's solver and one frame's solve shown in Blender's frame (metres): the export's frames, and (round 26) the
+ * live rig's pose.
  */
-export function blenderData(s: DesignState & { droop?: number; bump?: number }, opts: BlenderOptions = DEFAULT_BLENDER, name = 'Untitled', run?: BlenderRun | null): BlenderData {
-  const cad = blenderFrame(s, opts.forward);
-  const model: CadModel = cadModel(s, cad);
+export function rigSolver(s: DesignState, cad: CadFrame, model: CadModel = cadModel(s, cad)) {
   const wb = s.vehicle.wheelbase.value;
   const mf = { ...defaultMeasureFrame(), mode: 'cad' as const, cad };
   const corners = mergedCorners(s);
-  const notes: string[] = [];
-  const range = { bump: Math.abs(s.bump ?? 50), droop: Math.abs(s.droop ?? 50), rack: Math.abs(s.steer.rackLimit.value) };
-  const steeredAny = CORNER_IDS.some((c) => s.settings[c]?.steered);
-  let frames: FrameInput[], markers: [string, number][];
-  let bake: RunBake | null = null;
-  if (opts.motion === 'run') {
-    if (!run) throw new Error('No test run to export: run a test in the Tests tab first.');
-    bake = bakeRun(run, opts.fps, cad);
-    frames = bake.inputs; markers = bake.markers; notes.push(...bake.notes);
-  } else ({ frames, markers } = sweepFrames({ ...opts, sweeps: { ...opts.sweeps, steer: opts.sweeps.steer && steeredAny } }, range));
   const ownRacks = racksOf(s, { cFactor: s.steer.cFactor.value });
 
   // Each corner's solver, its design state, and its points' design positions (shown, metres).
@@ -229,20 +217,10 @@ export function blenderData(s: DesignState & { droop?: number; bump?: number }, 
     }
     return out;
   };
-  let held = 0;
-  const states: Partial<Record<CornerId, CornerState>>[] = [];
-  let prev: Partial<Record<CornerId, CornerState>> = {};
-  for (const f of frames) {
-    const st = solveFrame(f, prev);
-    for (const c of CORNER_IDS) if (st[c] && (st[c]!.solve.status !== 'converged')) { st[c] = prev[c] ?? st[c]; held++; }
-    states.push(st); prev = st;
-  }
-  if (held) notes.push(`${held} corner frames didn't solve and hold the frame before (the linkage locks within the travel).`);
   // (The design position: the rest pose every motion is from.)
   const design = solveFrame({ travel: { FL: 0, FR: 0, RL: 0, RR: 0 }, rack: 0 }, {});
-
-  // The design, then each frame, each corner: its points and its bodies' motions, in Blender's frame.
-  const shownAll: Record<CornerId, ShownState>[] = [design, ...states].map((st) => {
+  // A frame's corners: their points and their bodies' motions from the design, in Blender's frame.
+  const showState = (st: Partial<Record<CornerId, CornerState>>): Record<CornerId, ShownState> => {
     const rec = {} as Record<CornerId, ShownState>;
     for (const b of built) {
       const cs = st[b.c], d0 = design[b.c];
@@ -274,7 +252,41 @@ export function blenderData(s: DesignState & { droop?: number; bump?: number }, 
       }
     }
     return rec;
-  });
+  };
+  return { model, built, solveFrame, design, showState };
+}
+
+/**
+ * The script's data: the points, the solver's bodies' motions, the bones, the wheels, through the sweeps. `s` is the
+ * design with the motion's range (the app's droop and bump; 50 mm each when absent).
+ */
+export function blenderData(s: DesignState & { droop?: number; bump?: number }, opts: BlenderOptions = DEFAULT_BLENDER, name = 'Untitled', run?: BlenderRun | null, given?: FrameInput[]): BlenderData {
+  const cad = blenderFrame(s, opts.forward);
+  const model: CadModel = cadModel(s, cad);
+  const corners = mergedCorners(s);
+  const notes: string[] = [];
+  const range = { bump: Math.abs(s.bump ?? 50), droop: Math.abs(s.droop ?? 50), rack: Math.abs(s.steer.rackLimit.value) };
+  const steeredAny = CORNER_IDS.some((c) => s.settings[c]?.steered);
+  let frames: FrameInput[], markers: [string, number][];
+  let bake: RunBake | null = null;
+  if (given) { frames = given; markers = [['Design', 1]]; }
+  else if (opts.motion === 'run') {
+    if (!run) throw new Error('No test run to export: run a test in the Tests tab first.');
+    bake = bakeRun(run, opts.fps, cad);
+    frames = bake.inputs; markers = bake.markers; notes.push(...bake.notes);
+  } else ({ frames, markers } = sweepFrames({ ...opts, sweeps: { ...opts.sweeps, steer: opts.sweeps.steer && steeredAny } }, range));
+  const { built, solveFrame, design, showState } = rigSolver(s, cad, model);
+  let held = 0;
+  const states: Partial<Record<CornerId, CornerState>>[] = [];
+  let prev: Partial<Record<CornerId, CornerState>> = {};
+  for (const f of frames) {
+    const st = solveFrame(f, prev);
+    for (const c of CORNER_IDS) if (st[c] && (st[c]!.solve.status !== 'converged')) { st[c] = prev[c] ?? st[c]; held++; }
+    states.push(st); prev = st;
+  }
+  if (held) notes.push(`${held} corner frames didn't solve and hold the frame before (the linkage locks within the travel).`);
+  // The design, then each frame, each corner: its points and its bodies' motions, in Blender's frame.
+  const shownAll = [design, ...states].map(showState);
   const rest0 = shownAll[0]!;
   const shown = shownAll.slice(1);
 
@@ -388,26 +400,11 @@ export function blenderData(s: DesignState & { droop?: number; bump?: number }, 
   };
 }
 
-/** The script's Python (the data embedded). */
-export function blenderPython(data: BlenderData): string {
-  const json = JSON.stringify(data).replace(/'''/g, "\\'\\'\\'");
-  return `# Suspension Calculator -> Blender: the car's hardpoints, links and sweeps.
-# Exported from: ${data.source.replace(/\n/g, ' ')}
-#
-# In Blender (2.93 or later): the Scripting workspace, Text > Open this file, then Run Script (or: blender --python
-# ${BLENDER_SCRIPT}.py). It builds the collection "${data.collection}" (rebuilt on each run, so run a new export the same
-# way): an empty per hardpoint, an armature "Suspension rig" with a bone per link and a wheel bone per hub, and the
-# ${data.run ? `run of ${data.run.name} keyed (the road, the car along it, cameras)` : 'sweeps keyed'} on the timeline (markers: ${data.markers.slice(0, 6).map((m) => m[0]).join(', ')}${data.markers.length > 6 ? '…' : ''}).
-#
-# To attach your own models: parent a model to a bone (select the model, then the rig, Pose Mode, select the bone,
-# Ctrl+P > Bone). A bone on one part (an arm's leg, the upright) turns exactly as the part does; the wheel models go on
-# the FL_Wheel_Spin bones (a run turns those).
-import bpy, bmesh, json, math
-from mathutils import Matrix, Vector, Quaternion
-
-DATA = json.loads(r'''${json}''')
-RIG = 'Suspension rig'
-
+/**
+ * The script's functions (round 26: shared with the live add-on, which sets `DATA` to the rig the app sends and builds
+ * it with `run(live=True)`). They read the module's `DATA` and `RIG`.
+ */
+export const BLENDER_LIB_PY = `
 
 def remove_tree(coll):
     for child in list(coll.children):
@@ -665,7 +662,47 @@ def drive(scene, coll, rig, frames, n):
                 last = j
 
 
-def run():
+def bone_basis(b, rest_m, body_m, h, t, h0, t0):
+    """A bone's pose (its basis): on a part, the part's motion from the design (body_m); else aimed from its head h to
+    its tail t (h0, t0 at the design), stretched along its length if it stretches."""
+    if body_m is not None:
+        m = body_m @ rest_m
+        s = 1.0
+    else:
+        d0, d = (t0 - h0), (t - h)
+        rot = d0.rotation_difference(d).to_matrix().to_4x4()
+        m = Matrix.Translation(h) @ rot @ Matrix.Translation(-h0) @ rest_m
+        s = d.length / d0.length if b['stretch'] and d0.length > 0 else 1.0
+    return rest_m.inverted() @ m @ Matrix.Diagonal((1.0, s, 1.0, 1.0))
+
+
+def build_models(rig, models_coll):
+    """The models: tubes on the link bones, joint balls on the points, wheels and tires on the spin bones."""
+    tube = material('SC tube', (0.55, 0.57, 0.6, 1.0))
+    strong = material('SC tube (Strength)', (0.85, 0.45, 0.15, 1.0))
+    spring = material('SC spring', (0.8, 0.15, 0.12, 1.0))
+    rubber = material('SC tire', (0.04, 0.04, 0.045, 1.0))
+    rim = material('SC rim', (0.7, 0.72, 0.75, 1.0))
+    joint = material('SC joint', (0.25, 0.27, 0.3, 1.0))
+    rx = Matrix.Rotation(math.radians(-90.0), 4, 'X')
+    for b in DATA['bones']:
+        bone = rig.data.bones[b['name']]
+        mat = spring if b['part'] == 'spring' else strong if b['sized'] == 'strength' else tube
+        o = cylinder(b['name'], b['radius'], bone.length, models_coll, mat)
+        on_bone(o, rig, bone, Matrix.Translation((0.0, bone.length / 2, 0.0)) @ rx)
+    for p in DATA['points']:
+        o = sphere(p['name'] + ' joint', 0.016, models_coll, joint)
+        o.parent = bpy.data.objects[p['name']]
+    for w in DATA['wheels']:
+        bone = rig.data.bones[w['name'] + '_Spin']
+        o = tire(w['name'] + ' tire', w['radius'], w['rim'], w['width'], models_coll, rubber)
+        on_bone(o, rig, bone, rx)
+        o = cylinder(w['name'] + ' rim', w['rim'], w['width'] * 0.85, models_coll, rim, 32)
+        on_bone(o, rig, bone, rx)
+
+
+def run(live=False):
+    """Build the rig (live: the design pose, no keys, the scene's timeline left alone)."""
     scene = bpy.context.scene
     if bpy.context.object and bpy.context.object.mode != 'OBJECT':
         bpy.ops.object.mode_set(mode='OBJECT')
@@ -673,16 +710,17 @@ def run():
     bpy.context.view_layer.update()
     points_coll = sub(coll, 'Hardpoints')
     models_coll = sub(coll, 'Models') if DATA['detail'] != 'points' else None
-    n = DATA['frameEnd']
+    n = 1 if live else DATA['frameEnd']
     frames = list(range(1, n + 1))
-    scene.render.fps = DATA['fps']
-    scene.frame_start = 1
-    scene.frame_end = max(n, 2)
-    for m in list(scene.timeline_markers):
-        if m.name.startswith('SC: '):
-            scene.timeline_markers.remove(m)
-    for name, f in DATA['markers']:
-        scene.timeline_markers.new('SC: ' + name, frame=f)
+    if not live:
+        scene.render.fps = DATA['fps']
+        scene.frame_start = 1
+        scene.frame_end = max(n, 2)
+        for m in list(scene.timeline_markers):
+            if m.name.startswith('SC: '):
+                scene.timeline_markers.remove(m)
+        for name, f in DATA['markers']:
+            scene.timeline_markers.new('SC: ' + name, frame=f)
 
     # The armature: a bone per link, a wheel bone (and its spin bone) per hub.
     arm = bpy.data.armatures.new(RIG)
@@ -717,7 +755,7 @@ def run():
 
     # The bodies' motions, per frame.
     bodies = {}
-    for b in DATA['bodies']:
+    for b in ([] if live else DATA['bodies']):
         k = b['keys']
         bodies[b['name']] = [(Vector(k[7 * i:7 * i + 3]), Quaternion(k[7 * i + 3:7 * i + 7])) for i in range(n)]
 
@@ -732,14 +770,13 @@ def run():
         return Vector(k[3 * i:3 * i + 3]) if k else rest[name]
 
     # Key the bones (each bone has no parent but the spin bones: its pose is its rest matrix's inverse times where it is).
-    if n > 1:
+    if n > 1 and not live:
         rig.animation_data_create()
         rig.animation_data.action = bpy.data.actions.new('SC rig')
         for b in DATA['bones'] + [dict(name=w['name'], body=w['body'], a=None, b=None, stretch=False) for w in DATA['wheels']]:
             pb = rig.pose.bones[b['name']]
             pb.rotation_mode = 'QUATERNION'
             rest_m = pb.bone.matrix_local
-            inv = rest_m.inverted()
             if b['body'] is None and b['a'] is None:
                 continue
             moves = b['body'] is not None or (track.get(b['a']) or track.get(b['b']))
@@ -750,15 +787,9 @@ def run():
             h0, t0 = (rest[b['a']], rest[b['b']]) if b['a'] else (None, None)
             for i in range(n):
                 if b['body'] is not None:
-                    m = body_matrix(b['body'], i) @ rest_m
-                    s = 1.0
+                    basis = bone_basis(b, rest_m, body_matrix(b['body'], i), None, None, h0, t0)
                 else:
-                    h, t = at(b['a'], i), at(b['b'], i)
-                    d0, d = (t0 - h0), (t - h)
-                    rot = d0.rotation_difference(d).to_matrix().to_4x4()
-                    m = Matrix.Translation(h) @ rot @ Matrix.Translation(-h0) @ rest_m
-                    s = d.length / d0.length if b['stretch'] and d0.length > 0 else 1.0
-                basis = inv @ m @ Matrix.Diagonal((1.0, s, 1.0, 1.0))
+                    basis = bone_basis(b, rest_m, None, at(b['a'], i), at(b['b'], i), h0, t0)
                 loc, q, sc = basis.decompose()
                 if last is not None and q.dot(last) < 0:
                     q.negate()
@@ -781,39 +812,19 @@ def run():
         points_coll.objects.link(e)
         e.parent = rig
         e.location = rest[p['name']]
-        if p['keys'] and n > 1:
+        if p['keys'] and n > 1 and not live:
             e.animation_data_create()
             e.animation_data.action = bpy.data.actions.new('SC ' + p['name'])
             key_track(e, 'location', frames, p['keys'], 3)
 
-    # The models: tubes on the link bones, joint balls on the points, wheels and tires on the spin bones.
     if models_coll is not None:
-        tube = material('SC tube', (0.55, 0.57, 0.6, 1.0))
-        strong = material('SC tube (Strength)', (0.85, 0.45, 0.15, 1.0))
-        spring = material('SC spring', (0.8, 0.15, 0.12, 1.0))
-        rubber = material('SC tire', (0.04, 0.04, 0.045, 1.0))
-        rim = material('SC rim', (0.7, 0.72, 0.75, 1.0))
-        joint = material('SC joint', (0.25, 0.27, 0.3, 1.0))
-        rx = Matrix.Rotation(math.radians(-90.0), 4, 'X')
-        for b in DATA['bones']:
-            bone = rig.data.bones[b['name']]
-            mat = spring if b['part'] == 'spring' else strong if b['sized'] == 'strength' else tube
-            o = cylinder(b['name'], b['radius'], bone.length, models_coll, mat)
-            on_bone(o, rig, bone, Matrix.Translation((0.0, bone.length / 2, 0.0)) @ rx)
-        for p in DATA['points']:
-            o = sphere(p['name'] + ' joint', 0.016, models_coll, joint)
-            o.parent = bpy.data.objects[p['name']]
-        for w in DATA['wheels']:
-            bone = rig.data.bones[w['name'] + '_Spin']
-            o = tire(w['name'] + ' tire', w['radius'], w['rim'], w['width'], models_coll, rubber)
-            on_bone(o, rig, bone, rx)
-            o = cylinder(w['name'] + ' rim', w['rim'], w['width'] * 0.85, models_coll, rim, 32)
-            on_bone(o, rig, bone, rx)
+        build_models(rig, models_coll)
 
-    if DATA['run']:
+    if DATA['run'] and not live:
         drive(scene, coll, rig, frames, n)
 
-    scene.frame_set(1)
+    if not live:
+        scene.frame_set(1)
     msg = 'Suspension Calculator: {} points, {} bones, {} frames.'.format(len(DATA['points']), len(DATA['bones']) + 2 * len(DATA['wheels']), n)
     for note in DATA['notes']:
         msg += ' ' + note
@@ -821,7 +832,28 @@ def run():
     return msg
 
 
-if __name__ == '__main__':
+`;
+
+/** The script's Python (the data embedded). */
+export function blenderPython(data: BlenderData): string {
+  const json = JSON.stringify(data).replace(/'''/g, "\\'\\'\\'");
+  return `# Suspension Calculator -> Blender: the car's hardpoints, links and sweeps.
+# Exported from: ${data.source.replace(/\n/g, ' ')}
+#
+# In Blender (2.93 or later): the Scripting workspace, Text > Open this file, then Run Script (or: blender --python
+# ${BLENDER_SCRIPT}.py). It builds the collection "${data.collection}" (rebuilt on each run, so run a new export the same
+# way): an empty per hardpoint, an armature "Suspension rig" with a bone per link and a wheel bone per hub, and the
+# ${data.run ? `run of ${data.run.name} keyed (the road, the car along it, cameras)` : 'sweeps keyed'} on the timeline (markers: ${data.markers.slice(0, 6).map((m) => m[0]).join(', ')}${data.markers.length > 6 ? '…' : ''}).
+#
+# To attach your own models: parent a model to a bone (select the model, then the rig, Pose Mode, select the bone,
+# Ctrl+P > Bone). A bone on one part (an arm's leg, the upright) turns exactly as the part does; the wheel models go on
+# the FL_Wheel_Spin bones (a run turns those).
+import bpy, bmesh, json, math
+from mathutils import Matrix, Vector, Quaternion
+
+DATA = json.loads(r'''${json}''')
+RIG = 'Suspension rig'
+${BLENDER_LIB_PY}if __name__ == '__main__':
     run()
 `;
 }

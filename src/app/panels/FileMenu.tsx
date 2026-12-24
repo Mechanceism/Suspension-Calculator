@@ -3,6 +3,7 @@ import { useApp } from '../store';
 import { listLayouts, removeLayout, hasLayout, type LibraryEntry } from '../library';
 import { HardpointCsvDialog, openCsvDialog } from './HardpointCsvDialog';
 import { CadExportDialog, openCadExport } from './CadExportDialog';
+import { LiveLinkDialog, openLiveLink } from './LiveLinkDialog';
 import { useDirtyParts, newFromProfile, save, saveAs, openLayout, exportParts, importParts, exportSettings, importSettings, usePendingImport, setAfterSave, download, type Part } from '../fileActions';
 import { exportSettingsFile } from '../settingsFile';
 import { importTireFile } from '../tireActions';
@@ -105,6 +106,7 @@ export function FileMenu() {
           <button role="menuitem" onClick={run(openCsvDialog)} title="Every corner's points as a CSV, in the frame and units you choose (and read one back)">Hardpoints CSV…</button>
           <button role="menuitem" onClick={run(() => openCadExport('fusion'))} title="A Fusion script: the points as user parameters (and the sizes, springs…), and a 3D sketch of the points and links">Fusion 360 script…</button>
           <button role="menuitem" onClick={run(() => openCadExport('blender'))} title="A Blender script: the points as empties, a rig with a bone per link to attach your models to, optional models, and the sweeps keyed (bump, roll, steering)">Blender script…</button>
+          <button role="menuitem" onClick={run(openLiveLink)} title="Keep Blender or Fusion up to date as you work, and change the points from there (an add-on for each)">Live link to Blender / Fusion…</button>
           <div className="menu-sep" />
           <div className="menu-head">Import from file</div>
           <button role="menuitem" onClick={run(() => pickImport('all'))} title="Replace the model and the tests">Model and tests</button>
@@ -146,6 +148,7 @@ export function FileMenu() {
       <SaveAsDialog />
       <HardpointCsvDialog />
       <CadExportDialog />
+      <LiveLinkDialog />
       <ImportPrompt />
       <AdoptPrompt />
       <DropImport />

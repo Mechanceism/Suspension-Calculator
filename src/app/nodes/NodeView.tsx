@@ -21,7 +21,8 @@ import {
   nodeGraph, placed, layoutKey, designGroups, designTypeName, nodeWidth, nodeHeight, wireFor, ADDABLE, ONE_ONLY,
   type GraphNode, type GraphEdge, type NodeRow, type NodeLevel, type SocketKind, type NodeTone, type NodeModeSwitch, type WireOp,
 } from './graph';
-import { activate, applyEdit, applyChoice, applyWire, applyMode, addDiff, addMotor, addAero, addSteerRack, addAssist, addBrakePart, removeDiffNode } from './edits';
+import { activate, applyEdit, applyChoice, applyWire, applyMode, addDiff, addMotor, addAero, addSteerRack, addAssist, addBrakePart, addSignal, removeDiffNode } from './edits';
+import type { SignalKind } from '../signalNodes';
 import { useNodeView, setNodeLevel } from './nodeViewStore';
 import { COLORS } from '../viewport/Scene';
 import { Local } from '../panels/UnitText';
@@ -31,11 +32,11 @@ import { useStrengthMenu } from '../strengthTable';
 /** Each socket kind's colour (what the wire carries). */
 export const SOCKET_COLORS: Record<SocketKind, string> = {
   pivot: '#9aa3b2', ball: '#e9c46a', mount: '#ff7eb6', hub: '#8ecae6', body: '#e76f51', steer: '#f5d547', drive: '#06d6a0',
-  brake: '#ef476f', hand: '#f4a261', steerBrake: '#ff9f9f', abs: '#4cc9f0', bar: '#c77dff', grip: '#ffb347', contact: '#90be6d', link: '#c77dff', air: '#adb5bd', hitch: '#bc8a5f',
+  brake: '#ef476f', hand: '#f4a261', steerBrake: '#ff9f9f', abs: '#4cc9f0', bar: '#c77dff', grip: '#ffb347', contact: '#90be6d', link: '#c77dff', air: '#adb5bd', hitch: '#bc8a5f', signal: '#b8f2e6',
 };
 const TONE_COLORS: Record<NodeTone, string> = {
   ...COLORS, rack: COLORS.steering,
-  body: '#b5523b', system: '#3f6fa8', axle: '#7a5aa8', grip: '#b7832f', group: '#2f8a5c', road: '#55606e', groupIo: '#4a5160', linkage: '#6b7f3a',
+  body: '#b5523b', system: '#3f6fa8', axle: '#7a5aa8', grip: '#b7832f', group: '#2f8a5c', road: '#55606e', groupIo: '#4a5160', linkage: '#6b7f3a', signal: '#2c7a7b',
 } as Record<NodeTone, string>;
 
 interface NodeData extends Record<string, unknown> {
@@ -477,7 +478,10 @@ function NodeCanvas({ level, setNodeLevel }: { level: NodeLevel; setNodeLevel: (
     if (kind === 'motor') addMotor([p.x, p.y]); else if (kind === 'aero') addAero([p.x, p.y]);
     else if (kind === 'steering') addSteerRack([p.x, p.y]); else if (kind === 'psteer') addAssist([p.x, p.y]);
     // (W8: a master cylinder, a proportioning valve.)
-    else if (kind === 'mc' || kind === 'valve' || kind === 'abs') addBrakePart(kind, [p.x, p.y]); else addDiff([p.x, p.y]);
+    else if (kind === 'mc' || kind === 'valve' || kind === 'abs') addBrakePart(kind, [p.x, p.y]);
+    // (W11: a signal or logic node.)
+    else if (kind.startsWith('signal:')) addSignal(kind.slice(7) as SignalKind, [p.x, p.y]);
+    else addDiff([p.x, p.y]);
     setAddAt(null);
   }, [addAt, rf]);
 

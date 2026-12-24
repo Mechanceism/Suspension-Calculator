@@ -807,6 +807,22 @@ Off by default (the brakes can always make the braking asked; only grip limits i
   - **The ladder with a valve** (W8): with both axles on one valve, an axle's force grows only with the other's. Both are sized to the harder use u = max(u_f, u_r): an axle's torque must reach u (1 + reserve) C_a / N_a, with C_a its trimmed capacity. So the axle the valve trims needs only the brake that makes its share.
 - **The handbrake** (W5; W8: any master cylinder of the Handbrake type, every one that's On): the corners wired to them (the first, until wired: the rears with a brake) are what the *Drift* style's handbrake locks — braked at twice their grip, a driven one with the clutch in; none, no handbrake pull.
 - **The steering brake** (W10): with f = |rack| ÷ the rack's limit (the steering's share of its travel to the lock) and f₀ the brake's *Starts at* (default 0.7), each Steering brake master cylinder that's On brakes the corners wired to it on the inside of the turn. "Inside" is the side the effective steer angle points to: + is left, so a left turn brakes the left corners. Each such corner gets a force of s · F_x,max, with s = (f − f₀) ÷ (1 − f₀) clamped to 0–1 and F_x,max the tire's braking grip now. It applies only while the steering points into the line's bend (the same sign as its curvature), never while countersteering. It adds to the pedal's braking on that wheel as the larger of the two, in both the exact and the driver's speed control. A wheel is *tied* (the warning) when both wheels on its axle are driven from the chassis through a locked differential, or when its brake is before the differential. Braking one then brakes both.
+- **Signals** (W11; `core/tests/signals.ts`): when a steering brake's *Signal in* is wired, the signal nodes are worked out once per step. Each reads its inputs (none wired: 0; a node in a loop: 0) and gives one number:
+  - **Input**: the car now:
+    - speed u · 3.6 (km/h);
+    - the steering's share of its lock, ± f · 100 (%);
+    - the road wheels' effective steer angle (°);
+    - the steering wheel's angle from the rack's travel through the steering ratio (°);
+    - the throttle, F⁺ ÷ the most the driven wheels can push now, and the brake, F⁻ ÷ μ m g (each 0–1);
+    - lateral and longitudinal g, Σ F_y and Σ F_x of the tires ÷ m g;
+    - yaw rate (°/s) and sideslip (°);
+    - a wheel's slip angle (°) and its load (N).
+  - **In range**: 1 if min(lo, hi) ≤ a ≤ max(lo, hi), else 0.
+  - **Scale**: (a − lo) ÷ (hi − lo), clamped to 0–1.
+  - **Math**: a + b, a − b, a b, a ÷ b (0 when b = 0), min, max, |a|; a > b and a < b give 1 or 0.
+  - **Logic**: on a > 0.5 and b > 0.5, giving 1 or 0.
+
+  A steering brake with *Signal in* wired brakes with s = clamp(its signal, 0, 1) on the inside wheel of the way the car steers (the sign of the effective steer angle), in place of the *Starts at* rule.
 - **Pedal force needed** for a braking case: everything is linear in the pedal force, so per axle it is (demand ÷ capacity) × the most pedal force; the larger axle sets it. More than the most pedal force → the new pass rule **Brakes too weak** (Fail by default; no suspension change can fix it).
 - Defaults: 500 N pedal, 4 : 1, no booster, 3/4" master cylinder, 2 × 32 mm pistons per side front, 1 × 28 mm rear, μ 0.45, 100 / 90 mm effective radius. That gives 7.0 MPa, 7.8 / 2.7 kN per axle, 3.6 g of brake capacity on the default car and a 74 % hydraulic bias; a 1.2 g stop needs 262 N of pedal.
 - Tested: the hand-calculated pressure, torque and tire force; the balance-bar split; linear pedal force; a 1.2 g stop beyond weak brakes fails *Brakes too weak* and is fine with strong ones; the axle that needs more pedal sets the pedal force.

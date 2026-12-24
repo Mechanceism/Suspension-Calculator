@@ -10,6 +10,7 @@
  */
 import { vec3, Y_AXIS, type Vec3 } from '../math/vec3';
 import type { SteeringSpec } from '../tests/steer';
+import type { SignalNodeSpec } from '../tests/signals';
 import type { AeroModel } from '../vehicle/aero';
 import type { Powertrain } from '../vehicle/powertrain';
 import { DoubleWishbone, isBeam, solidAxleOf, twistBeamOf, type DoubleWishboneGeometry, type MountBody } from '../suspension/doubleWishbone';
@@ -208,7 +209,9 @@ export interface VehicleProblem {
    * the corner of its own on the inside of the turn, once the steering is past `from` of its travel to the lock (0–1),
    * in proportion up to its grip at full lock. Absent: none.
    */
-  steerBrakes?: { corners: CornerId[]; from: number }[];
+  steerBrakes?: { corners: CornerId[]; from: number; /** W11: the signal node wired to its Pull (its value, 0–1, how hard; in place of `from`'s rule). */ pull?: string }[];
+  /** Round 24, W11: the signal and logic nodes (worked out each step of a run; `core/tests/signals.ts`). */
+  signals?: SignalNodeSpec[];
   /** Brake-based traction control on open differentials (round 5; off by default). */
   brakeTC?: boolean;
   /** R3: Corner goals kept for each design (absent: none). */

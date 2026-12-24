@@ -39,6 +39,8 @@ export interface McSpec {
   corners?: CornerId[];
   /** W10: a Steering brake one: where it starts, % of the steering's travel to the lock (absent: STEER_BRAKE_FROM). */
   from?: number;
+  /** W11: a Steering brake one: the signal node wired to its Pull (how hard, 0–1, in place of its own rule). */
+  pull?: string;
 }
 /** W10: a steering brake starts at this share of the steering's travel to the lock (%), reaching the wheel's grip at the lock. */
 export const STEER_BRAKE_FROM = 70;
@@ -354,8 +356,8 @@ export function handbrakeCorners(d: BrakeState): CornerId[] {
   return CORNER_IDS.filter((c) => set.has(c));
 }
 /** W10: what the simulation is told of the steering brakes: each On with corners wired, with where it starts (0–1). */
-export function steerBrakesFor(d: BrakeState): { corners: CornerId[]; from: number }[] | undefined {
-  const list = mcsOf(d).filter((m) => m.type === 'steer' && mcOn(d, m.id)).map((m) => ({ corners: leverCorners(d, m.id), from: (m.from ?? STEER_BRAKE_FROM) / 100 })).filter((b) => b.corners.length);
+export function steerBrakesFor(d: BrakeState): { corners: CornerId[]; from: number; pull?: string }[] | undefined {
+  const list = mcsOf(d).filter((m) => m.type === 'steer' && mcOn(d, m.id)).map((m) => ({ corners: leverCorners(d, m.id), from: (m.from ?? STEER_BRAKE_FROM) / 100, ...(m.pull ? { pull: m.pull } : {}) })).filter((b) => b.corners.length);
   return list.length ? list : undefined;
 }
 /** W8: the corners a Steering brake master cylinder On brakes. */

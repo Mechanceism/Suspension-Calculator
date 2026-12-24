@@ -75,9 +75,10 @@ import { LIST_KINDS, newRow, listKindOfCorner, isScoped, type GoalRow, type List
 import { checkDriveline, matchesSettings, type Driveline, type MotorSpec } from './driveline';
 import { mcsOf, valvesOf, isMcId, isValveId, isAbsId, dualOf, MC_TYPES, MAIN_MC, MAIN_HANDBRAKE, type BrakeLines, type McSpec, type ValveSpec, type AbsSpec } from './brakeLines';
 import { tidySteerNodes, MAIN_RACK, type SteerNodes, type SteerRackSpec, type AssistSpec } from './steerNodes';
+import { readSignals, isSignalId, type SignalNodeSpec } from './signalNodes';
 
 export const FILE_FORMAT = 'suspension-calculator-project';
-export const FORMAT_VERSION = 87;
+export const FORMAT_VERSION = 88;
 export const APP_VERSION: string = pkg.version;
 
 type FieldJson = { text: string; value: number };
@@ -208,6 +209,8 @@ export interface ProjectFile {
   };
   /** Format 82 (round 24, W5): the brakes as wired — the corners straight from the master cylinder, the handbrake's. */
   brakeLines?: BrakeLines;
+  /** W11: the signal and logic nodes (format 88). */
+  signals?: SignalNodeSpec[];
   /** Setup wizard status per step (format 14). */
   setupStatus?: Record<string, 'entered' | 'estimated'>;
   /** What the car is for (format 47). */
@@ -362,6 +365,8 @@ export function serializeProject(d: DesignState, name: string, include: { tests:
       },
     } : {}),
     ...(d.brakeLines && Object.keys(d.brakeLines).length ? { brakeLines: JSON.parse(JSON.stringify(d.brakeLines)) as BrakeLines } : {}),
+    // (Format 88, W11: the signal and logic nodes.)
+    ...(d.signals?.length ? { signals: JSON.parse(JSON.stringify(d.signals)) as SignalNodeSpec[] } : {}),
     ...(include.tests ? { tests: JSON.parse(JSON.stringify(d.tests)) as unknown[] } : {}),
     dimensions: d.dimensions.map((x) => ({
       root: x.root, a: cornerParam(x.root, POINT_NAMES[x.a]), b: cornerParam(x.root, POINT_NAMES[x.b]),
@@ -658,6 +663,8 @@ const MIGRATIONS: Record<number, (f: Json) => Json> = {
   85: (f) => ({ ...f, formatVersion: 86 }),
   // 86 → 87: where a steering brake starts (round 24, W10). Older files: at 70 % of the steering's travel to the lock.
   86: (f) => ({ ...f, formatVersion: 87 }),
+  // 87 → 88: the signal and logic nodes, and a steering brake's Pull (round 24, W11). Older files: none.
+  87: (f) => ({ ...f, formatVersion: 88 }),
   39:(f) => ({ ...f, formatVersion: 40, ...(isObj(f.vehicle) && isObj(f.vehicle.fields) ? { vehicle: { ...f.vehicle, fields: { ...f.vehicle.fields, rollingResistance: { text: '0', value: 0 } } } } : {}) }),
   // 34 → 35: aero side force, roll sensitivity and balance shift off.
   34: (f) => ({ ...f, formatVersion: 35, ...(isObj(f.aero) && isObj(f.aero.fields) ? { aero: { ...f.aero, fields: { ...f.aero.fields, CsA: { text: '0', value: 0 }, sideCp: { text: '900', value: 900 }, rollSensF: { text: '0', value: 0 }, rollSensR: { text: '0', value: 0 }, yawBalance: { text: '0', value: 0 } } } } : {}) }),
@@ -1291,7 +1298,9 @@ function readBrakeLines(raw: unknown, warnings: string[]): BrakeLines | undefine
     const corners = list(x.corners);
     // (Format 87, W10: where a Steering brake one starts, % of the steering's travel to the lock.)
     const from = type === 'steer' && typeof x.from === 'number' && Number.isFinite(x.from) && x.from >= 0 && x.from < 100 ? x.from : undefined;
-    mcs.push({ id: x.id, type, ...(x.off === true && x.id !== MAIN_MC && x.id !== MAIN_HANDBRAKE ? { off: true } : {}), ...(corners && type !== 'pedal' ? { corners } : {}), ...(from !== undefined ? { from } : {}) });
+    // (Format 88, W11: its Pull, from a signal node — dropped below when that node isn't in the file.)
+    const pull = type === 'steer' && typeof x.pull === 'string' && isSignalId(x.pull) ? x.pull : undefined;
+    mcs.push({ id: x.id, type, ...(x.off === true && x.id !== MAIN_MC && x.id !== MAIN_HANDBRAKE ? { off: true } : {}), ...(corners && type !== 'pedal' ? { corners } : {}), ...(from !== undefined ? { from } : {}), ...(pull ? { pull } : {}) });
   }
   const isPedal = (id: unknown) => typeof id === 'string' && mcsOf({ brakeLines: { mcs } }).some((m) => m.id === id && m.type === 'pedal');
   const valves: ValveSpec[] = [];
@@ -1583,6 +1592,7 @@ export function importProject(data: unknown): ImportResult {
       return parts.length ? { aeroParts: parts } : {};
     })()),
     ...((() => { const l = readBrakeLines(f.brakeLines, warnings); return l ? { brakeLines: l } : {}; })()),
+    ...((() => { const sg = readSignals(f.signals, warnings); return sg ? { signals: sg } : {}; })()),
     // Steering and Power steering nodes added came with format 84: older files have none, quietly.
     ...((() => { const sn = readSteerNodes(f.steerNodes, def.steer, warnings); return sn ? { steerNodes: sn } : {}; })()),
     shimmy: (() => {
@@ -1603,6 +1613,11 @@ export function importProject(data: unknown): ImportResult {
   Object.assign(design, corners[rootOf(activeCorner, links)]);
   // (W8: two master cylinders or one is the wiring's.)
   design.brakes = { ...design.brakes, dualMc: dualOf(design) };
+  // (W11: a steering brake's Pull from a signal node the file doesn't have goes back to its own rule.)
+  if (design.brakeLines?.mcs?.some((m) => m.pull && !design.signals?.some((n) => n.id === m.pull))) {
+    design.brakeLines = { ...design.brakeLines, mcs: design.brakeLines.mcs.map((m) => (m.pull && !design.signals?.some((n) => n.id === m.pull) ? (({ pull: _p, ...rest }) => rest)(m) : m)) };
+    warnings.push('brakeLines: a steering brake’s Pull from a signal node that isn’t there, taken away');
+  }
   // Before format 55 a set ride height was the chassis reference's (y = 0) above the ground: the same car is at
   // that plus the frame bottom's height in the chassis frame (round 9, K1).
   if (original < 55 && design.rideHeight.on) {

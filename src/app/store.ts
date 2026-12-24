@@ -32,6 +32,7 @@ import type { TestDesign } from './tests';
 import type { TireCompound } from '../core/tire/thermal';
 import { driveSettings, matchesSettings, reconcileDrive, keepMotors, MAIN_MOTOR, type Driveline } from './driveline';
 import { wireSteerTo, tidySteerNodes, isRackId, isAssistId, MAIN_RACK, MAIN_ASSIST, type SteerNodes } from './steerNodes';
+import type { SignalNodeSpec } from './signalNodes';
 import {
   mcMode, settleBrakes, wireBrakeLines, wireHandbrake, wireLever, brakeSource, sourceMc, parseSource, mcOn, mcOf, mcsOf, valveOf, valveModeOf,
   putMc, putValve, putAbs, newBrakeId, dropDangling, dualOf, brakeWired, kneeOf, slopeOf, isAbsId, MAIN_MC, MAIN_HANDBRAKE, MAIN_VALVE, MAIN_ABS,
@@ -745,6 +746,10 @@ export interface AppState extends DesignState {
   wireAbs(id: CornerId, module: string, on: boolean): void;
   /** W10: where a Steering brake master cylinder starts, % of the steering's travel to the lock (0–99). */
   setSteerBrakeFrom(mc: string, text: string): void;
+  /** W11: the signal and logic nodes (empty: none; a steering brake's Pull wired from one taken out goes). */
+  setSignals(list: SignalNodeSpec[]): void;
+  /** W11: a Steering brake master cylinder's Pull wired from a signal node (null: its own rule). */
+  wirePull(mc: string, from: string | null): void;
   /** W9: an ABS module On or Off. */
   setAbsMode(module: string, mode: 'on' | 'off'): void;
   /** W8: a master cylinder or valve added (a Pedal one, unwired; a valve from the first Pedal one, two outputs at 50 %); W9: an ABS module. */
@@ -1574,6 +1579,8 @@ export interface DesignState {
   aeroParts?: AeroPart[];
   /** W7: the Steering and Power steering nodes added, and the corners wired to them (`steerNodes.ts`; absent: none). */
   steerNodes?: SteerNodes;
+  /** W11: the signal and logic nodes (`signalNodes.ts`; absent: none). */
+  signals?: SignalNodeSpec[];
 }
 
 /** Round 24, W6: an aero part added beside the Aero: its drag and downforce areas, On or Off. */
@@ -1713,6 +1720,7 @@ export const pickDesign = (s: DesignState): DesignState => ({
   brakeLines: s.brakeLines,
   aeroParts: s.aeroParts,
   steerNodes: s.steerNodes,
+  signals: s.signals,
 });
 
 /** The default layout (File → New). */
@@ -2597,6 +2605,24 @@ export const useApp = create<AppState>((set, get) => ({
     const lines = s.brakeLines ?? {};
     set({ brakeLines: { ...lines, mcs: putMc(lines, { ...m, from: Math.max(0, Math.min(99, x)) }) } });
   },
+  setSignals: (list) => {
+    const s = get();
+    const ids = new Set(list.map((n) => n.id));
+    const lines = s.brakeLines;
+    const gone = lines?.mcs?.some((m) => m.pull && !ids.has(m.pull));
+    set({
+      signals: list.length ? list : undefined,
+      ...(gone ? { brakeLines: { ...lines, mcs: lines!.mcs!.map((m) => (m.pull && !ids.has(m.pull) ? (({ pull: _p, ...rest }) => rest)(m) : m)) } } : {}),
+    });
+  },
+  wirePull: (mc, from) => {
+    const s = get();
+    const m = mcOf(s, mc);
+    if (!m || m.type !== 'steer') return;
+    const { pull: _p, ...rest } = m;
+    const lines = s.brakeLines ?? {};
+    set({ brakeLines: { ...lines, mcs: putMc(lines, from ? { ...rest, pull: from } : rest) } });
+  },
   wireAbs: (id, module, on) => {
     const s = get();
     // (The first's corners are the corners' ABS ticks; one wired while it's Off turns it on, as a brake does.)
@@ -2690,7 +2716,7 @@ export const useApp = create<AppState>((set, get) => ({
     set({ vehicle: { ...v, [key]: parseField(text, VEHICLE_META[key].quantity, v[key]) } });
   },
   applyDesign: (design, fileName, savedModel, savedTests = null, base) => set({
-    ...design, ...design.corners[rootOf(design.activeCorner, design.links)], bumpStopKind: design.corners[rootOf(design.activeCorner, design.links)].bumpStopKind, nodeLayout: design.nodeLayout, nodeModes: design.nodeModes, driveline: design.driveline, nodeNames: design.nodeNames, brakeLines: design.brakeLines, aeroParts: design.aeroParts, steerNodes: design.steerNodes, fileName, savedSnapshot: savedModel, savedTests, tireSizeError: null,
+    ...design, ...design.corners[rootOf(design.activeCorner, design.links)], bumpStopKind: design.corners[rootOf(design.activeCorner, design.links)].bumpStopKind, nodeLayout: design.nodeLayout, nodeModes: design.nodeModes, driveline: design.driveline, nodeNames: design.nodeNames, brakeLines: design.brakeLines, aeroParts: design.aeroParts, steerNodes: design.steerNodes, signals: design.signals, fileName, savedSnapshot: savedModel, savedTests, tireSizeError: null,
     // A kept base takes the opened design's tests (it's compared as a car; the tests are the work's).
     opened: base === 'keep' ? (get().opened ? { ...get().opened!, design: { ...get().opened!.design, tests: design.tests } } : { design, name: fileName, at: new Date().toISOString() })
       : base ? { design: base.design, name: fileName, at: base.at } : { design, name: fileName, at: new Date().toISOString() },

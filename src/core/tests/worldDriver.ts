@@ -23,6 +23,8 @@
  * would (open: equal; limited-slip, locked, hub motors, brake traction control, ABS: by each wheel's grip left).
  */
 import { CORNER_IDS, driveBand, isLeft, type CornerId, type VehicleCorner } from '../vehicle/vehicle';
+import { evalSignals, zeroFrame, type SignalFrame } from './signals';
+import { steeringWheelAngle } from './steer';
 import type { AssembledVehicle, VehicleProblem } from '../optimize/vehicle';
 import { G, gradeAlong, DEFAULT_STYLE_VALUES, type SegmentSpec } from './segments';
 import { planAt } from './plan';
@@ -338,7 +340,7 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
   // wheel lost to a broken part isn't held).
   const hbIds = (p.handbrake ?? REARS.filter((id) => (byId[id].brake ?? 'none') !== 'none')).filter((id) => !car.lost.brake[id]);
   // Round 24, W10: the steering brakes' corners (with a brake, not lost to a broken part).
-  const sBrakes = (p.steerBrakes ?? []).map((b) => ({ from: Math.min(0.99, Math.max(0, b.from)), corners: b.corners.filter(brakes) })).filter((b) => b.corners.length);
+  const sBrakes = (p.steerBrakes ?? []).map((b) => ({ from: Math.min(0.99, Math.max(0, b.from)), corners: b.corners.filter(brakes), ...(b.pull ? { pull: b.pull } : {}) } as { from: number; corners: CornerId[]; pull?: string })).filter((b) => b.corners.length);
   const power = o.power === undefined ? powertrainForce(p, asm) : o.power;
   // Round 24, W6: the motors (one, as before, without `motors`): with several, each drives its own corners (`along`,
   // `shareOut`). The drift's and the line-lock's pushes on the rears: the motors that drive them.
@@ -734,7 +736,7 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
       note.force = Ft;
       if (Ft > 0 && canDrive) shareOut(Ft, 'drive', T, [], driveF);
       else if (Ft < 0 && canBrake) shareOut(-Ft * (1 - tShare), 'brake', T, [], brake);
-      steerBraking(brake, T, on.total, note);
+      steerBraking(brake, T, on.total, note, { u, beta, yaw: s.w[2] ?? 0, Ft, driveMax: canDrive ? along('drive', T, []) : 0 });
       return { drive: { steer, drive: driveF, brake, ...trailerBraking(Ft) }, on, note };
     }
     // Never aiming above what the tires can corner (0.95 μ g / κ) here, or than they can still brake down to for a
@@ -933,7 +935,7 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
       }
       shareOut(-Ft * (1 - tShare) + extra, 'brake', T, [], brake);
     }
-    steerBraking(brake, T, on.total, note);
+    steerBraking(brake, T, on.total, note, { u, beta, yaw: s.w[2] ?? 0, Ft, driveMax });
     return { drive: { steer, drive: driveF, brake, ...trailerBraking(Ft) }, on, note };
   };
 
@@ -942,18 +944,41 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
    * turning"). Past its share of the rack's travel to the lock, the corner of its own on the inside of the turn is braked,
    * from nothing there to its grip at the lock. Only when turning into the line's bend (not countersteering a slide).
    */
-  function steerBraking(brake: Partial<Record<CornerId, number>>, T: Record<CornerId, { capX: number }>, total: number, note: DriverNote) {
+  function steerBraking(brake: Partial<Record<CornerId, number>>, T: Record<CornerId, WorldTire>, total: number, note: DriverNote, now: { u: number; beta: number; yaw: number; Ft: number; driveMax: number }) {
     if (!sBrakes.length || table.ideal || table.none || !(table.limit > 0)) return;
     const frac = Math.min(1, Math.abs(st.rack) / table.limit);
-    const bend = kappaAt(total), side = Math.sign(st.delta);
-    if (side === 0 || Math.abs(bend) <= 1e-4 || Math.sign(bend) !== side) return;
+    const side = Math.sign(st.delta);
+    if (side === 0) return;
+    const bend = kappaAt(total), into = Math.abs(bend) > 1e-4 && Math.sign(bend) === side;
+    // W11: the signals, when a steering brake's Pull is wired (worked out once a step).
+    const sig = sBrakes.some((b) => b.pull) && p.signals?.length ? evalSignals(p.signals, signalFrame(T, frac, now)) : null;
     let most = 0;
     for (const b of sBrakes) {
-      if (frac <= b.from) continue;
-      const amt = Math.min(1, (frac - b.from) / (1 - b.from));
+      let amt: number;
+      // (Its Pull wired: how hard is what reaches it, 0–1 — the user's own rule, on the inside wheel of the way it steers.)
+      if (b.pull) amt = Math.min(1, Math.max(0, sig?.get(b.pull) ?? 0));
+      else { if (!into || frac <= b.from) continue; amt = Math.min(1, (frac - b.from) / (1 - b.from)); }
+      if (!(amt > 0)) continue;
       for (const id of b.corners) if (isLeft(id) === side > 0) { brake[id] = Math.max(brake[id] ?? 0, amt * Math.max(0, T[id].capX)); most = Math.max(most, amt); }
     }
     if (most > 0) note.steerBrake = most;
+  }
+  /** W11: the car now, as the signal nodes read it (+ to the left; the pedals as shares of the most they ask). */
+  function signalFrame(T: Record<CornerId, WorldTire>, frac: number, now: { u: number; beta: number; yaw: number; Ft: number; driveMax: number }): SignalFrame {
+    const f = zeroFrame();
+    const sgn = Math.sign(st.delta) || 1;
+    f.speed = Math.max(0, now.u) * 3.6;
+    f.steerLock = sgn * frac * 100;
+    f.roadSteer = st.delta * (180 / Math.PI);
+    f.steerWheel = p.steering ? sgn * Math.abs(steeringWheelAngle(st.rack, p.steering)) : f.roadSteer;
+    f.throttle = now.Ft > 0 && now.driveMax > 0 ? Math.min(1, now.Ft / now.driveMax) : 0;
+    f.brake = now.Ft < 0 ? Math.min(1, -now.Ft / Math.max(1, muEst * mass * G)) : 0;
+    f.latG = CORNER_IDS.reduce((a, id) => a + T[id].fy, 0) / (mass * G);
+    f.lonG = CORNER_IDS.reduce((a, id) => a + T[id].fx, 0) / (mass * G);
+    f.yaw = now.yaw * (180 / Math.PI);
+    f.sideslip = now.beta * (180 / Math.PI);
+    for (const id of CORNER_IDS) { f.slip[id] = T[id].slip * (180 / Math.PI); f.load[id] = T[id].load; }
+    return f;
   }
 
   return { st, table, locate: onCourse, command };

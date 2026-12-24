@@ -14,6 +14,10 @@ import type { EditTo, ChoiceTo, WireOp, ModeTo } from './graph';
 import { drivelineOf, cutDrive, wireDrive, newDiffId, removeDiff, newMotorId, removeMotor, MAIN_MOTOR, type DiffSpec } from '../driveline';
 import { newSteerId, removeSteerNode, MAIN_RACK } from '../steerNodes';
 import { isMcId, isValveId, isAbsId, type McType } from '../brakeLines';
+import {
+  isSignalId, newSignal, newSignalId, removeSignal, wireSignal, withOp, PER_WHEEL,
+  type SignalKind, type SignalNodeSpec, type SignalOp, type SignalSource,
+} from '../signalNodes';
 
 /** Make a corner the active one when it isn't (or another corner sharing its design isn't). */
 export function activate(corner: CornerId) {
@@ -70,6 +74,11 @@ export function applyEdit(to: EditTo, text: string, corner?: CornerId) {
     case 'valveShare': return s.setValveShare(to.id, to.out, text);
     case 'valveKnee': return s.setValveKnee(to.id, to.out, to.key, text);
     case 'steerBrakeFrom': return s.setSteerBrakeFrom(to.id, text);
+    case 'signalNum': {
+      const v = Number(text.trim());
+      if (Number.isFinite(v)) editSignal(to.id, (n) => ({ ...n, [to.key]: v }));
+      return;
+    }
     case 'factor': {
       const v = Number(text.replace(/[×x]\s*$/, ''));
       if (Number.isFinite(v) && v > 0) s.set('strength', { ...s.strength, factor: v });
@@ -100,7 +109,30 @@ export function applyChoice(to: ChoiceTo, value: string | boolean, corner?: Corn
     case 'mcType': return s.setMcType(to.id, value as McType);
     case 'valveOutputs': return s.setValveOutputs(to.id, Number(value) as 1 | 2 | 4);
     case 'valveKind': return s.setValveKind(to.id, value === 'knee' ? 'knee' : 'fixed');
+    // (W11: a signal node's op, an Input's source — one read at a wheel starts at FL — and its wheel.)
+    case 'signalOp': return editSignal(to.id, (n) => withOp(n, value as SignalOp));
+    case 'signalSource': return editSignal(to.id, (n) => {
+      const source = value as SignalSource;
+      const { corner: _c, ...rest } = n;
+      return { ...rest, source, ...(PER_WHEEL.includes(source) ? { corner: n.corner ?? 'FL' } : {}) };
+    });
+    case 'signalCorner': return editSignal(to.id, (n) => ({ ...n, corner: value as CornerId }));
   }
+}
+
+/** W11: one signal node changed. */
+function editSignal(id: string, f: (n: SignalNodeSpec) => SignalNodeSpec) {
+  const s = useApp.getState();
+  s.setSignals((s.signals ?? []).map((n) => (n.id === id ? f(n) : n)));
+}
+
+/** W11: a signal node added (its kind's first op), unwired. */
+export function addSignal(kind: SignalKind, at?: [number, number]): string {
+  const s = useApp.getState();
+  const id = newSignalId(s.signals);
+  s.setSignals([...(s.signals ?? []), newSignal(kind, id)]);
+  place(id, at);
+  return id;
 }
 
 /** W4: one differential changed (its type, its mode), as one edit of the wired drive. */
@@ -127,6 +159,13 @@ export function applyWire(op: WireOp) {
   if (op.op === 'lever') return s.wireLever(op.corner, op.mc, op.on);
   // (W9: an ABS module on a corner.)
   if (op.op === 'abs') return s.wireAbs(op.corner, op.module, op.on);
+  // (W11: a signal into another signal node's input, or a steering brake's Pull.)
+  if (op.op === 'signal') {
+    const next = wireSignal(s.signals ?? [], op.from, op.to, op.input);
+    if ('refused' in next) return s.notify(next.refused, 'warn');
+    return s.setSignals(next);
+  }
+  if (op.op === 'pull') return s.wirePull(op.mc, op.from);
   const dl = drivelineOf(s);
   if (op.op === 'driveCut') return s.setDriveline(cutDrive(dl, op.to));
   const next = wireDrive(dl, op.from, op.to);
@@ -239,6 +278,8 @@ const place = (id: string, at?: [number, number]) => {
 export function removeDiffNode(id: string) {
   const s = useApp.getState();
   if (s.aeroParts?.some((x) => x.id === id)) return s.setAeroParts(s.aeroParts.filter((x) => x.id !== id));
+  // (W11: a signal node: what it fed reads 0, a steering brake's Pull wired from it goes back to its own rule.)
+  if (isSignalId(id)) return s.setSignals(removeSignal(s.signals ?? [], id));
   // (W8: a master cylinder or a valve added.)
   if (isMcId(id) || isValveId(id) || isAbsId(id)) return s.removeBrakePart(id);
   if (s.steerNodes?.racks?.some((r) => r.id === id) || s.steerNodes?.assists?.some((a) => a.id === id)) {

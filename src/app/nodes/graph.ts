@@ -17,6 +17,9 @@ import {
   type BrakeSource, type McSpec, type ValveSpec,
 } from '../brakeLines';
 import { tiedToPartner } from '../../core/tests/steerBrake';
+import {
+  SIGNAL_KINDS, SIGNAL_SOURCES, PER_WHEEL, isSignalId, wireSignal, opsLike, opLabel, opInputs, sourceOf as signalSourceOf, signalTitle, type SignalNodeSpec,
+} from '../signalNodes';
 import { steerSourceOf, rackOfNode, lets, isRackId, isAssistId, MAIN_RACK, MAIN_ASSIST } from '../steerNodes';
 import {
   resolvedCorner, rootOf, canSteer, rockerAllowed, layoutOf, powerSteeringMode, brakesMode, AERO_PART_KEYS, STEER_META, SPRING_META, DAMPER_META, SHARED_META, AERO_META, PT_META, TOW_META, VEHICLE_META, BRAKE_META,
@@ -34,7 +37,7 @@ import { outputsOf, axleRollStiffness, OUTPUT_META, type OutputKey, type DesignO
 import { CORNER_IDS, isFront, type CornerId } from '../../core/vehicle/vehicle';
 
 /** What a socket carries (its colour): a joint's kind inside a corner, or what reaches a corner on the car. */
-export type SocketKind = 'pivot' | 'ball' | 'mount' | 'hub' | 'body' | 'steer' | 'drive' | 'brake' | 'hand' | 'steerBrake' | 'abs' | 'bar' | 'grip' | 'contact' | 'link' | 'air' | 'hitch';
+export type SocketKind = 'pivot' | 'ball' | 'mount' | 'hub' | 'body' | 'steer' | 'drive' | 'brake' | 'hand' | 'steerBrake' | 'abs' | 'bar' | 'grip' | 'contact' | 'link' | 'air' | 'hitch' | 'signal';
 
 /**
  * Round 24, Y2: what a row's typed value changes, as data (the view makes the store call — the same one the panels
@@ -56,7 +59,9 @@ export type EditTo =
   // (W9: a Knee-and-slope valve output's knee, bar, or slope, %.)
   | { op: 'valveKnee'; id: string; out: number; key: 'knee' | 'slope' }
   // (W10: where a steering brake starts, % of the steering's travel to the lock.)
-  | { op: 'steerBrakeFrom'; id: string };
+  | { op: 'steerBrakeFrom'; id: string }
+  // (W11: a signal node's number — a Value's, a range's ends.)
+  | { op: 'signalNum'; id: string; key: 'value' | 'lo' | 'hi' };
 /** A typed value on a row: its field (base units), the unit it's in, what it changes, its lock. */
 export interface RowInput { field: Field; unit: string; to: EditTo; lockKey?: string; title?: string }
 /** What a row's drop-down or tick box changes. */
@@ -68,7 +73,9 @@ export type ChoiceTo =
   // (W8: a master cylinder's type; a valve's number of outputs.)
   | { op: 'mcType'; id: string } | { op: 'valveOutputs'; id: string }
   // (W9: a valve's kind, Fixed % or Knee and slope.)
-  | { op: 'valveKind'; id: string };
+  | { op: 'valveKind'; id: string }
+  // (W11: a signal node's op, an Input's source and its corner.)
+  | { op: 'signalOp'; id: string } | { op: 'signalSource'; id: string } | { op: 'signalCorner'; id: string };
 export interface RowChoice { value: string; options: [string, string][]; to: ChoiceTo }
 export interface RowCheck { label: string; value: boolean; to: ChoiceTo; disabled?: boolean; title?: string }
 
@@ -117,6 +124,8 @@ export type WireOp =
   | { op: 'valveFrom'; valve: string; mc: string } | { op: 'lever'; corner: CornerId; mc: string; on: boolean }
   // W9: an ABS module on a corner, or taken off it.
   | { op: 'abs'; corner: CornerId; module: string; on: boolean }
+  // W11: a signal node into another's input (null: taken away), or into a steering brake's Pull.
+  | { op: 'signal'; to: string; input: 'a' | 'b'; from: string | null } | { op: 'pull'; mc: string; from: string | null }
   // W4: the drive — from the motor or a differential's output to a corner (the motor straight to one: a hub motor) or
   // to a differential; `to` a corner or a differential's id. A cut takes the wire into `to` away.
   // (W6: from a motor added too.)
@@ -129,7 +138,7 @@ export type ModeTo = 'aero' | 'tow' | 'powerSteering' | 'brakes' | 'valve' | 'ha
 export interface NodeModeSwitch { value: NodeMode; options: NodeMode[]; to: ModeTo; hints: Partial<Record<NodeMode, string>> }
 
 /** What a node is (its header colour): a part of a corner, or one of the car's. */
-export type NodeTone = ComponentId | 'body' | 'system' | 'axle' | 'grip' | 'group' | 'road' | 'groupIo' | 'linkage';
+export type NodeTone = ComponentId | 'body' | 'system' | 'axle' | 'grip' | 'group' | 'road' | 'groupIo' | 'linkage' | 'signal';
 
 export interface GraphNode {
   id: string;
@@ -170,6 +179,8 @@ export const ADDABLE = [
   { kind: 'valve', label: 'Proportioning valve', hint: 'One input from a pedal master cylinder, 1, 2 or 4 outputs: each output’s share of the braking, or (Knee and slope) the full pressure up to a knee, then a share of each bar above it' },
   // W9: ABS modules.
   { kind: 'abs', label: 'ABS module', hint: 'Anti-lock brakes for the corners wired to it' },
+  // W11: signal and logic nodes (into a steering brake's Pull).
+  ...SIGNAL_KINDS.map(([k, label, hint]) => ({ kind: `signal:${k}` as const, label, hint })),
 ] as const;
 export const ONE_ONLY = [
   { label: 'Trailer', hint: 'One trailer at the hitch' },
@@ -324,7 +335,19 @@ export function wireFor(from: { node: string; row: string }, to: { node: string;
     if (!corner || to.row !== from.row) return { refused: from.row === 'hand' ? 'A handbrake goes to a corner’s Handbrake socket.' : 'A steering brake goes to a corner’s Steering brake socket.' };
     return { op: 'lever', corner, mc: from.node, on: true };
   }
-  return { refused: 'This wire is fixed: the steering, the power steering, the brakes, the handbrakes and the drive can be wired.' };
+  // W11: a signal node's output into another's input, or a steering brake's Pull.
+  if (isSignalId(from.node) && from.row === 'out') {
+    if (isSignalId(to.node) && (to.row === 'a' || to.row === 'b')) {
+      if (d) { const r = wireSignal(d.signals ?? [], from.node, to.node, to.row); if ('refused' in r) return r; }
+      return { op: 'signal', to: to.node, input: to.row, from: from.node };
+    }
+    if (isMcId(to.node) && to.row === 'pull') {
+      if (d && mcOf(d, to.node)?.type !== 'steer') return { refused: 'Only a steering brake has a Pull.' };
+      return { op: 'pull', mc: to.node, from: from.node };
+    }
+    return { refused: 'A signal goes into another signal node’s input, or a steering brake’s Pull.' };
+  }
+  return { refused: 'This wire is fixed: the steering, the power steering, the brakes, the handbrakes, the drive and the signals can be wired.' };
 }
 
 /** W4: a corner's brake in a word or two (shown on its Brake socket; W5: and where it's wired from). */
@@ -531,7 +554,9 @@ function carGraph(d: DesignState): NodeGraph {
           steer
             ? valueRow('from', 'Starts at', { ...input({ text: String(+from.toFixed(1)), value: from }, '%', { op: 'steerBrakeFrom', id: m.id }), title: 'Of the steering’s travel to the lock: past it, the corner wired here on the inside of the turn is braked, more as the steering turns, to its grip at the lock' })
             : { id: 'use', label: 'Pulled', text: 'by the Drift style, into each turn' },
-          ...(steer ? [{ id: 'use', label: 'Pulled', text: 'on the inside wheel of a tight turn' } as NodeRow] : []),
+          ...(steer ? [{ id: 'use', label: 'Pulled', text: m.pull ? 'by its signal, on the inside wheel' : 'on the inside wheel of a tight turn' } as NodeRow] : []),
+          // (W11: its Pull, from a signal node: how hard, 0–1, in place of Starts at's rule.)
+          ...(steer ? [{ id: 'pull', label: 'Signal in', in: 'signal', wire: true, text: m.pull ? 'how hard, 0–1: the signal wired here' : 'none: Starts at’s rule' } as NodeRow] : []),
           ...(tied.length ? [{ id: 'tied', label: '⚠ Tied', text: `${tied.join(', ')}: a locked differential or a brake before it ties the wheels, so it brakes both, as a handbrake` } as NodeRow] : []),
           steer ? { id: 'steerBrake', label: 'To the corners', out: 'steerBrake', wire: true } : { id: 'hand', label: 'To the corners', out: 'hand', wire: true },
         ],
@@ -620,6 +645,35 @@ function carGraph(d: DesignState): NodeGraph {
       mode: { value: a.off ? 'off' : 'on', options: ['on', 'off'], to: a.id === MAIN_ABS ? 'abs' : { abs: a.id }, hints: { on: 'The corners wired to it don’t lock: a tire braked past its grip is held at it', off: 'No ABS on its corners: a tire braked past its grip locks and slides (their wires stay, faint)' } },
       rows: [{ id: 'abs', label: 'To the corners', out: 'abs', wire: true }],
     };
+  });
+  // W11 (the user: "a speed range and steering angle nodes … regular logic nodes like add/subtract/multiply/divide/or/
+  // and/nor/xor"): the signal and logic nodes, each its inputs, its settings and its output.
+  const sigList = d.signals ?? [];
+  const signalNodes: GraphNode[] = sigList.map((n: SignalNodeSpec): GraphNode => {
+    const num = (key: 'value' | 'lo' | 'hi', label: string, title: string) => {
+      const v = n[key] ?? (key === 'hi' ? 1 : 0);
+      return valueRow(key, label, { ...input({ text: String(+v.toFixed(4)), value: v }, '', { op: 'signalNum', id: n.id, key }), title });
+    };
+    const ins = opInputs(n.op);
+    const rows: NodeRow[] = [];
+    if (n.op === 'input') {
+      rows.push({ id: 'source', label: 'Reads', choice: { value: n.source ?? 'speed', options: SIGNAL_SOURCES.map(([s, l, u]) => [s, `${l} (${u})`] as [string, string]), to: { op: 'signalSource', id: n.id } } });
+      if (PER_WHEEL.includes(n.source ?? 'speed')) rows.push({ id: 'corner', label: 'Wheel', choice: { value: n.corner ?? 'FL', options: CORNER_IDS.map((c) => [c, c] as [string, string]), to: { op: 'signalCorner', id: n.id } } });
+    } else if (n.op === 'value') rows.push(num('value', 'Value', 'The number it gives'));
+    else {
+      const ops = opsLike(n.op);
+      if (ops.length > 1) rows.push({ id: 'op', label: 'Does', choice: { value: n.op, options: ops.map((o) => [o, opLabel(o)] as [string, string]), to: { op: 'signalOp', id: n.id } } });
+      rows.push({ id: 'a', label: ins === 2 ? 'A' : 'In', in: 'signal', wire: true });
+      if (ins === 2) rows.push({ id: 'b', label: 'B', in: 'signal', wire: true });
+      if (n.op === 'inRange' || n.op === 'scale') {
+        rows.push(num('lo', 'From', n.op === 'inRange' ? 'Its low end: 1 from here to its high end' : 'Its low end: 0 here'));
+        rows.push(num('hi', 'To', n.op === 'inRange' ? 'Its high end' : 'Its high end: 1 here'));
+      }
+    }
+    const unit = n.op === 'input' ? signalSourceOf(n.source)[2] : ['gt', 'lt', 'inRange', 'and', 'or', 'not', 'nand', 'nor', 'xor', 'xnor'].includes(n.op) ? '1 or 0' : n.op === 'scale' ? '0–1' : '';
+    rows.push({ id: 'out', label: unit ? `Out (${unit})` : 'Out', out: 'signal', wire: true });
+    const subtitle = n.op === 'input' ? `${signalSourceOf(n.source)[1]}${PER_WHEEL.includes(n.source ?? 'speed') ? `, ${n.corner ?? 'FL'}` : ''}` : n.op === 'value' ? undefined : opLabel(n.op);
+    return { id: n.id, tone: 'signal', title: signalTitle(n), ...(subtitle ? { subtitle } : {}), x: 0, y: 0, removable: true, rows };
   });
   const absOn = absCorners(d);
   const absWired = (id: CornerId) => absList.some((a) => absWiredTo(d, a.id).includes(id));
@@ -728,8 +782,9 @@ function carGraph(d: DesignState): NodeGraph {
 
   // Left to right as the car is built: the body and what acts on it, the systems, what each axle shares (the diffs
   // the powertrain feeds, the bars, the tires' grip), the corners, the road under them.
-  stack([[body, aero, ...aeroParts, tow], [steering, ...racks, psteer, ...assists, powertrain, ...motors, ...mcNodes], [...valveNodes, ...absNodes, ...diffs], [...axles, ...grips], cornerNodes, [road]]);
-  const nodes = [body, aero, ...aeroParts, tow, steering, ...racks, psteer, ...assists, powertrain, ...motors, ...mcNodes, ...valveNodes, ...absNodes, ...diffs, ...axles, ...grips, ...cornerNodes, road];
+  // (W11: the signal nodes in a column of their own at the left, feeding the systems.)
+  stack([...(signalNodes.length ? [signalNodes] : []), [body, aero, ...aeroParts, tow], [steering, ...racks, psteer, ...assists, powertrain, ...motors, ...mcNodes], [...valveNodes, ...absNodes, ...diffs], [...axles, ...grips], cornerNodes, [road]]);
+  const nodes = [...signalNodes, body, aero, ...aeroParts, tow, steering, ...racks, psteer, ...assists, powertrain, ...motors, ...mcNodes, ...valveNodes, ...absNodes, ...diffs, ...axles, ...grips, ...cornerNodes, road];
 
   // Two kinds of wire. Between the car's own systems (aero and the trailer on the body, the steering into the power
   // steering, the powertrain to each differential, each axle's bar to its corners) the wire is always drawn, faint
@@ -744,6 +799,12 @@ function carGraph(d: DesignState): NodeGraph {
   for (const a of sn?.assists ?? []) edges.push(edge(a.from, 'steer', a.id, 'in', 'steer', !CORNER_IDS.some((id) => steerSourceOf(d, id) === a.id)));
   // W5, W8: each valve from the master cylinder it's wired to (faint while it's Off or the valve feeds no corner). A
   // valve always has one: wiring another master cylinder into it moves the wire.
+  // W11: the signals' wires, and each steering brake's Pull.
+  for (const n of sigList) for (const k of ['a', 'b'] as const) {
+    const from = n[k];
+    if (from) edges.push({ ...edge(from, 'out', n.id, k, 'signal'), cut: { op: 'signal', to: n.id, input: k, from: null } });
+  }
+  for (const m of mcList) if (m.type === 'steer' && m.pull) edges.push({ ...edge(m.pull, 'out', m.id, 'pull', 'signal', !mcOn(d, m.id)), cut: { op: 'pull', mc: m.id, from: null } });
   for (const v of valveList) {
     const used = pedalCorners((s) => s.startsWith(`${v.id}:`)).length > 0;
     edges.push(edge(v.from, 'brake', v.id, 'in', 'brake', !mcOn(d, v.from) || !used));

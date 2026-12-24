@@ -48,7 +48,7 @@ describe('what the tests are told', () => {
     expect(STEER_BRAKE_FROM).toBe(70);
     expect(buildVehicleProblem(st()).problem.steerBrakes).toEqual([{ corners: ['RL', 'RR'], from: 0.7 }]);
     const node = graph().nodes.find((n) => n.id === id)!;
-    expect(node.rows.map((r) => r.id)).toEqual(['type', 'from', 'use', 'steerBrake']);
+    expect(node.rows.map((r) => r.id)).toEqual(['type', 'from', 'use', 'pull', 'steerBrake']); // (W11: its Pull)
     applyEdit({ op: 'steerBrakeFrom', id }, '50');
     expect(buildVehicleProblem(st()).problem.steerBrakes).toEqual([{ corners: ['RL', 'RR'], from: 0.5 }]);
     applyEdit({ op: 'steerBrakeFrom', id }, '150'); // (held below the lock)

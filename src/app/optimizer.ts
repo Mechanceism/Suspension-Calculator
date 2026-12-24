@@ -779,6 +779,8 @@ export function buildVehicleProblem(s: AppState, over: { caseSource?: string; pl
     ...(handbrakeFor(s) ? { handbrake: handbrakeFor(s) } : {}),
     // (W10: the steering brakes as wired.)
     ...(steerBrakesFor(s) ? { steerBrakes: steerBrakesFor(s) } : {}),
+    // (W11: the signal nodes, when a steering brake's Pull is wired from one.)
+    ...(s.signals?.length && steerBrakesFor(s)?.some((b) => b.pull) ? { signals: s.signals } : {}),
     ...(s.brakes.tc ? { brakeTC: true } : {}),
     ...(brakes?.thermal ? { brakeThermal: brakes.thermal } : {}),
     ...(brakes?.detail ? { brakeDetail: { system: brakes.system, detail: brakes.detail } } : {}),

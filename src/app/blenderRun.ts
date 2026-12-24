@@ -177,7 +177,7 @@ export function bakeRun(run: BlenderRun, fps: number, cad: CadFrame): RunBake {
     }
   });
   const margin = 30;
-  const groundPlane = { center: [r5((box[0]! + box[1]!) / 2), r5((box[2]! + box[3]!) / 2), r5(minZ - 0.02)] as V3, size: [r5(box[1]! - box[0]! + 2 * margin), r5(box[3]! - box[2]! + 2 * margin), 0] as V3 };
+  const groundPlane = { center: [r5((box[0]! + box[1]!) / 2), r5((box[2]! + box[3]!) / 2), r5(minZ - 0.005)] as V3, size: [r5(box[1]! - box[0]! + 2 * margin), r5(box[3]! - box[2]! + 2 * margin), 0] as V3 };
 
   // The trackside cameras: along the course, on the outside of the turn there (the left on a straight), 1.7 m up.
   const total = points[points.length - 1]?.total ?? 0;

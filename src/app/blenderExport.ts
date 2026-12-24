@@ -473,6 +473,26 @@ def cylinder(name, radius, depth, coll, mat, segments=16):
     return o
 
 
+def tire(name, outer, inner, width, coll, mat, segments=48):
+    # A tire: the tread and both sidewalls down to the rim (a ring, open in the middle for the rim), along Z.
+    verts, faces = [], []
+    h = width / 2
+    for i in range(segments):
+        a = 2 * math.pi * i / segments
+        c, s = math.cos(a), math.sin(a)
+        verts += [(outer * c, outer * s, -h), (outer * c, outer * s, h), (inner * c, inner * s, h), (inner * c, inner * s, -h)]
+    for i in range(segments):
+        a, b = 4 * i, 4 * ((i + 1) % segments)
+        faces += [(a, b, b + 1, a + 1), (a + 1, b + 1, b + 2, a + 2), (a + 3, a + 2, b + 2, b + 3), (a, a + 3, b + 3, b)]
+    me = bpy.data.meshes.new(name)
+    me.from_pydata(verts, [], faces)
+    me.update()
+    me.materials.append(mat)
+    o = bpy.data.objects.new(name, me)
+    coll.objects.link(o)
+    return o
+
+
 def sphere(name, radius, coll, mat):
     me = bpy.data.meshes.new(name)
     bm = bmesh.new()
@@ -650,6 +670,7 @@ def run():
     if bpy.context.object and bpy.context.object.mode != 'OBJECT':
         bpy.ops.object.mode_set(mode='OBJECT')
     coll = collection(scene)
+    bpy.context.view_layer.update()
     points_coll = sub(coll, 'Hardpoints')
     models_coll = sub(coll, 'Models') if DATA['detail'] != 'points' else None
     n = DATA['frameEnd']
@@ -671,7 +692,8 @@ def run():
     rig.show_in_front = True
     view_layer = bpy.context.view_layer
     for o in list(view_layer.objects.selected):
-        o.select_set(False)
+        if o is not None:  # (an object just removed can linger in the selection until the view layer updates)
+            o.select_set(False)
     view_layer.objects.active = rig
     rig.select_set(True)
     rest = {p['name']: Vector(p['rest']) for p in DATA['points']}
@@ -769,7 +791,7 @@ def run():
         tube = material('SC tube', (0.55, 0.57, 0.6, 1.0))
         strong = material('SC tube (Strength)', (0.85, 0.45, 0.15, 1.0))
         spring = material('SC spring', (0.8, 0.15, 0.12, 1.0))
-        tire = material('SC tire', (0.04, 0.04, 0.045, 1.0))
+        rubber = material('SC tire', (0.04, 0.04, 0.045, 1.0))
         rim = material('SC rim', (0.7, 0.72, 0.75, 1.0))
         joint = material('SC joint', (0.25, 0.27, 0.3, 1.0))
         rx = Matrix.Rotation(math.radians(-90.0), 4, 'X')
@@ -783,9 +805,9 @@ def run():
             o.parent = bpy.data.objects[p['name']]
         for w in DATA['wheels']:
             bone = rig.data.bones[w['name'] + '_Spin']
-            o = cylinder(w['name'] + ' tire', w['radius'], w['width'], models_coll, tire, 48)
+            o = tire(w['name'] + ' tire', w['radius'], w['rim'], w['width'], models_coll, rubber)
             on_bone(o, rig, bone, rx)
-            o = cylinder(w['name'] + ' rim', w['rim'], w['width'] * 0.9, models_coll, rim, 32)
+            o = cylinder(w['name'] + ' rim', w['rim'], w['width'] * 0.85, models_coll, rim, 32)
             on_bone(o, rig, bone, rx)
 
     if DATA['run']:

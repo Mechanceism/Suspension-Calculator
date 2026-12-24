@@ -836,6 +836,19 @@ body.win-dragging .float-win { opacity: 0.92; }
 .wizard-num { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 50%; border: 1px solid currentColor; font-size: 11px; flex: none; }
 .wizard-body { flex: 1; padding: 14px 18px; overflow-y: auto; }
 .wizard-body h3 { margin-top: 0; }
+/* Round 25, Z1: the points page at the side, the 3D view live beside it */
+.modal-backdrop.wizard-side { background: transparent; pointer-events: none; place-items: center start; padding-left: 8px; }
+.modal-backdrop.wizard-side .modal { pointer-events: auto; box-shadow: 0 6px 28px rgba(0, 0, 0, 0.45); }
+.modal.wizard.side { width: min(760px, 56vw); max-height: 92vh; }
+.modal.wizard.side .wizard-steps { width: 150px; }
+.wizard-roots { margin: 6px 0; }
+.wizard-roots button { min-width: 0; padding: 4px 10px; }
+.wizard-point-group h4 { margin: 10px 0 2px; font-size: 13px; }
+.wizard-point-group .hp-table { table-layout: fixed; }
+.wizard-point-group .hp-table th:first-child { width: auto; }
+.wizard-point-group .hp-table th:nth-child(2), .wizard-point-group .hp-table th:nth-child(3), .wizard-point-group .hp-table th:nth-child(4) { width: 76px; }
+.wizard-point-group .hp-table th:last-child { width: 28px; }
+.wizard-point-group .hp-table td:first-child { padding-right: 8px; }
 .wizard-body .opt-table td:first-child { padding-right: 12px; }
 .estimate-note { border-left: 3px solid var(--warn); padding-left: 8px; }
 tr.clickable { cursor: pointer; }

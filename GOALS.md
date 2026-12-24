@@ -43,6 +43,20 @@ Calculating and visualizing come first. **Later:** export to modeling software (
 ## Current status and handoff (2026-12-24)
 Read this first when picking the work up again; the details of each item are in the sections below and in [docs/MATH.md](docs/MATH.md).
 
+**Newest (2026-12-24): round 25 on `feature/round-25`** (from main after the round 24 merge): item 15 (hardpoints in the setup wizard), then item 16 (export). Decided with the user: points measured from the tool's frame, *on the car* (centerline or the tire's face, the ground, the hub's plumb mark) or *my CAD* (its origin and axes), the same choice for the CSV both ways; left and right mirrored, an unlinked corner its own page; a CSV import in the wizard; Fusion: a script that sets the user parameters (the points and more: wheel and tire sizes, ride height, spring rates…) and builds a sketch, the live add-in "important later"; Blender: a Python script (glTF later if wanted), the car and its motions baked, the course and a run too ("Track and run exports to blender too would be cool"), detail the user's choice: "just point and line data, generic size, or size based on strength. By default use the point and line data since the user can easily attach their own models to that with bones"; the live connection (a Blender add-on and the Fusion add-in) "on another round but in this session". Each step committed once the full suite passes.
+
+| # | Item | Status |
+|---|---|---|
+| Z1 | **The wizard's points page**: a page per design (*Front*, *Rear*, *Front and rear*, a corner of its own when unlinked; the other side mirrored), the points grouped by part (named for the type: *Strut*, *Upper links*, *Leaf spring*…), each with where to measure it; the wizard at the side on this page, the point being typed lit in the 3D view beside it (which can be turned meanwhile); *My points are entered* locks every point (`WizardPoints.tsx`). | ✅ Tested (tests/wizardPoints: every type's points on the page once, the page names, the locks); checked in the browser: at the side, a point lit when typed, a drag in the view keeps the wizard open. |
+| Z2 | **Measured from**: the tool's frame, *on the car*, *my CAD* (origin and axes), saved with the project. | next |
+| Z3 | **The check**: what the points give (arm lengths, KPI, caster, scrub, roll center) and what disagrees with the earlier steps. | |
+| Z4 | **Hardpoint CSV**, export and import, in the chosen frame (File menu and the wizard). | |
+| Z5 | **Fusion**: a script setting the user parameters and building a sketch; run again to update. | |
+| Z6 | **Blender**: the car (points and lines by default; generic sizes; sizes from the Strength menu) and its sweeps baked. | |
+| Z7 | **Blender**: the course and a run, with cameras. | |
+
+Then round 26, in this session: the live connection (a Blender add-on and the Fusion add-in).
+
 **Round 24, merged to main (2026-12-24, merge 7477caf); `feature/round-24` deleted** (started from main after the round 23 merge; Y1–Y3 and W1–W14 done, each committed once the full suite passed: the last, W14's, 255 files, 1380 tests, its four old-layout tests updated and rerun). What it brought:
 - **The node view** (Y1–Y3): a **3D | Nodes** switch; a node per part, wired by the real joints, the whole car flowing down to each corner; settings edited on the nodes (Undo works); characteristic outputs (KPI, caster, roll center, camber gain, roll stiffness…) on the nodes that set them.
 - **Windows** (W1–W2): the inputs, results and node view as windows, docked left, right or at the bottom (tabs when a side holds more than one), floating and dragged on the page, resized, closed, or opened on another screen; the current layout by default. Sockets stay when a feature is off; the node says On / Off.
@@ -455,8 +469,8 @@ Order proposed: O1, O2, O3–O5 (the line), then O6, O7 (earlier the order O7, O
 | — | Fix (bug report): a steered leaf axle had no steering; ticking Steers on a solid axle makes it steered; a twist beam says it doesn't steer | ✅ | 7d8960d |
 | — | Fix: a drop-link anti-roll bar on a solid axle / twist beam acts through its mounts on the axle (was: at the wheel centers) | ✅ | 5f12613 |
 | — | Twist beam: steering turned off on choosing it, offered back after; no steering axis without steering; no stray motion trails | ✅ | c011062 |
-| 15 | Enter hardpoints inside the setup wizard | next after round 24 (the user, 2026-12-23) | |
-| 16 | Export / integration (Phase 5: hardpoint CSV, Fusion parameters, Blender script, Fusion add-in) | after item 15 (the user, 2026-12-23) | |
+| 15 | Enter hardpoints inside the setup wizard | round 25, Z1–Z3 (the user, 2026-12-23) | |
+| 16 | Export / integration (Phase 5: hardpoint CSV, Fusion parameters, Blender script, Fusion add-in) | round 25, Z4–Z7; the live add-ins round 26 (the user, 2026-12-24) | |
 | 17 | Phone companion app (probe to capture real 3D points) | paused: being worked on externally (the user, 2026-12-23) | |
 
 ### Round 5 (2026-11-25/26, branch `feature/round-5`, merged to main): review of what was left

@@ -57,6 +57,11 @@ export interface PlanCar {
    * down the Rally stage's 8 % downhill to 28 km/h and spun in the next turn).
    */
   gearTop?: number;
+  /**
+   * Round 24, W6: several motors — the most each axle's motors push at speed v (N; Infinity: the tires only). The drive's
+   * front share is then whatever the tires and these allow (`drive` the most of all of them together).
+   */
+  driveAxles?: (v: number) => { front: number; rear: number };
   /** Aero drag ÷ speed², N/(m/s)² (½ ρ CdA; 0 / none = no drag). */
   dragArea?: number;
   /**
@@ -239,6 +244,20 @@ export function combinedLimit(car: PlanCar, target: number, ay: number, kind: 'b
 }
 
 /**
+ * Round 24, W6: the most driving (g) with each axle's own motors (`push`, N): the best front share s within the tires'
+ * combined limit, with F·s ≤ the front's push and F·(1 − s) ≤ the rear's.
+ */
+export function axlesDriveLimit(car: PlanCar, target: number, ay: number, kappa: number, push: { front: number; rear: number }): number {
+  const { driveBand: _, ...fixed } = car;
+  const W = car.mass * G;
+  const f = car.drivenFront && push.front > 0, r = car.drivenRear && push.rear > 0;
+  if (!f && !r) return 0;
+  if (!f) return Math.min(combinedLimit({ ...fixed, drivenFront: false }, target, ay, 'drive', kappa), push.rear / W);
+  if (!r) return Math.min(combinedLimit({ ...fixed, drivenRear: false }, target, ay, 'drive', kappa), push.front / W);
+  return bestInBand((s) => Math.min(combinedLimit({ ...fixed, driveSplit: s }, target, ay, 'drive', kappa), push.front / (Math.max(s, 1e-9) * W), push.rear / (Math.max(1 - s, 1e-9) * W)), [0, 1]);
+}
+
+/**
  * W4: the most of `limit(share)` over a band of front shares. Each axle's own limit falls (the front) or rises (the
  * rear) with the share, so their smaller one has a single peak: a golden-section search, the band's ends checked.
  */
@@ -347,7 +366,8 @@ export function planSpeeds(segments: SegmentSpec[], car: PlanCar, target: number
     if (p.coast || ((sh === 'brakeIn' || sh === 'coastIn') && firstHalf(p))) return -G * resist - drag; // no throttle
     const ay = (v * v * Math.abs(p.kappa)) / G;
     // The tires' drive at the push, within what the powertrain gives at this speed.
-    let push = G * combinedLimit(car, tOf(p), ay, 'drive', p.kappa);
+    // (W6: several motors — each axle within its own motors' push.)
+    let push = G * (car.driveAxles ? axlesDriveLimit(car, tOf(p), ay, p.kappa, car.driveAxles(v)) : combinedLimit(car, tOf(p), ay, 'drive', p.kappa));
     if (car.drive) push = Math.min(push, Math.max(0, car.drive(v)) / mass);
     return push - G * resist - drag;
   };

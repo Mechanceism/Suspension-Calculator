@@ -30,7 +30,7 @@ import type { AeroModel } from '../core/vehicle/aero';
 import type { DimMeasure } from '../core/suspension/dimensions';
 import type { TestDesign } from './tests';
 import type { TireCompound } from '../core/tire/thermal';
-import { driveSettings, matchesSettings, reconcileDrive, type Driveline } from './driveline';
+import { driveSettings, matchesSettings, reconcileDrive, keepMotors, MAIN_MOTOR, type Driveline } from './driveline';
 import { mcMode, settleBrakes, wireBrakeLines, wireHandbrake, brakeSource, type BrakeLines, type BrakeSource } from './brakeLines';
 
 export interface Field {
@@ -748,6 +748,11 @@ export interface AppState extends DesignState {
   setAero(patch: Partial<Pick<AeroSettings, 'on' | 'file'>>): void;
   setPowertrainField(key: PtKey, text: string): void;
   setPowertrain(patch: Partial<PowertrainSettings>): void;
+  /** Round 24, W6: the aero parts added in the node view (none: absent), one edit. */
+  setAeroParts(parts: AeroPart[]): void;
+  /** Round 24, W6: a motor added in the node view: one of its values, or its engine's kind (the first: the Powertrain's). */
+  setMotorField(id: string, key: PtKey, text: string): void;
+  setMotor(id: string, patch: Partial<PowertrainSettings>): void;
   setBrakeField(key: BrakeKey, text: string): void;
   setBrakes(patch: Partial<BrakeSettings>): void;
   setFadeField(key: FadeKey, text: string): void;
@@ -1516,7 +1521,14 @@ export interface DesignState {
   nodeNames?: Record<string, string>;
   /** W5: the brakes as wired — the corners straight from the master cylinder, the handbrake's (`brakeLines.ts`). */
   brakeLines?: BrakeLines;
+  /** W6: the aero parts added in the node view (a front wing, a rear wing…), added to the Aero's (absent: none). */
+  aeroParts?: AeroPart[];
 }
+
+/** Round 24, W6: an aero part added beside the Aero: its drag and downforce areas, On or Off. */
+export interface AeroPart { id: string; on: boolean; CdA: Field; downF: Field; downR: Field }
+/** W6: the values an aero part has. */
+export const AERO_PART_KEYS = ['CdA', 'downF', 'downR'] as const;
 
 /** Round 24, W3: a node's mode — On (as set), Off (nothing comes out), Bypass (the input goes straight through). */
 export type NodeMode = 'on' | 'off' | 'bypass';
@@ -1646,6 +1658,7 @@ export const pickDesign = (s: DesignState): DesignState => ({
   driveline: s.driveline,
   nodeNames: s.nodeNames,
   brakeLines: s.brakeLines,
+  aeroParts: s.aeroParts,
 });
 
 /** The default layout (File → New). */
@@ -2073,6 +2086,20 @@ export const useApp = create<AppState>((set, get) => ({
     set({ powertrain: { ...a, [key]: parseField(text, PT_META[key].quantity, a[key]) } });
   },
   setPowertrain: (patch) => set({ powertrain: { ...get().powertrain, ...patch } }),
+  setAeroParts: (parts) => set({ aeroParts: parts.length ? parts : undefined }),
+  setMotorField: (id, key, text) => {
+    if (id === MAIN_MOTOR) return get().setPowertrainField(key, text);
+    const dl = get().driveline;
+    const m = dl?.motors?.find((x) => x.id === id);
+    if (!dl || !m) return;
+    set({ driveline: { ...dl, motors: dl.motors!.map((x) => (x.id === id ? { ...x, pt: { ...x.pt, [key]: parseField(text, PT_META[key].quantity, x.pt[key]) } } : x)) } });
+  },
+  setMotor: (id, patch) => {
+    if (id === MAIN_MOTOR) return get().setPowertrain(patch);
+    const dl = get().driveline;
+    if (!dl?.motors?.some((x) => x.id === id)) return;
+    set({ driveline: { ...dl, motors: dl.motors.map((x) => (x.id === id ? { ...x, pt: { ...x.pt, ...patch } } : x)) } });
+  },
   setBrakeField: (key, text) => {
     const b = get().brakes;
     set({ brakes: { ...b, [key]: parseField(text, BRAKE_META[key].quantity, b[key]) } });
@@ -2234,7 +2261,8 @@ export const useApp = create<AppState>((set, get) => ({
     const keepWired = wired && matchesSettings(wired, settings);
     set({
       settings, ...(key === 'steered' && !value && id === s.activeCorner ? { rack: 0 } : {}),
-      ...(key === 'powered' || key === 'drive' || key === 'diff' ? { driveline: keepWired ? wired : undefined } : {}),
+      // (W6: a motor added is kept, unwired, when the wired drive gives way.)
+      ...(key === 'powered' || key === 'drive' || key === 'diff' ? { driveline: keepWired ? wired : s2.driveline?.motors?.length ? keepMotors(settings, s2.driveline) : undefined } : {}),
     });
     // (Round 21: power steering comes on with the steering, and goes with it. Round 24, W3: on this corner only — a
     // corner behind the power steering is wired to it, so the other side isn't touched; with the power steering Off,
@@ -2327,7 +2355,7 @@ export const useApp = create<AppState>((set, get) => ({
     set({ vehicle: { ...v, [key]: parseField(text, VEHICLE_META[key].quantity, v[key]) } });
   },
   applyDesign: (design, fileName, savedModel, savedTests = null, base) => set({
-    ...design, ...design.corners[rootOf(design.activeCorner, design.links)], bumpStopKind: design.corners[rootOf(design.activeCorner, design.links)].bumpStopKind, nodeLayout: design.nodeLayout, nodeModes: design.nodeModes, driveline: design.driveline, nodeNames: design.nodeNames, brakeLines: design.brakeLines, fileName, savedSnapshot: savedModel, savedTests, tireSizeError: null,
+    ...design, ...design.corners[rootOf(design.activeCorner, design.links)], bumpStopKind: design.corners[rootOf(design.activeCorner, design.links)].bumpStopKind, nodeLayout: design.nodeLayout, nodeModes: design.nodeModes, driveline: design.driveline, nodeNames: design.nodeNames, brakeLines: design.brakeLines, aeroParts: design.aeroParts, fileName, savedSnapshot: savedModel, savedTests, tireSizeError: null,
     // A kept base takes the opened design's tests (it's compared as a car; the tests are the work's).
     opened: base === 'keep' ? (get().opened ? { ...get().opened!, design: { ...get().opened!.design, tests: design.tests } } : { design, name: fileName, at: new Date().toISOString() })
       : base ? { design: base.design, name: fileName, at: base.at } : { design, name: fileName, at: new Date().toISOString() },

@@ -873,6 +873,7 @@ Off by default (negligible for slow cars). On: forces on the **body**, never thr
 
 - **Where they act:** lift / downforce on the body at each axle (so it loads the tires, compresses the springs and pitches the car with the aero balance); drag on the body at its height (rearward: up high it moves load rearward), and the tires must drive against it: drag adds to the drive force needed (or takes from the braking needed) while the car's own acceleration stays what the segment asks.
 - **Generic values** (editable, clearly generic): CdA 0.8 m², downforce areas 0.3 m² front and 0.4 m² rear, drag at 400 mm.
+- **Aero parts** (round 24, W6: Aero nodes added in the node view, a front wing, a rear wing…). Each On part's constant areas are added to the model's at every ride height: CdA + Σ CdA_k, ClA_f − Σ downF_k, ClA_r − Σ downR_k (`AeroModel.parts`, in `aeroCoefficients`; on top of a map too). With the Aero itself Off, the parts alone, at its air density and drag height. The roll sensitivity, side force and yaw balance stay the Aero's.
 - **Aero map:** the coefficients can be tables over front and rear ride height (bilinear, held at the map's edges), so rake and ride height change downforce and balance as the body moves (in the steady solve and over time). Ride height = the body reference plane's height above the ground at that axle, absolute (mm) or as the change from the design ride height.
 - **Exchange format** (for a separate aero / CFD tool; File → Import → Aero data, or the Aerodynamics panel), JSON:
 
@@ -1052,6 +1053,12 @@ The bullets below record how it was built, step by step (GOALS round 11, M3a–M
       - It shares the push by the axles' grip left, f / (f + r), kept within the band.
       - The plan's limits (`longLimits`, `combinedLimit`) take the best s in the band: a golden-section search (each axle's limit falls or rises with s, so the smaller of the two has one peak).
       - The steady solve and anti-squat take the static loads' front share, kept within the band.
+    - **Several motors** (round 24, W6: motors added in the node view). Each motor k drives its own corners (the first, the Powertrain, those no added motor drives), through its own gear: its push P_k(v) at speed v (`wheelDrive`, over its corners' loaded radius), and its own center differential when it drives both ends through differentials.
+      - The driver's most push: Σ_k min(A_k, P_k(v)), with A_k the tires' limit of motor k's corners alone (as above, by its own center differential's band).
+      - A push F is shared between the motors by what each can give now, F · c_k / Σ c, c_k = min(A_k, P_k(v)); then each motor's share to its own corners as above.
+      - The drift's and the line-lock's pushes on the rears: the motors driving the rears.
+      - The plan: each axle's push F_f(v), F_r(v) is the sum of its motors' (one driving both ends gives up to its band's share at each: P·hi to the front, P·(1 − lo) to the rear). The most driving is the best front share s ∈ [0, 1] within the tires' combined limit, with F·s ≤ F_f and F·(1 − s) ≤ F_r (`axlesDriveLimit`, the same golden-section search), and F within Σ P_k.
+      - The plan's top speed is the slowest motor's (its gear's most rpm: past it, that one would over-rev).
   - **Driving styles** go straight to the wheels:
     - Drift: for 0.5 s into each turn, the rears are braked at twice their grip (they let go) and their drive is cut.
     - Drag: at the launch, the front brakes are held at their grip while the driven rears push up to the front brakes' hold, for 1.5 s.

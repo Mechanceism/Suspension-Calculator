@@ -147,6 +147,8 @@ export function useVehicle(enabled: boolean): VehicleModel | null {
   const tireFileRear = useDesignApp((st) => st.tireFileRear);
   const tireFileCorners = useDesignApp((st) => st.tireFileCorners);
   const aeroSettings = useDesignApp((st) => st.aero);
+  // (Round 24, W6: the aero parts added in the node view.)
+  const aeroParts = useDesignApp((st) => st.aeroParts);
   const rideSettings = useDesignApp((st) => st.rideHeight);
   const brakeSettings = useDesignApp((st) => st.brakes);
   const towSettings = useDesignApp((st) => st.tow);
@@ -186,7 +188,7 @@ export function useVehicle(enabled: boolean): VehicleModel | null {
   // Playback: each frame's pose object is stable, so a frame shown once is shown again from here (until
   // anything else about the car changes).
   const frameCache = useMemo(() => new WeakMap<object, VehicleModel | null>(),
-    [enabled, setup, s.vehicle, s.links, s.settings, s.autoPreload, s.droop, s.bump, s.shared, s.cornerLinks, gripFields, tireFile, tireFileRear, tireFileCorners, aeroSettings, brakeSettings, towSettings, speed, rideSettings]);
+    [enabled, setup, s.vehicle, s.links, s.settings, s.autoPreload, s.droop, s.bump, s.shared, s.cornerLinks, gripFields, tireFile, tireFileRear, tireFileCorners, aeroSettings, aeroParts, brakeSettings, towSettings, speed, rideSettings]);
   const result = useMemo<VehicleModel | null>(() => {
     if (rideView && frameCache.has(rideView)) return frameCache.get(rideView)!;
     // The motion plays step through the same positions every cycle (playLoop.ts): each step's car is kept
@@ -203,7 +205,7 @@ export function useVehicle(enabled: boolean): VehicleModel | null {
     }
     return out;
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [enabled, setup, s.vehicle, s.links, s.settings, s.autoPreload, s.droop, s.bump, s.shared, s.cornerLinks, rack, lateralG, brakingG, accelG, road.gravityScale, wheelBumps, gripFields, rideView, tireFile, tireFileRear, tireFileCorners, aeroSettings, brakeSettings, towSettings, speed, frameCache, steerPlay, vehiclePlay, rideSettings]);
+  }, [enabled, setup, s.vehicle, s.links, s.settings, s.autoPreload, s.droop, s.bump, s.shared, s.cornerLinks, rack, lateralG, brakingG, accelG, road.gravityScale, wheelBumps, gripFields, rideView, tireFile, tireFileRear, tireFileCorners, aeroSettings, aeroParts, brakeSettings, towSettings, speed, frameCache, steerPlay, vehiclePlay, rideSettings]);
 
   function computeModel(): VehicleModel | null {
     if (!enabled || !setup) return null;
@@ -332,7 +334,7 @@ export function useVehicle(enabled: boolean): VehicleModel | null {
         gravityScale: road.gravityScale, groundOffset: wheelBumps, tireGrip: tireGripFor({ tireGrip: gripFields, tireFile, tireFileRear }, 'front'),
         diff: { front: s.settings.FL.diff, rear: s.settings.RL.diff },
         ...(center && center !== 'open' ? { centerDiff: center } : {}),
-        ...(aeroOf({ aero: aeroSettings }) && speed > 0 ? { aero: { ...aeroOf({ aero: aeroSettings })!, speed } } : {}),
+        ...(aeroOf({ aero: aeroSettings, aeroParts }) && speed > 0 ? { aero: { ...aeroOf({ aero: aeroSettings, aeroParts })!, speed } } : {}),
         ...(speed > 0 && v.rollingResistance.value > 0 ? { rollingResistance: v.rollingResistance.value } : {}),
         ...(brk ? { brakeLimit: { front: brk.capacity.axleForce.front, rear: brk.capacity.axleForce.rear, maxPedal: brk.system.maxPedalForce } } : {}),
         ...(trailerOf({ tow: towSettings }) ? { trailer: trailerOf({ tow: towSettings })! } : {}),

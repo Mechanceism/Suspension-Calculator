@@ -14,7 +14,7 @@
  *
  * Pure functions (no store): the store and the node view use them.
  */
-import type { CornerSettings, DiffType } from './store';
+import type { CornerSettings, DiffType, PowertrainSettings } from './store';
 import { CORNER_IDS, isFront, type CornerId } from '../core/vehicle/vehicle';
 
 /** A differential node: its type, its mode (Off: passes no drive; Bypass: locked), what each of its two outputs drives. */
@@ -25,11 +25,24 @@ export interface DiffSpec {
   /** Each output: a corner, another differential's id, or nothing. */
   outs: [string | null, string | null];
 }
-/** The motor's wires (corners and differentials) and the differentials. */
-export interface Driveline { motor: string[]; diffs: DiffSpec[] }
+/**
+ * The motor's wires (corners and differentials) and the differentials. W6: the motors added (`motors`, each with its
+ * own wires and engine); `motor` is the first one's wires (the Powertrain, id `powertrain`, its engine the design's
+ * `powertrain`).
+ */
+export interface Driveline { motor: string[]; diffs: DiffSpec[]; motors?: MotorSpec[] }
+/** W6: a motor added (each its own engine or motor, gear and wires: hub motors, an electric front and a gas rear…). */
+export interface MotorSpec { id: string; to: string[]; pt: PowertrainSettings }
+/** W6: the first motor's id (the design's `powertrain`). */
+export const MAIN_MOTOR = 'powertrain';
 
-/** Where a corner or a differential gets its drive: the motor, a differential's output, or nothing. */
-export type DriveSource = { from: 'motor' } | { from: string; out: 0 | 1 } | null;
+/** Where a corner or a differential gets its drive: a motor (W6: which), a differential's output, or nothing. */
+export type DriveSource = { from: 'motor'; motor: string } | { from: string; out: 0 | 1 } | null;
+/** W6: where a wire starts: the first motor (`'motor'`), another motor, or a differential's output. */
+export type DriveFrom = 'motor' | { motor: string } | { diff: string; out: 0 | 1 };
+
+/** W6: every motor's id, the first one first. */
+export const motorIds = (dl: Driveline) => [MAIN_MOTOR, ...(dl.motors ?? []).map((m) => m.id)];
 
 const CORNERS = new Set<string>(CORNER_IDS);
 export const isCornerTarget = (t: string): t is CornerId => CORNERS.has(t);
@@ -38,7 +51,8 @@ const LEFT_RIGHT: Record<'front' | 'rear', [CornerId, CornerId]> = { front: ['FL
 
 /** Where `target` (a corner or a differential) is wired from. */
 export function sourceOf(dl: Driveline, target: string): DriveSource {
-  if (dl.motor.includes(target)) return { from: 'motor' };
+  if (dl.motor.includes(target)) return { from: 'motor', motor: MAIN_MOTOR };
+  for (const m of dl.motors ?? []) if (m.to.includes(target)) return { from: 'motor', motor: m.id };
   for (const d of dl.diffs) {
     const k = d.outs.indexOf(target);
     if (k >= 0) return { from: d.id, out: k as 0 | 1 };
@@ -83,6 +97,44 @@ function chainUp(dl: Driveline, target: string): DiffSpec[] | null {
 export function driven(dl: Driveline, target: string): boolean {
   const chain = chainUp(dl, target);
   return !!chain && chain.every((d) => d.mode !== 'off');
+}
+
+/** W6: the motor a target's drive comes from (up through its differentials), or null. */
+export function motorOf(dl: Driveline, target: string): string | null {
+  const chain = chainUp(dl, target);
+  if (!chain) return null;
+  const top = chain.length ? chain[chain.length - 1]!.id : target;
+  const s = sourceOf(dl, top);
+  return s && s.from === 'motor' && 'motor' in s ? s.motor : null;
+}
+
+/** W6: what each motor drives — its corners getting drive, and how it shares it between the front and the rear. */
+export interface DriveUnit { motor: string; corners: CornerId[]; center?: DiffType }
+
+/**
+ * How a motor shares its drive between the front and the rear, when it drives both through differentials: the type of
+ * the nearest one between them; wired straight from the motor, the shafts are tied (locked); otherwise (a hub motor on
+ * either end, or one end only) undefined: by the drive split, as before.
+ */
+function unitCenter(dl: Driveline, made: Record<CornerId, CornerSettings>, motor: string): DiffType | undefined {
+  const chassis = (axle: 'front' | 'rear') => LEFT_RIGHT[axle].filter((id) => made[id].powered && made[id].drive === 'chassis' && motorOf(dl, id) === motor);
+  const f = chassis('front'), r = chassis('rear');
+  if (!f.length || !r.length) return undefined;
+  const up = (id: CornerId) => (chainUp(dl, id) ?? []).map((d) => d.id);
+  const fUp = new Set(up(f[0]!));
+  const meet = up(r[0]!).find((id) => fUp.has(id));
+  const m = meet ? dl.diffs.find((d) => d.id === meet) : undefined;
+  return m ? diffTypeOf(m) : 'locked';
+}
+
+/** W6: each motor with the corners it drives (none: drives nothing yet), the first one first. */
+export function driveUnits(dl: Driveline, settings: Record<CornerId, CornerSettings>): DriveUnit[] {
+  const made = driveSettings(dl, settings).settings;
+  return motorIds(dl).map((motor) => {
+    const corners = CORNER_IDS.filter((id) => made[id].powered && motorOf(dl, id) === motor);
+    const center = unitCenter(dl, made, motor);
+    return { motor, corners, ...(center ? { center } : {}) };
+  });
 }
 
 /**
@@ -140,15 +192,10 @@ export function driveSettings(dl: Driveline, settings: Record<CornerId, CornerSe
     const d = dl.diffs.find((x) => x.outs.includes(l) || x.outs.includes(r));
     if (d) { const t = diffTypeOf(d); out[l] = { ...out[l], diff: t }; out[r] = { ...out[r], diff: t }; }
   }
-  // The center: the nearest point where the front's and the rear's chassis drive meet.
-  const chassis = (axle: 'front' | 'rear') => LEFT_RIGHT[axle].filter((id) => out[id].powered && out[id].drive === 'chassis');
-  const f = chassis('front'), r = chassis('rear');
-  if (!f.length || !r.length) return { settings: out };
-  const up = (id: CornerId) => (chainUp(dl, id) ?? []).map((d) => d.id);
-  const fUp = new Set(up(f[0]!));
-  const meet = up(r[0]!).find((id) => fUp.has(id));
-  const m = meet ? dl.diffs.find((d) => d.id === meet) : undefined;
-  return { settings: out, center: m ? diffTypeOf(m) : 'locked' };
+  // The center: the nearest point where the front's and the rear's chassis drive meet (W6: the first motor's; each
+  // motor added has its own, `driveUnits`).
+  const center = unitCenter(dl, out, MAIN_MOTOR);
+  return center ? { settings: out, center } : { settings: out };
 }
 
 /**
@@ -182,9 +229,12 @@ export function matchesSettings(dl: Driveline, settings: Record<CornerId, Corner
   return CORNER_IDS.every((id) => made[id].powered === settings[id].powered && (!settings[id].powered || made[id].drive === settings[id].drive) && made[id].diff === settings[id].diff);
 }
 
-/** A design's tree: its own while it matches its settings, else the one its settings make. */
+/**
+ * A design's tree: its own while it matches its settings, else the one its settings make (W6: keeping the motors added,
+ * unwired: the settings drive every corner from the first one).
+ */
 export function drivelineOf(d: { driveline?: Driveline; settings: Record<CornerId, CornerSettings> }): Driveline {
-  return d.driveline && matchesSettings(d.driveline, d.settings) ? d.driveline : canonicalDriveline(d.settings);
+  return d.driveline && matchesSettings(d.driveline, d.settings) ? d.driveline : keepMotors(d.settings, d.driveline);
 }
 
 /** The center differential's type the simulation uses (undefined: shared by the drive split, as before). */
@@ -196,15 +246,20 @@ export function cutDrive(dl: Driveline, target: string): Driveline {
   return {
     motor: dl.motor.filter((t) => t !== target),
     diffs: dl.diffs.map((d) => (d.outs.includes(target) ? { ...d, outs: d.outs.map((o) => (o === target ? null : o)) as DiffSpec['outs'] } : d)),
+    ...(dl.motors ? { motors: dl.motors.map((m) => (m.to.includes(target) ? { ...m, to: m.to.filter((t) => t !== target) } : m)) } : {}),
   };
 }
 
-/** A wire from the motor or a differential's output to a corner or a differential (replacing what was there). */
-export function wireDrive(dl: Driveline, from: 'motor' | { diff: string; out: 0 | 1 }, to: string): Driveline | { refused: string } {
-  if (from !== 'motor' && from.diff === to) return { refused: 'A differential can’t drive itself.' };
+/** A wire from a motor or a differential's output to a corner or a differential (replacing what was there). */
+export function wireDrive(dl: Driveline, from: DriveFrom, to: string): Driveline | { refused: string } {
+  if (typeof from === 'object' && 'diff' in from && from.diff === to) return { refused: 'A differential can’t drive itself.' };
   let next = cutDrive(dl, to);
-  if (from === 'motor') next = { ...next, motor: [...next.motor, to] };
-  else {
+  if (from === 'motor' || (typeof from === 'object' && 'motor' in from && from.motor === MAIN_MOTOR)) next = { ...next, motor: [...next.motor, to] };
+  else if ('motor' in from) {
+    const id = from.motor;
+    if (!next.motors?.some((m) => m.id === id)) return { refused: 'That motor isn’t there.' };
+    next = { ...next, motors: next.motors.map((m) => (m.id === id ? { ...m, to: [...m.to, to] } : m)) };
+  } else {
     const d = next.diffs.find((x) => x.id === from.diff);
     if (!d) return { refused: 'That differential isn’t there.' };
     const outs = [...d.outs] as DiffSpec['outs'];
@@ -224,6 +279,18 @@ export function newDiffId(dl: Driveline): string {
 export function removeDiff(dl: Driveline, id: string): Driveline {
   const cut = cutDrive(dl, id);
   return { ...cut, diffs: cut.diffs.filter((d) => d.id !== id) };
+}
+
+/** W6: a new motor's id (motor-2, motor-3…: the Powertrain is the first). */
+export function newMotorId(dl: Driveline): string {
+  for (let i = 2; ; i++) if (!dl.motors?.some((m) => m.id === `motor-${i}`)) return `motor-${i}`;
+}
+
+/** W6: without a motor added (its wires go with it: what it drove isn't driven). */
+export function removeMotor(dl: Driveline, id: string): Driveline {
+  const motors = (dl.motors ?? []).filter((m) => m.id !== id);
+  const { motors: _, ...rest } = dl;
+  return motors.length ? { ...rest, motors } : rest;
 }
 
 /**
@@ -254,5 +321,11 @@ export function reconcileDrive(dl: Driveline, settings: Record<CornerId, CornerS
   // The axle's differential type, as set.
   const d = next.diffs.find((x) => x.outs.includes(id) || x.outs.includes(partner));
   if (d && diffTypeOf(d) !== s.diff) next = { ...next, diffs: next.diffs.map((x) => (x.id === d.id ? { ...x, type: s.diff, mode: x.mode === 'bypass' ? undefined : x.mode } : x)) };
-  return checkDriveline(next) ? canonicalDriveline(settings) : next;
+  return checkDriveline(next) ? keepMotors(settings, dl) : next;
+}
+
+/** W6: the tree the settings make, keeping `dl`'s motors added (unwired); without any: none (the settings' own). */
+export function keepMotors(settings: Record<CornerId, CornerSettings>, dl?: Driveline): Driveline {
+  const made = canonicalDriveline(settings);
+  return dl?.motors?.length ? { ...made, motors: dl.motors.map((m) => ({ ...m, to: [] })) } : made;
 }

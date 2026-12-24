@@ -416,6 +416,9 @@ export function planCarOf(p: VehicleProblem, asm: AssembledVehicle, target = 0.9
   const muF = wide ? wide.front : fr.y, muR = wide ? wide.rear : rr.y;
   const set = p.settings;
   const drive = powertrainForce(p, asm);
+  // (W6: several motors — each axle's own push, and the slowest motor's top speed: past it, that one would over-rev.)
+  const axles = axlePushOf(p, asm);
+  const tops = p.motors?.length ? driveUnitsOf(p, asm).flatMap((u) => (u.top !== undefined ? [u.top] : [])) : [];
   return {
     muFront: muF, muRear: muR, muLongFront: fr.x, muLongRear: rr.x, ...(lateralAt.length > 1 ? { lateralAt } : {}),
     frontShare: fr.load / (fr.load + rr.load), cgHeight: p.cg.height, wheelbase: p.wheelbase, track: 2 * dimsOf(p, asm).halfTrack,
@@ -425,7 +428,9 @@ export function planCarOf(p: VehicleProblem, asm: AssembledVehicle, target = 0.9
     drivenFront: set.FL.drive !== 'none' || set.FR.drive !== 'none', drivenRear: set.RL.drive !== 'none' || set.RR.drive !== 'none',
     ...(p.brakeLimit ? { brakeForce: { front: p.brakeLimit.front, rear: p.brakeLimit.rear } } : {}),
     mass: p.mass, rollingResistance: p.rollingResistance ?? 0,
-    ...(drive ? { drive, ...(p.powertrain ? { gearTop: rpmTopSpeed(p.powertrain, drivenRadius(p, asm)) } : {}) } : {}),
+    ...(p.motors?.length
+      ? { ...(drive ? { drive } : {}), ...(axles ? { driveAxles: axles } : {}), ...(tops.length ? { gearTop: Math.min(...tops) } : {}) }
+      : drive ? { drive, ...(p.powertrain ? { gearTop: rpmTopSpeed(p.powertrain, drivenRadius(p, asm)) } : {}) } : {}),
     ...(p.aero ? { dragArea: aeroForces({ model: p.aero.model, rho: p.aero.rho, speed: 10 }, { front: -asm.groundY, rear: -asm.groundY }, { front: -asm.groundY, rear: -asm.groundY }).drag / 100 } : {}),
   };
 }
@@ -446,12 +451,68 @@ export function drivenRadius(p: VehicleProblem, asm: AssembledVehicle): number {
   return use.reduce((a, id) => a + (asm.chars[id].wheelCenter.y - asm.chars[id].contactPoint.y), 0) / use.length / 1000;
 }
 
-/** The powertrain's push at speed v (m/s), N — null without a powertrain or powered wheels. */
+/**
+ * The powertrain's push at speed v (m/s), N — null without a powertrain or powered wheels. Round 24, W6: with several
+ * motors, all of theirs together (null when one of them has no powertrain: the tires alone limit it).
+ */
 export function powertrainForce(p: VehicleProblem, asm: AssembledVehicle): ((v: number) => number) | null {
+  if (p.motors?.length) {
+    const units = driveUnitsOf(p, asm);
+    if (!units.length || units.some((u) => !u.force)) return null;
+    return (v: number) => units.reduce((a, u) => a + u.force!(v), 0);
+  }
   const pt = p.powertrain;
   if (!pt || !CORNER_IDS.some((id) => p.settings[id].drive !== 'none')) return null;
   const r = drivenRadius(p, asm);
   return (v: number) => wheelDrive(pt, v, r).force;
+}
+
+/** Round 24, W6: a motor as the simulation drives it — its corners, its push at speed v (N; null: the tires only). */
+export interface DriveUnit {
+  corners: CornerId[];
+  force: ((v: number) => number) | null;
+  /** Its gear's top speed (m/s, its most rpm); none without a powertrain. */
+  top?: number;
+  centerDiff?: VehicleProblem['centerDiff'];
+}
+
+/**
+ * W6: each motor and the driven corners it drives: the first (`powertrain`) those no other drives, then each added one
+ * (a corner it names that isn't driven is left out; a motor that drives nothing isn't one). One motor (no `motors`):
+ * every driven corner, as before.
+ */
+export function driveUnitsOf(p: VehicleProblem, asm: AssembledVehicle): DriveUnit[] {
+  const driven = CORNER_IDS.filter((id) => p.settings[id].drive !== 'none');
+  const extra = (p.motors ?? []).map((m) => ({ ...m, corners: m.corners.filter((c) => driven.includes(c)) })).filter((m) => m.corners.length);
+  const claimed = new Set(extra.flatMap((m) => m.corners));
+  const first = driven.filter((id) => !claimed.has(id));
+  const unit = (corners: CornerId[], pt: VehicleProblem['powertrain'], centerDiff: VehicleProblem['centerDiff']): DriveUnit => {
+    const r = corners.reduce((a, id) => a + (asm.chars[id].wheelCenter.y - asm.chars[id].contactPoint.y), 0) / corners.length / 1000;
+    return { corners, force: pt ? (v: number) => wheelDrive(pt, v, r).force : null, ...(pt ? { top: rpmTopSpeed(pt, r) } : {}), ...(centerDiff ? { centerDiff } : {}) };
+  };
+  return [...(first.length ? [unit(first, p.powertrain, p.centerDiff)] : []), ...extra.map((m) => unit(m.corners, m.powertrain, m.centerDiff))];
+}
+
+/**
+ * W6: with several motors, the most each axle's motors push at speed v (N; Infinity where one has no powertrain): a motor
+ * driving both ends shares its push by its center differential (open: the drive split; otherwise up to all of it at
+ * either end — the total is held to theirs too, by `drive`). None with one motor.
+ */
+function axlePushOf(p: VehicleProblem, asm: AssembledVehicle): ((v: number) => { front: number; rear: number }) | null {
+  if (!p.motors?.length) return null;
+  const units = driveUnitsOf(p, asm);
+  if (units.length < 2) return null;
+  return (v: number) => {
+    let front = 0, rear = 0;
+    for (const u of units) {
+      const F = u.force ? Math.max(0, u.force(v)) : Infinity;
+      const f = u.corners.some((id) => id === 'FL' || id === 'FR'), r = u.corners.some((id) => id === 'RL' || id === 'RR');
+      if (f && r) { const [lo, hi] = driveBand(u.centerDiff, p.driveSplit); front += F * hi; rear += F * (1 - lo); }
+      else if (f) front += F;
+      else rear += F;
+    }
+    return { front, rear };
+  };
 }
 
 /**
@@ -1393,7 +1454,8 @@ function runOnce(
   // What it asks of the powertrain (and what the tires alone would want).
   let power: PowerUse | undefined;
   if (time !== undefined && planCar) {
-    const use = powerUse(segments.map((sg) => sg.plan!), segments, planCar, segs.map((sr) => sr.gripTarget ?? gripTarget), drivenRadius(p, asm), p.powertrain);
+    // (W6: with several motors, the push they give together — no one motor's rpm or torque.)
+    const use = powerUse(segments.map((sg) => sg.plan!), segments, planCar, segs.map((sr) => sr.gripTarget ?? gripTarget), drivenRadius(p, asm), p.motors?.length ? undefined : p.powertrain);
     use.segments.forEach((u, i) => { segs[i]!.power = u; });
     power = use.total;
   }

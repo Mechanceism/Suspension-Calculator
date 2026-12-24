@@ -9,12 +9,13 @@
  *
  * Values are written in base units (mm, kg, N/mm…): the view puts them in the display units.
  */
-import { drivelineOf, driven, sourceOf, wireDrive, isCornerTarget, isCenter, driveSettings, type Driveline } from '../driveline';
+import { drivelineOf, driven, sourceOf, wireDrive, isCornerTarget, isCenter, driveUnits, MAIN_MOTOR, type Driveline, type DriveFrom } from '../driveline';
 import { brakeWired, brakeSource, pressureReaches, valveMode, handbrakeWired, handbrakeCorners, type BrakeSource } from '../brakeLines';
 import {
-  resolvedCorner, rootOf, canSteer, rockerAllowed, layoutOf, powerSteeringMode, brakesMode, STEER_META, SPRING_META, DAMPER_META, SHARED_META, AERO_META, PT_META, TOW_META, VEHICLE_META, BRAKE_META,
+  resolvedCorner, rootOf, canSteer, rockerAllowed, layoutOf, powerSteeringMode, brakesMode, AERO_PART_KEYS, STEER_META, SPRING_META, DAMPER_META, SHARED_META, AERO_META, PT_META, TOW_META, VEHICLE_META, BRAKE_META,
   type CornerDesign, type DesignState, type ComponentId, type PointKey, type Axle, type Field, type VehicleKey, type SteerKey,
   type SpringKey, type DamperKey, type ScalarKey, type SharedFieldKey, type AeroKey, type PtKey, type TowKey, type NodeMode, type BrakeKey,
+  type PowertrainSettings,
 } from '../store';
 import { brakesOf } from '../optimizer';
 import { componentDefs, pointLabel } from '../components';
@@ -36,13 +37,16 @@ export type SocketKind = 'pivot' | 'ball' | 'mount' | 'hub' | 'body' | 'steer' |
 export type EditTo =
   | { op: 'vehicle'; key: VehicleKey } | { op: 'steer'; key: SteerKey } | { op: 'spring'; key: SpringKey }
   | { op: 'damper'; key: DamperKey } | { op: 'scalar'; key: ScalarKey } | { op: 'shared'; axle: Axle; key: SharedFieldKey }
-  | { op: 'aero'; key: AeroKey } | { op: 'powertrain'; key: PtKey } | { op: 'tow'; key: TowKey }
-  | { op: 'point'; key: PointKey; axis: 0 | 1 | 2 } | { op: 'factor' } | { op: 'brake'; key: BrakeKey };
+  // (W6: `motor`, a motor added; none: the first, the design's powertrain.)
+  | { op: 'aero'; key: AeroKey } | { op: 'powertrain'; key: PtKey; motor?: string } | { op: 'tow'; key: TowKey }
+  | { op: 'point'; key: PointKey; axis: 0 | 1 | 2 } | { op: 'factor' } | { op: 'brake'; key: BrakeKey }
+  // (W6: an aero part's value.)
+  | { op: 'aeroPart'; id: string; key: (typeof AERO_PART_KEYS)[number] };
 /** A typed value on a row: its field (base units), the unit it's in, what it changes, its lock. */
 export interface RowInput { field: Field; unit: string; to: EditTo; lockKey?: string; title?: string }
 /** What a row's drop-down or tick box changes. */
 export type ChoiceTo =
-  | { op: 'aeroOn' } | { op: 'towOn' } | { op: 'brakesOn' } | { op: 'steerMech' } | { op: 'ptKind' }
+  | { op: 'aeroOn' } | { op: 'towOn' } | { op: 'brakesOn' } | { op: 'steerMech' } | { op: 'ptKind'; motor?: string }
   | { op: 'diff'; corner: CornerId } | { op: 'arb'; axle: Axle } | { op: 'heave'; axle: Axle }
   | { op: 'kind'; corner: CornerId } | { op: 'layout' } | { op: 'steered'; corner: CornerId } | { op: 'powered'; corner: CornerId }
   | { op: 'diffType'; id: string } | { op: 'hydraulics' } | { op: 'mcKind' };
@@ -89,9 +93,10 @@ export type WireOp =
   | { op: 'brake'; corner: CornerId; from: BrakeSource | null } | { op: 'hand'; corner: CornerId; on: boolean }
   // W4: the drive — from the motor or a differential's output to a corner (the motor straight to one: a hub motor) or
   // to a differential; `to` a corner or a differential's id. A cut takes the wire into `to` away.
-  | { op: 'drive'; from: 'motor' | { diff: string; out: 0 | 1 }; to: string } | { op: 'driveCut'; to: string };
+  // (W6: from a motor added too.)
+  | { op: 'drive'; from: DriveFrom; to: string } | { op: 'driveCut'; to: string };
 /** W3: what a node's mode switch changes (W4: the Brakes — W5: the master cylinder —, a differential; W5: the valve, the handbrake). */
-export type ModeTo = 'aero' | 'tow' | 'powerSteering' | 'brakes' | 'valve' | 'handbrake' | { diff: string };
+export type ModeTo = 'aero' | 'tow' | 'powerSteering' | 'brakes' | 'valve' | 'handbrake' | { diff: string } | { aeroPart: string };
 /** W3: a node's mode (On / Off / Bypass, those it has) and what it means there. */
 export interface NodeModeSwitch { value: NodeMode; options: NodeMode[]; to: ModeTo; hints: Partial<Record<NodeMode, string>> }
 
@@ -123,15 +128,19 @@ export interface GraphNode {
 }
 
 /** W4: the nodes that can be added on the car (Add menu), and those the car has one of. */
-export const ADDABLE = [{ kind: 'diff', label: 'Differential', hint: 'Splits the drive between its two outputs: wire them to two corners of an axle, or to two differentials (between the front and the rear)' }] as const;
+export const ADDABLE = [
+  { kind: 'diff', label: 'Differential', hint: 'Splits the drive between its two outputs: wire them to two corners of an axle, or to two differentials (between the front and the rear)' },
+  // W6: as many motors as wanted — a hub motor at each wheel, an electric front and a gas rear.
+  { kind: 'motor', label: 'Motor (Powertrain)', hint: 'A motor or engine of its own, with its own gear: wire it straight to a corner (a hub motor) or to a differential' },
+  // W6: aero parts (a front wing, a rear wing), added together on the body.
+  { kind: 'aero', label: 'Aero', hint: 'Drag and downforce of its own (a front wing, a rear wing…): added to the others on the body' },
+] as const;
 export const ONE_ONLY = [
-  { label: 'Motor (Powertrain)', hint: 'The simulation drives the car with one motor or engine' },
   { label: 'Steering', hint: 'One steering wheel' },
   { label: 'Power steering', hint: 'One power steering system: wire it to each corner it assists' },
   { label: 'Master cylinder', hint: 'One brake pedal: wire it to the corners (or through the proportioning valve)' },
   { label: 'Proportioning valve', hint: 'It sets the bias between the front and rear circuits' },
   { label: 'Handbrake', hint: 'One lever: wire it to each corner it holds' },
-  { label: 'Aero', hint: 'One set of aero forces on the body' },
   { label: 'Trailer', hint: 'One trailer at the hitch' },
 ] as const;
 
@@ -242,10 +251,13 @@ export function wireFor(from: { node: string; row: string }, to: { node: string;
   const src = `${from.node}:${from.row}`;
   // W4: the drive — the motor's Drive or a differential's output, into a corner's Drive or a differential's input.
   const diffOut = /^(diff-[\w-]+):out([01])$/.exec(src);
-  if (src === 'powertrain:drive' || diffOut) {
+  // (W6: from any motor — the first, the Powertrain, or one added.)
+  const motorOut = /^(powertrain|motor-\d+):drive$/.exec(src);
+  if (motorOut || diffOut) {
     const target = corner && to.row === 'drive' ? corner : /^diff-[\w-]+$/.test(to.node) && to.row === 'in' ? to.node : null;
     if (!target) return { refused: 'The drive goes to a corner’s Drive socket or a differential’s input.' };
-    const op: WireOp = { op: 'drive', from: diffOut ? { diff: diffOut[1]!, out: Number(diffOut[2]) as 0 | 1 } : 'motor', to: target };
+    const from: DriveFrom = diffOut ? { diff: diffOut[1]!, out: Number(diffOut[2]) as 0 | 1 } : motorOut![1] === MAIN_MOTOR ? 'motor' : { motor: motorOut![1]! };
+    const op: WireOp = { op: 'drive', from, to: target };
     if (d) { const r = wireDrive(drivelineOf(d), op.from, target); if ('refused' in r) return r; }
     return op;
   }
@@ -333,6 +345,16 @@ function carGraph(d: DesignState): NodeGraph {
       { id: 'air', label: 'On the body', out: 'air' },
     ],
   };
+  // W6 (the user: "Please also check for that same kind of connection for all the other nodes"): more Aero nodes — a front
+  // wing, a rear wing… — each its own drag and downforce, added to the Aero's on the body.
+  const aeroParts: GraphNode[] = (d.aeroParts ?? []).map((x) => ({
+    id: x.id, tone: 'system', title: 'Aero', subtitle: 'Added to the body’s aero', x: 0, y: 0, off: !x.on, removable: true,
+    mode: { value: x.on ? 'on' : 'off', options: ['on', 'off'], to: { aeroPart: x.id }, hints: { on: 'Its drag and downforce on the body, added to the others', off: 'Not counted' } },
+    rows: [
+      ...(x.on ? AERO_PART_KEYS.map((k) => valueRow(k, k === 'CdA' ? 'Drag area' : k === 'downF' ? 'Downforce area, front' : 'Downforce area, rear', input(x[k], AERO_META[k].unit, { op: 'aeroPart', id: x.id, key: k }))) : []),
+      { id: 'air', label: 'On the body', out: 'air' },
+    ],
+  }));
   const tow: GraphNode = {
     id: 'tow', tone: 'system', title: 'Trailer', x: 0, y: 0, off: !d.tow.on,
     mode: { value: d.tow.on ? 'on' : 'off', options: ['on', 'off'], to: 'tow', hints: { on: 'Towing a trailer', off: 'No trailer' } },
@@ -368,24 +390,30 @@ function carGraph(d: DesignState): NodeGraph {
       { id: 'steer', label: 'To the corners', out: 'steer', wire: true },
     ],
   };
-  const pt = d.powertrain;
-  const ptIn = (id: string, label: string, k: PtKey) => valueRow(id, label, input(pt[k], PT_META[k].unit, { op: 'powertrain', key: k }));
   // W4: the drive as wired — the motor's wires and the differentials (`driveline.ts`).
   const dl = drivelineOf(d);
-  const made = driveSettings(dl, d.settings);
-  const both = (['FL', 'FR'] as const).some((id) => d.settings[id].powered) && (['RL', 'RR'] as const).some((id) => d.settings[id].powered);
-  const powertrain: GraphNode = {
-    id: 'powertrain', tone: 'system', title: 'Powertrain', subtitle: 'The motor or engine', x: 0, y: 0,
-    off: !CORNER_IDS.some((id) => d.settings[id].powered),
-    rows: [
-      { id: 'kind', label: 'Engine', choice: { value: pt.kind, options: [['none', 'None: the tires set the drive'], ['electric', 'Electric motor'], ['gas', 'Gas engine']], to: { op: 'ptKind' } } },
-      ...(pt.kind === 'none' ? [] : [ptIn('power', 'Peak power', 'peakPower'), ptIn('torque', 'Peak torque', 'peakTorque'), ptIn('ratio', 'Gear ratio', 'ratio')]),
-      // (Both axles driven, not through one differential between them — a hub motor on one: by the drive split.)
-      ...(both && made.center === undefined ? [veh('split', 'Drive split, front', 'driveSplit')] : []),
-      // W4: wired by the user — straight to a corner (a hub motor), or to a differential.
-      { id: 'drive', label: 'Drive', out: 'drive', wire: true },
-    ],
+  // W6 (the user: "the ability to have miltiple motors … hub motors are a seperate motor per wheel. Or, Maybe the rear
+  // wheels are a gas motor and the front are electric"): each motor a node — its engine, its gear, its wires.
+  const units = driveUnits(dl, d.settings);
+  const motorNode = (id: string, pt: PowertrainSettings, removable: boolean): GraphNode => {
+    const motor = id === MAIN_MOTOR ? undefined : id;
+    const ptIn = (row: string, label: string, k: PtKey) => valueRow(row, label, input(pt[k], PT_META[k].unit, { op: 'powertrain', key: k, ...(motor ? { motor } : {}) }));
+    const u = units.find((x) => x.motor === id);
+    const f = u?.corners.some(isFront), r = u?.corners.some((c) => !isFront(c));
+    return {
+      id, tone: 'system', title: 'Powertrain', subtitle: 'A motor or engine', x: 0, y: 0, off: !u?.corners.length, ...(removable ? { removable } : {}),
+      rows: [
+        { id: 'kind', label: 'Engine', choice: { value: pt.kind, options: [['none', 'None: the tires set the drive'], ['electric', 'Electric motor'], ['gas', 'Gas engine']], to: { op: 'ptKind', ...(motor ? { motor } : {}) } } },
+        ...(pt.kind === 'none' ? [] : [ptIn('power', 'Peak power', 'peakPower'), ptIn('torque', 'Peak torque', 'peakTorque'), ptIn('ratio', 'Gear ratio', 'ratio')]),
+        // (It drives both ends, not through one differential between them — a hub motor on one: by the drive split.)
+        ...(f && r && u?.center === undefined ? [veh('split', 'Drive split, front', 'driveSplit')] : []),
+        // W4: wired by the user — straight to a corner (a hub motor), or to a differential.
+        { id: 'drive', label: 'Drive', out: 'drive', wire: true, ...(u?.corners.length ? { text: u.corners.join(', ') } : {}) },
+      ],
+    };
   };
+  const powertrain = motorNode(MAIN_MOTOR, d.powertrain, false);
+  const motors = (dl.motors ?? []).map((m) => motorNode(m.id, m.pt, true));
   // W5 (the user: "a master brake cylinder note that goes to a proportional valve that then goes to the corners. The
   // master cylinder can go straight to the corners but that would just bypass setting brake proportioning"; "Powered
   // … its own setting from the whole brakes on/off/passthrough"): the master cylinder (On / Off; the hydraulics
@@ -542,8 +570,8 @@ function carGraph(d: DesignState): NodeGraph {
 
   // Left to right as the car is built: the body and what acts on it, the systems, what each axle shares (the diffs
   // the powertrain feeds, the bars, the tires' grip), the corners, the road under them.
-  stack([[body, aero, tow], [steering, psteer, powertrain, mc], [valve, handbrake, ...diffs], [...axles, ...grips], cornerNodes, [road]]);
-  const nodes = [body, aero, tow, steering, psteer, powertrain, mc, valve, handbrake, ...diffs, ...axles, ...grips, ...cornerNodes, road];
+  stack([[body, aero, ...aeroParts, tow], [steering, psteer, powertrain, ...motors, mc], [valve, handbrake, ...diffs], [...axles, ...grips], cornerNodes, [road]]);
+  const nodes = [body, aero, ...aeroParts, tow, steering, psteer, powertrain, ...motors, mc, valve, handbrake, ...diffs, ...axles, ...grips, ...cornerNodes, road];
 
   // Two kinds of wire. Between the car's own systems (aero and the trailer on the body, the steering into the power
   // steering, the powertrain to each differential, each axle's bar to its corners) the wire is always drawn, faint
@@ -551,6 +579,7 @@ function carGraph(d: DesignState): NodeGraph {
   // wire is what the corner gets: the steering and the brakes are wired by the user (`cut`: taking it away).
   const edges: GraphEdge[] = [];
   edges.push(edge('aero', 'air', 'body', 'aero', 'air', !d.aero.on));
+  for (const x of d.aeroParts ?? []) edges.push(edge(x.id, 'air', 'body', 'aero', 'air', !x.on));
   edges.push(edge('tow', 'hitch', 'body', 'hitch', 'hitch', !d.tow.on));
   edges.push(edge('steering', 'steer', 'psteer', 'in', 'steer', !psUsed));
   // W5: the master cylinder always feeds the valve.
@@ -575,7 +604,9 @@ function carGraph(d: DesignState): NodeGraph {
   // W4: the drive as wired: the motor's wires and each differential's two outputs, faint where no drive gets through
   // (a differential Off on the way, or not wired to the motor).
   const nodeOf = (t: string) => (isCornerTarget(t) ? { node: cornerNode(t), row: 'drive' } : { node: t, row: 'in' });
-  for (const t of dl.motor) { const n = nodeOf(t); edges.push({ ...edge('powertrain', 'drive', n.node, n.row, 'drive', !driven(dl, t)), cut: { op: 'driveCut', to: t } }); }
+  for (const [id, to] of [[MAIN_MOTOR, dl.motor], ...(dl.motors ?? []).map((m) => [m.id, m.to] as const)] as const) {
+    for (const t of to) { const n = nodeOf(t); edges.push({ ...edge(id, 'drive', n.node, n.row, 'drive', !driven(dl, t)), cut: { op: 'driveCut', to: t } }); }
+  }
   for (const x of dl.diffs) x.outs.forEach((t, k) => {
     if (!t) return;
     const n = nodeOf(t);

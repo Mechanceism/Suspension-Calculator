@@ -8,7 +8,7 @@ import type { DropResult, DropCheck } from '../core/tests/drop';
 import { brakeCapacity, type BrakeSystem, type BrakeCapacity, type BrakeAxle, type BrakeDetail, type WheelRoom } from '../core/vehicle/brakes';
 import type { BrakeThermal } from '../core/vehicle/brakeThermal';
 import type { TrailerSpec } from '../core/vehicle/towing';
-import { centerDiffOf } from './driveline';
+import { centerDiffOf, drivelineOf, driveUnits } from './driveline';
 import { axleCircuit, brakeBias, handbrakeFor } from './brakeLines';
 import {
   GOAL_META, reportCorner, variableValue, getPoint,
@@ -302,8 +302,32 @@ export function powertrainOf(s: Pick<AppState, 'powertrain'>): Powertrain | unde
   };
 }
 
-export function aeroOf(s: Pick<AppState, 'aero'>): { model: AeroModel; rho: number; wind?: [number, number, number] } | undefined {
+/**
+ * Round 24, W6: the motors added in the node view that drive something, for the core (absent with none: the runs'
+ * keys unchanged). Each with its own powertrain, corners and center differential.
+ */
+export function motorsOf(s: Pick<AppState, 'driveline' | 'settings'>): VehicleProblem['motors'] {
+  const dl = drivelineOf(s);
+  if (!dl.motors?.length) return undefined;
+  const units = driveUnits(dl, s.settings);
+  const out = dl.motors.flatMap((m) => {
+    const u = units.find((x) => x.motor === m.id);
+    if (!u?.corners.length) return [];
+    const pt = powertrainOf({ powertrain: m.pt });
+    return [{ corners: u.corners, ...(pt ? { powertrain: pt } : {}), ...(u.center && u.center !== 'open' ? { centerDiff: u.center } : {}) }];
+  });
+  return out.length ? out : undefined;
+}
+
+export function aeroOf(s: Pick<AppState, 'aero'> & Partial<Pick<AppState, 'aeroParts'>>): { model: AeroModel; rho: number; wind?: [number, number, number] } | undefined {
   const a = s.aero;
+  // Round 24, W6: the aero parts added (a front wing, a rear wing…) On, their areas together, on top of the Aero's; with
+  // the Aero Off, the parts alone (its air and its drag height still theirs).
+  const on = (s.aeroParts ?? []).filter((x) => x.on);
+  const parts = on.length ? on.reduce((t, x) => ({ CdA: t.CdA + x.CdA.value, ClAf: t.ClAf - x.downF.value, ClAr: t.ClAr - x.downR.value }), { CdA: 0, ClAf: 0, ClAr: 0 }) : null;
+  if (a && !a.on && parts) {
+    return { model: { name: 'parts', CdA: 0, ClAf: 0, ClAr: 0, parts, rideHeightRef: 'absolute', dragHeight: a.dragHeight.value }, rho: airDensity(a.altitude.value, a.temperature.value), ...(a.wind && (a.wind[0] || a.wind[1]) ? { wind: a.wind } : {}) };
+  }
   if (!a?.on) return undefined;
   // The side force, roll sensitivity and balance shift (generic values) also apply to an imported model that has none.
   const extra = {
@@ -311,7 +335,8 @@ export function aeroOf(s: Pick<AppState, 'aero'>): { model: AeroModel; rho: numb
     ...(a.rollSensF.value || a.rollSensR.value ? { rollSens: { front: a.rollSensF.value, rear: a.rollSensR.value } } : {}),
     ...(a.yawBalance.value ? { yawBalance: a.yawBalance.value } : {}),
   };
-  const model: AeroModel = a.file ? { ...extra, ...a.file } : { name: 'generic', CdA: a.CdA.value, ClAf: -a.downF.value, ClAr: -a.downR.value, rideHeightRef: 'absolute', dragHeight: a.dragHeight.value, ...extra };
+  const own: AeroModel = a.file ? { ...extra, ...a.file } : { name: 'generic', CdA: a.CdA.value, ClAf: -a.downF.value, ClAr: -a.downR.value, rideHeightRef: 'absolute', dragHeight: a.dragHeight.value, ...extra };
+  const model: AeroModel = parts ? { ...own, parts } : own;
   return { model, rho: airDensity(a.altitude.value, a.temperature.value), ...(a.wind && (a.wind[0] || a.wind[1]) ? { wind: a.wind } : {}) };
 }
 
@@ -707,7 +732,7 @@ export function buildVehicleProblem(s: AppState, over: { caseSource?: string; pl
     ...(o.combinedBrakeG && o.combinedBrakeG.value > 0 ? { limitBrakingG: o.combinedBrakeG.value } : {}),
     states: o.caseSource && (o.caseSource === 'all' || s.tests.some((x) => x.id === o.caseSource))
       ? statesForTests(s.tests, o.caseSource, { wheelbase: v.wheelbase.value, halfTrack: Math.abs(toGeometry(all[rootOf('FL', s.links)].geom).wheel.center.x) }, over.plans) : undefined,
-    goals, ...(designGoals.length ? { designGoals } : {}), variables, holds, ...(keptRanges.length ? { ranges: keptRanges } : {}), aero: aeroOf(s), ...(powertrainOf(s) ? { powertrain: powertrainOf(s) } : {}),
+    goals, ...(designGoals.length ? { designGoals } : {}), variables, holds, ...(keptRanges.length ? { ranges: keptRanges } : {}), aero: aeroOf(s), ...(powertrainOf(s) ? { powertrain: powertrainOf(s) } : {}), ...(motorsOf(s) ? { motors: motorsOf(s) } : {}),
     ...(s.rideHeight?.on ? { rideHeight: { front: s.rideHeight.front.value, rear: s.rideHeight.rear.value, ...cornerRideOffsets(s.rideHeight) } } : {}), frameOffset: s.rideHeight?.offset?.value ?? 0, grip: gripModelOf(s.grip), tireGrip: tireGripFor(s, 'front'), ...(s.tireFileRear ? { tireGripRear: tireGripFor(s, 'rear') } : {}), ...(tireGripCornersOf(s) ? { tireGripCorners: tireGripCornersOf(s) } : {}), keepClose: Math.max(0, o.keepClose.value), starts: o.starts ?? 1,
   };
   // Ground clearance moves both axles' ride heights from where they are (set, or the design position).

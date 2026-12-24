@@ -66,10 +66,12 @@ export function powerUse(plans: SegmentPlan[], segments: SegmentSpec[], car: Pla
         u.motorTorque = Math.max(u.motorTorque ?? 0, used);
         u.motorPower = Math.max(u.motorPower ?? 0, (used * d.rpm * 2 * Math.PI) / 60 / 1000);
       }
-      // Flat out: the push is at what the tires or the powertrain allow (the planner takes the lower).
-      const limit = d ? Math.min(tires, d.force) : tires;
+      // Flat out: the push is at what the tires or the powertrain allow (the planner takes the lower). (W6: several
+      // motors, no `pt`: their push together, the plan's.)
+      const pf = d ? d.force : car.drive ? car.drive(v) : null;
+      const limit = pf !== null ? Math.min(tires, pf) : tires;
       if (F >= 0.98 * limit) {
-        if (d && d.force < tires) u.powerLimited += dt; else u.gripLimited += dt;
+        if (pf !== null && pf < tires) u.powerLimited += dt; else u.gripLimited += dt;
         u.powerNeeded = Math.max(u.powerNeeded, (tires * v) / eff / 1000);
       }
     }

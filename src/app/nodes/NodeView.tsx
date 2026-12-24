@@ -21,7 +21,7 @@ import {
   nodeGraph, placed, layoutKey, designGroups, designTypeName, nodeWidth, nodeHeight, wireFor, ADDABLE, ONE_ONLY,
   type GraphNode, type GraphEdge, type NodeRow, type NodeLevel, type SocketKind, type NodeTone, type NodeModeSwitch, type WireOp,
 } from './graph';
-import { activate, applyEdit, applyChoice, applyWire, applyMode, addDiff, removeDiffNode } from './edits';
+import { activate, applyEdit, applyChoice, applyWire, applyMode, addDiff, addMotor, addAero, removeDiffNode } from './edits';
 import { useNodeView, setNodeLevel } from './nodeViewStore';
 import { COLORS } from '../viewport/Scene';
 import { Local } from '../panels/UnitText';
@@ -460,10 +460,11 @@ function NodeCanvas({ level, setNodeLevel }: { level: NodeLevel; setNodeLevel: (
   const [addAt, setAddAt] = useState<{ x: number; y: number } | null>(null);
   const pointer = useRef<{ x: number; y: number } | null>(null);
   const openAdd = useCallback((x: number, y: number) => setAddAt({ x, y }), []);
-  const addNode = useCallback((kind: 'diff') => {
-    if (!addAt || kind !== 'diff') return;
+  const addNode = useCallback((kind: (typeof ADDABLE)[number]['kind']) => {
+    if (!addAt) return;
     const p = rf.screenToFlowPosition(addAt);
-    addDiff([p.x, p.y]);
+    // (W6: a motor of its own too; W6: an aero part.)
+    if (kind === 'motor') addMotor([p.x, p.y]); else if (kind === 'aero') addAero([p.x, p.y]); else addDiff([p.x, p.y]);
     setAddAt(null);
   }, [addAt, rf]);
 

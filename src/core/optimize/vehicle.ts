@@ -219,6 +219,13 @@ export interface VehicleProblem {
   /** Motor / engine through one gear (round 4, F5): limits the drive at each speed. Omit = none (only the tires limit it). */
   powertrain?: Powertrain;
   /**
+   * Round 24, W6: the motors added beyond the first (hub motors, an electric front and a gas rear…): each drives these
+   * corners through its own gear (no powertrain: only the tires limit it), with its own center differential when it
+   * drives both ends through differentials (absent or open: by the drive split). `powertrain` and `centerDiff` are then
+   * the first motor's, driving the driven corners no other motor drives. Absent: one motor drives every driven corner.
+   */
+  motors?: { powertrain?: Powertrain; corners: CornerId[]; centerDiff?: DiffType }[];
+  /**
    * Static ride height (round 4, F21; round 9, K1: of the frame bottom), mm: the frame bottom's height above the
    * ground at the front / rear axle at rest (frame.ts: the axle's lowest frame mount less `frameOffset`). The
    * spring preload is fitted so the car rests there (the suspension at some travel). Omit = at the design position.

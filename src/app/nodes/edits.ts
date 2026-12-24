@@ -4,14 +4,14 @@
  * is made the active one first (as clicking that corner would).
  */
 import {
-  useApp, rootOf, PT_KEYS, PT_META, ELECTRIC_DEFAULTS, defaultPowertrain,
+  useApp, rootOf, PT_KEYS, PT_META, ELECTRIC_DEFAULTS, defaultPowertrain, AERO_META, parseField,
   type DiffType, type SharedDesign, type SpringLayout, type SteerMechanism, type PowertrainSettings, type NodeMode,
 } from '../store';
 import { formatValue } from '../../core/units/units';
 import type { SuspensionKind } from '../../core/suspension/doubleWishbone';
 import type { CornerId } from '../../core/vehicle/vehicle';
 import type { EditTo, ChoiceTo, WireOp, ModeTo } from './graph';
-import { drivelineOf, cutDrive, wireDrive, newDiffId, removeDiff, type DiffSpec } from '../driveline';
+import { drivelineOf, cutDrive, wireDrive, newDiffId, removeDiff, newMotorId, removeMotor, MAIN_MOTOR, type DiffSpec } from '../driveline';
 
 /** Make a corner the active one when it isn't (or another corner sharing its design isn't). */
 export function activate(corner: CornerId) {
@@ -19,21 +19,25 @@ export function activate(corner: CornerId) {
   if (rootOf(s.activeCorner, s.links) !== rootOf(corner, s.links)) s.setActiveCorner(corner);
 }
 
-/** Switching to electric from the (gas) defaults takes typical electric values (the Powertrain panel's switch). */
-export function switchPowertrainKind(kind: PowertrainSettings['kind']) {
+/**
+ * Switching to electric from the (gas) defaults takes typical electric values (the Powertrain panel's switch). W6: of
+ * a motor added (`motor`), or the first one.
+ */
+export function switchPowertrainKind(kind: PowertrainSettings['kind'], motor: string = MAIN_MOTOR) {
   const s = useApp.getState();
-  const pt = s.powertrain;
+  const pt = motor === MAIN_MOTOR ? s.powertrain : drivelineOf(s).motors?.find((m) => m.id === motor)?.pt;
+  if (!pt) return;
   if (kind === 'electric' && pt.kind !== 'electric') {
     const d = defaultPowertrain();
     const untouched = PT_KEYS.every((k) => pt[k].value === d[k].value);
     if (untouched) {
       const patch: Partial<PowertrainSettings> = { kind };
       for (const [k, v] of Object.entries(ELECTRIC_DEFAULTS) as [keyof typeof ELECTRIC_DEFAULTS, number][]) patch[k] = { text: formatValue(v, PT_META[k].quantity), value: v };
-      s.setPowertrain(patch);
+      s.setMotor(motor, patch);
       return;
     }
   }
-  s.setPowertrain({ kind });
+  s.setMotor(motor, { kind });
 }
 
 /** A typed value's edit, on the node's corner design (`corner`). */
@@ -48,10 +52,11 @@ export function applyEdit(to: EditTo, text: string, corner?: CornerId) {
     case 'scalar': return s.setScalar(to.key, text);
     case 'shared': return s.setSharedField(to.axle, to.key, text);
     case 'aero': return s.setAeroField(to.key, text);
-    case 'powertrain': return s.setPowertrainField(to.key, text);
+    case 'powertrain': return to.motor ? s.setMotorField(to.motor, to.key, text) : s.setPowertrainField(to.key, text);
     case 'tow': return s.setTowField(to.key, text);
     case 'brake': return s.setBrakeField(to.key, text);
     case 'point': return s.setPoint(to.key, to.axis, text);
+    case 'aeroPart': return s.setAeroParts((s.aeroParts ?? []).map((x) => (x.id === to.id ? { ...x, [to.key]: parseField(text, AERO_META[to.key].quantity, x[to.key]) } : x)));
     case 'factor': {
       const v = Number(text.replace(/[×x]\s*$/, ''));
       if (Number.isFinite(v) && v > 0) s.set('strength', { ...s.strength, factor: v });
@@ -68,7 +73,7 @@ export function applyChoice(to: ChoiceTo, value: string | boolean, corner?: Corn
     case 'towOn': return s.setTow({ on: !!value });
     case 'brakesOn': return s.setBrakes({ on: !!value });
     case 'steerMech': return s.setSteerMechanism(value as SteerMechanism);
-    case 'ptKind': return switchPowertrainKind(value as PowertrainSettings['kind']);
+    case 'ptKind': return switchPowertrainKind(value as PowertrainSettings['kind'], to.motor);
     case 'diff': return s.setCornerSetting(to.corner, 'diff', value as DiffType);
     case 'arb': return s.setShared(to.axle, { antiRollBar: value as SharedDesign['antiRollBar'] });
     case 'heave': return s.setShared(to.axle, { heaveSpring: value as SharedDesign['heaveSpring'] });
@@ -110,6 +115,8 @@ export function applyWire(op: WireOp) {
 /** Round 24, W3: a node's mode switched (On / Off / Bypass). */
 export function applyMode(to: ModeTo, mode: NodeMode) {
   const s = useApp.getState();
+  // (W6: an aero part On or Off.)
+  if (typeof to === 'object' && 'aeroPart' in to) return s.setAeroParts((s.aeroParts ?? []).map((x) => (x.id === to.aeroPart ? { ...x, on: mode === 'on' } : x)));
   if (typeof to === 'object') return editDiff(to.diff, (d) => { const { mode: _, ...rest } = d; return mode === 'on' ? rest : { ...rest, mode }; });
   switch (to) {
     case 'aero': return s.setAero({ on: mode === 'on' });
@@ -132,8 +139,38 @@ export function addDiff(at?: [number, number]): string {
   return id;
 }
 
-/** W4: a differential taken out (its wires with it: what it drove isn't driven). */
+/**
+ * W6: a motor added on the car (unwired, where it's put), with the first one's engine to start from: a second motor is
+ * often the same kind (a hub motor at each wheel).
+ */
+export function addMotor(at?: [number, number]): string {
+  const s = useApp.getState();
+  const dl = drivelineOf(s);
+  const id = newMotorId(dl);
+  s.setDriveline({ ...dl, motors: [...(dl.motors ?? []), { id, to: [], pt: { ...s.powertrain } }] });
+  if (at) useApp.setState({ nodeLayout: { ...(useApp.getState().nodeLayout ?? {}), [`car/${id}`]: [Math.round(at[0]), Math.round(at[1])] } });
+  return id;
+}
+
+/**
+ * W6: an aero part added on the car (a front wing, a rear wing…), On, with no drag or downforce yet (where it's put).
+ */
+export function addAero(at?: [number, number]): string {
+  const s = useApp.getState();
+  const parts = s.aeroParts ?? [];
+  let n = 2;
+  while (parts.some((x) => x.id === `aero-${n}`)) n++;
+  const id = `aero-${n}`;
+  const zero = { text: '0', value: 0 };
+  s.setAeroParts([...parts, { id, on: true, CdA: zero, downF: zero, downR: zero }]);
+  if (at) useApp.setState({ nodeLayout: { ...(useApp.getState().nodeLayout ?? {}), [`car/${id}`]: [Math.round(at[0]), Math.round(at[1])] } });
+  return id;
+}
+
+/** W4: a differential taken out (its wires with it: what it drove isn't driven). W6: or a motor added; W6: an aero part. */
 export function removeDiffNode(id: string) {
   const s = useApp.getState();
-  s.setDriveline(removeDiff(drivelineOf(s), id));
+  if (s.aeroParts?.some((x) => x.id === id)) return s.setAeroParts(s.aeroParts.filter((x) => x.id !== id));
+  const dl = drivelineOf(s);
+  s.setDriveline(dl.motors?.some((m) => m.id === id) ? removeMotor(dl, id) : removeDiff(dl, id));
 }

@@ -20,7 +20,7 @@ import { brakeStep, padFactors, type AxleTemps } from '../vehicle/brakeThermal';
 import { gripAtTemperature, type TireTemps } from '../tire/thermal';
 import { surfaceMap, centerOn } from './surface';
 
-import { pedalTravel } from '../vehicle/brakes';
+import { pedalTravel, biasAt } from '../vehicle/brakes';
 import { shimmyKicks } from '../optimize/shimmyOf';
 import { aeroForces } from '../vehicle/aero';
 import { wheelDrive, rpmTopSpeed } from '../vehicle/powertrain';
@@ -422,7 +422,8 @@ export function planCarOf(p: VehicleProblem, asm: AssembledVehicle, target = 0.9
   return {
     muFront: muF, muRear: muR, muLongFront: fr.x, muLongRear: rr.x, ...(lateralAt.length > 1 ? { lateralAt } : {}),
     frontShare: fr.load / (fr.load + rr.load), cgHeight: p.cg.height, wheelbase: p.wheelbase, track: 2 * dimsOf(p, asm).halfTrack,
-    brakeBias: p.brakeBias, driveSplit: p.driveSplit,
+    // (Round 24, W9: a bias that moves with the force: the plan's at a stop near the grip.)
+    brakeBias: biasAt(p.brakeBias, p.brakeBiasCurve, 0.9 * Math.max(fr.x, rr.x) * p.mass * G), driveSplit: p.driveSplit,
     ...(p.centerDiff && p.centerDiff !== 'open' ? { driveBand: driveBand(p.centerDiff, p.driveSplit) } : {}),
     brakesFront: set.FL.brake !== 'none' || set.FR.brake !== 'none', brakesRear: set.RL.brake !== 'none' || set.RR.brake !== 'none',
     drivenFront: set.FL.drive !== 'none' || set.FR.drive !== 'none', drivenRear: set.RL.drive !== 'none' || set.RR.drive !== 'none',
@@ -1489,12 +1490,13 @@ function runOnce(
 export function withBrakeTemps(p: VehicleProblem, frames: PlaybackFrame[]): PlaybackFrame[] {
   const th = p.brakeLimit ? p.brakeThermal : undefined;
   if (!th || !frames.length || frames.every((f) => f.brakeTemp)) return frames;
-  const bias = Math.min(1, Math.max(0, p.brakeBias ?? 0.6));
   let temp: AxleTemps = { front: th.start, rear: th.start };
   return frames.map((f, i) => {
     const out = { ...f, brakeTemp: temp };
     const dt = i + 1 < frames.length ? Math.max(0, frames[i + 1]!.t - f.t) : 0;
     const F = Math.max(0, p.mass * G * (-f.ax - Math.sin(f.grade)));
+    // (Round 24, W9: at this braking's force.)
+    const bias = Math.min(1, Math.max(0, biasAt(p.brakeBias ?? 0.6, p.brakeBiasCurve, F)));
     temp = brakeStep(th, temp, { front: F * bias, rear: F * (1 - bias) }, f.speed, dt);
     return out;
   });

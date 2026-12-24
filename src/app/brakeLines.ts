@@ -46,7 +46,32 @@ export interface ValveSpec {
   outputs: 1 | 2 | 4;
   /** Each output's share (%; absent: the first valve's from the Brake bias with two outputs, else equal / 50 % with one). */
   shares?: number[];
+  /**
+   * W9: *Knee and slope* (absent: *Fixed %*): each output passes the full pressure up to its knee (bar), then its slope
+   * (%) of each bar above it.
+   */
+  kind?: 'knee';
+  knees?: number[];
+  slopes?: number[];
 }
+/** W9: a valve's kinds. */
+export const VALVE_KINDS: [string, string][] = [['fixed', 'Fixed %'], ['knee', 'Knee and slope']];
+/** W9: an output's knee (bar) and slope (%) as set, else the first's 30 bar and 100 % (none taken off), the others' 20 bar and 50 %. */
+export const kneeOf = (v: ValveSpec, k: number) => v.knees?.[k] ?? (k === 0 ? 30 : 20);
+export const slopeOf = (v: ValveSpec, k: number) => v.slopes?.[k] ?? (k === 0 ? 100 : 50);
+/** W9: the pressure an output passes for a pressure in (bar). */
+export function kneeOut(v: ValveSpec, k: number, p: number): number {
+  const knee = Math.max(0, kneeOf(v, k)), s = Math.max(0, Math.min(100, slopeOf(v, k))) / 100;
+  return p <= knee ? p : knee + s * (p - knee);
+}
+
+/**
+ * W9: an ABS module: the corners wired to it have anti-lock brakes (the first's: each corner's ABS tick, `settings.abs`;
+ * one added: `corners`). Off: none of its corners have it (their wires stay, faint).
+ */
+export interface AbsSpec { id: string; off?: boolean; corners?: CornerId[] }
+export const MAIN_ABS = 'abs';
+export const isAbsId = (id: string) => id === MAIN_ABS || /^abs-\d{1,4}$/.test(id);
 export interface BrakeLines {
   /** The corners wired straight from the first master cylinder. */
   direct?: CornerId[];
@@ -58,6 +83,8 @@ export interface BrakeLines {
   mcs?: McSpec[];
   /** W8: the valves added, and the first's own settings when changed. */
   valves?: ValveSpec[];
+  /** W9: the ABS modules added (the first's corners are the corners' ABS ticks; its mode the node modes'). */
+  abs?: AbsSpec[];
 }
 /** Where a corner's pedal brake comes from: a master cylinder's id, or `valve id:output`. */
 export type BrakeSource = string;
@@ -66,10 +93,12 @@ export interface BrakeModes {
   brakes?: 'off';
   valve?: 'off' | 'bypass';
   handbrake?: 'off';
+  /** W9: the first ABS module Off. */
+  abs?: 'off';
   brakesWired?: Partial<Record<CornerId, BrakeMount>>;
 }
 interface BrakeState {
-  settings: Record<CornerId, { brake: BrakeMount }>;
+  settings: Record<CornerId, { brake: BrakeMount; abs?: boolean }>;
   nodeModes?: BrakeModes;
   brakeLines?: BrakeLines;
   /** The first valve's share to its first output, with two outputs (%). */
@@ -242,8 +271,17 @@ export function dualOf(d: BrakeState): boolean {
  * the braking those outputs make, the one that would get more trimmed (none raised). With one output: its share of the
  * pressure.
  */
-export function valveGains(d: BrakeState, natural: { front: number; rear: number }): { front: number; rear: number } {
+export function valveGains(d: BrakeState, natural: { front: number; rear: number }, pressure?: { front: number; rear: number }): { front: number; rear: number } {
   const g = { front: 1, rear: 1 };
+  // (W9: a Knee-and-slope valve: each output its own, at the pressure its axle's master cylinder makes, bar.)
+  for (const axle of ['front', 'rear'] as const) {
+    const src = axleSource(d, axle === 'front');
+    const p = src ? parseSource(src) : null;
+    if (!p || !('valve' in p) || valveModeOf(d, p.valve) !== 'on') continue;
+    const v = valveOf(d, p.valve);
+    const bar = pressure?.[axle] ?? 0;
+    if (v?.kind === 'knee' && bar > 0) g[axle] = Math.max(0, Math.min(1, kneeOut(v, p.out, bar) / bar));
+  }
   const on: { axle: 'front' | 'rear'; valve: ValveSpec; out: number }[] = [];
   for (const axle of ['front', 'rear'] as const) {
     const src = axleSource(d, axle === 'front');
@@ -251,7 +289,7 @@ export function valveGains(d: BrakeState, natural: { front: number; rear: number
     const p = parseSource(src);
     if (!('valve' in p) || valveModeOf(d, p.valve) !== 'on') continue;
     const v = valveOf(d, p.valve);
-    if (v) on.push({ axle, valve: v, out: p.out });
+    if (v && v.kind !== 'knee') on.push({ axle, valve: v, out: p.out });
   }
   for (const v of new Set(on.map((x) => x.valve.id))) {
     const here = on.filter((x) => x.valve.id === v);
@@ -285,7 +323,8 @@ export function valveBias(d: BrakeState): number | null {
   const pf = parseSource(f), pr = parseSource(r);
   if (!('valve' in pf) || !('valve' in pr) || pf.valve !== pr.valve || valveModeOf(d, pf.valve) !== 'on') return null;
   const v = valveOf(d, pf.valve)!;
-  if (v.outputs === 1 || pf.out === pr.out) return null;
+  // (W9: a knee moves the bias with the pressure: from the hydraulics, through its curve.)
+  if (v.kind === 'knee' || v.outputs === 1 || pf.out === pr.out) return null;
   const s = valveShares(d, v);
   const a = Math.max(0, s[pf.out] ?? 0), b = Math.max(0, s[pr.out] ?? 0);
   return a + b > 0 ? a / (a + b) : null;
@@ -335,6 +374,40 @@ export function wireLever(d: BrakeState, id: CornerId, mc: string, on: boolean):
 /** The first handbrake wired to a corner, or taken off it (W5). */
 export const wireHandbrake = (d: BrakeState, id: CornerId, on: boolean) => wireLever(d, id, MAIN_HANDBRAKE, on);
 
+/** W9: whether any braked axle is on a Knee-and-slope valve that's On (its bias moves with the pressure). */
+export function kneeOnAxle(d: BrakeState): boolean {
+  return [true, false].some((front) => {
+    const src = axleSource(d, front);
+    const p = src ? parseSource(src) : null;
+    return !!p && 'valve' in p && valveModeOf(d, p.valve) === 'on' && valveOf(d, p.valve)?.kind === 'knee';
+  });
+}
+
+// ── W9: the ABS modules ──────────────────────────────────────────────────────────────────────────────────────
+
+/** Every ABS module: the first (its mode the node modes'), then those added. */
+export function absModulesOf(d: Pick<BrakeState, 'brakeLines' | 'nodeModes'>): AbsSpec[] {
+  return [{ id: MAIN_ABS, ...(d.nodeModes?.abs === 'off' ? { off: true } : {}) }, ...(d.brakeLines?.abs ?? []).filter((a) => a.id !== MAIN_ABS)];
+}
+/** The corners wired to an ABS module (On or Off). */
+export function absWiredTo(d: BrakeState, id: string): CornerId[] {
+  if (id === MAIN_ABS) return CORNER_IDS.filter((c) => d.settings[c].abs !== false);
+  return d.brakeLines?.abs?.find((a) => a.id === id)?.corners ?? [];
+}
+/** The corners with ABS: wired to an ABS module that's On. */
+export function absCorners(d: BrakeState): CornerId[] {
+  const set = new Set<CornerId>();
+  for (const m of absModulesOf(d)) if (!m.off) for (const c of absWiredTo(d, m.id)) set.add(c);
+  return CORNER_IDS.filter((c) => set.has(c));
+}
+/** A corner has ABS (what the simulation is told). */
+export const absFor = (d: BrakeState, id: CornerId) => absCorners(d).includes(id);
+/** An ABS module added: its spec kept (replacing the one with its id). */
+export function putAbs(lines: BrakeLines, a: AbsSpec): AbsSpec[] {
+  const own = lines.abs ?? [];
+  return own.some((x) => x.id === a.id) ? own.map((x) => (x.id === a.id ? a : x)) : [...own, a];
+}
+
 /** A master cylinder's spec kept (replacing the one with its id). */
 export function putMc(lines: BrakeLines, m: McSpec): McSpec[] {
   const own = lines.mcs ?? [];
@@ -346,8 +419,8 @@ export function putValve(lines: BrakeLines, v: ValveSpec): ValveSpec[] {
   return own.some((x) => x.id === v.id) ? own.map((x) => (x.id === v.id ? v : x)) : [...own, v];
 }
 /** The next free id for a part added (`mc-2`, `valve-2`…). */
-export function newBrakeId(lines: BrakeLines | undefined, kind: 'mc' | 'valve'): string {
-  const taken = new Set([...(lines?.mcs ?? []).map((m) => m.id), ...(lines?.valves ?? []).map((v) => v.id)]);
+export function newBrakeId(lines: BrakeLines | undefined, kind: 'mc' | 'valve' | 'abs'): string {
+  const taken = new Set([...(lines?.mcs ?? []).map((m) => m.id), ...(lines?.valves ?? []).map((v) => v.id), ...(lines?.abs ?? []).map((a) => a.id)]);
   let n = 2;
   while (taken.has(`${kind}-${n}`)) n++;
   return `${kind}-${n}`;

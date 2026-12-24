@@ -5,11 +5,11 @@
 import { blendCurves, parseDamperCurve } from '../core/vehicle/vehicle';
 import type { RolloverStats } from '../core/vehicle/rollover';
 import type { DropResult, DropCheck } from '../core/tests/drop';
-import { brakeCapacity, type BrakeSystem, type BrakeCapacity, type BrakeAxle, type BrakeDetail, type WheelRoom } from '../core/vehicle/brakes';
+import { brakeCapacity, type BrakeSystem, type BrakeCapacity, type BrakeAxle, type BrakeDetail, type WheelRoom, type BiasCurve } from '../core/vehicle/brakes';
 import type { BrakeThermal } from '../core/vehicle/brakeThermal';
 import type { TrailerSpec } from '../core/vehicle/towing';
 import { centerDiffOf, drivelineOf, driveUnits } from './driveline';
-import { dualOf, valveGains, valveBias, handbrakeFor } from './brakeLines';
+import { dualOf, valveGains, valveBias, handbrakeFor, kneeOnAxle, absFor } from './brakeLines';
 import {
   GOAL_META, reportCorner, variableValue, getPoint,
   type CornerProblem, type CornerReport, type HardpointId, type ProgressInfo, type Variable, type Hold,
@@ -254,9 +254,10 @@ export function brakesOf(s: Pick<AppState, 'brakes'> & Partial<Pick<AppState, 's
   const g = (id: CornerId) => all[rootOf(id, s.links)].geom.scalars;
   const r = (id: CornerId) => g(id).tireDiameter.value / 2;
   // (W8: each circuit's pressure share through its proportioning valve, from the braking each axle makes at full pressure.)
+  // (W9: a Knee-and-slope valve's, at the pressure its master cylinder makes at the most pedal force.)
   if (wired) {
-    const natural = brakeCapacity(system, { front: r('FL'), rear: r('RL') }).axleForce;
-    const gain = valveGains(wired, natural);
+    const nat = brakeCapacity(system, { front: r('FL'), rear: r('RL') });
+    const gain = valveGains(wired, nat.axleForce, { front: nat.pressure.front / 100, rear: nat.pressure.rear / 100 });
     if (gain.front !== 1 || gain.rear !== 1) system.gain = gain;
   }
   const room = (id: CornerId): WheelRoom => ({ rimDiameter: g(id).rimDiameter.value, clearance: v('brakeRoom'), padHeight: v('padHeight') });
@@ -286,6 +287,28 @@ export function brakeBiasOf(s: Parameters<typeof brakesOf>[0] & Pick<AppState, '
   if (exact !== null) return exact;
   const nat = (brakes ?? brakesOf({ ...s, brakes: { ...s.brakes, on: true } }))?.capacity.bias ?? NaN;
   return Number.isFinite(nat) ? nat : s.vehicle.brakeBias.value / 100;
+}
+
+/**
+ * Round 24, W9: the brake bias as the braking force rises, when an axle is on a Knee-and-slope valve (else undefined:
+ * the one bias throughout). From the hydraulics (modelled or not) at 25 pedal forces up to the most: each circuit's
+ * pressure, each valve's output for it, the axles' forces.
+ */
+export function brakeBiasCurveOf(s: Parameters<typeof brakeBiasOf>[0]): BiasCurve | undefined {
+  if (!kneeOnAxle(s)) return undefined;
+  const m = brakesOf({ ...s, brakes: { ...s.brakes, on: true } });
+  if (!m) return undefined;
+  const base = brakeCapacity({ ...m.system, gain: undefined }, m.tireRadius);
+  const force: number[] = [], bias: number[] = [];
+  for (let k = 1; k <= 25; k++) {
+    const x = k / 25;
+    const g = valveGains(s, base.axleForce, { front: (x * base.pressure.front) / 100, rear: (x * base.pressure.rear) / 100 });
+    const f = x * base.axleForce.front * g.front, r = x * base.axleForce.rear * g.rear;
+    if (!(f + r > 0)) continue;
+    force.push(f + r);
+    bias.push(f / (f + r));
+  }
+  return force.length > 1 ? { force, bias } : undefined;
 }
 
 /** The trailer from the towing inputs, or undefined when not towing. */
@@ -732,7 +755,8 @@ export function buildVehicleProblem(s: AppState, over: { caseSource?: string; pl
     ...(bounds.length ? { bounds } : {}),
     roots: Object.fromEntries(CORNER_IDS.map((id) => [id, rootOf(id, s.links)])) as Record<CornerId, CornerId>,
     settings: Object.fromEntries(CORNER_IDS.map((id) => [id, {
-      brake: s.settings[id].brake, drive: s.settings[id].powered ? s.settings[id].drive : 'none', abs: s.settings[id].abs,
+      // (Round 24, W9: ABS from the ABS modules wired to it that are On.)
+      brake: s.settings[id].brake, drive: s.settings[id].powered ? s.settings[id].drive : 'none', abs: absFor(s, id),
     }])) as VehicleProblem['settings'],
     diff: { front: s.settings.FL.diff, rear: s.settings.RL.diff },
     // Round 24, W4: the center differential as wired (absent when open or not there: the runs' keys unchanged).
@@ -748,6 +772,8 @@ export function buildVehicleProblem(s: AppState, over: { caseSource?: string; pl
     // Round 23, step 3: the parts' own strengths (absent while every part is on the estimate at 1.5×: the runs' keys unchanged).
     ...(s.strength && strengthToJson(s.strength) ? { strength: s.strength } : {}),
     brakeBias: brakeBiasOf(s, brakes), driveSplit: v.driveSplit.value / 100, autoPreload: s.autoPreload,
+    // (W9: the bias as the braking force rises, with a Knee-and-slope valve: absent otherwise, the runs' keys unchanged.)
+    ...((() => { const c = brakeBiasCurveOf(s); return c ? { brakeBiasCurve: c } : {}; })()),
     ...(brk ? { brakeLimit: brk.limit } : {}),
     // (Round 24, W5: the handbrake as wired.)
     ...(handbrakeFor(s) ? { handbrake: handbrakeFor(s) } : {}),

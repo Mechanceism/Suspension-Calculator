@@ -69,6 +69,38 @@ export interface BrakeSystem {
   gain?: { front: number; rear: number };
 }
 
+/**
+ * Round 24, W9: the front share of the braking as the total braking force rises, when a proportioning valve's knee
+ * makes it change with the pressure (force ascending, N; bias 0–1 at each).
+ */
+export interface BiasCurve { force: number[]; bias: number[] }
+/** W9: the front share of the braking at a total braking force F (N): the curve's (held at its ends), else `fixed`. */
+export function biasAt(fixed: number, curve: BiasCurve | undefined, F: number): number {
+  const c = curve;
+  if (!c || c.force.length < 2 || c.force.length !== c.bias.length) return fixed;
+  const n = c.force.length;
+  if (!(F > c.force[0]!)) return c.bias[0]!;
+  if (F >= c.force[n - 1]!) return c.bias[n - 1]!;
+  let k = 1;
+  while (k < n - 1 && c.force[k]! < F) k++;
+  const f0 = c.force[k - 1]!, f1 = c.force[k]!;
+  const t = f1 > f0 ? (F - f0) / (f1 - f0) : 0;
+  return c.bias[k - 1]! + t * (c.bias[k]! - c.bias[k - 1]!);
+}
+/**
+ * W9: the most braking two axles can give together when the bias changes with the force: the largest F with
+ * F·b(F) ≤ front and F·(1 − b(F)) ≤ rear (bisection; a fixed bias: min(front / b, rear / (1 − b))).
+ */
+export function mostBraking(front: number, rear: number, fixed: number, curve: BiasCurve | undefined): number {
+  const clampB = (b: number) => Math.min(0.999, Math.max(0.001, b));
+  if (!curve) { const b = clampB(fixed); return Math.min(front / b, rear / (1 - b)); }
+  const ok = (F: number) => { const b = clampB(biasAt(fixed, curve, F)); return F * b <= front + 1e-9 && F * (1 - b) <= rear + 1e-9; };
+  let lo = 0, hi = Math.max(0, front) + Math.max(0, rear);
+  if (ok(hi)) return hi;
+  for (let i = 0; i < 40; i++) { const mid = (lo + hi) / 2; if (ok(mid)) lo = mid; else hi = mid; }
+  return lo;
+}
+
 /** W8: a circuit's pressure share after its valve. */
 const gainOf = (b: BrakeSystem, axle: 'front' | 'rear') => Math.max(0, Math.min(1, b.gain?.[axle] ?? 1));
 

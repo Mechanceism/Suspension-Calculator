@@ -31,7 +31,7 @@ import { useStrengthMenu } from '../strengthTable';
 /** Each socket kind's colour (what the wire carries). */
 export const SOCKET_COLORS: Record<SocketKind, string> = {
   pivot: '#9aa3b2', ball: '#e9c46a', mount: '#ff7eb6', hub: '#8ecae6', body: '#e76f51', steer: '#f5d547', drive: '#06d6a0',
-  brake: '#ef476f', hand: '#f4a261', steerBrake: '#ff9f9f', bar: '#c77dff', grip: '#ffb347', contact: '#90be6d', link: '#c77dff', air: '#adb5bd', hitch: '#bc8a5f',
+  brake: '#ef476f', hand: '#f4a261', steerBrake: '#ff9f9f', abs: '#4cc9f0', bar: '#c77dff', grip: '#ffb347', contact: '#90be6d', link: '#c77dff', air: '#adb5bd', hitch: '#bc8a5f',
 };
 const TONE_COLORS: Record<NodeTone, string> = {
   ...COLORS, rack: COLORS.steering,
@@ -477,7 +477,7 @@ function NodeCanvas({ level, setNodeLevel }: { level: NodeLevel; setNodeLevel: (
     if (kind === 'motor') addMotor([p.x, p.y]); else if (kind === 'aero') addAero([p.x, p.y]);
     else if (kind === 'steering') addSteerRack([p.x, p.y]); else if (kind === 'psteer') addAssist([p.x, p.y]);
     // (W8: a master cylinder, a proportioning valve.)
-    else if (kind === 'mc' || kind === 'valve') addBrakePart(kind, [p.x, p.y]); else addDiff([p.x, p.y]);
+    else if (kind === 'mc' || kind === 'valve' || kind === 'abs') addBrakePart(kind, [p.x, p.y]); else addDiff([p.x, p.y]);
     setAddAt(null);
   }, [addAt, rf]);
 

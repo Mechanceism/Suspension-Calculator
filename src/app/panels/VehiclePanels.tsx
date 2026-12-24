@@ -9,7 +9,7 @@ import { AeroPanel } from './AeroPanel';
 import { PowertrainPanel, PowertrainBadge } from './PowertrainPanel';
 import { RideHeightPanel } from './RideHeightPanel';
 import { brakesOf, buildVehicleProblem, runRolloverJob, runDropJob } from '../optimizer';
-import { hydraulicSplit } from '../brakeLines';
+import { hydraulicSplit, absFor } from '../brakeLines';
 import { useWorkerValue } from '../workerValue';
 import type { RolloverStats } from '../../core/vehicle/rollover';
 import type { DropResult } from '../../core/tests/drop';
@@ -53,6 +53,8 @@ export function CornerSetup({ compact = false }: { compact?: boolean }) {
   const active = useApp((s) => s.activeCorner);
   const links = useApp((s) => s.links);
   const settings = useApp((s) => s.settings);
+  // (Round 24, W9: whether the corner has ABS — wired to an ABS module that's On, the first or one added.)
+  const hasAbs = useApp((s) => absFor(s, s.activeCorner));
   const allCorners = useCompareView((s) => s.allCorners);
   const setLink = useApp((s) => s.setLink);
   const setCornerSetting = useApp((s) => s.setCornerSetting);
@@ -132,7 +134,7 @@ export function CornerSetup({ compact = false }: { compact?: boolean }) {
         </select>
         {settings[active].brake !== 'none' && (
           <label className="check-inline" title="Anti-lock brakes on this corner. Without ABS a tire braked past its grip locks and slides (less braking force, no cornering grip).">
-            <input type="checkbox" checked={settings[active].abs} onChange={(e) => setCornerSetting(active, 'abs', e.target.checked)} />
+            <input type="checkbox" checked={hasAbs} onChange={(e) => setCornerSetting(active, 'abs', e.target.checked)} />
             ABS
           </label>
         )}

@@ -34,6 +34,7 @@ import { lineAt, type PlannedLine } from './line';
 import { driftAim, type DriftPlan } from './driftSteady';
 import { steerLevers, tireSteerTorque, steerLimit, roadPerWheel, driverShare, steerGroups, steerLimitBy, driverFor } from './steerTorque';
 import { pneumaticTrailOf } from '../optimize/shimmyOf';
+import { biasAt, mostBraking } from '../vehicle/brakes';
 
 /** What the driver reads off a segment: its distance, speeds and plan, coasting and style. */
 export type DriverSegment = Pick<SegmentSpec, 'distance' | 'v0' | 'v1' | 'plan' | 'coast' | 'style' | 'styleValues'> & { drift?: DriftPlan };
@@ -355,7 +356,8 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
   const aBrake = (() => {
     const Wf = (car.staticLoad.FL + car.staticLoad.FR) / Math.max(CORNER_IDS.reduce((a, id) => a + car.staticLoad[id], 0), 1e-6);
     const hl = Math.max(0, p.cg.height) / Math.max(p.wheelbase, 1);
-    const b = Math.min(0.999, Math.max(0.001, p.brakeBias));
+    // (Round 24, W9: the bias at about this braking's force, when a valve's knee moves it.)
+    const b = Math.min(0.999, Math.max(0.001, biasAt(p.brakeBias, p.brakeBiasCurve, 0.8 * muEst * mass * G)));
     const fronts = FRONTS.some(brakes), rears = REARS.some(brakes);
     const lim = [fronts ? (b - muEst * hl > 1e-6 ? (muEst * Wf) / (b - muEst * hl) : Infinity) : Infinity,
       rears ? (muEst * (1 - Wf)) / (1 - b + muEst * hl) : Infinity];
@@ -523,7 +525,9 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
       const [lo, hi] = driveBand(cd, p.driveSplit);
       if (hi - lo > 1e-9) return Math.min(f + r, lo > 1e-6 ? f / lo : Infinity, hi < 1 - 1e-6 ? r / (1 - hi) : Infinity);
     }
-    const share = Math.min(0.999, Math.max(0.001, which === 'drive' ? p.driveSplit : p.brakeBias));
+    // (W9: braking with the bias moving with the force — the most where both axles' shares fit.)
+    if (which === 'brake') return mostBraking(f, r, p.brakeBias, p.brakeBiasCurve);
+    const share = Math.min(0.999, Math.max(0.001, p.driveSplit));
     return Math.min(f / share, r / (1 - share));
   };
   /**
@@ -558,7 +562,7 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
     const has = (id: CornerId) => (which === 'drive' ? drives(id) : brakes(id)) && !cut.includes(id);
     const f = FRONTS.filter(has), r = REARS.filter(has);
     if (!f.length && !r.length) return out;
-    let sf = Math.min(1, Math.max(0, which === 'drive' ? p.driveSplit : p.brakeBias));
+    let sf = Math.min(1, Math.max(0, which === 'drive' ? p.driveSplit : biasAt(p.brakeBias, p.brakeBiasCurve, F)));
     // (W4: through a center differential that isn't open, by each axle's grip left, within its band.)
     if (which === 'drive' && f.length && r.length) {
       const [lo, hi] = driveBand(cd, p.driveSplit);

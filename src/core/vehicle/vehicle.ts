@@ -12,7 +12,7 @@
  * automatically. Then the whole car must balance: vertical force, roll moment and pitch moment.
  * Lateral tire forces are shared in proportion to each tire's vertical load.
  */
-import { pedalForceNeeded } from './brakes';
+import { pedalForceNeeded, biasAt, type BiasCurve } from './brakes';
 import { hitchPoint, hitchForce, type TrailerSpec } from './towing';
 import { type Vec3, vec3, add, sub, cross } from '../math/vec3';
 import { illinois } from '../math/roots';
@@ -270,6 +270,8 @@ export interface VehicleInput {
   brakingG?: number;
   /** Fraction of the braking force on the front axle (0–1). */
   brakeBias?: number;
+  /** Round 24, W9: the bias as the braking force rises (a valve's knee); absent: `brakeBias`. */
+  brakeBiasCurve?: BiasCurve;
   /** Forward acceleration, g (≥ 0), driven by the powered corners. */
   accelG?: number;
   /** Fraction of the drive force on the front axle when both axles are powered (0–1). */
@@ -737,7 +739,8 @@ function brakeShares(input: VehicleInput, loads: Record<CornerId, number>): Reco
   const axleLoad = (ids: CornerId[]) => ids.filter(braked).reduce((s, id) => s + Math.max(0, loads[id]), 0);
   const front: CornerId[] = ['FL', 'FR'];
   const rear: CornerId[] = ['RL', 'RR'];
-  let bias = Math.min(1, Math.max(0, input.brakeBias ?? 0.6));
+  // (Round 24, W9: at this braking's force, when a valve's knee moves the bias with it.)
+  let bias = Math.min(1, Math.max(0, biasAt(input.brakeBias ?? 0.6, input.brakeBiasCurve, Math.abs(input.brakingG ?? 0) * input.totalMass * 9.81)));
   if (axleLoad(front) <= 0) bias = 0;
   if (axleLoad(rear) <= 0) bias = axleLoad(front) > 0 ? 1 : bias;
   for (const [ids, share] of [[front, bias], [rear, 1 - bias]] as const) {
@@ -898,7 +901,7 @@ export function forceSetup(input: VehicleInput): ForceSetup {
   // Brake hydraulics: the pedal force this braking needs (the bias splits it front / rear).
   let brakePedal: ForceSetup['brakePedal'];
   if (input.brakeLimit && brakeTotal > 0) {
-    const bias = Math.min(1, Math.max(0, input.brakeBias ?? 0.6));
+    const bias = Math.min(1, Math.max(0, biasAt(input.brakeBias ?? 0.6, input.brakeBiasCurve, brakeTotal)));
     const L = input.brakeLimit;
     const needed = pedalForceNeeded({ front: brakeTotal * bias, rear: brakeTotal * (1 - bias) }, L, L.maxPedal);
     brakePedal = { needed, max: L.maxPedal };

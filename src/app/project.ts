@@ -73,11 +73,11 @@ import { LOWER_LIMIT_GOALS, GOAL_KINDS, type GoalKind } from '../core/optimize/c
 import { VEHICLE_GOAL_KINDS } from '../core/optimize/vehicle';
 import { LIST_KINDS, newRow, listKindOfCorner, isScoped, type GoalRow, type ListKind } from './goalList';
 import { checkDriveline, matchesSettings, type Driveline, type MotorSpec } from './driveline';
-import { mcsOf, valvesOf, isMcId, isValveId, dualOf, MC_TYPES, MAIN_MC, MAIN_HANDBRAKE, type BrakeLines, type McSpec, type ValveSpec } from './brakeLines';
+import { mcsOf, valvesOf, isMcId, isValveId, isAbsId, dualOf, MC_TYPES, MAIN_MC, MAIN_HANDBRAKE, type BrakeLines, type McSpec, type ValveSpec, type AbsSpec } from './brakeLines';
 import { tidySteerNodes, MAIN_RACK, type SteerNodes, type SteerRackSpec, type AssistSpec } from './steerNodes';
 
 export const FILE_FORMAT = 'suspension-calculator-project';
-export const FORMAT_VERSION = 85;
+export const FORMAT_VERSION = 86;
 export const APP_VERSION: string = pkg.version;
 
 type FieldJson = { text: string; value: number };
@@ -653,6 +653,9 @@ const MIGRATIONS: Record<number, (f: Json) => Json> = {
     const pedal = { ...(isObj(l.pedal) ? l.pedal : {}), RL: 'mc-2', RR: 'mc-2' };
     return { ...f, formatVersion: 85, brakeLines: { ...l, direct, pedal, mcs: [...(Array.isArray(l.mcs) ? l.mcs : []), { id: 'mc-2', type: 'pedal' }] } };
   },
+  // 85 → 86: Knee-and-slope valves and ABS modules (round 24, W9). Older files: Fixed % valves, the one ABS module (the
+  // corners' ABS ticks).
+  85: (f) => ({ ...f, formatVersion: 86 }),
   39:(f) => ({ ...f, formatVersion: 40, ...(isObj(f.vehicle) && isObj(f.vehicle.fields) ? { vehicle: { ...f.vehicle, fields: { ...f.vehicle.fields, rollingResistance: { text: '0', value: 0 } } } } : {}) }),
   // 34 → 35: aero side force, roll sensitivity and balance shift off.
   34: (f) => ({ ...f, formatVersion: 35, ...(isObj(f.aero) && isObj(f.aero.fields) ? { aero: { ...f.aero, fields: { ...f.aero.fields, CsA: { text: '0', value: 0 }, sideCp: { text: '900', value: 900 }, rollSensF: { text: '0', value: 0 }, rollSensR: { text: '0', value: 0 }, yawBalance: { text: '0', value: 0 } } } } : {}) }),
@@ -1229,6 +1232,8 @@ function readNodeModes(raw: unknown): NodeModes | undefined {
   if (raw.brakes === 'off') out.brakes = 'off';
   if (raw.valve === 'off' || raw.valve === 'bypass') out.valve = raw.valve;
   if (raw.handbrake === 'off') out.handbrake = 'off';
+  // (Format 86, W9: the first ABS module Off.)
+  if (raw.abs === 'off') out.abs = 'off';
   const wired: Partial<Record<CornerId, BrakeMount>> = {};
   if (isObj(raw.brakesWired)) for (const id of CORNER_IDS) { const b = raw.brakesWired[id]; if (b === 'outboard' || b === 'inboard' || b === 'driveline') wired[id] = b; }
   if (Object.keys(wired).length) out.brakesWired = wired;
@@ -1289,8 +1294,20 @@ function readBrakeLines(raw: unknown, warnings: string[]): BrakeLines | undefine
   for (const x of Array.isArray(raw.valves) ? raw.valves : []) {
     const outputs = isObj(x) && (x.outputs === 1 || x.outputs === 2 || x.outputs === 4) ? x.outputs : null;
     if (!isObj(x) || typeof x.id !== 'string' || !isValveId(x.id) || !outputs || valves.some((v) => v.id === x.id)) { warnings.push('brakeLines: a proportioning valve that isn’t one, ignored'); continue; }
-    const shares = Array.isArray(x.shares) && x.shares.length === outputs && x.shares.every((n) => typeof n === 'number' && Number.isFinite(n) && n >= 0 && n <= 100) ? x.shares as number[] : undefined;
-    valves.push({ id: x.id, from: isPedal(x.from) ? x.from as string : MAIN_MC, outputs, ...(x.mode === 'off' || x.mode === 'bypass' ? { mode: x.mode } : {}), ...(shares ? { shares } : {}) });
+    const nums = (a: unknown, max: number) => (Array.isArray(a) && a.length === outputs && a.every((n) => typeof n === 'number' && Number.isFinite(n) && n >= 0 && n <= max) ? a as number[] : undefined);
+    const shares = nums(x.shares, 100);
+    // (Format 86, W9: Knee and slope — each output's knee, bar, and slope, %.)
+    const knees = nums(x.knees, 1e4), slopes = nums(x.slopes, 100);
+    valves.push({
+      id: x.id, from: isPedal(x.from) ? x.from as string : MAIN_MC, outputs, ...(x.mode === 'off' || x.mode === 'bypass' ? { mode: x.mode } : {}), ...(shares ? { shares } : {}),
+      ...(x.kind === 'knee' ? { kind: 'knee' as const } : {}), ...(knees ? { knees } : {}), ...(slopes ? { slopes } : {}),
+    });
+  }
+  // (Format 86, W9: the ABS modules added, each its corners.)
+  const abs: AbsSpec[] = [];
+  for (const x of Array.isArray(raw.abs) ? raw.abs : []) {
+    if (!isObj(x) || typeof x.id !== 'string' || !isAbsId(x.id) || x.id === 'abs' || abs.some((a) => a.id === x.id)) { warnings.push('brakeLines: an ABS module that isn’t one, ignored'); continue; }
+    abs.push({ id: x.id, ...(x.off === true ? { off: true } : {}), corners: list(x.corners) ?? [] });
   }
   const vAll = valvesOf({ brakeLines: { valves } });
   const pedal: Partial<Record<CornerId, string>> = {};
@@ -1303,7 +1320,7 @@ function readBrakeLines(raw: unknown, warnings: string[]): BrakeLines | undefine
   }
   const out: BrakeLines = {
     ...(direct?.length ? { direct } : {}), ...(handbrake ? { handbrake } : {}), ...(Object.keys(pedal).length ? { pedal } : {}),
-    ...(mcs.length ? { mcs } : {}), ...(valves.length ? { valves } : {}),
+    ...(mcs.length ? { mcs } : {}), ...(valves.length ? { valves } : {}), ...(abs.length ? { abs } : {}),
   };
   return Object.keys(out).length ? out : undefined;
 }

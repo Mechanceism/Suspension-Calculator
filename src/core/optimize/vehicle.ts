@@ -42,7 +42,7 @@ import { multiStartSteps, latinHypercube, rng, sensitivity, type Sensitivity } f
 import type { RoadState } from '../tests/segments';
 import { checkResiduals } from '../tests/checks';
 import type { EffortSpec } from '../suspension/steeringEffort';
-import type { BrakeSystem, BrakeDetail } from '../vehicle/brakes';
+import type { BrakeSystem, BrakeDetail, BiasCurve } from '../vehicle/brakes';
 import { shimmyReport, steerReturnOf, type ShimmySpec } from './shimmyOf';
 import { returnTimeValue } from '../vehicle/steerReturn';
 import type { SteerSystem } from '../tests/steerTorque';
@@ -241,6 +241,8 @@ export interface VehicleProblem {
   wheelbase: number;
   /** Front shares, 0–1. */
   brakeBias: number;
+  /** Round 24, W9: the brake bias as the braking force rises (a valve's knee); absent: `brakeBias` throughout. */
+  brakeBiasCurve?: BiasCurve;
   driveSplit: number;
   autoPreload: boolean;
   shared: { front: AxleShared; rear: AxleShared };
@@ -663,7 +665,7 @@ export function caseList(p: VehicleProblem): CaseSpec[] {
 export const vehicleInputOf = (p: VehicleProblem, asm: AssembledVehicle, c: Omit<CaseSpec, 'name' | 'kind' | 'g'> & { speed?: number }): VehicleInput => ({
   ...(p.aero && (c.speed ?? c.state?.speed ?? 0) > 0 ? { aero: { model: p.aero.model, rho: p.aero.rho, speed: c.speed ?? c.state?.speed ?? 0 } } : {}),
   corners: asm.corners, totalMass: p.mass, cg: asm.cg, wheelbase: p.wheelbase, groundY: asm.groundY,
-  lateralG: c.lateralG, brakingG: c.brakingG, brakeBias: p.brakeBias, accelG: c.accelG, driveSplit: p.driveSplit, shared: asm.shared ?? p.shared,
+  lateralG: c.lateralG, brakingG: c.brakingG, brakeBias: p.brakeBias, ...(p.brakeBiasCurve ? { brakeBiasCurve: p.brakeBiasCurve } : {}), accelG: c.accelG, driveSplit: p.driveSplit, shared: asm.shared ?? p.shared,
   ...(p.links?.length ? { links: p.links } : {}),
   gravityScale: c.gravityScale, groundOffset: c.groundOffset, tireGrip: p.tireGrip ?? DEFAULT_MF, diff: p.diff,
   ...(p.centerDiff && p.centerDiff !== 'open' ? { centerDiff: p.centerDiff } : {}),

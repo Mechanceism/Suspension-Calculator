@@ -13,7 +13,7 @@ import type { CornerId } from '../../core/vehicle/vehicle';
 import type { EditTo, ChoiceTo, WireOp, ModeTo } from './graph';
 import { drivelineOf, cutDrive, wireDrive, newDiffId, removeDiff, newMotorId, removeMotor, MAIN_MOTOR, type DiffSpec } from '../driveline';
 import { newSteerId, removeSteerNode, MAIN_RACK } from '../steerNodes';
-import { isMcId, isValveId, type McType } from '../brakeLines';
+import { isMcId, isValveId, isAbsId, type McType } from '../brakeLines';
 
 /** Make a corner the active one when it isn't (or another corner sharing its design isn't). */
 export function activate(corner: CornerId) {
@@ -68,6 +68,7 @@ export function applyEdit(to: EditTo, text: string, corner?: CornerId) {
       return;
     }
     case 'valveShare': return s.setValveShare(to.id, to.out, text);
+    case 'valveKnee': return s.setValveKnee(to.id, to.out, to.key, text);
     case 'factor': {
       const v = Number(text.replace(/[×x]\s*$/, ''));
       if (Number.isFinite(v) && v > 0) s.set('strength', { ...s.strength, factor: v });
@@ -97,6 +98,7 @@ export function applyChoice(to: ChoiceTo, value: string | boolean, corner?: Corn
     case 'hydraulics': return s.setBrakes({ on: value === 'on' });
     case 'mcType': return s.setMcType(to.id, value as McType);
     case 'valveOutputs': return s.setValveOutputs(to.id, Number(value) as 1 | 2 | 4);
+    case 'valveKind': return s.setValveKind(to.id, value === 'knee' ? 'knee' : 'fixed');
   }
 }
 
@@ -122,6 +124,8 @@ export function applyWire(op: WireOp) {
   // (W8: a valve from a master cylinder; a handbrake or steering brake master cylinder on a corner.)
   if (op.op === 'valveFrom') return s.wireValveFrom(op.valve, op.mc);
   if (op.op === 'lever') return s.wireLever(op.corner, op.mc, op.on);
+  // (W9: an ABS module on a corner.)
+  if (op.op === 'abs') return s.wireAbs(op.corner, op.module, op.on);
   const dl = drivelineOf(s);
   if (op.op === 'driveCut') return s.setDriveline(cutDrive(dl, op.to));
   const next = wireDrive(dl, op.from, op.to);
@@ -139,6 +143,8 @@ export function applyMode(to: ModeTo, mode: NodeMode) {
   // (W8: a master cylinder or a valve added.)
   if (typeof to === 'object' && 'mc' in to) return s.setMcMode(to.mc, mode === 'off' ? 'off' : 'on');
   if (typeof to === 'object' && 'valve' in to) return s.setValveNodeMode(to.valve, mode);
+  // (W9: an ABS module added.)
+  if (typeof to === 'object' && 'abs' in to) return s.setAbsMode(to.abs, mode === 'off' ? 'off' : 'on');
   if (typeof to === 'object') return editDiff(to.diff, (d) => { const { mode: _, ...rest } = d; return mode === 'on' ? rest : { ...rest, mode }; });
   switch (to) {
     case 'aero': return s.setAero({ on: mode === 'on' });
@@ -147,6 +153,7 @@ export function applyMode(to: ModeTo, mode: NodeMode) {
     case 'brakes': return s.setBrakesMode(mode === 'off' ? 'off' : 'on');
     case 'valve': return s.setValveMode(mode);
     case 'handbrake': return s.setHandbrakeMode(mode === 'off' ? 'off' : 'on');
+    case 'abs': return s.setAbsMode('abs', mode === 'off' ? 'off' : 'on');
     case 'powerSteering': return s.setPowerSteeringMode(mode);
   }
 }
@@ -214,7 +221,7 @@ export function addAssist(at?: [number, number]): string {
  * W8: a master cylinder added (on the pedal, unwired — its type changed in its node), or a proportioning valve (from
  * the first pedal master cylinder, two outputs at 50 %, unwired to corners), where it's put.
  */
-export function addBrakePart(kind: 'mc' | 'valve', at?: [number, number]): string {
+export function addBrakePart(kind: 'mc' | 'valve' | 'abs', at?: [number, number]): string {
   const id = useApp.getState().addBrakePart(kind);
   place(id, at);
   return id;
@@ -232,7 +239,7 @@ export function removeDiffNode(id: string) {
   const s = useApp.getState();
   if (s.aeroParts?.some((x) => x.id === id)) return s.setAeroParts(s.aeroParts.filter((x) => x.id !== id));
   // (W8: a master cylinder or a valve added.)
-  if (isMcId(id) || isValveId(id)) return s.removeBrakePart(id);
+  if (isMcId(id) || isValveId(id) || isAbsId(id)) return s.removeBrakePart(id);
   if (s.steerNodes?.racks?.some((r) => r.id === id) || s.steerNodes?.assists?.some((a) => a.id === id)) {
     const r = removeSteerNode(s, id);
     useApp.setState({ settings: { ...s.settings, ...r.settings } as typeof s.settings, steerNodes: r.steerNodes, ...(!r.settings[s.activeCorner].steered && s.settings[s.activeCorner].steered ? { rack: 0 } : {}) });

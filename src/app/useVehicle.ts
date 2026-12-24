@@ -3,7 +3,8 @@
  * equilibrium, and derives the results shown in the Vehicle view.
  */
 import { rollStiffness, ackermannLinesCross } from '../core/suspension/derived';
-import { brakesOf, brakeBiasOf, trailerOf } from './optimizer';
+import { brakesOf, brakeBiasOf, brakeBiasCurveOf, trailerOf } from './optimizer';
+import { absFor } from './brakeLines';
 import { useDesignApp } from './designOverride';
 import { useMemo, useRef } from 'react';
 import { useShallow } from 'zustand/react/shallow';
@@ -119,6 +120,8 @@ const pickVehicleInputs = (s: DesignState) => ({
   volumeChange: s.volumeChange, tireSizeText: s.tireSizeText, corners: s.corners, links: s.links,
   settings: s.settings, activeCorner: s.activeCorner, vehicle: s.vehicle, autoPreload: s.autoPreload,
   droop: s.droop, bump: s.bump, shared: s.shared, cornerLinks: s.cornerLinks,
+  // (Round 24, W9: the brakes as wired — the bias, the valves, the ABS modules.)
+  nodeModes: s.nodeModes, brakeLines: s.brakeLines,
 });
 
 /** Playback's corner tables, shared by every view of the same corner design (keyed by its design, rack and range). */
@@ -193,7 +196,7 @@ export function useVehicle(enabled: boolean): VehicleModel | null {
   // Playback: each frame's pose object is stable, so a frame shown once is shown again from here (until
   // anything else about the car changes).
   const frameCache = useMemo(() => new WeakMap<object, VehicleModel | null>(),
-    [enabled, setup, s.vehicle, s.links, s.settings, s.autoPreload, s.droop, s.bump, s.shared, s.cornerLinks, gripFields, tireFile, tireFileRear, tireFileCorners, aeroSettings, aeroParts, brakeSettings, towSettings, speed, rideSettings, ownRacks]);
+    [enabled, setup, s.vehicle, s.links, s.settings, s.autoPreload, s.droop, s.bump, s.shared, s.cornerLinks, s.nodeModes, s.brakeLines, gripFields, tireFile, tireFileRear, tireFileCorners, aeroSettings, aeroParts, brakeSettings, towSettings, speed, rideSettings, ownRacks]);
   const result = useMemo<VehicleModel | null>(() => {
     if (rideView && frameCache.has(rideView)) return frameCache.get(rideView)!;
     // The motion plays step through the same positions every cycle (playLoop.ts): each step's car is kept
@@ -210,7 +213,7 @@ export function useVehicle(enabled: boolean): VehicleModel | null {
     }
     return out;
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [enabled, setup, s.vehicle, s.links, s.settings, s.autoPreload, s.droop, s.bump, s.shared, s.cornerLinks, rack, lateralG, brakingG, accelG, road.gravityScale, wheelBumps, gripFields, rideView, tireFile, tireFileRear, tireFileCorners, aeroSettings, aeroParts, brakeSettings, towSettings, speed, frameCache, steerPlay, vehiclePlay, rideSettings, ownRacks]);
+  }, [enabled, setup, s.vehicle, s.links, s.settings, s.autoPreload, s.droop, s.bump, s.shared, s.cornerLinks, s.nodeModes, s.brakeLines, rack, lateralG, brakingG, accelG, road.gravityScale, wheelBumps, gripFields, rideView, tireFile, tireFileRear, tireFileCorners, aeroSettings, aeroParts, brakeSettings, towSettings, speed, frameCache, steerPlay, vehiclePlay, rideSettings, ownRacks]);
 
   function computeModel(): VehicleModel | null {
     if (!enabled || !setup) return null;
@@ -310,7 +313,7 @@ export function useVehicle(enabled: boolean): VehicleModel | null {
           if (s.autoPreload && !rigid && !mono) freeLength = fitFreeLength(b.corner, d.spring.springRate.value, Math.max(0, staticLoads[id] - mu * G), restTravel(id));
         }
         corners.push({
-          id, table: table!, ...(axleRef ? { axle: axleRef } : {}), unsprungMass: mu, ...(rigid ? { rigid: true } : {}), tire: { profile: b.profile, model: b.model, ...(tireFileCorners?.[id] || (tireFileRear && !isFront(id)) ? { grip: tireGripForCorner({ tireGrip: gripFields, tireFile, tireFileRear, tireFileCorners }, id) } : {}) }, brake: s.settings[id].brake, abs: s.settings[id].abs,
+          id, table: table!, ...(axleRef ? { axle: axleRef } : {}), unsprungMass: mu, ...(rigid ? { rigid: true } : {}), tire: { profile: b.profile, model: b.model, ...(tireFileCorners?.[id] || (tireFileRear && !isFront(id)) ? { grip: tireGripForCorner({ tireGrip: gripFields, tireFile, tireFileRear, tireFileCorners }, id) } : {}) }, brake: s.settings[id].brake, abs: absFor(s, id),
           drive: s.settings[id].powered ? s.settings[id].drive : 'none',
           spring: {
             rate: mono ? 0 : d.spring.springRate.value, freeLength,
@@ -335,6 +338,8 @@ export function useVehicle(enabled: boolean): VehicleModel | null {
       const center = centerDiffOf(s);
       const vin = {
         corners, totalMass: v.mass.value, cg, wheelbase, groundY, lateralG, brakingG, brakeBias: bias,
+        // (W9: the bias at this braking, with a Knee-and-slope valve.)
+        ...((() => { const c = brakeBiasCurveOf({ ...s, brakes: brakeSettings } as never); return c ? { brakeBiasCurve: c } : {}; })()),
         accelG, driveSplit: v.driveSplit.value / 100,
         ...(s.cornerLinks?.length ? { links: cornerLinksOf(s.cornerLinks) } : {}),
         shared: fitMonoshocks({ front: toAxle(s.shared.front), rear: toAxle(s.shared.rear) }, corners, (id) => Math.max(0, staticLoads[id] - all[rootOf(id, s.links)].spring.unsprungMass.value * G), restTravel, s.autoPreload),

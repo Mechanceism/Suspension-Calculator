@@ -72,7 +72,7 @@ function FusionPage() {
   );
 }
 
-const DETAILS: { id: BlenderDetail; label: string; hint: string }[] = [
+export const DETAILS: { id: BlenderDetail; label: string; hint: string }[] = [
   { id: 'points', label: 'Points and links', hint: 'An empty per hardpoint and a bone per link: parent your own models to the bones (the default).' },
   { id: 'generic', label: 'Generic sizes', hint: 'Also a tube on every link, a ball on every joint, and the wheels and tires at their sizes, to render as it is.' },
   { id: 'strength', label: 'Sizes from the Strength menu', hint: 'As generic, but each link given a tube in the Strength menu at that tube\u2019s diameter (shown in orange); the rest generic.' },

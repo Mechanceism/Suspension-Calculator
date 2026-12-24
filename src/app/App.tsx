@@ -227,6 +227,7 @@ import { PlaybackBar } from './panels/Playback';
 import type { TestDesign } from './tests';
 import type { PlaybackFrame } from '../core/tests/run';
 import { installWorkspacePoses } from './workspacePose';
+import { LiveBadge } from './panels/LiveLinkDialog';
 
 // Tests / Results keep their own pose of the car apart from the Corner / Vehicle views'.
 installWorkspacePoses();
@@ -387,6 +388,7 @@ export function App() {
         </nav>
         <div className="topbar-right">
           <div className="topbar-status">
+            <LiveBadge />
             <BusyIndicator />
             <span className="muted topbar-note" title={note}>{note}</span>
           </div>

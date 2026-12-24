@@ -1250,3 +1250,11 @@ span.kd-dim { cursor: default; }
 .damper-sheet-table th:first-child, .damper-sheet-table td:first-child { text-align: left; }
 .damper-sheet-table td { padding: 1px 4px; }
 .damper-sheet-table td.num { text-align: right; font-variant-numeric: tabular-nums; }
+
+/* Round 26: the live link's badge (top bar) and the dialog's Connect. */
+.live-badge { display: inline-flex; align-items: center; gap: 6px; padding: 2px 9px; margin-right: 8px; border-radius: 999px; border: 1px solid var(--border, #30363d); background: transparent; color: inherit; font-size: 12px; white-space: nowrap; cursor: pointer; flex: none; }
+.live-badge .live-dot { width: 8px; height: 8px; border-radius: 50%; background: #8b949e; }
+.live-badge.on { border-color: #3fb950; }
+.live-badge.on .live-dot { background: #3fb950; box-shadow: 0 0 0 2px rgba(63, 185, 80, 0.25); }
+.modal .row > button.primary { background: var(--accent); color: #0d1117; border-color: var(--accent); font-weight: 600; }
+.modal .row > button.primary:disabled { opacity: 0.5; }

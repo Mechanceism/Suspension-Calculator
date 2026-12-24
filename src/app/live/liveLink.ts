@@ -1,0 +1,256 @@
+/**
+ * Round 26, L2: the live link (the user: "do both ways"; "Locks hold"; "Points only"; a point moved while posed: "Both
+ * options seem fair to have, but add some kind of notification that a point was moved not while in the base pose so
+ * the user can undo if not intended").
+ *
+ * The app connects to the add-on's server in Blender or Fusion (liveServerPy.ts) on this computer, pairs with the code
+ * the add-on shows, then:
+ *   - app → CAD: the design at each change (a little after, at most a few times a second): Blender gets the rig
+ *     (liveBlender.ts), Fusion the parameters and sketch (fusionExport.ts' data); Blender also gets the pose (the
+ *     Corner sliders' travel and steering, or a Tests playback's travels) as it changes;
+ *   - CAD → app: points moved there (only the points: the sizes and springs go to Fusion only), set in the design as
+ *     the CSV import does (each design from its own corner, linked corners mirrored), one Undo per burst. A locked
+ *     point keeps its value and goes back (the design is sent again); a point moved in Blender while posed is taken
+ *     back to the design (the add-on's choice) with a notice and Undo.
+ */
+import { create } from 'zustand';
+import { useApp, pickDesign, mergedCorners, POINT_KEYS, type AppState, type DesignState, type EditableGeometry } from '../store';
+import { LIVE_PORT, LIVE_PROTOCOL } from './liveServerPy';
+import { liveBlender, DEFAULT_LIVE_BLENDER, type LiveBlender, type LiveBlenderOptions } from './liveBlender';
+import { fusionData, DEFAULT_FUSION } from '../fusionExport';
+import { applyHardpointCsv, writeHardpoints, pointOfName, type CsvRow } from '../hardpointCsv';
+import { cadFrameOf, cadModel } from '../cadExport';
+import { blenderFrame, type FrameInput } from '../blenderExport';
+import { defaultMeasureFrame, type CadFrame, type MeasureFrame } from '../measureFrame';
+import { undo } from '../history';
+import { CORNER_IDS, type CornerId } from '../../core/vehicle/vehicle';
+
+export type LiveTarget = 'blender' | 'fusion';
+export type LiveStatus = 'off' | 'connecting' | 'paired' | 'error';
+export interface LiveState {
+  target: LiveTarget;
+  port: number;
+  status: LiveStatus;
+  /** What the add-on said it runs in ("Blender 4.2.23"), and its file. */
+  host: string | null;
+  file: string | null;
+  error: string | null;
+  blender: LiveBlenderOptions;
+  /** Messages sent and points received (for the dialog). */
+  sent: number;
+  received: number;
+}
+export const LIVE_TARGET_NAME: Record<LiveTarget, string> = { blender: 'Blender', fusion: 'Fusion' };
+
+export const useLive = create<LiveState>(() => ({
+  target: 'blender', port: LIVE_PORT, status: 'off', host: null, file: null, error: null,
+  blender: { ...DEFAULT_LIVE_BLENDER }, sent: 0, received: 0,
+}));
+
+/** How often the design and the pose may be sent (ms after the change that starts a burst). */
+export const DESIGN_MS = 150;
+export const POSE_MS = 40;
+
+type Sock = Pick<WebSocket, 'send' | 'close' | 'readyState'> & {
+  onopen: ((e: Event) => void) | null; onmessage: ((e: MessageEvent) => void) | null;
+  onclose: ((e: CloseEvent) => void) | null; onerror: ((e: Event) => void) | null;
+};
+/** (Tests swap the socket for a stand-in.) */
+export let makeSocket = (url: string): Sock => new WebSocket(url) as Sock;
+export function setSocketMaker(f: (url: string) => Sock): void { makeSocket = f; }
+
+let ws: Sock | null = null;
+let unwatch: (() => void) | null = null;
+let rev = 0;
+let designTimer: ReturnType<typeof setTimeout> | null = null;
+let poseTimer: ReturnType<typeof setTimeout> | null = null;
+let rig: LiveBlender | null = null;
+/** The frame the last design was sent in (incoming points are in it). */
+let sentFrame: CadFrame | null = null;
+
+const fileBase = (fileName: string | null) => (fileName || 'Untitled').replace(/\.susp\.json$/i, '');
+const send = (msg: object) => {
+  if (!ws || ws.readyState !== 1) return;
+  ws.send(JSON.stringify(msg));
+  useLive.setState((x) => ({ sent: x.sent + 1 }));
+};
+
+/** Connect to the add-on and pair with its code. */
+export function connectLive(target: LiveTarget, code: string, port = useLive.getState().port): void {
+  disconnectLive();
+  const name = LIVE_TARGET_NAME[target];
+  useLive.setState({ target, port, status: 'connecting', error: null, host: null, file: null, sent: 0, received: 0 });
+  let sock: Sock;
+  try { sock = makeSocket(`ws://127.0.0.1:${port}/`); } catch (e) {
+    useLive.setState({ status: 'error', error: `Couldn't open the link: ${(e as Error).message}` });
+    return;
+  }
+  ws = sock;
+  sock.onopen = () => sock.send(JSON.stringify({ type: 'hello', code: code.trim(), app: 'Suspension Calculator', protocol: LIVE_PROTOCOL }));
+  sock.onmessage = (e) => { if (ws === sock) onMessage(String(e.data)); };
+  sock.onerror = () => { /* (the close that follows says what happened) */ };
+  sock.onclose = () => {
+    if (ws !== sock) return;
+    ws = null;
+    stopWatching();
+    const st = useLive.getState();
+    if (st.status === 'paired') {
+      useLive.setState({ status: 'off', error: `${st.host ?? name} closed the link.` });
+      useApp.getState().notify(`The live link to ${st.host ?? name} closed.`, 'warn');
+    } else if (st.status === 'connecting') {
+      useLive.setState({ status: 'error', error: st.error ?? `Couldn't reach ${name} on port ${port}. Is the add-on installed and its server started (${target === 'blender' ? 'the 3D view\'s sidebar → Suspension → Start' : 'Utilities → Suspension Calculator live'})? Only one app can be linked at a time.` });
+    }
+  };
+}
+
+export function disconnectLive(): void {
+  const sock = ws;
+  ws = null;
+  stopWatching();
+  if (sock) { try { sock.close(); } catch { /* */ } }
+  if (useLive.getState().status !== 'error') useLive.setState({ status: 'off' });
+}
+
+function onMessage(text: string): void {
+  let msg: { type?: string; [k: string]: unknown };
+  try { msg = JSON.parse(text); } catch { return; }
+  const st = useLive.getState();
+  if (msg.type === 'welcome') {
+    if (msg.target !== st.target) {
+      useLive.setState({ status: 'error', error: `That's the ${msg.target === 'fusion' ? 'Fusion' : msg.target === 'blender' ? 'Blender' : String(msg.target)} add-on, not ${LIVE_TARGET_NAME[st.target]}'s: choose it above.` });
+      ws?.close();
+      return;
+    }
+    if (msg.protocol !== LIVE_PROTOCOL) {
+      useLive.setState({ status: 'error', error: `The add-on is from a different version of the app (link version ${String(msg.protocol)}, this app ${LIVE_PROTOCOL}): download it again here and reinstall it.` });
+      ws?.close();
+      return;
+    }
+    useLive.setState({ status: 'paired', host: typeof msg.host === 'string' ? msg.host : LIVE_TARGET_NAME[st.target], file: typeof msg.file === 'string' ? msg.file : null, error: null });
+    startWatching();
+    sendDesign();
+  } else if (msg.type === 'error') {
+    useLive.setState({ status: 'error', error: String(msg.text ?? 'The add-on refused the link.') });
+  } else if (msg.type === 'points' && st.status === 'paired') {
+    applyIncoming(msg as unknown as PointsMessage);
+  } else if (msg.type === 'note' && st.status === 'paired') {
+    useApp.getState().notify(`${st.host ?? LIVE_TARGET_NAME[st.target]}: ${String(msg.text ?? '')}`, msg.kind === 'warn' ? 'warn' : 'info');
+  }
+}
+
+// ---- App → CAD ----
+
+const designOf = (s: AppState): DesignState & { droop: number; bump: number } => ({ ...pickDesign(s), droop: s.droop, bump: s.bump });
+
+/** Send the design now (and, to Blender, the pose). */
+export function sendDesign(): void {
+  if (designTimer) { clearTimeout(designTimer); designTimer = null; }
+  const st = useLive.getState();
+  if (st.status !== 'paired') return;
+  const s = useApp.getState();
+  const name = fileBase(s.fileName);
+  rev++;
+  try {
+    if (st.target === 'blender') {
+      rig = liveBlender(designOf(s), st.blender, name);
+      sentFrame = blenderFrame(s, st.blender.forward);
+      send({ type: 'design', rev, rig: rig.rig });
+      sendPose();
+    } else {
+      const model = cadModel(s);
+      sentFrame = model.frame;
+      send({ type: 'design', rev, ...fusionData(s, DEFAULT_FUSION, name, model) });
+    }
+  } catch (e) {
+    useApp.getState().notify(`Live link: the design couldn't be sent (${(e as Error).message}).`, 'warn');
+  }
+}
+
+/** The pose the app shows: a Tests playback's travels, else the Corner sliders' travel (all four corners) and steering. */
+export function poseInput(s: AppState): FrameInput {
+  if (s.rideView) return { travel: { ...s.rideView.travel }, rack: s.rack };
+  return { travel: Object.fromEntries(CORNER_IDS.map((c) => [c, s.travel])) as FrameInput['travel'], rack: s.rack };
+}
+
+export function sendPose(): void {
+  if (poseTimer) { clearTimeout(poseTimer); poseTimer = null; }
+  if (!rig || useLive.getState().target !== 'blender') return;
+  try { send({ type: 'pose', rev, ...rig.pose(poseInput(useApp.getState())) }); } catch { /* (a pose that doesn't solve: not sent) */ }
+}
+
+function startWatching(): void {
+  stopWatching();
+  const keys = Object.keys(pickDesign(useApp.getState())) as (keyof DesignState)[];
+  unwatch = useApp.subscribe((s, prev) => {
+    const design = keys.some((k) => s[k] !== prev[k]) || s.droop !== prev.droop || s.bump !== prev.bump;
+    if (design) { if (!designTimer) designTimer = setTimeout(sendDesign, DESIGN_MS); return; }
+    if (s.travel !== prev.travel || s.rack !== prev.rack || s.rideView !== prev.rideView) {
+      if (!poseTimer && !designTimer) poseTimer = setTimeout(sendPose, POSE_MS);
+    }
+  });
+  // (A change of the Blender options: the rig again.)
+  const unOpts = useLive.subscribe((x, p) => { if (x.blender !== p.blender && x.status === 'paired') sendDesign(); });
+  const un = unwatch;
+  unwatch = () => { un(); unOpts(); };
+}
+
+function stopWatching(): void {
+  unwatch?.();
+  unwatch = null;
+  if (designTimer) clearTimeout(designTimer);
+  if (poseTimer) clearTimeout(poseTimer);
+  designTimer = poseTimer = null;
+  rig = null;
+}
+
+// ---- CAD → app ----
+
+/** Points moved in Blender (metres, its frame) or Fusion (mm, the CAD frame); `posed`: moved while posed, to take back. */
+export interface PointsMessage { type: 'points'; units: 'm' | 'mm'; points: [string, number, number, number][]; posed?: boolean }
+
+export interface IncomingResult { set: number; locked: string[]; takenBack: string[]; lost: string[]; unknown: string[] }
+
+export function applyIncoming(msg: PointsMessage): IncomingResult {
+  const st = useLive.getState();
+  const host = st.host ?? LIVE_TARGET_NAME[st.target];
+  const s = useApp.getState();
+  const per = msg.units === 'm' ? 1000 : 1;
+  const frame: MeasureFrame = { ...defaultMeasureFrame(), mode: 'cad', cad: sentFrame ?? (st.target === 'blender' ? blenderFrame(s, st.blender.forward) : cadFrameOf(s)) };
+  const rows: CsvRow[] = [];
+  const unknown: string[] = [], takenBack: string[] = [], lost: string[] = [];
+  for (const p of Array.isArray(msg.points) ? msg.points : []) {
+    const [name, ...xyz] = p;
+    const pk = typeof name === 'string' ? pointOfName(name) : null;
+    if (!pk || xyz.length !== 3 || !xyz.every((v) => Number.isFinite(v))) { unknown.push(String(name)); continue; }
+    let v = xyz as [number, number, number];
+    if (msg.posed && st.target === 'blender') {
+      const back = rig?.takeBack(name as string, v) ?? null;
+      if (!back) { lost.push(name as string); continue; }
+      v = back;
+      takenBack.push(name as string);
+    }
+    rows.push({ corner: pk.corner, key: pk.key, v: [v[0] * per, v[1] * per, v[2] * per] });
+  }
+  useLive.setState((x) => ({ received: x.received + rows.length }));
+  const a = applyHardpointCsv(s, { rows, units: 'mm', warnings: [] }, 'mm', { frame, locks: s.locks });
+  const locked = a.locked ?? [];
+  const corners = mergedCorners(s);
+  const changed = (Object.entries(a.geoms) as [CornerId, EditableGeometry][]).some(([r, g]) => POINT_KEYS.some((k) =>
+    g.points[k]?.some((f, i) => Math.abs(f.value - (corners[r].geom.points[k]?.[i]?.value ?? NaN)) > 1e-9)));
+  if (changed) writeHardpoints(a);
+  const notify = useApp.getState().notify;
+  if (locked.length) {
+    notify(`${list(locked)} ${locked.length === 1 ? 'is' : 'are'} locked (the points you measured): ${host}'s move was put back. Unlock ${locked.length === 1 ? 'it' : 'them'} in the app to move ${locked.length === 1 ? 'it' : 'them'} from ${host}.`, 'warn');
+    send({ type: 'rejected', names: locked, why: 'locked' });
+  }
+  if (takenBack.length && !locked.length) {
+    notify(`${list(takenBack)} moved in ${host} while the car was posed (not at the design position): taken back to where ${takenBack.length === 1 ? 'it' : 'they'} would be on the design.`, 'warn', { label: 'Undo', run: undo });
+  }
+  if (lost.length) notify(`${list(lost)}: moved in ${host} while posed, but no part carries ${lost.length === 1 ? 'it' : 'them'} in that pose, so ${lost.length === 1 ? 'it was' : 'they were'} not used. Move ${lost.length === 1 ? 'it' : 'them'} at the design position.`, 'warn');
+  if (unknown.length) notify(`${host} sent points the app doesn't know: ${list(unknown)}.`, 'warn');
+  // (A move put back, or not used: the add-on gets the design again so it shows the app's points.)
+  if (locked.length || lost.length || unknown.length || !changed) sendDesign();
+  return { set: a.set, locked, takenBack, lost, unknown };
+}
+
+const list = (names: string[]) => (names.length > 4 ? `${names.slice(0, 4).join(', ')} and ${names.length - 4} more` : names.join(', '));

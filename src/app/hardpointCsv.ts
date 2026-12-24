@@ -12,7 +12,7 @@ import {
 } from './store';
 import { pointLabel } from './components';
 import { columns, toShown, fromShown, CAD_PRESETS, DIR_LABELS, defaultMeasureFrame, type MeasureFrame } from './measureFrame';
-import { pointRoots } from './locks';
+import { pointRoots, pointAxisLocked, type Locks } from './locks';
 
 export type CsvUnits = 'mm' | 'in';
 const PER: Record<CsvUnits, number> = { mm: 1, in: 25.4 };
@@ -76,6 +76,13 @@ function splitLine(line: string, sep: string): string[] {
 
 const KEY_OF: Record<string, PointKey> = Object.fromEntries(POINT_KEYS.map((k) => [POINT_NAMES[k].replace(/^FL_/, '').toLowerCase(), k]));
 
+/** A point's corner and key from its name (`FL_UCA_Fwd`; any case), or null. */
+export function pointOfName(name: string): { corner: CornerId; key: PointKey } | null {
+  const m = /^(FL|FR|RL|RR)_(.+)$/i.exec(name.trim());
+  const key = m ? KEY_OF[m[2]!.toLowerCase()] : undefined;
+  return m && key ? { corner: m[1]!.toUpperCase() as CornerId, key } : null;
+}
+
 /** Read a hardpoint CSV (ours, or any with a name column like `FL_UCA_Fwd` and X, Y, Z columns). */
 export function parseHardpointCsv(text: string): ParsedCsv {
   const warnings: string[] = [];
@@ -112,7 +119,7 @@ export function parseHardpointCsv(text: string): ParsedCsv {
   return { rows, ...(units ? { units } : {}), warnings };
 }
 
-export interface CsvApply { geoms: Partial<Record<CornerId, EditableGeometry>>; set: number; warnings: string[] }
+export interface CsvApply { geoms: Partial<Record<CornerId, EditableGeometry>>; set: number; warnings: string[]; locked?: string[] }
 
 /** Write what a CSV changes into the design (one step: one Undo). */
 export function writeHardpoints(a: CsvApply): void {
@@ -127,15 +134,20 @@ export function writeHardpoints(a: CsvApply): void {
 }
 
 /** What a parsed CSV changes: each design's new points (in the tool's frame), with what it couldn't use. */
-export function applyHardpointCsv(s: DesignState, parsed: ParsedCsv, units: CsvUnits): CsvApply {
+/**
+ * (Round 26: the live link's points come in its own frame, `frame`; with `locks`, a locked coordinate keeps its value and
+ * the point is listed in `locked`.)
+ */
+export function applyHardpointCsv(s: DesignState, parsed: ParsedCsv, units: CsvUnits, opts: { frame?: MeasureFrame; locks?: Locks } = {}): CsvApply {
   const corners = mergedCorners(s);
   const wb = s.vehicle.wheelbase.value;
   const per = PER[parsed.units ?? units];
   const warnings = [...parsed.warnings];
   const geoms: Partial<Record<CornerId, EditableGeometry>> = {};
   let set = 0;
+  const locked: string[] = [];
   const toTool = (r: CsvRow): [number, number, number] => {
-    const cols = columns(s.measureFrame, r.corner, wb);
+    const cols = columns(opts.frame ?? s.measureFrame, r.corner, wb);
     const out: [number, number, number] = [0, 0, 0];
     cols.forEach((c, i) => { const b = fromShown(c, r.v[i]! * per); out[b.axis] = b.value; });
     return out;
@@ -153,7 +165,15 @@ export function applyHardpointCsv(s: DesignState, parsed: ParsedCsv, units: CsvU
     for (const r of parsed.rows.filter((x) => x.corner === from)) {
       if (!keys.includes(r.key)) { ignored.push(forCorner(from, POINT_NAMES[r.key])); continue; }
       const t = toTool(r);
-      points[r.key] = t.map((v) => ({ text: String(Number(v.toFixed(4))), value: v })) as EditableGeometry['points'][PointKey];
+      const old = points[r.key];
+      let held = false;
+      if (opts.locks) {
+        for (const i of [0, 1, 2] as const) {
+          if (pointAxisLocked(opts.locks, root, r.key, i, g.damperArm, kind, layoutOf(g), g.steerMechanism, g.steeredAxle) && Math.abs(t[i] - old[i]!.value) > 1e-6) { t[i] = old[i]!.value; held = true; }
+        }
+        if (held) locked.push(forCorner(from, POINT_NAMES[r.key]));
+      }
+      points[r.key] = t.map((v, i) => (Math.abs(v - old[i]!.value) < 1e-9 ? old[i]! : { text: String(Number(v.toFixed(4))), value: v })) as EditableGeometry['points'][PointKey];
       set++;
     }
     if (ignored.length) warnings.push(`${ignored.join(', ')}: not used by ${from}'s suspension type, skipped.`);
@@ -164,5 +184,5 @@ export function applyHardpointCsv(s: DesignState, parsed: ParsedCsv, units: CsvU
     geoms[root] = { ...g, points };
   }
   if (!set) warnings.push('No points were set.');
-  return { geoms, set, warnings };
+  return { geoms, set, warnings, ...(opts.locks ? { locked } : {}) };
 }

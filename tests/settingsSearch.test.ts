@@ -69,11 +69,13 @@ describe('settings search', () => {
     expect(h).toContain('aria-label="Search settings"');
   });
 
-  it('is at the top of the left panel on the Corner, Vehicle and Tests pages', async () => {
+  it('is at the top of the inputs window on the Corner, Vehicle and Tests pages', async () => {
     const { readFileSync } = await import('node:fs');
     const app = readFileSync('src/app/App.tsx', 'utf8');
-    expect(app).toMatch(/<aside className="left">\s*<SettingsSearch \/>\s*<LeftSidebar/);
-    expect(app).toContain('<aside className="left"><SettingsSearch /><div className="tab-body"><TestsSidebar /></div></aside>');
-    expect(app).toContain('<aside className="left"><SettingsSearch /><VehicleSidebar');
+    expect(app).toContain("body: <><SettingsSearch /><LeftSidebar");
+    expect(app).toContain("body: <><SettingsSearch /><div className=\"tab-body\"><TestsSidebar /></div></>");
+    expect(app).toContain("body: <><SettingsSearch /><VehicleSidebar");
+    // It looks in the inputs window, then the results one, wherever they are (docked, floating, their own window).
+    expect(readFileSync('src/app/panels/SettingsSearch.tsx', 'utf8')).toContain("['.win-inputs', '.win-results']");
   });
 });

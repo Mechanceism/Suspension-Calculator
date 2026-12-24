@@ -22,18 +22,21 @@
  * The push is shared out to the wheels by the drive split / brake bias, within an axle as its differential or brakes
  * would (open: equal; limited-slip, locked, hub motors, brake traction control, ABS: by each wheel's grip left).
  */
-import { CORNER_IDS, type CornerId, type VehicleCorner } from '../vehicle/vehicle';
+import { CORNER_IDS, driveBand, isLeft, type CornerId, type VehicleCorner } from '../vehicle/vehicle';
+import { evalSignals, zeroFrame, type SignalFrame } from './signals';
+import { steeringWheelAngle } from './steer';
 import type { AssembledVehicle, VehicleProblem } from '../optimize/vehicle';
 import { G, gradeAlong, DEFAULT_STYLE_VALUES, type SegmentSpec } from './segments';
 import { planAt } from './plan';
 import { locate, type SurfaceMap, type CourseWhere } from './surface';
 import { steerTable, wheelAngles, pathOffset, steerStep, rackFor, effAt, KINEMATIC_SPEED, type SteerTable, type DriverSpec } from './handling';
-import { powertrainForce } from './run';
+import { powertrainForce, driveUnitsOf, type DriveUnit } from './run';
 import type { WorldCar, WorldState, WorldDrive, WorldEval, WorldTire } from './world';
 import { lineAt, type PlannedLine } from './line';
 import { driftAim, type DriftPlan } from './driftSteady';
-import { steerLevers, tireSteerTorque, steerLimit, roadPerWheel, driverShare } from './steerTorque';
+import { steerLevers, tireSteerTorque, steerLimit, roadPerWheel, driverShare, steerGroups, steerLimitBy, driverFor } from './steerTorque';
 import { pneumaticTrailOf } from '../optimize/shimmyOf';
+import { biasAt, mostBraking } from '../vehicle/brakes';
 
 /** What the driver reads off a segment: its distance, speeds and plan, coasting and style. */
 export type DriverSegment = Pick<SegmentSpec, 'distance' | 'v0' | 'v1' | 'plan' | 'coast' | 'style' | 'styleValues'> & { drift?: DriftPlan };
@@ -94,6 +97,8 @@ export interface DriverNote {
   tech: 'hb' | 'lfb' | 'll' | 'clutch' | 'power' | null;
   /** O6: catching a slide (a steady throttle, no braking). */
   slide?: boolean;
+  /** Round 24, W10: a steering brake pulled on the inside of the turn: how far (0–1, its share of the wheel's grip). */
+  steerBrake?: number;
   /** Round 17, R12c: holding a drift (drift style, in a turn): the sideslip it held, rad (+ the car moving left of where it points). */
   drift?: number;
   /** S11: a clutch kick or powering over begun into a turn (once a turn: the throttle may come and go in it). */
@@ -331,7 +336,21 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
   const drives = (id: CornerId) => (byId[id].drive ?? 'none') !== 'none' && !car.lost.drive[id];
   const brakes = (id: CornerId) => (byId[id].brake ?? 'none') !== 'none' && !car.lost.brake[id];
   const canDrive = CORNER_IDS.some(drives), canBrake = CORNER_IDS.some(brakes);
+  // Round 24, W5: the corners the handbrake holds — those wired to it (absent: the rears with a brake, as before; a
+  // wheel lost to a broken part isn't held).
+  const hbIds = (p.handbrake ?? REARS.filter((id) => (byId[id].brake ?? 'none') !== 'none')).filter((id) => !car.lost.brake[id]);
+  // Round 24, W10: the steering brakes' corners (with a brake, not lost to a broken part).
+  const sBrakes = (p.steerBrakes ?? []).map((b) => ({ from: Math.min(0.99, Math.max(0, b.from)), corners: b.corners.filter(brakes), ...(b.pull ? { pull: b.pull } : {}) } as { from: number; corners: CornerId[]; pull?: string })).filter((b) => b.corners.length);
   const power = o.power === undefined ? powertrainForce(p, asm) : o.power;
+  // Round 24, W6: the motors (one, as before, without `motors`): with several, each drives its own corners (`along`,
+  // `shareOut`). The drift's and the line-lock's pushes on the rears: the motors that drive them.
+  const units: DriveUnit[] = p.motors?.length ? driveUnitsOf(p, asm) : [];
+  const multi = units.length > 1 && o.power === undefined;
+  const cd0 = p.motors?.length && units.length === 1 ? units[0]!.centerDiff : p.centerDiff;
+  let uNow = 0;
+  const rearUnits = units.filter((un) => un.corners.some((id) => REARS.includes(id)));
+  const rearPower: ((v: number) => number) | null = !multi ? power
+    : rearUnits.some((un) => !un.force) ? null : (v: number) => rearUnits.reduce((a, un) => a + un.force!(v), 0);
   const resist = o.resist ?? (() => 0);
   const grip = car.steady.grip;
   const muEst = grip ? CORNER_IDS.reduce((a, id) => a + grip.corners[id].capacity, 0) / (mass * G) : 1;
@@ -343,7 +362,8 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
   const aBrake = (() => {
     const Wf = (car.staticLoad.FL + car.staticLoad.FR) / Math.max(CORNER_IDS.reduce((a, id) => a + car.staticLoad[id], 0), 1e-6);
     const hl = Math.max(0, p.cg.height) / Math.max(p.wheelbase, 1);
-    const b = Math.min(0.999, Math.max(0.001, p.brakeBias));
+    // (Round 24, W9: the bias at about this braking's force, when a valve's knee moves it.)
+    const b = Math.min(0.999, Math.max(0.001, biasAt(p.brakeBias, p.brakeBiasCurve, 0.8 * muEst * mass * G)));
     const fronts = FRONTS.some(brakes), rears = REARS.some(brakes);
     const lim = [fronts ? (b - muEst * hl > 1e-6 ? (muEst * Wf) / (b - muEst * hl) : Infinity) : Infinity,
       rears ? (muEst * (1 - Wf)) / (1 - b + muEst * hl) : Infinity];
@@ -476,7 +496,7 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
    * its own; braking with ABS each its own, a brake before an open differential 2 × the easier, separate brakes until
    * the first loaded wheel is at its limit), across the axles by the drive split / brake bias (the old model's rule).
    */
-  const along = (which: 'drive' | 'brake', T: Record<CornerId, WorldTire>, cut: CornerId[] = []) => {
+  const alongWith = (which: 'drive' | 'brake', T: Record<CornerId, WorldTire>, cut: CornerId[] = [], cd = cd0) => {
     const axle = (front: boolean) => {
       const ids = (front ? FRONTS : REARS).filter((id) => (which === 'drive' ? drives(id) : brakes(id)) && !cut.includes(id));
       if (!ids.length) return null;
@@ -484,7 +504,8 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
       const sum = each.reduce((a, b) => a + b, 0), least = Math.min(...each);
       if (ids.length < 2) return sum;
       if (which === 'brake') {
-        if (ids.every((id) => byId[id].abs !== false)) return sum;
+        // (Round 24, W14: on one ABS channel — select-low — both held at the same force, the lesser's limit.)
+        if (ids.every((id) => byId[id].abs !== false)) return ids.every((id) => byId[id].absLow) ? 2 * least : sum;
         const through = ids.some((id) => byId[id].brake === 'driveline');
         const driven = ids.some((id) => byId[id].drive === 'chassis');
         const diff = (front ? p.diff?.front : p.diff?.rear) ?? 'open';
@@ -505,19 +526,58 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
     if (f === null && r === null) return 0;
     if (f === null) return r!;
     if (r === null) return f;
-    const share = Math.min(0.999, Math.max(0.001, which === 'drive' ? p.driveSplit : p.brakeBias));
+    // (Round 24, W4: a center differential that isn't open lets the front share be anything in its band — locked,
+    // each axle as much as its grip takes: F ≤ f + r, F·lo ≤ f, F·(1 − hi) ≤ r.)
+    if (which === 'drive') {
+      const [lo, hi] = driveBand(cd, p.driveSplit);
+      if (hi - lo > 1e-9) return Math.min(f + r, lo > 1e-6 ? f / lo : Infinity, hi < 1 - 1e-6 ? r / (1 - hi) : Infinity);
+    }
+    // (W9: braking with the bias moving with the force — the most where both axles' shares fit.)
+    if (which === 'brake') return mostBraking(f, r, p.brakeBias, p.brakeBiasCurve);
+    const share = Math.min(0.999, Math.max(0.001, p.driveSplit));
     return Math.min(f / share, r / (1 - share));
   };
+  /**
+   * Round 24, W6: with several motors, each one's drive within its own corners' tires and its own push at the speed now
+   * (`uNow`), and together the most of them all; the braking, and one motor, as before.
+   */
+  const unitCap = (un: DriveUnit, T: Record<CornerId, WorldTire>, cut: CornerId[]) =>
+    Math.min(alongWith('drive', T, [...cut, ...CORNER_IDS.filter((id) => !un.corners.includes(id))], un.centerDiff), un.force ? Math.max(0, un.force(uNow)) : Infinity);
+  const along = (which: 'drive' | 'brake', T: Record<CornerId, WorldTire>, cut: CornerId[] = []) =>
+    which === 'drive' && multi ? units.reduce((a, un) => a + unitCap(un, T, cut), 0) : alongWith(which, T, cut);
 
   /** A push (drive) or braking force F ≥ 0 shared out to the wheels: across the axles by the split / bias, within one as it would be. */
   /** Towing: what the trailer's brakes give of a braking force (none driving). */
   const trailerBraking = (Ft: number) => (tShare > 0 && Ft < 0 ? { trailerBrake: -Ft * tShare } : {});
+  /**
+   * W6: with several motors, a push shared between them as each can give it now (its share of what they can together),
+   * then each motor's to its own corners as before.
+   */
   const shareOut = (F: number, which: 'drive' | 'brake', T: Record<CornerId, WorldTire>, cut: CornerId[] = [], out: Partial<Record<CornerId, number>> = {}) => {
+    if (which === 'brake' || !multi) return shareWith(F, which, T, cut, out);
+    if (!(F > 0)) return out;
+    const caps = units.map((un) => unitCap(un, T, cut));
+    const fin = caps.map((c) => (Number.isFinite(c) ? c : 0));
+    const sum = fin.reduce((a, b) => a + b, 0);
+    // (A motor the tires alone limit and nothing else: by how many corners each drives.)
+    const shares = sum > 1e-6 ? fin.map((c) => c / sum) : units.map((un) => un.corners.length / units.reduce((a, x) => a + x.corners.length, 0));
+    units.forEach((un, k) => shareWith(F * shares[k]!, 'drive', T, [...cut, ...CORNER_IDS.filter((id) => !un.corners.includes(id))], out, un.centerDiff));
+    return out;
+  };
+  const shareWith = (F: number, which: 'drive' | 'brake', T: Record<CornerId, WorldTire>, cut: CornerId[] = [], out: Partial<Record<CornerId, number>> = {}, cd = cd0) => {
     if (!(F > 0)) return out;
     const has = (id: CornerId) => (which === 'drive' ? drives(id) : brakes(id)) && !cut.includes(id);
     const f = FRONTS.filter(has), r = REARS.filter(has);
     if (!f.length && !r.length) return out;
-    let sf = Math.min(1, Math.max(0, which === 'drive' ? p.driveSplit : p.brakeBias));
+    let sf = Math.min(1, Math.max(0, which === 'drive' ? p.driveSplit : biasAt(p.brakeBias, p.brakeBiasCurve, F)));
+    // (W4: through a center differential that isn't open, by each axle's grip left, within its band.)
+    if (which === 'drive' && f.length && r.length) {
+      const [lo, hi] = driveBand(cd, p.driveSplit);
+      if (hi - lo > 1e-9) {
+        const cf = f.reduce((a, id) => a + leftOf(T[id], id, true), 0), cr = r.reduce((a, id) => a + leftOf(T[id], id, true), 0);
+        sf = Math.min(hi, Math.max(lo, cf + cr > 1e-6 ? cf / (cf + cr) : p.driveSplit));
+      }
+    }
     if (!f.length) sf = 0;
     if (!r.length) sf = 1;
     for (const [ids, part, front] of [[f, F * sf, true], [r, F * (1 - sf), false]] as const) {
@@ -525,7 +585,7 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
       const diff = (front ? p.diff?.front : p.diff?.rear) ?? 'open';
       const own = which === 'drive'
         ? ids.every((id) => byId[id].drive === 'hub') || diff !== 'open' || !!p.brakeTC
-        : ids.every((id) => byId[id].abs !== false) || diff === 'locked';
+        : (ids.every((id) => byId[id].abs !== false) && !ids.every((id) => byId[id].absLow)) || diff === 'locked';
       const lefts = ids.map((id) => leftOf(T[id], id, which === 'drive'));
       const sum = lefts.reduce((a, b) => a + b, 0);
       ids.forEach((id, k) => { out[id] = (out[id] ?? 0) + (own && sum > 1e-6 ? (part * lefts[k]!) / sum : part / ids.length); });
@@ -539,6 +599,7 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
     const on = onCourse(s);
     const T = (last ?? car.evaluate(s, {})).tires;
     const u = on.u, w = on.where;
+    uNow = Math.max(u, 0);
     const grav = G * Math.sin(w.bank) * Math.cos(w.grade);
     // The understeer the driver learns (as in the old model): the front slip over the rear's per g of the tires' side force.
     if (last && !st.fresh && u >= KINEMATIC_SPEED) {
@@ -625,8 +686,11 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
     } else if (levers && sys) {
       // Round 21, V2: the tires' torque on the steering wheel now, and how fast the driver (with any assist) can turn it
       // each way against it — in road-wheel terms for the hands' step (+ rack turns the effective angle by the table's sign).
-      const tq = tireSteerTorque(levers, p, st.rack, T, wheelAngles(table, st.rack, st.delta), s.o, tp);
-      const lim = steerLimit(sys, tq, u);
+      // (Round 24, W7: with several Power steering nodes, each assist against its own corners' torque.)
+      const per: Partial<Record<CornerId, number>> | undefined = p.steering?.assist ? {} : undefined;
+      const tq = tireSteerTorque(levers, p, st.rack, T, wheelAngles(table, st.rack, st.delta), s.o, tp, per);
+      const groups = per ? steerGroups(levers, p, per, sys) : null;
+      const lim = groups ? steerLimitBy(sys, groups, u) : steerLimit(sys, tq, u);
       const k = roadPerWheel(table, p, st.rack) || 1e-6;
       const sgn = effSign;
       const toEff = { up: (sgn > 0 ? lim.up : lim.down) * k, down: (sgn > 0 ? lim.down : lim.up) * k, pushed: lim.pushed * sgn, back: lim.back * k };
@@ -635,7 +699,7 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
       const got = (st.delta - before) / h;
       // The driver's torque: to hold, or to turn the wheel as fast as it went (the friction against the motion).
       const wSw = Math.abs(got) / k, dir = Math.sign(got) * sgn;
-      const drv = lim.pushed ? sys.driverTorque : dir === 0 ? lim.hold : driverShare(sys, sys.friction - dir * tq, wSw, u);
+      const drv = lim.pushed ? sys.driverTorque : dir === 0 ? lim.hold : groups ? driverFor(sys, groups, dir, wSw, u) : driverShare(sys, sys.friction - dir * tq, wSw, u);
       st.steerFx = { tires: tq, driver: drv, share: drv / Math.max(sys.driverTorque, 1e-6), limited: !!lim.pushed || Math.abs(got - wantRate) > 0.02 + 0.05 * Math.abs(wantRate), pushed: !!lim.pushed };
     } else steerStep(table, st, cmd, h, o);
     const steer = wheelAngles(table, st.rack, st.delta);
@@ -673,6 +737,7 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
       note.force = Ft;
       if (Ft > 0 && canDrive) shareOut(Ft, 'drive', T, [], driveF);
       else if (Ft < 0 && canBrake) shareOut(-Ft * (1 - tShare), 'brake', T, [], brake);
+      steerBraking(brake, T, on.total, note, { u, beta, yaw: s.w[2] ?? 0, Ft, driveMax: canDrive ? along('drive', T, []) : 0 });
       return { drive: { steer, drive: driveF, brake, ...trailerBraking(Ft) }, on, note };
     }
     // Never aiming above what the tires can corner (0.95 μ g / κ) here, or than they can still brake down to for a
@@ -771,8 +836,8 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
     const yawOut = st.sty.side !== 0 ? -st.sty.side * beta : 0, yawAhead = st.sty.side !== 0 ? st.sty.side * (s.w[2] - u * lineK(on.total)) : 0;
     const swing = yawOut + yawAhead * ENTRY_LEAD;
     if (driftTurn && held && st.sty.hb > 0 && st.sty.side !== 0 && yawOut + yawAhead * HB_LEAD >= aimAngle) st.sty.hb = 0;
-    const hbOn = driftTurn && st.sty.hb > 0 && REARS.some(brakes);
-    const cut = hbOn ? REARS.filter(drives) : [];
+    const hbOn = driftTurn && st.sty.hb > 0 && hbIds.length > 0;
+    const cut = hbOn ? hbIds.filter(drives) : [];
     const llOn = sg.style === 'drag' && !st.sty.llDone && canDrive && REARS.some(drives) && FRONTS.some(brakes)
       && (st.sty.ll > 0 || (on.segment === 0 && on.s <= 0.5 && u <= 0.5));
     if (llOn && st.sty.ll <= 0) st.sty.ll = Math.max(0, sv.lineLock);
@@ -786,7 +851,7 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
     const neutral = canDrive && !sg.coast ? Math.max(0, Math.min(gradeF + res, power ? power(Math.max(u, 0)) : Infinity)) : 0;
     // S9: the entry's pedals (the handbrake's below): the clutch's jolt, powering over.
     const rearCap = REARS.filter(drives).reduce((a, id) => a + Math.max(0, T[id].capX), 0);
-    const pw = power ? power(Math.max(u, 0)) : Infinity;
+    const pw = rearPower ? rearPower(Math.max(u, 0)) : Infinity;
     const outNow = -st.sty.side * beta;
     const inEntry = driftTurn && !o.exact && st.sty.side !== 0 && canDrive && REARS.some(drives);
     let entryTech: DriverNote['tech'] = null;
@@ -809,7 +874,7 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
       // (S11: with a drift aimed for, the angle read HOLD_LEAD s ahead at the yaw rate past the line's: the throttle eased
       // as the rear swings out toward the angle, and back on as it swings in, before it gets there.)
       const short = aimAngle - (-holdTurn * beta + (held ? holdTurn * (s.w[2] - u * lineK(on.total)) * HOLD_LEAD : 0));
-      const spinMax = Math.min(power ? power(Math.max(u, 0)) : Infinity, DRIFT_SPIN * REARS.filter(drives).reduce((a, id) => a + Math.max(0, T[id].capX), 0));
+      const spinMax = Math.min(rearPower ? rearPower(Math.max(u, 0)) : Infinity, DRIFT_SPIN * REARS.filter(drives).reduce((a, id) => a + Math.max(0, T[id].capX), 0));
       // (No faster than DRIFT_OVER × the plan: the throttle sets the angle, not the speed — given more, the cars sped up
       // and ran off the outside.)
       const top = u > DRIFT_OVER * vS ? neutral : spinMax;
@@ -839,7 +904,7 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
       // The line-lock: the front brakes held at their grip, the driven rears pushed up to theirs (the burnout); the car stays.
       const fronts = FRONTS.filter(brakes);
       const hold = fronts.reduce((a, id) => a + Math.max(0, T[id].capX), 0);
-      const Dl = Math.min(along('drive', T, FRONTS), power ? power(0) : Infinity, hold);
+      const Dl = Math.min(along('drive', T, FRONTS), rearPower ? rearPower(0) : Infinity, hold);
       for (const id of fronts) brake[id] = Math.max(0, T[id].capX);
       shareOut(Dl, 'drive', T, FRONTS, driveF);
       st.sty.ll -= h; note.tech = 'll'; note.force = 0; P.F = NaN;
@@ -848,8 +913,8 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
     }
     if (hbOn) {
       // The handbrake pulled hard (twice the rears' grip: they lock and slide, the rear lets go); no pedal braking; a
-      // powered front may still pull.
-      for (const id of REARS) if (brakes(id)) brake[id] = 2 * Math.max(0, T[id].capX);
+      // powered front may still pull. (W5: on the corners wired to it.)
+      for (const id of hbIds) brake[id] = 2 * Math.max(0, T[id].capX);
       if (Ft > 0) shareOut(Ft, 'drive', T, cut, driveF);
       st.sty.hb -= h; note.tech = 'hb'; P.F = NaN;
       return { drive: { steer, drive: driveF, brake }, on, note };
@@ -871,8 +936,51 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
       }
       shareOut(-Ft * (1 - tShare) + extra, 'brake', T, [], brake);
     }
+    steerBraking(brake, T, on.total, note, { u, beta, yaw: s.w[2] ?? 0, Ft, driveMax });
     return { drive: { steer, drive: driveF, brake, ...trailerBraking(Ft) }, on, note };
   };
+
+  /**
+   * Round 24, W10: the steering brake (the user: "used proportionally to the amount of turning after a certain angle of
+   * turning"). Past its share of the rack's travel to the lock, the corner of its own on the inside of the turn is braked,
+   * from nothing there to its grip at the lock. Only when turning into the line's bend (not countersteering a slide).
+   */
+  function steerBraking(brake: Partial<Record<CornerId, number>>, T: Record<CornerId, WorldTire>, total: number, note: DriverNote, now: { u: number; beta: number; yaw: number; Ft: number; driveMax: number }) {
+    if (!sBrakes.length || table.ideal || table.none || !(table.limit > 0)) return;
+    const frac = Math.min(1, Math.abs(st.rack) / table.limit);
+    const side = Math.sign(st.delta);
+    if (side === 0) return;
+    const bend = kappaAt(total), into = Math.abs(bend) > 1e-4 && Math.sign(bend) === side;
+    // W11: the signals, when a steering brake's Pull is wired (worked out once a step).
+    const sig = sBrakes.some((b) => b.pull) && p.signals?.length ? evalSignals(p.signals, signalFrame(T, frac, now)) : null;
+    let most = 0;
+    for (const b of sBrakes) {
+      let amt: number;
+      // (Its Pull wired: how hard is what reaches it, 0–1 — the user's own rule, on the inside wheel of the way it steers.)
+      if (b.pull) amt = Math.min(1, Math.max(0, sig?.get(b.pull) ?? 0));
+      else { if (!into || frac <= b.from) continue; amt = Math.min(1, (frac - b.from) / (1 - b.from)); }
+      if (!(amt > 0)) continue;
+      for (const id of b.corners) if (isLeft(id) === side > 0) { brake[id] = Math.max(brake[id] ?? 0, amt * Math.max(0, T[id].capX)); most = Math.max(most, amt); }
+    }
+    if (most > 0) note.steerBrake = most;
+  }
+  /** W11: the car now, as the signal nodes read it (+ to the left; the pedals as shares of the most they ask). */
+  function signalFrame(T: Record<CornerId, WorldTire>, frac: number, now: { u: number; beta: number; yaw: number; Ft: number; driveMax: number }): SignalFrame {
+    const f = zeroFrame();
+    const sgn = Math.sign(st.delta) || 1;
+    f.speed = Math.max(0, now.u) * 3.6;
+    f.steerLock = sgn * frac * 100;
+    f.roadSteer = st.delta * (180 / Math.PI);
+    f.steerWheel = p.steering ? sgn * Math.abs(steeringWheelAngle(st.rack, p.steering)) : f.roadSteer;
+    f.throttle = now.Ft > 0 && now.driveMax > 0 ? Math.min(1, now.Ft / now.driveMax) : 0;
+    f.brake = now.Ft < 0 ? Math.min(1, -now.Ft / Math.max(1, muEst * mass * G)) : 0;
+    f.latG = CORNER_IDS.reduce((a, id) => a + T[id].fy, 0) / (mass * G);
+    f.lonG = CORNER_IDS.reduce((a, id) => a + T[id].fx, 0) / (mass * G);
+    f.yaw = now.yaw * (180 / Math.PI);
+    f.sideslip = now.beta * (180 / Math.PI);
+    for (const id of CORNER_IDS) { f.slip[id] = T[id].slip * (180 / Math.PI); f.load[id] = T[id].load; }
+    return f;
+  }
 
   return { st, table, locate: onCourse, command };
 }

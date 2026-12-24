@@ -6,7 +6,7 @@
  */
 import { assembleVehicle, solveCase, type VehicleProblem, type AssembledVehicle } from '../optimize/vehicle';
 import type { DoubleWishboneGeometry } from '../suspension/doubleWishbone';
-import { CORNER_IDS, type CornerId, type ChassisPose, type CornerStatus, type GripSummary, type VehicleResult } from '../vehicle/vehicle';
+import { CORNER_IDS, driveBand, type CornerId, type ChassisPose, type CornerStatus, type GripSummary, type VehicleResult } from '../vehicle/vehicle';
 import { segmentStates, segmentLatG, roadEffective, topSpeed, G, DEFAULT_STYLE_VALUES, type RoadState, type SegmentSpec, type CarDims, gradeAlong, vertCurvature } from './segments';
 import { planAt, planDuration, planSpeeds, SHAPE_LABEL, LAUNCH_SPEED, type PlanCar, type PlanShape, type SegmentPlan } from './plan';
 import { wheelHeights } from './road';
@@ -20,7 +20,7 @@ import { brakeStep, padFactors, type AxleTemps } from '../vehicle/brakeThermal';
 import { gripAtTemperature, type TireTemps } from '../tire/thermal';
 import { surfaceMap, centerOn } from './surface';
 
-import { pedalTravel } from '../vehicle/brakes';
+import { pedalTravel, biasAt } from '../vehicle/brakes';
 import { shimmyKicks } from '../optimize/shimmyOf';
 import { aeroForces } from '../vehicle/aero';
 import { wheelDrive, rpmTopSpeed } from '../vehicle/powertrain';
@@ -416,15 +416,22 @@ export function planCarOf(p: VehicleProblem, asm: AssembledVehicle, target = 0.9
   const muF = wide ? wide.front : fr.y, muR = wide ? wide.rear : rr.y;
   const set = p.settings;
   const drive = powertrainForce(p, asm);
+  // (W6: several motors — each axle's own push, and the slowest motor's top speed: past it, that one would over-rev.)
+  const axles = axlePushOf(p, asm);
+  const tops = p.motors?.length ? driveUnitsOf(p, asm).flatMap((u) => (u.top !== undefined ? [u.top] : [])) : [];
   return {
     muFront: muF, muRear: muR, muLongFront: fr.x, muLongRear: rr.x, ...(lateralAt.length > 1 ? { lateralAt } : {}),
     frontShare: fr.load / (fr.load + rr.load), cgHeight: p.cg.height, wheelbase: p.wheelbase, track: 2 * dimsOf(p, asm).halfTrack,
-    brakeBias: p.brakeBias, driveSplit: p.driveSplit,
+    // (Round 24, W9: a bias that moves with the force: the plan's at a stop near the grip.)
+    brakeBias: biasAt(p.brakeBias, p.brakeBiasCurve, 0.9 * Math.max(fr.x, rr.x) * p.mass * G), driveSplit: p.driveSplit,
+    ...(p.centerDiff && p.centerDiff !== 'open' ? { driveBand: driveBand(p.centerDiff, p.driveSplit) } : {}),
     brakesFront: set.FL.brake !== 'none' || set.FR.brake !== 'none', brakesRear: set.RL.brake !== 'none' || set.RR.brake !== 'none',
     drivenFront: set.FL.drive !== 'none' || set.FR.drive !== 'none', drivenRear: set.RL.drive !== 'none' || set.RR.drive !== 'none',
     ...(p.brakeLimit ? { brakeForce: { front: p.brakeLimit.front, rear: p.brakeLimit.rear } } : {}),
     mass: p.mass, rollingResistance: p.rollingResistance ?? 0,
-    ...(drive ? { drive, ...(p.powertrain ? { gearTop: rpmTopSpeed(p.powertrain, drivenRadius(p, asm)) } : {}) } : {}),
+    ...(p.motors?.length
+      ? { ...(drive ? { drive } : {}), ...(axles ? { driveAxles: axles } : {}), ...(tops.length ? { gearTop: Math.min(...tops) } : {}) }
+      : drive ? { drive, ...(p.powertrain ? { gearTop: rpmTopSpeed(p.powertrain, drivenRadius(p, asm)) } : {}) } : {}),
     ...(p.aero ? { dragArea: aeroForces({ model: p.aero.model, rho: p.aero.rho, speed: 10 }, { front: -asm.groundY, rear: -asm.groundY }, { front: -asm.groundY, rear: -asm.groundY }).drag / 100 } : {}),
   };
 }
@@ -445,12 +452,68 @@ export function drivenRadius(p: VehicleProblem, asm: AssembledVehicle): number {
   return use.reduce((a, id) => a + (asm.chars[id].wheelCenter.y - asm.chars[id].contactPoint.y), 0) / use.length / 1000;
 }
 
-/** The powertrain's push at speed v (m/s), N — null without a powertrain or powered wheels. */
+/**
+ * The powertrain's push at speed v (m/s), N — null without a powertrain or powered wheels. Round 24, W6: with several
+ * motors, all of theirs together (null when one of them has no powertrain: the tires alone limit it).
+ */
 export function powertrainForce(p: VehicleProblem, asm: AssembledVehicle): ((v: number) => number) | null {
+  if (p.motors?.length) {
+    const units = driveUnitsOf(p, asm);
+    if (!units.length || units.some((u) => !u.force)) return null;
+    return (v: number) => units.reduce((a, u) => a + u.force!(v), 0);
+  }
   const pt = p.powertrain;
   if (!pt || !CORNER_IDS.some((id) => p.settings[id].drive !== 'none')) return null;
   const r = drivenRadius(p, asm);
   return (v: number) => wheelDrive(pt, v, r).force;
+}
+
+/** Round 24, W6: a motor as the simulation drives it — its corners, its push at speed v (N; null: the tires only). */
+export interface DriveUnit {
+  corners: CornerId[];
+  force: ((v: number) => number) | null;
+  /** Its gear's top speed (m/s, its most rpm); none without a powertrain. */
+  top?: number;
+  centerDiff?: VehicleProblem['centerDiff'];
+}
+
+/**
+ * W6: each motor and the driven corners it drives: the first (`powertrain`) those no other drives, then each added one
+ * (a corner it names that isn't driven is left out; a motor that drives nothing isn't one). One motor (no `motors`):
+ * every driven corner, as before.
+ */
+export function driveUnitsOf(p: VehicleProblem, asm: AssembledVehicle): DriveUnit[] {
+  const driven = CORNER_IDS.filter((id) => p.settings[id].drive !== 'none');
+  const extra = (p.motors ?? []).map((m) => ({ ...m, corners: m.corners.filter((c) => driven.includes(c)) })).filter((m) => m.corners.length);
+  const claimed = new Set(extra.flatMap((m) => m.corners));
+  const first = driven.filter((id) => !claimed.has(id));
+  const unit = (corners: CornerId[], pt: VehicleProblem['powertrain'], centerDiff: VehicleProblem['centerDiff']): DriveUnit => {
+    const r = corners.reduce((a, id) => a + (asm.chars[id].wheelCenter.y - asm.chars[id].contactPoint.y), 0) / corners.length / 1000;
+    return { corners, force: pt ? (v: number) => wheelDrive(pt, v, r).force : null, ...(pt ? { top: rpmTopSpeed(pt, r) } : {}), ...(centerDiff ? { centerDiff } : {}) };
+  };
+  return [...(first.length ? [unit(first, p.powertrain, p.centerDiff)] : []), ...extra.map((m) => unit(m.corners, m.powertrain, m.centerDiff))];
+}
+
+/**
+ * W6: with several motors, the most each axle's motors push at speed v (N; Infinity where one has no powertrain): a motor
+ * driving both ends shares its push by its center differential (open: the drive split; otherwise up to all of it at
+ * either end — the total is held to theirs too, by `drive`). None with one motor.
+ */
+function axlePushOf(p: VehicleProblem, asm: AssembledVehicle): ((v: number) => { front: number; rear: number }) | null {
+  if (!p.motors?.length) return null;
+  const units = driveUnitsOf(p, asm);
+  if (units.length < 2) return null;
+  return (v: number) => {
+    let front = 0, rear = 0;
+    for (const u of units) {
+      const F = u.force ? Math.max(0, u.force(v)) : Infinity;
+      const f = u.corners.some((id) => id === 'FL' || id === 'FR'), r = u.corners.some((id) => id === 'RL' || id === 'RR');
+      if (f && r) { const [lo, hi] = driveBand(u.centerDiff, p.driveSplit); front += F * hi; rear += F * (1 - lo); }
+      else if (f) front += F;
+      else rear += F;
+    }
+    return { front, rear };
+  };
 }
 
 /**
@@ -730,7 +793,8 @@ function runOnce(
       const soak = base[0]?.weather?.air ?? opTemp;
       const feelAt = (t: TireTemps | undefined) => {
         if (!opts.ride) return 1;
-        const ax = (ids: CornerId[], k: 'front' | 'rear') => ids.reduce((a, id) => a + gripAtTemperature(p.tireCompound?.[k], t ? t[id].tread : soak), 0) / ids.length;
+        // (Round 24, W13: each corner's own compound, else its axle's.)
+        const ax = (ids: CornerId[], k: 'front' | 'rear') => ids.reduce((a, id) => a + gripAtTemperature(p.tireCompoundCorners?.[id] ?? p.tireCompound?.[k], t ? t[id].tread : soak), 0) / ids.length;
         return Math.round(Math.min(ax(['FL', 'FR'], 'front'), ax(['RL', 'RR'], 'rear')) * 50) / 50;
       };
       let feel = base.map(() => feelAt(undefined));
@@ -1392,7 +1456,8 @@ function runOnce(
   // What it asks of the powertrain (and what the tires alone would want).
   let power: PowerUse | undefined;
   if (time !== undefined && planCar) {
-    const use = powerUse(segments.map((sg) => sg.plan!), segments, planCar, segs.map((sr) => sr.gripTarget ?? gripTarget), drivenRadius(p, asm), p.powertrain);
+    // (W6: with several motors, the push they give together — no one motor's rpm or torque.)
+    const use = powerUse(segments.map((sg) => sg.plan!), segments, planCar, segs.map((sr) => sr.gripTarget ?? gripTarget), drivenRadius(p, asm), p.motors?.length ? undefined : p.powertrain);
     use.segments.forEach((u, i) => { segs[i]!.power = u; });
     power = use.total;
   }
@@ -1426,12 +1491,13 @@ function runOnce(
 export function withBrakeTemps(p: VehicleProblem, frames: PlaybackFrame[]): PlaybackFrame[] {
   const th = p.brakeLimit ? p.brakeThermal : undefined;
   if (!th || !frames.length || frames.every((f) => f.brakeTemp)) return frames;
-  const bias = Math.min(1, Math.max(0, p.brakeBias ?? 0.6));
   let temp: AxleTemps = { front: th.start, rear: th.start };
   return frames.map((f, i) => {
     const out = { ...f, brakeTemp: temp };
     const dt = i + 1 < frames.length ? Math.max(0, frames[i + 1]!.t - f.t) : 0;
     const F = Math.max(0, p.mass * G * (-f.ax - Math.sin(f.grade)));
+    // (Round 24, W9: at this braking's force.)
+    const bias = Math.min(1, Math.max(0, biasAt(p.brakeBias ?? 0.6, p.brakeBiasCurve, F)));
     temp = brakeStep(th, temp, { front: F * bias, rear: F * (1 - bias) }, f.speed, dt);
     return out;
   });

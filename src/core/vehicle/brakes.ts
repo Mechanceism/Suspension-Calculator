@@ -62,7 +62,47 @@ export interface BrakeSystem {
   balanceFront: number;
   front: BrakeAxle;
   rear: BrakeAxle;
+  /**
+   * Round 24, W8: each circuit's share of its master cylinder's pressure after its proportioning valve (0–1; absent:
+   * all of it). The valve lowers the pressure the calipers see, not the master cylinder's.
+   */
+  gain?: { front: number; rear: number };
 }
+
+/**
+ * Round 24, W9: the front share of the braking as the total braking force rises, when a proportioning valve's knee
+ * makes it change with the pressure (force ascending, N; bias 0–1 at each).
+ */
+export interface BiasCurve { force: number[]; bias: number[] }
+/** W9: the front share of the braking at a total braking force F (N): the curve's (held at its ends), else `fixed`. */
+export function biasAt(fixed: number, curve: BiasCurve | undefined, F: number): number {
+  const c = curve;
+  if (!c || c.force.length < 2 || c.force.length !== c.bias.length) return fixed;
+  const n = c.force.length;
+  if (!(F > c.force[0]!)) return c.bias[0]!;
+  if (F >= c.force[n - 1]!) return c.bias[n - 1]!;
+  let k = 1;
+  while (k < n - 1 && c.force[k]! < F) k++;
+  const f0 = c.force[k - 1]!, f1 = c.force[k]!;
+  const t = f1 > f0 ? (F - f0) / (f1 - f0) : 0;
+  return c.bias[k - 1]! + t * (c.bias[k]! - c.bias[k - 1]!);
+}
+/**
+ * W9: the most braking two axles can give together when the bias changes with the force: the largest F with
+ * F·b(F) ≤ front and F·(1 − b(F)) ≤ rear (bisection; a fixed bias: min(front / b, rear / (1 − b))).
+ */
+export function mostBraking(front: number, rear: number, fixed: number, curve: BiasCurve | undefined): number {
+  const clampB = (b: number) => Math.min(0.999, Math.max(0.001, b));
+  if (!curve) { const b = clampB(fixed); return Math.min(front / b, rear / (1 - b)); }
+  const ok = (F: number) => { const b = clampB(biasAt(fixed, curve, F)); return F * b <= front + 1e-9 && F * (1 - b) <= rear + 1e-9; };
+  let lo = 0, hi = Math.max(0, front) + Math.max(0, rear);
+  if (ok(hi)) return hi;
+  for (let i = 0; i < 40; i++) { const mid = (lo + hi) / 2; if (ok(mid)) lo = mid; else hi = mid; }
+  return lo;
+}
+
+/** W8: a circuit's pressure share after its valve. */
+const gainOf = (b: BrakeSystem, axle: 'front' | 'rear') => Math.max(0, Math.min(1, b.gain?.[axle] ?? 1));
 
 export interface BrakeCapacity {
   /** Line pressure at the most pedal force, kPa. */
@@ -81,12 +121,13 @@ export const area = (d: number) => (Math.PI / 4) * d * d;
 export function brakeCapacity(b: BrakeSystem, tireRadius: { front: number; rear: number }): BrakeCapacity {
   const pedal = Math.max(0, b.maxPedalForce) * Math.max(0, b.pedalRatio) * Math.max(0, b.boost);
   const share = b.dualMc ? { front: Math.min(1, Math.max(0, b.balanceFront)), rear: 1 - Math.min(1, Math.max(0, b.balanceFront)) } : { front: 1, rear: 1 };
-  const axle = (a: BrakeAxle, s: number, rTire: number) => {
-    const p = a.mcBore > 0 ? (pedal * s) / area(a.mcBore) : 0; // N/mm² = MPa
+  const axle = (a: BrakeAxle, s: number, rTire: number, g: number) => {
+    // (W8: the calipers see the pressure after the circuit's valve.)
+    const p = a.mcBore > 0 ? ((pedal * s) / area(a.mcBore)) * g : 0; // N/mm² = MPa
     const torque = wheelTorque(a, p); // N·mm
     return { pressure: p * 1000, torque: torque / 1000, force: rTire > 0 ? ((a.rotors ?? 2) * torque) / rTire : 0 };
   };
-  const f = axle(b.front, share.front, tireRadius.front), r = axle(b.rear, share.rear, tireRadius.rear);
+  const f = axle(b.front, share.front, tireRadius.front, gainOf(b, 'front')), r = axle(b.rear, share.rear, tireRadius.rear, gainOf(b, 'rear'));
   return {
     pressure: { front: f.pressure, rear: r.pressure }, torque: { front: f.torque, rear: r.torque },
     axleForce: { front: f.force, rear: r.force }, bias: f.force + r.force > 0 ? f.force / (f.force + r.force) : NaN,
@@ -204,11 +245,12 @@ export interface PedalTravel {
 export function pedalTravel(b: BrakeSystem, d: BrakeDetail, pedalShare: number): PedalTravel {
   const push = Math.max(0, b.maxPedalForce) * Math.max(0, b.pedalRatio) * Math.max(0, b.boost) * Math.max(0, pedalShare);
   const share = b.dualMc ? { front: Math.min(1, Math.max(0, b.balanceFront)), rear: 1 - Math.min(1, Math.max(0, b.balanceFront)) } : { front: 1, rear: 1 };
-  const x = (a: BrakeAxle, s: number, c: number) => {
+  // (W8: each circuit filled to its pressure after its valve; the master cylinder pushes that fluid.)
+  const x = (a: BrakeAxle, s: number, c: number, g: number) => {
     const A = area(a.mcBore);
-    return A > 0 ? circuitVolume(a, d, c, (push * s) / A) / A : 0;
+    return A > 0 ? circuitVolume(a, d, c, ((push * s) / A) * g) / A : 0;
   };
-  const xf = x(b.front, share.front, d.compliance.front), xr = x(b.rear, share.rear, d.compliance.rear);
+  const xf = x(b.front, share.front, d.compliance.front, gainOf(b, 'front')), xr = x(b.rear, share.rear, d.compliance.rear, gainOf(b, 'rear'));
   const rod = b.dualMc ? share.front * xf + share.rear * xr : xf + xr;
   const strokeUse = d.mcStroke > 0 ? (b.dualMc ? Math.max(xf, xr) : xf + xr) / d.mcStroke : Infinity;
   return { pedal: rod * Math.max(0, b.pedalRatio), mc: { front: xf, rear: xr }, strokeUse };

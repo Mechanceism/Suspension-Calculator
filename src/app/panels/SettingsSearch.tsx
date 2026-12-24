@@ -42,9 +42,9 @@ export function goToSetting(e: SettingEntry) {
   if (e.page === 'corner') set('leftTab', 'table');
   if (e.page === 'vehicle') set('vehicleTab', 'inputs');
   setTimeout(() => {
-    // The left panel first, then the right one (results), then anywhere.
+    // The inputs window first, then the results one (wherever they are: round 24's windows), then anywhere.
     const roots: ParentNode[] = [];
-    for (const sel of ['aside.left', 'aside.right']) { const r = document.querySelector(sel); if (r) roots.push(r); }
+    for (const sel of ['.win-inputs', '.win-results']) { const r = document.querySelector(sel); if (r) roots.push(r); }
     roots.push(document);
     const first = (text: string) => roots.reduce<HTMLElement | null>((hit, r) => hit ?? findSettingElement(r, text), null);
     const el = first(e.find);

@@ -5,9 +5,11 @@
 import { blendCurves, parseDamperCurve } from '../core/vehicle/vehicle';
 import type { RolloverStats } from '../core/vehicle/rollover';
 import type { DropResult, DropCheck } from '../core/tests/drop';
-import { brakeCapacity, type BrakeSystem, type BrakeCapacity, type BrakeAxle, type BrakeDetail, type WheelRoom } from '../core/vehicle/brakes';
+import { brakeCapacity, type BrakeSystem, type BrakeCapacity, type BrakeAxle, type BrakeDetail, type WheelRoom, type BiasCurve } from '../core/vehicle/brakes';
 import type { BrakeThermal } from '../core/vehicle/brakeThermal';
 import type { TrailerSpec } from '../core/vehicle/towing';
+import { centerDiffOf, drivelineOf, driveUnits } from './driveline';
+import { dualOf, valveGains, valveBias, handbrakeFor, steerBrakesFor, kneeOnAxle, absFor, absLowFor } from './brakeLines';
 import {
   GOAL_META, reportCorner, variableValue, getPoint,
   type CornerProblem, type CornerReport, type HardpointId, type ProgressInfo, type Variable, type Hold,
@@ -26,16 +28,19 @@ import { airDensity, type AeroModel } from '../core/vehicle/aero';
 import type { Powertrain } from '../core/vehicle/powertrain';
 import type { TireSample, TireFitResult } from '../core/tire/fit';
 import type { TireForceModel } from '../core/tire/model';
-import { CORNER_IDS, tirePressure, type AxleShared, type CornerId, type DamperSpec, type CornerLink } from '../core/vehicle/vehicle';
+import { CORNER_IDS, isFront, tirePressure, type AxleShared, type CornerId, type DamperSpec, type CornerLink } from '../core/vehicle/vehicle';
 import { vec3 } from '../core/math/vec3';
 import type { EffortSpec } from '../core/suspension/steeringEffort';
 import { strengthToJson } from '../core/suspension/strength';
 import { shimmyKicks, type ShimmySpec } from '../core/optimize/shimmyOf';
-import { inputPerRev } from '../core/tests/steer';
+import { inputPerRev, type SteeringSpec } from '../core/tests/steer';
+import { racksOf, assistsOf } from './steerNodes';
+import { tireOf, type TireSpec } from './tireNodes';
 import { ratioSpecOf, layoutOf, activePointKeys, OPT_DEFAULT_RANGE,
   POINT_KEYS, rootOf, toGeometry, toProfile, toForceModel, mergedCorners, vehicleStaticLoads, defaultOptimizerSetup, GRIP_KEYS, MF_KEYS,
   DEFAULT_DAMPER_CURVE, type DamperCurveText, type AppState, type FadeKey, type PointKey, type OptimizerSetup, type SharedDesign, type CornerLinkDesign, type GripKey, type MFKey, type Field, type DamperKey, type DamperMode,
-  type BrakeKey, type BrakeMoreKey, isVehScalar, type VehScalar, type VehUpdateKey, isHeld, STEER_META, type SteerKey } from './store';
+  type BrakeKey, type BrakeMoreKey, isVehScalar, type VehScalar, type VehUpdateKey, isHeld, STEER_META, type SteerKey,
+  powerSteeringMode, type NodeModes } from './store';
 import type { SteerSystem } from '../core/tests/steerTorque';
 import { carGoalsOf, cornerGoalsOf } from './goalList';
 import { STATE_KEY } from './anchors';
@@ -228,7 +233,7 @@ export interface BrakesModel {
   tireRadius: { front: number; rear: number };
 }
 
-export function brakesOf(s: Pick<AppState, 'brakes'> & Partial<Pick<AppState, 'settings'>> & Parameters<typeof mergedCorners>[0]): BrakesModel | null {
+export function brakesOf(s: Pick<AppState, 'brakes'> & Partial<Pick<AppState, 'settings' | 'nodeModes' | 'brakeLines' | 'vehicle'>> & Parameters<typeof mergedCorners>[0]): BrakesModel | null {
   const b = s.brakes;
   if (!b?.on) return null;
   const v = (k: BrakeKey | BrakeMoreKey) => b[k].value;
@@ -237,8 +242,10 @@ export function brakesOf(s: Pick<AppState, 'brakes'> & Partial<Pick<AppState, 's
     mcBore: v(`mcBore${side}`), pistonDiameter: v(`pistonDia${side}`), pistonsPerSide: v(`pistons${side}`), padMu: v(`padMu${side}`), rotorRadius: v(`rotorR${side}`),
     wheelCylinder: v(`wcBore${side}`), drumRadius: v(`drumR${side}`), brakeFactor: v(`brakeFactor${side}`), fadeSensitivity: drum ? v('drumFadeK') : 1,
   });
+  // (Round 24, W8: the axles on two master cylinders as wired — a balance bar between them — or one tandem.)
+  const wired = s.settings ? { settings: s.settings, nodeModes: s.nodeModes, brakeLines: s.brakeLines, ...(s.vehicle ? { vehicle: s.vehicle } : {}) } : null;
   const system: BrakeSystem = {
-    maxPedalForce: v('maxPedalForce'), pedalRatio: v('pedalRatio'), boost: v('boost'), dualMc: b.dualMc, balanceFront: v('balanceFront') / 100,
+    maxPedalForce: v('maxPedalForce'), pedalRatio: v('pedalRatio'), boost: v('boost'), dualMc: wired ? dualOf(wired) : b.dualMc, balanceFront: v('balanceFront') / 100,
     front: axle('F', !!b.drumF), rear: axle('R', !!b.drumR),
   };
   // One brake through the differential: one rotor for the axle (round 5).
@@ -247,6 +254,13 @@ export function brakesOf(s: Pick<AppState, 'brakes'> & Partial<Pick<AppState, 's
   const all = mergedCorners(s);
   const g = (id: CornerId) => all[rootOf(id, s.links)].geom.scalars;
   const r = (id: CornerId) => g(id).tireDiameter.value / 2;
+  // (W8: each circuit's pressure share through its proportioning valve, from the braking each axle makes at full pressure.)
+  // (W9: a Knee-and-slope valve's, at the pressure its master cylinder makes at the most pedal force.)
+  if (wired) {
+    const nat = brakeCapacity(system, { front: r('FL'), rear: r('RL') });
+    const gain = valveGains(wired, nat.axleForce, { front: nat.pressure.front / 100, rear: nat.pressure.rear / 100 });
+    if (gain.front !== 1 || gain.rear !== 1) system.gain = gain;
+  }
   const room = (id: CornerId): WheelRoom => ({ rimDiameter: g(id).rimDiameter.value, clearance: v('brakeRoom'), padHeight: v('padHeight') });
   const f = (k: FadeKey) => b[k].value;
   const thermal: BrakeThermal | undefined = b.fade ? {
@@ -260,6 +274,42 @@ export function brakesOf(s: Pick<AppState, 'brakes'> & Partial<Pick<AppState, 's
   } : undefined;
   const tireRadius = { front: r('FL'), rear: r('RL') };
   return { system, capacity: brakeCapacity(system, tireRadius), ...(thermal ? { thermal } : {}), ...(detail ? { detail } : {}), room: { front: room('FL'), rear: room('RL') }, tireRadius };
+}
+
+/**
+ * Round 24, W5: the brake bias the tests use (front share, 0–1), as the brakes are wired: the proportioning valve's
+ * bias, the hydraulics' own split (the master cylinders and calipers; worked out even with the hydraulics not
+ * modelled) for an axle wired straight from the master cylinder, or between them (`brakeLines.ts` § brakeBias).
+ */
+export function brakeBiasOf(s: Parameters<typeof brakesOf>[0] & Pick<AppState, 'vehicle' | 'settings' | 'nodeModes' | 'brakeLines'>, brakes?: BrakesModel | null): number {
+  // (W8: both axles on one valve's outputs, or one axle braked: exact. Else the hydraulics' split, with each circuit's
+  // pressure share through its valve — worked out even with the hydraulics not modelled.)
+  const exact = valveBias(s);
+  if (exact !== null) return exact;
+  const nat = (brakes ?? brakesOf({ ...s, brakes: { ...s.brakes, on: true } }))?.capacity.bias ?? NaN;
+  return Number.isFinite(nat) ? nat : s.vehicle.brakeBias.value / 100;
+}
+
+/**
+ * Round 24, W9: the brake bias as the braking force rises, when an axle is on a Knee-and-slope valve (else undefined:
+ * the one bias throughout). From the hydraulics (modelled or not) at 25 pedal forces up to the most: each circuit's
+ * pressure, each valve's output for it, the axles' forces.
+ */
+export function brakeBiasCurveOf(s: Parameters<typeof brakeBiasOf>[0]): BiasCurve | undefined {
+  if (!kneeOnAxle(s)) return undefined;
+  const m = brakesOf({ ...s, brakes: { ...s.brakes, on: true } });
+  if (!m) return undefined;
+  const base = brakeCapacity({ ...m.system, gain: undefined }, m.tireRadius);
+  const force: number[] = [], bias: number[] = [];
+  for (let k = 1; k <= 25; k++) {
+    const x = k / 25;
+    const g = valveGains(s, base.axleForce, { front: (x * base.pressure.front) / 100, rear: (x * base.pressure.rear) / 100 });
+    const f = x * base.axleForce.front * g.front, r = x * base.axleForce.rear * g.rear;
+    if (!(f + r > 0)) continue;
+    force.push(f + r);
+    bias.push(f / (f + r));
+  }
+  return force.length > 1 ? { force, bias } : undefined;
 }
 
 /** The trailer from the towing inputs, or undefined when not towing. */
@@ -285,8 +335,32 @@ export function powertrainOf(s: Pick<AppState, 'powertrain'>): Powertrain | unde
   };
 }
 
-export function aeroOf(s: Pick<AppState, 'aero'>): { model: AeroModel; rho: number; wind?: [number, number, number] } | undefined {
+/**
+ * Round 24, W6: the motors added in the node view that drive something, for the core (absent with none: the runs'
+ * keys unchanged). Each with its own powertrain, corners and center differential.
+ */
+export function motorsOf(s: Pick<AppState, 'driveline' | 'settings'>): VehicleProblem['motors'] {
+  const dl = drivelineOf(s);
+  if (!dl.motors?.length) return undefined;
+  const units = driveUnits(dl, s.settings);
+  const out = dl.motors.flatMap((m) => {
+    const u = units.find((x) => x.motor === m.id);
+    if (!u?.corners.length) return [];
+    const pt = powertrainOf({ powertrain: m.pt });
+    return [{ corners: u.corners, ...(pt ? { powertrain: pt } : {}), ...(u.center && u.center !== 'open' ? { centerDiff: u.center } : {}) }];
+  });
+  return out.length ? out : undefined;
+}
+
+export function aeroOf(s: Pick<AppState, 'aero'> & Partial<Pick<AppState, 'aeroParts'>>): { model: AeroModel; rho: number; wind?: [number, number, number] } | undefined {
   const a = s.aero;
+  // Round 24, W6: the aero parts added (a front wing, a rear wing…) On, their areas together, on top of the Aero's; with
+  // the Aero Off, the parts alone (its air and its drag height still theirs).
+  const on = (s.aeroParts ?? []).filter((x) => x.on);
+  const parts = on.length ? on.reduce((t, x) => ({ CdA: t.CdA + x.CdA.value, ClAf: t.ClAf - x.downF.value, ClAr: t.ClAr - x.downR.value }), { CdA: 0, ClAf: 0, ClAr: 0 }) : null;
+  if (a && !a.on && parts) {
+    return { model: { name: 'parts', CdA: 0, ClAf: 0, ClAr: 0, parts, rideHeightRef: 'absolute', dragHeight: a.dragHeight.value }, rho: airDensity(a.altitude.value, a.temperature.value), ...(a.wind && (a.wind[0] || a.wind[1]) ? { wind: a.wind } : {}) };
+  }
   if (!a?.on) return undefined;
   // The side force, roll sensitivity and balance shift (generic values) also apply to an imported model that has none.
   const extra = {
@@ -294,7 +368,8 @@ export function aeroOf(s: Pick<AppState, 'aero'>): { model: AeroModel; rho: numb
     ...(a.rollSensF.value || a.rollSensR.value ? { rollSens: { front: a.rollSensF.value, rear: a.rollSensR.value } } : {}),
     ...(a.yawBalance.value ? { yawBalance: a.yawBalance.value } : {}),
   };
-  const model: AeroModel = a.file ? { ...extra, ...a.file } : { name: 'generic', CdA: a.CdA.value, ClAf: -a.downF.value, ClAr: -a.downR.value, rideHeightRef: 'absolute', dragHeight: a.dragHeight.value, ...extra };
+  const own: AeroModel = a.file ? { ...extra, ...a.file } : { name: 'generic', CdA: a.CdA.value, ClAf: -a.downF.value, ClAr: -a.downR.value, rideHeightRef: 'absolute', dragHeight: a.dragHeight.value, ...extra };
+  const model: AeroModel = parts ? { ...own, parts } : own;
   return { model, rho: airDensity(a.altitude.value, a.temperature.value), ...(a.wind && (a.wind[0] || a.wind[1]) ? { wind: a.wind } : {}) };
 }
 
@@ -308,9 +383,11 @@ export function gripScaledState(s: AppState, f: number): AppState {
   const tir = <T,>(m: T): T => (m && typeof m === 'object' && (m as { kind?: string }).kind === 'tir' ? scaleGrip(m as unknown as TireGrip, f) as unknown as T : m);
   return {
     ...s,
-    tireGrip: { ...s.tireGrip, pDx1: fieldTimes(s.tireGrip.pDx1), pDx2: fieldTimes(s.tireGrip.pDx2), pDy1: fieldTimes(s.tireGrip.pDy1), pDy2: fieldTimes(s.tireGrip.pDy2) },
-    tireFile: tir(s.tireFile), tireFileRear: tir(s.tireFileRear),
-    tireFileCorners: Object.fromEntries(Object.entries(s.tireFileCorners).map(([id, m]) => [id, tir(m)])) as AppState['tireFileCorners'],
+    // (Round 24, W13: every Tire model node's.)
+    tires: s.tires.map((t) => ({
+      ...t, file: tir(t.file),
+      grip: { ...t.grip, pDx1: fieldTimes(t.grip.pDx1), pDx2: fieldTimes(t.grip.pDx2), pDy1: fieldTimes(t.grip.pDy1), pDy2: fieldTimes(t.grip.pDy2) },
+    })),
     grip: { ...s.grip, muRef: fieldTimes(s.grip.muRef) },
   };
 }
@@ -320,10 +397,9 @@ export function windState(s: AppState, wind: [number, number, number]): AppState
   return wind[0] || wind[1] ? { ...s, aero: { ...s.aero, wind } } : s;
 }
 
-/** The tire grip model of an axle: the rear's own setting, or the front / both-axle model. */
-export function tireGripFor(s: Pick<AppState, 'tireGrip' | 'tireFile' | 'tireFileRear'>, axle: 'front' | 'rear'): TireGrip {
-  if (axle === 'rear' && s.tireFileRear) return s.tireFileRear === 'simple' ? tireGripOf(s.tireGrip) : s.tireFileRear;
-  return tireGripOf(s.tireGrip, s.tireFile);
+/** The tire grip model of an axle (its left corner's Tire model node's). */
+export function tireGripFor(s: Pick<AppState, 'tires'>, axle: 'front' | 'rear'): TireGrip {
+  return tireGripForCorner(s, axle === 'front' ? 'FL' : 'RL');
 }
 
 /** Round 16, R6b: the corners' own ride height offsets (none set: nothing). */
@@ -332,17 +408,39 @@ export function cornerRideOffsets(r: AppState['rideHeight']): { corners?: Partia
   return e.length ? { corners: Object.fromEntries(e.map(([id, f]) => [id, f!.value])) } : {};
 }
 
-/** Round 16, R6: a corner's tire grip model: its own (a file or the simple coefficients), else its axle's. */
-export function tireGripForCorner(s: Pick<AppState, 'tireGrip' | 'tireFile' | 'tireFileRear' | 'tireFileCorners'>, id: CornerId): TireGrip {
-  const own = s.tireFileCorners?.[id];
-  if (own) return own === 'simple' ? tireGripOf(s.tireGrip) : own;
-  return tireGripFor(s, id === 'FL' || id === 'FR' ? 'front' : 'rear');
+/**
+ * Round 16, R6 — round 24, W13: a corner's tire grip model, its Tire model node's (its file, or its simple
+ * coefficients). The same object for every corner on one node (a node's simple model is made once per node list).
+ */
+export function tireGripForCorner(s: Pick<AppState, 'tires'>, id: CornerId): TireGrip {
+  return gripOfNodes(s.tires).get(tireOf(s.tires, id).id)!;
+}
+const gripMemo = new WeakMap<readonly TireSpec[], Map<string, TireGrip>>();
+function gripOfNodes(tires: readonly TireSpec[]): Map<string, TireGrip> {
+  let m = gripMemo.get(tires);
+  if (!m) { m = new Map(tires.map((t) => [t.id, tireGripOf(t.grip, t.file)])); gripMemo.set(tires, m); }
+  return m;
 }
 
-/** The corners' own grip models (none: undefined), for the whole-car problem. */
-export function tireGripCornersOf(s: Pick<AppState, 'tireGrip' | 'tireFile' | 'tireFileRear' | 'tireFileCorners'>): Partial<Record<CornerId, TireGrip>> | undefined {
-  const ids = (Object.keys(s.tireFileCorners ?? {}) as CornerId[]).filter((id) => s.tireFileCorners[id]);
-  return ids.length ? Object.fromEntries(ids.map((id) => [id, tireGripForCorner(s, id)])) : undefined;
+/**
+ * The corners' grip models for the whole-car problem when they aren't all one tire (else undefined: the problem's
+ * `tireGrip` is every corner's).
+ */
+export function tireGripCornersOf(s: Pick<AppState, 'tires'>): Partial<Record<CornerId, TireGrip>> | undefined {
+  const one = CORNER_IDS.every((id) => tireOf(s.tires, id) === tireOf(s.tires, 'FL'));
+  return one ? undefined : Object.fromEntries(CORNER_IDS.map((id) => [id, tireGripForCorner(s, id)]));
+}
+
+/**
+ * W13: the tires' grip against temperature for the problem — per axle (each its left corner's node), and per corner
+ * where a corner's differs from its axle's (none: every tire 'none').
+ */
+export function tireCompoundsOf(s: Pick<AppState, 'tires'>): Pick<VehicleProblem, 'tireCompound' | 'tireCompoundCorners'> {
+  const of = (id: CornerId) => tireOf(s.tires, id).compound;
+  if (CORNER_IDS.every((id) => of(id) === 'none')) return {};
+  const axle = { front: of('FL'), rear: of('RL') };
+  const own = CORNER_IDS.filter((id) => of(id) !== axle[isFront(id) ? 'front' : 'rear']);
+  return { tireCompound: axle, ...(own.length ? { tireCompoundCorners: Object.fromEntries(own.map((id) => [id, of(id)])) } : {}) };
 }
 
 /** The tire grip model in use: a loaded `.tir` file, or the simple coefficients. */
@@ -445,7 +543,7 @@ export function buildProblem(s: AppState): BuiltProblem<CornerProblem> {
       return [{ hold, lo: r.lo.value, hi: r.hi.value }];
     }).concat(rangesFor(s, root)),
     tire: model ? { profile: toProfile(s.geom), model, staticLoad, rollLoadFactor: o.rollLoadFactor.value, grip: gripModelOf(s.grip), tireGrip: tireGripForCorner(s, s.activeCorner), pressure: tirePressure(model) } : undefined,
-    ...(s.settings[s.activeCorner].steered && s.geom.kind !== 'twistBeam' ? { steering: effortSpecOf(s, staticLoad) } : {}),
+    ...(s.settings[s.activeCorner].steered && s.geom.kind !== 'twistBeam' ? { steering: effortSpecOf(s, staticLoad, s.activeCorner) } : {}),
   };
   const blockers: string[] = [];
   if (!goals.length) blockers.push('Turn on at least one goal.');
@@ -456,31 +554,67 @@ export function buildProblem(s: AppState): BuiltProblem<CornerProblem> {
 }
 
 /** The steering-effort goals' inputs: ratio at center, parking μ, pneumatic trail, the check's lateral g, the tire load. */
-export function effortSpecOf(s: Pick<AppState, 'steer' | 'steerCurve'> & Partial<Pick<AppState, 'settings'>>, load: number): EffortSpec {
-  const sys = steerSystemOf(s);
+export function effortSpecOf(s: Pick<AppState, 'steer' | 'steerCurve'> & Partial<Pick<AppState, 'settings' | 'nodeModes' | 'steerNodes'>>, load: number, corner?: CornerId): EffortSpec {
+  const sys0 = steerSystemOf(s);
+  // (Round 24, W7: a corner's own assist — the Power steering node it's wired through, or none — and its own rack's
+  // travel per turn, when it's on a node added.)
+  const own = corner && s.settings ? assistsOf(s as Parameters<typeof assistsOf>[0], sys0.assistPower)?.[corner] : undefined;
+  const sys = own === undefined ? sys0 : { ...sys0, assistPower: own };
+  const rack = corner && s.settings ? racksOf(s as Parameters<typeof racksOf>[0], { cFactor: s.steer.cFactor.value })?.[corner] : undefined;
   return {
-    cFactor: inputPerRev(0, ratioSpecOf(s)), mu: s.steer.mu.value, load,
+    cFactor: inputPerRev(0, ratioSpecOf(s)) * (rack ? Math.abs(rack.scale) || 1 : 1), mu: s.steer.mu.value, load,
     lateralG: s.steer.effortG.value, pneumaticTrail: s.steer.pneumaticTrail.value,
     ...(sys.assistPower > 0 ? { assist: sys } : {}),
   };
 }
 
-/** Round 21: power steering is on where a steered corner has it ticked (absent: as *Steers*); without settings, on. */
-export const powerSteeringOn = (settings: AppState['settings'] | undefined) =>
-  !settings || CORNER_IDS.some((id) => settings[id].steered && settings[id].powerSteering !== false);
+/**
+ * Round 21: power steering is on where a steered corner has it ticked (absent: as *Steers*); without settings, on.
+ * Round 24, W3: not with the power steering node bypassed (by hand) or Off.
+ */
+export const powerSteeringOn = (settings: AppState['settings'] | undefined, modes?: NodeModes) =>
+  powerSteeringMode(modes) === 'on' && (!settings || CORNER_IDS.some((id) => settings[id].steered && settings[id].powerSteering !== false));
 
 /**
  * Round 21, V1 + V2: power steering and the driver's hands, from the steering inputs (W, shares, rad/s, N·m). Its power is
  * 0 (manual) when no steered corner has power steering ticked.
  */
-export function steerSystemOf(s: Pick<AppState, 'steer'> & Partial<Pick<AppState, 'settings'>>): SteerSystem {
+export function steerSystemOf(s: Pick<AppState, 'steer'> & Partial<Pick<AppState, 'settings' | 'nodeModes'>>): SteerSystem {
   const v = (k: SteerKey) => s.steer[k]?.value ?? STEER_META[k].initial;
   const D = Math.PI / 180;
   return {
-    assistPower: powerSteeringOn(s.settings) ? Math.max(0, v('assistPower')) : 0, assistFeel: Math.min(1, Math.max(0, v('assistFeel') / 100)),
+    assistPower: powerSteeringOn(s.settings, s.nodeModes) ? Math.max(0, v('assistPower')) : 0, assistFeel: Math.min(1, Math.max(0, v('assistFeel') / 100)),
     assistTaper: Math.min(1, Math.max(0, v('assistTaper') / 100)), assistSpeed: Math.max(10, v('assistSpeed')) * D,
     friction: Math.max(0, v('steerFriction')), driverTorque: Math.max(1, v('driverTorque')), handSpeed: Math.max(10, v('handSpeed')) * D,
     returnSpeed: Math.max(0, v('returnSpeed')), returnG: Math.max(0.01, v('returnG')),
+  };
+}
+
+/**
+ * The car's steering for the tests: which corners steer, the first rack's ratio and limit, and (round 24, W7) the
+ * corners on a Steering node added (its own ratio and limit) and each corner's assist when a Power steering node added
+ * (or a rack added) is in use — absent otherwise, so the runs' keys are unchanged.
+ */
+export function steeringOf(s: Pick<AppState, 'settings' | 'steer' | 'steerCurve'> & Partial<Pick<AppState, 'nodeModes' | 'steerNodes'>>): SteeringSpec {
+  const main = { cFactor: s.steer.cFactor.value };
+  const racks = racksOf(s, main);
+  const assist = assistsOf(s, steerSystemOf(s).assistPower);
+  let rackLimit = Math.abs(s.steer.rackLimit.value);
+  // (With no corner on the first rack, the steering wheel's travel ends where the first of the racks used reaches its own.)
+  if (racks) {
+    const onMain = CORNER_IDS.some((id) => s.settings[id].steered && !racks[id]);
+    if (!onMain) {
+      const ends = Object.values(racks).map((r) => (Math.abs(r!.scale) > 1e-9 ? r!.limit / Math.abs(r!.scale) : Infinity));
+      const end = Math.min(...ends);
+      if (Number.isFinite(end) && end > 0) rackLimit = end;
+    }
+  }
+  return {
+    steered: Object.fromEntries(CORNER_IDS.map((id) => [id, s.settings[id].steered])) as SteeringSpec['steered'],
+    rackLimit, cFactor: s.steer.cFactor.value, cFactorLock: s.steer.cFactorLock.value,
+    ...(ratioSpecOf(s).curve ? { curve: ratioSpecOf(s).curve } : {}),
+    ...(racks ? { racks } : {}),
+    ...(assist ? { assist } : {}),
   };
 }
 
@@ -491,7 +625,7 @@ function effortByDesign(s: AppState): Partial<Record<CornerId, EffortSpec>> {
   const out: Partial<Record<CornerId, EffortSpec>> = {};
   for (const { root, corners } of designRoots(s)) {
     if (all[root].geom.kind === 'twistBeam' || !corners.some((id) => s.settings[id].steered)) continue;
-    out[root] = effortSpecOf(s, loads[root]);
+    out[root] = effortSpecOf(s, loads[root], corners.find((id) => s.settings[id].steered));
   }
   return out;
 }
@@ -571,7 +705,6 @@ export function buildVehicleProblem(s: AppState, over: { caseSource?: string; pl
   const brakes = brakesOf(s);
   const brk = brakes ? {
     limit: { front: brakes.capacity.axleForce.front, rear: brakes.capacity.axleForce.rear, maxPedal: brakes.system.maxPedalForce },
-    useBias: s.brakes.useBias && Number.isFinite(brakes.capacity.bias) ? brakes.capacity.bias : undefined,
   } : null;
   const o = { ...s.vehicleOptimizer, ...(over.caseSource ? { caseSource: over.caseSource } : {}) };
   const all = mergedCorners(s);
@@ -646,25 +779,33 @@ export function buildVehicleProblem(s: AppState, over: { caseSource?: string; pl
     ...(bounds.length ? { bounds } : {}),
     roots: Object.fromEntries(CORNER_IDS.map((id) => [id, rootOf(id, s.links)])) as Record<CornerId, CornerId>,
     settings: Object.fromEntries(CORNER_IDS.map((id) => [id, {
-      brake: s.settings[id].brake, drive: s.settings[id].powered ? s.settings[id].drive : 'none', abs: s.settings[id].abs,
+      // (Round 24, W9: ABS from the ABS modules wired to it that are On.)
+      brake: s.settings[id].brake, drive: s.settings[id].powered ? s.settings[id].drive : 'none', abs: absFor(s, id), ...(absLowFor(s, id) ? { absLow: true } : {}),
     }])) as VehicleProblem['settings'],
     diff: { front: s.settings.FL.diff, rear: s.settings.RL.diff },
-    steering: {
-      steered: Object.fromEntries(CORNER_IDS.map((id) => [id, s.settings[id].steered])),
-      rackLimit: Math.abs(s.steer.rackLimit.value), cFactor: s.steer.cFactor.value, cFactorLock: s.steer.cFactorLock.value,
-      ...(ratioSpecOf(s).curve ? { curve: ratioSpecOf(s).curve } : {}),
-    },
+    // Round 24, W4: the center differential as wired (absent when open or not there: the runs' keys unchanged).
+    ...((() => { const c = centerDiffOf(s); return c && c !== 'open' ? { centerDiff: c } : {}; })()),
+    steering: steeringOf(s),
     ...(goals.some((g) => VEHICLE_GOAL_META[g.kind].limit || g.kind === 'recentering') ? { effort: effortByDesign(s) } : {}),
     ride: { rollInertia: Math.max(0.1, v.rollInertia.value), pitchInertia: Math.max(0.1, v.pitchInertia.value), yawInertia: Math.max(0.1, v.yawInertia.value), tireDamping: Math.max(0, v.tireDamping.value), relaxation: Math.max(0, v.relaxation.value) },
     mass: v.mass.value, cg: { x: v.cgX.value, height: v.cgY.value, z: v.cgZ.value }, seat: { ahead: v.seatAhead.value, above: v.seatAbove.value }, wheelbase: v.wheelbase.value,
     rollingResistance: Math.max(0, v.rollingResistance.value), pneumaticTrail: s.steer.pneumaticTrail.value,
     steerSystem: steerSystemOf(s),
     shimmy: shimmySpecOf(s),
-    ...(s.tireCompound && (s.tireCompound.front !== 'none' || s.tireCompound.rear !== 'none') ? { tireCompound: { ...s.tireCompound } } : {}),
+    // (Round 24, W13: each Tire model node's grip against temperature.)
+    ...tireCompoundsOf(s),
     // Round 23, step 3: the parts' own strengths (absent while every part is on the estimate at 1.5×: the runs' keys unchanged).
     ...(s.strength && strengthToJson(s.strength) ? { strength: s.strength } : {}),
-    brakeBias: brk?.useBias ?? v.brakeBias.value / 100, driveSplit: v.driveSplit.value / 100, autoPreload: s.autoPreload,
+    brakeBias: brakeBiasOf(s, brakes), driveSplit: v.driveSplit.value / 100, autoPreload: s.autoPreload,
+    // (W9: the bias as the braking force rises, with a Knee-and-slope valve: absent otherwise, the runs' keys unchanged.)
+    ...((() => { const c = brakeBiasCurveOf(s); return c ? { brakeBiasCurve: c } : {}; })()),
     ...(brk ? { brakeLimit: brk.limit } : {}),
+    // (Round 24, W5: the handbrake as wired.)
+    ...(handbrakeFor(s) ? { handbrake: handbrakeFor(s) } : {}),
+    // (W10: the steering brakes as wired.)
+    ...(steerBrakesFor(s) ? { steerBrakes: steerBrakesFor(s) } : {}),
+    // (W11: the signal nodes, when a steering brake's Pull is wired from one.)
+    ...(s.signals?.length && steerBrakesFor(s)?.some((b) => b.pull) ? { signals: s.signals } : {}),
     ...(s.brakes.tc ? { brakeTC: true } : {}),
     ...(brakes?.thermal ? { brakeThermal: brakes.thermal } : {}),
     ...(brakes?.detail ? { brakeDetail: { system: brakes.system, detail: brakes.detail } } : {}),
@@ -684,8 +825,8 @@ export function buildVehicleProblem(s: AppState, over: { caseSource?: string; pl
     ...(o.combinedBrakeG && o.combinedBrakeG.value > 0 ? { limitBrakingG: o.combinedBrakeG.value } : {}),
     states: o.caseSource && (o.caseSource === 'all' || s.tests.some((x) => x.id === o.caseSource))
       ? statesForTests(s.tests, o.caseSource, { wheelbase: v.wheelbase.value, halfTrack: Math.abs(toGeometry(all[rootOf('FL', s.links)].geom).wheel.center.x) }, over.plans) : undefined,
-    goals, ...(designGoals.length ? { designGoals } : {}), variables, holds, ...(keptRanges.length ? { ranges: keptRanges } : {}), aero: aeroOf(s), ...(powertrainOf(s) ? { powertrain: powertrainOf(s) } : {}),
-    ...(s.rideHeight?.on ? { rideHeight: { front: s.rideHeight.front.value, rear: s.rideHeight.rear.value, ...cornerRideOffsets(s.rideHeight) } } : {}), frameOffset: s.rideHeight?.offset?.value ?? 0, grip: gripModelOf(s.grip), tireGrip: tireGripFor(s, 'front'), ...(s.tireFileRear ? { tireGripRear: tireGripFor(s, 'rear') } : {}), ...(tireGripCornersOf(s) ? { tireGripCorners: tireGripCornersOf(s) } : {}), keepClose: Math.max(0, o.keepClose.value), starts: o.starts ?? 1,
+    goals, ...(designGoals.length ? { designGoals } : {}), variables, holds, ...(keptRanges.length ? { ranges: keptRanges } : {}), aero: aeroOf(s), ...(powertrainOf(s) ? { powertrain: powertrainOf(s) } : {}), ...(motorsOf(s) ? { motors: motorsOf(s) } : {}),
+    ...(s.rideHeight?.on ? { rideHeight: { front: s.rideHeight.front.value, rear: s.rideHeight.rear.value, ...cornerRideOffsets(s.rideHeight) } } : {}), frameOffset: s.rideHeight?.offset?.value ?? 0, grip: gripModelOf(s.grip), tireGrip: tireGripFor(s, 'front'), ...(tireOf(s.tires, 'RL') !== tireOf(s.tires, 'FL') ? { tireGripRear: tireGripFor(s, 'rear') } : {}), ...(tireGripCornersOf(s) ? { tireGripCorners: tireGripCornersOf(s) } : {}), keepClose: Math.max(0, o.keepClose.value), starts: o.starts ?? 1,
   };
   // Ground clearance moves both axles' ride heights from where they are (set, or the design position).
   if (clearance) {

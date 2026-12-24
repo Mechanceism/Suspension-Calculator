@@ -250,7 +250,7 @@ describe('strength settings in the project file (format 78)', () => {
     f.formatVersion = 77;
     const r = trip(f);
     expect(r.design.strength).toEqual(DEFAULT_STRENGTH);
-    expect(r.warnings).toEqual(['Upgraded from file format 77 to 78.']);
+    expect(r.warnings).toContain('Upgraded from file format 77 to 78.');
     const bad = readStrength({ factor: -1, links: { front: 'no' }, parts: { FL: { x: { source: 'magic' }, y: { source: 'tube', od: -3, wall: 2 } }, ZZ: {} } });
     expect(bad).toEqual({ factor: 1.5, links: { front: true, rear: true }, parts: { FL: { y: { source: 'tube', wall: 2 } } } });
   });

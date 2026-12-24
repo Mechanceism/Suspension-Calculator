@@ -1,4 +1,4 @@
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent, type ReactNode } from 'react';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { showView, slotRef, useViewFade } from './viewport/viewFade';
 import { useModel } from './useModel';
 import { useApp, pickDesign } from './store';
@@ -12,6 +12,14 @@ import { StrengthMenu, useCarsPartWorst } from './panels/StrengthMenu';
 import { partPaint, useStrengthBy } from './strengthPaint';
 import { TestsSidebar as TestsSidebarRaw, TestResults as TestResultsRaw, TestViewBar as TestViewBarRaw, useActiveTest } from './panels/TestsPanels';
 import { CourseViewport, useTestView, setTestView } from './viewport/CourseView';
+import { NodeView } from './nodes/NodeView';
+import { useNodeView, setNodesOn } from './nodes/nodeViewStore';
+import { useShallow } from 'zustand/react/shallow';
+import { useWindows, shownAt } from './windows/windowStore';
+import { DockArea, DockSplitter, WindowLayer, WindowMenu, type WinContents } from './windows/Windows';
+
+/** No other cars (a stable empty list, outside Results). */
+const NO_CARS: never[] = [];
 
 // The Tests panels read the store themselves: memoized so the vehicle model changing (every playback
 // frame) doesn't re-render them.
@@ -26,6 +34,23 @@ function TestsViewSwitch() {
     <div className="view-mode-switch" role="tablist" aria-label="Test view">
       <button role="tab" aria-selected={mode === 'static'} className={`chip${mode === 'static' ? ' on' : ''}`} onClick={() => setTestView({ mode: 'static' })} title="The car in place, posed for the selected segment or the playback moment">Static</button>
       <button role="tab" aria-selected={mode === 'dynamic'} className={`chip${mode === 'dynamic' ? ' on' : ''}`} onClick={() => setTestView({ mode: 'dynamic' })} title="The course in 3D with the car driving it (Play)">Dynamic</button>
+    </div>
+  );
+}
+
+/**
+ * Round 24, Y1: the view area shows the 3D view or the node view (in every tab); in Tests, with the 3D view, the
+ * Static / Dynamic switch beside it.
+ */
+function ViewModeBar({ tests }: { tests: boolean }) {
+  const on = useNodeView((s) => s.on);
+  return (
+    <div className="view-mode-bar">
+      <div className="view-mode-switch" role="tablist" aria-label="View area">
+        <button role="tab" aria-selected={!on} className={`chip${!on ? ' on' : ''}`} onClick={() => setNodesOn(false)} title="The 3D view">3D</button>
+        <button role="tab" aria-selected={on} className={`chip${on ? ' on' : ''}`} onClick={() => setNodesOn(true)} title="The node view: every part as a node, wired as they connect (like Blender's node editor)">Nodes</button>
+      </div>
+      {tests && !on && <TestsViewSwitch />}
     </div>
   );
 }
@@ -100,6 +125,9 @@ function ViewStack({ corner, vehicle, active, cars = [], course }: {
   const by = useStrengthBy((s) => s.by);
   const paint = useMemo(() => (strengthOn ? (refParts ? partPaint(refParts.worst, refParts.strength, by) : null) : undefined), [strengthOn, refParts, by]);
   const sGrid = [useCarModelsStore(), useCarModelsStore(), useCarModelsStore(), useCarModelsStore()];
+  // Round 24, Y1: with the node view shown, no 3D view draws (it stays underneath, as it was).
+  const nodesOn = useNodeView((s) => s.on);
+  const live = (k: ViewKey) => active === k && !nodesOn;
   // Build the others a little after start, one at a time, so the first visit to each doesn't flash either.
   useEffect(() => {
     const timers = VIEW_KEYS.map((k, i) => window.setTimeout(() => setBuilt((b) => (b[k] ? b : { ...b, [k]: true })), 2500 + i * 700));
@@ -117,7 +145,7 @@ function ViewStack({ corner, vehicle, active, cars = [], course }: {
           const main = shown[0];
           return (
             <GridFrom stores={sGrid} on={gridOn}>{(grid) => (
-              <Viewport model={main?.corner ?? corner} active={active === 'corner'} editable={!inResults}
+              <Viewport model={main?.corner ?? corner} active={live('corner')} editable={!inResults}
                 design={main?.car.snap ? withActiveCorner(main.car.snap.design, activeCorner) : null} mainHidden={!!main?.car.hidden}
                 ghosts={shown.slice(1).filter((m) => !m.car.hidden && m.corner).map((m) => ({ model: m.corner!, color: m.car.color, id: m.car.id }))}
                 {...(grid ? { grid } : {})} />
@@ -127,20 +155,21 @@ function ViewStack({ corner, vehicle, active, cars = [], course }: {
       </Keep>}
       {built.vehicle && <Keep viewKey="vehicle" state={st('vehicle')}>
         <EachCarTo store={sVehicle} cars={cars} on={cars.length > 0 && drawn('vehicle')} current={current} />
-        <CarsFrom store={sVehicle}>{(ms) => <VehicleViewport model={ms[0]?.vehicle ?? vehicle} active={active === 'vehicle'} ghosts={ghostsOf(ms)} tags={tagsOf(ms)} mainHidden={!!ms[0]?.car.hidden} editable={!inResults} paint={paint} />}</CarsFrom>
+        <CarsFrom store={sVehicle}>{(ms) => <VehicleViewport model={ms[0]?.vehicle ?? vehicle} active={live('vehicle')} ghosts={ghostsOf(ms)} tags={tagsOf(ms)} mainHidden={!!ms[0]?.car.hidden} editable={!inResults} paint={paint} />}</CarsFrom>
       </Keep>}
       {built.testsStatic && <Keep viewKey="testsStatic" state={st('testsStatic')}>
         <EachCarTo store={sStatic} cars={cars} on={cars.length > 0 && drawn('testsStatic')} current={current} />
-        <CarsFrom store={sStatic}>{(ms) => <VehicleViewport model={ms[0]?.vehicle ?? vehicle} memoryKey="testsStatic" active={active === 'testsStatic'} ghosts={ghostsOf(ms)} tags={tagsOf(ms)} mainHidden={!!ms[0]?.car.hidden} editable={false} />}</CarsFrom>
+        <CarsFrom store={sStatic}>{(ms) => <VehicleViewport model={ms[0]?.vehicle ?? vehicle} memoryKey="testsStatic" active={live('testsStatic')} ghosts={ghostsOf(ms)} tags={tagsOf(ms)} mainHidden={!!ms[0]?.car.hidden} editable={false} />}</CarsFrom>
       </Keep>}
       {built.testsDynamic && <Keep viewKey="testsDynamic" state={st('testsDynamic')}>
         <EachCarTo store={sDynamic} cars={cars} on={cars.length > 0 && !!course && drawn('testsDynamic')} current={current} />
         <CarsFrom store={sDynamic}>{(ms) => (
-          <CourseViewport model={ms[0]?.vehicle ?? vehicle} test={test} active={active === 'testsDynamic'} {...(ms[0] ? { mainLabel: ms[0].car.tag } : {})} tags={tagsOf(ms)} mainHidden={!!ms[0]?.car.hidden}
+          <CourseViewport model={ms[0]?.vehicle ?? vehicle} test={test} active={live('testsDynamic')} {...(ms[0] ? { mainLabel: ms[0].car.tag } : {})} tags={tagsOf(ms)} mainHidden={!!ms[0]?.car.hidden}
             ghosts={course?.ghosts.map((x) => ({ ...x, model: ms.find((m) => m.car.id === x.id)?.vehicle ?? null }))} />
         )}</CarsFrom>
       </Keep>}
-      {(active === 'testsStatic' || active === 'testsDynamic') && <TestsViewSwitch />}
+      {nodesOn && <div className="node-slot"><NodeView /></div>}
+      <ViewModeBar tests={active === 'testsStatic' || active === 'testsDynamic'} />
     </div>
   );
 }
@@ -305,13 +334,37 @@ export function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  // Side panel widths: drag the edges to resize (not saved; the defaults come back on reload).
-  const [leftW, setLeftW] = useState(330);
-  const [rightW, setRightW] = useState(320);
+  // Round 24, windows: the side panels are windows (docked left, right or at the bottom under the view — a dock with
+  // two shows tabs —, floating, in a window of their own, or closed), as is the node view. Each dock's size (drag its
+  // edge) is saved with the layout in this browser; a dock with nothing in it takes no room.
+  const sides = useWindows(useShallow((s) => ({
+    left: shownAt(s, 'left'), right: shownAt(s, 'right'), bottom: shownAt(s, 'bottom'), lw: s.size.left, rw: s.size.right, bh: s.size.bottom,
+  })));
+  const leftW = sides.left ? sides.lw : 0;
+  const rightW = sides.right ? sides.rw : 0;
+  const bottomH = sides.bottom ? sides.bh : 0;
+  const contents: WinContents = {
+    inputs: workspace === 'corner' ? { title: 'Inputs', body: <><SettingsSearch /><LeftSidebar model={panelModel} /></> }
+      : workspace === 'compare' ? { title: 'Cars', body: <div className="tab-body"><CompareSidebar /></div> }
+        : workspace === 'tests' ? { title: 'Tests', body: <><SettingsSearch /><div className="tab-body"><TestsSidebar /></div></> }
+          : { title: 'Inputs', body: <><SettingsSearch /><VehicleSidebar model={panelVehicle} /></> },
+    results: workspace === 'corner' ? { title: 'Results', scroll: true, body: <><Readout model={panelModel} /><CornerCurvesM model={panelModel} /></> }
+      : workspace === 'compare' ? { title: 'Results', scroll: true, body: <CompareResults corner={model} vehicle={vehicle} /> }
+        : workspace === 'tests' ? { title: 'Test results', scroll: true, body: <TestResults /> }
+          : { title: 'Results', scroll: true, body: <VehicleResults model={panelVehicle} /> },
+    nodes: { title: 'Nodes', body: <NodeView own /> },
+  };
+  const bar = workspace === 'corner' ? <MotionBar model={model} />
+    : workspace === 'compare' ? (compareTests ? <PlaybackBar test={course?.test ?? null} compare /> : compareCorners ? <MotionBar model={model} /> : <VehicleMotionBar />)
+      : workspace === 'tests' ? <TestViewBar /> : <VehicleMotionBar />;
 
   return (
     // --left-w: the Optimize menu sits beside the left panel and follows its edge (round 8, J2).
-    <div className="app" style={{ gridTemplateColumns: `${leftW}px 5px minmax(200px, 1fr) 5px ${rightW}px`, ['--left-w' as string]: `${leftW}px` }}>
+    <div className="app" style={{
+      gridTemplateColumns: `${leftW}px ${leftW ? 5 : 0}px minmax(200px, 1fr) ${rightW ? 5 : 0}px ${rightW}px`,
+      gridTemplateRows: `40px minmax(120px, 1fr) ${bottomH ? 5 : 0}px ${bottomH}px`,
+      ['--left-w' as string]: `${leftW}px`,
+    }}>
       <header className="topbar">
         <div className="topbar-left">
           <h1>Suspension Calculator</h1>
@@ -322,6 +375,7 @@ export function App() {
             <button className="menu-btn" onClick={redo} disabled={!canRedo} title="Redo (Ctrl+Y)">↷</button>
           </div>
           <ViewMenu />
+          <WindowMenu titles={{ inputs: contents.inputs.title, results: contents.results.title, nodes: contents.nodes.title }} />
           <OptimizeMenu />
           <StrengthMenu />
         </div>
@@ -346,74 +400,19 @@ export function App() {
       <StartChoice />
       <LimitAskDialog />
       <Notice />
-      {workspace === 'corner' ? (
-        <>
-          <aside className="left">
-            <SettingsSearch />
-            <LeftSidebar model={panelModel} />
-          </aside>
-          <Splitter area="lsplit" width={leftW} setWidth={setLeftW} sign={1} />
-          <main className="center">
-            <ViewStack corner={model} vehicle={vehicleShown} active={activeView} />
-            <MotionBar model={model} />
-          </main>
-          <Splitter area="rsplit" width={rightW} setWidth={setRightW} sign={-1} />
-          <aside className="right">
-            <Readout model={panelModel} />
-            <CornerCurvesM model={panelModel} />
-          </aside>
-        </>
-      ) : workspace === 'compare' ? (
-        <>
-          <aside className="left"><div className="tab-body"><CompareSidebar /></div></aside>
-          <Splitter area="lsplit" width={leftW} setWidth={setLeftW} sign={1} />
-          <main className="center">
-            {/* The 3D views first, in the same place as in the other workspaces (else they're rebuilt: a black flash). */}
-            <ViewStack corner={model} vehicle={vehicleShown} active={activeView} cars={cars} course={course} />
-            {compareTests ? <PlaybackBar test={course?.test ?? null} compare /> : compareCorners ? <MotionBar model={model} /> : <VehicleMotionBar />}
-          </main>
-          <Splitter area="rsplit" width={rightW} setWidth={setRightW} sign={-1} />
-          <aside className="right"><CompareResults corner={model} vehicle={vehicle} /></aside>
-        </>
-      ) : workspace === 'tests' ? (
-        <>
-          <aside className="left"><SettingsSearch /><div className="tab-body"><TestsSidebar /></div></aside>
-          <Splitter area="lsplit" width={leftW} setWidth={setLeftW} sign={1} />
-          <main className="center">
-            <ViewStack corner={model} vehicle={vehicleShown} active={activeView} />
-            <TestViewBar />
-          </main>
-          <Splitter area="rsplit" width={rightW} setWidth={setRightW} sign={-1} />
-          <aside className="right"><TestResults /></aside>
-        </>
-      ) : (
-        <>
-          <aside className="left"><SettingsSearch /><VehicleSidebar model={panelVehicle} /></aside>
-          <Splitter area="lsplit" width={leftW} setWidth={setLeftW} sign={1} />
-          <main className="center">
-            <ViewStack corner={model} vehicle={vehicleShown} active={activeView} />
-            <VehicleMotionBar />
-          </main>
-          <Splitter area="rsplit" width={rightW} setWidth={setRightW} sign={-1} />
-          <aside className="right"><VehicleResults model={panelVehicle} /></aside>
-        </>
-      )}
+      <DockArea side="left" contents={contents} />
+      {leftW > 0 && <DockSplitter side="left" />}
+      <main className="center">
+        {/* One view area for every tab (the 3D views are kept, not rebuilt: no black flash). */}
+        <ViewStack corner={model} vehicle={vehicleShown} active={activeView} cars={inCompare ? cars : NO_CARS} course={course} />
+        {bar}
+      </main>
+      {rightW > 0 && <DockSplitter side="right" />}
+      <DockArea side="right" contents={contents} />
+      {bottomH > 0 && <DockSplitter side="bottom" />}
+      <DockArea side="bottom" contents={contents} />
+      <WindowLayer contents={contents} />
     </div>
   );
 }
 
-/** Drag handle between a side panel and the viewport. */
-function Splitter({ area, width, setWidth, sign }: { area: string; width: number; setWidth: (w: number) => void; sign: 1 | -1 }) {
-  const [drag, setDrag] = useState<{ x: number; w: number } | null>(null);
-  const clamp = (w: number) => Math.round(Math.min(Math.max(w, 220), Math.min(760, window.innerWidth * 0.45)));
-  return (
-    <div
-      className={`splitter${drag ? ' active' : ''}`} style={{ gridArea: area }}
-      role="separator" aria-orientation="vertical" title="Drag to resize · double-click to reset"
-      onPointerDown={(e: RPointerEvent) => { (e.target as Element).setPointerCapture(e.pointerId); setDrag({ x: e.clientX, w: width }); }}
-      onPointerMove={(e: RPointerEvent) => { if (drag) setWidth(clamp(drag.w + sign * (e.clientX - drag.x))); }}
-      onPointerUp={(e: RPointerEvent) => { (e.target as Element).releasePointerCapture(e.pointerId); setDrag(null); }}
-      onDoubleClick={() => setWidth(sign === 1 ? 330 : 320)}
-    />
-  );
-}

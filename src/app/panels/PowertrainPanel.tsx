@@ -4,7 +4,8 @@
  * drag, the push at a few speeds and the top speed (the redline or the drag).
  */
 import { useMemo } from 'react';
-import { useApp, PT_KEYS, PT_META, PT_GAS_ONLY, ELECTRIC_DEFAULTS, defaultPowertrain, type PowertrainSettings } from '../store';
+import { useApp, PT_KEYS, PT_META, PT_GAS_ONLY } from '../store';
+import { switchPowertrainKind } from '../nodes/edits';
 import { buildVehicleProblem, powertrainOf } from '../optimizer';
 import { assembleVehicle } from '../../core/optimize/vehicle';
 import { drivenRadius } from '../../core/tests/run';
@@ -12,7 +13,6 @@ import { aeroForces } from '../../core/vehicle/aero';
 import { wheelDrive, topSpeed } from '../../core/vehicle/powertrain';
 import { torqueCurve, peakOf, pushCurve, curveStartRpm } from '../../core/vehicle/powertrainCurve';
 import { PowertrainCurves, PushChart, type ChartMark } from './PowertrainChart';
-import { formatValue } from '../../core/units/units';
 import { FieldRows, fmt } from './FieldRows';
 import { useDisplay } from '../units';
 
@@ -23,22 +23,8 @@ export function PowertrainBadge() {
   return <span className="muted small-text">{kind === 'none' ? 'off' : kind}</span>;
 }
 
-/** Switching to electric from the (gas) defaults takes typical electric values. */
-function switchKind(kind: PowertrainSettings['kind']) {
-  const s = useApp.getState();
-  const pt = s.powertrain;
-  if (kind === 'electric' && pt.kind !== 'electric') {
-    const d = defaultPowertrain();
-    const untouched = PT_KEYS.every((k) => pt[k].value === d[k].value);
-    if (untouched) {
-      const patch: Partial<PowertrainSettings> = { kind };
-      for (const [k, v] of Object.entries(ELECTRIC_DEFAULTS) as [keyof typeof ELECTRIC_DEFAULTS, number][]) patch[k] = { text: formatValue(v, PT_META[k].quantity), value: v };
-      s.setPowertrain(patch);
-      return;
-    }
-  }
-  s.setPowertrain({ kind });
-}
+/** (Round 24: in nodes/edits.ts, so the node view switches it the same way.) */
+const switchKind = switchPowertrainKind;
 
 export function PowertrainPanel() {
   const pt = useApp((s) => s.powertrain);

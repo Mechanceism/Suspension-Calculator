@@ -24,8 +24,9 @@ code, .mono { font-family: 'JetBrains Mono', ui-monospace, Consolas, monospace; 
 .app {
   display: grid;
   grid-template-columns: 330px 1fr 320px;
-  grid-template-rows: 40px 1fr;
-  grid-template-areas: 'top top top top top' 'left lsplit center rsplit right';
+  grid-template-rows: 40px 1fr 0 0;
+  /* Round 24: the bottom dock sits under the view, between the side docks. */
+  grid-template-areas: 'top top top top top' 'left lsplit center rsplit right' 'left lsplit bsplit rsplit right' 'left lsplit bottom rsplit right';
   height: 100%;
 }
 .topbar {
@@ -175,6 +176,7 @@ input[type='range'] { accent-color: var(--accent); width: 100%; }
 
 /* ---- Left sidebar tabs ---- */
 .left { display: flex; flex-direction: column; overflow: hidden; }
+.right.dock { display: flex; flex-direction: column; overflow: hidden; }
 .tabs { display: flex; border-bottom: 1px solid var(--border); background: var(--panel); flex: none; }
 .tabs button {
   flex: 1; background: none; border: none; border-bottom: 2px solid transparent; padding: 9px 4px;
@@ -520,6 +522,54 @@ input[type='range']:disabled { opacity: 0.4; }
 /* Resizable panels */
 .splitter { cursor: col-resize; background: transparent; position: relative; z-index: 5; touch-action: none; }
 .splitter:hover, .splitter.active { background: var(--accent); opacity: 0.6; }
+
+/* ---- Windows (round 24): docks with tabs, floating windows, windows of their own ---- */
+.dock { min-width: 0; min-height: 0; background: var(--bg); }
+.dock-bottom { display: flex; flex-direction: column; overflow: hidden; border-top: 1px solid var(--border); }
+.dock > .win-head { cursor: grab; touch-action: none; user-select: none; }
+.dock .win-tab { touch-action: none; }
+.splitter.across { cursor: row-resize; }
+body.win-dragging, body.win-dragging * { cursor: grabbing !important; user-select: none !important; }
+.win-head {
+  display: flex; align-items: center; gap: 4px; flex: none; min-height: 28px;
+  padding: 0 4px 0 6px; background: var(--panel); border-bottom: 1px solid var(--border);
+}
+.win-tabs { display: flex; gap: 2px; flex: 1; min-width: 0; overflow: hidden; align-self: stretch; }
+.win-tab {
+  background: none; border: none; border-bottom: 2px solid transparent; padding: 4px 8px; cursor: pointer;
+  color: var(--muted); font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.win-tab:hover { color: var(--text); }
+.win-tab.on { color: var(--text); border-bottom-color: var(--accent); }
+.win-title { flex: 1; min-width: 0; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.win-tools { display: flex; gap: 1px; flex: none; }
+.win-tools .icon-btn { padding: 0 4px; font-size: 12px; }
+.win-body { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
+.win-body.scroll { display: block; overflow-y: auto; }
+.win-body.win-nodes { position: relative; }
+.float-win {
+  position: fixed; display: flex; flex-direction: column; background: var(--bg);
+  border: 1px solid var(--border); border-radius: 6px; overflow: hidden; box-shadow: 0 8px 28px rgba(0, 0, 0, 0.5);
+}
+.float-win > .win-head { cursor: move; touch-action: none; user-select: none; }
+body.win-dragging .float-win { opacity: 0.92; }
+.float-size {
+  position: absolute; right: 0; bottom: 0; width: 14px; height: 14px; cursor: nwse-resize; touch-action: none;
+  background: linear-gradient(135deg, transparent 50%, var(--muted) 50%, var(--muted) 60%, transparent 60%, transparent 72%, var(--muted) 72%, var(--muted) 82%, transparent 82%);
+}
+.dock-hint {
+  position: fixed; z-index: 200; pointer-events: none;
+  background: color-mix(in srgb, var(--accent) 22%, transparent); border: 2px dashed var(--accent);
+}
+.dock-hint.left { left: 0; top: 40px; bottom: 0; }
+.dock-hint.right { right: 0; top: 40px; bottom: 0; }
+.dock-hint.bottom { left: 0; right: 0; bottom: 0; }
+.popout-body { margin: 0; height: 100vh; overflow: hidden; }
+.popout-root { height: 100%; display: flex; flex-direction: column; }
+.window-menu { min-width: 330px; }
+.window-row { display: flex; flex-direction: column; gap: 3px; padding: 5px 8px; }
+.window-name { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+.window-places { display: flex; gap: 4px; flex-wrap: wrap; padding-left: 22px; }
 .center { min-width: 0; }
 
 /* View menu */
@@ -817,6 +867,85 @@ tr.clickable:hover { background: var(--panel-2); }
 .view-slot.leaving { pointer-events: none; }
 .view-slot > .viewport { flex: 1; }
 .view-mode-switch { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 5; display: flex; gap: 4px; background: rgba(22, 25, 30, 0.75); padding: 3px; border-radius: 6px; }
+/* Round 24, Y1: 3D | Nodes at the top centre of the view area (with Tests' Static | Dynamic beside it). */
+.view-mode-bar { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 30; display: flex; gap: 8px; }
+.view-mode-bar .view-mode-switch { position: static; transform: none; }
+.node-slot { position: absolute; inset: 0; z-index: 20; background: #16191e; }
+.node-view { position: absolute; inset: 0; outline: none; }
+.node-view .react-flow { background: #16191e; }
+.gnode { box-sizing: border-box; background: #232831; border: 1px solid #3a4150; border-radius: 6px; font-size: 12px; color: var(--text); box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35); }
+.gnode-head { background: var(--tone); color: #0d1117; padding: 5px 10px; border-radius: 5px 5px 0 0; display: flex; flex-direction: column; }
+.gnode-head b { font-size: 12.5px; }
+.gnode-head small { font-size: 10.5px; opacity: 0.8; }
+.gnode.group { border: 2px solid var(--tone); }
+.gnode.picked { border-color: #ffffff; box-shadow: 0 0 0 2px #ffffff, 0 2px 8px rgba(0, 0, 0, 0.35); }
+.gnode.off { opacity: var(--off-node, 0.55); }
+.gnode-row { position: relative; display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 2px 12px; min-height: 26px; box-sizing: border-box; }
+.gnode-edit { display: inline-flex; align-items: center; gap: 3px; flex: none; cursor: default; }
+.gnode-edit .value-input { height: 20px; padding: 0 4px; font-size: 11.5px; }
+.gnode-edit .vi-wrap { display: inline-flex; align-items: center; gap: 2px; }
+.gnode-edit .lock-btn { padding: 0 2px; font-size: 11px; }
+.gnode-edit select { height: 21px; font-size: 11.5px; max-width: 200px; }
+.gnode-edit .chip { padding: 0 8px; height: 20px; font-size: 11px; }
+.gnode-check { display: inline-flex; align-items: center; gap: 3px; margin-right: 6px; color: var(--text); white-space: nowrap; }
+.gnode-check input { margin: 0; }
+.gnode-row.result .gnode-label { font-style: italic; }
+.gnode-val.result { color: #8ecae6; cursor: help; }
+.gnode-row.result:hover { background: rgba(142, 202, 230, 0.08); }
+.node-sens { width: 300px; background: rgba(28, 32, 39, 0.96); border: 1px solid #3a4150; border-radius: 6px; padding: 8px 10px; font-size: 12px; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.4); }
+.node-sens-head { display: flex; align-items: center; gap: 8px; }
+.node-sens-head .icon-btn { margin-left: auto; }
+.node-sens-hint { margin: 3px 0 6px; font-size: 11.5px; }
+.node-sens table { width: 100%; border-collapse: collapse; margin-top: 4px; }
+.node-sens td { padding: 2px 4px; }
+.node-sens td.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.node-sens tr.pickable { cursor: pointer; }
+.node-sens tr.pickable:hover { background: rgba(255, 255, 255, 0.06); }
+.gnode-row.out { justify-content: flex-end; }
+.gnode-row.pickable { cursor: pointer; }
+.gnode-row.pickable:hover { background: rgba(255, 255, 255, 0.05); }
+.gnode-row.lit { background: rgba(255, 214, 10, 0.2); }
+.gnode-label { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gnode-val { font-variant-numeric: tabular-nums; white-space: nowrap; }
+.gnode .sock { width: 10px; height: 10px; border: 1.5px solid #16191e; }
+/* Round 24, W3: a socket the user wires (ringed, a little bigger), a wire that can be taken away, a node's mode. */
+.gnode .sock.wire { width: 13px; height: 13px; border: 2px solid #e4e7ec; cursor: crosshair; }
+.gnode .sock.wire.connectingto, .gnode .sock.wire:hover { box-shadow: 0 0 0 3px rgba(228, 231, 236, 0.35); }
+.gnode .sock.wire.react-flow__handle-valid { box-shadow: 0 0 0 4px rgba(76, 195, 138, 0.7); }
+.react-flow__edge.wire-edge:hover .react-flow__edge-path { filter: brightness(1.35); }
+.react-flow__edge.wire-edge.selected .react-flow__edge-path { stroke-width: 3.5 !important; filter: drop-shadow(0 0 3px #ffffff); }
+.gnode-head { position: relative; }
+.gnode-mode { position: absolute; top: 4px; right: 6px; display: inline-flex; border-radius: 4px; overflow: hidden; border: 1px solid rgba(13, 17, 23, 0.45); }
+.gnode-mode button { background: rgba(13, 17, 23, 0.25); color: #0d1117; border: none; font-size: 10.5px; font-weight: 600; padding: 1px 6px; cursor: pointer; }
+.gnode-mode button + button { border-left: 1px solid rgba(13, 17, 23, 0.35); }
+.gnode-mode button:hover { background: rgba(13, 17, 23, 0.4); color: #ffffff; }
+.gnode-mode button.on-now { background: #0d1117; color: #e4e7ec; }
+.gnode-mode button.off.on-now { color: var(--bad); }
+.gnode-mode button.bypass.on-now { color: var(--warn); }
+.gnode.bypass > .gnode-head { background-image: repeating-linear-gradient(135deg, transparent 0 8px, rgba(13, 17, 23, 0.18) 8px 14px); }
+.gnode.off .gnode-mode { opacity: 1; }
+/* Round 24, W4: renaming and taking out a node, the Add menu, the Display settings. */
+.gnode-title { display: flex; align-items: center; gap: 4px; min-height: 18px; }
+.gnode-tools { display: inline-flex; gap: 1px; opacity: 0; transition: opacity 0.12s; }
+.gnode:hover .gnode-tools, .gnode.selected .gnode-tools, .react-flow__node.selected .gnode-tools { opacity: 1; }
+.gnode-tools button { background: rgba(13, 17, 23, 0.25); color: #0d1117; border: none; border-radius: 3px; font-size: 10.5px; line-height: 1; padding: 2px 4px; cursor: pointer; }
+.gnode-tools button:hover { background: #0d1117; color: #e4e7ec; }
+.gnode-rename { font: inherit; font-size: 12.5px; font-weight: 700; width: 150px; padding: 0 4px; border: 1px solid #0d1117; border-radius: 3px; background: #f4f5f7; color: #0d1117; }
+.node-add-menu { position: absolute; z-index: 20; min-width: 190px; display: flex; flex-direction: column; background: #1b1f26; border: 1px solid #3a4150; border-radius: 6px; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45); padding: 4px; }
+.node-add-menu button { text-align: left; background: none; border: none; color: #e4e7ec; padding: 4px 10px; border-radius: 4px; font-size: 12.5px; cursor: pointer; }
+.node-add-menu button:hover:not(:disabled) { background: #2b4f80; }
+.node-add-menu button:disabled { color: #7d8594; cursor: default; }
+.node-add-head { font-size: 11px; font-weight: 600; padding: 4px 10px 2px; color: #aab2bf; }
+.react-flow__panel.node-display { margin-top: 48px; display: flex; flex-direction: column; gap: 6px; background: rgba(22, 25, 30, 0.95); border: 1px solid #3a4150; padding: 8px 10px; border-radius: 6px; font-size: 12px; }
+.node-display label { display: grid; grid-template-columns: 150px 120px 44px; align-items: center; gap: 8px; }
+.node-display-foot { display: flex; gap: 6px; justify-content: flex-end; }
+/* Round 24, W5: a wire's ✕ (on hover or picked), and the knife's stroke (Ctrl+right-drag). */
+.wire-cut { position: absolute; pointer-events: all; z-index: 10; width: 20px; height: 20px; padding: 0; border-radius: 50%; border: 1px solid #e4e7ec; background: #1b1f26; color: #ff8a8a; font-size: 11px; line-height: 18px; cursor: pointer; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5); }
+.wire-cut:hover { background: #c0392b; color: #fff; }
+.node-knife { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 15; }
+.node-knife polyline { fill: none; stroke: #ff6b6b; stroke-width: 2; stroke-dasharray: 6 4; }
+.react-flow__panel.node-path { display: flex; flex-direction: row; flex-wrap: nowrap; white-space: nowrap; gap: 6px; align-items: center; background: rgba(22, 25, 30, 0.8); padding: 4px 6px; border-radius: 6px; }
+.node-hint { font-size: 11.5px; background: rgba(22, 25, 30, 0.7); padding: 3px 8px; border-radius: 4px; }
 .course-camera { position: absolute; top: 10px; right: 10px; display: flex; flex-direction: column; gap: 4px; align-items: flex-end; background: rgba(22, 25, 30, 0.7); padding: 4px 6px; border-radius: 6px; }
 /* Quick view buttons: a column at the top right, clear of the Static / Dynamic switch. */
 .view-buttons { flex-direction: column; align-items: flex-end; flex-wrap: nowrap; }

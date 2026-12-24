@@ -12,7 +12,7 @@
 import { CORNER_IDS, isLeft, type CornerId } from '../vehicle/vehicle';
 import { tireForceInCorner } from '../suspension/partForces';
 import { tieRodParkingForce } from '../suspension/steeringEffort';
-import { inputPerRev } from './steer';
+import { inputPerRev, cornerRack } from './steer';
 import { strengthRoot, strengthUse, factorOf, DEFAULT_STRENGTH, type PartLoad, type PartStrengthSpec, type StrengthSettings } from '../suspension/strength';
 import type { DoubleWishbone } from '../suspension/doubleWishbone';
 import type { AssembledVehicle, VehicleProblem } from '../optimize/vehicle';
@@ -136,7 +136,9 @@ export function partUseTracker(p: VehicleProblem, asm: AssembledVehicle, staticL
       if (!(f > c.lastF * GROWN) && !(dt >= LOOK_EVERY && f >= NEAR * c.maxF) && !(dt >= LOOK_SELDOM)) return;
       c.lastT = t; c.lastF = f; c.maxF = Math.max(c.maxF, f);
       const tv = Math.round(at.travel / TRAVEL_STEP) * TRAVEL_STEP;
-      const rack = p.steering?.steered[c.id] ? Math.round((isLeft(c.id) ? at.rack : -at.rack) / RACK_STEP) * RACK_STEP : 0;
+      // (Round 24, W7: a corner on a rack of its own at that rack's travel.)
+      const own = p.steering ? cornerRack(p.steering, c.id, at.rack) : at.rack;
+      const rack = p.steering?.steered[c.id] ? Math.round((isLeft(c.id) ? own : -own) / RACK_STEP) * RACK_STEP : 0;
       const key = `${tv}|${rack}`;
       let b = c.basis.get(key);
       if (b === undefined) {

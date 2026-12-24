@@ -9,6 +9,7 @@ import { AeroPanel } from './AeroPanel';
 import { PowertrainPanel, PowertrainBadge } from './PowertrainPanel';
 import { RideHeightPanel } from './RideHeightPanel';
 import { brakesOf, buildVehicleProblem, runRolloverJob, runDropJob } from '../optimizer';
+import { hydraulicSplit, absFor } from '../brakeLines';
 import { useWorkerValue } from '../workerValue';
 import type { RolloverStats } from '../../core/vehicle/rollover';
 import type { DropResult } from '../../core/tests/drop';
@@ -52,6 +53,8 @@ export function CornerSetup({ compact = false }: { compact?: boolean }) {
   const active = useApp((s) => s.activeCorner);
   const links = useApp((s) => s.links);
   const settings = useApp((s) => s.settings);
+  // (Round 24, W9: whether the corner has ABS — wired to an ABS module that's On, the first or one added.)
+  const hasAbs = useApp((s) => absFor(s, s.activeCorner));
   const allCorners = useCompareView((s) => s.allCorners);
   const setLink = useApp((s) => s.setLink);
   const setCornerSetting = useApp((s) => s.setCornerSetting);
@@ -131,7 +134,7 @@ export function CornerSetup({ compact = false }: { compact?: boolean }) {
         </select>
         {settings[active].brake !== 'none' && (
           <label className="check-inline" title="Anti-lock brakes on this corner. Without ABS a tire braked past its grip locks and slides (less braking force, no cornering grip).">
-            <input type="checkbox" checked={settings[active].abs} onChange={(e) => setCornerSetting(active, 'abs', e.target.checked)} />
+            <input type="checkbox" checked={hasAbs} onChange={(e) => setCornerSetting(active, 'abs', e.target.checked)} />
             ABS
           </label>
         )}
@@ -567,6 +570,7 @@ function TowPanel() {
 function BrakePanel() {
   const b = useApp((s) => s.brakes);
   const setB = useApp((s) => s.setBrakes);
+  const hydSplit = useApp((s) => hydraulicSplit(s));
   const setF = useApp((s) => s.setBrakeField);
   const setFade = useApp((s) => s.setFadeField);
   const disp = useDisplay();
@@ -626,7 +630,8 @@ function BrakePanel() {
               { label: 'Master-cylinder stroke used', value: fmt(full.strokeUse * 100, 0), unit: '%' },
             ]} />
           )}
-          <label className="check-row" title="Use the front / rear split the hydraulics make as the brake bias (instead of the Brake bias input)"><input type="checkbox" checked={b.useBias} onChange={(e) => setB({ useBias: e.target.checked })} /> Brake bias from the hydraulics</label>
+          {/* Round 24, W5: the brakes wired straight from the master cylinder (no proportioning valve, the node view's wiring). */}
+          <label className="check-row" title="The brakes wired straight from the master cylinder, with no proportioning valve: the front / rear split the hydraulics make is the brake bias (instead of the Brake bias input). In the node view: wire the corners' brakes from the Master cylinder or the Proportioning valve."><input type="checkbox" checked={hydSplit} onChange={(e) => useApp.getState().setBrakeSplit(e.target.checked)} /> Brake bias from the hydraulics (no proportioning valve)</label>
           {brk && (
             <FieldRows rows={[
               { label: 'Line pressure at full pedal, front / rear', value: `${disp.format(brk.capacity.pressure.front, 'kPa', 0)} / ${disp.format(brk.capacity.pressure.rear, 'kPa', 0)}`, unit: '' },

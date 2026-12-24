@@ -47,7 +47,7 @@ import type { CustomLinkage, CustomJoint } from '../core/suspension/customLinkag
 import type { BumpStopKind } from '../core/suspension/spring';
 import { TIRE_COMPOUNDS, type TireCompound } from '../core/tire/thermal';
 import { parseValue, type Quantity } from '../core/units/units';
-import { CORNER_IDS, isFront, type CornerId } from '../core/vehicle/vehicle';
+import { CORNER_IDS, isFront, type CornerId, type BrakeMount } from '../core/vehicle/vehicle';
 import { DIM_MEASURES } from '../core/suspension/dimensions';
 import { newSegment, newTestId, newFeature, OFF, defaultChecks, SLOW_BACK_MAX, ROUNDINGS, BROKEN_KINDS, type TestDesign, type TestSegment, type Rounding } from './tests';
 import { CHECK_IDS, CHECK_META, laneShare, type CheckProfile } from '../core/tests/checks';
@@ -59,10 +59,11 @@ import {
   defaultDesign, mergedCorners, layoutOf, rootOf, POINT_KEYS, POINT_NAMES, SCALAR_KEYS, SCALAR_META, SPRING_KEYS, SPRING_META,
   DAMPER_KEYS, DAMPER_META, STEER_KEYS, STEER_META, MECH_STEER_KEYS, STEER_SYSTEM_KEYS, TIRE_KEYS, TIRE_META, VEHICLE_KEYS, VEHICLE_META,
   DEFAULT_LINKS, DEFAULT_SETTINGS, oneDiffPerAxle, SHARED_META, defaultShared, defaultOptimizerSetup, defaultVehicleOptimizerSetup, defaultGrip, GRIP_KEYS, GRIP_META,
-  defaultTireGrip, MF_KEYS, MF_META, RIDE_KEYS, DAMPER_TWO_STAGE_KEYS, SETUP_STEPS, AERO_KEYS, AERO_META, defaultAero, PT_KEYS, PT_META, defaultPowertrain, type PowertrainSettings, BRAKE_KEYS, BRAKE_META, FADE_KEYS, FADE_META, BRAKE_MORE_KEYS, BRAKE_MORE_META, SHIMMY_KEYS, SHIMMY_META, defaultShimmy, defaultBrakes, TOW_KEYS, TOW_META, defaultTow,
+  defaultTireGrip, defaultTires, MF_KEYS, MF_META, RIDE_KEYS, DAMPER_TWO_STAGE_KEYS, SETUP_STEPS, AERO_KEYS, AERO_META, defaultAero, AERO_PART_KEYS, type AeroPart, PT_KEYS, PT_META, defaultPowertrain, type PowertrainSettings, BRAKE_KEYS, BRAKE_META, FADE_KEYS, FADE_META, BRAKE_MORE_KEYS, BRAKE_MORE_META, SHIMMY_KEYS, SHIMMY_META, defaultShimmy, defaultBrakes, TOW_KEYS, TOW_META, defaultTow,
   type VehicleOptimizerSetup, type HeldDimension, newDimId, loopInUse, type LoopSettings, DEFAULT_SEARCH_BATCH, DEFAULT_RATE_BATCH,
   type OptimizerSetup, type GoalSetting,
   type DesignState, type CornerDesign, type Field, type CornerLinks, type CornerSettings, type SharedDesign, type Axle, centerLinkDefaults, type DamperCurveText,
+  type NodeModes, type NodeMode,
 } from './store';
 
 import { KEY_DIMS } from '../core/optimize/keyDims';
@@ -71,12 +72,19 @@ import { readLearning } from '../core/optimize/heldLearning';
 import { LOWER_LIMIT_GOALS, GOAL_KINDS, type GoalKind } from '../core/optimize/corner';
 import { VEHICLE_GOAL_KINDS } from '../core/optimize/vehicle';
 import { LIST_KINDS, newRow, listKindOfCorner, isScoped, type GoalRow, type ListKind } from './goalList';
+import { checkDriveline, matchesSettings, type Driveline, type MotorSpec } from './driveline';
+import { mcsOf, valvesOf, isMcId, isValveId, isAbsId, dualOf, MC_TYPES, MAIN_MC, MAIN_HANDBRAKE, type BrakeLines, type McSpec, type ValveSpec, type AbsSpec } from './brakeLines';
+import { tidySteerNodes, MAIN_RACK, type SteerNodes, type SteerRackSpec, type AssistSpec } from './steerNodes';
+import { readSignals, isSignalId, type SignalNodeSpec } from './signalNodes';
+import { isTireId, tidyTires, type TireSpec } from './tireNodes';
 
 export const FILE_FORMAT = 'suspension-calculator-project';
-export const FORMAT_VERSION = 78;
+export const FORMAT_VERSION = 90;
 export const APP_VERSION: string = pkg.version;
 
 type FieldJson = { text: string; value: number };
+/** A .tir model in a file: its coefficients by name. */
+type TirJson = { name: string; fittyp: number; version: '6.1' | '5.2'; fnomin: number; nompres: number; p: Record<string, number> };
 type Json = Record<string, unknown>;
 
 /** Parameter name for a corner: FL_UCA_Fwd → RR_UCA_Fwd. */
@@ -149,10 +157,16 @@ export interface ProjectFile {
   };
   /** Contact-patch pressure model (contact-area goal). */
   grip: Record<string, FieldJson>;
-  /** Tire grip model: Magic Formula coefficients (format 9). */
+  /**
+   * Format 89 (round 24, W13): the tires as Tire model nodes — each its corners, its simple coefficients, its .tir
+   * model (null: the simple one) and its grip against temperature. (Before: `tireGrip`, `tireFile`, `tireFileRear`,
+   * `tireFileCorners` and `tireCompound`, made into nodes on reading.)
+   */
+  tires?: { id: string; corners: string[]; grip?: Record<string, FieldJson>; file: TirJson | null; compound?: TireCompound }[];
+  /** Tire grip model: Magic Formula coefficients (format 9; before format 89). */
   tireGrip?: Record<string, FieldJson>;
-  /** Tire model loaded from a .tir file (format 12): its coefficients, by name. */
-  tireFile?: { name: string; fittyp: number; version: '6.1' | '5.2'; fnomin: number; nompres: number; p: Record<string, number> } | null;
+  /** Tire model loaded from a .tir file (format 12; before format 89): its coefficients, by name. */
+  tireFile?: TirJson | null;
   /** Aerodynamics (format 16). */
   aero?: { on: boolean; fields: Record<string, FieldJson>; file: AeroModel | null };
   /** Static ride height (format 48): set or not, front / rear (mm). */
@@ -164,7 +178,8 @@ export interface ProjectFile {
   /** Powertrain (format 45): none / electric / gas and its values. */
   powertrain?: { kind: 'none' | 'electric' | 'gas'; fields: Record<string, FieldJson> };
   brakes?: {
-    on: boolean; dualMc: boolean; useBias: boolean; fields: Record<string, FieldJson>; fade?: { on: boolean; fields: Record<string, FieldJson> };
+    /** `useBias` (before format 82): the bias from the hydraulics — now the brakes wired straight from the master cylinder (`brakeLines`). */
+    on: boolean; dualMc: boolean; useBias?: boolean; fields: Record<string, FieldJson>; fade?: { on: boolean; fields: Record<string, FieldJson> };
     /** Format 53: brake-based traction control. */
     tc?: boolean;
     /** Format 39: drums, wheel room, detailed hydraulics, the ladder's reserve and permissions. */
@@ -173,18 +188,46 @@ export interface ProjectFile {
   tow?: { on: boolean; fields: Record<string, FieldJson> };
   /** Format 41: shimmy inputs. */
   shimmy?: { check: boolean; handsOn: boolean; fields: Record<string, FieldJson> };
-  /** Format 72: each axle's tires' grip against temperature (absent: 'none', the grip as given). */
+  /** Format 72 (before format 89): each axle's tires' grip against temperature (absent: 'none', the grip as given). */
   tireCompound?: { front: TireCompound; rear: TireCompound };
   /** Format 78: the parts' strengths (absent: the estimates, at a factor of 1.5, left and right linked). */
   strength?: Record<string, unknown>;
+  /** Format 79 (round 24): where nodes were dragged in the node view, `level/node id` → [x, y] (absent: the layout's). */
+  nodeLayout?: Record<string, [number, number]>;
+  /** Format 80 (round 24, W3): the nodes not On, e.g. `{ powerSteering: 'bypass' }` (absent: all On). */
+  nodeModes?: NodeModes;
+  /**
+   * Format 81 (round 24, W4): the drive as wired (absent: as the corners' settings make it). Format 83 (W6): the motors
+   * added, each its wires and engine.
+   */
+  driveline?: Omit<Driveline, 'motors'> & { motors?: { id: string; to: string[]; pt: { kind: 'none' | 'electric' | 'gas'; fields: Record<string, FieldJson> } }[] };
+  /** Format 81: the names given nodes, `level/node id` → name. */
+  nodeNames?: Record<string, string>;
+  /** Format 83 (round 24, W6): the aero parts added in the node view, each On or Off with its areas. */
+  aeroParts?: { id: string; on: boolean; fields: Record<string, FieldJson> }[];
+  /**
+   * Format 84 (round 24, W7): the Steering nodes added (each its ratio and limit), the Power steering nodes added (each
+   * the Steering node it's wired from, its mode and power), the corners wired to them, and the Steering node the first
+   * Power steering node is wired from.
+   */
+  steerNodes?: {
+    racks?: { id: string; fields: Record<string, FieldJson> }[];
+    assists?: { id: string; from: string; mode: string; fields: Record<string, FieldJson> }[];
+    corners?: Partial<Record<CornerId, string>>;
+    mainFrom?: string;
+  };
+  /** Format 82 (round 24, W5): the brakes as wired — the corners straight from the master cylinder, the handbrake's. */
+  brakeLines?: BrakeLines;
+  /** W11: the signal and logic nodes (format 88). */
+  signals?: SignalNodeSpec[];
   /** Setup wizard status per step (format 14). */
   setupStatus?: Record<string, 'entered' | 'estimated'>;
   /** What the car is for (format 47). */
   useCase?: string;
-  /** Rear tires (format 13): null = same as the front, 'simple', or their own .tir model. */
-  tireFileRear?: { name: string; fittyp: number; version: '6.1' | '5.2'; fnomin: number; nompres: number; p: Record<string, number> } | 'simple' | null;
-  /** A corner's own grip model (format 68): its own .tir model or 'simple'; a corner not listed uses its axle's. */
-  tireFileCorners?: Record<string, { name: string; fittyp: number; version: '6.1' | '5.2'; fnomin: number; nompres: number; p: Record<string, number> } | 'simple'>;
+  /** Rear tires (format 13; before format 89): null = same as the front, 'simple', or their own .tir model. */
+  tireFileRear?: TirJson | 'simple' | null;
+  /** A corner's own grip model (format 68; before format 89): its own .tir model or 'simple'; a corner not listed uses its axle's. */
+  tireFileCorners?: Record<string, TirJson | 'simple'>;
   /** Tests (chains of segments). */
   tests?: unknown[];
   /** Held dimensions (points named per corner, e.g. FL_UCA_Fwd). */
@@ -293,10 +336,8 @@ export function serializeProject(d: DesignState, name: string, include: { tests:
       ...(d.vehicleOptimizer.heldLearning ? { heldLearning: JSON.parse(JSON.stringify(d.vehicleOptimizer.heldLearning)) as unknown } : {}),
     },
     grip: mapFields(GRIP_KEYS, d.grip),
-    tireGrip: mapFields(MF_KEYS, d.tireGrip),
-    tireFile: d.tireFile ? tirJson(d.tireFile) : null,
-    tireFileRear: d.tireFileRear === 'simple' ? 'simple' : d.tireFileRear ? tirJson(d.tireFileRear) : null,
-    ...(Object.keys(d.tireFileCorners).length ? { tireFileCorners: Object.fromEntries(Object.entries(d.tireFileCorners).map(([id, m]) => [id, m === 'simple' ? 'simple' : tirJson(m!)])) } : {}),
+    // (Format 89, W13: the Tire model nodes.)
+    tires: d.tires.map((t) => ({ id: t.id, corners: [...t.corners], grip: mapFields(MF_KEYS, t.grip), file: t.file ? tirJson(t.file) : null, ...(t.compound !== 'none' ? { compound: t.compound } : {}) })),
     setupStatus: { ...d.setupStatus },
     ...(d.useCase ? { useCase: d.useCase } : {}),
     aero: { on: d.aero.on, fields: mapFields(AERO_KEYS, d.aero), file: d.aero.file ? JSON.parse(JSON.stringify(d.aero.file)) as AeroModel : null },
@@ -304,12 +345,34 @@ export function serializeProject(d: DesignState, name: string, include: { tests:
     rideHeight: { on: d.rideHeight.on, front: { ...d.rideHeight.front }, rear: { ...d.rideHeight.rear }, offset: { ...d.rideHeight.offset }, ...(Object.keys(d.rideHeight.corners ?? {}).length ? { corners: Object.fromEntries(Object.entries(d.rideHeight.corners!).map(([k, f]) => [k, { ...f! }])) } : {}) },
     frameLinks: Object.fromEntries(Object.entries(d.frameLinks).filter(([, l]) => l).map(([k, l]) => [k, { kind: l!.kind, offset: { ...l!.offset } }])),
     keyDims: [...d.keyDims],
-    brakes: { on: d.brakes.on, ...(d.brakes.tc ? { tc: true } : {}), dualMc: d.brakes.dualMc, useBias: d.brakes.useBias, fields: mapFields(BRAKE_KEYS, d.brakes), fade: { on: d.brakes.fade, fields: mapFields(FADE_KEYS, d.brakes) },
+    brakes: { on: d.brakes.on, ...(d.brakes.tc ? { tc: true } : {}), dualMc: d.brakes.dualMc, fields: mapFields(BRAKE_KEYS, d.brakes), fade: { on: d.brakes.fade, fields: mapFields(FADE_KEYS, d.brakes) },
       more: { drumF: d.brakes.drumF, drumR: d.brakes.drumR, detail: d.brakes.detail, allowDiscF: d.brakes.allowDiscF, allowDiscR: d.brakes.allowDiscR, fields: mapFields(BRAKE_MORE_KEYS, d.brakes) } },
     tow: { on: d.tow.on, fields: mapFields(TOW_KEYS, d.tow) },
     shimmy: { check: d.shimmy.check, handsOn: d.shimmy.handsOn, fields: mapFields(SHIMMY_KEYS, d.shimmy) },
-    ...(d.tireCompound.front !== 'none' || d.tireCompound.rear !== 'none' ? { tireCompound: { ...d.tireCompound } } : {}),
     ...((() => { const j = strengthToJson(d.strength); return j ? { strength: j } : {}; })()),
+    ...(d.nodeLayout && Object.keys(d.nodeLayout).length ? { nodeLayout: Object.fromEntries(Object.entries(d.nodeLayout).map(([k, [x, y]]) => [k, [Math.round(x), Math.round(y)]])) } : {}),
+    ...(d.nodeModes && Object.keys(d.nodeModes).length ? { nodeModes: d.nodeModes } : {}),
+    // (W4: the wired drive while it's the one in use: one its settings no longer make isn't.)
+    ...(d.driveline && matchesSettings(d.driveline, d.settings) ? { driveline: (() => {
+      const { motors, ...rest } = d.driveline!;
+      return {
+        ...(JSON.parse(JSON.stringify(rest)) as Omit<Driveline, 'motors'>),
+        ...(motors?.length ? { motors: motors.map((m) => ({ id: m.id, to: [...m.to], pt: { kind: m.pt.kind, fields: mapFields(PT_KEYS, m.pt) } })) } : {}),
+      };
+    })() } : {}),
+    ...(d.nodeNames && Object.keys(d.nodeNames).length ? { nodeNames: { ...d.nodeNames } } : {}),
+    ...(d.aeroParts?.length ? { aeroParts: d.aeroParts.map((x) => ({ id: x.id, on: x.on, fields: mapFields(AERO_PART_KEYS, x) })) } : {}),
+    ...(d.steerNodes ? {
+      steerNodes: {
+        ...(d.steerNodes.racks?.length ? { racks: d.steerNodes.racks.map((r) => ({ id: r.id, fields: mapFields(RACK_KEYS, r) })) } : {}),
+        ...(d.steerNodes.assists?.length ? { assists: d.steerNodes.assists.map((a) => ({ id: a.id, from: a.from, mode: a.mode, fields: mapFields(['assistPower'] as const, a) })) } : {}),
+        ...(d.steerNodes.corners && Object.keys(d.steerNodes.corners).length ? { corners: { ...d.steerNodes.corners } } : {}),
+        ...(d.steerNodes.mainFrom ? { mainFrom: d.steerNodes.mainFrom } : {}),
+      },
+    } : {}),
+    ...(d.brakeLines && Object.keys(d.brakeLines).length ? { brakeLines: JSON.parse(JSON.stringify(d.brakeLines)) as BrakeLines } : {}),
+    // (Format 88, W11: the signal and logic nodes.)
+    ...(d.signals?.length ? { signals: JSON.parse(JSON.stringify(d.signals)) as SignalNodeSpec[] } : {}),
     ...(include.tests ? { tests: JSON.parse(JSON.stringify(d.tests)) as unknown[] } : {}),
     dimensions: d.dimensions.map((x) => ({
       root: x.root, a: cornerParam(x.root, POINT_NAMES[x.a]), b: cornerParam(x.root, POINT_NAMES[x.b]),
@@ -576,7 +639,78 @@ const MIGRATIONS: Record<number, (f: Json) => Json> = {
   // (Also round 23: a model-and-tests file's saved results keep each part's worst load, `partUse`; older files have
   // none, so Results → Strength has nothing to show for them until their tests are run again.)
   77: (f) => ({ ...f, formatVersion: 78 }),
-  39: (f) => ({ ...f, formatVersion: 40, ...(isObj(f.vehicle) && isObj(f.vehicle.fields) ? { vehicle: { ...f.vehicle, fields: { ...f.vehicle.fields, rollingResistance: { text: '0', value: 0 } } } } : {}) }),
+  // 78 → 79: where nodes were dragged in the node view (round 24). Older files have none: each node where the layout puts it.
+  78: (f) => ({ ...f, formatVersion: 79 }),
+  // 79 → 80: the node view's node modes (round 24, W3: the power steering On / Off / Bypass). Older files: all On.
+  79: (f) => ({ ...f, formatVersion: 80 }),
+  80: (f) => ({ ...f, formatVersion: 81 }),
+  // 81 → 82: the brakes wired (round 24, W5: the master cylinder, the proportioning valve, the handbrake). The brake bias
+  // from the hydraulics (`useBias`, with them modelled) is now every corner wired straight from the master cylinder; the
+  // others go through the valve, at the bias set, as before.
+  81: (f) => ({
+    ...f, formatVersion: 82,
+    ...(isObj(f.brakes) && f.brakes.useBias === true && f.brakes.on === true ? { brakeLines: { direct: [...CORNER_IDS] } } : {}),
+  }),
+  // 82 → 83: motors added beside the Powertrain (round 24, W6: in the drive as wired). Older files: the one motor.
+  82: (f) => ({ ...f, formatVersion: 83 }),
+  // 83 → 84: Steering and Power steering nodes added (round 24, W7). Older files: the one of each.
+  83: (f) => ({ ...f, formatVersion: 84 }),
+  // 84 → 85: master cylinders and valves added (round 24, W8). Two master cylinders on a balance bar are now wired:
+  // the rears straight from a second one (the balance bar sets the bias, as it does on such a car).
+  84: (f) => {
+    if (!isObj(f.brakes) || f.brakes.dualMc !== true) return { ...f, formatVersion: 85 };
+    const l = isObj(f.brakeLines) ? f.brakeLines : {};
+    const direct = Array.isArray(l.direct) ? l.direct.filter((c) => c !== 'RL' && c !== 'RR') : [];
+    const pedal = { ...(isObj(l.pedal) ? l.pedal : {}), RL: 'mc-2', RR: 'mc-2' };
+    return { ...f, formatVersion: 85, brakeLines: { ...l, direct, pedal, mcs: [...(Array.isArray(l.mcs) ? l.mcs : []), { id: 'mc-2', type: 'pedal' }] } };
+  },
+  // 85 → 86: Knee-and-slope valves and ABS modules (round 24, W9). Older files: Fixed % valves, the one ABS module (the
+  // corners' ABS ticks).
+  85: (f) => ({ ...f, formatVersion: 86 }),
+  // 86 → 87: where a steering brake starts (round 24, W10). Older files: at 70 % of the steering's travel to the lock.
+  86: (f) => ({ ...f, formatVersion: 87 }),
+  // 87 → 88: the signal and logic nodes, and a steering brake's Pull (round 24, W11). Older files: none.
+  87: (f) => ({ ...f, formatVersion: 88 }),
+  // 88 → 89: the tires as Tire model nodes (round 24, W13): an older file's tire fields are made into nodes on reading.
+  88: (f) => ({ ...f, formatVersion: 89 }),
+  // 89 → 90: ABS in the brake line (round 24, W14). The first ABS module Off now cuts the pressure: an older file's Off
+  // (no anti-lock) is Bypass. An ABS module added gets a channel for each corner it had, fed from that corner's line,
+  // and the corner wired from it. A corner on the first (its tick) wired from elsewhere goes through its channel, fed
+  // from there.
+  89: (f) => {
+    const out: Json = { ...f, formatVersion: 90 };
+    if (isObj(f.nodeModes) && f.nodeModes.abs === 'off') out.nodeModes = { ...f.nodeModes, abs: 'bypass' };
+    const l = isObj(f.brakeLines) ? f.brakeLines : null;
+    if (!l) return out;
+    const settings = isObj(f.settings) ? f.settings : {};
+    const absTick = (c: string) => !(isObj(settings[c]) && (settings[c] as Json).abs === false);
+    const pedal: Json = { ...(isObj(l.pedal) ? l.pedal : {}) };
+    let direct: string[] = Array.isArray(l.direct) ? l.direct.filter((c): c is string => typeof c === 'string') : [];
+    const main = (Array.isArray(l.valves) ? l.valves : []).find((v) => isObj(v) && v.id === 'valve');
+    const outs = isObj(main) && typeof main.outputs === 'number' ? main.outputs : 2;
+    const before = (c: string) => (direct.includes(c) ? 'mc' : typeof pedal[c] === 'string' ? pedal[c] as string : `valve:${c.startsWith('F') || outs === 1 ? 0 : 1}`);
+    const taken = new Set<string>();
+    const abs: Json[] = [];
+    for (const a of Array.isArray(l.abs) ? l.abs : []) {
+      if (!isObj(a) || typeof a.id !== 'string') continue;
+      const corners = (Array.isArray(a.corners) ? a.corners : []).filter((c): c is string => typeof c === 'string' && (CORNER_IDS as readonly string[]).includes(c) && !taken.has(c)).slice(0, 4);
+      const inputs: Json = {};
+      corners.forEach((c, k) => { inputs[String(k)] = before(c); taken.add(c); pedal[c] = `${a.id}:${k}`; direct = direct.filter((x) => x !== c); });
+      abs.push({ id: a.id, ...(a.off === true ? { mode: 'bypass' } : {}), channels: Math.max(1, corners.length), ...(corners.length ? { inputs } : {}) });
+    }
+    const mainInputs: Json = {};
+    for (const [k, c] of CORNER_IDS.entries()) {
+      if (taken.has(c) || !absTick(c) || (!direct.includes(c) && typeof pedal[c] !== 'string')) continue;
+      mainInputs[String(k)] = before(c);
+      delete pedal[c];
+      direct = direct.filter((x) => x !== c);
+    }
+    if (Object.keys(mainInputs).length) abs.unshift({ id: 'abs', inputs: mainInputs });
+    const { abs: _a, pedal: _p, direct: _d, ...rest } = l;
+    out.brakeLines = { ...rest, ...(abs.length ? { abs } : {}), ...(Object.keys(pedal).length ? { pedal } : {}), ...(direct.length ? { direct } : {}) };
+    return out;
+  },
+  39:(f) => ({ ...f, formatVersion: 40, ...(isObj(f.vehicle) && isObj(f.vehicle.fields) ? { vehicle: { ...f.vehicle, fields: { ...f.vehicle.fields, rollingResistance: { text: '0', value: 0 } } } } : {}) }),
   // 34 → 35: aero side force, roll sensitivity and balance shift off.
   34: (f) => ({ ...f, formatVersion: 35, ...(isObj(f.aero) && isObj(f.aero.fields) ? { aero: { ...f.aero, fields: { ...f.aero.fields, CsA: { text: '0', value: 0 }, sideCp: { text: '900', value: 900 }, rollSensF: { text: '0', value: 0 }, rollSensR: { text: '0', value: 0 }, yawBalance: { text: '0', value: 0 } } } } : {}) }),
 };
@@ -734,6 +868,42 @@ function readTireFile(raw: unknown, warnings: string[]): TirModel | null {
     kind: 'tir', name: typeof raw.name === 'string' ? raw.name : 'tire.tir', fittyp: typeof raw.fittyp === 'number' ? raw.fittyp : 61,
     version: raw.version === '5.2' ? '5.2' : '6.1', fnomin: raw.fnomin, nompres: typeof raw.nompres === 'number' ? raw.nompres : 0, p,
   };
+}
+
+const compoundOf = (x: unknown): TireCompound => ((TIRE_COMPOUNDS as readonly unknown[]).includes(x) ? x as TireCompound : 'none');
+// Missing coefficients take the generic defaults quietly (a migrated file carries only the ones it changed).
+const readTireGrip = (raw: unknown) => (isObj(raw) ? readRecord(raw, MF_KEYS, (k) => MF_META[k].quantity, defaultTireGrip(), 'tire grip', []) : defaultTireGrip());
+
+/**
+ * Round 24, W13 (format 89): the Tire model nodes. A file before it has its tires made into nodes: each corner's model
+ * (its own, else its axle's — the rear's own, else the front's) with its axle's grip against temperature, the corners
+ * with the same model and compound on one node, each with the file's simple coefficients.
+ */
+function readTires(f: Json, warnings: string[]): TireSpec[] {
+  if (Array.isArray(f.tires)) {
+    const out: TireSpec[] = [];
+    for (const x of f.tires) {
+      if (!isObj(x) || typeof x.id !== 'string' || !isTireId(x.id) || out.some((t) => t.id === x.id)) { warnings.push('tires: a tire model that isn’t one, ignored'); continue; }
+      const corners = (Array.isArray(x.corners) ? x.corners : []).filter((c): c is CornerId => (CORNER_IDS as readonly unknown[]).includes(c));
+      out.push({ id: x.id, corners, grip: readTireGrip(x.grip), file: readTireFile(x.file, warnings), compound: compoundOf(x.compound) });
+    }
+    return out.length ? tidyTires(out) : defaultTires();
+  }
+  const grip = readTireGrip(f.tireGrip);
+  const front = readTireFile(f.tireFile, warnings);
+  const rear = f.tireFileRear === 'simple' ? null : f.tireFileRear === undefined || f.tireFileRear === null ? front : readTireFile(f.tireFileRear, warnings);
+  const own = isObj(f.tireFileCorners) ? f.tireFileCorners : {};
+  const tc = isObj(f.tireCompound) ? f.tireCompound : {};
+  const groups: { key: string; file: TirModel | null; compound: TireCompound; corners: CornerId[] }[] = [];
+  for (const id of CORNER_IDS) {
+    const o = own[id];
+    const file = o === 'simple' ? null : o !== undefined && o !== null ? readTireFile(o, warnings) : isFront(id) ? front : rear;
+    const compound = compoundOf(isFront(id) ? tc.front : tc.rear);
+    const key = `${file ? JSON.stringify(file) : 'simple'}|${compound}`;
+    const g = groups.find((x) => x.key === key);
+    if (g) g.corners.push(id); else groups.push({ key, file, compound, corners: [id] });
+  }
+  return groups.map((g, i) => ({ id: `tire-${i + 1}`, corners: g.corners, grip: { ...grip }, file: g.file, compound: g.compound }));
 }
 
 /** Read held dimensions; unknown points or measures are dropped with a warning. */
@@ -1130,6 +1300,193 @@ function readShared(raw: unknown, axle: Axle, warnings: string[]): SharedDesign 
   };
 }
 
+/** Round 24: the node view's dragged positions (only finite pairs; none: undefined). */
+function readNodeLayout(raw: unknown): Record<string, [number, number]> | undefined {
+  if (!isObj(raw)) return undefined;
+  const out: Record<string, [number, number]> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (Array.isArray(v) && v.length === 2 && v.every((n) => typeof n === 'number' && Number.isFinite(n))) out[k] = [v[0] as number, v[1] as number];
+  }
+  return Object.keys(out).length ? out : undefined;
+}
+
+/**
+ * Format 80 (round 24, W3): the nodes not On (anything else: On). Format 81: the Brakes Off and the brakes they had.
+ * Format 82: the proportioning valve Off or Bypassed, the handbrake Off, and the brakes of the corners the pressure
+ * doesn't reach.
+ */
+function readNodeModes(raw: unknown): NodeModes | undefined {
+  if (!isObj(raw)) return undefined;
+  const ps = raw.powerSteering;
+  const out: NodeModes = ps === 'off' || ps === 'bypass' ? { powerSteering: ps } : {};
+  if (raw.brakes === 'off') out.brakes = 'off';
+  if (raw.valve === 'off' || raw.valve === 'bypass') out.valve = raw.valve;
+  if (raw.handbrake === 'off') out.handbrake = 'off';
+  // (Format 86, W9: the first ABS module Off; format 90, W14: or bypassed.)
+  if (raw.abs === 'off' || raw.abs === 'bypass') out.abs = raw.abs;
+  const wired: Partial<Record<CornerId, BrakeMount>> = {};
+  if (isObj(raw.brakesWired)) for (const id of CORNER_IDS) { const b = raw.brakesWired[id]; if (b === 'outboard' || b === 'inboard' || b === 'driveline') wired[id] = b; }
+  if (Object.keys(wired).length) out.brakesWired = wired;
+  return Object.keys(out).length ? out : undefined;
+}
+
+/** Format 82 (round 24, W5): the brakes as wired (corner lists; anything else dropped). */
+/** Round 24, W7: a Steering node added's values. */
+const RACK_KEYS = ['cFactor', 'rackLimit'] as const;
+
+/**
+ * W7 (format 84): the Steering and Power steering nodes added. A node that isn't one is dropped (with a warning); a
+ * Power steering node wired from a Steering node that isn't there goes back to the first; a corner wired to a node
+ * that isn't there loses its wire.
+ */
+function readSteerNodes(raw: unknown, steer: Record<'cFactor' | 'rackLimit' | 'assistPower', Field>, warnings: string[]): SteerNodes | undefined {
+  if (!isObj(raw)) return undefined;
+  const racks: SteerRackSpec[] = [];
+  for (const x of Array.isArray(raw.racks) ? raw.racks : []) {
+    if (!isObj(x) || typeof x.id !== 'string' || !/^steering-\d{1,4}$/.test(x.id) || racks.some((r) => r.id === x.id)) { warnings.push('steerNodes: a Steering node that isn’t one, ignored'); continue; }
+    racks.push({ id: x.id, ...readRecord(x.fields, RACK_KEYS, (k) => STEER_META[k].quantity, { cFactor: steer.cFactor, rackLimit: steer.rackLimit }, `steerNodes.${x.id}`, warnings) });
+  }
+  const isRack = (v: unknown): v is string => v === MAIN_RACK || (typeof v === 'string' && racks.some((r) => r.id === v));
+  const assists: AssistSpec[] = [];
+  for (const x of Array.isArray(raw.assists) ? raw.assists : []) {
+    if (!isObj(x) || typeof x.id !== 'string' || !/^psteer-\d{1,4}$/.test(x.id) || assists.some((a) => a.id === x.id)) { warnings.push('steerNodes: a Power steering node that isn’t one, ignored'); continue; }
+    const mode: NodeMode = x.mode === 'off' || x.mode === 'bypass' ? x.mode : 'on';
+    const f = readRecord(x.fields, ['assistPower'] as const, () => STEER_META.assistPower.quantity, { assistPower: steer.assistPower }, `steerNodes.${x.id}`, warnings);
+    assists.push({ id: x.id, from: isRack(x.from) ? x.from : MAIN_RACK, mode, assistPower: f.assistPower });
+  }
+  const corners: Partial<Record<CornerId, string>> = {};
+  const c = isObj(raw.corners) ? raw.corners : {};
+  for (const id of CORNER_IDS) {
+    const v = c[id];
+    if (typeof v === 'string' && (racks.some((r) => r.id === v) || assists.some((a) => a.id === v))) corners[id] = v;
+  }
+  return tidySteerNodes({ racks, assists, corners, ...(isRack(raw.mainFrom) ? { mainFrom: raw.mainFrom } : {}) });
+}
+
+/**
+ * Format 82 (W5): the corners straight from the master cylinder, the handbrake's. Format 85 (W8): the master cylinders
+ * and valves added (a malformed one dropped, with a warning), and the corners wired from them (a line to a part that
+ * isn't there dropped: that corner's brake back on its usual line).
+ */
+function readBrakeLines(raw: unknown, warnings: string[]): BrakeLines | undefined {
+  if (!isObj(raw)) return undefined;
+  const list = (x: unknown): CornerId[] | undefined => (Array.isArray(x) ? CORNER_IDS.filter((id) => x.includes(id)) : undefined);
+  const direct = list(raw.direct), handbrake = list(raw.handbrake);
+  const mcs: McSpec[] = [];
+  for (const x of Array.isArray(raw.mcs) ? raw.mcs : []) {
+    const type = isObj(x) ? MC_TYPES.find(([t]) => t === x.type)?.[0] : undefined;
+    if (!isObj(x) || typeof x.id !== 'string' || !isMcId(x.id) || !type || mcs.some((m) => m.id === x.id)) { warnings.push('brakeLines: a master cylinder that isn’t one, ignored'); continue; }
+    const corners = list(x.corners);
+    // (Format 87, W10: where a Steering brake one starts, % of the steering's travel to the lock.)
+    const from = type === 'steer' && typeof x.from === 'number' && Number.isFinite(x.from) && x.from >= 0 && x.from < 100 ? x.from : undefined;
+    // (Format 88, W11: its Pull, from a signal node — dropped below when that node isn't in the file.)
+    const pull = type === 'steer' && typeof x.pull === 'string' && isSignalId(x.pull) ? x.pull : undefined;
+    mcs.push({ id: x.id, type, ...(x.off === true && x.id !== MAIN_MC && x.id !== MAIN_HANDBRAKE ? { off: true } : {}), ...(corners && type !== 'pedal' ? { corners } : {}), ...(from !== undefined ? { from } : {}), ...(pull ? { pull } : {}) });
+  }
+  const isPedal = (id: unknown) => typeof id === 'string' && mcsOf({ brakeLines: { mcs } }).some((m) => m.id === id && m.type === 'pedal');
+  const valves: ValveSpec[] = [];
+  for (const x of Array.isArray(raw.valves) ? raw.valves : []) {
+    const outputs = isObj(x) && (x.outputs === 1 || x.outputs === 2 || x.outputs === 4) ? x.outputs : null;
+    if (!isObj(x) || typeof x.id !== 'string' || !isValveId(x.id) || !outputs || valves.some((v) => v.id === x.id)) { warnings.push('brakeLines: a proportioning valve that isn’t one, ignored'); continue; }
+    const nums = (a: unknown, max: number) => (Array.isArray(a) && a.length === outputs && a.every((n) => typeof n === 'number' && Number.isFinite(n) && n >= 0 && n <= max) ? a as number[] : undefined);
+    const shares = nums(x.shares, 100);
+    // (Format 86, W9: Knee and slope — each output's knee, bar, and slope, %.)
+    const knees = nums(x.knees, 1e4), slopes = nums(x.slopes, 100);
+    valves.push({
+      id: x.id, from: isPedal(x.from) ? x.from as string : MAIN_MC, outputs, ...(x.mode === 'off' || x.mode === 'bypass' ? { mode: x.mode } : {}), ...(shares ? { shares } : {}),
+      ...(x.kind === 'knee' ? { kind: 'knee' as const } : {}), ...(knees ? { knees } : {}), ...(slopes ? { slopes } : {}),
+    });
+  }
+  // (Format 86, W9: the ABS modules added. Format 90, W14: in the line — each its mode, channels and their lines in;
+  // the first's kept too when its channels or lines in are set.)
+  const abs: AbsSpec[] = [];
+  const absRaw = Array.isArray(raw.abs) ? raw.abs : [];
+  const channelsRead = new Map<string, number>();
+  for (const x of absRaw) {
+    if (!isObj(x) || typeof x.id !== 'string' || !isAbsId(x.id) || abs.some((a) => a.id === x.id)) { warnings.push('brakeLines: an ABS module that isn’t one, ignored'); continue; }
+    const channels = x.channels === 1 || x.channels === 2 || x.channels === 3 || x.channels === 4 ? x.channels : undefined;
+    channelsRead.set(x.id, channels ?? (x.id === 'abs' ? 4 : 1));
+    abs.push({ id: x.id, ...(x.id !== 'abs' && (x.mode === 'off' || x.mode === 'bypass') ? { mode: x.mode } : {}), ...(channels ? { channels } : {}) });
+  }
+  const vAll = valvesOf({ brakeLines: { valves } });
+  const absCh = (id: string) => channelsRead.get(id) ?? (id === 'abs' ? 4 : 0);
+  /** A source there: a Pedal master cylinder, a valve's output, an ABS module's channel. */
+  const isSource = (v: unknown): v is string => {
+    if (typeof v !== 'string') return false;
+    const m = /^(.+):(\d)$/.exec(v);
+    if (!m) return isPedal(v);
+    return isAbsId(m[1]!) ? Number(m[2]) < absCh(m[1]!) : vAll.some((x) => x.id === m[1] && Number(m[2]) < x.outputs);
+  };
+  for (const x of absRaw) {
+    const a = isObj(x) && typeof x.id === 'string' ? abs.find((y) => y.id === x.id) : undefined;
+    if (!a || !isObj((x as Json).inputs)) continue;
+    const ins = (x as Json).inputs as Json;
+    const inputs: Record<string, string | null> = {};
+    for (let k = 0; k < absCh(a.id); k++) {
+      const v = ins[String(k)];
+      if (v === null) inputs[String(k)] = null;
+      else if (isSource(v) && !/^abs(-\d+)?:/.test(v)) inputs[String(k)] = v;
+    }
+    if (Object.keys(inputs).length) a.inputs = inputs;
+  }
+  // (A valve's input from an ABS channel, W14.)
+  for (let i = 0; i < valves.length; i++) {
+    const x = (Array.isArray(raw.valves) ? raw.valves : []).find((y) => isObj(y) && y.id === valves[i]!.id);
+    if (isObj(x) && typeof x.from === 'string' && /^abs(-\d+)?:\d$/.test(x.from) && isSource(x.from)) valves[i] = { ...valves[i]!, from: x.from };
+  }
+  const pedal: Partial<Record<CornerId, string>> = {};
+  const p = isObj(raw.pedal) ? raw.pedal : {};
+  for (const id of CORNER_IDS) {
+    const v = p[id];
+    if (isSource(v)) pedal[id] = v;
+  }
+  const out: BrakeLines = {
+    ...(direct?.length ? { direct } : {}), ...(handbrake ? { handbrake } : {}), ...(Object.keys(pedal).length ? { pedal } : {}),
+    ...(mcs.length ? { mcs } : {}), ...(valves.length ? { valves } : {}), ...(abs.length ? { abs } : {}),
+  };
+  return Object.keys(out).length ? out : undefined;
+}
+
+/**
+ * Format 81 (round 24, W4): the drive as wired — kept only as the simulation can drive it (else: the settings'). Format
+ * 83 (W6): the motors added, each its wires and engine (a malformed one is dropped, with a warning).
+ */
+function readDriveline(raw: unknown, warnings: string[]): Driveline | undefined {
+  if (!isObj(raw) || !Array.isArray(raw.motor) || !Array.isArray(raw.diffs)) return undefined;
+  const ok = (t: unknown): t is string => typeof t === 'string' && /^(FL|FR|RL|RR|diff-[\w-]{1,24})$/.test(t);
+  const first: unknown[] = raw.motor;
+  const motors: MotorSpec[] = [];
+  const taken = new Set<string>();
+  for (const m of Array.isArray(raw.motors) ? raw.motors : []) {
+    if (!isObj(m) || typeof m.id !== 'string' || !/^motor-\d{1,4}$/.test(m.id) || motors.some((x) => x.id === m.id)) { warnings.push('driveline.motors: a motor that isn’t one, ignored'); continue; }
+    const pt = isObj(m.pt) ? m.pt : {};
+    const fields = readRecord(pt.fields, PT_KEYS, (k) => PT_META[k].quantity, defaultPowertrain(), `driveline.${m.id}`, warnings);
+    // (Each target driven from one place: a wire the first motor or another already has is dropped.)
+    const to = [...new Set((Array.isArray(m.to) ? m.to : []).filter(ok))].filter((t) => !first.includes(t) && !taken.has(t));
+    to.forEach((t) => taken.add(t));
+    motors.push({ id: m.id, to, pt: { ...fields, kind: pt.kind === 'electric' || pt.kind === 'gas' || pt.kind === 'none' ? pt.kind : 'gas' } });
+  }
+  const diffs: Driveline['diffs'] = [];
+  for (const d of raw.diffs) {
+    if (!isObj(d) || typeof d.id !== 'string' || !/^diff-[\w-]{1,24}$/.test(d.id) || diffs.some((x) => x.id === d.id)) continue;
+    const outs = Array.isArray(d.outs) ? d.outs : [];
+    diffs.push({
+      id: d.id, type: d.type === 'lsd' || d.type === 'locked' ? d.type : 'open',
+      ...(d.mode === 'off' || d.mode === 'bypass' ? { mode: d.mode } : {}),
+      outs: [ok(outs[0]) ? outs[0] : null, ok(outs[1]) ? outs[1] : null],
+    });
+  }
+  const dl: Driveline = { motor: [...new Set(raw.motor.filter(ok))], diffs, ...(motors.length ? { motors } : {}) };
+  return checkDriveline(dl) ? undefined : dl;
+}
+
+/** Format 81: the nodes' names (strings, up to 60 characters). */
+function readNodeNames(raw: unknown): Record<string, string> | undefined {
+  if (!isObj(raw)) return undefined;
+  const out = Object.fromEntries(Object.entries(raw).filter(([k, v]) => typeof v === 'string' && v.trim() && k.length < 80).map(([k, v]) => [k, (v as string).trim().slice(0, 60)]));
+  return Object.keys(out).length ? out : undefined;
+}
+
 export function importProject(data: unknown): ImportResult {
   if (!isObj(data) || data.format !== FILE_FORMAT) throw new Error('Not a Suspension Calculator project file');
   const warnings: string[] = [];
@@ -1255,20 +1612,8 @@ export function importProject(data: unknown): ImportResult {
       return { ...vo, goals: legacyGoalRows(raw, f.optimizer, links, rf) };
     })(),
     grip: isObj(f.grip) ? readRecord(f.grip, GRIP_KEYS, (k) => GRIP_META[k].quantity, defaultGrip(), 'grip', warnings) : defaultGrip(),
-    // Missing coefficients take the generic defaults quietly (a migrated file carries only the ones it changed).
-    tireGrip: isObj(f.tireGrip) ? readRecord(f.tireGrip, MF_KEYS, (k) => MF_META[k].quantity, defaultTireGrip(), 'tire grip', []) : defaultTireGrip(),
-    tireFile: readTireFile(f.tireFile, warnings),
-    tireFileRear: f.tireFileRear === 'simple' ? 'simple' : readTireFile(f.tireFileRear, warnings),
-    tireFileCorners: (() => {
-      const raw = isObj(f.tireFileCorners) ? f.tireFileCorners : {};
-      const out: DesignState['tireFileCorners'] = {};
-      for (const id of CORNER_IDS) {
-        const m = raw[id];
-        if (m === 'simple') out[id] = 'simple';
-        else if (m !== undefined && m !== null) { const t = readTireFile(m, warnings); if (t) out[id] = t; }
-      }
-      return out;
-    })(),
+    // (Format 89, W13: the Tire model nodes; an older file's tires made into nodes.)
+    tires: readTires(f, warnings),
     aero: (() => {
       const a = isObj(f.aero) ? f.aero : {};
       const fields = readRecord(a.fields, AERO_KEYS, (k) => AERO_META[k].quantity, defaultAero(), 'aero', isObj(f.aero) ? warnings : []);
@@ -1315,18 +1660,32 @@ export function importProject(data: unknown): ImportResult {
       const mo = isObj(b.more) ? b.more : {};
       const more = readRecord(mo.fields, BRAKE_MORE_KEYS, (k) => BRAKE_MORE_META[k].quantity, defaultBrakes(), 'brakes.more', isObj(b.more) ? warnings : []);
       return {
-        ...fields, ...fade, ...more, on: b.on === true, tc: b.tc === true, fade: fd.on === true, dualMc: b.dualMc === true, useBias: b.useBias === true,
+        ...fields, ...fade, ...more, on: b.on === true, tc: b.tc === true, fade: fd.on === true, dualMc: b.dualMc === true,
         drumF: mo.drumF === true, drumR: mo.drumR === true, detail: mo.detail === true, allowDiscF: mo.allowDiscF === true, allowDiscR: mo.allowDiscR === true,
       };
     })(),
-    // Shimmy came with format 41: older files get the defaults, quietly.
-    tireCompound: (() => {
-      const m = isObj(f.tireCompound) ? f.tireCompound : {};
-      const one = (x: unknown): TireCompound => ((TIRE_COMPOUNDS as readonly unknown[]).includes(x) ? x as TireCompound : 'none');
-      return { front: one(m.front), rear: one(m.rear) };
-    })(),
     // Part strengths came with format 78: older files get the estimates, quietly.
     strength: readStrength(f.strength),
+    // Node positions came with format 79: older files place every node where the layout puts it, quietly.
+    ...((() => { const n = readNodeLayout(f.nodeLayout); return n ? { nodeLayout: n } : {}; })()),
+    ...((() => { const m = readNodeModes(f.nodeModes); return m ? { nodeModes: m } : {}; })()),
+    ...((() => { const dl = readDriveline(f.driveline, warnings); return dl ? { driveline: dl } : {}; })()),
+    ...((() => { const n = readNodeNames(f.nodeNames); return n ? { nodeNames: n } : {}; })()),
+    // Aero parts came with format 83: older files have none, quietly.
+    ...((() => {
+      const parts: AeroPart[] = [];
+      for (const x of Array.isArray(f.aeroParts) ? f.aeroParts : []) {
+        if (!isObj(x) || typeof x.id !== 'string' || !/^aero-\d{1,4}$/.test(x.id) || parts.some((p) => p.id === x.id)) { warnings.push('aeroParts: an aero part that isn’t one, ignored'); continue; }
+        const zero = { text: '0', value: 0 };
+        const fields = readRecord(x.fields, AERO_PART_KEYS, (k) => AERO_META[k].quantity, { CdA: zero, downF: zero, downR: zero }, `aeroParts.${x.id}`, warnings);
+        parts.push({ id: x.id, on: x.on !== false, ...fields });
+      }
+      return parts.length ? { aeroParts: parts } : {};
+    })()),
+    ...((() => { const l = readBrakeLines(f.brakeLines, warnings); return l ? { brakeLines: l } : {}; })()),
+    ...((() => { const sg = readSignals(f.signals, warnings); return sg ? { signals: sg } : {}; })()),
+    // Steering and Power steering nodes added came with format 84: older files have none, quietly.
+    ...((() => { const sn = readSteerNodes(f.steerNodes, def.steer, warnings); return sn ? { steerNodes: sn } : {}; })()),
     shimmy: (() => {
       const m = isObj(f.shimmy) ? f.shimmy : {};
       return { ...readRecord(m.fields, SHIMMY_KEYS, (k) => SHIMMY_META[k].quantity, defaultShimmy(), 'shimmy', isObj(f.shimmy) ? warnings : []), check: m.check !== false, handsOn: m.handsOn !== false };
@@ -1343,6 +1702,13 @@ export function importProject(data: unknown): ImportResult {
     tests: readTests(f.tests, warnings),
   };
   Object.assign(design, corners[rootOf(activeCorner, links)]);
+  // (W8: two master cylinders or one is the wiring's.)
+  design.brakes = { ...design.brakes, dualMc: dualOf(design) };
+  // (W11: a steering brake's Pull from a signal node the file doesn't have goes back to its own rule.)
+  if (design.brakeLines?.mcs?.some((m) => m.pull && !design.signals?.some((n) => n.id === m.pull))) {
+    design.brakeLines = { ...design.brakeLines, mcs: design.brakeLines.mcs.map((m) => (m.pull && !design.signals?.some((n) => n.id === m.pull) ? (({ pull: _p, ...rest }) => rest)(m) : m)) };
+    warnings.push('brakeLines: a steering brake’s Pull from a signal node that isn’t there, taken away');
+  }
   // Before format 55 a set ride height was the chassis reference's (y = 0) above the ground: the same car is at
   // that plus the frame bottom's height in the chassis frame (round 9, K1).
   if (original < 55 && design.rideHeight.on) {

@@ -10,6 +10,7 @@
  */
 import { vec3, Y_AXIS, type Vec3 } from '../math/vec3';
 import type { SteeringSpec } from '../tests/steer';
+import type { SignalNodeSpec } from '../tests/signals';
 import type { AeroModel } from '../vehicle/aero';
 import type { Powertrain } from '../vehicle/powertrain';
 import { DoubleWishbone, isBeam, solidAxleOf, twistBeamOf, type DoubleWishboneGeometry, type MountBody } from '../suspension/doubleWishbone';
@@ -34,7 +35,7 @@ import { lineThrough } from '../math/geom';
 import { frameRail, frameBottomY, type FrameRail } from '../vehicle/frame';
 import { keyDimOf, framePointsOf } from './keyDims';
 import {
-  CORNER_IDS, isFront, isLeft, placement, poseFns, solveVehicle, staticCornerLoads, designGroundY, brakeOnChassis,
+  CORNER_IDS, isFront, isLeft, placement, poseFns, solveVehicle, staticCornerLoads, designGroundY, brakeOnChassis, driveBand,
   type AxleShared, type CornerLink, type BrakeMount, type CornerId, type DriveMount, type VehicleCorner, type VehicleResult, type ChassisPose, type DiffType, type VehicleInput, type DamperSpec,
 } from '../vehicle/vehicle';
 import { runStepsSync, type LsqResult } from './leastSquares';
@@ -42,7 +43,7 @@ import { multiStartSteps, latinHypercube, rng, sensitivity, type Sensitivity } f
 import type { RoadState } from '../tests/segments';
 import { checkResiduals } from '../tests/checks';
 import type { EffortSpec } from '../suspension/steeringEffort';
-import type { BrakeSystem, BrakeDetail } from '../vehicle/brakes';
+import type { BrakeSystem, BrakeDetail, BiasCurve } from '../vehicle/brakes';
 import { shimmyReport, steerReturnOf, type ShimmySpec } from './shimmyOf';
 import { returnTimeValue } from '../vehicle/steerReturn';
 import type { SteerSystem } from '../tests/steerTorque';
@@ -190,9 +191,27 @@ export interface VehicleProblem {
   roots: Record<CornerId, CornerId>;
   /** Steered designs (by root) and their steering-effort inputs, for the steering goals. */
   effort?: Partial<Record<CornerId, EffortSpec>>;
-  settings: Record<CornerId, { brake: BrakeMount; drive: DriveMount; abs?: boolean }>;
+  settings: Record<CornerId, { brake: BrakeMount; drive: DriveMount; abs?: boolean; absLow?: boolean }>;
   /** Differential per axle (chassis-driven axles). */
   diff?: { front?: DiffType; rear?: DiffType };
+  /**
+   * Round 24, W4: the differential between the front and the rear, when both are driven through differentials
+   * (`driveBand`). Absent or open: shared by the drive split, as before.
+   */
+  centerDiff?: DiffType;
+  /**
+   * Round 24, W5: the corners the handbrake holds (wired to it in the node view; empty: no handbrake). Absent: the
+   * rear wheels with a brake, as before.
+   */
+  handbrake?: CornerId[];
+  /**
+   * Round 24, W10: the steering brakes (master cylinders of the Steering brake type, On, with corners wired). Each brakes
+   * the corner of its own on the inside of the turn, once the steering is past `from` of its travel to the lock (0–1),
+   * in proportion up to its grip at full lock. Absent: none.
+   */
+  steerBrakes?: { corners: CornerId[]; from: number; /** W11: the signal node wired to its Pull (its value, 0–1, how hard; in place of `from`'s rule). */ pull?: string }[];
+  /** Round 24, W11: the signal and logic nodes (worked out each step of a run; `core/tests/signals.ts`). */
+  signals?: SignalNodeSpec[];
   /** Brake-based traction control on open differentials (round 5; off by default). */
   brakeTC?: boolean;
   /** R3: Corner goals kept for each design (absent: none). */
@@ -209,6 +228,13 @@ export interface VehicleProblem {
   /** Motor / engine through one gear (round 4, F5): limits the drive at each speed. Omit = none (only the tires limit it). */
   powertrain?: Powertrain;
   /**
+   * Round 24, W6: the motors added beyond the first (hub motors, an electric front and a gas rear…): each drives these
+   * corners through its own gear (no powertrain: only the tires limit it), with its own center differential when it
+   * drives both ends through differentials (absent or open: by the drive split). `powertrain` and `centerDiff` are then
+   * the first motor's, driving the driven corners no other motor drives. Absent: one motor drives every driven corner.
+   */
+  motors?: { powertrain?: Powertrain; corners: CornerId[]; centerDiff?: DiffType }[];
+  /**
    * Static ride height (round 4, F21; round 9, K1: of the frame bottom), mm: the frame bottom's height above the
    * ground at the front / rear axle at rest (frame.ts: the axle's lowest frame mount less `frameOffset`). The
    * spring preload is fitted so the car rests there (the suspension at some travel). Omit = at the design position.
@@ -224,6 +250,8 @@ export interface VehicleProblem {
   wheelbase: number;
   /** Front shares, 0–1. */
   brakeBias: number;
+  /** Round 24, W9: the brake bias as the braking force rises (a valve's knee); absent: `brakeBias` throughout. */
+  brakeBiasCurve?: BiasCurve;
   driveSplit: number;
   autoPreload: boolean;
   shared: { front: AxleShared; rear: AxleShared };
@@ -264,6 +292,8 @@ export interface VehicleProblem {
   tireGrip?: TireGrip;
   /** Round 18, S8: each axle's tires' grip against their tread temperature (a generic curve per kind; absent or 'none': the grip as given). */
   tireCompound?: { front: TireCompound; rear: TireCompound };
+  /** Round 24, W13: a corner's own, where its tire (its Tire model node) isn't its axle's (default: its axle's). */
+  tireCompoundCorners?: Partial<Record<CornerId, TireCompound>>;
   /**
    * Round 23, step 3: the parts' own strengths and safety factors (suspension/strength.ts; absent: every part on the
    * estimate at 1.5×). The tests record each part's worst load against it (tests/partUse.ts).
@@ -538,7 +568,7 @@ export function assembleVehicle(p: VehicleProblem, geometries: Partial<Record<Co
       corners.push({
         id, table: new AxleCornerTable(ax.table, side), axle: { table: ax.table, side }, unsprungMass: d.unsprungMass,
         tire: { profile: d.profile, model: d.model, ...gripOf(id) },
-        brake: p.settings[id].brake, drive: p.settings[id].drive, abs: p.settings[id].abs ?? true,
+        brake: p.settings[id].brake, drive: p.settings[id].drive, abs: p.settings[id].abs ?? true, ...(p.settings[id].absLow ? { absLow: true } : {}),
         spring: { rate: d.springRate, freeLength, ...(d.bumpStop ? bumpStopSpec(d.bumpStop) : {}) },
         ...(d.damping ? { damper: d.damping } : {}),
       });
@@ -555,7 +585,7 @@ export function assembleVehicle(p: VehicleProblem, geometries: Partial<Record<Co
     const freeLength = p.autoPreload && !mono(id) && d.geometry.kind !== 'rigid' ? fitFreeLength(built.get(root)!, d.springRate, Math.max(0, loads[id] - d.unsprungMass * G), restTravel(id)) : d.freeLength;
     corners.push({
       id, table, unsprungMass: d.unsprungMass, ...(d.geometry.kind === 'rigid' ? { rigid: true } : {}), tire: { profile: d.profile, model: d.model, ...gripOf(id) },
-      brake: p.settings[id].brake, drive: p.settings[id].drive, abs: p.settings[id].abs ?? true,
+      brake: p.settings[id].brake, drive: p.settings[id].drive, abs: p.settings[id].abs ?? true, ...(p.settings[id].absLow ? { absLow: true } : {}),
       spring: { rate: d.springRate, freeLength, ...(d.bumpStop ? bumpStopSpec(d.bumpStop) : {}) },
       ...(d.damping ? { damper: d.damping } : {}),
     });
@@ -646,9 +676,10 @@ export function caseList(p: VehicleProblem): CaseSpec[] {
 export const vehicleInputOf = (p: VehicleProblem, asm: AssembledVehicle, c: Omit<CaseSpec, 'name' | 'kind' | 'g'> & { speed?: number }): VehicleInput => ({
   ...(p.aero && (c.speed ?? c.state?.speed ?? 0) > 0 ? { aero: { model: p.aero.model, rho: p.aero.rho, speed: c.speed ?? c.state?.speed ?? 0 } } : {}),
   corners: asm.corners, totalMass: p.mass, cg: asm.cg, wheelbase: p.wheelbase, groundY: asm.groundY,
-  lateralG: c.lateralG, brakingG: c.brakingG, brakeBias: p.brakeBias, accelG: c.accelG, driveSplit: p.driveSplit, shared: asm.shared ?? p.shared,
+  lateralG: c.lateralG, brakingG: c.brakingG, brakeBias: p.brakeBias, ...(p.brakeBiasCurve ? { brakeBiasCurve: p.brakeBiasCurve } : {}), accelG: c.accelG, driveSplit: p.driveSplit, shared: asm.shared ?? p.shared,
   ...(p.links?.length ? { links: p.links } : {}),
   gravityScale: c.gravityScale, groundOffset: c.groundOffset, tireGrip: p.tireGrip ?? DEFAULT_MF, diff: p.diff,
+  ...(p.centerDiff && p.centerDiff !== 'open' ? { centerDiff: p.centerDiff } : {}),
   ...(p.brakeLimit ? { brakeLimit: p.brakeLimit } : {}),
   ...(p.trailer ? { trailer: p.trailer } : {}),
   ...(p.rollingResistance && (c.speed ?? c.state?.speed ?? 0) > 0 ? { rollingResistance: p.rollingResistance } : {}),
@@ -914,7 +945,11 @@ function antiOf(p: VehicleProblem, e: VehicleEval, kind: 'antiDive' | 'antiSquat
   const rear = (['RL', 'RR'] as CornerId[]).filter((id) => p.settings[id].drive !== 'none');
   const front = (['FL', 'FR'] as CornerId[]).filter((id) => p.settings[id].drive !== 'none');
   if (!rear.length) return null;
-  const share = front.length ? 1 - p.driveSplit : 1;
+  // (Round 24, W4: through a center differential that isn't open, the static loads' split within its band, as the
+  // steady solver takes it.)
+  const [blo, bhi] = driveBand(p.centerDiff, p.driveSplit);
+  const staticFront = p.wheelbase > 0 ? Math.min(1, Math.max(0, (p.wheelbase + p.cg.z) / p.wheelbase)) : 0.5;
+  const share = front.length ? 1 - (bhi - blo > 1e-9 ? Math.min(bhi, Math.max(blo, staticFront)) : blo) : 1;
   return mean(rear.map((id) => {
     const ch = e.chars[id];
     const th = p.settings[id].drive === 'hub' ? ch.antiAngleContact : ch.antiAngleWheelCenter;

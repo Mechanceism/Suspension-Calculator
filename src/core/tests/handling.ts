@@ -8,7 +8,7 @@
  */
 import type { AssembledVehicle, VehicleProblem } from '../optimize/vehicle';
 import { CORNER_IDS, isFront, isLeft, shareLateral, U_MAX, type CornerId, type GripSummary, type TireCaps } from '../vehicle/vehicle';
-import { wheelSteerAngle } from './steer';
+import { wheelSteerAngle, cornerRack } from './steer';
 
 /** Road-wheel angle of each wheel vs rack travel (from the steering kinematics, at ride height). */
 export interface SteerTable {
@@ -42,7 +42,8 @@ export function steerTable(p: VehicleProblem, asm: AssembledVehicle): SteerTable
     const wheel = {} as Record<CornerId, number[]>;
     for (const id of CORNER_IDS) {
       const c = asm.built.get(p.roots[id]);
-      wheel[id] = rack.map((r) => (!s.steered[id] || !c ? 0 : isLeft(id) ? wheelSteerAngle(c, r) : -wheelSteerAngle(c, -r)));
+      // (Round 24, W7: a corner on a rack of its own at that rack's travel.)
+      wheel[id] = rack.map((r0) => { const r = cornerRack(s, id, r0); return !s.steered[id] || !c ? 0 : isLeft(id) ? wheelSteerAngle(c, r) : -wheelSteerAngle(c, -r); });
       fillGaps(wheel[id]);
     }
     const front = ids.filter(isFront), rear = ids.filter((id) => !isFront(id));

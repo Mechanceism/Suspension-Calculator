@@ -111,8 +111,10 @@ describe('brakes in the app: sizing to the tests', () => {
     const m1 = brakesOf(st())!;
     const reserve = st().brakes.ladderReserve.value / 100;
     expect(m1.capacity.axleForce.front / m0.capacity.axleForce.front).toBeGreaterThanOrEqual(1.3 * (1 + reserve) - 1e-6);
-    // The rear had plenty to spare but is already smaller than any step on the ladder: kept.
-    expect(m1.capacity.axleForce.rear).toBeCloseTo(m0.capacity.axleForce.rear, 6);
+    // (Round 24, W8: both axles through the one valve, which shares the braking as the bias set: the front can only
+    // brake harder with the rear, so the rear grows with it, though it had plenty to spare.)
+    expect(m1.capacity.axleForce.rear / m0.capacity.axleForce.rear).toBeGreaterThanOrEqual(1.3 * (1 + reserve) - 1e-6);
+    expect(m1.capacity.bias).toBeCloseTo(m0.capacity.bias, 6);
     // Lots to spare at the front now: a smaller step, still with the reserve.
     const z2 = sizeBrakes(st(), { front: 0.3, rear: 0.5 })!;
     useApp.getState().setBrakes(z2.patch);
@@ -133,8 +135,9 @@ describe('brakes in the app: sizing to the tests', () => {
     const z3 = sizeBrakes(st(), { front: 0.8, rear: 3 })!;
     expect(z3.patch.drumR).toBe(false);
     expect(z3.changes.join(' ')).toMatch(/drums → discs/);
-    // Bias from the hydraulics with a balance bar: re-set so the bias stays.
-    useApp.getState().setBrakes({ drumR: false, useBias: true, dualMc: true });
+    // Bias from the hydraulics (W5: the brakes wired straight from the master cylinder) with a balance bar: re-set so the bias stays.
+    useApp.getState().setBrakes({ drumR: false, dualMc: true });
+    useApp.getState().setBrakeSplit(true);
     const target = brakesOf(st())!.capacity.bias;
     const zb = sizeBrakes(st(), { front: 1.4, rear: 0.6 })!;
     useApp.getState().setBrakes(zb.patch);

@@ -14,6 +14,7 @@ import { worldCar } from '../src/core/tests/world';
 import { surfaceMap } from '../src/core/tests/surface';
 import { assembleVehicle } from '../src/core/optimize/vehicle';
 import { defaultDesign, type AppState } from '../src/app/store';
+import type { CornerId } from '../src/core/vehicle/vehicle';
 import { buildVehicleProblem } from '../src/app/optimizer';
 import { TEST_PRESETS, segmentSpec, planOption, driverSpeedOf, newSegment, type TestDesign } from '../src/app/tests';
 import { serializeProject, importProject, FORMAT_VERSION } from '../src/app/project';
@@ -110,7 +111,9 @@ describe('over a run (S8)', () => {
 
   it('the tires start soaked at the air\'s temperature and the line-lock warms the rears (a slick then grips better)', () => {
     const d = defaultDesign();
-    const p = buildVehicleProblem({ ...d, tireCompound: { front: 'none', rear: 'slick' } } as unknown as AppState).problem;
+    // (Round 24, W13: the rears on a Tire model node of their own, a slick.)
+    const tires = [{ ...d.tires[0]!, corners: ['FL', 'FR'] as CornerId[] }, { ...d.tires[0]!, id: 'tire-2', corners: ['RL', 'RR'] as CornerId[], compound: 'slick' as const }];
+    const p = buildVehicleProblem({ ...d, tires } as unknown as AppState).problem;
     expect(p.tireCompound).toEqual({ front: 'none', rear: 'slick' });
     const t: TestDesign = {
       ...TEST_PRESETS[0]!.make(), id: 'd', style: 'drag', weather: { air: 30, track: 40 },
@@ -136,15 +139,17 @@ describe('saved (S8)', () => {
   it('the compound with the car, the temperatures with the test; older files: none, the operating temperature', () => {
     const d = defaultDesign();
     const t: TestDesign = { ...TEST_PRESETS[0]!.make(), id: 'w', weather: { air: 35, track: 50 } };
-    const file = JSON.parse(JSON.stringify(serializeProject({ ...d, tireCompound: { front: 'performance', rear: 'slick' }, tests: [t] } as never, 'T')));
+    // (Round 24, W13: each Tire model node's.)
+    const tires = [{ ...d.tires[0]!, corners: ['FL', 'FR'] as CornerId[], compound: 'performance' as const }, { ...d.tires[0]!, id: 'tire-2', corners: ['RL', 'RR'] as CornerId[], compound: 'slick' as const }];
+    const file = JSON.parse(JSON.stringify(serializeProject({ ...d, tires, tests: [t] } as never, 'T')));
     expect(file.formatVersion).toBe(FORMAT_VERSION);
     const back = importProject(file);
     expect(back.warnings).toEqual([]);
-    expect(back.design.tireCompound).toEqual({ front: 'performance', rear: 'slick' });
+    expect(back.design.tires.map((x) => x.compound)).toEqual(['performance', 'slick']);
     expect(back.design.tests[0]!.weather).toEqual({ air: 35, track: 50 });
     const plain = JSON.parse(JSON.stringify(serializeProject(d, 'P')));
-    expect(plain.tireCompound).toBeUndefined();
-    expect(importProject(plain).design.tireCompound).toEqual({ front: 'none', rear: 'none' });
+    expect(plain.tires[0].compound).toBeUndefined();
+    expect(importProject(plain).design.tires.map((x) => x.compound)).toEqual(['none']);
     file.tests[0].weather = { air: 'hot', track: 500 };
     expect(importProject(file).design.tests[0]!.weather).toBeUndefined();
   });

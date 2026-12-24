@@ -12,7 +12,7 @@
  * automatically. Then the whole car must balance: vertical force, roll moment and pitch moment.
  * Lateral tire forces are shared in proportion to each tire's vertical load.
  */
-import { pedalForceNeeded } from './brakes';
+import { pedalForceNeeded, biasAt, type BiasCurve } from './brakes';
 import { hitchPoint, hitchForce, type TrailerSpec } from './towing';
 import { type Vec3, vec3, add, sub, cross } from '../math/vec3';
 import { illinois } from '../math/roots';
@@ -73,6 +73,11 @@ export interface VehicleCorner {
   drive?: DriveMount;
   /** Anti-lock brakes (default true). Without ABS a tire braked past its grip locks and slides. */
   abs?: boolean;
+  /**
+   * Round 24, W14: its ABS channel also brakes the other wheel of its axle (select-low): both get the same pressure,
+   * held where the one with less grip is at its limit — neither locks, and the axle brakes at twice the lesser grip.
+   */
+  absLow?: boolean;
   /** Damper at the damper (coaxial with the spring): bump = compression, rebound = extension. */
   damper?: DamperSpec;
   /** No suspension: the corner's travel is held at 0 (only the tire is compliant). */
@@ -82,6 +87,18 @@ export interface VehicleCorner {
 }
 
 export type DiffType = 'open' | 'locked' | 'lsd';
+
+/**
+ * Round 24, W4: the front share of the push a center differential lets through, as [least, most]: open, the drive
+ * split (as the model always shared it); limited-slip, a torque bias of up to 3.5 either way (as an axle's
+ * limited-slip, 3.5 × the lighter); locked, any (each axle as much as its grip takes).
+ */
+export function driveBand(center: DiffType | undefined, split: number): [number, number] {
+  const s = Math.min(1, Math.max(0, split));
+  if (center === 'locked') return [0, 1];
+  if (center === 'lsd') return [Math.min(s, 1 / 4.5), Math.max(s, 3.5 / 4.5)];
+  return [s, s];
+}
 
 /**
  * Damper force curve, N·s/m and m/s. Linear: F = c·v. Two-stage (digressive when the high-speed rate is
@@ -258,6 +275,8 @@ export interface VehicleInput {
   brakingG?: number;
   /** Fraction of the braking force on the front axle (0–1). */
   brakeBias?: number;
+  /** Round 24, W9: the bias as the braking force rises (a valve's knee); absent: `brakeBias`. */
+  brakeBiasCurve?: BiasCurve;
   /** Forward acceleration, g (≥ 0), driven by the powered corners. */
   accelG?: number;
   /** Fraction of the drive force on the front axle when both axles are powered (0–1). */
@@ -296,6 +315,8 @@ export interface VehicleInput {
   aero?: AeroInput;
   /** Differential per axle for chassis-driven corners (default open). */
   diff?: { front?: DiffType; rear?: DiffType };
+  /** Round 24, W4: the center differential (both axles driven through differentials; absent: by the drive split). */
+  centerDiff?: DiffType;
   /** Limited-slip torque bias ratio (default 2.5). */
   lsdBias?: number;
   /**
@@ -707,7 +728,8 @@ export function brakeSplit(input: VehicleInput, l: CornerId, r: CornerId, loads:
   const braked = [cl, cr].map((c) => !!c && (c.brake ?? 'outboard') !== 'none');
   if (!braked[0] || !braked[1]) return braked[0] ? [1, 0] : braked[1] ? [0, 1] : [0.5, 0.5];
   const byLoad = (): [number, number] => { const a = Math.max(0, loads[l]), b = Math.max(0, loads[r]); return a + b > 0 ? [a / (a + b), b / (a + b)] : [0.5, 0.5]; };
-  if (cl!.abs !== false && cr!.abs !== false) return byLoad();
+  // (Round 24, W14: one ABS channel on both wheels — select-low — gives them the same pressure: as without ABS.)
+  if (cl!.abs !== false && cr!.abs !== false && !(cl!.absLow && cr!.absLow)) return byLoad();
   const front = isFront(l);
   const driven = [cl, cr].some((c) => (c!.drive ?? 'none') === 'chassis');
   const throughDiff = cl!.brake === 'driveline' || cr!.brake === 'driveline';
@@ -723,7 +745,8 @@ function brakeShares(input: VehicleInput, loads: Record<CornerId, number>): Reco
   const axleLoad = (ids: CornerId[]) => ids.filter(braked).reduce((s, id) => s + Math.max(0, loads[id]), 0);
   const front: CornerId[] = ['FL', 'FR'];
   const rear: CornerId[] = ['RL', 'RR'];
-  let bias = Math.min(1, Math.max(0, input.brakeBias ?? 0.6));
+  // (Round 24, W9: at this braking's force, when a valve's knee moves the bias with it.)
+  let bias = Math.min(1, Math.max(0, biasAt(input.brakeBias ?? 0.6, input.brakeBiasCurve, Math.abs(input.brakingG ?? 0) * input.totalMass * 9.81)));
   if (axleLoad(front) <= 0) bias = 0;
   if (axleLoad(rear) <= 0) bias = axleLoad(front) > 0 ? 1 : bias;
   for (const [ids, share] of [[front, bias], [rear, 1 - bias]] as const) {
@@ -864,7 +887,10 @@ export function forceSetup(input: VehicleInput): ForceSetup {
     const live = powered.filter((c) => !ov?.cut?.includes(c.id));
     const fp = live.filter((c) => isFront(c.id));
     const rp = live.filter((c) => !isFront(c.id));
-    const split = fp.length && rp.length ? Math.min(1, Math.max(0, input.driveSplit ?? 0.5)) : fp.length ? 1 : 0;
+    // (Round 24, W4: through a center differential that isn't open, steady: by the static loads, within its band.)
+    const [blo, bhi] = driveBand(input.centerDiff, input.driveSplit ?? 0.5);
+    const staticFront = input.wheelbase > 0 ? Math.min(1, Math.max(0, (input.wheelbase + input.cg.z) / input.wheelbase)) : 0.5;
+    const split = fp.length && rp.length ? (bhi - blo > 1e-9 ? Math.min(bhi, Math.max(blo, staticFront)) : blo) : fp.length ? 1 : 0;
     for (const c of fp) driveShares[c.id] = split / fp.length;
     for (const c of rp) driveShares[c.id] = (1 - split) / rp.length;
   }
@@ -881,7 +907,7 @@ export function forceSetup(input: VehicleInput): ForceSetup {
   // Brake hydraulics: the pedal force this braking needs (the bias splits it front / rear).
   let brakePedal: ForceSetup['brakePedal'];
   if (input.brakeLimit && brakeTotal > 0) {
-    const bias = Math.min(1, Math.max(0, input.brakeBias ?? 0.6));
+    const bias = Math.min(1, Math.max(0, biasAt(input.brakeBias ?? 0.6, input.brakeBiasCurve, brakeTotal)));
     const L = input.brakeLimit;
     const needed = pedalForceNeeded({ front: brakeTotal * bias, rear: brakeTotal * (1 - bias) }, L, L.maxPedal);
     brakePedal = { needed, max: L.maxPedal };

@@ -30,6 +30,16 @@ import type { AeroModel } from '../core/vehicle/aero';
 import type { DimMeasure } from '../core/suspension/dimensions';
 import type { TestDesign } from './tests';
 import type { TireCompound } from '../core/tire/thermal';
+import { driveSettings, matchesSettings, reconcileDrive, keepMotors, MAIN_MOTOR, type Driveline } from './driveline';
+import { wireSteerTo, tidySteerNodes, isRackId, isAssistId, MAIN_RACK, MAIN_ASSIST, type SteerNodes } from './steerNodes';
+import type { SignalNodeSpec } from './signalNodes';
+import { changeTiresOn, oneTireForAll, wireTire, unwireTire, addTire, removeTire, MAIN_TIRE, type TireSpec } from './tireNodes';
+import {
+  mcMode, settleBrakes, wireBrakeLines, wireHandbrake, wireLever, brakeSource, sourceMc, parseSource, mcOn, mcOf, mcsOf, valveOf, valveModeOf,
+  putMc, putValve, putAbs, newBrakeId, dropDangling, dualOf, brakeWired, kneeOf, slopeOf, isAbsId, MAIN_MC, MAIN_HANDBRAKE, MAIN_VALVE, MAIN_ABS,
+  chainOf, absModeOf, absOf, absInput, channelsOf, defaultCh, sourceExists, feedRefusal, putAbsInput, feedCorner, absTickLines,
+  type BrakeLines, type BrakeSource, type McType,
+} from './brakeLines';
 
 export interface Field {
   text: string;
@@ -675,6 +685,86 @@ export interface AppState extends DesignState {
   setActiveCorner(id: CornerId): void;
   setLink(key: keyof CornerLinks, value: boolean): void;
   setCornerSetting<K extends keyof CornerSettings>(id: CornerId, key: K, value: CornerSettings[K]): void;
+  /**
+   * Round 24, W3 (wiring in the node view): what feeds a corner's steering — straight from the steering, through the
+   * power steering, or nothing (the corner doesn't steer). Behind a power steering that is Off, the corner stays
+   * wired but doesn't steer.
+   */
+  wireSteer(id: CornerId, via: 'direct' | 'assist' | null): void;
+  /** Round 24, W7: a corner wired from any Steering or Power steering node (`steerNodes.ts`; null: unwired). */
+  wireSteerNode(id: CornerId, node: string | null): void;
+  /** W7: a Power steering node wired from a Steering node. */
+  wireAssistFrom(assist: string, rack: string): void;
+  /** W7: the Steering and Power steering nodes added (one edit). */
+  setSteerNodes(sn: SteerNodes | undefined): void;
+  /** W7: a Steering node added: its travel per turn or its limit; a Power steering node added: its power. */
+  setSteerRackField(id: string, key: 'cFactor' | 'rackLimit', text: string): void;
+  setAssistField(id: string, text: string): void;
+  /** W7: a Power steering node added On, Off or Bypassed (the first: `setPowerSteeringMode`). */
+  setAssistMode(id: string, mode: NodeMode): void;
+  /** Round 24, W3: the power steering node On (assisting), Bypass (by hand) or Off (the corners behind it don't steer). */
+  setPowerSteeringMode(mode: NodeMode): void;
+  /**
+   * Round 24, W4: the drive as wired in the node view (the motor's wires, the differentials); the corners' Powered,
+   * hub or chassis and each axle's differential worked out from it. One edit (one Undo step).
+   */
+  setDriveline(dl: Driveline): void;
+  /** W4–W5: the master cylinder On or Off (no brakes: the corners wired keep their wires). */
+  setBrakesMode(mode: 'on' | 'off'): void;
+  /** W5: the proportioning valve On (to the bias set), Bypass (the pressure straight through) or Off (its corners don't brake). */
+  setValveMode(mode: NodeMode): void;
+  /** W5: the handbrake On or Off. */
+  setHandbrakeMode(mode: 'on' | 'off'): void;
+  /** W4: a node's own name (`level/node id`; empty: its usual name back). */
+  renameNode(key: string, name: string): void;
+  /**
+   * W3–W5: a brake wire to a corner from the master cylinder or the valve (its brake kept, else outboard), or taken
+   * away. The other corner of the axle moves with it (one circuit); where the pressure doesn't reach, remembered.
+   */
+  wireBrake(id: CornerId, from: BrakeSource | null): void;
+  /** W5: the handbrake wired to a corner, or taken off it. */
+  wireHandbrake(id: CornerId, on: boolean): void;
+  /** W5: every braked corner wired from the master cylinder (the hydraulics' own split) or through the valve (the bias set). */
+  setBrakeSplit(fromHydraulics: boolean): void;
+  /** W8: a Handbrake or Steering brake master cylinder wired to a corner, or taken off it. */
+  wireLever(id: CornerId, mc: string, on: boolean): void;
+  /** W8: a valve wired from a Pedal master cylinder (W14: or an ABS channel; a line has one valve and one ABS module). */
+  wireValveFrom(valve: string, from: BrakeSource): void;
+  /** W14: an ABS channel's line in, from a Pedal master cylinder or a valve's output (null: none). */
+  wireAbsInput(module: string, ch: number, from: BrakeSource | null): void;
+  /** W14: an ABS module's number of channels (what was on a channel gone goes on the last). */
+  setAbsChannels(module: string, n: 1 | 2 | 3 | 4): void;
+  /** W8: a master cylinder On or Off (the first two: as setBrakesMode / setHandbrakeMode). */
+  setMcMode(id: string, mode: 'on' | 'off'): void;
+  /** W8: a valve On, Off or Bypass (the first: as setValveMode). */
+  setValveNodeMode(id: string, mode: NodeMode): void;
+  /** W8: a master cylinder's type: what was wired to it that it no longer gives is taken off (those corners don't brake). */
+  setMcType(id: string, type: McType): void;
+  /** W8: a valve's number of outputs (the shares equal again; corners on an output gone are taken off). */
+  setValveOutputs(id: string, outputs: 1 | 2 | 4): void;
+  /** W8: a valve output's share (%): with two outputs, the other's is the rest; the first valve's is the Brake bias. */
+  setValveShare(id: string, out: number, text: string): void;
+  /** W9: a valve's kind: Fixed % or Knee and slope. */
+  setValveKind(id: string, kind: 'fixed' | 'knee'): void;
+  /** W9: a Knee-and-slope valve output's knee (bar) or slope (%). */
+  setValveKnee(id: string, out: number, key: 'knee' | 'slope', text: string): void;
+  /** W10: where a Steering brake master cylinder starts, % of the steering's travel to the lock (0–99). */
+  setSteerBrakeFrom(mc: string, text: string): void;
+  /** W11: the signal and logic nodes (empty: none; a steering brake's Pull wired from one taken out goes). */
+  setSignals(list: SignalNodeSpec[]): void;
+  /** W11: a Steering brake master cylinder's Pull wired from a signal node (null: its own rule). */
+  wirePull(mc: string, from: string | null): void;
+  /** W9: an ABS module On or Off (W14: no pressure) or Bypass (the pressure passes, no anti-lock). */
+  setAbsMode(module: string, mode: NodeMode): void;
+  /** W8: a master cylinder or valve added (a Pedal one, unwired; a valve from the first Pedal one, two outputs at 50 %); W9: an ABS module. */
+  addBrakePart(kind: 'mc' | 'valve' | 'abs'): string;
+  /** W8: a master cylinder or valve added taken out (the corners wired from it don't brake). */
+  removeBrakePart(id: string): void;
+  /**
+   * W8: two master cylinders on the pedal (the Brakes panel's tick): the rears from a second Pedal one (added if there's
+   * none), on a balance bar; or every corner back on the first.
+   */
+  setDualMc(on: boolean): void;
   /** Round 17, R11c: the links between corners on different axles (empty: none). */
   setCornerLinks(links: CornerLinkDesign[]): void;
   setShared(axle: Axle, patch: Partial<Pick<SharedDesign, 'antiRollBar' | 'heaveSpring' | 'dropLinkOn'>>): void;
@@ -702,13 +792,21 @@ export interface AppState extends DesignState {
   undoOptimized(): void;
   updateVehicleOptimizer(fn: (o: VehicleOptimizerSetup) => VehicleOptimizerSetup): void;
   setGripField(key: GripKey, text: string): void;
-  setTireGripField(key: MFKey, text: string): void;
-  /** Use a tire model from a `.tir` file (null = the simple coefficients) on both axles, the front or the rear. */
-  setTireFile(m: TirModel | null, axle?: TireAxle): void;
-  /** Rear tires the same as the front again. */
-  setRearTireSame(): void;
-  /** Round 16, R6: a corner's own grip model (a file or 'simple'), or null = the same as its axle. */
-  setCornerTireFile(id: CornerId, m: TirModel | 'simple' | null): void;
+  /** Round 24, W13: a Tire model node's simple coefficient (`tire`: its id). */
+  setTireGripField(tire: string, key: MFKey, text: string): void;
+  /**
+   * Use a tire model from a `.tir` file (null = the simple coefficients) on every tire ('both': one Tire model node for
+   * all four), an axle's or one corner's (W13: the nodes on them change, split from the other corners' when shared).
+   */
+  setTireFile(m: TirModel | null, axle?: TireAxle | CornerId): void;
+  /** W13: one Tire model node's file (null: its simple coefficients) or its grip against temperature. */
+  setTireNode(tire: string, patch: Partial<Pick<TireSpec, 'file' | 'compound' | 'grip'>>): void;
+  /** W13: a corner wired to a Tire model node (null: unwired — it has the first node's tire). */
+  wireTireCorner(corner: CornerId, tire: string | null): void;
+  /** W13: a Tire model node added (a copy of `from`'s tire, wired to no corner); its id. */
+  addTireNode(from?: string): string;
+  /** W13: a Tire model node taken out (not the last one): its corners have the first node's tire. */
+  removeTireNode(tire: string): void;
   /** Change every design used on an axle ('both' = every design). One undo step. */
   updateDesigns(axle: TireAxle, fn: (d: CornerDesign) => CornerDesign): void;
   setSetupStatus(step: SetupStep, status: 'entered' | 'estimated' | null): void;
@@ -716,6 +814,11 @@ export interface AppState extends DesignState {
   setAero(patch: Partial<Pick<AeroSettings, 'on' | 'file'>>): void;
   setPowertrainField(key: PtKey, text: string): void;
   setPowertrain(patch: Partial<PowertrainSettings>): void;
+  /** Round 24, W6: the aero parts added in the node view (none: absent), one edit. */
+  setAeroParts(parts: AeroPart[]): void;
+  /** Round 24, W6: a motor added in the node view: one of its values, or its engine's kind (the first: the Powertrain's). */
+  setMotorField(id: string, key: PtKey, text: string): void;
+  setMotor(id: string, patch: Partial<PowertrainSettings>): void;
   setBrakeField(key: BrakeKey, text: string): void;
   setBrakes(patch: Partial<BrakeSettings>): void;
   setFadeField(key: FadeKey, text: string): void;
@@ -724,11 +827,12 @@ export interface AppState extends DesignState {
   setShimmy(patch: Partial<ShimmySettings>): void;
   setTowField(key: TowKey, text: string): void;
   setTow(patch: Partial<Pick<TowSettings, 'on'>>): void;
-  /** Grip scale of a loaded file (λμ): side (LMUY) or braking / drive (LMUX). */
-  setTireScale(key: 'LMUY' | 'LMUX', value: number, axle?: 'front' | 'rear' | CornerId): void;
+  /** Grip scale of a Tire model node's loaded file (λμ): side (LMUY) or braking / drive (LMUX). */
+  setTireScale(key: 'LMUY' | 'LMUX', value: number, tire: string): void;
   /** Set the tire size (mm) of the designs used on an axle (both = every design). */
   applyTireDims(axle: TireAxle, dims: { outerDiameter?: number; width?: number; rimDiameter?: number }): void;
-  resetTireGrip(): void;
+  /** A Tire model node's simple coefficients back to the generic ones. */
+  resetTireGrip(tire: string): void;
   /**
    * Write vehicle-optimized values into each corner design (Undo keeps what they replaced): points, and since round
    * 5 a design's static camber / toe (deg) and tire set pressure (kPa), and an axle's static ride height (mm; root
@@ -1082,14 +1186,12 @@ export interface BrakeSettings extends Record<BrakeKey, Field>, Record<FadeKey, 
   fade: boolean;
   /** Two master cylinders on a balance bar (else one tandem master cylinder). */
   dualMc: boolean;
-  /** Use the hydraulics' front / rear split as the brake bias. */
-  useBias: boolean;
 }
 export const defaultBrakes = (): BrakeSettings => ({
   ...(Object.fromEntries(BRAKE_KEYS.map((k) => [k, field(BRAKE_META[k].initial, BRAKE_META[k].quantity)])) as Record<BrakeKey, Field>),
   ...(Object.fromEntries(FADE_KEYS.map((k) => [k, field(FADE_META[k].initial, FADE_META[k].quantity)])) as Record<FadeKey, Field>),
   ...(Object.fromEntries(BRAKE_MORE_KEYS.map((k) => [k, field(BRAKE_MORE_META[k].initial, BRAKE_MORE_META[k].quantity)])) as Record<BrakeMoreKey, Field>),
-  on: false, tc: false, fade: false, dualMc: false, useBias: false, drumF: false, drumR: false, detail: false, allowDiscF: false, allowDiscR: false,
+  on: false, tc: false, fade: false, dualMc: false, drumF: false, drumR: false, detail: false, allowDiscF: false, allowDiscR: false,
 });
 
 /** Shimmy / death wobble inputs (round 3, R8; docs/MATH.md § Shimmy). */
@@ -1343,6 +1445,8 @@ export const MF_META: Record<MFKey, { label: string; quantity: Quantity; unit: s
 };
 export const defaultTireGrip = (): Record<MFKey, Field> =>
   Object.fromEntries(MF_KEYS.map((k) => [k, field(DEFAULT_MF[k], MF_META[k].quantity)])) as Record<MFKey, Field>;
+/** Round 24, W13: a new car's tires — one Tire model node, the generic simple model, on every corner. */
+export const defaultTires = (): TireSpec[] => [{ id: MAIN_TIRE, corners: [...CORNER_IDS], grip: defaultTireGrip(), file: null, compound: 'none' }];
 
 export const OPT_DEFAULT_RANGE = 25;
 
@@ -1412,17 +1516,11 @@ export interface DesignState {
   vehicleOptimizer: VehicleOptimizerSetup;
   /** Tire grip model. */
   grip: Record<GripKey, Field>;
-  /** Tire grip model (Magic Formula coefficients). */
-  tireGrip: Record<MFKey, Field>;
-  /** A tire model loaded from a `.tir` file: used instead of the simple coefficients while set (front, or both axles). */
-  tireFile: TirModel | null;
-  /** Rear tires: null = the same as the front, 'simple' = the simple coefficients, or their own file. */
-  tireFileRear: TirModel | 'simple' | null;
   /**
-   * Round 16, R6: a corner's own grip model (its own file or the simple coefficients); a corner not listed uses its
-   * axle's (`tireFile` / `tireFileRear`).
+   * Round 24, W13: the tires, as Tire model nodes (tireNodes.ts): each its own grip model (the simple coefficients or
+   * a .tir file), its grip against temperature, and the corners that have it (a corner on none: the first's).
    */
-  tireFileCorners: Partial<Record<CornerId, TirModel | 'simple'>>;
+  tires: TireSpec[];
   /** Aerodynamics (off = negligible). Generic values, or characteristics imported from a file (e.g. CFD). */
   aero: AeroSettings;
   /** Motor / engine through one gear (none = only the tires limit the drive). */
@@ -1451,8 +1549,6 @@ export interface DesignState {
   brakes: BrakeSettings;
   /** Shimmy / death wobble inputs. */
   shimmy: ShimmySettings;
-  /** Round 18, S8: each axle's tires' grip against their tread temperature (a generic curve per kind; 'none': as given). */
-  tireCompound: { front: TireCompound; rear: TireCompound };
   /**
    * Round 23: the parts' strengths — the overall safety factor, the left / right strength links (apart from the
    * dimension links) and each part's own (core/suspension/strength.ts).
@@ -1466,7 +1562,59 @@ export interface DesignState {
   dimensions: HeldDimension[];
   /** Tests (chains of segments) for the Tests workspace. */
   tests: TestDesign[];
+  /**
+   * Round 24, Y1: where the nodes were dragged in the node view, `level/node id` → [x, y] (absent: each where the
+   * layout puts it). Saved with the project; moving a node is an edit like any other (Undo puts it back).
+   */
+  nodeLayout?: Record<string, [number, number]>;
+  /**
+   * Round 24, W3: the nodes not On (the user: each node "on/off/or passthrough … changing the values, stops all values,
+   * or lets the input go directly to output"). Absent: all On. The power steering: Bypass steers by hand, Off stops
+   * the steering of the corners behind it (they keep their wire: `powerSteering` set, `steered` not).
+   */
+  nodeModes?: NodeModes;
+  /**
+   * Round 24, W4: the drive as the user wired it (`driveline.ts`): the motor's wires and the differentials. Absent: the
+   * one the corners' settings make. Kept while it still makes the corners' settings (changed elsewhere, it gives way).
+   */
+  driveline?: Driveline;
+  /** W4: the names the user gave nodes, `level/node id` → name (absent: each its usual name). */
+  nodeNames?: Record<string, string>;
+  /** W5: the brakes as wired — the corners straight from the master cylinder, the handbrake's (`brakeLines.ts`). */
+  brakeLines?: BrakeLines;
+  /** W6: the aero parts added in the node view (a front wing, a rear wing…), added to the Aero's (absent: none). */
+  aeroParts?: AeroPart[];
+  /** W7: the Steering and Power steering nodes added, and the corners wired to them (`steerNodes.ts`; absent: none). */
+  steerNodes?: SteerNodes;
+  /** W11: the signal and logic nodes (`signalNodes.ts`; absent: none). */
+  signals?: SignalNodeSpec[];
 }
+
+/** Round 24, W6: an aero part added beside the Aero: its drag and downforce areas, On or Off. */
+export interface AeroPart { id: string; on: boolean; CdA: Field; downF: Field; downR: Field }
+/** W6: the values an aero part has. */
+export const AERO_PART_KEYS = ['CdA', 'downF', 'downR'] as const;
+
+/** Round 24, W3: a node's mode — On (as set), Off (nothing comes out), Bypass (the input goes straight through). */
+export type NodeMode = 'on' | 'off' | 'bypass';
+export interface NodeModes {
+  powerSteering?: Exclude<NodeMode, 'on'>;
+  /**
+   * W4: the master cylinder Off (W5; the Brakes before): no corner brakes. W5: the proportioning valve Off (its corners
+   * don't brake) or Bypassed; the handbrake Off. `brakesWired`: the brake of each wired corner the pressure doesn't
+   * reach now (back when it does).
+   */
+  brakes?: 'off';
+  valve?: 'off' | 'bypass';
+  handbrake?: 'off';
+  /** W9: the first ABS module Off (W14: no pressure through it) or bypassed (the pressure passes, no anti-lock). */
+  abs?: 'off' | 'bypass';
+  brakesWired?: Partial<Record<CornerId, BrakeMount>>;
+}
+/** The power steering node's mode. */
+export const powerSteeringMode = (m: NodeModes | undefined): NodeMode => m?.powerSteering ?? 'on';
+/** W4: the master cylinder's mode (W5: On or Off; the hydraulics modelled or not is its own setting). */
+export const brakesMode = (d: { nodeModes?: NodeModes }): 'on' | 'off' => mcMode(d as never);
 
 /** A held dimension of one corner design. travel null = permanent (part dimension). */
 export interface HeldDimension {
@@ -1547,7 +1695,9 @@ export const AXLE_PARTNER = { FL: 'FR', FR: 'FL', RL: 'RR', RR: 'RL' } as const 
 export function axleSettings<K extends keyof CornerSettings>(settings: Record<CornerId, CornerSettings>, id: CornerId, key: K, value: CornerSettings[K]): Record<CornerId, CornerSettings> {
   const next = { ...settings, [id]: { ...settings[id], [key]: value } };
   const p = AXLE_PARTNER[id];
-  const both = key === 'diff' || key === 'powerSteering' || (key === 'brake' && (value === 'driveline' || settings[p].brake === 'driveline'));
+  // (Power steering: one system per axle among the corners that steer — a corner that doesn't isn't given it, as
+  // that would wire it behind the power steering in the node view.)
+  const both = key === 'diff' || (key === 'powerSteering' && settings[p].steered) || (key === 'brake' && (value === 'driveline' || settings[p].brake === 'driveline'));
   return both ? { ...next, [p]: { ...settings[p], [key]: value } } : next;
 }
 
@@ -1568,7 +1718,16 @@ export const pickDesign = (s: DesignState): DesignState => ({
   droop: s.droop, bump: s.bump, driver: s.driver,
   corners: s.corners, links: s.links, settings: s.settings, activeCorner: s.activeCorner,
   vehicle: s.vehicle, autoPreload: s.autoPreload, cornerLoadMode: s.cornerLoadMode, shared: s.shared, ...(s.cornerLinks?.length ? { cornerLinks: s.cornerLinks } : {}), locks: s.locks, wizardLocks: s.wizardLocks, useCase: s.useCase,
-  optimizer: s.optimizer, vehicleOptimizer: s.vehicleOptimizer, grip: s.grip, tireGrip: s.tireGrip, tireFile: s.tireFile, tireFileRear: s.tireFileRear, tireFileCorners: s.tireFileCorners, setupStatus: s.setupStatus, aero: s.aero, powertrain: s.powertrain, rideHeight: s.rideHeight, frameLinks: s.frameLinks, keyDims: s.keyDims, brakes: s.brakes, shimmy: s.shimmy, tireCompound: s.tireCompound, strength: s.strength, tow: s.tow, dimensions: s.dimensions, tests: s.tests,
+  optimizer: s.optimizer, vehicleOptimizer: s.vehicleOptimizer, grip: s.grip, tires: s.tires, setupStatus: s.setupStatus, aero: s.aero, powertrain: s.powertrain, rideHeight: s.rideHeight, frameLinks: s.frameLinks, keyDims: s.keyDims, brakes: s.brakes, shimmy: s.shimmy, strength: s.strength, tow: s.tow, dimensions: s.dimensions, tests: s.tests,
+  // (Always a key, even when absent, so the history watches it from the start.)
+  nodeLayout: s.nodeLayout,
+  nodeModes: s.nodeModes,
+  driveline: s.driveline,
+  nodeNames: s.nodeNames,
+  brakeLines: s.brakeLines,
+  aeroParts: s.aeroParts,
+  steerNodes: s.steerNodes,
+  signals: s.signals,
 });
 
 /** The default layout (File → New). */
@@ -1652,10 +1811,7 @@ export function defaultDesign(presetId = 'C'): DesignState {
     optimizer: {},
     vehicleOptimizer: defaultVehicleOptimizerSetup(),
     grip: defaultGrip(),
-    tireGrip: defaultTireGrip(),
-    tireFile: null,
-    tireFileRear: null,
-    tireFileCorners: {},
+    tires: defaultTires(),
     setupStatus: {},
     aero: defaultAero(),
     powertrain: defaultPowertrain(),
@@ -1664,7 +1820,6 @@ export function defaultDesign(presetId = 'C'): DesignState {
     keyDims: [],
     brakes: defaultBrakes(),
     shimmy: defaultShimmy(),
-    tireCompound: { front: 'none', rear: 'none' },
     strength: { ...DEFAULT_STRENGTH, links: { ...DEFAULT_STRENGTH.links }, parts: {} },
     tow: defaultTow(),
     dimensions: [],
@@ -1740,6 +1895,56 @@ export function vehicleOptimizedPatch(s: AppState, updates: { root: CornerId; ke
   }
   return { corners, geom: working, tire, spring, shared, rideHeight, vehicle, presetId: 'custom', vehOptUndo: before };
 }
+
+/** A corner that has just started steering needs a type that steers: a solid axle gets its knuckles (a twist beam can't). */
+function fitSteeredAxle(id: CornerId) {
+  const s = useApp.getState();
+  const root = rootOf(id, s.links);
+  const g = mergedCorners(s)[root].geom;
+  if (!isBeam(g.kind) || g.steeredAxle) return;
+  if (root === rootOf(s.activeCorner, s.links)) s.setSteeredAxle(true);
+  else {
+    const next: EditableGeometry = { ...g, steeredAxle: true, points: { ...g.points, ...steeredAxlePoints(g, s.vehicle.wheelbase.value) } };
+    useApp.setState({ corners: { ...s.corners, [root]: { ...s.corners[root], geom: next } } });
+    s.notify(`${CORNER_NAMES[id]}: its solid axle is now a steered axle (knuckles on kingpins at the axle ends, a cross tie rod and a drag link) so it can steer.`, 'info');
+  }
+}
+
+/** W5: the brake a corner is wired for (braking now, or remembered while the pressure doesn't reach it). */
+const brakeWiredOf = (s: Pick<AppState, 'settings' | 'nodeModes'>, id: CornerId) => (s.settings[id].brake !== 'none' ? s.settings[id].brake : s.nodeModes?.brakesWired?.[id]);
+/**
+ * W5: the brakes' modes and wiring set, and each corner's brake worked out from them (`settleBrakes`): one edit.
+ */
+function setBrakeState(nodeModes: NodeModes | undefined, lines: BrakeLines | undefined, settings = useApp.getState().settings, unwired: CornerId[] = []) {
+  const { brakesWired: _w, ...modes } = nodeModes ?? {};
+  // (W8: corners taken off a part gone: no brake, nothing remembered.)
+  if (unwired.length) {
+    settings = { ...settings };
+    for (const c of unwired) settings[c] = { ...settings[c], brake: 'none' };
+    if (nodeModes?.brakesWired) nodeModes = { ...nodeModes, brakesWired: Object.fromEntries(Object.entries(nodeModes.brakesWired).filter(([k]) => !unwired.includes(k as CornerId))) };
+  }
+  // (What's remembered stays remembered until it's settled again from the corners' brakes as wired.)
+  const settled = settleBrakes(settings, nodeModes, lines);
+  const next: NodeModes = { ...modes, ...(settled.brakesWired ? { brakesWired: settled.brakesWired } : {}) };
+  // (W8: the Brakes panel's "two master cylinders" follows the wiring: the axles on two Pedal ones.)
+  const s = useApp.getState();
+  const dual = dualOf({ settings: settled.settings, nodeModes: next, brakeLines: lines });
+  useApp.setState({ settings: settled.settings, nodeModes: Object.keys(next).length ? next : undefined, brakeLines: lines, ...(dual !== s.brakes.dualMc ? { brakes: { ...s.brakes, dualMc: dual } } : {}) });
+}
+/** W8: the brake lines with the parts' wires that no longer lead anywhere taken off, then settled. */
+function settleLines(lines: BrakeLines | undefined, nodeModes = useApp.getState().nodeModes) {
+  const s = useApp.getState();
+  const r = dropDangling({ ...s, nodeModes, brakeLines: lines }, lines);
+  setBrakeState(nodeModes, r.lines, s.settings, r.unwired);
+  return r.unwired;
+}
+/** W8: a brake source from this part (a master cylinder, or a valve's output). */
+const sourceGone = (src: BrakeSource, id: string) => { const p = parseSource(src); return 'mc' in p ? p.mc === id : 'valve' in p ? p.valve === id : p.abs === id; };
+const compactLines = (l: BrakeLines): BrakeLines | undefined => {
+  const out: BrakeLines = {};
+  for (const [k, v] of Object.entries(l) as [keyof BrakeLines, unknown][]) if (v !== undefined && !(Array.isArray(v) && !v.length && k !== 'handbrake')) (out as Record<string, unknown>)[k] = v;
+  return Object.keys(out).length ? out : undefined;
+};
 
 export const useApp = create<AppState>((set, get) => ({
   ...initialDesign,
@@ -1926,24 +2131,29 @@ export const useApp = create<AppState>((set, get) => ({
     const g = get().grip;
     set({ grip: { ...g, [key]: parseField(text, GRIP_META[key].quantity, g[key]) } });
   },
-  setTireGripField: (key, text) => {
-    const g = get().tireGrip;
-    set({ tireGrip: { ...g, [key]: parseField(text, MF_META[key].quantity, g[key]) } });
+  // Round 24, W13: the tires as Tire model nodes (tireNodes.ts).
+  setTireGripField: (tire, key, text) => {
+    set({ tires: get().tires.map((t) => (t.id === tire ? { ...t, grip: { ...t.grip, [key]: parseField(text, MF_META[key].quantity, t.grip[key]) } } : t)) });
   },
-  resetTireGrip: () => set({ tireGrip: defaultTireGrip() }),
+  resetTireGrip: (tire) => set({ tires: get().tires.map((t) => (t.id === tire ? { ...t, grip: defaultTireGrip() } : t)) }),
   setTireFile: (m, axle = 'both') => {
-    if (axle === 'both') set({ tireFile: m, tireFileRear: null });
-    else if (axle === 'front') {
-      // The rear keeps what it had: if it followed the front, it keeps the old front tire.
-      const s = get();
-      set({ tireFile: m, tireFileRear: s.tireFileRear ?? s.tireFile ?? 'simple' });
-    } else set({ tireFileRear: m ?? 'simple' });
+    const tires = get().tires;
+    const put = (t: TireSpec): TireSpec => ({ ...t, file: m });
+    if (axle === 'both') return set({ tires: oneTireForAll(tires, put) });
+    const corners = axle === 'front' || axle === 'rear' ? CORNER_IDS.filter((id) => isFront(id) === (axle === 'front')) : [axle];
+    set({ tires: changeTiresOn(tires, corners, put) });
   },
-  setRearTireSame: () => set({ tireFileRear: null }),
-  setCornerTireFile: (id, m) => {
-    const next = { ...get().tireFileCorners };
-    if (m === null) delete next[id]; else next[id] = m;
-    set({ tireFileCorners: next });
+  setTireNode: (tire, patch) => set({ tires: get().tires.map((t) => (t.id === tire ? { ...t, ...patch } : t)) }),
+  wireTireCorner: (corner, tire) => set({ tires: tire === null ? unwireTire(get().tires, corner) : wireTire(get().tires, tire, corner) }),
+  addTireNode: (from) => {
+    const r = addTire(get().tires, from);
+    set({ tires: r.tires });
+    return r.id;
+  },
+  removeTireNode: (tire) => {
+    const s = get();
+    if (s.tires.length < 2) return s.notify('A car has a tire: the last Tire model node stays.', 'warn');
+    set({ tires: removeTire(s.tires, tire) });
   },
   updateDesigns: (axle, fn) => {
     const s = get();
@@ -1969,11 +2179,30 @@ export const useApp = create<AppState>((set, get) => ({
     set({ powertrain: { ...a, [key]: parseField(text, PT_META[key].quantity, a[key]) } });
   },
   setPowertrain: (patch) => set({ powertrain: { ...get().powertrain, ...patch } }),
+  setAeroParts: (parts) => set({ aeroParts: parts.length ? parts : undefined }),
+  setMotorField: (id, key, text) => {
+    if (id === MAIN_MOTOR) return get().setPowertrainField(key, text);
+    const dl = get().driveline;
+    const m = dl?.motors?.find((x) => x.id === id);
+    if (!dl || !m) return;
+    set({ driveline: { ...dl, motors: dl.motors!.map((x) => (x.id === id ? { ...x, pt: { ...x.pt, [key]: parseField(text, PT_META[key].quantity, x.pt[key]) } } : x)) } });
+  },
+  setMotor: (id, patch) => {
+    if (id === MAIN_MOTOR) return get().setPowertrain(patch);
+    const dl = get().driveline;
+    if (!dl?.motors?.some((x) => x.id === id)) return;
+    set({ driveline: { ...dl, motors: dl.motors.map((x) => (x.id === id ? { ...x, pt: { ...x.pt, ...patch } } : x)) } });
+  },
   setBrakeField: (key, text) => {
     const b = get().brakes;
     set({ brakes: { ...b, [key]: parseField(text, BRAKE_META[key].quantity, b[key]) } });
   },
-  setBrakes: (patch) => set({ brakes: { ...get().brakes, ...patch } }),
+  setBrakes: (patch) => {
+    // (W8: two master cylinders or one is the wiring's: the rears from a second Pedal one, or back on the first.)
+    const { dualMc, ...rest } = patch;
+    set({ brakes: { ...get().brakes, ...rest } });
+    if (dualMc !== undefined) get().setDualMc(dualMc);
+  },
   setFadeField: (key, text) => {
     const b = get().brakes;
     set({ brakes: { ...b, [key]: parseField(text, FADE_META[key].quantity, b[key]) } });
@@ -2005,13 +2234,9 @@ export const useApp = create<AppState>((set, get) => ({
     }
     set({ setupStatus: cur });
   },
-  setTireScale: (key, value, axle = 'front') => {
+  setTireScale: (key, value, tire) => {
     if (!(value > 0)) return;
-    const s = get();
-    const own = (CORNER_IDS as readonly string[]).includes(axle) ? s.tireFileCorners[axle as CornerId] : undefined;
-    if (own && own !== 'simple') { set({ tireFileCorners: { ...s.tireFileCorners, [axle]: { ...own, p: { ...own.p, [key]: value } } } }); return; }
-    if (axle === 'rear' && s.tireFileRear && s.tireFileRear !== 'simple') { set({ tireFileRear: { ...s.tireFileRear, p: { ...s.tireFileRear.p, [key]: value } } }); return; }
-    if (s.tireFile) set({ tireFile: { ...s.tireFile, p: { ...s.tireFile.p, [key]: value } } });
+    set({ tires: get().tires.map((t) => (t.id === tire && t.file ? { ...t, file: { ...t.file, p: { ...t.file.p, [key]: value } } } : t)) });
   },
   applyTireDims: (axle, dims) => {
     const s = get();
@@ -2108,28 +2333,463 @@ export const useApp = create<AppState>((set, get) => ({
       s.notify(`${CORNER_NAMES[id]} is a twist beam, which doesn't steer (the hub is fixed to the trailing arm: no knuckle or tie rod). Choose a type that steers for it first.`, 'warn');
       return;
     }
-    set({ settings: axleSettings(s.settings, id, key, value), ...(key === 'steered' && !value && id === s.activeCorner ? { rack: 0 } : {}) });
-    // (Round 21: power steering comes on with the steering, and goes with it.)
-    if (key === 'steered') set({ settings: axleSettings(get().settings, id, 'powerSteering', value as boolean) });
-    if (key !== 'steered' || !value) return;
-    // A steered corner needs a type that steers: a solid axle gets its knuckles, a twist beam can't.
-    const root = rootOf(id, s.links);
-    const g = mergedCorners(s)[root].geom;
-    if (isBeam(g.kind) && !g.steeredAxle) {
-      if (root === rootOf(s.activeCorner, s.links)) get().setSteeredAxle(true);
-      else {
-        const next: EditableGeometry = { ...g, steeredAxle: true, points: { ...g.points, ...steeredAxlePoints(g, s.vehicle.wheelbase.value) } };
-        set({ corners: { ...get().corners, [root]: { ...get().corners[root], geom: next } } });
-        get().notify(`${CORNER_NAMES[id]}: its solid axle is now a steered axle (knuckles on kingpins at the axle ends, a cross tie rod and a drag link) so it can steer.`, 'info');
+    // (W4: a brake set while the master cylinder is Off turns it back on, the others' brakes with it; W5, and the valve
+    // its corner is wired through.)
+    if (key === 'brake' && value !== 'none') {
+      // (W8: its master cylinder and valve, whichever they are; a line that leads nowhere: straight from the first
+      // Pedal master cylinder instead.)
+      const src = brakeSource(get(), id);
+      const mc = sourceMc(get(), src);
+      if (!mc) {
+        const first = mcsOf(get()).find((m) => m.type === 'pedal')?.id;
+        if (first) set({ brakeLines: wireBrakeLines({ ...get(), settings: { ...get().settings, [id]: { ...get().settings[id], brake: value as BrakeMount } } }, id, first).lines });
+      } else {
+        if (!mcOn(get(), mc)) get().setMcMode(mc, 'on');
+        // (W14: the valve and the ABS module on its line, wherever they are on it.)
+        const c = chainOf(get(), src);
+        if (c.valve && valveModeOf(get(), c.valve.id) === 'off') get().setValveNodeMode(c.valve.id, 'on');
+        if (c.abs && absModeOf(get(), c.abs.id) === 'off') get().setAbsMode(c.abs.id, 'on');
       }
     }
+    const settings = axleSettings(get().settings, id, key, value);
+    // (W14: the tick puts the corners it changes through the first ABS module — turning it on — or takes ABS out of
+    // their lines.)
+    if (key === 'abs') {
+      const s1 = get();
+      const changed = CORNER_IDS.filter((c) => c === id || settings[c].abs !== s1.settings[c].abs);
+      const r = absTickLines(s1, settings, changed, value === true);
+      set({ brakeLines: r.lines ? compactLines(r.lines) : undefined });
+      for (const a of r.absOn) get().setAbsMode(a, 'on');
+      if (r.stuck.length) s1.notify(value === true
+        ? `${r.stuck.map((c) => CORNER_NAMES[c]).join(', ')}: the line already goes through a valve fed by an ABS channel, so the first ABS module can’t be put in it here. Wire it in the node view.`
+        : `${r.stuck.map((c) => CORNER_NAMES[c]).join(', ')}: the ABS module is before the proportioning valve, so it can’t be taken out for one corner. Bypass it, or rewire it, in the node view.`, 'info');
+    }
+    // (Round 24, W7: the Power steering tick is the first Power steering node's: a corner it changes leaves a Steering or
+    // Power steering node added, for the first ones.)
+    const sn0 = get().steerNodes;
+    if (key === 'powerSteering' && sn0?.corners) {
+      const corners = { ...sn0.corners };
+      for (const c of CORNER_IDS) if (corners[c] && (c === id || settings[c].powerSteering !== get().settings[c].powerSteering)) delete corners[c];
+      set({ steerNodes: tidySteerNodes({ ...sn0, corners }) });
+    }
+    // (W5: no brake now: none remembered for those corners either.)
+    if (key === 'brake' && value === 'none' && get().nodeModes?.brakesWired) {
+      const nm = get().nodeModes!;
+      const wired = { ...nm.brakesWired };
+      for (const c of CORNER_IDS) if (settings[c].brake === 'none' && (c === id || get().settings[c].brake !== 'none')) delete wired[c];
+      const { brakesWired: _w, ...rest } = nm;
+      set({ nodeModes: Object.keys(wired).length ? { ...rest, brakesWired: wired } : Object.keys(rest).length ? rest : undefined });
+    }
+    // (W4: the drive changed here — Powered, hub or chassis, the axle's differential — changes the wired drive to match;
+    // one that can't keep it gives way to the one the settings make.)
+    const s2 = get();
+    const wired = s2.driveline && (key === 'powered' || key === 'drive' || key === 'diff') ? reconcileDrive(s2.driveline, settings, id) : undefined;
+    const keepWired = wired && matchesSettings(wired, settings);
+    set({
+      settings, ...(key === 'steered' && !value && id === s.activeCorner ? { rack: 0 } : {}),
+      // (W6: a motor added is kept, unwired, when the wired drive gives way.)
+      ...(key === 'powered' || key === 'drive' || key === 'diff' ? { driveline: keepWired ? wired : s2.driveline?.motors?.length ? keepMotors(settings, s2.driveline) : undefined } : {}),
+    });
+    // (Round 21: power steering comes on with the steering, and goes with it. Round 24, W3: on this corner only — a
+    // corner behind the power steering is wired to it, so the other side isn't touched; with the power steering Off,
+    // ticking Steers wires the corner straight to the steering.)
+    if (key === 'steered') {
+      const st = get().settings;
+      // (W7: and from the first Steering / Power steering node — a wire to a node added goes.)
+      const sn = get().steerNodes;
+      const own = sn?.corners?.[id];
+      set({
+        settings: { ...st, [id]: { ...st[id], powerSteering: value === true && powerSteeringMode(s.nodeModes) !== 'off' } },
+        ...(own ? { steerNodes: tidySteerNodes({ ...sn, corners: { ...sn!.corners, [id]: undefined } }) } : {}),
+      });
+    }
+    if (key !== 'steered' || !value) return;
+    fitSteeredAxle(id);
+  },
+  wireSteer: (id, via) => get().wireSteerNode(id, via === 'direct' ? MAIN_RACK : via === 'assist' ? MAIN_ASSIST : null),
+  wireSteerNode: (id, node) => {
+    const s = get();
+    if (node && !canSteer(mergedCorners(s)[rootOf(id, s.links)].geom.kind)) {
+      s.notify(`${CORNER_NAMES[id]} is a twist beam, which doesn't steer (the hub is fixed to the trailing arm: no knuckle or tie rod). Choose a type that steers for it first.`, 'warn');
+      return;
+    }
+    // Behind a power steering that's Off: wired, but not steering. (W7: from any Steering or Power steering node.)
+    const w = wireSteerTo(s, id, node);
+    set({
+      settings: { ...s.settings, [id]: { ...s.settings[id], steered: w.steered, powerSteering: w.powerSteering } },
+      steerNodes: w.steerNodes,
+      ...(!w.steered && id === s.activeCorner ? { rack: 0 } : {}),
+    });
+    if (w.steered && !s.settings[id].steered) fitSteeredAxle(id);
+  },
+  wireAssistFrom: (assist, rack) => {
+    const s = get();
+    if (!isRackId(rack) || !isAssistId(assist)) return;
+    const sn = s.steerNodes ?? {};
+    if (assist === MAIN_ASSIST) { set({ steerNodes: tidySteerNodes({ ...sn, mainFrom: rack }) }); return; }
+    if (!sn.assists?.some((a) => a.id === assist)) return;
+    set({ steerNodes: tidySteerNodes({ ...sn, assists: sn.assists.map((a) => (a.id === assist ? { ...a, from: rack } : a)) }) });
+  },
+  setSteerNodes: (sn) => set({ steerNodes: sn ? tidySteerNodes(sn) : undefined }),
+  setSteerRackField: (id, key, text) => {
+    const sn = get().steerNodes;
+    if (!sn?.racks?.some((r) => r.id === id)) return;
+    set({ steerNodes: { ...sn, racks: sn.racks.map((r) => (r.id === id ? { ...r, [key]: parseField(text, STEER_META[key].quantity, r[key]) } : r)) } });
+  },
+  setAssistField: (id, text) => {
+    const sn = get().steerNodes;
+    if (!sn?.assists?.some((a) => a.id === id)) return;
+    set({ steerNodes: { ...sn, assists: sn.assists.map((a) => (a.id === id ? { ...a, assistPower: parseField(text, STEER_META.assistPower.quantity, a.assistPower) } : a)) } });
+  },
+  setAssistMode: (id, mode) => {
+    if (id === MAIN_ASSIST) return get().setPowerSteeringMode(mode);
+    const s = get();
+    const sn = s.steerNodes;
+    const was = sn?.assists?.find((a) => a.id === id);
+    if (!sn || !was || was.mode === mode) return;
+    const steerNodes = { ...sn, assists: sn.assists!.map((a) => (a.id === id ? { ...a, mode } : a)) };
+    // The corners behind it stop steering when it goes Off (still wired) and steer again when it comes back.
+    const settings = { ...s.settings };
+    const back: CornerId[] = [];
+    for (const c of CORNER_IDS) {
+      if (sn.corners?.[c] !== id) continue;
+      const steers = mode !== 'off';
+      if (steers && !settings[c].steered) back.push(c);
+      settings[c] = { ...settings[c], steered: steers, powerSteering: true };
+    }
+    set({ steerNodes, settings, ...(mode === 'off' && sn.corners?.[s.activeCorner] === id ? { rack: 0 } : {}) });
+    for (const c of back) fitSteeredAxle(c);
+  },
+  setPowerSteeringMode: (mode) => {
+    const s = get();
+    const was = powerSteeringMode(s.nodeModes);
+    if (mode === was) return;
+    const { powerSteering: _, ...rest } = s.nodeModes ?? {};
+    const nodeModes: NodeModes = mode === 'on' ? rest : { ...rest, powerSteering: mode };
+    // The corners behind it stop steering when it goes Off (still wired: `powerSteering` kept) and steer again when it
+    // comes back. (Going Off, a corner that doesn't steer loses a `powerSteering` left over from the round 21 axle copy.
+    // W7: a corner wired to a node added isn't behind it.)
+    const settings = { ...s.settings };
+    const behind: CornerId[] = [];
+    for (const id of CORNER_IDS) {
+      if (s.steerNodes?.corners?.[id]) continue;
+      const c = settings[id];
+      if (was !== 'off' && mode === 'off') {
+        if (c.steered && c.powerSteering !== false) { settings[id] = { ...c, steered: false, powerSteering: true }; behind.push(id); }
+        else if (!c.steered && c.powerSteering) settings[id] = { ...c, powerSteering: false };
+      } else if (was === 'off' && mode !== 'off' && !c.steered && c.powerSteering === true) {
+        settings[id] = { ...c, steered: true };
+        behind.push(id);
+      }
+    }
+    set({ nodeModes, settings, ...(mode === 'off' && behind.includes(s.activeCorner) ? { rack: 0 } : {}) });
+    if (was === 'off') for (const id of behind) fitSteeredAxle(id);
+  },
+  setDriveline: (dl) => {
+    const s = get();
+    set({ driveline: dl, settings: driveSettings(dl, s.settings).settings });
+  },
+  setBrakesMode: (mode) => {
+    const { brakes: _b, ...rest } = get().nodeModes ?? {};
+    setBrakeState(mode === 'off' ? { ...rest, brakes: 'off' } : rest, get().brakeLines);
+  },
+  setValveMode: (mode) => {
+    const { valve: _v, ...rest } = get().nodeModes ?? {};
+    setBrakeState(mode === 'on' ? rest : { ...rest, valve: mode }, get().brakeLines);
+  },
+  setHandbrakeMode: (mode) => {
+    const { handbrake: _h, ...rest } = get().nodeModes ?? {};
+    setBrakeState(mode === 'off' ? { ...rest, handbrake: 'off' } : rest, get().brakeLines);
+  },
+  wireBrake: (id, from) => {
+    const s = get();
+    const mount = brakeWiredOf(s, id) ?? 'outboard';
+    const { lines, moved } = wireBrakeLines(s, id, from);
+    // The corner's brake (wired or not), then the pressure as it reaches it.
+    const settings = { ...s.settings, [id]: { ...s.settings[id], brake: from ? mount : 'none' } };
+    const nm = s.nodeModes?.brakesWired?.[id] ? { ...s.nodeModes, brakesWired: Object.fromEntries(Object.entries(s.nodeModes.brakesWired).filter(([k]) => k !== id)) } : s.nodeModes;
+    setBrakeState(nm, lines, settings);
+    if (moved) s.notify(`${CORNER_NAMES[moved]} moved with it: an axle’s two brakes share one circuit, so both are on the same ${from && chainOf(s, from).valve ? 'proportioning valve output' : 'master cylinder'}.`, 'info');
+  },
+  wireHandbrake: (id, on) => set({ brakeLines: wireHandbrake(get(), id, on) }),
+  setBrakeSplit: (fromHydraulics) => {
+    const s = get();
+    // (W8, on: each corner through a valve straight from that valve's master cylinder instead. Off: those straight from
+    // the first back through its usual valve output; the others as they are.)
+    // (W14: a corner on an ABS channel keeps it: the channel fed from the master cylinder instead, or back from its usual.)
+    const { direct: _d, ...rest } = s.brakeLines ?? {};
+    if (!fromHydraulics) {
+      // (The first ABS module's channels fed straight from the first master cylinder: back on their usual.)
+      const abs = rest.abs?.map((a) => (a.id === MAIN_ABS && a.inputs ? { ...a, inputs: Object.fromEntries(Object.entries(a.inputs).filter(([, x]) => x !== MAIN_MC)) } : a));
+      settleLines(compactLines({ ...rest, ...(abs ? { abs } : {}) }));
+      return;
+    }
+    let lines: BrakeLines = { ...(s.brakeLines ?? {}) };
+    for (const c of CORNER_IDS) {
+      const st = { ...s, brakeLines: lines };
+      const src = brakeSource(st, c);
+      const chain = chainOf(st, src);
+      if (!chain.valve) continue;
+      const p = parseSource(src);
+      // (Through a valve and then the ABS channel: the channel from the master cylinder; else the corner straight from it.)
+      lines = 'abs' in p ? putAbsInput(st, lines, p.abs, p.ch, chain.mc ?? MAIN_MC) : wireBrakeLines(st, c, chain.mc ?? MAIN_MC).lines ?? {};
+    }
+    settleLines(compactLines(lines));
+  },
+  wireLever: (id, mc, on) => set({ brakeLines: compactLines(wireLever(get(), id, mc, on)) }),
+  wireValveFrom: (valve, from) => {
+    const s = get();
+    const v = valveOf(s, valve);
+    // (W14: from a Pedal master cylinder or an ABS channel; a line has one valve and one ABS module.)
+    if (!v || !sourceExists(s, from) || 'valve' in parseSource(from)) return;
+    const no = feedRefusal(s, { valve }, from);
+    if (no) { s.notify(no, 'warn'); return; }
+    setBrakeState(s.nodeModes, { ...(s.brakeLines ?? {}), valves: putValve(s.brakeLines ?? {}, { ...v, from }) });
+  },
+  wireAbsInput: (module, ch, from) => {
+    const s = get();
+    const a = absOf(s, module);
+    if (!a || ch >= channelsOf(a)) return;
+    if (from) {
+      if (!sourceExists(s, from) || 'abs' in parseSource(from)) return;
+      const no = feedRefusal(s, { abs: module, ch }, from);
+      if (no) { s.notify(no, 'warn'); return; }
+    }
+    const lines = putAbsInput(s, { ...(s.brakeLines ?? {}) }, module, ch, from);
+    setBrakeState(s.nodeModes, compactLines(lines));
+    // (An axle's two brakes share one circuit: say so when this channel's corners and their partners' no longer do.)
+    const t = get();
+    const split = (['front', 'rear'] as const).filter((axle) => {
+      const [l, r] = axle === 'front' ? (['FL', 'FR'] as const) : (['RL', 'RR'] as const);
+      if (!brakeWired(t, l) || !brakeWired(t, r)) return false;
+      const cl = chainOf(t, brakeSource(t, l)), cr = chainOf(t, brakeSource(t, r));
+      return (cl.mc !== cr.mc || cl.valve?.id !== cr.valve?.id || cl.valve?.out !== cr.valve?.out) && (cl.abs?.id === module || cr.abs?.id === module);
+    });
+    if (split.length) s.notify(`The ${split.join(' and ')} wheels are now on different circuits: the simulation brakes an axle as one, from its left wheel’s circuit. Feed both wheels’ channels the same way.`, 'warn');
+  },
+  setMcMode: (id, mode) => {
+    if (id === MAIN_MC) return get().setBrakesMode(mode);
+    if (id === MAIN_HANDBRAKE) return get().setHandbrakeMode(mode);
+    const s = get();
+    const m = mcOf(s, id);
+    if (!m) return;
+    const { off: _o, ...rest } = m;
+    setBrakeState(s.nodeModes, { ...(s.brakeLines ?? {}), mcs: putMc(s.brakeLines ?? {}, mode === 'off' ? { ...rest, off: true } : rest) });
+  },
+  setValveNodeMode: (id, mode) => {
+    if (id === MAIN_VALVE) return get().setValveMode(mode);
+    const s = get();
+    const v = valveOf(s, id);
+    if (!v) return;
+    const { mode: _m, ...rest } = v;
+    setBrakeState(s.nodeModes, { ...(s.brakeLines ?? {}), valves: putValve(s.brakeLines ?? {}, mode === 'on' ? rest : { ...rest, mode }) });
+  },
+  setMcType: (id, type) => {
+    const s = get();
+    const m = mcOf(s, id);
+    if (!m || m.type === type) return;
+    // (Its levers' corners go with the old type; the first handbrake's list too.)
+    const { corners: _c, ...rest } = m;
+    let lines: BrakeLines = { ...(s.brakeLines ?? {}), mcs: putMc(s.brakeLines ?? {}, { ...rest, type }) };
+    if (id === MAIN_HANDBRAKE) { const { handbrake: _h, ...l } = lines; lines = type === 'handbrake' ? l : { ...l, handbrake: [] }; }
+    const unwired = settleLines(compactLines(lines));
+    if (unwired.length) s.notify(`${unwired.map((c) => CORNER_NAMES[c]).join(', ')} no longer brake${unwired.length === 1 ? 's' : ''} on the pedal: ${unwired.length === 1 ? 'it was' : 'they were'} wired from it. Wire ${unwired.length === 1 ? 'it' : 'them'} from a pedal master cylinder or a valve.`, 'warn');
+  },
+  setValveOutputs: (id, outputs) => {
+    const s = get();
+    const v = valveOf(s, id);
+    if (!v || v.outputs === outputs) return;
+    const { shares: _s, ...rest } = v;
+    const unwired = settleLines(compactLines({ ...(s.brakeLines ?? {}), valves: putValve(s.brakeLines ?? {}, { ...rest, outputs }) }));
+    if (unwired.length) s.notify(`${unwired.map((c) => CORNER_NAMES[c]).join(', ')} ${unwired.length === 1 ? 'was' : 'were'} on an output the valve no longer has, and no longer brake${unwired.length === 1 ? 's' : ''}.`, 'warn');
+  },
+  setValveShare: (id, out, text) => {
+    const s = get();
+    const v = valveOf(s, id);
+    const x = Number(text.replace(/%\s*$/, ''));
+    if (!v || !Number.isFinite(x) || out >= v.outputs) return;
+    const f = Math.max(0, Math.min(100, x));
+    // (The first valve's two outputs: its first share is the car's Brake bias, as the one valve's was.)
+    if (id === MAIN_VALVE && v.outputs === 2) {
+      const bias = out === 0 ? f : 100 - f;
+      const { shares: _s, ...rest } = v;
+      set({ vehicle: { ...s.vehicle, brakeBias: { text: String(+bias.toFixed(2)), value: bias } }, ...(v.shares ? { brakeLines: { ...(s.brakeLines ?? {}), valves: putValve(s.brakeLines ?? {}, rest) } } : {}) });
+      return;
+    }
+    const shares = [...(v.shares?.length === v.outputs ? v.shares : v.outputs === 1 ? [50] : Array.from({ length: v.outputs }, () => 100 / v.outputs))];
+    shares[out] = f;
+    if (v.outputs === 2) shares[1 - out] = 100 - f;
+    set({ brakeLines: { ...(s.brakeLines ?? {}), valves: putValve(s.brakeLines ?? {}, { ...v, shares }) } });
+  },
+  setValveKind: (id, kind) => {
+    const s = get();
+    const v = valveOf(s, id);
+    if (!v || (v.kind === 'knee') === (kind === 'knee')) return;
+    const { kind: _k, ...rest } = v;
+    setBrakeState(s.nodeModes, { ...(s.brakeLines ?? {}), valves: putValve(s.brakeLines ?? {}, kind === 'knee' ? { ...rest, kind: 'knee' } : rest) });
+  },
+  setValveKnee: (id, out, key, text) => {
+    const s = get();
+    const v = valveOf(s, id);
+    const x = Number(text.replace(/\s*(bar|%)\s*$/, ''));
+    if (!v || !Number.isFinite(x) || out >= v.outputs) return;
+    const list = Array.from({ length: v.outputs }, (_, k) => (key === 'knee' ? kneeOf(v, k) : slopeOf(v, k)));
+    list[out] = key === 'knee' ? Math.max(0, x) : Math.max(0, Math.min(100, x));
+    set({ brakeLines: { ...(s.brakeLines ?? {}), valves: putValve(s.brakeLines ?? {}, { ...v, [key === 'knee' ? 'knees' : 'slopes']: list }) } });
+  },
+  setSteerBrakeFrom: (mc, text) => {
+    const s = get();
+    const m = mcOf(s, mc);
+    const x = Number(text.replace(/%\s*$/, ''));
+    if (!m || m.type !== 'steer' || !Number.isFinite(x)) return;
+    const lines = s.brakeLines ?? {};
+    set({ brakeLines: { ...lines, mcs: putMc(lines, { ...m, from: Math.max(0, Math.min(99, x)) }) } });
+  },
+  setSignals: (list) => {
+    const s = get();
+    const ids = new Set(list.map((n) => n.id));
+    const lines = s.brakeLines;
+    const gone = lines?.mcs?.some((m) => m.pull && !ids.has(m.pull));
+    set({
+      signals: list.length ? list : undefined,
+      ...(gone ? { brakeLines: { ...lines, mcs: lines!.mcs!.map((m) => (m.pull && !ids.has(m.pull) ? (({ pull: _p, ...rest }) => rest)(m) : m)) } } : {}),
+    });
+  },
+  wirePull: (mc, from) => {
+    const s = get();
+    const m = mcOf(s, mc);
+    if (!m || m.type !== 'steer') return;
+    const { pull: _p, ...rest } = m;
+    const lines = s.brakeLines ?? {};
+    set({ brakeLines: { ...lines, mcs: putMc(lines, from ? { ...rest, pull: from } : rest) } });
+  },
+  setAbsMode: (module, mode) => {
+    const s = get();
+    // (W14: On, Off — no pressure through it — or Bypass — the pressure passes, no anti-lock.)
+    if (module === MAIN_ABS) {
+      const { abs: _a, ...rest } = s.nodeModes ?? {};
+      setBrakeState(mode === 'on' ? rest : { ...rest, abs: mode }, s.brakeLines);
+      return;
+    }
+    const lines = s.brakeLines ?? {};
+    const a = lines.abs?.find((x) => x.id === module);
+    if (!a) return;
+    const { mode: _o, ...rest } = a;
+    setBrakeState(s.nodeModes, { ...lines, abs: putAbs(lines, mode === 'on' ? rest : { ...rest, mode }) });
+  },
+  setAbsChannels: (module, n) => {
+    const s = get();
+    const a = absOf(s, module);
+    if (!a || channelsOf(a) === n) return;
+    // (W14: the corners and valves on a channel no longer there go on the last one kept — 4 → 3: both rears on one,
+    // select-low.)
+    let lines: BrakeLines = { ...(s.brakeLines ?? {}) };
+    const last = `${module}:${n - 1}`;
+    const gone = (src: string) => { const p = parseSource(src); return 'abs' in p && p.abs === module && p.ch >= n; };
+    const moved: CornerId[] = [];
+    for (const c of CORNER_IDS) {
+      const src = brakeSource({ ...s, brakeLines: lines }, c);
+      if (gone(src)) { lines = { ...lines, pedal: { ...(lines.pedal ?? {}), [c]: last } }; moved.push(c); }
+    }
+    if (lines.valves) lines = { ...lines, valves: lines.valves.map((v) => (gone(v.from) ? { ...v, from: last } : v)) };
+    const { mode: _m, ...spec } = a;
+    const own = lines.abs?.find((x) => x.id === module);
+    const inputs = spec.inputs ? Object.fromEntries(Object.entries(spec.inputs).filter(([k]) => Number(k) < n)) : undefined;
+    // (The first's usual channels with n: its corners' lines back on them.)
+    if (module === MAIN_ABS && lines.pedal) {
+      const pedal = { ...lines.pedal };
+      for (const c of CORNER_IDS) if (pedal[c] === `${MAIN_ABS}:${defaultCh(n, c)}`) delete pedal[c];
+      lines = { ...lines, pedal };
+    }
+    lines = { ...lines, abs: putAbs(lines, { ...spec, ...(own?.mode ? { mode: own.mode } : {}), channels: n, ...(inputs ? { inputs } : {}) }) };
+    settleLines(compactLines(lines));
+    if (moved.length) s.notify(`${moved.map((c) => CORNER_NAMES[c]).join(', ')} moved onto channel ${n}: ${moved.length === 1 ? 'its' : 'their'} channel is gone.`, 'info');
+  },
+  addBrakePart: (kind) => {
+    const s = get();
+    const id = newBrakeId(s.brakeLines, kind);
+    const lines = s.brakeLines ?? {};
+    if (kind === 'mc') set({ brakeLines: { ...lines, mcs: putMc(lines, { id, type: 'pedal' }) } });
+    else if (kind === 'abs') set({ brakeLines: { ...lines, abs: putAbs(lines, { id, channels: 1 }) } });
+    else set({ brakeLines: { ...lines, valves: putValve(lines, { id, from: mcsOf(s).find((m) => m.type === 'pedal')?.id ?? MAIN_MC, outputs: 2 }) } });
+    return id;
+  },
+  removeBrakePart: (id) => {
+    const s = get();
+    if (id === MAIN_MC || id === MAIN_HANDBRAKE || id === MAIN_VALVE || id === MAIN_ABS) return;
+    const lines = s.brakeLines ?? {};
+    // (W14: an ABS module added taken out of the lines: what its channels fed, fed from what fed them.)
+    if (isAbsId(id)) {
+      const a = absOf(s, id);
+      const inOf = (src: string) => { const p = parseSource(src); return 'abs' in p && p.abs === id && a ? absInput(s, a, p.ch) : src; };
+      let next: BrakeLines = { ...lines, abs: lines.abs?.filter((x) => x.id !== id) };
+      const unwired: CornerId[] = [];
+      for (const c of CORNER_IDS) {
+        const src = brakeSource(s, c);
+        if (inOf(src) === src) continue;
+        const up = inOf(src);
+        if (up) next = wireBrakeLines({ ...s, brakeLines: next }, c, up).lines ?? {}; else if (brakeWired(s, c)) unwired.push(c);
+      }
+      if (next.valves) next = { ...next, valves: next.valves.map((v) => ({ ...v, from: inOf(v.from) ?? MAIN_MC })) };
+      const r = dropDangling({ ...s, brakeLines: next }, compactLines(next));
+      setBrakeState(s.nodeModes, r.lines, s.settings, [...new Set([...unwired, ...r.unwired])]);
+      return;
+    }
+    const pedal = Object.fromEntries(Object.entries(lines.pedal ?? {}).filter(([, src]) => !sourceGone(src, id)));
+    // (The corners wired from it: taken off, no brake.)
+    const gone = CORNER_IDS.filter((c) => brakeWired(s, c) && sourceGone(brakeSource(s, c), id));
+    const next = compactLines({ ...lines, pedal: Object.keys(pedal).length ? pedal : undefined, mcs: lines.mcs?.filter((m) => m.id !== id), valves: lines.valves?.filter((v) => v.id !== id) });
+    const r = dropDangling({ ...s, brakeLines: next }, next);
+    setBrakeState(s.nodeModes, r.lines, s.settings, [...new Set([...gone, ...r.unwired])]);
+  },
+  setDualMc: (on) => {
+    const s = get();
+    if (on === dualOf(s)) return;
+    const first = mcsOf(s).find((m) => m.type === 'pedal')?.id;
+    if (!on) {
+      // Every corner on another Pedal master cylinder (or a valve from one) back on the first's usual line.
+      if (!first) return;
+      const lines = { ...(s.brakeLines ?? {}) };
+      const pedal = Object.fromEntries(Object.entries(lines.pedal ?? {}).filter(([, src]) => sourceMc(s, src) === first));
+      const direct = (lines.direct ?? []).filter((c) => sourceMc(s, brakeSource(s, c)) === first);
+      // (W14: an ABS channel fed from another: the first's channels back on their usual, an added one's from the first.)
+      const abs = lines.abs?.map((a) => {
+        if (!a.inputs) return a;
+        const keep: [string, BrakeSource | null][] = [];
+        for (const [k, x] of Object.entries(a.inputs)) {
+          if (!x || sourceMc(s, x) === first) keep.push([k, x]);
+          else if (a.id !== MAIN_ABS && first) keep.push([k, first]);
+        }
+        return { ...a, inputs: Object.fromEntries(keep) };
+      });
+      settleLines(compactLines({ ...lines, pedal: Object.keys(pedal).length ? pedal : undefined, direct, ...(abs ? { abs } : {}) }));
+      return;
+    }
+    // A second Pedal one (the first added, or a new one) straight to the rears.
+    let lines: BrakeLines = { ...(s.brakeLines ?? {}) };
+    let second = mcsOf(s).find((m) => m.type === 'pedal' && m.id !== first)?.id;
+    if (!second) { second = newBrakeId(lines, 'mc'); lines = { ...lines, mcs: putMc(lines, { id: second, type: 'pedal' }) }; }
+    let st = { ...s, brakeLines: lines };
+    for (const c of ['RL', 'RR'] as const) {
+      if (!brakeWired(st, c)) continue;
+      // (W14: a rear on an ABS channel keeps it, the channel fed from the second.)
+      lines = feedCorner(st, lines, c, second);
+      st = { ...st, brakeLines: lines };
+    }
+    settleLines(compactLines(lines));
+  },
+  renameNode: (key, name) => {
+    const names = { ...(get().nodeNames ?? {}) };
+    const n = name.trim().slice(0, 60);
+    if (n) names[key] = n; else delete names[key];
+    set({ nodeNames: Object.keys(names).length ? names : undefined });
   },
   setVehicleField: (key, text) => {
     const v = get().vehicle;
     set({ vehicle: { ...v, [key]: parseField(text, VEHICLE_META[key].quantity, v[key]) } });
   },
   applyDesign: (design, fileName, savedModel, savedTests = null, base) => set({
-    ...design, ...design.corners[rootOf(design.activeCorner, design.links)], bumpStopKind: design.corners[rootOf(design.activeCorner, design.links)].bumpStopKind, fileName, savedSnapshot: savedModel, savedTests, tireSizeError: null,
+    ...design, ...design.corners[rootOf(design.activeCorner, design.links)], bumpStopKind: design.corners[rootOf(design.activeCorner, design.links)].bumpStopKind, nodeLayout: design.nodeLayout, nodeModes: design.nodeModes, driveline: design.driveline, nodeNames: design.nodeNames, brakeLines: design.brakeLines, aeroParts: design.aeroParts, steerNodes: design.steerNodes, signals: design.signals, fileName, savedSnapshot: savedModel, savedTests, tireSizeError: null,
     // A kept base takes the opened design's tests (it's compared as a car; the tests are the work's).
     opened: base === 'keep' ? (get().opened ? { ...get().opened!, design: { ...get().opened!.design, tests: design.tests } } : { design, name: fileName, at: new Date().toISOString() })
       : base ? { design: base.design, name: fileName, at: base.at } : { design, name: fileName, at: new Date().toISOString() },

@@ -47,6 +47,11 @@ export interface AeroModel {
   rollSens?: { front: number; rear: number };
   /** Front share of the downforce moved per degree of sideslip (+ = toward the front: the center of pressure moves forward in yaw). */
   yawBalance?: number;
+  /**
+   * Round 24, W6: the aero parts added in the node view (a front wing, a rear wing…), their constant areas together,
+   * m²: added to the model's (its constants or its map's at the ride heights).
+   */
+  parts?: { CdA: number; ClAf: number; ClAr: number };
 }
 
 export interface AeroInput {
@@ -77,9 +82,14 @@ function lerpTable(xs: number[], ys: number[], t: number[][], x: number, y: numb
 
 /** Coefficients at ride heights (mm, in the model's convention). */
 export function aeroCoefficients(m: AeroModel, rhF: number, rhR: number): { CdA: number; ClAf: number; ClAr: number } {
-  if (!m.map) return { CdA: m.CdA, ClAf: m.ClAf, ClAr: m.ClAr };
+  const p = m.parts;
+  if (!m.map) return p ? { CdA: m.CdA + p.CdA, ClAf: m.ClAf + p.ClAf, ClAr: m.ClAr + p.ClAr } : { CdA: m.CdA, ClAf: m.ClAf, ClAr: m.ClAr };
   const k = m.map;
-  return { CdA: lerpTable(k.rhFront, k.rhRear, k.CdA, rhF, rhR), ClAf: lerpTable(k.rhFront, k.rhRear, k.ClAf, rhF, rhR), ClAr: lerpTable(k.rhFront, k.rhRear, k.ClAr, rhF, rhR) };
+  return {
+    CdA: lerpTable(k.rhFront, k.rhRear, k.CdA, rhF, rhR) + (p?.CdA ?? 0),
+    ClAf: lerpTable(k.rhFront, k.rhRear, k.ClAf, rhF, rhR) + (p?.ClAf ?? 0),
+    ClAr: lerpTable(k.rhFront, k.rhRear, k.ClAr, rhF, rhR) + (p?.ClAr ?? 0),
+  };
 }
 
 /**

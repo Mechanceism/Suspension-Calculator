@@ -31,7 +31,7 @@ import { tireForceInCorner } from '../suspension/partForces';
 import { aeroForces } from '../vehicle/aero';
 import { roadEffective, speedAlong, G, type RoadState } from './segments';
 import { classifyState, worstSeverity, PROFILES, laneShare, trackOf, type Finding } from './checks';
-import { steerForTurn } from './steer';
+import { steerForTurn, cornerRack } from './steer';
 import { KINEMATIC_SPEED } from './handling';
 import { planDuration, planAt } from './plan';
 import { stateFacts, frameFacts, slipDifference, dimsOf, powertrainForce, type PlaybackFrame, type TestSegmentSpec } from './run';
@@ -94,7 +94,9 @@ export function worstPart(p: VehicleProblem, asm: AssembledVehicle, id: CornerId
   const c = asm.built.get(p.roots[id]);
   const rated = c?.partRatings(steerRatingOf(p, asm, id, staticLoad));
   if (!c || !rated || !rated.size) return null;
-  const rack = p.steering?.steered[id] ? (isLeft(id) ? at.rack : -at.rack) : 0;
+  // (Round 24, W7: a corner on a rack of its own at that rack's travel.)
+  const own = p.steering ? cornerRack(p.steering, id, at.rack) : at.rack;
+  const rack = p.steering?.steered[id] ? (isLeft(id) ? own : -own) : 0;
   let s;
   try { s = c.solve({ travel: at.travel, rack }); } catch { return null; }
   if (s.solve.status !== 'converged') return null;
@@ -221,7 +223,8 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
   const trackOfSeg = (sg: TestSegmentSpec | undefined) => sg?.weather?.track ?? airOf(sg);
   const heatSpec = Object.fromEntries(CORNER_IDS.map((id) => [id, thermalSpec(byId[id].tire.profile)])) as Record<CornerId, ReturnType<typeof thermalSpec>>;
   const heat = Object.fromEntries(CORNER_IDS.map((id) => [id, { tread: airOf(segments[0]), air: airOf(segments[0]) }])) as Record<CornerId, TireHeat>;
-  const compoundOf = (id: CornerId) => p.tireCompound?.[isFront(id) ? 'front' : 'rear'];
+  // (Round 24, W13: a corner's own, else its axle's.)
+  const compoundOf = (id: CornerId) => p.tireCompoundCorners?.[id] ?? p.tireCompound?.[isFront(id) ? 'front' : 'rear'];
   const applyHeat = () => car.setTireHeat(
     Object.fromEntries(CORNER_IDS.map((id) => [id, gripAtTemperature(compoundOf(id), heat[id].tread)])),
     Object.fromEntries(CORNER_IDS.map((id) => [id, stiffnessAt(byId[id].tire.model, heat[id].air)])));
@@ -336,7 +339,7 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
     let crawl = 0, nextCheck = t0, tEnd = T, segEnd = false;
     let lifted = 0, slowed = 0, held = 0, vMin = Infinity, kickSeg = 0, kickT = 0, uNow = 0;
     let steerPeak = { share: 0, torque: 0, t: 0 }, steerHeld = 0, steerPushed = false;
-    const tech = { hbPulls: 0, hbTime: 0, lfb: 0, ll: 0, slides: 0, slideTime: 0, driftTime: 0, driftSum: 0, llTread: undefined as [number, number] | undefined, entries: { clutch: 0, power: 0, swapped: 0, sized: 0 } };
+    const tech = { hbPulls: 0, hbTime: 0, lfb: 0, ll: 0, sbTime: 0, sbMost: 0, slides: 0, slideTime: 0, driftTime: 0, driftSum: 0, llTread: undefined as [number, number] | undefined, entries: { clutch: 0, power: 0, swapped: 0, sized: 0 } };
     let slidePrev = false;
     let techPrev: DriverNote['tech'] = null;
     // (V5: this kick counted as held to the lock's catch already.)
@@ -398,6 +401,8 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
       if (note.held) held += h;
       if (note.tech === 'hb') { if (techPrev !== 'hb') tech.hbPulls++; tech.hbTime += h; }
       if (note.tech === 'lfb') tech.lfb += h;
+      // (Round 24, W10: the steering brake's time, and the most it was pulled.)
+      if (note.steerBrake) { tech.sbTime += h; tech.sbMost = Math.max(tech.sbMost, note.steerBrake); }
       if ((note.tech === 'clutch' || note.tech === 'power') && note.entry) tech.entries[note.tech]++;
       if (note.kickSwap) tech.entries.swapped++;
       if (note.entry) kickSized = false;

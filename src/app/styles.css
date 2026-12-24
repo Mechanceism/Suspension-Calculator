@@ -844,6 +844,11 @@ body.win-dragging .float-win { opacity: 0.92; }
 .wizard-roots { margin: 6px 0; }
 .wizard-roots button { min-width: 0; padding: 4px 10px; }
 .wizard-point-group h4 { margin: 10px 0 2px; font-size: 13px; }
+.wizard-check { margin-top: 12px; border-top: 1px solid var(--border); padding-top: 4px; }
+.wizard-check h4 { margin: 6px 0 4px; font-size: 13px; }
+.wizard-check-values { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 12px; }
+.wizard-check-issues { margin: 6px 0; padding-left: 18px; font-size: 12px; }
+.wizard-check-issues li { margin: 2px 0; }
 .wizard-point-group .hp-table { table-layout: fixed; }
 .wizard-point-group .hp-table th:first-child { width: auto; }
 .wizard-point-group .hp-table th:nth-child(2), .wizard-point-group .hp-table th:nth-child(3), .wizard-point-group .hp-table th:nth-child(4) { width: 76px; }

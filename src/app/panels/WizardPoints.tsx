@@ -4,7 +4,9 @@
  * unlinked its own page), grouped by part, each with where to measure it. The point being typed lights up in the
  * 3D view beside the wizard (the wizard moves to the side on this page, so the view can be turned meanwhile).
  */
-import { useEffect } from 'react';
+import { useEffect, useMemo } from 'react';
+import { checkPoints } from '../pointCheck';
+import { Val } from './UnitText';
 import { CORNER_IDS, type CornerId } from '../../core/vehicle/vehicle';
 import type { SuspensionKind } from '../../core/suspension/doubleWishbone';
 import { SUSPENSION_LABELS } from '../../core/suspension/doubleWishbone';
@@ -178,11 +180,49 @@ export function WizardPointsPage({ onTable }: { onTable: () => void }) {
           </table>
         </div>
       ))}
+      <PointCheckView />
       <p className="hint">Tip: <b>Measure</b> (M) in the view checks a length or an angle against the car. Until you enter them, the sample layout fitted to your sizes is used (<i>Use an estimate</i>).</p>
       <div className="jm-row">
         <button className="chip" onClick={() => { onTable(); goToPointTable(); }}>Open the full point table (Corner → Inputs)</button>
       </div>
     </>
+  );
+}
+
+/** Z3: what the points give and what disagrees, for the design on the page (worked out as the points change). */
+function PointCheckView() {
+  const geom = useApp((s) => s.geom);
+  const droop = useApp((s) => s.droop);
+  const bump = useApp((s) => s.bump);
+  const mf = useApp((s) => s.measureFrame);
+  const active = useApp((s) => s.activeCorner);
+  const measured = mf?.mode === 'car' ? (active.startsWith('F') ? mf.front : mf.rear) : undefined;
+  const check = useMemo(() => checkPoints(geom, { droop, bump }, measured), [geom, droop, bump, measured]);
+  const light = (ks?: PointKey[]) => { if (ks?.[0]) useApp.getState().set('selection', ks.length === 1 ? { kind: 'point', id: ks[0] } : { kind: 'points', ids: ks }); };
+  return (
+    <div className="wizard-check">
+      <h4>What these points give</h4>
+      {check.values.length > 0 && (
+        <div className="wizard-check-values">
+          {check.values.map((v) => (
+            <span key={v.label} className="nowrap"><span className="muted">{v.label}</span> <b>{Number.isFinite(v.value) ? <Val v={v.value} unit={v.unit === 'deg' ? '°' : 'mm'} digits={v.unit === 'deg' ? 2 : 1} /> : '—'}</b></span>
+          ))}
+        </div>
+      )}
+      {check.issues.length === 0
+        ? <p className="hint ok-text">Nothing looks wrong.</p>
+        : (
+          <ul className="wizard-check-issues">
+            {check.issues.map((i) => (
+              <li key={i.text} className={i.level === 'note' ? 'muted' : i.level === 'error' ? 'bad-text' : 'warn-text'}
+                onMouseEnter={() => light(i.points)} title={i.points ? 'Lights the points in the view' : undefined}>
+                {i.text}
+              </li>
+            ))}
+          </ul>
+        )}
+      <p className="hint">Hold these up against the car or the drawing: a length or an angle that doesn&apos;t match points to the point that&apos;s off. The Results show the rest.</p>
+    </div>
   );
 }
 

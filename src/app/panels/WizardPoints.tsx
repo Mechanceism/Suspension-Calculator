@@ -15,6 +15,9 @@ import { ValueInput, LockButton } from './ValueInput';
 import { UnitLabel } from './UnitText';
 import { switchWorkspace } from '../viewport/SafeHtml';
 import { goToPointTable } from './Hardpoints';
+import { MeasureFromPanel } from './MeasureFrom';
+import { columns, fromShown, type Column } from '../measureFrame';
+import { parseValue } from '../../core/units/units';
 
 /** Every design the wizard asks the points of, front first (one per linked group). */
 export function pointRoots(links: CornerLinks): CornerId[] {
@@ -100,6 +103,8 @@ export function WizardPointsPage({ onTable }: { onTable: () => void }) {
   const geom = useApp((s) => s.geom);
   const locks = useApp((s) => s.locks);
   const setPoint = useApp((s) => s.setPoint);
+  const mf = useApp((s) => s.measureFrame);
+  const wheelbase = useApp((s) => s.vehicle.wheelbase.value);
   const roots = pointRoots(links);
   const root = rootOf(active, links);
   // The page shows the corner's view (the points light up there).
@@ -116,12 +121,22 @@ export function WizardPointsPage({ onTable }: { onTable: () => void }) {
     if (sel?.kind !== 'point' || sel.id !== k) useApp.getState().set('selection', { kind: 'point', id: k });
   };
   const follow = followers(root, links);
+  // Z2: the columns as measured (the tool's own frame: as stored, the typed text kept).
+  const cols = columns(mf, root, wheelbase);
+  const own = !mf || mf.mode === 'tool';
+  const shownField = (k: PointKey, c: Column) => (own ? geom.points[k][c.tool] : (() => { const v = c.sign * geom.points[k][c.tool].value + c.offset; return { text: String(Number(v.toFixed(3))), value: v }; })());
+  const commit = (k: PointKey, c: Column, t: string) => {
+    if (own) { setPoint(k, c.tool, t); return; }
+    const r = parseValue(t, 'length');
+    if (!r.ok) return;
+    const back = fromShown(c, r.value);
+    setPoint(k, back.axis, String(Number(back.value.toFixed(4))));
+  };
   return (
     <>
       <p>
         The suspension points of each design. Measure from the car or take them from CAD; the point you&apos;re typing lights up in the
-        3D view. Coordinates in <UnitLabel unit="mm" /> unless a unit is typed (<code>5in</code>): X outboard from the car&apos;s centerline,
-        Y up from the frame bottom, Z forward from this axle.
+        3D view. Coordinates in <UnitLabel unit="mm" /> unless a unit is typed (<code>5in</code>), measured from what you choose below.
       </p>
       {roots.length > 1 && (
         <div className="corner-picker wizard-roots" role="group" aria-label="Design">
@@ -137,11 +152,12 @@ export function WizardPointsPage({ onTable }: { onTable: () => void }) {
         <b>{rootTitle(root, links)}</b>: {SUSPENSION_LABELS[kind]}{follow ? `; ${follow}` : ''}.
         {' '}Unlinked corners (Hardpoints → Type, or the type step) get a page each.
       </p>
+      <MeasureFromPanel corner={root} />
       {pointGroups(kind, keys, !!geom.steeredAxle).map((g) => (
         <div key={g.title} className="wizard-point-group">
           <h4>{g.title}</h4>
           <table className="hp-table">
-            <thead><tr><th>Point</th><th>X</th><th>Y</th><th>Z</th><th /></tr></thead>
+            <thead><tr><th>Point</th>{cols.map((c) => <th key={c.label} title={c.label}>{c.label}</th>)}<th /></tr></thead>
             <tbody>
               {g.keys.map((k) => (
                 <tr key={k} onFocusCapture={() => light(k)} onMouseEnter={() => light(k)} title={`${forCorner(root, POINT_NAMES[k])}: ${measureHint(k, kind)}`}>
@@ -149,10 +165,10 @@ export function WizardPointsPage({ onTable }: { onTable: () => void }) {
                     {pointLabel(k, kind, layoutOf(geom))}
                     <div className="small-text muted">{measureHint(k, kind)}</div>
                   </td>
-                  {([0, 1, 2] as const).map((axis) => (
-                    <td key={axis}>
-                      <ValueInput field={geom.points[k][axis]} unit="mm" width={64} onCommit={(t) => setPoint(k, axis, t)}
-                        locked={pointAxisLocked(locks, root, k, axis, geom.damperArm, geom.kind, layoutOf(geom), geom.steerMechanism, geom.steeredAxle)} />
+                  {cols.map((c, i) => (
+                    <td key={i}>
+                      <ValueInput field={shownField(k, c)} unit="mm" width={64} onCommit={(t) => commit(k, c, t)}
+                        locked={pointAxisLocked(locks, root, k, c.tool, geom.damperArm, geom.kind, layoutOf(geom), geom.steerMechanism, geom.steeredAxle)} />
                     </td>
                   ))}
                   <td><LockButton keys={([0, 1, 2] as const).map((a) => lockKeys.point(root, k, a))} title="Lock / unlock X, Y and Z of this point" /></td>

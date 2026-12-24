@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { runTest, type SegmentSpec, type VehicleProblem, type TireForceModel, type PlaybackFrame } from '../src/core';
@@ -56,6 +56,12 @@ describe('See it while it computes (round 10, L4)', () => {
   });
 
   it('the playback follows the frames as they come, goes back with them, and ends with the run\'s', () => {
+    // (Round 24, W12: after the first, the frames are shown at most once per gap — twice the last update's drawing
+    // time — so the timers are run here.)
+    vi.useFakeTimers();
+    try { follows(); } finally { vi.useRealTimers(); }
+  });
+  const follows = () => {
     const test = { id: 'live-test', name: 'Live', segments: [] } as unknown as TestDesign;
     useApp.setState({ tests: [test], activeTestId: test.id });
     usePlayback.setState({ testId: null, frames: [], playing: false, live: false, follow: false, t: 0 });
@@ -66,11 +72,16 @@ describe('See it while it computes (round 10, L4)', () => {
     let pb = usePlayback.getState();
     expect(pb.live && pb.follow).toBe(true);
     expect(pb.frames.length).toBe(3);
-    expect(pb.t).toBe(0.2); // not playing: at the newest frame
-    push(3, [frame(0.3), frame(0.4)]);
+    expect(pb.t).toBe(0.2); // not playing: at the newest frame (the first frames at once)
+    push(3, [frame(0.3)]);
+    push(4, [frame(0.4)]);
+    // (W12: the two gathered, shown together after the gap.)
+    expect(usePlayback.getState().frames.length).toBe(3);
+    vi.runAllTimers();
     expect(usePlayback.getState().frames.map((f) => f.t)).toEqual([0, 0.1, 0.2, 0.3, 0.4]);
     // A segment driven again: back from index 2.
     push(2, [frame(0.2)]);
+    vi.runAllTimers();
     pb = usePlayback.getState();
     expect(pb.frames.map((f) => f.t)).toEqual([0, 0.1, 0.2]);
     expect(pb.t).toBe(0.2);
@@ -90,7 +101,15 @@ describe('See it while it computes (round 10, L4)', () => {
     endLive(test, null);
     expect(usePlayback.getState().frames).toEqual([]);
     expect(usePlayback.getState().playing).toBe(false);
-  });
+    // (W12: a frame still waiting when the run ends isn't shown after it.)
+    usePlayback.setState({ testId: null, frames: [], playing: false, live: false, follow: false, t: 0 });
+    const push3 = liveFramesFor(test)!;
+    push3(0, [frame(0)]);
+    push3(1, [frame(0.1)]);
+    endLive(test, final);
+    vi.runAllTimers();
+    expect(usePlayback.getState().frames).toBe(final);
+  };
 
   it('L4e: Run and Optimize each have their own live switch; a tried design streams as such and ends as an old run', () => {
     const test = { id: 'live-test', name: 'Live', segments: [] } as unknown as TestDesign;

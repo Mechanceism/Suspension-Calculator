@@ -185,17 +185,36 @@ export function liveFramesFor(test: TestDesign, design?: { geom: unknown; corner
   if (shown?.id !== test.id) return undefined;
   const from = { geom: (design ?? s).geom, corners: (design ?? s).corners, test };
   let started = false;
-  return (at, fs) => {
+  // Round 24: the frames come every 100 ms, and each update re-renders the page (the car posed and solved, the 3D
+  // view, the track map): on a slow machine that took longer than 100 ms, so the page never caught up and clicks
+  // waited seconds. The frames are gathered here and shown at most once per `gap`, which grows with how long the
+  // last update took to draw (twice it), so the page always has time between for clicks.
+  let frames: PlaybackFrame[] = [];
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let gap = 0;
+  // Something else took the playback over since (another test, a finished run's frames, or another run of this test).
+  const lost = () => { const p = usePlayback.getState(); return started && (p.testId !== test.id || !p.live || p.from !== from); };
+  const flush = () => {
+    timer = null;
+    if (lost()) return;
     const p = usePlayback.getState();
-    // Something else took the playback over since (another test, or a finished run's frames).
-    if (started && (p.testId !== test.id || !p.live)) return;
-    const frames = [...(started ? p.frames.slice(0, at) : []), ...fs];
     const last = frames[frames.length - 1];
     if (!last) return;
     const follow = started ? p.follow : !p.playing;
     started = true;
+    const t0 = performance.now();
     usePlayback.setState({ testId: test.id, frames, from, live: true, liveTried: tried, follow, error: null, ...(follow ? { t: last.t } : p.t > last.t ? { t: last.t } : {}) });
     if (follow) applyFrame(last);
+    // (React draws the update before the next task: measured from there.)
+    setTimeout(() => { gap = Math.min(2000, 2 * (performance.now() - t0)); }, 0);
+  };
+  return (at, fs) => {
+    if (lost()) return;
+    // (Of the run as it stands: the frames from `at` on replaced.)
+    frames = [...frames.slice(0, at), ...fs];
+    if (timer) return;
+    if (!started) flush();
+    else timer = setTimeout(flush, gap);
   };
 }
 

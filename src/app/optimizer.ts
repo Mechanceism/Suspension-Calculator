@@ -9,7 +9,7 @@ import { brakeCapacity, type BrakeSystem, type BrakeCapacity, type BrakeAxle, ty
 import type { BrakeThermal } from '../core/vehicle/brakeThermal';
 import type { TrailerSpec } from '../core/vehicle/towing';
 import { centerDiffOf, drivelineOf, driveUnits } from './driveline';
-import { dualOf, valveGains, valveBias, handbrakeFor, kneeOnAxle, absFor } from './brakeLines';
+import { dualOf, valveGains, valveBias, handbrakeFor, steerBrakesFor, kneeOnAxle, absFor } from './brakeLines';
 import {
   GOAL_META, reportCorner, variableValue, getPoint,
   type CornerProblem, type CornerReport, type HardpointId, type ProgressInfo, type Variable, type Hold,
@@ -777,6 +777,8 @@ export function buildVehicleProblem(s: AppState, over: { caseSource?: string; pl
     ...(brk ? { brakeLimit: brk.limit } : {}),
     // (Round 24, W5: the handbrake as wired.)
     ...(handbrakeFor(s) ? { handbrake: handbrakeFor(s) } : {}),
+    // (W10: the steering brakes as wired.)
+    ...(steerBrakesFor(s) ? { steerBrakes: steerBrakesFor(s) } : {}),
     ...(s.brakes.tc ? { brakeTC: true } : {}),
     ...(brakes?.thermal ? { brakeThermal: brakes.thermal } : {}),
     ...(brakes?.detail ? { brakeDetail: { system: brakes.system, detail: brakes.detail } } : {}),

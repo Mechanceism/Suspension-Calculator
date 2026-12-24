@@ -37,7 +37,11 @@ export interface McSpec {
   off?: boolean;
   /** A Handbrake or Steering brake one: the corners wired to it (the first Handbrake's: `BrakeLines.handbrake`). */
   corners?: CornerId[];
+  /** W10: a Steering brake one: where it starts, % of the steering's travel to the lock (absent: STEER_BRAKE_FROM). */
+  from?: number;
 }
+/** W10: a steering brake starts at this share of the steering's travel to the lock (%), reaching the wheel's grip at the lock. */
+export const STEER_BRAKE_FROM = 70;
 /** W8: a proportioning valve: the master cylinder it's wired from, its mode, its outputs and their shares (%). */
 export interface ValveSpec {
   id: string;
@@ -349,7 +353,12 @@ export function handbrakeCorners(d: BrakeState): CornerId[] {
   for (const m of mcsOf(d)) if (m.type === 'handbrake' && mcOn(d, m.id)) for (const c of leverCorners(d, m.id)) set.add(c);
   return CORNER_IDS.filter((c) => set.has(c));
 }
-/** W8: the corners a Steering brake master cylinder On brakes (used by the tests from W10). */
+/** W10: what the simulation is told of the steering brakes: each On with corners wired, with where it starts (0–1). */
+export function steerBrakesFor(d: BrakeState): { corners: CornerId[]; from: number }[] | undefined {
+  const list = mcsOf(d).filter((m) => m.type === 'steer' && mcOn(d, m.id)).map((m) => ({ corners: leverCorners(d, m.id), from: (m.from ?? STEER_BRAKE_FROM) / 100 })).filter((b) => b.corners.length);
+  return list.length ? list : undefined;
+}
+/** W8: the corners a Steering brake master cylinder On brakes. */
 export function steerBrakeCorners(d: BrakeState): CornerId[] {
   const set = new Set<CornerId>();
   for (const m of mcsOf(d)) if (m.type === 'steer' && mcOn(d, m.id)) for (const c of leverCorners(d, m.id)) set.add(c);

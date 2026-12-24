@@ -13,9 +13,10 @@ import { drivelineOf, driven, sourceOf, wireDrive, isCornerTarget, isCenter, dri
 import {
   brakeWired, brakeSource, pressureReaches, handbrakeCorners, steerBrakeCorners, leverCorners, mcsOf, valvesOf, mcOn, mcOf, valveModeOf,
   valveShares, dualOf, axleMc, sourceMc, sourceNode, isMcId, isValveId, MC_TYPES, MAIN_MC, MAIN_HANDBRAKE, MAIN_VALVE,
-  VALVE_KINDS, kneeOf, slopeOf, absModulesOf, absWiredTo, absCorners, isAbsId, MAIN_ABS,
+  VALVE_KINDS, kneeOf, slopeOf, absModulesOf, absWiredTo, absCorners, isAbsId, MAIN_ABS, STEER_BRAKE_FROM,
   type BrakeSource, type McSpec, type ValveSpec,
 } from '../brakeLines';
+import { tiedToPartner } from '../../core/tests/steerBrake';
 import { steerSourceOf, rackOfNode, lets, isRackId, isAssistId, MAIN_RACK, MAIN_ASSIST } from '../steerNodes';
 import {
   resolvedCorner, rootOf, canSteer, rockerAllowed, layoutOf, powerSteeringMode, brakesMode, AERO_PART_KEYS, STEER_META, SPRING_META, DAMPER_META, SHARED_META, AERO_META, PT_META, TOW_META, VEHICLE_META, BRAKE_META,
@@ -53,7 +54,9 @@ export type EditTo =
   // (W8: the rear master cylinder's balance bar share — 100 % less the front's; a valve output's share.)
   | { op: 'balanceRear' } | { op: 'valveShare'; id: string; out: number }
   // (W9: a Knee-and-slope valve output's knee, bar, or slope, %.)
-  | { op: 'valveKnee'; id: string; out: number; key: 'knee' | 'slope' };
+  | { op: 'valveKnee'; id: string; out: number; key: 'knee' | 'slope' }
+  // (W10: where a steering brake starts, % of the steering's travel to the lock.)
+  | { op: 'steerBrakeFrom'; id: string };
 /** A typed value on a row: its field (base units), the unit it's in, what it changes, its lock. */
 export interface RowInput { field: Field; unit: string; to: EditTo; lockKey?: string; title?: string }
 /** What a row's drop-down or tick box changes. */
@@ -504,6 +507,11 @@ function carGraph(d: DesignState): NodeGraph {
   const firstPedal = mcList.find((m) => m.type === 'pedal')?.id;
   const dual = dualOf(d);
   const pedalCorners = (src: (s: string) => boolean) => CORNER_IDS.filter((id) => brakeWired(d, id) && src(brakeSource(d, id)));
+  // (W10: the wheels tied on an axle, as the simulation sees them: a locked differential driving both, a brake before it.)
+  const tieInfo = {
+    settings: Object.fromEntries(CORNER_IDS.map((id) => [id, { brake: d.settings[id].brake, drive: d.settings[id].powered ? d.settings[id].drive : 'none' }])) as Parameters<typeof tiedToPartner>[0]['settings'],
+    diff: { front: d.settings.FL.diff, rear: d.settings.RL.diff },
+  };
   const mcNode = (m: McSpec): GraphNode => {
     const on = mcOn(d, m.id);
     const to: ModeTo = m.id === MAIN_MC ? 'brakes' : m.id === MAIN_HANDBRAKE ? 'handbrake' : { mc: m.id };
@@ -512,12 +520,19 @@ function carGraph(d: DesignState): NodeGraph {
     if (m.type !== 'pedal') {
       const steer = m.type === 'steer';
       const used = leverCorners(d, m.id).length > 0;
+      // (W10: a steering brake's corner tied to the other wheel on its axle brakes both, as a handbrake.)
+      const tied = steer && on ? leverCorners(d, m.id).filter((c) => tiedToPartner(tieInfo, c)) : [];
+      const from = m.from ?? STEER_BRAKE_FROM;
       return {
         id: m.id, tone: 'system', title: 'Master cylinder', subtitle: steer ? 'A steering brake lever' : 'A handbrake lever', x: 0, y: 0, off: !on || !used, ...(removable ? { removable } : {}),
         mode: { value: on ? 'on' : 'off', options: ['on', 'off'], to, hints: { on: steer ? 'Brakes the corner wired to it, on the inside of a tight turn' : 'Locks the corners wired to it when pulled', off: steer ? 'No steering brake' : 'No handbrake' } },
         rows: [
           typeRow,
-          { id: 'use', label: 'Pulled', text: steer ? 'on the inside of a tight turn (the tests: from W10)' : 'by the Drift style, into each turn' },
+          steer
+            ? valueRow('from', 'Starts at', { ...input({ text: String(+from.toFixed(1)), value: from }, '%', { op: 'steerBrakeFrom', id: m.id }), title: 'Of the steering’s travel to the lock: past it, the corner wired here on the inside of the turn is braked, more as the steering turns, to its grip at the lock' })
+            : { id: 'use', label: 'Pulled', text: 'by the Drift style, into each turn' },
+          ...(steer ? [{ id: 'use', label: 'Pulled', text: 'on the inside wheel of a tight turn' } as NodeRow] : []),
+          ...(tied.length ? [{ id: 'tied', label: '⚠ Tied', text: `${tied.join(', ')}: a locked differential or a brake before it ties the wheels, so it brakes both, as a handbrake` } as NodeRow] : []),
           steer ? { id: 'steerBrake', label: 'To the corners', out: 'steerBrake', wire: true } : { id: 'hand', label: 'To the corners', out: 'hand', wire: true },
         ],
       };

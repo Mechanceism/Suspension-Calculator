@@ -19,6 +19,7 @@ import type { PlaybackFrame, TestSegmentSpec } from './run';
 import type { PlannedLine } from './line';
 import type { DrivePoint } from './driveUse';
 import type { PartUse } from './partUse';
+import { steerBrakeTied } from './steerBrake';
 import { steeringEffort } from '../suspension/steeringEffort';
 import { steeringLoads } from '../suspension/steering';
 import { characteristics } from '../suspension/characteristics';
@@ -564,7 +565,7 @@ export function speedNote(sg: TestSegmentSpec, checks: CheckProfile, d: { lifted
 }
 
 /** What the driver did with both pedals (or the handbrake) in a segment, by the driving style (undefined: nothing). */
-export function techniqueText(tech: { hbPulls: number; hbTime: number; lfb: number; ll: number; slides?: number; slideTime?: number; driftTime?: number; driftSum?: number; llTread?: [number, number]; entries?: { clutch: number; power: number; swapped?: number; sized?: number } }, p: VehicleProblem): string | undefined {
+export function techniqueText(tech: { hbPulls: number; hbTime: number; lfb: number; ll: number; sbTime?: number; sbMost?: number; slides?: number; slideTime?: number; driftTime?: number; driftSum?: number; llTread?: [number, number]; entries?: { clutch: number; power: number; swapped?: number; sized?: number } }, p: VehicleProblem): string | undefined {
   const did: string[] = [];
   // Round 17, R12c: a drift held through the turns.
   if ((tech.driftTime ?? 0) > 0.05) did.push(`held a drift (${tech.driftTime!.toFixed(1)} s at ${((tech.driftSum! / tech.driftTime!) * 180 / Math.PI).toFixed(0)}° on average: countersteering, the throttle setting the angle)`);
@@ -577,6 +578,11 @@ export function techniqueText(tech: { hbPulls: number; hbTime: number; lfb: numb
   if (tech.entries?.swapped) did.push(`the handbrake in place of the clutch kick asked for into ${into(tech.entries.swapped)} (even a gentle kick would swing the rear past what the steering's lock can catch)`);
   if (tech.entries?.power) did.push(`powered over into ${into(tech.entries.power)} (the throttle past the rears' grip) to start the slide`);
   if (tech.hbPulls) did.push(`handbrake into ${tech.hbPulls === 1 ? 'the turn' : `${tech.hbPulls} turns`} (${tech.hbTime.toFixed(1)} s, ${p.handbrake ? `${p.handbrake.join(', ')} braked` : 'the rear wheels braked'} to their grip${cut0(p) ? ', clutch in' : ''}) to start the slide`);
+  // (Round 24, W10: the steering brake, past its share of the lock.)
+  if ((tech.sbTime ?? 0) > 0.05) {
+    const tied = steerBrakeTied(p);
+    did.push(`the steering brake on the inside wheel (${tech.sbTime!.toFixed(1)} s, at most ${((tech.sbMost ?? 0) * 100).toFixed(0)} % of its grip) to pivot the car${tied.length ? ` — ${tied.join(', ')} tied to the other wheel on the axle (a locked differential or a brake before it), so it braked both, as a handbrake` : ''}`);
+  }
   if (tech.lfb > 0.05) did.push(`left-foot braking into the turns / crests (${tech.lfb.toFixed(1)} s, the throttle kept on)`);
   // (Round 18, S8: the rears' tread warmed by it.)
   const warmed = tech.llTread ? `, the rears' tread warmed from ${tech.llTread[0].toFixed(0)} to ${tech.llTread[1].toFixed(0)} °C` : '';

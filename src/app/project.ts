@@ -77,7 +77,7 @@ import { mcsOf, valvesOf, isMcId, isValveId, isAbsId, dualOf, MC_TYPES, MAIN_MC,
 import { tidySteerNodes, MAIN_RACK, type SteerNodes, type SteerRackSpec, type AssistSpec } from './steerNodes';
 
 export const FILE_FORMAT = 'suspension-calculator-project';
-export const FORMAT_VERSION = 86;
+export const FORMAT_VERSION = 87;
 export const APP_VERSION: string = pkg.version;
 
 type FieldJson = { text: string; value: number };
@@ -656,6 +656,8 @@ const MIGRATIONS: Record<number, (f: Json) => Json> = {
   // 85 → 86: Knee-and-slope valves and ABS modules (round 24, W9). Older files: Fixed % valves, the one ABS module (the
   // corners' ABS ticks).
   85: (f) => ({ ...f, formatVersion: 86 }),
+  // 86 → 87: where a steering brake starts (round 24, W10). Older files: at 70 % of the steering's travel to the lock.
+  86: (f) => ({ ...f, formatVersion: 87 }),
   39:(f) => ({ ...f, formatVersion: 40, ...(isObj(f.vehicle) && isObj(f.vehicle.fields) ? { vehicle: { ...f.vehicle, fields: { ...f.vehicle.fields, rollingResistance: { text: '0', value: 0 } } } } : {}) }),
   // 34 → 35: aero side force, roll sensitivity and balance shift off.
   34: (f) => ({ ...f, formatVersion: 35, ...(isObj(f.aero) && isObj(f.aero.fields) ? { aero: { ...f.aero, fields: { ...f.aero.fields, CsA: { text: '0', value: 0 }, sideCp: { text: '900', value: 900 }, rollSensF: { text: '0', value: 0 }, rollSensR: { text: '0', value: 0 }, yawBalance: { text: '0', value: 0 } } } } : {}) }),
@@ -1287,7 +1289,9 @@ function readBrakeLines(raw: unknown, warnings: string[]): BrakeLines | undefine
     const type = isObj(x) ? MC_TYPES.find(([t]) => t === x.type)?.[0] : undefined;
     if (!isObj(x) || typeof x.id !== 'string' || !isMcId(x.id) || !type || mcs.some((m) => m.id === x.id)) { warnings.push('brakeLines: a master cylinder that isn’t one, ignored'); continue; }
     const corners = list(x.corners);
-    mcs.push({ id: x.id, type, ...(x.off === true && x.id !== MAIN_MC && x.id !== MAIN_HANDBRAKE ? { off: true } : {}), ...(corners && type !== 'pedal' ? { corners } : {}) });
+    // (Format 87, W10: where a Steering brake one starts, % of the steering's travel to the lock.)
+    const from = type === 'steer' && typeof x.from === 'number' && Number.isFinite(x.from) && x.from >= 0 && x.from < 100 ? x.from : undefined;
+    mcs.push({ id: x.id, type, ...(x.off === true && x.id !== MAIN_MC && x.id !== MAIN_HANDBRAKE ? { off: true } : {}), ...(corners && type !== 'pedal' ? { corners } : {}), ...(from !== undefined ? { from } : {}) });
   }
   const isPedal = (id: unknown) => typeof id === 'string' && mcsOf({ brakeLines: { mcs } }).some((m) => m.id === id && m.type === 'pedal');
   const valves: ValveSpec[] = [];

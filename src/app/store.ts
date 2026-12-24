@@ -743,6 +743,8 @@ export interface AppState extends DesignState {
   setValveKnee(id: string, out: number, key: 'knee' | 'slope', text: string): void;
   /** W9: an ABS module wired to a corner, or taken off it (the first's: the corner's ABS tick). */
   wireAbs(id: CornerId, module: string, on: boolean): void;
+  /** W10: where a Steering brake master cylinder starts, % of the steering's travel to the lock (0–99). */
+  setSteerBrakeFrom(mc: string, text: string): void;
   /** W9: an ABS module On or Off. */
   setAbsMode(module: string, mode: 'on' | 'off'): void;
   /** W8: a master cylinder or valve added (a Pedal one, unwired; a valve from the first Pedal one, two outputs at 50 %); W9: an ABS module. */
@@ -2586,6 +2588,14 @@ export const useApp = create<AppState>((set, get) => ({
     const list = Array.from({ length: v.outputs }, (_, k) => (key === 'knee' ? kneeOf(v, k) : slopeOf(v, k)));
     list[out] = key === 'knee' ? Math.max(0, x) : Math.max(0, Math.min(100, x));
     set({ brakeLines: { ...(s.brakeLines ?? {}), valves: putValve(s.brakeLines ?? {}, { ...v, [key === 'knee' ? 'knees' : 'slopes']: list }) } });
+  },
+  setSteerBrakeFrom: (mc, text) => {
+    const s = get();
+    const m = mcOf(s, mc);
+    const x = Number(text.replace(/%\s*$/, ''));
+    if (!m || m.type !== 'steer' || !Number.isFinite(x)) return;
+    const lines = s.brakeLines ?? {};
+    set({ brakeLines: { ...lines, mcs: putMc(lines, { ...m, from: Math.max(0, Math.min(99, x)) }) } });
   },
   wireAbs: (id, module, on) => {
     const s = get();

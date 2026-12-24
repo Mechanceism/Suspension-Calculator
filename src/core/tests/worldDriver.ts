@@ -22,7 +22,7 @@
  * The push is shared out to the wheels by the drive split / brake bias, within an axle as its differential or brakes
  * would (open: equal; limited-slip, locked, hub motors, brake traction control, ABS: by each wheel's grip left).
  */
-import { CORNER_IDS, driveBand, type CornerId, type VehicleCorner } from '../vehicle/vehicle';
+import { CORNER_IDS, driveBand, isLeft, type CornerId, type VehicleCorner } from '../vehicle/vehicle';
 import type { AssembledVehicle, VehicleProblem } from '../optimize/vehicle';
 import { G, gradeAlong, DEFAULT_STYLE_VALUES, type SegmentSpec } from './segments';
 import { planAt } from './plan';
@@ -95,6 +95,8 @@ export interface DriverNote {
   tech: 'hb' | 'lfb' | 'll' | 'clutch' | 'power' | null;
   /** O6: catching a slide (a steady throttle, no braking). */
   slide?: boolean;
+  /** Round 24, W10: a steering brake pulled on the inside of the turn: how far (0–1, its share of the wheel's grip). */
+  steerBrake?: number;
   /** Round 17, R12c: holding a drift (drift style, in a turn): the sideslip it held, rad (+ the car moving left of where it points). */
   drift?: number;
   /** S11: a clutch kick or powering over begun into a turn (once a turn: the throttle may come and go in it). */
@@ -335,6 +337,8 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
   // Round 24, W5: the corners the handbrake holds — those wired to it (absent: the rears with a brake, as before; a
   // wheel lost to a broken part isn't held).
   const hbIds = (p.handbrake ?? REARS.filter((id) => (byId[id].brake ?? 'none') !== 'none')).filter((id) => !car.lost.brake[id]);
+  // Round 24, W10: the steering brakes' corners (with a brake, not lost to a broken part).
+  const sBrakes = (p.steerBrakes ?? []).map((b) => ({ from: Math.min(0.99, Math.max(0, b.from)), corners: b.corners.filter(brakes) })).filter((b) => b.corners.length);
   const power = o.power === undefined ? powertrainForce(p, asm) : o.power;
   // Round 24, W6: the motors (one, as before, without `motors`): with several, each drives its own corners (`along`,
   // `shareOut`). The drift's and the line-lock's pushes on the rears: the motors that drive them.
@@ -730,6 +734,7 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
       note.force = Ft;
       if (Ft > 0 && canDrive) shareOut(Ft, 'drive', T, [], driveF);
       else if (Ft < 0 && canBrake) shareOut(-Ft * (1 - tShare), 'brake', T, [], brake);
+      steerBraking(brake, T, on.total, note);
       return { drive: { steer, drive: driveF, brake, ...trailerBraking(Ft) }, on, note };
     }
     // Never aiming above what the tires can corner (0.95 μ g / κ) here, or than they can still brake down to for a
@@ -928,8 +933,28 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
       }
       shareOut(-Ft * (1 - tShare) + extra, 'brake', T, [], brake);
     }
+    steerBraking(brake, T, on.total, note);
     return { drive: { steer, drive: driveF, brake, ...trailerBraking(Ft) }, on, note };
   };
+
+  /**
+   * Round 24, W10: the steering brake (the user: "used proportionally to the amount of turning after a certain angle of
+   * turning"). Past its share of the rack's travel to the lock, the corner of its own on the inside of the turn is braked,
+   * from nothing there to its grip at the lock. Only when turning into the line's bend (not countersteering a slide).
+   */
+  function steerBraking(brake: Partial<Record<CornerId, number>>, T: Record<CornerId, { capX: number }>, total: number, note: DriverNote) {
+    if (!sBrakes.length || table.ideal || table.none || !(table.limit > 0)) return;
+    const frac = Math.min(1, Math.abs(st.rack) / table.limit);
+    const bend = kappaAt(total), side = Math.sign(st.delta);
+    if (side === 0 || Math.abs(bend) <= 1e-4 || Math.sign(bend) !== side) return;
+    let most = 0;
+    for (const b of sBrakes) {
+      if (frac <= b.from) continue;
+      const amt = Math.min(1, (frac - b.from) / (1 - b.from));
+      for (const id of b.corners) if (isLeft(id) === side > 0) { brake[id] = Math.max(brake[id] ?? 0, amt * Math.max(0, T[id].capX)); most = Math.max(most, amt); }
+    }
+    if (most > 0) note.steerBrake = most;
+  }
 
   return { st, table, locate: onCourse, command };
 }

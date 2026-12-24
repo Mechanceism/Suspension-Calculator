@@ -203,6 +203,12 @@ export interface VehicleProblem {
    * rear wheels with a brake, as before.
    */
   handbrake?: CornerId[];
+  /**
+   * Round 24, W10: the steering brakes (master cylinders of the Steering brake type, On, with corners wired). Each brakes
+   * the corner of its own on the inside of the turn, once the steering is past `from` of its travel to the lock (0–1),
+   * in proportion up to its grip at full lock. Absent: none.
+   */
+  steerBrakes?: { corners: CornerId[]; from: number }[];
   /** Brake-based traction control on open differentials (round 5; off by default). */
   brakeTC?: boolean;
   /** R3: Corner goals kept for each design (absent: none). */

@@ -69,6 +69,7 @@ export function applyEdit(to: EditTo, text: string, corner?: CornerId) {
     }
     case 'valveShare': return s.setValveShare(to.id, to.out, text);
     case 'valveKnee': return s.setValveKnee(to.id, to.out, to.key, text);
+    case 'steerBrakeFrom': return s.setSteerBrakeFrom(to.id, text);
     case 'factor': {
       const v = Number(text.replace(/[×x]\s*$/, ''));
       if (Number.isFinite(v) && v > 0) s.set('strength', { ...s.strength, factor: v });

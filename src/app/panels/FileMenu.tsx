@@ -104,6 +104,7 @@ export function FileMenu() {
           <button role="menuitem" onClick={run(() => exportParts('tests'))}>Tests only{parts.tests ? <span className="dirty-dot">•</span> : null}</button>
           <button role="menuitem" onClick={run(openCsvDialog)} title="Every corner's points as a CSV, in the frame and units you choose (and read one back)">Hardpoints CSV…</button>
           <button role="menuitem" onClick={run(() => openCadExport('fusion'))} title="A Fusion script: the points as user parameters (and the sizes, springs…), and a 3D sketch of the points and links">Fusion 360 script…</button>
+          <button role="menuitem" onClick={run(() => openCadExport('blender'))} title="A Blender script: the points as empties, a rig with a bone per link to attach your models to, optional models, and the sweeps keyed (bump, roll, steering)">Blender script…</button>
           <div className="menu-sep" />
           <div className="menu-head">Import from file</div>
           <button role="menuitem" onClick={run(() => pickImport('all'))} title="Replace the model and the tests">Model and tests</button>

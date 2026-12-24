@@ -349,7 +349,7 @@ input[type='range']:disabled { opacity: 0.4; }
 .menu-recent button[role='menuitem'] { flex: 1; }
 .small-text { font-size: 11px; }
 
-.modal-backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.45); display: grid; place-items: center; z-index: 100; }
+.modal-backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.45); display: grid; place-items: center; z-index: 100; /* (a dialog opened from the top bar is rendered inside it: not its no-wrap) */ white-space: normal; }
 .modal { width: min(420px, calc(100vw - 32px)); background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 16px; }
 .modal h3 { margin: 0 0 10px; font-size: 14px; }
 .modal .import-time { margin: -6px 0 10px; }

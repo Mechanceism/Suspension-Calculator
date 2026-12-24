@@ -112,7 +112,15 @@ export function openLayout(name: string, dirty: boolean | { model: boolean; test
 }
 
 export function download(data: unknown, filename: string): string {
-  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+  return downloadBlob(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }), filename);
+}
+
+/** Round 25, Z4: a text file (CSV, a script) or bytes (a zip) downloaded under a safe name. */
+export function downloadText(text: string, filename: string, type = 'text/plain'): string {
+  return downloadBlob(new Blob([text], { type }), filename);
+}
+
+export function downloadBlob(blob: Blob, filename: string): string {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;

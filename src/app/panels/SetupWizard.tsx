@@ -22,7 +22,7 @@ import { angleInput,
 } from '../store';
 import { importTireFile } from '../tireActions';
 import { tireOf } from '../tireNodes';
-import { goToPointTable } from './Hardpoints';
+import { WizardPointsPage, pointLockKeys } from './WizardPoints';
 import { openOptimizeSettings } from '../optimizeMenuStore';
 import { axleRoots, wizardKeys } from '../locks';
 import { ValueInput } from './ValueInput';
@@ -417,17 +417,11 @@ const UnsprungStep: StepView = ({ apply }) => {
   );
 };
 
+/** Round 25, Z1: the points entered here, by design and part (WizardPoints.tsx); applied, they're locked as the user's. */
 const PointsStep: StepView = ({ apply }) => (
   <>
-    <p>
-      The suspension points (hardpoints) of each corner: chassis pivots, ball joints, tie-rod ends, coilover mounts, wheel center, in
-      the corner&apos;s frame (X outboard, Y up, Z forward). Measure them from the car or CAD, then type them into the point table.
-    </p>
-    <p className="hint">Tip: <b>Measure</b> (M) and the <b>Set dimension</b> panel help check lengths and angles against the car. Until then the sample layout&apos;s points are used.</p>
-    <div className="jm-row">
-      <button className="wide-btn" onClick={() => { useWizard.setState({ open: false }); goToPointTable(); }}>Open the point table (Corner → Inputs)</button>
-    </div>
-    <div className="jm-row"><button className="wide-btn primary" onClick={() => apply(() => {})}>My points are entered: next</button></div>
+    <WizardPointsPage onTable={() => useWizard.setState({ open: false })} />
+    <div className="jm-row"><button className="wide-btn primary" onClick={() => apply(() => pointLockKeys())}>My points are entered: next</button></div>
   </>
 );
 
@@ -746,9 +740,12 @@ export function SetupWizard() {
   };
   const estimate = () => { useApp.getState().setSetupStatus(key, 'estimated'); next(); };
   const close = () => useWizard.setState({ open: false });
+  // Z1: on the points page the wizard sits at the side and the page's 3D view stays live beside it (no closing by a
+  // click outside: that click turns the view).
+  const side = !done && key === 'points';
   return (
-    <div className="modal-backdrop" onMouseDown={close}>
-      <div className="modal wizard" role="dialog" aria-label="Setup wizard" onMouseDown={(e) => e.stopPropagation()}>
+    <div className={`modal-backdrop${side ? ' wizard-side' : ''}`} onMouseDown={side ? undefined : close}>
+      <div className={`modal wizard${side ? ' side' : ''}`} role="dialog" aria-label="Setup wizard" onMouseDown={(e) => e.stopPropagation()}>
         <div className="wizard-steps">
           {SETUP_STEPS.map((k, i) => (
             <button key={k} className={`wizard-step${i === step ? ' on' : ''} ${status[k] ?? ''}`} onClick={() => useWizard.setState({ step: i })} title={status[k] === 'estimated' ? 'Estimate' : status[k] === 'entered' ? 'Your values' : 'Not done yet'}>

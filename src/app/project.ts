@@ -76,6 +76,7 @@ import { checkDriveline, matchesSettings, type Driveline, type MotorSpec } from 
 import { mcsOf, valvesOf, isMcId, isValveId, isAbsId, dualOf, MC_TYPES, MAIN_MC, MAIN_HANDBRAKE, type BrakeLines, type McSpec, type ValveSpec, type AbsSpec } from './brakeLines';
 import { tidySteerNodes, MAIN_RACK, type SteerNodes, type SteerRackSpec, type AssistSpec } from './steerNodes';
 import { readSignals, isSignalId, type SignalNodeSpec } from './signalNodes';
+import { readMeasureFrame, isDefaultFrame, type MeasureFrame } from './measureFrame';
 import { isTireId, tidyTires, type TireSpec } from './tireNodes';
 
 export const FILE_FORMAT = 'suspension-calculator-project';
@@ -220,6 +221,8 @@ export interface ProjectFile {
   brakeLines?: BrakeLines;
   /** W11: the signal and logic nodes (format 88). */
   signals?: SignalNodeSpec[];
+  /** Round 25, Z2: what the points are measured from (absent: the tool's own frame). */
+  measureFrame?: MeasureFrame;
   /** Setup wizard status per step (format 14). */
   setupStatus?: Record<string, 'entered' | 'estimated'>;
   /** What the car is for (format 47). */
@@ -373,6 +376,7 @@ export function serializeProject(d: DesignState, name: string, include: { tests:
     ...(d.brakeLines && Object.keys(d.brakeLines).length ? { brakeLines: JSON.parse(JSON.stringify(d.brakeLines)) as BrakeLines } : {}),
     // (Format 88, W11: the signal and logic nodes.)
     ...(d.signals?.length ? { signals: JSON.parse(JSON.stringify(d.signals)) as SignalNodeSpec[] } : {}),
+    ...(!isDefaultFrame(d.measureFrame) ? { measureFrame: JSON.parse(JSON.stringify(d.measureFrame)) as MeasureFrame } : {}),
     ...(include.tests ? { tests: JSON.parse(JSON.stringify(d.tests)) as unknown[] } : {}),
     dimensions: d.dimensions.map((x) => ({
       root: x.root, a: cornerParam(x.root, POINT_NAMES[x.a]), b: cornerParam(x.root, POINT_NAMES[x.b]),
@@ -1684,6 +1688,7 @@ export function importProject(data: unknown): ImportResult {
     })()),
     ...((() => { const l = readBrakeLines(f.brakeLines, warnings); return l ? { brakeLines: l } : {}; })()),
     ...((() => { const sg = readSignals(f.signals, warnings); return sg ? { signals: sg } : {}; })()),
+    ...((() => { const mf = readMeasureFrame(f.measureFrame); return mf && !isDefaultFrame(mf) ? { measureFrame: mf } : {}; })()),
     // Steering and Power steering nodes added came with format 84: older files have none, quietly.
     ...((() => { const sn = readSteerNodes(f.steerNodes, def.steer, warnings); return sn ? { steerNodes: sn } : {}; })()),
     shimmy: (() => {

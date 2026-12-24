@@ -349,7 +349,7 @@ input[type='range']:disabled { opacity: 0.4; }
 .menu-recent button[role='menuitem'] { flex: 1; }
 .small-text { font-size: 11px; }
 
-.modal-backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.45); display: grid; place-items: center; z-index: 100; }
+.modal-backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.45); display: grid; place-items: center; z-index: 100; /* (a dialog opened from the top bar is rendered inside it: not its no-wrap) */ white-space: normal; }
 .modal { width: min(420px, calc(100vw - 32px)); background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 16px; }
 .modal h3 { margin: 0 0 10px; font-size: 14px; }
 .modal .import-time { margin: -6px 0 10px; }
@@ -836,6 +836,28 @@ body.win-dragging .float-win { opacity: 0.92; }
 .wizard-num { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 50%; border: 1px solid currentColor; font-size: 11px; flex: none; }
 .wizard-body { flex: 1; padding: 14px 18px; overflow-y: auto; }
 .wizard-body h3 { margin-top: 0; }
+/* Round 25, Z1: the points page at the side, the 3D view live beside it */
+.modal-backdrop.wizard-side { background: transparent; pointer-events: none; place-items: center start; padding-left: 8px; }
+.modal-backdrop.wizard-side .modal { pointer-events: auto; box-shadow: 0 6px 28px rgba(0, 0, 0, 0.45); }
+.modal.wizard.side { width: min(760px, 56vw); max-height: 92vh; }
+.modal.wizard.side .wizard-steps { width: 150px; }
+.wizard-roots { margin: 6px 0; }
+.wizard-roots button { min-width: 0; padding: 4px 10px; }
+.wizard-point-group h4 { margin: 10px 0 2px; font-size: 13px; }
+/* Round 25, Z4: the hardpoint CSV dialog (above the wizard, which it can be opened from) */
+.modal-backdrop.csv-dialog { z-index: 120; }
+.csv-paste { width: 100%; font-family: ui-monospace, monospace; font-size: 12px; margin: 4px 0; }
+.csv-result ul { margin: 4px 0; padding-left: 18px; font-size: 12px; }
+.wizard-check { margin-top: 12px; border-top: 1px solid var(--border); padding-top: 4px; }
+.wizard-check h4 { margin: 6px 0 4px; font-size: 13px; }
+.wizard-check-values { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 12px; }
+.wizard-check-issues { margin: 6px 0; padding-left: 18px; font-size: 12px; }
+.wizard-check-issues li { margin: 2px 0; }
+.wizard-point-group .hp-table { table-layout: fixed; }
+.wizard-point-group .hp-table th:first-child { width: auto; }
+.wizard-point-group .hp-table th:nth-child(2), .wizard-point-group .hp-table th:nth-child(3), .wizard-point-group .hp-table th:nth-child(4) { width: 76px; }
+.wizard-point-group .hp-table th:last-child { width: 28px; }
+.wizard-point-group .hp-table td:first-child { padding-right: 8px; }
 .wizard-body .opt-table td:first-child { padding-right: 12px; }
 .estimate-note { border-left: 3px solid var(--warn); padding-left: 8px; }
 tr.clickable { cursor: pointer; }

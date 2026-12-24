@@ -33,6 +33,7 @@ import type { TireCompound } from '../core/tire/thermal';
 import { driveSettings, matchesSettings, reconcileDrive, keepMotors, MAIN_MOTOR, type Driveline } from './driveline';
 import { wireSteerTo, tidySteerNodes, isRackId, isAssistId, MAIN_RACK, MAIN_ASSIST, type SteerNodes } from './steerNodes';
 import type { SignalNodeSpec } from './signalNodes';
+import { isDefaultFrame, type MeasureFrame } from './measureFrame';
 import { changeTiresOn, oneTireForAll, wireTire, unwireTire, addTire, removeTire, MAIN_TIRE, type TireSpec } from './tireNodes';
 import {
   mcMode, settleBrakes, wireBrakeLines, wireHandbrake, wireLever, brakeSource, sourceMc, parseSource, mcOn, mcOf, mcsOf, valveOf, valveModeOf,
@@ -717,6 +718,8 @@ export interface AppState extends DesignState {
   setHandbrakeMode(mode: 'on' | 'off'): void;
   /** W4: a node's own name (`level/node id`; empty: its usual name back). */
   renameNode(key: string, name: string): void;
+  /** Round 25, Z2: what the points are measured from (the tool's frame drops it). */
+  setMeasureFrame(mf: MeasureFrame): void;
   /**
    * W3–W5: a brake wire to a corner from the master cylinder or the valve (its brake kept, else outboard), or taken
    * away. The other corner of the axle moves with it (one circuit); where the pressure doesn't reach, remembered.
@@ -1588,6 +1591,8 @@ export interface DesignState {
   steerNodes?: SteerNodes;
   /** W11: the signal and logic nodes (`signalNodes.ts`; absent: none). */
   signals?: SignalNodeSpec[];
+  /** Round 25, Z2: what the points are shown and read from (`measureFrame.ts`; absent: the tool's own frame). */
+  measureFrame?: MeasureFrame;
 }
 
 /** Round 24, W6: an aero part added beside the Aero: its drag and downforce areas, On or Off. */
@@ -1728,6 +1733,7 @@ export const pickDesign = (s: DesignState): DesignState => ({
   aeroParts: s.aeroParts,
   steerNodes: s.steerNodes,
   signals: s.signals,
+  measureFrame: s.measureFrame,
 });
 
 /** The default layout (File → New). */
@@ -2778,6 +2784,7 @@ export const useApp = create<AppState>((set, get) => ({
     }
     settleLines(compactLines(lines));
   },
+  setMeasureFrame: (mf) => set({ measureFrame: isDefaultFrame(mf) ? undefined : mf }),
   renameNode: (key, name) => {
     const names = { ...(get().nodeNames ?? {}) };
     const n = name.trim().slice(0, 60);
@@ -2789,7 +2796,7 @@ export const useApp = create<AppState>((set, get) => ({
     set({ vehicle: { ...v, [key]: parseField(text, VEHICLE_META[key].quantity, v[key]) } });
   },
   applyDesign: (design, fileName, savedModel, savedTests = null, base) => set({
-    ...design, ...design.corners[rootOf(design.activeCorner, design.links)], bumpStopKind: design.corners[rootOf(design.activeCorner, design.links)].bumpStopKind, nodeLayout: design.nodeLayout, nodeModes: design.nodeModes, driveline: design.driveline, nodeNames: design.nodeNames, brakeLines: design.brakeLines, aeroParts: design.aeroParts, steerNodes: design.steerNodes, signals: design.signals, fileName, savedSnapshot: savedModel, savedTests, tireSizeError: null,
+    ...design, ...design.corners[rootOf(design.activeCorner, design.links)], bumpStopKind: design.corners[rootOf(design.activeCorner, design.links)].bumpStopKind, nodeLayout: design.nodeLayout, nodeModes: design.nodeModes, driveline: design.driveline, nodeNames: design.nodeNames, brakeLines: design.brakeLines, aeroParts: design.aeroParts, steerNodes: design.steerNodes, signals: design.signals, measureFrame: design.measureFrame, fileName, savedSnapshot: savedModel, savedTests, tireSizeError: null,
     // A kept base takes the opened design's tests (it's compared as a car; the tests are the work's).
     opened: base === 'keep' ? (get().opened ? { ...get().opened!, design: { ...get().opened!.design, tests: design.tests } } : { design, name: fileName, at: new Date().toISOString() })
       : base ? { design: base.design, name: fileName, at: base.at } : { design, name: fileName, at: new Date().toISOString() },

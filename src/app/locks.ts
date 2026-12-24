@@ -154,6 +154,11 @@ export function axleRoots(links: CornerLinks, axle: 'front' | 'rear'): CornerId[
   return [...new Set(ids.map((id) => rootOf(id, links)))];
 }
 
+/** Round 25, Z1: every design the car uses, front first (one per linked group). */
+export function pointRoots(links: CornerLinks): CornerId[] {
+  return [...new Set([...axleRoots(links, 'front'), ...axleRoots(links, 'rear')])];
+}
+
 /**
  * Lock keys for the values a setup-wizard step writes (docs/MATH.md § Setup wizard): what the user
  * enters there is locked so no optimizer changes it. Steps with nothing an optimizer could move return [].

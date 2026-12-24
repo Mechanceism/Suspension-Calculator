@@ -39,6 +39,7 @@ from mathutils import Matrix, Vector, Quaternion
 ` + LIVE_SERVER_PY + `
 DATA = None
 RIG = 'Suspension rig'
+COLLECTION = 'Suspension Calculator'
 
 ` + BLENDER_LIB_PY + String.raw`
 
@@ -53,8 +54,33 @@ def _reset_state():
     _state.clear()
     _state.update({
         'design': None, 'pose': None, 'set': {}, 'outbox': {}, 'moving_until': 0.0, 'last_send': 0.0,
-        'posed': False, 'status': 'Stopped', 'note': '', 'held': '', 'rev': None,
+        'posed': False, 'status': 'Stopped', 'note': '', 'held': '', 'rev': None, 'send_state': False,
     })
+
+
+# Round 27, P4: the code, the port and whether the link was running, kept for next time (Blender's config folder).
+def _settings_path():
+    return os.path.join(bpy.utils.user_resource('CONFIG'), 'suspension_calculator_live.json')
+
+
+def _settings():
+    try:
+        with open(_settings_path(), 'r', encoding='utf-8') as f:
+            s = json.load(f)
+        return s if isinstance(s, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _save_settings(**kw):
+    s = _settings()
+    s.update(kw)
+    try:
+        os.makedirs(os.path.dirname(_settings_path()), exist_ok=True)
+        with open(_settings_path(), 'w', encoding='utf-8') as f:
+            json.dump(s, f)
+    except OSError:
+        pass
 
 
 _reset_state()
@@ -207,6 +233,9 @@ def _pose(msg):
         pb.location, pb.rotation_quaternion, pb.scale = loc, q, sc
     posed = not msg.get('design', True)
     _state['posed'] = posed
+    coll = bpy.data.collections.get(DATA['collection'])
+    if coll is not None:
+        coll['sc_posed'] = posed  # (saved with the .blend: a posed rig's empties aren't the design's)
     lock = posed and _lock_posed()
     for p in DATA['points']:
         e = bpy.data.objects.get(p['name'])
@@ -216,6 +245,39 @@ def _pose(msg):
         e.location = v
         e.lock_location = (lock, lock, lock)
         _state['set'][p['name']] = v.copy()
+
+
+def _synced(coll):
+    """Round 27, P3: what was last synced (kept in the .blend), or None."""
+    try:
+        return json.loads(coll.get('sc_synced', '') or 'null') if coll is not None else None
+    except ValueError:
+        return None
+
+
+def _state_msg():
+    """Round 27, P3: on pairing, what this .blend holds (the hardpoints in the rig's frame, metres) and what was last
+    synced, for the app to see whether either changed while apart. Posed when saved: the empties aren't the design's,
+    so the synced points stand for them."""
+    coll = bpy.data.collections.get(COLLECTION)
+    synced = _synced(coll)
+    pts = {}
+    if coll is not None:
+        if coll.get('sc_posed') and synced:
+            pts = dict(synced.get('points') or {})
+        else:
+            pc = _child(coll, 'Hardpoints')
+            for o in (pc.objects if pc is not None else []):
+                if o.type == 'EMPTY':
+                    pts[o.name] = [round(v, 6) for v in o.location]
+    return {'type': 'state', 'units': 'm', 'points': pts, 'synced': synced}
+
+
+def _record_synced():
+    coll = bpy.data.collections.get(DATA['collection'])
+    if coll is not None:
+        coll['sc_synced'] = json.dumps({'time': time.strftime('%Y-%m-%d %H:%M'), 'project': DATA.get('name'),
+                                        'points': {p['name']: p['rest'] for p in DATA['points']}})
 
 
 def _moved():
@@ -239,10 +301,12 @@ def tick():
     for kind, msg in _server.poll():
         if kind == 'paired':
             _state['status'] = 'Linked to {}'.format(msg.get('app') or 'the app')
+            _server.send(_state_msg())
         elif kind == 'closed':
             _state['status'] = 'Waiting for the app'
         elif kind == 'code':
             _state['note'] = 'Five wrong codes: a new code.'
+            _save_settings(code=msg)
         elif kind == 'message':
             t = msg.get('type')
             if t == 'design':
@@ -252,6 +316,10 @@ def tick():
             elif t == 'rejected':
                 _state['note'] = 'Locked in the app (put back): ' + ', '.join(msg.get('names') or [])
         _redraw()
+    # (Another .blend opened while linked: the app is told what it holds.)
+    if _state['send_state'] and _server.paired:
+        _state['send_state'] = False
+        _server.send(_state_msg())
     # Points moved here: to the app (a few times a second while moving).
     moved = _moved()
     if moved:
@@ -282,6 +350,7 @@ def tick():
             if done:
                 _state['design'] = None
                 _state['rev'] = msg.get('rev')
+                _record_synced()
             else:
                 DATA = old
             _redraw()
@@ -298,17 +367,22 @@ def start(port=None):
     _reset_state()
     info = {'target': 'blender', 'host': 'Blender ' + bpy.app.version_string,
             'file': os.path.basename(bpy.data.filepath) or 'unsaved file'}
-    srv = LiveServer(int(port or PORT), info)
+    saved = _settings()
+    srv = LiveServer(int(port or saved.get('port') or PORT), info, code=saved.get('code'))
     srv.start()
     _server = srv
+    _save_settings(code=srv.code, port=srv.port, running=True)
     _state['status'] = 'Waiting for the app'
     if not bpy.app.background and not bpy.app.timers.is_registered(tick):
         bpy.app.timers.register(tick, first_interval=0.05, persistent=True)
     return srv
 
 
-def stop():
+def stop(forget=True):
+    """Stop the link (forget: the user stopped it, so it doesn't start with Blender next time)."""
     global _server
+    if forget:
+        _save_settings(running=False)
     if bpy.app.timers.is_registered(tick):
         bpy.app.timers.unregister(tick)
     if _server is not None:
@@ -346,6 +420,17 @@ class SC_OT_live_stop(bpy.types.Operator):
         return {'FINISHED'}
 
 
+class SC_OT_live_new_code(bpy.types.Operator):
+    bl_idname = 'suspension.live_new_code'
+    bl_label = 'New code'
+    bl_description = 'Make a new code (an app linked with the old one is let go, and has to be given the new one)'
+
+    def execute(self, context):
+        if _server is not None:
+            _save_settings(code=_server.new_code())
+        return {'FINISHED'}
+
+
 class SC_PT_live(bpy.types.Panel):
     bl_space_type = 'VIEW_3D'
     bl_region_type = 'UI'
@@ -367,7 +452,9 @@ class SC_PT_live(bpy.types.Panel):
                 box.label(text=_state['held'], icon='INFO')
             if _state['posed']:
                 box.label(text='Posed by the app', icon='POSE_HLT')
-            col.operator('suspension.live_stop', icon='PAUSE')
+            row = col.row()
+            row.operator('suspension.live_stop', icon='PAUSE')
+            row.operator('suspension.live_new_code', icon='FILE_REFRESH')
         col.separator()
         col.label(text='A hardpoint moved while posed:')
         col.prop(wm, 'sc_posed_moves', text='')
@@ -386,7 +473,25 @@ def _posed_moves_changed(self, context):
             e.lock_location = (lock, lock, lock)
 
 
-_classes = (SC_OT_live_start, SC_OT_live_stop, SC_PT_live)
+_classes = (SC_OT_live_start, SC_OT_live_stop, SC_OT_live_new_code, SC_PT_live)
+
+
+@bpy.app.handlers.persistent
+def _loaded(_):
+    """Another .blend opened: forget the last one's rig, and tell the app what this one holds."""
+    global DATA
+    DATA = None
+    _state['set'], _state['outbox'], _state['design'], _state['pose'] = {}, {}, None, None
+    _state['send_state'] = True
+
+
+def _autostart():
+    """(Running when Blender last closed: started again; the app, which keeps the code, links again by itself.)"""
+    try:
+        start()
+    except OSError:
+        pass
+    return None
 
 
 def register():
@@ -397,10 +502,16 @@ def register():
     ], default='LOCK', update=_posed_moves_changed)
     for c in _classes:
         bpy.utils.register_class(c)
+    if _loaded not in bpy.app.handlers.load_post:
+        bpy.app.handlers.load_post.append(_loaded)
+    if _settings().get('running') and not bpy.app.background:
+        bpy.app.timers.register(_autostart, first_interval=1.0)
 
 
 def unregister():
-    stop()
+    stop(forget=False)
+    if _loaded in bpy.app.handlers.load_post:
+        bpy.app.handlers.load_post.remove(_loaded)
     for c in reversed(_classes):
         bpy.utils.unregister_class(c)
     del bpy.types.WindowManager.sc_posed_moves
@@ -412,6 +523,6 @@ def unregister():
 export function blenderAddonZip(): Uint8Array {
   return zipFiles([
     { path: `${BLENDER_ADDON}/__init__.py`, text: blenderAddonPy() },
-    { path: `${BLENDER_ADDON}/README.txt`, text: 'Suspension Calculator live link for Blender (4.2 or later)\n\n1. In Blender: Edit > Preferences > Add-ons, the menu at the top right > Install from Disk..., pick this zip (don\'t unzip it), and tick "Suspension Calculator live link".\n2. In the 3D view, press N for the sidebar: the Suspension tab > Start. It shows a code.\n3. In the app: File > Live link..., choose Blender, type the code and Connect.\n\nThe rig (collection "Suspension Calculator") follows the app: its design, and the pose its Corner sliders or a Tests playback give. Move a hardpoint (an empty in "Hardpoints") and the design changes in the app (Undo there). While the app poses the car, the hardpoints are locked, or, if you choose "Taken back to design" in the panel, a move is taken back to the design by the app, which tells you (with Undo).\nOnly this computer can connect, and only with the code.\n' },
+    { path: `${BLENDER_ADDON}/README.txt`, text: 'Suspension Calculator live link for Blender (4.2 or later)\n\n1. In Blender: Edit > Preferences > Add-ons, the menu at the top right > Install from Disk..., pick this zip (don\'t unzip it), and tick "Suspension Calculator live link".\n2. In the 3D view, press N for the sidebar: the Suspension tab > Start. It shows a code.\n3. In the app: File > Live link..., choose Blender, type the code and Connect.\n\nThe rig (collection "Suspension Calculator") follows the app: its design, and the pose its Corner sliders or a Tests playback give. Move a hardpoint (an empty in "Hardpoints") and the design changes in the app (Undo there). While the app poses the car, the hardpoints are locked, or, if you choose "Taken back to design" in the panel, a move is taken back to the design by the app, which tells you (with Undo).\nThe code is kept (the panel\'s New code makes another), and a link running when Blender closes starts again with it: the app links again by itself.\nOnly this computer can connect, and only with the code.\n' },
   ]);
 }

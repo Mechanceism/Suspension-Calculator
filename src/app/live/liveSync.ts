@@ -1,0 +1,91 @@
+/**
+ * Round 27, P3: picking up where you left off (the user: when a change was made while the two were disconnected,
+ * "offer the user to consider which should be the most recent version"; "Whole side, with a hint").
+ *
+ * Blender's .blend and Fusion's file keep what the app last sent them (the add-ons write it each time they apply a
+ * design). On pairing, the add-on says what it holds and that record. Here: the values that differ between the app and
+ * Blender or Fusion and, against the record, which side changed since: the hint. Nothing is sent until the user picks
+ * a side (liveLink.ts holds the design meanwhile).
+ */
+import type { V3 } from '../placement';
+
+export interface SyncDiff { name: string; kind: 'point' | 'param'; app: number[]; cad: number[]; synced: number[] | null }
+export interface SyncState {
+  diffs: SyncDiff[];
+  /** Since the record: the add-on's side changed, the app's, or both; null when there's no record (can't tell). */
+  cadChanged: boolean | null;
+  appChanged: boolean | null;
+  /** The side to recommend (null: both changed, or no record). */
+  recommend: 'app' | 'cad' | null;
+  /** The record's time and project, when there is one. */
+  syncedAt: string | null;
+  syncedProject: string | null;
+}
+
+export interface StateMessage {
+  type: 'state'; units?: 'm' | 'mm'; file?: string | null; note?: string;
+  params?: Record<string, number>; points?: Record<string, number[]>;
+  synced?: { time?: string; project?: string; params?: Record<string, number>; points?: Record<string, number[]> } | null;
+}
+
+/** What the app would send now: its points (in the add-on's frame and units) and, for Fusion, its other parameters. */
+export interface AppSide { points: Map<string, V3>; params: Map<string, number> }
+
+const close = (a: number[], b: number[], tol: number) => a.length === b.length && a.every((v, i) => Math.abs(v - b[i]!) <= tol);
+
+/** Compare the app with what the add-on holds. `tol`: points' (mm or m); parameters' is 2e-3 mm, 1e-4° or 1e-6. */
+export function compareSides(app: AppSide, msg: StateMessage, pointTol: number): SyncState {
+  const rec = msg.synced && typeof msg.synced === 'object' ? msg.synced : null;
+  const recPts = rec?.points ?? {};
+  const recParams = rec?.params ?? {};
+  const params = msg.params ?? {};
+  const sketch = msg.points ?? {};
+  const diffs: SyncDiff[] = [];
+  for (const [name, a] of app.points) {
+    // The add-on's: its sketch point (or empty); a point typed in a parameter while apart isn't on the sketch
+    // (Fusion doesn't tie them), so the parameters' X, Y, Z when they changed from the record and the sketch didn't.
+    const s = Array.isArray(sketch[name]) && sketch[name]!.length === 3 ? sketch[name]! : null;
+    const pxyz = ['X', 'Y', 'Z'].map((ax) => params[`${name}_${ax}`]);
+    const p = pxyz.every((v) => typeof v === 'number' && Number.isFinite(v)) ? pxyz as number[] : null;
+    const y = Array.isArray(recPts[name]) && recPts[name]!.length === 3 ? recPts[name]! : null;
+    let cad: number[] | null = s ?? p;
+    if (s && p && y && close(s, y, pointTol) && !close(p, y, pointTol)) cad = p;
+    if (!cad || close(a, cad, pointTol)) continue;
+    diffs.push({ name, kind: 'point', app: [...a], cad, synced: y });
+  }
+  for (const [name, a] of app.params) {
+    const c = params[name];
+    if (typeof c !== 'number' || !Number.isFinite(c)) continue;
+    const tol = 2e-3 + 1e-9 * Math.abs(a);
+    if (Math.abs(a - c) <= tol) continue;
+    const y = typeof recParams[name] === 'number' ? [recParams[name]!] : null;
+    diffs.push({ name, kind: 'param', app: [a], cad: [c], synced: y });
+  }
+  const tolOf = (d: SyncDiff) => (d.kind === 'point' ? pointTol : 2e-3);
+  const cadChanged = rec ? diffs.some((d) => !d.synced || !close(d.cad, d.synced, tolOf(d))) : null;
+  const appChanged = rec ? diffs.some((d) => !d.synced || !close(d.app, d.synced, tolOf(d))) : null;
+  const recommend = cadChanged === null || appChanged === null ? null : cadChanged && !appChanged ? 'cad' : appChanged && !cadChanged ? 'app' : null;
+  return {
+    diffs, cadChanged, appChanged, recommend,
+    syncedAt: typeof rec?.time === 'string' ? rec.time : null,
+    syncedProject: typeof rec?.project === 'string' ? rec.project : null,
+  };
+}
+
+/**
+ * Which of the add-on's points to take with *Use Fusion's (Blender's)*, once its parameters are in: those that differ
+ * from the app's now and that either side changed since the record (a point neither changed but that a new wheelbase
+ * or track moved goes with the app, as it would have while linked). Without a record: every one that differs.
+ */
+export function pointsToTake(diffs: SyncDiff[], appNow: Map<string, V3>, tol: number): [string, number, number, number][] {
+  const out: [string, number, number, number][] = [];
+  for (const d of diffs) {
+    if (d.kind !== 'point') continue;
+    const now = appNow.get(d.name);
+    if (now && close(now, d.cad, tol)) continue;
+    const cadEdited = !d.synced || !close(d.cad, d.synced, tol);
+    const appEdited = !d.synced || !close(d.app, d.synced, tol);
+    if (cadEdited || appEdited) out.push([d.name, d.cad[0]!, d.cad[1]!, d.cad[2]!]);
+  }
+  return out;
+}

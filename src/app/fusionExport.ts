@@ -14,8 +14,9 @@ export interface FusionOptions { sizes: boolean; car: boolean; springs: boolean;
 export const DEFAULT_FUSION: FusionOptions = { sizes: true, car: true, springs: true, sketch: true };
 
 /** The data the script carries (JSON, read by the script with `json.loads`). */
-export function fusionData(s: DesignState, opts: FusionOptions, name = 'Untitled', model: CadModel = placedModel(s, 'fusion'), seenUp: 'Z' | 'Y' | null = null): { parameters: FusionParam[]; points: string[]; lines: [string, string][]; sketch: string | null; source: string } {
+export function fusionData(s: DesignState, opts: FusionOptions, name = 'Untitled', model: CadModel = placedModel(s, 'fusion'), seenUp: 'Z' | 'Y' | null = null): { name: string; parameters: FusionParam[]; points: string[]; lines: [string, string][]; sketch: string | null; source: string } {
   return {
+    name,
     parameters: fusionParams(s, model, opts),
     points: model.points.map((p) => p.name),
     lines: model.lines.map((l) => [l.a, l.b]),

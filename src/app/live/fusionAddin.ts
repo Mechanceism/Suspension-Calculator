@@ -7,8 +7,8 @@
  *     "Suspension hardpoints" moved to them in place (rebuilt only when its points or links change), so features on
  *     it keep their references;
  *   - a point changed here, by its parameters or by dragging its sketch point, goes to the app (mm, the CAD frame);
- *     only the points: a change of another parameter is noted to the app, and the app's value comes back with its
- *     next change ("Points only").
+ *     round 27, P2: and every other parameter it sets (the wheelbase, tracks, ride heights, sizes, springs), in the
+ *     app's units (mm, degrees), which sets them as its own fields do.
  * Fusion's API may only be used on its main thread: the server's thread waits; a timer thread fires a custom event
  * a few times a second, and the add-in's work runs in its handler. The design waits while a Fusion command is open.
  */
@@ -22,7 +22,7 @@ export function fusionAddinPy(): string {
 # Add it once: Utilities > Add-Ins > Scripts and Add-Ins > the Add-Ins tab > + (add from your computer), pick the
 # ${FUSION_ADDIN} folder (unzipped) and Run (tick "Run on Startup" to have it each time). Then the button
 # "Suspension Calculator live" (Utilities > Add-Ins) starts it and shows a code to type in the app
-# (File > Live link...). The parameters and the sketch follow the app; points changed here change the design.
+# (File > Live link...). The parameters and the sketch follow the app; parameters and points changed here change the design.
 import adsk.core, adsk.fusion, traceback, threading, time, json, os, math
 
 ` + LIVE_SERVER_PY + String.raw`
@@ -33,6 +33,7 @@ PANEL_ID = 'SolidScriptsAddinsPanel'
 ATTR = 'SuspensionCalculator'
 QUIET = 0.4  # (s after the last change made here before what the app sent is applied)
 TOL = 1e-4   # (mm)
+SKETCH = 'Suspension hardpoints'
 
 _app = None
 _ui = None
@@ -47,7 +48,34 @@ _st = {}
 def _reset():
     _st.clear()
     _st.update({'design': None, 'data': None, 'params': {}, 'sketch': {}, 'others': {}, 'quiet_until': 0.0,
-                'status': 'Stopped', 'held': '', 'noted': set()})
+                'status': 'Stopped', 'held': '', 'noted': set(), 'paired': False, 'doc': None})
+
+
+# Round 27, P4: the code, and whether the link was running, kept for next time (beside this file).
+_dlg = {'text': None, 'shown': None}
+
+
+def _settings_path():
+    return os.path.join(os.path.dirname(os.path.realpath(__file__)), 'settings.json')
+
+
+def _settings():
+    try:
+        with open(_settings_path(), 'r', encoding='utf-8') as f:
+            s = json.load(f)
+        return s if isinstance(s, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def _save_settings(**kw):
+    s = _settings()
+    s.update(kw)
+    try:
+        with open(_settings_path(), 'w', encoding='utf-8') as f:
+            json.dump(s, f)
+    except OSError:
+        pass
 
 
 _reset()
@@ -73,6 +101,11 @@ def _up():
 
 def _mm(param):
     return param.value * 10.0  # (Fusion's lengths are in cm inside)
+
+
+def _val(param, unit):
+    """A parameter's value in the app's units (mm, degrees, or as it is)."""
+    return _mm(param) if unit == 'mm' else math.degrees(param.value) if unit == 'deg' else param.value
 
 
 def _point_params(d, name):
@@ -132,7 +165,7 @@ def _apply_design(d, data):
         if p['name'] not in point_params:
             q = params.itemByName(p['name'])
             if q is not None:
-                others[p['name']] = q.value
+                others[p['name']] = (_val(q, p['unit']), p['unit'])
     _st['params'], _st['others'] = known, others
     _st['sketch'] = {n: list(v) for n, v in known.items()}
     if not data.get('sketch'):
@@ -173,6 +206,58 @@ def _apply_design(d, data):
     sk.isComputeDeferred = False
 
 
+def _unit_kind(unit):
+    """How the app reads a parameter of this unit: 'mm' (any length), 'deg' (an angle) or '' (no unit)."""
+    u = (unit or '').strip()
+    return 'deg' if u in ('deg', 'rad') else '' if u == '' else 'mm'
+
+
+def _record_synced(d, data):
+    """Round 27, P3: what was just set, kept in the design (saved with the file), for the next link to compare with."""
+    params = {}
+    for p in data['parameters']:
+        try:
+            params[p['name']] = float(p['expr'].split()[0])
+        except ValueError:
+            pass
+    pts = {}
+    for name in data['points']:
+        v = [params.get(name + '_' + a) for a in 'XYZ']
+        if None not in v:
+            pts[name] = v
+    rec = {'time': time.strftime('%Y-%m-%d %H:%M'), 'project': data.get('name'), 'sketch': data.get('sketch'), 'params': params, 'points': pts}
+    try:
+        d.attributes.add(ATTR, 'synced', json.dumps(rec))
+    except Exception:
+        pass
+
+
+def _state_msg():
+    """Round 27, P3: on pairing, what this design holds (every user parameter in the app's units, the sketch's points
+    in mm) and what was last synced, for the app to see whether either changed while apart."""
+    d, why = _design()
+    doc = _app.activeDocument
+    out = {'type': 'state', 'units': 'mm', 'file': doc.name if doc else None, 'params': {}, 'points': {}, 'synced': None}
+    if d is None:
+        out['note'] = why
+        return out
+    ps = d.userParameters
+    for i in range(ps.count):
+        q = ps.item(i)
+        out['params'][q.name] = round(_val(q, _unit_kind(q.unit)), 6)
+    a = d.attributes.itemByName(ATTR, 'synced')
+    if a is not None:
+        try:
+            out['synced'] = json.loads(a.value)
+        except ValueError:
+            pass
+    sk = _sketch(d, {'sketch': (out['synced'] or {}).get('sketch') or SKETCH})
+    for name, sp in _sketch_points(sk).items():
+        w = sp.worldGeometry
+        out['points'][name] = [round(w.x * 10.0, 4), round(w.y * 10.0, 4), round(w.z * 10.0, 4)]
+    return out
+
+
 def _changes(d, data):
     """Points changed here since the add-in last set or sent them: by a parameter (typed) or by the sketch (dragged).
     (Fusion doesn't tie a sketch point to the parameters: each is watched against its own; the app's reply sets both.)"""
@@ -203,12 +288,24 @@ def tick():
     for kind, msg in _server.poll():
         if kind == 'paired':
             _st['status'] = 'Linked to {}'.format(msg.get('app') or 'the app')
+            _st['paired'] = True
+            _st['doc'] = _doc_name()
+            _server.send(_state_msg())
         elif kind == 'closed':
             _st['status'] = 'Waiting for the app'
+            _st['paired'] = False
+        elif kind == 'code':
+            _save_settings(code=msg)
         elif kind == 'message' and msg.get('type') == 'design':
             _st['design'] = msg
         elif kind == 'message' and msg.get('type') == 'rejected':
             _st['held'] = 'Locked in the app (put back): ' + ', '.join(msg.get('names') or [])
+    _update_dialog()
+    # (Another document made active while linked: forget this one's sketch; the app is told what the new one holds.)
+    if _st['paired'] and _doc_name() != _st['doc']:
+        _st['doc'] = _doc_name()
+        _st['data'], _st['params'], _st['sketch'], _st['others'] = None, {}, {}, {}
+        _server.send(_state_msg())
     d, why = _design()
     if d is None:
         if _st['design'] is not None and why not in _st['noted']:
@@ -221,20 +318,29 @@ def tick():
         if moved:
             _st['quiet_until'] = now + QUIET
             _server.send({'type': 'points', 'units': 'mm', 'points': [[n] + [round(x, 4) for x in v] for n, v in moved.items()]})
-        for name, was in list(_st['others'].items()):
+        changed = []
+        for name, (was, unit) in list(_st['others'].items()):
             q = d.userParameters.itemByName(name)
-            if q is not None and abs(q.value - was) > 1e-9:
-                _st['others'][name] = q.value
-                _server.send({'type': 'note', 'text': '{} changed in Fusion: only the points go to the app; the app sets {} again with its next change.'.format(name, name)})
+            if q is None:
+                continue
+            v = _val(q, unit)
+            if abs(v - was) > (TOL if unit == 'mm' else 1e-6):
+                _st['others'][name] = (v, unit)
+                changed.append([name, round(v, 6), unit])
+        if changed:
+            _st['quiet_until'] = now + QUIET
+            _server.send({'type': 'params', 'params': changed})
     busy = _ui is not None and _ui.activeCommand not in ('SelectCommand', '', None)
     if _st['design'] is not None and now >= _st['quiet_until']:
         if busy:
-            _st['held'] = 'Waiting: finish the Fusion command ({}) for the design to update.'.format(_ui.activeCommand)
+            _st['held'] = ('Waiting: close this dialog (OK) for the design to update.' if _ui.activeCommand == CMD_ID else
+                           'Waiting: finish the Fusion command ({}) for the design to update.'.format(_ui.activeCommand))
             return
         msg = _st['design']
         _st['design'] = None
         _st['held'] = ''
         _apply_design(d, msg)
+        _record_synced(d, msg)
         _st['data'] = msg
 
 
@@ -259,10 +365,11 @@ def start(port=None):
     if _server is not None:
         return _server
     _reset()
-    doc = _app.activeDocument
-    srv = LiveServer(int(port or PORT), {'target': 'fusion', 'host': 'Fusion', 'file': doc.name if doc else 'no document', 'up': _up()})
+    saved = _settings()
+    srv = LiveServer(int(port or saved.get('port') or PORT), {'target': 'fusion', 'host': 'Fusion', 'file': _doc_name() or 'no document', 'up': _up()}, code=saved.get('code'))
     srv.start()
     _server = srv
+    _save_settings(code=srv.code, running=True)
     _st['status'] = 'Waiting for the app'
     _event = _app.registerCustomEvent(EVENT_ID)
     h = _TickHandler()
@@ -274,8 +381,19 @@ def start(port=None):
     return srv
 
 
-def stop_link():
+def _doc_name():
+    try:
+        doc = _app.activeDocument
+        return doc.name if doc else None
+    except Exception:
+        return None
+
+
+def stop_link(forget=True):
+    """Stop the link (forget: the user stopped it, so Fusion doesn't start it next time)."""
     global _server, _event, _pump
+    if forget:
+        _save_settings(running=False)
     _pump_stop.set()
     if _pump is not None:
         _pump.join(1.0)
@@ -292,30 +410,96 @@ def stop_link():
     _st['status'] = 'Stopped'
 
 
+def _dialog_html():
+    """Round 27, P5: the dialog's text: the code to type in the app, then (once it links) that it's connected."""
+    if _server is None:
+        return 'The live link is stopped.'
+    if _st['paired']:
+        return ('<b>Connected to Suspension Calculator.</b><br><br>Click OK to carry on. The parameters and the sketch '
+                '"{}" follow the app; changes here go back to it.{}'.format(SKETCH, '<br><br>' + _st['held'] if _st['held'] else ''))
+    return ('In the app: <b>File &gt; Live link...</b>, choose <b>Fusion 360</b>, type this code and <b>Connect</b>:'
+            '<br><br><span style="font-size:20px; letter-spacing:3px"><b>{}</b></span><br><br>'
+            'This changes to "Connected" once the app links. You can close it meanwhile: the link keeps waiting. '
+            'Only this computer can connect, and only with the code.'.format(_server.code))
+
+
+def _update_dialog():
+    t = _dlg['text']
+    if t is None:
+        return
+    html = _dialog_html()
+    if html != _dlg['shown']:
+        try:
+            t.formattedText = html
+            _dlg['shown'] = html
+        except Exception:
+            _dlg['text'] = None
+
+
 class _ExecuteHandler(adsk.core.CommandEventHandler):
+    """Pressed while linked (no dialog): stop it?"""
     def notify(self, args):
         try:
+            if _server is None or _dlg['text'] is not None:
+                return
+            text = 'Linked to Suspension Calculator (code {}).{}\n\nStop the live link?'.format(_server.code, '\n' + _st['held'] if _st['held'] else '')
+            r = _ui.messageBox(text, 'Suspension Calculator live', adsk.core.MessageBoxButtonTypes.YesNoButtonType, adsk.core.MessageBoxIconTypes.QuestionIconType)
+            if r == adsk.core.DialogResults.DialogYes:
+                stop_link()
+        except Exception:
+            _ui.messageBox('Failed:\n{}'.format(traceback.format_exc()))
+
+
+class _InputChangedHandler(adsk.core.InputChangedEventHandler):
+    def notify(self, args):
+        try:
+            if args.input.id == 'sc_new_code' and _server is not None:
+                _save_settings(code=_server.new_code())
+                _update_dialog()
+            elif args.input.id == 'sc_stop' and _server is not None:
+                stop_link()
+                _update_dialog()
+        except Exception:
+            print('Suspension Calculator live link:', traceback.format_exc())
+
+
+class _DestroyHandler(adsk.core.CommandEventHandler):
+    def notify(self, args):
+        _dlg['text'] = None
+        _dlg['shown'] = None
+
+
+class _CreatedHandler(adsk.core.CommandCreatedEventHandler):
+    def notify(self, args):
+        try:
+            cmd = args.command
+            for h, ev in ((_ExecuteHandler(), cmd.execute), (_DestroyHandler(), cmd.destroy)):
+                ev.add(h)
+                _handlers.append(h)
+            if _server is not None and _st['paired']:
+                return  # (no inputs: Fusion runs execute at once, which asks whether to stop)
             if _server is None:
                 try:
                     start()
                 except OSError as e:
                     _ui.messageBox('Could not start the live link: {}'.format(e), 'Suspension Calculator live')
                     return
-                _ui.messageBox('Live link started.\n\nIn the app: File > Live link..., choose Fusion and type the code:\n\n    {}\n\n(Only this computer can connect, and only with the code.)'.format(_server.code), 'Suspension Calculator live')
-            else:
-                text = '{}.\nCode: {}{}\n\nStop the live link?'.format(_st['status'], _server.code, '\n' + _st['held'] if _st['held'] else '')
-                r = _ui.messageBox(text, 'Suspension Calculator live', adsk.core.MessageBoxButtonTypes.YesNoButtonType, adsk.core.MessageBoxIconTypes.QuestionIconType)
-                if r == adsk.core.DialogResults.DialogYes:
-                    stop_link()
+            for k, v in (('isRepeatable', False), ('okButtonText', 'OK'), ('cancelButtonText', 'Close')):
+                try:
+                    setattr(cmd, k, v)
+                except Exception:
+                    pass
+            ins = cmd.commandInputs
+            t = ins.addTextBoxCommandInput('sc_text', '', _dialog_html(), 9, True)
+            t.isFullWidth = True
+            ins.addBoolValueInput('sc_new_code', 'New code', False, '', False)
+            ins.addBoolValueInput('sc_stop', 'Stop the link', False, '', False)
+            _dlg['text'], _dlg['shown'] = t, _dialog_html()
+            h = _InputChangedHandler()
+            cmd.inputChanged.add(h)
+            _handlers.append(h)
         except Exception:
             _ui.messageBox('Failed:\n{}'.format(traceback.format_exc()))
-
-
-class _CreatedHandler(adsk.core.CommandCreatedEventHandler):
-    def notify(self, args):
-        h = _ExecuteHandler()
-        args.command.execute.add(h)
-        _handlers.append(h)
 
 
 def run(context):
@@ -325,21 +509,28 @@ def run(context):
         _ui = _app.userInterface
         cmd = _ui.commandDefinitions.itemById(CMD_ID)
         if cmd is None:
-            cmd = _ui.commandDefinitions.addButtonDefinition(CMD_ID, 'Suspension Calculator live', 'Start or stop the live link to the Suspension Calculator app (it shows the code to type in the app)')
+            cmd = _ui.commandDefinitions.addButtonDefinition(CMD_ID, 'Suspension Calculator live', 'Start the live link to the Suspension Calculator app and show the code to type there; while linked, stop it')
         h = _CreatedHandler()
         cmd.commandCreated.add(h)
         _handlers.append(h)
         panel = _ui.allToolbarPanels.itemById(PANEL_ID)
         if panel is not None and panel.controls.itemById(CMD_ID) is None:
             panel.controls.addCommand(cmd)
+        # (Round 27, P4: running when Fusion last closed, or the add-in was stopped: started again, quietly; the app,
+        # which keeps the code, links again by itself.)
+        if _settings().get('running'):
+            try:
+                start()
+            except OSError:
+                pass
     except Exception:
         if _ui:
             _ui.messageBox('Failed:\n{}'.format(traceback.format_exc()))
 
 
 def stop(context):
-    """Fusion stops the add-in: the link, then its button."""
-    stop_link()
+    """Fusion stops the add-in (closing, or the add-in stopped): the link (kept as running, for next time), its button."""
+    stop_link(forget=False)
     if _ui is None:
         return
     panel = _ui.allToolbarPanels.itemById(PANEL_ID)
@@ -356,7 +547,7 @@ def stop(context):
 export function fusionAddinManifest(): string {
   return `${JSON.stringify({
     autodeskProduct: 'Fusion360', type: 'addin', author: 'Suspension Calculator',
-    description: { '': 'Live link to the Suspension Calculator app: parameters and sketch follow the app; points changed here change its design' },
+    description: { '': 'Live link to the Suspension Calculator app: parameters and sketch follow the app; parameters and points changed here change its design' },
     supportedOS: 'windows|mac', editEnabled: true, runOnStartup: false,
   }, null, '\t')}\n`;
 }
@@ -365,6 +556,6 @@ export function fusionAddinZip(): Uint8Array {
   return zipFiles([
     { path: `${FUSION_ADDIN}/${FUSION_ADDIN}.py`, text: fusionAddinPy() },
     { path: `${FUSION_ADDIN}/${FUSION_ADDIN}.manifest`, text: fusionAddinManifest() },
-    { path: `${FUSION_ADDIN}/README.txt`, text: `Suspension Calculator live link for Fusion 360\n\n1. Unzip; keep the ${FUSION_ADDIN} folder.\n2. In Fusion: Utilities > Add-Ins > Scripts and Add-Ins, the Add-Ins tab, + (add from your computer): pick the folder, then Run (tick Run on Startup to keep it).\n3. Open (or create) a parametric design. Utilities > Add-Ins > Suspension Calculator live: it starts and shows a code.\n4. In the app: File > Live link..., choose Fusion, type the code and Connect.\n\nThe user parameters (FL_UCA_Out_X...) and the sketch "Suspension hardpoints" follow the app. Change a point's parameters, or drag its point in the sketch, and the app's design changes (Undo there). Only the points go back: the sizes and springs are set by the app.\nPress the button again for the link's state, or to stop it. Only this computer can connect, and only with the code.\n` },
+    { path: `${FUSION_ADDIN}/README.txt`, text: `Suspension Calculator live link for Fusion 360\n\n1. Unzip; keep the ${FUSION_ADDIN} folder.\n2. In Fusion: Utilities > Add-Ins > Scripts and Add-Ins, the Add-Ins tab, + (add from your computer): pick the folder, then Run (tick Run on Startup to keep it).\n3. Open (or create) a parametric design. Utilities > Add-Ins > Suspension Calculator live: it starts and shows a code.\n4. In the app: File > Live link..., choose Fusion, type the code and Connect.\n\nThe user parameters (FL_UCA_Out_X...) and the sketch "Suspension hardpoints" follow the app. Change a parameter (a point's, the wheelbase, a track, a size, a spring...) or drag a point in the sketch, and the app's design changes (Undo there).\nThe code is kept (the dialog's New code makes another); with Run on Startup ticked, the link starts with Fusion when it was running, and the app links again by itself. Pressed while linked, the button asks whether to stop. Only this computer can connect, and only with the code.\n` },
   ]);
 }

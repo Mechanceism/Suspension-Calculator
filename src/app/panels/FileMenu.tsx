@@ -3,7 +3,7 @@ import { useApp } from '../store';
 import { listLayouts, removeLayout, hasLayout, type LibraryEntry } from '../library';
 import { HardpointCsvDialog, openCsvDialog } from './HardpointCsvDialog';
 import { CadExportDialog, openCadExport } from './CadExportDialog';
-import { LiveLinkDialog, openLiveLink } from './LiveLinkDialog';
+import { LiveLinkDialog, LiveSyncDialog, openLiveLink } from './LiveLinkDialog';
 import { useDirtyParts, newFromProfile, save, saveAs, openLayout, exportParts, importParts, exportSettings, importSettings, usePendingImport, setAfterSave, download, type Part } from '../fileActions';
 import { exportSettingsFile } from '../settingsFile';
 import { importTireFile } from '../tireActions';
@@ -149,6 +149,7 @@ export function FileMenu() {
       <HardpointCsvDialog />
       <CadExportDialog />
       <LiveLinkDialog />
+      <LiveSyncDialog />
       <ImportPrompt />
       <AdoptPrompt />
       <DropImport />

@@ -134,7 +134,8 @@ describe('the placement over the live link', () => {
     place({ rotate: [12, -33, 71], mirror: [false, true, false], move: [100, -50, 25] });
     connectLive('fusion', '42');
     sock.open();
-    sock.recv({ type: 'welcome', target: 'fusion', protocol: 1, host: 'Fusion', up: 'Y' });
+    sock.recv({ type: 'welcome', target: 'fusion', protocol: 2, host: 'Fusion', up: 'Y' });
+    sock.recv({ type: 'state', points: {}, params: {}, synced: null });
     expect(useLive.getState().seenUp).toBe('Y');
     const d = sock.of('design')[0];
     const mm = (dd: any, n: string) => Number(dd.parameters.find((p: any) => p.name === n).expr.split(' ')[0]);
@@ -156,7 +157,8 @@ describe('the placement over the live link', () => {
   it('a change of placement sends the design again', () => {
     connectLive('fusion', '42');
     sock.open();
-    sock.recv({ type: 'welcome', target: 'fusion', protocol: 1, host: 'Fusion', up: 'Z' });
+    sock.recv({ type: 'welcome', target: 'fusion', protocol: 2, host: 'Fusion', up: 'Z' });
+    sock.recv({ type: 'state', points: {}, params: {}, synced: null });
     const n = sock.of('design').length;
     place({ move: [0, 0, 500] });
     vi.advanceTimersByTime(DESIGN_MS + 5);
@@ -167,7 +169,8 @@ describe('the placement over the live link', () => {
     place({ rotate: [0, 0, 90] }, 'blender');
     connectLive('blender', '42');
     sock.open();
-    sock.recv({ type: 'welcome', target: 'blender', protocol: 1, host: 'Blender 5.3.1' });
+    sock.recv({ type: 'welcome', target: 'blender', protocol: 2, host: 'Blender 5.3.1' });
+    sock.recv({ type: 'state', points: {}, params: {}, synced: null });
     const rig = sock.of('design')[0].rig;
     expect(rig.placement).toEqual([0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
   });

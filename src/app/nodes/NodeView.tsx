@@ -21,7 +21,7 @@ import {
   nodeGraph, placed, layoutKey, designGroups, designTypeName, nodeWidth, nodeHeight, wireFor, ADDABLE, ONE_ONLY,
   type GraphNode, type GraphEdge, type NodeRow, type NodeLevel, type SocketKind, type NodeTone, type NodeModeSwitch, type WireOp,
 } from './graph';
-import { activate, applyEdit, applyChoice, applyWire, applyMode, addDiff, addMotor, addAero, addSteerRack, addAssist, addBrakePart, addSignal, removeDiffNode } from './edits';
+import { activate, applyEdit, applyChoice, applyWire, applyMode, addDiff, addMotor, addAero, addSteerRack, addAssist, addBrakePart, addSignal, addTireModel, removeDiffNode } from './edits';
 import type { SignalKind } from '../signalNodes';
 import { useNodeView, setNodeLevel } from './nodeViewStore';
 import { COLORS } from '../viewport/Scene';
@@ -481,6 +481,8 @@ function NodeCanvas({ level, setNodeLevel }: { level: NodeLevel; setNodeLevel: (
     else if (kind === 'mc' || kind === 'valve' || kind === 'abs') addBrakePart(kind, [p.x, p.y]);
     // (W11: a signal or logic node.)
     else if (kind.startsWith('signal:')) addSignal(kind.slice(7) as SignalKind, [p.x, p.y]);
+    // (W13: a Tire model.)
+    else if (kind === 'tire') addTireModel([p.x, p.y]);
     else addDiff([p.x, p.y]);
     setAddAt(null);
   }, [addAt, rf]);

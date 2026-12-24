@@ -24,6 +24,7 @@ import { buildVehicleProblem, runTestJob, isCancelled, freeVehicleRanges, lineSl
 import { POOL_SIZE, runLimited } from '../workerPool';
 import { recallRun, rememberRun, runKey } from '../runMemo';
 import { useTireChoice, TIRE_CATALOG, rankTires, applyTire, currentTire, type TireAxleChoice } from '../tireChoice';
+import { tireOf } from '../tireNodes';
 import { useProfiles } from '../settings';
 import { switchWorkspace } from '../viewport/SafeHtml';
 import { carryPoseOver } from '../workspacePose';
@@ -1999,8 +2000,10 @@ function DriveUse({ r, test }: { r: TestRun; test: TestDesign }) {
  * so and link to where the kind is chosen.
  */
 function TireKindNote({ test }: { test: TestDesign }) {
-  const tc = useApp((s) => s.tireCompound);
-  if (!test.ride || (tc.front !== 'none' && tc.rear !== 'none')) return null;
+  // (Round 24, W13: each corner's Tire model node's.)
+  const tires = useApp((s) => s.tires);
+  const unset = CORNER_IDS.filter((id) => tireOf(tires, id).compound === 'none');
+  if (!test.ride || !unset.length) return null;
   const warm = !!test.weather && (test.weather.air !== undefined || test.weather.track !== undefined);
   const lineLock = test.segments.some((s) => styleOf(test, s) === 'drag');
   if (!warm && !lineLock && !test.vary?.on) return null;
@@ -2008,7 +2011,7 @@ function TireKindNote({ test }: { test: TestDesign }) {
   const whyText = why.length > 1 ? `${why.slice(0, -1).join(', ')} and ${why[why.length - 1]}` : why[0];
   return (
     <p className="small-text muted" title="Round 18: the tires' grip follows their tread temperature only for a kind of tire (slick, street, …). With None the grip is the model's at any temperature: cold tires don't grip less, and a burnout doesn't help.">
-      The tires grip the same at any temperature here ({whyText} would change that): the kind of tire isn&rsquo;t set{tc.front === tc.rear ? '' : ` on the ${tc.front === 'none' ? 'front' : 'rear'}`}. Choose one under <TireGripLink>Tire grip model → Grip vs temperature</TireGripLink>.
+      The tires grip the same at any temperature here ({whyText} would change that): the kind of tire isn&rsquo;t set{unset.length === 4 ? '' : ` on ${unset.join(', ')}`}. Choose one under <TireGripLink>Tire grip model → Grip vs temperature</TireGripLink>.
     </p>
   );
 }

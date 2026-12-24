@@ -223,7 +223,8 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
   const trackOfSeg = (sg: TestSegmentSpec | undefined) => sg?.weather?.track ?? airOf(sg);
   const heatSpec = Object.fromEntries(CORNER_IDS.map((id) => [id, thermalSpec(byId[id].tire.profile)])) as Record<CornerId, ReturnType<typeof thermalSpec>>;
   const heat = Object.fromEntries(CORNER_IDS.map((id) => [id, { tread: airOf(segments[0]), air: airOf(segments[0]) }])) as Record<CornerId, TireHeat>;
-  const compoundOf = (id: CornerId) => p.tireCompound?.[isFront(id) ? 'front' : 'rear'];
+  // (Round 24, W13: a corner's own, else its axle's.)
+  const compoundOf = (id: CornerId) => p.tireCompoundCorners?.[id] ?? p.tireCompound?.[isFront(id) ? 'front' : 'rear'];
   const applyHeat = () => car.setTireHeat(
     Object.fromEntries(CORNER_IDS.map((id) => [id, gripAtTemperature(compoundOf(id), heat[id].tread)])),
     Object.fromEntries(CORNER_IDS.map((id) => [id, stiffnessAt(byId[id].tire.model, heat[id].air)])));

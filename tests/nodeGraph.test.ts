@@ -31,7 +31,7 @@ describe('the car’s level', () => {
     const g = nodeGraph(d, 'car');
     expectWired(g);
     const ids = g.nodes.map((n) => n.id);
-    for (const id of ['body', 'aero', 'tow', 'steering', 'psteer', 'powertrain', 'mc', 'valve', 'handbrake', 'axle-front', 'axle-rear', 'grip-front', 'grip-rear', 'road']) expect(ids).toContain(id);
+    for (const id of ['body', 'aero', 'tow', 'steering', 'psteer', 'powertrain', 'mc', 'valve', 'handbrake', 'axle-front', 'axle-rear', 'tire-1', 'road']) expect(ids).toContain(id);
     for (const c of ['FL', 'FR', 'RL', 'RR'] as const) {
       const id = `corner-${c}`;
       expect(ids).toContain(id);

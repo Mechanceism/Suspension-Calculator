@@ -793,7 +793,8 @@ function runOnce(
       const soak = base[0]?.weather?.air ?? opTemp;
       const feelAt = (t: TireTemps | undefined) => {
         if (!opts.ride) return 1;
-        const ax = (ids: CornerId[], k: 'front' | 'rear') => ids.reduce((a, id) => a + gripAtTemperature(p.tireCompound?.[k], t ? t[id].tread : soak), 0) / ids.length;
+        // (Round 24, W13: each corner's own compound, else its axle's.)
+        const ax = (ids: CornerId[], k: 'front' | 'rear') => ids.reduce((a, id) => a + gripAtTemperature(p.tireCompoundCorners?.[id] ?? p.tireCompound?.[k], t ? t[id].tread : soak), 0) / ids.length;
         return Math.round(Math.min(ax(['FL', 'FR'], 'front'), ax(['RL', 'RR'], 'rear')) * 50) / 50;
       };
       let feel = base.map(() => feelAt(undefined));

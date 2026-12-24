@@ -89,8 +89,8 @@ describe('grip (S6b)', () => {
     useApp.getState().applyDesign(defaultDesign(), 'Mine', null);
     const s = useApp.getState();
     const g = gripScaledState(s, 1.02);
-    expect(g.tireGrip.pDy1.value / s.tireGrip.pDy1.value).toBeCloseTo(1.02, 9);
-    expect(g.tireGrip.pDx1.value / s.tireGrip.pDx1.value).toBeCloseTo(1.02, 9);
+    expect(g.tires[0]!.grip.pDy1.value / s.tires[0]!.grip.pDy1.value).toBeCloseTo(1.02, 9);
+    expect(g.tires[0]!.grip.pDx1.value / s.tires[0]!.grip.pDx1.value).toBeCloseTo(1.02, 9);
     expect(gripScaledState(s, 1)).toBe(s);
     const off = windState(s, [3, 1, 0]);
     expect(aeroOf(off)).toBeUndefined();

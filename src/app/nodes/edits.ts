@@ -14,6 +14,8 @@ import type { EditTo, ChoiceTo, WireOp, ModeTo } from './graph';
 import { drivelineOf, cutDrive, wireDrive, newDiffId, removeDiff, newMotorId, removeMotor, MAIN_MOTOR, type DiffSpec } from '../driveline';
 import { newSteerId, removeSteerNode, MAIN_RACK } from '../steerNodes';
 import { isMcId, isValveId, isAbsId, type McType } from '../brakeLines';
+import { isTireId } from '../tireNodes';
+import type { TireCompound } from '../../core/tire/thermal';
 import {
   isSignalId, newSignal, newSignalId, removeSignal, wireSignal, withOp, PER_WHEEL,
   type SignalKind, type SignalNodeSpec, type SignalOp, type SignalSource,
@@ -117,7 +119,16 @@ export function applyChoice(to: ChoiceTo, value: string | boolean, corner?: Corn
       return { ...rest, source, ...(PER_WHEEL.includes(source) ? { corner: n.corner ?? 'FL' } : {}) };
     });
     case 'signalCorner': return editSignal(to.id, (n) => ({ ...n, corner: value as CornerId }));
+    // (W13: a Tire model node's grip against temperature.)
+    case 'tireCompound': return s.setTireNode(to.id, { compound: value as TireCompound });
   }
+}
+
+/** W13: a Tire model node added (a copy of the first one's tire), on no corner, where it's put. */
+export function addTireModel(at?: [number, number]): string {
+  const id = useApp.getState().addTireNode();
+  place(id, at);
+  return id;
 }
 
 /** W11: one signal node changed. */
@@ -166,6 +177,8 @@ export function applyWire(op: WireOp) {
     return s.setSignals(next);
   }
   if (op.op === 'pull') return s.wirePull(op.mc, op.from);
+  // (W13: a corner wired to a Tire model node, or its wire taken away.)
+  if (op.op === 'tire') return s.wireTireCorner(op.corner, op.tire);
   const dl = drivelineOf(s);
   if (op.op === 'driveCut') return s.setDriveline(cutDrive(dl, op.to));
   const next = wireDrive(dl, op.from, op.to);
@@ -280,6 +293,8 @@ export function removeDiffNode(id: string) {
   if (s.aeroParts?.some((x) => x.id === id)) return s.setAeroParts(s.aeroParts.filter((x) => x.id !== id));
   // (W11: a signal node: what it fed reads 0, a steering brake's Pull wired from it goes back to its own rule.)
   if (isSignalId(id)) return s.setSignals(removeSignal(s.signals ?? [], id));
+  // (W13: a Tire model node: its corners get the first one's tire.)
+  if (isTireId(id)) return s.removeTireNode(id);
   // (W8: a master cylinder or a valve added.)
   if (isMcId(id) || isValveId(id) || isAbsId(id)) return s.removeBrakePart(id);
   if (s.steerNodes?.racks?.some((r) => r.id === id) || s.steerNodes?.assists?.some((a) => a.id === id)) {

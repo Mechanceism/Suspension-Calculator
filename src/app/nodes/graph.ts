@@ -21,6 +21,8 @@ import {
   SIGNAL_KINDS, SIGNAL_SOURCES, PER_WHEEL, isSignalId, wireSignal, opsLike, opLabel, opInputs, sourceOf as signalSourceOf, signalTitle, type SignalNodeSpec,
 } from '../signalNodes';
 import { steerSourceOf, rackOfNode, lets, isRackId, isAssistId, MAIN_RACK, MAIN_ASSIST } from '../steerNodes';
+import { cornersOfTire, tireName, tireOf, tireWired, isTireId } from '../tireNodes';
+import { TIRE_COMPOUNDS, COMPOUND_LABEL } from '../../core/tire/thermal';
 import {
   resolvedCorner, rootOf, canSteer, rockerAllowed, layoutOf, powerSteeringMode, brakesMode, AERO_PART_KEYS, STEER_META, SPRING_META, DAMPER_META, SHARED_META, AERO_META, PT_META, TOW_META, VEHICLE_META, BRAKE_META,
   type CornerDesign, type DesignState, type ComponentId, type PointKey, type Axle, type Field, type VehicleKey, type SteerKey,
@@ -75,7 +77,9 @@ export type ChoiceTo =
   // (W9: a valve's kind, Fixed % or Knee and slope.)
   | { op: 'valveKind'; id: string }
   // (W11: a signal node's op, an Input's source and its corner.)
-  | { op: 'signalOp'; id: string } | { op: 'signalSource'; id: string } | { op: 'signalCorner'; id: string };
+  | { op: 'signalOp'; id: string } | { op: 'signalSource'; id: string } | { op: 'signalCorner'; id: string }
+  // (W13: a Tire model node's grip against temperature.)
+  | { op: 'tireCompound'; id: string };
 export interface RowChoice { value: string; options: [string, string][]; to: ChoiceTo }
 export interface RowCheck { label: string; value: boolean; to: ChoiceTo; disabled?: boolean; title?: string }
 
@@ -126,6 +130,8 @@ export type WireOp =
   | { op: 'abs'; corner: CornerId; module: string; on: boolean }
   // W11: a signal node into another's input (null: taken away), or into a steering brake's Pull.
   | { op: 'signal'; to: string; input: 'a' | 'b'; from: string | null } | { op: 'pull'; mc: string; from: string | null }
+  // W13: a corner wired to a Tire model node (null: taken away — it has the first one's tire).
+  | { op: 'tire'; corner: CornerId; tire: string | null }
   // W4: the drive — from the motor or a differential's output to a corner (the motor straight to one: a hub motor) or
   // to a differential; `to` a corner or a differential's id. A cut takes the wire into `to` away.
   // (W6: from a motor added too.)
@@ -179,6 +185,8 @@ export const ADDABLE = [
   { kind: 'valve', label: 'Proportioning valve', hint: 'One input from a pedal master cylinder, 1, 2 or 4 outputs: each output’s share of the braking, or (Knee and slope) the full pressure up to a knee, then a share of each bar above it' },
   // W9: ABS modules.
   { kind: 'abs', label: 'ABS module', hint: 'Anti-lock brakes for the corners wired to it' },
+  // W13: a kind of tire, wired to the corners that have it.
+  { kind: 'tire', label: 'Tire model', hint: 'A kind of tire of its own (its grip model and grip vs temperature, a copy of the first one’s to start): wire it to the corners that have it' },
   // W11: signal and logic nodes (into a steering brake's Pull).
   ...SIGNAL_KINDS.map(([k, label, hint]) => ({ kind: `signal:${k}` as const, label, hint })),
 ] as const;
@@ -335,6 +343,11 @@ export function wireFor(from: { node: string; row: string }, to: { node: string;
     if (!corner || to.row !== from.row) return { refused: from.row === 'hand' ? 'A handbrake goes to a corner’s Handbrake socket.' : 'A steering brake goes to a corner’s Steering brake socket.' };
     return { op: 'lever', corner, mc: from.node, on: true };
   }
+  // W13: a Tire model node to a corner's Tire socket (the corner off its other tire).
+  if (isTireId(from.node) && from.row === 'grip') {
+    if (!corner || to.row !== 'grip') return { refused: 'A tire model goes to a corner’s Tire socket.' };
+    return { op: 'tire', corner, tire: from.node };
+  }
   // W11: a signal node's output into another's input, or a steering brake's Pull.
   if (isSignalId(from.node) && from.row === 'out') {
     if (isSignalId(to.node) && (to.row === 'a' || to.row === 'b')) {
@@ -347,7 +360,7 @@ export function wireFor(from: { node: string; row: string }, to: { node: string;
     }
     return { refused: 'A signal goes into another signal node’s input, or a steering brake’s Pull.' };
   }
-  return { refused: 'This wire is fixed: the steering, the power steering, the brakes, the handbrakes, the drive and the signals can be wired.' };
+  return { refused: 'This wire is fixed: the steering, the power steering, the brakes, the handbrakes, the drive, the tires and the signals can be wired.' };
 }
 
 /** W4: a corner's brake in a word or two (shown on its Brake socket; W5: and where it's wired from). */
@@ -729,13 +742,18 @@ function carGraph(d: DesignState): NodeGraph {
         { id: 'bar', label: 'To both corners', out: 'bar' },
       ],
     });
-    const file = axle === 'front' ? d.tireFile : d.tireFileRear === null ? 'same' : d.tireFileRear === 'simple' ? null : d.tireFileRear;
+  }
+  // W13: each kind of tire a Tire model node (the user: "a tire model node that can connect to multiple corners"),
+  // wired to the corners that have it.
+  for (const t of d.tires) {
+    const on = cornersOfTire(d.tires, t.id);
     grips.push({
-      id: `grip-${axle}`, tone: 'grip', title: `${name} tire grip`, x: 0, y: 0,
+      id: t.id, tone: 'grip', title: 'Tire model', subtitle: on.length ? `On ${on.length === 4 ? 'every corner' : on.join(', ')}` : 'On no corner', x: 0, y: 0,
+      off: !on.length, ...(d.tires.length > 1 ? { removable: true } : {}),
       rows: [
-        { id: 'model', label: 'Model', text: file === 'same' ? 'Same as the front' : file ? file.name : 'Simple coefficients' },
-        { id: 'temp', label: 'Grip vs temperature', text: d.tireCompound[axle] === 'none' ? 'None' : d.tireCompound[axle] },
-        { id: 'grip', label: 'To the tires', out: 'grip' },
+        { id: 'model', label: 'Model', text: t.file ? t.file.name : 'Simple coefficients' },
+        { id: 'temp', label: 'Grip vs temperature', choice: { value: t.compound, options: TIRE_COMPOUNDS.map((c): [string, string] => [c, COMPOUND_LABEL[c]]), to: { op: 'tireCompound', id: t.id } } },
+        { id: 'grip', label: 'To the tires', out: 'grip', wire: true },
       ],
     });
   }
@@ -767,7 +785,8 @@ function carGraph(d: DesignState): NodeGraph {
         { id: 'steerBrake', label: 'Steering brake', in: 'steerBrake', wire: true, text: sbCorners.includes(id) ? 'inside a tight turn' : leverWired('steer', id) ? 'off' : 'none' },
         // W9: anti-lock brakes, from an ABS module.
         { id: 'abs', label: 'ABS', in: 'abs', wire: true, text: absOn.includes(id) ? 'on' : absWired(id) ? 'off' : 'none' },
-        { id: 'grip', label: 'Tire grip', in: 'grip' },
+        // (W13: from the Tire model node it's wired to; none: the first one's.)
+        { id: 'grip', label: 'Tire', in: 'grip', wire: true, text: tireWired(d.tires, id) ? tireName(d.tires, tireOf(d.tires, id).id, d.nodeNames) : `none: ${tireName(d.tires, d.tires[0]!.id, d.nodeNames)}’s` },
         { id: 'link', label: 'Link to another corner', in: 'link', out: 'link' },
         { id: 'shared', label: 'Design shared with', text: others.length ? others.join(', ') : 'none (its own)' },
         { id: 'kind', label: 'Type', choice: { value: c.geom.kind ?? 'doubleWishbone', options: SUSPENSION_KINDS.map((k): [string, string] => [k, SUSPENSION_LABELS[k].replace(/\s*\(.*$/, '')]), to: { op: 'kind', corner: id } } },
@@ -832,7 +851,9 @@ function carGraph(d: DesignState): NodeGraph {
       edges.push({ ...edge(m.id, row, cid, row, row, !mcOn(d, m.id)), cut: { op: 'lever', corner: id, mc: m.id, on: false } });
     }
     edges.push(edge(`axle-${axle}`, 'bar', cid, 'bar', 'bar', !axleOn(d, axle)));
-    edges.push(edge(`grip-${axle}`, 'grip', cid, 'grip', 'grip'));
+    // (W13: from its Tire model node, when wired to one.)
+    const tire = d.tires.find((t) => t.corners.includes(id));
+    if (tire) edges.push({ ...edge(tire.id, 'grip', cid, 'grip', 'grip'), cut: { op: 'tire', corner: id, tire: null } });
     edges.push(edge(cid, 'contact', 'road', 'contact', 'contact'));
   }
   // W4: the drive as wired: the motor's wires and each differential's two outputs, faint where no drive gets through

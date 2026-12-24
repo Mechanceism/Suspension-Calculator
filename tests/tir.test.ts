@@ -140,13 +140,14 @@ describe('.tir files', () => {
 
   it('a loaded tire file saves with the project (format 12); older files use the simple model', () => {
     const d = defaultDesign();
-    d.tireFile = { ...model(), p: { ...model().p, LMUY: 0.7 } } as TirModel;
+    // (Round 24, W13: a Tire model node's.)
+    d.tires = [{ ...d.tires[0]!, file: { ...model(), p: { ...model().p, LMUY: 0.7 } } as TirModel }];
     const back = importProject(JSON.parse(JSON.stringify(serializeProject(d, 'T')))).design;
-    expect(back.tireFile).toMatchObject({ kind: 'tir', name: 'synthetic.tir', version: '6.1', fnomin: 1000 });
-    expect(back.tireFile!.p.LMUY).toBe(0.7);
+    expect(back.tires[0]!.file).toMatchObject({ kind: 'tir', name: 'synthetic.tir', version: '6.1', fnomin: 1000 });
+    expect(back.tires[0]!.file!.p.LMUY).toBe(0.7);
     const old = JSON.parse(JSON.stringify(serializeProject(defaultDesign(), 'Old')));
     old.formatVersion = 11;
-    delete old.tireFile;
-    expect(importProject(old).design.tireFile).toBeNull();
+    delete old.tires;
+    expect(importProject(old).design.tires[0]!.file).toBeNull();
   });
 });

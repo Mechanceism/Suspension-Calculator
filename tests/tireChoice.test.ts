@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { parseTir, loadCapacityRatio, scaleTir, sizeChange, tireWheelMass, mfPeaks, parseTireSize } from '../src/core';
 import { defaultDesign, resolvedCorner, type AppState } from '../src/app/store';
 import { withTire, fitProblem, currentTire, candidatesOf } from '../src/app/tireChoice';
+import { tireOf } from '../src/app/tireNodes';
 
 const TIR = `[MDI_HEADER]
 FILE_TYPE = 'tir'
@@ -84,13 +85,15 @@ describe('tires of other sizes', () => {
     expect(resolvedCorner(s1, 'RL').geom.scalars.tireDiameter.value).toBeCloseTo(z.outerDiameter, 1);
     expect(resolvedCorner(s1, 'FL').spring.unsprungMass.value - resolvedCorner(s, 'FL').spring.unsprungMass.value).toBeCloseTo(w.massChange, 2);
     // Generic grip model, both axles: its nominal load follows the size.
-    expect(w.patch.tireGrip!.fz0.value / s.tireGrip.fz0.value).toBeCloseTo(loadCapacityRatio(cur, { outer: z.outerDiameter, width: z.sectionWidth, rim: z.rimDiameter }), 6);
-    // A .tir on the front only: the rear keeps the unscaled one.
+    expect(w.patch.tires![0]!.grip.fz0.value / s.tires[0]!.grip.fz0.value).toBeCloseTo(loadCapacityRatio(cur, { outer: z.outerDiameter, width: z.sectionWidth, rim: z.rimDiameter }), 6);
+    // A .tir on every tire, the front resized: the fronts' node split off with the approximated file, the rears keep the
+    // unscaled one (round 24, W13: Tire model nodes).
     const m = parseTir(TIR, 'road.tir').model!;
-    const s2 = { ...s, tireFile: m, tireFileRear: null } as AppState;
+    const s2 = { ...s, tires: [{ ...s.tires[0]!, file: m }] } as AppState;
     const w2 = withTire(s2, 'front', '18x7.5-10', z);
-    expect(w2.patch.tireFile!.name).toMatch(/approximated/);
-    expect(w2.patch.tireFileRear).toBe(m);
+    expect(tireOf(w2.patch.tires!, 'FL').file!.name).toMatch(/approximated/);
+    expect(tireOf(w2.patch.tires!, 'FR')).toBe(tireOf(w2.patch.tires!, 'FL'));
+    expect(tireOf(w2.patch.tires!, 'RL').file).toBe(m);
     // Fit: another rim needs permission; too wide for the room is left out.
     const set = { axle: 'both' as const, maxGrowDiameter: 25, maxGrowWidth: 25, rimsMayChange: false, reoptimize: false };
     expect(fitProblem(s, set, parseTireSize('225/45R17')!)).toMatch(/rim/);

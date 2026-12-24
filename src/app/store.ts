@@ -33,6 +33,7 @@ import type { TireCompound } from '../core/tire/thermal';
 import { driveSettings, matchesSettings, reconcileDrive, keepMotors, MAIN_MOTOR, type Driveline } from './driveline';
 import { wireSteerTo, tidySteerNodes, isRackId, isAssistId, MAIN_RACK, MAIN_ASSIST, type SteerNodes } from './steerNodes';
 import type { SignalNodeSpec } from './signalNodes';
+import { changeTiresOn, oneTireForAll, wireTire, unwireTire, addTire, removeTire, MAIN_TIRE, type TireSpec } from './tireNodes';
 import {
   mcMode, settleBrakes, wireBrakeLines, wireHandbrake, wireLever, brakeSource, sourceMc, parseSource, mcOn, mcOf, mcsOf, valveOf, valveModeOf,
   putMc, putValve, putAbs, newBrakeId, dropDangling, dualOf, brakeWired, kneeOf, slopeOf, isAbsId, MAIN_MC, MAIN_HANDBRAKE, MAIN_VALVE, MAIN_ABS,
@@ -788,13 +789,21 @@ export interface AppState extends DesignState {
   undoOptimized(): void;
   updateVehicleOptimizer(fn: (o: VehicleOptimizerSetup) => VehicleOptimizerSetup): void;
   setGripField(key: GripKey, text: string): void;
-  setTireGripField(key: MFKey, text: string): void;
-  /** Use a tire model from a `.tir` file (null = the simple coefficients) on both axles, the front or the rear. */
-  setTireFile(m: TirModel | null, axle?: TireAxle): void;
-  /** Rear tires the same as the front again. */
-  setRearTireSame(): void;
-  /** Round 16, R6: a corner's own grip model (a file or 'simple'), or null = the same as its axle. */
-  setCornerTireFile(id: CornerId, m: TirModel | 'simple' | null): void;
+  /** Round 24, W13: a Tire model node's simple coefficient (`tire`: its id). */
+  setTireGripField(tire: string, key: MFKey, text: string): void;
+  /**
+   * Use a tire model from a `.tir` file (null = the simple coefficients) on every tire ('both': one Tire model node for
+   * all four), an axle's or one corner's (W13: the nodes on them change, split from the other corners' when shared).
+   */
+  setTireFile(m: TirModel | null, axle?: TireAxle | CornerId): void;
+  /** W13: one Tire model node's file (null: its simple coefficients) or its grip against temperature. */
+  setTireNode(tire: string, patch: Partial<Pick<TireSpec, 'file' | 'compound' | 'grip'>>): void;
+  /** W13: a corner wired to a Tire model node (null: unwired — it has the first node's tire). */
+  wireTireCorner(corner: CornerId, tire: string | null): void;
+  /** W13: a Tire model node added (a copy of `from`'s tire, wired to no corner); its id. */
+  addTireNode(from?: string): string;
+  /** W13: a Tire model node taken out (not the last one): its corners have the first node's tire. */
+  removeTireNode(tire: string): void;
   /** Change every design used on an axle ('both' = every design). One undo step. */
   updateDesigns(axle: TireAxle, fn: (d: CornerDesign) => CornerDesign): void;
   setSetupStatus(step: SetupStep, status: 'entered' | 'estimated' | null): void;
@@ -815,11 +824,12 @@ export interface AppState extends DesignState {
   setShimmy(patch: Partial<ShimmySettings>): void;
   setTowField(key: TowKey, text: string): void;
   setTow(patch: Partial<Pick<TowSettings, 'on'>>): void;
-  /** Grip scale of a loaded file (λμ): side (LMUY) or braking / drive (LMUX). */
-  setTireScale(key: 'LMUY' | 'LMUX', value: number, axle?: 'front' | 'rear' | CornerId): void;
+  /** Grip scale of a Tire model node's loaded file (λμ): side (LMUY) or braking / drive (LMUX). */
+  setTireScale(key: 'LMUY' | 'LMUX', value: number, tire: string): void;
   /** Set the tire size (mm) of the designs used on an axle (both = every design). */
   applyTireDims(axle: TireAxle, dims: { outerDiameter?: number; width?: number; rimDiameter?: number }): void;
-  resetTireGrip(): void;
+  /** A Tire model node's simple coefficients back to the generic ones. */
+  resetTireGrip(tire: string): void;
   /**
    * Write vehicle-optimized values into each corner design (Undo keeps what they replaced): points, and since round
    * 5 a design's static camber / toe (deg) and tire set pressure (kPa), and an axle's static ride height (mm; root
@@ -1432,6 +1442,8 @@ export const MF_META: Record<MFKey, { label: string; quantity: Quantity; unit: s
 };
 export const defaultTireGrip = (): Record<MFKey, Field> =>
   Object.fromEntries(MF_KEYS.map((k) => [k, field(DEFAULT_MF[k], MF_META[k].quantity)])) as Record<MFKey, Field>;
+/** Round 24, W13: a new car's tires — one Tire model node, the generic simple model, on every corner. */
+export const defaultTires = (): TireSpec[] => [{ id: MAIN_TIRE, corners: [...CORNER_IDS], grip: defaultTireGrip(), file: null, compound: 'none' }];
 
 export const OPT_DEFAULT_RANGE = 25;
 
@@ -1501,17 +1513,11 @@ export interface DesignState {
   vehicleOptimizer: VehicleOptimizerSetup;
   /** Tire grip model. */
   grip: Record<GripKey, Field>;
-  /** Tire grip model (Magic Formula coefficients). */
-  tireGrip: Record<MFKey, Field>;
-  /** A tire model loaded from a `.tir` file: used instead of the simple coefficients while set (front, or both axles). */
-  tireFile: TirModel | null;
-  /** Rear tires: null = the same as the front, 'simple' = the simple coefficients, or their own file. */
-  tireFileRear: TirModel | 'simple' | null;
   /**
-   * Round 16, R6: a corner's own grip model (its own file or the simple coefficients); a corner not listed uses its
-   * axle's (`tireFile` / `tireFileRear`).
+   * Round 24, W13: the tires, as Tire model nodes (tireNodes.ts): each its own grip model (the simple coefficients or
+   * a .tir file), its grip against temperature, and the corners that have it (a corner on none: the first's).
    */
-  tireFileCorners: Partial<Record<CornerId, TirModel | 'simple'>>;
+  tires: TireSpec[];
   /** Aerodynamics (off = negligible). Generic values, or characteristics imported from a file (e.g. CFD). */
   aero: AeroSettings;
   /** Motor / engine through one gear (none = only the tires limit the drive). */
@@ -1540,8 +1546,6 @@ export interface DesignState {
   brakes: BrakeSettings;
   /** Shimmy / death wobble inputs. */
   shimmy: ShimmySettings;
-  /** Round 18, S8: each axle's tires' grip against their tread temperature (a generic curve per kind; 'none': as given). */
-  tireCompound: { front: TireCompound; rear: TireCompound };
   /**
    * Round 23: the parts' strengths — the overall safety factor, the left / right strength links (apart from the
    * dimension links) and each part's own (core/suspension/strength.ts).
@@ -1711,7 +1715,7 @@ export const pickDesign = (s: DesignState): DesignState => ({
   droop: s.droop, bump: s.bump, driver: s.driver,
   corners: s.corners, links: s.links, settings: s.settings, activeCorner: s.activeCorner,
   vehicle: s.vehicle, autoPreload: s.autoPreload, cornerLoadMode: s.cornerLoadMode, shared: s.shared, ...(s.cornerLinks?.length ? { cornerLinks: s.cornerLinks } : {}), locks: s.locks, wizardLocks: s.wizardLocks, useCase: s.useCase,
-  optimizer: s.optimizer, vehicleOptimizer: s.vehicleOptimizer, grip: s.grip, tireGrip: s.tireGrip, tireFile: s.tireFile, tireFileRear: s.tireFileRear, tireFileCorners: s.tireFileCorners, setupStatus: s.setupStatus, aero: s.aero, powertrain: s.powertrain, rideHeight: s.rideHeight, frameLinks: s.frameLinks, keyDims: s.keyDims, brakes: s.brakes, shimmy: s.shimmy, tireCompound: s.tireCompound, strength: s.strength, tow: s.tow, dimensions: s.dimensions, tests: s.tests,
+  optimizer: s.optimizer, vehicleOptimizer: s.vehicleOptimizer, grip: s.grip, tires: s.tires, setupStatus: s.setupStatus, aero: s.aero, powertrain: s.powertrain, rideHeight: s.rideHeight, frameLinks: s.frameLinks, keyDims: s.keyDims, brakes: s.brakes, shimmy: s.shimmy, strength: s.strength, tow: s.tow, dimensions: s.dimensions, tests: s.tests,
   // (Always a key, even when absent, so the history watches it from the start.)
   nodeLayout: s.nodeLayout,
   nodeModes: s.nodeModes,
@@ -1804,10 +1808,7 @@ export function defaultDesign(presetId = 'C'): DesignState {
     optimizer: {},
     vehicleOptimizer: defaultVehicleOptimizerSetup(),
     grip: defaultGrip(),
-    tireGrip: defaultTireGrip(),
-    tireFile: null,
-    tireFileRear: null,
-    tireFileCorners: {},
+    tires: defaultTires(),
     setupStatus: {},
     aero: defaultAero(),
     powertrain: defaultPowertrain(),
@@ -1816,7 +1817,6 @@ export function defaultDesign(presetId = 'C'): DesignState {
     keyDims: [],
     brakes: defaultBrakes(),
     shimmy: defaultShimmy(),
-    tireCompound: { front: 'none', rear: 'none' },
     strength: { ...DEFAULT_STRENGTH, links: { ...DEFAULT_STRENGTH.links }, parts: {} },
     tow: defaultTow(),
     dimensions: [],
@@ -2128,24 +2128,29 @@ export const useApp = create<AppState>((set, get) => ({
     const g = get().grip;
     set({ grip: { ...g, [key]: parseField(text, GRIP_META[key].quantity, g[key]) } });
   },
-  setTireGripField: (key, text) => {
-    const g = get().tireGrip;
-    set({ tireGrip: { ...g, [key]: parseField(text, MF_META[key].quantity, g[key]) } });
+  // Round 24, W13: the tires as Tire model nodes (tireNodes.ts).
+  setTireGripField: (tire, key, text) => {
+    set({ tires: get().tires.map((t) => (t.id === tire ? { ...t, grip: { ...t.grip, [key]: parseField(text, MF_META[key].quantity, t.grip[key]) } } : t)) });
   },
-  resetTireGrip: () => set({ tireGrip: defaultTireGrip() }),
+  resetTireGrip: (tire) => set({ tires: get().tires.map((t) => (t.id === tire ? { ...t, grip: defaultTireGrip() } : t)) }),
   setTireFile: (m, axle = 'both') => {
-    if (axle === 'both') set({ tireFile: m, tireFileRear: null });
-    else if (axle === 'front') {
-      // The rear keeps what it had: if it followed the front, it keeps the old front tire.
-      const s = get();
-      set({ tireFile: m, tireFileRear: s.tireFileRear ?? s.tireFile ?? 'simple' });
-    } else set({ tireFileRear: m ?? 'simple' });
+    const tires = get().tires;
+    const put = (t: TireSpec): TireSpec => ({ ...t, file: m });
+    if (axle === 'both') return set({ tires: oneTireForAll(tires, put) });
+    const corners = axle === 'front' || axle === 'rear' ? CORNER_IDS.filter((id) => isFront(id) === (axle === 'front')) : [axle];
+    set({ tires: changeTiresOn(tires, corners, put) });
   },
-  setRearTireSame: () => set({ tireFileRear: null }),
-  setCornerTireFile: (id, m) => {
-    const next = { ...get().tireFileCorners };
-    if (m === null) delete next[id]; else next[id] = m;
-    set({ tireFileCorners: next });
+  setTireNode: (tire, patch) => set({ tires: get().tires.map((t) => (t.id === tire ? { ...t, ...patch } : t)) }),
+  wireTireCorner: (corner, tire) => set({ tires: tire === null ? unwireTire(get().tires, corner) : wireTire(get().tires, tire, corner) }),
+  addTireNode: (from) => {
+    const r = addTire(get().tires, from);
+    set({ tires: r.tires });
+    return r.id;
+  },
+  removeTireNode: (tire) => {
+    const s = get();
+    if (s.tires.length < 2) return s.notify('A car has a tire: the last Tire model node stays.', 'warn');
+    set({ tires: removeTire(s.tires, tire) });
   },
   updateDesigns: (axle, fn) => {
     const s = get();
@@ -2226,13 +2231,9 @@ export const useApp = create<AppState>((set, get) => ({
     }
     set({ setupStatus: cur });
   },
-  setTireScale: (key, value, axle = 'front') => {
+  setTireScale: (key, value, tire) => {
     if (!(value > 0)) return;
-    const s = get();
-    const own = (CORNER_IDS as readonly string[]).includes(axle) ? s.tireFileCorners[axle as CornerId] : undefined;
-    if (own && own !== 'simple') { set({ tireFileCorners: { ...s.tireFileCorners, [axle]: { ...own, p: { ...own.p, [key]: value } } } }); return; }
-    if (axle === 'rear' && s.tireFileRear && s.tireFileRear !== 'simple') { set({ tireFileRear: { ...s.tireFileRear, p: { ...s.tireFileRear.p, [key]: value } } }); return; }
-    if (s.tireFile) set({ tireFile: { ...s.tireFile, p: { ...s.tireFile.p, [key]: value } } });
+    set({ tires: get().tires.map((t) => (t.id === tire && t.file ? { ...t, file: { ...t.file, p: { ...t.file.p, [key]: value } } } : t)) });
   },
   applyTireDims: (axle, dims) => {
     const s = get();

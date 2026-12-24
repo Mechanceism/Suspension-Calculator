@@ -108,14 +108,15 @@ describe('Magic Formula in the whole car', () => {
 describe('Magic Formula in project files', () => {
   it('saves and loads the coefficients; a format-8 friction coefficient μ ≠ 1 scales the peak μ\'s', () => {
     const d = defaultDesign();
-    d.tireGrip = { ...d.tireGrip, pVy3: { text: '0.7', value: 0.7 } };
+    // (Round 24, W13: a Tire model node's.)
+    d.tires = [{ ...d.tires[0]!, grip: { ...d.tires[0]!.grip, pVy3: { text: '0.7', value: 0.7 } } }];
     const back = importProject(JSON.parse(JSON.stringify(serializeProject(d, 'T')))).design;
-    expect(back.tireGrip).toEqual(d.tireGrip);
+    expect(back.tires[0]!.grip).toEqual(d.tires[0]!.grip);
     const old = JSON.parse(JSON.stringify(serializeProject(defaultDesign(), 'Old')));
     old.formatVersion = 8;
-    delete old.tireGrip;
+    delete old.tires;
     old.grip.muRef = { text: '1.5', value: 1.5 };
-    const r = importProject(old).design.tireGrip;
+    const r = importProject(old).design.tires[0]!.grip;
     expect(r.pDy1.value).toBeCloseTo(1.5 * DEFAULT_MF.pDy1, 6);
     expect(r.pDx1.value).toBeCloseTo(1.5 * DEFAULT_MF.pDx1, 6);
     expect(r.pCy1.value).toBe(DEFAULT_MF.pCy1);

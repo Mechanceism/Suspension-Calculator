@@ -59,7 +59,7 @@ import {
   defaultDesign, mergedCorners, layoutOf, rootOf, POINT_KEYS, POINT_NAMES, SCALAR_KEYS, SCALAR_META, SPRING_KEYS, SPRING_META,
   DAMPER_KEYS, DAMPER_META, STEER_KEYS, STEER_META, MECH_STEER_KEYS, STEER_SYSTEM_KEYS, TIRE_KEYS, TIRE_META, VEHICLE_KEYS, VEHICLE_META,
   DEFAULT_LINKS, DEFAULT_SETTINGS, oneDiffPerAxle, SHARED_META, defaultShared, defaultOptimizerSetup, defaultVehicleOptimizerSetup, defaultGrip, GRIP_KEYS, GRIP_META,
-  defaultTireGrip, MF_KEYS, MF_META, RIDE_KEYS, DAMPER_TWO_STAGE_KEYS, SETUP_STEPS, AERO_KEYS, AERO_META, defaultAero, AERO_PART_KEYS, type AeroPart, PT_KEYS, PT_META, defaultPowertrain, type PowertrainSettings, BRAKE_KEYS, BRAKE_META, FADE_KEYS, FADE_META, BRAKE_MORE_KEYS, BRAKE_MORE_META, SHIMMY_KEYS, SHIMMY_META, defaultShimmy, defaultBrakes, TOW_KEYS, TOW_META, defaultTow,
+  defaultTireGrip, defaultTires, MF_KEYS, MF_META, RIDE_KEYS, DAMPER_TWO_STAGE_KEYS, SETUP_STEPS, AERO_KEYS, AERO_META, defaultAero, AERO_PART_KEYS, type AeroPart, PT_KEYS, PT_META, defaultPowertrain, type PowertrainSettings, BRAKE_KEYS, BRAKE_META, FADE_KEYS, FADE_META, BRAKE_MORE_KEYS, BRAKE_MORE_META, SHIMMY_KEYS, SHIMMY_META, defaultShimmy, defaultBrakes, TOW_KEYS, TOW_META, defaultTow,
   type VehicleOptimizerSetup, type HeldDimension, newDimId, loopInUse, type LoopSettings, DEFAULT_SEARCH_BATCH, DEFAULT_RATE_BATCH,
   type OptimizerSetup, type GoalSetting,
   type DesignState, type CornerDesign, type Field, type CornerLinks, type CornerSettings, type SharedDesign, type Axle, centerLinkDefaults, type DamperCurveText,
@@ -76,12 +76,15 @@ import { checkDriveline, matchesSettings, type Driveline, type MotorSpec } from 
 import { mcsOf, valvesOf, isMcId, isValveId, isAbsId, dualOf, MC_TYPES, MAIN_MC, MAIN_HANDBRAKE, type BrakeLines, type McSpec, type ValveSpec, type AbsSpec } from './brakeLines';
 import { tidySteerNodes, MAIN_RACK, type SteerNodes, type SteerRackSpec, type AssistSpec } from './steerNodes';
 import { readSignals, isSignalId, type SignalNodeSpec } from './signalNodes';
+import { isTireId, tidyTires, type TireSpec } from './tireNodes';
 
 export const FILE_FORMAT = 'suspension-calculator-project';
-export const FORMAT_VERSION = 88;
+export const FORMAT_VERSION = 89;
 export const APP_VERSION: string = pkg.version;
 
 type FieldJson = { text: string; value: number };
+/** A .tir model in a file: its coefficients by name. */
+type TirJson = { name: string; fittyp: number; version: '6.1' | '5.2'; fnomin: number; nompres: number; p: Record<string, number> };
 type Json = Record<string, unknown>;
 
 /** Parameter name for a corner: FL_UCA_Fwd → RR_UCA_Fwd. */
@@ -154,10 +157,16 @@ export interface ProjectFile {
   };
   /** Contact-patch pressure model (contact-area goal). */
   grip: Record<string, FieldJson>;
-  /** Tire grip model: Magic Formula coefficients (format 9). */
+  /**
+   * Format 89 (round 24, W13): the tires as Tire model nodes — each its corners, its simple coefficients, its .tir
+   * model (null: the simple one) and its grip against temperature. (Before: `tireGrip`, `tireFile`, `tireFileRear`,
+   * `tireFileCorners` and `tireCompound`, made into nodes on reading.)
+   */
+  tires?: { id: string; corners: string[]; grip?: Record<string, FieldJson>; file: TirJson | null; compound?: TireCompound }[];
+  /** Tire grip model: Magic Formula coefficients (format 9; before format 89). */
   tireGrip?: Record<string, FieldJson>;
-  /** Tire model loaded from a .tir file (format 12): its coefficients, by name. */
-  tireFile?: { name: string; fittyp: number; version: '6.1' | '5.2'; fnomin: number; nompres: number; p: Record<string, number> } | null;
+  /** Tire model loaded from a .tir file (format 12; before format 89): its coefficients, by name. */
+  tireFile?: TirJson | null;
   /** Aerodynamics (format 16). */
   aero?: { on: boolean; fields: Record<string, FieldJson>; file: AeroModel | null };
   /** Static ride height (format 48): set or not, front / rear (mm). */
@@ -179,7 +188,7 @@ export interface ProjectFile {
   tow?: { on: boolean; fields: Record<string, FieldJson> };
   /** Format 41: shimmy inputs. */
   shimmy?: { check: boolean; handsOn: boolean; fields: Record<string, FieldJson> };
-  /** Format 72: each axle's tires' grip against temperature (absent: 'none', the grip as given). */
+  /** Format 72 (before format 89): each axle's tires' grip against temperature (absent: 'none', the grip as given). */
   tireCompound?: { front: TireCompound; rear: TireCompound };
   /** Format 78: the parts' strengths (absent: the estimates, at a factor of 1.5, left and right linked). */
   strength?: Record<string, unknown>;
@@ -215,10 +224,10 @@ export interface ProjectFile {
   setupStatus?: Record<string, 'entered' | 'estimated'>;
   /** What the car is for (format 47). */
   useCase?: string;
-  /** Rear tires (format 13): null = same as the front, 'simple', or their own .tir model. */
-  tireFileRear?: { name: string; fittyp: number; version: '6.1' | '5.2'; fnomin: number; nompres: number; p: Record<string, number> } | 'simple' | null;
-  /** A corner's own grip model (format 68): its own .tir model or 'simple'; a corner not listed uses its axle's. */
-  tireFileCorners?: Record<string, { name: string; fittyp: number; version: '6.1' | '5.2'; fnomin: number; nompres: number; p: Record<string, number> } | 'simple'>;
+  /** Rear tires (format 13; before format 89): null = same as the front, 'simple', or their own .tir model. */
+  tireFileRear?: TirJson | 'simple' | null;
+  /** A corner's own grip model (format 68; before format 89): its own .tir model or 'simple'; a corner not listed uses its axle's. */
+  tireFileCorners?: Record<string, TirJson | 'simple'>;
   /** Tests (chains of segments). */
   tests?: unknown[];
   /** Held dimensions (points named per corner, e.g. FL_UCA_Fwd). */
@@ -327,10 +336,8 @@ export function serializeProject(d: DesignState, name: string, include: { tests:
       ...(d.vehicleOptimizer.heldLearning ? { heldLearning: JSON.parse(JSON.stringify(d.vehicleOptimizer.heldLearning)) as unknown } : {}),
     },
     grip: mapFields(GRIP_KEYS, d.grip),
-    tireGrip: mapFields(MF_KEYS, d.tireGrip),
-    tireFile: d.tireFile ? tirJson(d.tireFile) : null,
-    tireFileRear: d.tireFileRear === 'simple' ? 'simple' : d.tireFileRear ? tirJson(d.tireFileRear) : null,
-    ...(Object.keys(d.tireFileCorners).length ? { tireFileCorners: Object.fromEntries(Object.entries(d.tireFileCorners).map(([id, m]) => [id, m === 'simple' ? 'simple' : tirJson(m!)])) } : {}),
+    // (Format 89, W13: the Tire model nodes.)
+    tires: d.tires.map((t) => ({ id: t.id, corners: [...t.corners], grip: mapFields(MF_KEYS, t.grip), file: t.file ? tirJson(t.file) : null, ...(t.compound !== 'none' ? { compound: t.compound } : {}) })),
     setupStatus: { ...d.setupStatus },
     ...(d.useCase ? { useCase: d.useCase } : {}),
     aero: { on: d.aero.on, fields: mapFields(AERO_KEYS, d.aero), file: d.aero.file ? JSON.parse(JSON.stringify(d.aero.file)) as AeroModel : null },
@@ -342,7 +349,6 @@ export function serializeProject(d: DesignState, name: string, include: { tests:
       more: { drumF: d.brakes.drumF, drumR: d.brakes.drumR, detail: d.brakes.detail, allowDiscF: d.brakes.allowDiscF, allowDiscR: d.brakes.allowDiscR, fields: mapFields(BRAKE_MORE_KEYS, d.brakes) } },
     tow: { on: d.tow.on, fields: mapFields(TOW_KEYS, d.tow) },
     shimmy: { check: d.shimmy.check, handsOn: d.shimmy.handsOn, fields: mapFields(SHIMMY_KEYS, d.shimmy) },
-    ...(d.tireCompound.front !== 'none' || d.tireCompound.rear !== 'none' ? { tireCompound: { ...d.tireCompound } } : {}),
     ...((() => { const j = strengthToJson(d.strength); return j ? { strength: j } : {}; })()),
     ...(d.nodeLayout && Object.keys(d.nodeLayout).length ? { nodeLayout: Object.fromEntries(Object.entries(d.nodeLayout).map(([k, [x, y]]) => [k, [Math.round(x), Math.round(y)]])) } : {}),
     ...(d.nodeModes && Object.keys(d.nodeModes).length ? { nodeModes: d.nodeModes } : {}),
@@ -665,6 +671,8 @@ const MIGRATIONS: Record<number, (f: Json) => Json> = {
   86: (f) => ({ ...f, formatVersion: 87 }),
   // 87 → 88: the signal and logic nodes, and a steering brake's Pull (round 24, W11). Older files: none.
   87: (f) => ({ ...f, formatVersion: 88 }),
+  // 88 → 89: the tires as Tire model nodes (round 24, W13): an older file's tire fields are made into nodes on reading.
+  88: (f) => ({ ...f, formatVersion: 89 }),
   39:(f) => ({ ...f, formatVersion: 40, ...(isObj(f.vehicle) && isObj(f.vehicle.fields) ? { vehicle: { ...f.vehicle, fields: { ...f.vehicle.fields, rollingResistance: { text: '0', value: 0 } } } } : {}) }),
   // 34 → 35: aero side force, roll sensitivity and balance shift off.
   34: (f) => ({ ...f, formatVersion: 35, ...(isObj(f.aero) && isObj(f.aero.fields) ? { aero: { ...f.aero, fields: { ...f.aero.fields, CsA: { text: '0', value: 0 }, sideCp: { text: '900', value: 900 }, rollSensF: { text: '0', value: 0 }, rollSensR: { text: '0', value: 0 }, yawBalance: { text: '0', value: 0 } } } } : {}) }),
@@ -823,6 +831,42 @@ function readTireFile(raw: unknown, warnings: string[]): TirModel | null {
     kind: 'tir', name: typeof raw.name === 'string' ? raw.name : 'tire.tir', fittyp: typeof raw.fittyp === 'number' ? raw.fittyp : 61,
     version: raw.version === '5.2' ? '5.2' : '6.1', fnomin: raw.fnomin, nompres: typeof raw.nompres === 'number' ? raw.nompres : 0, p,
   };
+}
+
+const compoundOf = (x: unknown): TireCompound => ((TIRE_COMPOUNDS as readonly unknown[]).includes(x) ? x as TireCompound : 'none');
+// Missing coefficients take the generic defaults quietly (a migrated file carries only the ones it changed).
+const readTireGrip = (raw: unknown) => (isObj(raw) ? readRecord(raw, MF_KEYS, (k) => MF_META[k].quantity, defaultTireGrip(), 'tire grip', []) : defaultTireGrip());
+
+/**
+ * Round 24, W13 (format 89): the Tire model nodes. A file before it has its tires made into nodes: each corner's model
+ * (its own, else its axle's — the rear's own, else the front's) with its axle's grip against temperature, the corners
+ * with the same model and compound on one node, each with the file's simple coefficients.
+ */
+function readTires(f: Json, warnings: string[]): TireSpec[] {
+  if (Array.isArray(f.tires)) {
+    const out: TireSpec[] = [];
+    for (const x of f.tires) {
+      if (!isObj(x) || typeof x.id !== 'string' || !isTireId(x.id) || out.some((t) => t.id === x.id)) { warnings.push('tires: a tire model that isn’t one, ignored'); continue; }
+      const corners = (Array.isArray(x.corners) ? x.corners : []).filter((c): c is CornerId => (CORNER_IDS as readonly unknown[]).includes(c));
+      out.push({ id: x.id, corners, grip: readTireGrip(x.grip), file: readTireFile(x.file, warnings), compound: compoundOf(x.compound) });
+    }
+    return out.length ? tidyTires(out) : defaultTires();
+  }
+  const grip = readTireGrip(f.tireGrip);
+  const front = readTireFile(f.tireFile, warnings);
+  const rear = f.tireFileRear === 'simple' ? null : f.tireFileRear === undefined || f.tireFileRear === null ? front : readTireFile(f.tireFileRear, warnings);
+  const own = isObj(f.tireFileCorners) ? f.tireFileCorners : {};
+  const tc = isObj(f.tireCompound) ? f.tireCompound : {};
+  const groups: { key: string; file: TirModel | null; compound: TireCompound; corners: CornerId[] }[] = [];
+  for (const id of CORNER_IDS) {
+    const o = own[id];
+    const file = o === 'simple' ? null : o !== undefined && o !== null ? readTireFile(o, warnings) : isFront(id) ? front : rear;
+    const compound = compoundOf(isFront(id) ? tc.front : tc.rear);
+    const key = `${file ? JSON.stringify(file) : 'simple'}|${compound}`;
+    const g = groups.find((x) => x.key === key);
+    if (g) g.corners.push(id); else groups.push({ key, file, compound, corners: [id] });
+  }
+  return groups.map((g, i) => ({ id: `tire-${i + 1}`, corners: g.corners, grip: { ...grip }, file: g.file, compound: g.compound }));
 }
 
 /** Read held dimensions; unknown points or measures are dropped with a warning. */
@@ -1503,20 +1547,8 @@ export function importProject(data: unknown): ImportResult {
       return { ...vo, goals: legacyGoalRows(raw, f.optimizer, links, rf) };
     })(),
     grip: isObj(f.grip) ? readRecord(f.grip, GRIP_KEYS, (k) => GRIP_META[k].quantity, defaultGrip(), 'grip', warnings) : defaultGrip(),
-    // Missing coefficients take the generic defaults quietly (a migrated file carries only the ones it changed).
-    tireGrip: isObj(f.tireGrip) ? readRecord(f.tireGrip, MF_KEYS, (k) => MF_META[k].quantity, defaultTireGrip(), 'tire grip', []) : defaultTireGrip(),
-    tireFile: readTireFile(f.tireFile, warnings),
-    tireFileRear: f.tireFileRear === 'simple' ? 'simple' : readTireFile(f.tireFileRear, warnings),
-    tireFileCorners: (() => {
-      const raw = isObj(f.tireFileCorners) ? f.tireFileCorners : {};
-      const out: DesignState['tireFileCorners'] = {};
-      for (const id of CORNER_IDS) {
-        const m = raw[id];
-        if (m === 'simple') out[id] = 'simple';
-        else if (m !== undefined && m !== null) { const t = readTireFile(m, warnings); if (t) out[id] = t; }
-      }
-      return out;
-    })(),
+    // (Format 89, W13: the Tire model nodes; an older file's tires made into nodes.)
+    tires: readTires(f, warnings),
     aero: (() => {
       const a = isObj(f.aero) ? f.aero : {};
       const fields = readRecord(a.fields, AERO_KEYS, (k) => AERO_META[k].quantity, defaultAero(), 'aero', isObj(f.aero) ? warnings : []);
@@ -1566,12 +1598,6 @@ export function importProject(data: unknown): ImportResult {
         ...fields, ...fade, ...more, on: b.on === true, tc: b.tc === true, fade: fd.on === true, dualMc: b.dualMc === true,
         drumF: mo.drumF === true, drumR: mo.drumR === true, detail: mo.detail === true, allowDiscF: mo.allowDiscF === true, allowDiscR: mo.allowDiscR === true,
       };
-    })(),
-    // Shimmy came with format 41: older files get the defaults, quietly.
-    tireCompound: (() => {
-      const m = isObj(f.tireCompound) ? f.tireCompound : {};
-      const one = (x: unknown): TireCompound => ((TIRE_COMPOUNDS as readonly unknown[]).includes(x) ? x as TireCompound : 'none');
-      return { front: one(m.front), rear: one(m.rear) };
     })(),
     // Part strengths came with format 78: older files get the estimates, quietly.
     strength: readStrength(f.strength),

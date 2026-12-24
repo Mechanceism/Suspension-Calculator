@@ -292,6 +292,8 @@ export interface VehicleProblem {
   tireGrip?: TireGrip;
   /** Round 18, S8: each axle's tires' grip against their tread temperature (a generic curve per kind; absent or 'none': the grip as given). */
   tireCompound?: { front: TireCompound; rear: TireCompound };
+  /** Round 24, W13: a corner's own, where its tire (its Tire model node) isn't its axle's (default: its axle's). */
+  tireCompoundCorners?: Partial<Record<CornerId, TireCompound>>;
   /**
    * Round 23, step 3: the parts' own strengths and safety factors (suspension/strength.ts; absent: every part on the
    * estimate at 1.5×). The tests record each part's worst load against it (tests/partUse.ts).

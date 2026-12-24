@@ -324,7 +324,8 @@ export function carProfileDesign(id: string): DesignState {
   // generic coefficients are relative to them; left at a light car's 1 kN, a heavy car's tires read as
   // having almost no grip).
   const meanLoad = (loads.FL + loads.FR + loads.RL + loads.RR) / 4;
-  const tireGrip = { ...d.tireGrip, fz0: field(round(meanLoad, 10), 'force'), p0: field((p.front.tire.pressure + p.rear.tire.pressure) / 2, 'pressure') };
+  // (Round 24, W13: on every Tire model node.)
+  const tires = d.tires.map((t) => ({ ...t, grip: { ...t.grip, fz0: field(round(meanLoad, 10), 'force'), p0: field((p.front.tire.pressure + p.rear.tire.pressure) / 2, 'pressure') } }));
   const bar = (rate: number) => (rate > 0 ? { antiRollBar: 'wheelRate' as const, arbRate: field(rate, 'rate') } : { antiRollBar: 'none' as const });
   return {
     ...d,
@@ -338,7 +339,7 @@ export function carProfileDesign(id: string): DesignState {
     },
     droop: p.droop, bump: p.bump,
     corners: { FL: front, FR: front, RL: rear, RR: rear },
-    links, settings, vehicle, tireGrip,
+    links, settings, vehicle, tires,
     // The car's size is the profile's: track and wheelbase locked (the wheel centers' X and Z), shown as "car
     // profile" in the Locks tab and unlocked like any lock (round 4). Ride height stays free.
     ...((): Pick<DesignState, 'locks' | 'wizardLocks'> => {

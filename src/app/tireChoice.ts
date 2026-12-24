@@ -18,6 +18,7 @@ import { testScore } from '../core/tests/score';
 import { CORNER_IDS, type CornerId } from '../core/vehicle/vehicle';
 import type { TestRun } from '../core/tests/run';
 import { carWidthOf } from '../core/tests/rideWorld';
+import { changeTiresOn, tireOf } from './tireNodes';
 import type { DoubleWishboneGeometry } from '../core/suspension/doubleWishbone';
 
 export type TireAxleChoice = 'front' | 'rear' | 'both';
@@ -74,7 +75,6 @@ const fld = (v: number): Field => ({ text: String(Number(v.toFixed(2))), value: 
 const dimsOf = (d: CornerDesign): TireDims => ({ outer: d.geom.scalars.tireDiameter.value, width: d.geom.scalars.tireWidth.value, rim: d.geom.scalars.rimDiameter.value });
 const sizeDims = (z: TireSize): TireDims => ({ outer: z.outerDiameter, width: z.sectionWidth, rim: z.rimDiameter });
 const axleIds = (axle: TireAxleChoice): CornerId[] => CORNER_IDS.filter((id) => axle === 'both' || (axle === 'front') === (id === 'FL' || id === 'FR'));
-
 /** The current tire of an axle (its front corner's design). */
 export function currentTire(s: AppState, axle: 'front' | 'rear'): { text: string; dims: TireDims } {
   const d = mergedCorners(s)[rootOf(axle === 'front' ? 'FL' : 'RL', s.links)];
@@ -119,35 +119,33 @@ export function withTire(s: AppState, axle: TireAxleChoice, text: string, z: Tir
     if (root === activeRoot) working = d1; else corners[root] = d1;
   }
   const patch: Partial<AppState> = { corners, ...working };
-  // Grip model.
+  // Grip model (round 24, W13: each Tire model node on the resized corners). A node with a .tir file has it
+  // approximated at the new size from its axle's size (a node also on corners not resized is split: they keep theirs).
   const front = currentTire(s, 'front').dims, rear = currentTire(s, 'rear').dims;
   let model = 'generic grip model (relative to its nominal load)';
-  const rearOwn = s.tireFileRear && s.tireFileRear !== 'simple' ? s.tireFileRear : null;
-  if (axle !== 'rear' && s.tireFile) {
-    const sc = scaleTir(s.tireFile, front, to, text);
-    patch.tireFile = sc.model;
-    // The rear keeps what it had (the front's own model unscaled, if it shared it).
-    if (axle === 'front' && s.tireFileRear === null) patch.tireFileRear = s.tireFile;
-    model = `${s.tireFile.name} approximated (${pct(sc.change)} size change)`;
+  let tires = s.tires;
+  const passes: { ids: CornerId[]; from: TireDims }[] = axle === 'both' && sizeChange(front, rear) === 0
+    ? [{ ids: [...CORNER_IDS], from: front }]
+    : (axle === 'both' ? (['front', 'rear'] as const) : [axle]).map((a) => ({ ids: axleIds(a), from: a === 'front' ? front : rear }));
+  for (const { ids, from } of passes) {
+    const filed = ids.filter((id) => tireOf(tires, id).file);
+    if (!filed.length) continue;
+    tires = changeTiresOn(tires, filed, (t) => {
+      const sc = scaleTir(t.file!, from, to, text);
+      model = `${t.file!.name} approximated (${pct(sc.change)} size change)`;
+      return { ...t, file: sc.model };
+    });
   }
-  if (axle !== 'front') {
-    if (rearOwn) { const sc = scaleTir(rearOwn, rear, to, text); patch.tireFileRear = sc.model; model = `${rearOwn.name} approximated (${pct(sc.change)})`; }
-    else if (axle === 'rear' && s.tireFile && s.tireFileRear === null) { const sc = scaleTir(s.tireFile, rear, to, text); patch.tireFileRear = sc.model; model = `${s.tireFile.name} approximated (${pct(sc.change)})`; }
-  }
-  // Round 16, R6: a corner's own file on a resized axle is approximated the same way.
-  const own = s.tireFileCorners ?? {};
-  const ownIds = (Object.keys(own) as CornerId[]).filter((id) => { const m = own[id]; const fr = id === 'FL' || id === 'FR'; return m && m !== 'simple' && (axle === 'both' || (axle === 'front') === fr); });
-  if (ownIds.length) {
-    const next = { ...own };
-    for (const id of ownIds) next[id] = scaleTir(own[id] as Exclude<typeof own[CornerId], 'simple' | undefined>, id === 'FL' || id === 'FR' ? front : rear, to, text).model;
-    patch.tireFileCorners = next;
-  }
-  if (!s.tireFile && axle === 'both') {
-    // Generic: its nominal load with the load the size carries.
+  if (axle === 'both') {
+    // Generic (a node on the simple model): its nominal load with the load the size carries.
     const k = loadCapacityRatio(front, to);
-    patch.tireGrip = { ...s.tireGrip, fz0: fld(s.tireGrip.fz0.value * k) };
-    model = 'generic grip model, nominal load rescaled with the size';
+    const simple = tires.filter((t) => !t.file);
+    if (simple.length) {
+      tires = tires.map((t) => (t.file ? t : { ...t, grip: { ...t.grip, fz0: fld(t.grip.fz0.value * k) } }));
+      if (CORNER_IDS.some((id) => !tireOf(tires, id).file)) model = 'generic grip model, nominal load rescaled with the size';
+    }
   }
+  if (tires !== s.tires) patch.tires = tires;
   return { patch, model, change, massChange };
 }
 

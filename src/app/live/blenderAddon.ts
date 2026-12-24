@@ -174,6 +174,7 @@ def _update_rig():
         remove_tree(mc)
     if DATA['detail'] != 'points':
         build_models(rig, sub(coll, 'Models'))
+    place(coll)
     return True
 
 

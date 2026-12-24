@@ -14,9 +14,10 @@ import {
   blenderData, blenderFrame, rigSolver, quatOf, DEFAULT_BLENDER,
   type BlenderData, type BlenderDetail, type BlenderOptions, type FrameInput,
 } from '../blenderExport';
+import type { Post } from '../placement';
 
 type V3 = [number, number, number];
-export interface LiveBlenderOptions { detail: BlenderDetail; forward: BlenderOptions['forward'] }
+export interface LiveBlenderOptions { detail: BlenderDetail; forward: BlenderOptions['forward']; /** Round 27: the placement's turn, mirror and move. */ post?: Post }
 export const DEFAULT_LIVE_BLENDER: LiveBlenderOptions = { detail: 'points', forward: '-Y' };
 
 /** The rig as the add-on builds it: the export's data, no keys; `liveBodies` the parts its bones ride on. */

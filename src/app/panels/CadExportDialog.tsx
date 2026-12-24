@@ -8,13 +8,15 @@ import { create } from 'zustand';
 import { useApp } from '../store';
 import { fusionZip, fusionData, DEFAULT_FUSION, FUSION_SCRIPT, type FusionOptions } from '../fusionExport';
 import { blenderZip, sweepFrames, DEFAULT_BLENDER, BLENDER_SCRIPT, BLENDER_COLLECTION, type BlenderOptions, type BlenderDetail } from '../blenderExport';
-import { cadModel } from '../cadExport';
+import { cadModel, placedModel, placementOf } from '../cadExport';
+import { blenderForward, postOf } from '../placement';
+import { useLive } from '../live/liveLink';
+import { PlacementPanel } from './PlacementPanel';
 import { blenderRunOf } from '../blenderRun';
 import { mergedCorners, rootOf } from '../store';
 import { currentResult } from './TestsPanels';
 import type { PlaybackFrame } from '../../core/tests/run';
 import { downloadBlob } from '../fileActions';
-import { MeasureFromPanel } from './MeasureFrom';
 
 export type CadTarget = 'fusion' | 'blender';
 export const useCadExport = create<{ open: CadTarget | null }>(() => ({ open: null }));
@@ -22,7 +24,7 @@ export const openCadExport = (t: CadTarget) => useCadExport.setState({ open: t }
 
 export function CadExportDialog() {
   const open = useCadExport((s) => s.open);
-  useApp((s) => s.measureFrame); useApp((s) => s.geom); useApp((s) => s.corners);
+  useApp((s) => s.measureFrame); useApp((s) => s.placement); useApp((s) => s.geom); useApp((s) => s.corners);
   if (!open) return null;
   const close = () => useCadExport.setState({ open: null });
   return (
@@ -40,10 +42,11 @@ const fileBase = (fileName: string | null) => (fileName || 'Untitled').replace(/
 function FusionPage() {
   const fileName = useApp((s) => s.fileName);
   const [fusion, setFusion] = useState<FusionOptions>(DEFAULT_FUSION);
+  const seenUp = useLive((x) => x.seenUp);
   const name = fileBase(fileName);
   const s = useApp.getState();
-  const model = cadModel(s);
-  const data = fusionData(s, fusion, name, model);
+  const model = placedModel(s, 'fusion', seenUp);
+  const data = fusionData(s, fusion, name, model, seenUp);
   const tick = (k: keyof FusionOptions, label: string, hint: string) => (
     <label className="check-row" title={hint}><input type="checkbox" checked={fusion[k]} onChange={(e) => setFusion({ ...fusion, [k]: e.target.checked })} /> {label}</label>
   );
@@ -51,8 +54,8 @@ function FusionPage() {
     <>
       <h3>Fusion 360 script</h3>
       <p className="hint">A script for Fusion that sets the design&apos;s <b>user parameters</b> (every point&apos;s X, Y and Z, named like <code>FL_UCA_Out_X</code>) and builds a <b>3D sketch</b> of the points and links. Run it again after a new export: the parameters update in place, so whatever in your model refers to them follows, and the sketch is rebuilt.</p>
-      <h4>The CAD frame</h4>
-      <MeasureFromPanel corner="FL" cadOnly />
+      <h4>Placement in Fusion</h4>
+      <PlacementPanel target="fusion" />
       <h4>Include</h4>
       {tick('sketch', 'The hardpoint sketch (points and links)', 'Rebuilt from the parameters each run: "Suspension hardpoints" in the root component')}
       {tick('sizes', 'Wheel and tire sizes, static camber and toe (per corner)', 'FL_Tire_Dia, FL_Rim_Wid, FL_Whl_Offset, FL_Whl_Camber…')}
@@ -60,14 +63,14 @@ function FusionPage() {
       {tick('springs', 'Spring rates and free lengths', 'FL_Sprg_Rate (N/mm, unitless in Fusion), FL_Sprg_FreeLen')}
       <p className="hint small-text">{data.parameters.length} parameters, {model.points.length} points, {model.lines.length} links.</p>
       <div className="modal-actions" style={{ justifyContent: 'flex-start' }}>
-        <button className="primary" onClick={() => downloadBlob(new Blob([fusionZip(useApp.getState(), fusion, name) as BlobPart], { type: 'application/zip' }), `${FUSION_SCRIPT}.zip`)}>Download the script (.zip)</button>
+        <button className="primary" onClick={() => downloadBlob(new Blob([fusionZip(useApp.getState(), fusion, name, seenUp) as BlobPart], { type: 'application/zip' }), `${FUSION_SCRIPT}.zip`)}>Download the script (.zip)</button>
       </div>
       <ol className="hint small-text">
         <li>Unzip it; keep the <code>{FUSION_SCRIPT}</code> folder (the <code>.py</code> and <code>.manifest</code> inside).</li>
         <li>In Fusion: <b>Utilities → Add-Ins → Scripts and Add-Ins</b>, then <b>+</b> and pick that folder.</li>
         <li>Open your design (with design history on), select <b>{FUSION_SCRIPT}</b> and <b>Run</b>.</li>
       </ol>
-      <p className="hint small-text">A live link (changes here showing in Fusion as you make them) comes with the add-in, later.</p>
+      <p className="hint small-text">For changes here to show in Fusion as you make them (and back), use <b>File → Live link…</b> instead: it uses this placement too.</p>
     </>
   );
 }
@@ -107,7 +110,7 @@ function BlenderPage() {
     setBusy(true);
     // (Solving every frame takes a moment: let the button show it first.)
     setTimeout(() => {
-      try { downloadBlob(new Blob([blenderZip(useApp.getState(), { ...o, motion: asRun ? 'run' : 'sweeps' }, name, asRun ? runOf() : null) as BlobPart], { type: 'application/zip' }), `${BLENDER_SCRIPT}.zip`); }
+      try { const pl = placementOf(useApp.getState(), 'blender'); downloadBlob(new Blob([blenderZip(useApp.getState(), { ...o, forward: blenderForward(pl), post: postOf(pl), motion: asRun ? 'run' : 'sweeps' }, name, asRun ? runOf() : null) as BlobPart], { type: 'application/zip' }), `${BLENDER_SCRIPT}.zip`); }
       catch (e) { useApp.getState().notify(`The Blender script couldn't be built: ${e instanceof Error ? e.message : String(e)}`, 'warn'); }
       finally { setBusy(false); }
     }, 30);
@@ -146,15 +149,11 @@ function BlenderPage() {
           <select value={o.fps} onChange={(e) => setO({ ...o, fps: Number(e.target.value) as BlenderOptions['fps'] })}>
             {[24, 30, 60].map((f) => <option key={f} value={f}>{f} fps</option>)}
           </select>
-        </label>{' '}
-        <label title="Blender's front view looks along +Y, so a car facing −Y shows its front there">The car faces{' '}
-          <select value={o.forward} onChange={(e) => setO({ ...o, forward: e.target.value as BlenderOptions['forward'] })}>
-            <option value="-Y">−Y (front view shows its front)</option>
-            <option value="+Y">+Y</option>
-          </select>
         </label>
       </div>
-      <p className="hint small-text">{model.points.length} points, {model.lines.length} links, {frames.length} frames{asRun ? ` (${runSeconds.toFixed(1)} s of ${picked!.test.name})` : markers.length > 1 ? ` (${markers.slice(1).map((m) => m[0].toLowerCase()).join(', ')})` : ' (no motion)'}. Metres, Z up{asRun ? '; the car in the run\u2019s world (the course starting at the origin, heading +X)' : ', the origin on the ground under the middle of the wheelbase'}.</p>
+      <h4>Placement in Blender</h4>
+      <PlacementPanel target="blender" />
+      <p className="hint small-text">{model.points.length} points, {model.lines.length} links, {frames.length} frames{asRun ? ` (${runSeconds.toFixed(1)} s of ${picked!.test.name})` : markers.length > 1 ? ` (${markers.slice(1).map((m) => m[0].toLowerCase()).join(', ')})` : ' (no motion)'}. Metres, Z up{asRun ? '; the car in the run\u2019s world (the course starting at the origin, heading +X)' : ', the origin on the ground under the middle of the wheelbase'}, then the placement.</p>
       <div className="modal-actions" style={{ justifyContent: 'flex-start' }}>
         <button className="primary" disabled={busy} onClick={download}>{busy ? 'Building\u2026' : 'Download the script (.zip)'}</button>
       </div>
@@ -163,7 +162,7 @@ function BlenderPage() {
         <li><b>Text → Open</b>, pick <code>{BLENDER_SCRIPT}.py</code>, then <b>Run Script</b>.</li>
         <li>To attach a model: select it, then the rig; in Pose Mode select the bone; <b>Ctrl+P → Bone</b>. Wheels go on the <code>FL_Wheel_Spin</code> bones.</li>
       </ol>
-      <p className="hint small-text">A live link (changes here showing in Blender as you make them) comes with the add-on, later.</p>
+      <p className="hint small-text">For changes here to show in Blender as you make them (and back), use <b>File → Live link…</b>: it uses this placement too.</p>
     </>
   );
 }

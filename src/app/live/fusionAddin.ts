@@ -62,6 +62,15 @@ def _design():
     return d, ''
 
 
+def _up():
+    """Which way up Fusion's designs are (Preferences > General > Default modeling orientation)."""
+    try:
+        o = _app.preferences.generalPreferences.defaultModelingOrientation
+        return 'Y' if o == adsk.core.DefaultModelingOrientations.YUpModelingOrientation else 'Z'
+    except Exception:
+        return None
+
+
 def _mm(param):
     return param.value * 10.0  # (Fusion's lengths are in cm inside)
 
@@ -251,7 +260,7 @@ def start(port=None):
         return _server
     _reset()
     doc = _app.activeDocument
-    srv = LiveServer(int(port or PORT), {'target': 'fusion', 'host': 'Fusion', 'file': doc.name if doc else 'no document'})
+    srv = LiveServer(int(port or PORT), {'target': 'fusion', 'host': 'Fusion', 'file': doc.name if doc else 'no document', 'up': _up()})
     srv.start()
     _server = srv
     _st['status'] = 'Waiting for the app'

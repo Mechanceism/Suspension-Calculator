@@ -10,6 +10,7 @@ import { blenderAddonZip, BLENDER_ADDON } from '../live/blenderAddon';
 import { fusionAddinZip, FUSION_ADDIN } from '../live/fusionAddin';
 import { downloadBlob } from '../fileActions';
 import { DETAILS } from './CadExportDialog';
+import { PlacementPanel } from './PlacementPanel';
 
 export const useLiveDialog = create<{ open: boolean }>(() => ({ open: false }));
 export const openLiveLink = () => useLiveDialog.setState({ open: true });
@@ -76,11 +77,13 @@ export function LiveLinkDialog() {
               <label key={d.id} className="check-row" style={{ margin: 0 }} title={d.hint}><input type="radio" name="live-detail" checked={live.blender.detail === d.id} onChange={() => useLive.setState({ blender: { ...live.blender, detail: d.id } })} /> {d.label}</label>
             ))}
           </div>
-          <label className="check-row" title="Which way the car faces in Blender (its front view looks along +Y, at a car facing −Y)">The car faces <select value={live.blender.forward} onChange={(e) => useLive.setState({ blender: { ...live.blender, forward: e.target.value as '-Y' | '+Y' } })}><option value="-Y">−Y (Blender&apos;s front view)</option><option value="+Y">+Y</option></select></label>
+          <h4>Placement in Blender</h4>
+          <PlacementPanel target="blender" />
           <p className="hint small-text">The rig (collection &quot;Suspension Calculator&quot;) follows the design, and the pose the Corner sliders give (their travel and steering on all four corners) or a Tests playback. A hardpoint moved while the car is posed is, as Blender&apos;s panel chooses, locked until the design pose, or taken back to where it would be on the design: said here, with Undo. A point you&apos;ve locked here stays: the move is put back.</p>
         </> : <>
-          <h4>In Fusion</h4>
-          <p className="hint small-text">The user parameters (<code>FL_UCA_Out_X</code>…) and the sketch &quot;Suspension hardpoints&quot; follow the design, in My CAD&apos;s frame (set under File → Export → Fusion 360 script…). Change a point&apos;s parameters or drag its sketch point and the design changes here. Only the points come back: the sizes, the car and the springs are set from here. A point you&apos;ve locked here stays: the move is put back.</p>
+          <h4>Placement in Fusion</h4>
+          <PlacementPanel target="fusion" />
+          <p className="hint small-text">The user parameters (<code>FL_UCA_Out_X</code>…) and the sketch &quot;Suspension hardpoints&quot; follow the design, placed as above (saved with the project; the Fusion script uses it too). Change a point&apos;s parameters or drag its sketch point and the design changes here. Only the points come back: the sizes, the car and the springs are set from here. A point you&apos;ve locked here stays: the move is put back.</p>
         </>}
         <div className="modal-actions"><button onClick={close}>Close</button></div>
       </div>

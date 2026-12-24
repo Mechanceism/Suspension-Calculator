@@ -34,6 +34,7 @@ import { driveSettings, matchesSettings, reconcileDrive, keepMotors, MAIN_MOTOR,
 import { wireSteerTo, tidySteerNodes, isRackId, isAssistId, MAIN_RACK, MAIN_ASSIST, type SteerNodes } from './steerNodes';
 import type { SignalNodeSpec } from './signalNodes';
 import { isDefaultFrame, type MeasureFrame } from './measureFrame';
+import { isDefaultPlacement, type Placement, type PlaceTarget } from './placement';
 import { changeTiresOn, oneTireForAll, wireTire, unwireTire, addTire, removeTire, MAIN_TIRE, type TireSpec } from './tireNodes';
 import {
   mcMode, settleBrakes, wireBrakeLines, wireHandbrake, wireLever, brakeSource, sourceMc, parseSource, mcOn, mcOf, mcsOf, valveOf, valveModeOf,
@@ -720,6 +721,7 @@ export interface AppState extends DesignState {
   renameNode(key: string, name: string): void;
   /** Round 25, Z2: what the points are measured from (the tool's frame drops it). */
   setMeasureFrame(mf: MeasureFrame): void;
+  setPlacement(target: PlaceTarget, p: Placement): void;
   /**
    * W3–W5: a brake wire to a corner from the master cylinder or the valve (its brake kept, else outboard), or taken
    * away. The other corner of the axle moves with it (one circuit); where the pressure doesn't reach, remembered.
@@ -1593,6 +1595,8 @@ export interface DesignState {
   signals?: SignalNodeSpec[];
   /** Round 25, Z2: what the points are shown and read from (`measureFrame.ts`; absent: the tool's own frame). */
   measureFrame?: MeasureFrame;
+  /** Round 27, P1: where the car sits in Fusion and in Blender (`placement.ts`; absent: each one's default). */
+  placement?: Partial<Record<PlaceTarget, Placement>>;
 }
 
 /** Round 24, W6: an aero part added beside the Aero: its drag and downforce areas, On or Off. */
@@ -1734,6 +1738,7 @@ export const pickDesign = (s: DesignState): DesignState => ({
   steerNodes: s.steerNodes,
   signals: s.signals,
   measureFrame: s.measureFrame,
+  placement: s.placement,
 });
 
 /** The default layout (File → New). */
@@ -2785,6 +2790,11 @@ export const useApp = create<AppState>((set, get) => ({
     settleLines(compactLines(lines));
   },
   setMeasureFrame: (mf) => set({ measureFrame: isDefaultFrame(mf) ? undefined : mf }),
+  setPlacement: (target, p) => {
+    const next = { ...get().placement };
+    if (isDefaultPlacement(p, target, get().measureFrame?.mode)) delete next[target]; else next[target] = p;
+    set({ placement: Object.keys(next).length ? next : undefined });
+  },
   renameNode: (key, name) => {
     const names = { ...(get().nodeNames ?? {}) };
     const n = name.trim().slice(0, 60);
@@ -2796,7 +2806,7 @@ export const useApp = create<AppState>((set, get) => ({
     set({ vehicle: { ...v, [key]: parseField(text, VEHICLE_META[key].quantity, v[key]) } });
   },
   applyDesign: (design, fileName, savedModel, savedTests = null, base) => set({
-    ...design, ...design.corners[rootOf(design.activeCorner, design.links)], bumpStopKind: design.corners[rootOf(design.activeCorner, design.links)].bumpStopKind, nodeLayout: design.nodeLayout, nodeModes: design.nodeModes, driveline: design.driveline, nodeNames: design.nodeNames, brakeLines: design.brakeLines, aeroParts: design.aeroParts, steerNodes: design.steerNodes, signals: design.signals, measureFrame: design.measureFrame, fileName, savedSnapshot: savedModel, savedTests, tireSizeError: null,
+    ...design, ...design.corners[rootOf(design.activeCorner, design.links)], bumpStopKind: design.corners[rootOf(design.activeCorner, design.links)].bumpStopKind, nodeLayout: design.nodeLayout, nodeModes: design.nodeModes, driveline: design.driveline, nodeNames: design.nodeNames, brakeLines: design.brakeLines, aeroParts: design.aeroParts, steerNodes: design.steerNodes, signals: design.signals, measureFrame: design.measureFrame, placement: design.placement, fileName, savedSnapshot: savedModel, savedTests, tireSizeError: null,
     // A kept base takes the opened design's tests (it's compared as a car; the tests are the work's).
     opened: base === 'keep' ? (get().opened ? { ...get().opened!, design: { ...get().opened!.design, tests: design.tests } } : { design, name: fileName, at: new Date().toISOString() })
       : base ? { design: base.design, name: fileName, at: base.at } : { design, name: fileName, at: new Date().toISOString() },

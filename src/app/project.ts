@@ -77,6 +77,7 @@ import { mcsOf, valvesOf, isMcId, isValveId, isAbsId, dualOf, MC_TYPES, MAIN_MC,
 import { tidySteerNodes, MAIN_RACK, type SteerNodes, type SteerRackSpec, type AssistSpec } from './steerNodes';
 import { readSignals, isSignalId, type SignalNodeSpec } from './signalNodes';
 import { readMeasureFrame, isDefaultFrame, type MeasureFrame } from './measureFrame';
+import { readPlacement, type Placement, type PlaceTarget } from './placement';
 import { isTireId, tidyTires, type TireSpec } from './tireNodes';
 
 export const FILE_FORMAT = 'suspension-calculator-project';
@@ -223,6 +224,8 @@ export interface ProjectFile {
   signals?: SignalNodeSpec[];
   /** Round 25, Z2: what the points are measured from (absent: the tool's own frame). */
   measureFrame?: MeasureFrame;
+  /** Round 27, P1: where the car sits in Fusion and Blender (absent: each one's default). */
+  placement?: Partial<Record<PlaceTarget, Placement>>;
   /** Setup wizard status per step (format 14). */
   setupStatus?: Record<string, 'entered' | 'estimated'>;
   /** What the car is for (format 47). */
@@ -377,6 +380,7 @@ export function serializeProject(d: DesignState, name: string, include: { tests:
     // (Format 88, W11: the signal and logic nodes.)
     ...(d.signals?.length ? { signals: JSON.parse(JSON.stringify(d.signals)) as SignalNodeSpec[] } : {}),
     ...(!isDefaultFrame(d.measureFrame) ? { measureFrame: JSON.parse(JSON.stringify(d.measureFrame)) as MeasureFrame } : {}),
+    ...(d.placement && Object.keys(d.placement).length ? { placement: JSON.parse(JSON.stringify(d.placement)) as Partial<Record<PlaceTarget, Placement>> } : {}),
     ...(include.tests ? { tests: JSON.parse(JSON.stringify(d.tests)) as unknown[] } : {}),
     dimensions: d.dimensions.map((x) => ({
       root: x.root, a: cornerParam(x.root, POINT_NAMES[x.a]), b: cornerParam(x.root, POINT_NAMES[x.b]),
@@ -1689,6 +1693,12 @@ export function importProject(data: unknown): ImportResult {
     ...((() => { const l = readBrakeLines(f.brakeLines, warnings); return l ? { brakeLines: l } : {}; })()),
     ...((() => { const sg = readSignals(f.signals, warnings); return sg ? { signals: sg } : {}; })()),
     ...((() => { const mf = readMeasureFrame(f.measureFrame); return mf && !isDefaultFrame(mf) ? { measureFrame: mf } : {}; })()),
+    ...((() => {
+      const raw = f.placement && typeof f.placement === 'object' ? f.placement as Record<string, unknown> : {};
+      const out: Partial<Record<PlaceTarget, Placement>> = {};
+      for (const t of ['fusion', 'blender'] as const) { const p = readPlacement(raw[t], t); if (p) out[t] = p; }
+      return Object.keys(out).length ? { placement: out } : {};
+    })()),
     // Steering and Power steering nodes added came with format 84: older files have none, quietly.
     ...((() => { const sn = readSteerNodes(f.steerNodes, def.steer, warnings); return sn ? { steerNodes: sn } : {}; })()),
     shimmy: (() => {

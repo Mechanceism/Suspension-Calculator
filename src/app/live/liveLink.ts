@@ -16,10 +16,12 @@
 import { create } from 'zustand';
 import { useApp, pickDesign, mergedCorners, POINT_KEYS, type AppState, type DesignState, type EditableGeometry } from '../store';
 import { LIVE_PORT, LIVE_PROTOCOL } from './liveServerPy';
-import { liveBlender, DEFAULT_LIVE_BLENDER, type LiveBlender, type LiveBlenderOptions } from './liveBlender';
+import { liveBlender, type LiveBlender } from './liveBlender';
+import type { BlenderDetail } from '../blenderExport';
 import { fusionData, DEFAULT_FUSION } from '../fusionExport';
 import { applyHardpointCsv, writeHardpoints, pointOfName, type CsvRow } from '../hardpointCsv';
-import { cadFrameOf, cadModel } from '../cadExport';
+import { cadFrameOf, placedModel, placementOf } from '../cadExport';
+import { postOf, unapplyPost, blenderForward, IDENTITY_POST, type Post } from '../placement';
 import { blenderFrame, type FrameInput } from '../blenderExport';
 import { defaultMeasureFrame, type CadFrame, type MeasureFrame } from '../measureFrame';
 import { undo } from '../history';
@@ -35,7 +37,9 @@ export interface LiveState {
   host: string | null;
   file: string | null;
   error: string | null;
-  blender: LiveBlenderOptions;
+  blender: { detail: BlenderDetail };
+  /** Round 27: which way up Fusion's designs are (the add-in says; null: not heard yet). */
+  seenUp: 'Z' | 'Y' | null;
   /** Messages sent and points received (for the dialog). */
   sent: number;
   received: number;
@@ -44,7 +48,7 @@ export const LIVE_TARGET_NAME: Record<LiveTarget, string> = { blender: 'Blender'
 
 export const useLive = create<LiveState>(() => ({
   target: 'blender', port: LIVE_PORT, status: 'off', host: null, file: null, error: null,
-  blender: { ...DEFAULT_LIVE_BLENDER }, sent: 0, received: 0,
+  blender: { detail: 'points' }, seenUp: null, sent: 0, received: 0,
 }));
 
 /** How often the design and the pose may be sent (ms after the change that starts a burst). */
@@ -67,6 +71,10 @@ let poseTimer: ReturnType<typeof setTimeout> | null = null;
 let rig: LiveBlender | null = null;
 /** The frame the last design was sent in (incoming points are in it). */
 let sentFrame: CadFrame | null = null;
+/** And the placement's turn, mirror and move on top of it (Fusion's points; Blender's rig hangs on an empty). */
+let sentPost: Post = IDENTITY_POST;
+/** The points as last sent (Fusion: mm, as its parameters round them; Blender: metres): one sent back as it was is no change. */
+let sentPts = new Map<string, [number, number, number]>();
 
 const fileBase = (fileName: string | null) => (fileName || 'Untitled').replace(/\.susp\.json$/i, '');
 const send = (msg: object) => {
@@ -126,7 +134,7 @@ function onMessage(text: string): void {
       ws?.close();
       return;
     }
-    useLive.setState({ status: 'paired', host: typeof msg.host === 'string' ? msg.host : LIVE_TARGET_NAME[st.target], file: typeof msg.file === 'string' ? msg.file : null, error: null });
+    useLive.setState({ status: 'paired', host: typeof msg.host === 'string' ? msg.host : LIVE_TARGET_NAME[st.target], file: typeof msg.file === 'string' ? msg.file : null, error: null, ...(msg.up === 'Z' || msg.up === 'Y' ? { seenUp: msg.up } : {}) });
     startWatching();
     sendDesign();
   } else if (msg.type === 'error') {
@@ -152,14 +160,19 @@ export function sendDesign(): void {
   rev++;
   try {
     if (st.target === 'blender') {
-      rig = liveBlender(designOf(s), st.blender, name);
-      sentFrame = blenderFrame(s, st.blender.forward);
+      const pl = placementOf(s, 'blender');
+      rig = liveBlender(designOf(s), { detail: st.blender.detail, forward: blenderForward(pl), post: postOf(pl) }, name);
+      sentFrame = blenderFrame(s, blenderForward(pl));
+      sentPost = IDENTITY_POST;
+      sentPts = new Map(rig.rig.points.map((p) => [p.name, p.rest]));
       send({ type: 'design', rev, rig: rig.rig });
       sendPose();
     } else {
-      const model = cadModel(s);
+      const model = placedModel(s, 'fusion', st.seenUp);
       sentFrame = model.frame;
-      send({ type: 'design', rev, ...fusionData(s, DEFAULT_FUSION, name, model) });
+      sentPost = model.post;
+      sentPts = new Map(model.points.map((p) => [p.name, p.p.map((v) => Number(v.toFixed(3))) as [number, number, number]]));
+      send({ type: 'design', rev, ...fusionData(s, DEFAULT_FUSION, name, model, st.seenUp) });
     }
   } catch (e) {
     useApp.getState().notify(`Live link: the design couldn't be sent (${(e as Error).message}).`, 'warn');
@@ -215,7 +228,7 @@ export function applyIncoming(msg: PointsMessage): IncomingResult {
   const host = st.host ?? LIVE_TARGET_NAME[st.target];
   const s = useApp.getState();
   const per = msg.units === 'm' ? 1000 : 1;
-  const frame: MeasureFrame = { ...defaultMeasureFrame(), mode: 'cad', cad: sentFrame ?? (st.target === 'blender' ? blenderFrame(s, st.blender.forward) : cadFrameOf(s)) };
+  const frame: MeasureFrame = { ...defaultMeasureFrame(), mode: 'cad', cad: sentFrame ?? (st.target === 'blender' ? blenderFrame(s, blenderForward(placementOf(s, 'blender'))) : cadFrameOf(s)) };
   const rows: CsvRow[] = [];
   const unknown: string[] = [], takenBack: string[] = [], lost: string[] = [];
   for (const p of Array.isArray(msg.points) ? msg.points : []) {
@@ -223,13 +236,16 @@ export function applyIncoming(msg: PointsMessage): IncomingResult {
     const pk = typeof name === 'string' ? pointOfName(name) : null;
     if (!pk || xyz.length !== 3 || !xyz.every((v) => Number.isFinite(v))) { unknown.push(String(name)); continue; }
     let v = xyz as [number, number, number];
+    const was = sentPts.get(name as string);
+    // (Sent back as it was, to its rounding: no change. A turned placement's rounding would otherwise creep in.)
+    if (!msg.posed && was && Math.max(...v.map((x, i) => Math.abs(x - was[i]!))) < (msg.units === 'm' ? 2e-6 : 2e-3)) continue;
     if (msg.posed && st.target === 'blender') {
       const back = rig?.takeBack(name as string, v) ?? null;
       if (!back) { lost.push(name as string); continue; }
       v = back;
       takenBack.push(name as string);
     }
-    rows.push({ corner: pk.corner, key: pk.key, v: [v[0] * per, v[1] * per, v[2] * per] });
+    rows.push({ corner: pk.corner, key: pk.key, v: unapplyPost(sentPost, [v[0] * per, v[1] * per, v[2] * per]) });
   }
   useLive.setState((x) => ({ received: x.received + rows.length }));
   const a = applyHardpointCsv(s, { rows, units: 'mm', warnings: [] }, 'mm', { frame, locks: s.locks });

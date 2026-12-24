@@ -5,22 +5,66 @@
  * script (blenderExport.ts) both start here.
  */
 import { CORNER_IDS, isFront, isLeft, type CornerId } from '../core/vehicle/vehicle';
-import { isBeam, type SuspensionKind } from '../core/suspension/doubleWishbone';
+import { isBeam, DoubleWishbone, type SuspensionKind } from '../core/suspension/doubleWishbone';
 import {
-  mergedCorners, rootOf, activePointKeys, layoutOf, forCorner, POINT_NAMES, SCALAR_KEYS, SCALAR_META, SPRING_META,
+  mergedCorners, rootOf, toGeometry, activePointKeys, layoutOf, forCorner, POINT_NAMES, SCALAR_KEYS, SCALAR_META, SPRING_META,
   type DesignState, type EditableGeometry, type PointKey,
 } from './store';
 import { componentDefs, pointLabel } from './components';
-import { columns, defaultMeasureFrame, toShown, type CadFrame, type MeasureFrame } from './measureFrame';
+import { columns, defaultMeasureFrame, toShown, DIR_LABELS, type CadFrame, type MeasureFrame } from './measureFrame';
+import {
+  defaultPlacementFor, baseFrame, postOf, applyPost, cadAxisDirs, upOf, IDENTITY_POST,
+  type Placement, type PlaceTarget, type Post,
+} from './placement';
 
 export interface CadPoint { name: string; corner: CornerId; key: PointKey; label: string; p: [number, number, number]; parts: string[] }
 export interface CadLine { a: string; b: string; part: string }
 export interface CadPart { name: string; corner: CornerId | null; label: string; points: string[] }
-export interface CadModel { points: CadPoint[]; lines: CadLine[]; parts: CadPart[]; frame: CadFrame }
+export interface CadModel { points: CadPoint[]; lines: CadLine[]; parts: CadPart[]; frame: CadFrame; /** Round 27: the placement's rotation, mirror and move, applied to the points (absent: none). */ post?: Post }
 
 /** The CAD frame the exports use (Measured from's *My CAD*, whatever the points page shows). */
 export const cadFrameOf = (s: DesignState): CadFrame => (s.measureFrame ?? defaultMeasureFrame()).cad;
 const asCad = (cad: CadFrame): MeasureFrame => ({ ...defaultMeasureFrame(), mode: 'cad', cad });
+
+/** The ground's height in the tool's frame (the lowest tire contact at the design position; 0 when none solves). */
+export function groundOf(s: DesignState): number {
+  const corners = mergedCorners(s);
+  let ground = Infinity;
+  for (const c of CORNER_IDS) {
+    try {
+      const st = new DoubleWishbone(toGeometry(corners[rootOf(c, s.links)].geom)).design();
+      ground = Math.min(ground, st.points.contact.y);
+    } catch { /* (a corner that doesn't solve: its tire left out of the ground) */ }
+  }
+  return Number.isFinite(ground) ? ground : 0;
+}
+
+/** The project's placement for Fusion or Blender (Fusion's default: My CAD's frame when the points are entered in it). */
+export function placementOf(s: DesignState, target: PlaceTarget): Placement {
+  return s.placement?.[target] ?? defaultPlacementFor(target, s.measureFrame?.mode);
+}
+
+/** The car placed for Fusion or Blender: the points in the base frame, then rotated, mirrored and moved. */
+export function placedModel(s: DesignState, target: PlaceTarget, seenUp: 'Z' | 'Y' | null = null): CadModel & { post: Post } {
+  const p = placementOf(s, target);
+  const base = baseFrame(p, groundOf(s), s.vehicle.wheelbase.value, cadFrameOf(s), seenUp);
+  const post = postOf(p);
+  const m = cadModel(s, base);
+  return { ...m, points: m.points.map((q) => ({ ...q, p: applyPost(post, q.p) })), post };
+}
+
+/** The placement in words (for the scripts' notes). */
+export function placementText(p: Placement, m: CadModel, seenUp: 'Z' | 'Y' | null = null): string {
+  const up = upOf(p.frame, seenUp);
+  const dirs = cadAxisDirs(m.frame.axes, m.post ?? IDENTITY_POST);
+  const axes = dirs.map((d, i) => `${'XYZ'[i]} ${d ? DIR_LABELS[d] : '(turned)'}`).join(', ');
+  const extra = [
+    p.rotate.some((v) => v) ? `turned ${p.rotate.map((v, i) => `${v}° about ${'XYZ'[i]}`).filter((_, i) => p.rotate[i]).join(', then ')}` : '',
+    p.mirror.some((v) => v) ? `mirrored in ${p.mirror.map((v, i) => (v ? 'XYZ'[i] : '')).join('')}` : '',
+    p.move.some((v) => v) ? `moved ${p.move.map((v) => `${v}`).join(', ')} mm` : '',
+  ].filter(Boolean).join('; ');
+  return `${up ? `${up} up, the car on the ground under its middle` : 'My CAD\'s frame'} (${axes})${extra ? `; ${extra}` : ''}`;
+}
 
 /** A corner's links: [from, to, part id] (a part's lines; the upright drawn as a star from the hub). */
 export function cornerLinks(g: EditableGeometry): [PointKey, PointKey, string][] {
@@ -97,10 +141,10 @@ const mm = (v: number) => `${Number(v.toFixed(3))} mm`;
 /** The user parameters: every point's X, Y and Z (the CAD frame), and what to model the rest from. */
 export function fusionParams(s: DesignState, model: CadModel, opts: { sizes: boolean; car: boolean; springs: boolean }): FusionParam[] {
   const out: FusionParam[] = [];
-  const axes = model.frame.axes;
+  const axes = cadAxisDirs(model.frame.axes, model.post ?? IDENTITY_POST);
   const dirWord: Record<string, string> = { F: 'forward', B: 'back', L: 'left', R: 'right', U: 'up', D: 'down' };
   for (const p of model.points) {
-    p.p.forEach((v, i) => out.push({ name: `${p.name}_${'XYZ'[i]}`, expr: mm(v), unit: 'mm', comment: `${p.corner} ${p.label}, ${'XYZ'[i]} (${dirWord[axes[i]!]})` }));
+    p.p.forEach((v, i) => out.push({ name: `${p.name}_${'XYZ'[i]}`, expr: mm(v), unit: 'mm', comment: `${p.corner} ${p.label}, ${'XYZ'[i]}${axes[i] ? ` (${dirWord[axes[i]!]})` : ''}` }));
   }
   const corners = mergedCorners(s);
   if (opts.sizes) {

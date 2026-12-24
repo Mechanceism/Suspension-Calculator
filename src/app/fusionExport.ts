@@ -6,23 +6,21 @@
  * refers to them in the model follows) and the sketch is rebuilt. The live add-in comes in round 26.
  */
 import type { DesignState } from './store';
-import { cadModel, fusionParams, type CadModel, type FusionParam } from './cadExport';
-import { frameText } from './hardpointCsv';
+import { placedModel, placementOf, placementText, fusionParams, type CadModel, type FusionParam } from './cadExport';
 import { zipFiles } from './zip';
-import { defaultMeasureFrame } from './measureFrame';
 
 export const FUSION_SCRIPT = 'SuspensionHardpoints';
 export interface FusionOptions { sizes: boolean; car: boolean; springs: boolean; sketch: boolean }
 export const DEFAULT_FUSION: FusionOptions = { sizes: true, car: true, springs: true, sketch: true };
 
 /** The data the script carries (JSON, read by the script with `json.loads`). */
-export function fusionData(s: DesignState, opts: FusionOptions, name = 'Untitled', model: CadModel = cadModel(s)): { parameters: FusionParam[]; points: string[]; lines: [string, string][]; sketch: string | null; source: string } {
+export function fusionData(s: DesignState, opts: FusionOptions, name = 'Untitled', model: CadModel = placedModel(s, 'fusion'), seenUp: 'Z' | 'Y' | null = null): { parameters: FusionParam[]; points: string[]; lines: [string, string][]; sketch: string | null; source: string } {
   return {
     parameters: fusionParams(s, model, opts),
     points: model.points.map((p) => p.name),
     lines: model.lines.map((l) => [l.a, l.b]),
     sketch: opts.sketch ? 'Suspension hardpoints' : null,
-    source: `${name}; points in ${frameText({ ...defaultMeasureFrame(), mode: 'cad', cad: model.frame })}`,
+    source: `${name}; points in mm, ${placementText(placementOf(s, 'fusion'), model, seenUp)}`,
   };
 }
 
@@ -99,11 +97,11 @@ export function fusionManifest(): string {
 }
 
 /** The zip: the script folder, ready to add in Fusion. */
-export function fusionZip(s: DesignState, opts: FusionOptions = DEFAULT_FUSION, name = 'Untitled'): Uint8Array {
-  const data = fusionData(s, opts, name);
+export function fusionZip(s: DesignState, opts: FusionOptions = DEFAULT_FUSION, name = 'Untitled', seenUp: 'Z' | 'Y' | null = null): Uint8Array {
+  const data = fusionData(s, opts, name, placedModel(s, 'fusion', seenUp), seenUp);
   return zipFiles([
     { path: `${FUSION_SCRIPT}/${FUSION_SCRIPT}.py`, text: fusionPython(data) },
     { path: `${FUSION_SCRIPT}/${FUSION_SCRIPT}.manifest`, text: fusionManifest() },
-    { path: `${FUSION_SCRIPT}/README.txt`, text: `Suspension Calculator: Fusion 360 script\n\n1. Unzip; keep the ${FUSION_SCRIPT} folder (the .py and .manifest inside it).\n2. In Fusion: Utilities > Add-Ins > Scripts and Add-Ins, then + and pick that folder.\n3. Open your design, select ${FUSION_SCRIPT}, Run.\n\nIt sets ${data.parameters.length} user parameters (points in mm, the CAD frame set under Measured from > My CAD)${data.sketch ? ` and builds the sketch "${data.sketch}" (${data.points.length} points, ${data.lines.length} lines)` : ''}.\nRun it again after a new export: the parameters update and the sketch is rebuilt.\n` },
+    { path: `${FUSION_SCRIPT}/README.txt`, text: `Suspension Calculator: Fusion 360 script\n\n1. Unzip; keep the ${FUSION_SCRIPT} folder (the .py and .manifest inside it).\n2. In Fusion: Utilities > Add-Ins > Scripts and Add-Ins, then + and pick that folder.\n3. Open your design, select ${FUSION_SCRIPT}, Run.\n\nIt sets ${data.parameters.length} user parameters (points in ${data.source.replace(/^[^;]*; points in /, '')})${data.sketch ? ` and builds the sketch "${data.sketch}" (${data.points.length} points, ${data.lines.length} lines)` : ''}.\nRun it again after a new export: the parameters update and the sketch is rebuilt.\n` },
   ]);
 }

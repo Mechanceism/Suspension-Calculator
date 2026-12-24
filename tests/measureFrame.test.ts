@@ -18,7 +18,7 @@ const back = (mf: MeasureFrame, corner: 'FL' | 'FR' | 'RL' | 'RR', wb: number, p
 };
 
 describe('measured from', () => {
-  beforeEach(() => { useApp.setState({ ...defaultDesign() }); });
+  beforeEach(() => { useApp.setState({ ...defaultDesign(), measureFrame: undefined }); });
 
   it('the tool’s frame shows the points as stored', () => {
     expect(toShown(columns(undefined, 'FL', 2500), P)).toEqual(P);

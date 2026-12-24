@@ -844,6 +844,10 @@ body.win-dragging .float-win { opacity: 0.92; }
 .wizard-roots { margin: 6px 0; }
 .wizard-roots button { min-width: 0; padding: 4px 10px; }
 .wizard-point-group h4 { margin: 10px 0 2px; font-size: 13px; }
+/* Round 25, Z4: the hardpoint CSV dialog (above the wizard, which it can be opened from) */
+.modal-backdrop.csv-dialog { z-index: 120; }
+.csv-paste { width: 100%; font-family: ui-monospace, monospace; font-size: 12px; margin: 4px 0; }
+.csv-result ul { margin: 4px 0; padding-left: 18px; font-size: 12px; }
 .wizard-check { margin-top: 12px; border-top: 1px solid var(--border); padding-top: 4px; }
 .wizard-check h4 { margin: 6px 0 4px; font-size: 13px; }
 .wizard-check-values { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 12px; }

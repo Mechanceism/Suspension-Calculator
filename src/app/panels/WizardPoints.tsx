@@ -12,19 +12,18 @@ import type { SuspensionKind } from '../../core/suspension/doubleWishbone';
 import { SUSPENSION_LABELS } from '../../core/suspension/doubleWishbone';
 import { useApp, mergedCorners, layoutOf, rootOf, activePointKeys, forCorner, POINT_NAMES, type PointKey, type CornerLinks } from '../store';
 import { pointLabel } from '../components';
-import { lockKeys, pointAxisLocked, axleRoots } from '../locks';
+import { lockKeys, pointAxisLocked, pointRoots } from '../locks';
 import { ValueInput, LockButton } from './ValueInput';
 import { UnitLabel } from './UnitText';
 import { switchWorkspace } from '../viewport/SafeHtml';
 import { goToPointTable } from './Hardpoints';
 import { MeasureFromPanel } from './MeasureFrom';
+import { openCsvDialog } from './HardpointCsvDialog';
 import { columns, fromShown, type Column } from '../measureFrame';
 import { parseValue } from '../../core/units/units';
 
 /** Every design the wizard asks the points of, front first (one per linked group). */
-export function pointRoots(links: CornerLinks): CornerId[] {
-  return [...new Set([...axleRoots(links, 'front'), ...axleRoots(links, 'rear')])];
-}
+export { pointRoots };
 
 /** A design's page name: the corners it sets ("Front", "Front left", "Front and rear"…). */
 export function rootTitle(root: CornerId, links: CornerLinks): string {
@@ -183,6 +182,7 @@ export function WizardPointsPage({ onTable }: { onTable: () => void }) {
       <PointCheckView />
       <p className="hint">Tip: <b>Measure</b> (M) in the view checks a length or an angle against the car. Until you enter them, the sample layout fitted to your sizes is used (<i>Use an estimate</i>).</p>
       <div className="jm-row">
+        <button className="chip" onClick={openCsvDialog} title="Every corner's points from a CSV (CAD, a spreadsheet), or out to one, in the frame chosen above">Import / export a CSV…</button>
         <button className="chip" onClick={() => { onTable(); goToPointTable(); }}>Open the full point table (Corner → Inputs)</button>
       </div>
     </>

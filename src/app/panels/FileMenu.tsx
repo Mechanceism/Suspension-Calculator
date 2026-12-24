@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { useApp } from '../store';
 import { listLayouts, removeLayout, hasLayout, type LibraryEntry } from '../library';
+import { HardpointCsvDialog, openCsvDialog } from './HardpointCsvDialog';
 import { useDirtyParts, newFromProfile, save, saveAs, openLayout, exportParts, importParts, exportSettings, importSettings, usePendingImport, setAfterSave, download, type Part } from '../fileActions';
 import { exportSettingsFile } from '../settingsFile';
 import { importTireFile } from '../tireActions';
@@ -100,6 +101,7 @@ export function FileMenu() {
           <button role="menuitem" onClick={run(() => exportParts('all'))}>Model and tests{parts.model || parts.tests ? <span className="dirty-dot">•</span> : null}</button>
           <button role="menuitem" onClick={run(() => exportParts('model'))}>Model only{parts.model ? <span className="dirty-dot">•</span> : null}</button>
           <button role="menuitem" onClick={run(() => exportParts('tests'))}>Tests only{parts.tests ? <span className="dirty-dot">•</span> : null}</button>
+          <button role="menuitem" onClick={run(openCsvDialog)} title="Every corner's points as a CSV, in the frame and units you choose (and read one back)">Hardpoints CSV…</button>
           <div className="menu-sep" />
           <div className="menu-head">Import from file</div>
           <button role="menuitem" onClick={run(() => pickImport('all'))} title="Replace the model and the tests">Model and tests</button>
@@ -107,6 +109,7 @@ export function FileMenu() {
           <button role="menuitem" onClick={run(() => pickImport('tests'))} title="Add tests from a tests or project file to the current ones, or replace them">Tests only</button>
           <button role="menuitem" onClick={run(() => tireInput.current?.click())} title="Use a fitted Magic Formula tire model (.tir file) for all four tires. Front and rear can differ: Vehicle → Inputs → Tire grip model">Tire (.tir)</button>
           <button role="menuitem" onClick={run(() => aeroInput.current?.click())} title="Aerodynamic characteristics: constant coefficients or a ride-height map (JSON or CSV, e.g. from a CFD tool)">Aero data</button>
+          <button role="menuitem" onClick={run(openCsvDialog)} title="Points from a CSV (CAD, a spreadsheet, or one exported here), in the frame and units you choose">Hardpoints CSV…</button>
           <div className="menu-sep" />
           <div className="menu-head">Snapshots (to compare){snapshots ? <span className="muted"> · {snapshots} this session</span> : null}</div>
           <button role="menuitem" onClick={run(() => { takeSnapshot(); })} title="Save the current design (model, tests and their up-to-date results: scores and each part's worst load) as a file, and add it to the snapshots to compare with (Results tab)">Take snapshot</button>
@@ -138,6 +141,7 @@ export function FileMenu() {
         onChange={(e) => { const f = e.target.files?.[0]; if (f) usePendingImport.setState({ file: f, part: 'aero' }); e.target.value = ''; }}
       />
       <SaveAsDialog />
+      <HardpointCsvDialog />
       <ImportPrompt />
       <AdoptPrompt />
       <DropImport />

@@ -127,9 +127,11 @@ describe('wiring the car', () => {
   it('what a wire may be drawn between: steering and power steering to a corner’s Steering, the brakes to its Brake', () => {
     expect(wireFor({ node: 'steering', row: 'steer' }, { node: 'corner-RL', row: 'steer' })).toEqual({ op: 'steer', corner: 'RL', via: 'direct' });
     expect(wireFor({ node: 'psteer', row: 'steer' }, { node: 'corner-FR', row: 'steer' })).toEqual({ op: 'steer', corner: 'FR', via: 'assist' });
-    expect(wireFor({ node: 'valve', row: 'brake' }, { node: 'corner-RR', row: 'brake' })).toEqual({ op: 'brake', corner: 'RR', from: 'valve' });
+    // (W8: from a valve's output, its first or second.)
+    expect(wireFor({ node: 'valve', row: 'out1' }, { node: 'corner-RR', row: 'brake' })).toEqual({ op: 'brake', corner: 'RR', from: 'valve:1' });
     expect(wireFor({ node: 'mc', row: 'brake' }, { node: 'corner-FL', row: 'brake' })).toEqual({ op: 'brake', corner: 'FL', from: 'mc' });
-    expect(wireFor({ node: 'handbrake', row: 'hand' }, { node: 'corner-FL', row: 'hand' })).toEqual({ op: 'hand', corner: 'FL', on: true });
+    // (W8: a handbrake is a master cylinder of that type: wired as any lever.)
+    expect(wireFor({ node: 'handbrake', row: 'hand' }, { node: 'corner-FL', row: 'hand' })).toEqual({ op: 'lever', corner: 'FL', mc: 'handbrake', on: true });
     expect(wireFor({ node: 'handbrake', row: 'hand' }, { node: 'corner-FL', row: 'brake' })).toHaveProperty('refused');
     expect(wireFor({ node: 'steering', row: 'steer' }, { node: 'corner-RL', row: 'brake' })).toHaveProperty('refused');
     expect(wireFor({ node: 'body', row: 'chassis' }, { node: 'corner-RL', row: 'body' })).toHaveProperty('refused');

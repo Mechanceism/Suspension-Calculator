@@ -73,11 +73,11 @@ import { LOWER_LIMIT_GOALS, GOAL_KINDS, type GoalKind } from '../core/optimize/c
 import { VEHICLE_GOAL_KINDS } from '../core/optimize/vehicle';
 import { LIST_KINDS, newRow, listKindOfCorner, isScoped, type GoalRow, type ListKind } from './goalList';
 import { checkDriveline, matchesSettings, type Driveline, type MotorSpec } from './driveline';
-import type { BrakeLines } from './brakeLines';
+import { mcsOf, valvesOf, isMcId, isValveId, dualOf, MC_TYPES, MAIN_MC, MAIN_HANDBRAKE, type BrakeLines, type McSpec, type ValveSpec } from './brakeLines';
 import { tidySteerNodes, MAIN_RACK, type SteerNodes, type SteerRackSpec, type AssistSpec } from './steerNodes';
 
 export const FILE_FORMAT = 'suspension-calculator-project';
-export const FORMAT_VERSION = 84;
+export const FORMAT_VERSION = 85;
 export const APP_VERSION: string = pkg.version;
 
 type FieldJson = { text: string; value: number };
@@ -644,6 +644,15 @@ const MIGRATIONS: Record<number, (f: Json) => Json> = {
   82: (f) => ({ ...f, formatVersion: 83 }),
   // 83 → 84: Steering and Power steering nodes added (round 24, W7). Older files: the one of each.
   83: (f) => ({ ...f, formatVersion: 84 }),
+  // 84 → 85: master cylinders and valves added (round 24, W8). Two master cylinders on a balance bar are now wired:
+  // the rears straight from a second one (the balance bar sets the bias, as it does on such a car).
+  84: (f) => {
+    if (!isObj(f.brakes) || f.brakes.dualMc !== true) return { ...f, formatVersion: 85 };
+    const l = isObj(f.brakeLines) ? f.brakeLines : {};
+    const direct = Array.isArray(l.direct) ? l.direct.filter((c) => c !== 'RL' && c !== 'RR') : [];
+    const pedal = { ...(isObj(l.pedal) ? l.pedal : {}), RL: 'mc-2', RR: 'mc-2' };
+    return { ...f, formatVersion: 85, brakeLines: { ...l, direct, pedal, mcs: [...(Array.isArray(l.mcs) ? l.mcs : []), { id: 'mc-2', type: 'pedal' }] } };
+  },
   39:(f) => ({ ...f, formatVersion: 40, ...(isObj(f.vehicle) && isObj(f.vehicle.fields) ? { vehicle: { ...f.vehicle, fields: { ...f.vehicle.fields, rollingResistance: { text: '0', value: 0 } } } } : {}) }),
   // 34 → 35: aero side force, roll sensitivity and balance shift off.
   34: (f) => ({ ...f, formatVersion: 35, ...(isObj(f.aero) && isObj(f.aero.fields) ? { aero: { ...f.aero, fields: { ...f.aero.fields, CsA: { text: '0', value: 0 }, sideCp: { text: '900', value: 900 }, rollSensF: { text: '0', value: 0 }, rollSensR: { text: '0', value: 0 }, yawBalance: { text: '0', value: 0 } } } } : {}) }),
@@ -1259,11 +1268,43 @@ function readSteerNodes(raw: unknown, steer: Record<'cFactor' | 'rackLimit' | 'a
   return tidySteerNodes({ racks, assists, corners, ...(isRack(raw.mainFrom) ? { mainFrom: raw.mainFrom } : {}) });
 }
 
-function readBrakeLines(raw: unknown): BrakeLines | undefined {
+/**
+ * Format 82 (W5): the corners straight from the master cylinder, the handbrake's. Format 85 (W8): the master cylinders
+ * and valves added (a malformed one dropped, with a warning), and the corners wired from them (a line to a part that
+ * isn't there dropped: that corner's brake back on its usual line).
+ */
+function readBrakeLines(raw: unknown, warnings: string[]): BrakeLines | undefined {
   if (!isObj(raw)) return undefined;
   const list = (x: unknown): CornerId[] | undefined => (Array.isArray(x) ? CORNER_IDS.filter((id) => x.includes(id)) : undefined);
   const direct = list(raw.direct), handbrake = list(raw.handbrake);
-  const out: BrakeLines = { ...(direct?.length ? { direct } : {}), ...(handbrake ? { handbrake } : {}) };
+  const mcs: McSpec[] = [];
+  for (const x of Array.isArray(raw.mcs) ? raw.mcs : []) {
+    const type = isObj(x) ? MC_TYPES.find(([t]) => t === x.type)?.[0] : undefined;
+    if (!isObj(x) || typeof x.id !== 'string' || !isMcId(x.id) || !type || mcs.some((m) => m.id === x.id)) { warnings.push('brakeLines: a master cylinder that isn’t one, ignored'); continue; }
+    const corners = list(x.corners);
+    mcs.push({ id: x.id, type, ...(x.off === true && x.id !== MAIN_MC && x.id !== MAIN_HANDBRAKE ? { off: true } : {}), ...(corners && type !== 'pedal' ? { corners } : {}) });
+  }
+  const isPedal = (id: unknown) => typeof id === 'string' && mcsOf({ brakeLines: { mcs } }).some((m) => m.id === id && m.type === 'pedal');
+  const valves: ValveSpec[] = [];
+  for (const x of Array.isArray(raw.valves) ? raw.valves : []) {
+    const outputs = isObj(x) && (x.outputs === 1 || x.outputs === 2 || x.outputs === 4) ? x.outputs : null;
+    if (!isObj(x) || typeof x.id !== 'string' || !isValveId(x.id) || !outputs || valves.some((v) => v.id === x.id)) { warnings.push('brakeLines: a proportioning valve that isn’t one, ignored'); continue; }
+    const shares = Array.isArray(x.shares) && x.shares.length === outputs && x.shares.every((n) => typeof n === 'number' && Number.isFinite(n) && n >= 0 && n <= 100) ? x.shares as number[] : undefined;
+    valves.push({ id: x.id, from: isPedal(x.from) ? x.from as string : MAIN_MC, outputs, ...(x.mode === 'off' || x.mode === 'bypass' ? { mode: x.mode } : {}), ...(shares ? { shares } : {}) });
+  }
+  const vAll = valvesOf({ brakeLines: { valves } });
+  const pedal: Partial<Record<CornerId, string>> = {};
+  const p = isObj(raw.pedal) ? raw.pedal : {};
+  for (const id of CORNER_IDS) {
+    const v = p[id];
+    if (typeof v !== 'string') continue;
+    const m = /^(.+):(\d)$/.exec(v);
+    if (m ? vAll.some((x) => x.id === m[1] && Number(m[2]) < x.outputs) : isPedal(v)) pedal[id] = v;
+  }
+  const out: BrakeLines = {
+    ...(direct?.length ? { direct } : {}), ...(handbrake ? { handbrake } : {}), ...(Object.keys(pedal).length ? { pedal } : {}),
+    ...(mcs.length ? { mcs } : {}), ...(valves.length ? { valves } : {}),
+  };
   return Object.keys(out).length ? out : undefined;
 }
 
@@ -1520,7 +1561,7 @@ export function importProject(data: unknown): ImportResult {
       }
       return parts.length ? { aeroParts: parts } : {};
     })()),
-    ...((() => { const l = readBrakeLines(f.brakeLines); return l ? { brakeLines: l } : {}; })()),
+    ...((() => { const l = readBrakeLines(f.brakeLines, warnings); return l ? { brakeLines: l } : {}; })()),
     // Steering and Power steering nodes added came with format 84: older files have none, quietly.
     ...((() => { const sn = readSteerNodes(f.steerNodes, def.steer, warnings); return sn ? { steerNodes: sn } : {}; })()),
     shimmy: (() => {
@@ -1539,6 +1580,8 @@ export function importProject(data: unknown): ImportResult {
     tests: readTests(f.tests, warnings),
   };
   Object.assign(design, corners[rootOf(activeCorner, links)]);
+  // (W8: two master cylinders or one is the wiring's.)
+  design.brakes = { ...design.brakes, dualMc: dualOf(design) };
   // Before format 55 a set ride height was the chassis reference's (y = 0) above the ground: the same car is at
   // that plus the frame bottom's height in the chassis frame (round 9, K1).
   if (original < 55 && design.rideHeight.on) {

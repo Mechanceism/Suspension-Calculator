@@ -42,7 +42,8 @@ describe('a brake before the differential (transaxle brake)', () => {
     expect(m.settings.FL.brake).toBe('none');
     expect(carProfileDesign('kart').settings.RL.brake).toBe('outboard');
     const d = { ...defaultDesign() } as unknown as AppState;
-    const on = { ...d, brakes: { ...d.brakes, on: true } } as AppState;
+    // (Round 24, W8: the valve bypassed — through it, the front is trimmed to the bias set.)
+    const on = { ...d, brakes: { ...d.brakes, on: true }, nodeModes: { valve: 'bypass' } } as AppState;
     const two = brakesOf(on)!;
     const one = brakesOf({ ...on, settings: { ...on.settings, RL: { ...on.settings.RL, brake: 'driveline' }, RR: { ...on.settings.RR, brake: 'driveline' } } })!;
     expect(one.capacity.axleForce.rear).toBeCloseTo(two.capacity.axleForce.rear / 2, 6);

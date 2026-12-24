@@ -32,7 +32,11 @@ import type { TestDesign } from './tests';
 import type { TireCompound } from '../core/tire/thermal';
 import { driveSettings, matchesSettings, reconcileDrive, keepMotors, MAIN_MOTOR, type Driveline } from './driveline';
 import { wireSteerTo, tidySteerNodes, isRackId, isAssistId, MAIN_RACK, MAIN_ASSIST, type SteerNodes } from './steerNodes';
-import { mcMode, settleBrakes, wireBrakeLines, wireHandbrake, brakeSource, type BrakeLines, type BrakeSource } from './brakeLines';
+import {
+  mcMode, settleBrakes, wireBrakeLines, wireHandbrake, wireLever, brakeSource, sourceMc, parseSource, mcOn, mcOf, mcsOf, valveOf, valveModeOf,
+  putMc, putValve, newBrakeId, dropDangling, dualOf, brakeWired, MAIN_MC, MAIN_HANDBRAKE, MAIN_VALVE,
+  type BrakeLines, type BrakeSource, type McType,
+} from './brakeLines';
 
 export interface Field {
   text: string;
@@ -719,6 +723,29 @@ export interface AppState extends DesignState {
   wireHandbrake(id: CornerId, on: boolean): void;
   /** W5: every braked corner wired from the master cylinder (the hydraulics' own split) or through the valve (the bias set). */
   setBrakeSplit(fromHydraulics: boolean): void;
+  /** W8: a Handbrake or Steering brake master cylinder wired to a corner, or taken off it. */
+  wireLever(id: CornerId, mc: string, on: boolean): void;
+  /** W8: a valve wired from a Pedal master cylinder. */
+  wireValveFrom(valve: string, mc: string): void;
+  /** W8: a master cylinder On or Off (the first two: as setBrakesMode / setHandbrakeMode). */
+  setMcMode(id: string, mode: 'on' | 'off'): void;
+  /** W8: a valve On, Off or Bypass (the first: as setValveMode). */
+  setValveNodeMode(id: string, mode: NodeMode): void;
+  /** W8: a master cylinder's type: what was wired to it that it no longer gives is taken off (those corners don't brake). */
+  setMcType(id: string, type: McType): void;
+  /** W8: a valve's number of outputs (the shares equal again; corners on an output gone are taken off). */
+  setValveOutputs(id: string, outputs: 1 | 2 | 4): void;
+  /** W8: a valve output's share (%): with two outputs, the other's is the rest; the first valve's is the Brake bias. */
+  setValveShare(id: string, out: number, text: string): void;
+  /** W8: a master cylinder or valve added (a Pedal one, unwired; a valve from the first Pedal one, two outputs at 50 %). */
+  addBrakePart(kind: 'mc' | 'valve'): string;
+  /** W8: a master cylinder or valve added taken out (the corners wired from it don't brake). */
+  removeBrakePart(id: string): void;
+  /**
+   * W8: two master cylinders on the pedal (the Brakes panel's tick): the rears from a second Pedal one (added if there's
+   * none), on a balance bar; or every corner back on the first.
+   */
+  setDualMc(on: boolean): void;
   /** Round 17, R11c: the links between corners on different axles (empty: none). */
   setCornerLinks(links: CornerLinkDesign[]): void;
   setShared(axle: Axle, patch: Partial<Pick<SharedDesign, 'antiRollBar' | 'heaveSpring' | 'dropLinkOn'>>): void;
@@ -1865,13 +1892,36 @@ const brakeWiredOf = (s: Pick<AppState, 'settings' | 'nodeModes'>, id: CornerId)
 /**
  * W5: the brakes' modes and wiring set, and each corner's brake worked out from them (`settleBrakes`): one edit.
  */
-function setBrakeState(nodeModes: NodeModes | undefined, lines: BrakeLines | undefined, settings = useApp.getState().settings) {
+function setBrakeState(nodeModes: NodeModes | undefined, lines: BrakeLines | undefined, settings = useApp.getState().settings, unwired: CornerId[] = []) {
   const { brakesWired: _w, ...modes } = nodeModes ?? {};
+  // (W8: corners taken off a part gone: no brake, nothing remembered.)
+  if (unwired.length) {
+    settings = { ...settings };
+    for (const c of unwired) settings[c] = { ...settings[c], brake: 'none' };
+    if (nodeModes?.brakesWired) nodeModes = { ...nodeModes, brakesWired: Object.fromEntries(Object.entries(nodeModes.brakesWired).filter(([k]) => !unwired.includes(k as CornerId))) };
+  }
   // (What's remembered stays remembered until it's settled again from the corners' brakes as wired.)
   const settled = settleBrakes(settings, nodeModes, lines);
   const next: NodeModes = { ...modes, ...(settled.brakesWired ? { brakesWired: settled.brakesWired } : {}) };
-  useApp.setState({ settings: settled.settings, nodeModes: Object.keys(next).length ? next : undefined, brakeLines: lines });
+  // (W8: the Brakes panel's "two master cylinders" follows the wiring: the axles on two Pedal ones.)
+  const s = useApp.getState();
+  const dual = dualOf({ settings: settled.settings, nodeModes: next, brakeLines: lines });
+  useApp.setState({ settings: settled.settings, nodeModes: Object.keys(next).length ? next : undefined, brakeLines: lines, ...(dual !== s.brakes.dualMc ? { brakes: { ...s.brakes, dualMc: dual } } : {}) });
 }
+/** W8: the brake lines with the parts' wires that no longer lead anywhere taken off, then settled. */
+function settleLines(lines: BrakeLines | undefined, nodeModes = useApp.getState().nodeModes) {
+  const s = useApp.getState();
+  const r = dropDangling({ ...s, nodeModes, brakeLines: lines }, lines);
+  setBrakeState(nodeModes, r.lines, s.settings, r.unwired);
+  return r.unwired;
+}
+/** W8: a brake source from this part (a master cylinder, or a valve's output). */
+const sourceGone = (src: BrakeSource, id: string) => { const p = parseSource(src); return 'mc' in p ? p.mc === id : p.valve === id; };
+const compactLines = (l: BrakeLines): BrakeLines | undefined => {
+  const out: BrakeLines = {};
+  for (const [k, v] of Object.entries(l) as [keyof BrakeLines, unknown][]) if (v !== undefined && !(Array.isArray(v) && !v.length && k !== 'handbrake')) (out as Record<string, unknown>)[k] = v;
+  return Object.keys(out).length ? out : undefined;
+};
 
 export const useApp = create<AppState>((set, get) => ({
   ...initialDesign,
@@ -2119,7 +2169,12 @@ export const useApp = create<AppState>((set, get) => ({
     const b = get().brakes;
     set({ brakes: { ...b, [key]: parseField(text, BRAKE_META[key].quantity, b[key]) } });
   },
-  setBrakes: (patch) => set({ brakes: { ...get().brakes, ...patch } }),
+  setBrakes: (patch) => {
+    // (W8: two master cylinders or one is the wiring's: the rears from a second Pedal one, or back on the first.)
+    const { dualMc, ...rest } = patch;
+    set({ brakes: { ...get().brakes, ...rest } });
+    if (dualMc !== undefined) get().setDualMc(dualMc);
+  },
   setFadeField: (key, text) => {
     const b = get().brakes;
     set({ brakes: { ...b, [key]: parseField(text, FADE_META[key].quantity, b[key]) } });
@@ -2257,8 +2312,18 @@ export const useApp = create<AppState>((set, get) => ({
     // (W4: a brake set while the master cylinder is Off turns it back on, the others' brakes with it; W5, and the valve
     // its corner is wired through.)
     if (key === 'brake' && value !== 'none') {
-      if (s.nodeModes?.brakes === 'off') get().setBrakesMode('on');
-      if (brakeSource(get(), id) === 'valve' && get().nodeModes?.valve === 'off') get().setValveMode('on');
+      // (W8: its master cylinder and valve, whichever they are; a line that leads nowhere: straight from the first
+      // Pedal master cylinder instead.)
+      const src = brakeSource(get(), id);
+      const mc = sourceMc(get(), src);
+      if (!mc) {
+        const first = mcsOf(get()).find((m) => m.type === 'pedal')?.id;
+        if (first) set({ brakeLines: wireBrakeLines({ ...get(), settings: { ...get().settings, [id]: { ...get().settings[id], brake: value as BrakeMount } } }, id, first).lines });
+      } else {
+        if (!mcOn(get(), mc)) get().setMcMode(mc, 'on');
+        const p = parseSource(src);
+        if ('valve' in p && valveModeOf(get(), p.valve) === 'off') get().setValveNodeMode(p.valve, 'on');
+      }
     }
     const settings = axleSettings(get().settings, id, key, value);
     // (Round 24, W7: the Power steering tick is the first Power steering node's: a corner it changes leaves a Steering or
@@ -2406,14 +2471,131 @@ export const useApp = create<AppState>((set, get) => ({
     const settings = { ...s.settings, [id]: { ...s.settings[id], brake: from ? mount : 'none' } };
     const nm = s.nodeModes?.brakesWired?.[id] ? { ...s.nodeModes, brakesWired: Object.fromEntries(Object.entries(s.nodeModes.brakesWired).filter(([k]) => k !== id)) } : s.nodeModes;
     setBrakeState(nm, lines, settings);
-    if (moved) s.notify(`${CORNER_NAMES[moved]} moved with it: an axle’s two brakes share one circuit, so both are wired from the ${from === 'mc' ? 'master cylinder' : 'proportioning valve'}.`, 'info');
+    if (moved) s.notify(`${CORNER_NAMES[moved]} moved with it: an axle’s two brakes share one circuit, so both are wired from the same ${from && 'valve' in parseSource(from) ? 'proportioning valve output' : 'master cylinder'}.`, 'info');
   },
   wireHandbrake: (id, on) => set({ brakeLines: wireHandbrake(get(), id, on) }),
   setBrakeSplit: (fromHydraulics) => {
     const s = get();
+    // (W8, on: each corner through a valve straight from that valve's master cylinder instead. Off: those straight from
+    // the first back through its usual valve output; the others as they are.)
     const { direct: _d, ...rest } = s.brakeLines ?? {};
-    const lines: BrakeLines = fromHydraulics ? { ...rest, direct: [...CORNER_IDS] } : rest;
-    setBrakeState(s.nodeModes, Object.keys(lines).length ? lines : undefined);
+    if (!fromHydraulics) { settleLines(compactLines(rest)); return; }
+    const lines: BrakeLines = { ...(s.brakeLines ?? {}) };
+    const direct = new Set(lines.direct ?? []);
+    const pedal = { ...(lines.pedal ?? {}) };
+    for (const c of CORNER_IDS) {
+      const src = brakeSource(s, c);
+      if (!('valve' in parseSource(src))) continue;
+      const mc = sourceMc(s, src) ?? MAIN_MC;
+      delete pedal[c];
+      if (mc === MAIN_MC) direct.add(c); else pedal[c] = mc;
+    }
+    settleLines(compactLines({ ...lines, direct: CORNER_IDS.filter((c) => direct.has(c)), pedal: Object.keys(pedal).length ? pedal : undefined }));
+  },
+  wireLever: (id, mc, on) => set({ brakeLines: compactLines(wireLever(get(), id, mc, on)) }),
+  wireValveFrom: (valve, mc) => {
+    const s = get();
+    const v = valveOf(s, valve);
+    if (!v || mcOf(s, mc)?.type !== 'pedal') return;
+    setBrakeState(s.nodeModes, { ...(s.brakeLines ?? {}), valves: putValve(s.brakeLines ?? {}, { ...v, from: mc }) });
+  },
+  setMcMode: (id, mode) => {
+    if (id === MAIN_MC) return get().setBrakesMode(mode);
+    if (id === MAIN_HANDBRAKE) return get().setHandbrakeMode(mode);
+    const s = get();
+    const m = mcOf(s, id);
+    if (!m) return;
+    const { off: _o, ...rest } = m;
+    setBrakeState(s.nodeModes, { ...(s.brakeLines ?? {}), mcs: putMc(s.brakeLines ?? {}, mode === 'off' ? { ...rest, off: true } : rest) });
+  },
+  setValveNodeMode: (id, mode) => {
+    if (id === MAIN_VALVE) return get().setValveMode(mode);
+    const s = get();
+    const v = valveOf(s, id);
+    if (!v) return;
+    const { mode: _m, ...rest } = v;
+    setBrakeState(s.nodeModes, { ...(s.brakeLines ?? {}), valves: putValve(s.brakeLines ?? {}, mode === 'on' ? rest : { ...rest, mode }) });
+  },
+  setMcType: (id, type) => {
+    const s = get();
+    const m = mcOf(s, id);
+    if (!m || m.type === type) return;
+    // (Its levers' corners go with the old type; the first handbrake's list too.)
+    const { corners: _c, ...rest } = m;
+    let lines: BrakeLines = { ...(s.brakeLines ?? {}), mcs: putMc(s.brakeLines ?? {}, { ...rest, type }) };
+    if (id === MAIN_HANDBRAKE) { const { handbrake: _h, ...l } = lines; lines = type === 'handbrake' ? l : { ...l, handbrake: [] }; }
+    const unwired = settleLines(compactLines(lines));
+    if (unwired.length) s.notify(`${unwired.map((c) => CORNER_NAMES[c]).join(', ')} no longer brake${unwired.length === 1 ? 's' : ''} on the pedal: ${unwired.length === 1 ? 'it was' : 'they were'} wired from it. Wire ${unwired.length === 1 ? 'it' : 'them'} from a pedal master cylinder or a valve.`, 'warn');
+  },
+  setValveOutputs: (id, outputs) => {
+    const s = get();
+    const v = valveOf(s, id);
+    if (!v || v.outputs === outputs) return;
+    const { shares: _s, ...rest } = v;
+    const unwired = settleLines(compactLines({ ...(s.brakeLines ?? {}), valves: putValve(s.brakeLines ?? {}, { ...rest, outputs }) }));
+    if (unwired.length) s.notify(`${unwired.map((c) => CORNER_NAMES[c]).join(', ')} ${unwired.length === 1 ? 'was' : 'were'} on an output the valve no longer has, and no longer brake${unwired.length === 1 ? 's' : ''}.`, 'warn');
+  },
+  setValveShare: (id, out, text) => {
+    const s = get();
+    const v = valveOf(s, id);
+    const x = Number(text.replace(/%\s*$/, ''));
+    if (!v || !Number.isFinite(x) || out >= v.outputs) return;
+    const f = Math.max(0, Math.min(100, x));
+    // (The first valve's two outputs: its first share is the car's Brake bias, as the one valve's was.)
+    if (id === MAIN_VALVE && v.outputs === 2) {
+      const bias = out === 0 ? f : 100 - f;
+      const { shares: _s, ...rest } = v;
+      set({ vehicle: { ...s.vehicle, brakeBias: { text: String(+bias.toFixed(2)), value: bias } }, ...(v.shares ? { brakeLines: { ...(s.brakeLines ?? {}), valves: putValve(s.brakeLines ?? {}, rest) } } : {}) });
+      return;
+    }
+    const shares = [...(v.shares?.length === v.outputs ? v.shares : v.outputs === 1 ? [50] : Array.from({ length: v.outputs }, () => 100 / v.outputs))];
+    shares[out] = f;
+    if (v.outputs === 2) shares[1 - out] = 100 - f;
+    set({ brakeLines: { ...(s.brakeLines ?? {}), valves: putValve(s.brakeLines ?? {}, { ...v, shares }) } });
+  },
+  addBrakePart: (kind) => {
+    const s = get();
+    const id = newBrakeId(s.brakeLines, kind);
+    const lines = s.brakeLines ?? {};
+    if (kind === 'mc') set({ brakeLines: { ...lines, mcs: putMc(lines, { id, type: 'pedal' }) } });
+    else set({ brakeLines: { ...lines, valves: putValve(lines, { id, from: mcsOf(s).find((m) => m.type === 'pedal')?.id ?? MAIN_MC, outputs: 2 }) } });
+    return id;
+  },
+  removeBrakePart: (id) => {
+    const s = get();
+    if (id === MAIN_MC || id === MAIN_HANDBRAKE || id === MAIN_VALVE) return;
+    const lines = s.brakeLines ?? {};
+    const pedal = Object.fromEntries(Object.entries(lines.pedal ?? {}).filter(([, src]) => { const p = parseSource(src); return 'mc' in p ? p.mc !== id : p.valve !== id; }));
+    // (The corners wired from it: taken off, no brake.)
+    const gone = CORNER_IDS.filter((c) => brakeWired(s, c) && sourceGone(brakeSource(s, c), id));
+    const next = compactLines({ ...lines, pedal: Object.keys(pedal).length ? pedal : undefined, mcs: lines.mcs?.filter((m) => m.id !== id), valves: lines.valves?.filter((v) => v.id !== id) });
+    const r = dropDangling({ ...s, brakeLines: next }, next);
+    setBrakeState(s.nodeModes, r.lines, s.settings, [...new Set([...gone, ...r.unwired])]);
+  },
+  setDualMc: (on) => {
+    const s = get();
+    if (on === dualOf(s)) return;
+    const first = mcsOf(s).find((m) => m.type === 'pedal')?.id;
+    if (!on) {
+      // Every corner on another Pedal master cylinder (or a valve from one) back on the first's usual line.
+      if (!first) return;
+      const lines = { ...(s.brakeLines ?? {}) };
+      const pedal = Object.fromEntries(Object.entries(lines.pedal ?? {}).filter(([, src]) => sourceMc(s, src) === first));
+      const direct = (lines.direct ?? []).filter((c) => sourceMc(s, brakeSource(s, c)) === first);
+      settleLines(compactLines({ ...lines, pedal: Object.keys(pedal).length ? pedal : undefined, direct }));
+      return;
+    }
+    // A second Pedal one (the first added, or a new one) straight to the rears.
+    let lines: BrakeLines = { ...(s.brakeLines ?? {}) };
+    let second = mcsOf(s).find((m) => m.type === 'pedal' && m.id !== first)?.id;
+    if (!second) { second = newBrakeId(lines, 'mc'); lines = { ...lines, mcs: putMc(lines, { id: second, type: 'pedal' }) }; }
+    let st = { ...s, brakeLines: lines };
+    for (const c of ['RL', 'RR'] as const) {
+      if (!brakeWired(st, c)) continue;
+      lines = wireBrakeLines(st, c, second).lines ?? {};
+      st = { ...st, brakeLines: lines };
+    }
+    settleLines(compactLines(lines));
   },
   renameNode: (key, name) => {
     const names = { ...(get().nodeNames ?? {}) };

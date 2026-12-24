@@ -13,6 +13,7 @@ import type { CornerId } from '../../core/vehicle/vehicle';
 import type { EditTo, ChoiceTo, WireOp, ModeTo } from './graph';
 import { drivelineOf, cutDrive, wireDrive, newDiffId, removeDiff, newMotorId, removeMotor, MAIN_MOTOR, type DiffSpec } from '../driveline';
 import { newSteerId, removeSteerNode, MAIN_RACK } from '../steerNodes';
+import { isMcId, isValveId, type McType } from '../brakeLines';
 
 /** Make a corner the active one when it isn't (or another corner sharing its design isn't). */
 export function activate(corner: CornerId) {
@@ -60,6 +61,13 @@ export function applyEdit(to: EditTo, text: string, corner?: CornerId) {
     case 'aeroPart': return s.setAeroParts((s.aeroParts ?? []).map((x) => (x.id === to.id ? { ...x, [to.key]: parseField(text, AERO_META[to.key].quantity, x[to.key]) } : x)));
     case 'steerRack': return s.setSteerRackField(to.id, to.key, text);
     case 'assistPower': return s.setAssistField(to.id, text);
+    // (W8: the rear master cylinder's balance bar share is the rest of the front's.)
+    case 'balanceRear': {
+      const v = Number(text.replace(/%\s*$/, ''));
+      if (Number.isFinite(v)) s.setBrakeField('balanceFront', String(Math.max(0, Math.min(100, 100 - v))));
+      return;
+    }
+    case 'valveShare': return s.setValveShare(to.id, to.out, text);
     case 'factor': {
       const v = Number(text.replace(/[×x]\s*$/, ''));
       if (Number.isFinite(v) && v > 0) s.set('strength', { ...s.strength, factor: v });
@@ -85,9 +93,10 @@ export function applyChoice(to: ChoiceTo, value: string | boolean, corner?: Corn
     case 'steered': return s.setCornerSetting(to.corner, 'steered', !!value);
     case 'powered': return s.setCornerSetting(to.corner, 'powered', !!value);
     case 'diffType': return editDiff(to.id, (d) => ({ ...d, type: value as DiffType }));
-    // W5: the master cylinder's hydraulics modelled or not, one or two master cylinders.
+    // W5: the master cylinder's hydraulics modelled or not. W8: a master cylinder's type; a valve's outputs.
     case 'hydraulics': return s.setBrakes({ on: value === 'on' });
-    case 'mcKind': return s.setBrakes({ dualMc: value === 'dual' });
+    case 'mcType': return s.setMcType(to.id, value as McType);
+    case 'valveOutputs': return s.setValveOutputs(to.id, Number(value) as 1 | 2 | 4);
   }
 }
 
@@ -110,6 +119,9 @@ export function applyWire(op: WireOp) {
   if (op.op === 'assistFrom') return s.wireAssistFrom(op.assist, op.rack);
   if (op.op === 'brake') return s.wireBrake(op.corner, op.from);
   if (op.op === 'hand') return s.wireHandbrake(op.corner, op.on);
+  // (W8: a valve from a master cylinder; a handbrake or steering brake master cylinder on a corner.)
+  if (op.op === 'valveFrom') return s.wireValveFrom(op.valve, op.mc);
+  if (op.op === 'lever') return s.wireLever(op.corner, op.mc, op.on);
   const dl = drivelineOf(s);
   if (op.op === 'driveCut') return s.setDriveline(cutDrive(dl, op.to));
   const next = wireDrive(dl, op.from, op.to);
@@ -124,6 +136,9 @@ export function applyMode(to: ModeTo, mode: NodeMode) {
   if (typeof to === 'object' && 'aeroPart' in to) return s.setAeroParts((s.aeroParts ?? []).map((x) => (x.id === to.aeroPart ? { ...x, on: mode === 'on' } : x)));
   // (W7: a Power steering node added.)
   if (typeof to === 'object' && 'assist' in to) return s.setAssistMode(to.assist, mode);
+  // (W8: a master cylinder or a valve added.)
+  if (typeof to === 'object' && 'mc' in to) return s.setMcMode(to.mc, mode === 'off' ? 'off' : 'on');
+  if (typeof to === 'object' && 'valve' in to) return s.setValveNodeMode(to.valve, mode);
   if (typeof to === 'object') return editDiff(to.diff, (d) => { const { mode: _, ...rest } = d; return mode === 'on' ? rest : { ...rest, mode }; });
   switch (to) {
     case 'aero': return s.setAero({ on: mode === 'on' });
@@ -195,6 +210,16 @@ export function addAssist(at?: [number, number]): string {
   return id;
 }
 
+/**
+ * W8: a master cylinder added (on the pedal, unwired — its type changed in its node), or a proportioning valve (from
+ * the first pedal master cylinder, two outputs at 50 %, unwired to corners), where it's put.
+ */
+export function addBrakePart(kind: 'mc' | 'valve', at?: [number, number]): string {
+  const id = useApp.getState().addBrakePart(kind);
+  place(id, at);
+  return id;
+}
+
 const place = (id: string, at?: [number, number]) => {
   if (at) useApp.setState({ nodeLayout: { ...(useApp.getState().nodeLayout ?? {}), [`car/${id}`]: [Math.round(at[0]), Math.round(at[1])] } });
 };
@@ -206,6 +231,8 @@ const place = (id: string, at?: [number, number]) => {
 export function removeDiffNode(id: string) {
   const s = useApp.getState();
   if (s.aeroParts?.some((x) => x.id === id)) return s.setAeroParts(s.aeroParts.filter((x) => x.id !== id));
+  // (W8: a master cylinder or a valve added.)
+  if (isMcId(id) || isValveId(id)) return s.removeBrakePart(id);
   if (s.steerNodes?.racks?.some((r) => r.id === id) || s.steerNodes?.assists?.some((a) => a.id === id)) {
     const r = removeSteerNode(s, id);
     useApp.setState({ settings: { ...s.settings, ...r.settings } as typeof s.settings, steerNodes: r.steerNodes, ...(!r.settings[s.activeCorner].steered && s.settings[s.activeCorner].steered ? { rack: 0 } : {}) });

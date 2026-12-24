@@ -21,7 +21,7 @@ import {
   nodeGraph, placed, layoutKey, designGroups, designTypeName, nodeWidth, nodeHeight, wireFor, ADDABLE, ONE_ONLY,
   type GraphNode, type GraphEdge, type NodeRow, type NodeLevel, type SocketKind, type NodeTone, type NodeModeSwitch, type WireOp,
 } from './graph';
-import { activate, applyEdit, applyChoice, applyWire, applyMode, addDiff, addMotor, addAero, addSteerRack, addAssist, removeDiffNode } from './edits';
+import { activate, applyEdit, applyChoice, applyWire, applyMode, addDiff, addMotor, addAero, addSteerRack, addAssist, addBrakePart, removeDiffNode } from './edits';
 import { useNodeView, setNodeLevel } from './nodeViewStore';
 import { COLORS } from '../viewport/Scene';
 import { Local } from '../panels/UnitText';
@@ -31,7 +31,7 @@ import { useStrengthMenu } from '../strengthTable';
 /** Each socket kind's colour (what the wire carries). */
 export const SOCKET_COLORS: Record<SocketKind, string> = {
   pivot: '#9aa3b2', ball: '#e9c46a', mount: '#ff7eb6', hub: '#8ecae6', body: '#e76f51', steer: '#f5d547', drive: '#06d6a0',
-  brake: '#ef476f', hand: '#f4a261', bar: '#c77dff', grip: '#ffb347', contact: '#90be6d', link: '#c77dff', air: '#adb5bd', hitch: '#bc8a5f',
+  brake: '#ef476f', hand: '#f4a261', steerBrake: '#ff9f9f', bar: '#c77dff', grip: '#ffb347', contact: '#90be6d', link: '#c77dff', air: '#adb5bd', hitch: '#bc8a5f',
 };
 const TONE_COLORS: Record<NodeTone, string> = {
   ...COLORS, rack: COLORS.steering,
@@ -177,7 +177,7 @@ const PartNode = memo(function PartNode({ data }: NodeProps<FlowNode>) {
           {/* W4: rename, and take out a node that can be (a differential). */}
           <span className="gnode-tools nodrag">
             {n.nameKey && <button title={`Rename (F2)${n.defaultTitle && n.title !== n.defaultTitle ? ` · its usual name: ${n.defaultTitle}` : ''}`} aria-label="Rename" onClick={(e) => { e.stopPropagation(); useRenaming.setState({ id: n.id }); }} onDoubleClick={(e) => e.stopPropagation()}>✎</button>}
-            {n.removable && <button title="Take it out (Delete): what it drove isn’t driven" aria-label="Take it out" onClick={(e) => { e.stopPropagation(); removeDiffNode(n.id); }} onDoubleClick={(e) => e.stopPropagation()}>✕</button>}
+            {n.removable && <button title="Take it out (Delete): what's wired from it loses it" aria-label="Take it out" onClick={(e) => { e.stopPropagation(); removeDiffNode(n.id); }} onDoubleClick={(e) => e.stopPropagation()}>✕</button>}
           </span>
         </span>
         {n.mode && <ModeSwitch m={n.mode} />}
@@ -465,7 +465,8 @@ function NodeCanvas({ level, setNodeLevel }: { level: NodeLevel; setNodeLevel: (
     const p = rf.screenToFlowPosition(addAt);
     // (W7: not on top of a node already there — added twice at one spot, the second covered the first: moved down
     // until it's clear.)
-    const w = 240, h = 120;
+    // (W8: room for it to grow a little — a valve given four outputs — before it reaches the next.)
+    const w = 240, h = 200;
     const bottom = (n: { position: { y: number }; measured?: { height?: number } }) => n.position.y + (n.measured?.height ?? h);
     for (let k = 0; k < 40; k++) {
       const under = rf.getNodes().filter((n) => p.x < n.position.x + (n.measured?.width ?? w) && p.x + w > n.position.x && p.y < bottom(n) && p.y + h > n.position.y);
@@ -474,7 +475,9 @@ function NodeCanvas({ level, setNodeLevel }: { level: NodeLevel; setNodeLevel: (
     }
     // (W6: a motor of its own too; W6: an aero part.)
     if (kind === 'motor') addMotor([p.x, p.y]); else if (kind === 'aero') addAero([p.x, p.y]);
-    else if (kind === 'steering') addSteerRack([p.x, p.y]); else if (kind === 'psteer') addAssist([p.x, p.y]); else addDiff([p.x, p.y]);
+    else if (kind === 'steering') addSteerRack([p.x, p.y]); else if (kind === 'psteer') addAssist([p.x, p.y]);
+    // (W8: a master cylinder, a proportioning valve.)
+    else if (kind === 'mc' || kind === 'valve') addBrakePart(kind, [p.x, p.y]); else addDiff([p.x, p.y]);
     setAddAt(null);
   }, [addAt, rf]);
 

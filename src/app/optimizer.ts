@@ -9,7 +9,7 @@ import { brakeCapacity, type BrakeSystem, type BrakeCapacity, type BrakeAxle, ty
 import type { BrakeThermal } from '../core/vehicle/brakeThermal';
 import type { TrailerSpec } from '../core/vehicle/towing';
 import { centerDiffOf, drivelineOf, driveUnits } from './driveline';
-import { axleCircuit, brakeBias, handbrakeFor } from './brakeLines';
+import { dualOf, valveGains, valveBias, handbrakeFor } from './brakeLines';
 import {
   GOAL_META, reportCorner, variableValue, getPoint,
   type CornerProblem, type CornerReport, type HardpointId, type ProgressInfo, type Variable, type Hold,
@@ -232,7 +232,7 @@ export interface BrakesModel {
   tireRadius: { front: number; rear: number };
 }
 
-export function brakesOf(s: Pick<AppState, 'brakes'> & Partial<Pick<AppState, 'settings'>> & Parameters<typeof mergedCorners>[0]): BrakesModel | null {
+export function brakesOf(s: Pick<AppState, 'brakes'> & Partial<Pick<AppState, 'settings' | 'nodeModes' | 'brakeLines' | 'vehicle'>> & Parameters<typeof mergedCorners>[0]): BrakesModel | null {
   const b = s.brakes;
   if (!b?.on) return null;
   const v = (k: BrakeKey | BrakeMoreKey) => b[k].value;
@@ -241,8 +241,10 @@ export function brakesOf(s: Pick<AppState, 'brakes'> & Partial<Pick<AppState, 's
     mcBore: v(`mcBore${side}`), pistonDiameter: v(`pistonDia${side}`), pistonsPerSide: v(`pistons${side}`), padMu: v(`padMu${side}`), rotorRadius: v(`rotorR${side}`),
     wheelCylinder: v(`wcBore${side}`), drumRadius: v(`drumR${side}`), brakeFactor: v(`brakeFactor${side}`), fadeSensitivity: drum ? v('drumFadeK') : 1,
   });
+  // (Round 24, W8: the axles on two master cylinders as wired — a balance bar between them — or one tandem.)
+  const wired = s.settings ? { settings: s.settings, nodeModes: s.nodeModes, brakeLines: s.brakeLines, ...(s.vehicle ? { vehicle: s.vehicle } : {}) } : null;
   const system: BrakeSystem = {
-    maxPedalForce: v('maxPedalForce'), pedalRatio: v('pedalRatio'), boost: v('boost'), dualMc: b.dualMc, balanceFront: v('balanceFront') / 100,
+    maxPedalForce: v('maxPedalForce'), pedalRatio: v('pedalRatio'), boost: v('boost'), dualMc: wired ? dualOf(wired) : b.dualMc, balanceFront: v('balanceFront') / 100,
     front: axle('F', !!b.drumF), rear: axle('R', !!b.drumR),
   };
   // One brake through the differential: one rotor for the axle (round 5).
@@ -251,6 +253,12 @@ export function brakesOf(s: Pick<AppState, 'brakes'> & Partial<Pick<AppState, 's
   const all = mergedCorners(s);
   const g = (id: CornerId) => all[rootOf(id, s.links)].geom.scalars;
   const r = (id: CornerId) => g(id).tireDiameter.value / 2;
+  // (W8: each circuit's pressure share through its proportioning valve, from the braking each axle makes at full pressure.)
+  if (wired) {
+    const natural = brakeCapacity(system, { front: r('FL'), rear: r('RL') }).axleForce;
+    const gain = valveGains(wired, natural);
+    if (gain.front !== 1 || gain.rear !== 1) system.gain = gain;
+  }
   const room = (id: CornerId): WheelRoom => ({ rimDiameter: g(id).rimDiameter.value, clearance: v('brakeRoom'), padHeight: v('padHeight') });
   const f = (k: FadeKey) => b[k].value;
   const thermal: BrakeThermal | undefined = b.fade ? {
@@ -272,13 +280,13 @@ export function brakesOf(s: Pick<AppState, 'brakes'> & Partial<Pick<AppState, 's
  * modelled) for an axle wired straight from the master cylinder, or between them (`brakeLines.ts` § brakeBias).
  */
 export function brakeBiasOf(s: Parameters<typeof brakesOf>[0] & Pick<AppState, 'vehicle' | 'settings' | 'nodeModes' | 'brakeLines'>, brakes?: BrakesModel | null): number {
-  const set = s.vehicle.brakeBias.value / 100;
-  if (hydraulicSplitOff(s)) return set;
+  // (W8: both axles on one valve's outputs, or one axle braked: exact. Else the hydraulics' split, with each circuit's
+  // pressure share through its valve — worked out even with the hydraulics not modelled.)
+  const exact = valveBias(s);
+  if (exact !== null) return exact;
   const nat = (brakes ?? brakesOf({ ...s, brakes: { ...s.brakes, on: true } }))?.capacity.bias ?? NaN;
-  return brakeBias(s, set, nat);
+  return Number.isFinite(nat) ? nat : s.vehicle.brakeBias.value / 100;
 }
-/** Both axles through the valve (or one braked through it): the bias set, nothing else needed. */
-const hydraulicSplitOff = (s: Parameters<typeof brakeBias>[0]) => axleCircuit(s, true) !== 'mc' && axleCircuit(s, false) !== 'mc';
 
 /** The trailer from the towing inputs, or undefined when not towing. */
 export function trailerOf(s: Pick<AppState, 'tow'>): TrailerSpec | undefined {

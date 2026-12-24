@@ -7,7 +7,7 @@
  * holds: a balance bar is re-set to it, a tandem master cylinder picks the front / rear pair nearest to it.
  */
 import { brakesOf, type BrakesModel } from './optimizer';
-import { hydraulicSplit } from './brakeLines';
+import { hydraulicSplit, valveBias } from './brakeLines';
 import type { AppState, BrakeSettings, Field } from './store';
 import {
   brakeLadder, pickStep, pedalTravel, wheelTorque, area, brakeCapacity,
@@ -66,11 +66,18 @@ export function sizeBrakes(s: AppState, use: { front: number; rear: number }): B
     return t.strokeUse <= 1 && t.pedal <= m.detail.maxPedalTravel;
   };
   const picks: Partial<Record<Axle, { step: BrakeStep; ladder: BrakeStep[]; need: number }>> = {};
+  // (Round 24, W8: both axles on one valve's outputs share the braking as set — the valve lowers the one that would
+  // get more. Each axle's force then grows only with the other's: both are sized to the harder use, and the axle the
+  // valve trims needs only the brake that makes its share, not more.)
+  const vb = valveBias(s);
+  const coupled = vb !== null && vb > 0 && vb < 1 && use.front > 0 && use.rear > 0;
+  const natural = coupled ? brakeCapacity({ ...m.system, gain: undefined }, m.tireRadius).axleForce : null;
+  const top = Math.max(use.front, use.rear);
   for (const axle of ['front', 'rear'] as const) {
     const u = use[axle];
     if (!(u > 0) || !Number.isFinite(u)) continue;
     const a = sys[axle];
-    const need = u * (1 + reserve);
+    const need = natural && natural[axle] > 0 ? top * (1 + reserve) * m.capacity.axleForce[axle] / natural[axle] : u * (1 + reserve);
     const room = m.room[axle];
     let ladder = brakeLadder(a.kind ?? 'disc', room);
     let pick = pickStep(a, ladder, need, (c) => pedalOk(axle, c));

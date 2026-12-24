@@ -228,15 +228,18 @@ describe('the nodes', () => {
 
   it('the proportioning valve: its bias, the hydraulics’ own split straight from the master cylinder, and between them', () => {
     const set = useApp.getState().vehicle.brakeBias.value / 100;
-    const nat = brakesOf({ ...useApp.getState(), brakes: { ...useApp.getState().brakes, on: true } })!.capacity.bias;
+    // (W8: the hydraulics' own split, the valve bypassed — through it, the capacity is trimmed to the bias set.)
+    const nat = brakesOf({ ...useApp.getState(), brakes: { ...useApp.getState().brakes, on: true }, nodeModes: { valve: 'bypass' } })!.capacity.bias;
+    expect(brakesOf({ ...useApp.getState(), brakes: { ...useApp.getState().brakes, on: true } })!.capacity.bias).toBeCloseTo(set, 9);
     expect(Math.abs(nat - set)).toBeGreaterThan(0.01);
     // Through the valve (as every design starts): the bias set.
     expect(brakeBiasOf(useApp.getState())).toBeCloseTo(set, 9);
     // Straight from the master cylinder: the hydraulics' own (an axle moves as one: its other corner moves with it).
     applyWire({ op: 'brake', corner: 'FL', from: 'mc' });
     expect(useApp.getState().brakeLines?.direct).toEqual(['FL', 'FR']);
-    // Rears through the valve only: it can only lower them, so the front share is the larger of the two.
-    expect(brakeBiasOf(useApp.getState())).toBeCloseTo(Math.max(nat, set), 9);
+    // Rears through the valve only (W8: a valve shares the braking among its own outputs; with only the rears' wired it
+    // has nothing to share it with): the hydraulics' own.
+    expect(brakeBiasOf(useApp.getState())).toBeCloseTo(nat, 9);
     applyWire({ op: 'brake', corner: 'RR', from: 'mc' });
     expect(hydraulicSplit(useApp.getState())).toBe(true);
     expect(brakeBiasOf(useApp.getState())).toBeCloseTo(nat, 9);

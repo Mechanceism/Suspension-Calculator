@@ -28,6 +28,9 @@ import { columns, defaultMeasureFrame, type CadFrame, type Column } from './meas
 import { STATE_KEY } from './anchors';
 import { racksOf } from './steerNodes';
 import { zipFiles } from './zip';
+import { bakeRun, type BlenderRun, type RunBake } from './blenderRun';
+
+export type { BlenderRun } from './blenderRun';
 
 export const BLENDER_SCRIPT = 'SuspensionRig';
 export const BLENDER_COLLECTION = 'Suspension Calculator';
@@ -38,8 +41,12 @@ export interface BlenderOptions {
   fps: 24 | 30 | 60;
   /** Which way the car faces: −Y (Blender's front view looks at its front) or +Y. */
   forward: '-Y' | '+Y';
+  /** The motion: the sweeps, or a test run on its course (Z7). */
+  motion: 'sweeps' | 'run';
+  /** A run: switch between the trackside cameras as the car passes them (timeline markers bound to them). */
+  trackside: boolean;
 }
-export const DEFAULT_BLENDER: BlenderOptions = { detail: 'points', sweeps: { bump: true, roll: true, steer: true }, fps: 24, forward: '-Y' };
+export const DEFAULT_BLENDER: BlenderOptions = { detail: 'points', sweeps: { bump: true, roll: true, steer: true }, fps: 24, forward: '-Y', motion: 'sweeps', trackside: false };
 
 /** The sweeps' lengths (s). */
 const SWEEP_SECONDS = { bump: 2, roll: 2, steer: 3 } as const;
@@ -149,6 +156,8 @@ export interface BlenderData {
   bones: BlenderBone[];
   wheels: BlenderWheel[];
   notes: string[];
+  /** A test run (Z7): the rig's motion, the wheels' turn, the road, the cameras. */
+  run: (Omit<RunBake, 'inputs' | 'markers' | 'notes'> & { name: string; switchCameras: boolean; chase: [number, number] }) | null;
 }
 
 /** The strength part a link is (its tube in the Strength menu), by its ends. */
@@ -170,7 +179,7 @@ function strengthPartOf(part: string, a: PointKey, b: PointKey, multi: boolean):
  * The script's data: the points, the solver's bodies' motions, the bones, the wheels, through the sweeps. `s` is the
  * design with the motion's range (the app's droop and bump; 50 mm each when absent).
  */
-export function blenderData(s: DesignState & { droop?: number; bump?: number }, opts: BlenderOptions = DEFAULT_BLENDER, name = 'Untitled'): BlenderData {
+export function blenderData(s: DesignState & { droop?: number; bump?: number }, opts: BlenderOptions = DEFAULT_BLENDER, name = 'Untitled', run?: BlenderRun | null): BlenderData {
   const cad = blenderFrame(s, opts.forward);
   const model: CadModel = cadModel(s, cad);
   const wb = s.vehicle.wheelbase.value;
@@ -179,7 +188,13 @@ export function blenderData(s: DesignState & { droop?: number; bump?: number }, 
   const notes: string[] = [];
   const range = { bump: Math.abs(s.bump ?? 50), droop: Math.abs(s.droop ?? 50), rack: Math.abs(s.steer.rackLimit.value) };
   const steeredAny = CORNER_IDS.some((c) => s.settings[c]?.steered);
-  const { frames, markers } = sweepFrames({ ...opts, sweeps: { ...opts.sweeps, steer: opts.sweeps.steer && steeredAny } }, range);
+  let frames: FrameInput[], markers: [string, number][];
+  let bake: RunBake | null = null;
+  if (opts.motion === 'run') {
+    if (!run) throw new Error('No test run to export: run a test in the Tests tab first.');
+    bake = bakeRun(run, opts.fps, cad);
+    frames = bake.inputs; markers = bake.markers; notes.push(...bake.notes);
+  } else ({ frames, markers } = sweepFrames({ ...opts, sweeps: { ...opts.sweeps, steer: opts.sweeps.steer && steeredAny } }, range));
   const ownRacks = racksOf(s, { cFactor: s.steer.cFactor.value });
 
   // Each corner's solver, its design state, and its points' design positions (shown, metres).
@@ -223,10 +238,11 @@ export function blenderData(s: DesignState & { droop?: number; bump?: number }, 
     states.push(st); prev = st;
   }
   if (held) notes.push(`${held} corner frames didn't solve and hold the frame before (the linkage locks within the travel).`);
-  const design = states[0]!;
+  // (The design position: the rest pose every motion is from.)
+  const design = solveFrame({ travel: { FL: 0, FR: 0, RL: 0, RR: 0 }, rack: 0 }, {});
 
-  // Each frame, each corner: its points and its bodies' motions, in Blender's frame.
-  const shown: Record<CornerId, ShownState>[] = states.map((st) => {
+  // The design, then each frame, each corner: its points and its bodies' motions, in Blender's frame.
+  const shownAll: Record<CornerId, ShownState>[] = [design, ...states].map((st) => {
     const rec = {} as Record<CornerId, ShownState>;
     for (const b of built) {
       const cs = st[b.c], d0 = design[b.c];
@@ -259,11 +275,13 @@ export function blenderData(s: DesignState & { droop?: number; bump?: number }, 
     }
     return rec;
   });
+  const rest0 = shownAll[0]!;
+  const shown = shownAll.slice(1);
 
   // The points: their rest positions and, when they move, every frame's.
   const moving = frames.length > 1;
   const points = model.points.map((p) => {
-    const rest = shown[0]![p.corner].pts.get(p.name)!;
+    const rest = rest0[p.corner].pts.get(p.name)!;
     const track = shown.map((f) => f[p.corner].pts.get(p.name)!);
     const moves = moving && track.some((v) => dist(v, rest) > 1e-6);
     return { name: p.name, label: p.label, corner: p.corner, rest: rest.map(r5) as V3, keys: moves ? track.flatMap((v) => v.map(r5)) : null };
@@ -279,7 +297,7 @@ export function blenderData(s: DesignState & { droop?: number; bump?: number }, 
   const usedBodies = new Set<string>();
   const bodyFor = (c: CornerId, part: string, names: string[]): string | null => {
     if (names.every((n) => trackOf(n, c).every((v) => dist(v, restOf.get(n)!) < 1e-6))) return null;
-    const ids = [...shown[0]![c].bodies.keys()].filter((id) => id !== 'chassis');
+    const ids = [...rest0[c].bodies.keys()].filter((id) => id !== 'chassis');
     const pref = [part, part === 'upright' ? 'axle' : '', 'upright'];
     ids.sort((x, y) => (pref.includes(x) ? pref.indexOf(x) : 9) - (pref.includes(y) ? pref.indexOf(y) : 9));
     for (const id of ids) if (carries(c, id, names)) { usedBodies.add(`${c}:${id}`); return `${c}_${id}`; }
@@ -304,7 +322,7 @@ export function blenderData(s: DesignState & { droop?: number; bump?: number }, 
     let body = axleLine ? null : bodyFor(c, part, [l.a, l.b]);
     if (axleLine) {
       // (A solid axle's housing: on the axle body, as each side sees it.)
-      const ids = [...shown[0]![c].bodies.keys()].filter((id) => id === 'axle' || id === 'upright');
+      const ids = [...rest0[c].bodies.keys()].filter((id) => id === 'axle' || id === 'upright');
       for (const id of ids) if (shown.every((f) => { const d = f[c].bodies.get(id)!; return dist(apply(d, restOf.get(l.a)!), f[c].pts.get(l.a)!) < 5e-5 && dist(apply(d, restOf.get(l.b)!), f[pb.corner].pts.get(l.b)!) < 5e-5; })) { body = `${c}_${id}`; usedBodies.add(`${c}:${id}`); break; }
     }
     const lens = shown.map((f) => dist(f[c].pts.get(l.a)!, f[pb.corner].pts.get(l.b)!));
@@ -327,17 +345,17 @@ export function blenderData(s: DesignState & { droop?: number; bump?: number }, 
     const hub = `${b.c}_Hub_Ctr`;
     const hubName = model.points.find((p) => p.corner === b.c && p.key === 'wheelCenter')?.name ?? hub;
     const sc = b.g.scalars;
-    const axis0 = shown[0]![b.c].spin;
+    const axis0 = rest0[b.c].spin;
     const et = Number.isFinite(sc.wheelOffset.value) ? sc.wheelOffset.value : 0;
     const rest = restOf.get(hubName)!;
     const center = [0, 1, 2].map((i) => r5(rest[i]! - (et / 1000) * axis0[i]!)) as V3;
-    const ids = [...shown[0]![b.c].bodies.keys()].filter((id) => id !== 'chassis').sort((x, y) => (x === 'upright' ? -1 : y === 'upright' ? 1 : 0));
+    const ids = [...rest0[b.c].bodies.keys()].filter((id) => id !== 'chassis').sort((x, y) => (x === 'upright' ? -1 : y === 'upright' ? 1 : 0));
     let body: string | null = null;
     for (const id of ids) {
       const ok = shown.every((f) => { const d = f[b.c].bodies.get(id)!; return dist(apply(d, rest), f[b.c].pts.get(hubName)!) < 5e-5 && dist(turn(d, axis0), f[b.c].spin) < 1e-4; });
       if (ok) { body = `${b.c}_${id}`; usedBodies.add(`${b.c}:${id}`); break; }
     }
-    if (!body && moving) notes.push(`${b.c}: no part carries the wheel through the sweeps; its wheel bone stays at the design position.`);
+    if (!body && moving) notes.push(`${b.c}: no part carries the wheel through the motion; its wheel bone stays at the design position.`);
     return {
       corner: b.c, name: `${b.c}_Wheel`, hub: hubName, center, axis: axis0.map(r6) as V3, body,
       radius: r5(sc.tireDiameter.value / 2000), width: r5(sc.tireWidth.value / 1000), rim: r5(sc.rimDiameter.value / 2000),
@@ -360,9 +378,13 @@ export function blenderData(s: DesignState & { droop?: number; bump?: number }, 
 
   const ax = opts.forward === '-Y' ? 'the car facing −Y' : 'the car facing +Y';
   return {
-    name, source: `${name}; metres, Z up, ${ax}, the origin on the ground under the middle of the wheelbase`,
+    name, source: `${name}; metres, Z up, ${ax}, the origin on the ground under the middle of the wheelbase${bake && run ? `; driven in ${run.name}'s world (the course from the origin, heading +X)` : ''}`,
     collection: BLENDER_COLLECTION, fps: opts.fps, frameEnd: frames.length, markers, detail: opts.detail, forward: opts.forward,
     points, bodies, bones, wheels, notes,
+    run: bake && run ? {
+      name: run.name, rig: bake.rig, spin: bake.spin, road: bake.road, ground: bake.ground, trackside: bake.trackside, forward: bake.forward,
+      duration: bake.duration, switchCameras: opts.trackside, chase: [7, 2.2],
+    } : null,
   };
 }
 
@@ -375,7 +397,7 @@ export function blenderPython(data: BlenderData): string {
 # In Blender (2.93 or later): the Scripting workspace, Text > Open this file, then Run Script (or: blender --python
 # ${BLENDER_SCRIPT}.py). It builds the collection "${data.collection}" (rebuilt on each run, so run a new export the same
 # way): an empty per hardpoint, an armature "Suspension rig" with a bone per link and a wheel bone per hub, and the
-# sweeps keyed on the timeline (markers: ${data.markers.map((m) => m[0]).join(', ')}).
+# ${data.run ? `run of ${data.run.name} keyed (the road, the car along it, cameras)` : 'sweeps keyed'} on the timeline (markers: ${data.markers.slice(0, 6).map((m) => m[0]).join(', ')}${data.markers.length > 6 ? '…' : ''}).
 #
 # To attach your own models: parent a model to a bone (select the model, then the rig, Pose Mode, select the bone,
 # Ctrl+P > Bone). A bone on one part (an arm's leg, the upright) turns exactly as the part does; the wheel models go on
@@ -398,6 +420,8 @@ def remove_tree(coll):
                 bpy.data.meshes.remove(data)
             elif isinstance(data, bpy.types.Armature):
                 bpy.data.armatures.remove(data)
+            elif isinstance(data, bpy.types.Camera):
+                bpy.data.cameras.remove(data)
     if coll.name != DATA['collection']:
         bpy.data.collections.remove(coll)
 
@@ -500,6 +524,127 @@ def key_track(owner, path, frames, values, size):
         fc.update()
 
 
+def look(eye, target):
+    # A camera at eye looking at target (its -Z forward, +Y up).
+    d = Vector(target) - Vector(eye)
+    return d.to_track_quat('-Z', 'Y')
+
+
+def camera(name, coll, lens=35.0, ortho=None):
+    cd = bpy.data.cameras.new(name)
+    cd.lens = lens
+    cd.clip_end = 5000.0
+    if ortho:
+        cd.type = 'ORTHO'
+        cd.ortho_scale = ortho
+    o = bpy.data.objects.new(name, cd)
+    coll.objects.link(o)
+    o.rotation_mode = 'QUATERNION'
+    return o
+
+
+def key_quats(owner, frames, quats):
+    flat, last = [], None
+    for q in quats:
+        if last is not None and q.dot(last) < 0:
+            q = Quaternion((-q[0], -q[1], -q[2], -q[3]))
+        last = q
+        flat += list(q)
+    key_track(owner, 'rotation_quaternion', frames, flat, 4)
+
+
+def drive(scene, coll, rig, frames, n):
+    # A test run (Z7): the road, the car driven along it, its wheels turning, and the cameras.
+    RUN = DATA['run']
+    course = sub(coll, 'Course')
+    cams = sub(coll, 'Cameras')
+    road = RUN['road']
+    v, f = road['verts'], road['faces']
+    me = bpy.data.meshes.new('SC road')
+    me.from_pydata([tuple(v[3 * i:3 * i + 3]) for i in range(len(v) // 3)], [], [tuple(f[4 * i:4 * i + 4]) for i in range(len(f) // 4)])
+    me.update()
+    me.materials.append(material('SC road', (0.12, 0.13, 0.15, 1.0)))
+    o = bpy.data.objects.new('Road', me)
+    course.objects.link(o)
+    g = RUN['ground']
+    cx, cy, cz = g['center']
+    hx, hy = g['size'][0] / 2, g['size'][1] / 2
+    me = bpy.data.meshes.new('SC ground')
+    me.from_pydata([(cx - hx, cy - hy, cz), (cx + hx, cy - hy, cz), (cx + hx, cy + hy, cz), (cx - hx, cy + hy, cz)], [], [(0, 1, 2, 3)])
+    me.update()
+    me.materials.append(material('SC ground', (0.22, 0.26, 0.2, 1.0)))
+    o = bpy.data.objects.new('Ground', me)
+    course.objects.link(o)
+
+    # The car: the rig (its points and bones with it) along the course.
+    rig.rotation_mode = 'QUATERNION'
+    k = RUN['rig']
+    if not rig.animation_data or not rig.animation_data.action:
+        rig.animation_data_create()
+        rig.animation_data.action = bpy.data.actions.new('SC rig')
+    locs, rots = [], []
+    for i in range(n):
+        locs += k[7 * i:7 * i + 3]
+        rots += k[7 * i + 3:7 * i + 7]
+    key_track(rig, 'location', frames, locs, 3)
+    key_track(rig, 'rotation_quaternion', frames, rots, 4)
+    # The wheels turning (each spin bone about its axle).
+    for w in DATA['wheels']:
+        a = RUN['spin'].get(w['corner'])
+        if not a:
+            continue
+        pb = rig.pose.bones[w['name'] + '_Spin']
+        pb.rotation_mode = 'QUATERNION'
+        q = []
+        for i in range(n):
+            q += [math.cos(a[i] / 2), 0.0, math.sin(a[i] / 2), 0.0]
+        key_track(rig, 'pose.bones["{}"].rotation_quaternion'.format(pb.name), frames, q, 4)
+
+    # The cameras: a chase camera behind the car (the scene's), one overhead, and trackside ones turning to follow it.
+    car = [Vector(k[7 * i:7 * i + 3]) for i in range(n)]
+    turn = [Quaternion(k[7 * i + 3:7 * i + 7]) for i in range(n)]
+    up = Vector((0.0, 0.0, 0.6))
+    fwd0 = Vector(RUN['forward'])
+    back, high = RUN['chase']
+    a = 1.0 - math.exp(-1.0 / (DATA['fps'] * 0.6))
+    chase = camera('Chase', cams)
+    eyes, quats, smooth = [], [], None
+    for i in range(n):
+        f = turn[i].to_matrix() @ fwd0
+        f = Vector((f[0], f[1], 0.0))
+        f = f.normalized() if f.length > 1e-6 else Vector((1.0, 0.0, 0.0))
+        smooth = f if smooth is None else (smooth * (1.0 - a) + f * a).normalized()
+        eye = car[i] - smooth * back + Vector((0.0, 0.0, high))
+        eyes += list(eye)
+        quats.append(look(eye, car[i] + up))
+    chase.animation_data_create()
+    chase.animation_data.action = bpy.data.actions.new('SC Chase')
+    key_track(chase, 'location', frames, eyes, 3)
+    key_quats(chase, frames, quats)
+    scene.camera = chase
+    span = max(g['size'][0], g['size'][1])
+    top = camera('Overhead', cams, ortho=span)
+    top.location = (cx, cy, cz + span + 50.0)
+    top.rotation_quaternion = (1.0, 0.0, 0.0, 0.0)
+    side = []
+    for j, p in enumerate(RUN['trackside']):
+        c = camera('Trackside {}'.format(j + 1), cams, 50.0)
+        c.location = p
+        c.animation_data_create()
+        c.animation_data.action = bpy.data.actions.new('SC Trackside {}'.format(j + 1))
+        key_quats(c, frames, [look(p, car[i] + up) for i in range(n)])
+        side.append(c)
+    if RUN['switchCameras'] and side:
+        # Bind each trackside camera from when the car is nearest it (timeline markers switch the scene's camera).
+        last = None
+        for i in range(n):
+            j = min(range(len(side)), key=lambda m: (Vector(RUN['trackside'][m]) - car[i]).length)
+            if j != last:
+                m = scene.timeline_markers.new('SC: Camera {}'.format(j + 1), frame=frames[i])
+                m.camera = side[j]
+                last = j
+
+
 def run():
     scene = bpy.context.scene
     if bpy.context.object and bpy.context.object.mode != 'OBJECT':
@@ -513,10 +658,10 @@ def run():
     scene.frame_start = 1
     scene.frame_end = max(n, 2)
     for m in list(scene.timeline_markers):
-        if m.name in [x[0] for x in DATA['markers']]:
+        if m.name.startswith('SC: '):
             scene.timeline_markers.remove(m)
     for name, f in DATA['markers']:
-        scene.timeline_markers.new(name, frame=f)
+        scene.timeline_markers.new('SC: ' + name, frame=f)
 
     # The armature: a bone per link, a wheel bone (and its spin bone) per hub.
     arm = bpy.data.armatures.new(RIG)
@@ -643,6 +788,9 @@ def run():
             o = cylinder(w['name'] + ' rim', w['rim'], w['width'] * 0.9, models_coll, rim, 32)
             on_bone(o, rig, bone, rx)
 
+    if DATA['run']:
+        drive(scene, coll, rig, frames, n)
+
     scene.frame_set(1)
     msg = 'Suspension Calculator: {} points, {} bones, {} frames.'.format(len(DATA['points']), len(DATA['bones']) + 2 * len(DATA['wheels']), n)
     for note in DATA['notes']:
@@ -657,10 +805,10 @@ if __name__ == '__main__':
 }
 
 /** The download: the script and a note on running it. */
-export function blenderZip(s: DesignState & { droop?: number; bump?: number }, opts: BlenderOptions = DEFAULT_BLENDER, name = 'Untitled'): Uint8Array {
-  const data = blenderData(s, opts, name);
+export function blenderZip(s: DesignState & { droop?: number; bump?: number }, opts: BlenderOptions = DEFAULT_BLENDER, name = 'Untitled', run?: BlenderRun | null): Uint8Array {
+  const data = blenderData(s, opts, name, run);
   return zipFiles([
     { path: `${BLENDER_SCRIPT}/${BLENDER_SCRIPT}.py`, text: blenderPython(data) },
-    { path: `${BLENDER_SCRIPT}/README.txt`, text: `Suspension Calculator: Blender script\n\n1. In Blender (2.93 or later), open the Scripting workspace.\n2. Text > Open, pick ${BLENDER_SCRIPT}.py, then Run Script (Alt+P).\n   (Or from a command line: blender yourfile.blend --python ${BLENDER_SCRIPT}.py)\n\nIt builds the collection "${data.collection}": ${data.points.length} hardpoint empties, the armature "Suspension rig" (${data.bones.length} link bones, a wheel bone and a spin bone per hub)${data.detail !== 'points' ? ', and models of the links and wheels' : ''}, and ${data.frameEnd} frames of sweeps (${data.markers.map((m) => m[0]).join(', ')}).\nPoints in ${data.source.replace(/^[^;]*; /, '')}.\nRun it again after a new export: the collection is rebuilt (keep your own models outside it).\n\nTo attach a model: select it, then the rig; in Pose Mode select the bone; Ctrl+P > Bone.\n` },
+    { path: `${BLENDER_SCRIPT}/README.txt`, text: `Suspension Calculator: Blender script\n\n1. In Blender (2.93 or later), open the Scripting workspace.\n2. Text > Open, pick ${BLENDER_SCRIPT}.py, then Run Script (Alt+P).\n   (Or from a command line: blender yourfile.blend --python ${BLENDER_SCRIPT}.py)\n\nIt builds the collection "${data.collection}": ${data.points.length} hardpoint empties, the armature "Suspension rig" (${data.bones.length} link bones, a wheel bone and a spin bone per hub)${data.detail !== 'points' ? ', and models of the links and wheels' : ''}, and ${data.frameEnd} frames of ${data.run ? `the run of ${data.run.name} (${data.run.duration.toFixed(1)} s: the road, the car driven along it, a chase camera, an overhead one and ${data.run.trackside.length} trackside ones)` : `sweeps (${data.markers.map((m) => m[0]).join(', ')})`}.\nPoints in ${data.source.replace(/^[^;]*; /, '')}.\nRun it again after a new export: the collection is rebuilt (keep your own models outside it).\n\nTo attach a model: select it, then the rig; in Pose Mode select the bone; Ctrl+P > Bone.\n` },
   ]);
 }

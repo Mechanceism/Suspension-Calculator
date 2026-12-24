@@ -156,3 +156,87 @@ describe('the Blender script', () => {
     }
   });
 });
+
+// Round 25, Z7: a test run: the frames resampled, the car placed by the run's world pose, the wheels turning, the road.
+describe('the Blender script: a test run on its course', () => {
+  beforeEach(() => { useApp.setState({ ...defaultDesign(), measureFrame: undefined, droop: 50, bump: 50 }); });
+  const segs = [
+    { distance: 40, path: 'straight' as const, radius: 0, grade: 0, bank: 0 },
+    { distance: 10 * Math.PI, path: 'left' as const, radius: 20, grade: 0, bank: 0 },
+  ];
+  const H = 0.12; // the body origin's height over the road (m)
+  /** The vehicle frame (x left, y up, z forward) to the world (x, y level, z up), heading ψ (0: +x). */
+  const turnOf = (psi: number): [number, number, number, number] => {
+    const m = [0, 0, 1, 1, 0, 0, 0, 1, 0]; // vehicle x → world y, y → z, z → x
+    const c = Math.cos(psi), s = Math.sin(psi);
+    const r = [c * m[0]! - s * m[3]!, c * m[1]! - s * m[4]!, c * m[2]! - s * m[5]!, s * m[0]! + c * m[3]!, s * m[1]! + c * m[4]!, s * m[2]! + c * m[5]!, m[6]!, m[7]!, m[8]!];
+    return quatOf(r);
+  };
+  const frames = (world = true) => Array.from({ length: 81 }, (_, i) => {
+    const t = i / 10, x = 5 * t;
+    return {
+      t, segment: t >= 6 ? 1 : 0, s: t >= 6 ? x - 30 : x, speed: 5, ay: 0, ax: 0, grade: 0, bank: 0, groundOffset: {},
+      pos: { x, y: 0, z: 0 }, heading: 0, rack: 0, severity: 'pass', utilization: { FL: 0, FR: 0, RL: 0, RR: 0 }, findings: [],
+      wheelRotation: { FL: x / 0.3, FR: x / 0.3, RL: x / 0.3, RR: x / 0.3 },
+      ride: { pose: { heave: 0, roll: 0, pitch: 0 }, travel: { FL: 20, FR: 0, RL: 0, RR: 0 }, tireLoad: { FL: 0, FR: 0, RL: 0, RR: 0 } },
+      ...(world ? { world: { p: [x, 0, H] as [number, number, number], o: turnOf(0.1 * t) } } : {}),
+    };
+  }) as unknown as import('../src/core/tests/run').PlaybackFrame[];
+  const run = (world = true) => ({ name: 'Test run', segs, halfWidth: [4, 4], frames: frames(world) });
+
+  it('the run at the scene’s frame rate: the car where the run’s world pose puts it, the wheels turning, the travels', () => {
+    const d = blenderData(st(), { ...DEFAULT_BLENDER, motion: 'run' }, 'Test car', run());
+    expect(d.frameEnd).toBe(8 * 24 + 1);
+    expect(d.markers).toEqual([['Start', 1], ['Segment 2', 6 * 24 + 1]]);
+    const r = d.run!;
+    expect(r.rig.length).toBe(7 * d.frameEnd);
+    // The FL hub, placed by the rig at frame k, is where the world pose puts the design's hub (plus its 20 mm of travel).
+    const g = st().geom;
+    const hub = g.points.wheelCenter.map((f) => f.value / 1000) as V3;
+    for (const k of [0, 50, 120, 192]) {
+      const t = k / 24, psi = 0.1 * t;
+      const q = r.rig.slice(7 * k + 3, 7 * k + 7), loc = r.rig.slice(7 * k, 7 * k + 3) as V3;
+      const local = at(d, 'FL_Hub_Ctr', k);
+      const w = rotate(q, local).map((v, i) => v + loc[i]!) as V3;
+      const want = rotate(turnOf(psi), [hub[0], hub[1] + 0.02, hub[2]]).map((v, i) => v + [5 * t, 0, H][i]!) as V3;
+      expect(dist(w, want), `frame ${k}`).toBeLessThan(2e-3);
+    }
+    // The wheels: rolling forward, + about the left ones' outboard axis, − about the right's.
+    const th = (5 * 2) / 0.3;
+    expect(r.spin.FL![48]).toBeCloseTo(th, 3);
+    expect(r.spin.FR![48]).toBeCloseTo(-th, 3);
+    // The road: 9 across each course point, a quad between each two rows; its ground below it.
+    expect(r.road.verts.length % 27).toBe(0);
+    const rows = r.road.verts.length / 27;
+    expect(r.road.faces.length).toBe((rows - 1) * 8 * 4);
+    expect(Math.max(...r.road.faces)).toBe(rows * 9 - 1);
+    expect(r.ground.center[2]).toBeLessThan(0);
+    // The trackside cameras: 1.7 m up, off the road; the arc's on its outside (the right of a left turn: inside its radius 20 + 4).
+    expect(r.trackside.length).toBeGreaterThan(0);
+    for (const c of r.trackside) expect(c[2]).toBeCloseTo(1.7, 3);
+    const onArc = r.trackside.filter((c) => c[0] > 41);
+    for (const c of onArc) expect(Math.hypot(c[0] - 40, c[1] - 20)).toBeGreaterThan(24 + 5);
+    expect(d.notes).toEqual([]);
+  });
+
+  it('a run without the world pose is placed on the road from the course', () => {
+    const d = blenderData(st(), { ...DEFAULT_BLENDER, motion: 'run' }, 'Test car', run(false));
+    expect(d.notes.join(' ')).toMatch(/from the course/);
+    // On the straight, level: the car's origin (the ground under its middle) on the road, behind the course point by half the wheelbase.
+    const k = 24, loc = d.run!.rig.slice(7 * k, 7 * k + 3);
+    expect(loc[2]).toBeCloseTo(0, 3);
+    expect(loc[1]).toBeCloseTo(0, 3);
+    expect(loc[0]).toBeCloseTo(5 - st().vehicle.wheelbase.value / 2000, 2);
+  });
+
+  it('asked for a run with none: says so', () => {
+    expect(() => blenderData(st(), { ...DEFAULT_BLENDER, motion: 'run' }, 'Test car', null)).toThrow(/run a test/i);
+  });
+
+  it('the script with a run (written out for a Python check when asked)', () => {
+    const d = blenderData(st(), { ...DEFAULT_BLENDER, motion: 'run', detail: 'generic', trackside: true }, 'Test car', run());
+    const py = blenderPython(d);
+    expect(py).toContain('def drive(');
+    if (process.env.SC_BLENDER_OUT) writeFileSync(`${process.env.SC_BLENDER_OUT}-run.py`, py);
+  });
+});

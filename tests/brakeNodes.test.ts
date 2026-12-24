@@ -9,7 +9,7 @@ import { nodeGraph, wireFor, ADDABLE, ONE_ONLY, type WireOp } from '../src/app/n
 import { applyWire, applyEdit, applyChoice, applyMode, addBrakePart, removeDiffNode } from '../src/app/nodes/edits';
 import { serializeProject, importProject, FORMAT_VERSION } from '../src/app/project';
 import { brakesOf, brakeBiasOf, buildVehicleProblem } from '../src/app/optimizer';
-import { dualOf, valveBias, valveShares, valveOf, handbrakeCorners, steerBrakeCorners, mcsOf } from '../src/app/brakeLines';
+import { dualOf, valveBias, valveShares, valveOf, handbrakeCorners, steerBrakeCorners, mcsOf, absCorners } from '../src/app/brakeLines';
 
 beforeEach(() => {
   useApp.getState().applyDesign(defaultDesign(), null, null);
@@ -77,18 +77,22 @@ describe('master cylinders', () => {
     st().setBrakes({ dualMc: false });
     expect(dualOf(st())).toBe(false);
     expect(st().brakes.dualMc).toBe(false);
-    // And on: the rears from a second one.
+    // And on: the rears from a second one (W14: through their ABS channels, kept — fed from it).
     st().setBrakes({ dualMc: true });
-    expect(st().brakeLines?.pedal).toEqual({ RL: id, RR: id });
+    expect(st().brakeLines?.pedal).toBeUndefined();
+    expect(st().brakeLines?.abs).toEqual([{ id: 'abs', inputs: { 2: id, 3: id } }]);
+    expect(dualOf(st())).toBe(true);
+    // (The fronts were wired straight from the first above: around the ABS module.)
+    expect(absCorners(st())).toEqual(['RL', 'RR']);
   });
 
   it('a Handbrake one locks the corners wired to it, with the first handbrake’s', () => {
     const id = addBrakePart('mc');
     applyChoice({ op: 'mcType', id }, 'handbrake');
     expect(mcsOf(st()).find((m) => m.id === id)!.type).toBe('handbrake');
-    // Its socket is the Handbrake's: not a corner's Brake.
-    expect(wireFor({ node: id, row: 'hand' }, { node: 'corner-FL', row: 'brake' }, st())).toHaveProperty('refused');
-    wire(id, 'hand', 'corner-FL', 'hand');
+    // (W14: into the corner's one Brake socket, not a valve's input.)
+    expect(wireFor({ node: id, row: 'hand' }, { node: 'valve', row: 'in' }, st())).toHaveProperty('refused');
+    wire(id, 'hand', 'corner-FL', 'brake');
     expect(handbrakeCorners(st())).toEqual(['FL', 'RL', 'RR']);
     expect(buildVehicleProblem(st()).problem.handbrake).toEqual(['FL', 'RL', 'RR']);
     applyMode({ mc: id }, 'off');
@@ -100,14 +104,18 @@ describe('master cylinders', () => {
     expect(handbrakeCorners(st())).toEqual(['RL', 'RR']);
   });
 
-  it('a Steering brake one: wired to a corner’s own Steering brake socket', () => {
+  it('a Steering brake one: wired to a corner’s Brake socket, with its pedal line (W14: one socket)', () => {
     const id = addBrakePart('mc');
     applyChoice({ op: 'mcType', id }, 'steer');
-    expect(wireFor({ node: id, row: 'steerBrake' }, { node: 'corner-RL', row: 'hand' }, st())).toHaveProperty('refused');
-    wire(id, 'steerBrake', 'corner-RL', 'steerBrake');
-    wire(id, 'steerBrake', 'corner-RR', 'steerBrake');
+    expect(wireFor({ node: id, row: 'steerBrake' }, { node: 'abs', row: 'ch2' }, st())).toHaveProperty('refused');
+    wire(id, 'steerBrake', 'corner-RL', 'brake');
+    wire(id, 'steerBrake', 'corner-RR', 'brake');
     expect(steerBrakeCorners(st())).toEqual(['RL', 'RR']);
-    expect(graph().nodes.find((n) => n.id === 'corner-RL')!.rows.find((r) => r.id === 'steerBrake')!.text).toBe('inside a tight turn');
+    // (Its pedal line kept: three wires into the one socket — the ABS channel's, the handbrake's, the steering brake's.)
+    const into = graph().edges.filter((e) => e.to === 'corner-RL' && e.toRow === 'brake').map((e) => e.from).sort();
+    expect(into).toEqual(['abs', 'handbrake', id].sort());
+    expect(graph().nodes.find((n) => n.id === 'corner-RL')!.rows.find((r) => r.id === 'brake')!.text).toBe('outboard · ABS · handbrake · steering brake');
+    expect(graph().nodes.find((n) => n.id === 'corner-RL')!.rows.some((r) => r.id === 'steerBrake' || r.id === 'hand' || r.id === 'abs')).toBe(false);
     // Not a handbrake: the drift style's handbrake stays the rears' as before.
     expect(handbrakeCorners(st())).toEqual(['RL', 'RR']);
   });
@@ -199,7 +207,7 @@ describe('saved and opened', () => {
     const mc = addBrakePart('mc');
     const v = addBrakePart('valve');
     applyChoice({ op: 'mcType', id: 'handbrake' }, 'steer');
-    wire('handbrake', 'steerBrake', 'corner-RL', 'steerBrake');
+    wire('handbrake', 'steerBrake', 'corner-RL', 'brake');
     wire(mc, 'brake', v, 'in');
     wire(v, 'out1', 'corner-RL', 'brake');
     applyEdit({ op: 'valveShare', id: v, out: 0 }, '60');
@@ -211,7 +219,10 @@ describe('saved and opened', () => {
   it('an older file with two master cylinders: the rears straight from a second one', () => {
     const f = JSON.parse(JSON.stringify(serializeProject(pickDesign(st()), 'old')));
     const opened = importProject({ ...f, formatVersion: 84, brakes: { ...f.brakes, dualMc: true } }).design;
-    expect(opened.brakeLines).toMatchObject({ pedal: { RL: 'mc-2', RR: 'mc-2' }, mcs: [{ id: 'mc-2', type: 'pedal' }] });
+    // (W14, format 90: their ABS kept — through the first ABS module's channels, fed from the second.)
+    expect(opened.brakeLines).toMatchObject({ abs: [{ id: 'abs', inputs: { 2: 'mc-2', 3: 'mc-2' } }], mcs: [{ id: 'mc-2', type: 'pedal' }] });
+    expect(opened.brakeLines?.pedal).toBeUndefined();
+    expect(absCorners(opened)).toEqual(['FL', 'FR', 'RL', 'RR']);
     expect(dualOf(opened)).toBe(true);
     expect(opened.brakes.dualMc).toBe(true);
     // One without: as it was.

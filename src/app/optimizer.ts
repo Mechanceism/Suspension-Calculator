@@ -9,7 +9,7 @@ import { brakeCapacity, type BrakeSystem, type BrakeCapacity, type BrakeAxle, ty
 import type { BrakeThermal } from '../core/vehicle/brakeThermal';
 import type { TrailerSpec } from '../core/vehicle/towing';
 import { centerDiffOf, drivelineOf, driveUnits } from './driveline';
-import { dualOf, valveGains, valveBias, handbrakeFor, steerBrakesFor, kneeOnAxle, absFor } from './brakeLines';
+import { dualOf, valveGains, valveBias, handbrakeFor, steerBrakesFor, kneeOnAxle, absFor, absLowFor } from './brakeLines';
 import {
   GOAL_META, reportCorner, variableValue, getPoint,
   type CornerProblem, type CornerReport, type HardpointId, type ProgressInfo, type Variable, type Hold,
@@ -780,7 +780,7 @@ export function buildVehicleProblem(s: AppState, over: { caseSource?: string; pl
     roots: Object.fromEntries(CORNER_IDS.map((id) => [id, rootOf(id, s.links)])) as Record<CornerId, CornerId>,
     settings: Object.fromEntries(CORNER_IDS.map((id) => [id, {
       // (Round 24, W9: ABS from the ABS modules wired to it that are On.)
-      brake: s.settings[id].brake, drive: s.settings[id].powered ? s.settings[id].drive : 'none', abs: absFor(s, id),
+      brake: s.settings[id].brake, drive: s.settings[id].powered ? s.settings[id].drive : 'none', abs: absFor(s, id), ...(absLowFor(s, id) ? { absLow: true } : {}),
     }])) as VehicleProblem['settings'],
     diff: { front: s.settings.FL.diff, rear: s.settings.RL.diff },
     // Round 24, W4: the center differential as wired (absent when open or not there: the runs' keys unchanged).

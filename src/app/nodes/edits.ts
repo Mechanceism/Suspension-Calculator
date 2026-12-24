@@ -111,6 +111,8 @@ export function applyChoice(to: ChoiceTo, value: string | boolean, corner?: Corn
     case 'mcType': return s.setMcType(to.id, value as McType);
     case 'valveOutputs': return s.setValveOutputs(to.id, Number(value) as 1 | 2 | 4);
     case 'valveKind': return s.setValveKind(to.id, value === 'knee' ? 'knee' : 'fixed');
+    // (W14: an ABS module's channels.)
+    case 'absChannels': return s.setAbsChannels(to.id, Math.max(1, Math.min(4, Number(value) || 1)) as 1 | 2 | 3 | 4);
     // (W11: a signal node's op, an Input's source — one read at a wheel starts at FL — and its wheel.)
     case 'signalOp': return editSignal(to.id, (n) => withOp(n, value as SignalOp));
     case 'signalSource': return editSignal(to.id, (n) => {
@@ -165,11 +167,11 @@ export function applyWire(op: WireOp) {
   if (op.op === 'assistFrom') return s.wireAssistFrom(op.assist, op.rack);
   if (op.op === 'brake') return s.wireBrake(op.corner, op.from);
   if (op.op === 'hand') return s.wireHandbrake(op.corner, op.on);
-  // (W8: a valve from a master cylinder; a handbrake or steering brake master cylinder on a corner.)
-  if (op.op === 'valveFrom') return s.wireValveFrom(op.valve, op.mc);
+  // (W8: a valve from a master cylinder — W14: or an ABS channel; a handbrake or steering brake master cylinder on a corner.)
+  if (op.op === 'valveFrom') return s.wireValveFrom(op.valve, op.from);
   if (op.op === 'lever') return s.wireLever(op.corner, op.mc, op.on);
-  // (W9: an ABS module on a corner.)
-  if (op.op === 'abs') return s.wireAbs(op.corner, op.module, op.on);
+  // (W14: an ABS channel's line in.)
+  if (op.op === 'absIn') return s.wireAbsInput(op.abs, op.ch, op.from);
   // (W11: a signal into another signal node's input, or a steering brake's Pull.)
   if (op.op === 'signal') {
     const next = wireSignal(s.signals ?? [], op.from, op.to, op.input);
@@ -196,8 +198,8 @@ export function applyMode(to: ModeTo, mode: NodeMode) {
   // (W8: a master cylinder or a valve added.)
   if (typeof to === 'object' && 'mc' in to) return s.setMcMode(to.mc, mode === 'off' ? 'off' : 'on');
   if (typeof to === 'object' && 'valve' in to) return s.setValveNodeMode(to.valve, mode);
-  // (W9: an ABS module added.)
-  if (typeof to === 'object' && 'abs' in to) return s.setAbsMode(to.abs, mode === 'off' ? 'off' : 'on');
+  // (W9: an ABS module added; W14: On, Off or Bypass.)
+  if (typeof to === 'object' && 'abs' in to) return s.setAbsMode(to.abs, mode);
   if (typeof to === 'object') return editDiff(to.diff, (d) => { const { mode: _, ...rest } = d; return mode === 'on' ? rest : { ...rest, mode }; });
   switch (to) {
     case 'aero': return s.setAero({ on: mode === 'on' });
@@ -206,7 +208,7 @@ export function applyMode(to: ModeTo, mode: NodeMode) {
     case 'brakes': return s.setBrakesMode(mode === 'off' ? 'off' : 'on');
     case 'valve': return s.setValveMode(mode);
     case 'handbrake': return s.setHandbrakeMode(mode === 'off' ? 'off' : 'on');
-    case 'abs': return s.setAbsMode('abs', mode === 'off' ? 'off' : 'on');
+    case 'abs': return s.setAbsMode('abs', mode);
     case 'powerSteering': return s.setPowerSteeringMode(mode);
   }
 }

@@ -207,7 +207,8 @@ describe('the nodes', () => {
     expect(useApp.getState().brakes.on).toBe(hyd);
     expect((['FL', 'FR', 'RL', 'RR'] as const).map((id) => useApp.getState().settings[id].brake)).toEqual(['none', 'none', 'none', 'none']);
     const g = nodeGraph(pickDesign(useApp.getState()), 'car');
-    expect(g.edges.filter((e) => e.kind === 'brake' && e.to.startsWith('corner-')).map((e) => e.off)).toEqual(was.filter((b) => b !== 'none').map(() => true));
+    // (W14: the pedal's lines; the handbrake's wires into the same Brake socket are its own.)
+    expect(g.edges.filter((e) => e.kind === 'brake' && e.to.startsWith('corner-') && e.from !== 'handbrake').map((e) => e.off)).toEqual(was.filter((b) => b !== 'none').map(() => true));
     expect(g.nodes.find((n) => n.id === 'corner-FL')!.rows.find((r) => r.id === 'brake')!.text).toBe('off');
     // Taken away while Off: forgotten.
     applyWire({ op: 'brake', corner: 'FL', from: null });
@@ -243,7 +244,7 @@ describe('the nodes', () => {
     applyWire({ op: 'brake', corner: 'RR', from: 'mc' });
     expect(hydraulicSplit(useApp.getState())).toBe(true);
     expect(brakeBiasOf(useApp.getState())).toBeCloseTo(nat, 9);
-    expect(nodeGraph(pickDesign(useApp.getState()), 'car').edges.filter((e) => e.kind === 'brake' && e.to.startsWith('corner-')).map((e) => e.from)).toEqual(['mc', 'mc', 'mc', 'mc']);
+    expect(nodeGraph(pickDesign(useApp.getState()), 'car').edges.filter((e) => e.kind === 'brake' && e.to.startsWith('corner-') && e.from !== 'handbrake').map((e) => e.from)).toEqual(['mc', 'mc', 'mc', 'mc']);
     // Bypass: the hydraulics' own; Off: the corners wired through it don't brake (their wires faint).
     useApp.getState().setBrakeSplit(false);
     applyMode('valve', 'bypass');
@@ -260,20 +261,21 @@ describe('the nodes', () => {
     const old = JSON.parse(JSON.stringify(serializeProject(pickDesign(useApp.getState()), 'w4')));
     delete old.brakeLines;
     const opened = importProject({ ...old, formatVersion: 81, brakes: { ...old.brakes, on: true, useBias: true } }).design;
-    expect(opened.brakeLines).toEqual({ direct: ['FL', 'FR', 'RL', 'RR'] });
+    // (W14, format 90: straight from the master cylinder through the ABS module, as their ABS ticks were.)
+    expect(opened.brakeLines).toEqual({ abs: [{ id: 'abs', inputs: { 0: 'mc', 1: 'mc', 2: 'mc', 3: 'mc' } }] });
   });
 
   it('the handbrake: the rears until wired; wired to other corners, those in the simulation; Off, none', () => {
     expect(handbrakeCorners(useApp.getState())).toEqual(['RL', 'RR']);
     expect(handbrakeFor(useApp.getState())).toBeUndefined();
-    expect(nodeGraph(pickDesign(useApp.getState()), 'car').edges.filter((e) => e.kind === 'hand').map((e) => e.to)).toEqual(['corner-RL', 'corner-RR']);
+    expect(nodeGraph(pickDesign(useApp.getState()), 'car').edges.filter((e) => e.kind === 'brake' && e.from === 'handbrake').map((e) => e.to)).toEqual(['corner-RL', 'corner-RR']);
     applyWire({ op: 'hand', corner: 'RR', on: false });
     applyWire({ op: 'hand', corner: 'FL', on: true });
     expect(handbrakeFor(useApp.getState())).toEqual(['FL', 'RL']);
     expect(buildVehicleProblem(useApp.getState()).problem.handbrake).toEqual(['FL', 'RL']);
     applyMode('handbrake', 'off');
     expect(buildVehicleProblem(useApp.getState()).problem.handbrake).toEqual([]);
-    expect(nodeGraph(pickDesign(useApp.getState()), 'car').edges.filter((e) => e.kind === 'hand').every((e) => e.off)).toBe(true);
+    expect(nodeGraph(pickDesign(useApp.getState()), 'car').edges.filter((e) => e.kind === 'brake' && e.from === 'handbrake').every((e) => e.off)).toBe(true);
   });
 });
 

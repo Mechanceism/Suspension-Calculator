@@ -149,7 +149,7 @@ describe('a tire grip model per corner', () => {
       tireFileCorners: { FR: own }, tireCompound: { front: 'slick', rear: 'none' },
     });
     const r = importProject(file);
-    expect(r.warnings).toEqual(['Upgraded from file format 88 to 89.']);
+    expect(r.warnings).toEqual(['Upgraded from file format 88 to 89.', 'Upgraded from file format 89 to 90.']);
     expect(r.design.tires.map((t) => [t.corners, t.file?.name ?? null, t.compound])).toEqual([
       [['FL'], 'front.tir', 'slick'], [['FR'], 'fr.tir', 'slick'], [['RL', 'RR'], null, 'none'],
     ]);

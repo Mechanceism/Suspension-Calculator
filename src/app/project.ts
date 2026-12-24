@@ -79,7 +79,7 @@ import { readSignals, isSignalId, type SignalNodeSpec } from './signalNodes';
 import { isTireId, tidyTires, type TireSpec } from './tireNodes';
 
 export const FILE_FORMAT = 'suspension-calculator-project';
-export const FORMAT_VERSION = 89;
+export const FORMAT_VERSION = 90;
 export const APP_VERSION: string = pkg.version;
 
 type FieldJson = { text: string; value: number };
@@ -673,6 +673,43 @@ const MIGRATIONS: Record<number, (f: Json) => Json> = {
   87: (f) => ({ ...f, formatVersion: 88 }),
   // 88 → 89: the tires as Tire model nodes (round 24, W13): an older file's tire fields are made into nodes on reading.
   88: (f) => ({ ...f, formatVersion: 89 }),
+  // 89 → 90: ABS in the brake line (round 24, W14). The first ABS module Off now cuts the pressure: an older file's Off
+  // (no anti-lock) is Bypass. An ABS module added gets a channel for each corner it had, fed from that corner's line,
+  // and the corner wired from it. A corner on the first (its tick) wired from elsewhere goes through its channel, fed
+  // from there.
+  89: (f) => {
+    const out: Json = { ...f, formatVersion: 90 };
+    if (isObj(f.nodeModes) && f.nodeModes.abs === 'off') out.nodeModes = { ...f.nodeModes, abs: 'bypass' };
+    const l = isObj(f.brakeLines) ? f.brakeLines : null;
+    if (!l) return out;
+    const settings = isObj(f.settings) ? f.settings : {};
+    const absTick = (c: string) => !(isObj(settings[c]) && (settings[c] as Json).abs === false);
+    const pedal: Json = { ...(isObj(l.pedal) ? l.pedal : {}) };
+    let direct: string[] = Array.isArray(l.direct) ? l.direct.filter((c): c is string => typeof c === 'string') : [];
+    const main = (Array.isArray(l.valves) ? l.valves : []).find((v) => isObj(v) && v.id === 'valve');
+    const outs = isObj(main) && typeof main.outputs === 'number' ? main.outputs : 2;
+    const before = (c: string) => (direct.includes(c) ? 'mc' : typeof pedal[c] === 'string' ? pedal[c] as string : `valve:${c.startsWith('F') || outs === 1 ? 0 : 1}`);
+    const taken = new Set<string>();
+    const abs: Json[] = [];
+    for (const a of Array.isArray(l.abs) ? l.abs : []) {
+      if (!isObj(a) || typeof a.id !== 'string') continue;
+      const corners = (Array.isArray(a.corners) ? a.corners : []).filter((c): c is string => typeof c === 'string' && (CORNER_IDS as readonly string[]).includes(c) && !taken.has(c)).slice(0, 4);
+      const inputs: Json = {};
+      corners.forEach((c, k) => { inputs[String(k)] = before(c); taken.add(c); pedal[c] = `${a.id}:${k}`; direct = direct.filter((x) => x !== c); });
+      abs.push({ id: a.id, ...(a.off === true ? { mode: 'bypass' } : {}), channels: Math.max(1, corners.length), ...(corners.length ? { inputs } : {}) });
+    }
+    const mainInputs: Json = {};
+    for (const [k, c] of CORNER_IDS.entries()) {
+      if (taken.has(c) || !absTick(c) || (!direct.includes(c) && typeof pedal[c] !== 'string')) continue;
+      mainInputs[String(k)] = before(c);
+      delete pedal[c];
+      direct = direct.filter((x) => x !== c);
+    }
+    if (Object.keys(mainInputs).length) abs.unshift({ id: 'abs', inputs: mainInputs });
+    const { abs: _a, pedal: _p, direct: _d, ...rest } = l;
+    out.brakeLines = { ...rest, ...(abs.length ? { abs } : {}), ...(Object.keys(pedal).length ? { pedal } : {}), ...(direct.length ? { direct } : {}) };
+    return out;
+  },
   39:(f) => ({ ...f, formatVersion: 40, ...(isObj(f.vehicle) && isObj(f.vehicle.fields) ? { vehicle: { ...f.vehicle, fields: { ...f.vehicle.fields, rollingResistance: { text: '0', value: 0 } } } } : {}) }),
   // 34 → 35: aero side force, roll sensitivity and balance shift off.
   34: (f) => ({ ...f, formatVersion: 35, ...(isObj(f.aero) && isObj(f.aero.fields) ? { aero: { ...f.aero, fields: { ...f.aero.fields, CsA: { text: '0', value: 0 }, sideCp: { text: '900', value: 900 }, rollSensF: { text: '0', value: 0 }, rollSensR: { text: '0', value: 0 }, yawBalance: { text: '0', value: 0 } } } } : {}) }),
@@ -1285,8 +1322,8 @@ function readNodeModes(raw: unknown): NodeModes | undefined {
   if (raw.brakes === 'off') out.brakes = 'off';
   if (raw.valve === 'off' || raw.valve === 'bypass') out.valve = raw.valve;
   if (raw.handbrake === 'off') out.handbrake = 'off';
-  // (Format 86, W9: the first ABS module Off.)
-  if (raw.abs === 'off') out.abs = 'off';
+  // (Format 86, W9: the first ABS module Off; format 90, W14: or bypassed.)
+  if (raw.abs === 'off' || raw.abs === 'bypass') out.abs = raw.abs;
   const wired: Partial<Record<CornerId, BrakeMount>> = {};
   if (isObj(raw.brakesWired)) for (const id of CORNER_IDS) { const b = raw.brakesWired[id]; if (b === 'outboard' || b === 'inboard' || b === 'driveline') wired[id] = b; }
   if (Object.keys(wired).length) out.brakesWired = wired;
@@ -1360,20 +1397,48 @@ function readBrakeLines(raw: unknown, warnings: string[]): BrakeLines | undefine
       ...(x.kind === 'knee' ? { kind: 'knee' as const } : {}), ...(knees ? { knees } : {}), ...(slopes ? { slopes } : {}),
     });
   }
-  // (Format 86, W9: the ABS modules added, each its corners.)
+  // (Format 86, W9: the ABS modules added. Format 90, W14: in the line — each its mode, channels and their lines in;
+  // the first's kept too when its channels or lines in are set.)
   const abs: AbsSpec[] = [];
-  for (const x of Array.isArray(raw.abs) ? raw.abs : []) {
-    if (!isObj(x) || typeof x.id !== 'string' || !isAbsId(x.id) || x.id === 'abs' || abs.some((a) => a.id === x.id)) { warnings.push('brakeLines: an ABS module that isn’t one, ignored'); continue; }
-    abs.push({ id: x.id, ...(x.off === true ? { off: true } : {}), corners: list(x.corners) ?? [] });
+  const absRaw = Array.isArray(raw.abs) ? raw.abs : [];
+  const channelsRead = new Map<string, number>();
+  for (const x of absRaw) {
+    if (!isObj(x) || typeof x.id !== 'string' || !isAbsId(x.id) || abs.some((a) => a.id === x.id)) { warnings.push('brakeLines: an ABS module that isn’t one, ignored'); continue; }
+    const channels = x.channels === 1 || x.channels === 2 || x.channels === 3 || x.channels === 4 ? x.channels : undefined;
+    channelsRead.set(x.id, channels ?? (x.id === 'abs' ? 4 : 1));
+    abs.push({ id: x.id, ...(x.id !== 'abs' && (x.mode === 'off' || x.mode === 'bypass') ? { mode: x.mode } : {}), ...(channels ? { channels } : {}) });
   }
   const vAll = valvesOf({ brakeLines: { valves } });
+  const absCh = (id: string) => channelsRead.get(id) ?? (id === 'abs' ? 4 : 0);
+  /** A source there: a Pedal master cylinder, a valve's output, an ABS module's channel. */
+  const isSource = (v: unknown): v is string => {
+    if (typeof v !== 'string') return false;
+    const m = /^(.+):(\d)$/.exec(v);
+    if (!m) return isPedal(v);
+    return isAbsId(m[1]!) ? Number(m[2]) < absCh(m[1]!) : vAll.some((x) => x.id === m[1] && Number(m[2]) < x.outputs);
+  };
+  for (const x of absRaw) {
+    const a = isObj(x) && typeof x.id === 'string' ? abs.find((y) => y.id === x.id) : undefined;
+    if (!a || !isObj((x as Json).inputs)) continue;
+    const ins = (x as Json).inputs as Json;
+    const inputs: Record<string, string | null> = {};
+    for (let k = 0; k < absCh(a.id); k++) {
+      const v = ins[String(k)];
+      if (v === null) inputs[String(k)] = null;
+      else if (isSource(v) && !/^abs(-\d+)?:/.test(v)) inputs[String(k)] = v;
+    }
+    if (Object.keys(inputs).length) a.inputs = inputs;
+  }
+  // (A valve's input from an ABS channel, W14.)
+  for (let i = 0; i < valves.length; i++) {
+    const x = (Array.isArray(raw.valves) ? raw.valves : []).find((y) => isObj(y) && y.id === valves[i]!.id);
+    if (isObj(x) && typeof x.from === 'string' && /^abs(-\d+)?:\d$/.test(x.from) && isSource(x.from)) valves[i] = { ...valves[i]!, from: x.from };
+  }
   const pedal: Partial<Record<CornerId, string>> = {};
   const p = isObj(raw.pedal) ? raw.pedal : {};
   for (const id of CORNER_IDS) {
     const v = p[id];
-    if (typeof v !== 'string') continue;
-    const m = /^(.+):(\d)$/.exec(v);
-    if (m ? vAll.some((x) => x.id === m[1] && Number(m[2]) < x.outputs) : isPedal(v)) pedal[id] = v;
+    if (isSource(v)) pedal[id] = v;
   }
   const out: BrakeLines = {
     ...(direct?.length ? { direct } : {}), ...(handbrake ? { handbrake } : {}), ...(Object.keys(pedal).length ? { pedal } : {}),

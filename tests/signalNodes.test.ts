@@ -99,7 +99,7 @@ describe('in the node view', () => {
   it('into a steering brake’s Pull: the tests told; only a steering brake has one; taken out, its own rule again', () => {
     const mc = addBrakePart('mc');
     applyChoice({ op: 'mcType', id: mc }, 'steer');
-    wire(mc, 'steerBrake', 'corner-RL', 'steerBrake');
+    wire(mc, 'steerBrake', 'corner-RL', 'brake');
     const v = addSignal('value');
     applyEdit({ op: 'signalNum', id: v, key: 'value' }, '0.5');
     expect(wireFor({ node: v, row: 'out' }, { node: 'mc', row: 'pull' }, st())).toHaveProperty('refused');
@@ -119,7 +119,7 @@ describe('saved and opened', () => {
     expect(FORMAT_VERSION).toBeGreaterThanOrEqual(88);
     const mc = addBrakePart('mc');
     applyChoice({ op: 'mcType', id: mc }, 'steer');
-    wire(mc, 'steerBrake', 'corner-RR', 'steerBrake');
+    wire(mc, 'steerBrake', 'corner-RR', 'brake');
     const i = addSignal('input'), m = addSignal('math');
     wire(i, 'out', m, 'a');
     wire(m, 'out', mc, 'pull');
@@ -142,8 +142,8 @@ describe('over time', () => {
   it('a steering brake pulled by its own signals — below 20 km/h AND past 50 % of the lock — in a tight turn', () => {
     const mc = addBrakePart('mc');
     applyChoice({ op: 'mcType', id: mc }, 'steer');
-    wire(mc, 'steerBrake', 'corner-RL', 'steerBrake');
-    wire(mc, 'steerBrake', 'corner-RR', 'steerBrake');
+    wire(mc, 'steerBrake', 'corner-RL', 'brake');
+    wire(mc, 'steerBrake', 'corner-RR', 'brake');
     const speed = addSignal('input'), low = addSignal('range'), lock = addSignal('input'), abs = addSignal('math'), far = addSignal('range'), both = addSignal('logic');
     applyEdit({ op: 'signalNum', id: low, key: 'lo' }, '0');
     applyEdit({ op: 'signalNum', id: low, key: 'hi' }, '20');

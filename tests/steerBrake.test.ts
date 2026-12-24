@@ -36,8 +36,8 @@ const wire = (from: string, row: string, to: string, toRow: string) => {
 const steerBrake = () => {
   const id = addBrakePart('mc');
   applyChoice({ op: 'mcType', id }, 'steer');
-  wire(id, 'steerBrake', 'corner-RL', 'steerBrake');
-  wire(id, 'steerBrake', 'corner-RR', 'steerBrake');
+  wire(id, 'steerBrake', 'corner-RL', 'brake');
+  wire(id, 'steerBrake', 'corner-RR', 'brake');
   return id;
 };
 

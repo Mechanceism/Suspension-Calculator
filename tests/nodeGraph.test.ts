@@ -62,12 +62,14 @@ describe('the car’s level', () => {
     d.settings = { ...d.settings, RL: { ...d.settings.RL, steered: false, powered: false, brake: 'none' } };
     const g = nodeGraph(d, 'car');
     for (const n of g.nodes.filter((x) => x.id.startsWith('corner-'))) {
-      expect(n.rows.filter((r) => r.in).map((r) => r.id)).toEqual(['body', 'steer', 'bar', 'drive', 'brake', 'hand', 'steerBrake', 'abs', 'grip', 'link']);
+      // (W14: one Brake socket — the pedal's line, a handbrake, a steering brake.)
+      expect(n.rows.filter((r) => r.in).map((r) => r.id)).toEqual(['body', 'steer', 'bar', 'drive', 'brake', 'grip', 'link']);
     }
     // (W5: the master cylinder always feeds the proportioning valve; the corners' brakes come from the valve, until wired
-    // straight — W8: the fronts from its first output, the rears its second.)
+    // straight — W8: the fronts from its first output, the rears its second; W14: through the ABS module's channels.)
     expect(g.edges.some((e) => e.from === 'mc' && e.to === 'valve' && e.toRow === 'in')).toBe(true);
-    expect(g.edges.filter((e) => e.kind === 'brake' && e.to.startsWith('corner-')).map((e) => `${e.from}:${e.fromRow}→${e.to}`)).toEqual(['valve:out0→corner-FL', 'valve:out0→corner-FR', 'valve:out1→corner-RR']);
+    expect(g.edges.filter((e) => e.to === 'abs').map((e) => `${e.from}:${e.fromRow}→${e.toRow}`)).toEqual(['valve:out0→ch0', 'valve:out0→ch1', 'valve:out1→ch2', 'valve:out1→ch3']);
+    expect(g.edges.filter((e) => e.kind === 'brake' && e.to.startsWith('corner-')).map((e) => `${e.from}:${e.fromRow}→${e.to}`)).toEqual(['abs:ch0→corner-FL', 'abs:ch1→corner-FR', 'abs:ch3→corner-RR', 'handbrake:hand→corner-RR']);
     // (W4: the differentials are nodes the user adds and takes out — here the rear's, which still drives RR; a
     // differential keeps its input and both outputs, wired or not.)
     const diffs = g.nodes.filter((n) => n.id.startsWith('diff-'));
@@ -76,7 +78,7 @@ describe('the car’s level', () => {
     expect(g.edges.filter((e) => e.from === 'diff-rear').map((e) => [e.fromRow, e.to])).toEqual([['out1', 'corner-RR']]);
     // Inside a corner: the car's inputs all kept on "From the car".
     const inside = nodeGraph(d, 'RL');
-    expect(inside.nodes.find((n) => n.id === 'in')!.rows.map((r) => r.id)).toEqual(['body', 'steer', 'bar', 'drive', 'brake', 'hand', 'steerBrake', 'abs', 'grip']);
+    expect(inside.nodes.find((n) => n.id === 'in')!.rows.map((r) => r.id)).toEqual(['body', 'steer', 'bar', 'drive', 'brake', 'grip']);
     expect(inside.edges.some((e) => e.kind === 'drive' || e.kind === 'brake' || e.kind === 'steer')).toBe(false);
   });
 

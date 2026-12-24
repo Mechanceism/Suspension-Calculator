@@ -45,7 +45,8 @@ describe('the rows carry the design’s own fields', () => {
     expect(g.nodes.find((n) => n.id === 'handbrake')!.mode).toMatchObject({ value: 'on', options: ['on', 'off'], to: 'handbrake' });
     expect(row('car', 'corner-RL', 'kind').choice!.to).toEqual({ op: 'kind', corner: 'RL' });
     // (W4: the drive and the brake each on its own socket, saying what it is — no Powered tick box: the wire is it.)
-    expect([row('car', 'corner-FR', 'drive').text, row('car', 'corner-FR', 'brake').text, row('car', 'corner-RR', 'drive').text]).toEqual(['not driven', 'outboard', 'through a differential']);
+    // (W14: the one Brake socket says what reaches it: ABS, a handbrake.)
+    expect([row('car', 'corner-FR', 'drive').text, row('car', 'corner-FR', 'brake').text, row('car', 'corner-RR', 'drive').text, row('car', 'corner-RR', 'brake').text]).toEqual(['not driven', 'outboard · ABS', 'through a differential', 'outboard · ABS · handbrake']);
     expect(g.nodes.find((n) => n.id === 'corner-FR')!.rows.some((r) => r.checks)).toBe(false);
     expect(row('car', 'corner-FR', 'steer')).toMatchObject({ in: 'steer', wire: true });
   });
@@ -130,9 +131,12 @@ describe('wiring the car', () => {
     // (W8: from a valve's output, its first or second.)
     expect(wireFor({ node: 'valve', row: 'out1' }, { node: 'corner-RR', row: 'brake' })).toEqual({ op: 'brake', corner: 'RR', from: 'valve:1' });
     expect(wireFor({ node: 'mc', row: 'brake' }, { node: 'corner-FL', row: 'brake' })).toEqual({ op: 'brake', corner: 'FL', from: 'mc' });
-    // (W8: a handbrake is a master cylinder of that type: wired as any lever.)
-    expect(wireFor({ node: 'handbrake', row: 'hand' }, { node: 'corner-FL', row: 'hand' })).toEqual({ op: 'lever', corner: 'FL', mc: 'handbrake', on: true });
-    expect(wireFor({ node: 'handbrake', row: 'hand' }, { node: 'corner-FL', row: 'brake' })).toHaveProperty('refused');
+    // (W8: a handbrake is a master cylinder of that type: wired as any lever — W14: into the corner's one Brake socket.)
+    expect(wireFor({ node: 'handbrake', row: 'hand' }, { node: 'corner-FL', row: 'brake' })).toEqual({ op: 'lever', corner: 'FL', mc: 'handbrake', on: true });
+    expect(wireFor({ node: 'handbrake', row: 'hand' }, { node: 'corner-FL', row: 'hand' })).toHaveProperty('refused');
+    // (W14: an ABS channel in the line: from a valve's output, to a corner or a valve's input.)
+    expect(wireFor({ node: 'valve', row: 'out0' }, { node: 'abs', row: 'ch1' })).toEqual({ op: 'absIn', abs: 'abs', ch: 1, from: 'valve:0' });
+    expect(wireFor({ node: 'abs', row: 'ch2' }, { node: 'corner-RL', row: 'brake' })).toEqual({ op: 'brake', corner: 'RL', from: 'abs:2' });
     expect(wireFor({ node: 'steering', row: 'steer' }, { node: 'corner-RL', row: 'brake' })).toHaveProperty('refused');
     expect(wireFor({ node: 'body', row: 'chassis' }, { node: 'corner-RL', row: 'body' })).toHaveProperty('refused');
   });

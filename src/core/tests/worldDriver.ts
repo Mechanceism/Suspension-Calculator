@@ -504,7 +504,8 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
       const sum = each.reduce((a, b) => a + b, 0), least = Math.min(...each);
       if (ids.length < 2) return sum;
       if (which === 'brake') {
-        if (ids.every((id) => byId[id].abs !== false)) return sum;
+        // (Round 24, W14: on one ABS channel — select-low — both held at the same force, the lesser's limit.)
+        if (ids.every((id) => byId[id].abs !== false)) return ids.every((id) => byId[id].absLow) ? 2 * least : sum;
         const through = ids.some((id) => byId[id].brake === 'driveline');
         const driven = ids.some((id) => byId[id].drive === 'chassis');
         const diff = (front ? p.diff?.front : p.diff?.rear) ?? 'open';
@@ -584,7 +585,7 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
       const diff = (front ? p.diff?.front : p.diff?.rear) ?? 'open';
       const own = which === 'drive'
         ? ids.every((id) => byId[id].drive === 'hub') || diff !== 'open' || !!p.brakeTC
-        : ids.every((id) => byId[id].abs !== false) || diff === 'locked';
+        : (ids.every((id) => byId[id].abs !== false) && !ids.every((id) => byId[id].absLow)) || diff === 'locked';
       const lefts = ids.map((id) => leftOf(T[id], id, which === 'drive'));
       const sum = lefts.reduce((a, b) => a + b, 0);
       ids.forEach((id, k) => { out[id] = (out[id] ?? 0) + (own && sum > 1e-6 ? (part * lefts[k]!) / sum : part / ids.length); });

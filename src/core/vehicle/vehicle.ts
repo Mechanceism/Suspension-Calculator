@@ -73,6 +73,11 @@ export interface VehicleCorner {
   drive?: DriveMount;
   /** Anti-lock brakes (default true). Without ABS a tire braked past its grip locks and slides. */
   abs?: boolean;
+  /**
+   * Round 24, W14: its ABS channel also brakes the other wheel of its axle (select-low): both get the same pressure,
+   * held where the one with less grip is at its limit — neither locks, and the axle brakes at twice the lesser grip.
+   */
+  absLow?: boolean;
   /** Damper at the damper (coaxial with the spring): bump = compression, rebound = extension. */
   damper?: DamperSpec;
   /** No suspension: the corner's travel is held at 0 (only the tire is compliant). */
@@ -723,7 +728,8 @@ export function brakeSplit(input: VehicleInput, l: CornerId, r: CornerId, loads:
   const braked = [cl, cr].map((c) => !!c && (c.brake ?? 'outboard') !== 'none');
   if (!braked[0] || !braked[1]) return braked[0] ? [1, 0] : braked[1] ? [0, 1] : [0.5, 0.5];
   const byLoad = (): [number, number] => { const a = Math.max(0, loads[l]), b = Math.max(0, loads[r]); return a + b > 0 ? [a / (a + b), b / (a + b)] : [0.5, 0.5]; };
-  if (cl!.abs !== false && cr!.abs !== false) return byLoad();
+  // (Round 24, W14: one ABS channel on both wheels — select-low — gives them the same pressure: as without ABS.)
+  if (cl!.abs !== false && cr!.abs !== false && !(cl!.absLow && cr!.absLow)) return byLoad();
   const front = isFront(l);
   const driven = [cl, cr].some((c) => (c!.drive ?? 'none') === 'chassis');
   const throughDiff = cl!.brake === 'driveline' || cr!.brake === 'driveline';

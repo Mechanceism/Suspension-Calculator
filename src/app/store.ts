@@ -37,6 +37,7 @@ import { changeTiresOn, oneTireForAll, wireTire, unwireTire, addTire, removeTire
 import {
   mcMode, settleBrakes, wireBrakeLines, wireHandbrake, wireLever, brakeSource, sourceMc, parseSource, mcOn, mcOf, mcsOf, valveOf, valveModeOf,
   putMc, putValve, putAbs, newBrakeId, dropDangling, dualOf, brakeWired, kneeOf, slopeOf, isAbsId, MAIN_MC, MAIN_HANDBRAKE, MAIN_VALVE, MAIN_ABS,
+  chainOf, absModeOf, absOf, absInput, channelsOf, defaultCh, sourceExists, feedRefusal, putAbsInput, feedCorner, absTickLines,
   type BrakeLines, type BrakeSource, type McType,
 } from './brakeLines';
 
@@ -727,8 +728,12 @@ export interface AppState extends DesignState {
   setBrakeSplit(fromHydraulics: boolean): void;
   /** W8: a Handbrake or Steering brake master cylinder wired to a corner, or taken off it. */
   wireLever(id: CornerId, mc: string, on: boolean): void;
-  /** W8: a valve wired from a Pedal master cylinder. */
-  wireValveFrom(valve: string, mc: string): void;
+  /** W8: a valve wired from a Pedal master cylinder (W14: or an ABS channel; a line has one valve and one ABS module). */
+  wireValveFrom(valve: string, from: BrakeSource): void;
+  /** W14: an ABS channel's line in, from a Pedal master cylinder or a valve's output (null: none). */
+  wireAbsInput(module: string, ch: number, from: BrakeSource | null): void;
+  /** W14: an ABS module's number of channels (what was on a channel gone goes on the last). */
+  setAbsChannels(module: string, n: 1 | 2 | 3 | 4): void;
   /** W8: a master cylinder On or Off (the first two: as setBrakesMode / setHandbrakeMode). */
   setMcMode(id: string, mode: 'on' | 'off'): void;
   /** W8: a valve On, Off or Bypass (the first: as setValveMode). */
@@ -743,16 +748,14 @@ export interface AppState extends DesignState {
   setValveKind(id: string, kind: 'fixed' | 'knee'): void;
   /** W9: a Knee-and-slope valve output's knee (bar) or slope (%). */
   setValveKnee(id: string, out: number, key: 'knee' | 'slope', text: string): void;
-  /** W9: an ABS module wired to a corner, or taken off it (the first's: the corner's ABS tick). */
-  wireAbs(id: CornerId, module: string, on: boolean): void;
   /** W10: where a Steering brake master cylinder starts, % of the steering's travel to the lock (0–99). */
   setSteerBrakeFrom(mc: string, text: string): void;
   /** W11: the signal and logic nodes (empty: none; a steering brake's Pull wired from one taken out goes). */
   setSignals(list: SignalNodeSpec[]): void;
   /** W11: a Steering brake master cylinder's Pull wired from a signal node (null: its own rule). */
   wirePull(mc: string, from: string | null): void;
-  /** W9: an ABS module On or Off. */
-  setAbsMode(module: string, mode: 'on' | 'off'): void;
+  /** W9: an ABS module On or Off (W14: no pressure) or Bypass (the pressure passes, no anti-lock). */
+  setAbsMode(module: string, mode: NodeMode): void;
   /** W8: a master cylinder or valve added (a Pedal one, unwired; a valve from the first Pedal one, two outputs at 50 %); W9: an ABS module. */
   addBrakePart(kind: 'mc' | 'valve' | 'abs'): string;
   /** W8: a master cylinder or valve added taken out (the corners wired from it don't brake). */
@@ -1604,8 +1607,8 @@ export interface NodeModes {
   brakes?: 'off';
   valve?: 'off' | 'bypass';
   handbrake?: 'off';
-  /** W9: the first ABS module Off (no corner has ABS from it). */
-  abs?: 'off';
+  /** W9: the first ABS module Off (W14: no pressure through it) or bypassed (the pressure passes, no anti-lock). */
+  abs?: 'off' | 'bypass';
   brakesWired?: Partial<Record<CornerId, BrakeMount>>;
 }
 /** The power steering node's mode. */
@@ -1936,7 +1939,7 @@ function settleLines(lines: BrakeLines | undefined, nodeModes = useApp.getState(
   return r.unwired;
 }
 /** W8: a brake source from this part (a master cylinder, or a valve's output). */
-const sourceGone = (src: BrakeSource, id: string) => { const p = parseSource(src); return 'mc' in p ? p.mc === id : p.valve === id; };
+const sourceGone = (src: BrakeSource, id: string) => { const p = parseSource(src); return 'mc' in p ? p.mc === id : 'valve' in p ? p.valve === id : p.abs === id; };
 const compactLines = (l: BrakeLines): BrakeLines | undefined => {
   const out: BrakeLines = {};
   for (const [k, v] of Object.entries(l) as [keyof BrakeLines, unknown][]) if (v !== undefined && !(Array.isArray(v) && !v.length && k !== 'handbrake')) (out as Record<string, unknown>)[k] = v;
@@ -2342,18 +2345,24 @@ export const useApp = create<AppState>((set, get) => ({
         if (first) set({ brakeLines: wireBrakeLines({ ...get(), settings: { ...get().settings, [id]: { ...get().settings[id], brake: value as BrakeMount } } }, id, first).lines });
       } else {
         if (!mcOn(get(), mc)) get().setMcMode(mc, 'on');
-        const p = parseSource(src);
-        if ('valve' in p && valveModeOf(get(), p.valve) === 'off') get().setValveNodeMode(p.valve, 'on');
+        // (W14: the valve and the ABS module on its line, wherever they are on it.)
+        const c = chainOf(get(), src);
+        if (c.valve && valveModeOf(get(), c.valve.id) === 'off') get().setValveNodeMode(c.valve.id, 'on');
+        if (c.abs && absModeOf(get(), c.abs.id) === 'off') get().setAbsMode(c.abs.id, 'on');
       }
     }
-    // (W9: ABS ticked while the first ABS module is Off turns it back on.)
-    if (key === 'abs' && value === true && get().nodeModes?.abs === 'off') get().setAbsMode(MAIN_ABS, 'on');
     const settings = axleSettings(get().settings, id, key, value);
-    // (W9: the tick is the first ABS module's wire: the corners it changes leave an ABS module added.)
-    const absLines = get().brakeLines;
-    if (key === 'abs' && absLines?.abs?.length) {
-      const changed = (c: CornerId) => c === id || settings[c].abs !== get().settings[c].abs;
-      set({ brakeLines: { ...absLines, abs: absLines.abs.map((a) => ({ ...a, corners: (a.corners ?? []).filter((c) => !changed(c)) })) } });
+    // (W14: the tick puts the corners it changes through the first ABS module — turning it on — or takes ABS out of
+    // their lines.)
+    if (key === 'abs') {
+      const s1 = get();
+      const changed = CORNER_IDS.filter((c) => c === id || settings[c].abs !== s1.settings[c].abs);
+      const r = absTickLines(s1, settings, changed, value === true);
+      set({ brakeLines: r.lines ? compactLines(r.lines) : undefined });
+      for (const a of r.absOn) get().setAbsMode(a, 'on');
+      if (r.stuck.length) s1.notify(value === true
+        ? `${r.stuck.map((c) => CORNER_NAMES[c]).join(', ')}: the line already goes through a valve fed by an ABS channel, so the first ABS module can’t be put in it here. Wire it in the node view.`
+        : `${r.stuck.map((c) => CORNER_NAMES[c]).join(', ')}: the ABS module is before the proportioning valve, so it can’t be taken out for one corner. Bypass it, or rewire it, in the node view.`, 'info');
     }
     // (Round 24, W7: the Power steering tick is the first Power steering node's: a corner it changes leaves a Steering or
     // Power steering node added, for the first ones.)
@@ -2500,33 +2509,63 @@ export const useApp = create<AppState>((set, get) => ({
     const settings = { ...s.settings, [id]: { ...s.settings[id], brake: from ? mount : 'none' } };
     const nm = s.nodeModes?.brakesWired?.[id] ? { ...s.nodeModes, brakesWired: Object.fromEntries(Object.entries(s.nodeModes.brakesWired).filter(([k]) => k !== id)) } : s.nodeModes;
     setBrakeState(nm, lines, settings);
-    if (moved) s.notify(`${CORNER_NAMES[moved]} moved with it: an axle’s two brakes share one circuit, so both are wired from the same ${from && 'valve' in parseSource(from) ? 'proportioning valve output' : 'master cylinder'}.`, 'info');
+    if (moved) s.notify(`${CORNER_NAMES[moved]} moved with it: an axle’s two brakes share one circuit, so both are on the same ${from && chainOf(s, from).valve ? 'proportioning valve output' : 'master cylinder'}.`, 'info');
   },
   wireHandbrake: (id, on) => set({ brakeLines: wireHandbrake(get(), id, on) }),
   setBrakeSplit: (fromHydraulics) => {
     const s = get();
     // (W8, on: each corner through a valve straight from that valve's master cylinder instead. Off: those straight from
     // the first back through its usual valve output; the others as they are.)
+    // (W14: a corner on an ABS channel keeps it: the channel fed from the master cylinder instead, or back from its usual.)
     const { direct: _d, ...rest } = s.brakeLines ?? {};
-    if (!fromHydraulics) { settleLines(compactLines(rest)); return; }
-    const lines: BrakeLines = { ...(s.brakeLines ?? {}) };
-    const direct = new Set(lines.direct ?? []);
-    const pedal = { ...(lines.pedal ?? {}) };
-    for (const c of CORNER_IDS) {
-      const src = brakeSource(s, c);
-      if (!('valve' in parseSource(src))) continue;
-      const mc = sourceMc(s, src) ?? MAIN_MC;
-      delete pedal[c];
-      if (mc === MAIN_MC) direct.add(c); else pedal[c] = mc;
+    if (!fromHydraulics) {
+      // (The first ABS module's channels fed straight from the first master cylinder: back on their usual.)
+      const abs = rest.abs?.map((a) => (a.id === MAIN_ABS && a.inputs ? { ...a, inputs: Object.fromEntries(Object.entries(a.inputs).filter(([, x]) => x !== MAIN_MC)) } : a));
+      settleLines(compactLines({ ...rest, ...(abs ? { abs } : {}) }));
+      return;
     }
-    settleLines(compactLines({ ...lines, direct: CORNER_IDS.filter((c) => direct.has(c)), pedal: Object.keys(pedal).length ? pedal : undefined }));
+    let lines: BrakeLines = { ...(s.brakeLines ?? {}) };
+    for (const c of CORNER_IDS) {
+      const st = { ...s, brakeLines: lines };
+      const src = brakeSource(st, c);
+      const chain = chainOf(st, src);
+      if (!chain.valve) continue;
+      const p = parseSource(src);
+      // (Through a valve and then the ABS channel: the channel from the master cylinder; else the corner straight from it.)
+      lines = 'abs' in p ? putAbsInput(st, lines, p.abs, p.ch, chain.mc ?? MAIN_MC) : wireBrakeLines(st, c, chain.mc ?? MAIN_MC).lines ?? {};
+    }
+    settleLines(compactLines(lines));
   },
   wireLever: (id, mc, on) => set({ brakeLines: compactLines(wireLever(get(), id, mc, on)) }),
-  wireValveFrom: (valve, mc) => {
+  wireValveFrom: (valve, from) => {
     const s = get();
     const v = valveOf(s, valve);
-    if (!v || mcOf(s, mc)?.type !== 'pedal') return;
-    setBrakeState(s.nodeModes, { ...(s.brakeLines ?? {}), valves: putValve(s.brakeLines ?? {}, { ...v, from: mc }) });
+    // (W14: from a Pedal master cylinder or an ABS channel; a line has one valve and one ABS module.)
+    if (!v || !sourceExists(s, from) || 'valve' in parseSource(from)) return;
+    const no = feedRefusal(s, { valve }, from);
+    if (no) { s.notify(no, 'warn'); return; }
+    setBrakeState(s.nodeModes, { ...(s.brakeLines ?? {}), valves: putValve(s.brakeLines ?? {}, { ...v, from }) });
+  },
+  wireAbsInput: (module, ch, from) => {
+    const s = get();
+    const a = absOf(s, module);
+    if (!a || ch >= channelsOf(a)) return;
+    if (from) {
+      if (!sourceExists(s, from) || 'abs' in parseSource(from)) return;
+      const no = feedRefusal(s, { abs: module, ch }, from);
+      if (no) { s.notify(no, 'warn'); return; }
+    }
+    const lines = putAbsInput(s, { ...(s.brakeLines ?? {}) }, module, ch, from);
+    setBrakeState(s.nodeModes, compactLines(lines));
+    // (An axle's two brakes share one circuit: say so when this channel's corners and their partners' no longer do.)
+    const t = get();
+    const split = (['front', 'rear'] as const).filter((axle) => {
+      const [l, r] = axle === 'front' ? (['FL', 'FR'] as const) : (['RL', 'RR'] as const);
+      if (!brakeWired(t, l) || !brakeWired(t, r)) return false;
+      const cl = chainOf(t, brakeSource(t, l)), cr = chainOf(t, brakeSource(t, r));
+      return (cl.mc !== cr.mc || cl.valve?.id !== cr.valve?.id || cl.valve?.out !== cr.valve?.out) && (cl.abs?.id === module || cr.abs?.id === module);
+    });
+    if (split.length) s.notify(`The ${split.join(' and ')} wheels are now on different circuits: the simulation brakes an axle as one, from its left wheel’s circuit. Feed both wheels’ channels the same way.`, 'warn');
   },
   setMcMode: (id, mode) => {
     if (id === MAIN_MC) return get().setBrakesMode(mode);
@@ -2624,47 +2663,54 @@ export const useApp = create<AppState>((set, get) => ({
     const lines = s.brakeLines ?? {};
     set({ brakeLines: { ...lines, mcs: putMc(lines, from ? { ...rest, pull: from } : rest) } });
   },
-  wireAbs: (id, module, on) => {
-    const s = get();
-    // (The first's corners are the corners' ABS ticks; one wired while it's Off turns it on, as a brake does.)
-    // (A corner is on one ABS module: wired to another, it moves, as a brake's line does.)
-    const lines = s.brakeLines ?? {};
-    const others = (lines.abs ?? []).map((x) => (x.id !== module && x.corners?.includes(id) ? { ...x, corners: x.corners.filter((c) => c !== id) } : x));
-    if (module === MAIN_ABS) {
-      set({ settings: { ...s.settings, [id]: { ...s.settings[id], abs: on } }, ...(on && lines.abs ? { brakeLines: { ...lines, abs: others } } : {}) });
-      if (on && s.nodeModes?.abs === 'off') get().setAbsMode(MAIN_ABS, 'on');
-      return;
-    }
-    const a = lines.abs?.find((x) => x.id === module);
-    if (!a) return;
-    const now = new Set(a.corners ?? []);
-    if (on) now.add(id); else now.delete(id);
-    const moved = { ...lines, abs: on ? others : lines.abs };
-    set({
-      brakeLines: { ...moved, abs: putAbs(moved, { ...a, corners: CORNER_IDS.filter((c) => now.has(c)) }) },
-      ...(on && s.settings[id].abs !== false ? { settings: { ...s.settings, [id]: { ...s.settings[id], abs: false } } } : {}),
-    });
-  },
   setAbsMode: (module, mode) => {
     const s = get();
+    // (W14: On, Off — no pressure through it — or Bypass — the pressure passes, no anti-lock.)
     if (module === MAIN_ABS) {
       const { abs: _a, ...rest } = s.nodeModes ?? {};
-      const next = mode === 'off' ? { ...rest, abs: 'off' as const } : rest;
-      set({ nodeModes: Object.keys(next).length ? next : undefined });
+      setBrakeState(mode === 'on' ? rest : { ...rest, abs: mode }, s.brakeLines);
       return;
     }
     const lines = s.brakeLines ?? {};
     const a = lines.abs?.find((x) => x.id === module);
     if (!a) return;
-    const { off: _o, ...rest } = a;
-    set({ brakeLines: { ...lines, abs: putAbs(lines, mode === 'off' ? { ...rest, off: true } : rest) } });
+    const { mode: _o, ...rest } = a;
+    setBrakeState(s.nodeModes, { ...lines, abs: putAbs(lines, mode === 'on' ? rest : { ...rest, mode }) });
+  },
+  setAbsChannels: (module, n) => {
+    const s = get();
+    const a = absOf(s, module);
+    if (!a || channelsOf(a) === n) return;
+    // (W14: the corners and valves on a channel no longer there go on the last one kept — 4 → 3: both rears on one,
+    // select-low.)
+    let lines: BrakeLines = { ...(s.brakeLines ?? {}) };
+    const last = `${module}:${n - 1}`;
+    const gone = (src: string) => { const p = parseSource(src); return 'abs' in p && p.abs === module && p.ch >= n; };
+    const moved: CornerId[] = [];
+    for (const c of CORNER_IDS) {
+      const src = brakeSource({ ...s, brakeLines: lines }, c);
+      if (gone(src)) { lines = { ...lines, pedal: { ...(lines.pedal ?? {}), [c]: last } }; moved.push(c); }
+    }
+    if (lines.valves) lines = { ...lines, valves: lines.valves.map((v) => (gone(v.from) ? { ...v, from: last } : v)) };
+    const { mode: _m, ...spec } = a;
+    const own = lines.abs?.find((x) => x.id === module);
+    const inputs = spec.inputs ? Object.fromEntries(Object.entries(spec.inputs).filter(([k]) => Number(k) < n)) : undefined;
+    // (The first's usual channels with n: its corners' lines back on them.)
+    if (module === MAIN_ABS && lines.pedal) {
+      const pedal = { ...lines.pedal };
+      for (const c of CORNER_IDS) if (pedal[c] === `${MAIN_ABS}:${defaultCh(n, c)}`) delete pedal[c];
+      lines = { ...lines, pedal };
+    }
+    lines = { ...lines, abs: putAbs(lines, { ...spec, ...(own?.mode ? { mode: own.mode } : {}), channels: n, ...(inputs ? { inputs } : {}) }) };
+    settleLines(compactLines(lines));
+    if (moved.length) s.notify(`${moved.map((c) => CORNER_NAMES[c]).join(', ')} moved onto channel ${n}: ${moved.length === 1 ? 'its' : 'their'} channel is gone.`, 'info');
   },
   addBrakePart: (kind) => {
     const s = get();
     const id = newBrakeId(s.brakeLines, kind);
     const lines = s.brakeLines ?? {};
     if (kind === 'mc') set({ brakeLines: { ...lines, mcs: putMc(lines, { id, type: 'pedal' }) } });
-    else if (kind === 'abs') set({ brakeLines: { ...lines, abs: putAbs(lines, { id, corners: [] }) } });
+    else if (kind === 'abs') set({ brakeLines: { ...lines, abs: putAbs(lines, { id, channels: 1 }) } });
     else set({ brakeLines: { ...lines, valves: putValve(lines, { id, from: mcsOf(s).find((m) => m.type === 'pedal')?.id ?? MAIN_MC, outputs: 2 }) } });
     return id;
   },
@@ -2672,9 +2718,24 @@ export const useApp = create<AppState>((set, get) => ({
     const s = get();
     if (id === MAIN_MC || id === MAIN_HANDBRAKE || id === MAIN_VALVE || id === MAIN_ABS) return;
     const lines = s.brakeLines ?? {};
-    // (W9: an ABS module added: its corners lose what it gave them.)
-    if (isAbsId(id)) { set({ brakeLines: compactLines({ ...lines, abs: lines.abs?.filter((a) => a.id !== id) }) }); return; }
-    const pedal = Object.fromEntries(Object.entries(lines.pedal ?? {}).filter(([, src]) => { const p = parseSource(src); return 'mc' in p ? p.mc !== id : p.valve !== id; }));
+    // (W14: an ABS module added taken out of the lines: what its channels fed, fed from what fed them.)
+    if (isAbsId(id)) {
+      const a = absOf(s, id);
+      const inOf = (src: string) => { const p = parseSource(src); return 'abs' in p && p.abs === id && a ? absInput(s, a, p.ch) : src; };
+      let next: BrakeLines = { ...lines, abs: lines.abs?.filter((x) => x.id !== id) };
+      const unwired: CornerId[] = [];
+      for (const c of CORNER_IDS) {
+        const src = brakeSource(s, c);
+        if (inOf(src) === src) continue;
+        const up = inOf(src);
+        if (up) next = wireBrakeLines({ ...s, brakeLines: next }, c, up).lines ?? {}; else if (brakeWired(s, c)) unwired.push(c);
+      }
+      if (next.valves) next = { ...next, valves: next.valves.map((v) => ({ ...v, from: inOf(v.from) ?? MAIN_MC })) };
+      const r = dropDangling({ ...s, brakeLines: next }, compactLines(next));
+      setBrakeState(s.nodeModes, r.lines, s.settings, [...new Set([...unwired, ...r.unwired])]);
+      return;
+    }
+    const pedal = Object.fromEntries(Object.entries(lines.pedal ?? {}).filter(([, src]) => !sourceGone(src, id)));
     // (The corners wired from it: taken off, no brake.)
     const gone = CORNER_IDS.filter((c) => brakeWired(s, c) && sourceGone(brakeSource(s, c), id));
     const next = compactLines({ ...lines, pedal: Object.keys(pedal).length ? pedal : undefined, mcs: lines.mcs?.filter((m) => m.id !== id), valves: lines.valves?.filter((v) => v.id !== id) });
@@ -2691,7 +2752,17 @@ export const useApp = create<AppState>((set, get) => ({
       const lines = { ...(s.brakeLines ?? {}) };
       const pedal = Object.fromEntries(Object.entries(lines.pedal ?? {}).filter(([, src]) => sourceMc(s, src) === first));
       const direct = (lines.direct ?? []).filter((c) => sourceMc(s, brakeSource(s, c)) === first);
-      settleLines(compactLines({ ...lines, pedal: Object.keys(pedal).length ? pedal : undefined, direct }));
+      // (W14: an ABS channel fed from another: the first's channels back on their usual, an added one's from the first.)
+      const abs = lines.abs?.map((a) => {
+        if (!a.inputs) return a;
+        const keep: [string, BrakeSource | null][] = [];
+        for (const [k, x] of Object.entries(a.inputs)) {
+          if (!x || sourceMc(s, x) === first) keep.push([k, x]);
+          else if (a.id !== MAIN_ABS && first) keep.push([k, first]);
+        }
+        return { ...a, inputs: Object.fromEntries(keep) };
+      });
+      settleLines(compactLines({ ...lines, pedal: Object.keys(pedal).length ? pedal : undefined, direct, ...(abs ? { abs } : {}) }));
       return;
     }
     // A second Pedal one (the first added, or a new one) straight to the rears.
@@ -2701,7 +2772,8 @@ export const useApp = create<AppState>((set, get) => ({
     let st = { ...s, brakeLines: lines };
     for (const c of ['RL', 'RR'] as const) {
       if (!brakeWired(st, c)) continue;
-      lines = wireBrakeLines(st, c, second).lines ?? {};
+      // (W14: a rear on an ABS channel keeps it, the channel fed from the second.)
+      lines = feedCorner(st, lines, c, second);
       st = { ...st, brakeLines: lines };
     }
     settleLines(compactLines(lines));

@@ -191,7 +191,7 @@ export interface VehicleProblem {
   roots: Record<CornerId, CornerId>;
   /** Steered designs (by root) and their steering-effort inputs, for the steering goals. */
   effort?: Partial<Record<CornerId, EffortSpec>>;
-  settings: Record<CornerId, { brake: BrakeMount; drive: DriveMount; abs?: boolean }>;
+  settings: Record<CornerId, { brake: BrakeMount; drive: DriveMount; abs?: boolean; absLow?: boolean }>;
   /** Differential per axle (chassis-driven axles). */
   diff?: { front?: DiffType; rear?: DiffType };
   /**
@@ -568,7 +568,7 @@ export function assembleVehicle(p: VehicleProblem, geometries: Partial<Record<Co
       corners.push({
         id, table: new AxleCornerTable(ax.table, side), axle: { table: ax.table, side }, unsprungMass: d.unsprungMass,
         tire: { profile: d.profile, model: d.model, ...gripOf(id) },
-        brake: p.settings[id].brake, drive: p.settings[id].drive, abs: p.settings[id].abs ?? true,
+        brake: p.settings[id].brake, drive: p.settings[id].drive, abs: p.settings[id].abs ?? true, ...(p.settings[id].absLow ? { absLow: true } : {}),
         spring: { rate: d.springRate, freeLength, ...(d.bumpStop ? bumpStopSpec(d.bumpStop) : {}) },
         ...(d.damping ? { damper: d.damping } : {}),
       });
@@ -585,7 +585,7 @@ export function assembleVehicle(p: VehicleProblem, geometries: Partial<Record<Co
     const freeLength = p.autoPreload && !mono(id) && d.geometry.kind !== 'rigid' ? fitFreeLength(built.get(root)!, d.springRate, Math.max(0, loads[id] - d.unsprungMass * G), restTravel(id)) : d.freeLength;
     corners.push({
       id, table, unsprungMass: d.unsprungMass, ...(d.geometry.kind === 'rigid' ? { rigid: true } : {}), tire: { profile: d.profile, model: d.model, ...gripOf(id) },
-      brake: p.settings[id].brake, drive: p.settings[id].drive, abs: p.settings[id].abs ?? true,
+      brake: p.settings[id].brake, drive: p.settings[id].drive, abs: p.settings[id].abs ?? true, ...(p.settings[id].absLow ? { absLow: true } : {}),
       spring: { rate: d.springRate, freeLength, ...(d.bumpStop ? bumpStopSpec(d.bumpStop) : {}) },
       ...(d.damping ? { damper: d.damping } : {}),
     });

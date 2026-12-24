@@ -4,7 +4,7 @@
  */
 import { rollStiffness, ackermannLinesCross } from '../core/suspension/derived';
 import { brakesOf, brakeBiasOf, brakeBiasCurveOf, trailerOf } from './optimizer';
-import { absFor } from './brakeLines';
+import { absFor, absLowFor } from './brakeLines';
 import { useDesignApp } from './designOverride';
 import { useMemo, useRef } from 'react';
 import { useShallow } from 'zustand/react/shallow';
@@ -312,7 +312,7 @@ export function useVehicle(enabled: boolean): VehicleModel | null {
           if (s.autoPreload && !rigid && !mono) freeLength = fitFreeLength(b.corner, d.spring.springRate.value, Math.max(0, staticLoads[id] - mu * G), restTravel(id));
         }
         corners.push({
-          id, table: table!, ...(axleRef ? { axle: axleRef } : {}), unsprungMass: mu, ...(rigid ? { rigid: true } : {}), tire: { profile: b.profile, model: b.model, ...(tireOf(tires, id) !== tireOf(tires, 'FL') ? { grip: tireGripForCorner({ tires }, id) } : {}) }, brake: s.settings[id].brake, abs: absFor(s, id),
+          id, table: table!, ...(axleRef ? { axle: axleRef } : {}), unsprungMass: mu, ...(rigid ? { rigid: true } : {}), tire: { profile: b.profile, model: b.model, ...(tireOf(tires, id) !== tireOf(tires, 'FL') ? { grip: tireGripForCorner({ tires }, id) } : {}) }, brake: s.settings[id].brake, abs: absFor(s, id), ...(absLowFor(s, id) ? { absLow: true } : {}),
           drive: s.settings[id].powered ? s.settings[id].drive : 'none',
           spring: {
             rate: mono ? 0 : d.spring.springRate.value, freeLength,

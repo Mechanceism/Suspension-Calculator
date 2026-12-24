@@ -31,7 +31,7 @@ import { tireForceInCorner } from '../suspension/partForces';
 import { aeroForces } from '../vehicle/aero';
 import { roadEffective, speedAlong, G, type RoadState } from './segments';
 import { classifyState, worstSeverity, PROFILES, laneShare, trackOf, type Finding } from './checks';
-import { steerForTurn } from './steer';
+import { steerForTurn, cornerRack } from './steer';
 import { KINEMATIC_SPEED } from './handling';
 import { planDuration, planAt } from './plan';
 import { stateFacts, frameFacts, slipDifference, dimsOf, powertrainForce, type PlaybackFrame, type TestSegmentSpec } from './run';
@@ -94,7 +94,9 @@ export function worstPart(p: VehicleProblem, asm: AssembledVehicle, id: CornerId
   const c = asm.built.get(p.roots[id]);
   const rated = c?.partRatings(steerRatingOf(p, asm, id, staticLoad));
   if (!c || !rated || !rated.size) return null;
-  const rack = p.steering?.steered[id] ? (isLeft(id) ? at.rack : -at.rack) : 0;
+  // (Round 24, W7: a corner on a rack of its own at that rack's travel.)
+  const own = p.steering ? cornerRack(p.steering, id, at.rack) : at.rack;
+  const rack = p.steering?.steered[id] ? (isLeft(id) ? own : -own) : 0;
   let s;
   try { s = c.solve({ travel: at.travel, rack }); } catch { return null; }
   if (s.solve.status !== 'converged') return null;

@@ -21,7 +21,7 @@ import {
   nodeGraph, placed, layoutKey, designGroups, designTypeName, nodeWidth, nodeHeight, wireFor, ADDABLE, ONE_ONLY,
   type GraphNode, type GraphEdge, type NodeRow, type NodeLevel, type SocketKind, type NodeTone, type NodeModeSwitch, type WireOp,
 } from './graph';
-import { activate, applyEdit, applyChoice, applyWire, applyMode, addDiff, addMotor, addAero, removeDiffNode } from './edits';
+import { activate, applyEdit, applyChoice, applyWire, applyMode, addDiff, addMotor, addAero, addSteerRack, addAssist, removeDiffNode } from './edits';
 import { useNodeView, setNodeLevel } from './nodeViewStore';
 import { COLORS } from '../viewport/Scene';
 import { Local } from '../panels/UnitText';
@@ -463,8 +463,18 @@ function NodeCanvas({ level, setNodeLevel }: { level: NodeLevel; setNodeLevel: (
   const addNode = useCallback((kind: (typeof ADDABLE)[number]['kind']) => {
     if (!addAt) return;
     const p = rf.screenToFlowPosition(addAt);
+    // (W7: not on top of a node already there — added twice at one spot, the second covered the first: moved down
+    // until it's clear.)
+    const w = 240, h = 120;
+    const bottom = (n: { position: { y: number }; measured?: { height?: number } }) => n.position.y + (n.measured?.height ?? h);
+    for (let k = 0; k < 40; k++) {
+      const under = rf.getNodes().filter((n) => p.x < n.position.x + (n.measured?.width ?? w) && p.x + w > n.position.x && p.y < bottom(n) && p.y + h > n.position.y);
+      if (!under.length) break;
+      p.y = Math.max(...under.map(bottom)) + 24;
+    }
     // (W6: a motor of its own too; W6: an aero part.)
-    if (kind === 'motor') addMotor([p.x, p.y]); else if (kind === 'aero') addAero([p.x, p.y]); else addDiff([p.x, p.y]);
+    if (kind === 'motor') addMotor([p.x, p.y]); else if (kind === 'aero') addAero([p.x, p.y]);
+    else if (kind === 'steering') addSteerRack([p.x, p.y]); else if (kind === 'psteer') addAssist([p.x, p.y]); else addDiff([p.x, p.y]);
     setAddAt(null);
   }, [addAt, rf]);
 

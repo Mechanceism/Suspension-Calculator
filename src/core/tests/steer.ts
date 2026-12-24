@@ -32,6 +32,25 @@ export interface SteeringSpec {
    * slopes beyond them.
    */
   curve?: { wheel: number; input: number }[];
+  /**
+   * Round 24, W7: corners on a rack of their own (a second Steering node, on the same steering wheel — e.g. a rear rack
+   * for four-wheel steering): its travel per mm of the first rack (its ratio ÷ the first's; negative: the other way),
+   * held within its own ± limit (mm). Absent (or a corner not listed): the first rack.
+   */
+  racks?: Partial<Record<CornerId, { scale: number; limit: number }>>;
+  /**
+   * W7: each steered corner's power steering assist (W; 0: by hand), from the Power steering node it's wired through.
+   * Absent: the steering system's one assist for all.
+   */
+  assist?: Partial<Record<CornerId, number>>;
+}
+
+/** W7: a corner's own rack travel (mm, the left corner's convention) at the first rack's travel. */
+export function cornerRack(s: Pick<SteeringSpec, 'racks'>, id: CornerId, rack: number): number {
+  const r = s.racks?.[id];
+  if (!r) return rack;
+  const lim = Math.abs(r.limit);
+  return Math.max(-lim, Math.min(lim, rack * r.scale));
 }
 
 type RatioSpec = Pick<SteeringSpec, 'cFactor' | 'cFactorLock' | 'rackLimit' | 'curve'>;
@@ -143,7 +162,7 @@ export function steerForTurn(
 ): SteerNeed | null {
   if (path === 'straight') return null;
   const ex = Number.isFinite(extra) ? Math.round(extra / 1e-5) * 1e-5 : 0;
-  const key = `${path}|${radius}|${ex}|${wheelbase}|${steering.rackLimit}|${steering.cFactor}|${steering.cFactorLock ?? 0}|${JSON.stringify(steering.curve ?? [])}|${CORNER_IDS.map((id) => (steering.steered[id] ? 1 : 0)).join('')}`;
+  const key = `${path}|${radius}|${ex}|${wheelbase}|${steering.rackLimit}|${steering.cFactor}|${steering.cFactorLock ?? 0}|${JSON.stringify(steering.curve ?? [])}|${CORNER_IDS.map((id) => (steering.steered[id] ? 1 : 0)).join('')}${steering.racks ? `|${JSON.stringify(steering.racks)}` : ''}`;
   let m = cache.get(built);
   if (!m) { m = new Map(); cache.set(built, m); }
   if (m.has(key)) return m.get(key)!;
@@ -162,7 +181,9 @@ function compute(
   const none: SteerNeed = { rack: NaN, rackUsed: 0, wheelAngle: sign * delta * DEG, slip: extra * DEG, maxAngle: 0, steeringWheel: NaN, limit, over: true, none: true };
   const front = CORNER_IDS.filter((id) => isFront(id) && steering.steered[id]);
   const rear = CORNER_IDS.filter((id) => !isFront(id) && steering.steered[id]);
-  const ids = front.length ? front : rear;
+  // (W7: with racks of their own, both ends together — the front's mean heading less the rear's, as the handling table.)
+  const both = !!steering.racks && front.length > 0 && rear.length > 0;
+  const ids = both ? [...front, ...rear] : front.length ? front : rear;
   if (!ids.length) return none;
   // Rear steer turns the car the other way for the same wheel angle.
   const target = (front.length ? 1 : -1) * sign * delta;
@@ -177,7 +198,9 @@ function compute(
     } catch { return NaN; }
   };
   // Vehicle yaw of a wheel, + = front toward the left. Left corners: local +X is left; right corners are mirrored.
-  const yaw = (rack: number) => ids.reduce((a, id) => a + (isLeft(id) ? heading(roots[id], rack) : -heading(roots[id], -rack)), 0) / ids.length;
+  const one = (id: CornerId, rack: number) => { const r = cornerRack(steering, id, rack); return isLeft(id) ? heading(roots[id], r) : -heading(roots[id], -r); };
+  const mean = (g: CornerId[], rack: number) => g.reduce((a, id) => a + one(id, rack), 0) / g.length;
+  const yaw = (rack: number) => (both ? mean(front, rack) - mean(rear, rack) : mean(ids, rack));
   const k = (yaw(1) - yaw(-1)) / 2; // rad per mm
   if (!Number.isFinite(k) || Math.abs(k) < 1e-7) return none;
   // Secant search, kept within a generous window around the limit.

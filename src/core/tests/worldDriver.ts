@@ -32,7 +32,7 @@ import { powertrainForce, driveUnitsOf, type DriveUnit } from './run';
 import type { WorldCar, WorldState, WorldDrive, WorldEval, WorldTire } from './world';
 import { lineAt, type PlannedLine } from './line';
 import { driftAim, type DriftPlan } from './driftSteady';
-import { steerLevers, tireSteerTorque, steerLimit, roadPerWheel, driverShare } from './steerTorque';
+import { steerLevers, tireSteerTorque, steerLimit, roadPerWheel, driverShare, steerGroups, steerLimitBy, driverFor } from './steerTorque';
 import { pneumaticTrailOf } from '../optimize/shimmyOf';
 
 /** What the driver reads off a segment: its distance, speeds and plan, coasting and style. */
@@ -675,8 +675,11 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
     } else if (levers && sys) {
       // Round 21, V2: the tires' torque on the steering wheel now, and how fast the driver (with any assist) can turn it
       // each way against it — in road-wheel terms for the hands' step (+ rack turns the effective angle by the table's sign).
-      const tq = tireSteerTorque(levers, p, st.rack, T, wheelAngles(table, st.rack, st.delta), s.o, tp);
-      const lim = steerLimit(sys, tq, u);
+      // (Round 24, W7: with several Power steering nodes, each assist against its own corners' torque.)
+      const per: Partial<Record<CornerId, number>> | undefined = p.steering?.assist ? {} : undefined;
+      const tq = tireSteerTorque(levers, p, st.rack, T, wheelAngles(table, st.rack, st.delta), s.o, tp, per);
+      const groups = per ? steerGroups(levers, p, per, sys) : null;
+      const lim = groups ? steerLimitBy(sys, groups, u) : steerLimit(sys, tq, u);
       const k = roadPerWheel(table, p, st.rack) || 1e-6;
       const sgn = effSign;
       const toEff = { up: (sgn > 0 ? lim.up : lim.down) * k, down: (sgn > 0 ? lim.down : lim.up) * k, pushed: lim.pushed * sgn, back: lim.back * k };
@@ -685,7 +688,7 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
       const got = (st.delta - before) / h;
       // The driver's torque: to hold, or to turn the wheel as fast as it went (the friction against the motion).
       const wSw = Math.abs(got) / k, dir = Math.sign(got) * sgn;
-      const drv = lim.pushed ? sys.driverTorque : dir === 0 ? lim.hold : driverShare(sys, sys.friction - dir * tq, wSw, u);
+      const drv = lim.pushed ? sys.driverTorque : dir === 0 ? lim.hold : groups ? driverFor(sys, groups, dir, wSw, u) : driverShare(sys, sys.friction - dir * tq, wSw, u);
       st.steerFx = { tires: tq, driver: drv, share: drv / Math.max(sys.driverTorque, 1e-6), limited: !!lim.pushed || Math.abs(got - wantRate) > 0.02 + 0.05 * Math.abs(wantRate), pushed: !!lim.pushed };
     } else steerStep(table, st, cmd, h, o);
     const steer = wheelAngles(table, st.rack, st.delta);

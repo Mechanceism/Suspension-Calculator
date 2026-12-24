@@ -22,6 +22,8 @@ import { AxleTable, AxleCornerTable } from '../core/vehicle/axleTable';
 import type { CornerTableLike } from '../core/vehicle/vehicle';
 import { brakeOnChassis, barArmAngle, driveBand } from '../core/vehicle/vehicle';
 import { centerDiffOf } from './driveline';
+import { racksOf } from './steerNodes';
+import { cornerRack as cornerRackOf } from '../core/tests/steer';
 
 import { staticTravelFor, fitMonoshocks } from '../core/optimize/vehicle';
 import {
@@ -128,6 +130,9 @@ export function useVehicle(enabled: boolean): VehicleModel | null {
   const s = useDesignApp(useShallow(pickVehicleInputs));
   // Motion inputs are separate so moving a slider doesn't rebuild the corners (or their cached curves).
   const rack = useDesignApp((st) => st.rack);
+  // (Round 24, W7: the corners on a Steering node added, each its rack's ratio and limit; a string so it's stable.)
+  const racksKey = useDesignApp((st) => JSON.stringify(racksOf(st, { cFactor: st.steer.cFactor.value }) ?? null));
+  const ownRacks = useMemo(() => JSON.parse(racksKey) as ReturnType<typeof racksOf> | null, [racksKey]);
   const lateralGKin = useDesignApp((st) => st.lateralG);
   const longitudinalG = useDesignApp((st) => st.longitudinalG);
   const roadGrade = useDesignApp((st) => st.roadGrade);
@@ -188,7 +193,7 @@ export function useVehicle(enabled: boolean): VehicleModel | null {
   // Playback: each frame's pose object is stable, so a frame shown once is shown again from here (until
   // anything else about the car changes).
   const frameCache = useMemo(() => new WeakMap<object, VehicleModel | null>(),
-    [enabled, setup, s.vehicle, s.links, s.settings, s.autoPreload, s.droop, s.bump, s.shared, s.cornerLinks, gripFields, tireFile, tireFileRear, tireFileCorners, aeroSettings, aeroParts, brakeSettings, towSettings, speed, rideSettings]);
+    [enabled, setup, s.vehicle, s.links, s.settings, s.autoPreload, s.droop, s.bump, s.shared, s.cornerLinks, gripFields, tireFile, tireFileRear, tireFileCorners, aeroSettings, aeroParts, brakeSettings, towSettings, speed, rideSettings, ownRacks]);
   const result = useMemo<VehicleModel | null>(() => {
     if (rideView && frameCache.has(rideView)) return frameCache.get(rideView)!;
     // The motion plays step through the same positions every cycle (playLoop.ts): each step's car is kept
@@ -205,7 +210,7 @@ export function useVehicle(enabled: boolean): VehicleModel | null {
     }
     return out;
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [enabled, setup, s.vehicle, s.links, s.settings, s.autoPreload, s.droop, s.bump, s.shared, s.cornerLinks, rack, lateralG, brakingG, accelG, road.gravityScale, wheelBumps, gripFields, rideView, tireFile, tireFileRear, tireFileCorners, aeroSettings, aeroParts, brakeSettings, towSettings, speed, frameCache, steerPlay, vehiclePlay, rideSettings]);
+  }, [enabled, setup, s.vehicle, s.links, s.settings, s.autoPreload, s.droop, s.bump, s.shared, s.cornerLinks, rack, lateralG, brakingG, accelG, road.gravityScale, wheelBumps, gripFields, rideView, tireFile, tireFileRear, tireFileCorners, aeroSettings, aeroParts, brakeSettings, towSettings, speed, frameCache, steerPlay, vehiclePlay, rideSettings, ownRacks]);
 
   function computeModel(): VehicleModel | null {
     if (!enabled || !setup) return null;
@@ -243,7 +248,9 @@ export function useVehicle(enabled: boolean): VehicleModel | null {
       for (const id of CORNER_IDS) {
         const d = all[rootOf(id, s.links)];
         const b = setup.built.get(d)!;
-        const cornerRack = s.settings[id].steered ? (isLeft(id) ? rack : -rack) : 0;
+        // (Round 24, W7: a corner on a Steering node added at its own rack's travel.)
+        const own = ownRacks?.[id] ? cornerRackOf({ racks: ownRacks }, id, rack) : rack;
+        const cornerRack = s.settings[id].steered ? (isLeft(id) ? own : -own) : 0;
         racks[id] = cornerRack;
         // Playing back (pose and travels given): the tables at the rack rounded to 1 mm, with 21 points, kept in
         // one cache for every view of the same design (the current car, a snapshot's ghost and its results). In a

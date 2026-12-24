@@ -31,6 +31,7 @@ import type { DimMeasure } from '../core/suspension/dimensions';
 import type { TestDesign } from './tests';
 import type { TireCompound } from '../core/tire/thermal';
 import { driveSettings, matchesSettings, reconcileDrive, keepMotors, MAIN_MOTOR, type Driveline } from './driveline';
+import { wireSteerTo, tidySteerNodes, isRackId, isAssistId, MAIN_RACK, MAIN_ASSIST, type SteerNodes } from './steerNodes';
 import { mcMode, settleBrakes, wireBrakeLines, wireHandbrake, brakeSource, type BrakeLines, type BrakeSource } from './brakeLines';
 
 export interface Field {
@@ -683,6 +684,17 @@ export interface AppState extends DesignState {
    * wired but doesn't steer.
    */
   wireSteer(id: CornerId, via: 'direct' | 'assist' | null): void;
+  /** Round 24, W7: a corner wired from any Steering or Power steering node (`steerNodes.ts`; null: unwired). */
+  wireSteerNode(id: CornerId, node: string | null): void;
+  /** W7: a Power steering node wired from a Steering node. */
+  wireAssistFrom(assist: string, rack: string): void;
+  /** W7: the Steering and Power steering nodes added (one edit). */
+  setSteerNodes(sn: SteerNodes | undefined): void;
+  /** W7: a Steering node added: its travel per turn or its limit; a Power steering node added: its power. */
+  setSteerRackField(id: string, key: 'cFactor' | 'rackLimit', text: string): void;
+  setAssistField(id: string, text: string): void;
+  /** W7: a Power steering node added On, Off or Bypassed (the first: `setPowerSteeringMode`). */
+  setAssistMode(id: string, mode: NodeMode): void;
   /** Round 24, W3: the power steering node On (assisting), Bypass (by hand) or Off (the corners behind it don't steer). */
   setPowerSteeringMode(mode: NodeMode): void;
   /**
@@ -1523,6 +1535,8 @@ export interface DesignState {
   brakeLines?: BrakeLines;
   /** W6: the aero parts added in the node view (a front wing, a rear wing…), added to the Aero's (absent: none). */
   aeroParts?: AeroPart[];
+  /** W7: the Steering and Power steering nodes added, and the corners wired to them (`steerNodes.ts`; absent: none). */
+  steerNodes?: SteerNodes;
 }
 
 /** Round 24, W6: an aero part added beside the Aero: its drag and downforce areas, On or Off. */
@@ -1659,6 +1673,7 @@ export const pickDesign = (s: DesignState): DesignState => ({
   nodeNames: s.nodeNames,
   brakeLines: s.brakeLines,
   aeroParts: s.aeroParts,
+  steerNodes: s.steerNodes,
 });
 
 /** The default layout (File → New). */
@@ -2246,6 +2261,14 @@ export const useApp = create<AppState>((set, get) => ({
       if (brakeSource(get(), id) === 'valve' && get().nodeModes?.valve === 'off') get().setValveMode('on');
     }
     const settings = axleSettings(get().settings, id, key, value);
+    // (Round 24, W7: the Power steering tick is the first Power steering node's: a corner it changes leaves a Steering or
+    // Power steering node added, for the first ones.)
+    const sn0 = get().steerNodes;
+    if (key === 'powerSteering' && sn0?.corners) {
+      const corners = { ...sn0.corners };
+      for (const c of CORNER_IDS) if (corners[c] && (c === id || settings[c].powerSteering !== get().settings[c].powerSteering)) delete corners[c];
+      set({ steerNodes: tidySteerNodes({ ...sn0, corners }) });
+    }
     // (W5: no brake now: none remembered for those corners either.)
     if (key === 'brake' && value === 'none' && get().nodeModes?.brakesWired) {
       const nm = get().nodeModes!;
@@ -2269,24 +2292,70 @@ export const useApp = create<AppState>((set, get) => ({
     // ticking Steers wires the corner straight to the steering.)
     if (key === 'steered') {
       const st = get().settings;
-      set({ settings: { ...st, [id]: { ...st[id], powerSteering: value === true && powerSteeringMode(s.nodeModes) !== 'off' } } });
+      // (W7: and from the first Steering / Power steering node — a wire to a node added goes.)
+      const sn = get().steerNodes;
+      const own = sn?.corners?.[id];
+      set({
+        settings: { ...st, [id]: { ...st[id], powerSteering: value === true && powerSteeringMode(s.nodeModes) !== 'off' } },
+        ...(own ? { steerNodes: tidySteerNodes({ ...sn, corners: { ...sn!.corners, [id]: undefined } }) } : {}),
+      });
     }
     if (key !== 'steered' || !value) return;
     fitSteeredAxle(id);
   },
-  wireSteer: (id, via) => {
+  wireSteer: (id, via) => get().wireSteerNode(id, via === 'direct' ? MAIN_RACK : via === 'assist' ? MAIN_ASSIST : null),
+  wireSteerNode: (id, node) => {
     const s = get();
-    if (via && !canSteer(mergedCorners(s)[rootOf(id, s.links)].geom.kind)) {
+    if (node && !canSteer(mergedCorners(s)[rootOf(id, s.links)].geom.kind)) {
       s.notify(`${CORNER_NAMES[id]} is a twist beam, which doesn't steer (the hub is fixed to the trailing arm: no knuckle or tie rod). Choose a type that steers for it first.`, 'warn');
       return;
     }
-    // Behind a power steering that's Off: wired, but not steering.
-    const steers = via === 'direct' || (via === 'assist' && powerSteeringMode(s.nodeModes) !== 'off');
+    // Behind a power steering that's Off: wired, but not steering. (W7: from any Steering or Power steering node.)
+    const w = wireSteerTo(s, id, node);
     set({
-      settings: { ...s.settings, [id]: { ...s.settings[id], steered: steers, powerSteering: via === 'assist' } },
-      ...(!steers && id === s.activeCorner ? { rack: 0 } : {}),
+      settings: { ...s.settings, [id]: { ...s.settings[id], steered: w.steered, powerSteering: w.powerSteering } },
+      steerNodes: w.steerNodes,
+      ...(!w.steered && id === s.activeCorner ? { rack: 0 } : {}),
     });
-    if (steers && !s.settings[id].steered) fitSteeredAxle(id);
+    if (w.steered && !s.settings[id].steered) fitSteeredAxle(id);
+  },
+  wireAssistFrom: (assist, rack) => {
+    const s = get();
+    if (!isRackId(rack) || !isAssistId(assist)) return;
+    const sn = s.steerNodes ?? {};
+    if (assist === MAIN_ASSIST) { set({ steerNodes: tidySteerNodes({ ...sn, mainFrom: rack }) }); return; }
+    if (!sn.assists?.some((a) => a.id === assist)) return;
+    set({ steerNodes: tidySteerNodes({ ...sn, assists: sn.assists.map((a) => (a.id === assist ? { ...a, from: rack } : a)) }) });
+  },
+  setSteerNodes: (sn) => set({ steerNodes: sn ? tidySteerNodes(sn) : undefined }),
+  setSteerRackField: (id, key, text) => {
+    const sn = get().steerNodes;
+    if (!sn?.racks?.some((r) => r.id === id)) return;
+    set({ steerNodes: { ...sn, racks: sn.racks.map((r) => (r.id === id ? { ...r, [key]: parseField(text, STEER_META[key].quantity, r[key]) } : r)) } });
+  },
+  setAssistField: (id, text) => {
+    const sn = get().steerNodes;
+    if (!sn?.assists?.some((a) => a.id === id)) return;
+    set({ steerNodes: { ...sn, assists: sn.assists.map((a) => (a.id === id ? { ...a, assistPower: parseField(text, STEER_META.assistPower.quantity, a.assistPower) } : a)) } });
+  },
+  setAssistMode: (id, mode) => {
+    if (id === MAIN_ASSIST) return get().setPowerSteeringMode(mode);
+    const s = get();
+    const sn = s.steerNodes;
+    const was = sn?.assists?.find((a) => a.id === id);
+    if (!sn || !was || was.mode === mode) return;
+    const steerNodes = { ...sn, assists: sn.assists!.map((a) => (a.id === id ? { ...a, mode } : a)) };
+    // The corners behind it stop steering when it goes Off (still wired) and steer again when it comes back.
+    const settings = { ...s.settings };
+    const back: CornerId[] = [];
+    for (const c of CORNER_IDS) {
+      if (sn.corners?.[c] !== id) continue;
+      const steers = mode !== 'off';
+      if (steers && !settings[c].steered) back.push(c);
+      settings[c] = { ...settings[c], steered: steers, powerSteering: true };
+    }
+    set({ steerNodes, settings, ...(mode === 'off' && sn.corners?.[s.activeCorner] === id ? { rack: 0 } : {}) });
+    for (const c of back) fitSteeredAxle(c);
   },
   setPowerSteeringMode: (mode) => {
     const s = get();
@@ -2295,10 +2364,12 @@ export const useApp = create<AppState>((set, get) => ({
     const { powerSteering: _, ...rest } = s.nodeModes ?? {};
     const nodeModes: NodeModes = mode === 'on' ? rest : { ...rest, powerSteering: mode };
     // The corners behind it stop steering when it goes Off (still wired: `powerSteering` kept) and steer again when it
-    // comes back. (Going Off, a corner that doesn't steer loses a `powerSteering` left over from the round 21 axle copy.)
+    // comes back. (Going Off, a corner that doesn't steer loses a `powerSteering` left over from the round 21 axle copy.
+    // W7: a corner wired to a node added isn't behind it.)
     const settings = { ...s.settings };
     const behind: CornerId[] = [];
     for (const id of CORNER_IDS) {
+      if (s.steerNodes?.corners?.[id]) continue;
       const c = settings[id];
       if (was !== 'off' && mode === 'off') {
         if (c.steered && c.powerSteering !== false) { settings[id] = { ...c, steered: false, powerSteering: true }; behind.push(id); }
@@ -2355,7 +2426,7 @@ export const useApp = create<AppState>((set, get) => ({
     set({ vehicle: { ...v, [key]: parseField(text, VEHICLE_META[key].quantity, v[key]) } });
   },
   applyDesign: (design, fileName, savedModel, savedTests = null, base) => set({
-    ...design, ...design.corners[rootOf(design.activeCorner, design.links)], bumpStopKind: design.corners[rootOf(design.activeCorner, design.links)].bumpStopKind, nodeLayout: design.nodeLayout, nodeModes: design.nodeModes, driveline: design.driveline, nodeNames: design.nodeNames, brakeLines: design.brakeLines, aeroParts: design.aeroParts, fileName, savedSnapshot: savedModel, savedTests, tireSizeError: null,
+    ...design, ...design.corners[rootOf(design.activeCorner, design.links)], bumpStopKind: design.corners[rootOf(design.activeCorner, design.links)].bumpStopKind, nodeLayout: design.nodeLayout, nodeModes: design.nodeModes, driveline: design.driveline, nodeNames: design.nodeNames, brakeLines: design.brakeLines, aeroParts: design.aeroParts, steerNodes: design.steerNodes, fileName, savedSnapshot: savedModel, savedTests, tireSizeError: null,
     // A kept base takes the opened design's tests (it's compared as a car; the tests are the work's).
     opened: base === 'keep' ? (get().opened ? { ...get().opened!, design: { ...get().opened!.design, tests: design.tests } } : { design, name: fileName, at: new Date().toISOString() })
       : base ? { design: base.design, name: fileName, at: base.at } : { design, name: fileName, at: new Date().toISOString() },

@@ -11,6 +11,7 @@
  */
 import { drivelineOf, driven, sourceOf, wireDrive, isCornerTarget, isCenter, driveUnits, MAIN_MOTOR, type Driveline, type DriveFrom } from '../driveline';
 import { brakeWired, brakeSource, pressureReaches, valveMode, handbrakeWired, handbrakeCorners, type BrakeSource } from '../brakeLines';
+import { steerSourceOf, rackOfNode, lets, isRackId, isAssistId, MAIN_RACK, MAIN_ASSIST } from '../steerNodes';
 import {
   resolvedCorner, rootOf, canSteer, rockerAllowed, layoutOf, powerSteeringMode, brakesMode, AERO_PART_KEYS, STEER_META, SPRING_META, DAMPER_META, SHARED_META, AERO_META, PT_META, TOW_META, VEHICLE_META, BRAKE_META,
   type CornerDesign, type DesignState, type ComponentId, type PointKey, type Axle, type Field, type VehicleKey, type SteerKey,
@@ -41,7 +42,9 @@ export type EditTo =
   | { op: 'aero'; key: AeroKey } | { op: 'powertrain'; key: PtKey; motor?: string } | { op: 'tow'; key: TowKey }
   | { op: 'point'; key: PointKey; axis: 0 | 1 | 2 } | { op: 'factor' } | { op: 'brake'; key: BrakeKey }
   // (W6: an aero part's value.)
-  | { op: 'aeroPart'; id: string; key: (typeof AERO_PART_KEYS)[number] };
+  | { op: 'aeroPart'; id: string; key: (typeof AERO_PART_KEYS)[number] }
+  // (W7: a Steering node added — its travel per turn, its limit; a Power steering node added — its power.)
+  | { op: 'steerRack'; id: string; key: 'cFactor' | 'rackLimit' } | { op: 'assistPower'; id: string };
 /** A typed value on a row: its field (base units), the unit it's in, what it changes, its lock. */
 export interface RowInput { field: Field; unit: string; to: EditTo; lockKey?: string; title?: string }
 /** What a row's drop-down or tick box changes. */
@@ -88,7 +91,10 @@ export interface NodeRow {
  * steering or through the power steering, or (`via` null) doesn't. Brake: the corner has a brake or none.
  */
 export type WireOp =
-  | { op: 'steer'; corner: CornerId; via: 'direct' | 'assist' | null }
+  // (W7: `node`, a Steering or Power steering node added it's wired from.)
+  | { op: 'steer'; corner: CornerId; via: 'direct' | 'assist' | null; node?: string }
+  // W7: a Power steering node wired from a Steering node.
+  | { op: 'assistFrom'; assist: string; rack: string }
   // W5: a corner's brake from the master cylinder or the proportioning valve (null: none); the handbrake on a corner.
   | { op: 'brake'; corner: CornerId; from: BrakeSource | null } | { op: 'hand'; corner: CornerId; on: boolean }
   // W4: the drive — from the motor or a differential's output to a corner (the motor straight to one: a hub motor) or
@@ -96,7 +102,7 @@ export type WireOp =
   // (W6: from a motor added too.)
   | { op: 'drive'; from: DriveFrom; to: string } | { op: 'driveCut'; to: string };
 /** W3: what a node's mode switch changes (W4: the Brakes — W5: the master cylinder —, a differential; W5: the valve, the handbrake). */
-export type ModeTo = 'aero' | 'tow' | 'powerSteering' | 'brakes' | 'valve' | 'handbrake' | { diff: string } | { aeroPart: string };
+export type ModeTo = 'aero' | 'tow' | 'powerSteering' | 'brakes' | 'valve' | 'handbrake' | { diff: string } | { aeroPart: string } | { assist: string };
 /** W3: a node's mode (On / Off / Bypass, those it has) and what it means there. */
 export interface NodeModeSwitch { value: NodeMode; options: NodeMode[]; to: ModeTo; hints: Partial<Record<NodeMode, string>> }
 
@@ -134,10 +140,11 @@ export const ADDABLE = [
   { kind: 'motor', label: 'Motor (Powertrain)', hint: 'A motor or engine of its own, with its own gear: wire it straight to a corner (a hub motor) or to a differential' },
   // W6: aero parts (a front wing, a rear wing), added together on the body.
   { kind: 'aero', label: 'Aero', hint: 'Drag and downforce of its own (a front wing, a rear wing…): added to the others on the body' },
+  // W7: another rack on the same steering wheel (a rear rack for four-wheel steering), and assists of their own.
+  { kind: 'steering', label: 'Steering', hint: 'Another rack or steering box on the same steering wheel, with its own ratio and travel limit (a rear rack for four-wheel steering: a negative ratio steers the other way). Wire it to the corners it steers' },
+  { kind: 'psteer', label: 'Power steering', hint: 'An assist of its own, with its own power: wire a Steering node into it and it to the corners it assists' },
 ] as const;
 export const ONE_ONLY = [
-  { label: 'Steering', hint: 'One steering wheel' },
-  { label: 'Power steering', hint: 'One power steering system: wire it to each corner it assists' },
   { label: 'Master cylinder', hint: 'One brake pedal: wire it to the corners (or through the proportioning valve)' },
   { label: 'Proportioning valve', hint: 'It sets the bias between the front and rear circuits' },
   { label: 'Handbrake', hint: 'One lever: wire it to each corner it holds' },
@@ -229,6 +236,9 @@ export const designTypeName = (d: DesignState, root: CornerId) => kindName(resol
  * steering while it's Off is wired to it but doesn't steer (`powerSteering` set, `steered` not).
  */
 export function steerVia(d: DesignState, id: CornerId): 'direct' | 'assist' | null {
+  // (W7: wired to a node added — a rack straight, an assist through.)
+  const own = d.steerNodes?.corners?.[id];
+  if (own) return isAssistId(own) ? 'assist' : 'direct';
   const s = d.settings[id];
   if (!s.steered) return s.powerSteering === true && powerSteeringMode(d.nodeModes) === 'off' ? 'assist' : null;
   return s.powerSteering === false ? 'direct' : 'assist';
@@ -261,9 +271,12 @@ export function wireFor(from: { node: string; row: string }, to: { node: string;
     if (d) { const r = wireDrive(drivelineOf(d), op.from, target); if ('refused' in r) return r; }
     return op;
   }
-  if (src === 'steering:steer' || src === 'psteer:steer') {
-    if (!corner || to.row !== 'steer') return { refused: 'Steering goes to a corner’s Steering socket.' };
-    return { op: 'steer', corner, via: from.node === 'psteer' ? 'assist' : 'direct' };
+  // (W7: from any Steering or Power steering node — the first or one added; a Steering node into a Power steering node.)
+  if (from.row === 'steer' && (isRackId(from.node) || isAssistId(from.node))) {
+    if (isRackId(from.node) && isAssistId(to.node) && to.row === 'in') return { op: 'assistFrom', assist: to.node, rack: from.node };
+    if (!corner || to.row !== 'steer') return { refused: isRackId(from.node) ? 'Steering goes to a corner’s Steering socket, or into a Power steering node.' : 'Power steering goes to a corner’s Steering socket.' };
+    const node = from.node === MAIN_RACK || from.node === MAIN_ASSIST ? undefined : from.node;
+    return { op: 'steer', corner, via: isAssistId(from.node) ? 'assist' : 'direct', ...(node ? { node } : {}) };
   }
   // W5: a corner's brake from the master cylinder (its full pressure) or the proportioning valve; the handbrake.
   if (src === 'mc:brake' || src === 'valve:brake') {
@@ -364,9 +377,11 @@ function carGraph(d: DesignState): NodeGraph {
     ],
   };
   const steerIn = (k: SteerKey) => input(d.steer[k], angleSteer ? (k === 'rackLimit' ? '°' : '°/rev') : STEER_META[k].unit, { op: 'steer', key: k }, `steer.${k}`);
+  // (W7: the corners each Steering node reaches — straight, or through a Power steering node wired from it.)
+  const rackUsed = (rack: string) => CORNER_IDS.some((id) => { const src = steerSourceOf(d, id); return !!src && rackOfNode(d, src) === rack; });
   const steering: GraphNode = {
     id: 'steering', tone: 'system', title: 'Steering', x: 0, y: 0,
-    off: !CORNER_IDS.some((id) => steerVia(d, id)),
+    off: !rackUsed(MAIN_RACK),
     rows: [
       { id: 'mech', label: 'Mechanism', choice: { value: d.geom.steerMechanism ?? 'rack', options: [['rack', 'Rack'], ['arm', 'Steering arm'], ['centerLink', 'Pitman arm, center link']], to: { op: 'steerMech' } } },
       valueRow('ratio', 'Per steering-wheel turn', steerIn('cFactor')),
@@ -377,7 +392,7 @@ function carGraph(d: DesignState): NodeGraph {
   };
   // W3 (the user: "a power steering node can be put inbetween if it has power steering"): the corners wired from it
   // steer with its assist. Bypass: they steer by hand; Off: they don't steer (their wires stay, faint).
-  const psUsed = CORNER_IDS.some((id) => steerVia(d, id) === 'assist');
+  const psUsed = CORNER_IDS.some((id) => steerSourceOf(d, id) === MAIN_ASSIST);
   const psteer: GraphNode = {
     id: 'psteer', tone: 'system', title: 'Power steering', x: 0, y: 0, off: psMode === 'off' || !psUsed,
     mode: {
@@ -385,11 +400,38 @@ function carGraph(d: DesignState): NodeGraph {
       hints: { on: 'Assists the steering of the corners wired from it', off: 'Stops the steering: the corners wired from it don’t steer', bypass: 'Passes the steering straight through: those corners steer by hand' },
     },
     rows: [
-      { id: 'in', label: 'From the steering', in: 'steer' },
+      // (W7: wired by the user from any Steering node.)
+      { id: 'in', label: 'From the steering', in: 'steer', wire: true },
       psMode === 'on' ? valueRow('assist', 'Assist power', steerIn('assistPower')) : { id: 'assist', label: 'Assist', text: psMode === 'bypass' ? 'Bypassed: by hand' : 'Off: no steering' },
       { id: 'steer', label: 'To the corners', out: 'steer', wire: true },
     ],
   };
+  // W7 (the user: a second Steering node is "another rack, own ratio"; several Power steering nodes, "each its own
+  // assist"): the Steering and Power steering nodes added.
+  const sn = d.steerNodes;
+  const racks: GraphNode[] = (sn?.racks ?? []).map((r) => ({
+    id: r.id, tone: 'system', title: 'Steering', subtitle: 'Another rack on the same steering wheel', x: 0, y: 0, off: !rackUsed(r.id), removable: true,
+    rows: [
+      valueRow('ratio', 'Per steering-wheel turn (− the other way)', input(r.cFactor, angleSteer ? '°/rev' : STEER_META.cFactor.unit, { op: 'steerRack', id: r.id, key: 'cFactor' })),
+      valueRow('limit', 'Travel limit (±)', input(r.rackLimit, angleSteer ? '°' : STEER_META.rackLimit.unit, { op: 'steerRack', id: r.id, key: 'rackLimit' })),
+      { id: 'steer', label: 'Steering out', out: 'steer', wire: true },
+    ],
+  }));
+  const assists: GraphNode[] = (sn?.assists ?? []).map((a) => {
+    const used = CORNER_IDS.some((id) => steerSourceOf(d, id) === a.id);
+    return {
+      id: a.id, tone: 'system', title: 'Power steering', subtitle: 'An assist of its own', x: 0, y: 0, off: a.mode === 'off' || !used, removable: true,
+      mode: {
+        value: a.mode, options: ['on', 'off', 'bypass'], to: { assist: a.id },
+        hints: { on: 'Assists the steering of the corners wired from it', off: 'Stops the steering: the corners wired from it don’t steer', bypass: 'Passes the steering straight through: those corners steer by hand' },
+      },
+      rows: [
+        { id: 'in', label: 'From the steering', in: 'steer', wire: true },
+        a.mode === 'on' ? valueRow('assist', 'Assist power', input(a.assistPower, STEER_META.assistPower.unit, { op: 'assistPower', id: a.id })) : { id: 'assist', label: 'Assist', text: a.mode === 'bypass' ? 'Bypassed: by hand' : 'Off: no steering' },
+        { id: 'steer', label: 'To the corners', out: 'steer', wire: true },
+      ],
+    };
+  });
   // W4: the drive as wired — the motor's wires and the differentials (`driveline.ts`).
   const dl = drivelineOf(d);
   // W6 (the user: "the ability to have miltiple motors … hub motors are a seperate motor per wheel. Or, Maybe the rear
@@ -570,8 +612,8 @@ function carGraph(d: DesignState): NodeGraph {
 
   // Left to right as the car is built: the body and what acts on it, the systems, what each axle shares (the diffs
   // the powertrain feeds, the bars, the tires' grip), the corners, the road under them.
-  stack([[body, aero, ...aeroParts, tow], [steering, psteer, powertrain, ...motors, mc], [valve, handbrake, ...diffs], [...axles, ...grips], cornerNodes, [road]]);
-  const nodes = [body, aero, ...aeroParts, tow, steering, psteer, powertrain, ...motors, mc, valve, handbrake, ...diffs, ...axles, ...grips, ...cornerNodes, road];
+  stack([[body, aero, ...aeroParts, tow], [steering, ...racks, psteer, ...assists, powertrain, ...motors, mc], [valve, handbrake, ...diffs], [...axles, ...grips], cornerNodes, [road]]);
+  const nodes = [body, aero, ...aeroParts, tow, steering, ...racks, psteer, ...assists, powertrain, ...motors, mc, valve, handbrake, ...diffs, ...axles, ...grips, ...cornerNodes, road];
 
   // Two kinds of wire. Between the car's own systems (aero and the trailer on the body, the steering into the power
   // steering, the powertrain to each differential, each axle's bar to its corners) the wire is always drawn, faint
@@ -581,7 +623,9 @@ function carGraph(d: DesignState): NodeGraph {
   edges.push(edge('aero', 'air', 'body', 'aero', 'air', !d.aero.on));
   for (const x of d.aeroParts ?? []) edges.push(edge(x.id, 'air', 'body', 'aero', 'air', !x.on));
   edges.push(edge('tow', 'hitch', 'body', 'hitch', 'hitch', !d.tow.on));
-  edges.push(edge('steering', 'steer', 'psteer', 'in', 'steer', !psUsed));
+  // (W7: each Power steering node from the Steering node it's wired from.)
+  edges.push(edge(rackOfNode(d, MAIN_ASSIST), 'steer', 'psteer', 'in', 'steer', !psUsed));
+  for (const a of sn?.assists ?? []) edges.push(edge(a.from, 'steer', a.id, 'in', 'steer', !CORNER_IDS.some((id) => steerSourceOf(d, id) === a.id)));
   // W5: the master cylinder always feeds the valve.
   edges.push(edge('mc', 'brake', 'valve', 'in', 'brake', !mcOn || !valveUsed));
   for (const id of CORNER_IDS) {
@@ -589,8 +633,9 @@ function carGraph(d: DesignState): NodeGraph {
     const s = d.settings[id];
     const axle = axleOf(id);
     edges.push(edge('body', 'chassis', cid, 'body', 'body'));
-    const via = steerVia(d, id);
-    if (via) edges.push({ ...edge(via === 'assist' ? 'psteer' : 'steering', 'steer', cid, 'steer', 'steer', via === 'assist' && psMode === 'off'), cut: { op: 'steer', corner: id, via: null } });
+    // (W7: from whichever Steering or Power steering node it's wired to; faint behind one that's Off.)
+    const src = steerSourceOf(d, id);
+    if (src) edges.push({ ...edge(src, 'steer', cid, 'steer', 'steer', !lets(d, src)), cut: { op: 'steer', corner: id, via: null } });
     // (W4–W5: from the master cylinder or the valve; where the pressure doesn't reach — either Off — the wire stays, faint.)
     if (brakeWired(d, id)) {
       const src = brakeSource(d, id);

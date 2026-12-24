@@ -63,7 +63,7 @@ import {
   type VehicleOptimizerSetup, type HeldDimension, newDimId, loopInUse, type LoopSettings, DEFAULT_SEARCH_BATCH, DEFAULT_RATE_BATCH,
   type OptimizerSetup, type GoalSetting,
   type DesignState, type CornerDesign, type Field, type CornerLinks, type CornerSettings, type SharedDesign, type Axle, centerLinkDefaults, type DamperCurveText,
-  type NodeModes,
+  type NodeModes, type NodeMode,
 } from './store';
 
 import { KEY_DIMS } from '../core/optimize/keyDims';
@@ -74,9 +74,10 @@ import { VEHICLE_GOAL_KINDS } from '../core/optimize/vehicle';
 import { LIST_KINDS, newRow, listKindOfCorner, isScoped, type GoalRow, type ListKind } from './goalList';
 import { checkDriveline, matchesSettings, type Driveline, type MotorSpec } from './driveline';
 import type { BrakeLines } from './brakeLines';
+import { tidySteerNodes, MAIN_RACK, type SteerNodes, type SteerRackSpec, type AssistSpec } from './steerNodes';
 
 export const FILE_FORMAT = 'suspension-calculator-project';
-export const FORMAT_VERSION = 83;
+export const FORMAT_VERSION = 84;
 export const APP_VERSION: string = pkg.version;
 
 type FieldJson = { text: string; value: number };
@@ -194,6 +195,17 @@ export interface ProjectFile {
   nodeNames?: Record<string, string>;
   /** Format 83 (round 24, W6): the aero parts added in the node view, each On or Off with its areas. */
   aeroParts?: { id: string; on: boolean; fields: Record<string, FieldJson> }[];
+  /**
+   * Format 84 (round 24, W7): the Steering nodes added (each its ratio and limit), the Power steering nodes added (each
+   * the Steering node it's wired from, its mode and power), the corners wired to them, and the Steering node the first
+   * Power steering node is wired from.
+   */
+  steerNodes?: {
+    racks?: { id: string; fields: Record<string, FieldJson> }[];
+    assists?: { id: string; from: string; mode: string; fields: Record<string, FieldJson> }[];
+    corners?: Partial<Record<CornerId, string>>;
+    mainFrom?: string;
+  };
   /** Format 82 (round 24, W5): the brakes as wired — the corners straight from the master cylinder, the handbrake's. */
   brakeLines?: BrakeLines;
   /** Setup wizard status per step (format 14). */
@@ -341,6 +353,14 @@ export function serializeProject(d: DesignState, name: string, include: { tests:
     })() } : {}),
     ...(d.nodeNames && Object.keys(d.nodeNames).length ? { nodeNames: { ...d.nodeNames } } : {}),
     ...(d.aeroParts?.length ? { aeroParts: d.aeroParts.map((x) => ({ id: x.id, on: x.on, fields: mapFields(AERO_PART_KEYS, x) })) } : {}),
+    ...(d.steerNodes ? {
+      steerNodes: {
+        ...(d.steerNodes.racks?.length ? { racks: d.steerNodes.racks.map((r) => ({ id: r.id, fields: mapFields(RACK_KEYS, r) })) } : {}),
+        ...(d.steerNodes.assists?.length ? { assists: d.steerNodes.assists.map((a) => ({ id: a.id, from: a.from, mode: a.mode, fields: mapFields(['assistPower'] as const, a) })) } : {}),
+        ...(d.steerNodes.corners && Object.keys(d.steerNodes.corners).length ? { corners: { ...d.steerNodes.corners } } : {}),
+        ...(d.steerNodes.mainFrom ? { mainFrom: d.steerNodes.mainFrom } : {}),
+      },
+    } : {}),
     ...(d.brakeLines && Object.keys(d.brakeLines).length ? { brakeLines: JSON.parse(JSON.stringify(d.brakeLines)) as BrakeLines } : {}),
     ...(include.tests ? { tests: JSON.parse(JSON.stringify(d.tests)) as unknown[] } : {}),
     dimensions: d.dimensions.map((x) => ({
@@ -622,6 +642,8 @@ const MIGRATIONS: Record<number, (f: Json) => Json> = {
   }),
   // 82 → 83: motors added beside the Powertrain (round 24, W6: in the drive as wired). Older files: the one motor.
   82: (f) => ({ ...f, formatVersion: 83 }),
+  // 83 → 84: Steering and Power steering nodes added (round 24, W7). Older files: the one of each.
+  83: (f) => ({ ...f, formatVersion: 84 }),
   39:(f) => ({ ...f, formatVersion: 40, ...(isObj(f.vehicle) && isObj(f.vehicle.fields) ? { vehicle: { ...f.vehicle, fields: { ...f.vehicle.fields, rollingResistance: { text: '0', value: 0 } } } } : {}) }),
   // 34 → 35: aero side force, roll sensitivity and balance shift off.
   34: (f) => ({ ...f, formatVersion: 35, ...(isObj(f.aero) && isObj(f.aero.fields) ? { aero: { ...f.aero, fields: { ...f.aero.fields, CsA: { text: '0', value: 0 }, sideCp: { text: '900', value: 900 }, rollSensF: { text: '0', value: 0 }, rollSensR: { text: '0', value: 0 }, yawBalance: { text: '0', value: 0 } } } } : {}) }),
@@ -1205,6 +1227,38 @@ function readNodeModes(raw: unknown): NodeModes | undefined {
 }
 
 /** Format 82 (round 24, W5): the brakes as wired (corner lists; anything else dropped). */
+/** Round 24, W7: a Steering node added's values. */
+const RACK_KEYS = ['cFactor', 'rackLimit'] as const;
+
+/**
+ * W7 (format 84): the Steering and Power steering nodes added. A node that isn't one is dropped (with a warning); a
+ * Power steering node wired from a Steering node that isn't there goes back to the first; a corner wired to a node
+ * that isn't there loses its wire.
+ */
+function readSteerNodes(raw: unknown, steer: Record<'cFactor' | 'rackLimit' | 'assistPower', Field>, warnings: string[]): SteerNodes | undefined {
+  if (!isObj(raw)) return undefined;
+  const racks: SteerRackSpec[] = [];
+  for (const x of Array.isArray(raw.racks) ? raw.racks : []) {
+    if (!isObj(x) || typeof x.id !== 'string' || !/^steering-\d{1,4}$/.test(x.id) || racks.some((r) => r.id === x.id)) { warnings.push('steerNodes: a Steering node that isn’t one, ignored'); continue; }
+    racks.push({ id: x.id, ...readRecord(x.fields, RACK_KEYS, (k) => STEER_META[k].quantity, { cFactor: steer.cFactor, rackLimit: steer.rackLimit }, `steerNodes.${x.id}`, warnings) });
+  }
+  const isRack = (v: unknown): v is string => v === MAIN_RACK || (typeof v === 'string' && racks.some((r) => r.id === v));
+  const assists: AssistSpec[] = [];
+  for (const x of Array.isArray(raw.assists) ? raw.assists : []) {
+    if (!isObj(x) || typeof x.id !== 'string' || !/^psteer-\d{1,4}$/.test(x.id) || assists.some((a) => a.id === x.id)) { warnings.push('steerNodes: a Power steering node that isn’t one, ignored'); continue; }
+    const mode: NodeMode = x.mode === 'off' || x.mode === 'bypass' ? x.mode : 'on';
+    const f = readRecord(x.fields, ['assistPower'] as const, () => STEER_META.assistPower.quantity, { assistPower: steer.assistPower }, `steerNodes.${x.id}`, warnings);
+    assists.push({ id: x.id, from: isRack(x.from) ? x.from : MAIN_RACK, mode, assistPower: f.assistPower });
+  }
+  const corners: Partial<Record<CornerId, string>> = {};
+  const c = isObj(raw.corners) ? raw.corners : {};
+  for (const id of CORNER_IDS) {
+    const v = c[id];
+    if (typeof v === 'string' && (racks.some((r) => r.id === v) || assists.some((a) => a.id === v))) corners[id] = v;
+  }
+  return tidySteerNodes({ racks, assists, corners, ...(isRack(raw.mainFrom) ? { mainFrom: raw.mainFrom } : {}) });
+}
+
 function readBrakeLines(raw: unknown): BrakeLines | undefined {
   if (!isObj(raw)) return undefined;
   const list = (x: unknown): CornerId[] | undefined => (Array.isArray(x) ? CORNER_IDS.filter((id) => x.includes(id)) : undefined);
@@ -1467,6 +1521,8 @@ export function importProject(data: unknown): ImportResult {
       return parts.length ? { aeroParts: parts } : {};
     })()),
     ...((() => { const l = readBrakeLines(f.brakeLines); return l ? { brakeLines: l } : {}; })()),
+    // Steering and Power steering nodes added came with format 84: older files have none, quietly.
+    ...((() => { const sn = readSteerNodes(f.steerNodes, def.steer, warnings); return sn ? { steerNodes: sn } : {}; })()),
     shimmy: (() => {
       const m = isObj(f.shimmy) ? f.shimmy : {};
       return { ...readRecord(m.fields, SHIMMY_KEYS, (k) => SHIMMY_META[k].quantity, defaultShimmy(), 'shimmy', isObj(f.shimmy) ? warnings : []), check: m.check !== false, handsOn: m.handsOn !== false };

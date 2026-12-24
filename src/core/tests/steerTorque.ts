@@ -17,7 +17,7 @@
 import { cross, dot, normalize, sub, type Vec3, vec3 } from '../math/vec3';
 import { CORNER_IDS, isFront, isLeft, type CornerId } from '../vehicle/vehicle';
 import type { AssembledVehicle, VehicleProblem } from '../optimize/vehicle';
-import { inputPerRev } from './steer';
+import { inputPerRev, cornerRack } from './steer';
 import type { SteerTable } from './handling';
 import type { WorldTire } from './world';
 
@@ -127,13 +127,19 @@ export function steerLevers(p: VehicleProblem, asm: AssembledVehicle, table: Ste
   let out: SteerLevers | null = null;
   const s = p.steering;
   if (s && !table.ideal && !table.none && table.rack.length > 1) {
-    const ids = CORNER_IDS.filter((id) => isFront(id) && s.steered[id] && !p.axles?.front);
+    // (Round 24, W7: and a rear corner on a rack of its own — four-wheel steering — at that rack's travel, its knuckle's
+    // turn per mm of the first rack scaled by its ratio.)
+    const ids = CORNER_IDS.filter((id) => s.steered[id] && (isFront(id) ? !p.axles?.front : !!s.racks?.[id] && !p.axles?.rear));
     const levers: Record<string, (Lever | null)[]> = {};
     for (const id of ids) {
       const c = asm.built.get(p.roots[id]);
       const sg = isLeft(id) ? 1 : -1;
-      levers[id] = table.rack.map((r) => {
+      const own = s.racks?.[id];
+      levers[id] = table.rack.map((r0) => {
         if (!c) return null;
+        const r = cornerRack(s, id, r0);
+        // (Held at its own limit: the first rack's travel no longer turns it.)
+        const scale = !own ? 1 : Math.abs(r0 * own.scale) >= Math.abs(own.limit) ? 0 : own.scale;
         try {
           const h = 0.25, loc = sg * r;
           const st = c.solve({ travel: 0, rack: loc });
@@ -145,7 +151,7 @@ export function steerLevers(p: VehicleProblem, asm: AssembledVehicle, table: Ste
           const f0 = flat(a0.spinAxis), f1 = flat(a1.spinAxis);
           const dTh = Math.atan2(dot(u, cross(f0, f1)), dot(f0, f1)) / (2 * h);
           const ax = sub(pt.steerLower, pt.wheelCenter);
-          return { a: vec3(ax.x / 1000, ax.y / 1000, ax.z / 1000), u, dThetaDr: dTh * sg };
+          return { a: vec3(ax.x / 1000, ax.y / 1000, ax.z / 1000), u, dThetaDr: dTh * sg * scale };
         } catch { return null; }
       });
     }
@@ -170,7 +176,7 @@ function toBody(o: [number, number, number, number], v: readonly number[]): Vec3
  * axis (from the lever table at this rack, placed at the wheel center) through the rack to the steering wheel.
  * `steer`: each wheel's heading change (rad) as driven; `o`: the body's orientation; `tp`: the pneumatic trail, m.
  */
-export function tireSteerTorque(L: SteerLevers, p: VehicleProblem, rack: number, tires: Record<CornerId, WorldTire>, steer: Partial<Record<CornerId, number>>, o: [number, number, number, number], tp: number): number {
+export function tireSteerTorque(L: SteerLevers, p: VehicleProblem, rack: number, tires: Record<CornerId, WorldTire>, steer: Partial<Record<CornerId, number>>, o: [number, number, number, number], tp: number, per?: Partial<Record<CornerId, number>>): number {
   const n = L.rack.length;
   const x = Math.max(L.rack[0]!, Math.min(L.rack[n - 1]!, rack));
   const k = Math.min(n - 2, Math.max(0, Math.floor(((x - L.rack[0]!) / (L.rack[n - 1]! - L.rack[0]!)) * (n - 1))));
@@ -204,9 +210,67 @@ export function tireSteerTorque(L: SteerLevers, p: VehicleProblem, rack: number,
     const back = vec3(-fw.x * t, -fw.y * t, -fw.z * t);
     const tau = dot(cross(arm, F), lv.u) + dot(cross(back, vec3(lw.x * T.fy, lw.y * T.fy, lw.z * T.fy)), lv.u);
     Q += tau * lv.d;
+    if (per) per[id] = tau * lv.d;
   }
   const c = p.steering ? inputPerRev(rack, p.steering) : 0;
+  // (W7: and each corner's share, for the assist it's wired through.)
+  if (per) for (const id of L.ids) per[id] = ((per[id] ?? 0) * c) / (2 * Math.PI);
   return (Q * c) / (2 * Math.PI);
+}
+
+/**
+ * Round 24, W7: the torque the tires put on the steering wheel, by assist — each group the corners behind one Power
+ * steering node (its power, W; 0: by hand), summed from `tireSteerTorque`'s per-corner shares. One group (the usual case):
+ * the steering system's own limit, unchanged.
+ */
+export interface SteerGroup { tires: number; power: number }
+
+export function steerGroups(L: SteerLevers, p: VehicleProblem, per: Partial<Record<CornerId, number>>, s: SteerSystem): SteerGroup[] {
+  const by = new Map<number, number>();
+  for (const id of L.ids) {
+    const w = p.steering?.assist?.[id] ?? s.assistPower;
+    by.set(w, (by.get(w) ?? 0) + (per[id] ?? 0));
+  }
+  return [...by].map(([power, tires]) => ({ power, tires }));
+}
+
+/**
+ * W7: the driver's torque to turn the wheel one way (dir) at a hand speed with several assists. Each rack's assist helps
+ * against its own tires only: a group whose tires resist (E > 0) leaves the driver its assist's share; one whose tires
+ * help (E ≤ 0) helps the driver. The steering's friction is the first group's (it is one steering column).
+ */
+export function driverFor(s: SteerSystem, groups: SteerGroup[], dir: number, omega: number, u: number): number {
+  if (groups.length <= 1) return driverShare({ ...s, assistPower: groups[0]?.power ?? s.assistPower }, s.friction - dir * (groups[0]?.tires ?? 0), omega, u);
+  let d = 0;
+  groups.forEach((g, k) => {
+    const E = (k === 0 ? s.friction : 0) - dir * g.tires;
+    d += E <= 0 ? E : driverShare({ ...s, assistPower: g.power }, E, omega, u);
+  });
+  return Math.max(0, d);
+}
+
+/** W7: `steerLimit` with several assists (one group: exactly `steerLimit`). */
+export function steerLimitBy(s: SteerSystem, groups: SteerGroup[], u: number): SteerLimit {
+  if (groups.length <= 1) return steerLimit({ ...s, assistPower: groups[0]?.power ?? s.assistPower }, groups[0]?.tires ?? 0, u);
+  const tires = groups.reduce((a, g) => a + g.tires, 0);
+  const fastest = (dir: 1 | -1) => {
+    const ok = (w: number) => driverFor(s, groups, dir, w, u) <= handTorque(s, w);
+    if (ok(s.handSpeed * 0.999)) return s.handSpeed;
+    if (!ok(0)) return 0;
+    let lo = 0, hi = s.handSpeed;
+    for (let k = 0; k < 30; k++) { const m = (lo + hi) / 2; if (ok(m)) lo = m; else hi = m; }
+    return lo;
+  };
+  // Holding still against the tires' push (its direction: the sum's), each group's assist at its most at rest.
+  const push = tires >= 0 ? 1 : -1;
+  const each = groups.reduce((a, g) => { const n = push * g.tires; return a + (n > 0 ? driverShare({ ...s, assistPower: g.power }, n, 0, u) : n); }, 0);
+  const hold = Math.max(0, each - s.friction);
+  const share = hold / Math.max(s.driverTorque, 1e-6);
+  if (hold > s.driverTorque) {
+    const back = s.handSpeed * Math.min(1, (hold - s.driverTorque) / Math.max(s.driverTorque, 1e-6));
+    return { up: 0, down: 0, pushed: push, back, hold, share };
+  }
+  return { up: fastest(1), down: fastest(-1), pushed: 0, back: 0, hold, share };
 }
 
 const mix = (a: Vec3, b: Vec3, w: number) => vec3(a.x + (b.x - a.x) * w, a.y + (b.y - a.y) * w, a.z + (b.z - a.z) * w);

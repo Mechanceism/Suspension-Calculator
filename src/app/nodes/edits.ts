@@ -12,6 +12,7 @@ import type { SuspensionKind } from '../../core/suspension/doubleWishbone';
 import type { CornerId } from '../../core/vehicle/vehicle';
 import type { EditTo, ChoiceTo, WireOp, ModeTo } from './graph';
 import { drivelineOf, cutDrive, wireDrive, newDiffId, removeDiff, newMotorId, removeMotor, MAIN_MOTOR, type DiffSpec } from '../driveline';
+import { newSteerId, removeSteerNode, MAIN_RACK } from '../steerNodes';
 
 /** Make a corner the active one when it isn't (or another corner sharing its design isn't). */
 export function activate(corner: CornerId) {
@@ -57,6 +58,8 @@ export function applyEdit(to: EditTo, text: string, corner?: CornerId) {
     case 'brake': return s.setBrakeField(to.key, text);
     case 'point': return s.setPoint(to.key, to.axis, text);
     case 'aeroPart': return s.setAeroParts((s.aeroParts ?? []).map((x) => (x.id === to.id ? { ...x, [to.key]: parseField(text, AERO_META[to.key].quantity, x[to.key]) } : x)));
+    case 'steerRack': return s.setSteerRackField(to.id, to.key, text);
+    case 'assistPower': return s.setAssistField(to.id, text);
     case 'factor': {
       const v = Number(text.replace(/[×x]\s*$/, ''));
       if (Number.isFinite(v) && v > 0) s.set('strength', { ...s.strength, factor: v });
@@ -102,7 +105,9 @@ function editDiff(id: string, f: (d: DiffSpec) => DiffSpec) {
  */
 export function applyWire(op: WireOp) {
   const s = useApp.getState();
-  if (op.op === 'steer') return s.wireSteer(op.corner, op.via);
+  // (W7: from a Steering or Power steering node added; a Power steering node from a Steering node.)
+  if (op.op === 'steer') return op.node ? s.wireSteerNode(op.corner, op.node) : s.wireSteer(op.corner, op.via);
+  if (op.op === 'assistFrom') return s.wireAssistFrom(op.assist, op.rack);
   if (op.op === 'brake') return s.wireBrake(op.corner, op.from);
   if (op.op === 'hand') return s.wireHandbrake(op.corner, op.on);
   const dl = drivelineOf(s);
@@ -117,6 +122,8 @@ export function applyMode(to: ModeTo, mode: NodeMode) {
   const s = useApp.getState();
   // (W6: an aero part On or Off.)
   if (typeof to === 'object' && 'aeroPart' in to) return s.setAeroParts((s.aeroParts ?? []).map((x) => (x.id === to.aeroPart ? { ...x, on: mode === 'on' } : x)));
+  // (W7: a Power steering node added.)
+  if (typeof to === 'object' && 'assist' in to) return s.setAssistMode(to.assist, mode);
   if (typeof to === 'object') return editDiff(to.diff, (d) => { const { mode: _, ...rest } = d; return mode === 'on' ? rest : { ...rest, mode }; });
   switch (to) {
     case 'aero': return s.setAero({ on: mode === 'on' });
@@ -167,10 +174,43 @@ export function addAero(at?: [number, number]): string {
   return id;
 }
 
-/** W4: a differential taken out (its wires with it: what it drove isn't driven). W6: or a motor added; W6: an aero part. */
+/**
+ * W7: a Steering node added (another rack on the steering wheel: the first's ratio and limit to start from), unwired,
+ * where it's put.
+ */
+export function addSteerRack(at?: [number, number]): string {
+  const s = useApp.getState();
+  const id = newSteerId(s.steerNodes, 'rack');
+  s.setSteerNodes({ ...(s.steerNodes ?? {}), racks: [...(s.steerNodes?.racks ?? []), { id, cFactor: { ...s.steer.cFactor }, rackLimit: { ...s.steer.rackLimit } }] });
+  place(id, at);
+  return id;
+}
+
+/** W7: a Power steering node added (the first one's power to start from), wired from the first Steering node, unwired to corners. */
+export function addAssist(at?: [number, number]): string {
+  const s = useApp.getState();
+  const id = newSteerId(s.steerNodes, 'assist');
+  s.setSteerNodes({ ...(s.steerNodes ?? {}), assists: [...(s.steerNodes?.assists ?? []), { id, from: MAIN_RACK, mode: 'on', assistPower: { ...s.steer.assistPower } }] });
+  place(id, at);
+  return id;
+}
+
+const place = (id: string, at?: [number, number]) => {
+  if (at) useApp.setState({ nodeLayout: { ...(useApp.getState().nodeLayout ?? {}), [`car/${id}`]: [Math.round(at[0]), Math.round(at[1])] } });
+};
+
+/**
+ * W4: a differential taken out (its wires with it: what it drove isn't driven). W6: or a motor added; W6: an aero part.
+ * W7: or a Steering or Power steering node added (the corners wired to it stop steering).
+ */
 export function removeDiffNode(id: string) {
   const s = useApp.getState();
   if (s.aeroParts?.some((x) => x.id === id)) return s.setAeroParts(s.aeroParts.filter((x) => x.id !== id));
+  if (s.steerNodes?.racks?.some((r) => r.id === id) || s.steerNodes?.assists?.some((a) => a.id === id)) {
+    const r = removeSteerNode(s, id);
+    useApp.setState({ settings: { ...s.settings, ...r.settings } as typeof s.settings, steerNodes: r.steerNodes, ...(!r.settings[s.activeCorner].steered && s.settings[s.activeCorner].steered ? { rack: 0 } : {}) });
+    return;
+  }
   const dl = drivelineOf(s);
   s.setDriveline(dl.motors?.some((m) => m.id === id) ? removeMotor(dl, id) : removeDiff(dl, id));
 }

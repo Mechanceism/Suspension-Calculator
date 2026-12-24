@@ -33,7 +33,8 @@ import { vec3 } from '../core/math/vec3';
 import type { EffortSpec } from '../core/suspension/steeringEffort';
 import { strengthToJson } from '../core/suspension/strength';
 import { shimmyKicks, type ShimmySpec } from '../core/optimize/shimmyOf';
-import { inputPerRev } from '../core/tests/steer';
+import { inputPerRev, type SteeringSpec } from '../core/tests/steer';
+import { racksOf, assistsOf } from './steerNodes';
 import { ratioSpecOf, layoutOf, activePointKeys, OPT_DEFAULT_RANGE,
   POINT_KEYS, rootOf, toGeometry, toProfile, toForceModel, mergedCorners, vehicleStaticLoads, defaultOptimizerSetup, GRIP_KEYS, MF_KEYS,
   DEFAULT_DAMPER_CURVE, type DamperCurveText, type AppState, type FadeKey, type PointKey, type OptimizerSetup, type SharedDesign, type CornerLinkDesign, type GripKey, type MFKey, type Field, type DamperKey, type DamperMode,
@@ -487,7 +488,7 @@ export function buildProblem(s: AppState): BuiltProblem<CornerProblem> {
       return [{ hold, lo: r.lo.value, hi: r.hi.value }];
     }).concat(rangesFor(s, root)),
     tire: model ? { profile: toProfile(s.geom), model, staticLoad, rollLoadFactor: o.rollLoadFactor.value, grip: gripModelOf(s.grip), tireGrip: tireGripForCorner(s, s.activeCorner), pressure: tirePressure(model) } : undefined,
-    ...(s.settings[s.activeCorner].steered && s.geom.kind !== 'twistBeam' ? { steering: effortSpecOf(s, staticLoad) } : {}),
+    ...(s.settings[s.activeCorner].steered && s.geom.kind !== 'twistBeam' ? { steering: effortSpecOf(s, staticLoad, s.activeCorner) } : {}),
   };
   const blockers: string[] = [];
   if (!goals.length) blockers.push('Turn on at least one goal.');
@@ -498,10 +499,15 @@ export function buildProblem(s: AppState): BuiltProblem<CornerProblem> {
 }
 
 /** The steering-effort goals' inputs: ratio at center, parking μ, pneumatic trail, the check's lateral g, the tire load. */
-export function effortSpecOf(s: Pick<AppState, 'steer' | 'steerCurve'> & Partial<Pick<AppState, 'settings' | 'nodeModes'>>, load: number): EffortSpec {
-  const sys = steerSystemOf(s);
+export function effortSpecOf(s: Pick<AppState, 'steer' | 'steerCurve'> & Partial<Pick<AppState, 'settings' | 'nodeModes' | 'steerNodes'>>, load: number, corner?: CornerId): EffortSpec {
+  const sys0 = steerSystemOf(s);
+  // (Round 24, W7: a corner's own assist — the Power steering node it's wired through, or none — and its own rack's
+  // travel per turn, when it's on a node added.)
+  const own = corner && s.settings ? assistsOf(s as Parameters<typeof assistsOf>[0], sys0.assistPower)?.[corner] : undefined;
+  const sys = own === undefined ? sys0 : { ...sys0, assistPower: own };
+  const rack = corner && s.settings ? racksOf(s as Parameters<typeof racksOf>[0], { cFactor: s.steer.cFactor.value })?.[corner] : undefined;
   return {
-    cFactor: inputPerRev(0, ratioSpecOf(s)), mu: s.steer.mu.value, load,
+    cFactor: inputPerRev(0, ratioSpecOf(s)) * (rack ? Math.abs(rack.scale) || 1 : 1), mu: s.steer.mu.value, load,
     lateralG: s.steer.effortG.value, pneumaticTrail: s.steer.pneumaticTrail.value,
     ...(sys.assistPower > 0 ? { assist: sys } : {}),
   };
@@ -529,6 +535,34 @@ export function steerSystemOf(s: Pick<AppState, 'steer'> & Partial<Pick<AppState
   };
 }
 
+/**
+ * The car's steering for the tests: which corners steer, the first rack's ratio and limit, and (round 24, W7) the
+ * corners on a Steering node added (its own ratio and limit) and each corner's assist when a Power steering node added
+ * (or a rack added) is in use — absent otherwise, so the runs' keys are unchanged.
+ */
+export function steeringOf(s: Pick<AppState, 'settings' | 'steer' | 'steerCurve'> & Partial<Pick<AppState, 'nodeModes' | 'steerNodes'>>): SteeringSpec {
+  const main = { cFactor: s.steer.cFactor.value };
+  const racks = racksOf(s, main);
+  const assist = assistsOf(s, steerSystemOf(s).assistPower);
+  let rackLimit = Math.abs(s.steer.rackLimit.value);
+  // (With no corner on the first rack, the steering wheel's travel ends where the first of the racks used reaches its own.)
+  if (racks) {
+    const onMain = CORNER_IDS.some((id) => s.settings[id].steered && !racks[id]);
+    if (!onMain) {
+      const ends = Object.values(racks).map((r) => (Math.abs(r!.scale) > 1e-9 ? r!.limit / Math.abs(r!.scale) : Infinity));
+      const end = Math.min(...ends);
+      if (Number.isFinite(end) && end > 0) rackLimit = end;
+    }
+  }
+  return {
+    steered: Object.fromEntries(CORNER_IDS.map((id) => [id, s.settings[id].steered])) as SteeringSpec['steered'],
+    rackLimit, cFactor: s.steer.cFactor.value, cFactorLock: s.steer.cFactorLock.value,
+    ...(ratioSpecOf(s).curve ? { curve: ratioSpecOf(s).curve } : {}),
+    ...(racks ? { racks } : {}),
+    ...(assist ? { assist } : {}),
+  };
+}
+
 /** Steering-effort inputs for each steered design (by root corner), with that corner's static tire load. */
 function effortByDesign(s: AppState): Partial<Record<CornerId, EffortSpec>> {
   const all = mergedCorners(s);
@@ -536,7 +570,7 @@ function effortByDesign(s: AppState): Partial<Record<CornerId, EffortSpec>> {
   const out: Partial<Record<CornerId, EffortSpec>> = {};
   for (const { root, corners } of designRoots(s)) {
     if (all[root].geom.kind === 'twistBeam' || !corners.some((id) => s.settings[id].steered)) continue;
-    out[root] = effortSpecOf(s, loads[root]);
+    out[root] = effortSpecOf(s, loads[root], corners.find((id) => s.settings[id].steered));
   }
   return out;
 }
@@ -695,11 +729,7 @@ export function buildVehicleProblem(s: AppState, over: { caseSource?: string; pl
     diff: { front: s.settings.FL.diff, rear: s.settings.RL.diff },
     // Round 24, W4: the center differential as wired (absent when open or not there: the runs' keys unchanged).
     ...((() => { const c = centerDiffOf(s); return c && c !== 'open' ? { centerDiff: c } : {}; })()),
-    steering: {
-      steered: Object.fromEntries(CORNER_IDS.map((id) => [id, s.settings[id].steered])),
-      rackLimit: Math.abs(s.steer.rackLimit.value), cFactor: s.steer.cFactor.value, cFactorLock: s.steer.cFactorLock.value,
-      ...(ratioSpecOf(s).curve ? { curve: ratioSpecOf(s).curve } : {}),
-    },
+    steering: steeringOf(s),
     ...(goals.some((g) => VEHICLE_GOAL_META[g.kind].limit || g.kind === 'recentering') ? { effort: effortByDesign(s) } : {}),
     ride: { rollInertia: Math.max(0.1, v.rollInertia.value), pitchInertia: Math.max(0.1, v.pitchInertia.value), yawInertia: Math.max(0.1, v.yawInertia.value), tireDamping: Math.max(0, v.tireDamping.value), relaxation: Math.max(0, v.relaxation.value) },
     mass: v.mass.value, cg: { x: v.cgX.value, height: v.cgY.value, z: v.cgZ.value }, seat: { ahead: v.seatAhead.value, above: v.seatAbove.value }, wheelbase: v.wheelbase.value,

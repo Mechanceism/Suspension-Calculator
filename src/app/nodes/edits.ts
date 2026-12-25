@@ -11,7 +11,12 @@ import { formatValue } from '../../core/units/units';
 import type { SuspensionKind } from '../../core/suspension/doubleWishbone';
 import type { CornerId } from '../../core/vehicle/vehicle';
 import type { EditTo, ChoiceTo, WireOp, ModeTo } from './graph';
-import { mountOn, brakeCornersOf, armOf, movedNotice, MOUNT_POINT, type MountOp } from './mounts';
+import { mountOn, brakeCornersOf, armOf, movedNotice, MOUNT_POINT, type MountOp, type ToCustomOp } from './mounts';
+import { customOf } from '../../core/suspension/asCustom';
+import { joined, withKind, withoutJoint, withBody, withoutBody, isBodyNode, bodyOfNode, cornerOfBodyNode, bodyNode, JOINT_KIND_LABEL, type LinkageOp } from './linkageNodes';
+import { parseValue } from '../../core/units/units';
+import { vec3 } from '../../core/math/vec3';
+import type { CustomLinkage } from '../../core/suspension/customLinkage';
 import { toGeometry, fittedSpring } from '../store';
 import { DoubleWishbone } from '../../core/suspension/doubleWishbone';
 import { CORNER_IDS, isFront } from '../../core/vehicle/vehicle';
@@ -68,6 +73,17 @@ export function applyEdit(to: EditTo, text: string, corner?: CornerId) {
     case 'tow': return s.setTowField(to.key, text);
     case 'brake': return s.setBrakeField(to.key, text);
     case 'point': return s.setPoint(to.key, to.axis, text);
+    // (Round 28, C3: a custom linkage joint's point.)
+    case 'joint': {
+      const c = s.geom.custom, r = parseValue(text, 'length');
+      if (!c || !r.ok) return;
+      return s.setCustom({ ...c, joints: c.joints.map((j) => {
+        if (j.id !== to.id) return j;
+        const v = to.end === 'p' ? j.p : j.q ?? j.p;
+        const next = vec3(to.axis === 0 ? r.value : v.x, to.axis === 1 ? r.value : v.y, to.axis === 2 ? r.value : v.z);
+        return to.end === 'p' ? { ...j, p: next } : { ...j, q: next };
+      }) });
+    }
     case 'aeroPart': return s.setAeroParts((s.aeroParts ?? []).map((x) => (x.id === to.id ? { ...x, [to.key]: parseField(text, AERO_META[to.key].quantity, x[to.key]) } : x)));
     case 'steerRack': return s.setSteerRackField(to.id, to.key, text);
     case 'assistPower': return s.setAssistField(to.id, text);
@@ -167,6 +183,10 @@ function editDiff(id: string, f: (d: DiffSpec) => DiffSpec) {
 export function applyWire(op: WireOp) {
   // (Round 28, C1: a mount moved inside a corner design.)
   if (op.op === 'mount') return wireMount(op);
+  // (C3: a custom linkage's joints and the coilover's body.)
+  if (op.op === 'linkJoin' || op.op === 'linkUnjoin' || op.op === 'linkKind' || op.op === 'linkDamper') return wireLinkage(op);
+  // (C4: beyond the type — made a custom linkage first.)
+  if (op.op === 'toCustom') return toCustom(op);
   const s = useApp.getState();
   // (W7: from a Steering or Power steering node added; a Power steering node from a Steering node.)
   if (op.op === 'steer') return op.node ? s.wireSteerNode(op.corner, op.node) : s.wireSteer(op.corner, op.via);
@@ -220,6 +240,67 @@ function wireMount(op: MountOp) {
   }
   const point = MOUNT_POINT[op.mount];
   s.notify(movedNotice(op.mount, op.on, corners), 'info', point ? { label: 'Select', run: () => useApp.getState().select({ kind: 'point', id: point }) } : undefined);
+}
+
+/** Round 28, C3: a custom linkage changed from its nodes (one undo step each). */
+function wireLinkage(op: LinkageOp) {
+  activate(op.corner);
+  const s = useApp.getState();
+  const c = s.geom.custom;
+  if (s.geom.kind !== 'custom' || !c) return;
+  const hub = s.geom.points.wheelCenter;
+  const next: CustomLinkage = op.op === 'linkJoin' ? joined(c, op.a, op.b, vec3(hub[0].value, hub[1].value, hub[2].value))
+    : op.op === 'linkUnjoin' ? withoutJoint(c, op.joint)
+    : op.op === 'linkKind' ? withKind(c, op.joint, op.kind)
+    : { ...c, damperBody: op.body };
+  s.setCustom(next);
+  if (op.op === 'linkJoin') s.notify(`A rod now joins them (${next.joints.at(-1)!.name}): right-click its wire to make it a ${JOINT_KIND_LABEL.ball.toLowerCase()}, a hinge or a slider, and type its points on the rows.`, 'info');
+  if (op.op === 'linkDamper') s.notify(`The coilover’s lower end is now on ${op.body === 'upright' ? 'the knuckle' : c.bodies.find((b) => b.id === op.body)?.name ?? op.body}, its point where it was: it may sit off that body, so check it there.`, 'info', { label: 'Select', run: () => useApp.getState().select({ kind: 'point', id: 'dmpArm' }) });
+}
+
+/**
+ * Round 28, C4: a rewire beyond the corner's type — the corner made a custom linkage that moves exactly as it does now
+ * (C2: its arms, links, strut and rocker as bodies and joints), with the rewire applied. One undo step.
+ */
+function toCustom(op: ToCustomOp) {
+  activate(op.corner);
+  const s = useApp.getState();
+  const own = customOf(toGeometry(s.geom));
+  if ('refused' in own) return s.notify(own.refused, 'warn');
+  const hub = s.geom.points.wheelCenter;
+  const then = op.then;
+  const c = then.op === 'linkJoin' ? joined(own, then.a, then.b, vec3(hub[0].value, hub[1].value, hub[2].value))
+    : then.op === 'linkDamper' ? { ...own, damperBody: then.body } : own;
+  const from = s.geom.kind ?? 'doubleWishbone';
+  useApp.setState({ geom: { ...s.geom, kind: 'custom', springLayout: 'coilover', custom: c }, presetId: 'custom', selection: null });
+  s.notify(`This corner is now a custom linkage that moved as the ${from === 'doubleWishbone' ? 'double wishbone' : from === 'macpherson' ? 'MacPherson strut' : from === 'singleArm' ? 'single arm' : from} did${then.op === 'linkJoin' ? `, with a rod joining them (${c.joints.at(-1)!.name}): the Linkage node says what to change for one free motion` : ''}. Undo puts it back.`, 'info');
+}
+
+/** C3: a body added to a corner's custom linkage, where it's put in the node view. */
+export function addLinkBody(corner: CornerId, at?: [number, number]): string | null {
+  activate(corner);
+  const s = useApp.getState();
+  const c = s.geom.custom;
+  if (s.geom.kind !== 'custom' || !c) return null;
+  const r = withBody(c);
+  const root = rootOf(corner, s.links);
+  useApp.setState({
+    geom: { ...s.geom, custom: r.c }, presetId: 'custom',
+    ...(at ? { nodeLayout: { ...(s.nodeLayout ?? {}), [`${root}/${bodyNode(root, r.id)}`]: [Math.round(at[0]), Math.round(at[1])] as [number, number] } } : {}),
+  });
+  return r.id;
+}
+
+/** C3: a body node renamed: the body's own name (the Linkage editor's too). */
+export function renameLinkBody(node: string, name: string) {
+  const corner = cornerOfBodyNode(node), body = bodyOfNode(node);
+  if (!corner || !body) return;
+  activate(corner);
+  const s = useApp.getState();
+  const c = s.geom.custom;
+  const n = name.trim().slice(0, 60);
+  if (!c || !n) return;
+  s.setCustom({ ...c, bodies: c.bodies.map((b) => (b.id === body ? { ...b, name: n } : b)) });
 }
 
 /** Round 24, W3: a node's mode switched (On / Off / Bypass). */
@@ -325,6 +406,14 @@ const place = (id: string, at?: [number, number]) => {
  * W7: or a Steering or Power steering node added (the corners wired to it stop steering).
  */
 export function removeDiffNode(id: string) {
+  // (Round 28, C3: a body of a custom linkage, with its joints.)
+  if (isBodyNode(id)) {
+    const corner = cornerOfBodyNode(id)!, body = bodyOfNode(id)!;
+    activate(corner);
+    const c = useApp.getState().geom.custom;
+    if (c) useApp.getState().setCustom(withoutBody(c, body));
+    return;
+  }
   const s = useApp.getState();
   if (s.aeroParts?.some((x) => x.id === id)) return s.setAeroParts(s.aeroParts.filter((x) => x.id !== id));
   // (W11: a signal node: what it fed reads 0, a steering brake's Pull wired from it goes back to its own rule.)

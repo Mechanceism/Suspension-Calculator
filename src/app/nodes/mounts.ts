@@ -9,7 +9,10 @@
  * (at the wheel on the upright, or inboard on the chassis).
  */
 import { componentDefs } from '../components';
-import { resolvedCorner, rootOf, rockerAllowed, type ArmChoice, type ComponentId, type DesignState, type PointKey } from '../store';
+import { resolvedCorner, rootOf, rockerAllowed, toGeometry, type ArmChoice, type ComponentId, type DesignState, type PointKey } from '../store';
+import { customOf, customRefusal } from '../../core/suspension/asCustom';
+import { SUSPENSION_LABELS } from '../../core/suspension/doubleWishbone';
+import type { LinkageOp } from './linkageNodes';
 import { CORNER_IDS, isFront, type CornerId } from '../../core/vehicle/vehicle';
 
 export type MountKind = 'damper' | 'pushrod' | 'bar' | 'brake';
@@ -75,24 +78,61 @@ const mountOfRow = (row: string): MountKind | null =>
   row === 'pt-dmpArm' ? 'damper' : row === 'pt-prArm' ? 'pushrod' : row === 'in-bar' || row === 'bar' ? 'bar' : row === 'in-brake' || row === 'brake' ? 'brake' : null;
 
 export type MountOp = { op: 'mount'; corner: CornerId; mount: MountKind; on: ComponentId };
+/** C4: the corner made a custom linkage that moves as it does now, then `then` done in it. */
+export type ToCustomOp = { op: 'toCustom'; corner: CornerId; then: LinkageOp };
+/** A wire that can't be drawn, and (C4) what's offered instead. */
+export type Refusal = { refused: string; offer?: ToCustomOp };
+
+/**
+ * C4: the body of the corner's custom twin (C2) a part is (null: none — the tie rod and a multilink's links are rods,
+ * the wheel is on the knuckle).
+ */
+export function twinBody(d: DesignState, root: CornerId, part: ComponentId): string | null {
+  const g = resolvedCorner(d, root).geom;
+  const c = customOf(toGeometry(g));
+  if ('refused' in c) return null;
+  const ids = ['chassis', 'rack', 'upright', ...c.bodies.map((b) => b.id)];
+  const body = part === 'spring' ? (g.kind === 'macpherson' ? 'strut' : 'rocker') : part;
+  return ids.includes(body) ? body : null;
+}
+
+const typeName = (d: DesignState, root: CornerId) => SUSPENSION_LABELS[resolvedCorner(d, root).geom.kind ?? 'doubleWishbone'].replace(/\s*\(.*$/, '');
+
+/** C4: two parts wired together beyond the type: offered as a rod joining them in a custom linkage. */
+export function joinBeyond(d: DesignState, root: CornerId, a: ComponentId, b: ComponentId): Refusal {
+  const kind = resolvedCorner(d, root).geom.kind ?? 'doubleWishbone';
+  const no = customRefusal(kind);
+  if (no) return { refused: no };
+  const ba = twinBody(d, root, a), bb = twinBody(d, root, b);
+  const name = (p: ComponentId) => PART_NAME[p] ?? (p === 'tieRod' ? 'the tie rod' : p === 'wheel' ? 'the wheel' : p === 'rack' ? 'the steering' : `the ${p}`);
+  if (!ba || !bb) return { refused: `${(!ba ? name(a) : name(b)).replace(/^t/, 'T')} is a rod or rides on another part here, so it can’t take a joint of its own.` };
+  if (ba === bb) return { refused: 'A joint joins two different parts.' };
+  if ((ba === 'chassis' || ba === 'rack') && (bb === 'chassis' || bb === 'rack')) return { refused: 'The frame and the steering don’t move against each other.' };
+  return {
+    refused: `A joint between ${name(a)} and ${name(b)} is beyond a ${typeName(d, root).toLowerCase()}.`,
+    offer: { op: 'toCustom', corner: root, then: { op: 'linkJoin', corner: root, a: ba, b: bb } },
+  };
+}
 
 /**
  * What a wire drawn inside a corner design does, or why it can't be drawn: a part's spare coilover or pushrod socket
  * to the spring's, or the From the car node's Axle bar or Brake to a part's. Anything else inside a corner is refused.
  */
-export function mountWire(from: { node: string; row: string }, to: { node: string; row: string }, d: DesignState | undefined, root: CornerId): MountOp | { refused: string } {
+export function mountWire(from: { node: string; row: string }, to: { node: string; row: string }, d: DesignState | undefined, root: CornerId): MountOp | Refusal {
   const part = (node: string) => (node.startsWith('part-') ? node.slice(5) as ComponentId : null);
   const fromPart = part(from.node), toPart = part(to.node);
   const mount = mountOfRow(to.row);
   let on: ComponentId | null = null;
   if (mount && fromPart && toPart === 'spring' && from.row === to.row && (mount === 'damper' || mount === 'pushrod')) on = fromPart;
   else if (mount && from.node === 'in' && toPart && to.row === `in-${from.row}` && (mount === 'bar' || mount === 'brake')) on = toPart;
+  // (C4: two parts' New joint sockets: beyond the type.)
+  if (from.row === 'join' && to.row === 'join' && fromPart && toPart && d) return joinBeyond(d, root, fromPart, toPart);
   if (!mount || !on) {
     return { refused: 'Inside a corner, a wire moves a mount: from another part’s socket to the coilover’s or pushrod’s lower end, or From the car’s Axle bar or Brake to the part it goes on.' };
   }
   if (d) {
     const choices = mountChoices(d, root)[mount];
-    if (!choices.includes(on)) return { refused: `${MOUNT_NAME[mount]} can’t go on ${PART_NAME[on] ?? on} in this design.` };
+    if (!choices.includes(on)) return { refused: `${MOUNT_NAME[mount]} can’t go on ${PART_NAME[on] ?? on} in a ${typeName(d, root).toLowerCase()}.` };
     if (mount === 'brake' && !brakeCornersOf(d, root).length) {
       return { refused: cornersOf(d, root).some((id) => d.settings[id].brake === 'driveline')
         ? 'This brake is on the driveline (before the differential): choose at the wheel or inboard in the Vehicle panel first.'

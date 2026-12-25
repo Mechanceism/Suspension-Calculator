@@ -929,6 +929,9 @@ tr.clickable:hover { background: var(--panel-2); }
 .gnode-row.lit { background: rgba(255, 214, 10, 0.2); }
 .gnode-label { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .gnode-val { font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* Round 28, C3: a sentence on a row (what's wrong with a linkage) wraps within the node. */
+.gnode-row.wrap { align-items: flex-start; }
+.gnode-row.wrap .gnode-val, .gnode-row.wrap .gnode-edit { white-space: normal; text-align: right; max-width: 300px; color: #f4a261; }
 .gnode .sock { width: 10px; height: 10px; border: 1.5px solid #16191e; }
 /* Round 24, W3: a socket the user wires (ringed, a little bigger), a wire that can be taken away, a node's mode. */
 .gnode .sock.wire { width: 13px; height: 13px; border: 2px solid #e4e7ec; cursor: crosshair; }

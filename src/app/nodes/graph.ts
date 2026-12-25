@@ -32,7 +32,10 @@ import {
 } from '../store';
 import { brakesOf } from '../optimizer';
 import { componentDefs, pointLabel } from '../components';
-import { mountChoices, mountOn, mountWire, brakeCornersOf, MOUNT_POINT, type MountKind, type MountOp } from './mounts';
+import { mountChoices, mountOn, mountWire, brakeCornersOf, twinBody, MOUNT_POINT, type MountKind, type MountOp, type ToCustomOp, type Refusal } from './mounts';
+import { customRefusal } from '../../core/suspension/asCustom';
+import { bodyNode, bodyRows, jointWires, linkageRows, linkageWire, type JointEdit, type LinkageOp } from './linkageNodes';
+import { movingBodies, type CustomJointKind } from '../../core/suspension/customLinkage';
 import { lockKeys } from '../locks';
 import { SUSPENSION_KINDS, SUSPENSION_LABELS, type SuspensionKind } from '../../core/suspension/doubleWishbone';
 import { strengthRoot, type PartStrengthSpec } from '../../core/suspension/strength';
@@ -65,7 +68,9 @@ export type EditTo =
   // (W10: where a steering brake starts, % of the steering's travel to the lock.)
   | { op: 'steerBrakeFrom'; id: string }
   // (W11: a signal node's number — a Value's, a range's ends.)
-  | { op: 'signalNum'; id: string; key: 'value' | 'lo' | 'hi' };
+  | { op: 'signalNum'; id: string; key: 'value' | 'lo' | 'hi' }
+  // (Round 28, C3: a custom linkage joint's point.)
+  | JointEdit;
 /** A typed value on a row: its field (base units), the unit it's in, what it changes, its lock. */
 export interface RowInput { field: Field; unit: string; to: EditTo; lockKey?: string; title?: string }
 /** What a row's drop-down or tick box changes. */
@@ -115,6 +120,8 @@ export interface NodeRow {
   wire?: boolean;
   /** Round 28, C1: what dragging from its socket does (its tooltip), where it isn't the car's usual. */
   hint?: string;
+  /** Round 28, C3: a sentence (what's wrong with a linkage): its text wraps. */
+  wrap?: boolean;
 }
 
 /**
@@ -141,8 +148,11 @@ export type WireOp =
   // to a differential; `to` a corner or a differential's id. A cut takes the wire into `to` away.
   // (W6: from a motor added too.)
   | { op: 'drive'; from: DriveFrom; to: string } | { op: 'driveCut'; to: string }
-  // Round 28, C1: inside a corner design, a mount moved to another part (`mounts.ts`).
-  | MountOp;
+  // Round 28, C1: inside a corner design, a mount moved to another part (`mounts.ts`); C3: a custom linkage's joints
+  // and bodies (`linkageNodes.ts`).
+  | MountOp | LinkageOp
+  // (C4: made a custom linkage, then the rewire done in it.)
+  | ToCustomOp;
 /** W3: what a node's mode switch changes (W4: the Brakes — W5: the master cylinder —, a differential; W5: the valve, the handbrake). */
 export type ModeTo = 'aero' | 'tow' | 'powerSteering' | 'brakes' | 'valve' | 'handbrake' | { diff: string } | { aeroPart: string } | { assist: string }
   // (W8: a master cylinder or a valve added; W9: the first ABS module, or one added.)
@@ -212,6 +222,8 @@ export interface GraphEdge {
   off?: boolean;
   /** W3: a wire the user can take away (dragged off its input, or picked and Delete), and what that does. */
   cut?: WireOp;
+  /** Round 28, C3: a custom linkage's joint (its kind chosen on the wire's menu). */
+  joint?: { corner: CornerId; id: string; kind: CustomJointKind };
 }
 
 export interface NodeGraph { nodes: GraphNode[]; edges: GraphEdge[] }
@@ -306,9 +318,15 @@ const cornerOfNode = (nodeId: string): CornerId | null => {
  * or through the power steering) and the brakes reach the corners they're wired to; the rest of the car's wires are
  * fixed for now.
  */
-export function wireFor(from: { node: string; row: string }, to: { node: string; row: string }, d?: DesignState, level: NodeLevel = 'car'): WireOp | { refused: string } {
+export function wireFor(from: { node: string; row: string }, to: { node: string; row: string }, d?: DesignState, level: NodeLevel = 'car'): WireOp | Refusal {
   // Round 28, C1: inside a corner design, a wire moves a mount.
-  if (level !== 'car') return mountWire(from, to, d, d ? rootOf(level, d.links) : level);
+  if (level !== 'car') {
+    const root = d ? rootOf(level, d.links) : level;
+    // (C3: in a custom corner, its joints and the coilover's body first.)
+    const c = d ? resolvedCorner(d, root).geom : null;
+    if (c && c.kind === 'custom' && c.custom) { const r = linkageWire(from, to, c.custom, root); if (r) return r; }
+    return mountWire(from, to, d, root);
+  }
   const corner = cornerOfNode(to.node);
   const src = `${from.node}:${from.row}`;
   // W4: the drive — the motor's Drive or a differential's output, into a corner's Drive or a differential's input.
@@ -959,7 +977,9 @@ function groupGraph(d: DesignState, level: CornerId): NodeGraph {
   const kind = g.kind ?? 'doubleWishbone';
   const layout = g.springLayout ?? 'coilover';
   const defs = componentDefs(g.damperArm, kind, layout, g.pushrodOn ?? 'lca', g.steerMechanism ?? 'rack', !!g.steeredAxle);
-  const present = PART_ORDER.filter((id) => !defs[id].absent && (defs[id].points.length > 0 || id === 'wheel' || id === 'upright'));
+  // (C3: a custom linkage's steering rack is a body of it: its node is there for its joints.)
+  const link = kind === 'custom' ? g.custom : undefined;
+  const present = PART_ORDER.filter((id) => (!defs[id].absent || (link && id === 'rack')) && (defs[id].points.length > 0 || id === 'wheel' || id === 'upright' || (link && id === 'rack')));
   const parentsOf = (id: ComponentId) => defs[id].parents.filter((p) => present.includes(p));
   const childrenOf = (id: ComponentId) => present.filter((c2) => parentsOf(c2).includes(id));
   const shared = (a: ComponentId, b: ComponentId) => defs[a].points.filter((k) => defs[b].points.includes(k));
@@ -990,8 +1010,11 @@ function groupGraph(d: DesignState, level: CornerId): NodeGraph {
   ];
   /** The inputs whose part this design has (a corner that doesn't steer has no rack). */
   const inputs = allInputs.filter((i) => present.includes(i.part));
+  // (C4: a type that can be a custom linkage: its parts that are bodies of it, for the sockets beyond the type.)
+  const twin = !link && !customRefusal(kind) ? new Map(present.map((p) => [p, twinBody(d, group.root, p)])) : new Map<ComponentId, string | null>();
   /** C1: a mount's sockets can be wired when it has somewhere else to go. */
-  const movable = (m: MountKind) => choices[m].filter((p) => present.includes(p)).length > 1 && (m !== 'brake' || brakeMoves);
+  const targets = (m: MountKind) => present.filter((p) => choices[m].includes(p));
+  const movable = (m: MountKind) => targets(m).length > 1 && (m !== 'brake' || brakeMoves);
   const inputMount = (id: string): MountKind | null => (id === 'bar' ? 'bar' : id === 'brake' ? 'brake' : null);
   /** C1: the spare sockets on a part a mount isn't on (yet), with what wiring them does. */
   const spareRows = (id: ComponentId): NodeRow[] => {
@@ -1003,10 +1026,12 @@ function groupGraph(d: DesignState, level: CornerId): NodeGraph {
     for (const m of ['damper', 'pushrod'] as const) {
       const k = MOUNT_POINT[m]!;
       const on = mountOn(d, group.root, m);
-      if (id !== 'spring' && id !== on && choices[m].includes(id) && present.includes(id) && movable(m)) {
+      if (id !== 'spring' && id !== on && targets(m).includes(id) && movable(m) && !defs[id].points.includes(k)) {
         rows.push({ id: `pt-${k}`, label: pointLabel(k, kind, layout), text: 'Not on this part', out: jointKind(k), wire: true, hint: `Drag from here to the ${m === 'damper' ? 'coilover' : 'pushrod'}’s lower end to put it on this part (its point stays where it is)` });
       }
     }
+    // (C4: a part that's a body of the custom twin can be joined to another — beyond the type.)
+    if (twin.get(id)) rows.push({ id: 'join', label: 'New joint', in: 'ball', out: 'ball', wire: true, hint: 'Drag from here to another part’s New joint to join them with a rod: beyond this type, so it offers to make the corner a custom linkage' });
     return rows;
   };
   const mountRow = (k: PointKey) => (k === 'dmpArm' && movable('damper')) || (k === 'prArm' && movable('pushrod'));
@@ -1037,7 +1062,8 @@ function groupGraph(d: DesignState, level: CornerId): NodeGraph {
       ...spareRows(id),
     ];
     if (id === 'spring') {
-      if (rockerAllowed(kind)) rows.push({ id: 'layout', label: 'Layout', choice: { value: layoutOf(g), options: [['coilover', kind === 'multilink' ? 'Coilover, upright → chassis' : 'Coilover, arm → chassis'], ['rocker', 'Pushrod / pullrod + rocker']], to: { op: 'layout' } } });
+      // (C3: not a custom linkage's — its rocker is a body of it.)
+      if (rockerAllowed(kind) && kind !== 'custom') rows.push({ id: 'layout', label: 'Layout', choice: { value: layoutOf(g), options: [['coilover', kind === 'multilink' ? 'Coilover, upright → chassis' : 'Coilover, arm → chassis'], ['rocker', 'Pushrod / pullrod + rocker']], to: { op: 'layout' } } });
       const sp = (k: SpringKey, label: string) => valueRow(k, label, input(c.spring[k], SPRING_META[k].unit, { op: 'spring', key: k }, lockKeys.field(root, 'spring', k)));
       const dm = (k: DamperKey, label: string) => valueRow(k, label, input(c.damper[k], DAMPER_META[k].unit, { op: 'damper', key: k }, lockKeys.field(root, 'damper', k)));
       rows.push(sp('springRate', 'Spring rate'), sp('freeLength', 'Free length'));
@@ -1054,11 +1080,28 @@ function groupGraph(d: DesignState, level: CornerId): NodeGraph {
       rows.push({ id: 'contact', label: 'Contact patch', out: 'contact' });
     }
     rows.push(...strengthRow(id));
-    return { id: `part-${id}`, tone: id, title: def.label, x: 0, y: 0, rows, pick: { corner: root, component: id } };
+    // (C3: the frame's, the steering rack's and the knuckle's joints in a custom linkage; the coilover's lower end.)
+    if (link && (id === 'chassis' || id === 'rack' || id === 'upright')) {
+      // (Before its results and strength rows.)
+      const at = rows.findIndex((r) => r.result || r.id === 'strength');
+      rows.splice(at < 0 ? rows.length : at, 0, ...(bodyRows(link, id) as NodeRow[]), ...(id === 'upright' ? damperRows('upright') : []));
+    }
+    if (link && id === 'spring') { const r = rows.find((x) => x.id === 'pt-dmpArm'); if (r) Object.assign(r, { in: 'mount', wire: true, hint: 'Wire a body’s coilover socket here to put the lower end on it' }); }
+    return { id: `part-${id}`, tone: id === 'rack' && link ? 'linkage' : id, title: id === 'rack' && link ? 'Steering rack' : def.label, x: 0, y: 0, rows, pick: { corner: root, component: id } };
   });
-  const linkage: GraphNode[] = kind === 'custom'
-    ? [{ id: 'linkage', tone: 'linkage', title: 'Linkage', subtitle: 'Edit it in the Linkage editor', x: 0, y: 0, rows: [{ id: 'bodies', label: 'Bodies', text: String(g.custom?.bodies.length ?? 0) }, { id: 'joints', label: 'Joints', text: String(g.custom?.joints.length ?? 0) }], pick: { corner: group.root } }]
-    : [];
+  /** C3: the coilover's lower end on a body (its point), or a spare socket to wire it there. */
+  function damperRows(body: string): NodeRow[] {
+    if (!link) return [];
+    if ((link.damperBody ?? 'upright') === body) return [{ ...pointRow('dmpArm', new Set(), new Set(['dmpArm'])), wire: true, hint: 'The coilover’s lower end is on this body: wire another body’s socket to the coilover to move it' }];
+    return [{ id: 'pt-dmpArm', label: pointLabel('dmpArm', kind, layout), text: 'Not on this body', out: 'mount', wire: true, hint: 'Drag from here to the coilover’s lower end to put it on this body (its point stays where it is)' }];
+  }
+  const bodyNodes: GraphNode[] = link ? link.bodies.map((b) => ({
+    id: bodyNode(root, b.id), tone: 'linkage' as const, title: b.name, subtitle: 'A body of the linkage', x: 0, y: 0, removable: true,
+    rows: [...bodyRows(link, b.id) as NodeRow[], ...damperRows(b.id)], pick: { corner: root },
+  })) : [];
+  const linkage: GraphNode[] = link
+    ? [{ id: 'linkage', tone: 'linkage', title: 'Linkage', subtitle: 'Its bodies and joints: here, or the Linkage editor', x: 0, y: 0, rows: linkageRows(link), pick: { corner: group.root } }]
+    : kind === 'custom' ? [{ id: 'linkage', tone: 'linkage', title: 'Linkage', subtitle: 'Edit it in the Linkage editor', x: 0, y: 0, rows: [], pick: { corner: group.root } }] : [];
   const groupIn: GraphNode = { id: 'in', tone: 'groupIo', title: 'From the car', x: 0, y: 0, rows: allInputs.map((i) => { const m = inputMount(i.id); return { id: i.id, label: i.label, out: i.kind, ...(m && movable(m) ? { wire: true, hint: m === 'bar' ? 'Drag from here to the part the drop link goes on' : 'Drag from here to the upright (at the wheel) or the chassis (inboard)' } : {}) }; }) };
   const groupOut: GraphNode = { id: 'out', tone: 'groupIo', title: 'To the car', x: 0, y: 0, rows: [{ id: 'contact', label: 'Contact patch', in: 'contact' }, ...resultRows(out, ['rcHeight', 'rcMigration'], root)] };
 
@@ -1074,7 +1117,10 @@ function groupGraph(d: DesignState, level: CornerId): NodeGraph {
   present.forEach((id) => depthOf(id));
   const maxDepth = Math.max(0, ...depth.values());
   const columns: GraphNode[][] = [[groupIn, ...linkage]];
-  for (let i = 0; i <= maxDepth; i++) columns.push(partNodes.filter((n) => depth.get(n.pick!.component!) === i));
+  const partNode = (id: ComponentId) => partNodes.filter((n) => n.pick!.component === id);
+  // (C3: a custom linkage left to right — the frame and the steering, its bodies, the knuckle and the coilover, the wheel.)
+  if (link) columns.push([...partNode('chassis'), ...partNode('rack')], bodyNodes, [...partNode('upright'), ...partNode('spring')], partNode('wheel'));
+  else for (let i = 0; i <= maxDepth; i++) columns.push(partNodes.filter((n) => depth.get(n.pick!.component!) === i));
   columns.push([groupOut]);
   stack(columns);
 
@@ -1086,7 +1132,13 @@ function groupGraph(d: DesignState, level: CornerId): NodeGraph {
     }
   }
   if (present.includes('wheel')) edges.push(edge('part-wheel', 'contact', 'out', 'contact', 'contact'));
-  return { nodes: [...linkage, groupIn, ...partNodes, groupOut], edges: dedupe(edges) };
+  if (link) {
+    // (C3: each joint a wire between its bodies — taken away as any wire is; the coilover's lower end from its body.)
+    for (const w of jointWires(link, root)) edges.push({ ...edge(w.from, w.row, w.to, w.row, w.kind), cut: { op: 'linkUnjoin', corner: root, joint: w.joint.id }, joint: w.joint });
+    const db = link.damperBody && movingBodies(link).includes(link.damperBody) ? link.damperBody : 'upright';
+    edges.push(edge(bodyNode(root, db), 'pt-dmpArm', 'part-spring', 'pt-dmpArm', 'mount'));
+  }
+  return { nodes: [...linkage, groupIn, ...partNodes, ...bodyNodes, groupOut], edges: dedupe(edges) };
 }
 
 /** The node view's graph at a level (inside a corner: the design that corner uses). */

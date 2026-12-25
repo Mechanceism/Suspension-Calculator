@@ -96,7 +96,7 @@ export function driftCarOf(p: VehicleProblem, asm: AssembledVehicle, car: PlanCa
     rollingResistance: car.rollingResistance ?? 0,
     ...(p.aero ? { aero: (v: number) => {
       const rh = { front: -asm.groundY, rear: -asm.groundY };
-      const f = aeroForces({ model: p.aero!.model, rho: p.aero!.rho, speed: v }, rh, rh);
+      const f = aeroForces({ model: p.aero!.model, rho: p.aero!.rho, speed: v }, rh, rh, {}, p.wheelbase);
       return { drag: f.drag, front: -f.liftF, rear: -f.liftR };
     } } : {}),
   };

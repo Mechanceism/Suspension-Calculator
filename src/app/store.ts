@@ -632,7 +632,8 @@ export interface AppState extends DesignState {
   activeTestId: string | null;
   testView: { segment: number; sample: number } | null;
   /** The car posed from the ride over time (playback): body pose and travels, no equilibrium solve. */
-  rideView: { pose: ChassisPose; travel: Record<CornerId, number> } | null;
+  /** (Round 30, A4: with the frame's speed, m/s, and sideslip, rad, for the aero drawn.) */
+  rideView: { pose: ChassisPose; travel: Record<CornerId, number>; air?: { speed: number; sideslip: number } } | null;
   /** The playback frame's grip use per tire (round 10, L2: the tires' colours in playback match its numbers); null = the solved car's. */
   gripView: Record<CornerId, number> | null;
   /** The playback frame's tire loads (N) for the load colours; null when the frame has none. */
@@ -1078,7 +1079,7 @@ export const VEHICLE_META: Record<VehicleKey, { label: string; quantity: Quantit
 export type Workspace = 'corner' | 'vehicle' | 'tests' | 'compare';
 
 /** Forces that can be drawn in the Vehicle view. */
-export const FORCE_KEYS = ['tireVertical', 'tireLateral', 'tireLongitudinal', 'springs', 'shared', 'weights', 'inertia'] as const;
+export const FORCE_KEYS = ['tireVertical', 'tireLateral', 'tireLongitudinal', 'springs', 'shared', 'weights', 'inertia', 'aero'] as const;
 export type ForceKey = (typeof FORCE_KEYS)[number];
 export const FORCE_META: Record<ForceKey, { label: string; color: string; hint: string }> = {
   tireVertical: { label: 'Tire vertical load', color: '#ffd166', hint: 'Ground on tire, at the patch centroid' },
@@ -1088,6 +1089,7 @@ export const FORCE_META: Record<ForceKey, { label: string; color: string; hint: 
   shared: { label: 'Anti-roll bar / heave', color: '#c77dff', hint: 'Shared-component force, shown as the equivalent force at each wheel' },
   weights: { label: 'Weights', color: '#e0e0e0', hint: 'Sprung weight at the sprung CG, unsprung weights at the wheel centers' },
   inertia: { label: 'Inertia (d’Alembert)', color: '#8ecae6', hint: '−m·a at the sprung CG: what the body "feels" when cornering, braking or accelerating' },
+  aero: { label: 'Aero', color: '#4cc9f0', hint: 'Round 30: each aero force on the body along its line of action (a version 2 file: the car and each part; a moment about its line said in its label). Also in the Tests view, at each moment’s speed and sideslip' },
 };
 
 /** One optimizer goal: on/off, target (in the goal's unit) and weight. */
@@ -1606,7 +1608,49 @@ export interface DesignState {
 }
 
 /** Round 24, W6: an aero part added beside the Aero: its drag and downforce areas, On or Off. */
-export interface AeroPart { id: string; on: boolean; CdA: Field; downF: Field; downR: Field }
+export interface AeroPart {
+  id: string; on: boolean; CdA: Field; downF: Field; downR: Field;
+  /** Round 30, A3: a part of the aero file (version 2) by its name: its forces are the file's (the areas aren't counted). */
+  filePart?: string;
+}
+
+/**
+ * Round 30, A3: the Aero nodes for an aero file's parts — each part takes the node already its own, else one the user
+ * named as it (any case), else a new one (On). A node of a part the file no longer has goes back to its own areas, or
+ * goes if it has none (the file made it).
+ */
+export function syncFileParts(parts: AeroPart[], names: Record<string, string> | undefined, file: AeroModel | null): AeroPart[] {
+  const want = file?.six?.parts.map((p) => p.name) ?? [];
+  const low = (t: string) => t.toLowerCase();
+  const taken = new Map<string, string>();
+  for (const x of parts) {
+    const n = x.filePart ? want.find((w) => low(w) === low(x.filePart!)) : undefined;
+    if (n && ![...taken.values()].includes(n)) taken.set(x.id, n);
+  }
+  for (const x of parts) {
+    if (taken.has(x.id)) continue;
+    const own = names?.[`car/${x.id}`];
+    const n = own ? want.find((w) => low(w) === low(own) && ![...taken.values()].includes(w)) : undefined;
+    if (n) taken.set(x.id, n);
+  }
+  const out: AeroPart[] = [];
+  for (const x of parts) {
+    const n = taken.get(x.id);
+    if (n) { out.push({ ...x, filePart: n }); continue; }
+    if (!x.filePart) { out.push(x); continue; }
+    if (!x.CdA.value && !x.downF.value && !x.downR.value) continue;
+    const { filePart: _f, ...own } = x;
+    out.push(own);
+  }
+  const zero = { text: '0', value: 0 };
+  let k = 2;
+  for (const n of want) {
+    if ([...taken.values()].includes(n)) continue;
+    while (out.some((x) => x.id === `aero-${k}`)) k++;
+    out.push({ id: `aero-${k}`, on: true, CdA: zero, downF: zero, downR: zero, filePart: n });
+  }
+  return out;
+}
 /** W6: the values an aero part has. */
 export const AERO_PART_KEYS = ['CdA', 'downF', 'downR'] as const;
 
@@ -2002,7 +2046,7 @@ export const useApp = create<AppState>((set, get) => ({
   workspace: params.get('workspace') === 'vehicle' ? 'vehicle' : 'corner',
   lateralG: num('g', 0),
   playingLateral: false,
-  forceVis: { tireVertical: true, tireLateral: true, tireLongitudinal: true, springs: false, shared: false, weights: false, inertia: false },
+  forceVis: { tireVertical: true, tireLateral: true, tireLongitudinal: true, springs: false, shared: false, weights: false, inertia: false, aero: true },
   forceScale: 0.12,
   forceValues: true,
   longitudinalG: params.has('brake') ? -Math.abs(num('brake', 0)) : num('accel', 0),
@@ -2190,7 +2234,16 @@ export const useApp = create<AppState>((set, get) => ({
     const a = get().aero;
     set({ aero: { ...a, [key]: parseField(text, AERO_META[key].quantity, a[key]) } });
   },
-  setAero: (patch) => set({ aero: { ...get().aero, ...patch } }),
+  setAero: (patch) => {
+    const s = get();
+    // Round 30, A3: a new aero file brings its parts as Aero nodes (and takes those of the old one away).
+    if ('file' in patch && patch.file !== s.aero.file) {
+      const parts = syncFileParts(s.aeroParts ?? [], s.nodeNames, patch.file ?? null);
+      set({ aero: { ...s.aero, ...patch }, aeroParts: parts.length ? parts : undefined });
+      return;
+    }
+    set({ aero: { ...s.aero, ...patch } });
+  },
   setPowertrainField: (key, text) => {
     const a = get().powertrain;
     set({ powertrain: { ...a, [key]: parseField(text, PT_META[key].quantity, a[key]) } });

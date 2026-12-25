@@ -467,7 +467,16 @@ function carGraph(d: DesignState): NodeGraph {
   };
   // W6 (the user: "Please also check for that same kind of connection for all the other nodes"): more Aero nodes — a front
   // wing, a rear wing… — each its own drag and downforce, added to the Aero's on the body.
-  const aeroParts: GraphNode[] = (d.aeroParts ?? []).map((x) => ({
+  // Round 30, A3: a part of the aero file (version 2): its forces are the file's, On or Off; it stays while the file has it.
+  const filePartOf = (name: string) => d.aero.file?.six?.parts.find((p) => p.name.toLowerCase() === name.toLowerCase());
+  const aeroParts: GraphNode[] = (d.aeroParts ?? []).map((x) => (x.filePart ? {
+    id: x.id, tone: 'system', title: x.filePart, subtitle: 'From the aero file', x: 0, y: 0, off: !x.on || !d.aero.on, removable: false,
+    mode: { value: x.on ? 'on' : 'off', options: ['on', 'off'], to: { aeroPart: x.id }, hints: { on: 'Its forces and moments from the aero file, on the body', off: 'Left out (the rest of the file still counts)' } },
+    rows: [
+      { id: 'file', label: 'Aero file', text: (() => { const p = filePartOf(x.filePart); return p ? `${p.table.samples.length} sample${p.table.samples.length === 1 ? '' : 's'} at (${p.table.ref.x}, ${p.table.ref.y}, ${p.table.ref.z}) mm` : 'not in the file'; })() },
+      { id: 'air', label: 'On the body', out: 'air' },
+    ],
+  } : {
     id: x.id, tone: 'system', title: 'Aero', subtitle: 'Added to the body’s aero', x: 0, y: 0, off: !x.on, removable: true,
     mode: { value: x.on ? 'on' : 'off', options: ['on', 'off'], to: { aeroPart: x.id }, hints: { on: 'Its drag and downforce on the body, added to the others', off: 'Not counted' } },
     rows: [

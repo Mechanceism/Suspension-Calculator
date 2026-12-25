@@ -23,6 +23,8 @@ export type AeroSix = Record<AeroComponent, number>;
 export const AERO_CONDITIONS = ['rhF', 'rhR', 'yaw', 'roll', 'speed'] as const;
 export type AeroConditionKey = (typeof AERO_CONDITIONS)[number];
 export type AeroCondition = Record<AeroConditionKey, number>;
+/** How each condition reads in a sentence. */
+export const AERO_CONDITION_NAMES: Record<string, string> = { rhF: 'front ride height', rhR: 'rear ride height', yaw: 'yaw', roll: 'roll', speed: 'speed' };
 
 export interface AeroSample extends AeroSix { at: Partial<AeroCondition> }
 
@@ -211,7 +213,10 @@ function readSamples(v: unknown, where: string, errors: string[], warnings: stri
     if (!raw || typeof raw !== 'object') { errors.push(`${where}: sample ${i + 1} isn't an object.`); return; }
     const o = raw as Record<string, unknown>;
     const at: Partial<AeroCondition> = {};
-    for (const k of AERO_CONDITIONS) { const n = num(pickKey(o, k)); if (n !== undefined) at[k] = n; }
+    // (The conditions beside the components, or under "at".)
+    const inner = pickKey(o, 'at');
+    const atObj = inner && typeof inner === 'object' && !Array.isArray(inner) ? inner as Record<string, unknown> : null;
+    for (const k of AERO_CONDITIONS) { const n = num(pickKey(o, k)) ?? (atObj ? num(pickKey(atObj, k)) : undefined); if (n !== undefined) at[k] = n; }
     const six = { ...ZERO_SIX };
     let any = false;
     for (const k of AERO_COMPONENTS) { const n = num(pickKey(o, k)); if (n !== undefined) { six[k] = n; any = true; } }

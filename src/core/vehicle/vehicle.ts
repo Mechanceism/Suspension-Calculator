@@ -26,7 +26,7 @@ import type { AxleTable, AxleSampleAt } from './axleTable';
 /** What the vehicle solve needs of a corner's tabulated kinematics (independent corner or one wheel of a solid axle). */
 export interface CornerTableLike { readonly lo: number; readonly hi: number; at(q: number): CornerSampleAt; /** Only `at(q).wc`, faster (M3g). */ wcAt?(q: number): CornerSampleAt['wc']; /** As `at(q)` / `wcAt(q)`, into the caller's own record (round 14). */ atInto?(q: number, out: CornerSampleAt): CornerSampleAt; wcInto?(q: number, out: { x: number; y: number; z: number }): CornerSampleAt['wc'] }
 import { mfPeaks, mfSlipAngle, mfSlipRatio, type TireGrip } from '../tire/magicFormula';
-import { aeroForces, type AeroInput } from './aero';
+import { aeroForces, aeroLoads, loadsSummary, type AeroInput, type AeroLoad } from './aero';
 
 export type CornerId = 'FL' | 'FR' | 'RL' | 'RR';
 export const CORNER_IDS: CornerId[] = ['FL', 'FR', 'RL', 'RR'];
@@ -468,7 +468,7 @@ export interface VehicleResult {
    */
   unmet: { accel: boolean; brake: boolean; brakeCapacity?: boolean };
   /** Aero forces at the solved pose, N (drag rearward; lift + up, − = downforce). */
-  aero?: { drag: number; liftF: number; liftR: number };
+  aero?: { drag: number; liftF: number; liftR: number; outside?: string[] };
   /** Brake hydraulics given: the pedal force this braking needs and the most the driver applies, N. */
   brakePedal?: { needed: number; max: number };
   /** Towing: the hitch (vehicle frame, design position, mm) and the trailer's force on the car there, N. */
@@ -977,12 +977,57 @@ export function tireForcesFor(input: VehicleInput, fs: ForceSetup, loads: Record
 }
 
 /** Aero forces at a body pose (ride heights from the pose), or null without aero. */
-export function aeroAt(input: VehicleInput, pose: ChassisPose): { drag: number; liftF: number; liftR: number } | null {
+export function aeroAt(input: VehicleInput, pose: ChassisPose): { drag: number; liftF: number; liftR: number; outside?: string[]; loads?: AeroLoad[] } | null {
   if (!input.aero) return null;
   const P = poseFns(pose);
   const rh = { front: P.point(vec3(0, 0, 0)).y - input.groundY, rear: P.point(vec3(0, 0, -input.wheelbase)).y - input.groundY };
-  const f = aeroForces(input.aero, rh, { front: -input.groundY, rear: -input.groundY }, { roll: pose.roll });
+  const rh0 = { front: -input.groundY, rear: -input.groundY };
+  if (input.aero.model.six) {
+    // Round 30, A2: version 2's loads (the steady states have no sideslip: yaw 0; the pose's roll).
+    const loads = aeroLoads(input.aero, { rh, rh0, yaw: 0, roll: pose.roll, wheelbase: input.wheelbase });
+    const s = loadsSummary(loads, input.wheelbase);
+    const outside = [...new Set(loads.flatMap((l) => l.outside))];
+    return { drag: s.drag, liftF: s.liftF, liftR: s.liftR, loads, ...(outside.length ? { outside } : {}) };
+  }
+  const f = aeroForces(input.aero, rh, rh0, { roll: pose.roll });
   return { drag: f.drag, liftF: f.liftF, liftR: f.liftR };
+}
+
+/**
+ * Round 30, A4: the aero loads at a body pose, to draw (body frame, the body's own axes; N, N·m, mm): version 2's
+ * tables at the pose's ride heights, this yaw (the sideslip, rad) and the pose's roll; version 1 as its drag (at the
+ * drag height under the CG), its lift at each axle and its side force (at the side force's point).
+ */
+export function aeroLoadsAt(input: Pick<VehicleInput, 'aero' | 'groundY' | 'wheelbase' | 'cg'>, pose: ChassisPose, yaw = 0): AeroLoad[] {
+  const a = input.aero;
+  if (!a) return [];
+  const P = poseFns(pose);
+  const rh = { front: P.point(vec3(0, 0, 0)).y - input.groundY, rear: P.point(vec3(0, 0, -input.wheelbase)).y - input.groundY };
+  const rh0 = { front: -input.groundY, rear: -input.groundY };
+  if (a.model.six) return aeroLoads(a, { rh, rh0, yaw, roll: pose.roll, wheelbase: input.wheelbase });
+  const f = aeroForces(a, rh, rh0, { roll: pose.roll, sideslip: yaw }, input.wheelbase);
+  const one = (name: string, force: [number, number, number], at: [number, number, number]): AeroLoad => ({ name, force, moment: [0, 0, 0], at, outside: [] });
+  return [
+    ...(f.drag ? [one('Drag', [0, 0, -f.drag], [0, input.groundY + a.model.dragHeight, input.cg.z])] : []),
+    ...(f.liftF ? [one('Lift, front', [0, f.liftF, 0], [0, 0, 0])] : []),
+    ...(f.liftR ? [one('Lift, rear', [0, f.liftR, 0], [0, 0, -input.wheelbase])] : []),
+    ...(f.side ? [one('Side force', [f.side, 0, 0], [0, input.cg.y, -(a.model.sideCp ?? 0.6 * input.wheelbase)])] : []),
+  ];
+}
+
+/**
+ * A load's line of action: the point along it nearest its reference point, where the force alone has the load's
+ * moment (r = F × M / |F|², the moment's part along F can't move there and stays a twist); mm, body frame.
+ */
+export function lineOfAction(l: AeroLoad, most = 3000): [number, number, number] {
+  const [fx, fy, fz] = l.force;
+  const F2 = fx * fx + fy * fy + fz * fz;
+  if (!(F2 > 1e-9)) return l.at;
+  const [mx, my, mz] = l.moment.map((m) => m * 1000);
+  let r: [number, number, number] = [(fy * mz - fz * my) / F2, (fz * mx - fx * mz) / F2, (fx * my - fy * mx) / F2];
+  const n = Math.hypot(...r);
+  if (n > most) r = r.map((v) => (v * most) / n) as [number, number, number];
+  return [l.at[0] + r[0], l.at[1] + r[1], l.at[2] + r[2]];
 }
 
 /**
@@ -996,7 +1041,16 @@ export function bodyResidual(input: VehicleInput, sp: { mass: number; cg: Vec3 }
   const add2 = ([a, b]: [number, number]) => { mRoll += a; mPitch += b; };
   // Aero on the body: lift / downforce at each axle (ride heights of this pose), drag at its height.
   const aero = aeroAt(input, pose);
-  if (aero) {
+  if (aero?.loads) {
+    // Version 2: each force at its point (moving with the body) and its moment, in the car's level axes (the table at
+    // these ride heights and this roll is the pitched, rolled car's already: not turned again).
+    for (const l of aero.loads) {
+      const F = vec3(l.force[0], l.force[1], l.force[2]), M = vec3(l.moment[0], l.moment[1], l.moment[2]);
+      fy += F.y;
+      add2(momentOf(P.point(vec3(l.at[0], l.at[1], l.at[2])), F));
+      add2([M.z * 1000, M.x * 1000]); // (N·m → N·mm, as the points' moments)
+    }
+  } else if (aero) {
     const f = P.point(vec3(0, 0, 0)), r = P.point(vec3(0, 0, -input.wheelbase));
     fy += aero.liftF + aero.liftR;
     add2(momentOf(f, vec3(0, aero.liftF, 0)));
@@ -1280,7 +1334,7 @@ function solveVehicleOnce(input: VehicleInput, options: VehicleSolveOptions = {}
   };
   if (input.tireGrip) out.grip = gripSummary(input, out, capacities(input, cur.corners, latSign), frontLatShare, latTotal);
   const aero = aeroAt(input, pose);
-  if (aero) out.aero = aero;
+  if (aero) out.aero = { drag: aero.drag, liftF: aero.liftF, liftR: aero.liftR, ...(aero.outside ? { outside: aero.outside } : {}) };
   return out;
 }
 

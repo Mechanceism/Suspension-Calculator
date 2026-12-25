@@ -21,7 +21,8 @@ import type { TireForceModel } from '../core/tire/model';
 import { CornerTable } from '../core/vehicle/cornerTable';
 import { AxleTable, AxleCornerTable } from '../core/vehicle/axleTable';
 import type { CornerTableLike } from '../core/vehicle/vehicle';
-import { brakeOnChassis, barArmAngle, driveBand } from '../core/vehicle/vehicle';
+import { brakeOnChassis, barArmAngle, driveBand, aeroLoadsAt } from '../core/vehicle/vehicle';
+import type { AeroLoad } from '../core/vehicle/aero';
 import { centerDiffOf } from './driveline';
 import { racksOf } from './steerNodes';
 import { cornerRack as cornerRackOf } from '../core/tests/steer';
@@ -101,6 +102,8 @@ export interface VehicleModel {
   antiLiftAccel: number;
   rolloverG: number;
   sprungCgWorld: Vec3 | null;
+  /** Round 30, A4: the aero loads on the body now (body frame; none without aero or speed), to draw along their lines. */
+  aeroLoads?: AeroLoad[];
   /**
    * Round 5: the unsprung CG (the corners' masses at their wheel centers, mass-weighted) and the total CG (the
    * mass-weighted average of the sprung and unsprung CGs — it moves as the wheels travel and the body rolls / pitches).
@@ -345,7 +348,8 @@ export function useVehicle(enabled: boolean): VehicleModel | null {
         gravityScale: road.gravityScale, groundOffset: wheelBumps, tireGrip: tireGripFor({ tires }, 'front'),
         diff: { front: s.settings.FL.diff, rear: s.settings.RL.diff },
         ...(center && center !== 'open' ? { centerDiff: center } : {}),
-        ...(aeroOf({ aero: aeroSettings, aeroParts }) && speed > 0 ? { aero: { ...aeroOf({ aero: aeroSettings, aeroParts })!, speed } } : {}),
+        // (Playing a test back: the frame's own speed for the aero, A4.)
+        ...(aeroOf({ aero: aeroSettings, aeroParts }) && (rideView?.air?.speed ?? speed) > 0 ? { aero: { ...aeroOf({ aero: aeroSettings, aeroParts })!, speed: rideView?.air?.speed ?? speed } } : {}),
         ...(speed > 0 && v.rollingResistance.value > 0 ? { rollingResistance: v.rollingResistance.value } : {}),
         ...(brk ? { brakeLimit: { front: brk.capacity.axleForce.front, rear: brk.capacity.axleForce.rear, maxPedal: brk.system.maxPedalForce } } : {}),
         ...(trailerOf({ tow: towSettings }) ? { trailer: trailerOf({ tow: towSettings })! } : {}),
@@ -463,6 +467,7 @@ export function useVehicle(enabled: boolean): VehicleModel | null {
       return {
         error: res.converged ? (res.notes.length ? res.notes.join(' ') : null) : 'Vehicle solve did not fully converge — check corner travel ranges and loads.',
         result: res, corners: views, staticLoads, groundY, rollCenters,
+        ...(vin.aero ? { aeroLoads: aeroLoadsAt(vin, res.pose, rideView?.air?.sideslip ?? 0) } : {}),
         rideHeight: { front: ride('front'), rear: ride('rear') }, groundClearance,
         transfer: { front, rear, lltdFront: front.total + rear.total !== 0 ? front.total / (front.total + rear.total) : NaN },
         rollStiffness: Math.abs(lateralG) > 0.02

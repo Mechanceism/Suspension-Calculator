@@ -17,7 +17,7 @@ import type { PlaybackFrame } from '../../core/tests/run';
 import type { CornerId } from '../../core/vehicle/vehicle';
 import type { ChassisPose } from '../../core/vehicle/vehicle';
 import type { VehicleModel } from '../useVehicle';
-import { VehicleScene, GhostScene, GripKey, vehicleTarget } from './VehicleView';
+import { VehicleScene, GhostScene, GripKey, vehicleTarget, aeroArrows } from './VehicleView';
 import { COLORS } from './Scene';
 import { usePlayback, shownHeave, shownPitch, truePoseOf } from '../panels/Playback';
 import { useRun } from '../panels/TestsPanels';
@@ -245,6 +245,9 @@ function CarOnCourse({ model, poseNow, drawn, pickPart, frameRef, hidden = false
   const group = useRef<THREE.Group>(null);
   // The heave of the body on screen, set when it is drawn (the placement on the road is matched to it each refresh).
   useLayoutEffect(() => { drawn.current = drawnOf(model); }, [model, drawn]);
+  // Round 30, A4: the aero on the car at this moment's speed and sideslip (the Vehicle view's Aero force toggle).
+  const showAero = useApp((s) => s.forceVis.aero);
+  const arrows = useMemo(() => (showAero && model ? aeroArrows(model) : []), [showAero, model]);
   useFrame(() => {
     const at = poseNow();
     if (!at || !group.current) return;
@@ -255,7 +258,7 @@ function CarOnCourse({ model, poseNow, drawn, pickPart, frameRef, hidden = false
     <group ref={group}>
       {/* The car's own frame has the ground at groundY: lift it onto the road. */}
       <group position={[0, -model.groundY, 0]} ref={frameRef}>
-        <VehicleScene model={model} arrows={[]} ground={false} lockTags editable={false} pickPart={pickPart} hideCar={hidden} />
+        <VehicleScene model={model} arrows={arrows} ground={false} lockTags editable={false} pickPart={pickPart} hideCar={hidden} />
       </group>
     </group>
   );

@@ -24,7 +24,7 @@ import { POINT_LABELS } from './components';
 import type { GripModel } from '../core/tire/grip';
 import { scaleGrip, type MFCoeffs, type TireGrip } from '../core/tire/magicFormula';
 import type { TirModel } from '../core/tire/tir';
-import { airDensity, type AeroModel } from '../core/vehicle/aero';
+import { airDensity, withoutParts, type AeroModel } from '../core/vehicle/aero';
 import type { Powertrain } from '../core/vehicle/powertrain';
 import type { TireSample, TireFitResult } from '../core/tire/fit';
 import type { TireForceModel } from '../core/tire/model';
@@ -356,7 +356,9 @@ export function aeroOf(s: Pick<AppState, 'aero'> & Partial<Pick<AppState, 'aeroP
   const a = s.aero;
   // Round 24, W6: the aero parts added (a front wing, a rear wing…) On, their areas together, on top of the Aero's; with
   // the Aero Off, the parts alone (its air and its drag height still theirs).
-  const on = (s.aeroParts ?? []).filter((x) => x.on);
+  const on = (s.aeroParts ?? []).filter((x) => x.on && !x.filePart);
+  // Round 30, A3: the file's parts whose Aero nodes are Off are left out of it.
+  const offFile = (s.aeroParts ?? []).filter((x) => x.filePart && !x.on).map((x) => x.filePart!);
   const parts = on.length ? on.reduce((t, x) => ({ CdA: t.CdA + x.CdA.value, ClAf: t.ClAf - x.downF.value, ClAr: t.ClAr - x.downR.value }), { CdA: 0, ClAf: 0, ClAr: 0 }) : null;
   if (a && !a.on && parts) {
     return { model: { name: 'parts', CdA: 0, ClAf: 0, ClAr: 0, parts, rideHeightRef: 'absolute', dragHeight: a.dragHeight.value }, rho: airDensity(a.altitude.value, a.temperature.value), ...(a.wind && (a.wind[0] || a.wind[1]) ? { wind: a.wind } : {}) };
@@ -368,7 +370,7 @@ export function aeroOf(s: Pick<AppState, 'aero'> & Partial<Pick<AppState, 'aeroP
     ...(a.rollSensF.value || a.rollSensR.value ? { rollSens: { front: a.rollSensF.value, rear: a.rollSensR.value } } : {}),
     ...(a.yawBalance.value ? { yawBalance: a.yawBalance.value } : {}),
   };
-  const own: AeroModel = a.file ? { ...extra, ...a.file } : { name: 'generic', CdA: a.CdA.value, ClAf: -a.downF.value, ClAr: -a.downR.value, rideHeightRef: 'absolute', dragHeight: a.dragHeight.value, ...extra };
+  const own: AeroModel = a.file ? { ...extra, ...withoutParts(a.file, offFile) } : { name: 'generic', CdA: a.CdA.value, ClAf: -a.downF.value, ClAr: -a.downR.value, rideHeightRef: 'absolute', dragHeight: a.dragHeight.value, ...extra };
   const model: AeroModel = parts ? { ...own, parts } : own;
   return { model, rho: airDensity(a.altitude.value, a.temperature.value), ...(a.wind && (a.wind[0] || a.wind[1]) ? { wind: a.wind } : {}) };
 }

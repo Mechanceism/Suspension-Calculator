@@ -53,7 +53,7 @@ import { newSegment, newTestId, newFeature, OFF, defaultChecks, SLOW_BACK_MAX, R
 import { CHECK_IDS, CHECK_META, laneShare, type CheckProfile } from '../core/tests/checks';
 import { COURSE_KIND_IDS, type CourseKind } from '../core/tests/track';
 import type { TirModel } from '../core/tire/tir';
-import { parseAero, type AeroModel } from '../core/vehicle/aero';
+import { parseAero, aeroV2Json, type AeroModel } from '../core/vehicle/aero';
 import { DEFAULT_STYLE_VALUES, DRIFT_ENTRIES, type BrokenKind, type DriftEntry } from '../core/tests/segments';
 import {
   defaultDesign, mergedCorners, layoutOf, rootOf, POINT_KEYS, POINT_NAMES, SCALAR_KEYS, SCALAR_META, SPRING_KEYS, SPRING_META,
@@ -81,7 +81,7 @@ import { readPlacement, type Placement, type PlaceTarget } from './placement';
 import { isTireId, tidyTires, type TireSpec } from './tireNodes';
 
 export const FILE_FORMAT = 'suspension-calculator-project';
-export const FORMAT_VERSION = 90;
+export const FORMAT_VERSION = 91;
 export const APP_VERSION: string = pkg.version;
 
 type FieldJson = { text: string; value: number };
@@ -206,7 +206,7 @@ export interface ProjectFile {
   /** Format 81: the names given nodes, `level/node id` → name. */
   nodeNames?: Record<string, string>;
   /** Format 83 (round 24, W6): the aero parts added in the node view, each On or Off with its areas. */
-  aeroParts?: { id: string; on: boolean; fields: Record<string, FieldJson> }[];
+  aeroParts?: { id: string; on: boolean; fields: Record<string, FieldJson>; filePart?: string }[];
   /**
    * Format 84 (round 24, W7): the Steering nodes added (each its ratio and limit), the Power steering nodes added (each
    * the Steering node it's wired from, its mode and power), the corners wired to them, and the Steering node the first
@@ -346,7 +346,8 @@ export function serializeProject(d: DesignState, name: string, include: { tests:
     tires: d.tires.map((t) => ({ id: t.id, corners: [...t.corners], grip: mapFields(MF_KEYS, t.grip), file: t.file ? tirJson(t.file) : null, ...(t.compound !== 'none' ? { compound: t.compound } : {}) })),
     setupStatus: { ...d.setupStatus },
     ...(d.useCase ? { useCase: d.useCase } : {}),
-    aero: { on: d.aero.on, fields: mapFields(AERO_KEYS, d.aero), file: d.aero.file ? JSON.parse(JSON.stringify(d.aero.file)) as AeroModel : null },
+    // (Round 30, A3: a version 2 model as its file, which the importer reads back.)
+    aero: { on: d.aero.on, fields: mapFields(AERO_KEYS, d.aero), file: d.aero.file ? (aeroV2Json(d.aero.file) ?? JSON.parse(JSON.stringify(d.aero.file))) as AeroModel : null },
     powertrain: { kind: d.powertrain.kind, fields: mapFields(PT_KEYS, d.powertrain) },
     rideHeight: { on: d.rideHeight.on, front: { ...d.rideHeight.front }, rear: { ...d.rideHeight.rear }, offset: { ...d.rideHeight.offset }, ...(Object.keys(d.rideHeight.corners ?? {}).length ? { corners: Object.fromEntries(Object.entries(d.rideHeight.corners!).map(([k, f]) => [k, { ...f! }])) } : {}) },
     frameLinks: Object.fromEntries(Object.entries(d.frameLinks).filter(([, l]) => l).map(([k, l]) => [k, { kind: l!.kind, offset: { ...l!.offset } }])),
@@ -367,7 +368,7 @@ export function serializeProject(d: DesignState, name: string, include: { tests:
       };
     })() } : {}),
     ...(d.nodeNames && Object.keys(d.nodeNames).length ? { nodeNames: { ...d.nodeNames } } : {}),
-    ...(d.aeroParts?.length ? { aeroParts: d.aeroParts.map((x) => ({ id: x.id, on: x.on, fields: mapFields(AERO_PART_KEYS, x) })) } : {}),
+    ...(d.aeroParts?.length ? { aeroParts: d.aeroParts.map((x) => ({ id: x.id, on: x.on, fields: mapFields(AERO_PART_KEYS, x), ...(x.filePart ? { filePart: x.filePart } : {}) })) } : {}),
     ...(d.steerNodes ? {
       steerNodes: {
         ...(d.steerNodes.racks?.length ? { racks: d.steerNodes.racks.map((r) => ({ id: r.id, fields: mapFields(RACK_KEYS, r) })) } : {}),
@@ -718,6 +719,9 @@ const MIGRATIONS: Record<number, (f: Json) => Json> = {
     out.brakeLines = { ...rest, ...(abs.length ? { abs } : {}), ...(Object.keys(pedal).length ? { pedal } : {}), ...(direct.length ? { direct } : {}) };
     return out;
   },
+  // 90 → 91: aero version 2 (round 30, A3): an aero file may be version 2, an Aero node a part of it. An older file
+  // has neither: read as it was.
+  90: (f) => ({ ...f, formatVersion: 91 }),
   39:(f) => ({ ...f, formatVersion: 40, ...(isObj(f.vehicle) && isObj(f.vehicle.fields) ? { vehicle: { ...f.vehicle, fields: { ...f.vehicle.fields, rollingResistance: { text: '0', value: 0 } } } } : {}) }),
   // 34 → 35: aero side force, roll sensitivity and balance shift off.
   34: (f) => ({ ...f, formatVersion: 35, ...(isObj(f.aero) && isObj(f.aero.fields) ? { aero: { ...f.aero, fields: { ...f.aero.fields, CsA: { text: '0', value: 0 }, sideCp: { text: '900', value: 900 }, rollSensF: { text: '0', value: 0 }, rollSensR: { text: '0', value: 0 }, yawBalance: { text: '0', value: 0 } } } } : {}) }),
@@ -1686,7 +1690,7 @@ export function importProject(data: unknown): ImportResult {
         if (!isObj(x) || typeof x.id !== 'string' || !/^aero-\d{1,4}$/.test(x.id) || parts.some((p) => p.id === x.id)) { warnings.push('aeroParts: an aero part that isn’t one, ignored'); continue; }
         const zero = { text: '0', value: 0 };
         const fields = readRecord(x.fields, AERO_PART_KEYS, (k) => AERO_META[k].quantity, { CdA: zero, downF: zero, downR: zero }, `aeroParts.${x.id}`, warnings);
-        parts.push({ id: x.id, on: x.on !== false, ...fields });
+        parts.push({ id: x.id, on: x.on !== false, ...fields, ...(typeof x.filePart === 'string' && x.filePart.trim() && x.filePart.length <= 200 ? { filePart: x.filePart.trim() } : {}) });
       }
       return parts.length ? { aeroParts: parts } : {};
     })()),

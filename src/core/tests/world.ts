@@ -45,7 +45,7 @@ import {
   capacities, gripSummary, type CornerId, type VehicleCorner, type VehicleResult, type CornerResult,
 } from '../vehicle/vehicle';
 import { mfLateral, mfPeaks, mfPeakSlips, DEFAULT_MF, type TireGrip } from '../tire/magicFormula';
-import { aeroForces } from '../vehicle/aero';
+import { aeroForces, aeroLoads, loadsSummary } from '../vehicle/aero';
 import { handlingGrip } from './handling';
 import { springForce } from '../suspension/spring';
 import { solveLinear } from '../math/linalg';
@@ -125,7 +125,7 @@ export interface WorldEval {
   /** The tire states' rates (η̇, ξ̇), m/s. */
   rates: { eta: number[]; xi: number[] };
   /** M3e1: the aero forces now, N (drag against the motion; lift + up along the body, − = downforce; side + to the body's left); null without aero or at rest. */
-  aero: { drag: number; liftF: number; liftR: number; side: number } | null;
+  aero: { drag: number; liftF: number; liftR: number; side: number; outside?: string[] } | null;
   /** M3e2: the power the dampers and the tires' damping turn into heat now, W. */
   diss: number;
   /** M3f: the trailer now (towing), else null. */
@@ -914,12 +914,29 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
         const nG = norm3(add3(gf.n, gr.n));
         const roll = Math.asin(Math.max(-1, Math.min(1, dot3(left, nG))));
         const sideslip = Math.atan2(dot3(vCg, left), Math.abs(dot3(vCg, fwd)));
+        if (air.model.six) {
+          // Round 30, A2: version 2 — each table's force at its reference point (moving with the body) and its moment,
+          // in the car's level axes: along its heading, square to the road (the table at these ride heights and this
+          // roll is the pitched, rolled car's already, as a sweep measures it).
+          const loads = aeroLoads({ model: air.model, rho: air.rho, speed }, { rh, rh0: rhDesign, yaw: sideslip, roll, wheelbase: in0.wheelbase });
+          const fH = norm3(sub3(fwd, scl3(nG, dot3(fwd, nG)))), lH = crs3(nG, fH);
+          const inLevel = (v: [number, number, number]): V3 => add3(add3(scl3(lH, v[0]), scl3(nG, v[1])), scl3(fH, v[2]));
+          const outside = new Set<string>();
+          for (const l of loads) {
+            force(inLevel(l.force), mul(R, { x: l.at[0], y: l.at[1], z: l.at[2] }, 1 / 1000), []);
+            const Mw = inLevel(l.moment);
+            Q[3] += Mw[0]; Q[4] += Mw[1]; Q[5] += Mw[2];
+            for (const k of l.outside) outside.add(k);
+          }
+          aero = { ...loadsSummary(loads, in0.wheelbase), ...(outside.size ? { outside: [...outside] } : {}) };
+        } else {
         const f = aeroForces({ model: air.model, rho: air.rho, speed }, rh, rhDesign, { roll, sideslip });
         force(scl3(vCg, -f.drag / speed), mul(R, { x: cgB.x * 1000, y: in0.groundY + air.model.dragHeight, z: cgB.z * 1000 }, 1 / 1000), []);
         force(scl3(up, f.liftF), rF, []);
         force(scl3(up, f.liftR), rR, []);
         if (f.side) force(scl3(left, f.side), mul(R, { x: cgB.x * 1000, y: cgB.y * 1000, z: -(air.model.sideCp ?? 0.6 * in0.wheelbase) }, 1 / 1000), []);
         aero = f;
+        }
       }
     }
     // M3f: the trailer. A point of it at ρ from the ball (world) moves at v + ω × r_H + ω_t × ρ (r_H the ball from the body
@@ -1393,7 +1410,7 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
     const out: VehicleResult = {
       pose, corners, converged: true, iterations: 0, residual: [0, 0, 0], sprungMass: sp.mass, sprungCg: sp.cg,
       notes: o.notes ?? [], unmet: o.unmet ?? { accel: false, brake: false },
-      ...(e.aero ? { aero: { drag: e.aero.drag, liftF: e.aero.liftF, liftR: e.aero.liftR } } : {}),
+      ...(e.aero ? { aero: { drag: e.aero.drag, liftF: e.aero.liftF, liftR: e.aero.liftR, ...(e.aero.outside ? { outside: e.aero.outside } : {}) } } : {}),
       // Towing: the ball and the trailer's force on the car (as the steady solve has it: in the frame, N).
       ...(e.trailer ? { hitch: { point: pt(e.trailer.hitch), force: vec(e.trailer.force) } } : {}),
     };

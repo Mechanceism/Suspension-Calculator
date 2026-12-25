@@ -14,7 +14,7 @@ import { switchWorkspace } from './SafeHtml';
 import * as THREE from 'three';
 import { vec3, add, sub, scale, normalize, type Vec3 } from '../../core/math/vec3';
 import { closestPointOnLine, lineThrough } from '../../core/math/geom';
-import { CORNER_IDS, placement, poseFns, isLeft, type CornerId } from '../../core/vehicle/vehicle';
+import { CORNER_IDS, placement, poseFns, isLeft, lineOfAction, type CornerId } from '../../core/vehicle/vehicle';
 import { useApp, FORCE_KEYS, FORCE_META, mergedCorners, rootOf, layoutOf, activePointKeys, POINT_NAMES, type ForceKey, type VisKey, type PointKey } from '../store';
 import { useShallow } from 'zustand/react/shallow';
 import { STATE_KEY } from '../anchors';
@@ -186,7 +186,28 @@ function AntiRollBars({ model }: { model: VehicleModel }) {
   );
 }
 
-interface ForceArrow { key: string; kind: ForceKey; from: Vec3; vec: Vec3; label: string }
+export interface ForceArrow { key: string; kind: ForceKey; from: Vec3; vec: Vec3; label: string }
+
+/**
+ * Round 30, A4: each aero load as an arrow along its line of action (world, N): the car's and each part's (version
+ * 2), else the drag, lifts and side force. A twist about the line (the moment along the force) is said in its label.
+ */
+export function aeroArrows(model: VehicleModel): ForceArrow[] {
+  const r = model.result;
+  if (!r || !model.aeroLoads?.length) return [];
+  const P = poseFns(r.pose);
+  return model.aeroLoads.flatMap((l, i) => {
+    const F = vec3(...l.force);
+    const n = Math.hypot(...l.force);
+    if (!(n > 0.5)) return [];
+    const twist = n > 0 ? (l.force[0] * l.moment[0] + l.force[1] * l.moment[1] + l.force[2] * l.moment[2]) / n : 0;
+    const at = lineOfAction(l);
+    return [{
+      key: `aero-${i}`, kind: 'aero' as const, from: P.point(vec3(...at)), vec: P.rot(F),
+      label: `${l.name} ${n.toFixed(0)} N${Math.abs(twist) > 1 ? ` (+ ${Math.abs(twist).toFixed(0)} N·m about its line)` : ''}${l.outside.length ? ' (past its samples)' : ''}`,
+    }];
+  });
+}
 
 const G = 9.80665;
 
@@ -229,6 +250,7 @@ function forceList(model: VehicleModel): ForceArrow[] {
     if (Math.abs(lat) > 1) out.push({ key: 'il', kind: 'inertia', from: model.sprungCgWorld, vec: vec3(lat, 0, 0), label: `inertia lat ${Math.abs(lat).toFixed(0)} N` });
     if (Math.abs(lon) > 1) out.push({ key: 'iz', kind: 'inertia', from: model.sprungCgWorld, vec: vec3(0, 0, lon), label: `inertia long ${Math.abs(lon).toFixed(0)} N` });
   }
+  out.push(...aeroArrows(model));
   return out;
 }
 

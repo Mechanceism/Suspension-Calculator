@@ -211,6 +211,7 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
   let t0 = 0, nextFrame = 0;
   const wheelSpin = new WheelSpin(segments[from]?.v0 ?? 0);
   const times: (number | undefined)[] = segments.map(() => undefined);
+  const aeroOutside = new Set<string>();
   const technique: (string | undefined)[] = segments.map(() => undefined);
   const tireTemps: (TireTemps | undefined)[] = segments.map(() => undefined);
   const tireStart: (TireTemps | undefined)[] = segments.map(() => undefined);
@@ -517,6 +518,7 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
       const input = vehicleInputOf(p, asm, { lateralG: eff.lateralG, brakingG: eff.brakingG, accelG: eff.accelG, gravityScale: eff.gravityScale, speed: uNow });
       const fs = forceSetup({ ...input, corners: car.corners });
       const result = car.result(st, e, { notes: fs.notes, unmet: fs.unmet });
+      if (e.aero?.outside) for (const k of e.aero.outside) aeroOutside.add(k);
       if (fs.brakePedal) result.brakePedal = fs.brakePedal;
       // Ride measures, accumulated at each check (the body's acceleration along the road's normal).
       const aV = dot3([e.acc[0]!, e.acc[1]!, e.acc[2]!], fr.up);
@@ -668,7 +670,7 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
     ...(Object.keys(driveBins).length ? { driveUse: driveCurve(driveBins) } : {}),
     ...(Object.keys(uses.run).length ? { partUse: uses.run } : {}),
   };
-  return { frames, findings, metrics, checkpoints, frameDt, last: stop, times, technique, tireTemps, tireStart, ...(ended ? { ended } : {}) };
+  return { frames, findings, metrics, checkpoints, frameDt, last: stop, times, technique, tireTemps, tireStart, ...(ended ? { ended } : {}), ...(aeroOutside.size ? { aeroOutside: [...aeroOutside] } : {}) };
 }
 
 /** The body's up axis in the world (unit). */

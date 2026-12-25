@@ -236,6 +236,8 @@ export interface TestRun {
    * time (absent: it didn't finish) and which was kept.
    */
   lineCheck?: { planned: number; driven: number; other?: number; kept: 'chosen' | 'smoothest' };
+  /** Round 30, A2: the conditions (rhF, rhR, yaw, roll, speed) the run went past the aero version 2 table's samples in, held at their edges. */
+  aeroOutside?: string[];
 }
 
 /** Segment physics plus the checks that decide its pass / fail. */
@@ -331,6 +333,7 @@ function evalState(p: VehicleProblem, asm: AssembledVehicle, st: RoadState, chec
 
 /** The full solve behind each state result (for checks made after the solve, e.g. brake fade). */
 const rawResults = new WeakMap<StateResult, VehicleResult>();
+const AERO_ORDER = ['rhF', 'rhR', 'yaw', 'roll', 'speed'];
 
 const dedupe = (fs: Finding[]): Finding[] => {
   const seen = new Map<string, Finding>();
@@ -1318,6 +1321,7 @@ function runOnce(
     segs.push(res);
   });
   let ride: TestRun['ride'];
+  let rideOutside: string[] | undefined;
   // With the pedal driver: how long each segment took as driven (the test's time is that, not the plan's).
   let drivenTimes: (number | undefined)[] | undefined;
   let ended: RideEnd | undefined;
@@ -1343,6 +1347,7 @@ function runOnce(
       scale.forEach((sc, i) => { if (sc < 1 && segs[i]) { segs[i]!.drivenScale = sc; segs[i]!.speedLimit = Math.min(segs[i]!.speedLimit ?? 1, sc); } });
     }
     ride = { frames: withBrakeTemps(p, rr.frames), metrics: rr.metrics, ...(rr.error ? { error: rr.error } : {}) };
+    rideOutside = rr.aeroOutside;
     if (opts.handling && opts.driverSpeed && !rr.error) drivenTimes = rr.times;
     // Round 5: what the driver did with both pedals (or the handbrake) by the driving style.
     rr.technique?.forEach((t, i) => { if (t && segs[i]) segs[i]!.technique = t; });
@@ -1479,6 +1484,10 @@ function runOnce(
     ...(time !== undefined ? { time, plannedTime, driven: segs.some((s) => s.driven), distance: segments.reduce((a, sg) => a + sg.distance, 0) } : {}),
     ...(ended ? { ended } : {}),
   };
+  // The aero table's edges, where the steady states or the ride went past them.
+  const aeroOutside = new Set<string>(ride ? rideOutside ?? [] : []);
+  for (const s of states) for (const k of rawResults.get(s)?.aero?.outside ?? []) aeroOutside.add(k);
+  if (aeroOutside.size) out.aeroOutside = AERO_ORDER.filter((k) => aeroOutside.has(k));
   if (firstPlanned !== undefined) variantPlanned.set(out, firstPlanned);
   return out;
 }

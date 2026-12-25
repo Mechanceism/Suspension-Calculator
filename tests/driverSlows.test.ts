@@ -59,7 +59,7 @@ describe('what the driver slows down for (round 11)', () => {
     // Segment 8 taken slower (a lower push, or since O5b its own set speeds).
     expect(Math.max(...slows.segments[7]!.plan!.v)).toBeLessThan(Math.max(...r.segments[7]!.plan!.v) - 0.5);
     expect(slows.segments.every((s) => !/kept the speed/.test(s.findings.find((f) => f.check === 'gripTarget')?.text ?? ''))).toBe(true);
-  }, slow(240000));
+  }, slow(470000)); // (Raised 230 s, the user 2026-12-25: it ran out of time twice while the suite shared a 2-core laptop with Fusion.)
 
   it('the Slows column in the rules table, saved with the project only where it differs from the default', () => {
     const c = PROFILES.default.checks;

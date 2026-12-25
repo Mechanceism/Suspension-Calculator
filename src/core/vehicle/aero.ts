@@ -17,7 +17,12 @@
  *   map tables are [front index][rear index]. "ClA" with "balance" (front share of the downforce, 0–1)
  *   can stand in for ClAf / ClAr.
  * or CSV with a header row: rhF, rhR, CdA, ClAf, ClAr (one row per ride-height pair, forming a grid).
+ *
+ * Round 30: version 2 (aeroTable.ts) — six components at a reference point, sampled over ride heights, yaw, roll and
+ * speed, for the car and its parts: { "format": "suspension-aero", "version": 2, "ref", "samples", "parts", "symmetric",
+ * "rideHeightRef" }, or CSV with the components' columns. A version 1 file reads as before.
  */
+import { readAero6, readAero6Csv, describeAero6, type Aero6 } from './aeroTable';
 
 export interface AeroMap {
   rhFront: number[];
@@ -52,6 +57,11 @@ export interface AeroModel {
    * m²: added to the model's (its constants or its map's at the ride heights).
    */
   parts?: { CdA: number; ClAf: number; ClAr: number };
+  /**
+   * Round 30: version 2 — six components at a reference point over the conditions, for the car and its parts (the
+   * constants above unused then, but the drag height: where a v1 reader would put the drag).
+   */
+  six?: Aero6;
 }
 
 export interface AeroInput {
@@ -130,6 +140,20 @@ export function parseAero(text: string, name = 'aero'): AeroParse {
   if (t.startsWith('{')) {
     let o: Record<string, unknown>;
     try { o = JSON.parse(t) as Record<string, unknown>; } catch (e) { return { model: null, warnings, errors: [`Not valid JSON: ${e instanceof Error ? e.message : String(e)}`] }; }
+    const version = num(pick(o, 'version'));
+    if (version !== undefined && version > 2) return { model: null, warnings, errors: [`This is aero format version ${version}; the app reads versions 1 and 2.`] };
+    if (version === 2 || pick(o, 'samples') !== undefined || pick(o, 'parts') !== undefined) {
+      const six = readAero6(o, errors, warnings);
+      if (errors.length) return { model: null, warnings, errors };
+      warnings.unshift(`Version 2: ${describeAero6(six)}.`);
+      return {
+        model: {
+          name: typeof o.name === 'string' ? o.name : name, CdA: 0, ClAf: 0, ClAr: 0,
+          rideHeightRef: pick(o, 'rideHeightRef') === 'change' ? 'change' : 'absolute', dragHeight: num(pick(o, 'dragHeight')) ?? 400, six,
+        },
+        warnings, errors,
+      };
+    }
     const split = (cla: number | undefined, bal: number | undefined): [number, number] | null => (cla !== undefined ? [cla * (bal ?? 0.45), cla * (1 - (bal ?? 0.45))] : null);
     const cla = num(pick(o, 'ClA')), bal = num(pick(o, 'balance'));
     const sp = split(cla, bal);
@@ -160,7 +184,13 @@ export function parseAero(text: string, name = 'aero'): AeroParse {
     if (!model.map && model.CdA === 0 && model.ClAf === 0 && model.ClAr === 0) errors.push('No aero values found (CdA, ClAf, ClAr or a map).');
     return { model: errors.length ? null : model, warnings, errors };
   }
-  // CSV grid.
+  // CSV: version 2's columns (the six components), or version 1's grid.
+  const six = readAero6Csv(t, errors, warnings);
+  if (errors.length) return { model: null, warnings, errors };
+  if (six) {
+    warnings.unshift(`Version 2: ${describeAero6(six)}. Ride heights read as absolute (mm above the ground at the axle).`);
+    return { model: { name, CdA: 0, ClAf: 0, ClAr: 0, rideHeightRef: 'absolute', dragHeight: 400, six }, warnings, errors };
+  }
   const lines = t.split(/\r?\n/).filter((l) => l.trim());
   const cells = (l: string) => l.split(/[,;\t]/).map((c) => c.trim());
   const head = cells(lines[0] ?? '').map((h) => h.toLowerCase());

@@ -22,6 +22,9 @@ let committedKey = '';
 let lastChange = 0;
 let restoring = false;
 let started = false;
+/** Round 29, K1: a console command running (its changes are one step), and whether it has made its step yet. */
+let grouping = 0;
+let groupPushed = false;
 
 const publish = () => useHistory.setState({ canUndo: past.length > 0, canRedo: future.length > 0 });
 
@@ -46,9 +49,10 @@ export function initHistory(): void {
     const { d, key } = snapshot();
     if (key === committedKey) { committed = d; return; } // e.g. corner switch: same design
     const now = performance.now();
-    if (dragEnded || now - lastChange > BURST_MS || !past.length) {
+    if (dragEnded || (grouping ? !groupPushed : now - lastChange > BURST_MS) || !past.length) {
       past.push(committed!);
       if (past.length > LIMIT) past.shift();
+      if (grouping) groupPushed = true;
     }
     future.length = 0;
     committed = d;
@@ -81,6 +85,19 @@ export function redo(): void {
   if (!d || !committed) return;
   past.push(committed);
   restore(d);
+}
+
+/**
+ * Round 29, K1: everything `fn` changes is one undo step of its own (a console command): not merged with an edit just
+ * before it, nor with the next.
+ */
+export async function asOneStep<T>(fn: () => T | Promise<T>): Promise<T> {
+  grouping++;
+  if (grouping === 1) groupPushed = false;
+  try { return await fn(); } finally {
+    grouping--;
+    if (!grouping) lastChange = 0;
+  }
 }
 
 /** Forget the history (after New / Open). */

@@ -14,6 +14,7 @@ It works for anything with four wheels: a road car, an FSAE or formula car, a ka
 - **Driving tests**: build a course from straights, turns, hills, bumps and rough road. A simulated driver steers and works the pedals, and you get a time and a pass, warning or fail for each part.
 - **Optimizers**: let the computer move the points you leave free, plus the springs, dampers, brakes and tire sizes, to meet your goals or set a quicker time. You decide what it may change.
 - **Compare**: save snapshots and compare cars side by side, including how well each suits road, track, rally, drift, drag or towing.
+- **A console, and your AI**: type commands to change anything in the design and run tests (or write JavaScript scripts with loops). Link an AI such as Claude Code or Claude Desktop to the console and ask it, in plain words, to build a car, set up tests and run them: you see everything it does, Undo takes it back, and you choose what it must ask first. It never sees your files.
 - **Your CAD, live**: link Fusion 360 or Blender to the app. The hardpoints and dimensions follow the app as you work, and a point or parameter changed there changes the design here. The Corner sliders and test playback pose the suspension in your model, so parts you attach move with it.
 
 ## Getting started
@@ -117,6 +118,17 @@ The **Character** view shows how each car's setup matches each kind of driving, 
 - **Import → Tire (.tir)** and **Import → Aero data** bring in tire models and aero maps from other tools.
 - **Export → Hardpoints CSV**, **Fusion 360 script** and **Blender script** take the points to other tools (the CSV imports too). **File → Live link to Blender / Fusion…** keeps Fusion 360 or Blender in step both ways: download the add-in from that dialog, start it there, then **Copy code** and **Paste and connect**. The badge at the top right shows the link; its ⏸ pauses the poses going out.
 - **Units** (top bar): metric, imperial, or your own mix. Every value on screen follows this setting.
+
+## The console and an AI
+
+**Window → Console** opens a command line under the views. `help` lists the commands and Tab completes them. Every value in the node view has a path, such as `set car/body/mass 1250` or `set FL/part-uca/pt-ucaOut.y 330`. `results FL` reads a corner's characteristics, and `test add drag strip` then `test run 1` drive a test. Each command is one Undo step. Switch the box to **JavaScript** for scripts of your own (`await app.set(…)` in a loop, `app.results('FL')`).
+
+**File → AI link…** lets an AI use the same console:
+1. Download the small link script from the dialog. It needs Node.js.
+2. Add it to Claude Code with the line the dialog gives (or to Claude Desktop's config).
+3. Ask the AI to link to the Suspension Calculator, and type the code it gives you.
+
+Then ask in plain words: "make the rear a multilink and see what it does to the drag strip time". Its commands show in the console marked **AI**. You choose what it asks before doing: files only (the default), every change, or nothing. **Pause AI** stops it. It only ever sees what the commands give back.
 
 ## Learn more
 

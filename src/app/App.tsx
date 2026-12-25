@@ -13,6 +13,7 @@ import { partPaint, useStrengthBy } from './strengthPaint';
 import { TestsSidebar as TestsSidebarRaw, TestResults as TestResultsRaw, TestViewBar as TestViewBarRaw, useActiveTest } from './panels/TestsPanels';
 import { CourseViewport, useTestView, setTestView } from './viewport/CourseView';
 import { NodeView } from './nodes/NodeView';
+import { ConsoleWindow } from './console/ConsoleWindow';
 import { useNodeView, setNodesOn } from './nodes/nodeViewStore';
 import { useShallow } from 'zustand/react/shallow';
 import { useWindows, shownAt } from './windows/windowStore';
@@ -229,6 +230,7 @@ import type { PlaybackFrame } from '../core/tests/run';
 import { installWorkspacePoses } from './workspacePose';
 import { LiveBadge } from './panels/LiveLinkDialog';
 import { startAutoLink } from './live/liveLink';
+import { startAiAutoLink } from './ai/aiLink';
 
 // Tests / Results keep their own pose of the car apart from the Corner / Vehicle views'.
 installWorkspacePoses();
@@ -292,6 +294,8 @@ export function App() {
     initHeldDimensions();
     // Round 27, P4: linked last time (and not disconnected): the live link made again, quietly.
     startAutoLink();
+    // Round 29, K3: and the AI link, the same way.
+    startAiAutoLink();
     // Round 9, K5: an untitled start (no ?options in the address) asks what the project is for.
     if (startsWithChoice(window.location.search, s.fileName)) openStartChoice(true);
   }, []);
@@ -357,6 +361,7 @@ export function App() {
         : workspace === 'tests' ? { title: 'Test results', scroll: true, body: <TestResults /> }
           : { title: 'Results', scroll: true, body: <VehicleResults model={panelVehicle} /> },
     nodes: { title: 'Nodes', body: <NodeView own /> },
+    console: { title: 'Console', body: <ConsoleWindow /> },
   };
   const bar = workspace === 'corner' ? <MotionBar model={model} />
     : workspace === 'compare' ? (compareTests ? <PlaybackBar test={course?.test ?? null} compare /> : compareCorners ? <MotionBar model={model} /> : <VehicleMotionBar />)
@@ -379,7 +384,7 @@ export function App() {
             <button className="menu-btn" onClick={redo} disabled={!canRedo} title="Redo (Ctrl+Y)">↷</button>
           </div>
           <ViewMenu />
-          <WindowMenu titles={{ inputs: contents.inputs.title, results: contents.results.title, nodes: contents.nodes.title }} />
+          <WindowMenu titles={{ inputs: contents.inputs.title, results: contents.results.title, nodes: contents.nodes.title, console: contents.console.title }} />
           <OptimizeMenu />
           <StrengthMenu />
         </div>

@@ -4,9 +4,9 @@
  * K2: *JavaScript* mode — a script with `app` (Ctrl+Enter runs it; Enter is a new line, Tab two spaces).
  */
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
-import { useConsole, submit, submitScript, clearConsole, setConsoleMode } from './consoleStore';
+import { useConsole, submit, submitScript, clearConsole, setConsoleMode, answerAsk } from './consoleStore';
 import { complete } from './commands';
-import { useAiLink, clientLabel } from '../ai/aiLink';
+import { useAiLink, clientLabel, setAiPaused } from '../ai/aiLink';
 import { openAiLink } from '../panels/AiLinkDialog';
 
 const JS_HELP = 'JavaScript, with `app`: await app.run(\'set car/body/mass 1250\') · app.get(path) · await app.set(path, value) · app.state(key) · app.results(\'FL\') · app.print(…) · app.store. Ctrl+Enter runs it, Ctrl+Up / Down the scripts before; the whole script is one Undo step; what it returns is shown.';
@@ -18,6 +18,8 @@ export function ConsoleWindow() {
   const history = useConsole((s) => (s.mode === 'js' ? s.scripts : s.history));
   const ai = useAiLink((s) => s.status);
   const aiClient = useAiLink((s) => s.client);
+  const aiPaused = useAiLink((s) => s.paused);
+  const asking = useConsole((s) => s.asking);
   const [text, setText] = useState('');
   const [back, setBack] = useState(-1);
   const [hint, setHint] = useState<string[]>([]);
@@ -82,6 +84,16 @@ export function ConsoleWindow() {
           </div>
         ))}
       </div>
+      {asking && (
+        <div className="console-ask" role="alertdialog" aria-label="Your AI asks">
+          <div className="console-ask-text"><b>{clientLabel(aiClient)} asks to run:</b>
+            <pre>{asking.lines.map((l) => `${asking.asked.includes(l) ? '▶ ' : '  '}${l}`).join('\n')}</pre>
+            <span className="small-text muted">{asking.asked.length < asking.lines.length ? '▶ the lines your setting asks about (File → AI link…). ' : ''}Nothing runs until you choose.</span>
+          </div>
+          <button className="primary" onClick={() => answerAsk(true)}>Allow</button>
+          <button onClick={() => answerAsk(false)}>Deny</button>
+        </div>
+      )}
       {hint.length > 0 && <div className="console-hint small-text muted">{hint.join('   ')}</div>}
       <div className="console-input">
         <span className="console-who">{js ? 'JS' : '›'}</span>
@@ -98,6 +110,12 @@ export function ConsoleWindow() {
           title={ai === 'paired' ? `Linked to ${clientLabel(aiClient)}: its commands show here, marked AI` : ai === 'waiting' ? 'Waiting for your AI to come back' : 'Let an AI use this console (Claude Code, Claude Desktop…)'}>
           {ai === 'paired' ? `AI: ${clientLabel(aiClient)}` : ai === 'waiting' ? 'AI: waiting' : 'AI link'}
         </button>
+        {ai === 'paired' && (
+          <button className={`chip${aiPaused ? ' paused' : ''}`} onClick={() => setAiPaused(!aiPaused)}
+            title={aiPaused ? 'Let the AI carry on' : 'Stop what the AI sends from running (it is told you paused it) until you carry on'}>
+            {aiPaused ? '▶ Carry on' : '❚❚ Pause AI'}
+          </button>
+        )}
       </div>
     </div>
   );

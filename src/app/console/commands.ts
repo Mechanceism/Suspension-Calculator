@@ -13,6 +13,7 @@
  * keep them; a unit can be typed with a value where the app takes one ("13 in").
  */
 import { useApp, pickDesign, rootOf, resolvedCorner, type CornerLinks } from '../store';
+import { FILE_COMMAND } from './fileCommands';
 import { nodeGraph, wireFor, designGroups, layoutKey, ADDABLE, type GraphNode, type NodeRow, type NodeLevel, type WireOp, type GraphEdge } from '../nodes/graph';
 import {
   applyEdit, applyChoice, applyWire, applyMode, addDiff, addMotor, addAero, addSteerRack, addAssist, addBrakePart, addSignal, addTireModel,
@@ -190,9 +191,10 @@ const testsPage = () => import('../panels/TestsPanels');
 
 export const COMMANDS: Command[] = [
   {
-    name: 'help', usage: 'help [command]', effect: 'read',
-    help: 'The commands, or one command in full.',
+    name: 'help', usage: 'help [command|reference]', effect: 'read',
+    help: 'The commands, or one command in full; `help reference`: the whole reference (what an AI reads first: the paths, how to work, every command, examples).',
     run: ([name]) => {
+      if (name?.toLowerCase() === 'reference') return ok(commandReference());
       if (name) {
         const c = COMMANDS.find((x) => x.name === name.toLowerCase());
         return c ? ok(`${c.usage}\n  ${c.help}`) : fail(`No command “${name}”: \`help\` lists them.`);
@@ -550,6 +552,9 @@ export const COMMANDS: Command[] = [
 ];
 
 /** A command's effect for these words. */
+// Round 29, K4: the project's files (new, open, save, export), as the File menu.
+COMMANDS.push(FILE_COMMAND);
+
 export function effectOf(line: string): Effect {
   const [name, ...args] = words(line);
   const c = COMMANDS.find((x) => x.name === (name ?? '').toLowerCase());
@@ -587,21 +592,58 @@ export function complete(line: string): string[] {
 }
 
 /**
- * Round 29, K3 / K5: the command reference the AI reads first (the AI link's get_reference): how rows are named, every
- * command in full.
+ * Round 29, K5: the command reference the AI reads first (the AI link's get_reference, and `help reference`): what the
+ * app is, how rows are named, how to work, every command in full, examples.
  */
 export function commandReference(): string {
   return [
     '# The Suspension Calculator console',
     '',
-    'Commands, one a line; each command that changes the design is one Undo step for the user.',
+    'The Suspension Calculator designs and tests a car\'s suspension: the corner geometry (points in 3D), the whole car',
+    '(mass, springs, bars, tires, aero, brakes, powertrain), and driving tests on courses, with a simulated driver.',
+    'You drive it through its console, as the user can: each command you send shows in their console, marked AI, as it',
+    'runs, and each command that changes something is one Undo step for them. You see only what commands give back.',
+    'Depending on the user\'s setting, some requests wait for them to Allow them (they may Deny, or pause you).',
+    '',
+    '## How the design is laid out',
+    'The design is the app\'s node view, as text. There are levels: `car` (the body, aero, steering, powertrain, brakes,',
+    'differentials, each axle\'s shared parts, the tire models, a node per corner, the road), and one level per corner',
+    'design (`FL`, `FR`, `RL`, `RR`). Corners can share a design (by default all four do, through the corner links: see',
+    '`link`); `levels` lists the designs and which corners share each. Inside a corner design each part is a node (chassis,',
+    'arms, tie rod, coilover, upright, wheel…) and each point a row.',
     '',
     '## Paths',
-    'Every row of the node view is `level/node/row`. The level: `car`, or a corner design (`FL`, `FR`, `RL`, `RR`; corners',
-    'sharing a design share its level: `levels` lists them). Nodes and rows by id or by name (case and spaces ignored;',
-    'a name with spaces in "quotes"). A point is one row (`… x y z`, or one axis: `row.x`).',
+    '`level/node/row`: the level as above, the node and the row by their id or their name as `show` prints them (case and',
+    'spaces ignored; a path with spaces in "quotes"). A point is one row of three values (`set … x y z`), or one axis with',
+    '`.x` / `.y` / `.z`. Values are typed as in the app\'s boxes: in the unit `show` prints beside them, or with a unit',
+    '(`set car/body/mass 2200 lb`, `… .y 13 in`), converted.',
+    'Axes (a corner\'s points): X outboard, Y up, Z forward, from the chassis; base units mm, degrees, N (`show` prints each row\'s unit).',
+    '',
+    '## How to work',
+    '1. Look first: `levels`, `nodes car`, `show car/body`, `nodes FL`, `show FL/<node>`. `results FL` gives a corner\'s',
+    '   characteristics (camber gain, roll centre, bump steer…). `help <command>` says more about one command.',
+    '2. Change: `set`, `mode`, `wire` / `unwire`, `add` / `remove`, `type`, `link`. Read back what changed (`get`, `results`).',
+    '3. Test: `tests`, `test add <preset>`, `test run <test|all>` (a run takes seconds to minutes), `test results <test>`.',
+    '4. Save when asked: `file save <name>`. `file new` / `file open` replace the project: never without the user asking,',
+    '   and with unsaved changes they need `discard` (say so to the user first).',
+    'Send a few lines at a time and read what came back: a line that fails stops the lines after it. If a command is',
+    'refused, its message says what to do. `state <key>` (any setting as JSON) and `call <action> <args>` (any of the',
+    'app\'s actions) reach what the other commands don\'t: use them last.',
     '',
     '## Commands',
-    ...COMMANDS.map((c) => `- \`${c.usage}\`: ${c.help}`),
+    ...COMMANDS.map((c) => `### ${c.usage}\n${c.help}`),
+    '',
+    '## Examples',
+    '```',
+    'show car/body',
+    'set car/body/mass 1250',
+    'type RL multilink',
+    'set "FL/Upper control arm/Upper ball joint".y 330',
+    'results FL',
+    'link frontPair off',
+    'test add drag strip',
+    'test run 1',
+    'file save My car',
+    '```',
   ].join('\n');
 }

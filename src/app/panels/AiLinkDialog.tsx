@@ -4,7 +4,8 @@
  */
 import { useState } from 'react';
 import { create } from 'zustand';
-import { useAiLink, connectAi, disconnectAi, savedAiLink, clientLabel, AI_PORT } from '../ai/aiLink';
+import { useAiLink, connectAi, disconnectAi, savedAiLink, clientLabel, setApproval, setAiPaused, AI_PORT } from '../ai/aiLink';
+import { APPROVALS } from '../ai/approval';
 import { bridgeScript, AI_BRIDGE_FILE, defaultBridgePath, claudeCodeLine, claudeDesktopConfig } from '../ai/aiBridge';
 import { codeFromText } from '../live/liveLink';
 import { downloadText } from '../fileActions';
@@ -77,11 +78,19 @@ export function AiLinkDialog() {
         ) : (
           <div className="row" style={{ gap: 10, alignItems: 'center' }}>
             <span>{ai.status === 'connecting' ? 'Connecting…' : ai.status === 'waiting' ? 'Waiting for your AI: the app links again by itself once its session is running (it tries every few seconds).' : <>Linked to <b>{clientLabel(ai.client)}</b> · {ai.runs} {ai.runs === 1 ? 'request' : 'requests'}</>}</span>
+            {ai.status === 'paired' && <button onClick={() => setAiPaused(!ai.paused)}>{ai.paused ? 'Carry on' : 'Pause'}</button>}
             <button onClick={disconnectAi}>{ai.status === 'waiting' ? 'Stop' : 'Disconnect'}</button>
           </div>
         )}
         {ai.error && !on ? <p className="warn-text">{ai.error}</p> : null}
         {pasteError && !on ? <p className="warn-text">{pasteError}</p> : null}
+        <h4>4. What it asks first</h4>
+        {APPROVALS.map((a) => (
+          <label key={a.id} className="check-row" style={{ margin: '2px 0', alignItems: 'baseline' }}>
+            <input type="radio" name="ai-approval" checked={ai.approval === a.id} onChange={() => setApproval(a.id)} /> <span><b>{a.label}</b>{a.id === 'files' ? ' (the default)' : ''} <span className="hint small-text">{a.hint}</span></span>
+          </label>
+        ))}
+        <p className="hint small-text">When it asks, the console shows what and waits for <b>Allow</b> or <b>Deny</b>. <b>Pause</b> (here or in the console) turns away what it sends until you carry on. Kept in this browser.</p>
         <div className="modal-actions"><button onClick={close}>Close</button></div>
       </div>
     </div>

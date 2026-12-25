@@ -26,6 +26,8 @@ interface ConsoleState {
   scripts: string[];
   /** (K2) What the box takes: commands, or JavaScript. */
   mode: 'commands' | 'js';
+  /** (K4) The AI's request waiting for you: its lines, and those the setting asks about. */
+  asking: { lines: string[]; asked: string[] } | null;
 }
 
 const KEEP = 500;
@@ -38,7 +40,19 @@ const readList = (key: string, n: number): string[] => {
 const keep = (key: string, value: unknown) => { try { globalThis.localStorage?.setItem(key, JSON.stringify(value)); } catch { /* not kept */ } };
 const readMode = (): ConsoleState['mode'] => { try { return globalThis.localStorage?.getItem(MODE_KEY) === '"js"' ? 'js' : 'commands'; } catch { return 'commands'; } };
 
-export const useConsole = create<ConsoleState>(() => ({ entries: [], history: readList(HISTORY_KEY, 200), scripts: readList(SCRIPTS_KEY, 50), mode: readMode() }));
+export const useConsole = create<ConsoleState>(() => ({ entries: [], history: readList(HISTORY_KEY, 200), scripts: readList(SCRIPTS_KEY, 50), mode: readMode(), asking: null }));
+
+let answer: ((allow: boolean) => void) | null = null;
+/** (K4) Ask you to allow the AI's request (shown above the console's box); true: allowed. One at a time. */
+export function askAllow(lines: string[], asked: string[]): Promise<boolean> {
+  answer?.(false);
+  return new Promise((resolve) => {
+    answer = (allow) => { answer = null; useConsole.setState({ asking: null }); resolve(allow); };
+    useConsole.setState({ asking: { lines, asked } });
+  });
+}
+/** (K4) Your answer to the request waiting (none waiting: nothing happens). */
+export const answerAsk = (allow: boolean) => { answer?.(allow); };
 
 export const setConsoleMode = (mode: ConsoleState['mode']) => { useConsole.setState({ mode }); keep(MODE_KEY, mode); };
 

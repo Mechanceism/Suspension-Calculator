@@ -4,7 +4,9 @@
  * console marked as the AI's, and it gets back what they gave (never the files, never JavaScript).
  */
 import { create } from 'zustand';
-import { submit, note } from '../console/consoleStore';
+import { submit, note, askAllow, answerAsk } from '../console/consoleStore';
+import { savedApproval, keepApproval, linesToAsk, type Approval } from './approval';
+import { useWindows, openWin, updateWindows } from '../windows/windowStore';
 import { commandReference } from '../console/commands';
 import { codeFromText } from '../live/liveLink';
 import { useApp } from '../store';
@@ -20,6 +22,10 @@ export interface AiLinkState {
   error: string | null;
   /** Commands the AI sent this link. */
   runs: number;
+  /** (K4) How much it asks first (kept in this browser). */
+  approval: Approval;
+  /** (K4) Paused: its requests are turned away (nothing runs) until you carry on. */
+  paused: boolean;
 }
 
 export interface SavedAiLink { code: string; port: number; auto: boolean }
@@ -35,7 +41,17 @@ function saveAiLink(p: Partial<SavedAiLink>): void {
   try { globalThis.localStorage?.setItem(KEY, JSON.stringify({ ...(savedAiLink() ?? { code: '', port: AI_PORT, auto: false }), ...p })); } catch { /* not kept */ }
 }
 
-export const useAiLink = create<AiLinkState>(() => ({ status: 'off', port: savedAiLink()?.port ?? AI_PORT, client: null, error: null, runs: 0 }));
+export const useAiLink = create<AiLinkState>(() => ({ status: 'off', port: savedAiLink()?.port ?? AI_PORT, client: null, error: null, runs: 0, approval: savedApproval(), paused: false }));
+
+/** (K4) The setting: how much the AI asks first. */
+export function setApproval(a: Approval): void { keepApproval(a); useAiLink.setState({ approval: a }); }
+/** (K4) Pause the AI (a request waiting for you is turned down), or carry on. */
+export function setAiPaused(on: boolean): void {
+  if (useAiLink.getState().paused === on) return;
+  useAiLink.setState({ paused: on });
+  if (on) answerAsk(false);
+  note(on ? 'The AI is paused: what it sends is turned away until you carry on.' : 'The AI can carry on.');
+}
 
 type Sock = Pick<WebSocket, 'send' | 'close' | 'readyState'> & {
   onopen: ((e: Event) => void) | null; onmessage: ((e: MessageEvent) => void) | null;
@@ -60,10 +76,22 @@ export function replyText(lines: { line: string; text: string; ok: boolean }[], 
   return parts.join('\n\n');
 }
 
-/** Run the AI's commands (K4 asks first where the setting says to). */
+/** Run the AI's commands: paused, turned away; asking first where the setting says to (K4). */
 export async function runForAi(commands: string): Promise<{ ok: boolean; text: string }> {
   const lines = commands.split(/\r?\n/).map((l) => l.trim()).filter((l) => l && !l.startsWith('#'));
   useAiLink.setState((s) => ({ runs: s.runs + 1 }));
+  if (useAiLink.getState().paused) return { ok: false, text: 'The user paused the AI link: nothing ran. Wait for them to carry on (or ask them to).' };
+  const asked = linesToAsk(lines, useAiLink.getState().approval);
+  if (asked.length) {
+    // (The console shown, so the question is seen.)
+    if (useWindows.getState().wins.console.place === 'closed') updateWindows((w) => openWin(w, 'console'));
+    useApp.getState().notify(`${clientLabel(useAiLink.getState().client)} asks to run ${asked.length === 1 ? `“${asked[0]}”` : `${asked.length} commands`}: Allow or Deny in the console.`, 'warn');
+    const allow = await askAllow(lines, asked);
+    if (!allow) {
+      note(`Not allowed: ${asked.join(' · ')}`);
+      return { ok: false, text: `The user didn't allow ${asked.length === 1 ? `“${asked[0]}”` : 'it'}: nothing ran.` };
+    }
+  }
   const results = await submit(commands, 'ai');
   const done = results.map((r, i) => ({ line: lines[i] ?? '', text: r.text, ok: r.ok }));
   return { ok: results.every((r) => r.ok), text: replyText(done, lines.length) };
@@ -121,6 +149,7 @@ export function connectAi(code: string, port = useAiLink.getState().port, opts: 
   sock.onclose = () => {
     if (ws !== sock) return;
     ws = null;
+    answerAsk(false);
     const st = useAiLink.getState();
     const auto = savedAiLink()?.auto === true;
     const again = () => { retry = setTimeout(() => { retry = null; connectAi(c, port, { retry: true }); }, AI_RETRY_MS); };

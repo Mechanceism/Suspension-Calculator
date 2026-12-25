@@ -1292,3 +1292,7 @@ span.kd-dim { cursor: default; }
 .ai-copy { display: flex; gap: 6px; align-items: flex-start; margin: 4px 0; }
 .ai-copy pre { flex: 1; margin: 0; padding: 6px 8px; background: #11151b; border: 1px solid #39414e; border-radius: 4px; white-space: pre-wrap; word-break: break-all; font-size: 12px; }
 .console-input .chip.on { border-color: #4cc9f0; color: #b8f2e6; }
+.console-ask { display: flex; gap: 8px; align-items: flex-start; padding: 6px 10px; border-top: 1px solid #f6c177; background: #2a2418; }
+.console-ask-text { flex: 1; min-width: 0; }
+.console-ask pre { margin: 4px 0; white-space: pre-wrap; font: inherit; color: #e6e6e6; max-height: 9em; overflow: auto; }
+.console-input .chip.paused { border-color: #f6c177; color: #f6c177; }

@@ -118,7 +118,12 @@ describe('the rest of the app', () => {
     expect(useApp.getState().activeCorner).toBe('FR');
   });
 
-  it('help: the commands, and one in full', async () => {
+  it('help: the commands, one in full, the whole reference (each command in it); a value with its unit', async () => {
+    const ref = (await run('help reference')).text;
+    expect(ref).toMatch(/^# The Suspension Calculator console[\s\S]*## Paths[\s\S]*X outboard, Y up, Z forward[\s\S]*### file \[list/);
+    for (const c of ['set', 'wire', 'test', 'state', 'call', 'file']) expect(ref).toContain(`### ${c} `);
+    await run('set car/body/mass 2200 lb');
+    expect(st().vehicle.mass.value).toBeCloseTo(997.9, 1);
     expect((await run('help')).text).toMatch(/^help/);
     expect((await run('help test')).text).toMatch(/test run <test\|all>/);
   });

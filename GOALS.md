@@ -43,7 +43,7 @@ Calculating and visualizing come first. **Later:** export to modeling software (
 ## Current status and handoff (2026-12-24)
 Read this first when picking the work up again; the details of each item are in the sections below and in [docs/MATH.md](docs/MATH.md).
 
-**Newest (2026-12-25): round 29, the console and an AI link, on `feature/round-29`** (below). **Round 28 merged to main** (merge a51c13f: C1–C4, wiring inside a corner). Branch `feature/round-28` kept here and on GitHub (delete it when you like).
+**Newest (2026-12-25): round 29 merged to main** (merge 5f794fa: K1–K5, the console, its JavaScript mode, the AI link with its approvals, the command reference; below). **Round 28 merged to main** (merge a51c13f: C1–C4, wiring inside a corner). Branches `feature/round-28` and `feature/round-29` kept here and on GitHub (delete them when you like).
 
 | # | Item | Status |
 |---|---|---|

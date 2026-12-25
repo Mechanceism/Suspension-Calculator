@@ -431,6 +431,18 @@ class SC_OT_live_new_code(bpy.types.Operator):
         return {'FINISHED'}
 
 
+class SC_OT_live_copy_code(bpy.types.Operator):
+    bl_idname = 'suspension.live_copy_code'
+    bl_label = 'Copy code'
+    bl_description = 'Copy the code, for the app\'s Paste and connect (File > Live link...)'
+
+    def execute(self, context):
+        if _server is not None:
+            context.window_manager.clipboard = _server.code
+            self.report({'INFO'}, 'Code copied: in the app, Paste and connect')
+        return {'FINISHED'}
+
+
 class SC_PT_live(bpy.types.Panel):
     bl_space_type = 'VIEW_3D'
     bl_region_type = 'UI'
@@ -446,7 +458,9 @@ class SC_PT_live(bpy.types.Panel):
             col.operator('suspension.live_start', icon='PLAY')
         else:
             box = col.box()
-            box.label(text='Code: ' + _server.code, icon='KEYINGSET')
+            crow = box.row()
+            crow.label(text='Code: ' + _server.code, icon='KEYINGSET')
+            crow.operator('suspension.live_copy_code', text='Copy', icon='COPYDOWN')
             box.label(text=_state['status'] + (' (port {})'.format(_server.port) if not _server.paired else ''))
             if _state['held']:
                 box.label(text=_state['held'], icon='INFO')
@@ -473,7 +487,7 @@ def _posed_moves_changed(self, context):
             e.lock_location = (lock, lock, lock)
 
 
-_classes = (SC_OT_live_start, SC_OT_live_stop, SC_OT_live_new_code, SC_PT_live)
+_classes = (SC_OT_live_start, SC_OT_live_stop, SC_OT_live_new_code, SC_OT_live_copy_code, SC_PT_live)
 
 
 @bpy.app.handlers.persistent
@@ -523,6 +537,6 @@ def unregister():
 export function blenderAddonZip(): Uint8Array {
   return zipFiles([
     { path: `${BLENDER_ADDON}/__init__.py`, text: blenderAddonPy() },
-    { path: `${BLENDER_ADDON}/README.txt`, text: 'Suspension Calculator live link for Blender (4.2 or later)\n\n1. In Blender: Edit > Preferences > Add-ons, the menu at the top right > Install from Disk..., pick this zip (don\'t unzip it), and tick "Suspension Calculator live link".\n2. In the 3D view, press N for the sidebar: the Suspension tab > Start. It shows a code.\n3. In the app: File > Live link..., choose Blender, type the code and Connect.\n\nThe rig (collection "Suspension Calculator") follows the app: its design, and the pose its Corner sliders or a Tests playback give. Move a hardpoint (an empty in "Hardpoints") and the design changes in the app (Undo there). While the app poses the car, the hardpoints are locked, or, if you choose "Taken back to design" in the panel, a move is taken back to the design by the app, which tells you (with Undo).\nThe code is kept (the panel\'s New code makes another), and a link running when Blender closes starts again with it: the app links again by itself.\nOnly this computer can connect, and only with the code.\n' },
+    { path: `${BLENDER_ADDON}/README.txt`, text: 'Suspension Calculator live link for Blender (4.2 or later)\n\n1. In Blender: Edit > Preferences > Add-ons, the menu at the top right > Install from Disk..., pick this zip (don\'t unzip it), and tick "Suspension Calculator live link".\n2. In the 3D view, press N for the sidebar: the Suspension tab > Start. It shows a code.\n3. In the app: File > Live link..., choose Blender, type the code and Connect (or Copy beside the code, then Paste and connect in the app).\n\nThe rig (collection "Suspension Calculator") follows the app: its design, and the pose its Corner sliders or a Tests playback give. Move a hardpoint (an empty in "Hardpoints") and the design changes in the app (Undo there). While the app poses the car, the hardpoints are locked, or, if you choose "Taken back to design" in the panel, a move is taken back to the design by the app, which tells you (with Undo).\nThe code is kept (the panel\'s New code makes another), and a link running when Blender closes starts again with it: the app links again by itself.\nOnly this computer can connect, and only with the code.\n' },
   ]);
 }

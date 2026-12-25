@@ -48,6 +48,8 @@ export interface LiveState {
   /** Messages sent and points received (for the dialog). */
   sent: number;
   received: number;
+  /** Round 27, P10: the poses going out held (the badge's pause): the add-on stays in the pose it was in. */
+  paused: boolean;
 }
 export const LIVE_TARGET_NAME: Record<LiveTarget, string> = { blender: 'Blender', fusion: 'Fusion' };
 
@@ -76,7 +78,7 @@ export const RETRY_MS = 5000;
 const saved0 = savedLink();
 export const useLive = create<LiveState>(() => ({
   target: saved0?.target ?? 'blender', port: saved0?.port ?? LIVE_PORT, status: 'off', host: null, file: null, error: null,
-  blender: { detail: 'points' }, seenUp: saved0?.up ?? null, sync: null, sent: 0, received: 0,
+  blender: { detail: 'points' }, seenUp: saved0?.up ?? null, sync: null, sent: 0, received: 0, paused: false,
 }));
 
 /** How often the design and the pose may be sent (ms after the change that starts a burst). */
@@ -101,6 +103,31 @@ let rig: LiveBlender | null = null;
  * whether the last pose sent was off the design position (a sketch point dragged then is taken back to the design). */
 let fusionPoser: Poser | null = null;
 let fusionPosed = false;
+/** Round 27, P10: the pose last sent (held, and sent again with a new design, while poses are held). */
+let lastPose: FrameInput | null = null;
+/** A test playing, or a run followed as it computes (Playback says so): Fusion's poses held until it stops. */
+let runShowing = false;
+const posesHeld = () => useLive.getState().paused || (runShowing && useLive.getState().target === 'fusion');
+
+/** Round 27, P10: the add-on's six-digit code in pasted text (the add-on's Copy code, or a line holding it). */
+export function codeFromText(text: string): string | null {
+  const m = /(?:^|\D)(\d{6})(?!\d)/.exec(text.trim());
+  return m ? m[1]! : null;
+}
+
+/** Round 27, P10: pause the poses going out, or carry on (then the pose the app shows is sent). */
+export function setLivePaused(on: boolean): void {
+  if (useLive.getState().paused === on) return;
+  useLive.setState({ paused: on });
+  if (!on) sendPose();
+}
+
+/** Round 27, P10 (Playback): a test playing or followed as it runs holds Fusion's poses; stopped or paused, the frame shown goes. */
+export function setRunShowing(on: boolean): void {
+  if (runShowing === on) return;
+  runShowing = on;
+  if (!on) sendPose();
+}
 /** The frame the last design was sent in (incoming points are in it). */
 let sentFrame: CadFrame | null = null;
 /** And the placement's turn, mirror and move on top of it (Fusion's points; Blender's rig hangs on an empty). */
@@ -200,6 +227,7 @@ function closeLink(): void {
   stopWatching();
   fusionPoser = null;
   fusionPosed = false;
+  lastPose = null;
   useLive.setState({ sync: null });
   if (sock) { try { sock.close(); } catch { /* */ } }
 }
@@ -269,7 +297,7 @@ export function sendDesign(): void {
       sentPost = IDENTITY_POST;
       sentPts = new Map(rig.rig.points.map((p) => [p.name, p.rest]));
       send({ type: 'design', rev, rig: rig.rig });
-      sendPose();
+      sendPose(true);
     } else {
       // (Round 27, P7: the points inside the component; its position the placement's turn and move.)
       const model = fusionModel(s, st.seenUp);
@@ -280,7 +308,10 @@ export function sendDesign(): void {
       // (Round 27, P9: the design puts the sketch at the design position; a pose shown in the app follows it.)
       fusionPoser = poserOf(rigSolver(s, model.frame));
       fusionPosed = false;
-      if (!isDesignPose(poseInput(s))) sendPose();
+      // (Poses held: the pose it was in, for the new design.)
+      const f = posesHeld() ? lastPose : poseInput(s);
+      if (f && !isDesignPose(f)) sendFusionPose(f);
+      else lastPose = f ?? null; // (at the design position: the design alone shows it)
     }
   } catch (e) {
     useApp.getState().notify(`Live link: the design couldn't be sent (${(e as Error).message}).`, 'warn');
@@ -293,19 +324,24 @@ export function poseInput(s: AppState): FrameInput {
   return { travel: Object.fromEntries(CORNER_IDS.map((c) => [c, s.travel])) as FrameInput['travel'], rack: s.rack };
 }
 
-export function sendPose(): void {
+/** The pose the app shows, to the add-on. Held (paused, or Fusion while a test plays): nothing, unless `again` (a new
+ * design or rig), then the pose last sent. */
+export function sendPose(again = false): void {
   if (poseTimer) { clearTimeout(poseTimer); poseTimer = null; }
+  const held = posesHeld();
+  if (held && !again) return;
+  const f = held ? lastPose ?? STILL : poseInput(useApp.getState());
   const target = useLive.getState().target;
-  if (target === 'fusion') { sendFusionPose(); return; }
+  if (target === 'fusion') { sendFusionPose(f); return; }
   if (!rig || target !== 'blender') return;
-  try { send({ type: 'pose', rev, ...rig.pose(poseInput(useApp.getState())) }); } catch { /* (a pose that doesn't solve: not sent) */ }
+  try { send({ type: 'pose', rev, ...rig.pose(f) }); lastPose = f; } catch { /* (a pose that doesn't solve: not sent) */ }
 }
+const STILL: FrameInput = { travel: { FL: 0, FR: 0, RL: 0, RR: 0 }, rack: 0 };
 
 /** Round 27, P9: the pose to Fusion: every point where the pose puts it (mm, in the component, as the design's points
  * are), for the add-in to move its sketch's points there; `design` back at the design position. */
-function sendFusionPose(): void {
+function sendFusionPose(f: FrameInput): void {
   if (!fusionPoser) return;
-  const f = poseInput(useApp.getState());
   try {
     const shown = fusionPoser.solve(f);
     const points: Record<string, [number, number, number]> = {};
@@ -315,6 +351,7 @@ function sendFusionPose(): void {
     const design = isDesignPose(f);
     send({ type: 'pose', rev, units: 'mm', points, design });
     fusionPosed = !design;
+    lastPose = f;
   } catch { /* (a pose that doesn't solve: not sent) */ }
 }
 

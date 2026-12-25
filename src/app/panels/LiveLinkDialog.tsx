@@ -5,7 +5,7 @@
 import { useState } from 'react';
 import { useApp } from '../store';
 import { create } from 'zustand';
-import { useLive, connectLive, disconnectLive, resolveSync, savedLink, LIVE_TARGET_NAME, type LiveTarget } from '../live/liveLink';
+import { useLive, connectLive, disconnectLive, resolveSync, savedLink, setLivePaused, codeFromText, LIVE_TARGET_NAME, type LiveTarget } from '../live/liveLink';
 import { LIVE_PORT } from '../live/liveServerPy';
 import { blenderAddonZip, BLENDER_ADDON } from '../live/blenderAddon';
 import { fusionAddinZip, FUSION_ADDIN } from '../live/fusionAddin';
@@ -22,6 +22,7 @@ export function LiveLinkDialog() {
   const [target, setTarget] = useState<LiveTarget>(live.target);
   const [code, setCode] = useState(() => savedLink()?.code ?? '');
   const [port, setPort] = useState(String(live.port));
+  const [pasteError, setPasteError] = useState<string | null>(null);
   if (!open) return null;
   const close = () => useLiveDialog.setState({ open: false });
   const on = live.status === 'paired' || live.status === 'connecting' || live.status === 'waiting';
@@ -30,6 +31,17 @@ export function LiveLinkDialog() {
   const portN = Number(port);
   const portOk = Number.isInteger(portN) && portN >= 1024 && portN <= 65535;
   const connect = () => connectLive(target, code, portN);
+  // Round 27, P10: the code just copied in the add-on (its Copy code), pasted and linked in one press.
+  const pasteConnect = async () => {
+    setPasteError(null);
+    let text = '';
+    try { text = await navigator.clipboard.readText(); }
+    catch { setPasteError('The browser didn\u2019t let the app read the clipboard: paste the code in the box (Ctrl+V), then Connect.'); return; }
+    const c = codeFromText(text);
+    if (!c) { setPasteError(`The clipboard holds no six-digit code${text.trim() ? ` (it has \u201c${text.trim().slice(0, 24)}\u201d)` : ''}: press Copy code in ${name} first.`); return; }
+    setCode(c);
+    connectLive(target, c, portN);
+  };
   const download = () => {
     if (shown === 'blender') downloadBlob(new Blob([blenderAddonZip() as BlobPart], { type: 'application/zip' }), `${BLENDER_ADDON}.zip`);
     else downloadBlob(new Blob([fusionAddinZip() as BlobPart], { type: 'application/zip' }), `${FUSION_ADDIN}.zip`);
@@ -55,14 +67,15 @@ export function LiveLinkDialog() {
         </div>
         <h4>2. Start it</h4>
         <p className="hint small-text">{shown === 'blender'
-          ? <>In the 3D view press <b>N</b> for the sidebar: the <b>Suspension</b> tab → <b>Start</b>. It shows a six-digit code.</>
-          : <>Open (or create) a parametric design, then Utilities → Add-Ins → <b>Suspension Calculator live</b>. Its dialog shows a six-digit code, and says <i>Connected</i> once the app links (then OK). Pressed while linked, it asks whether to stop.</>}</p>
+          ? <>In the 3D view press <b>N</b> for the sidebar: the <b>Suspension</b> tab → <b>Start</b>. It shows a six-digit code (<i>Copy</i> beside it copies it, for <b>Paste and connect</b> below).</>
+          : <>Open (or create) a parametric design, then Utilities → Add-Ins → <b>Suspension Calculator live</b>. Its dialog shows a six-digit code (<i>Copy code</i> copies it, for <b>Paste and connect</b> below), and says <i>Connected</i> once the app links (then OK). Pressed while linked, it asks whether to stop.</>}</p>
         <p className="hint small-text">The code is kept on both sides: next time (the app or {name} opened again) the app links again by itself, and if the two differ it asks which to keep. {shown === 'blender' ? 'The panel\u2019s' : 'The dialog\u2019s'} <i>New code</i> makes another.</p>
         <h4>3. Its code</h4>
         {!on ? (
           <div className="row" style={{ gap: 10, alignItems: 'center' }}>
             <input aria-label="Code" value={code} placeholder="123456" inputMode="numeric" maxLength={8} style={{ width: 90, fontSize: '1.1em', letterSpacing: 2 }} onChange={(e) => setCode(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && code.trim() && portOk) connect(); }} />
             <button className="primary" disabled={!code.trim() || !portOk} onClick={connect}>Connect</button>
+            <button disabled={!portOk} onClick={() => void pasteConnect()} title={`The code you copied in ${name} (its Copy code), pasted and linked in one press`}>Paste and connect</button>
             <label className="hint small-text" title={`The add-on's port (${LIVE_PORT} unless you changed it there)`}>Port <input value={port} style={{ width: 64 }} onChange={(e) => setPort(e.target.value)} /></label>
           </div>
         ) : (
@@ -72,6 +85,7 @@ export function LiveLinkDialog() {
           </div>
         )}
         {live.error && !on ? <p className="warn-text">{live.error}</p> : null}
+        {pasteError && !on ? <p className="warn-text">{pasteError}</p> : null}
         {shown === 'blender' ? <>
           <h4>In Blender</h4>
           <div className="row" style={{ gap: 18 }}>
@@ -140,16 +154,26 @@ export function LiveSyncDialog() {
   );
 }
 
-/** The top bar's badge while linked (or linking). */
+/** The top bar's badge while linked (or linking), with its pause (round 27, P10). */
 export function LiveBadge() {
   const status = useLive((s) => s.status);
   const host = useLive((s) => s.host);
   const target = useLive((s) => s.target);
+  const paused = useLive((s) => s.paused);
   if (status !== 'paired' && status !== 'connecting' && status !== 'waiting') return null;
+  const name = LIVE_TARGET_NAME[target];
   return (
-    <button className={`live-badge${status === 'paired' ? ' on' : ''}`} onClick={openLiveLink} title={status === 'paired' ? `Live link to ${host}: click for its state, or to disconnect` : status === 'waiting' ? `Waiting for ${LIVE_TARGET_NAME[target]}: the app links again by itself once its live link is running. Click to stop.` : `Connecting to ${LIVE_TARGET_NAME[target]}…`}>
-      <span className="live-dot" aria-hidden="true" />Live: {LIVE_TARGET_NAME[target]}
-    </button>
+    <span className={`live-badge${status === 'paired' ? ' on' : ''}${paused ? ' paused' : ''}`}>
+      <button className="live-badge-main" onClick={openLiveLink} title={status === 'paired' ? `Live link to ${host}${paused ? ': poses paused' : ''}. Click for its state, or to disconnect` : status === 'waiting' ? `Waiting for ${name}: the app links again by itself once its live link is running. Click to stop.` : `Connecting to ${name}…`}>
+        <span className="live-dot" aria-hidden="true" />{paused ? 'Paused' : 'Live'}: {name}
+      </button>
+      <button className="live-badge-pause" aria-label={paused ? 'Carry on sending poses' : 'Pause poses'} aria-pressed={paused} onClick={() => setLivePaused(!paused)}
+        title={paused
+          ? `Carry on: ${name} gets the pose the app shows now, and follows it again`
+          : `Pause the poses going to ${name} (the travel and steering, a test's playback): it stays in the pose it's in. Design changes still go, in that pose.`}>
+        {paused ? '\u25B6' : '\u23F8'}
+      </button>
+    </span>
   );
 }
 

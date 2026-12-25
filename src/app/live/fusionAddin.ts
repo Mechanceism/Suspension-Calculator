@@ -25,7 +25,7 @@ export function fusionAddinPy(): string {
 # ${FUSION_ADDIN} folder (unzipped) and Run (tick "Run on Startup" to have it each time). Then the button
 # "Suspension Calculator live" (Utilities > Add-Ins) starts it and shows a code to type in the app
 # (File > Live link...). The parameters and the sketch follow the app; parameters and points changed here change the design.
-import adsk.core, adsk.fusion, traceback, threading, time, json, os, math
+import adsk.core, adsk.fusion, traceback, threading, time, json, os, math, sys
 
 ` + LIVE_SERVER_PY + FUSION_SKETCH_PY + String.raw`
 PORT = ${LIVE_PORT}
@@ -648,6 +648,51 @@ def stop_link(forget=True):
     _st['status'] = 'Stopped'
 
 
+def _copy_text(text):
+    """Round 27, P10: text on the clipboard (Fusion's Python has no clipboard module): Windows through its clipboard
+    API (its own handle on user32 and kernel32, so no other add-in's settings are touched), a Mac through pbcopy."""
+    try:
+        if sys.platform.startswith('win'):
+            import ctypes
+            from ctypes import wintypes
+            u32 = ctypes.WinDLL('user32', use_last_error=True)
+            k32 = ctypes.WinDLL('kernel32', use_last_error=True)
+            u32.OpenClipboard.argtypes, u32.OpenClipboard.restype = [wintypes.HWND], wintypes.BOOL
+            u32.EmptyClipboard.restype = wintypes.BOOL
+            u32.SetClipboardData.argtypes, u32.SetClipboardData.restype = [wintypes.UINT, wintypes.HANDLE], wintypes.HANDLE
+            u32.CloseClipboard.restype = wintypes.BOOL
+            k32.GlobalAlloc.argtypes, k32.GlobalAlloc.restype = [wintypes.UINT, ctypes.c_size_t], wintypes.HGLOBAL
+            k32.GlobalLock.argtypes, k32.GlobalLock.restype = [wintypes.HGLOBAL], wintypes.LPVOID
+            k32.GlobalUnlock.argtypes, k32.GlobalUnlock.restype = [wintypes.HGLOBAL], wintypes.BOOL
+            k32.GlobalFree.argtypes, k32.GlobalFree.restype = [wintypes.HGLOBAL], wintypes.HGLOBAL
+            data = (text + '\0').encode('utf-16-le')
+            if not u32.OpenClipboard(None):
+                return False
+            try:
+                u32.EmptyClipboard()
+                h = k32.GlobalAlloc(0x0002, len(data))  # (GMEM_MOVEABLE)
+                if not h:
+                    return False
+                p = k32.GlobalLock(h)
+                if not p:
+                    k32.GlobalFree(h)
+                    return False
+                ctypes.memmove(p, data, len(data))
+                k32.GlobalUnlock(h)
+                if not u32.SetClipboardData(13, h):  # (CF_UNICODETEXT; the clipboard owns it once set)
+                    k32.GlobalFree(h)
+                    return False
+                return True
+            finally:
+                u32.CloseClipboard()
+        import subprocess
+        subprocess.run(['pbcopy'], input=text.encode('utf-8'), check=True, timeout=5)
+        return True
+    except Exception:
+        print('Suspension Calculator live link: copying the code:', traceback.format_exc())
+        return False
+
+
 def _dialog_html():
     """Round 27, P5: the dialog's text: the code to type in the app, then (once it links) that it's connected."""
     if _server is None:
@@ -655,10 +700,14 @@ def _dialog_html():
     if _st['paired']:
         return ('<b>Connected to Suspension Calculator.</b><br><br>Click OK to carry on. The parameters and the sketch '
                 '"{}" follow the app; changes here go back to it.{}'.format(SKETCH, '<br><br>' + _st['held'] if _st['held'] else ''))
-    return ('In the app: <b>File &gt; Live link...</b>, choose <b>Fusion 360</b>, type this code and <b>Connect</b>:'
-            '<br><br><span style="font-size:20px; letter-spacing:3px"><b>{}</b></span><br><br>'
+    copied = _dlg.get('copied')
+    note = ('<br><b>Copied.</b> In the app: <b>Paste and connect</b>.' if copied == _server.code else
+            '<br>Could not copy it: type it in the app.' if copied == '' else '')
+    return ('In the app: <b>File &gt; Live link...</b>, choose <b>Fusion 360</b>, type this code and <b>Connect</b> '
+            '(or <b>Copy code</b> here, then <b>Paste and connect</b> there):'
+            '<br><br><span style="font-size:20px; letter-spacing:3px"><b>{}</b></span><br>{}<br>'
             'This changes to "Connected" once the app links. You can close it meanwhile: the link keeps waiting. '
-            'Only this computer can connect, and only with the code.'.format(_server.code))
+            'Only this computer can connect, and only with the code.'.format(_server.code, note))
 
 
 def _update_dialog():
@@ -691,8 +740,12 @@ class _ExecuteHandler(adsk.core.CommandEventHandler):
 class _InputChangedHandler(adsk.core.InputChangedEventHandler):
     def notify(self, args):
         try:
-            if args.input.id == 'sc_new_code' and _server is not None:
+            if args.input.id == 'sc_copy' and _server is not None:
+                _dlg['copied'] = _server.code if _copy_text(_server.code) else ''
+                _update_dialog()
+            elif args.input.id == 'sc_new_code' and _server is not None:
                 _save_settings(code=_server.new_code())
+                _dlg['copied'] = None
                 _update_dialog()
             elif args.input.id == 'sc_stop' and _server is not None:
                 stop_link()
@@ -705,6 +758,7 @@ class _DestroyHandler(adsk.core.CommandEventHandler):
     def notify(self, args):
         _dlg['text'] = None
         _dlg['shown'] = None
+        _dlg['copied'] = None
 
 
 class _CreatedHandler(adsk.core.CommandCreatedEventHandler):
@@ -730,6 +784,7 @@ class _CreatedHandler(adsk.core.CommandCreatedEventHandler):
             ins = cmd.commandInputs
             t = ins.addTextBoxCommandInput('sc_text', '', _dialog_html(), 9, True)
             t.isFullWidth = True
+            ins.addBoolValueInput('sc_copy', 'Copy code', False, '', False)
             ins.addBoolValueInput('sc_new_code', 'New code', False, '', False)
             ins.addBoolValueInput('sc_stop', 'Stop the link', False, '', False)
             _dlg['text'], _dlg['shown'] = t, _dialog_html()
@@ -794,6 +849,6 @@ export function fusionAddinZip(): Uint8Array {
   return zipFiles([
     { path: `${FUSION_ADDIN}/${FUSION_ADDIN}.py`, text: fusionAddinPy() },
     { path: `${FUSION_ADDIN}/${FUSION_ADDIN}.manifest`, text: fusionAddinManifest() },
-    { path: `${FUSION_ADDIN}/README.txt`, text: `Suspension Calculator live link for Fusion 360\n\n1. Unzip; keep the ${FUSION_ADDIN} folder.\n2. In Fusion: Utilities > Add-Ins > Scripts and Add-Ins, the Add-Ins tab, + (add from your computer): pick the folder, then Run (tick Run on Startup to keep it).\n3. Open (or create) a parametric design. Utilities > Add-Ins > Suspension Calculator live: it starts and shows a code.\n4. In the app: File > Live link..., choose Fusion, type the code and Connect.\n\nThe user parameters (FL_UCA_Out_X...) and the sketch "Suspension hardpoints", in the component "Suspension Calculator", follow the app. Move, turn or joint that component and the app's Placement in Fusion follows (the points' parameters are in the component's own frame). Change a parameter (a point's, the wheelbase, a track, a size, a spring...) or drag a point in the sketch, and the app's design changes (Undo there).\nThe code is kept (the dialog's New code makes another); with Run on Startup ticked, the link starts with Fusion when it was running, and the app links again by itself. Pressed while linked, the button asks whether to stop. Only this computer can connect, and only with the code.\n` },
+    { path: `${FUSION_ADDIN}/README.txt`, text: `Suspension Calculator live link for Fusion 360\n\n1. Unzip; keep the ${FUSION_ADDIN} folder.\n2. In Fusion: Utilities > Add-Ins > Scripts and Add-Ins, the Add-Ins tab, + (add from your computer): pick the folder, then Run (tick Run on Startup to keep it).\n3. Open (or create) a parametric design. Utilities > Add-Ins > Suspension Calculator live: it starts and shows a code.\n4. In the app: File > Live link..., choose Fusion, type the code and Connect (or press Copy code in the dialog, then Paste and connect in the app).\n\nThe user parameters (FL_UCA_Out_X...) and the sketch "Suspension hardpoints", in the component "Suspension Calculator", follow the app. Move, turn or joint that component and the app's Placement in Fusion follows (the points' parameters are in the component's own frame). Change a parameter (a point's, the wheelbase, a track, a size, a spring...) or drag a point in the sketch, and the app's design changes (Undo there).\nThe code is kept (the dialog's New code makes another); with Run on Startup ticked, the link starts with Fusion when it was running, and the app links again by itself. Pressed while linked, the button asks whether to stop. Only this computer can connect, and only with the code.\n` },
   ]);
 }

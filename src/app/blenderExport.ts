@@ -23,7 +23,8 @@ import { strengthRoot } from '../core/suspension/strength';
 import { cornerRack } from '../core/tests/steer';
 import type { Mat3 } from '../core/math/mat3';
 import { mergedCorners, rootOf, toGeometry, type DesignState, type PointKey } from './store';
-import { cadModel, type CadModel } from './cadExport';
+import { cadModel, refOf, placementOf, type CadModel } from './cadExport';
+import { axesFor, isIdentityPost, type Post } from './placement';
 import { columns, defaultMeasureFrame, type CadFrame, type Column } from './measureFrame';
 import { STATE_KEY } from './anchors';
 import { racksOf } from './steerNodes';
@@ -40,11 +41,13 @@ export interface BlenderOptions {
   sweeps: { bump: boolean; roll: boolean; steer: boolean };
   fps: 24 | 30 | 60;
   /** Which way the car faces: −Y (Blender's front view looks at its front) or +Y. */
-  forward: '-Y' | '+Y';
+  forward: '-Y' | '+Y' | '+X' | '-X';
   /** The motion: the sweeps, or a test run on its course (Z7). */
   motion: 'sweeps' | 'run';
   /** A run: switch between the trackside cameras as the car passes them (timeline markers bound to them). */
   trackside: boolean;
+  /** Round 27, P1: the placement's turn, mirror and move (an empty the collection's objects hang on; absent: none). */
+  post?: Post;
 }
 export const DEFAULT_BLENDER: BlenderOptions = { detail: 'points', sweeps: { bump: true, roll: true, steer: true }, fps: 24, forward: '-Y', motion: 'sweeps', trackside: false };
 
@@ -62,16 +65,8 @@ type ShownState = { pts: Map<string, V3>; bodies: Map<string, { R: number[]; t: 
 
 /** Blender's frame for the car, as a CAD frame: Z up, the car facing −Y or +Y; the origin on the ground mid-car. */
 export function blenderFrame(s: DesignState, forward: BlenderOptions['forward']): CadFrame {
-  const corners = mergedCorners(s);
-  let ground = Infinity;
-  for (const c of CORNER_IDS) {
-    try {
-      const st = new DoubleWishbone(toGeometry(corners[rootOf(c, s.links)].geom)).design();
-      ground = Math.min(ground, st.points.contact.y);
-    } catch { /* (a corner that doesn't solve: its tire left out of the ground) */ }
-  }
-  if (!Number.isFinite(ground)) ground = 0;
-  return { axes: forward === '-Y' ? ['L', 'B', 'U'] : ['R', 'F', 'U'], origin: [0, ground, -s.vehicle.wheelbase.value / 2] };
+  // (Round 27, P6: the origin at the placement's reference.)
+  return { axes: axesFor('Z', forward), origin: refOf(s, placementOf(s, 'blender')) };
 }
 
 const r5 = (v: number) => Math.round(v * 1e5) / 1e5;
@@ -151,6 +146,8 @@ export interface BlenderWheel { corner: CornerId; name: string; hub: string; cen
 export interface BlenderData {
   name: string; source: string; collection: string; fps: number; frameEnd: number; markers: [string, number][];
   detail: BlenderDetail; forward: BlenderOptions['forward'];
+  /** Round 27: the placement empty's matrix (4×4, row-major, metres; null: none). */
+  placement: number[] | null;
   points: { name: string; label: string; corner: CornerId; rest: V3; keys: number[] | null }[];
   bodies: { name: string; keys: number[] }[];
   bones: BlenderBone[];
@@ -388,10 +385,12 @@ export function blenderData(s: DesignState & { droop?: number; bump?: number }, 
     return { name: `${c}_${id}`, keys };
   }) : [];
 
-  const ax = opts.forward === '-Y' ? 'the car facing −Y' : 'the car facing +Y';
+  const ax = `the car facing ${opts.forward.replace('-', '−')}`;
+  const placed = opts.post && !isIdentityPost(opts.post) ? ', then turned, mirrored or moved as the placement says (the empty "Suspension placement")' : '';
   return {
-    name, source: `${name}; metres, Z up, ${ax}, the origin on the ground under the middle of the wheelbase${bake && run ? `; driven in ${run.name}'s world (the course from the origin, heading +X)` : ''}`,
+    name, source: `${name}; metres, Z up, ${ax}, the origin on the ground under the middle of the wheelbase${placed}${bake && run ? `; driven in ${run.name}'s world (the course from the origin, heading +X)` : ''}`,
     collection: BLENDER_COLLECTION, fps: opts.fps, frameEnd: frames.length, markers, detail: opts.detail, forward: opts.forward,
+    placement: opts.post && !isIdentityPost(opts.post) ? [0, 1, 2].flatMap((i) => [opts.post!.m[i * 3]!, opts.post!.m[i * 3 + 1]!, opts.post!.m[i * 3 + 2]!, r6(opts.post!.t[i] / 1000)]).concat([0, 0, 0, 1]) : null,
     points, bodies, bones, wheels, notes,
     run: bake && run ? {
       name: run.name, rig: bake.rig, spin: bake.spin, road: bake.road, ground: bake.ground, trackside: bake.trackside, forward: bake.forward,
@@ -701,6 +700,27 @@ def build_models(rig, models_coll):
         on_bone(o, rig, bone, rx)
 
 
+def place(coll):
+    """Round 27: the placement's turn, mirror and move: an empty the collection's top objects (the rig, a run's road
+    and cameras) hang on. None (DATA's placement null): any such empty kept at no turn."""
+    m = DATA.get('placement')
+    e = next((o for o in coll.objects if o.get('sc_placement')), None)
+    if e is None:
+        if m is None:
+            return None
+        e = bpy.data.objects.new('Suspension placement', None)
+        e['sc_placement'] = True
+        e.empty_display_type = 'ARROWS'
+        e.empty_display_size = 0.25
+        coll.objects.link(e)
+    e.matrix_world = Matrix([m[0:4], m[4:8], m[8:12], m[12:16]]) if m else Matrix.Identity(4)
+    for o in coll.objects:
+        if o is not e and o.parent is None:
+            o.parent = e
+            o.matrix_parent_inverse = Matrix.Identity(4)
+    return e
+
+
 def run(live=False):
     """Build the rig (live: the design pose, no keys, the scene's timeline left alone)."""
     scene = bpy.context.scene
@@ -823,6 +843,7 @@ def run(live=False):
     if DATA['run'] and not live:
         drive(scene, coll, rig, frames, n)
 
+    place(coll)
     if not live:
         scene.frame_set(1)
     msg = 'Suspension Calculator: {} points, {} bones, {} frames.'.format(len(DATA['points']), len(DATA['bones']) + 2 * len(DATA['wheels']), n)

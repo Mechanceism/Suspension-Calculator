@@ -7,7 +7,7 @@
  * what arrives waits in `inbox` until the add-on's main thread takes it with `poll()` (Blender's and Fusion's APIs
  * may only be used from their main thread); `send()` works from any thread.
  */
-export const LIVE_PROTOCOL = 1;
+export const LIVE_PROTOCOL = 3;
 export const LIVE_PORT = 47913;
 
 export const LIVE_SERVER_PY = String.raw`# --- Suspension Calculator live link: a WebSocket server on this computer only (standard library only). ---
@@ -35,11 +35,12 @@ class LiveServer(object):
     """The live link's server. poll() on the main thread gives what arrived: ('paired', hello), ('message', msg),
     ('closed', None) or ('code', new_code)."""
 
-    def __init__(self, port, info, extra_origins=()):
+    def __init__(self, port, info, extra_origins=(), code=None):
         self.port = port
         self.info = dict(info)
         self.extra_origins = tuple(extra_origins)
-        self.code = self._new_code()
+        # (Round 27, P4: the code kept from the last time, so the app can link again by itself.)
+        self.code = code if isinstance(code, str) and re.fullmatch(r'[0-9]{6}', code) else self._new_code()
         self.inbox = queue.Queue()
         self.paired = False
         self.peer = None
@@ -55,6 +56,18 @@ class LiveServer(object):
     @staticmethod
     def _new_code():
         return '{:06d}'.format(secrets.randbelow(1000000))
+
+    def new_code(self):
+        """A new code (the add-on's *New code*): the app linked with the old one is let go."""
+        self.code = self._new_code()
+        self.failures = 0
+        conn = self._conn
+        if conn is not None:
+            try:
+                conn.close()
+            except OSError:
+                pass
+        return self.code
 
     @property
     def running(self):

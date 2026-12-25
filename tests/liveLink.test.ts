@@ -44,7 +44,7 @@ describe('the live link: its server and what Blender is sent', () => {
     expect(LIVE_SERVER_PY).toContain('_LOCAL_ORIGIN');
     expect(LIVE_SERVER_PY).toContain('SO_EXCLUSIVEADDRUSE');
     expect(LIVE_SERVER_PY).toContain("msg.get('type') != 'hello' or str(msg.get('code', '')).strip() != self.code");
-    expect(LIVE_SERVER_PY).toContain('PROTOCOL = 1');
+    expect(LIVE_SERVER_PY).toContain('PROTOCOL = 3');
     expect(LIVE_PORT).toBeGreaterThan(1024);
   });
 
@@ -95,7 +95,8 @@ describe('the live link: the app side', () => {
   const pair = () => {
     connectLive('blender', ' 123456 ');
     sock.open();
-    sock.recv({ type: 'welcome', target: 'blender', protocol: 1, host: 'Blender 4.2.23', file: 'car.blend' });
+    sock.recv({ type: 'welcome', target: 'blender', protocol: 3, host: 'Blender 4.2.23', file: 'car.blend' });
+    sock.recv({ type: 'state', points: {}, params: {}, synced: null });
   };
 
   it('pairs with the code; sends the design and pose, and again as they change', () => {
@@ -103,8 +104,9 @@ describe('the live link: the app side', () => {
     expect(sock.url).toBe(`ws://127.0.0.1:${LIVE_PORT}/`);
     expect(useLive.getState().status).toBe('connecting');
     sock.open();
-    expect(sock.sent[0]).toMatchObject({ type: 'hello', code: '123456', protocol: 1 });
-    sock.recv({ type: 'welcome', target: 'blender', protocol: 1, host: 'Blender 4.2.23' });
+    expect(sock.sent[0]).toMatchObject({ type: 'hello', code: '123456', protocol: 3 });
+    sock.recv({ type: 'welcome', target: 'blender', protocol: 3, host: 'Blender 4.2.23' });
+    sock.recv({ type: 'state', points: {}, params: {}, synced: null });
     expect(useLive.getState()).toMatchObject({ status: 'paired', host: 'Blender 4.2.23' });
     expect(sock.of('design')).toHaveLength(1);
     expect(sock.of('design')[0].rig.points.length).toBeGreaterThan(20);
@@ -128,7 +130,7 @@ describe('the live link: the app side', () => {
   it('refuses the wrong add-on, and says when the add-on refuses the code', () => {
     connectLive('blender', '1');
     sock.open();
-    sock.recv({ type: 'welcome', target: 'fusion', protocol: 1 });
+    sock.recv({ type: 'welcome', target: 'fusion', protocol: 3 });
     expect(useLive.getState().status).toBe('error');
     expect(useLive.getState().error).toContain('Fusion');
     connectLive('blender', '1');
@@ -231,7 +233,8 @@ describe('the live link: Fusion', () => {
   it('sends the parameters and sketch; a point changed in Fusion (mm, the CAD frame) changes the design', () => {
     connectLive('fusion', '42');
     sock.open();
-    sock.recv({ type: 'welcome', target: 'fusion', protocol: 1, host: 'Fusion', file: 'Car v3' });
+    sock.recv({ type: 'welcome', target: 'fusion', protocol: 3, host: 'Fusion', file: 'Car v3' });
+    sock.recv({ type: 'state', points: {}, params: {}, synced: null });
     const d = sock.of('design')[0];
     expect(d.parameters.find((p: any) => p.name === 'FL_LCA_Out_X')).toBeTruthy();
     expect(d.points).toContain('FL_LCA_Out');

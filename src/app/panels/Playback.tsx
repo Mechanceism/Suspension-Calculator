@@ -17,6 +17,7 @@ import { useRun, startTestRun } from './TestsPanels';
 import { useDisplay } from '../units';
 import { fmt } from './FieldRows';
 import { Local, Val } from './UnitText';
+import { setRunShowing } from '../live/liveLink';
 
 export interface PlaybackState {
   testId: string | null;
@@ -55,6 +56,11 @@ export const usePlayback = create<PlaybackState>(() => ({
   testId: null, frames: [], computing: false, error: null, playing: false, t: 0, rate: 1, from: null, motion: 1, live: false, follow: false, liveTried: false,
   liveOnRun: loadLive('run'), liveOnOptimize: loadLive('optimize'), alongside: null,
 }));
+// Round 27, P10 (the user: "if a test is run, don't try to send all the updated poses to fusion ... If the run is
+// paused then update fusion in the pose it is in"): playing, or following a run as it computes, holds Fusion's poses.
+const showingRun = (p: PlaybackState) => p.playing || (p.live && p.follow);
+usePlayback.subscribe((p, q) => { if (showingRun(p) !== showingRun(q)) setRunShowing(showingRun(p)); });
+
 /** Round 10, L4e: turn the live view on / off for Run or for Optimize (remembered). */
 export function setLiveOn(which: 'run' | 'optimize', on: boolean) {
   usePlayback.setState(which === 'run' ? { liveOnRun: on } : { liveOnOptimize: on });

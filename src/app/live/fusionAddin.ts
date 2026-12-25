@@ -56,7 +56,8 @@ def _reset():
     _st.clear()
     _st.update({'design': None, 'data': None, 'params': {}, 'sketch': {}, 'others': {}, 'quiet_until': 0.0,
                 'status': 'Stopped', 'held': '', 'noted': set(), 'paired': False, 'doc': None, 'place': None,
-                'part_docs': set(), 'root_place': None, 'refs': None, 'occ': None, 'tick_s': 0.0})
+                'part_docs': set(), 'root_place': None, 'refs': None, 'occ': None, 'tick_s': 0.0,
+                'pose': None, 'posed': False, 'slack': False})
 
 
 # Round 27, P4: the code, and whether the link was running, kept for next time (beside this file).
@@ -409,7 +410,7 @@ def _state_msg():
 def _changes(d, data):
     """Points changed here since the add-in last set or sent them: by a parameter (typed) or by the sketch (dragged).
     (Fusion doesn't tie a sketch point to the parameters: each is watched against its own; the app's reply sets both.)"""
-    out = {}
+    by_params, by_sketch = {}, {}
     r = _refs(d, data, time.time())
     sk = r['sk']
     try:
@@ -417,17 +418,17 @@ def _changes(d, data):
             if ps is not None and name in _st['params']:
                 pv = [_mm(q) for q in ps]
                 if max(abs(a - b) for a, b in zip(pv, _st['params'][name])) > TOL:
-                    out[name] = pv
+                    by_params[name] = pv
                     _st['params'][name] = pv
             if sp is not None and name in _st['sketch']:
                 sv = _sketch_xyz(sk, sp)
                 if max(abs(a - b) for a, b in zip(sv, _st['sketch'][name])) > TOL:
-                    out[name] = sv
+                    by_sketch[name] = sv
                     _st['sketch'][name] = sv
     except RuntimeError:
         # (One of them deleted in Fusion since it was looked up: looked up again next time.)
         _st['refs'] = None
-    return out
+    return by_params, by_sketch
 
 
 def tick():
@@ -439,15 +440,21 @@ def tick():
         if kind == 'paired':
             _st['status'] = 'Linked to {}'.format(msg.get('app') or 'the app')
             _st['paired'] = True
+            _st['slack'] = False
             _st['doc'] = _doc_name()
             _server.send(_state_msg())
         elif kind == 'closed':
             _st['status'] = 'Waiting for the app'
             _st['paired'] = False
+            # (Round 27, P9: the app gone, a posed sketch goes back to the design: the file isn't left posed.)
+            _st['slack'] = True
+            _st['pose'] = None
         elif kind == 'code':
             _save_settings(code=msg)
         elif kind == 'message' and msg.get('type') == 'design':
             _st['design'] = msg
+        elif kind == 'message' and msg.get('type') == 'pose':
+            _st['pose'] = msg  # (only the latest: one sent while Fusion was busy is passed over)
         elif kind == 'message' and msg.get('type') == 'rejected':
             _st['held'] = 'Locked in the app (put back): ' + ', '.join(msg.get('names') or [])
     _update_dialog()
@@ -465,10 +472,11 @@ def tick():
         return
     data = _st['data']
     if data is not None:
-        moved = _changes(d, data)
-        if moved:
-            _st['quiet_until'] = now + QUIET
-            _server.send({'type': 'points', 'units': 'mm', 'points': [[n] + [round(x, 4) for x in v] for n, v in moved.items()]})
+        # (Round 27, P9: said how, a parameter typed or a sketch point dragged; only the app knows whether it's posed.)
+        for via, moved in zip(('params', 'sketch'), _changes(d, data)):
+            if moved:
+                _st['quiet_until'] = now + QUIET
+                _server.send({'type': 'points', 'units': 'mm', 'via': via, 'points': [[n] + [round(x, 4) for x in v] for n, v in moved.items()]})
         changed = []
         others = (_st.get('refs') or {}).get('others') or {}
         for name, (was, unit) in list(_st['others'].items()):
@@ -507,6 +515,38 @@ def tick():
         _apply_design(d, msg)
         _record_synced(d, msg)
         _st['data'] = msg
+        _st['posed'] = False
+    # Round 27, P9: the pose the app sent (the app keeps it; this only shows it), after any design; or, the app gone,
+    # back to the design.
+    if _st['data'] is not None and _st['design'] is None and now >= _st['quiet_until'] and not busy:
+        if _st['pose'] is not None:
+            p = _st['pose']
+            _st['pose'] = None
+            if (p.get('rev') or 0) >= (_st['data'].get('rev') or 0):
+                _pose_sketch(d, _st['data'], p.get('points') or {})
+                _st['posed'] = not p.get('design')
+        elif _st['slack'] and _st['posed']:
+            _pose_sketch(d, _st['data'], {})
+            _st['posed'] = False
+        _st['slack'] = False
+
+
+def _pose_sketch(d, data, given):
+    """Round 27, P9: the sketch's points where the app's pose puts them (mm, in the component), the rest at the design
+    (their parameters), which stay the design's values; what is attached to the points follows them."""
+    sk = _sketch(d, data)
+    if sk is None:
+        return
+    pos = {n: list(given.get(n) or v) for n, v in _st['params'].items()}
+    if _st.get('root_place'):
+        pos = {n: _apply_place(_st['root_place'], v) for n, v in pos.items()}
+    sc_sync_sketch(sk, data['points'], data['lines'], {n: [c / 10.0 for c in v] for n, v in pos.items()})
+    # (Where Fusion put them, as after a design: the pose isn't taken for the user's moves.)
+    _st['refs'] = None
+    pts = _sketch_points(sk)
+    for n in list(_st['sketch']):
+        if n in pts:
+            _st['sketch'][n] = _sketch_xyz(sk, pts[n])
 
 
 def _report(tb):

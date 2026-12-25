@@ -16,13 +16,13 @@
 import { create } from 'zustand';
 import { useApp, pickDesign, mergedCorners, POINT_KEYS, type AppState, type DesignState, type EditableGeometry } from '../store';
 import { LIVE_PORT, LIVE_PROTOCOL } from './liveServerPy';
-import { liveBlender, type LiveBlender } from './liveBlender';
+import { liveBlender, poserOf, isDesignPose, type LiveBlender, type Poser } from './liveBlender';
 import type { BlenderDetail } from '../blenderExport';
 import { fusionData, DEFAULT_FUSION } from '../fusionExport';
 import { applyHardpointCsv, writeHardpoints, pointOfName, type CsvRow } from '../hardpointCsv';
 import { cadFrameOf, fusionModel, placementOf } from '../cadExport';
-import { postOf, unapplyPost, blenderForward, splitPost, samePlace, placementFromPlace, IDENTITY_POST, type Post } from '../placement';
-import { blenderFrame, type FrameInput } from '../blenderExport';
+import { postOf, applyPost, unapplyPost, blenderForward, splitPost, samePlace, placementFromPlace, IDENTITY_POST, type Post } from '../placement';
+import { blenderFrame, rigSolver, type FrameInput } from '../blenderExport';
 import { defaultMeasureFrame, type CadFrame, type MeasureFrame } from '../measureFrame';
 import { undo } from '../history';
 import { applyFusionParams, type ParamsMessage } from './liveParams';
@@ -97,6 +97,10 @@ let rev = 0;
 let designTimer: ReturnType<typeof setTimeout> | null = null;
 let poseTimer: ReturnType<typeof setTimeout> | null = null;
 let rig: LiveBlender | null = null;
+/** Round 27, P9: Fusion's pose, kept here (the app is the controller; the add-in only shows it): the solver, and
+ * whether the last pose sent was off the design position (a sketch point dragged then is taken back to the design). */
+let fusionPoser: Poser | null = null;
+let fusionPosed = false;
 /** The frame the last design was sent in (incoming points are in it). */
 let sentFrame: CadFrame | null = null;
 /** And the placement's turn, mirror and move on top of it (Fusion's points; Blender's rig hangs on an empty). */
@@ -194,6 +198,8 @@ function closeLink(): void {
   const sock = ws;
   ws = null;
   stopWatching();
+  fusionPoser = null;
+  fusionPosed = false;
   useLive.setState({ sync: null });
   if (sock) { try { sock.close(); } catch { /* */ } }
 }
@@ -271,6 +277,10 @@ export function sendDesign(): void {
       sentPost = model.post;
       sentPts = new Map(model.points.map((p) => [p.name, p.p.map((v) => Number(v.toFixed(3))) as [number, number, number]]));
       send({ type: 'design', rev, ...fusionData(s, DEFAULT_FUSION, name, model, st.seenUp) });
+      // (Round 27, P9: the design puts the sketch at the design position; a pose shown in the app follows it.)
+      fusionPoser = poserOf(rigSolver(s, model.frame));
+      fusionPosed = false;
+      if (!isDesignPose(poseInput(s))) sendPose();
     }
   } catch (e) {
     useApp.getState().notify(`Live link: the design couldn't be sent (${(e as Error).message}).`, 'warn');
@@ -285,8 +295,27 @@ export function poseInput(s: AppState): FrameInput {
 
 export function sendPose(): void {
   if (poseTimer) { clearTimeout(poseTimer); poseTimer = null; }
-  if (!rig || useLive.getState().target !== 'blender') return;
+  const target = useLive.getState().target;
+  if (target === 'fusion') { sendFusionPose(); return; }
+  if (!rig || target !== 'blender') return;
   try { send({ type: 'pose', rev, ...rig.pose(poseInput(useApp.getState())) }); } catch { /* (a pose that doesn't solve: not sent) */ }
+}
+
+/** Round 27, P9: the pose to Fusion: every point where the pose puts it (mm, in the component, as the design's points
+ * are), for the add-in to move its sketch's points there; `design` back at the design position. */
+function sendFusionPose(): void {
+  if (!fusionPoser) return;
+  const f = poseInput(useApp.getState());
+  try {
+    const shown = fusionPoser.solve(f);
+    const points: Record<string, [number, number, number]> = {};
+    for (const c of CORNER_IDS) {
+      for (const [n, v] of shown[c]?.pts ?? []) points[n] = applyPost(sentPost, [v[0] * 1000, v[1] * 1000, v[2] * 1000]).map((x) => Number(x.toFixed(4))) as [number, number, number];
+    }
+    const design = isDesignPose(f);
+    send({ type: 'pose', rev, units: 'mm', points, design });
+    fusionPosed = !design;
+  } catch { /* (a pose that doesn't solve: not sent) */ }
 }
 
 function startWatching(): void {
@@ -396,8 +425,10 @@ export function applyPlaced(msg: PlacedMessage, say = true): boolean {
   return true;
 }
 
-/** Points moved in Blender (metres, its frame) or Fusion (mm, the CAD frame); `posed`: moved while posed, to take back. */
-export interface PointsMessage { type: 'points'; units: 'm' | 'mm'; points: [string, number, number, number][]; posed?: boolean }
+/** Points moved in Blender (metres, its frame) or Fusion (mm, the CAD frame); `posed`: moved while posed, to take back
+ * (Blender says so). Fusion says only how (round 27, P9): `via` 'sketch' (a point dragged: taken back if the app has
+ * it posed) or 'params' (a parameter typed: a design value, posed or not). */
+export interface PointsMessage { type: 'points'; units: 'm' | 'mm'; points: [string, number, number, number][]; posed?: boolean; via?: 'sketch' | 'params' }
 
 export interface IncomingResult { set: number; locked: string[]; takenBack: string[]; lost: string[]; unknown: string[] }
 
@@ -415,8 +446,20 @@ export function applyIncoming(msg: PointsMessage): IncomingResult {
     if (!pk || xyz.length !== 3 || !xyz.every((v) => Number.isFinite(v))) { unknown.push(String(name)); continue; }
     let v = xyz as [number, number, number];
     const was = sentPts.get(name as string);
+    // (Round 27, P9: a sketch point dragged in Fusion while the app has the car posed: taken back to the design here.)
+    const fusionPosedMove = st.target === 'fusion' && msg.via === 'sketch' && fusionPosed && !!fusionPoser;
     // (Sent back as it was, to its rounding: no change. A turned placement's rounding would otherwise creep in.)
-    if (!msg.posed && was && Math.max(...v.map((x, i) => Math.abs(x - was[i]!))) < (msg.units === 'm' ? 2e-6 : 2e-3)) continue;
+    if (!msg.posed && !fusionPosedMove && was && Math.max(...v.map((x, i) => Math.abs(x - was[i]!))) < (msg.units === 'm' ? 2e-6 : 2e-3)) continue;
+    if (fusionPosedMove) {
+      const inBase = unapplyPost(sentPost, v);
+      const back = fusionPoser!.takeBack(name as string, [inBase[0] / 1000, inBase[1] / 1000, inBase[2] / 1000]);
+      if (!back) { lost.push(name as string); continue; }
+      const b: [number, number, number] = [back[0] * 1000, back[1] * 1000, back[2] * 1000];
+      if (was && Math.max(...unapplyPost(sentPost, was).map((x, i) => Math.abs(x - b[i]!))) < 2e-3) continue;
+      takenBack.push(name as string);
+      rows.push({ corner: pk.corner, key: pk.key, v: b });
+      continue;
+    }
     if (msg.posed && st.target === 'blender') {
       const back = rig?.takeBack(name as string, v) ?? null;
       if (!back) { lost.push(name as string); continue; }

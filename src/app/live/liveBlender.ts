@@ -39,57 +39,34 @@ export function liveFrames(range: { bump: number; droop: number; rack: number })
   return out;
 }
 
-export interface LiveBlender {
-  rig: LiveRigData;
-  /** Solve one pose (warm-started from the last). */
-  pose(f: FrameInput): LivePose;
-  /** Where a point moved to `x` while posed would be on the design (null: no part carries it in that pose). */
+/**
+ * Round 27, P9: a pose of the design, solved (warm-started from the last) in a CAD frame (metres), and a point moved
+ * while posed taken back to where it would be on the design. Blender's rig and Fusion's sketch both use it: the app
+ * keeps the pose, the add-ons only show it.
+ */
+export interface Poser {
+  /** Solve one pose: every corner's points and parts' motions from the design, in the solver's frame. */
+  solve(f: FrameInput): ReturnType<ReturnType<typeof rigSolver>['showState']>;
+  /** Where a point moved to `x` (metres, the solver's frame) while posed would be on the design (null: no part carries it). */
   takeBack(name: string, x: V3): V3 | null;
 }
 
-export function liveBlender(s: DesignState & { droop?: number; bump?: number }, opts: LiveBlenderOptions = DEFAULT_LIVE_BLENDER, name = 'Untitled'): LiveBlender {
-  const range = { bump: Math.abs(s.bump ?? 50), droop: Math.abs(s.droop ?? 50), rack: Math.abs(s.steer.rackLimit.value) };
-  const steeredAny = CORNER_IDS.some((c) => s.settings[c]?.steered);
-  const full = blenderData(s, { ...DEFAULT_BLENDER, ...opts, motion: 'sweeps' }, name, null, liveFrames({ ...range, rack: steeredAny ? range.rack : 0 }));
-  const rig: LiveRigData = {
-    ...full, frameEnd: 1, markers: [], run: null,
-    points: full.points.map((p) => ({ ...p, keys: null })),
-    bodies: [], liveBodies: full.bodies.map((b) => b.name),
-  };
-  const solver = rigSolver(s, blenderFrame(s, opts.forward));
+/** Whether a pose is the design position (no travel, no steering). */
+export const isDesignPose = (f: FrameInput) => CORNER_IDS.every((c) => Math.abs(f.travel[c]) < 1e-9) && Math.abs(f.rack) < 1e-9;
+
+export function poserOf(solver: ReturnType<typeof rigSolver>, rests?: Map<string, V3>): Poser {
   const partsOf = new Map(solver.model.points.map((p) => [p.name, p.parts.map((x) => x.replace(/^(FL|FR|RL|RR)_/, ''))]));
-  const cornerOf = new Map(rig.points.map((p) => [p.name, p.corner]));
-  const restOf = new Map(rig.points.map((p) => [p.name, p.rest]));
+  const cornerOf = new Map(solver.model.points.map((p) => [p.name, p.corner]));
+  const restOf = rests ?? new Map(solver.model.points.map((p) => [p.name, p.p.map((v) => v / 1000) as V3]));
   let prev: Partial<Record<CornerId, CornerState>> = {};
   let last: ReturnType<typeof solver.showState> | null = null;
-  const lastQ = new Map<string, number[]>();
-
-  const pose = (f: FrameInput): LivePose => {
+  const solve = (f: FrameInput) => {
     const st = solver.solveFrame(f, prev);
     for (const c of CORNER_IDS) if (st[c] && st[c]!.solve.status !== 'converged') st[c] = prev[c] ?? st[c];
     prev = st;
-    const shown = solver.showState(st);
-    last = shown;
-    const bodies: Record<string, number[]> = {};
-    for (const key of rig.liveBodies) {
-      const i = key.indexOf('_');
-      const d = shown[key.slice(0, i) as CornerId]?.bodies.get(key.slice(i + 1));
-      if (!d) continue;
-      let q = quatOf(d.R);
-      const lq = lastQ.get(key);
-      if (lq && q[0] * lq[0]! + q[1] * lq[1]! + q[2] * lq[2]! + q[3] * lq[3]! < 0) q = q.map((v) => -v) as typeof q;
-      lastQ.set(key, q);
-      bodies[key] = [...d.t.map(r5), ...q.map(r6)];
-    }
-    const points: Record<string, V3> = {};
-    for (const p of rig.points) {
-      const v = shown[p.corner]?.pts.get(p.name);
-      if (v) points[p.name] = v.map(r5) as V3;
-    }
-    const design = CORNER_IDS.every((c) => Math.abs(f.travel[c]) < 1e-9) && Math.abs(f.rack) < 1e-9;
-    return { bodies, points, design };
+    last = solver.showState(st);
+    return last;
   };
-
   const takeBack = (name: string, x: V3): V3 | null => {
     const c = cornerOf.get(name), rest = restOf.get(name);
     if (!c || !rest) return null;
@@ -110,6 +87,50 @@ export function liveBlender(s: DesignState & { droop?: number; bump?: number }, 
     }
     return null;
   };
+  return { solve, takeBack };
+}
 
-  return { rig, pose, takeBack };
+export interface LiveBlender {
+  rig: LiveRigData;
+  /** Solve one pose (warm-started from the last). */
+  pose(f: FrameInput): LivePose;
+  /** Where a point moved to `x` while posed would be on the design (null: no part carries it in that pose). */
+  takeBack(name: string, x: V3): V3 | null;
+}
+
+export function liveBlender(s: DesignState & { droop?: number; bump?: number }, opts: LiveBlenderOptions = DEFAULT_LIVE_BLENDER, name = 'Untitled'): LiveBlender {
+  const range = { bump: Math.abs(s.bump ?? 50), droop: Math.abs(s.droop ?? 50), rack: Math.abs(s.steer.rackLimit.value) };
+  const steeredAny = CORNER_IDS.some((c) => s.settings[c]?.steered);
+  const full = blenderData(s, { ...DEFAULT_BLENDER, ...opts, motion: 'sweeps' }, name, null, liveFrames({ ...range, rack: steeredAny ? range.rack : 0 }));
+  const rig: LiveRigData = {
+    ...full, frameEnd: 1, markers: [], run: null,
+    points: full.points.map((p) => ({ ...p, keys: null })),
+    bodies: [], liveBodies: full.bodies.map((b) => b.name),
+  };
+  const solver = rigSolver(s, blenderFrame(s, opts.forward));
+  const poser = poserOf(solver, new Map(rig.points.map((p) => [p.name, p.rest])));
+  const lastQ = new Map<string, number[]>();
+
+  const pose = (f: FrameInput): LivePose => {
+    const shown = poser.solve(f);
+    const bodies: Record<string, number[]> = {};
+    for (const key of rig.liveBodies) {
+      const i = key.indexOf('_');
+      const d = shown[key.slice(0, i) as CornerId]?.bodies.get(key.slice(i + 1));
+      if (!d) continue;
+      let q = quatOf(d.R);
+      const lq = lastQ.get(key);
+      if (lq && q[0] * lq[0]! + q[1] * lq[1]! + q[2] * lq[2]! + q[3] * lq[3]! < 0) q = q.map((v) => -v) as typeof q;
+      lastQ.set(key, q);
+      bodies[key] = [...d.t.map(r5), ...q.map(r6)];
+    }
+    const points: Record<string, V3> = {};
+    for (const p of rig.points) {
+      const v = shown[p.corner]?.pts.get(p.name);
+      if (v) points[p.name] = v.map(r5) as V3;
+    }
+    return { bodies, points, design: isDesignPose(f) };
+  };
+
+  return { rig, pose, takeBack: poser.takeBack };
 }

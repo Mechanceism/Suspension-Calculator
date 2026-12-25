@@ -37,7 +37,7 @@ describe('Fusion\'s parameters, both ways', () => {
     setSocketMaker((url) => (sock = new FakeSock(url)) as any);
     connectLive('fusion', '42');
     sock.open();
-    sock.recv({ type: 'welcome', target: 'fusion', protocol: 2, host: 'Fusion', up: 'Z' });
+    sock.recv({ type: 'welcome', target: 'fusion', protocol: 3, host: 'Fusion', up: 'Z' });
     sock.recv({ type: 'state', points: {}, params: {}, synced: null });
   });
   afterEach(() => { disconnectLive(); useLive.setState({ status: 'off', error: null }); vi.useRealTimers(); });

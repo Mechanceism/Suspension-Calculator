@@ -13,14 +13,20 @@ import {
 import { componentDefs, pointLabel } from './components';
 import { columns, defaultMeasureFrame, toShown, DIR_LABELS, type CadFrame, type MeasureFrame } from './measureFrame';
 import {
-  defaultPlacementFor, baseFrame, postOf, applyPost, cadAxisDirs, upOf, refOrigin, IDENTITY_POST,
+  defaultPlacementFor, baseFrame, postOf, applyPost, cadAxisDirs, upOf, refOrigin, splitPost, IDENTITY_POST,
   type Placement, type PlaceTarget, type Post, type PlaceRef, type RefInputs, type V3,
 } from './placement';
 
 export interface CadPoint { name: string; corner: CornerId; key: PointKey; label: string; p: [number, number, number]; parts: string[] }
 export interface CadLine { a: string; b: string; part: string }
 export interface CadPart { name: string; corner: CornerId | null; label: string; points: string[] }
-export interface CadModel { points: CadPoint[]; lines: CadLine[]; parts: CadPart[]; frame: CadFrame; /** Round 27: the placement's rotation, mirror and move, applied to the points (absent: none). */ post?: Post }
+export interface CadModel {
+  points: CadPoint[]; lines: CadLine[]; parts: CadPart[]; frame: CadFrame;
+  /** Round 27: the placement's rotation, mirror and move, applied to the points (absent: none). */
+  post?: Post;
+  /** Round 27, P7: Fusion's component's position (its rotation and the move, mm), the points being inside it. */
+  place?: Post;
+}
 
 /** The CAD frame the exports use (Measured from's *My CAD*, whatever the points page shows). */
 export const cadFrameOf = (s: DesignState): CadFrame => (s.measureFrame ?? defaultMeasureFrame()).cad;
@@ -81,6 +87,19 @@ export function placedModel(s: DesignState, target: PlaceTarget, seenUp: 'Z' | '
   const post = postOf(p);
   const m = cadModel(s, base);
   return { ...m, points: m.points.map((q) => ({ ...q, p: applyPost(post, q.p) })), post };
+}
+
+/**
+ * Round 27, P7: the car for Fusion's component *Suspension Calculator*: the points inside it (the base frame,
+ * mirrored as the placement says), and the component's position (the turn and move). In Fusion the two together are
+ * placedModel's points.
+ */
+export function fusionModel(s: DesignState, seenUp: 'Z' | 'Y' | null = null): CadModel & { post: Post; place: Post } {
+  const p = placementOf(s, 'fusion');
+  const base = baseFrame(p, refOf(s, p), cadFrameOf(s), seenUp);
+  const { inner, place } = splitPost(postOf(p), p.mirror);
+  const m = cadModel(s, base);
+  return { ...m, points: m.points.map((q) => ({ ...q, p: applyPost(inner, q.p) })), post: inner, place };
 }
 
 /** The placement in words (for the scripts' notes). */

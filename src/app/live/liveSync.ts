@@ -9,7 +9,7 @@
  */
 import type { V3 } from '../placement';
 
-export interface SyncDiff { name: string; kind: 'point' | 'param'; app: number[]; cad: number[]; synced: number[] | null }
+export interface SyncDiff { name: string; kind: 'point' | 'param' | 'place'; app: number[]; cad: number[]; synced: number[] | null }
 export interface SyncState {
   diffs: SyncDiff[];
   /** Since the record: the add-on's side changed, the app's, or both; null when there's no record (can't tell). */
@@ -25,11 +25,19 @@ export interface SyncState {
 export interface StateMessage {
   type: 'state'; units?: 'm' | 'mm'; file?: string | null; note?: string;
   params?: Record<string, number>; points?: Record<string, number[]>;
-  synced?: { time?: string; project?: string; params?: Record<string, number>; points?: Record<string, number[]> } | null;
+  synced?: { time?: string; project?: string; params?: Record<string, number>; points?: Record<string, number[]>; place?: Place } | null;
+  /** Round 27, P7: Fusion's component's position. */
+  place?: Place;
 }
+/** A component's position: rotation row-major, the move in mm. */
+export interface Place { m: number[]; t: number[] }
+const flat = (p: Place | undefined | null): number[] | null =>
+  p && Array.isArray(p.m) && Array.isArray(p.t) && p.m.length === 9 && p.t.length === 3 ? [...p.m, ...p.t].map(Number) : null;
+/** (The rotation to 1e-5, the move to 2e-3 mm.) */
+const samePlaceFlat = (a: number[], b: number[]) => a.every((v, i) => Math.abs(v - b[i]!) <= (i < 9 ? 1e-5 : 2e-3));
 
 /** What the app would send now: its points (in the add-on's frame and units) and, for Fusion, its other parameters. */
-export interface AppSide { points: Map<string, V3>; params: Map<string, number> }
+export interface AppSide { points: Map<string, V3>; params: Map<string, number>; place?: Place }
 
 const close = (a: number[], b: number[], tol: number) => a.length === b.length && a.every((v, i) => Math.abs(v - b[i]!) <= tol);
 
@@ -61,9 +69,12 @@ export function compareSides(app: AppSide, msg: StateMessage, pointTol: number):
     const y = typeof recParams[name] === 'number' ? [recParams[name]!] : null;
     diffs.push({ name, kind: 'param', app: [a], cad: [c], synced: y });
   }
-  const tolOf = (d: SyncDiff) => (d.kind === 'point' ? pointTol : 2e-3);
-  const cadChanged = rec ? diffs.some((d) => !d.synced || !close(d.cad, d.synced, tolOf(d))) : null;
-  const appChanged = rec ? diffs.some((d) => !d.synced || !close(d.app, d.synced, tolOf(d))) : null;
+  // Round 27, P7: Fusion's component moved while apart (or the app's turn and move changed).
+  const ap = flat(app.place), cp = flat(msg.place);
+  if (ap && cp && !samePlaceFlat(ap, cp)) diffs.push({ name: 'Component position', kind: 'place', app: ap, cad: cp, synced: flat(rec?.place) });
+  const same = (d: SyncDiff, a: number[], b: number[]) => (d.kind === 'place' ? samePlaceFlat(a, b) : close(a, b, d.kind === 'point' ? pointTol : 2e-3));
+  const cadChanged = rec ? diffs.some((d) => !d.synced || !same(d, d.cad, d.synced)) : null;
+  const appChanged = rec ? diffs.some((d) => !d.synced || !same(d, d.app, d.synced)) : null;
   const recommend = cadChanged === null || appChanged === null ? null : cadChanged && !appChanged ? 'cad' : appChanged && !cadChanged ? 'app' : null;
   return {
     diffs, cadChanged, appChanged, recommend,

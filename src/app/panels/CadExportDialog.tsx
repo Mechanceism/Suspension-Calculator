@@ -8,7 +8,7 @@ import { create } from 'zustand';
 import { useApp } from '../store';
 import { fusionZip, fusionData, DEFAULT_FUSION, FUSION_SCRIPT, type FusionOptions } from '../fusionExport';
 import { blenderZip, sweepFrames, DEFAULT_BLENDER, BLENDER_SCRIPT, BLENDER_COLLECTION, type BlenderOptions, type BlenderDetail } from '../blenderExport';
-import { cadModel, placedModel, placementOf } from '../cadExport';
+import { cadModel, fusionModel, placementOf } from '../cadExport';
 import { blenderForward, postOf } from '../placement';
 import { useLive } from '../live/liveLink';
 import { PlacementPanel } from './PlacementPanel';
@@ -45,7 +45,7 @@ function FusionPage() {
   const seenUp = useLive((x) => x.seenUp);
   const name = fileBase(fileName);
   const s = useApp.getState();
-  const model = placedModel(s, 'fusion', seenUp);
+  const model = fusionModel(s, seenUp);
   const data = fusionData(s, fusion, name, model, seenUp);
   const tick = (k: keyof FusionOptions, label: string, hint: string) => (
     <label className="check-row" title={hint}><input type="checkbox" checked={fusion[k]} onChange={(e) => setFusion({ ...fusion, [k]: e.target.checked })} /> {label}</label>
@@ -57,7 +57,7 @@ function FusionPage() {
       <h4>Placement in Fusion</h4>
       <PlacementPanel target="fusion" />
       <h4>Include</h4>
-      {tick('sketch', 'The hardpoint sketch (points and links)', 'Rebuilt from the parameters each run: "Suspension hardpoints" in the root component')}
+      {tick('sketch', 'The hardpoint sketch (points and links)', 'Rebuilt from the parameters each run: "Suspension hardpoints" in the component "Suspension Calculator", which the script places as Placement in Fusion says')}
       {tick('sizes', 'Wheel and tire sizes, static camber and toe (per corner)', 'FL_Tire_Dia, FL_Rim_Wid, FL_Whl_Offset, FL_Whl_Camber…')}
       {tick('car', 'Wheelbase, tracks and ride heights', 'Wheelbase, Front_Track, Rear_Track, Ride_Height_Front / Rear (when set)')}
       {tick('springs', 'Spring rates and free lengths', 'FL_Sprg_Rate (N/mm, unitless in Fusion), FL_Sprg_FreeLen')}

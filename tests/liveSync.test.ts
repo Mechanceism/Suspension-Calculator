@@ -46,7 +46,7 @@ describe('picking up: Fusion', () => {
     // The design as it was last sent (a first link).
     connectLive('fusion', '42');
     sock.open();
-    sock.recv({ type: 'welcome', target: 'fusion', protocol: 2, host: 'Fusion', up: 'Z' });
+    sock.recv({ type: 'welcome', target: 'fusion', protocol: 3, host: 'Fusion', up: 'Z' });
     sock.recv({ type: 'state', params: {}, points: {}, synced: null });
     first = sock.of('design')[0];
     disconnectLive();
@@ -56,7 +56,7 @@ describe('picking up: Fusion', () => {
   const link = (state: object) => {
     connectLive('fusion', '42');
     sock.open();
-    sock.recv({ type: 'welcome', target: 'fusion', protocol: 2, host: 'Fusion', up: 'Z' });
+    sock.recv({ type: 'welcome', target: 'fusion', protocol: 3, host: 'Fusion', up: 'Z' });
     expect(sock.of('design')).toHaveLength(0); // (the state first)
     sock.recv({ type: 'state', file: 'Car v3', ...state });
   };
@@ -72,7 +72,7 @@ describe('picking up: Fusion', () => {
   it('an add-on that says nothing: the design after a while', () => {
     connectLive('fusion', '42');
     sock.open();
-    sock.recv({ type: 'welcome', target: 'fusion', protocol: 2, host: 'Fusion' });
+    sock.recv({ type: 'welcome', target: 'fusion', protocol: 3, host: 'Fusion' });
     vi.advanceTimersByTime(STATE_MS - 10);
     expect(sock.of('design')).toHaveLength(0);
     vi.advanceTimersByTime(20);
@@ -168,7 +168,7 @@ describe('picking up: Blender', () => {
     setSocketMaker((url) => (sock = new FakeSock(url)) as any);
     connectLive('blender', '42');
     sock.open();
-    sock.recv({ type: 'welcome', target: 'blender', protocol: 2, host: 'Blender 5.3.1' });
+    sock.recv({ type: 'welcome', target: 'blender', protocol: 3, host: 'Blender 5.3.1' });
     sock.recv({ type: 'state', units: 'm', points: {}, synced: null });
     first = sock.of('design')[0].rig;
     disconnectLive();
@@ -182,7 +182,7 @@ describe('picking up: Blender', () => {
     const before = st().geom.points.lcaOut.map((f) => f.value);
     connectLive('blender', '42');
     sock.open();
-    sock.recv({ type: 'welcome', target: 'blender', protocol: 2, host: 'Blender 5.3.1' });
+    sock.recv({ type: 'welcome', target: 'blender', protocol: 3, host: 'Blender 5.3.1' });
     sock.recv({ type: 'state', units: 'm', points, synced });
     expect(useLive.getState().sync).toMatchObject({ recommend: 'cad', diffs: [{ name: 'FL_LCA_Out' }] });
     resolveSync('cad');

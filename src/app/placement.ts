@@ -147,6 +147,52 @@ export function unapplyPost(q: Post, v: V3): V3 {
   ];
 }
 
+/**
+ * Round 27, P7: the post split for Fusion's component (the user: move it "using the move tool in fusion"; "Both
+ * ways"). A component's position can turn and move it but not mirror it, so: inside the component, the mirror alone;
+ * the component's position, a rotation and the move. post.m = Mi·R = (Mi·R·Mi)·Mi, and Mi·R·Mi is a rotation.
+ */
+export function splitPost(q: Post, mirror: [boolean, boolean, boolean]): { inner: Post; place: Post } {
+  const mi = mirror.map((b) => (b ? -1 : 1));
+  const inner: Post = { m: [mi[0]!, 0, 0, 0, mi[1]!, 0, 0, 0, mi[2]!], t: [0, 0, 0] };
+  // (M·Mi: each column j of M times mi[j].)
+  return { inner, place: { m: q.m.map((v, k) => v * mi[k % 3]!), t: [...q.t] as V3 } };
+}
+
+/** The turn (degrees about X, then Y, then Z: R = Rz·Ry·Rx) of a rotation. */
+export function eulerOf(m: number[]): V3 {
+  const r = (i: number, j: number) => m[i * 3 + j]!;
+  const b = Math.asin(Math.max(-1, Math.min(1, -r(2, 0))));
+  let a: number, c: number;
+  if (Math.abs(Math.cos(b)) > 1e-9) { a = Math.atan2(r(2, 1), r(2, 2)); c = Math.atan2(r(1, 0), r(0, 0)); }
+  else { c = 0; a = Math.atan2(-r(1, 2), r(1, 1)); }
+  return [a, b, c].map((v) => (v * 180) / Math.PI) as V3;
+}
+
+const tidy = (v: number, per: number) => { const x = Math.round(v / per) * per; return Math.abs(x) < per / 2 ? 0 : Number(x.toFixed(6)); };
+
+/** Whether two positions are the same (rotation within 1e-6, move within `tol` mm). */
+export function samePlace(a: Post, b: Post, tol = 1e-3): boolean {
+  return a.m.every((v, i) => Math.abs(v - b.m[i]!) < 1e-6) && a.t.every((v, i) => Math.abs(v - b.t[i]!) < tol);
+}
+
+/**
+ * Round 27, P7: the placement a component's position in Fusion means (`m` its rotation, row-major; `t` mm): the turn
+ * and move set from it, the frame, reference and mirror kept. null: not a rotation (a scaled or skewed component).
+ */
+export function placementFromPlace(p: Placement, m: number[], t: number[]): Placement | null {
+  if (m.length !== 9 || t.length !== 3 || ![...m, ...t].every((v) => Number.isFinite(v))) return null;
+  const det = m[0]! * (m[4]! * m[8]! - m[5]! * m[7]!) - m[1]! * (m[3]! * m[8]! - m[5]! * m[6]!) + m[2]! * (m[3]! * m[7]! - m[4]! * m[6]!);
+  if (Math.abs(det - 1) > 1e-4) return null;
+  for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) {
+    const dot = m[i * 3]! * m[j * 3]! + m[i * 3 + 1]! * m[j * 3 + 1]! + m[i * 3 + 2]! * m[j * 3 + 2]!;
+    if (Math.abs(dot - (i === j ? 1 : 0)) > 1e-4) return null;
+  }
+  const mi = p.mirror.map((b) => (b ? -1 : 1));
+  const R = m.map((v, k) => mi[Math.floor(k / 3)]! * v * mi[k % 3]!);
+  return { ...p, rotate: eulerOf(R).map((v) => tidy(v, 1e-4)) as V3, move: t.map((v) => tidy(v, 1e-4)) as V3 };
+}
+
 /** Which way each CAD axis points on the car after the post (null when the rotation leaves it between two). */
 export function cadAxisDirs(axes: [Dir, Dir, Dir], q: Post): [Dir | null, Dir | null, Dir | null] {
   // CAD axis i in base coordinates: row i of m (p_cad_i = m_i · p_base).

@@ -85,7 +85,7 @@ export function LiveLinkDialog() {
         </> : <>
           <h4>Placement in Fusion</h4>
           <PlacementPanel target="fusion" />
-          <p className="hint small-text">The user parameters (<code>FL_UCA_Out_X</code>…) and the sketch &quot;Suspension hardpoints&quot; follow the design, placed as above (saved with the project; the Fusion script uses it too). Change a parameter there (a point&apos;s, the wheelbase, a track, a ride height, a size, a spring) or drag a sketch point, and the design changes here, as if typed here (the wheelbase and tracks as Vehicle → Key dimensions sets them; Undo works). A value you&apos;ve locked here stays: the change is put back.</p>
+          <p className="hint small-text">The user parameters (<code>FL_UCA_Out_X</code>…) and the sketch &quot;Suspension hardpoints&quot; follow the design, in the component <b>Suspension Calculator</b>, placed as above (saved with the project; the Fusion script uses it too). Move, turn or joint that component in Fusion and the placement&apos;s turn and move here follow it (the points&apos; parameters are in the component&apos;s own frame). Change a parameter there (a point&apos;s, the wheelbase, a track, a ride height, a size, a spring) or drag a sketch point, and the design changes here, as if typed here (the wheelbase and tracks as Vehicle → Key dimensions sets them; Undo works). A value you&apos;ve locked here stays: the change is put back.</p>
         </>}
         <div className="modal-actions"><button onClick={close}>Close</button></div>
       </div>

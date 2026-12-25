@@ -20,8 +20,8 @@ import { liveBlender, type LiveBlender } from './liveBlender';
 import type { BlenderDetail } from '../blenderExport';
 import { fusionData, DEFAULT_FUSION } from '../fusionExport';
 import { applyHardpointCsv, writeHardpoints, pointOfName, type CsvRow } from '../hardpointCsv';
-import { cadFrameOf, placedModel, placementOf } from '../cadExport';
-import { postOf, unapplyPost, blenderForward, IDENTITY_POST, type Post } from '../placement';
+import { cadFrameOf, fusionModel, placementOf } from '../cadExport';
+import { postOf, unapplyPost, blenderForward, splitPost, samePlace, placementFromPlace, IDENTITY_POST, type Post } from '../placement';
 import { blenderFrame, type FrameInput } from '../blenderExport';
 import { defaultMeasureFrame, type CadFrame, type MeasureFrame } from '../measureFrame';
 import { undo } from '../history';
@@ -214,6 +214,8 @@ function onMessage(text: string): void {
     applyIncoming(msg as unknown as PointsMessage);
   } else if (msg.type === 'params' && st.status === 'paired') {
     applyParams(msg as unknown as ParamsMessage);
+  } else if (msg.type === 'placed' && st.status === 'paired' && st.target === 'fusion') {
+    applyPlaced(msg as unknown as PlacedMessage);
   } else if (msg.type === 'note' && st.status === 'paired') {
     useApp.getState().notify(`${st.host ?? LIVE_TARGET_NAME[st.target]}: ${String(msg.text ?? '')}`, msg.kind === 'warn' ? 'warn' : 'info');
   }
@@ -241,7 +243,8 @@ export function sendDesign(): void {
       send({ type: 'design', rev, rig: rig.rig });
       sendPose();
     } else {
-      const model = placedModel(s, 'fusion', st.seenUp);
+      // (Round 27, P7: the points inside the component; its position the placement's turn and move.)
+      const model = fusionModel(s, st.seenUp);
       sentFrame = model.frame;
       sentPost = model.post;
       sentPts = new Map(model.points.map((p) => [p.name, p.p.map((v) => Number(v.toFixed(3))) as [number, number, number]]));
@@ -305,13 +308,13 @@ function appSide(adopt: boolean) {
     if (adopt) { rig = r; sentFrame = blenderFrame(s, blenderForward(pl)); sentPost = IDENTITY_POST; sentPts = points; }
     return { points, params: new Map<string, number>(), tol: 2e-6 };
   }
-  const model = placedModel(s, 'fusion', st.seenUp);
+  const model = fusionModel(s, st.seenUp);
   const data = fusionData(s, DEFAULT_FUSION, fileBase(s.fileName), model, st.seenUp);
   const points = new Map(model.points.map((p) => [p.name, p.p.map((v) => Number(v.toFixed(3))) as [number, number, number]]));
   const pointParams = new Set(data.points.flatMap((n) => ['X', 'Y', 'Z'].map((a) => `${n}_${a}`)));
   const params = new Map(data.parameters.filter((p) => !pointParams.has(p.name)).map((p) => [p.name, Number(p.expr.split(' ')[0])]));
   if (adopt) { sentFrame = model.frame; sentPost = model.post; sentPts = points; }
-  return { points, params, tol: 2e-3 };
+  return { points, params, place: data.place, tol: 2e-3 };
 }
 
 function onState(msg: StateMessage): void {
@@ -338,6 +341,8 @@ export function resolveSync(side: 'app' | 'cad'): void {
     try {
       const params = sync.diffs.filter((d) => d.kind === 'param').map((d) => [d.name, d.cad[0]!] as [string, number]);
       if (params.length) applyParams({ type: 'params', params });
+      const place = sync.diffs.find((d) => d.kind === 'place');
+      if (place) applyPlaced({ type: 'placed', m: place.cad.slice(0, 9), t: place.cad.slice(9) }, false);
       const now = appSide(true);
       const pts = pointsToTake(sync.diffs, now.points, now.tol);
       if (pts.length) applyIncoming({ type: 'points', units: useLive.getState().target === 'blender' ? 'm' : 'mm', points: pts });
@@ -347,6 +352,27 @@ export function resolveSync(side: 'app' | 'cad'): void {
 }
 
 // ---- CAD → app ----
+
+/** Round 27, P7: Fusion's component moved, turned or jointed there: its position (rotation row-major; the move, mm). */
+export interface PlacedMessage { type: 'placed'; m: number[]; t: number[] }
+
+/** The component's position as Placement in Fusion's turn and move (one Undo). Returns whether it changed. */
+export function applyPlaced(msg: PlacedMessage, say = true): boolean {
+  const s = useApp.getState();
+  const p = placementOf(s, 'fusion');
+  const m = Array.isArray(msg.m) ? msg.m.map(Number) : [], t = Array.isArray(msg.t) ? msg.t.map(Number) : [];
+  const now = splitPost(postOf(p), p.mirror).place;
+  if (m.length === 9 && t.length === 3 && samePlace(now, { m, t: t as [number, number, number] })) return false;
+  const next = placementFromPlace(p, m, t);
+  if (!next) {
+    s.notify('Fusion: the Suspension Calculator component is scaled or skewed there, not only turned and moved: its position wasn\u2019t taken (put back).', 'warn');
+    sendDesign();
+    return false;
+  }
+  s.setPlacement('fusion', next);
+  if (say) s.notify(`Fusion: the component was moved there: Placement in Fusion's turn and move set to it (turn ${next.rotate.map((v) => `${Number(v.toFixed(2))}°`).join(', ')}; move ${next.move.map((v) => Number(v.toFixed(2))).join(', ')} mm). Undo puts it back.`, 'info');
+  return true;
+}
 
 /** Points moved in Blender (metres, its frame) or Fusion (mm, the CAD frame); `posed`: moved while posed, to take back. */
 export interface PointsMessage { type: 'points'; units: 'm' | 'mm'; points: [string, number, number, number][]; posed?: boolean }

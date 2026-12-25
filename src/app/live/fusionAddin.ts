@@ -34,6 +34,7 @@ ATTR = 'SuspensionCalculator'
 QUIET = 0.4  # (s after the last change made here before what the app sent is applied)
 TOL = 1e-4   # (mm)
 SKETCH = 'Suspension hardpoints'
+COMPONENT = 'Suspension Calculator'  # (round 27, P7: the sketch's own component, moved there as any component)
 
 _app = None
 _ui = None
@@ -48,7 +49,7 @@ _st = {}
 def _reset():
     _st.clear()
     _st.update({'design': None, 'data': None, 'params': {}, 'sketch': {}, 'others': {}, 'quiet_until': 0.0,
-                'status': 'Stopped', 'held': '', 'noted': set(), 'paired': False, 'doc': None})
+                'status': 'Stopped', 'held': '', 'noted': set(), 'paired': False, 'doc': None, 'place': None})
 
 
 # Round 27, P4: the code, and whether the link was running, kept for next time (beside this file).
@@ -113,15 +114,66 @@ def _point_params(d, name):
     return ps if all(ps) else None
 
 
+def _occ(d, make=False, name=COMPONENT):
+    """Round 27, P7: the occurrence of the add-in's component (marked by an attribute; made when asked)."""
+    root = d.rootComponent
+    for i in range(root.occurrences.count):
+        o = root.occurrences.item(i)
+        if o.component.attributes.itemByName(ATTR, 'component') is not None:
+            return o
+    if not make:
+        return None
+    o = root.occurrences.addNewComponent(adsk.core.Matrix3D.create())
+    o.component.name = name
+    o.component.attributes.add(ATTR, 'component', '1')
+    return o
+
+
 def _sketch(d, data):
     if not data.get('sketch'):
         return None
-    root = d.rootComponent
-    for i in range(root.sketches.count):
-        sk = root.sketches.item(i)
+    occ = _occ(d)
+    if occ is None:
+        return None
+    sks = occ.component.sketches
+    for i in range(sks.count):
+        sk = sks.item(i)
         if sk.name == data['sketch']:
             return sk
     return None
+
+
+def _xyz(sk, sp):
+    """A sketch point in mm, in its component's own frame (the native sketch: not the component's position)."""
+    g = sk.sketchToModelSpace(sp.geometry)
+    return [g.x * 10.0, g.y * 10.0, g.z * 10.0]
+
+
+def _place_of(occ):
+    """The component's position: its rotation (row-major) and its move (mm)."""
+    a = occ.transform2.asArray()
+    return {'m': [a[0], a[1], a[2], a[4], a[5], a[6], a[8], a[9], a[10]], 't': [a[3] * 10.0, a[7] * 10.0, a[11] * 10.0]}
+
+
+def _matrix(place):
+    m, t = place['m'], place['t']
+    mx = adsk.core.Matrix3D.create()
+    mx.setWithArray([m[0], m[1], m[2], t[0] / 10.0, m[3], m[4], m[5], t[1] / 10.0, m[6], m[7], m[8], t[2] / 10.0, 0.0, 0.0, 0.0, 1.0])
+    return mx
+
+
+def _same_place(a, b):
+    return (a is not None and b is not None and all(abs(x - y) < 1e-6 for x, y in zip(a['m'], b['m']))
+            and all(abs(x - y) < 1e-3 for x, y in zip(a['t'], b['t'])))
+
+
+def _capture(d):
+    """Keep the component's position (Capture Position): a moved component would otherwise go back on the next compute."""
+    try:
+        if d.snapshots.hasPendingSnapshot:
+            d.snapshots.add()
+    except Exception:
+        pass
 
 
 def _sketch_points(sk):
@@ -185,11 +237,17 @@ def _apply_design(d, data):
             if abs(target.x - g.x) + abs(target.y - g.y) + abs(target.z - g.z) > 1e-7:
                 sp.move(adsk.core.Vector3D.create(target.x - g.x, target.y - g.y, target.z - g.z))
         sk.isComputeDeferred = False
+        _place(d, data)
         return
     if sk is not None:
         sk.deleteMe()
+    # (Round 27, P7: the sketch in the add-in's component; one left in the root by an older add-in or script goes.)
     root = d.rootComponent
-    sk = root.sketches.add(root.xYConstructionPlane)
+    for i in range(root.sketches.count - 1, -1, -1):
+        if root.sketches.item(i).name == data['sketch']:
+            root.sketches.item(i).deleteMe()
+    comp = _occ(d, True, data.get('component') or COMPONENT).component
+    sk = comp.sketches.add(comp.xYConstructionPlane)
     sk.name = data['sketch']
     sk.isComputeDeferred = True
     pts = {}
@@ -204,6 +262,19 @@ def _apply_design(d, data):
         if a in pts and b in pts:
             sk.sketchCurves.sketchLines.addByTwoPoints(pts[a], pts[b])
     sk.isComputeDeferred = False
+    _place(d, data)
+
+
+def _place(d, data):
+    """Round 27, P7: the component where the app's placement puts it (its turn and move), kept; then watched."""
+    occ = _occ(d)
+    place = data.get('place')
+    if occ is None or not place:
+        return
+    if not _same_place(_place_of(occ), place):
+        occ.transform2 = _matrix(place)
+        _capture(d)
+    _st['place'] = _place_of(occ)
 
 
 def _unit_kind(unit):
@@ -225,7 +296,8 @@ def _record_synced(d, data):
         v = [params.get(name + '_' + a) for a in 'XYZ']
         if None not in v:
             pts[name] = v
-    rec = {'time': time.strftime('%Y-%m-%d %H:%M'), 'project': data.get('name'), 'sketch': data.get('sketch'), 'params': params, 'points': pts}
+    rec = {'time': time.strftime('%Y-%m-%d %H:%M'), 'project': data.get('name'), 'sketch': data.get('sketch'), 'params': params, 'points': pts,
+           'place': data.get('place')}
     try:
         d.attributes.add(ATTR, 'synced', json.dumps(rec))
     except Exception:
@@ -253,8 +325,10 @@ def _state_msg():
             pass
     sk = _sketch(d, {'sketch': (out['synced'] or {}).get('sketch') or SKETCH})
     for name, sp in _sketch_points(sk).items():
-        w = sp.worldGeometry
-        out['points'][name] = [round(w.x * 10.0, 4), round(w.y * 10.0, 4), round(w.z * 10.0, 4)]
+        out['points'][name] = [round(v, 4) for v in _xyz(sk, sp)]
+    occ = _occ(d)
+    if occ is not None:
+        out['place'] = _place_of(occ)
     return out
 
 
@@ -262,7 +336,8 @@ def _changes(d, data):
     """Points changed here since the add-in last set or sent them: by a parameter (typed) or by the sketch (dragged).
     (Fusion doesn't tie a sketch point to the parameters: each is watched against its own; the app's reply sets both.)"""
     out = {}
-    sk_pts = _sketch_points(_sketch(d, data))
+    sk = _sketch(d, data)
+    sk_pts = _sketch_points(sk)
     for name in list(_st['params']):
         ps = _point_params(d, name)
         if ps is not None:
@@ -272,8 +347,7 @@ def _changes(d, data):
                 _st['params'][name] = pv
         sp = sk_pts.get(name)
         if sp is not None and name in _st['sketch']:
-            w = sp.worldGeometry
-            sv = [w.x * 10.0, w.y * 10.0, w.z * 10.0]
+            sv = _xyz(sk, sp)
             if max(abs(a - b) for a, b in zip(sv, _st['sketch'][name])) > TOL:
                 out[name] = sv
                 _st['sketch'][name] = sv
@@ -304,7 +378,7 @@ def tick():
     # (Another document made active while linked: forget this one's sketch; the app is told what the new one holds.)
     if _st['paired'] and _doc_name() != _st['doc']:
         _st['doc'] = _doc_name()
-        _st['data'], _st['params'], _st['sketch'], _st['others'] = None, {}, {}, {}
+        _st['data'], _st['params'], _st['sketch'], _st['others'], _st['place'] = None, {}, {}, {}, None
         _server.send(_state_msg())
     d, why = _design()
     if d is None:
@@ -331,6 +405,15 @@ def tick():
             _st['quiet_until'] = now + QUIET
             _server.send({'type': 'params', 'params': changed})
     busy = _ui is not None and _ui.activeCommand not in ('SelectCommand', '', None)
+    # Round 27, P7: the component moved, turned or jointed here (once the command is done): kept, and sent.
+    occ = _occ(d) if data is not None and not busy else None
+    if occ is not None and _st.get('place') is not None and not _same_place(_place_of(occ), _st['place']):
+        _capture(d)
+        p = _place_of(occ)
+        if not _same_place(p, _st['place']):
+            _st['place'] = p
+            _st['quiet_until'] = now + QUIET
+            _server.send({'type': 'placed', 'm': [round(v, 9) for v in p['m']], 't': [round(v, 4) for v in p['t']]})
     if _st['design'] is not None and now >= _st['quiet_until']:
         if busy:
             _st['held'] = ('Waiting: close this dialog (OK) for the design to update.' if _ui.activeCommand == CMD_ID else
@@ -556,6 +639,6 @@ export function fusionAddinZip(): Uint8Array {
   return zipFiles([
     { path: `${FUSION_ADDIN}/${FUSION_ADDIN}.py`, text: fusionAddinPy() },
     { path: `${FUSION_ADDIN}/${FUSION_ADDIN}.manifest`, text: fusionAddinManifest() },
-    { path: `${FUSION_ADDIN}/README.txt`, text: `Suspension Calculator live link for Fusion 360\n\n1. Unzip; keep the ${FUSION_ADDIN} folder.\n2. In Fusion: Utilities > Add-Ins > Scripts and Add-Ins, the Add-Ins tab, + (add from your computer): pick the folder, then Run (tick Run on Startup to keep it).\n3. Open (or create) a parametric design. Utilities > Add-Ins > Suspension Calculator live: it starts and shows a code.\n4. In the app: File > Live link..., choose Fusion, type the code and Connect.\n\nThe user parameters (FL_UCA_Out_X...) and the sketch "Suspension hardpoints" follow the app. Change a parameter (a point's, the wheelbase, a track, a size, a spring...) or drag a point in the sketch, and the app's design changes (Undo there).\nThe code is kept (the dialog's New code makes another); with Run on Startup ticked, the link starts with Fusion when it was running, and the app links again by itself. Pressed while linked, the button asks whether to stop. Only this computer can connect, and only with the code.\n` },
+    { path: `${FUSION_ADDIN}/README.txt`, text: `Suspension Calculator live link for Fusion 360\n\n1. Unzip; keep the ${FUSION_ADDIN} folder.\n2. In Fusion: Utilities > Add-Ins > Scripts and Add-Ins, the Add-Ins tab, + (add from your computer): pick the folder, then Run (tick Run on Startup to keep it).\n3. Open (or create) a parametric design. Utilities > Add-Ins > Suspension Calculator live: it starts and shows a code.\n4. In the app: File > Live link..., choose Fusion, type the code and Connect.\n\nThe user parameters (FL_UCA_Out_X...) and the sketch "Suspension hardpoints", in the component "Suspension Calculator", follow the app. Move, turn or joint that component and the app's Placement in Fusion follows (the points' parameters are in the component's own frame). Change a parameter (a point's, the wheelbase, a track, a size, a spring...) or drag a point in the sketch, and the app's design changes (Undo there).\nThe code is kept (the dialog's New code makes another); with Run on Startup ticked, the link starts with Fusion when it was running, and the app links again by itself. Pressed while linked, the button asks whether to stop. Only this computer can connect, and only with the code.\n` },
   ]);
 }

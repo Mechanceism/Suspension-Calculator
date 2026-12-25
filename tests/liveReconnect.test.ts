@@ -30,7 +30,7 @@ const fakeStorage = { getItem: (k: string) => store.get(k) ?? null, setItem: (k:
 describe('the link remembered and made again', () => {
   let socks: FakeSock[];
   const last = () => socks.at(-1)!;
-  const pair = (s = last()) => { s.open(); s.recv({ type: 'welcome', target: 'fusion', protocol: 2, host: 'Fusion', up: 'Y' }); s.recv({ type: 'state', params: {}, points: {}, synced: null }); };
+  const pair = (s = last()) => { s.open(); s.recv({ type: 'welcome', target: 'fusion', protocol: 3, host: 'Fusion', up: 'Y' }); s.recv({ type: 'state', params: {}, points: {}, synced: null }); };
   beforeEach(() => {
     vi.useFakeTimers();
     vi.stubGlobal('localStorage', fakeStorage);

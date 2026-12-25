@@ -7,7 +7,7 @@
  * what arrives waits in `inbox` until the add-on's main thread takes it with `poll()` (Blender's and Fusion's APIs
  * may only be used from their main thread); `send()` works from any thread.
  */
-export const LIVE_PROTOCOL = 2;
+export const LIVE_PROTOCOL = 3;
 export const LIVE_PORT = 47913;
 
 export const LIVE_SERVER_PY = String.raw`# --- Suspension Calculator live link: a WebSocket server on this computer only (standard library only). ---

@@ -4,7 +4,8 @@
  * Add-Ins) starts the server (liveServerPy.ts) and shows the pairing code; pressed again, its state and Stop. Then:
  *   - the design: the user parameters the app sends (every point's X, Y, Z; the sizes, the car, the springs) set
  *     where they differ (a parameter whose value is the app's keeps its own expression), and the sketch
- *     "Suspension hardpoints" moved to them in place (rebuilt only when its points or links change), so features on
+ *     "Suspension hardpoints" moved to them in place (round 27, P8: never rebuilt; a point or link added or deleted
+ *     only as the design gains or loses it; what the user draws in it stays), so features on
  *     it keep their references;
  *   - a point changed here, by its parameters or by dragging its sketch point, goes to the app (mm, the CAD frame);
  *     round 27, P2: and every other parameter it sets (the wheelbase, tracks, ride heights, sizes, springs), in the
@@ -13,6 +14,7 @@
  * a few times a second, and the add-in's work runs in its handler. The design waits while a Fusion command is open.
  */
 import { LIVE_SERVER_PY, LIVE_PORT } from './liveServerPy';
+import { FUSION_SKETCH_PY } from '../fusionExport';
 import { zipFiles } from '../zip';
 
 export const FUSION_ADDIN = 'SuspensionCalculatorLive';
@@ -25,7 +27,7 @@ export function fusionAddinPy(): string {
 # (File > Live link...). The parameters and the sketch follow the app; parameters and points changed here change the design.
 import adsk.core, adsk.fusion, traceback, threading, time, json, os, math
 
-` + LIVE_SERVER_PY + String.raw`
+` + LIVE_SERVER_PY + FUSION_SKETCH_PY + String.raw`
 PORT = ${LIVE_PORT}
 CMD_ID = 'SuspensionCalculatorLive'
 EVENT_ID = 'SuspensionCalculatorLiveTick'
@@ -223,45 +225,18 @@ def _apply_design(d, data):
     if not data.get('sketch'):
         return
     sk = _sketch(d, data)
-    have = _sketch_points(sk)
-    lines_now = sk.sketchCurves.sketchLines.count if sk is not None else -1
-    if sk is not None and set(have) == set(data['points']) and lines_now == len(data['lines']):
-        # (In place: each point moved to its parameters; its lines follow.)
-        sk.isComputeDeferred = True
-        for name, sp in have.items():
-            v = known.get(name)
-            if v is None:
-                continue
-            target = sk.modelToSketchSpace(adsk.core.Point3D.create(v[0] / 10.0, v[1] / 10.0, v[2] / 10.0))
-            g = sp.geometry
-            if abs(target.x - g.x) + abs(target.y - g.y) + abs(target.z - g.z) > 1e-7:
-                sp.move(adsk.core.Vector3D.create(target.x - g.x, target.y - g.y, target.z - g.z))
-        sk.isComputeDeferred = False
-        _place(d, data)
-        return
-    if sk is not None:
-        sk.deleteMe()
-    # (Round 27, P7: the sketch in the add-in's component; one left in the root by an older add-in or script goes.)
-    root = d.rootComponent
-    for i in range(root.sketches.count - 1, -1, -1):
-        if root.sketches.item(i).name == data['sketch']:
-            root.sketches.item(i).deleteMe()
-    comp = _occ(d, True, data.get('component') or COMPONENT).component
-    sk = comp.sketches.add(comp.xYConstructionPlane)
-    sk.name = data['sketch']
-    sk.isComputeDeferred = True
-    pts = {}
-    for name in data['points']:
-        v = known.get(name)
-        if v is None:
-            continue
-        sp = sk.sketchPoints.add(sk.modelToSketchSpace(adsk.core.Point3D.create(v[0] / 10.0, v[1] / 10.0, v[2] / 10.0)))
-        sp.attributes.add(ATTR, 'point', name)
-        pts[name] = sp
-    for a, b in data['lines']:
-        if a in pts and b in pts:
-            sk.sketchCurves.sketchLines.addByTwoPoints(pts[a], pts[b])
-    sk.isComputeDeferred = False
+    if sk is None:
+        # (Round 27, P7: the sketch in the add-in's component; one left in the root by an older add-in or script goes.)
+        root = d.rootComponent
+        for i in range(root.sketches.count - 1, -1, -1):
+            if root.sketches.item(i).name == data['sketch']:
+                root.sketches.item(i).deleteMe()
+        comp = _occ(d, True, data.get('component') or COMPONENT).component
+        sk = comp.sketches.add(comp.xYConstructionPlane)
+        sk.name = data['sketch']
+    # (Round 27, P8: kept, never rebuilt: points moved in place, added or deleted only as the design gains or loses
+    # them, the app's own lines likewise; what the user drew in it, or attached to it, stays.)
+    sc_sync_sketch(sk, data['points'], data['lines'], {n: [c / 10.0 for c in v] for n, v in known.items()})
     _place(d, data)
 
 

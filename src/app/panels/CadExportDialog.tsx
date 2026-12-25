@@ -53,11 +53,11 @@ function FusionPage() {
   return (
     <>
       <h3>Fusion 360 script</h3>
-      <p className="hint">A script for Fusion that sets the design&apos;s <b>user parameters</b> (every point&apos;s X, Y and Z, named like <code>FL_UCA_Out_X</code>) and builds a <b>3D sketch</b> of the points and links. Run it again after a new export: the parameters update in place, so whatever in your model refers to them follows, and the sketch is rebuilt.</p>
+      <p className="hint">A script for Fusion that sets the design&apos;s <b>user parameters</b> (every point&apos;s X, Y and Z, named like <code>FL_UCA_Out_X</code>) and builds a <b>3D sketch</b> of the points and links. Run it again after a new export: the parameters update in place, so whatever in your model refers to them follows, and the sketch&apos;s points move in place (never rebuilt, so joints, projections and Pipes on them stay).</p>
       <h4>Placement in Fusion</h4>
       <PlacementPanel target="fusion" />
       <h4>Include</h4>
-      {tick('sketch', 'The hardpoint sketch (points and links)', 'Rebuilt from the parameters each run: "Suspension hardpoints" in the component "Suspension Calculator", which the script places as Placement in Fusion says')}
+      {tick('sketch', 'The hardpoint sketch (points and links)', 'Kept and brought up to date from the parameters each run (points moved in place; lines you draw in it stay): "Suspension hardpoints" in the component "Suspension Calculator", which the script places as Placement in Fusion says')}
       {tick('sizes', 'Wheel and tire sizes, static camber and toe (per corner)', 'FL_Tire_Dia, FL_Rim_Wid, FL_Whl_Offset, FL_Whl_Camber…')}
       {tick('car', 'Wheelbase, tracks and ride heights', 'Wheelbase, Front_Track, Rear_Track, Ride_Height_Front / Rear (when set)')}
       {tick('springs', 'Spring rates and free lengths', 'FL_Sprg_Rate (N/mm, unitless in Fusion), FL_Sprg_FreeLen')}

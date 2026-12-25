@@ -53,6 +53,7 @@ import { setResultsSource } from '../fileActions';
 import { saveResult, type SavedResult } from '../savedResults';
 import { TireGripLink } from './TireGripPanel';
 import { goToFreeValues } from './OptimizePanel';
+import { AERO_CONDITION_NAMES } from '../../core/vehicle/aeroTable';
 
 const parse = (text: string, q: Quantity, prev: Field): Field => {
   const r = parseValue(text, q);
@@ -1121,6 +1122,11 @@ export function TestResults() {
       {!r.ended && r.time !== undefined && r.time > 0 && (
         <p className="small-text" title="How long the car took down the track as driven (the driver working the pedals within the tires and the powertrain each moment), and its average speed (faster is better, within the pass rules); the plan's time beside it">
           Time <b>{fmt(r.time, 2)} s</b>{r.driven && r.plannedTime ? <span className="muted"> as driven (planned {fmt(r.plannedTime, 2)} s)</span> : null} · average <b>{disp.format((r.distance ?? 0) / r.time, 'm/s', 0)}</b> over {disp.format(r.distance ?? 0, 'm', 0)} · driver pushing to {fmt((test.gripTarget ?? 0.95) * 100, 0)} % of the grip
+        </p>
+      )}
+      {r.aeroOutside && (
+        <p className="small-text warn-text" title="Round 30: the aero file (version 2) gives its forces at the conditions its CFD or wind tunnel ran. Past the last sample in a condition the forces are held at that edge, not guessed beyond it, so they may be off there. Add samples that cover it (the Aero panel's sweep plan) to be sure.">
+          Aero: the car went past the aero file&rsquo;s samples in <b>{r.aeroOutside.map((k) => AERO_CONDITION_NAMES[k] ?? k).join(', ')}</b>; the forces were held at the edge there.
         </p>
       )}
       {r.lineCheck && (() => {

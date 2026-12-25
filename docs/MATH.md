@@ -924,6 +924,37 @@ Off by default (negligible for slow cars). On: forces on the **body**, never thr
 
 - **Side force, roll sensitivity, moving center of pressure** (optional; Aero inputs or JSON `CsA`, `sideCp`, `rollSensF/R`, `yawBalance`; format 35): side force −q·CsA·β (β = sideslip in degrees, against the sideways motion) at `sideCp` behind the front axle, adding its yaw moment about the CG in handling over time; lift areas + rollSens · |roll°| (downforce lost as the body rolls, in every state); the front share of the downforce + yawBalance · |β°|. The results show the aero balance and the center of pressure (L · rear share behind the front axle), which move with ride height, roll and sideslip. Tested: the formulas; a strong side force behind the CG lowers the sideslip in a driven turn; older files load with them off.
 
+### Aerodynamics, version 2 ✅ (round 30; `src/core/vehicle/aeroTable.ts`, `aero.ts`, `aeroSweep.ts`)
+
+For a CFD sweep or a wind tunnel: the six components about a reference point, sampled over the conditions the car meets.
+
+- **Frame:** the car's own: x to its left, y up, z forward (mm); the front axle at z = 0, the rear at z = −wheelbase. A reference point's y is above the ground at the design ride height (the body's frame: y + its ground there).
+- **Components** (coefficient areas; q = ½ρV²), in the car's axes:
+
+      CdA       drag, m²          + = rearward (−z)          force    F = q·(CsA, ClA, −CdA)        (x, y, z)
+      CsA       side force, m²    + = to the car's left (+x)
+      ClA       lift, m²          + = up (− = downforce)
+      CmRollA   roll, m³          about +z: + lifts the left side    moment M = q·(CmPitchA, CmYawA, CmRollA)
+      CmPitchA  pitch, m³         about +x: + = nose down
+      CmYawA    yaw, m³           about +y: + turns the nose left
+
+- **Conditions:** `rhF`, `rhR` (mm at each axle, absolute above the ground or the change from the design, as `rideHeightRef` says), `yaw` (°, the sideslip: the car's motion turned to its left of its heading, the air from its left front), `roll` (°, + = left side up), `speed` (m/s). A sample leaving one out is at the design's (no change, straight, level); one no sample gives doesn't vary.
+- **Reading between samples:** a full grid over the conditions that vary is multilinear; any other set of samples is a local linear fit — weighted least squares over the 2d + 2 nearest (each condition scaled by its range, d of them), exact at a sample. Past the samples each condition is held at its edge, and the run says so (the Tests results: "the car went past the aero file's samples in yaw…").
+- **One side only:** with `symmetric` (the default), a sweep run to one side is read mirrored for the other: (yaw, roll) → (−yaw, −roll), and CsA, CmRollA and CmYawA change sign.
+- **Parts:** the file can give the car (the body less its parts) and each part (front wing, rear wing, floor…) its own samples and point. Each part is an Aero node in the node view, made on import (or the node of the same name taken over); Off leaves that part's forces out. A node of a part the file no longer has goes back to its own areas, or goes if it had none. The constant-area Aero nodes (round 24) still add their areas.
+- **On the body:** each table's F at its point and M, in the steady solve (its vertical force, roll and pitch about the origin; no sideslip there: yaw 0) and over time (its world force at the point and its moment, yaw from the motion through the air, wind included). The point is on the body (it heaves, pitches and rolls with it); F and M are in the car's **level** axes, along its heading and square to the road, not turned with the body's pitch and roll: the table at those ride heights and that roll is already the pitched, rolled car's, as a sweep measures it (turning them again would count the pitch twice). Version 1's drag height and axle lifts stay put instead, so a version 2 file saying the same parts from it by that much (a test: ~0.1 mm, ~1 % of the roll, with the lift 400 mm up); with its point at the body's origin and no drag, the same car. The readouts take drag = −ΣF_z, side = ΣF_x, and the lift at each axle that gives the same up force and pitch: L_r = (Σ −z·F_y + ΣM_x)/wheelbase, L_f = ΣF_y − L_r.
+- **Drawn** (the Vehicle and Tests views, the *Aero* force toggle): each load along its line of action, the point nearest its reference where the force alone has its moment, r = F × M / |F|² (the moment along F, a twist about the line, in its label).
+- **File:** JSON
+
+      { "format": "suspension-aero", "version": 2, "name": "…", "rideHeightRef": "absolute" | "change", "symmetric": true,
+        "ref": { "x": 0, "y": 300, "z": -1300 },
+        "samples": [ { "at": { "rhF": 90, "rhR": 110, "yaw": 0 }, "CdA": 0.8, "ClA": -1.6, "CmPitchA": 0.4, … }, … ],
+        "parts": [ { "name": "Rear wing", "ref": [0, 1000, -2900], "samples": [ … ] } ] }
+
+  (a sample's conditions beside its components, or under `"at"`), or CSV with a header naming its columns (any of the conditions and components, and `part`, `refX`, `refY`, `refZ`), a row a sample; a row without a part is the car's. A file with a later version is refused, saying so; version 1 files read as before.
+- **Sweep plan** (the Aero panel's *Export sweep plan*, or `file export aero-sweep` in the console): the runs for a CFD project, as that CSV with the components to fill in — the design; the ride heights as a 3 × 3 grid over half the travel (bump below, droop above); yaw at ¼, ½ and all of its most (10°); yaw at ½ with the ride heights at both ends; roll at ½ and all of its most (2°); yaw and roll together; and half the reference speed and the tests' fastest when that is 20 % past it. One side only (read mirrored). Saved in the project as its version 2 file (format 91).
+- Tested (`aeroV2`, `aeroV2Forces`, `aeroV2Parts`, `aeroSweep`): the reading (exact at samples and for linear data, held at the edges, mirrored, defaults), a file saying what a version 1 model says gives the same car in the steady solve and the same accelerations over time, the moments' signs, the mirrored side force, the parts' nodes On and Off, saving and opening (and an older project), and the sweep's runs read back as samples.
+
 ## Editing tools: driving dimensions (`src/core/math/dimension.ts`)
 Set dimension (Measure tool) moves one point; the other is fixed. With d = B − A:
 - **Distance:** B′ = A + L·d/|d| (or A′ = B − L·d/|d|).

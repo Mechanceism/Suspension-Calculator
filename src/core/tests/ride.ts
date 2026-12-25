@@ -117,6 +117,8 @@ export interface RideRun {
   tireStart?: (TireTemps | undefined)[];
   /** The run ended early: the car went off course or spun (round 4, F25) — in this segment, at this time. */
   ended?: RideEnd;
+  /** Round 30, A2: the conditions the car went past the aero version 2 table's samples in (each held at its edge). */
+  aeroOutside?: string[];
 }
 
 /** Where and why a run ended before the end of the test (did not finish). */

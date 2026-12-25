@@ -7,6 +7,7 @@ import { useApp, pickDesign, defaultDesign } from '../store';
 import { modelSnapshot, testsSnapshot } from '../project';
 import { listLayouts, hasLayout } from '../library';
 import { newFromProfile, openLayout, saveAs, exportParts } from '../fileActions';
+import { exportAeroSweep } from '../aeroSweepExport';
 import { CAR_PROFILES } from '../carProfiles';
 import { resetHistory } from '../history';
 import type { Command, CommandResult } from './commands';
@@ -36,7 +37,7 @@ export const FILE_COMMAND: Command = {
   help: [
     'The project, as the File menu: `file` (or `file list`) says its name, what’s unsaved, the projects kept in this browser and the car profiles;',
     '`file new [<car profile number or name>] [discard]` (no profile: the sample layout, the tests too; a profile replaces the model and keeps the tests);',
-    '`file open <saved project> [discard]`; `file save [<name>]` (in this browser, as Save / Save as); `file export [all|model|tests]` (downloads a file).',
+    '`file open <saved project> [discard]`; `file save [<name>]` (in this browser, as Save / Save as); `file export [all|model|tests|aero-sweep]` (downloads a file; aero-sweep: the conditions for a CFD project to run, as a CSV to fill in and import).',
     'New and Open replace the project and can’t be undone: with unsaved changes, add `discard` to go ahead (or `file save` first).',
   ].join('\n'),
   run: (args) => {
@@ -95,7 +96,9 @@ export const FILE_COMMAND: Command = {
       }
       case 'export': {
         const part = (want || 'all').toLowerCase();
-        if (part !== 'all' && part !== 'model' && part !== 'tests') return fail('`file export all`, `model` or `tests`.');
+        // (Round 30, A5: the aero sweep plan for a CFD project.)
+        if (part === 'aero-sweep') { const f = exportAeroSweep(); return f ? ok(`Downloaded ${f}.`) : fail('The car can’t be built, so there is no sweep plan.'); }
+        if (part !== 'all' && part !== 'model' && part !== 'tests') return fail('`file export all`, `model`, `tests` or `aero-sweep`.');
         exportParts(part);
         return ok(useApp.getState().notice?.text ?? 'Exported.');
       }

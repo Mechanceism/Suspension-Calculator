@@ -115,7 +115,7 @@ The **Character** view shows how each car's setup matches each kind of driving, 
 - **File → Save** (<kbd>Ctrl+S</kbd>) and **Save as** keep your project as a `.susp.json` file, with its model and tests. **Recents** lists projects saved in this browser.
 - **Export / Import** can take the model and tests together, or either one alone.
 - **Take snapshot** saves another version of the design to compare against later.
-- **Import → Tire (.tir)** and **Import → Aero data** bring in tire models and aero maps from other tools.
+- **Import → Tire (.tir)** and **Import → Aero data** bring in tire models and aero data from other tools. Aero data can be a CFD sweep: forces and moments over ride height, yaw, roll and speed, with each part (a wing, the floor) as its own node. The Aero panel's **Export sweep plan** lists the runs to make for your car.
 - **Export → Hardpoints CSV**, **Fusion 360 script** and **Blender script** take the points to other tools (the CSV imports too). **File → Live link to Blender / Fusion…** keeps Fusion 360 or Blender in step both ways: download the add-in from that dialog, start it there, then **Copy code** and **Paste and connect**. The badge at the top right shows the link; its ⏸ pauses the poses going out.
 - **Units** (top bar): metric, imperial, or your own mix. Every value on screen follows this setting.
 

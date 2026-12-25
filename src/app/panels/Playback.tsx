@@ -74,7 +74,7 @@ export const frameAt = (frames: PlaybackFrame[], t: number) => {
 };
 
 /** Each frame's pose object, kept so the 3D view can reuse what it built for that frame. */
-type RideView = { pose: NonNullable<PlaybackFrame['ride']>['pose']; travel: NonNullable<PlaybackFrame['ride']>['travel'] };
+type RideView = { pose: NonNullable<PlaybackFrame['ride']>['pose']; travel: NonNullable<PlaybackFrame['ride']>['travel']; air?: { speed: number; sideslip: number } };
 /** Per motion factor, each frame's pose object (kept so the 3D view can reuse what it built for that frame). */
 const rideViews = new Map<number, WeakMap<PlaybackFrame, RideView>>();
 /** A pose drawn × the motion factor → the frame's own pose (the 3D car's pose object is the one rideViewOf made). */
@@ -95,9 +95,12 @@ export function rideViewOf(f: PlaybackFrame): RideView | undefined {
   if (!rv) {
     const r0 = usePlayback.getState().frames[0]?.ride ?? f.ride;
     const x = (v: number, v0: number) => v0 + k * (v - v0);
-    rv = k === 1 ? { pose: f.ride.pose, travel: f.ride.travel } : {
+    // (Round 30, A4: the frame's speed and sideslip, for the aero drawn on the car.)
+    const air = { speed: f.speed, sideslip: ((f.handling?.sideslip ?? 0) * Math.PI) / 180 };
+    rv = k === 1 ? { pose: f.ride.pose, travel: f.ride.travel, air } : {
       pose: { heave: shownHeave(f), roll: x(f.ride.pose.roll, r0.pose.roll), pitch: shownPitch(f) },
       travel: Object.fromEntries(Object.entries(f.ride.travel).map(([id, v]) => [id, x(v, r0.travel[id as keyof typeof r0.travel])])) as RideView['travel'],
+      air,
     };
     if (rv.pose !== f.ride.pose) truePoses.set(rv.pose, f.ride.pose);
     m.set(f, rv);

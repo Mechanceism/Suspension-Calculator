@@ -14,6 +14,7 @@ It works for anything with four wheels: a road car, an FSAE or formula car, a ka
 - **Driving tests**: build a course from straights, turns, hills, bumps and rough road. A simulated driver steers and works the pedals, and you get a time and a pass, warning or fail for each part.
 - **Optimizers**: let the computer move the points you leave free, plus the springs, dampers, brakes and tire sizes, to meet your goals or set a quicker time. You decide what it may change.
 - **Compare**: save snapshots and compare cars side by side, including how well each suits road, track, rally, drift, drag or towing.
+- **Your CAD, live**: link Fusion 360 or Blender to the app. The hardpoints and dimensions follow the app as you work, and a point or parameter changed there changes the design here. The Corner sliders and test playback pose the suspension in your model, so parts you attach move with it.
 
 ## Getting started
 
@@ -114,6 +115,7 @@ The **Character** view shows how each car's setup matches each kind of driving, 
 - **Export / Import** can take the model and tests together, or either one alone.
 - **Take snapshot** saves another version of the design to compare against later.
 - **Import → Tire (.tir)** and **Import → Aero data** bring in tire models and aero maps from other tools.
+- **Export → Hardpoints CSV**, **Fusion 360 script** and **Blender script** take the points to other tools (the CSV imports too). **File → Live link to Blender / Fusion…** keeps Fusion 360 or Blender in step both ways: download the add-in from that dialog, start it there, then **Copy code** and **Paste and connect**. The badge at the top right shows the link; its ⏸ pauses the poses going out.
 - **Units** (top bar): metric, imperial, or your own mix. Every value on screen follows this setting.
 
 ## Learn more

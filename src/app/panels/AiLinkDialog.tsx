@@ -4,7 +4,7 @@
  */
 import { useState } from 'react';
 import { create } from 'zustand';
-import { useAiLink, connectAi, disconnectAi, savedAiLink, clientLabel, setApproval, setAiPaused, AI_PORT } from '../ai/aiLink';
+import { useAiLink, connectAi, disconnectAi, savedAiLink, clientLabel, setApproval, setAiPaused, setAiScripts, AI_PORT } from '../ai/aiLink';
 import { APPROVALS } from '../ai/approval';
 import { bridgeScript, AI_BRIDGE_FILE, defaultBridgePath, claudeCodeLine, claudeDesktopConfig } from '../ai/aiBridge';
 import { codeFromText } from '../live/liveLink';
@@ -50,7 +50,7 @@ export function AiLinkDialog() {
     <div className="modal-backdrop csv-dialog" onMouseDown={close}>
       <div className="modal" role="dialog" aria-label="AI link" onMouseDown={(e) => e.stopPropagation()} style={{ width: 'min(700px, 94vw)' }}>
         <h3>AI link</h3>
-        <p className="hint">Let an AI (Claude Code, Claude Desktop, or another that takes MCP servers) use this app through its console: make and change cars, set up and run tests, read the results, as you can. It sends console commands and sees only what they give back, never your files. Everything it runs shows in the console, marked <b>AI</b>, and each change is one Undo step. Only this computer can link, and only with the code.</p>
+        <p className="hint">Let an AI (Claude Code, Claude Desktop, or another that takes MCP servers) use this app through its console: make and change cars, set up and run tests, read the results, as you can. It sends console commands and sees only what they give back, never your files (scripts, only if you let it below, each read and allowed by you). Everything it runs shows in the console, marked <b>AI</b>, and each change is one Undo step. Only this computer can link, and only with the code.</p>
         <h4>1. The link (once)</h4>
         <div className="row" style={{ gap: 10, alignItems: 'baseline' }}>
           <button style={{ flex: 'none', whiteSpace: 'nowrap' }} onClick={() => downloadText(bridgeScript(), AI_BRIDGE_FILE, 'text/javascript')}>Download {AI_BRIDGE_FILE}</button>
@@ -90,6 +90,9 @@ export function AiLinkDialog() {
             <input type="radio" name="ai-approval" checked={ai.approval === a.id} onChange={() => setApproval(a.id)} /> <span><b>{a.label}</b>{a.id === 'files' ? ' (the default)' : ''} <span className="hint small-text">{a.hint}</span></span>
           </label>
         ))}
+        <label className="check-row" style={{ margin: '8px 0 2px', alignItems: 'baseline' }}>
+          <input type="checkbox" checked={ai.scripts} onChange={(e) => setAiScripts(e.target.checked)} /> <span><b>Let the AI run scripts</b> (JavaScript, off by default) <span className="hint small-text">For sweeps that would take it many requests (a loop over values, a test each). Every script it sends waits in the console with its whole code for you to read and Allow, whatever the setting above: a script can do anything this page can, including read what&apos;s kept in this browser.{ai.scripts && ai.status === 'paired' && (ai.bridge ?? 1) < 2 ? ' This link was downloaded before scripts: download it again and restart your AI.' : ''}</span></span>
+        </label>
         <p className="hint small-text">When it asks, the console shows what and waits for <b>Allow</b> or <b>Deny</b>. <b>Pause</b> (here or in the console) turns away what it sends until you carry on. Kept in this browser.</p>
         <div className="modal-actions"><button onClick={close}>Close</button></div>
       </div>

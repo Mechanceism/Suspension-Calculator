@@ -128,7 +128,7 @@ The **Character** view shows how each car's setup matches each kind of driving, 
 2. Add it to Claude Code with the line the dialog gives (or to Claude Desktop's config).
 3. Ask the AI to link to the Suspension Calculator, and type the code it gives you.
 
-Then ask in plain words: "make the rear a multilink and see what it does to the drag strip time". Its commands show in the console marked **AI**. You choose what it asks before doing: files only (the default), every change, or nothing. **Pause AI** stops it. It only ever sees what the commands give back.
+Then ask in plain words: "make the rear a multilink and see what it does to the drag strip time". Its commands show in the console marked **AI**. You choose what it asks before doing: files only (the default), every change, or nothing. **Pause AI** stops it. It only ever sees what the commands give back. You can also let it run JavaScript scripts for long sweeps (off by default): each one waits in the console, its whole code shown, until you allow it.
 
 ## Learn more
 

@@ -1,10 +1,11 @@
 /**
  * Round 29, K3: the AI link — the app links to the AI bridge (bridge.mjs, an MCP server your AI client runs) on this
  * computer with its six-digit code, as with Fusion and Blender. The AI sends console commands; they run in the
- * console marked as the AI's, and it gets back what they gave (never the files, never JavaScript).
+ * console marked as the AI's, and it gets back what they gave (never the files). K6: if you let it, it can send a
+ * JavaScript script too, which always waits for you to read it and Allow it.
  */
 import { create } from 'zustand';
-import { submit, note, askAllow, answerAsk } from '../console/consoleStore';
+import { submit, submitScript, note, askAllow, answerAsk } from '../console/consoleStore';
 import { savedApproval, keepApproval, linesToAsk, type Approval } from './approval';
 import { useWindows, openWin, updateWindows } from '../windows/windowStore';
 import { commandReference } from '../console/commands';
@@ -26,6 +27,10 @@ export interface AiLinkState {
   approval: Approval;
   /** (K4) Paused: its requests are turned away (nothing runs) until you carry on. */
   paused: boolean;
+  /** (K6) It may send JavaScript scripts (each one still waits for your Allow). Off unless you turn it on. */
+  scripts: boolean;
+  /** (K6) The bridge's version (1: from before scripts). */
+  bridge: number | null;
 }
 
 export interface SavedAiLink { code: string; port: number; auto: boolean }
@@ -41,7 +46,18 @@ function saveAiLink(p: Partial<SavedAiLink>): void {
   try { globalThis.localStorage?.setItem(KEY, JSON.stringify({ ...(savedAiLink() ?? { code: '', port: AI_PORT, auto: false }), ...p })); } catch { /* not kept */ }
 }
 
-export const useAiLink = create<AiLinkState>(() => ({ status: 'off', port: savedAiLink()?.port ?? AI_PORT, client: null, error: null, runs: 0, approval: savedApproval(), paused: false }));
+const SCRIPTS_KEY = 'suspension-calculator.ai-scripts';
+const savedScripts = () => { try { return globalThis.localStorage?.getItem(SCRIPTS_KEY) === '1'; } catch { return false; } };
+
+export const useAiLink = create<AiLinkState>(() => ({ status: 'off', port: savedAiLink()?.port ?? AI_PORT, client: null, error: null, runs: 0, approval: savedApproval(), paused: false, scripts: savedScripts(), bridge: null }));
+
+/** (K6) Let the AI send scripts (each one waits for your Allow), or not. Kept in this browser. */
+export function setAiScripts(on: boolean): void {
+  try { globalThis.localStorage?.setItem(SCRIPTS_KEY, on ? '1' : '0'); } catch { /* not kept */ }
+  useAiLink.setState({ scripts: on });
+  const st = useAiLink.getState();
+  if (on && st.status === 'paired' && (st.bridge ?? 1) < 2) note('This AI link was downloaded before scripts: download it again (File → AI link…) and restart your AI for it to send them.');
+}
 
 /** (K4) The setting: how much the AI asks first. */
 export function setApproval(a: Approval): void { keepApproval(a); useAiLink.setState({ approval: a }); }
@@ -97,12 +113,32 @@ export async function runForAi(commands: string): Promise<{ ok: boolean; text: s
   return { ok: results.every((r) => r.ok), text: replyText(done, lines.length) };
 }
 
+/**
+ * (K6) Run the AI's script: only if you've let it, never while paused, and always after you've read it and allowed it
+ * (whatever the approval setting: a script can do anything the page can). What it printed and returned goes back.
+ */
+export async function runScriptForAi(code: string): Promise<{ ok: boolean; text: string }> {
+  useAiLink.setState((s) => ({ runs: s.runs + 1 }));
+  const st = useAiLink.getState();
+  if (!st.scripts) return { ok: false, text: 'The user hasn\'t let the AI run scripts (File → AI link… → Let the AI run scripts). Use run_commands instead, or ask them to turn scripts on.' };
+  if (st.paused) return { ok: false, text: 'The user paused the AI link: nothing ran. Wait for them to carry on (or ask them to).' };
+  if (useWindows.getState().wins.console.place === 'closed') updateWindows((w) => openWin(w, 'console'));
+  useApp.getState().notify(`${clientLabel(st.client)} asks to run a script: read it, then Allow or Deny in the console.`, 'warn');
+  const allow = await askAllow([], [], code);
+  if (!allow) {
+    note('The AI’s script was not allowed.');
+    return { ok: false, text: 'The user didn\'t allow the script: nothing ran.' };
+  }
+  const r = await submitScript(code, 'ai');
+  return { ok: r.ok, text: r.text };
+}
+
 function onMessage(raw: string): void {
-  let msg: { type?: string; id?: number; commands?: string; client?: string; reason?: string };
+  let msg: { type?: string; id?: number; commands?: string; code?: string; client?: string; reason?: string; version?: string };
   try { msg = JSON.parse(raw); } catch { return; }
   switch (msg.type) {
     case 'welcome': {
-      useAiLink.setState({ status: 'paired', client: msg.client ?? null, error: null, runs: 0 });
+      useAiLink.setState({ status: 'paired', client: msg.client ?? null, error: null, runs: 0, bridge: Number(msg.version) || 1 });
       saveAiLink({ auto: true });
       const who = clientLabel(msg.client ?? null);
       note(`The AI link is on: ${who} can use this console. What it runs shows here, marked AI.`);
@@ -116,6 +152,15 @@ function onMessage(raw: string): void {
     case 'reference':
       send({ type: 'result', id: msg.id, ok: true, text: commandReference() });
       return;
+    case 'script': {
+      const id = msg.id, code = String(msg.code ?? '');
+      queue = queue.then(async () => {
+        let r: { ok: boolean; text: string };
+        try { r = await runScriptForAi(code); } catch (e) { r = { ok: false, text: `The app couldn't run that: ${e instanceof Error ? e.message : String(e)}` }; }
+        send({ type: 'result', id, ...r });
+      });
+      return;
+    }
     case 'run': {
       const id = msg.id, commands = String(msg.commands ?? '');
       queue = queue.then(async () => {

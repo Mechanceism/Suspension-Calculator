@@ -4,7 +4,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { useApp, defaultDesign, pickDesign } from '../src/app/store';
 import { runLine } from '../src/app/console/commands';
 import { useConsole, answerAsk } from '../src/app/console/consoleStore';
-import { runForAi, setApproval, setAiPaused, useAiLink } from '../src/app/ai/aiLink';
+import { runForAi, runScriptForAi, setApproval, setAiPaused, setAiScripts, useAiLink } from '../src/app/ai/aiLink';
+import { undo } from '../src/app/history';
 import { linesToAsk } from '../src/app/ai/approval';
 import { modelSnapshot, testsSnapshot } from '../src/app/project';
 import { initHistory, resetHistory } from '../src/app/history';
@@ -23,6 +24,7 @@ beforeEach(() => {
   resetHistory();
   setAiPaused(false);
   setApproval('files');
+  setAiScripts(false);
 });
 
 describe('what the setting asks about', () => {
@@ -83,6 +85,48 @@ describe('the AI’s requests', () => {
     expect((await p).ok).toBe(false);
     expect(useApp.getState().fileName).toBeNull();
     expect(useAiLink.getState().paused).toBe(true);
+  });
+});
+
+describe('the AI’s scripts (K6)', () => {
+  const code = `for (const m of [1000, 1100]) { await app.set('car/body/mass', m); app.print('mass', app.get('car/body/mass')) }\nreturn 'done'`;
+  it('off by default: turned away, nothing runs, the AI told how', async () => {
+    expect(useAiLink.getState().scripts).toBe(false);
+    expect(await runScriptForAi(code)).toEqual({ ok: false, text: expect.stringMatching(/hasn't let the AI run scripts[\s\S]*run_commands/) });
+    expect(useConsole.getState().asking).toBeNull();
+    expect(mass()).toBe(300);
+  });
+
+  it('on: always waits for Allow, its whole code shown, even with no approvals; then runs as one Undo step, marked AI', async () => {
+    setAiScripts(true);
+    setApproval('none');
+    const p = runScriptForAi(code);
+    await until(() => !!useConsole.getState().asking);
+    expect(useConsole.getState().asking).toEqual({ lines: [], asked: [], script: code });
+    expect(mass()).toBe(300);
+    answerAsk(true);
+    expect(await p).toEqual({ ok: true, text: 'mass 1000\nmass 1100\ndone' });
+    expect(mass()).toBe(1100);
+    expect(useConsole.getState().entries.at(-1)).toMatchObject({ source: 'ai', script: true, ok: true });
+    expect(useConsole.getState().scripts).not.toContain(code.trim());
+    undo();
+    expect(mass()).toBe(300);
+  });
+
+  it('Deny: nothing runs; paused: turned away; a mistake comes back', async () => {
+    setAiScripts(true);
+    const p = runScriptForAi(code);
+    await until(() => !!useConsole.getState().asking);
+    answerAsk(false);
+    expect(await p).toEqual({ ok: false, text: 'The user didn\'t allow the script: nothing ran.' });
+    expect(mass()).toBe(300);
+    setAiPaused(true);
+    expect((await runScriptForAi(code)).text).toMatch(/paused/);
+    setAiPaused(false);
+    const q = runScriptForAi(`await app.set('car/body/nope', 1)`);
+    await until(() => !!useConsole.getState().asking);
+    answerAsk(true);
+    expect(await q).toEqual({ ok: false, text: expect.stringMatching(/^Error: [\s\S]*show car\/body[\s\S]*one Undo step/) });
   });
 });
 

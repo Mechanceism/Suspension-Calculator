@@ -1,6 +1,6 @@
 /**
  * Round 29, K2: the console's JavaScript mode, for scripts of your own (the user: "Both" — the commands, and a
- * JavaScript mode; never for the AI link). A script runs with `app`:
+ * JavaScript mode). K6: the AI's too, only if you've let it, each read and allowed by you first. A script runs with `app`:
  *
  *   await app.run('set car/body/mass 1250')   a command (what it gave back: { ok, text, data })
  *   app.get('FL/part-uca/pt-ucaOut')          a row's value: a number, [x, y, z], a choice's value or text

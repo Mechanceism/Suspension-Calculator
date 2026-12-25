@@ -3,7 +3,8 @@
 //
 // An MCP server (stdio) for your AI client (Claude Code, Claude Desktop, …), and a small WebSocket server on this
 // computer only (127.0.0.1) that the Suspension Calculator links to with a six-digit code. The AI sends the app's
-// console commands and sees only what they give back: never your files. Node 18 or later; nothing to install.
+// console commands and sees only what they give back: never your files. If you let it (the app's AI link dialog),
+// it can also send JavaScript scripts, each shown to you in full to Allow or Deny. Node 18 or later; nothing to install.
 //
 //   Claude Code:     claude mcp add suspension-calculator -- node "<this file>"
 //   Claude Desktop:  "mcpServers": { "suspension-calculator": { "command": "node", "args": ["<this file>"] } }
@@ -17,7 +18,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-const VERSION = '1';
+// (2: run_script, round 29 K6.)
+const VERSION = '2';
 const PROTOCOL = 1;
 const BASE_PORT = Number(process.env.SC_AI_PORT) || 47914;
 const STATE_DIR = process.env.SC_AI_STATE_DIR || path.join(os.homedir(), '.suspension-calculator');
@@ -186,6 +188,11 @@ const TOOLS = [
     description: 'Run console commands in the Suspension Calculator, one a line, in turn (stopping at the first that fails). Returns what each gave back. The user sees each command in the app\'s console as it runs, and may be asked to allow it. Each command that changes the design is one Undo step for the user.',
     inputSchema: { type: 'object', properties: { commands: { type: 'string', description: 'One or more commands, a line each, e.g. "show car/body" or "set car/body/mass 1250".' } }, required: ['commands'] },
   },
+  {
+    name: 'run_script',
+    description: 'Run a JavaScript script in the Suspension Calculator (the body of an async function of `app`: await app.run(command), app.get(path), await app.set(path, value), app.state(key), app.results(corner), app.print(...); loops and maths), for sweeps that would take many run_commands calls. Only if the user has let you run scripts (otherwise it says so: use run_commands); each script waits for the user to read it and Allow it. The whole script is one Undo step. Returns what it printed and what it returned.',
+    inputSchema: { type: 'object', properties: { code: { type: 'string', description: 'The script, e.g. "for (const y of [320, 330, 340]) { await app.set(\'FL/part-uca/pt-ucaOut.y\', y); app.print(y, app.results(\'FL\').camberGain) }".' } }, required: ['code'] },
+  },
 ];
 
 const out = (msg) => process.stdout.write(JSON.stringify(msg) + '\n');
@@ -210,6 +217,15 @@ async function callTool(name, args) {
     const r = await ask({ type: 'run', commands });
     if (r.closed) return text('The app closed the link before the commands finished (what ran before that stays). Call link_status.', true);
     if (r.timeout) return text('Still running after 30 minutes (a long test, or waiting for the user to allow it): its result shows in the app\'s console.', true);
+    return text(String(r.text ?? ''), r.ok === false);
+  }
+  if (name === 'run_script') {
+    const code = String(args?.code ?? '');
+    if (!code.trim()) return text('Give the script.', true);
+    if (!app) return text(howToLink(), true);
+    const r = await ask({ type: 'script', code });
+    if (r.closed) return text('The app closed the link before the script finished. Call link_status.', true);
+    if (r.timeout) return text('Still waiting or running after 30 minutes: its result shows in the app\'s console.', true);
     return text(String(r.text ?? ''), r.ok === false);
   }
   throw Object.assign(new Error(`No tool "${name}".`), { code: -32602 });

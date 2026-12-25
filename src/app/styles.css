@@ -1296,3 +1296,6 @@ span.kd-dim { cursor: default; }
 .console-ask-text { flex: 1; min-width: 0; }
 .console-ask pre { margin: 4px 0; white-space: pre-wrap; font: inherit; color: #e6e6e6; max-height: 9em; overflow: auto; }
 .console-input .chip.paused { border-color: #f6c177; color: #f6c177; }
+.console-ask.script { border-top-color: #f4a261; background: #2c1f18; }
+.console-ask pre.console-ask-script { max-height: 16em; background: #11151b; border: 1px solid #39414e; border-radius: 4px; padding: 4px 6px; }
+.console-entry.ai.script .console-who { color: #4cc9f0; }

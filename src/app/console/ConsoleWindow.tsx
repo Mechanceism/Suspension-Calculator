@@ -77,7 +77,7 @@ export function ConsoleWindow() {
         {entries.map((e) => (
           <div key={e.id} className={`console-entry ${e.source}${e.ok === false ? ' failed' : ''}${e.script ? ' script' : ''}`}>
             {e.line && (e.script
-              ? <pre className="console-line"><span className="console-who">JS</span>{e.line}</pre>
+              ? <pre className="console-line"><span className="console-who">{e.source === 'ai' ? 'AI JS' : 'JS'}</span>{e.source === 'ai' ? ' ' : ''}{e.line}</pre>
               : <div className="console-line"><span className="console-who">{e.source === 'ai' ? 'AI' : e.source === 'user' ? '›' : ''}</span>{e.line}</div>)}
             {e.out && <pre className="console-out">{e.out}</pre>}
             {e.running && <div className="console-out muted"><span className="spinner" /> running…</div>}
@@ -85,11 +85,18 @@ export function ConsoleWindow() {
         ))}
       </div>
       {asking && (
-        <div className="console-ask" role="alertdialog" aria-label="Your AI asks">
-          <div className="console-ask-text"><b>{clientLabel(aiClient)} asks to run:</b>
-            <pre>{asking.lines.map((l) => `${asking.asked.includes(l) ? '▶ ' : '  '}${l}`).join('\n')}</pre>
-            <span className="small-text muted">{asking.asked.length < asking.lines.length ? '▶ the lines your setting asks about (File → AI link…). ' : ''}Nothing runs until you choose.</span>
-          </div>
+        <div className={`console-ask${asking.script !== undefined ? ' script' : ''}`} role="alertdialog" aria-label="Your AI asks">
+          {asking.script !== undefined ? (
+            <div className="console-ask-text"><b>{clientLabel(aiClient)} asks to run this script (JavaScript):</b>
+              <pre className="console-ask-script">{asking.script}</pre>
+              <span className="small-text muted">Read it first: a script can do anything this page can (change the design, run commands with no further asking, read what&apos;s kept in this browser). The whole script is one Undo step. Nothing runs until you choose.</span>
+            </div>
+          ) : (
+            <div className="console-ask-text"><b>{clientLabel(aiClient)} asks to run:</b>
+              <pre>{asking.lines.map((l) => `${asking.asked.includes(l) ? '▶ ' : '  '}${l}`).join('\n')}</pre>
+              <span className="small-text muted">{asking.asked.length < asking.lines.length ? '▶ the lines your setting asks about (File → AI link…). ' : ''}Nothing runs until you choose.</span>
+            </div>
+          )}
           <button className="primary" onClick={() => answerAsk(true)}>Allow</button>
           <button onClick={() => answerAsk(false)}>Deny</button>
         </div>

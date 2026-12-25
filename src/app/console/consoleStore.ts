@@ -26,8 +26,8 @@ interface ConsoleState {
   scripts: string[];
   /** (K2) What the box takes: commands, or JavaScript. */
   mode: 'commands' | 'js';
-  /** (K4) The AI's request waiting for you: its lines, and those the setting asks about. */
-  asking: { lines: string[]; asked: string[] } | null;
+  /** (K4) The AI's request waiting for you: its lines, and those the setting asks about; (K6) or its script. */
+  asking: { lines: string[]; asked: string[]; script?: string } | null;
 }
 
 const KEEP = 500;
@@ -44,11 +44,11 @@ export const useConsole = create<ConsoleState>(() => ({ entries: [], history: re
 
 let answer: ((allow: boolean) => void) | null = null;
 /** (K4) Ask you to allow the AI's request (shown above the console's box); true: allowed. One at a time. */
-export function askAllow(lines: string[], asked: string[]): Promise<boolean> {
+export function askAllow(lines: string[], asked: string[], script?: string): Promise<boolean> {
   answer?.(false);
   return new Promise((resolve) => {
     answer = (allow) => { answer = null; useConsole.setState({ asking: null }); resolve(allow); };
-    useConsole.setState({ asking: { lines, asked } });
+    useConsole.setState({ asking: { lines, asked, ...(script !== undefined ? { script } : {}) } });
   });
 }
 /** (K4) Your answer to the request waiting (none waiting: nothing happens). */
@@ -92,21 +92,22 @@ export async function submit(text: string, source: Source = 'user'): Promise<Com
 }
 
 /**
- * (K2) Run a JavaScript script of yours, logged: what it prints goes under it as it comes, then what it returned (or
- * what went wrong). Yours only — the AI link (K3) sends commands, never this.
+ * (K2) Run a JavaScript script, logged: what it prints goes under it as it comes, then what it returned (or what went
+ * wrong). Yours, or (K6) the AI's once you've allowed it (marked AI; not kept with your scripts). `text`: all it showed.
  */
-export async function submitScript(code: string): Promise<CommandResult> {
+export async function submitScript(code: string, source: Source = 'user'): Promise<CommandResult> {
   const src = code.replace(/\s+$/, '');
-  useConsole.setState((s) => {
+  if (source === 'user') useConsole.setState((s) => {
     const scripts = [...s.scripts.filter((h) => h !== src), src].slice(-50);
     keep(SCRIPTS_KEY, scripts);
     return { scripts };
   });
-  const id = push({ source: 'user', line: src, running: true, script: true });
+  const id = push({ source, line: src, running: true, script: true });
   const printed: string[] = [];
   const r = await runScript(src, (t) => { printed.push(t); update(id, { out: printed.join('\n') }); });
   const tail = r.ok ? (r.data === undefined && printed.length ? '' : r.text)
     : `${r.text}\n(What it changed before that is one Undo step.)`;
-  update(id, { out: [...printed, tail].filter(Boolean).join('\n'), ok: r.ok, running: false });
-  return r;
+  const shown = [...printed, tail].filter(Boolean).join('\n');
+  update(id, { out: shown, ok: r.ok, running: false });
+  return { ...r, text: shown || 'Done.' };
 }

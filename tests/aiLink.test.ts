@@ -7,8 +7,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { useApp, defaultDesign, pickDesign } from '../src/app/store';
 import { bridgeScript } from '../src/app/ai/aiBridge';
-import { connectAi, disconnectAi, useAiLink, replyText } from '../src/app/ai/aiLink';
-import { useConsole } from '../src/app/console/consoleStore';
+import { connectAi, disconnectAi, useAiLink, replyText, setAiScripts } from '../src/app/ai/aiLink';
+import { useConsole, answerAsk } from '../src/app/console/consoleStore';
 import { commandReference } from '../src/app/console/commands';
 import { initHistory, resetHistory } from '../src/app/history';
 
@@ -71,7 +71,7 @@ beforeEach(() => {
 describe('the bridge', () => {
   it('lists its tools; not linked, says the code to type in the app, and won’t run anything', async () => {
     const tools = (await rpc('tools/list')).result!.tools!.map((t) => t.name);
-    expect(tools).toEqual(['link_status', 'get_reference', 'run_commands']);
+    expect(tools).toEqual(['link_status', 'get_reference', 'run_commands', 'run_script']);
     const st = await tool('link_status');
     expect(st.text).toMatch(/not linked[\s\S]*AI link[\s\S]*code \d{6}/);
     const r = await tool('run_commands', { commands: 'show car/body' });
@@ -118,10 +118,21 @@ describe('linked', () => {
     expect((await tool('get_reference')).text).toBe(commandReference());
   });
 
-  it('JavaScript can’t be sent: the AI gets commands only', async () => {
+  it('JavaScript isn’t a command; a script (run_script) only if the user lets it, and only once they Allow it', async () => {
     const r = await tool('run_commands', { commands: 'app.store.getState()' });
     expect(r.isError).toBe(true);
     expect(r.text).toMatch(/No command “app.store.getState\(\)”/);
+    expect(useAiLink.getState().bridge).toBe(2);
+    setAiScripts(false);
+    const off = await tool('run_script', { code: `app.print('hi')` });
+    expect(off).toEqual({ isError: true, text: expect.stringMatching(/hasn't let the AI run scripts/) });
+    setAiScripts(true);
+    const p = tool('run_script', { code: `await app.set('car/body/mass', 1500); app.print(app.get('car/body/mass'))` });
+    await until(() => !!useConsole.getState().asking);
+    expect(pickDesign(useApp.getState()).vehicle.mass.value).toBe(300);
+    answerAsk(true);
+    expect(await p).toEqual({ isError: false, text: '1500' });
+    setAiScripts(false);
   });
 
   it('a second app is refused while one is linked; Disconnect closes the link', async () => {

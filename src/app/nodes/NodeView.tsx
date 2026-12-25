@@ -57,9 +57,9 @@ type WireEdge = Edge<{ edge: GraphEdge }>;
  * W3: what a connection the user is drawing would do (its sockets' ids are `row:in` / `row:out`). W4: checked on the
  * design as it is (a drive the simulation can't share is refused, with why).
  */
-const wireOfConnection = (c: { source: string | null; sourceHandle?: string | null; target: string | null; targetHandle?: string | null }) =>
+const wireOfConnection = (c: { source: string | null; sourceHandle?: string | null; target: string | null; targetHandle?: string | null }, level: NodeLevel) =>
   (c.source && c.target
-    ? wireFor({ node: c.source, row: (c.sourceHandle ?? '').replace(/:out$/, '') }, { node: c.target, row: (c.targetHandle ?? '').replace(/:in$/, '') }, useApp.getState())
+    ? wireFor({ node: c.source, row: (c.sourceHandle ?? '').replace(/:out$/, '') }, { node: c.target, row: (c.targetHandle ?? '').replace(/:in$/, '') }, useApp.getState(), level)
     : { refused: '' });
 
 /**
@@ -109,10 +109,10 @@ function NodeTitle({ n }: { n: GraphNode }) {
   );
 }
 /** The same, from the two sockets a drag ended between (started at either end). */
-const wireOfHandles = (a: { nodeId: string; id?: string | null; type: HandleType }, b: { nodeId: string; id?: string | null; type: HandleType }) => {
+const wireOfHandles = (a: { nodeId: string; id?: string | null; type: HandleType }, b: { nodeId: string; id?: string | null; type: HandleType }, level: NodeLevel) => {
   const [src, dst] = a.type === 'source' ? [a, b] : [b, a];
   if (src.type !== 'source' || dst.type !== 'target') return { refused: 'A wire goes from an output (right side) to an input (left side).' };
-  return wireOfConnection({ source: src.nodeId, sourceHandle: src.id, target: dst.nodeId, targetHandle: dst.id });
+  return wireOfConnection({ source: src.nodeId, sourceHandle: src.id, target: dst.nodeId, targetHandle: dst.id }, level);
 };
 
 /** A row's values: typed boxes, a drop-down, tick boxes, a button, or its plain value. */
@@ -188,11 +188,11 @@ const PartNode = memo(function PartNode({ data }: NodeProps<FlowNode>) {
         <div key={r.id} className={`gnode-row${data.lit.includes(r.id) ? ' lit' : ''}${r.point ? ' pickable' : ''}${r.result ? ' result' : ''}${r.out && !r.in && !r.inputs && !r.choice && !r.checks ? ' out' : ''}`}
           onClick={r.point ? (e) => { e.stopPropagation(); data.onRow(n, r); } : undefined} title={r.point ? 'Pick this point' : undefined}>
           {/* W3: a socket that takes wires is round and ringed: drag from an output to it, or off it to take the wire away. */}
-          {r.in && <Handle type="target" position={Position.Left} id={`${r.id}:in`} isConnectable={!!r.wire} className={`sock${r.wire ? ' wire' : ''}`} style={{ background: SOCKET_COLORS[r.in] }} />}
+          {r.in && <Handle type="target" position={Position.Left} id={`${r.id}:in`} isConnectable={!!r.wire} className={`sock${r.wire ? ' wire' : ''}`} style={{ background: SOCKET_COLORS[r.in] }} title={r.hint} />}
           <span className="gnode-label">{r.label}</span>
           <RowValue n={n} r={r} onResult={data.onResult} />
           {r.out && <Handle type="source" position={Position.Right} id={`${r.id}:out`} isConnectable={!!r.wire} className={`sock${r.wire ? ' wire' : ''}`} style={{ background: SOCKET_COLORS[r.out] }}
-            title={r.wire ? (r.out === 'drive' ? 'Drag from here to a corner’s Drive or a differential’s input' : 'Drag from here to a corner to wire it') : undefined} />}
+            title={r.hint ?? (r.wire ? (r.out === 'drive' ? 'Drag from here to a corner’s Drive or a differential’s input' : 'Drag from here to a corner to wire it') : undefined)} />}
         </div>
       ))}
     </div>
@@ -322,6 +322,9 @@ function NodeCanvas({ level, setNodeLevel }: { level: NodeLevel; setNodeLevel: (
   const groups = useMemo(() => designGroups(design), [design]);
   const shownLevel: NodeLevel = level !== 'car' && !groups.some((g) => g.root === level) ? 'car' : level;
   useEffect(() => { if (shownLevel !== level) setNodeLevel(shownLevel); }, [shownLevel, level, setNodeLevel]);
+  // (Round 28, C1: the level a wire is drawn at — inside a corner, it moves a mount.)
+  const levelRef = useRef<NodeLevel>(shownLevel);
+  levelRef.current = shownLevel;
 
   const graph = useMemo(() => placed(nodeGraph(design, shownLevel), shownLevel, design.nodeLayout), [design, shownLevel]);
   const activeRoot = rootOf(design.activeCorner, design.links);
@@ -383,9 +386,9 @@ function NodeCanvas({ level, setNodeLevel }: { level: NodeLevel; setNodeLevel: (
 
   // W3: wiring. A wire may be drawn where `wireFor` says what it does; dropped on a socket it can't go to, the
   // reason is shown.
-  const isValidConnection = useCallback((c: Connection | Edge) => !('refused' in wireOfConnection(c)), []);
+  const isValidConnection = useCallback((c: Connection | Edge) => !('refused' in wireOfConnection(c, levelRef.current)), []);
   const onConnect = useCallback((c: Connection) => {
-    const w = wireOfConnection(c);
+    const w = wireOfConnection(c, levelRef.current);
     if (!('refused' in w)) applyWire(w);
   }, []);
   const onConnectEnd = useCallback((_: MouseEvent | TouchEvent, st: FinalConnectionState) => {
@@ -398,12 +401,12 @@ function NodeCanvas({ level, setNodeLevel }: { level: NodeLevel; setNodeLevel: (
       if (e?.cut) applyWire(e.cut);
       return;
     }
-    const w = wireOfHandles(st.fromHandle, st.toHandle);
+    const w = wireOfHandles(st.fromHandle, st.toHandle, levelRef.current);
     if ('refused' in w) useApp.getState().notify(w.refused, 'warn');
   }, []);
   // Dragged off its input: onto another corner's socket, the wire moves there; dropped on nothing, it's taken away.
   const onReconnect = useCallback((old: WireEdge, c: Connection) => {
-    const w = wireOfConnection(c);
+    const w = wireOfConnection(c, levelRef.current);
     if ('refused' in w) return;
     if (old.data?.edge.cut) applyWire(old.data.edge.cut);
     applyWire(w);
@@ -411,7 +414,7 @@ function NodeCanvas({ level, setNodeLevel }: { level: NodeLevel; setNodeLevel: (
   const onReconnectEnd = useCallback((_: MouseEvent | TouchEvent, e: WireEdge, _h: HandleType, st: FinalConnectionState) => {
     if (st.isValid) return;
     if (st.toHandle && st.fromHandle) {
-      const w = wireOfHandles(st.fromHandle, st.toHandle);
+      const w = wireOfHandles(st.fromHandle, st.toHandle, levelRef.current);
       if ('refused' in w) useApp.getState().notify(w.refused, 'warn');
       return;
     }

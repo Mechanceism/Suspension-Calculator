@@ -11,6 +11,10 @@ import { formatValue } from '../../core/units/units';
 import type { SuspensionKind } from '../../core/suspension/doubleWishbone';
 import type { CornerId } from '../../core/vehicle/vehicle';
 import type { EditTo, ChoiceTo, WireOp, ModeTo } from './graph';
+import { mountOn, brakeCornersOf, armOf, movedNotice, MOUNT_POINT, type MountOp } from './mounts';
+import { toGeometry, fittedSpring } from '../store';
+import { DoubleWishbone } from '../../core/suspension/doubleWishbone';
+import { CORNER_IDS, isFront } from '../../core/vehicle/vehicle';
 import { drivelineOf, cutDrive, wireDrive, newDiffId, removeDiff, newMotorId, removeMotor, MAIN_MOTOR, type DiffSpec } from '../driveline';
 import { newSteerId, removeSteerNode, MAIN_RACK } from '../steerNodes';
 import { isMcId, isValveId, isAbsId, type McType } from '../brakeLines';
@@ -161,6 +165,8 @@ function editDiff(id: string, f: (d: DiffSpec) => DiffSpec) {
  * motor or a differential's output (one that the simulation can't drive is refused, with why).
  */
 export function applyWire(op: WireOp) {
+  // (Round 28, C1: a mount moved inside a corner design.)
+  if (op.op === 'mount') return wireMount(op);
   const s = useApp.getState();
   // (W7: from a Steering or Power steering node added; a Power steering node from a Steering node.)
   if (op.op === 'steer') return op.node ? s.wireSteerNode(op.corner, op.node) : s.wireSteer(op.corner, op.via);
@@ -186,6 +192,34 @@ export function applyWire(op: WireOp) {
   const next = wireDrive(dl, op.from, op.to);
   if ('refused' in next) return s.notify(next.refused, 'warn');
   s.setDriveline(next);
+}
+
+/**
+ * Round 28, C1: a mount wired to another part of a corner design. Its point stays where it is (the user: "Stays where
+ * it is"), carried by the new part from then on; a notice says it may sit off that part, with Select. One undo step.
+ */
+function wireMount(op: MountOp) {
+  activate(op.corner);
+  const s = useApp.getState();
+  if (mountOn(s, op.corner, op.mount) === op.on) return;
+  const corners = op.mount === 'brake' ? brakeCornersOf(s, op.corner) : [];
+  if (op.mount === 'damper' || op.mount === 'pushrod') {
+    const next = op.mount === 'damper' ? { ...s.geom, damperArm: armOf(op.on) } : { ...s.geom, pushrodOn: armOf(op.on) };
+    try { new DoubleWishbone(toGeometry(next)).design(); } catch (err) {
+      return s.notify(`Can’t move it there: ${err instanceof Error ? err.message : String(err)}`, 'error');
+    }
+    useApp.setState({ geom: next, presetId: 'custom', ...(op.mount === 'damper' ? { spring: fittedSpring(next, s.spring) } : {}) });
+  } else if (op.mount === 'bar') {
+    // (The drop link is its axle's: every axle this design is on.)
+    const axles = [...new Set(CORNER_IDS.filter((id) => rootOf(id, s.links) === rootOf(op.corner, s.links)).map((id): 'front' | 'rear' => (isFront(id) ? 'front' : 'rear')))];
+    const dropLinkOn = op.on === 'spring' ? 'rocker' as const : armOf(op.on);
+    useApp.setState({ shared: { ...s.shared, ...Object.fromEntries(axles.map((a) => [a, { ...s.shared[a], dropLinkOn }])) } as typeof s.shared });
+  } else {
+    const brake = op.on === 'upright' ? 'outboard' as const : 'inboard' as const;
+    useApp.setState({ settings: { ...s.settings, ...Object.fromEntries(corners.map((id) => [id, { ...s.settings[id], brake }])) } as typeof s.settings });
+  }
+  const point = MOUNT_POINT[op.mount];
+  s.notify(movedNotice(op.mount, op.on, corners), 'info', point ? { label: 'Select', run: () => useApp.getState().select({ kind: 'point', id: point }) } : undefined);
 }
 
 /** Round 24, W3: a node's mode switched (On / Off / Bypass). */

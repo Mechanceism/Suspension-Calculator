@@ -32,6 +32,7 @@ import {
 } from '../store';
 import { brakesOf } from '../optimizer';
 import { componentDefs, pointLabel } from '../components';
+import { mountChoices, mountOn, mountWire, brakeCornersOf, MOUNT_POINT, type MountKind, type MountOp } from './mounts';
 import { lockKeys } from '../locks';
 import { SUSPENSION_KINDS, SUSPENSION_LABELS, type SuspensionKind } from '../../core/suspension/doubleWishbone';
 import { strengthRoot, type PartStrengthSpec } from '../../core/suspension/strength';
@@ -112,6 +113,8 @@ export interface NodeRow {
   result?: { key: OutputKey | 'rollStiffness'; corner: CornerId; hint: string };
   /** W3: its socket takes (or gives) wires the user draws — wiring it changes the car (`wireFor`). */
   wire?: boolean;
+  /** Round 28, C1: what dragging from its socket does (its tooltip), where it isn't the car's usual. */
+  hint?: string;
 }
 
 /**
@@ -137,7 +140,9 @@ export type WireOp =
   // W4: the drive — from the motor or a differential's output to a corner (the motor straight to one: a hub motor) or
   // to a differential; `to` a corner or a differential's id. A cut takes the wire into `to` away.
   // (W6: from a motor added too.)
-  | { op: 'drive'; from: DriveFrom; to: string } | { op: 'driveCut'; to: string };
+  | { op: 'drive'; from: DriveFrom; to: string } | { op: 'driveCut'; to: string }
+  // Round 28, C1: inside a corner design, a mount moved to another part (`mounts.ts`).
+  | MountOp;
 /** W3: what a node's mode switch changes (W4: the Brakes — W5: the master cylinder —, a differential; W5: the valve, the handbrake). */
 export type ModeTo = 'aero' | 'tow' | 'powerSteering' | 'brakes' | 'valve' | 'handbrake' | { diff: string } | { aeroPart: string } | { assist: string }
   // (W8: a master cylinder or a valve added; W9: the first ABS module, or one added.)
@@ -301,7 +306,9 @@ const cornerOfNode = (nodeId: string): CornerId | null => {
  * or through the power steering) and the brakes reach the corners they're wired to; the rest of the car's wires are
  * fixed for now.
  */
-export function wireFor(from: { node: string; row: string }, to: { node: string; row: string }, d?: DesignState): WireOp | { refused: string } {
+export function wireFor(from: { node: string; row: string }, to: { node: string; row: string }, d?: DesignState, level: NodeLevel = 'car'): WireOp | { refused: string } {
+  // Round 28, C1: inside a corner design, a wire moves a mount.
+  if (level !== 'car') return mountWire(from, to, d, d ? rootOf(level, d.links) : level);
   const corner = cornerOfNode(to.node);
   const src = `${from.node}:${from.row}`;
   // W4: the drive — the motor's Drive or a differential's output, into a corner's Drive or a differential's input.
@@ -961,9 +968,11 @@ function groupGraph(d: DesignState, level: CornerId): NodeGraph {
   const powered = group.corners.some((id) => d.settings[id].powered);
   const brakes = group.corners.map((id) => d.settings[id].brake).filter((b) => b !== 'none');
   const barAxles = [...new Set(group.corners.map(axleOf))].filter((a) => axleOn(d, a));
-  const dropOn = barAxles.length ? d.shared[barAxles[0]!].dropLinkOn ?? 'lca' : 'lca';
-  const barPart: ComponentId = dropOn === 'rocker' ? 'spring' : present.includes(dropOn) ? dropOn : 'upright';
-  const brakePart: ComponentId = brakes.some((b) => b === 'outboard') ? 'upright' : 'chassis';
+  // (C1: where the drop link and the brake are; each part they may go on has their socket, wired or not.)
+  const barPart = mountOn(d, group.root, 'bar');
+  const brakePart = mountOn(d, group.root, 'brake');
+  const choices = mountChoices(d, group.root);
+  const brakeMoves = brakeCornersOf(d, group.root).length > 0;
 
   // Where each input from the car lands. Every one keeps its socket (the user: a connection shouldn't disappear when
   // a feature is off): the wire shows whether it reaches this corner (none when it doesn't steer, isn't driven or has
@@ -981,6 +990,26 @@ function groupGraph(d: DesignState, level: CornerId): NodeGraph {
   ];
   /** The inputs whose part this design has (a corner that doesn't steer has no rack). */
   const inputs = allInputs.filter((i) => present.includes(i.part));
+  /** C1: a mount's sockets can be wired when it has somewhere else to go. */
+  const movable = (m: MountKind) => choices[m].filter((p) => present.includes(p)).length > 1 && (m !== 'brake' || brakeMoves);
+  const inputMount = (id: string): MountKind | null => (id === 'bar' ? 'bar' : id === 'brake' ? 'brake' : null);
+  /** C1: the spare sockets on a part a mount isn't on (yet), with what wiring them does. */
+  const spareRows = (id: ComponentId): NodeRow[] => {
+    const rows: NodeRow[] = [];
+    for (const m of ['bar', 'brake'] as const) {
+      const i = allInputs.find((x) => x.id === m)!;
+      if (i.part !== id && choices[m].includes(id) && movable(m)) rows.push({ id: `in-${m}`, label: i.label, text: m === 'bar' ? 'Not on this part' : id === 'chassis' ? 'Not inboard' : 'Not at the wheel', in: i.kind, wire: true });
+    }
+    for (const m of ['damper', 'pushrod'] as const) {
+      const k = MOUNT_POINT[m]!;
+      const on = mountOn(d, group.root, m);
+      if (id !== 'spring' && id !== on && choices[m].includes(id) && present.includes(id) && movable(m)) {
+        rows.push({ id: `pt-${k}`, label: pointLabel(k, kind, layout), text: 'Not on this part', out: jointKind(k), wire: true, hint: `Drag from here to the ${m === 'damper' ? 'coilover' : 'pushrod'}’s lower end to put it on this part (its point stays where it is)` });
+      }
+    }
+    return rows;
+  };
+  const mountRow = (k: PointKey) => (k === 'dmpArm' && movable('damper')) || (k === 'prArm' && movable('pushrod'));
 
   const root = group.root;
   // The parts' own strengths (the Strength menu's: its groups follow the strength links, not the dimension links).
@@ -995,6 +1024,7 @@ function groupGraph(d: DesignState, level: CornerId): NodeGraph {
     inputs: ([0, 1, 2] as const).map((axis) => ({ field: g.points[k][axis], unit: 'mm', to: { op: 'point', key: k, axis } as EditTo, title: `${'XYZ'[axis]}` })),
     lockKeys: ([0, 1, 2] as const).map((axis) => lockKeys.point(root, k, axis)),
     ...(ins.has(k) ? { in: jointKind(k) } : {}), ...(outs.has(k) ? { out: jointKind(k) } : {}),
+    ...(mountRow(k) ? { wire: true, ...(outs.has(k) ? { hint: 'This part carries it: drag from another part’s socket to the lower end to move it' } : {}) } : {}),
   });
   const out = designOut(c);
   const partNodes: GraphNode[] = present.map((id) => {
@@ -1002,8 +1032,9 @@ function groupGraph(d: DesignState, level: CornerId): NodeGraph {
     const ins = new Set(parentsOf(id).flatMap((p) => shared(id, p)));
     const outs = new Set(childrenOf(id).flatMap((ch) => shared(id, ch)));
     const rows: NodeRow[] = [
-      ...inputs.filter((i) => i.part === id).map((i) => ({ id: `in-${i.id}`, label: i.label, in: i.kind })),
+      ...inputs.filter((i) => i.part === id).map((i) => { const m = inputMount(i.id); return { id: `in-${i.id}`, label: i.label, in: i.kind, ...(m && movable(m) ? { wire: true } : {}) }; }),
       ...[...new Set(def.points)].map((k) => pointRow(k, ins, outs)),
+      ...spareRows(id),
     ];
     if (id === 'spring') {
       if (rockerAllowed(kind)) rows.push({ id: 'layout', label: 'Layout', choice: { value: layoutOf(g), options: [['coilover', kind === 'multilink' ? 'Coilover, upright → chassis' : 'Coilover, arm → chassis'], ['rocker', 'Pushrod / pullrod + rocker']], to: { op: 'layout' } } });
@@ -1028,7 +1059,7 @@ function groupGraph(d: DesignState, level: CornerId): NodeGraph {
   const linkage: GraphNode[] = kind === 'custom'
     ? [{ id: 'linkage', tone: 'linkage', title: 'Linkage', subtitle: 'Edit it in the Linkage editor', x: 0, y: 0, rows: [{ id: 'bodies', label: 'Bodies', text: String(g.custom?.bodies.length ?? 0) }, { id: 'joints', label: 'Joints', text: String(g.custom?.joints.length ?? 0) }], pick: { corner: group.root } }]
     : [];
-  const groupIn: GraphNode = { id: 'in', tone: 'groupIo', title: 'From the car', x: 0, y: 0, rows: allInputs.map((i) => ({ id: i.id, label: i.label, out: i.kind })) };
+  const groupIn: GraphNode = { id: 'in', tone: 'groupIo', title: 'From the car', x: 0, y: 0, rows: allInputs.map((i) => { const m = inputMount(i.id); return { id: i.id, label: i.label, out: i.kind, ...(m && movable(m) ? { wire: true, hint: m === 'bar' ? 'Drag from here to the part the drop link goes on' : 'Drag from here to the upright (at the wheel) or the chassis (inboard)' } : {}) }; }) };
   const groupOut: GraphNode = { id: 'out', tone: 'groupIo', title: 'To the car', x: 0, y: 0, rows: [{ id: 'contact', label: 'Contact patch', in: 'contact' }, ...resultRows(out, ['rcHeight', 'rcMigration'], root)] };
 
   // Columns by how far each part is from the chassis (its longest chain of parents).

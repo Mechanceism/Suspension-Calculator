@@ -230,6 +230,7 @@ import type { PlaybackFrame } from '../core/tests/run';
 import { installWorkspacePoses } from './workspacePose';
 import { LiveBadge } from './panels/LiveLinkDialog';
 import { startAutoLink } from './live/liveLink';
+import { startAiAutoLink } from './ai/aiLink';
 
 // Tests / Results keep their own pose of the car apart from the Corner / Vehicle views'.
 installWorkspacePoses();
@@ -293,6 +294,8 @@ export function App() {
     initHeldDimensions();
     // Round 27, P4: linked last time (and not disconnected): the live link made again, quietly.
     startAutoLink();
+    // Round 29, K3: and the AI link, the same way.
+    startAiAutoLink();
     // Round 9, K5: an untitled start (no ?options in the address) asks what the project is for.
     if (startsWithChoice(window.location.search, s.fileName)) openStartChoice(true);
   }, []);

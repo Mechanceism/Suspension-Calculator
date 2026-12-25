@@ -585,3 +585,23 @@ export function complete(line: string): string[] {
   const node = nodeAt(level, parts[1]!);
   return node ? node.rows.map((r) => `${parts[0]}/${parts[1]}/${r.id}`).filter((x) => x.toLowerCase().startsWith(last.toLowerCase())) : [];
 }
+
+/**
+ * Round 29, K3 / K5: the command reference the AI reads first (the AI link's get_reference): how rows are named, every
+ * command in full.
+ */
+export function commandReference(): string {
+  return [
+    '# The Suspension Calculator console',
+    '',
+    'Commands, one a line; each command that changes the design is one Undo step for the user.',
+    '',
+    '## Paths',
+    'Every row of the node view is `level/node/row`. The level: `car`, or a corner design (`FL`, `FR`, `RL`, `RR`; corners',
+    'sharing a design share its level: `levels` lists them). Nodes and rows by id or by name (case and spaces ignored;',
+    'a name with spaces in "quotes"). A point is one row (`… x y z`, or one axis: `row.x`).',
+    '',
+    '## Commands',
+    ...COMMANDS.map((c) => `- \`${c.usage}\`: ${c.help}`),
+  ].join('\n');
+}

@@ -1284,3 +1284,11 @@ span.kd-dim { cursor: default; }
 .console-hint { padding: 2px 10px; border-top: 1px solid #2b313c; max-height: 4.5em; overflow: auto; }
 .console-input { display: flex; align-items: flex-start; gap: 6px; padding: 6px 10px; border-top: 1px solid #2b313c; }
 .console-input textarea { flex: 1; resize: none; background: #11151b; color: #e6e6e6; border: 1px solid #39414e; border-radius: 4px; padding: 4px 6px; font: inherit; min-height: 22px; }
+.console-mode { display: inline-flex; border: 1px solid #39414e; border-radius: 4px; overflow: hidden; flex: none; }
+.console-mode button { background: transparent; color: var(--muted); border: 0; padding: 2px 8px; font-size: 12px; cursor: pointer; }
+.console-mode button.on { background: #2a3442; color: #e6e6e6; }
+.console-entry.script .console-line { margin: 0; font: inherit; color: #d7e3f4; }
+.console-entry.script .console-who { color: #f6c177; font-weight: 600; }
+.ai-copy { display: flex; gap: 6px; align-items: flex-start; margin: 4px 0; }
+.ai-copy pre { flex: 1; margin: 0; padding: 6px 8px; background: #11151b; border: 1px solid #39414e; border-radius: 4px; white-space: pre-wrap; word-break: break-all; font-size: 12px; }
+.console-input .chip.on { border-color: #4cc9f0; color: #b8f2e6; }

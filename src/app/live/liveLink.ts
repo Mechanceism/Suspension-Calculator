@@ -109,6 +109,26 @@ let holding = false;
 let stateTimer: ReturnType<typeof setTimeout> | null = null;
 /** How long to wait for the add-on's state before sending the design anyway. */
 export const STATE_MS = 3000;
+/** Moves from the add-on that changed nothing are answered with the design (to show the app's points there), at most
+ * ECHO_LIMIT times in ECHO_MS: past that the add-on and the app would only keep answering each other. */
+export const ECHO_LIMIT = 4;
+export const ECHO_MS = 10000;
+let echoes: number[] = [];
+let echoWarned = false;
+function answerEcho(host: string): void {
+  const now = Date.now();
+  echoes = echoes.filter((t) => now - t < ECHO_MS);
+  if (!echoes.length) echoWarned = false;
+  if (echoes.length >= ECHO_LIMIT) {
+    if (!echoWarned) {
+      echoWarned = true;
+      useApp.getState().notify(`${host} keeps sending back changes that change nothing here: the app stopped answering them for now, to spare ${host} the work. Your design in the app is unchanged.`, 'warn');
+    }
+    return;
+  }
+  echoes.push(now);
+  sendDesign();
+}
 
 const fileBase = (fileName: string | null) => (fileName || 'Untitled').replace(/\.susp\.json$/i, '');
 const send = (msg: object) => {
@@ -123,6 +143,8 @@ let current: { target: LiveTarget; code: string; port: number } | null = null;
 
 /** Connect to the add-on and pair with its code (`retry`: linking again by itself, quietly, until it's there). */
 export function connectLive(target: LiveTarget, code: string, port = useLive.getState().port, opts: { retry?: boolean } = {}): void {
+  echoes = [];
+  echoWarned = false;
   closeLink();
   if (retryTimer) { clearTimeout(retryTimer); retryTimer = null; }
   const name = LIVE_TARGET_NAME[target];
@@ -421,7 +443,8 @@ export function applyIncoming(msg: PointsMessage): IncomingResult {
   if (lost.length) notify(`${list(lost)}: moved in ${host} while posed, but no part carries ${lost.length === 1 ? 'it' : 'them'} in that pose, so ${lost.length === 1 ? 'it was' : 'they were'} not used. Move ${lost.length === 1 ? 'it' : 'them'} at the design position.`, 'warn');
   if (unknown.length) notify(`${host} sent points the app doesn't know: ${list(unknown)}.`, 'warn');
   // (A move put back, or not used: the add-on gets the design again so it shows the app's points.)
-  if (locked.length || lost.length || unknown.length || !changed) sendDesign();
+  if (locked.length || lost.length || unknown.length) sendDesign();
+  else if (!changed) answerEcho(host);
   return { set: a.set, locked, takenBack, lost, unknown };
 }
 
@@ -439,7 +462,8 @@ export function applyParams(msg: ParamsMessage) {
   for (const x of r.refused) notify(`${x.name} from ${host} wasn't used: it needs ${x.why}. The app's value was put back.`, 'warn');
   if (r.unknown.length) notify(`${host} sent parameters the app doesn't know: ${list(r.unknown)}.`, 'warn');
   // (Nothing set, or something put back: the add-in gets the design again so it shows the app's values.)
-  if (r.locked.length || r.refused.length || r.unknown.length || !r.set.length) sendDesign();
+  if (r.locked.length || r.refused.length || r.unknown.length) sendDesign();
+  else if (!r.set.length) answerEcho(host);
   return r;
 }
 

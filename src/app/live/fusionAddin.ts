@@ -35,6 +35,9 @@ PANEL_ID = 'SolidScriptsAddinsPanel'
 ATTR = 'SuspensionCalculator'
 QUIET = 0.4  # (s after the last change made here before what the app sent is applied)
 TOL = 1e-4   # (mm)
+TICK = 0.2   # (s: the shortest gap between two looks at the design)
+DUTY = 0.2   # (the most of Fusion's main thread the link may take: a slow tick spaces the next ones out)
+REFS_S = 5.0  # (s: how long the watched parameters and sketch points are kept before they are looked up again)
 SKETCH = 'Suspension hardpoints'
 COMPONENT = 'Suspension Calculator'  # (round 27, P7: the sketch's own component, moved there as any component)
 
@@ -45,13 +48,15 @@ _server = None
 _event = None
 _pump = None
 _pump_stop = threading.Event()
+_tick_free = threading.Event()  # (set when the last tick is done: never more than one waiting in Fusion's queue)
 _st = {}
 
 
 def _reset():
     _st.clear()
     _st.update({'design': None, 'data': None, 'params': {}, 'sketch': {}, 'others': {}, 'quiet_until': 0.0,
-                'status': 'Stopped', 'held': '', 'noted': set(), 'paired': False, 'doc': None, 'place': None})
+                'status': 'Stopped', 'held': '', 'noted': set(), 'paired': False, 'doc': None, 'place': None,
+                'part_docs': set(), 'root_place': None, 'refs': None, 'occ': None, 'tick_s': 0.0})
 
 
 # Round 27, P4: the code, and whether the link was running, kept for next time (beside this file).
@@ -116,16 +121,59 @@ def _point_params(d, name):
     return ps if all(ps) else None
 
 
+IDENT = {'m': [1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0], 't': [0.0, 0.0, 0.0]}
+
+
+def _parts_only(d):
+    """Round 27, P7: a Part design holds one component (Fusion: "Part Design documents can only contain one
+    component"): there the sketch is in the root, the add-in placing its points itself."""
+    if _doc_name() in _st['part_docs']:
+        return True
+    try:
+        return d.designIntent == adsk.fusion.DesignIntentTypes.PartDesignIntentType
+    except Exception:
+        return False  # (an older Fusion: no design intent; a refused component says so below)
+
+
+def _apply_place(place, v):
+    """A point (mm) in the component's frame placed as the component would be: m·v + t."""
+    m, t = place['m'], place['t']
+    return [m[0] * v[0] + m[1] * v[1] + m[2] * v[2] + t[0], m[3] * v[0] + m[4] * v[1] + m[5] * v[2] + t[1],
+            m[6] * v[0] + m[7] * v[1] + m[8] * v[2] + t[2]]
+
+
+def _unapply_place(place, v):
+    """Back to the component's frame: mᵀ·(v − t)."""
+    m, t = place['m'], place['t']
+    a = [v[0] - t[0], v[1] - t[1], v[2] - t[2]]
+    return [m[0] * a[0] + m[3] * a[1] + m[6] * a[2], m[1] * a[0] + m[4] * a[1] + m[7] * a[2], m[2] * a[0] + m[5] * a[1] + m[8] * a[2]]
+
+
 def _occ(d, make=False, name=COMPONENT):
-    """Round 27, P7: the occurrence of the add-in's component (marked by an attribute; made when asked)."""
+    """Round 27, P7: the occurrence of the add-in's component (marked by an attribute; made when asked; None in a
+    Part design, which can't have another). Kept a few seconds once found: a large assembly isn't searched each tick."""
+    kept = _st.get('occ')
+    if kept is not None and time.time() < kept[1]:
+        try:
+            if kept[0].isValid:
+                return kept[0]
+        except (RuntimeError, AttributeError):
+            pass
+    _st['occ'] = None
     root = d.rootComponent
     for i in range(root.occurrences.count):
         o = root.occurrences.item(i)
         if o.component.attributes.itemByName(ATTR, 'component') is not None:
+            _st['occ'] = (o, time.time() + REFS_S)
             return o
-    if not make:
+    if not make or _parts_only(d):
         return None
-    o = root.occurrences.addNewComponent(adsk.core.Matrix3D.create())
+    try:
+        o = root.occurrences.addNewComponent(adsk.core.Matrix3D.create())
+    except RuntimeError:
+        # (Refused: a Part design, in a Fusion that doesn't say its design intent.)
+        _st['part_docs'].add(_doc_name())
+        return None
     o.component.name = name
     o.component.attributes.add(ATTR, 'component', '1')
     return o
@@ -134,10 +182,13 @@ def _occ(d, make=False, name=COMPONENT):
 def _sketch(d, data):
     if not data.get('sketch'):
         return None
-    occ = _occ(d)
-    if occ is None:
-        return None
-    sks = occ.component.sketches
+    if _parts_only(d):
+        sks = d.rootComponent.sketches
+    else:
+        occ = _occ(d)
+        if occ is None:
+            return None
+        sks = occ.component.sketches
     for i in range(sks.count):
         sk = sks.item(i)
         if sk.name == data['sketch']:
@@ -176,6 +227,28 @@ def _capture(d):
             d.snapshots.add()
     except Exception:
         pass
+
+
+def _refs(d, data, now):
+    """What _changes watches, looked up once (by name and by tag) and kept a few seconds: the points' parameters and
+    sketch points, and the other parameters. Looking them all up each tick is hundreds of calls into Fusion."""
+    r = _st.get('refs')
+    if r is not None and now < r['until']:
+        return r
+    sk = _sketch(d, data)
+    pts = _sketch_points(sk)
+    params = d.userParameters
+    r = {'until': now + REFS_S, 'sk': sk,
+         'points': {n: (_point_params(d, n), pts.get(n)) for n in _st['params']},
+         'others': {n: params.itemByName(n) for n in _st['others']}}
+    _st['refs'] = r
+    return r
+
+
+def _sketch_xyz(sk, sp):
+    """A sketch point in the component's frame (mm): a Part design's root sketch taken back from its placement."""
+    v = _xyz(sk, sp)
+    return _unapply_place(_st['root_place'], v) if _st.get('root_place') else v
 
 
 def _sketch_points(sk):
@@ -225,19 +298,43 @@ def _apply_design(d, data):
     if not data.get('sketch'):
         return
     sk = _sketch(d, data)
-    if sk is None:
+    if sk is None and not _parts_only(d):
         # (Round 27, P7: the sketch in the add-in's component; one left in the root by an older add-in or script goes.)
-        root = d.rootComponent
-        for i in range(root.sketches.count - 1, -1, -1):
-            if root.sketches.item(i).name == data['sketch']:
-                root.sketches.item(i).deleteMe()
-        comp = _occ(d, True, data.get('component') or COMPONENT).component
-        sk = comp.sketches.add(comp.xYConstructionPlane)
-        sk.name = data['sketch']
+        occ = _occ(d, True, data.get('component') or COMPONENT)
+        if occ is not None:
+            root = d.rootComponent
+            for i in range(root.sketches.count - 1, -1, -1):
+                if root.sketches.item(i).name == data['sketch']:
+                    root.sketches.item(i).deleteMe()
+            sk = occ.component.sketches.add(occ.component.xYConstructionPlane)
+            sk.name = data['sketch']
+    # (A Part design: in its root, the points placed here as the component would place them.)
+    root_place = (data.get('place') or IDENT) if _parts_only(d) else None
+    if root_place is not None:
+        sk = _sketch(d, data)
+        if sk is None:
+            root = d.rootComponent
+            sk = root.sketches.add(root.xYConstructionPlane)
+            sk.name = data['sketch']
+        key = 'part:' + str(_doc_name())
+        if key not in _st['noted']:
+            _st['noted'].add(key)
+            _server.send({'type': 'note', 'kind': 'info', 'text': 'This is a Part design (Fusion allows only one component in it): the sketch is in its root, placed as the app\'s Placement says. To move it with Fusion\'s Move or a joint, use an Assembly design.'})
+    _st['root_place'] = root_place
+    if root_place is not None:
+        known = {n: _apply_place(root_place, v) for n, v in known.items()}
     # (Round 27, P8: kept, never rebuilt: points moved in place, added or deleted only as the design gains or loses
     # them, the app's own lines likewise; what the user drew in it, or attached to it, stays.)
     sc_sync_sketch(sk, data['points'], data['lines'], {n: [c / 10.0 for c in v] for n, v in known.items()})
-    _place(d, data)
+    if root_place is None:
+        _place(d, data)
+    # (Where Fusion put each point, not where it was asked to: a point its sketch solver holds a little off, by the
+    # user's constraints or geometry, is then not taken for a move, sent to the app and answered, again and again.)
+    _st['refs'] = None
+    pts = _sketch_points(sk)
+    for n in list(_st['sketch']):
+        if n in pts:
+            _st['sketch'][n] = _sketch_xyz(sk, pts[n])
 
 
 def _place(d, data):
@@ -299,8 +396,10 @@ def _state_msg():
         except ValueError:
             pass
     sk = _sketch(d, {'sketch': (out['synced'] or {}).get('sketch') or SKETCH})
+    back = ((out['synced'] or {}).get('place') or IDENT) if _parts_only(d) else None
     for name, sp in _sketch_points(sk).items():
-        out['points'][name] = [round(v, 4) for v in _xyz(sk, sp)]
+        v = _xyz(sk, sp)
+        out['points'][name] = [round(c, 4) for c in (_unapply_place(back, v) if back else v)]
     occ = _occ(d)
     if occ is not None:
         out['place'] = _place_of(occ)
@@ -311,21 +410,23 @@ def _changes(d, data):
     """Points changed here since the add-in last set or sent them: by a parameter (typed) or by the sketch (dragged).
     (Fusion doesn't tie a sketch point to the parameters: each is watched against its own; the app's reply sets both.)"""
     out = {}
-    sk = _sketch(d, data)
-    sk_pts = _sketch_points(sk)
-    for name in list(_st['params']):
-        ps = _point_params(d, name)
-        if ps is not None:
-            pv = [_mm(q) for q in ps]
-            if max(abs(a - b) for a, b in zip(pv, _st['params'][name])) > TOL:
-                out[name] = pv
-                _st['params'][name] = pv
-        sp = sk_pts.get(name)
-        if sp is not None and name in _st['sketch']:
-            sv = _xyz(sk, sp)
-            if max(abs(a - b) for a, b in zip(sv, _st['sketch'][name])) > TOL:
-                out[name] = sv
-                _st['sketch'][name] = sv
+    r = _refs(d, data, time.time())
+    sk = r['sk']
+    try:
+        for name, (ps, sp) in r['points'].items():
+            if ps is not None and name in _st['params']:
+                pv = [_mm(q) for q in ps]
+                if max(abs(a - b) for a, b in zip(pv, _st['params'][name])) > TOL:
+                    out[name] = pv
+                    _st['params'][name] = pv
+            if sp is not None and name in _st['sketch']:
+                sv = _sketch_xyz(sk, sp)
+                if max(abs(a - b) for a, b in zip(sv, _st['sketch'][name])) > TOL:
+                    out[name] = sv
+                    _st['sketch'][name] = sv
+    except RuntimeError:
+        # (One of them deleted in Fusion since it was looked up: looked up again next time.)
+        _st['refs'] = None
     return out
 
 
@@ -353,7 +454,8 @@ def tick():
     # (Another document made active while linked: forget this one's sketch; the app is told what the new one holds.)
     if _st['paired'] and _doc_name() != _st['doc']:
         _st['doc'] = _doc_name()
-        _st['data'], _st['params'], _st['sketch'], _st['others'], _st['place'] = None, {}, {}, {}, None
+        _st['data'], _st['params'], _st['sketch'], _st['others'], _st['place'], _st['root_place'] = None, {}, {}, {}, None, None
+        _st['refs'], _st['occ'] = None, None
         _server.send(_state_msg())
     d, why = _design()
     if d is None:
@@ -368,11 +470,16 @@ def tick():
             _st['quiet_until'] = now + QUIET
             _server.send({'type': 'points', 'units': 'mm', 'points': [[n] + [round(x, 4) for x in v] for n, v in moved.items()]})
         changed = []
+        others = (_st.get('refs') or {}).get('others') or {}
         for name, (was, unit) in list(_st['others'].items()):
-            q = d.userParameters.itemByName(name)
+            q = others.get(name)
             if q is None:
                 continue
-            v = _val(q, unit)
+            try:
+                v = _val(q, unit)
+            except RuntimeError:
+                _st['refs'] = None
+                continue
             if abs(v - was) > (TOL if unit == 'mm' else 1e-6):
                 _st['others'][name] = (v, unit)
                 changed.append([name, round(v, 6), unit])
@@ -402,20 +509,52 @@ def tick():
         _st['data'] = msg
 
 
+def _report(tb):
+    """An error in the link's work: printed (Text Commands), shown in the dialog and sent to the app, once each."""
+    print('Suspension Calculator live link:', tb)
+    lines = [l.strip() for l in tb.strip().splitlines()]
+    at = [l for l in lines if l.startswith('File ')]
+    where = at[-1].split(', ', 1)[-1] if at else ''
+    msg = 'Error in the Fusion add-in: {}{}'.format(lines[-1] if lines else 'unknown', ' ({})'.format(where) if where else '')
+    if msg == _st.get('error'):
+        return
+    _st['error'] = msg
+    _st['held'] = msg
+    try:
+        if _server is not None:
+            _server.send({'type': 'note', 'kind': 'warn', 'text': msg})
+    except Exception:
+        pass
+
+
 class _TickHandler(adsk.core.CustomEventHandler):
     def notify(self, args):
+        a = time.perf_counter()
         try:
             tick()
         except Exception:
-            print('Suspension Calculator live link:', traceback.format_exc())
+            _report(traceback.format_exc())
+        finally:
+            _st['tick_s'] = time.perf_counter() - a
+            _tick_free.set()
 
 
 def _pump_loop():
-    while not _pump_stop.wait(0.2):
+    """Asks Fusion's main thread for a tick, but only once the last one is done, and spaced so the link takes at most
+    DUTY of it: a slow machine, or a slow design, gets fewer looks, never a queue of them it can't catch up with."""
+    _tick_free.set()
+    gap = TICK
+    while not _pump_stop.wait(gap):
+        # (After 10 s with no tick done, one is asked for again: an event Fusion dropped doesn't stop the link.)
+        _tick_free.wait(10.0)
+        if _pump_stop.is_set():
+            break
+        _tick_free.clear()
         try:
             _app.fireCustomEvent(EVENT_ID, '')
         except Exception:
             break
+        gap = min(5.0, max(TICK, _st.get('tick_s', 0.0) * (1.0 - DUTY) / DUTY))
 
 
 def start(port=None):
@@ -453,6 +592,7 @@ def stop_link(forget=True):
     if forget:
         _save_settings(running=False)
     _pump_stop.set()
+    _tick_free.set()
     if _pump is not None:
         _pump.join(1.0)
     _pump = None

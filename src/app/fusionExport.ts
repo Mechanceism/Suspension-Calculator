@@ -160,29 +160,41 @@ def run(context):
         note = ''
         if DATA['sketch']:
             # (Round 27, P7: the sketch in its own component, placed by the component's position: move or joint
-            # it in Fusion as any component. One left in the root by an older script goes.)
+            # it in Fusion as any component. One left in the root by an older script goes. A Part design can hold
+            # only one component: there the sketch is in the root, its points placed here instead.)
             root = design.rootComponent
-            for i in range(root.sketches.count - 1, -1, -1):
-                if root.sketches.item(i).name == DATA['sketch']:
-                    root.sketches.item(i).deleteMe()
+            m, t = DATA['place']['m'], DATA['place']['t']
+            try:
+                part = design.designIntent == adsk.fusion.DesignIntentTypes.PartDesignIntentType
+            except Exception:
+                part = False
             occ = None
             for i in range(root.occurrences.count):
                 if root.occurrences.item(i).component.attributes.itemByName('SuspensionCalculator', 'component') is not None:
                     occ = root.occurrences.item(i)
-            if occ is None:
-                occ = root.occurrences.addNewComponent(adsk.core.Matrix3D.create())
-                occ.component.name = DATA['component']
-                occ.component.attributes.add('SuspensionCalculator', 'component', '1')
-            comp = occ.component
-            m, t = DATA['place']['m'], DATA['place']['t']
-            mx = adsk.core.Matrix3D.create()
-            mx.setWithArray([m[0], m[1], m[2], t[0] / 10.0, m[3], m[4], m[5], t[1] / 10.0, m[6], m[7], m[8], t[2] / 10.0, 0.0, 0.0, 0.0, 1.0])
-            occ.transform2 = mx
-            try:
-                if design.snapshots.hasPendingSnapshot:
-                    design.snapshots.add()
-            except Exception:
-                pass
+            if occ is None and not part:
+                try:
+                    occ = root.occurrences.addNewComponent(adsk.core.Matrix3D.create())
+                    occ.component.name = DATA['component']
+                    occ.component.attributes.add('SuspensionCalculator', 'component', '1')
+                except RuntimeError:
+                    part = True
+            if occ is not None and not part:
+                for i in range(root.sketches.count - 1, -1, -1):
+                    if root.sketches.item(i).name == DATA['sketch']:
+                        root.sketches.item(i).deleteMe()
+                comp = occ.component
+                mx = adsk.core.Matrix3D.create()
+                mx.setWithArray([m[0], m[1], m[2], t[0] / 10.0, m[3], m[4], m[5], t[1] / 10.0, m[6], m[7], m[8], t[2] / 10.0, 0.0, 0.0, 0.0, 1.0])
+                occ.transform2 = mx
+                try:
+                    if design.snapshots.hasPendingSnapshot:
+                        design.snapshots.add()
+                except Exception:
+                    pass
+            else:
+                part = True
+                comp = root
             # (Round 27, P8: kept, not rebuilt: points moved in place, so what is attached to it stays.)
             sk = None
             for i in range(comp.sketches.count):
@@ -195,9 +207,14 @@ def run(context):
             for name in DATA['points']:
                 ps = [params.itemByName(name + '_' + a) for a in 'XYZ']
                 if all(ps):
-                    pos[name] = [q.value for q in ps]  # (Fusion's internal cm)
+                    v = [q.value for q in ps]  # (Fusion's internal cm)
+                    if part:
+                        v = [m[0] * v[0] + m[1] * v[1] + m[2] * v[2] + t[0] / 10.0, m[3] * v[0] + m[4] * v[1] + m[5] * v[2] + t[1] / 10.0,
+                             m[6] * v[0] + m[7] * v[1] + m[8] * v[2] + t[2] / 10.0]
+                    pos[name] = v
             n_pts, n_lines = sc_sync_sketch(sk, DATA['points'], DATA['lines'], pos)
-            note = '\\nSketch "{}" in the component "{}": {} points, {} lines (kept: what is attached to it stays).'.format(DATA['sketch'], DATA['component'], n_pts, n_lines)
+            where = 'the root (a Part design holds only one component; placed as the app\\'s Placement says)' if part else 'the component "{}"'.format(DATA['component'])
+            note = '\\nSketch "{}" in {}: {} points, {} lines (kept: what is attached to it stays).'.format(DATA['sketch'], where, n_pts, n_lines)
         ui.messageBox('Suspension Calculator: {} parameters added, {} updated.{}'.format(added, updated, note))
     except:
         if ui:

@@ -23,7 +23,7 @@ import { strengthRoot } from '../core/suspension/strength';
 import { cornerRack } from '../core/tests/steer';
 import type { Mat3 } from '../core/math/mat3';
 import { mergedCorners, rootOf, toGeometry, type DesignState, type PointKey } from './store';
-import { cadModel, groundOf, type CadModel } from './cadExport';
+import { cadModel, refOf, placementOf, type CadModel } from './cadExport';
 import { axesFor, isIdentityPost, type Post } from './placement';
 import { columns, defaultMeasureFrame, type CadFrame, type Column } from './measureFrame';
 import { STATE_KEY } from './anchors';
@@ -65,7 +65,8 @@ type ShownState = { pts: Map<string, V3>; bodies: Map<string, { R: number[]; t: 
 
 /** Blender's frame for the car, as a CAD frame: Z up, the car facing −Y or +Y; the origin on the ground mid-car. */
 export function blenderFrame(s: DesignState, forward: BlenderOptions['forward']): CadFrame {
-  return { axes: axesFor('Z', forward), origin: [0, groundOf(s), -s.vehicle.wheelbase.value / 2] };
+  // (Round 27, P6: the origin at the placement's reference.)
+  return { axes: axesFor('Z', forward), origin: refOf(s, placementOf(s, 'blender')) };
 }
 
 const r5 = (v: number) => Math.round(v * 1e5) / 1e5;

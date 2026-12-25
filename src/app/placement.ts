@@ -19,8 +19,41 @@ export type PlaceFrame = 'auto' | 'zUp' | 'yUp' | 'cad';
 export type SignedAxis = '+X' | '-X' | '+Y' | '-Y' | '+Z' | '-Z';
 export type V3 = [number, number, number];
 
+/**
+ * Round 27, P6: what sits at the CAD's origin (the user: "Not everyone uses the center or cg ... let the user choose on
+ * the frame or a spot relative to the frame as the reference location"). It's what stays still in Fusion or Blender
+ * when the design changes: the front axle, and a new wheelbase moves only the rear.
+ * at: along the car (the middle of the wheelbase, an axle, the CG, or a hardpoint); height: on the ground, at the
+ * frame bottom (the app's height datum) or its own (an axle's wheel centers, the CG's, the point's); center: on the
+ * centerline (a hardpoint's own side otherwise). Only for the Z-up and Y-up frames (My CAD's has its own origin).
+ */
+export type RefAt = 'middle' | 'front' | 'rear' | 'cg' | 'point';
+export type RefHeight = 'ground' | 'frame' | 'own';
+export interface PlaceRef { at: RefAt; point: string; height: RefHeight; center: boolean }
+export const DEFAULT_REF: PlaceRef = { at: 'middle', point: '', height: 'ground', center: true };
+export const REF_AT: RefAt[] = ['middle', 'front', 'rear', 'cg', 'point'];
+export const REF_HEIGHTS: RefHeight[] = ['ground', 'frame', 'own'];
+
+/** What the reference is measured from, in the app's car frame (x left, y up from the frame bottom, z forward of the
+ *  front axle), mm. `point`: the chosen hardpoint's position (null when the design hasn't got it). */
+export interface RefInputs { ground: number; wheelbase: number; cg: V3; axleY: { front: number; rear: number }; point: V3 | null }
+
+/** The reference's place in the car frame: the CAD's origin. A hardpoint the design hasn't got: the middle. */
+export function refOrigin(ref: PlaceRef, k: RefInputs): V3 {
+  const at = ref.at === 'point' && !k.point ? 'middle' : ref.at;
+  const own: V3 = at === 'front' ? [0, k.axleY.front, 0]
+    : at === 'rear' ? [0, k.axleY.rear, -k.wheelbase]
+    : at === 'cg' ? k.cg
+    : at === 'point' ? k.point!
+    : [0, (k.axleY.front + k.axleY.rear) / 2, -k.wheelbase / 2];
+  const y = ref.height === 'ground' ? k.ground : ref.height === 'frame' ? 0 : own[1];
+  return [ref.center ? 0 : own[0], y, own[2]];
+}
+
 export interface Placement {
   frame: PlaceFrame;
+  /** Round 27, P6: what sits at the origin (the Z-up and Y-up frames). */
+  ref: PlaceRef;
   /** Which CAD axis the car faces along (one across the up axis). */
   forward: SignedAxis;
   move: V3;
@@ -34,7 +67,7 @@ export const SIGNED_AXES: SignedAxis[] = ['+X', '-X', '+Y', '-Y', '+Z', '-Z'];
 export const defaultForward = (up: 'Z' | 'Y'): SignedAxis => (up === 'Z' ? '-Y' : '+Z');
 
 export function defaultPlacement(target: PlaceTarget): Placement {
-  return { frame: target === 'blender' ? 'zUp' : 'auto', forward: '-Y', move: [0, 0, 0], rotate: [0, 0, 0], mirror: [false, false, false] };
+  return { frame: target === 'blender' ? 'zUp' : 'auto', ref: { ...DEFAULT_REF }, forward: '-Y', move: [0, 0, 0], rotate: [0, 0, 0], mirror: [false, false, false] };
 }
 
 /** The project's default: Fusion's is My CAD's frame when the points are entered in it (`measureMode` 'cad'). */
@@ -127,11 +160,11 @@ export function cadAxisDirs(axes: [Dir, Dir, Dir], q: Post): [Dir | null, Dir | 
   }) as [Dir | null, Dir | null, Dir | null];
 }
 
-/** The base frame, from the placement, the car's ground under its middle, and My CAD's frame. */
-export function baseFrame(p: Placement, ground: number, wheelbase: number, myCad: CadFrame, seenUp: 'Z' | 'Y' | null = null): CadFrame {
+/** The base frame, from the placement, its reference's place in the car (`origin`, refOrigin's), and My CAD's frame. */
+export function baseFrame(p: Placement, origin: V3, myCad: CadFrame, seenUp: 'Z' | 'Y' | null = null): CadFrame {
   const up = upOf(p.frame, seenUp);
   if (!up) return myCad;
-  return { axes: axesFor(up, p.forward), origin: [0, ground, -wheelbase / 2] };
+  return { axes: axesFor(up, p.forward), origin: [...origin] as V3 };
 }
 
 /** Blender's forward (Z up there: one of ±X, ±Y). */
@@ -148,5 +181,12 @@ export function readPlacement(raw: unknown, target: PlaceTarget): Placement | un
   const frame = frames.includes(o.frame as PlaceFrame) ? o.frame as PlaceFrame : def.frame;
   const forward = SIGNED_AXES.includes(o.forward as SignedAxis) ? o.forward as SignedAxis : def.forward;
   const mirror = Array.isArray(o.mirror) && o.mirror.length === 3 ? o.mirror.map((x) => x === true) as [boolean, boolean, boolean] : def.mirror;
-  return { frame, forward, move: v3(o.move), rotate: v3(o.rotate), mirror };
+  const r = o.ref && typeof o.ref === 'object' ? o.ref as Record<string, unknown> : {};
+  const ref: PlaceRef = {
+    at: REF_AT.includes(r.at as RefAt) ? r.at as RefAt : DEFAULT_REF.at,
+    point: typeof r.point === 'string' ? r.point : '',
+    height: REF_HEIGHTS.includes(r.height as RefHeight) ? r.height as RefHeight : DEFAULT_REF.height,
+    center: typeof r.center === 'boolean' ? r.center : DEFAULT_REF.center,
+  };
+  return { frame, ref, forward, move: v3(o.move), rotate: v3(o.rotate), mirror };
 }

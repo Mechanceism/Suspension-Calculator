@@ -101,7 +101,7 @@ describe('the placement', () => {
     expect(file.placement.fusion.rotate).toEqual([0, 15, 0]);
     useApp.setState({ placement: undefined });
     const r = importProject(file);
-    expect(r.design.placement?.fusion).toEqual({ frame: 'yUp', forward: '+Z', rotate: [0, 15, 0], mirror: [true, false, false], move: [1, 2, 3] });
+    expect(r.design.placement?.fusion).toEqual({ frame: 'yUp', ref: { at: 'middle', point: '', height: 'ground', center: true }, forward: '+Z', rotate: [0, 15, 0], mirror: [true, false, false], move: [1, 2, 3] });
     expect(r.design.placement?.blender?.forward).toBe('+Y');
     // The default is not saved.
     st().setPlacement('fusion', defaultPlacement('fusion'));

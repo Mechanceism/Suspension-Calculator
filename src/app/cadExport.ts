@@ -13,8 +13,8 @@ import {
 import { componentDefs, pointLabel } from './components';
 import { columns, defaultMeasureFrame, toShown, DIR_LABELS, type CadFrame, type MeasureFrame } from './measureFrame';
 import {
-  defaultPlacementFor, baseFrame, postOf, applyPost, cadAxisDirs, upOf, IDENTITY_POST,
-  type Placement, type PlaceTarget, type Post,
+  defaultPlacementFor, baseFrame, postOf, applyPost, cadAxisDirs, upOf, refOrigin, IDENTITY_POST,
+  type Placement, type PlaceTarget, type Post, type PlaceRef, type RefInputs, type V3,
 } from './placement';
 
 export interface CadPoint { name: string; corner: CornerId; key: PointKey; label: string; p: [number, number, number]; parts: string[] }
@@ -39,6 +39,36 @@ export function groundOf(s: DesignState): number {
   return Number.isFinite(ground) ? ground : 0;
 }
 
+/** The app's own car frame (x left, y up from the frame bottom, z forward of the front axle): points as the car has them. */
+export const CAR_FRAME: CadFrame = { axes: ['L', 'U', 'F'], origin: [0, 0, 0] };
+
+/** Round 27, P6: each hardpoint in the car frame (for choosing a reference). */
+export const carPoints = (s: DesignState): CadPoint[] => cadModel(s, CAR_FRAME).points;
+
+/** Round 27, P6: what a reference is measured from (refOrigin's inputs). */
+export function refInputs(s: DesignState, ref: PlaceRef, pts: CadPoint[] | null = null): RefInputs {
+  const ground = groundOf(s);
+  const all = pts ?? carPoints(s);
+  const hubY = (a: CornerId, b: CornerId) => {
+    const ys = all.filter((q) => (q.corner === a || q.corner === b) && q.key === 'wheelCenter').map((q) => q.p[1]);
+    return ys.length ? ys.reduce((x, y) => x + y, 0) / ys.length : ground;
+  };
+  const v = s.vehicle;
+  const pt = ref.at === 'point' ? all.find((q) => q.name === ref.point)?.p ?? null : null;
+  return { ground, wheelbase: v.wheelbase.value, cg: [v.cgX.value, ground + v.cgY.value, v.cgZ.value], axleY: { front: hubY('FL', 'FR'), rear: hubY('RL', 'RR') }, point: pt ? [...pt] as V3 : null };
+}
+
+/** Round 27, P6: the placement's reference in the car frame (the CAD's origin). */
+export const refOf = (s: DesignState, p: Placement): V3 => refOrigin(p.ref, refInputs(s, p.ref));
+
+/** Round 27, P6: the reference in words. */
+export function refText(r: PlaceRef, hasPoint = true): string {
+  const at = r.at === 'point' && !hasPoint ? 'middle' : r.at;
+  const what = at === 'front' ? 'the front axle' : at === 'rear' ? 'the rear axle' : at === 'cg' ? 'the CG' : at === 'point' ? r.point : 'the middle of the wheelbase';
+  const h = r.height === 'ground' ? 'on the ground' : r.height === 'frame' ? 'at the frame bottom' : at === 'point' ? 'at its height' : at === 'cg' ? 'at its height' : 'at the wheel centers';
+  return `${what}${at === 'point' || at === 'cg' ? (r.center ? ', on the centerline' : '') : ''}, ${h}${r.at === 'point' && !hasPoint ? ` (${r.point || 'no point chosen'} isn't in the design)` : ''}`;
+}
+
 /** The project's placement for Fusion or Blender (Fusion's default: My CAD's frame when the points are entered in it). */
 export function placementOf(s: DesignState, target: PlaceTarget): Placement {
   return s.placement?.[target] ?? defaultPlacementFor(target, s.measureFrame?.mode);
@@ -47,7 +77,7 @@ export function placementOf(s: DesignState, target: PlaceTarget): Placement {
 /** The car placed for Fusion or Blender: the points in the base frame, then rotated, mirrored and moved. */
 export function placedModel(s: DesignState, target: PlaceTarget, seenUp: 'Z' | 'Y' | null = null): CadModel & { post: Post } {
   const p = placementOf(s, target);
-  const base = baseFrame(p, groundOf(s), s.vehicle.wheelbase.value, cadFrameOf(s), seenUp);
+  const base = baseFrame(p, refOf(s, p), cadFrameOf(s), seenUp);
   const post = postOf(p);
   const m = cadModel(s, base);
   return { ...m, points: m.points.map((q) => ({ ...q, p: applyPost(post, q.p) })), post };
@@ -63,7 +93,7 @@ export function placementText(p: Placement, m: CadModel, seenUp: 'Z' | 'Y' | nul
     p.mirror.some((v) => v) ? `mirrored in ${p.mirror.map((v, i) => (v ? 'XYZ'[i] : '')).join('')}` : '',
     p.move.some((v) => v) ? `moved ${p.move.map((v) => `${v}`).join(', ')} mm` : '',
   ].filter(Boolean).join('; ');
-  return `${up ? `${up} up, the car on the ground under its middle` : 'My CAD\'s frame'} (${axes})${extra ? `; ${extra}` : ''}`;
+  return `${up ? `${up} up, the origin at ${refText(p.ref, p.ref.at !== 'point' || m.points.some((q) => q.name === p.ref.point))}` : 'My CAD\'s frame'} (${axes})${extra ? `; ${extra}` : ''}`;
 }
 
 /** A corner's links: [from, to, part id] (a part's lines; the upright drawn as a star from the hub). */

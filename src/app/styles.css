@@ -1269,3 +1269,18 @@ span.kd-dim { cursor: default; }
 .live-badge.paused .live-dot { background: #58a6ff; box-shadow: 0 0 0 2px rgba(88, 166, 255, 0.25); }
 .modal .row > button.primary { background: var(--accent); color: #0d1117; border-color: var(--accent); font-weight: 600; }
 .modal .row > button.primary:disabled { opacity: 0.5; }
+
+/* Round 29, K1: the console window. */
+.console { display: flex; flex-direction: column; height: 100%; min-height: 0; font-family: ui-monospace, Consolas, monospace; font-size: 12px; }
+.console-log { flex: 1; min-height: 0; overflow: auto; padding: 6px 10px; }
+.console-entry { margin: 0 0 6px; }
+.console-line { color: #e6e6e6; white-space: pre-wrap; }
+.console-entry.ai .console-line { color: #b8f2e6; }
+.console-who { display: inline-block; min-width: 22px; color: var(--muted); }
+.console-entry.ai .console-who { color: #4cc9f0; font-weight: 600; }
+.console-out { margin: 2px 0 0 22px; white-space: pre-wrap; color: #c9d1d9; font: inherit; }
+.console-entry.failed .console-out { color: #f4a261; }
+.console-entry.system .console-out { color: #8ecae6; margin-left: 0; }
+.console-hint { padding: 2px 10px; border-top: 1px solid #2b313c; max-height: 4.5em; overflow: auto; }
+.console-input { display: flex; align-items: flex-start; gap: 6px; padding: 6px 10px; border-top: 1px solid #2b313c; }
+.console-input textarea { flex: 1; resize: none; background: #11151b; color: #e6e6e6; border: 1px solid #39414e; border-radius: 4px; padding: 4px 6px; font: inherit; min-height: 22px; }

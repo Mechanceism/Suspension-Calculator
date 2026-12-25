@@ -13,6 +13,7 @@ import { partPaint, useStrengthBy } from './strengthPaint';
 import { TestsSidebar as TestsSidebarRaw, TestResults as TestResultsRaw, TestViewBar as TestViewBarRaw, useActiveTest } from './panels/TestsPanels';
 import { CourseViewport, useTestView, setTestView } from './viewport/CourseView';
 import { NodeView } from './nodes/NodeView';
+import { ConsoleWindow } from './console/ConsoleWindow';
 import { useNodeView, setNodesOn } from './nodes/nodeViewStore';
 import { useShallow } from 'zustand/react/shallow';
 import { useWindows, shownAt } from './windows/windowStore';
@@ -357,6 +358,7 @@ export function App() {
         : workspace === 'tests' ? { title: 'Test results', scroll: true, body: <TestResults /> }
           : { title: 'Results', scroll: true, body: <VehicleResults model={panelVehicle} /> },
     nodes: { title: 'Nodes', body: <NodeView own /> },
+    console: { title: 'Console', body: <ConsoleWindow /> },
   };
   const bar = workspace === 'corner' ? <MotionBar model={model} />
     : workspace === 'compare' ? (compareTests ? <PlaybackBar test={course?.test ?? null} compare /> : compareCorners ? <MotionBar model={model} /> : <VehicleMotionBar />)
@@ -379,7 +381,7 @@ export function App() {
             <button className="menu-btn" onClick={redo} disabled={!canRedo} title="Redo (Ctrl+Y)">↷</button>
           </div>
           <ViewMenu />
-          <WindowMenu titles={{ inputs: contents.inputs.title, results: contents.results.title, nodes: contents.nodes.title }} />
+          <WindowMenu titles={{ inputs: contents.inputs.title, results: contents.results.title, nodes: contents.nodes.title, console: contents.console.title }} />
           <OptimizeMenu />
           <StrengthMenu />
         </div>

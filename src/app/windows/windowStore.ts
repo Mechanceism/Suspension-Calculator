@@ -10,7 +10,7 @@
  */
 import { create } from 'zustand';
 
-export type WinId = 'inputs' | 'results' | 'nodes';
+export type WinId = 'inputs' | 'results' | 'nodes' | 'console';
 export type Dock = 'left' | 'right' | 'bottom';
 export type Place = Dock | 'float' | 'popout' | 'closed';
 export interface WinRect { x: number; y: number; w: number; h: number }
@@ -31,7 +31,7 @@ export interface WindowsState {
   size: Record<Dock, number>;
 }
 
-export const WIN_IDS: WinId[] = ['inputs', 'results', 'nodes'];
+export const WIN_IDS: WinId[] = ['inputs', 'results', 'nodes', 'console'];
 export const DOCKS: Dock[] = ['left', 'right', 'bottom'];
 export const isDock = (p: unknown): p is Dock => p === 'left' || p === 'right' || p === 'bottom';
 export const DEFAULT_SIZE: Record<Dock, number> = { left: 330, right: 320, bottom: 280 };
@@ -43,6 +43,8 @@ export function defaultWindows(): WindowsState {
       inputs: { place: 'left', rect: { x: 80, y: 80, w: 360, h: 600 }, z: 1, last: 'left' },
       results: { place: 'right', rect: { x: 900, y: 80, w: 360, h: 600 }, z: 2, last: 'right' },
       nodes: { place: 'closed', rect: { x: 260, y: 90, w: 900, h: 560 }, z: 3, last: 'bottom' },
+      // (Round 29, K1: the console, opened at the bottom.)
+      console: { place: 'closed', rect: { x: 300, y: 420, w: 760, h: 320 }, z: 4, last: 'bottom' },
     },
     active: { left: 'inputs', right: 'results', bottom: null },
     size: { ...DEFAULT_SIZE },

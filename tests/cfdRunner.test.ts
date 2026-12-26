@@ -1,0 +1,221 @@
+import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import { spawn, spawnSync, type ChildProcess } from 'child_process';
+import { cfdRunnerPy } from '../src/app/cfd/runnerPy';
+import { makeFakeOpenfoam, FAKE_FORCES } from './fakeOpenfoam';
+import { genericBody } from '../src/core/cfd/genericBody';
+import { openfoamCase, type CaseInfo } from '../src/core/cfd/openfoamCase';
+import { caseResult, aeroFileFromResults, type ForcesFiles } from '../src/core/cfd/results';
+import { tunnelFrame, sixFromForces } from '../src/core/cfd/tunnel';
+import { readAero6 } from '../src/core/vehicle/aeroTable';
+import type { P3 } from '../src/core/cfd/mesh';
+
+// Round 32, C6: the runner (Python, as downloaded) run against a stand-in OpenFOAM, linked over a real WebSocket.
+const python = ['python3', 'python'].find((p) => spawnSync(p, ['--version']).status === 0);
+const gitBash = 'C:/Program Files/Git/bin/bash.exe';
+const bash = process.platform === 'win32' ? (fs.existsSync(gitBash) ? gitBash : undefined) : (spawnSync('bash', ['--version']).status === 0 ? 'bash' : undefined);
+const can = !!python && !!bash;
+
+const shape = genericBody({
+  wheelbase: 2600, groundY: -300, floor: { front: 140, rear: 150 }, around: 16, along: 12,
+  wheels: (['FL', 'FR', 'RL', 'RR'] as const).map((id) => ({ id, center: [id.endsWith('L') ? 760 : -760, -10, id.startsWith('F') ? 0 : -2600] as P3, radius: 315, width: 205 })),
+});
+const design = { wheelbase: 2600, rhF: 300, rhR: 300, groundY: -300, floorF: 140 };
+const ref: P3 = [0, 0, -1300];
+const caseFor = (name: string, yaw: number) => openfoamCase({ name, shape, design, condition: { rhF: 300, rhR: 300, yaw, roll: 0, speed: 30 }, ref, mesh: 'coarse', iterations: 150, average: 60 });
+
+interface Link { ws: WebSocket; got: Record<string, unknown>[]; wait: (pred: (m: Record<string, unknown>) => boolean, ms?: number) => Promise<Record<string, unknown>>; ask: (m: object) => void }
+
+describe.skipIf(!can)('the OpenFOAM runner (round 32, C6)', () => {
+  let dir: string, of: string, runnerFile: string;
+  const procs: ChildProcess[] = [];
+
+  beforeAll(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'sc-cfd-'));
+    of = makeFakeOpenfoam(dir);
+    runnerFile = path.join(dir, 'sc_cfd_runner.py');
+    fs.writeFileSync(runnerFile, cfdRunnerPy());
+  });
+  /**
+   * On Windows, the stand-in's programs left running (Git Bash's processes lose their Windows parent, so no tree-kill
+   * reaches them; on Linux the runner stops a step's whole process group): found by this test's folder in their
+   * command line.
+   */
+  const killStrays = () => {
+    if (process.platform !== 'win32') return;
+    const tag = path.basename(dir);
+    spawnSync('powershell', ['-NoProfile', '-Command', `Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*${tag}*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }`]);
+  };
+  afterAll(() => {
+    for (const p of procs) p.kill();
+    killStrays();
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });
+  });
+
+  /** Start a runner; resolves with its pairing code once it says it. */
+  const start = (folder: string, port: number, extra: string[] = [], env: Record<string, string> = {}) => new Promise<{ code: string; proc: ChildProcess; out: () => string }>((resolve, reject) => {
+    const p = spawn(python!, ['-u', runnerFile, '--folder', folder, '--port', String(port), '--openfoam', of, '--bash', bash!, '--cores', '1', ...extra], {
+      env: { ...process.env, FAKE_PY: python!, FAKE_FORCES: JSON.stringify(FAKE_FORCES), ...env },
+    });
+    procs.push(p);
+    let out = '';
+    const t = setTimeout(() => reject(new Error(`no code: ${out}`)), 20000);
+    p.stdout!.on('data', (d) => { out += String(d); const m = out.match(/Pairing code: (\d{6})/); if (m) { clearTimeout(t); resolve({ code: m[1]!, proc: p, out: () => out }); } });
+    p.stderr!.on('data', (d) => { out += String(d); });
+  });
+  // (On Windows its whole tree: a program it started would keep its files open.)
+  const stop = (p: ChildProcess) => new Promise<void>((resolve) => {
+    p.once('exit', () => setTimeout(resolve, process.platform === 'win32' ? 500 : 0));
+    if (process.platform === 'win32') spawnSync('taskkill', ['/pid', String(p.pid), '/T', '/F']); else p.kill();
+  });
+
+  const link = (port: number, code: string) => new Promise<Link>((resolve, reject) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${port}`);
+    const got: Record<string, unknown>[] = [];
+    const waiters: { pred: (m: Record<string, unknown>) => boolean; res: (m: Record<string, unknown>) => void }[] = [];
+    const l: Link = {
+      ws, got,
+      wait: (pred, ms = 60000) => new Promise((res, rej) => {
+        const hit = got.find(pred);
+        if (hit) { got.splice(got.indexOf(hit), 1); return res(hit); }
+        const t = setTimeout(() => rej(new Error(`timed out; got ${JSON.stringify(got.map((m) => m.type))}`)), ms);
+        waiters.push({ pred, res: (m) => { clearTimeout(t); res(m); } });
+      }),
+      ask: (m) => ws.send(JSON.stringify(m)),
+    };
+    ws.onmessage = (e) => {
+      const m = JSON.parse(String(e.data));
+      const w = waiters.find((x) => x.pred(m));
+      if (w) { waiters.splice(waiters.indexOf(w), 1); w.res(m); } else got.push(m);
+    };
+    ws.onerror = () => reject(new Error('no connection'));
+    ws.onopen = () => { ws.send(JSON.stringify({ type: 'hello', code, app: 'Suspension Calculator', protocol: 3 })); resolve(l); };
+  });
+
+  /** The six components the stand-in's forces make, for a case. */
+  const expected = (info: CaseInfo, role: 'car' | 'part' | 'wheel') => {
+    const v = FAKE_FORCES[role]!;
+    return sixFromForces(tunnelFrame(info.design, info.condition), v.F, v.M, info.air.rho, info.condition.speed);
+  };
+
+  it('pairs, says what it found, runs a sweep’s cases in order with progress, and sends results the app reads', async () => {
+    const folder = path.join(dir, 'q1'), port = 47950 + Math.floor(Math.random() * 40);
+    const r = await start(folder, port, [], { FAKE_DELAY: '0.03' });
+    const l = await link(port, r.code);
+    await l.wait((m) => m.type === 'welcome');
+    const st = await l.wait((m) => m.type === 'cfd.status');
+    expect(st).toMatchObject({ openfoam: { dir: of }, cores: 1, jobs: [] });
+    const cases = [caseFor('yaw0', 0), caseFor('yaw5', 5)];
+    l.ask({ type: 'cfd.submit', id: 1, job: { id: 'sweep1', name: 'Test sweep', cases: cases.map((c) => ({ name: c.info.name, files: c.files })) } });
+    expect(await l.wait((m) => m.type === 'cfd.submitted')).toMatchObject({ ok: true, re: 1 });
+    // Progress while it solves.
+    const prog = await l.wait((m) => m.type === 'cfd.progress' && m.stage === 'simpleFoam' && (m.iteration as number) > 0);
+    expect(prog).toMatchObject({ job: 'sweep1', case: 'yaw0' });
+    expect((prog.residuals as Record<string, number>).Ux).toBeGreaterThan(0);
+    expect(await l.wait((m) => m.type === 'cfd.caseDone' && m.case === 'yaw0')).toMatchObject({ status: 'done' });
+    expect(await l.wait((m) => m.type === 'cfd.caseDone' && m.case === 'yaw5')).toMatchObject({ status: 'done' });
+    l.ask({ type: 'cfd.results', id: 2, job: 'sweep1' });
+    const res = await l.wait((m) => m.type === 'cfd.results');
+    const got = res.cases as { name: string; status: string; info: CaseInfo; outputs: Record<string, ForcesFiles> }[];
+    expect(got.map((c) => [c.name, c.status])).toEqual([['yaw0', 'done'], ['yaw5', 'done']]);
+    const results = got.map((c) => caseResult(c.info, c.outputs));
+    for (const [k, c] of results.entries()) {
+      const want = expected(got[k]!.info, 'car');
+      const body = c.parts.find((p) => p.role === 'car')!.six;
+      for (const key of ['CdA', 'CsA', 'ClA', 'CmRollA', 'CmPitchA', 'CmYawA'] as const) expect(body[key]).toBeCloseTo(want[key], 6);
+      expect(c.settling.settled).toBe(true);
+    }
+    const { file } = aeroFileFromResults(results, ref, { name: 'Runner test' });
+    const errors: string[] = [];
+    expect(readAero6(JSON.parse(JSON.stringify(file)), errors, []).body!.samples).toHaveLength(2);
+    expect(errors).toEqual([]);
+    // The programs ran in their order (serial: the fields restored after the mesh), the logs kept.
+    const caseDir = path.join(folder, 'sweep1', 'yaw0');
+    for (const app of ['surfaceFeatureExtract', 'blockMesh', 'snappyHexMesh', 'checkMesh', 'potentialFoam', 'simpleFoam']) expect(fs.existsSync(path.join(caseDir, `log.${app}`)), app).toBe(true);
+    expect(fs.existsSync(path.join(caseDir, 'log.decomposePar'))).toBe(false);
+    l.ws.close();
+    await stop(r.proc);
+  }, 180000);
+
+  it('refuses files that would run code, or outside the case', async () => {
+    const folder = path.join(dir, 'q2'), port = 47950 + Math.floor(Math.random() * 40);
+    const r = await start(folder, port);
+    const l = await link(port, r.code);
+    await l.wait((m) => m.type === 'cfd.status', 15000).catch((e) => { throw new Error(`${e.message}\n${r.out()}`); });
+    const c = caseFor('bad', 0);
+    const tries: Record<string, string>[] = [
+      { ...c.files, 'system/controlDict': c.files['system/controlDict']!.replace('functions', 'functions\n{ run { type systemCall; executeCalls ("rm -rf ~"); } }\nx') },
+      { ...c.files, '0.orig/U': c.files['0.orig/U']!.replace('type noSlip;', 'type codedFixedValue; code #{ system("x"); #};') },
+      { ...c.files, 'system/fvSchemes': '#include "/etc/passwd"\n' + c.files['system/fvSchemes'] },
+      { ...c.files, '../escape': 'x' },
+      { ...c.files, 'Allrun.sh': '#!/bin/sh' },
+    ];
+    for (const [k, files] of tries.entries()) {
+      l.ask({ type: 'cfd.submit', id: k, job: { id: `bad${k}`, cases: [{ name: 'bad', files }] } });
+      const ans = await l.wait((m) => m.type === 'cfd.submitted' && m.re === k, 15000);
+      expect(ans.ok, String(k)).toBe(false);
+      expect(String(ans.error)).toMatch(/not allowed|outside the case|Not a case file/);
+    }
+    l.ask({ type: 'cfd.status', id: 99 });
+    expect((await l.wait((m) => m.type === 'cfd.status' && m.re === 99)).jobs).toEqual([]);
+    // A wrong code: refused (one app at a time: after this one has gone).
+    l.ws.close();
+    await new Promise((res) => setTimeout(res, 800));
+    const w = new WebSocket(`ws://127.0.0.1:${port}`);
+    const refused = await new Promise<string>((res) => { w.onopen = () => w.send(JSON.stringify({ type: 'hello', code: '000000' })); w.onmessage = (e) => res(String(e.data)); });
+    expect(refused).toMatch(/Wrong code/);
+    await stop(r.proc);
+  }, 60000);
+
+  it('on several cores it decomposes and runs in parallel; a program that fails fails its case, and the queue goes on', async () => {
+    const folder = path.join(dir, 'q3'), port = 47950 + Math.floor(Math.random() * 40);
+    const r = await start(folder, port, ['--cores', '2'], { FAKE_FAIL: 'snappyHexMesh' });
+    const l = await link(port, r.code);
+    await l.wait((m) => m.type === 'cfd.status');
+    l.ask({ type: 'cfd.submit', job: { id: 'j3', cases: [{ name: 'a', files: caseFor('a', 0).files }, { name: 'b', files: caseFor('b', 0).files }] } });
+    const a = await l.wait((m) => m.type === 'cfd.caseDone' && m.case === 'a');
+    expect(a.status).toBe('failed');
+    expect(String(a.error)).toMatch(/snappyHexMesh stopped \(exit 1\)[\s\S]*asked to fail/);
+    expect((await l.wait((m) => m.type === 'cfd.caseDone' && m.case === 'b')).status).toBe('failed');
+    const d = path.join(folder, 'j3', 'a');
+    expect(fs.readFileSync(path.join(d, 'log.decomposePar'), 'utf8')).toMatch(/fake decomposePar -copyZero/);
+    expect(fs.readFileSync(path.join(d, 'system', 'decomposeParDict'), 'utf8')).toMatch(/numberOfSubdomains 2;/);
+    expect(fs.existsSync(path.join(d, 'processor1'))).toBe(true);
+    expect(fs.readFileSync(path.join(d, 'log.snappyHexMesh'), 'utf8')).toMatch(/\(parallel\)/);
+    l.ws.close();
+    await stop(r.proc);
+  }, 120000);
+
+  it('keeps its queue: a case cut off by stopping runs again when it starts again, from the start', async () => {
+    const folder = path.join(dir, 'q4'), port = 47950 + Math.floor(Math.random() * 40);
+    const r = await start(folder, port, [], { FAKE_DELAY: '0.5' });
+    const l = await link(port, r.code);
+    await l.wait((m) => m.type === 'cfd.status');
+    l.ask({ type: 'cfd.submit', job: { id: 'j4', cases: [{ name: 'long', files: caseFor('long', 0).files }] } });
+    await l.wait((m) => m.type === 'cfd.progress' && m.stage === 'simpleFoam');
+    l.ws.close();
+    await stop(r.proc);
+    killStrays();
+    const q = JSON.parse(fs.readFileSync(path.join(folder, 'queue.json'), 'utf8'));
+    expect(q.jobs[0].cases[0].pid).toBeGreaterThan(0);
+    expect(q.jobs[0].cases[0].status).toBe('running');
+    const r2 = await start(folder, port + 1);
+    const l2 = await link(port + 1, r2.code);
+    const st = await l2.wait((m) => m.type === 'cfd.status');
+    // (The same code as before: it's kept.)
+    expect(r2.code).toBe(r.code);
+    const c0 = (st.jobs as { cases: { status: string; note?: string }[] }[])[0]!.cases[0]!;
+    expect(['queued', 'running']).toContain(c0.status);
+    expect(c0.note).toMatch(/Cut off/);
+    const done4 = await l2.wait((m) => m.type === 'cfd.caseDone');
+    expect(done4, JSON.stringify(done4)).toMatchObject({ job: 'j4', case: 'long', status: 'done' });
+    // Removed: its folder goes too.
+    l2.ask({ type: 'cfd.remove', id: 5, job: 'j4' });
+    expect((await l2.wait((m) => m.type === 'cfd.status' && m.re === 5)).jobs).toEqual([]);
+    expect(fs.existsSync(path.join(folder, 'j4'))).toBe(false);
+    l2.ws.close();
+    await stop(r2.proc);
+  }, 180000);
+});

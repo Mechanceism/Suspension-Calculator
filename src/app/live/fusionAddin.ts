@@ -90,6 +90,66 @@ def _save_settings(**kw):
 _reset()
 
 
+def _bodies_of(e):
+    """A picked thing's bodies: a body itself, or an occurrence's (and those inside it)."""
+    if isinstance(e, (adsk.fusion.BRepBody, adsk.fusion.MeshBody)):
+        return [e]
+    if isinstance(e, adsk.fusion.Occurrence):
+        out = _occ_bodies(e)
+        for o in e.childOccurrences:
+            out.extend(_bodies_of(o))
+        return out
+    return []
+
+
+def _visible(b):
+    return getattr(b, 'isVisible', True)
+
+
+def _occ_bodies(occ):
+    """An occurrence's own bodies, solid and mesh, as they sit in the design."""
+    out = [occ.bRepBodies.item(i) for i in range(occ.bRepBodies.count)]
+    mbs = occ.component.meshBodies
+    out += [mbs.item(i).createForAssemblyContext(occ) for i in range(mbs.count)]
+    return out
+
+
+def _mesh_msg(d):
+    """Round 32, C3: the car's model for the app's CFD: the picked bodies (or occurrences), else every visible body
+    outside the app's own component, as triangles in the design's frame (mm; Fusion's own unit is the cm)."""
+    root = d.rootComponent
+    sel = _app.userInterface.activeSelections
+    picked = []
+    for i in range(sel.count):
+        picked.extend(_bodies_of(sel.item(i).entity))
+    use = picked
+    if not use:
+        use = [root.bRepBodies.item(i) for i in range(root.bRepBodies.count)] + [root.meshBodies.item(i) for i in range(root.meshBodies.count)]
+        for i in range(root.allOccurrences.count):
+            occ = root.allOccurrences.item(i)
+            if occ.component.name == COMPONENT or not occ.isVisible:
+                continue
+            use += _occ_bodies(occ)
+        use = [b for b in use if _visible(b)]
+    parts = []
+    for b in use:
+        if isinstance(b, adsk.fusion.MeshBody):
+            mesh = b.displayMesh
+        else:
+            calc = b.meshManager.createMeshCalculator()
+            calc.setQuality(adsk.fusion.TriangleMeshQualityOptions.NormalQualityTriangleMesh)
+            mesh = calc.calculate()
+        xyz = mesh.nodeCoordinatesAsDouble
+        f = list(mesh.nodeIndices)
+        if not f:
+            continue
+        name = b.name
+        if b.assemblyContext is not None:
+            name = '{} {}'.format(b.assemblyContext.name.split(':')[0], b.name)
+        parts.append({'name': name, 'v': [round(x * 10, 4) for x in xyz], 'f': f})
+    return {'type': 'mesh', 'units': 'mm', 'parts': parts, 'selected': bool(picked), 'file': _doc_name()}
+
+
 def _design():
     d = adsk.fusion.Design.cast(_app.activeProduct) if _app else None
     if d is None:
@@ -457,6 +517,8 @@ def tick():
             _st['pose'] = msg  # (only the latest: one sent while Fusion was busy is passed over)
         elif kind == 'message' and msg.get('type') == 'rejected':
             _st['held'] = 'Locked in the app (put back): ' + ', '.join(msg.get('names') or [])
+        elif kind == 'message' and msg.get('type') == 'meshRequest':
+            _st['mesh_req'] = True
     _update_dialog()
     # (Another document made active while linked: forget this one's sketch; the app is told what the new one holds.)
     if _st['paired'] and _doc_name() != _st['doc']:
@@ -465,6 +527,16 @@ def tick():
         _st['refs'], _st['occ'] = None, None
         _server.send(_state_msg())
     d, why = _design()
+    if _st.get('mesh_req'):
+        _st['mesh_req'] = False
+        if d is None:
+            _server.send({'type': 'note', 'kind': 'warn', 'text': 'No design open in Fusion: no model to send. ' + str(why or '')})
+        else:
+            try:
+                out = _mesh_msg(d)
+                _server.send(out)
+            except Exception:
+                _server.send({'type': 'note', 'kind': 'warn', 'text': 'The model couldn\'t be sent: ' + traceback.format_exc().strip().splitlines()[-1]})
     if d is None:
         if _st['design'] is not None and why not in _st['noted']:
             _st['noted'].add(why)

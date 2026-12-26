@@ -273,6 +273,51 @@ def _state_msg():
     return {'type': 'state', 'units': 'm', 'points': pts, 'synced': synced}
 
 
+def _in_ours(o):
+    """Is the object in the app's collection (or one inside it)?"""
+    coll = bpy.data.collections.get(COLLECTION)
+    if coll is None:
+        return False
+    return o.name in coll.all_objects
+
+
+def _mesh_msg():
+    """Round 32, C3: the car's model for the app's CFD: the selected objects with a surface (else every visible one),
+    not the app's own, as triangles in the rig's frame (metres; the world's when there is no rig)."""
+    vl = bpy.context.view_layer
+    cands = [o for o in vl.objects if o.type in ('MESH', 'CURVE', 'SURFACE', 'META', 'FONT') and not _in_ours(o)]
+    picked = [o for o in cands if o.select_get()]
+    use = picked or [o for o in cands if o.visible_get()]
+    rig = bpy.data.objects.get(RIG)
+    to_rig = rig.matrix_world.inverted() if rig is not None else None
+    dg = bpy.context.evaluated_depsgraph_get()
+    parts = []
+    for o in use:
+        ev = o.evaluated_get(dg)
+        try:
+            me = ev.to_mesh()
+        except RuntimeError:
+            continue
+        if me is None:
+            continue
+        try:
+            me.calc_loop_triangles()
+            m = (to_rig @ o.matrix_world) if to_rig is not None else o.matrix_world
+            v = []
+            for vert in me.vertices:
+                p = m @ vert.co
+                v.extend((round(p.x, 6), round(p.y, 6), round(p.z, 6)))
+            f = []
+            for t in me.loop_triangles:
+                f.extend(t.vertices)
+            if f:
+                parts.append({'name': o.name, 'v': v, 'f': f})
+        finally:
+            ev.to_mesh_clear()
+    return {'type': 'mesh', 'units': 'm', 'parts': parts, 'selected': bool(picked),
+            'file': bpy.path.basename(bpy.data.filepath) or None}
+
+
 def _record_synced():
     coll = bpy.data.collections.get(DATA['collection'])
     if coll is not None:
@@ -315,6 +360,10 @@ def tick():
                 _state['pose'] = msg
             elif t == 'rejected':
                 _state['note'] = 'Locked in the app (put back): ' + ', '.join(msg.get('names') or [])
+            elif t == 'meshRequest':
+                out = _mesh_msg()
+                _server.send(out)
+                _state['note'] = 'Sent {} object{} to the app\'s CFD.'.format(len(out['parts']), '' if len(out['parts']) == 1 else 's')
         _redraw()
     # (Another .blend opened while linked: the app is told what it holds.)
     if _state['send_state'] and _server.paired:

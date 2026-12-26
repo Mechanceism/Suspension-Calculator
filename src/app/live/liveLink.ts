@@ -272,9 +272,24 @@ function onMessage(text: string): void {
     applyParams(msg as unknown as ParamsMessage);
   } else if (msg.type === 'placed' && st.status === 'paired' && st.target === 'fusion') {
     applyPlaced(msg as unknown as PlacedMessage);
+  } else if (msg.type === 'mesh' && st.status === 'paired') {
+    // (Round 32, C3: the car's model, for the CFD.)
+    if (meshHandler) meshHandler(msg as unknown as MeshMessage, st.target, st.host ?? LIVE_TARGET_NAME[st.target]);
   } else if (msg.type === 'note' && st.status === 'paired') {
     useApp.getState().notify(`${st.host ?? LIVE_TARGET_NAME[st.target]}: ${String(msg.text ?? '')}`, msg.kind === 'warn' ? 'warn' : 'info');
   }
+}
+
+/** Round 32, C3: the car's model from Fusion or Blender (each part's vertices, flat, and its triangles' corners). */
+export interface MeshMessage { type: 'mesh'; units: 'mm' | 'm'; parts: { name: string; v: number[]; f: number[] }[]; selected?: boolean; file?: string | null }
+let meshHandler: ((m: MeshMessage, target: LiveTarget, host: string) => void) | null = null;
+/** (The CFD takes the models that come.) */
+export function onLiveMesh(f: typeof meshHandler) { meshHandler = f; }
+/** Ask Fusion or Blender for the car's model (the bodies picked there, or every visible one); false: not linked. */
+export function requestLiveMesh(): boolean {
+  if (useLive.getState().status !== 'paired' || !ws || ws.readyState !== 1) return false;
+  send({ type: 'meshRequest' });
+  return true;
 }
 
 // ---- App → CAD ----

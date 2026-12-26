@@ -8,8 +8,11 @@ import { useApp } from '../store';
 import { MESH_LEVELS, openfoamCase, type MeshLevel } from '../../core/cfd/openfoamCase';
 import { cfdCarOf, cfdZip, cfdResultsFromFiles, cfdAeroText, caseName } from '../cfd/cfdSetup';
 import { useCfd, setCfdOptions, connectCfd, disconnectCfd, submitSweep, cancelJob, removeJob, importJob, setRunnerCores, refreshCfd, savedCfd } from '../cfd/cfdLink';
+import { guessUnits, UNIT_MM, type OwnModel, type OwnUnits, type OwnFrame } from '../cfd/ownShape';
+import { parseMeshFile } from '../../core/cfd/importMesh';
+import { bounds } from '../../core/cfd/mesh';
+import { useLive, requestLiveMesh, codeFromText, LIVE_TARGET_NAME } from '../live/liveLink';
 import { cfdRunnerPy, CFD_RUNNER_FILE, CFD_PORT } from '../cfd/runnerPy';
-import { codeFromText } from '../live/liveLink';
 import { importAeroText } from './AeroPanel';
 import { downloadBlob, downloadText } from '../fileActions';
 import { More } from './FieldRows';
@@ -30,12 +33,33 @@ export function CfdPanel() {
   const cfd = useCfd();
   const o = cfd.options;
   const folder = useRef<HTMLInputElement>(null);
+  const modelFile = useRef<HTMLInputElement>(null);
+  const live = { status: useLive((x) => x.status), target: useLive((x) => x.target), seenUp: useLive((x) => x.seenUp) };
+  const own = cfd.useOwn ? cfd.own : null;
   const [code, setCode] = useState(() => savedCfd().code ?? '');
   const [busy, setBusy] = useState(false);
   const [importing, setImporting] = useState<string | null>(null);
   const [pasteError, setPasteError] = useState<string | null>(null);
   // The car, its sweep, and one case's mesh (its size; every case's is about the same).
-  const car = useMemo(() => cfdCarOf(useApp.getState(), o), [vehicle, corners, tests, o]);
+  const built = useMemo(() => {
+    try { return { car: cfdCarOf(useApp.getState(), o, own, live.seenUp), error: null }; } catch (e) { return { car: null, error: (e as Error).message }; }
+  }, [vehicle, corners, tests, o, own, live.seenUp]);
+  const car = built.car;
+  // (Your model as it sits in the car: its size and how far its floor is off the road, to see it's placed right.)
+  const fit = useMemo(() => {
+    if (!car || !own) return null;
+    const body = car.shape.parts.filter((p) => !car.shape.wheels.some((w) => w.name === p.name));
+    const b = bounds(body);
+    return { long: b.hi[2] - b.lo[2], wide: b.hi[0] - b.lo[0], high: b.hi[1] - b.lo[1], floor: b.lo[1] - car.design.groundY, front: b.hi[2], rear: b.lo[2] };
+  }, [car, own]);
+  const setOwn = (patch: Partial<OwnModel>) => { if (cfd.own) useCfd.setState({ own: { ...cfd.own, ...patch } }); };
+  const loadModel = async (f: File | undefined) => {
+    if (!f) return;
+    const m = parseMeshFile(new Uint8Array(await f.arrayBuffer()), f.name);
+    if (!m.parts.length) { notify(`No surface in ${f.name}: an STL or OBJ with triangles (or faces) is needed.`, 'warn'); return; }
+    const wb = useApp.getState().vehicle.wheelbase.value;
+    useCfd.setState({ own: { name: f.name.replace(/\.[^.]+$/, ''), from: 'file', parts: m.parts, units: guessUnits(m.parts, wb), frame: cfd.own?.frame ?? 'app', wheels: cfd.own?.wheels ?? 'model', notes: m.notes }, useOwn: true });
+  };
   const cells = useMemo(() => (car && car.plan[0] ? Object.fromEntries((Object.keys(MESH_LEVELS) as MeshLevel[]).map((m) => [m,
     openfoamCase({ name: caseName(0, car.plan[0]!), shape: car.shape, design: car.design, ref: car.ref, mesh: m, condition: car.plan[0]! }).info.cellsEstimate])) as Record<MeshLevel, number> : null), [car]);
   const linked = cfd.status === 'linked';
@@ -82,10 +106,43 @@ export function CfdPanel() {
         its travel, yaw and roll, at the tests&apos; speeds. The results come back here as a version 2 aero file. Nothing is
         installed for this: run the cases yourself, or link the runner. (Or run your own CFD from the sweep plan and import it above.)
       </p>
-      {!car ? <p className="hint">The car can&apos;t be built yet, so there is nothing to run.</p> : (
+      {!car ? <p className="hint">{built.error ? `Your model can\u2019t be used: ${built.error}` : 'The car can\u2019t be built yet, so there is nothing to run.'}{built.error && <> <button className="chip" onClick={() => useCfd.setState({ useOwn: false })}>Use the body from the sizes</button></>}</p> : (
         <>
+          <div className="jm-row" title="What is put in the tunnel: a body from the car's sizes, or your model of it (from a file, Fusion or Blender)">
+            <span className="small-text">Shape</span>
+            <button className={`chip${!own ? ' on' : ''}`} onClick={() => useCfd.setState({ useOwn: false })} title="A closed, rounded body over the wheelbase, tracks and ride heights, with the car's wheels and tires">A body from the sizes</button>
+            {cfd.own && <button className={`chip${own ? ' on' : ''}`} onClick={() => useCfd.setState({ useOwn: true })}>{cfd.own.name}</button>}
+            <button className="chip" onClick={() => modelFile.current?.click()} title="An STL (text or binary: its solids are its parts) or OBJ (its objects or groups)">Load a model…</button>
+            {live.status === 'paired' && <button className="chip" onClick={() => { if (requestLiveMesh()) notify(`Asked ${LIVE_TARGET_NAME[live.target]} for the model: the bodies picked there, or every visible one.`, 'info'); }} title={`The bodies picked in ${LIVE_TARGET_NAME[live.target]} (or every visible one, not the app's own), placed as the car is there`}>From {LIVE_TARGET_NAME[live.target]}</button>}
+            <input ref={modelFile} type="file" accept=".stl,.obj" hidden onChange={(e) => { void loadModel(e.target.files?.[0]); e.target.value = ''; }} />
+          </div>
+          {own && cfd.own && (
+            <>
+              <div className="jm-row">
+                <label className="small-text" title="The model's unit (guessed from its size against the wheelbase)">Units{' '}
+                  <select value={cfd.own.units} onChange={(e) => setOwn({ units: e.target.value as OwnUnits })}>{(Object.keys(UNIT_MM) as OwnUnits[]).map((u) => <option key={u} value={u}>{u}</option>)}</select>
+                </label>
+                <label className="small-text" title="Where its axes are: as the car is placed in Fusion or in Blender (each one's Placement), or the app's own (x left, y up, z forward; y 0 at the frame bottom, z 0 at the front axle)">Axes{' '}
+                  <select value={cfd.own.frame} onChange={(e) => setOwn({ frame: e.target.value as OwnFrame })}>
+                    <option value="fusion">as placed in Fusion</option><option value="blender">as placed in Blender</option><option value="app">the app&apos;s</option>
+                  </select>
+                </label>
+                <label className="small-text" title="Its own wheels (parts named wheel, tire or rim, or of a wheel's size at a wheel) spin with the road; or the app's wheels in their place">Wheels{' '}
+                  <select value={cfd.own.wheels} onChange={(e) => setOwn({ wheels: e.target.value as OwnModel['wheels'] })}><option value="model">its own</option><option value="app">the app&apos;s</option></select>
+                </label>
+              </div>
+              {fit && (
+                <p className="small-text">
+                  In the car: {Math.round(fit.long)} × {Math.round(fit.wide)} × {Math.round(fit.high)} mm (long, wide, high), {Math.round(fit.front)} mm ahead of the front axle to {Math.round(-fit.rear)} mm behind it; its floor {Math.round(fit.floor)} mm off the road.
+                  {fit.floor < 0 ? <b> Below the road: check its axes and units.</b> : fit.long < 0.8 * car.design.wheelbase || fit.long > 3 * car.design.wheelbase ? <b> Not the car&apos;s length: check its units.</b> : null}
+                </p>
+              )}
+              <p className="small-text"><b>Shape</b>: {car.shapeFrom}. Kept until the app is closed (load it again after).</p>
+              {car.notes.map((n, i) => <p key={i} className="hint">{n}</p>)}
+            </>
+          )}
           <p className="small-text">
-            <b>Shape</b>: a body from the car&apos;s sizes (wheelbase, tracks, ride heights, wheels and tires) · <b>{car.plan.length} conditions</b> (the sweep plan) · the wheels turn at the road&apos;s speed.
+            {!own && <><b>Shape</b>: a body from the car&apos;s sizes (wheelbase, tracks, ride heights, wheels and tires) · </>}<b>{car.plan.length} conditions</b> (the sweep plan) · the wheels turn at the road&apos;s speed.
           </p>
           <div className="jm-row" title="How fine the mesh is: the cells a case has, and the iterations simpleFoam runs (the last of them averaged).">
             <span className="small-text">Mesh</span>

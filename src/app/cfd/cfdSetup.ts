@@ -14,6 +14,7 @@ import { frameBottomY } from '../../core/vehicle/frame';
 import { sweepCarOf } from '../aeroSweepExport';
 import { zipFiles } from '../zip';
 import type { AppState } from '../store';
+import { placeOwn, type OwnModel } from './ownShape';
 
 export interface CfdOptions {
   mesh: MeshLevel;
@@ -33,10 +34,13 @@ export interface CfdCar {
   plan: SweepRow[];
   /** The forces' reference point (mm: on the road at the wheelbase's middle, as the sweep plan's CSV). */
   ref: P3;
+  /** What the shape is (a body from the sizes, or your model) and what to say about it. */
+  shapeFrom: string;
+  notes: string[];
 }
 
 /** The car for a CFD sweep: a body from its sizes, its design, its sweep plan. */
-export function cfdCarOf(s: AppState, o: CfdOptions = DEFAULT_CFD): CfdCar | null {
+export function cfdCarOf(s: AppState, o: CfdOptions = DEFAULT_CFD, own: OwnModel | null = null, seenUp: 'Z' | 'Y' | null = null): CfdCar | null {
   const c = sweepCarOf(s);
   if (!c) return null;
   const { asm, prob, car } = c;
@@ -56,9 +60,16 @@ export function cfdCarOf(s: AppState, o: CfdOptions = DEFAULT_CFD): CfdCar | nul
     return Number.isFinite(y) && y - asm.groundY > 20 ? y - asm.groundY : Math.max(60, 0.45 * r);
   };
   const floor = { front: floorAt('front'), rear: floorAt('rear') };
-  const shape = genericBody({ wheelbase: wb, groundY: asm.groundY, wheels, floor });
-  const design: CfdDesign = { wheelbase: wb, rhF: car.rideHeight.front, rhR: car.rideHeight.rear, groundY: asm.groundY, floorF: floor.front };
-  return { name: c.name, design, shape, plan: sweepPlan(car, o.sweep), ref: [0, 0, -wb / 2] };
+  const generic = genericBody({ wheelbase: wb, groundY: asm.groundY, wheels, floor });
+  let shape = generic, floorF = floor.front, shapeFrom = 'a body from the car\u2019s sizes', notes: string[] = [];
+  if (own) {
+    // (Your model: its lowest body point the floor the car pitches about.)
+    const p = placeOwn(s, own, wheels, generic.parts.filter((x) => /^wheel_/.test(x.name)), seenUp);
+    shape = p.shape; floorF = Math.max(5, p.floorY - asm.groundY); notes = p.notes;
+    shapeFrom = `${own.name} (${p.shape.parts.length - p.shape.wheels.length} part${p.shape.parts.length - p.shape.wheels.length === 1 ? '' : 's'}, ${p.ownWheels ? 'its own wheels' : 'the app\u2019s wheels'}, ${Math.round(p.tris / 1000)} k triangles)`;
+  }
+  const design: CfdDesign = { wheelbase: wb, rhF: car.rideHeight.front, rhR: car.rideHeight.rear, groundY: asm.groundY, floorF };
+  return { name: c.name, design, shape, plan: sweepPlan(car, o.sweep), ref: [0, 0, -wb / 2], shapeFrom, notes };
 }
 
 /** A case folder's name from its row: its number and why it's run. */

@@ -10,6 +10,9 @@ import type { CaseInfo } from '../../core/cfd/openfoamCase';
 import { useApp } from '../store';
 import { importAeroText } from '../panels/AeroPanel';
 import { LIVE_PROTOCOL } from '../live/liveServerPy';
+import { useLive, onLiveMesh, type MeshMessage } from '../live/liveLink';
+import { guessUnits, type OwnModel } from './ownShape';
+import type { Surface, Tri, P3 } from '../../core/cfd/mesh';
 
 export interface CfdCaseSummary { name: string; status: 'queued' | 'running' | 'done' | 'failed' | 'cancelled'; note?: string | null; error?: string | null; started?: string | null; finished?: string | null }
 export interface CfdJobSummary { id: string; name: string; created: string; cases: CfdCaseSummary[] }
@@ -26,10 +29,48 @@ export interface CfdLinkState {
   imported: string[];
   /** The CFD settings (kept in this browser). */
   options: CfdOptions;
+  /** Round 32, C3: your model of the car, when the shape is yours (kept until the app is closed). */
+  own: OwnModel | null;
+  /** Whether the CFD uses it (else the body from the car's sizes). */
+  useOwn: boolean;
 }
 
 const KEY = 'susp.cfd.v1';
-export const useCfd = create<CfdLinkState>(() => ({ status: 'off', error: null, runner: null, jobs: [], progress: null, imported: savedCfd().imported ?? [], options: { ...DEFAULT_CFD, ...savedCfd().options } }));
+export const useCfd = create<CfdLinkState>(() => ({ status: 'off', error: null, runner: null, jobs: [], progress: null, imported: savedCfd().imported ?? [], options: { ...DEFAULT_CFD, ...savedCfd().options }, own: null, useOwn: false }));
+
+/** The CFD car as it is now: this design, the settings, your model if there is one. */
+export const ownNow = () => (useCfd.getState().useOwn ? useCfd.getState().own : null);
+export const cfdCarNow = () => cfdCarOf(useApp.getState(), useCfd.getState().options, ownNow(), useLive.getState().seenUp);
+
+/** Round 32, C3: the model Fusion or Blender sent, as your model (its parts in its units, placed as the car there). */
+export function ownFromMesh(m: MeshMessage, target: 'fusion' | 'blender', host: string): OwnModel {
+  const parts: Surface[] = [];
+  let bad = 0;
+  for (const p of Array.isArray(m.parts) ? m.parts : []) {
+    const v = Array.isArray(p.v) ? p.v : [], f = Array.isArray(p.f) ? p.f : [];
+    const at = (i: number): P3 | null => (Number.isInteger(i) && i >= 0 && 3 * i + 2 < v.length ? [v[3 * i]!, v[3 * i + 1]!, v[3 * i + 2]!] : null);
+    const tris: Tri[] = [];
+    for (let k = 0; k + 2 < f.length; k += 3) {
+      const a = at(f[k]!), b = at(f[k + 1]!), c = at(f[k + 2]!);
+      if (a && b && c && [a, b, c].every((q) => q.every(Number.isFinite))) tris.push([a, b, c]); else bad++;
+    }
+    if (tris.length) parts.push({ name: String(p.name || 'part'), tris });
+  }
+  const s = useApp.getState();
+  return {
+    name: `${m.file ? String(m.file).replace(/\.[^.]+$/, '') : host}${m.selected ? ' (picked)' : ''}`, from: target, parts,
+    units: m.units === 'm' ? 'm' : m.units === 'mm' ? 'mm' : guessUnits(parts, s.vehicle.wheelbase.value), frame: target, wheels: useCfd.getState().own?.wheels ?? 'model',
+    notes: bad ? [`${bad} triangles with corners that weren't sent left out.`] : [],
+  };
+}
+
+onLiveMesh((m, target, host) => {
+  const own = ownFromMesh(m, target, host);
+  if (!own.parts.length) { useApp.getState().notify(`${host}: no bodies with a surface to send${m.selected ? ' among those picked' : ' (none visible)'}. The CFD's shape is as it was.`, 'warn'); return; }
+  useCfd.setState({ own, useOwn: true });
+  const n = own.parts.reduce((t, p) => t + p.tris.length, 0);
+  useApp.getState().notify(`CFD: the model from ${host}: ${own.parts.length} part${own.parts.length === 1 ? '' : 's'}${m.selected ? ' (the ones picked)' : ' (all visible)'}, ${Math.round(n / 1000)} k triangles, placed as the car is there. Aero → CFD shows it.`, 'info');
+});
 
 /** Change the CFD settings (kept in this browser). */
 export function setCfdOptions(patch: Partial<CfdOptions>) {
@@ -129,7 +170,8 @@ export function disconnectCfd() {
 
 /** Send this car's sweep as a job; its id, or an error. */
 export async function submitSweep(o: CfdOptions = useCfd.getState().options): Promise<{ id?: string; error?: string }> {
-  const car = cfdCarOf(useApp.getState(), o);
+  let car: ReturnType<typeof cfdCarOf>;
+  try { car = cfdCarOf(useApp.getState(), o, ownNow(), useLive.getState().seenUp); } catch (e) { return { error: (e as Error).message }; }
   if (!car) return { error: 'The car can’t be built, so there is no sweep for it.' };
   const cases = cfdCases(car, o);
   const id = `sweep-${Date.now().toString(36)}`;

@@ -353,6 +353,11 @@ class Runner(object):
             text = tail_text(os.path.join(d, 'log.simpleFoam'), 400)
             its = re.findall(r'^Time = (\d+)', text, re.M)
             p['iteration'] = int(its[-1]) if its else 0
+            try:
+                with open(os.path.join(d, 'caseInfo.json')) as f:
+                    p['iterations'] = int(json.load(f).get('iterations') or 0)
+            except (OSError, ValueError, TypeError):
+                pass
             res = {}
             for name, val in re.findall(r'Solving for (\w+), Initial residual = ([\d.eE+-]+)', text):
                 res[name] = float(val)

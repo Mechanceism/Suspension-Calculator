@@ -13,7 +13,7 @@ import { LIVE_PROTOCOL } from '../live/liveServerPy';
 
 export interface CfdCaseSummary { name: string; status: 'queued' | 'running' | 'done' | 'failed' | 'cancelled'; note?: string | null; error?: string | null; started?: string | null; finished?: string | null }
 export interface CfdJobSummary { id: string; name: string; created: string; cases: CfdCaseSummary[] }
-export interface CfdProgress { job: string; case: string; stage: string | null; iteration?: number; residuals?: Record<string, number>; cells?: number }
+export interface CfdProgress { job: string; case: string; stage: string | null; iteration?: number; iterations?: number; residuals?: Record<string, number>; cells?: number }
 export interface CfdRunnerInfo { runner: number; openfoam: { version: string; dir: string } | null; cores: number; cpus: number; wsl: boolean; folder: string }
 
 export interface CfdLinkState {
@@ -22,13 +22,21 @@ export interface CfdLinkState {
   runner: CfdRunnerInfo | null;
   jobs: CfdJobSummary[];
   progress: CfdProgress | null;
-  /** Each job's iterations a case (from what was sent), for the progress bar. */
-  iterations: Record<string, number>;
   /** The jobs whose results were imported. */
   imported: string[];
+  /** The CFD settings (kept in this browser). */
+  options: CfdOptions;
 }
 
-export const useCfd = create<CfdLinkState>(() => ({ status: 'off', error: null, runner: null, jobs: [], progress: null, iterations: {}, imported: [] }));
+const KEY = 'susp.cfd.v1';
+export const useCfd = create<CfdLinkState>(() => ({ status: 'off', error: null, runner: null, jobs: [], progress: null, imported: savedCfd().imported ?? [], options: { ...DEFAULT_CFD, ...savedCfd().options } }));
+
+/** Change the CFD settings (kept in this browser). */
+export function setCfdOptions(patch: Partial<CfdOptions>) {
+  const options = { ...useCfd.getState().options, ...patch };
+  useCfd.setState({ options });
+  save({ options: { mesh: options.mesh, cores: options.cores, wheelsAsParts: options.wheelsAsParts } });
+}
 
 type Sock = Pick<WebSocket, 'send' | 'close' | 'readyState'> & { onopen: ((e: Event) => void) | null; onmessage: ((e: MessageEvent) => void) | null; onclose: ((e: CloseEvent) => void) | null; onerror: ((e: Event) => void) | null };
 let makeSocket: (url: string) => Sock = (url) => new WebSocket(url) as unknown as Sock;
@@ -38,12 +46,12 @@ export function setCfdSocketMaker(f: (url: string) => Sock) { makeSocket = f; }
 let sock: Sock | null = null;
 let nextId = 1;
 const waiting = new Map<number, (m: Record<string, unknown>) => void>();
-const KEY = 'susp.cfd.v1';
 
-export function savedCfd(): { code?: string; port?: number; imported?: string[] } {
+type Saved = { code?: string; port?: number; imported?: string[]; options?: Partial<CfdOptions> };
+export function savedCfd(): Saved {
   try { return JSON.parse(localStorage.getItem(KEY) ?? '{}'); } catch { return {}; }
 }
-function save(patch: { code?: string; port?: number; imported?: string[] }) {
+function save(patch: Saved) {
   try { localStorage.setItem(KEY, JSON.stringify({ ...savedCfd(), ...patch })); } catch { /* (no storage: not kept) */ }
 }
 
@@ -96,7 +104,7 @@ function onMessage(m: Record<string, unknown>) {
 export function connectCfd(code: string, port = CFD_PORT) {
   disconnectCfd();
   save({ code: code.trim(), port });
-  useCfd.setState({ status: 'connecting', error: null, imported: savedCfd().imported ?? [] });
+  useCfd.setState({ status: 'connecting', error: null });
   const s = makeSocket(`ws://127.0.0.1:${port}`);
   sock = s;
   s.onopen = () => s.send(JSON.stringify({ type: 'hello', code: code.trim(), app: 'Suspension Calculator', protocol: LIVE_PROTOCOL }));
@@ -120,7 +128,7 @@ export function disconnectCfd() {
 }
 
 /** Send this car's sweep as a job; its id, or an error. */
-export async function submitSweep(o: CfdOptions = DEFAULT_CFD): Promise<{ id?: string; error?: string }> {
+export async function submitSweep(o: CfdOptions = useCfd.getState().options): Promise<{ id?: string; error?: string }> {
   const car = cfdCarOf(useApp.getState(), o);
   if (!car) return { error: 'The car can’t be built, so there is no sweep for it.' };
   const cases = cfdCases(car, o);
@@ -128,7 +136,6 @@ export async function submitSweep(o: CfdOptions = DEFAULT_CFD): Promise<{ id?: s
   const name = `${car.name}, ${o.mesh}`;
   const r: Record<string, unknown> = await send({ type: 'cfd.submit', job: { id, name, cases: cases.map((c) => ({ name: c.info.name, files: c.files })) } }).catch((e: Error) => ({ ok: false, error: e.message }));
   if (!r.ok) return { error: String(r.error ?? 'The runner refused the job.') };
-  useCfd.setState((st) => ({ iterations: { ...st.iterations, [id]: cases[0]?.info.iterations ?? 0 } }));
   await send({ type: 'cfd.status' }).catch(() => undefined);
   return { id };
 }
@@ -139,7 +146,7 @@ export const setRunnerCores = (cores: number) => send({ type: 'cfd.cores', cores
 export const refreshCfd = () => send({ type: 'cfd.status' }).catch(() => undefined);
 
 /** A job's results into the Aero panel (the cases that ran); what was said. */
-export async function importJob(job: string, o: { wheelsAsParts: boolean } = { wheelsAsParts: false }): Promise<boolean> {
+export async function importJob(job: string, o: { wheelsAsParts: boolean } = useCfd.getState().options): Promise<boolean> {
   const r: Record<string, unknown> = await send({ type: 'cfd.results', job }).catch((e: Error) => ({ type: 'cfd.error', text: e.message }));
   if (r.type !== 'cfd.results') { useApp.getState().notify(`CFD: ${String(r.text ?? 'no results')}`, 'error'); return false; }
   const cases = (r.cases as { name: string; status: string; info?: CaseInfo; outputs?: Record<string, ForcesFiles>; error?: string }[]) ?? [];

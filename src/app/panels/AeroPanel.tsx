@@ -14,6 +14,7 @@ import { exportAeroSweep } from '../aeroSweepExport';
 import { FieldRows, fmt } from './FieldRows';
 import { useDisplay } from '../units';
 import { Local, Val } from './UnitText';
+import { CfdPanel } from './CfdPanel';
 
 /** Load aero characteristics (File → Import → Aero data, or the Aero panel). */
 export async function importAeroFile(file: File) {
@@ -115,6 +116,7 @@ export function AeroPanel() {
         Drag acts on the body (the tires must drive against it; up high it moves load rearward); downforce / lift acts on the body
         at each axle, so it loads the tires and pitches the car. Tests use each moment&apos;s speed; the Vehicle view has a speed slider.
       </p>
+      <CfdPanel />
     </>
   );
 }

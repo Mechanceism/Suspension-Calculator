@@ -1,0 +1,174 @@
+/**
+ * Round 32, C7: CFD with OpenFOAM, in the Aero panel — this car's sweep run in a virtual wind tunnel, three ways, all
+ * opt-in: import a file (the Aero panel's Import), export the case folders to run yourself, or the linked runner
+ * (one Python script where OpenFOAM is). The results come back as a version 2 aero file.
+ */
+import { useMemo, useRef, useState } from 'react';
+import { useApp } from '../store';
+import { MESH_LEVELS, openfoamCase, type MeshLevel } from '../../core/cfd/openfoamCase';
+import { cfdCarOf, cfdZip, cfdResultsFromFiles, cfdAeroText, caseName } from '../cfd/cfdSetup';
+import { useCfd, setCfdOptions, connectCfd, disconnectCfd, submitSweep, cancelJob, removeJob, importJob, setRunnerCores, refreshCfd, savedCfd } from '../cfd/cfdLink';
+import { cfdRunnerPy, CFD_RUNNER_FILE, CFD_PORT } from '../cfd/runnerPy';
+import { codeFromText } from '../live/liveLink';
+import { importAeroText } from './AeroPanel';
+import { downloadBlob, downloadText } from '../fileActions';
+import { More } from './FieldRows';
+
+const MESH_NAMES: Record<MeshLevel, string> = { coarse: 'Coarse', medium: 'Medium', fine: 'Fine' };
+const MESH_HINT: Record<MeshLevel, string> = {
+  coarse: 'To try it out and for trends: quick, but its numbers are rough.',
+  medium: 'For numbers to use: the surface refined more, two layers on the walls.',
+  fine: 'To check Medium: three times its cells; slow on a laptop.',
+};
+const millions = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)} M` : `${Math.round(n / 1e3)} k`);
+/** Only what the import reads from a run's folder. */
+const WANTED = /(^|\/)caseInfo\.json$|(^|\/)postProcessing\/[^/]+\/[^/]+\/(force|moment|forces)\.dat$/;
+
+export function CfdPanel() {
+  const vehicle = useApp((s) => s.vehicle), corners = useApp((s) => s.corners), tests = useApp((s) => s.tests);
+  const notify = useApp((s) => s.notify);
+  const cfd = useCfd();
+  const o = cfd.options;
+  const folder = useRef<HTMLInputElement>(null);
+  const [code, setCode] = useState(() => savedCfd().code ?? '');
+  const [busy, setBusy] = useState(false);
+  const [importing, setImporting] = useState<string | null>(null);
+  const [pasteError, setPasteError] = useState<string | null>(null);
+  // The car, its sweep, and one case's mesh (its size; every case's is about the same).
+  const car = useMemo(() => cfdCarOf(useApp.getState(), o), [vehicle, corners, tests, o]);
+  const cells = useMemo(() => (car && car.plan[0] ? Object.fromEntries((Object.keys(MESH_LEVELS) as MeshLevel[]).map((m) => [m,
+    openfoamCase({ name: caseName(0, car.plan[0]!), shape: car.shape, design: car.design, ref: car.ref, mesh: m, condition: car.plan[0]! }).info.cellsEstimate])) as Record<MeshLevel, number> : null), [car]);
+  const linked = cfd.status === 'linked';
+
+  const exportZip = () => {
+    if (!car) return;
+    const z = cfdZip(car, o);
+    downloadBlob(new Blob([z.bytes as BlobPart], { type: 'application/zip' }), `${z.folder}.zip`);
+    notify(`Exported ${z.cases} cases (${MESH_NAMES[o.mesh]}, about ${millions(z.cells)} cells each) as ${z.folder}.zip. Unzip it where OpenFOAM is and run: sh ./Allrun-all (the README says how). Then Import results and pick the folder.`, 'info');
+  };
+  const importFolder = async (list: FileList | null) => {
+    if (!list?.length) return;
+    const picked = [...list].filter((f) => WANTED.test(f.webkitRelativePath || f.name));
+    const files = await Promise.all(picked.map(async (f) => ({ path: f.webkitRelativePath || f.name, text: await f.text() })));
+    const r = cfdResultsFromFiles(files);
+    if (!r.results.length) { notify(`No results in that folder${r.skipped.length ? `:\n${r.skipped.join('\n')}` : ': pick the folder the cases are in (with their caseInfo.json files), after running them.'}`, 'warn'); return; }
+    const name = (files[0]?.path.split('/')[0] ?? 'CFD').replace(/-cfd$/, '');
+    const { text, unsettled } = cfdAeroText(r.results, r.ref ?? car?.ref ?? [0, 0, 0], { name: `${name} (OpenFOAM)`, wheelsAsParts: o.wheelsAsParts });
+    importAeroText(text, `${name} (OpenFOAM).json`, [
+      ...r.skipped,
+      ...(unsettled.length ? [`Not settled (the forces still moving at the end; more iterations or a finer mesh): ${unsettled.join(', ')}.`] : []),
+    ]);
+  };
+  const paste = async () => {
+    setPasteError(null);
+    let text = '';
+    try { text = await navigator.clipboard.readText(); } catch { setPasteError('The browser didn\u2019t let the app read the clipboard: paste the code in the box (Ctrl+V), then Connect.'); return; }
+    const c = codeFromText(text);
+    if (!c) { setPasteError('The clipboard holds no six-digit code: copy the code the runner printed first.'); return; }
+    setCode(c);
+    connectCfd(c);
+  };
+  const send = async () => {
+    setBusy(true);
+    const r = await submitSweep();
+    setBusy(false);
+    if (r.error) notify(`CFD: ${r.error}`, 'error');
+  };
+
+  return (
+    <More label="CFD: run this car in OpenFOAM…" id="cfd">
+      <p className="hint">
+        A virtual wind tunnel (<b>OpenFOAM</b>, openfoam.com, free) runs this car through its sweep plan: its ride heights through
+        its travel, yaw and roll, at the tests&apos; speeds. The results come back here as a version 2 aero file. Nothing is
+        installed for this: run the cases yourself, or link the runner. (Or run your own CFD from the sweep plan and import it above.)
+      </p>
+      {!car ? <p className="hint">The car can&apos;t be built yet, so there is nothing to run.</p> : (
+        <>
+          <p className="small-text">
+            <b>Shape</b>: a body from the car&apos;s sizes (wheelbase, tracks, ride heights, wheels and tires) · <b>{car.plan.length} conditions</b> (the sweep plan) · the wheels turn at the road&apos;s speed.
+          </p>
+          <div className="jm-row" title="How fine the mesh is: the cells a case has, and the iterations simpleFoam runs (the last of them averaged).">
+            <span className="small-text">Mesh</span>
+            {(Object.keys(MESH_LEVELS) as MeshLevel[]).map((m) => (
+              <button key={m} className={`chip${o.mesh === m ? ' on' : ''}`} onClick={() => setCfdOptions({ mesh: m })} title={MESH_HINT[m]}>
+                {MESH_NAMES[m]}{cells ? ` · ${millions(cells[m])} cells` : ''}
+              </button>
+            ))}
+          </div>
+          <p className="hint">{MESH_HINT[o.mesh]} {MESH_LEVELS[o.mesh].iterations} iterations a case, the last {MESH_LEVELS[o.mesh].average} averaged; about 1 GB of memory per million cells.</p>
+          <label className="check-row" title="Each wheel's forces as an Aero part of its own (a node you can turn off), not in the car's own numbers.">
+            <input type="checkbox" checked={o.wheelsAsParts} onChange={() => setCfdOptions({ wheelsAsParts: !o.wheelsAsParts })} />
+            The wheels as Aero parts of their own
+          </label>
+
+          <h4>Run it yourself</h4>
+          <div className="jm-row">
+            <button className="chip" onClick={exportZip} title="A folder each case, a script that runs them all (Allrun-all) and a README">Export the cases (.zip)</button>
+            <label className="small-text" title="The cores each case runs on in the exported scripts">
+              on <input type="number" min={1} max={64} value={o.cores} style={{ width: 48 }} onChange={(e) => setCfdOptions({ cores: Math.max(1, Math.min(64, Math.round(Number(e.target.value) || 1))) })} /> cores
+            </label>
+            <button className="chip" onClick={() => folder.current?.click()} title="Pick the folder you ran (the one with the cases in it): only their caseInfo.json and force files are read">Import results…</button>
+            <input ref={folder} type="file" hidden multiple {...{ webkitdirectory: '', directory: '' }} onChange={(e) => { void importFolder(e.target.files); e.target.value = ''; }} />
+          </div>
+
+          <h4>The linked runner</h4>
+          <More label="Set up the runner…">
+            <ol className="small-text cfd-steps">
+              <li><b>Windows</b>: in PowerShell as administrator, <code>wsl --install</code>, then restart and make a Ubuntu user (about 2–3 GB with OpenFOAM). <b>Linux</b>: nothing to add.</li>
+              <li>In Ubuntu: <code>curl https://dl.openfoam.com/add-debian-repo.sh | sudo bash</code>, then <code>sudo apt-get install openfoam2512-default</code> (or the newest that <code>apt-cache search openfoam</code> lists).</li>
+              <li><button className="chip" onClick={() => downloadText(cfdRunnerPy(), CFD_RUNNER_FILE, 'text/x-python')}>Download the runner</button> ({CFD_RUNNER_FILE}: Python 3, nothing else to install). In WSL, copy it in: <code>cp /mnt/c/Users/&lt;you&gt;/Downloads/{CFD_RUNNER_FILE} ~/</code></li>
+              <li>Start it: <code>python3 ~/{CFD_RUNNER_FILE}</code>. It prints a code: type or paste it below. It keeps its queue in <code>~/sc-cfd</code>, so a sweep carries on if the app is closed. (If the app can&apos;t reach it in WSL, start it with <code>--host 0.0.0.0</code>.)</li>
+            </ol>
+          </More>
+          {!linked && (
+            <div className="jm-row">
+              <input aria-label="Runner code" value={code} placeholder="123456" inputMode="numeric" maxLength={8} style={{ width: 90, letterSpacing: 2 }} onChange={(e) => setCode(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && code.trim()) connectCfd(code); }} />
+              <button className="chip" disabled={!code.trim() || cfd.status === 'connecting'} onClick={() => connectCfd(code)}>{cfd.status === 'connecting' ? 'Connecting…' : 'Connect'}</button>
+              <button className="chip" onClick={() => void paste()} title="Paste the code you copied from the runner, and connect">Paste &amp; connect</button>
+            </div>
+          )}
+          {pasteError && !linked && <p className="hint">{pasteError}</p>}
+          {cfd.status === 'error' && cfd.error && <p className="hint">{cfd.error} (port {CFD_PORT})</p>}
+          {linked && cfd.runner && (
+            <>
+              <p className="small-text">
+                Linked: {cfd.runner.openfoam ? <>OpenFOAM <b>{cfd.runner.openfoam.version}</b></> : <b>OpenFOAM not found</b>}{cfd.runner.wsl ? ' in WSL' : ''} · cases on{' '}
+                <input type="number" min={1} max={cfd.runner.cpus} value={cfd.runner.cores} style={{ width: 44 }} onChange={(e) => void setRunnerCores(Number(e.target.value) || 1)} /> of its {cfd.runner.cpus} cores ·{' '}
+                <button className="chip" onClick={() => void refreshCfd()}>Refresh</button> <button className="chip" onClick={disconnectCfd}>Disconnect</button>
+              </p>
+              {!cfd.runner.openfoam && <p className="hint">The runner didn&apos;t find OpenFOAM: install it (Set up, step 2), or start the runner with <code>--openfoam /usr/lib/openfoam/openfoam2512</code>.</p>}
+              <div className="jm-row">
+                <button className="chip" disabled={busy || !cfd.runner.openfoam} onClick={() => void send()}>Run this car&apos;s sweep ({car.plan.length} cases, {MESH_NAMES[o.mesh]})</button>
+              </div>
+            </>
+          )}
+          {linked && cfd.jobs.length > 0 && (
+            <table className="small-table">
+              <thead><tr><th>Sweep</th><th>Cases</th><th>Now</th><th /></tr></thead>
+              <tbody>
+                {cfd.jobs.map((j) => {
+                  const n = (s: string) => j.cases.filter((c) => c.status === s).length;
+                  const open = n('queued') + n('running') > 0;
+                  const p = cfd.progress?.job === j.id ? cfd.progress : null;
+                  const failed = j.cases.filter((c) => c.status === 'failed');
+                  return (
+                    <tr key={j.id}>
+                      <td>{j.name}</td>
+                      <td title={failed.map((c) => `${c.name}: ${c.error ?? 'failed'}`).join('\n') || undefined}>{n('done')} of {j.cases.length} done{failed.length ? `, ${failed.length} failed` : ''}{n('cancelled') ? `, ${n('cancelled')} cancelled` : ''}</td>
+                      <td>{p ? `${p.case}: ${p.stage ?? '…'}${p.iteration != null ? ` ${p.iteration}${p.iterations ? ` / ${p.iterations}` : ''}` : ''}` : open ? 'waiting' : cfd.imported.includes(j.id) ? 'imported' : '—'}</td>
+                      <td>
+                        {open && <button className="chip" onClick={() => void cancelJob(j.id)}>Cancel</button>}
+                        {n('done') > 0 && <button className="chip" disabled={importing === j.id} onClick={() => { setImporting(j.id); void importJob(j.id).finally(() => setImporting(null)); }} title={open ? 'Import the cases done so far' : 'Into the Aero panel as a version 2 file'}>{importing === j.id ? 'Importing…' : 'Import'}</button>}
+                        {!open && <button className="chip" onClick={() => void removeJob(j.id)} title="Delete its cases on the runner">Remove</button>}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          )}
+        </>
+      )}
+    </More>
+  );
+}

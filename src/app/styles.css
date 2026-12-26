@@ -233,6 +233,10 @@ kbd { background: var(--panel-2); border: 1px solid var(--border); border-radius
 .fold[open] > summary > .fold-sum { display: none; }
 .more { margin: 6px 0 4px; }
 .more-body { padding-left: 2px; }
+/* Round 32: the CFD set-up steps (long commands wrap in the narrow panel). */
+.cfd-steps { padding-left: 18px; margin: 4px 0; }
+.cfd-steps li { margin-bottom: 4px; }
+.cfd-steps code { overflow-wrap: anywhere; }
 /*
  * Round 23 (user: "Why are some sub dropdowns like power steering and tire forces at the patch a different color and
  * smaller text? I find it hard to find settings"): every fold inside a panel has one look — the field labels' size

@@ -114,7 +114,7 @@ export function cfdZip(car: CfdCar, o: CfdOptions = DEFAULT_CFD): { bytes: Uint8
 export function cfdResultsFromFiles(files: { path: string; text: string }[]): { results: CaseResult[]; skipped: string[]; ref: P3 | null } {
   const norm = files.map((f) => ({ path: f.path.replace(/\\/g, '/'), text: f.text }));
   const infos = norm.filter((f) => /(^|\/)caseInfo\.json$/.test(f.path));
-  const results: CaseResult[] = [], skipped: string[] = [];
+  const results: CaseResult[] = [], skipped: string[] = [], notRun: string[] = [];
   let ref: P3 | null = null;
   for (const f of infos) {
     const dir = f.path.replace(/caseInfo\.json$/, '');
@@ -133,10 +133,11 @@ export function cfdResultsFromFiles(files: { path: string; text: string }[]): { 
       const xs = fo[k] as unknown as { t: number; text: string }[] | undefined;
       if (xs) fo[k] = xs.sort((a, b) => a.t - b.t).map((x) => x.text);
     }
-    if (!Object.keys(outputs).length) { skipped.push(`${info.name}: no forces yet (not run, or still running)`); continue; }
+    if (!Object.keys(outputs).length) { notRun.push(info.name); continue; }
     ref ??= info.ref;
     results.push(caseResult(info, outputs));
   }
+  if (notRun.length) skipped.push(`${notRun.length === 1 ? `${notRun[0]} has` : `${notRun.length} cases have`} no forces yet (not run, or still running)${notRun.length > 1 ? `: ${notRun.sort().join(', ')}` : ''}.`);
   return { results, skipped, ref };
 }
 

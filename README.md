@@ -165,3 +165,13 @@ npm run compare:layouts   # print camber / roll center for the sample layouts
 | `tests` | Vitest tests |
 | `References` | The author's hand math and process notes |
 | `docs` | Feature reference, math specification, sources, screenshots |
+
+## License
+
+Copyright (C) 2026 Chance Johnson.
+
+Suspension Calculator is free software: you can use, study, change and share it, and host it as a website, under the terms of the [GNU Affero General Public License, version 3](LICENSE) (version 3 only).
+
+In short: keep the copyright notice and the licence with any copy. If you share a changed version, or run one as a website or service that others use, you must make its source code available to them under the same licence.
+
+It comes with no warranty: check any design it gives you before you build or drive it. See the [LICENSE](LICENSE) for the full terms.

@@ -24,6 +24,8 @@ import type { CornerTableLike } from '../core/vehicle/vehicle';
 import { brakeOnChassis, barArmAngle, driveBand, aeroLoadsAt } from '../core/vehicle/vehicle';
 import type { AeroLoad } from '../core/vehicle/aero';
 import { centerDiffOf } from './driveline';
+import { torqueReactionOf } from './torqueReaction';
+import type { TorqueReaction } from '../core/vehicle/torqueReaction';
 import { racksOf } from './steerNodes';
 import { cornerRack as cornerRackOf } from '../core/tests/steer';
 
@@ -71,6 +73,8 @@ export interface AxleTransfer {
 export interface VehicleModel {
   error: string | null;
   result: VehicleResult | null;
+  /** Round 31, R1: each tire's load less what it would be without the driveshafts' torque reaction (N), while it drives. */
+  torqueShift?: Record<CornerId, number>;
   corners: Partial<Record<CornerId, VehicleCornerView>>;
   staticLoads: Record<CornerId, number>;
   groundY: number;
@@ -140,6 +144,9 @@ export function useVehicle(enabled: boolean): VehicleModel | null {
   // (Round 24, W7: the corners on a Steering node added, each its rack's ratio and limit; a string so it's stable.)
   const racksKey = useDesignApp((st) => JSON.stringify(racksOf(st, { cFactor: st.steer.cFactor.value }) ?? null));
   const ownRacks = useMemo(() => JSON.parse(racksKey) as ReturnType<typeof racksOf> | null, [racksKey]);
+  // (Round 31, R1: the driveshafts' torque reaction as wired; a string so it's stable.)
+  const tqKey = useDesignApp((st) => JSON.stringify(torqueReactionOf(st) ?? null));
+  const torqueReaction = useMemo(() => JSON.parse(tqKey) as TorqueReaction | null, [tqKey]);
   const lateralGKin = useDesignApp((st) => st.lateralG);
   const longitudinalG = useDesignApp((st) => st.longitudinalG);
   const roadGrade = useDesignApp((st) => st.roadGrade);
@@ -198,7 +205,7 @@ export function useVehicle(enabled: boolean): VehicleModel | null {
   // Playback: each frame's pose object is stable, so a frame shown once is shown again from here (until
   // anything else about the car changes).
   const frameCache = useMemo(() => new WeakMap<object, VehicleModel | null>(),
-    [enabled, setup, s.vehicle, s.links, s.settings, s.autoPreload, s.droop, s.bump, s.shared, s.cornerLinks, s.nodeModes, s.brakeLines, tires, aeroSettings, aeroParts, brakeSettings, towSettings, speed, rideSettings, ownRacks]);
+    [enabled, setup, s.vehicle, s.links, s.settings, s.autoPreload, s.droop, s.bump, s.shared, s.cornerLinks, s.nodeModes, s.brakeLines, tires, aeroSettings, aeroParts, brakeSettings, towSettings, speed, rideSettings, ownRacks, torqueReaction]);
   const result = useMemo<VehicleModel | null>(() => {
     if (rideView && frameCache.has(rideView)) return frameCache.get(rideView)!;
     // The motion plays step through the same positions every cycle (playLoop.ts): each step's car is kept
@@ -215,7 +222,7 @@ export function useVehicle(enabled: boolean): VehicleModel | null {
     }
     return out;
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [enabled, setup, s.vehicle, s.links, s.settings, s.autoPreload, s.droop, s.bump, s.shared, s.cornerLinks, s.nodeModes, s.brakeLines, rack, lateralG, brakingG, accelG, road.gravityScale, wheelBumps, tires, rideView, aeroSettings, aeroParts, brakeSettings, towSettings, speed, frameCache, steerPlay, vehiclePlay, rideSettings, ownRacks]);
+  }, [enabled, setup, s.vehicle, s.links, s.settings, s.autoPreload, s.droop, s.bump, s.shared, s.cornerLinks, s.nodeModes, s.brakeLines, rack, lateralG, brakingG, accelG, road.gravityScale, wheelBumps, tires, rideView, aeroSettings, aeroParts, brakeSettings, towSettings, speed, frameCache, steerPlay, vehiclePlay, rideSettings, ownRacks, torqueReaction]);
 
   function computeModel(): VehicleModel | null {
     if (!enabled || !setup) return null;
@@ -353,6 +360,7 @@ export function useVehicle(enabled: boolean): VehicleModel | null {
         ...(speed > 0 && v.rollingResistance.value > 0 ? { rollingResistance: v.rollingResistance.value } : {}),
         ...(brk ? { brakeLimit: { front: brk.capacity.axleForce.front, rear: brk.capacity.axleForce.rear, maxPedal: brk.system.maxPedalForce } } : {}),
         ...(trailerOf({ tow: towSettings }) ? { trailer: trailerOf({ tow: towSettings })! } : {}),
+        ...(torqueReaction ? { torqueReaction } : {}),
       };
       // Playback of the ride over time poses the car directly (body motion and travels from the simulation).
       const res = rideView ? vehicleAt(vin, rideView.pose, rideView.travel) : solveVehicle(vin, { guess: lastPose.current });
@@ -468,6 +476,12 @@ export function useVehicle(enabled: boolean): VehicleModel | null {
         error: res.converged ? (res.notes.length ? res.notes.join(' ') : null) : 'Vehicle solve did not fully converge — check corner travel ranges and loads.',
         result: res, corners: views, staticLoads, groundY, rollCenters,
         ...(vin.aero ? { aeroLoads: aeroLoadsAt(vin, res.pose, rideView?.air?.sideslip ?? 0) } : {}),
+        // (Round 31, R1: the load the torque reaction moves: the same car solved without it.)
+        ...((() => {
+          if (rideView || !res.converged || !res.torqueReaction) return {};
+          const base = solveVehicle({ ...vin, torqueReaction: undefined }, { guess: res.pose });
+          return base.converged ? { torqueShift: Object.fromEntries(CORNER_IDS.map((id) => [id, res.corners[id].tireLoad - base.corners[id].tireLoad])) as Record<CornerId, number> } : {};
+        })()),
         rideHeight: { front: ride('front'), rear: ride('rear') }, groundClearance,
         transfer: { front, rear, lltdFront: front.total + rear.total !== 0 ? front.total / (front.total + rear.total) : NaN },
         rollStiffness: Math.abs(lateralG) > 0.02

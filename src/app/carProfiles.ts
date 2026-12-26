@@ -81,7 +81,9 @@ export interface CarProfileSpec {
    * Powertrain (F5), one gear — peak torque (N·m) @ rpm, peak power (kW) @ rpm, redline (electric: most rpm), idle,
    * clutch (rpm; gas only), overall ratio, efficiency (%). Gas unless `electric`.
    */
-  engine: { torque: number; torqueRpm: number; power: number; powerRpm: number; redline: number; idle: number; clutch: number; ratio: number; efficiency: number; electric?: boolean };
+  engine: { torque: number; torqueRpm: number; power: number; powerRpm: number; redline: number; idle: number; clutch: number; ratio: number; efficiency: number; electric?: boolean;
+    /** Round 31: how its shaft lies (absent: automatic). A kart's chain drive: crosswise, beside the axle (no driveshaft to push back). */
+    shaft?: 'lengthwise' | 'crosswise' };
   /** Aerodynamics on, generic values: drag area and downforce areas front / rear (m²). */
   aero?: { CdA: number; downF: number; downR: number };
   /** Towing: the hitch's rated tongue load (kg; the trailer itself stays off). */
@@ -129,7 +131,7 @@ export const CAR_PROFILES: CarProfileSpec[] = [
     steering: { assist: 0, returnKmh: 50, returnG: 0.6 },
     inertia: [8, 14, 18], droop: 10, bump: 10, rack: [60, 25], bars: [0, 0],
     // A 206 cc four-stroke kart engine (≈ 9 hp), a centrifugal clutch, 18 : 60 chain drive.
-    engine: { torque: 12.5, torqueRpm: 3800, power: 6.7, powerRpm: 5600, redline: 6100, idle: 1800, clutch: 2400, ratio: 60 / 18, efficiency: 92 },
+    engine: { torque: 12.5, torqueRpm: 3800, power: 6.7, powerRpm: 5600, redline: 6100, idle: 1800, clutch: 2400, ratio: 60 / 18, efficiency: 92, shaft: 'crosswise' },
   },
   {
     id: 'trophy', label: 'Trophy truck (long travel)',
@@ -353,6 +355,7 @@ export function carProfileDesign(id: string): DesignState {
       peakTorque: field(p.engine.torque, 'torque'), torqueRpm: field(p.engine.torqueRpm, 'ratio'), peakPower: field(p.engine.power, 'power'), powerRpm: field(p.engine.powerRpm, 'ratio'),
       maxRpm: field(p.engine.redline, 'ratio'), idleRpm: field(p.engine.idle, 'ratio'), clutchRpm: field(p.engine.clutch, 'ratio'),
       ratio: field(round(p.engine.ratio, 0.01), 'ratio'), efficiency: field(p.engine.efficiency, 'percent'),
+      ...(p.engine.shaft ? { shaft: p.engine.shaft } : {}),
     },
     shared: { front: { ...d.shared.front, ...bar(p.bars[0]) }, rear: { ...d.shared.rear, ...bar(p.bars[1]) } },
   };

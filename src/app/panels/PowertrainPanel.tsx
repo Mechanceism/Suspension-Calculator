@@ -15,6 +15,8 @@ import { torqueCurve, peakOf, pushCurve, curveStartRpm } from '../../core/vehicl
 import { PowertrainCurves, PushChart, type ChartMark } from './PowertrainChart';
 import { FieldRows, fmt } from './FieldRows';
 import { useDisplay } from '../units';
+import { drivelineOf, driveUnits, MAIN_MOTOR } from '../driveline';
+import { motorLayout, axleShafts, type ShaftLay, type MotorSits } from '../torqueReaction';
 
 const G = 9.80665;
 
@@ -25,6 +27,45 @@ export function PowertrainBadge() {
 
 /** (Round 24: in nodes/edits.ts, so the node view switches it the same way.) */
 const switchKind = switchPowertrainKind;
+
+/**
+ * Round 31, R1: the first motor's torque reaction and how it sits (the node view has every motor's): on by default;
+ * the shaft, the spin and where it sits automatic (clockwise) until set.
+ */
+function TorqueReactionRows() {
+  const pt = useApp((s) => s.powertrain);
+  const settings = useApp((s) => s.settings), corners = useApp((s) => s.corners), driveline = useApp((s) => s.driveline);
+  const setPowertrain = useApp((s) => s.setPowertrain);
+  const { lay, what } = useMemo(() => {
+    const s = useApp.getState();
+    const dl = drivelineOf(s);
+    const u = driveUnits(dl, s.settings).find((x) => x.motor === MAIN_MOTOR);
+    const shafts = axleShafts(s);
+    const what = (['front', 'rear'] as const).filter((a) => shafts[a] && u?.corners.some((c) => (a === 'front') === c.startsWith('F')))
+      .map((a) => `${a === 'front' ? 'front' : 'rear'} axle ${shafts[a]!.on === 'axle' ? '(a solid axle: the shaft turns it, moving load between its wheels)' : '(its differential on the frame: nothing on a rigid car)'}`);
+    return { lay: motorLayout(pt, u?.corners ?? []), what };
+  }, [pt, settings, corners, driveline]);
+  const SITS: Record<string, string> = { front: 'in the front half', rear: 'in the rear half', axle: 'on the axle (an e-axle)' };
+  return (
+    <div className="small-text" title="The driveshaft's torque (the wheels' ÷ the differential's final drive, set on its node) turns a solid axle it drives about the car's length, the motor's mounts taking the opposite into the frame. With no engine, from the drive each test asks for.">
+      <label className="check-row"><input type="checkbox" checked={lay.reaction} onChange={(e) => setPowertrain({ reaction: e.target.checked })} /> Torque reaction</label>
+      {lay.reaction && (
+        <div className="jm-row">
+          <label>Shaft <select value={pt.shaft ?? 'auto'} onChange={(e) => setPowertrain({ shaft: e.target.value as ShaftLay })}>
+            <option value="auto">Automatic ({lay.shaft})</option><option value="lengthwise">Lengthwise</option><option value="crosswise">Crosswise</option>
+          </select></label>{' '}
+          <label title="Seen from in front of the car (most engines: clockwise)">Spins <select value={lay.spin} onChange={(e) => setPowertrain({ spin: e.target.value as 'cw' | 'ccw' })}>
+            <option value="cw">Clockwise</option><option value="ccw">Counter-clockwise</option>
+          </select></label>{' '}
+          <label>Sits <select value={pt.sits ?? 'auto'} onChange={(e) => setPowertrain({ sits: e.target.value as MotorSits })}>
+            <option value="auto">Automatic ({SITS[lay.sits]})</option><option value="front">In the front half</option><option value="rear">In the rear half</option><option value="axle">On the axle (an e-axle)</option>
+          </select></label>
+        </div>
+      )}
+      {lay.reaction && <p className="hint">{what.length ? `A lengthwise shaft drives the ${what.join('; the ')}.` : 'No lengthwise shaft (a crosswise motor beside its axle, on the axle, or hub motors): no torque reaction.'}</p>}
+    </div>
+  );
+}
 
 export function PowertrainPanel() {
   const pt = useApp((s) => s.powertrain);
@@ -73,6 +114,7 @@ export function PowertrainPanel() {
       {pt.kind !== 'none' && (
         <FieldRows rows={keys.map((k) => ({ label: PT_META[k].label, field: pt[k], unit: PT_META[k].unit, hint: PT_META[k].hint, onCommit: (t: string) => setField(k, t) }))} />
       )}
+      <TorqueReactionRows />
       {curves && <PowertrainCurves {...curves} />}
       {info && info.powered && <PushChart points={info.push} weight={info.mass * G} top={info.top.v} />}
       {info && !info.powered && <p className="hint">No corner is powered: the powertrain has nothing to drive (Corner box → Powered).</p>}

@@ -73,6 +73,7 @@ import { LOWER_LIMIT_GOALS, GOAL_KINDS, type GoalKind } from '../core/optimize/c
 import { VEHICLE_GOAL_KINDS } from '../core/optimize/vehicle';
 import { LIST_KINDS, newRow, listKindOfCorner, isScoped, type GoalRow, type ListKind } from './goalList';
 import { checkDriveline, matchesSettings, type Driveline, type MotorSpec } from './driveline';
+import { torqueReactionOf, DEFAULT_FINAL_DRIVE } from './torqueReaction';
 import { mcsOf, valvesOf, isMcId, isValveId, isAbsId, dualOf, MC_TYPES, MAIN_MC, MAIN_HANDBRAKE, type BrakeLines, type McSpec, type ValveSpec, type AbsSpec } from './brakeLines';
 import { tidySteerNodes, MAIN_RACK, type SteerNodes, type SteerRackSpec, type AssistSpec } from './steerNodes';
 import { readSignals, isSignalId, type SignalNodeSpec } from './signalNodes';
@@ -81,7 +82,7 @@ import { readPlacement, type Placement, type PlaceTarget } from './placement';
 import { isTireId, tidyTires, type TireSpec } from './tireNodes';
 
 export const FILE_FORMAT = 'suspension-calculator-project';
-export const FORMAT_VERSION = 91;
+export const FORMAT_VERSION = 92;
 export const APP_VERSION: string = pkg.version;
 
 type FieldJson = { text: string; value: number };
@@ -177,8 +178,8 @@ export interface ProjectFile {
   frameLinks?: Record<string, { kind: 'same' | 'offset'; offset: FieldJson }>;
   /** Format 57 (round 9, K3): the key dimensions added on the Key dimensions page (range keys). */
   keyDims?: string[];
-  /** Powertrain (format 45): none / electric / gas and its values. */
-  powertrain?: { kind: 'none' | 'electric' | 'gas'; fields: Record<string, FieldJson> };
+  /** Powertrain (format 45): none / electric / gas and its values; format 92 (round 31, R1): its torque reaction and how it sits. */
+  powertrain?: { kind: 'none' | 'electric' | 'gas'; fields: Record<string, FieldJson>; layout?: PtLayoutJson };
   brakes?: {
     /** `useBias` (before format 82): the bias from the hydraulics — now the brakes wired straight from the master cylinder (`brakeLines`). */
     on: boolean; dualMc: boolean; useBias?: boolean; fields: Record<string, FieldJson>; fade?: { on: boolean; fields: Record<string, FieldJson> };
@@ -202,7 +203,7 @@ export interface ProjectFile {
    * Format 81 (round 24, W4): the drive as wired (absent: as the corners' settings make it). Format 83 (W6): the motors
    * added, each its wires and engine.
    */
-  driveline?: Omit<Driveline, 'motors'> & { motors?: { id: string; to: string[]; pt: { kind: 'none' | 'electric' | 'gas'; fields: Record<string, FieldJson> } }[] };
+  driveline?: Omit<Driveline, 'motors'> & { motors?: { id: string; to: string[]; pt: { kind: 'none' | 'electric' | 'gas'; fields: Record<string, FieldJson>; layout?: PtLayoutJson } }[] };
   /** Format 81: the names given nodes, `level/node id` → name. */
   nodeNames?: Record<string, string>;
   /** Format 83 (round 24, W6): the aero parts added in the node view, each On or Off with its areas. */
@@ -348,7 +349,7 @@ export function serializeProject(d: DesignState, name: string, include: { tests:
     ...(d.useCase ? { useCase: d.useCase } : {}),
     // (Round 30, A3: a version 2 model as its file, which the importer reads back.)
     aero: { on: d.aero.on, fields: mapFields(AERO_KEYS, d.aero), file: d.aero.file ? (aeroV2Json(d.aero.file) ?? JSON.parse(JSON.stringify(d.aero.file))) as AeroModel : null },
-    powertrain: { kind: d.powertrain.kind, fields: mapFields(PT_KEYS, d.powertrain) },
+    powertrain: { kind: d.powertrain.kind, fields: mapFields(PT_KEYS, d.powertrain), ...ptLayoutJson(d.powertrain) },
     rideHeight: { on: d.rideHeight.on, front: { ...d.rideHeight.front }, rear: { ...d.rideHeight.rear }, offset: { ...d.rideHeight.offset }, ...(Object.keys(d.rideHeight.corners ?? {}).length ? { corners: Object.fromEntries(Object.entries(d.rideHeight.corners!).map(([k, f]) => [k, { ...f! }])) } : {}) },
     frameLinks: Object.fromEntries(Object.entries(d.frameLinks).filter(([, l]) => l).map(([k, l]) => [k, { kind: l!.kind, offset: { ...l!.offset } }])),
     keyDims: [...d.keyDims],
@@ -364,7 +365,7 @@ export function serializeProject(d: DesignState, name: string, include: { tests:
       const { motors, ...rest } = d.driveline!;
       return {
         ...(JSON.parse(JSON.stringify(rest)) as Omit<Driveline, 'motors'>),
-        ...(motors?.length ? { motors: motors.map((m) => ({ id: m.id, to: [...m.to], pt: { kind: m.pt.kind, fields: mapFields(PT_KEYS, m.pt) } })) } : {}),
+        ...(motors?.length ? { motors: motors.map((m) => ({ id: m.id, to: [...m.to], pt: { kind: m.pt.kind, fields: mapFields(PT_KEYS, m.pt), ...ptLayoutJson(m.pt) } })) } : {}),
       };
     })() } : {}),
     ...(d.nodeNames && Object.keys(d.nodeNames).length ? { nodeNames: { ...d.nodeNames } } : {}),
@@ -722,6 +723,9 @@ const MIGRATIONS: Record<number, (f: Json) => Json> = {
   // 90 → 91: aero version 2 (round 30, A3): an aero file may be version 2, an Aero node a part of it. An older file
   // has neither: read as it was.
   90: (f) => ({ ...f, formatVersion: 91 }),
+  // 91 → 92: the driveshafts' torque reaction (round 31, R1), on by default: an older file has it on (a note says so when
+  // it turns a solid axle), each motor's layout automatic, each differential's final drive 3.5.
+  91: (f) => ({ ...f, formatVersion: 92 }),
   39:(f) => ({ ...f, formatVersion: 40, ...(isObj(f.vehicle) && isObj(f.vehicle.fields) ? { vehicle: { ...f.vehicle, fields: { ...f.vehicle.fields, rollingResistance: { text: '0', value: 0 } } } } : {}) }),
   // 34 → 35: aero side force, roll sensitivity and balance shift off.
   34: (f) => ({ ...f, formatVersion: 35, ...(isObj(f.aero) && isObj(f.aero.fields) ? { aero: { ...f.aero, fields: { ...f.aero.fields, CsA: { text: '0', value: 0 }, sideCp: { text: '900', value: 900 }, rollSensF: { text: '0', value: 0 }, rollSensR: { text: '0', value: 0 }, yawBalance: { text: '0', value: 0 } } } } : {}) }),
@@ -1476,7 +1480,7 @@ function readDriveline(raw: unknown, warnings: string[]): Driveline | undefined 
     // (Each target driven from one place: a wire the first motor or another already has is dropped.)
     const to = [...new Set((Array.isArray(m.to) ? m.to : []).filter(ok))].filter((t) => !first.includes(t) && !taken.has(t));
     to.forEach((t) => taken.add(t));
-    motors.push({ id: m.id, to, pt: { ...fields, kind: pt.kind === 'electric' || pt.kind === 'gas' || pt.kind === 'none' ? pt.kind : 'gas' } });
+    motors.push({ id: m.id, to, pt: { ...fields, kind: pt.kind === 'electric' || pt.kind === 'gas' || pt.kind === 'none' ? pt.kind : 'gas', ...readPtLayout(pt.layout) } });
   }
   const diffs: Driveline['diffs'] = [];
   for (const d of raw.diffs) {
@@ -1485,6 +1489,8 @@ function readDriveline(raw: unknown, warnings: string[]): Driveline | undefined 
     diffs.push({
       id: d.id, type: d.type === 'lsd' || d.type === 'locked' ? d.type : 'open',
       ...(d.mode === 'off' || d.mode === 'bypass' ? { mode: d.mode } : {}),
+      // (Format 92, round 31, R1: its final drive.)
+      ...(typeof d.finalDrive === 'number' && d.finalDrive > 0 && d.finalDrive < 100 ? { finalDrive: d.finalDrive } : {}),
       outs: [ok(outs[0]) ? outs[0] : null, ok(outs[1]) ? outs[1] : null],
     });
   }
@@ -1659,7 +1665,7 @@ export function importProject(data: unknown): ImportResult {
     powertrain: (() => {
       const a = isObj(f.powertrain) ? f.powertrain : {};
       const fields = readRecord(a.fields, PT_KEYS, (k) => PT_META[k].quantity, defaultPowertrain(), 'powertrain', isObj(f.powertrain) ? warnings : []);
-      return { ...fields, kind: a.kind === 'electric' || a.kind === 'gas' ? a.kind : 'none' } as PowertrainSettings;
+      return { ...fields, kind: a.kind === 'electric' || a.kind === 'gas' ? a.kind : 'none', ...readPtLayout(a.layout) } as PowertrainSettings;
     })(),
     // Brake hydraulics came with format 21: older files have them off, quietly.
     brakes: (() => {
@@ -1738,7 +1744,34 @@ export function importProject(data: unknown): ImportResult {
       warnings.push(`Ride height is now measured to the frame bottom (the lowest frame mount): ${design.rideHeight.front.value} mm front, ${design.rideHeight.rear.value} mm rear — the car sits where it did.`);
     }
   }
+  // Round 31, R1: the torque reaction is on in older files too; say so where it changes the car (it turns a solid axle).
+  if (original < 92) {
+    const t = torqueReactionOf(design);
+    const axles = (['front', 'rear'] as const).filter((a) => t?.[a]);
+    if (axles.length) warnings.push(`Torque reaction is now on: the driveshaft turns the driven solid ${axles.join(' and ')} axle about the car’s length, moving load between its wheels while it drives (final drive ${DEFAULT_FINAL_DRIVE}:1 until you set it on the differential). Turn it off on the motor’s node if you don’t want it.`);
+  }
   return { design, name: typeof f.name === 'string' && f.name ? f.name : 'Imported layout', warnings, results: readResults(f.results), ...readBase(f.base, design) };
+}
+
+/** Round 31, R1 (format 92): a motor's torque reaction and how it sits, where they aren't the defaults (absent: all are). */
+interface PtLayoutJson { reaction?: false; shaft?: 'lengthwise' | 'crosswise'; spin?: 'ccw'; sits?: 'front' | 'rear' | 'axle' }
+function ptLayoutJson(pt: PowertrainSettings): { layout?: PtLayoutJson } {
+  const l: PtLayoutJson = {
+    ...(pt.reaction === false ? { reaction: false as const } : {}),
+    ...(pt.shaft && pt.shaft !== 'auto' ? { shaft: pt.shaft } : {}),
+    ...(pt.spin === 'ccw' ? { spin: 'ccw' as const } : {}),
+    ...(pt.sits && pt.sits !== 'auto' ? { sits: pt.sits } : {}),
+  };
+  return Object.keys(l).length ? { layout: l } : {};
+}
+function readPtLayout(raw: unknown): Partial<PowertrainSettings> {
+  if (!isObj(raw)) return {};
+  return {
+    ...(raw.reaction === false ? { reaction: false } : {}),
+    ...(raw.shaft === 'lengthwise' || raw.shaft === 'crosswise' ? { shaft: raw.shaft } : {}),
+    ...(raw.spin === 'ccw' ? { spin: 'ccw' as const } : {}),
+    ...(raw.sits === 'front' || raw.sits === 'rear' || raw.sits === 'axle' ? { sits: raw.sits } : {}),
+  };
 }
 
 /** The base vehicle saved in a file (format 59), with the file's tests; none when it is missing or unreadable. */

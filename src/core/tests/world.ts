@@ -46,6 +46,7 @@ import {
 } from '../vehicle/vehicle';
 import { mfLateral, mfPeaks, mfPeakSlips, DEFAULT_MF, type TireGrip } from '../tire/magicFormula';
 import { aeroForces, aeroLoads, loadsSummary } from '../vehicle/aero';
+import { shaftMoment, coupleForce, type AxleShaft } from '../vehicle/torqueReaction';
 import { handlingGrip } from './handling';
 import { springForce } from '../suspension/spring';
 import { solveLinear } from '../math/linalg';
@@ -401,6 +402,15 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
   const crr = Math.max(0, p.rollingResistance ?? 0);
   const air = p.aero && p.aero.rho > 0 ? p.aero : null;
   const rhDesign = { front: -in0.groundY, rear: -in0.groundY };
+  // Round 31, R1: the driveshafts that turn a solid axle (the differential in its housing): each wheel's drive force at the
+  // road and its radius, and the wheel center's travel columns, gathered in the corner loop; the couple after it.
+  const shafts: { l: number; r: number; shaft: AxleShaft }[] = [];
+  for (const [axle, l, r] of [['front', 0, 1], ['rear', 2, 3]] as const) {
+    const sh = p.torqueReaction?.[axle];
+    if (sh && sh.on === 'axle' && byId[CORNER_IDS[l]!].axle && byId[CORNER_IDS[r]!].axle) shafts.push({ l, r, shaft: sh });
+  }
+  const shaftDrive = [0, 0, 0, 0], shaftRadius = [0, 0, 0, 0];
+  const shaftCols: [number, V3][][] = [[], [], [], []];
   const fzTop = 5 * Math.max(...CORNER_IDS.map((id) => staticLoad[id]), 100);
   const peaks = Object.fromEntries(CORNER_IDS.map((id) => [id, peaksTable(grip[id], pressure[id], fzTop)])) as Record<CornerId, (fz: number, gamma: number) => Peaks>;
   // M3c2: each tire's footprint for the road under it: half its patch's length at its static load, and its radius (how far
@@ -887,6 +897,7 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
           forceXYZ(lw[0] * fy, lw[1] * fy, lw[2] * fy, rCp, colsCp);
           if (brakeF) { const f = brakeF * scale; forceXYZ(fw[0] * f, fw[1] * f, fw[2] * f, rCp, brakeOnChassis(c2.brake) ? colsWc : colsCp); }
           if (D) { const f = D * scale; forceXYZ(fw[0] * f, fw[1] * f, fw[2] * f, rCp, c2.drive === 'hub' ? colsCp : colsWc); }
+          if (shafts.length) { shaftDrive[k] = D * scale; shaftRadius[k] = Math.max(0.05, h0 / 1000); shaftCols[k] = colsWc; }
           tire.fx = want * scale; tire.fy = fy; tire.slip = slip; tire.capX = capX; tire.capY = Math.max(pk.y, 0) * gT; tire.atLimit = atLimit; tire.driveAsk = D; tire.brakeAsk = brakeF;
           // Rolling resistance against the rolling (faded through rest), on the upright at the wheel center.
           if (crr > 0) {
@@ -898,6 +909,20 @@ export function worldCar(p: VehicleProblem, asm: AssembledVehicle, map: SurfaceM
           rates.xi[k] = -AIR_RATE * xi;
         }
       }
+    }
+    // Round 31, R1: each driveshaft's torque turns its solid axle about the car's length, the motor's mounts taking the
+    // opposite into the body: a couple along the body's up at the wheel centers, on the travels only (inside the car).
+    if (drive && shafts.length) {
+      const up = mul(R, { x: 0, y: 1, z: 0 });
+      for (const { l, r, shaft } of shafts) {
+        const M = shaftMoment(shaft, shaftDrive[l]! * shaftRadius[l]! + shaftDrive[r]! * shaftRadius[r]!);
+        const F = coupleForce(M, Math.hypot(...sub3(tires[CORNER_IDS[l]!].wheelCenter, tires[CORNER_IDS[r]!].wheelCenter)));
+        if (!F) continue;
+        for (const [k, f] of [[l, F], [r, -F]] as const) {
+          for (const [col, T] of shaftCols[k]!) Q[6 + col] += f * (up[0] * T[0] + up[1] * T[1] + up[2] * T[2]);
+        }
+      }
+      for (let k = 0; k < 4; k++) { shaftDrive[k] = 0; shaftCols[k] = []; }
     }
     // The air (M3e1): on the body's motion through it (the sprung CG's velocity less the wind, round 18, S6c), the ride
     // heights over the road under each axle (its tires' ground), the sideslip and the roll to the road.

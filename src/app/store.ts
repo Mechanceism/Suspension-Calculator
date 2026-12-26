@@ -1283,6 +1283,15 @@ export const PT_META: Record<PtKey, { label: string; quantity: Quantity; unit: s
 };
 export interface PowertrainSettings extends Record<PtKey, Field> {
   kind: 'none' | 'electric' | 'gas';
+  /**
+   * Round 31, R1 (torqueReaction.ts): the driveshaft's torque reaction (absent: on); how the motor sits — its shaft
+   * lengthwise or crosswise, which way it spins seen from the front, the half of the frame it sits in or on the axle
+   * (absent: automatic, from what it drives; clockwise).
+   */
+  reaction?: boolean;
+  shaft?: 'auto' | 'lengthwise' | 'crosswise';
+  spin?: 'cw' | 'ccw';
+  sits?: 'auto' | 'front' | 'rear' | 'axle';
 }
 export const defaultPowertrain = (): PowertrainSettings => ({
   kind: 'none',

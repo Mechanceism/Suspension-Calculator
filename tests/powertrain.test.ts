@@ -82,7 +82,8 @@ describe('powertrain', () => {
     file.formatVersion = 44;
     const old = importProject(file);
     expect(old.design.powertrain.kind).toBe('none');
-    expect(old.warnings).toEqual(Array.from({ length: FORMAT_VERSION - 44 }, (_, i) => `Upgraded from file format ${44 + i} to ${45 + i}.`));
+    // (Round 31: without its engine the kart's shaft is automatic, lengthwise, so the torque reaction note follows.)
+    expect(old.warnings.filter((w) => w.startsWith('Upgraded'))).toEqual(Array.from({ length: FORMAT_VERSION - 44 }, (_, i) => `Upgraded from file format ${44 + i} to ${45 + i}.`));
   });
 
   it('the kart on Balanced, grip only: never past its redline speed, and its gearing limits the straights', () => {

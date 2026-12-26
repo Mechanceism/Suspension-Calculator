@@ -15,6 +15,7 @@ import type { AeroModel } from '../vehicle/aero';
 import type { Powertrain } from '../vehicle/powertrain';
 import { DoubleWishbone, isBeam, solidAxleOf, twistBeamOf, type DoubleWishboneGeometry, type MountBody } from '../suspension/doubleWishbone';
 import type { TrailerSpec } from '../vehicle/towing';
+import type { TorqueReaction } from '../vehicle/torqueReaction';
 import { insideMargin } from '../vehicle/rollover';
 import { dropEnergy, type DropEnergy } from '../vehicle/dropEnergy';
 import { characteristics, deg, type Characteristics } from '../suspension/characteristics';
@@ -234,6 +235,11 @@ export interface VehicleProblem {
    * the first motor's, driving the driven corners no other motor drives. Absent: one motor drives every driven corner.
    */
   motors?: { powertrain?: Powertrain; corners: CornerId[]; centerDiff?: DiffType }[];
+  /**
+   * Round 31, R1: the driveshafts' torque reaction per driven axle (absent: none — a frame-mounted differential, a hub
+   * motor, a crosswise motor beside its axle, or turned off: the runs' keys unchanged).
+   */
+  torqueReaction?: TorqueReaction;
   /**
    * Static ride height (round 4, F21; round 9, K1: of the frame bottom), mm: the frame bottom's height above the
    * ground at the front / rear axle at rest (frame.ts: the axle's lowest frame mount less `frameOffset`). The
@@ -685,6 +691,7 @@ export const vehicleInputOf = (p: VehicleProblem, asm: AssembledVehicle, c: Omit
   ...(p.rollingResistance && (c.speed ?? c.state?.speed ?? 0) > 0 ? { rollingResistance: p.rollingResistance } : {}),
   ...((c.speed ?? c.state?.speed ?? 0) > 0 ? { speed: c.speed ?? c.state?.speed ?? 0 } : {}),
   ...(p.brakeTC ? { brakeTC: true } : {}),
+  ...(p.torqueReaction ? { torqueReaction: p.torqueReaction } : {}),
 });
 
 /** Solve one load case on an assembled car. null = didn't converge. */

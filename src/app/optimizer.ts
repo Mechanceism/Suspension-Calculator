@@ -9,6 +9,7 @@ import { brakeCapacity, type BrakeSystem, type BrakeCapacity, type BrakeAxle, ty
 import type { BrakeThermal } from '../core/vehicle/brakeThermal';
 import type { TrailerSpec } from '../core/vehicle/towing';
 import { centerDiffOf, drivelineOf, driveUnits } from './driveline';
+import { torqueReactionOf } from './torqueReaction';
 import { dualOf, valveGains, valveBias, handbrakeFor, steerBrakesFor, kneeOnAxle, absFor, absLowFor } from './brakeLines';
 import {
   GOAL_META, reportCorner, variableValue, getPoint,
@@ -787,6 +788,8 @@ export function buildVehicleProblem(s: AppState, over: { caseSource?: string; pl
     diff: { front: s.settings.FL.diff, rear: s.settings.RL.diff },
     // Round 24, W4: the center differential as wired (absent when open or not there: the runs' keys unchanged).
     ...((() => { const c = centerDiffOf(s); return c && c !== 'open' ? { centerDiff: c } : {}; })()),
+    // Round 31, R1: the driveshafts' torque reaction as wired (absent where it does nothing: the runs' keys unchanged).
+    ...((() => { const t = torqueReactionOf(s); return t ? { torqueReaction: t } : {}; })()),
     steering: steeringOf(s),
     ...(goals.some((g) => VEHICLE_GOAL_META[g.kind].limit || g.kind === 'recentering') ? { effort: effortByDesign(s) } : {}),
     ride: { rollInertia: Math.max(0.1, v.rollInertia.value), pitchInertia: Math.max(0.1, v.pitchInertia.value), yawInertia: Math.max(0.1, v.yawInertia.value), tireDamping: Math.max(0, v.tireDamping.value), relaxation: Math.max(0, v.relaxation.value) },

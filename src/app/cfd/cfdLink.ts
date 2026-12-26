@@ -1,0 +1,159 @@
+/**
+ * Round 32, C7: the app's link to the OpenFOAM runner (runnerPy.ts) — a WebSocket to it on this computer, paired by
+ * its code; sends a sweep's cases, follows their progress, and imports their results into the Aero panel.
+ */
+import { create } from 'zustand';
+import { CFD_PORT } from './runnerPy';
+import { cfdCarOf, cfdCases, cfdAeroText, DEFAULT_CFD, type CfdOptions } from './cfdSetup';
+import { caseResult, type ForcesFiles } from '../../core/cfd/results';
+import type { CaseInfo } from '../../core/cfd/openfoamCase';
+import { useApp } from '../store';
+import { importAeroText } from '../panels/AeroPanel';
+import { LIVE_PROTOCOL } from '../live/liveServerPy';
+
+export interface CfdCaseSummary { name: string; status: 'queued' | 'running' | 'done' | 'failed' | 'cancelled'; note?: string | null; error?: string | null; started?: string | null; finished?: string | null }
+export interface CfdJobSummary { id: string; name: string; created: string; cases: CfdCaseSummary[] }
+export interface CfdProgress { job: string; case: string; stage: string | null; iteration?: number; residuals?: Record<string, number>; cells?: number }
+export interface CfdRunnerInfo { runner: number; openfoam: { version: string; dir: string } | null; cores: number; cpus: number; wsl: boolean; folder: string }
+
+export interface CfdLinkState {
+  status: 'off' | 'connecting' | 'linked' | 'error';
+  error: string | null;
+  runner: CfdRunnerInfo | null;
+  jobs: CfdJobSummary[];
+  progress: CfdProgress | null;
+  /** Each job's iterations a case (from what was sent), for the progress bar. */
+  iterations: Record<string, number>;
+  /** The jobs whose results were imported. */
+  imported: string[];
+}
+
+export const useCfd = create<CfdLinkState>(() => ({ status: 'off', error: null, runner: null, jobs: [], progress: null, iterations: {}, imported: [] }));
+
+type Sock = Pick<WebSocket, 'send' | 'close' | 'readyState'> & { onopen: ((e: Event) => void) | null; onmessage: ((e: MessageEvent) => void) | null; onclose: ((e: CloseEvent) => void) | null; onerror: ((e: Event) => void) | null };
+let makeSocket: (url: string) => Sock = (url) => new WebSocket(url) as unknown as Sock;
+/** (Tests: a stand-in socket.) */
+export function setCfdSocketMaker(f: (url: string) => Sock) { makeSocket = f; }
+
+let sock: Sock | null = null;
+let nextId = 1;
+const waiting = new Map<number, (m: Record<string, unknown>) => void>();
+const KEY = 'susp.cfd.v1';
+
+export function savedCfd(): { code?: string; port?: number; imported?: string[] } {
+  try { return JSON.parse(localStorage.getItem(KEY) ?? '{}'); } catch { return {}; }
+}
+function save(patch: { code?: string; port?: number; imported?: string[] }) {
+  try { localStorage.setItem(KEY, JSON.stringify({ ...savedCfd(), ...patch })); } catch { /* (no storage: not kept) */ }
+}
+
+function send(m: Record<string, unknown>): Promise<Record<string, unknown>> {
+  const id = nextId++;
+  return new Promise((resolve, reject) => {
+    if (!sock || useCfd.getState().status !== 'linked') { reject(new Error('The runner isn’t linked.')); return; }
+    waiting.set(id, resolve);
+    sock.send(JSON.stringify({ ...m, id }));
+  });
+}
+
+function onMessage(m: Record<string, unknown>) {
+  const re = typeof m.re === 'number' ? waiting.get(m.re) : undefined;
+  if (re) { waiting.delete(m.re as number); re(m); }
+  const st = useCfd.getState();
+  switch (m.type) {
+    case 'welcome':
+      useCfd.setState({ status: 'linked', error: null });
+      void refreshCfd();
+      break;
+    case 'error':
+      useCfd.setState({ status: 'error', error: String(m.text ?? 'The runner refused the link.') });
+      break;
+    case 'cfd.status': {
+      const { jobs, progress, ...info } = m as unknown as CfdRunnerInfo & { jobs: CfdJobSummary[]; progress: CfdProgress | null };
+      useCfd.setState({ runner: { runner: info.runner, openfoam: info.openfoam, cores: info.cores, cpus: info.cpus, wsl: info.wsl, folder: info.folder }, jobs: jobs ?? [], progress: progress ?? null });
+      break;
+    }
+    case 'cfd.progress':
+      useCfd.setState({ progress: m as unknown as CfdProgress });
+      break;
+    case 'cfd.caseDone': {
+      const jobs = st.jobs.map((j) => (j.id !== m.job ? j : { ...j, cases: j.cases.map((c) => (c.name !== m.case ? c : { ...c, status: m.status as CfdCaseSummary['status'], error: (m.error as string) ?? null })) }));
+      useCfd.setState({ jobs, progress: st.progress?.case === m.case ? null : st.progress });
+      const job = jobs.find((j) => j.id === m.job);
+      if (job && job.cases.every((c) => c.status !== 'queued' && c.status !== 'running')) {
+        const done = job.cases.filter((c) => c.status === 'done').length;
+        useApp.getState().notify(`CFD: “${job.name}” has finished: ${done} of ${job.cases.length} cases ran. Aero → CFD → Import results to use them.`, done === job.cases.length ? 'info' : 'warn');
+      }
+      break;
+    }
+    case 'cfd.error':
+      if (re) break; // (the request that got it says so)
+      useApp.getState().notify(`CFD runner: ${String(m.text)}`, 'error');
+      break;
+  }
+}
+
+export function connectCfd(code: string, port = CFD_PORT) {
+  disconnectCfd();
+  save({ code: code.trim(), port });
+  useCfd.setState({ status: 'connecting', error: null, imported: savedCfd().imported ?? [] });
+  const s = makeSocket(`ws://127.0.0.1:${port}`);
+  sock = s;
+  s.onopen = () => s.send(JSON.stringify({ type: 'hello', code: code.trim(), app: 'Suspension Calculator', protocol: LIVE_PROTOCOL }));
+  s.onmessage = (e) => { try { onMessage(JSON.parse(String(e.data))); } catch { /* (not ours) */ } };
+  s.onerror = () => { if (sock === s) useCfd.setState({ status: 'error', error: `No runner on port ${port}: start it (python3 sc_cfd_runner.py) where OpenFOAM is.` }); };
+  s.onclose = () => {
+    if (sock !== s) return;
+    sock = null;
+    for (const r of waiting.values()) r({ type: 'cfd.error', text: 'The link closed.' });
+    waiting.clear();
+    const was = useCfd.getState().status;
+    useCfd.setState({ status: was === 'error' ? 'error' : 'off', progress: null });
+  };
+}
+
+export function disconnectCfd() {
+  const s = sock;
+  sock = null;
+  if (s) s.close();
+  if (useCfd.getState().status !== 'error') useCfd.setState({ status: 'off', progress: null });
+}
+
+/** Send this car's sweep as a job; its id, or an error. */
+export async function submitSweep(o: CfdOptions = DEFAULT_CFD): Promise<{ id?: string; error?: string }> {
+  const car = cfdCarOf(useApp.getState(), o);
+  if (!car) return { error: 'The car can’t be built, so there is no sweep for it.' };
+  const cases = cfdCases(car, o);
+  const id = `sweep-${Date.now().toString(36)}`;
+  const name = `${car.name}, ${o.mesh}`;
+  const r: Record<string, unknown> = await send({ type: 'cfd.submit', job: { id, name, cases: cases.map((c) => ({ name: c.info.name, files: c.files })) } }).catch((e: Error) => ({ ok: false, error: e.message }));
+  if (!r.ok) return { error: String(r.error ?? 'The runner refused the job.') };
+  useCfd.setState((st) => ({ iterations: { ...st.iterations, [id]: cases[0]?.info.iterations ?? 0 } }));
+  await send({ type: 'cfd.status' }).catch(() => undefined);
+  return { id };
+}
+
+export const cancelJob = (job: string, kase?: string) => send({ type: 'cfd.cancel', job, ...(kase ? { case: kase } : {}) }).catch(() => undefined);
+export const removeJob = (job: string) => send({ type: 'cfd.remove', job }).catch(() => undefined);
+export const setRunnerCores = (cores: number) => send({ type: 'cfd.cores', cores }).catch(() => undefined);
+export const refreshCfd = () => send({ type: 'cfd.status' }).catch(() => undefined);
+
+/** A job's results into the Aero panel (the cases that ran); what was said. */
+export async function importJob(job: string, o: { wheelsAsParts: boolean } = { wheelsAsParts: false }): Promise<boolean> {
+  const r: Record<string, unknown> = await send({ type: 'cfd.results', job }).catch((e: Error) => ({ type: 'cfd.error', text: e.message }));
+  if (r.type !== 'cfd.results') { useApp.getState().notify(`CFD: ${String(r.text ?? 'no results')}`, 'error'); return false; }
+  const cases = (r.cases as { name: string; status: string; info?: CaseInfo; outputs?: Record<string, ForcesFiles>; error?: string }[]) ?? [];
+  const ran = cases.filter((c) => c.status === 'done' && c.info && c.outputs);
+  if (!ran.length) { useApp.getState().notify('CFD: none of its cases has finished yet.', 'warn'); return false; }
+  const results = ran.map((c) => caseResult(c.info!, c.outputs!));
+  const info0 = ran[0]!.info!;
+  const jobName = useCfd.getState().jobs.find((j) => j.id === job)?.name ?? job;
+  const { text, unsettled } = cfdAeroText(results, info0.ref, { name: `${jobName} (OpenFOAM)`, wheelsAsParts: o.wheelsAsParts });
+  const notes = [
+    ...(ran.length < cases.length ? [`${cases.length - ran.length} of its ${cases.length} cases didn't run (${cases.filter((c) => c.status !== 'done').map((c) => `${c.name}: ${c.status}`).join(', ')}).`] : []),
+    ...(unsettled.length ? [`Not settled (the forces still moving at the end; more iterations or a finer mesh): ${unsettled.join(', ')}.`] : []),
+  ];
+  const ok = importAeroText(text, `${jobName} (OpenFOAM).json`, notes);
+  if (ok) { const imported = [...new Set([...useCfd.getState().imported, job])]; useCfd.setState({ imported }); save({ imported }); }
+  return ok;
+}

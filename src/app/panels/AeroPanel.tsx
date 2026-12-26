@@ -17,9 +17,15 @@ import { Local, Val } from './UnitText';
 
 /** Load aero characteristics (File → Import → Aero data, or the Aero panel). */
 export async function importAeroFile(file: File) {
+  return importAeroText(await file.text(), file.name);
+}
+
+/** The same from its text (round 32: a CFD run's results come this way); true when it was taken. */
+export function importAeroText(text: string, fileName: string, extra: string[] = []): boolean {
   const s = useApp.getState();
-  const r = parseAero(await file.text(), file.name.replace(/\.[^.]+$/, ''));
-  if (!r.model) { s.notify(`Couldn't use ${file.name}:\n${r.errors.join('\n')}`, 'error'); return; }
+  const file = { name: fileName };
+  const r = parseAero(text, fileName.replace(/\.[^.]+$/, ''));
+  if (!r.model) { s.notify(`Couldn't use ${file.name}:\n${r.errors.join('\n')}`, 'error'); return false; }
   s.setAero({ on: true, file: r.model });
   // (Round 30, A3: a version 2 file's parts are Aero nodes now.)
   const parts = r.model.six?.parts.map((p) => p.name) ?? [];
@@ -27,7 +33,9 @@ export async function importAeroFile(file: File) {
   // (The reader's own "Version 2: …" line says what `what` says.)
   const said = r.model.six ? `Version 2: ${describeAero6(r.model.six)}.` : null;
   const warnings = r.warnings.map((w) => (said && w.startsWith(said) ? w.slice(said.length).trim() : w)).filter(Boolean);
-  s.notify(`Aero from ${file.name}${what}.${warnings.length ? `\n${warnings.join('\n')}` : ''}`, warnings.length ? 'warn' : 'info');
+  const more = [...extra, ...warnings];
+  s.notify(`Aero from ${file.name}${what}.${more.length ? `\n${more.join('\n')}` : ''}`, more.length ? 'warn' : 'info');
+  return true;
 }
 
 export function AeroPanel() {

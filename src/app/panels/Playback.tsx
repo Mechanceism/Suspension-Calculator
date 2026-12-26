@@ -98,7 +98,7 @@ export function rideViewOf(f: PlaybackFrame): RideView | undefined {
     // (Round 30, A4: the frame's speed and sideslip, for the aero drawn on the car.)
     const air = { speed: f.speed, sideslip: ((f.handling?.sideslip ?? 0) * Math.PI) / 180 };
     rv = k === 1 ? { pose: f.ride.pose, travel: f.ride.travel, air } : {
-      pose: { heave: shownHeave(f), roll: x(f.ride.pose.roll, r0.pose.roll), pitch: shownPitch(f) },
+      pose: { heave: shownHeave(f), roll: x(f.ride.pose.roll, r0.pose.roll), pitch: shownPitch(f), ...(f.ride.pose.twist !== undefined ? { twist: x(f.ride.pose.twist, r0.pose.twist ?? 0) } : {}) },
       travel: Object.fromEntries(Object.entries(f.ride.travel).map(([id, v]) => [id, x(v, r0.travel[id as keyof typeof r0.travel])])) as RideView['travel'],
       air,
     };

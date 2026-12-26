@@ -174,6 +174,8 @@ export function vehicleResultRows(model: VehicleModel | null, rollover?: Rollove
     r(B, 'Roll', deg(res.pose.roll), 3, '°', '+ = top leans toward −X (right)'),
     r(B, 'Pitch', deg(res.pose.pitch), 3, '°', '+ = nose down'),
     r(B, 'Heave', res.pose.heave, 2, 'mm', 'chassis rise from design'),
+    // Round 31, R2: a frame that twists.
+    ...(res.pose.twist !== undefined ? [r(B, 'Frame twist (rear half to front)', deg(res.pose.twist), 3, '°', '+ = the rear half’s left side up against the front half (Vehicle inputs → Frame twist stiffness)')] : []),
     r(B, 'Ride height, front axle', model.rideHeight.front, 1, 'mm', 'frame bottom to ground (the lowest frame mount, less the frame offset)'),
     r(B, 'Ride height, rear axle', model.rideHeight.rear, 1, 'mm'),
     // Round 16, R6b: the diagonal's share of the tire loads (50 % = balanced); a corner's own ride height moves it.
@@ -216,6 +218,15 @@ export function vehicleResultRows(model: VehicleModel | null, rollover?: Rollove
     r(K, 'Hitch: trailer push (+) / pull (−)', res.hitch.force.z, 0, 'N', 'Along the car: + pushes it forward (braking without trailer brakes)'),
     r(K, 'Hitch: side force on the car', res.hitch.force.x, 0, 'N', '+ = toward the left; cornering, the trailer pulls the hitch outward'),
   );
+  // Round 31, R1: the driveshafts' torque reaction, and the load it moves (the same car without it).
+  for (const axle of ['front', 'rear'] as const) {
+    const x = res.torqueReaction?.[axle];
+    if (x && Math.abs(x.torque) > 0.5) rows.push(r(K, `Torque reaction: ${axle} driveshaft`, x.torque, 0, 'N·m', 'The axle’s wheel torque ÷ its final drive. A solid axle it drives is turned about the car’s length (the motor’s mounts take the opposite into the frame).'));
+  }
+  if (model.torqueShift && CORNER_IDS.some((id) => Math.abs(model.torqueShift![id]) > 0.5)) {
+    const sh = model.torqueShift;
+    rows.push({ ...r(K, 'Torque reaction: load it moves', undefined, 0, 'N', 'Each tire’s load less what it would be without the torque reaction: the axle the shaft turns, and the other axle through the body'), text: CORNER_IDS.map((id) => `${id} ${sh[id] >= 0 ? '+' : '−'}${Math.abs(sh[id]).toFixed(0)}`).join(', ') });
+  }
   if (res.brakePedal) rows.push({ ...r(K, 'Pedal force this braking needs', res.brakePedal.needed, 0, 'N', 'Brake hydraulics: more than the most = the brakes are too weak for this braking'), of: res.brakePedal.max });
   rows.push(
     r(K, 'Anti-dive, braking (front)', model.antiDive, 1, '%', 'tan θ · (wheelbase / CG height) · front brake share; θ from the side-view IC (contact patch for outboard brakes, wheel center for inboard)'),

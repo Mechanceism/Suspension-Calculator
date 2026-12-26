@@ -9,7 +9,8 @@
  *
  * Values are written in base units (mm, kg, N/mm…): the view puts them in the display units.
  */
-import { drivelineOf, driven, sourceOf, wireDrive, isCornerTarget, isCenter, driveUnits, MAIN_MOTOR, type Driveline, type DriveFrom } from '../driveline';
+import { drivelineOf, driven, sourceOf, wireDrive, isCornerTarget, isCenter, driveUnits, motorOf, MAIN_MOTOR, type Driveline, type DriveFrom } from '../driveline';
+import { motorLayout, motorPt, axleShafts, DEFAULT_FINAL_DRIVE } from '../torqueReaction';
 import {
   brakeWired, brakeSource, pressureReaches, handbrakeCorners, steerBrakeCorners, leverCorners, mcsOf, valvesOf, mcOn, mcOf, valveModeOf,
   valveShares, dualOf, axleMc, sourceMc, sourceNode, isMcId, isValveId, MC_TYPES, MAIN_MC, MAIN_HANDBRAKE, MAIN_VALVE,
@@ -69,6 +70,8 @@ export type EditTo =
   | { op: 'steerBrakeFrom'; id: string }
   // (W11: a signal node's number — a Value's, a range's ends.)
   | { op: 'signalNum'; id: string; key: 'value' | 'lo' | 'hi' }
+  // (Round 31, R1: a differential's final-drive ratio.)
+  | { op: 'diffFinal'; id: string }
   // (Round 28, C3: a custom linkage joint's point.)
   | JointEdit;
 /** A typed value on a row: its field (base units), the unit it's in, what it changes, its lock. */
@@ -86,7 +89,9 @@ export type ChoiceTo =
   // (W11: a signal node's op, an Input's source and its corner.)
   | { op: 'signalOp'; id: string } | { op: 'signalSource'; id: string } | { op: 'signalCorner'; id: string }
   // (W13: a Tire model node's grip against temperature.)
-  | { op: 'tireCompound'; id: string };
+  | { op: 'tireCompound'; id: string }
+  // (Round 31, R1: a motor's torque reaction, on or off, and how it sits.)
+  | { op: 'ptLayout'; key: 'reaction' | 'shaft' | 'spin' | 'sits'; motor?: string };
 export interface RowChoice { value: string; options: [string, string][]; to: ChoiceTo }
 export interface RowCheck { label: string; value: boolean; to: ChoiceTo; disabled?: boolean; title?: string }
 
@@ -450,6 +455,9 @@ function carGraph(d: DesignState): NodeGraph {
       veh('cgY', 'CG height', 'cgY'),
       veh('cgZ', 'CG from front axle (+ ahead)', 'cgZ'),
       veh('wb', 'Wheelbase', 'wheelbase'),
+      // Round 31, R2: the frame twisting between its halves (0: rigid).
+      veh('frameK', 'Frame twist stiffness (0 = rigid)', 'frameStiffness'),
+      ...(v.frameStiffness.value > 0 ? [veh('frameAxis', 'Twist axis height (0 = automatic)', 'frameAxis'), veh('frameDamp', 'Twist damping', 'frameDamping')] : []),
       { id: 'factor', label: 'Parts’ safety factor', inputs: [{ field: { text: String(factor), value: factor }, unit: '×', to: { op: 'factor' }, title: 'The factor every part needs unless it has its own (Strength menu)' }] },
       { id: 'chassis', label: 'Chassis mounts', out: 'body' },
     ],
@@ -558,6 +566,27 @@ function carGraph(d: DesignState): NodeGraph {
     const ptIn = (row: string, label: string, k: PtKey) => valueRow(row, label, input(pt[k], PT_META[k].unit, { op: 'powertrain', key: k, ...(motor ? { motor } : {}) }));
     const u = units.find((x) => x.motor === id);
     const f = u?.corners.some(isFront), r = u?.corners.some((c) => !isFront(c));
+    // Round 31, R1: its torque reaction, and how it sits (automatic: from what it drives).
+    const lay = motorLayout(pt, u?.corners ?? []);
+    const lt = (key: 'reaction' | 'shaft' | 'spin' | 'sits') => ({ op: 'ptLayout' as const, key, ...(motor ? { motor } : {}) });
+    const SITS: Record<string, string> = { front: 'In the front half', rear: 'In the rear half', axle: 'On the axle (an e-axle)' };
+    const reactionRows = ((): NodeRow[] => {
+      if (!u?.corners.length) return [];
+      const head: NodeRow = { id: 'reaction', label: 'Torque reaction', checks: [{ label: 'On', value: lay.reaction, to: lt('reaction'), title: 'The driveshaft’s torque turns a solid axle it drives about the car’s length (moving load between its wheels) and the frame the other way' }] };
+      if (!lay.reaction) return [head];
+      const shafts = axleShafts(d);
+      const what = (['front', 'rear'] as const).flatMap((axle) => {
+        const sh = shafts[axle];
+        if (!sh || motorOf(dl, axle === 'front' ? 'FL' : 'RL') !== id) return [];
+        return [`${axle === 'front' ? 'Front' : 'Rear'}: ${sh.on === 'axle' ? 'turns the axle' : 'inside the frame'}`];
+      });
+      return [head,
+        { id: 'shaft', label: 'Shaft', choice: { value: pt.shaft ?? 'auto', options: [['auto', `Automatic (${lay.shaft})`], ['lengthwise', 'Lengthwise'], ['crosswise', 'Crosswise']], to: lt('shaft') } },
+        { id: 'spin', label: 'Spins, seen from the front', choice: { value: lay.spin, options: [['cw', 'Clockwise'], ['ccw', 'Counter-clockwise']], to: lt('spin') } },
+        { id: 'sits', label: 'Sits', choice: { value: pt.sits ?? 'auto', options: [['auto', `Automatic (${SITS[lay.sits]!.toLowerCase()})`], ['front', SITS.front!], ['rear', SITS.rear!], ['axle', SITS.axle!]], to: lt('sits') } },
+        { id: 'reacts', label: 'Reaction', text: what.length ? what.join('; ') : 'none (no lengthwise shaft)' },
+      ];
+    })();
     return {
       id, tone: 'system', title: 'Powertrain', subtitle: 'A motor or engine', x: 0, y: 0, off: !u?.corners.length, ...(removable ? { removable } : {}),
       rows: [
@@ -565,6 +594,7 @@ function carGraph(d: DesignState): NodeGraph {
         ...(pt.kind === 'none' ? [] : [ptIn('power', 'Peak power', 'peakPower'), ptIn('torque', 'Peak torque', 'peakTorque'), ptIn('ratio', 'Gear ratio', 'ratio')]),
         // (It drives both ends, not through one differential between them — a hub motor on one: by the drive split.)
         ...(f && r && u?.center === undefined ? [veh('split', 'Drive split, front', 'driveSplit')] : []),
+        ...reactionRows,
         // W4: wired by the user — straight to a corner (a hub motor), or to a differential.
         { id: 'drive', label: 'Drive', out: 'drive', wire: true, ...(u?.corners.length ? { text: u.corners.join(', ') } : {}) },
       ],
@@ -798,6 +828,15 @@ function carGraph(d: DesignState): NodeGraph {
           ? { id: 'type', label: 'Type', text: 'Bypassed: locked' }
           : { id: 'type', label: 'Type', choice: { value: x.type, options: [['open', 'Open'], ['lsd', 'Limited-slip'], ['locked', 'Locked / welded']], to: { op: 'diffType', id: x.id } } },
         ...(between && x.type === 'open' && x.mode !== 'bypass' ? [veh('split', 'Split, front', 'driveSplit')] : []),
+        // Round 31, R1: an axle's differential: its ring and pinion (the driveshaft's torque is the wheels' ÷ it).
+        ...(between ? [] : ((): NodeRow[] => {
+          const fd = x.finalDrive && x.finalDrive > 0 ? x.finalDrive : DEFAULT_FINAL_DRIVE;
+          const rows: NodeRow[] = [valueRow('final', 'Final drive ratio', input({ text: String(+fd.toFixed(3)), value: fd }, ':1', { op: 'diffFinal', id: x.id }))];
+          const m = x.outs.map((o) => (o ? motorOf(dl, o) : null)).find((v) => v);
+          const pt = m ? motorPt(d, dl, m) : undefined;
+          if (pt && pt.kind !== 'none' && fd > pt.ratio.value) rows.push({ id: 'finalNote', label: 'Note', text: `More than the motor’s overall gear ratio (${+pt.ratio.value.toFixed(2)}:1)`, wrap: true });
+          return rows;
+        })()),
         { id: 'out0', label: 'Output 1', out: 'drive', wire: true },
         { id: 'out1', label: 'Output 2', out: 'drive', wire: true },
       ],

@@ -15,6 +15,7 @@ import type { AeroModel } from '../vehicle/aero';
 import type { Powertrain } from '../vehicle/powertrain';
 import { DoubleWishbone, isBeam, solidAxleOf, twistBeamOf, type DoubleWishboneGeometry, type MountBody } from '../suspension/doubleWishbone';
 import type { TrailerSpec } from '../vehicle/towing';
+import type { TorqueReaction } from '../vehicle/torqueReaction';
 import { insideMargin } from '../vehicle/rollover';
 import { dropEnergy, type DropEnergy } from '../vehicle/dropEnergy';
 import { characteristics, deg, type Characteristics } from '../suspension/characteristics';
@@ -32,7 +33,7 @@ import { SolidAxle, axleCharacteristics, type SolidAxleGeometry, type AxleState,
 import { TwistBeam } from '../suspension/twistBeam';
 import type { BrakeThermal } from '../vehicle/brakeThermal';
 import { lineThrough } from '../math/geom';
-import { frameRail, frameBottomY, type FrameRail } from '../vehicle/frame';
+import { frameRail, frameBottomY, frameMounts, type FrameRail } from '../vehicle/frame';
 import { keyDimOf, framePointsOf } from './keyDims';
 import {
   CORNER_IDS, isFront, isLeft, placement, poseFns, solveVehicle, staticCornerLoads, designGroundY, brakeOnChassis, driveBand,
@@ -234,6 +235,16 @@ export interface VehicleProblem {
    * the first motor's, driving the driven corners no other motor drives. Absent: one motor drives every driven corner.
    */
   motors?: { powertrain?: Powertrain; corners: CornerId[]; centerDiff?: DiffType }[];
+  /**
+   * Round 31, R1: the driveshafts' torque reaction per driven axle (absent: none — a frame-mounted differential, a hub
+   * motor, a crosswise motor beside its axle, or turned off: the runs' keys unchanged).
+   */
+  torqueReaction?: TorqueReaction;
+  /**
+   * Round 31, R2: the frame twists between its front and rear halves (absent: rigid): its torsional stiffness (N·m/rad),
+   * damping ratio, and the twist axis' height above the ground (mm; absent: the frame mounts' average height).
+   */
+  frameTwist?: { stiffness: number; damping?: number; axisHeight?: number };
   /**
    * Static ride height (round 4, F21; round 9, K1: of the frame bottom), mm: the frame bottom's height above the
    * ground at the front / rear axle at rest (frame.ts: the axle's lowest frame mount less `frameOffset`). The
@@ -462,6 +473,8 @@ export interface AssembledVehicle {
   frame: FrameRail | null;
   /** Round 17, R11b: the axles' shared parts as assembled (a monoshock's preload fitted); absent: the problem's. */
   shared?: VehicleProblem['shared'];
+  /** Round 31, R2: the frame mounts' average height (vehicle frame, mm): a frame twist's axis unless set. */
+  frameAxisY: number;
 }
 
 /** A solid-axle wheel's characteristics in its corner's frame (right wheel mirrored), for the rest of the car. */
@@ -595,7 +608,10 @@ export function assembleVehicle(p: VehicleProblem, geometries: Partial<Record<Co
   // travel, less the shock's rate over the travel at rest (one shock: the mean of the two sides).
   const fitted = fitMonoshocks(p.shared, corners, (id) => Math.max(0, loads[id] - p.designs[p.roots[id]]!.unsprungMass * G), restTravel, p.autoPreload);
   const shared = fitted === p.shared ? undefined : fitted;
-  return { corners, groundY, cg: vec3(p.cg.x, groundY + p.cg.height, p.cg.z), chars, built, designState, frame, ...(shared ? { shared } : {}) };
+  // Round 31, R2: where a frame twists unless set: the frame mounts' average height.
+  const mounts = CORNER_IDS.flatMap((id) => { const g = geometries[p.roots[id]]; return g ? frameMounts(g).map((m) => m.p.y) : []; });
+  const frameAxisY = mounts.length ? mounts.reduce((a, b) => a + b, 0) / mounts.length : groundY + p.cg.height / 2;
+  return { corners, groundY, cg: vec3(p.cg.x, groundY + p.cg.height, p.cg.z), chars, built, designState, frame, frameAxisY, ...(shared ? { shared } : {}) };
 }
 
 /**
@@ -685,6 +701,11 @@ export const vehicleInputOf = (p: VehicleProblem, asm: AssembledVehicle, c: Omit
   ...(p.rollingResistance && (c.speed ?? c.state?.speed ?? 0) > 0 ? { rollingResistance: p.rollingResistance } : {}),
   ...((c.speed ?? c.state?.speed ?? 0) > 0 ? { speed: c.speed ?? c.state?.speed ?? 0 } : {}),
   ...(p.brakeTC ? { brakeTC: true } : {}),
+  ...(p.torqueReaction ? { torqueReaction: p.torqueReaction } : {}),
+  ...(p.frameTwist && p.frameTwist.stiffness > 0 ? { frameTwist: {
+    stiffness: p.frameTwist.stiffness, ...(p.frameTwist.damping !== undefined ? { damping: p.frameTwist.damping } : {}),
+    axisY: p.frameTwist.axisHeight !== undefined ? asm.groundY + p.frameTwist.axisHeight : asm.frameAxisY,
+  } } : {}),
 });
 
 /** Solve one load case on an assembled car. null = didn't converge. */

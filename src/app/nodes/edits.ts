@@ -96,6 +96,12 @@ export function applyEdit(to: EditTo, text: string, corner?: CornerId) {
     case 'valveShare': return s.setValveShare(to.id, to.out, text);
     case 'valveKnee': return s.setValveKnee(to.id, to.out, to.key, text);
     case 'steerBrakeFrom': return s.setSteerBrakeFrom(to.id, text);
+    // (Round 31, R1: a differential's final-drive ratio, more than 0.)
+    case 'diffFinal': {
+      const v = Number(text.replace(/:\s*1\s*$/, '').trim());
+      if (Number.isFinite(v) && v > 0) editDiff(to.id, (d) => ({ ...d, finalDrive: v }));
+      return;
+    }
     case 'signalNum': {
       const v = Number(text.trim());
       if (Number.isFinite(v)) editSignal(to.id, (n) => ({ ...n, [to.key]: v }));
@@ -143,6 +149,8 @@ export function applyChoice(to: ChoiceTo, value: string | boolean, corner?: Corn
     case 'signalCorner': return editSignal(to.id, (n) => ({ ...n, corner: value as CornerId }));
     // (W13: a Tire model node's grip against temperature.)
     case 'tireCompound': return s.setTireNode(to.id, { compound: value as TireCompound });
+    // (Round 31, R1: a motor's torque reaction, on or off, and how it sits.)
+    case 'ptLayout': return s.setMotor(to.motor ?? MAIN_MOTOR, to.key === 'reaction' ? { reaction: !!value } : { [to.key]: value } as Partial<PowertrainSettings>);
   }
 }
 

@@ -22,6 +22,8 @@ export interface DiffSpec {
   id: string;
   type: DiffType;
   mode?: 'off' | 'bypass';
+  /** Round 31, R1: its final-drive (ring and pinion) ratio (absent: 3.5), for the driveshaft's torque reaction. */
+  finalDrive?: number;
   /** Each output: a corner, another differential's id, or nothing. */
   outs: [string | null, string | null];
 }

@@ -184,7 +184,7 @@ export function VehicleSidebar({ model }: { model: VehicleModel | null }) {
 }
 
 /** Vehicle values set once and seldom changed: under More… (round 8, J3). */
-const VEHICLE_MORE_KEYS: readonly VehicleKey[] = ['rollInertia', 'pitchInertia', 'yawInertia', 'tireDamping', 'relaxation', 'rollingResistance', 'seatAhead', 'seatAbove'];
+const VEHICLE_MORE_KEYS: readonly VehicleKey[] = ['rollInertia', 'pitchInertia', 'yawInertia', 'tireDamping', 'relaxation', 'rollingResistance', 'seatAhead', 'seatAbove', 'frameStiffness', 'frameAxis', 'frameDamping'];
 const VEHICLE_MAIN_KEYS = VEHICLE_KEYS.filter((k) => !VEHICLE_MORE_KEYS.includes(k));
 
 export function VehicleInputs({ model }: { model: VehicleModel | null }) {

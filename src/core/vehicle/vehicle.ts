@@ -27,6 +27,7 @@ import type { AxleTable, AxleSampleAt } from './axleTable';
 export interface CornerTableLike { readonly lo: number; readonly hi: number; at(q: number): CornerSampleAt; /** Only `at(q).wc`, faster (M3g). */ wcAt?(q: number): CornerSampleAt['wc']; /** As `at(q)` / `wcAt(q)`, into the caller's own record (round 14). */ atInto?(q: number, out: CornerSampleAt): CornerSampleAt; wcInto?(q: number, out: { x: number; y: number; z: number }): CornerSampleAt['wc'] }
 import { mfPeaks, mfSlipAngle, mfSlipRatio, type TireGrip } from '../tire/magicFormula';
 import { aeroForces, aeroLoads, loadsSummary, type AeroInput, type AeroLoad } from './aero';
+import { shaftMoment, shaftTorque, coupleForce, type TorqueReaction } from './torqueReaction';
 
 export type CornerId = 'FL' | 'FR' | 'RL' | 'RR';
 export const CORNER_IDS: CornerId[] = ['FL', 'FR', 'RL', 'RR'];
@@ -333,6 +334,14 @@ export interface VehicleInput {
    * (by load) instead of twice the lighter one's.
    */
   brakeTC?: boolean;
+  /**
+   * Round 31, R1: the driveshafts' torque reaction (absent: none). On a solid axle driven through a lengthwise shaft
+   * (`on: 'axle'`) the shaft turns the housing about the car's length, the motor's mounts taking the opposite into the
+   * frame: a force couple on the axle's wheel centers, inside the car (torqueReaction.ts).
+   */
+  torqueReaction?: TorqueReaction;
+  /** Round 31, R2: the frame twists (absent: rigid). */
+  frameTwist?: FrameTwist;
 }
 
 export interface Overlap {
@@ -399,6 +408,39 @@ export interface ChassisPose {
   heave: number;
   roll: number;
   pitch: number;
+  /** Round 31, R2: with a frame twist, the rear half's turn from the front's about the twist axis, rad (+ lifts its left side). */
+  twist?: number;
+}
+
+/**
+ * Round 31, R2: a frame that twists — two halves, front and rear, joined by a torsion spring about the car's centre line
+ * at `axisY`; the rear corners on the rear half. Each half carries its share of the sprung mass (by the CG between the
+ * axles) and of the roll inertia.
+ */
+export interface FrameTwist {
+  /** Torsional stiffness, N·m/rad (> 0). */
+  stiffness: number;
+  /** Its damping ratio over time (default 0.05). */
+  damping?: number;
+  /** The twist axis' height in the vehicle frame, mm (along the centre line, x = 0). */
+  axisY: number;
+}
+
+/** Round 31, R2: the pose of a corner's half of the frame (the rear half turned by the twist about its axis). */
+export function cornerPoseFns(pose: ChassisPose, rear: boolean, axisY = 0) {
+  const P = poseFns(pose);
+  const t = pose.twist ?? 0;
+  if (!rear || !t) return P;
+  const c = Math.cos(t), s = Math.sin(t);
+  const tw = (p: Vec3) => vec3(p.x * c - (p.y - axisY) * s, axisY + p.x * s + (p.y - axisY) * c, p.z);
+  const twd = (d: Vec3) => vec3(d.x * c - d.y * s, d.x * s + d.y * c, d.z);
+  return { rot: (d: Vec3) => P.rot(twd(d)), point: (p: Vec3) => P.point(tw(p)) };
+}
+
+/** Round 31, R2: the sprung mass split between the halves: the rear's share, and each half's CG (together the sprung CG). */
+export function frameHalves(sp: { mass: number; cg: Vec3 }, wheelbase: number) {
+  const s = Math.min(0.95, Math.max(0.05, wheelbase > 0 ? -sp.cg.z / wheelbase : 0.5));
+  return { rear: s, cgF: vec3(sp.cg.x, sp.cg.y, sp.cg.z + s * wheelbase), cgR: vec3(sp.cg.x, sp.cg.y, sp.cg.z - (1 - s) * wheelbase) };
 }
 
 /** Chassis pose: world = Rz(roll)·Rx(pitch)·p + (0, heave, 0). + pitch = nose down. */
@@ -473,6 +515,8 @@ export interface VehicleResult {
   brakePedal?: { needed: number; max: number };
   /** Towing: the hitch (vehicle frame, design position, mm) and the trailer's force on the car there, N. */
   hitch?: { point: Vec3; force: Vec3 };
+  /** Round 31, R1: the driveshafts' torque and moment per driven axle (N·m), when the car has them. */
+  torqueReaction?: { front?: AxleReaction; rear?: AxleReaction };
 }
 
 export function sprungProperties(input: VehicleInput) {
@@ -540,6 +584,11 @@ export interface CornerLoads {
   drive: number;
   /** Longitudinal acceleration of the car, m/s² (+ forward). */
   aZ: number;
+  /**
+   * Round 31, R1: the driveshaft's torque on a solid axle, as a force on this wheel's center along the body's up (N;
+   * + on the left wheel, − on the right: a couple). Inside the car: it works on the travels only.
+   */
+  couple?: number;
 }
 
 /**
@@ -551,7 +600,8 @@ export function cornerWork(
   shared: { partner: VehicleCorner | undefined; axle: AxleShared; link?: (q: number) => number }, q: number, qOther: number, tireExtra = 0,
 ) {
   const pl = placement(c.id, input.wheelbase);
-  const P = poseFns(pose);
+  // (Round 31, R2: a rear corner on the twisted rear half.)
+  const P = cornerPoseFns(pose, !!input.frameTwist && !isFront(c.id), input.frameTwist?.axisY);
   const inboard = brakeOnChassis(c.brake);
   const hub = c.drive === 'hub';
   const s: CornerSampleAt & Partial<Pick<AxleSampleAt, 'dwcX' | 'dcpmX' | 'dLX'>> = c.axle ? c.axle.table.at(c.axle.side, q, qOther) : c.table.at(q);
@@ -582,14 +632,17 @@ export function cornerWork(
     - c.unsprungMass * input.lateralG * G * dwc.x
     - c.unsprungMass * f.aZ * dwc.z
     + (Number.isFinite(s.dL) ? fs * s.dL : 0)
-    + fShared;
+    + fShared
+    // (Round 31, R1: the shaft's couple on a solid axle, along the body's up at the wheel center.)
+    + (f.couple ? f.couple * pl.dir(s.dwc).y : 0);
   // Solid axle: the same forces do work on the other side's travel too (the axle tilts / moves with it).
   let cross = 0;
   if (s.dwcX && s.dcpmX) {
     const dcpX = P.rot(pl.dir(s.dcpmX)), dwcX = P.rot(pl.dir(s.dwcX));
     cross = ft * dcpX.y + f.lateral * dcpX.x + f.brake * (inboard ? dwcX.z : dcpX.z) + f.drive * (hub ? dcpX.z : dwcX.z)
       - c.unsprungMass * G * (input.gravityScale ?? 1) * dwcX.y - c.unsprungMass * input.lateralG * G * dwcX.x - c.unsprungMass * f.aZ * dwcX.z
-      + (Number.isFinite(s.dLX ?? NaN) ? fs * s.dLX! : 0);
+      + (Number.isFinite(s.dLX ?? NaN) ? fs * s.dLX! : 0)
+      + (f.couple ? f.couple * pl.dir(s.dwcX).y : 0);
   }
   return { work, cross, ft, fs, fShared, s, wc, axis, P, pl, gY };
 }
@@ -961,6 +1014,7 @@ export function tireForcesFor(input: VehicleInput, fs: ForceSetup, loads: Record
   }
   const brakeF = (id: CornerId) => -fs.brakeTotal * bShares[id] - Math.max(0, input.overlap?.brake?.[id] ?? 0);
   const driveF = (id: CornerId) => lockedDrive[id] ?? fs.driveTotal * dShares[id];
+  const couples = axleCouples(input, driveF);
   const lat: Record<CornerId, number> = { FL: 0, FR: 0, RL: 0, RR: 0 };
   for (const [l, r, share] of [['FL', 'FR', fs.frontLatShare], ['RL', 'RR', 1 - fs.frontLatShare]] as const) {
     const F = fs.latTotal * share;
@@ -973,7 +1027,47 @@ export function tireForcesFor(input: VehicleInput, fs: ForceSetup, loads: Record
       lat[r] = F - lat[l];
     }
   }
-  return Object.fromEntries(CORNER_IDS.map((id) => [id, { lateral: lat[id], brake: brakeF(id), drive: driveF(id), aZ: fs.aZ }])) as Record<CornerId, CornerLoads>;
+  return Object.fromEntries(CORNER_IDS.map((id) => [id, { lateral: lat[id], brake: brakeF(id), drive: driveF(id), aZ: fs.aZ, ...(couples[id] ? { couple: couples[id] } : {}) }])) as Record<CornerId, CornerLoads>;
+}
+
+/** Round 31, R1: an axle's driveshaft reaction at this drive: the shaft's torque and its moment on what it drives (N·m). */
+export interface AxleReaction { torque: number; moment: number; on: 'axle' | 'frame' }
+
+/** The wheel radius (m) and the wheel centers' spacing (m) of an axle, at the design position. */
+function axleSizes(input: VehicleInput, l: CornerId, r: CornerId): { radius: number; track: number } | null {
+  const cl = input.corners.find((c) => c.id === l), cr = input.corners.find((c) => c.id === r);
+  if (!cl || !cr) return null;
+  const a = cl.table.at(0).wc, b = cr.table.at(0).wc;
+  return { radius: Math.max(0.05, ((a.y + b.y) / 2 - input.groundY) / 1000), track: (Math.abs(a.x) + Math.abs(b.x)) / 1000 };
+}
+
+/** Round 31, R1: each driven axle's shaft torque and moment for these drive forces (N at each tire). */
+export function axleReactions(input: VehicleInput, driveF: (id: CornerId) => number): { front?: AxleReaction; rear?: AxleReaction } {
+  const out: { front?: AxleReaction; rear?: AxleReaction } = {};
+  for (const [axle, l, r] of [['front', 'FL', 'FR'], ['rear', 'RL', 'RR']] as const) {
+    const shaft = input.torqueReaction?.[axle];
+    if (!shaft) continue;
+    const z = axleSizes(input, l, r);
+    if (!z) continue;
+    const wheelTorque = (driveF(l) + driveF(r)) * z.radius;
+    out[axle] = { torque: shaftTorque(shaft, wheelTorque), moment: shaftMoment(shaft, wheelTorque), on: shaft.on };
+  }
+  return out;
+}
+
+/** Round 31, R1: the couple (N, along the body's up at each wheel center) a shaft puts on a solid axle it turns. */
+function axleCouples(input: VehicleInput, driveF: (id: CornerId) => number): Partial<Record<CornerId, number>> {
+  if (!input.torqueReaction) return {};
+  const out: Partial<Record<CornerId, number>> = {};
+  const rx = axleReactions(input, driveF);
+  for (const [axle, l, r] of [['front', 'FL', 'FR'], ['rear', 'RL', 'RR']] as const) {
+    const x = rx[axle];
+    const cl = input.corners.find((c) => c.id === l), cr = input.corners.find((c) => c.id === r);
+    if (!x || x.on !== 'axle' || !cl?.axle || !cr?.axle) continue;
+    const F = coupleForce(x.moment, axleSizes(input, l, r)!.track);
+    out[l] = F; out[r] = -F;
+  }
+  return out;
 }
 
 /** Aero forces at a body pose (ride heights from the pose), or null without aero. */
@@ -1069,9 +1163,44 @@ export function bodyResidual(input: VehicleInput, sp: { mass: number; cg: Vec3 }
     // Unsprung weight and inertia (lateral, braking) at the wheel center.
     add2(momentOf(r.wheelCenter, vec3(-c.unsprungMass * input.lateralG * G, -c.unsprungMass * G * fs.gs, -c.unsprungMass * fs.aZ)));
   }
-  const cg = P.point(sp.cg);
-  add2(momentOf(cg, vec3(-sp.mass * input.lateralG * G, -sp.mass * G * fs.gs, -sp.mass * fs.aZ)));
+  const sprungAt = (m: number, p: Vec3) => add2(momentOf(p, vec3(-m * input.lateralG * G, -m * G * fs.gs, -m * fs.aZ)));
+  if (input.frameTwist && pose.twist) {
+    // (Round 31, R2: each half's share at its own CG, the rear's on the twisted half.)
+    const h = frameHalves(sp, input.wheelbase);
+    sprungAt(sp.mass * (1 - h.rear), P.point(h.cgF));
+    sprungAt(sp.mass * h.rear, cornerPoseFns(pose, true, input.frameTwist.axisY).point(h.cgR));
+  } else sprungAt(sp.mass, P.point(sp.cg));
   return [fy - fs.W, mRoll / 1000, mPitch / 1000];
+}
+
+/**
+ * Round 31, R2: the rear half's balance about the twist axis (N·m): with the rear corners, what the ground and their
+ * weight and inertia, its own share of the sprung mass, the hitch and the driveshafts crossing between the halves put on
+ * it, less the torsion spring's k·twist. Zero where it settles.
+ */
+export function twistResidual(input: VehicleInput, sp: { mass: number; cg: Vec3 }, fs: ForceSetup, pose: ChassisPose, corners: Record<CornerId, CornerResult>): number {
+  const ft = input.frameTwist!;
+  const P = poseFns(pose), Pr = cornerPoseFns(pose, true, ft.axisY);
+  const A = P.point(vec3(0, ft.axisY, 0)), u = P.rot(vec3(0, 0, 1));
+  let m = 0;
+  const about = (r: Vec3, F: Vec3) => { m += dotV(cross(sub(r, A), F), u); };
+  for (const id of ['RL', 'RR'] as const) {
+    const r = corners[id], c = input.corners.find((x) => x.id === id);
+    if (!r || !c) continue;
+    about(r.contact, vec3(r.lateralForce, r.tireLoad, r.longitudinalForce));
+    about(r.wheelCenter, vec3(-c.unsprungMass * input.lateralG * G, -c.unsprungMass * G * fs.gs, -c.unsprungMass * fs.aZ));
+  }
+  const h = frameHalves(sp, input.wheelbase), mr = sp.mass * h.rear;
+  about(Pr.point(h.cgR), vec3(-mr * input.lateralG * G, -mr * G * fs.gs, -mr * fs.aZ));
+  if (fs.hitch) about(Pr.point(fs.hitch.point), fs.hitch.force);
+  // A driveshaft from one half to the other: what it drives takes M, the motor's half −M (each a moment about the axis).
+  const rx = axleReactions(input, (id) => corners[id]?.driveForce ?? 0);
+  let shafts = 0;
+  for (const axle of ['front', 'rear'] as const) {
+    const x = rx[axle], sh = input.torqueReaction?.[axle];
+    if (x && sh) shafts += x.moment * ((axle === 'rear' ? 1 : 0) - (sh.from === 'rear' ? 1 : 0));
+  }
+  return m / 1000 + shafts - ft.stiffness * (pose.twist ?? 0);
 }
 
 /**
@@ -1270,21 +1399,27 @@ function solveVehicleOnce(input: VehicleInput, options: VehicleSolveOptions = {}
       }
       if (links && CORNER_IDS.every((id) => Math.abs(held[id] - before[id]) < 1e-5)) break;
     }
-    return { corners, res: bodyResidual(input, sp, fs, pose, corners) };
+    // (Round 31, R2: with a frame twist, the rear half's balance about its axis too.)
+    const res: number[] = bodyResidual(input, sp, fs, pose, corners);
+    if (input.frameTwist) res.push(twistResidual(input, sp, fs, pose, corners));
+    return { corners, res };
   };
 
   let pose: ChassisPose = options.guess ?? { heave: 0, roll: 0, pitch: 0 };
+  if (input.frameTwist && pose.twist === undefined) pose = { ...pose, twist: 0 };
+  if (!input.frameTwist && pose.twist !== undefined) { const { twist: _t, ...rest } = pose; pose = rest; }
   let cur = evaluate(pose);
-  const norm = (r: number[]) => Math.hypot(r[0]! / Math.max(W, 1), r[1]! / Math.max(W, 1), r[2]! / Math.max(W, 1));
+  const norm = (r: number[]) => Math.hypot(...r.map((v) => v / Math.max(W, 1)));
+  const res3 = (r: number[]): [number, number, number] => [r[0]!, r[1]!, r[2]!];
   if (options.heaveOnly) {
     // The vertical force (tires − weight) falls as the body rises: bracket a sign change in 25 mm steps, then bisect.
     const fAt = (h: number) => { pose = { ...pose, heave: h }; cur = evaluate(pose); return cur.res[0]; };
     let a = NaN, b = NaN;
     for (let h = -300; h < 400; h += 25) { if (fAt(h) > 0 && fAt(h + 25) <= 0) { a = h; b = h + 25; break; } }
-    if (Number.isNaN(a)) return { pose, corners: cur.corners, converged: false, iterations: 0, residual: cur.res, sprungMass: sp.mass, sprungCg: sp.cg, notes, unmet };
+    if (Number.isNaN(a)) return { pose, corners: cur.corners, converged: false, iterations: 0, residual: res3(cur.res), sprungMass: sp.mass, sprungCg: sp.cg, notes, unmet };
     for (let k = 0; k < 40 && b - a > 1e-6; k++) { const m = (a + b) / 2; if (fAt(m) > 0) a = m; else b = m; }
     fAt((a + b) / 2);
-    return { pose, corners: cur.corners, converged: true, iterations: 40, residual: cur.res, sprungMass: sp.mass, sprungCg: sp.cg, notes, unmet };
+    return { pose, corners: cur.corners, converged: true, iterations: 40, residual: res3(cur.res), sprungMass: sp.mass, sprungCg: sp.cg, notes, unmet };
   }
   const tolN = 1e-7;
   let it = 0;
@@ -1304,24 +1439,25 @@ function solveVehicleOnce(input: VehicleInput, options: VehicleSolveOptions = {}
     if (norm(cur.res) < tolN && !loadsMoved) break;
 
     // Newton step with a numeric Jacobian.
-    const h = [0.01, 1e-5, 1e-5];
-    const keys: (keyof ChassisPose)[] = ['heave', 'roll', 'pitch'];
-    const J = [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
+    const keys: ('heave' | 'roll' | 'pitch' | 'twist')[] = input.frameTwist ? ['heave', 'roll', 'pitch', 'twist'] : ['heave', 'roll', 'pitch'];
+    const n = keys.length;
+    const h = [0.01, 1e-5, 1e-5, 1e-5];
+    const J = keys.map(() => new Array<number>(n).fill(0));
     keys.forEach((k, j) => {
-      const p2 = { ...pose, [k]: pose[k] + h[j]! };
+      const p2 = { ...pose, [k]: (pose[k] ?? 0) + h[j]! };
       const r2 = evaluate(p2).res;
-      for (let i = 0; i < 3; i++) J[i]![j] = (r2[i]! - cur.res[i]!) / h[j]!;
+      for (let i = 0; i < n; i++) J[i]![j] = (r2[i]! - cur.res[i]!) / h[j]!;
     });
     const step = solveLinear(J, cur.res.map((v) => -v));
     if (!step) break;
     // Limit the step (scaled as a whole: clipping one component alone turns the step off the Newton
     // direction, and it may then not go downhill at all), then backtrack until the residual drops.
-    const lim = [20, 0.05, 0.05];
+    const lim = [20, 0.05, 0.05, 0.05];
     const fit = Math.min(1, ...step.map((v, i) => (Math.abs(v) > lim[i]! ? lim[i]! / Math.abs(v) : 1)));
     let s = step.map((v) => v * fit);
     let accepted = false;
     for (let k = 0; k < 8; k++) {
-      const trial = { heave: pose.heave + s[0]!, roll: pose.roll + s[1]!, pitch: pose.pitch + s[2]! };
+      const trial: ChassisPose = { heave: pose.heave + s[0]!, roll: pose.roll + s[1]!, pitch: pose.pitch + s[2]!, ...(n > 3 ? { twist: (pose.twist ?? 0) + s[3]! } : {}) };
       const rt = evaluate(trial);
       if (norm(rt.res) < norm(cur.res) || k === 7) { pose = trial; cur = rt; accepted = true; break; }
       s = s.map((v) => v / 2);
@@ -1329,12 +1465,16 @@ function solveVehicleOnce(input: VehicleInput, options: VehicleSolveOptions = {}
     if (!accepted) break;
   }
   const out: VehicleResult = {
-    pose, corners: cur.corners, converged: norm(cur.res) < 1e-5, iterations: it, residual: cur.res,
+    pose, corners: cur.corners, converged: norm(cur.res) < 1e-5, iterations: it, residual: res3(cur.res),
     sprungMass: sp.mass, sprungCg: sp.cg, notes, unmet, ...(fs.brakePedal ? { brakePedal: fs.brakePedal } : {}), ...(fs.hitch ? { hitch: fs.hitch } : {}),
   };
   if (input.tireGrip) out.grip = gripSummary(input, out, capacities(input, cur.corners, latSign), frontLatShare, latTotal);
   const aero = aeroAt(input, pose);
   if (aero) out.aero = { drag: aero.drag, liftF: aero.liftF, liftR: aero.liftR, ...(aero.outside ? { outside: aero.outside } : {}) };
+  if (input.torqueReaction) {
+    const rx = axleReactions(input, (id) => cur.corners[id]?.driveForce ?? 0);
+    if (rx.front || rx.rear) out.torqueReaction = rx;
+  }
   return out;
 }
 

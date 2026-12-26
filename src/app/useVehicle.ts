@@ -13,7 +13,7 @@ import {
   type CornerDesign, type DesignState,
 } from './store';
 import { DoubleWishbone, type CornerState, type DoubleWishboneGeometry } from '../core/suspension/doubleWishbone';
-import { frameRail, frameBottomY, frameClearance, lowestPart, railPlace } from '../core/vehicle/frame';
+import { frameRail, frameBottomY, frameClearance, lowestPart, railPlace, frameMounts } from '../core/vehicle/frame';
 import { characteristics, type Characteristics } from '../core/suspension/characteristics';
 import { fitFreeLength } from '../core/suspension/spring';
 import { contactPatch, type ContactPatch, type TireProfile } from '../core/tire/geometry';
@@ -24,18 +24,20 @@ import type { CornerTableLike } from '../core/vehicle/vehicle';
 import { brakeOnChassis, barArmAngle, driveBand, aeroLoadsAt } from '../core/vehicle/vehicle';
 import type { AeroLoad } from '../core/vehicle/aero';
 import { centerDiffOf } from './driveline';
+import { torqueReactionOf } from './torqueReaction';
+import type { TorqueReaction } from '../core/vehicle/torqueReaction';
 import { racksOf } from './steerNodes';
 import { cornerRack as cornerRackOf } from '../core/tests/steer';
 
 import { staticTravelFor, fitMonoshocks } from '../core/optimize/vehicle';
 import {
-  CORNER_IDS, isLeft, isFront, placement, poseFns, solveVehicle, vehicleAt, designGroundY, axleRollCenter,
+  CORNER_IDS, isLeft, isFront, placement, poseFns, cornerPoseFns, solveVehicle, vehicleAt, designGroundY, axleRollCenter,
   type CornerId, type VehicleResult, type ChassisPose, type VehicleCorner, type AxleShared,
 } from '../core/vehicle/vehicle';
 import type { SharedDesign } from './store';
 import { vec3, Y_AXIS, type Vec3 } from '../core/math/vec3';
 import { roadEffective } from '../core/tests/segments';
-import { tireGripFor, tireGripForCorner, aeroOf, cornerLinksOf } from './optimizer';
+import { tireGripFor, tireGripForCorner, aeroOf, cornerLinksOf, frameTwistOf } from './optimizer';
 import { tireOf } from './tireNodes';
 
 const G = 9.80665;
@@ -71,6 +73,10 @@ export interface AxleTransfer {
 export interface VehicleModel {
   error: string | null;
   result: VehicleResult | null;
+  /** Round 31, R1: each tire's load less what it would be without the driveshafts' torque reaction (N), while it drives. */
+  torqueShift?: Record<CornerId, number>;
+  /** Round 31, R2: with a frame that twists, the twist axis's height (chassis frame, mm); the rear half turns about it by result.pose.twist. */
+  twistAxisY?: number;
   corners: Partial<Record<CornerId, VehicleCornerView>>;
   staticLoads: Record<CornerId, number>;
   groundY: number;
@@ -140,6 +146,9 @@ export function useVehicle(enabled: boolean): VehicleModel | null {
   // (Round 24, W7: the corners on a Steering node added, each its rack's ratio and limit; a string so it's stable.)
   const racksKey = useDesignApp((st) => JSON.stringify(racksOf(st, { cFactor: st.steer.cFactor.value }) ?? null));
   const ownRacks = useMemo(() => JSON.parse(racksKey) as ReturnType<typeof racksOf> | null, [racksKey]);
+  // (Round 31, R1: the driveshafts' torque reaction as wired; a string so it's stable.)
+  const tqKey = useDesignApp((st) => JSON.stringify(torqueReactionOf(st) ?? null));
+  const torqueReaction = useMemo(() => JSON.parse(tqKey) as TorqueReaction | null, [tqKey]);
   const lateralGKin = useDesignApp((st) => st.lateralG);
   const longitudinalG = useDesignApp((st) => st.longitudinalG);
   const roadGrade = useDesignApp((st) => st.roadGrade);
@@ -198,7 +207,7 @@ export function useVehicle(enabled: boolean): VehicleModel | null {
   // Playback: each frame's pose object is stable, so a frame shown once is shown again from here (until
   // anything else about the car changes).
   const frameCache = useMemo(() => new WeakMap<object, VehicleModel | null>(),
-    [enabled, setup, s.vehicle, s.links, s.settings, s.autoPreload, s.droop, s.bump, s.shared, s.cornerLinks, s.nodeModes, s.brakeLines, tires, aeroSettings, aeroParts, brakeSettings, towSettings, speed, rideSettings, ownRacks]);
+    [enabled, setup, s.vehicle, s.links, s.settings, s.autoPreload, s.droop, s.bump, s.shared, s.cornerLinks, s.nodeModes, s.brakeLines, tires, aeroSettings, aeroParts, brakeSettings, towSettings, speed, rideSettings, ownRacks, torqueReaction]);
   const result = useMemo<VehicleModel | null>(() => {
     if (rideView && frameCache.has(rideView)) return frameCache.get(rideView)!;
     // The motion plays step through the same positions every cycle (playLoop.ts): each step's car is kept
@@ -215,7 +224,7 @@ export function useVehicle(enabled: boolean): VehicleModel | null {
     }
     return out;
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [enabled, setup, s.vehicle, s.links, s.settings, s.autoPreload, s.droop, s.bump, s.shared, s.cornerLinks, s.nodeModes, s.brakeLines, rack, lateralG, brakingG, accelG, road.gravityScale, wheelBumps, tires, rideView, aeroSettings, aeroParts, brakeSettings, towSettings, speed, frameCache, steerPlay, vehiclePlay, rideSettings, ownRacks]);
+  }, [enabled, setup, s.vehicle, s.links, s.settings, s.autoPreload, s.droop, s.bump, s.shared, s.cornerLinks, s.nodeModes, s.brakeLines, rack, lateralG, brakingG, accelG, road.gravityScale, wheelBumps, tires, rideView, aeroSettings, aeroParts, brakeSettings, towSettings, speed, frameCache, steerPlay, vehiclePlay, rideSettings, ownRacks, torqueReaction]);
 
   function computeModel(): VehicleModel | null {
     if (!enabled || !setup) return null;
@@ -353,6 +362,15 @@ export function useVehicle(enabled: boolean): VehicleModel | null {
         ...(speed > 0 && v.rollingResistance.value > 0 ? { rollingResistance: v.rollingResistance.value } : {}),
         ...(brk ? { brakeLimit: { front: brk.capacity.axleForce.front, rear: brk.capacity.axleForce.rear, maxPedal: brk.system.maxPedalForce } } : {}),
         ...(trailerOf({ tow: towSettings }) ? { trailer: trailerOf({ tow: towSettings })! } : {}),
+        ...(torqueReaction ? { torqueReaction } : {}),
+        // Round 31, R2: the frame's twist, about its axis (set above the ground, else the frame mounts' average height).
+        ...((() => {
+          const ft = frameTwistOf(s);
+          if (!ft) return {};
+          const ys = CORNER_IDS.flatMap((id) => { const g = geoms[roots[id]]; return g ? frameMounts(g).map((m) => m.p.y) : []; });
+          const axisY = ft.axisHeight !== undefined ? groundY + ft.axisHeight : ys.length ? ys.reduce((a, b) => a + b, 0) / ys.length : groundY + v.cgY.value / 2;
+          return { frameTwist: { stiffness: ft.stiffness, ...(ft.damping !== undefined ? { damping: ft.damping } : {}), axisY } };
+        })()),
       };
       // Playback of the ride over time poses the car directly (body motion and travels from the simulation).
       const res = rideView ? vehicleAt(vin, rideView.pose, rideView.travel) : solveVehicle(vin, { guess: lastPose.current });
@@ -380,8 +398,10 @@ export function useVehicle(enabled: boolean): VehicleModel | null {
         const b = setup.built.get(d)!;
         const state = stateOf(c.id, b.corner);
         const pl = placement(c.id, wheelbase);
-        const wcWorld = P.point(pl.point(state.points.wheelCenter));
-        const axisWorld = P.rot(pl.dir(state.spinAxis));
+        // (Round 31, R2: a rear corner on the twisted rear half.)
+        const Pc = cornerPoseFns(res.pose, !!vin.frameTwist && !isFront(c.id), vin.frameTwist?.axisY);
+        const wcWorld = Pc.point(pl.point(state.points.wheelCenter));
+        const axisWorld = Pc.rot(pl.dir(state.spinAxis));
         const patch = contactPatch(wcWorld, axisWorld, { point: vec3(0, res.corners[c.id].groundY, 0), normal: Y_AXIS }, b.profile, 24);
         const axleShared = s.shared[isFront(c.id) ? 'front' : 'rear'];
         const dropLink = axleShared.antiRollBar === 'torsionBar'
@@ -407,7 +427,8 @@ export function useVehicle(enabled: boolean): VehicleModel | null {
         const side = (id: CornerId) => {
           const view = views[id]!;
           const pl = placement(id, wheelbase);
-          const toW = (p: Vec3) => P.point(pl.point(p));
+          const Pc = cornerPoseFns(res.pose, !!vin.frameTwist && !isFront(id), vin.frameTwist?.axisY);
+          const toW = (p: Vec3) => Pc.point(pl.point(p));
           return { contact: toW(view.chars.contactPoint), ic: view.chars.frontViewIC ? toW(view.chars.frontViewIC) : null };
         };
         const rc = axleRollCenter(side(l), side(r));
@@ -468,6 +489,12 @@ export function useVehicle(enabled: boolean): VehicleModel | null {
         error: res.converged ? (res.notes.length ? res.notes.join(' ') : null) : 'Vehicle solve did not fully converge — check corner travel ranges and loads.',
         result: res, corners: views, staticLoads, groundY, rollCenters,
         ...(vin.aero ? { aeroLoads: aeroLoadsAt(vin, res.pose, rideView?.air?.sideslip ?? 0) } : {}),
+        // (Round 31, R1: the load the torque reaction moves: the same car solved without it.)
+        ...((() => {
+          if (rideView || !res.converged || !res.torqueReaction) return {};
+          const base = solveVehicle({ ...vin, torqueReaction: undefined }, { guess: res.pose });
+          return base.converged ? { torqueShift: Object.fromEntries(CORNER_IDS.map((id) => [id, res.corners[id].tireLoad - base.corners[id].tireLoad])) as Record<CornerId, number> } : {};
+        })()),
         rideHeight: { front: ride('front'), rear: ride('rear') }, groundClearance,
         transfer: { front, rear, lltdFront: front.total + rear.total !== 0 ? front.total / (front.total + rear.total) : NaN },
         rollStiffness: Math.abs(lateralG) > 0.02
@@ -483,6 +510,7 @@ export function useVehicle(enabled: boolean): VehicleModel | null {
         antiSquat: driveAnti(rearPowered, 1 - split, -1),
         antiLiftAccel: driveAnti(frontPowered, split, 1),
         sprungCgWorld: P.point(res.sprungCg),
+        ...(vin.frameTwist ? { twistAxisY: vin.frameTwist.axisY } : {}),
         designKey: frameCache,
         ...(() => {
           // The unsprung masses at their wheel centers, and with the body the whole car's CG (round 5).

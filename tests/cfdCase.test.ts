@@ -108,7 +108,8 @@ describe('the CFD case (round 32, C1 / C2)', () => {
       expect(f['system/controlDict']).toContain(`    ${p.forces}\n`);
     }
     expect(f['system/controlDict']).toContain('forces_total');
-    expect(c.info.parts.filter((p) => p.wheel).map((p) => p.patch)).toEqual(['wheel_FL', 'wheel_FR', 'wheel_RL', 'wheel_RR']);
+    expect(c.info.parts.filter((p) => p.role === 'wheel').map((p) => p.patch)).toEqual(['wheel_FL', 'wheel_FR', 'wheel_RL', 'wheel_RR']);
+    expect(c.info.parts.find((p) => p.role === 'car')!.patch).toBe('body');
     // The wheels spin with the road: the tread at the bottom moves downstream at the speed.
     const m = f['0.orig/U']!.match(/wheel_FL\n    \{\n([\s\S]*?)\n    \}/)![1]!;
     const num = (s: string) => s.split(/\s+/).map(Number) as P3;

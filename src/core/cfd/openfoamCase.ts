@@ -67,12 +67,18 @@ export interface CaseInfo {
   iterations: number;
   average: number;
   cores: number;
-  /** Each part's patch, whether it is a wheel, and its function object's name (postProcessing/<forces>/). */
-  parts: { name: string; patch: string; wheel: boolean; forces: string }[];
+  /**
+   * Each part's patch, its role and its function object's name (postProcessing/<forces>/). Role: the car's body (the
+   * part named body, or the first that isn't a wheel), one of its own parts (a wing, the floor: an Aero node each), or
+   * a wheel.
+   */
+  parts: { name: string; patch: string; role: PartRole; forces: string }[];
   /** All the parts together. */
   total: string;
   cellsEstimate: number;
 }
+
+export type PartRole = 'car' | 'part' | 'wheel';
 
 export interface FoamCase { files: Record<string, string>; info: CaseInfo }
 
@@ -131,7 +137,11 @@ export function openfoamCase(i: CaseInput): FoamCase {
     return { patch: patches[k]!, origin: frame.wheel(w.center), axis: frame.dir(w.axis), omega: V / (w.radius / 1000) };
   });
   const wheelPatch = new Set(wheels.map((w) => w.patch));
-  const partInfo = patches.map((p) => ({ name: i.shape.parts[patches.indexOf(p)]!.name, patch: p, wheel: wheelPatch.has(p), forces: `forces_${p}` }));
+  const named = patches.findIndex((p) => !wheelPatch.has(p) && /^body$/i.test(i.shape.parts[patches.indexOf(p)]!.name));
+  const carAt = named >= 0 ? named : patches.findIndex((p) => !wheelPatch.has(p));
+  const partInfo = patches.map((p, k) => ({
+    name: i.shape.parts[k]!.name, patch: p, role: (wheelPatch.has(p) ? 'wheel' : k === carAt ? 'car' : 'part') as PartRole, forces: `forces_${p}`,
+  }));
 
   const files: Record<string, string> = {};
   for (const s of surfaces) files[`constant/triSurface/${s.name}.stl`] = stlAscii(s);

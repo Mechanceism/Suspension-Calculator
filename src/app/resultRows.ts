@@ -174,6 +174,8 @@ export function vehicleResultRows(model: VehicleModel | null, rollover?: Rollove
     r(B, 'Roll', deg(res.pose.roll), 3, '°', '+ = top leans toward −X (right)'),
     r(B, 'Pitch', deg(res.pose.pitch), 3, '°', '+ = nose down'),
     r(B, 'Heave', res.pose.heave, 2, 'mm', 'chassis rise from design'),
+    // Round 31, R2: a frame that twists.
+    ...(res.pose.twist !== undefined ? [r(B, 'Frame twist (rear half to front)', deg(res.pose.twist), 3, '°', '+ = the rear half’s left side up against the front half (Vehicle inputs → Frame twist stiffness)')] : []),
     r(B, 'Ride height, front axle', model.rideHeight.front, 1, 'mm', 'frame bottom to ground (the lowest frame mount, less the frame offset)'),
     r(B, 'Ride height, rear axle', model.rideHeight.rear, 1, 'mm'),
     // Round 16, R6b: the diagonal's share of the tire loads (50 % = balanced); a corner's own ride height moves it.

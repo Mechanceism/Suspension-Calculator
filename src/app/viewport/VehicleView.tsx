@@ -14,7 +14,23 @@ import { switchWorkspace } from './SafeHtml';
 import * as THREE from 'three';
 import { vec3, add, sub, scale, normalize, type Vec3 } from '../../core/math/vec3';
 import { closestPointOnLine, lineThrough } from '../../core/math/geom';
-import { CORNER_IDS, placement, poseFns, isLeft, lineOfAction, type CornerId } from '../../core/vehicle/vehicle';
+import { CORNER_IDS, placement, poseFns, cornerPoseFns, isLeft, isFront, lineOfAction, type CornerId } from '../../core/vehicle/vehicle';
+
+/** Round 31, R2: a corner's pose to the world, the rear ones turned with the frame's rear half when it twists. */
+const cornerP = (model: VehicleModel, id: CornerId) => cornerPoseFns(model.result!.pose, model.twistAxisY !== undefined && !isFront(id), model.twistAxisY);
+/** The same in the chassis frame (inside the chassis group): a rear corner's point turned by the twist. */
+const twistIn = (model: VehicleModel) => {
+  const t = model.result?.pose.twist;
+  if (!t || model.twistAxisY === undefined) return (_id: CornerId, p: Vec3) => p;
+  const T = cornerPoseFns({ heave: 0, roll: 0, pitch: 0, twist: t }, true, model.twistAxisY);
+  return (id: CornerId, p: Vec3) => (isFront(id) ? p : T.point(p));
+};
+/** Round 31, R2: the rear half's parts turned with the frame's twist, about its axis (chassis frame). */
+function TwistGroup({ model, id, children }: { model: VehicleModel; id: CornerId; children: ReactNode }) {
+  const t = model.result?.pose.twist;
+  if (!t || model.twistAxisY === undefined || isFront(id)) return <>{children}</>;
+  return <group position={[0, model.twistAxisY, 0]} rotation={[0, 0, t]}><group position={[0, -model.twistAxisY, 0]}>{children}</group></group>;
+}
 import { useApp, FORCE_KEYS, FORCE_META, mergedCorners, rootOf, layoutOf, activePointKeys, POINT_NAMES, type ForceKey, type VisKey, type PointKey } from '../store';
 import { useShallow } from 'zustand/react/shallow';
 import { STATE_KEY } from '../anchors';
@@ -134,9 +150,10 @@ function CornerDrawing({ view, onOpen, active, wheelbase, tint, spin, hubName, t
 /** Chassis rails joining the corners' inboard pivots (vehicle frame). */
 function Frame({ model }: { model: VehicleModel }) {
   const pts = useMemo(() => {
+    const tw = twistIn(model);
     const at = (id: CornerId, k: 'ucaFwd' | 'ucaAft' | 'lcaFwd' | 'lcaAft') => {
       const v = model.corners[id];
-      return v ? placement(id, model.wheelbase).point(v.state.points[k]) : null;
+      return v ? tw(id, placement(id, model.wheelbase).point(v.state.points[k])) : null;
     };
     const lines: [Vec3, Vec3][] = [];
     const push = (a: Vec3 | null, b: Vec3 | null) => { if (a && b) lines.push([a, b]); };
@@ -164,7 +181,7 @@ function AntiRollBars({ model }: { model: VehicleModel }) {
   for (const [l, rr] of [['FL', 'FR'], ['RL', 'RR']] as const) {
     const a = model.corners[l]?.dropLink;
     const b = model.corners[rr]?.dropLink;
-    const w = (id: CornerId, p: Vec3) => P.point(placement(id, model.wheelbase).point(p));
+    const w = (id: CornerId, p: Vec3) => cornerP(model, id).point(placement(id, model.wheelbase).point(p));
     const ba = model.corners[l]?.bar, bb = model.corners[rr]?.bar;
     if (a && b && ba && bb) {
       solid.push([w(l, ba.pivot), w(rr, bb.pivot), 4], [w(l, ba.pivot), w(l, ba.tip), 3], [w(rr, bb.pivot), w(rr, bb.tip), 3], [w(l, ba.tip), w(l, a), 2], [w(rr, bb.tip), w(rr, b), 2]);
@@ -227,7 +244,8 @@ function forceList(model: VehicleModel): ForceArrow[] {
     if (c.driveForce) out.push({ key: `${id}-fd`, kind: 'tireLongitudinal', from: at, vec: vec3(0, 0, c.driveForce), label: `${id} drive ${c.driveForce.toFixed(0)} N` });
     if (v) {
       const pl = placement(id, model.wheelbase);
-      const toW = (q: Vec3) => P.point(pl.point(q));
+      const Pc = cornerP(model, id);
+      const toW = (q: Vec3) => Pc.point(pl.point(q));
       const pts = v.state.points;
       if (pts.damperChassis && pts.damperArm && c.springForce > 0) {
         const ch = toW(pts.damperChassis);
@@ -444,7 +462,7 @@ export function VehicleScene({ model, arrows, ground = true, gripColors: gripAll
         {CORNER_IDS.map((id) => {
           const v = model.corners[id];
           if (!v) return null;
-          return <CornerDrawing key={id} view={v} active={id === activeCorner} onOpen={() => open(id)} wheelbase={model.wheelbase} tint={tints?.[id]} {...(model.spin ? { spin: model.spin[id] } : {})} {...(lockTags ? { hubName: `lock:hub:${id}` } : {})} tags={lockTags} pickPart={pickPart} paint={paint ? paint[id] ?? {} : null} />;
+          return <TwistGroup key={id} model={model} id={id}><CornerDrawing view={v} active={id === activeCorner} onOpen={() => open(id)} wheelbase={model.wheelbase} tint={tints?.[id]} {...(model.spin ? { spin: model.spin[id] } : {})} {...(lockTags ? { hubName: `lock:hub:${id}` } : {})} tags={lockTags} pickPart={pickPart} paint={paint ? paint[id] ?? {} : null} /></TwistGroup>;
         })}
       </group>
       {/* World-space results */}
@@ -677,7 +695,7 @@ function vehicleAnchor(model: VehicleModel, id: string): Vec3 | null {
   if (key === 'contact') return r.corners[c].contact;
   const v = model.corners[c];
   const q = v?.state.points[STATE_KEY[key as PointKey]] as Vec3 | undefined;
-  return q ? P.point(placement(c, model.wheelbase).point(q)) : null;
+  return q ? cornerP(model, c).point(placement(c, model.wheelbase).point(q)) : null;
 }
 
 const anchorName = (id: string) => {
@@ -817,10 +835,11 @@ function VehiclePoints({ model, frame, editable }: { model: VehicleModel; frame:
         const g = all[rootOf(id, designs.links)].geom;
         const keys = activePointKeys(g.kind ?? 'doubleWishbone', layoutOf(g), g.steerMechanism ?? 'rack', g.steeredAxle);
         const pl = placement(id, L);
+        const tw = twistIn(model);
         return keys.map((k) => {
           const q = cv.state.points[STATE_KEY[k]] as Vec3 | undefined;
           if (!q || (k === 'wheelCenter' && !vis.wheel)) return null;
-          return <VPick key={`${id}-${k}`} p={pl.point(q)} color={id === active ? '#ffd166' : '#8a93a3'} r={id === active ? 8 : 6} {...(editable || measureMode ? { onPick: () => pick(id, k) } : {})} />;
+          return <VPick key={`${id}-${k}`} p={tw(id, pl.point(q))} color={id === active ? '#ffd166' : '#8a93a3'} r={id === active ? 8 : 6} {...(editable || measureMode ? { onPick: () => pick(id, k) } : {})} />;
         });
       })}
       {sel && selAt && (
@@ -882,7 +901,7 @@ function overlayLabels(model: VehicleModel | null, arrows: ForceArrow[], showVal
     if (vis.arb) {
       for (const [l, r, name] of [['FL', 'FR', 'front'], ['RL', 'RR', 'rear']] as const) {
         const a = model.corners[l]?.dropLink, b = model.corners[r]?.dropLink;
-        if (a && b) mark(`arb-${name}`, `Anti-roll bar links, ${name}`, P.point(placement(l, L).point(a)));
+        if (a && b) mark(`arb-${name}`, `Anti-roll bar links, ${name}`, cornerP(model, l).point(placement(l, L).point(a)));
       }
     }
   }
@@ -890,8 +909,8 @@ function overlayLabels(model: VehicleModel | null, arrows: ForceArrow[], showVal
   const v = model.corners[active];
   if (vis.labels && v && v.state.kind !== 'custom') {
     const pl = placement(active, L), p = v.state.points;
-    if (v.state.kind !== 'macpherson' && (vis.uca || vis.upright)) mark('ubj', `${active} upper ball joint`, P.point(pl.point(p.ucaOut)));
-    if (vis.lca || vis.upright) mark('lbj', `${active} lower ball joint`, P.point(pl.point(p.lcaOut)));
+    if (v.state.kind !== 'macpherson' && (vis.uca || vis.upright)) mark('ubj', `${active} upper ball joint`, cornerP(model, active).point(pl.point(p.ucaOut)));
+    if (vis.lca || vis.upright) mark('lbj', `${active} lower ball joint`, cornerP(model, active).point(pl.point(p.lcaOut)));
   }
   return out;
 }

@@ -455,6 +455,9 @@ function carGraph(d: DesignState): NodeGraph {
       veh('cgY', 'CG height', 'cgY'),
       veh('cgZ', 'CG from front axle (+ ahead)', 'cgZ'),
       veh('wb', 'Wheelbase', 'wheelbase'),
+      // Round 31, R2: the frame twisting between its halves (0: rigid).
+      veh('frameK', 'Frame twist stiffness (0 = rigid)', 'frameStiffness'),
+      ...(v.frameStiffness.value > 0 ? [veh('frameAxis', 'Twist axis height (0 = automatic)', 'frameAxis'), veh('frameDamp', 'Twist damping', 'frameDamping')] : []),
       { id: 'factor', label: 'Parts’ safety factor', inputs: [{ field: { text: String(factor), value: factor }, unit: '×', to: { op: 'factor' }, title: 'The factor every part needs unless it has its own (Strength menu)' }] },
       { id: 'chassis', label: 'Chassis mounts', out: 'body' },
     ],

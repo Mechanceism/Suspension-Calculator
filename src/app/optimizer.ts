@@ -324,6 +324,16 @@ export function trailerOf(s: Pick<AppState, 'tow'>): TrailerSpec | undefined {
   };
 }
 
+/** Round 31, R2: the frame's twist for the core (N·m/° → N·m/rad; the axis height above the ground unless automatic), or none. */
+export function frameTwistOf(s: Pick<AppState, 'vehicle'>): VehicleProblem['frameTwist'] {
+  const v = s.vehicle;
+  if (!(v.frameStiffness.value > 0)) return undefined;
+  return {
+    stiffness: (v.frameStiffness.value * 180) / Math.PI, damping: Math.max(0, v.frameDamping.value / 100),
+    ...(v.frameAxis.value > 0 ? { axisHeight: v.frameAxis.value } : {}),
+  };
+}
+
 /** The powertrain for the core (none: only the tires limit the drive). */
 export function powertrainOf(s: Pick<AppState, 'powertrain'>): Powertrain | undefined {
   const a = s.powertrain;
@@ -790,6 +800,8 @@ export function buildVehicleProblem(s: AppState, over: { caseSource?: string; pl
     ...((() => { const c = centerDiffOf(s); return c && c !== 'open' ? { centerDiff: c } : {}; })()),
     // Round 31, R1: the driveshafts' torque reaction as wired (absent where it does nothing: the runs' keys unchanged).
     ...((() => { const t = torqueReactionOf(s); return t ? { torqueReaction: t } : {}; })()),
+    // Round 31, R2: the frame's twist (absent while it's rigid: 0).
+    ...(frameTwistOf(s) ? { frameTwist: frameTwistOf(s)! } : {}),
     steering: steeringOf(s),
     ...(goals.some((g) => VEHICLE_GOAL_META[g.kind].limit || g.kind === 'recentering') ? { effort: effortByDesign(s) } : {}),
     ride: { rollInertia: Math.max(0.1, v.rollInertia.value), pitchInertia: Math.max(0.1, v.pitchInertia.value), yawInertia: Math.max(0.1, v.yawInertia.value), tireDamping: Math.max(0, v.tireDamping.value), relaxation: Math.max(0, v.relaxation.value) },

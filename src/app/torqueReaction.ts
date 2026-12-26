@@ -73,6 +73,11 @@ export function axleShafts(s: DesignState): TorqueReaction {
 export function torqueReactionOf(s: DesignState): TorqueReaction | undefined {
   const all = axleShafts(s);
   const out: TorqueReaction = {};
-  for (const axle of ['front', 'rear'] as const) if (all[axle]?.on === 'axle') out[axle] = all[axle];
+  // (Round 31, R2: with a frame that twists, a shaft from one half to the other twists it.)
+  const twists = s.vehicle.frameStiffness.value > 0;
+  for (const axle of ['front', 'rear'] as const) {
+    const sh = all[axle];
+    if (sh && (sh.on === 'axle' || (twists && sh.from !== axle))) out[axle] = sh;
+  }
   return out.front || out.rear ? out : undefined;
 }

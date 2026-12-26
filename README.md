@@ -10,7 +10,7 @@ It works for anything with four wheels: a road car, an FSAE or formula car, a ka
 
 - **Geometry**: camber, caster, KPI, scrub radius, trail, bump steer, roll centers, anti-dive and anti-squat, Ackermann and motion ratios, as numbers and as curves through travel and steering.
 - **Many suspension types**: double wishbone, MacPherson strut, multilink, solid axle (4-link, 3-link with a Panhard rod or Watt's linkage, leaf springs), twist beam, single arm, no suspension (karts), or your own custom linkage. Pushrod and pullrod rockers too.
-- **The whole car**: weight transfer, roll and pitch, anti-roll bars, aero, brakes, powertrain, tires (including `.tir` files) and towing.
+- **The whole car**: weight transfer, roll and pitch, anti-roll bars, aero, brakes, powertrain (with the driveshaft's torque reaction), an optional frame that twists, tires (including `.tir` files) and towing.
 - **Driving tests**: build a course from straights, turns, hills, bumps and rough road. A simulated driver steers and works the pedals, and you get a time and a pass, warning or fail for each part.
 - **Optimizers**: let the computer move the points you leave free, plus the springs, dampers, brakes and tire sizes, to meet your goals or set a quicker time. You decide what it may change.
 - **Compare**: save snapshots and compare cars side by side, including how well each suits road, track, rally, drift, drag or towing.

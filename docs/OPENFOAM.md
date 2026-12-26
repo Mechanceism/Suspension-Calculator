@@ -1,0 +1,97 @@
+# Running your car in OpenFOAM
+
+The app can put your car through a virtual wind tunnel with [OpenFOAM](https://www.openfoam.com), a free CFD program, and bring the forces back as an aero file (Vehicle → Inputs → *Aerodynamics*). This page says how to set it up and what the results mean.
+
+None of it is needed to use the app. It is all in **Aerodynamics → CFD: run this car in OpenFOAM…**.
+
+## What it runs
+
+The app runs your car through its **sweep plan**. That plan is the same list of conditions as **Export sweep plan**: the design, the ride heights through half the travel, yaw (the air from the side) up to 10°, roll up to 2°, and the tests' fastest speed. Each condition is one OpenFOAM case (17 for a typical car).
+
+- **The tunnel.** A box from 3 car lengths ahead to 7 behind, 2 to each side and 2.5 above. The road moves at the car's speed, and the wheels turn with it.
+- **The car's shape.** It is one of these:
+  - **A body from the car's sizes**: a rounded, closed body over its wheelbase, tracks and ride heights, with its own wheels and tires. It is there with no CAD at all, and is good for trends and for trying the process.
+  - **Your model**: an STL or OBJ file, or the bodies you pick in Fusion 360 or Blender (with the live link on, press **From Fusion** / **From Blender**). It is placed in the car the way the live link places the car there, or in the app's own axes. Parts named *wheel*, *tire* or *rim* (or of a wheel's size, at a wheel) spin with the road. Otherwise the app's wheels are used. The section shows its size and how far its floor sits off the road, so you can see it's placed right.
+- **The mesh.** Three levels:
+
+  | Mesh | Cells (a small road car) | Iterations | Use it for |
+  |---|---|---|---|
+  | Coarse | about 0.1–0.2 M | 800 | Trying it out; trends. Quick, but the numbers are rough. |
+  | Medium | about 1–1.5 M | 1500 | Numbers to use. |
+  | Fine | about 3.5–5 M | 2500 | Checking Medium. Slow on a laptop. |
+
+  Plan on about 1 GB of memory per million cells.
+- **The result.** Each part's forces and moments are averaged over the last iterations. They come back as the six aero components (drag, side force, lift, and the roll, pitch and yaw moments) for each condition. Each part of your model (a wing, the floor) becomes an Aero node of its own. A case is **settled** when its drag and lift varied less than 2 % over the averaged iterations and drifted less than 1 %. The import names any case that didn't settle: give it more iterations or a finer mesh.
+
+## Two ways to run it
+
+### 1. Run the cases yourself
+
+**Export the cases (.zip)** gives a folder for each case, a script that runs them all (`Allrun-all`) and a README. Copy it to a computer with OpenFOAM, then in an OpenFOAM shell:
+
+```sh
+cd this_car-cfd
+sh ./Allrun-all
+```
+
+When they are done, press **Import results…** and pick that folder. Only each case's `caseInfo.json` and force files are read. A run can be imported part way through: the cases not run yet are listed and left out.
+
+### 2. The linked runner
+
+The runner is one Python 3 script (`sc_cfd_runner.py`, nothing else to install) that runs where OpenFOAM is. You link it to the app with a code, as with Fusion and Blender. The app sends it the cases, shows each one's progress (meshing, then the solver's iteration), and imports the results when you press **Import**. The runner keeps its queue in `~/sc-cfd`, so a long sweep carries on if the app is closed. Open the app again and link it to see where it got to.
+
+## Setting up OpenFOAM
+
+The app uses **ESI OpenFOAM** (openfoam.com). Most people run it on Linux, or in WSL2 on Windows.
+
+### Windows: WSL2 (about 2–3 GB, one restart)
+
+1. Open **PowerShell as administrator** and run `wsl --install`. Restart when it asks, then make a user name and password for Ubuntu when it opens.
+2. In the Ubuntu window:
+
+   ```sh
+   curl https://dl.openfoam.com/add-debian-repo.sh | sudo bash
+   sudo apt-get install openfoam2512-default
+   ```
+
+   (`apt-cache search openfoam` lists the versions; take the newest.)
+3. In the app, press **Download the runner**, then copy it into Ubuntu and start it:
+
+   ```sh
+   cp /mnt/c/Users/<you>/Downloads/sc_cfd_runner.py ~/
+   python3 ~/sc_cfd_runner.py
+   ```
+
+4. It prints a code. Type it in the app (or copy it and press **Paste & connect**).
+
+Keep the cases on the Linux side (the runner's `~/sc-cfd`, or `~/` for the zip), not under `/mnt/c`: they run much faster there.
+
+### Linux
+
+Install ESI OpenFOAM from your distribution's packages (step 2 above, on Ubuntu or Debian), then run the runner as in steps 3 and 4.
+
+### Already have OpenFOAM?
+
+The runner looks in `/usr/lib/openfoam`, `/opt` and `~/OpenFOAM`. If yours is elsewhere, start it with `--openfoam /path/to/openfoam2512`. The other options:
+
+| Option | What it does |
+|---|---|
+| `--cores N` | Cores each case runs on (default: all but one). The app can change it while linked. |
+| `--folder DIR` | Where the queue and cases go (default `~/sc-cfd`). |
+| `--port N` | The port (default 47914). |
+| `--host 0.0.0.0` | Listen beyond this computer's own address. Use it if the app can't reach a runner in WSL. |
+| `--new-code` | A new pairing code (the code is kept between starts otherwise). |
+
+Docker and the native Windows build of OpenFOAM aren't supported yet.
+
+## When something goes wrong
+
+- **The app can't reach the runner.** Check that the runner is still running and printed a code. In WSL, start it with `--host 0.0.0.0`.
+- **OpenFOAM not found.** Install it (step 2) or point the runner at it with `--openfoam`.
+- **A case failed.** Hover over its count in the list to see the error. The case's folder has each step's log (`log.snappyHexMesh`, `log.simpleFoam`…).
+- **A model leaks or fails to mesh.** Its parts need to be closed: no holes bigger than the cells near the car. The section names the parts that aren't closed. Close them in the CAD, or use the body from the sizes.
+- **The numbers look off.** Check the model's size and floor line in the section. A model in the wrong units or axes sits in the wrong place: it may be below the road, or not the car's length. Coarse is only for trends: use Medium for numbers.
+
+## What's safe
+
+The runner only accepts the app's own case files (`system/`, `constant/`, `0.orig/`, `caseInfo.json`). It refuses anything that would run code: the `#include` family, coded function objects, `codeStream`, `systemCall`. It only listens on this computer (unless you start it with `--host`), and pairs with one app at a time by its code. The app's page has to come from this computer too.

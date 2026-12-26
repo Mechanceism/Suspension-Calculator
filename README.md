@@ -15,6 +15,7 @@ It works for anything with four wheels: a road car, an FSAE or formula car, a ka
 - **Optimizers**: let the computer move the points you leave free, plus the springs, dampers, brakes and tire sizes, to meet your goals or set a quicker time. You decide what it may change.
 - **Compare**: save snapshots and compare cars side by side, including how well each suits road, track, rally, drift, drag or towing.
 - **A console, and your AI**: type commands to change anything in the design and run tests (or write JavaScript scripts with loops). Link an AI such as Claude Code or Claude Desktop to the console and ask it, in plain words, to build a car, set up tests and run them: you see everything it does, Undo takes it back, and you choose what it must ask first. It never sees your files.
+- **A virtual wind tunnel**: run your car (a body from its sizes, or your own model from a file, Fusion or Blender) through its ride heights, yaw and roll in OpenFOAM, a free CFD program. The forces come back as the car's aero, each wing or part its own. It's optional: [docs/OPENFOAM.md](docs/OPENFOAM.md) says how to set it up.
 - **Your CAD, live**: link Fusion 360 or Blender to the app. The hardpoints and dimensions follow the app as you work, and a point or parameter changed there changes the design here. The Corner sliders and test playback pose the suspension in your model, so parts you attach move with it.
 
 ## Getting started
@@ -115,7 +116,7 @@ The **Character** view shows how each car's setup matches each kind of driving, 
 - **File → Save** (<kbd>Ctrl+S</kbd>) and **Save as** keep your project as a `.susp.json` file, with its model and tests. **Recents** lists projects saved in this browser.
 - **Export / Import** can take the model and tests together, or either one alone.
 - **Take snapshot** saves another version of the design to compare against later.
-- **Import → Tire (.tir)** and **Import → Aero data** bring in tire models and aero data from other tools. Aero data can be a CFD sweep: forces and moments over ride height, yaw, roll and speed, with each part (a wing, the floor) as its own node. The Aero panel's **Export sweep plan** lists the runs to make for your car.
+- **Import → Tire (.tir)** and **Import → Aero data** bring in tire models and aero data from other tools. Aero data can be a CFD sweep: forces and moments over ride height, yaw, roll and speed, with each part (a wing, the floor) as its own node. The Aero panel's **Export sweep plan** lists the runs to make for your car, and its **CFD** section runs them in OpenFOAM for you.
 - **Export → Hardpoints CSV**, **Fusion 360 script** and **Blender script** take the points to other tools (the CSV imports too). **File → Live link to Blender / Fusion…** keeps Fusion 360 or Blender in step both ways: download the add-in from that dialog, start it there, then **Copy code** and **Paste and connect**. The badge at the top right shows the link; its ⏸ pauses the poses going out.
 - **Units** (top bar): metric, imperial, or your own mix. Every value on screen follows this setting.
 
@@ -134,6 +135,7 @@ Then ask in plain words: "make the rear a multilink and see what it does to the 
 
 - [docs/FEATURES.md](docs/FEATURES.md): every feature, in detail.
 - [docs/MATH.md](docs/MATH.md): the math behind each result.
+- [docs/OPENFOAM.md](docs/OPENFOAM.md): running your car in the OpenFOAM wind tunnel.
 - [docs/CHARACTER_SOURCES.md](docs/CHARACTER_SOURCES.md): where the typical ranges in Results → Character come from.
 - [GOALS.md](GOALS.md): the project plan, what's done and what's next.
 
@@ -159,6 +161,7 @@ npm run compare:layouts   # print camber / roll center for the sample layouts
 | `src/core/optimize` | Corner and whole-car optimizers, spring and damper rates, search |
 | `src/core/setup` | Measuring a real car (setup wizard helpers) |
 | `src/core/units` | Unit-aware value entry |
+| `src/core/cfd` | The OpenFOAM wind tunnel: the car's shape, the cases, reading the forces back, STL / OBJ |
 | `src/app` | The app (React + Three.js); it uses `src/core` only through its public functions |
 | `src/examples` | Sample geometries |
 | `scripts` | Command-line analysis scripts |

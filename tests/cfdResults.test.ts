@@ -93,6 +93,36 @@ describe('the CFD results (round 32, C4)', () => {
     expect(d.notes.some((n) => /Stopped at iteration 600 of 800/.test(n))).toBe(true);
   });
 
+  it('settled means the averages stay put: a swing that averages out passes, a step in the averaged iterations doesn’t', () => {
+    // (Round 32 in real OpenFOAM: an unsteady wake swung the lift by 4–13 % an iteration on every Coarse case while
+    // its average moved ≤ 1.8 %; the old rule (spread < 2 %) called all 17 cases unsettled.)
+    const info = caseAt(0);
+    const fr = tunnelFrame(info.design, info.condition);
+    const inTunnel = (car: P3) => fr.dir(car).map((x) => x * q) as P3;
+    const F = inTunnel([0, 0.7, -0.6]); // drag and lift
+    const lines = (lift: (k: number) => number, n = 800) => dat('Force', F, n, 0).split('\n').map((l, k) => {
+      if (k < 4) return l;
+      const c = l.split('\t');
+      c[3] = (Number(c[3]) * lift(k - 3)).toExponential(6);
+      return c.join('\t');
+    }).join('\n');
+    const files = (lift: (k: number) => number, n?: number) => { const f = filesFor(info, { body: { F, M: [0, 0, 0] }, wing: { F: [0, 0, 0], M: [0, 0, 0] }, wheel: { F: [0, 0, 0], M: [0, 0, 0] } }, n); f[info.total] = { force: [lines(lift, n)] }; return f; };
+    const swing = caseResult(info, files((k) => 1 + 0.15 * Math.sin((2 * Math.PI * k) / 37)));
+    expect(swing.settling.liftSpread).toBeGreaterThan(0.05);
+    expect(swing.settling.drift).toBeLessThan(0.02);
+    expect(swing.settling.settled).toBe(true);
+    // The lift's average still moving: 8 % more in the averaged iterations than before them.
+    const step = caseResult(info, files((k) => (k > 600 ? 1.08 : 1)));
+    expect(step.settling.drift).toBeGreaterThan(0.02);
+    expect(step.settling.settled).toBe(false);
+    // Fewer iterations than twice the averaged: the halves instead (here a step halfway through them).
+    const short = caseResult(info, files((k) => (k > 250 ? 1.08 : 1), 300));
+    expect(short.settling.averaged).toBe(200);
+    expect(short.settling.drift).toBeGreaterThan(0.02);
+    expect(short.settling.settled).toBe(false);
+    expect(caseResult(info, files(() => 1, 300)).settling.settled).toBe(true);
+  });
+
   it('a sweep becomes an aero v2 file the Aero panel reads: the car (body and wheels) and its own parts', () => {
     const results = [0, 5, 10].map((yaw) => {
       const info = caseAt(yaw);

@@ -87,11 +87,19 @@ export interface Settling {
   /** Iterations run, and how many were averaged. */
   iterations: number;
   averaged: number;
-  /** Over the averaged iterations: the drag's and the lift's spread (standard deviation) and drift (second half − first) as a share of the force's size. */
+  /**
+   * Over the averaged iterations, as a share of the force's size: the drag's and the lift's spread (standard
+   * deviation: how much they swing from one iteration to the next; an unsteady wake makes the lift swing 4–13 % on a
+   * Coarse mesh) and drift: how far their averages still move (the larger of the two), the averaged iterations
+   * against as many before them (or, with fewer run, the second half against the first).
+   */
   dragSpread: number;
   liftSpread: number;
   drift: number;
-  /** All within 2 % (spread) and 1 % (drift), and enough iterations. */
+  /**
+   * The averages still within 2 % (drift), and enough iterations. The swing itself doesn't count: averaged out, it
+   * leaves the answer steady (round 32 in real OpenFOAM: 17 Coarse cases swung up to 13 %, their averages moved ≤ 1.8 %).
+   */
   settled: boolean;
 }
 
@@ -133,12 +141,19 @@ export function caseResult(info: CaseInfo, files: Record<string, ForcesFiles>): 
   const drag = last.map((v) => v[0]), lift = last.map((v) => v[2]);
   const size = Math.max(1e-9, Math.hypot(mean(drag), mean(lift)));
   const sd = (xs: number[]) => { const m = mean(xs); return Math.sqrt(mean(xs.map((x) => (x - m) ** 2))); };
-  const half = Math.floor(drag.length / 2);
-  const drift = half ? Math.abs(mean(drag.slice(half)) - mean(drag.slice(0, half))) / size : 1;
+  // How far the averages still move: against the iterations before (as many), or else the halves.
+  const n = last.length, before = n && series.v.length >= 2 * n ? series.v.slice(series.v.length - 2 * n, series.v.length - n) : null;
+  const half = Math.floor(n / 2);
+  const moved = (k: 0 | 2) => {
+    const xs = last.map((v) => v[k]);
+    if (before) return Math.abs(mean(xs) - mean(before.map((v) => v[k]))) / size;
+    return half ? Math.abs(mean(xs.slice(half)) - mean(xs.slice(0, half))) / size : 1;
+  };
+  const drift = Math.max(moved(0), moved(2));
   const iterations = series.time.length ? series.time.at(-1)! : 0;
   const settling: Settling = {
-    iterations, averaged: last.length, dragSpread: sd(drag) / size, liftSpread: sd(lift) / size, drift,
-    settled: last.length >= Math.min(info.average, 50) && sd(drag) / size < 0.02 && sd(lift) / size < 0.02 && drift < 0.01,
+    iterations, averaged: n, dragSpread: sd(drag) / size, liftSpread: sd(lift) / size, drift,
+    settled: n >= Math.min(info.average, 50) && drift < 0.02,
   };
   if (iterations && iterations < info.iterations) notes.push(`Stopped at iteration ${iterations} of ${info.iterations} (settled early, or cut short).`);
   return { name: info.name, condition: info.condition, total, parts, settling, notes };

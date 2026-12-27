@@ -568,6 +568,23 @@ export function speedNote(sg: TestSegmentSpec, checks: CheckProfile, d: { lifted
   return { check: 'speedNotReached', severity: sevNow, text: `The driver ${why}: ${low}${(d.uEnd * 3.6).toFixed(0)} km/h at the end instead of ${(vEnd * 3.6).toFixed(0)} km/h${sg.plan ? ' (planned)' : ''}`, t: d.t };
 }
 
+/**
+ * Round 33, D2: the pedal driver left the segment faster than its end speed (the plan's, else the set one) by more than
+ * the rule's margin (km/h): it didn't slow down in time (null: within it, a coasted segment, one driven in the *Drift*
+ * style — its throttle sets the drift's angle, not the speed (R12c): the supercar's powered-over drift turn left at 42
+ * km/h against 32 planned, and failing it the ladder slowed the turn until it didn't drift — or the rule off).
+ */
+export function endSpeedNote(sg: TestSegmentSpec, checks: CheckProfile, d: { uEnd: number; t: number }): Finding | null {
+  if (sg.coast || sg.style === 'drift') return null;
+  const c = checks.endSpeed ?? PROFILES.default.checks.endSpeed;
+  if (c.severity === 'pass') return null;
+  const vEnd = sg.plan && sg.plan.v.length ? sg.plan.v[sg.plan.v.length - 1]! : sg.v1;
+  const margin = (c.threshold ?? 0) / 3.6;
+  if (!(d.uEnd > vEnd + margin)) return null;
+  const kmh = (v: number) => (v * 3.6).toFixed(0);
+  return { check: 'endSpeed', severity: c.severity, t: d.t, text: `Over the end speed: ${kmh(d.uEnd)} km/h at the end instead of ${kmh(vEnd)} km/h${sg.plan ? ' (planned)' : ''} — the driver didn't slow down in time (more than ${(c.threshold ?? 0).toFixed(0)} km/h over)` };
+}
+
 /** What the driver did with both pedals (or the handbrake) in a segment, by the driving style (undefined: nothing). */
 export function techniqueText(tech: { hbPulls: number; hbTime: number; lfb: number; ll: number; sbTime?: number; sbMost?: number; slides?: number; slideTime?: number; driftTime?: number; driftSum?: number; llTread?: [number, number]; entries?: { clutch: number; power: number; swapped?: number; sized?: number } }, p: VehicleProblem): string | undefined {
   const did: string[] = [];

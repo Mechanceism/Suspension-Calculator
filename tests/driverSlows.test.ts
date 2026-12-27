@@ -13,7 +13,7 @@ import { slow } from './slow';
 // the driving Fails, and on the Rally stage that hid every break: the parts broke only at the full push. Now each rule
 // says whether the driver slows down for it (its Slows tick), and a break or the driver hurt keeps the speed — found, not
 // avoided — unless the user ticks it, or the run ends in that segment.
-const DEFAULT_SLOWS = ['understeer', 'oversteer', 'pathError', 'spin', 'offCourse', 'airborne', 'wheelLift', 'rollover', 'trailerSway', 'nearLimit', 'lockup', 'wheelspin', 'steerLimit', 'speedNotReached', 'bottoming']; // (bottoming: since round 13, the user 2026-12-16)
+const DEFAULT_SLOWS = ['understeer', 'oversteer', 'pathError', 'spin', 'offCourse', 'airborne', 'wheelLift', 'rollover', 'trailerSway', 'nearLimit', 'lockup', 'wheelspin', 'steerLimit', 'speedNotReached', 'endSpeed', 'bottoming']; // (endSpeed: round 33, D2) // (bottoming: since round 13, the user 2026-12-16)
 
 const rally = (edit: (c: CheckProfile) => CheckProfile = (c) => c) => {
   const p = buildVehicleProblem(defaultDesign() as unknown as AppState).problem;

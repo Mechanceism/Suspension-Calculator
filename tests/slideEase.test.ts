@@ -14,11 +14,15 @@ import { importProject } from '../src/app/project';
 import { slow } from './slow';
 
 const car = () => importProject(JSON.parse(readFileSync(new URL('./fixtures/slideCliff.susp.json', import.meta.url), 'utf8'))).design as unknown as AppState;
-/** The test `k` of the car, its lower ball joints `dy` mm up, with the eased throttle or (false) without. */
+/**
+ * The test `k` of the car, its lower ball joints `dy` mm up, with the eased throttle or (false) without — and then as
+ * before D2 too (no *Over the end speed*: with it the ladder slows the old driver into the stop).
+ */
 function drive(k: number, dy: number, slideEase: boolean): TestRun {
   const d = car();
   for (const c of ['FL', 'FR'] as const) { const f = d.corners[c].geom.points.lcaOut[1]; f.value += dy; f.text = String(f.value); }
-  const t = d.tests[k]! as TestDesign;
+  const t0 = d.tests[k]! as TestDesign;
+  const t = slideEase ? t0 : { ...t0, checks: { ...t0.checks, endSpeed: { severity: 'pass' as const, threshold: 5 } } };
   const { problem: p } = buildVehicleProblem(d);
   const geoms = Object.fromEntries(Object.entries(p.designs).map(([id, x]) => [id, x!.geometry]));
   return runTest(p, geoms as never, t.segments.map((s) => segmentSpec(s, t)), {

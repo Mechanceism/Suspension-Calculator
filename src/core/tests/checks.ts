@@ -9,7 +9,7 @@ import type { SteerNeed } from './steer';
 export type Severity = 'pass' | 'warn' | 'fail';
 
 export type CheckId =
-  | 'nearLimit' | 'understeer' | 'oversteer' | 'wheelspin' | 'absActive' | 'lockup' | 'speedNotReached'
+  | 'nearLimit' | 'understeer' | 'oversteer' | 'wheelspin' | 'absActive' | 'lockup' | 'speedNotReached' | 'endSpeed'
   | 'bumpStop' | 'bottoming' | 'frameGround' | 'wheelLift' | 'rollover' | 'noSolution' | 'beyondGrip' | 'steerLimit' | 'pathError' | 'spin' | 'offCourse' | 'airborne' | 'blowout' | 'impact' | 'tireOverload' | 'brakeLimit' | 'brakeFade' | 'longPedal' | 'mcStroke' | 'kickback' | 'shimmy' | 'trailerSway' | 'hitchLoad' | 'lightTongue' | 'gripTarget' | 'partOverload' | 'partMargin' | 'driverInjury' | 'frameGive' | 'steerHeavy';
 
 export interface CheckSetting {
@@ -58,6 +58,8 @@ export const CHECK_META: Record<CheckId, CheckMeta> = {
   absActive: { label: 'ABS active', hint: 'Braking at the ABS limit: the car stops a little longer than asked. Above the allowed shortfall it also counts as speed not reached.', threshold: { label: 'allowed shortfall', unit: '%' } },
   lockup: { slows: true, label: 'Lock-up', hint: 'A tire without ABS locks and slides (no steering grip).' },
   speedNotReached: { slows: true, label: 'Speed not reached', hint: "The car can't accelerate or brake as asked: no powered / braked wheels, or not enough grip." },
+  // Round 33, D2: the old driver, caught sliding into a test's last stop, wasn't braked and crossed the end at 4–6 m/s, its time the quicker for it.
+  endSpeed: { slows: true, label: 'Over the end speed', hint: "Driving over time with the driver working the pedals: the car leaves the segment faster than its end speed (as planned) by more than this — it didn't slow down in time. Without it a stop crossed at speed would count the time without the braking.", threshold: { label: 'allowed over', unit: 'km/h' } },
   bumpStop: { label: 'Bump-stop contact', hint: 'A suspension is on its bump stop.' },
   // (Round 13, the user 2026-12-16: the driver slows down for it by default — the user's car bottomed over *Balanced*'s crest, the ladder not slowing for it.)
   bottoming: { slows: true, label: 'Bottoming / topping out', hint: 'A suspension reaches its travel limit.' },
@@ -109,6 +111,14 @@ export const laneShare = (threshold: number | undefined) => {
 export const trackOf = (trackWidth: number | undefined, lane: number, carWidth: number, laneCar?: number) =>
   trackWidth !== undefined && trackWidth > 0 ? trackWidth : lane * (laneCar !== undefined && laneCar > 0 ? laneCar : carWidth);
 
+/**
+ * Round 33, D2: *Over the end speed*'s margin by default, km/h. Measured over the benchmark's 365 segment ends (5 cars × the
+ * 8 test presets and the Visceral 2's own three, with D1): 359 at most 2.1 km/h over their planned end speed (the driver's
+ * tracking), 6 over by 5.7–12.9 km/h (the default and FSAE cars' *Rally stage*, into the next segment too fast); the old
+ * driver's stops crossed at 15.7 and 20 km/h.
+ */
+export const ENDSPEED_DEFAULT = 5;
+
 const base: CheckProfile = {
   nearLimit: { severity: 'warn', threshold: 10 },
   understeer: { severity: 'fail', threshold: 0 },
@@ -117,6 +127,7 @@ const base: CheckProfile = {
   absActive: { severity: 'warn', threshold: 5 },
   lockup: { severity: 'fail' },
   speedNotReached: { severity: 'fail' },
+  endSpeed: { severity: 'fail', threshold: ENDSPEED_DEFAULT },
   bumpStop: { severity: 'warn' },
   bottoming: { severity: 'fail' },
   // Round 9, K1: the frame on the ground fails (every profile).

@@ -47,7 +47,7 @@ import { addDrive, driveNow, driveCurve, type DriveBins } from './driveUse';
 import { partUseTracker, partMarginFindings, ownStrength, steerRatingOf, type PartUseState } from './partUse';
 import { strengthRoot, partWarnAt } from '../suspension/strength';
 import {
-  instantChecks, spellBook, landingPeaks, kickbackOf, kickbackFinding, steerHeavyFinding, endFinding, partFinding, brokeFindings, type Broken, type WorstPart, injuryFinding, type InjuryPeak, stuckText, type PartOver, speedNote, techniqueText, driverSteerNeed,
+  instantChecks, spellBook, landingPeaks, kickbackOf, kickbackFinding, steerHeavyFinding, endFinding, endSpeedNote, partFinding, brokeFindings, type Broken, type WorstPart, injuryFinding, type InjuryPeak, stuckText, type PartOver, speedNote, techniqueText, driverSteerNeed,
   offCourseLimit, offCourseOf, lostAcceleration,
   type RideOptions, type RideRun, type RideCheckpoint, type RideEnd, type RideMeasures,
 } from './ride';
@@ -650,6 +650,8 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
       return;
     }
     if (drv) { const nt = speedNote(sg, checks, { lifted, slowed, held, uEnd: uNow, vMin, canDrive, t: t0 + tEnd }); if (nt) findings[i]!.push(nt); }
+    // D2: left faster than its end speed (it didn't slow down in time).
+    if (drv) { const ov = endSpeedNote(sg, checks, { uEnd: uNow, t: t0 + tEnd }); if (ov) findings[i]!.push(ov); }
     // (The line-lock before the launch isn't part of the run's time: the clock starts when the car leaves the line.)
     times[i] = tEnd - tech.ll;
     t0 += tEnd;

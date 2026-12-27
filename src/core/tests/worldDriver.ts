@@ -65,6 +65,8 @@ export interface WorldDriverOptions extends DriverSpec {
   room?: number[];
   /** Round 13, O10: false — the pedals take the force at once and the lift rules don't hold (before O10). */
   feet?: boolean;
+  /** Round 33, D1: false — the throttle held until a slide is caught (SLIDE_PEDALS), then back over SLIDE_BACK (before D1). */
+  slideEase?: boolean;
 }
 
 /** Where the car is on the course. */
@@ -138,9 +140,11 @@ export interface WorldDriverState {
   steerFx?: { tires: number; driver: number; share: number; limited: boolean; pushed: boolean };
   /**
    * Round 13, O6: the slide as the driver feels it — the sideslip past a normal turn's (rad, + the car moving to the left
-   * of where it points), followed with a person's delay — and the time since the last one ended (s).
+   * of where it points), followed with a person's delay — and the time since the last one ended (s). Round 33, D1: `m`, the
+   * slide the throttle is eased for (rad, at most SLIDE_PEDALS): the felt one, where the sideslip is heading, or what is left
+   * of a bigger one fading out; `pb` the sideslip a step before and `r` its rate (rad/s, over SLIDE_RATE_FEEL).
    */
-  slide: { b: number; since: number };
+  slide: { b: number; since: number; m?: number; pb?: number; r?: number };
   /** Round 17, R12c: holding a drift, the whole sideslip as felt (rad), followed with the same delay. */
   drift?: { b: number; on: boolean };
   /**
@@ -177,6 +181,21 @@ export const SLIDE_BETA = 0.06;
 export const SLIDE_FEEL = 0.15;
 export const SLIDE_PEDALS = 0.02;
 export const SLIDE_BACK = 1.0;
+/**
+ * Round 33, D1 (the user: the driver "easing the throttle as the rear nears its grip ... instead of only after it"): the
+ * push above the steady throttle is eased by the slide as it starts — none at a normal turn's sideslip, all of it at
+ * SLIDE_PEDALS (where O6 catches it, as before) — and comes back as the slide fades (a full one over SLIDE_BACK, as
+ * before; a smaller one sooner, by its size). The slide eased for: the felt one, or where the sideslip is heading — its
+ * rate (followed over SLIDE_RATE_FEEL, s) SLIDE_LEAD s on — the rear stepping out felt as it starts, as R12b's yaw is.
+ * Before D1 the throttle was held to the catch: the user's Visceral 2 on *Autocross (simple)* lost 0.39 s out of the
+ * hairpin for a slide felt 0.001 rad past it, nothing for one just short (the lower ball joint 4 mm up against 3.5 mm).
+ * Measured (the lower ball joint ±10 mm, 0.5 mm steps): the felt slide alone made the cliff a 1 mm ramp (it is felt
+ * 0.15 s late); with SLIDE_LEAD 0.15 the steps were at most 0.14 s, but the design itself 0.17 s slower (easing for
+ * sideslips that never slid); 0.075: steps at most 0.06 s on that side, the design's own time kept (13.075 s). The
+ * benchmark (5 cars × the 8 test presets and the Visceral 2's own three): 1039.7 → 1041.5 s, the same 3 not finishing.
+ */
+export const SLIDE_LEAD = 0.075;
+export const SLIDE_RATE_FEEL = 0.05;
 /**
  * Round 17, R12b: while catching a slide (and SLIDE_BACK after it), the driver also steers against the car's yaw rate
  * past the line's (r − u·κ), times this (s): turning faster than the bend asks is countered sooner than the sideslip
@@ -660,6 +679,14 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
     st.slide.b += (bx - st.slide.b) * Math.min(1, h / SLIDE_FEEL);
     const sliding = Math.abs(st.slide.b) > SLIDE_PEDALS;
     st.slide.since = sliding ? 0 : st.slide.since + h;
+    // D1: the slide the throttle is eased for — the felt one, or where the sideslip is heading (past a normal turn's, its
+    // growth SLIDE_LEAD on: the rear stepping out is felt as it starts), else the last one fading out at SLIDE_PEDALS per
+    // SLIDE_BACK.
+    const dB = h > 0 && st.slide.pb !== undefined ? (beta - st.slide.pb) / h : 0;
+    st.slide.pb = beta;
+    st.slide.r = (st.slide.r ?? 0) + (dB - (st.slide.r ?? 0)) * Math.min(1, h / SLIDE_RATE_FEEL);
+    const slideAhead = catches && u >= KINEMATIC_SPEED ? Math.max(0, Math.abs(beta + st.slide.r * SLIDE_LEAD) - SLIDE_BETA) : 0;
+    st.slide.m = Math.min(SLIDE_PEDALS, Math.max(Math.abs(st.slide.b), slideAhead, (st.slide.m ?? 0) - (h * SLIDE_PEDALS) / SLIDE_BACK));
     const yawX = (holding || (catches && u >= KINEMATIC_SPEED && (sliding || st.slide.since < SLIDE_BACK))) ? SLIDE_YAW * (s.w[2] - u * lineK(w.total)) : 0;
     kapNow = kap;
     let cmd = Math.atan(L * kap) + (st.K * (u * u * kap - grav)) / G + st.slide.b + st.drift.b - yawX;
@@ -898,6 +925,9 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
       // (Reported while the rear is out past a normal turn's sideslip.)
       if (-holdTurn * beta > SLIDE_BETA) note.drift = beta;
     } else if (sliding && !o.exact) { Ft = neutral; note.slide = true; }
+    // D1: the push above the steady throttle eased by the slide as it starts (none at a normal turn's sideslip, all of it
+    // at SLIDE_PEDALS) and back as it fades; before D1 it was held to the catch, then back over SLIDE_BACK.
+    else if (Ft > neutral && o.slideEase !== false) Ft = neutral + (Ft - neutral) * (1 - (st.slide.m ?? 0) / SLIDE_PEDALS);
     else if (Ft > neutral && st.slide.since < SLIDE_BACK) Ft = neutral + (Ft - neutral) * (st.slide.since / SLIDE_BACK);
     note.force = Ft;
     if (llOn) {

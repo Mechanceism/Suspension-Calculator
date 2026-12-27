@@ -81,6 +81,8 @@ export interface RideOptions {
   edgeRoom?: boolean;
   /** Round 13, O10: false — the pedals follow the driver's wish at once and the lift rules don't hold (before O10). */
   feet?: boolean;
+  /** Round 33, D1: false — the throttle held until a slide is caught, then back over a full second (before D1). */
+  slideEase?: boolean;
 }
 
 /** The car's whole state at the start of a segment (opaque), to resume a ride from there. */

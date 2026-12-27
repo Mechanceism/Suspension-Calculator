@@ -117,6 +117,8 @@ export interface TestRunOptions {
   edgeRoom?: boolean;
   /** Round 13, O10: false — the pedals at once, the lift rules not held (RideOptions; before O10). */
   feet?: boolean;
+  /** Round 33, D1: false — the throttle held until a slide is caught, then back over a full second (RideOptions; before D1). */
+  slideEase?: boolean;
   /** What to do when a segment fails. */
   onFail: 'report' | 'lift';
   /** Search the speed limit of failing segments (always on for 'lift'). */
@@ -695,7 +697,7 @@ function runOnce(
       if (lateEnds && !lateSaid && f.segment > 0 && f.t > lateEnds[f.segment - 1]!) { lateSaid = true; opts.onLate!(); }
     }
     : opts.onFrame;
-  const rideOpts: RideOptions = { handling: !!opts.handling, driverSpeed: !!opts.handling && !!opts.driverSpeed, ...(onFrame ? { onFrame } : {}), ...(opts.laneCarWidth ? { laneCarWidth: opts.laneCarWidth } : {}), ...(line ? { line } : {}), ...(opts.catchSlides === false ? { catchSlides: false } : {}), ...(opts.edgeRoom === false ? { edgeRoom: false } : {}), ...(opts.feet === false ? { feet: false } : {}) };
+  const rideOpts: RideOptions = { handling: !!opts.handling, driverSpeed: !!opts.handling && !!opts.driverSpeed, ...(onFrame ? { onFrame } : {}), ...(opts.laneCarWidth ? { laneCarWidth: opts.laneCarWidth } : {}), ...(line ? { line } : {}), ...(opts.catchSlides === false ? { catchSlides: false } : {}), ...(opts.edgeRoom === false ? { edgeRoom: false } : {}), ...(opts.feet === false ? { feet: false } : {}), ...(opts.slideEase === false ? { slideEase: false } : {}) };
   const ride1 = (segs: TestSegmentSpec[], o: RideOptions): RideRun => rideWorld(p, asm, segs, o);
   let planRide: RideRun | null = null;
   /**

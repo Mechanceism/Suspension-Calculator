@@ -25,7 +25,9 @@ describe('grip only: the set speeds after the small fixes', () => {
     expect(s.plannedTime!).toBeLessThan(1.7);
     expect(s.maxUtilization).toBeGreaterThan(0.8);
     expect(r.ended).toBeFalsy();
-    // (Held at its set speeds: 1.79 s, the test 36.84 s; now 1.55 s, 36.60 s.)
-    expect(r.time!).toBeLessThan(36.75);
+    // (Held at its set speeds: 1.79 s, the test 36.84 s; then 1.55 s, 36.60 s. Round 33, D1: 37.35 s — the stop at the end
+    // braked in time: sliding into it, no braking while the slide was caught, the car had crossed the end at 5.6 m/s.)
+    expect(r.time!).toBeLessThan(37.5);
+    expect(r.ride!.frames.at(-1)!.speed).toBeLessThan(1);
   }, slow(600000));
 });

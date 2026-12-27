@@ -173,7 +173,7 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
   const pulled = mass + (car.trailer?.mass ?? 0);
   // Round 13, O8: per segment, how far the car's center may stray with its edges on the track (the Off the line check's room).
   const room = segments.map((sg) => (trackOf(sg.trackWidth, laneShare((sg.checks ?? PROFILES.default.checks).pathError?.threshold), carWidth, o.laneCarWidth) - carWidth) / 2);
-  const driver = worldDriver(car, p, asm, map, segments, { ...o.driver, exact: !drv, resist: (u) => dragAt(u) + crr * pulled * G, ...(o.line ? { line: o.line } : {}), ...(o.catchSlides === false ? { catchSlides: false } : {}), ...(o.edgeRoom !== false ? { room } : {}), ...(o.feet === false ? { feet: false } : {}) });
+  const driver = worldDriver(car, p, asm, map, segments, { ...o.driver, exact: !drv, resist: (u) => dragAt(u) + crr * pulled * G, ...(o.line ? { line: o.line } : {}), ...(o.catchSlides === false ? { catchSlides: false } : {}), ...(o.edgeRoom !== false ? { room } : {}), ...(o.feet === false ? { feet: false } : {}), ...(o.slideEase === false ? { slideEase: false } : {}) });
   const ptForce = powertrainForce(p, asm);
   const L = Math.max(p.wheelbase, 1) / 1000;
   const kickback = kickbackOf(p, asm);

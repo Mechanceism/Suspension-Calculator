@@ -19,7 +19,9 @@ const setup = (car: string) => {
   const geoms = Object.fromEntries(Object.entries(p.designs).map(([k, x]) => [k, x!.geometry])) as never;
   const t = { ...TEST_PRESETS.find((x) => x.label.startsWith('Autocross (complex)'))!.make(), id: 't' } as TestDesign;
   const segments = t.segments.map((g) => segmentSpec(g, t));
-  const opts = { onFail: 'report' as const, speedLimits: true, ride: true, handling: true, driverSpeed: driverSpeedOf(t), ...planOption(t, false) };
+  // (Round 33, D1: the cases as found, with the throttle held to the catch — eased as a slide starts, the default car's
+  // smoothest line no longer goes off course and the FSAE car's no longer does either: no case left for the page's jobs.)
+  const opts = { onFail: 'report' as const, speedLimits: true, ride: true, handling: true, driverSpeed: driverSpeedOf(t), ...planOption(t, false), slideEase: false };
   return { p, geoms, segments, opts };
 };
 

@@ -70,6 +70,7 @@ describe('O11: the ladder keeps the push', () => {
     const t = complex(15, 20, true);
     const run = (o11: boolean) => runTest(p, geoms as never, t.segments.map((s) => segmentSpec(s, t)), {
       onFail: 'report', speedLimits: true, ride: true, handling: true, driverSpeed: driverSpeedOf(t), plan: { ...planOption(t).plan!, o11 },
+      slideEase: false, // (Round 33, D1: the case as found — with the throttle eased as a slide starts the last turn passes at the push on its own line.)
     });
     const before = run(false), after = run(true);
     const last = (r: typeof before) => r.segments[r.segments.length - 1]!;

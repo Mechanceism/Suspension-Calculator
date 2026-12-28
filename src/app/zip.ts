@@ -14,8 +14,8 @@ export function crc32(b: Uint8Array): number {
   return (c ^ 0xffffffff) >>> 0;
 }
 
-/** The zip's bytes: each file by its path (folders with `/`). */
-export function zipFiles(files: { path: string; text: string }[], when = new Date()): Uint8Array {
+/** The zip's bytes: each file by its path (folders with `/`); `mode` (Unix, e.g. 0o755) for a script to unpack runnable. */
+export function zipFiles(files: { path: string; text: string; mode?: number }[], when = new Date()): Uint8Array {
   const enc = new TextEncoder();
   const dosTime = ((when.getHours() << 11) | (when.getMinutes() << 5) | Math.floor(when.getSeconds() / 2)) & 0xffff;
   const dosDate = (((when.getFullYear() - 1980) << 9) | ((when.getMonth() + 1) << 5) | when.getDate()) & 0xffff;
@@ -32,10 +32,10 @@ export function zipFiles(files: { path: string; text: string }[], when = new Dat
     local.setUint32(18, data.length, true); local.setUint32(22, data.length, true); local.setUint16(26, name.length, true); local.setUint16(28, 0, true);
     chunks.push(new Uint8Array(local.buffer), name, data);
     const cd = new DataView(new ArrayBuffer(46));
-    cd.setUint32(0, 0x02014b50, true); cd.setUint16(4, 20, true); cd.setUint16(6, 20, true); cd.setUint16(8, 0x0800, true); cd.setUint16(10, 0, true);
+    cd.setUint32(0, 0x02014b50, true); cd.setUint16(4, f.mode ? 0x0314 : 20, true); cd.setUint16(6, 20, true); cd.setUint16(8, 0x0800, true); cd.setUint16(10, 0, true);
     cd.setUint16(12, dosTime, true); cd.setUint16(14, dosDate, true); cd.setUint32(16, crc, true); cd.setUint32(20, data.length, true); cd.setUint32(24, data.length, true);
     cd.setUint16(28, name.length, true); cd.setUint16(30, 0, true); cd.setUint16(32, 0, true); cd.setUint16(34, 0, true); cd.setUint16(36, 0, true);
-    cd.setUint32(38, 0, true); cd.setUint32(42, offset, true);
+    cd.setUint32(38, f.mode ? ((0o100000 | f.mode) << 16) >>> 0 : 0, true); cd.setUint32(42, offset, true);
     central.push(new Uint8Array(cd.buffer), name);
     offset += 30 + name.length + data.length;
   }

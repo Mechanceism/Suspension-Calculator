@@ -23,9 +23,9 @@ import { AeroSetupRow } from '../desktop/AeroSetup';
 
 const MESH_NAMES: Record<MeshLevel, string> = { coarse: 'Coarse', medium: 'Medium', fine: 'Fine' };
 const MESH_HINT: Record<MeshLevel, string> = {
-  coarse: 'To try it out and for trends: quick, but its numbers are rough.',
-  medium: 'For numbers to use: the surface refined more, two layers on the walls.',
-  fine: 'To check Medium: three times its cells; slow on a laptop.',
+  coarse: 'To try it out: quick, but its numbers are rough.',
+  medium: 'A closer look: the surface refined more, two layers on the walls. Its lift can still be far off: check it with Fine.',
+  fine: 'The numbers to trust most: three times the cells of Medium, and hours a case.',
 };
 const millions = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)} M` : `${Math.round(n / 1e3)} k`);
 /** Only what the import reads from a run's folder. */

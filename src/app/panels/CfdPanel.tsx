@@ -8,7 +8,7 @@ import { useApp } from '../store';
 import { MESH_LEVELS, openfoamCase, type MeshLevel } from '../../core/cfd/openfoamCase';
 import { cfdCarOf, cfdZip, cfdResultsFromFiles, cfdAeroText, caseName } from '../cfd/cfdSetup';
 import { useCfd, setCfdOptions, connectCfd, disconnectCfd, submitSweep, cancelJob, removeJob, importJob, setRunnerCores, refreshCfd, savedCfd } from '../cfd/cfdLink';
-import { guessUnits, UNIT_MM, type OwnModel, type OwnUnits, type OwnFrame } from '../cfd/ownShape';
+import { guessUnits, sidewaysText, UNIT_MM, type OwnModel, type OwnUnits, type OwnFrame } from '../cfd/ownShape';
 import { parseMeshFile } from '../../core/cfd/importMesh';
 import { bounds } from '../../core/cfd/mesh';
 import { useLive, requestLiveMesh, codeFromText, LIVE_TARGET_NAME } from '../live/liveLink';
@@ -51,7 +51,7 @@ export function CfdPanel() {
     if (!car || !own) return null;
     const body = car.shape.parts.filter((p) => !car.shape.wheels.some((w) => w.name === p.name));
     const b = bounds(body);
-    return { long: b.hi[2] - b.lo[2], wide: b.hi[0] - b.lo[0], high: b.hi[1] - b.lo[1], floor: b.lo[1] - car.design.groundY, front: b.hi[2], rear: b.lo[2] };
+    return { long: b.hi[2] - b.lo[2], wide: b.hi[0] - b.lo[0], high: b.hi[1] - b.lo[1], floor: b.lo[1] - car.design.groundY, front: b.hi[2], rear: b.lo[2], left: b.hi[0], right: b.lo[0] };
   }, [car, own]);
   const setOwn = (patch: Partial<OwnModel>) => { if (cfd.own) useCfd.setState({ own: { ...cfd.own, ...patch } }); };
   const loadModel = async (f: File | undefined) => {
@@ -134,7 +134,7 @@ export function CfdPanel() {
               </div>
               {fit && (
                 <p className="small-text">
-                  In the car: {Math.round(fit.long)} × {Math.round(fit.wide)} × {Math.round(fit.high)} mm (long, wide, high), {Math.round(fit.front)} mm ahead of the front axle to {Math.round(-fit.rear)} mm behind it; its floor {Math.round(fit.floor)} mm off the road.
+                  In the car: {Math.round(fit.long)} × {Math.round(fit.wide)} × {Math.round(fit.high)} mm (long, wide, high), {Math.round(fit.front)} mm ahead of the front axle to {Math.round(-fit.rear)} mm behind it; {sidewaysText(fit.right, fit.left)}; its floor {Math.round(fit.floor)} mm off the road.
                   {fit.floor < 0 ? <b> Below the road: check its axes and units.</b> : fit.long < 0.8 * car.design.wheelbase || fit.long > 3 * car.design.wheelbase ? <b> Not the car&apos;s length: check its units.</b> : null}
                 </p>
               )}

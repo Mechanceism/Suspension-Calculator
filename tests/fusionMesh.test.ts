@@ -4,7 +4,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { spawnSync } from 'child_process';
 import { fusionAddinPy } from '../src/app/live/fusionAddin';
-import { triCount } from '../src/app/cfd/ownShape';
+import { sidewaysText, triCount } from '../src/app/cfd/ownShape';
 
 // Round 32, C3: which bodies the add-in sends for what is picked in Fusion (the add-in as downloaded, against stand-in
 // classes of Fusion's; found in real Fusion 2026-12-27: a click on a body picks its face, which counted as nothing).
@@ -73,6 +73,12 @@ describe('the model from Fusion', () => {
         sketch: [all, false, 1], mixed: [['Box'], true, 1], root: [all, false, 0],
       });
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  it('says where the model sits sideways (a move to the side leaves its width as it was)', () => {
+    expect(sidewaysText(-200, 200)).toBe('centred on the car');
+    expect(sidewaysText(-985, 700)).toBe('off centre: from 700 mm left of the car\u2019s centreline to 985 mm right of it');
+    expect(sidewaysText(300, 700)).toBe('off centre: from 700 mm left of the car\u2019s centreline to 300 mm left of it');
   });
 
   it('says a small model\'s triangles as they are', () => {

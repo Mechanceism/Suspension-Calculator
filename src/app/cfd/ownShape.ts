@@ -77,6 +77,13 @@ export function wheelOfPart(p: Surface, wheels: CarWheel[]): CarWheel | null {
 /** A count of triangles as said: 12, 1.2 k, 150 k. */
 export const triCount = (n: number) => (n < 1000 ? `${n}` : `${n < 9950 ? (n / 1000).toFixed(1) : Math.round(n / 1000)} k`);
 
+/** Where a model sits sideways, from its right and left ends (mm, + = the car's left). */
+export function sidewaysText(right: number, left: number): string {
+  if (Math.abs(left + right) <= 10) return 'centred on the car';
+  const at = (v: number) => `${Math.abs(Math.round(v))} mm ${v >= 0 ? 'left' : 'right'}`;
+  return `off centre: from ${at(left)} of the car\u2019s centreline to ${at(right)} of it`;
+}
+
 export interface PlacedOwn { shape: CarShape; floorY: number; notes: string[]; tris: number; ownWheels: boolean }
 
 /**

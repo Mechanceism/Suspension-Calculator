@@ -15,7 +15,7 @@
 import { LIVE_SERVER_PY } from '../live/liveServerPy';
 
 export const CFD_PORT = 47914;
-export const CFD_RUNNER_VERSION = 1;
+export const CFD_RUNNER_VERSION = 2;
 export const CFD_RUNNER_FILE = 'sc_cfd_runner.py';
 
 const RUNNER_BODY = String.raw`
@@ -24,6 +24,7 @@ const RUNNER_BODY = String.raw`
 import os, sys, time, argparse, errno, subprocess, shutil, signal
 
 RUNNER_VERSION = __VERSION__
+APP_IDLE = 900  # (s: started by the app and unused this long, it ends)
 DEFAULT_PORT = __PORT__
 ALLOWED_DIRS = ('system/', 'constant/', '0.orig/')
 ALLOWED_FILES = ('caseInfo.json', 'Allrun', 'README.txt')
@@ -72,11 +73,67 @@ def check_files(files):
     return errs
 
 
+# --- Native Windows (round 32, C12 / C13): ESI's own build, its programs run directly, with no Linux and no bash. ---
+NATIVE = 'win64MingwDPInt32Opt'
+NATIVE_VERSION = 'v2512'
+NATIVE_URL = 'https://dl.openfoam.com/source/v2512/OpenFOAM-v2512-windows-mingw.exe'
+NATIVE_SHA256 = '5fd48b65b77efffa3a773b9cba4160e0a9edabc592ead83264252126f88751eb'
+NATIVE_BYTES = 206030706
+NATIVE_FREE_GB = 4
+START_LINK = 'suspension-calculator-cfd'
+
+
+def app_dir():
+    return os.path.join(os.environ.get('LOCALAPPDATA') or os.path.expanduser('~'), 'SuspensionCalculator')
+
+
+def native_env(of):
+    env = dict(os.environ, WM_PROJECT='OpenFOAM', WM_PROJECT_VERSION=of['version'], WM_PROJECT_DIR=of['dir'], FOAM_SIGFPE='1')
+    env['PATH'] = os.pathsep.join([of['bin'], of['mpi'] or of['bin'], os.path.join(os.environ.get('WINDIR', 'C:\\Windows'), 'System32')])
+    return env
+
+
+def native_cmd(of, app, args, n):
+    cmd = [os.path.join(of['bin'], app + '.exe')] + args
+    return [os.path.join(of['mpi'], 'mpiexec.exe'), '-n', str(n)] + cmd + ['-parallel'] if n > 1 else cmd
+
+
+def physical_cores():
+    """Windows: the processor's cores (its threads share them, and more ranks than cores gain nothing)."""
+    try:
+        import ctypes
+        size = ctypes.c_ulong(0)
+        ask = ctypes.windll.kernel32.GetLogicalProcessorInformationEx
+        ask(0, None, ctypes.byref(size))
+        buf = ctypes.create_string_buffer(size.value)
+        if not ask(0, buf, ctypes.byref(size)):
+            raise OSError('not said')
+        at, n = 0, 0
+        while at < size.value:
+            n, at = n + 1, at + struct.unpack_from('<I', buf.raw, at + 4)[0]
+        return max(1, n)
+    except (ImportError, AttributeError, OSError, struct.error):
+        return max(1, (os.cpu_count() or 2) // 2)
+
+
+def default_cores():
+    return max(1, (physical_cores() if os.name == 'nt' else os.cpu_count() or 2) - 1)
+
+
 def find_openfoam(given=None):
-    """ESI OpenFOAM: its folder, its bashrc and its version, or None."""
+    """ESI OpenFOAM: its folder, its bashrc and its version (native Windows: its programs' folder and MPI's), or None."""
     cands = []
     if given:
         cands.append(given)
+    if os.name == 'nt':
+        native = ([given] if given else []) + [os.path.join(app_dir(), 'OpenFOAM-' + NATIVE_VERSION)]
+        for c in native:
+            b = os.path.join(c, 'platforms', NATIVE, 'bin')
+            if os.path.isfile(os.path.join(b, 'simpleFoam.exe')):
+                m = re.search(r'(\d{4})', os.path.basename(os.path.normpath(c)))
+                mpi = os.path.join(os.path.dirname(os.path.normpath(c)), 'mpi')
+                return {'dir': c, 'bashrc': None, 'bin': b, 'version': 'v' + m.group(1) if m else 'unknown',
+                        'mpi': mpi if os.path.isfile(os.path.join(mpi, 'mpiexec.exe')) else None}
     if os.environ.get('WM_PROJECT_DIR'):
         cands.append(os.environ['WM_PROJECT_DIR'])
     for base in ('/usr/lib/openfoam', '/opt', os.path.expanduser('~/OpenFOAM')):
@@ -94,13 +151,13 @@ def find_openfoam(given=None):
 
 def is_ours(pid, case_dir):
     """Whether a process is still a case's run (not a number reused since): on Linux its command line names the
-    case's folder; on Windows it is a bash."""
+    case's folder; on Windows it is one of a case's programs, or the bash that runs them."""
     try:
         if os.path.isdir('/proc'):
             with open('/proc/{}/cmdline'.format(pid), 'rb') as f:
                 return case_dir.replace('\\', '/').encode() in f.read()
         out = subprocess.run(['tasklist', '/FI', 'PID eq {}'.format(pid), '/FO', 'CSV', '/NH'], capture_output=True, text=True).stdout
-        return 'bash' in out.lower()
+        return any(k in out.lower() for k in ('bash', 'mpiexec', 'foam.exe', 'mesh.exe', 'decomposepar', 'surfacefeature'))
     except (OSError, ValueError):
         return False
 
@@ -138,6 +195,7 @@ class Runner(object):
         self.proc = None
         self.current = None
         self.stage = None
+        self.setup = None
         os.makedirs(root, exist_ok=True)
         self.queue_path = os.path.join(root, 'queue.json')
         self.jobs = []
@@ -164,7 +222,18 @@ class Runner(object):
             tmp = self.queue_path + '.tmp'
             with open(tmp, 'w') as f:
                 json.dump({'version': RUNNER_VERSION, 'jobs': self.jobs}, f, indent=1)
-            os.replace(tmp, self.queue_path)
+            # Windows refuses it while another program (a virus scanner, a backup) has the file open: tried again for
+            # up to 3 s, then left to the next save. A case never fails for it.
+            for attempt in range(60):
+                try:
+                    os.replace(tmp, self.queue_path)
+                    return
+                except PermissionError:
+                    time.sleep(0.05)
+            print('The queue file is held open by another program: saved at the next change.')
+
+    def busy(self):
+        return any(c['status'] in ('queued', 'running') for j in self.jobs for c in j['cases']) and self.openfoam is not None
 
     def job(self, job_id):
         return next((j for j in self.jobs if j['id'] == job_id), None)
@@ -273,13 +342,17 @@ class Runner(object):
             shutil.rmtree(dst, ignore_errors=True)
             shutil.copytree(src, dst)
             return 0
-        cmd = ' '.join([app] + args)
-        if n > 1 and app in PARALLEL:
-            cmd = 'mpirun -np {} {} -parallel'.format(n, cmd)
-        script = 'source "{}" >/dev/null 2>&1; cd "{}" && {}'.format(self.openfoam['bashrc'].replace('\\', '/'), d.replace('\\', '/'), cmd)
-        with open(os.path.join(d, 'log.' + app), 'w') as log:
+        if self.openfoam.get('bin'):
+            run = native_cmd(self.openfoam, app, args, n if app in PARALLEL else 1)
+            kw = {'cwd': d, 'env': native_env(self.openfoam), 'creationflags': getattr(subprocess, 'CREATE_NO_WINDOW', 0)}
+        else:
+            cmd = ' '.join([app] + args)
+            if n > 1 and app in PARALLEL:
+                cmd = 'mpirun -np {} {} -parallel'.format(n, cmd)
+            run = [self.bash, '-c', 'source "{}" >/dev/null 2>&1; cd "{}" && {}'.format(self.openfoam['bashrc'].replace('\\', '/'), d.replace('\\', '/'), cmd)]
             kw = {'start_new_session': True} if hasattr(os, 'killpg') else {}
-            self.proc = subprocess.Popen([self.bash, '-c', script], stdout=log, stderr=subprocess.STDOUT, **kw)
+        with open(os.path.join(d, 'log.' + app), 'w') as log:
+            self.proc = subprocess.Popen(run, stdout=log, stderr=subprocess.STDOUT, **kw)
             if c is not None:
                 with self.lock:
                     c['pid'] = self.proc.pid
@@ -291,10 +364,9 @@ class Runner(object):
     def run_case(self, j, c):
         d = self.case_dir(j['id'], c['name'])
         self.clean(d, c['inputs'])
-        n = self.cores
+        n = 1 if self.openfoam.get('bin') and not self.openfoam.get('mpi') else self.cores
         with open(os.path.join(d, 'system', 'decomposeParDict'), 'w', newline='\n') as f:
-            f.write('FoamFile\n{\n    version 2.0;\n    format ascii;\n    class dictionary;\n    object decomposeParDict;\n}\n\n'
-                    'numberOfSubdomains %d;\n\nmethod scotch;\n' % n)
+            f.write(decompose_dict(n))
         for app, args in self.steps(n):
             if self.stop.is_set() or c['status'] == 'cancelled':
                 return 'cancelled', None
@@ -422,6 +494,252 @@ def head_tail(path, rows):
     return '\n'.join(head + data[-rows:]) + '\n'
 
 
+def remove_tree(d):
+    """A folder and all in it, read-only files too (Windows refuses those until they are made writable)."""
+    def again(fn, path, _):
+        try:
+            os.chmod(path, 0o700)
+            fn(path)
+        except OSError:
+            pass
+    if os.path.isdir(d):
+        shutil.rmtree(d, onerror=again)
+
+
+class Setup(object):
+    """Installs native OpenFOAM into the app's own folder (no administrator, nothing else on the computer changed):
+    downloads ESI's installer (checked against its known SHA-256), unpacks it, keeps the part the cases need, unpacks
+    Microsoft's MPI that comes with it, and runs a small case on two cores. Its state goes to the app as it changes."""
+    STEPS = ('Downloading OpenFOAM', 'Installing', 'Testing')
+
+    def __init__(self, runner, base=None, installer=None):
+        self.runner = runner
+        self.base = base or app_dir()
+        self.installer = installer
+        self.state = None
+        self.thread = None
+        self.cancelled = threading.Event()
+
+    def running(self):
+        return self.thread is not None and self.thread.is_alive()
+
+    def start(self):
+        if not self.running():
+            self.cancelled.clear()
+            self.say(0)
+            self.thread = threading.Thread(target=self.work, name='setup', daemon=True)
+            self.thread.start()
+
+    def say(self, step, done=None, total=None, error=None, ready=False):
+        self.state = {'step': step, 'steps': list(self.STEPS), 'done': done, 'total': total, 'error': error, 'ready': ready}
+        self.runner.events.put(dict(self.state, type='cfd.setup'))
+
+    def work(self):
+        step = 0
+        tmp = os.path.join(self.base, 'setup')
+        try:
+            os.makedirs(tmp, exist_ok=True)
+            free = shutil.disk_usage(self.base).free / 1e9
+            if free < NATIVE_FREE_GB:
+                raise RuntimeError('Only {:.1f} GB free on this drive: {} GB are needed while installing (about 1 GB after).'.format(free, NATIVE_FREE_GB))
+            exe = self.installer or self.download(os.path.join(tmp, 'openfoam.exe'))
+            step = 1
+            self.say(1)
+            of = self.install(exe, tmp)
+            step = 2
+            self.say(2)
+            self.test(of, tmp)
+            self.runner.openfoam = find_openfoam(of)
+            self.runner.cores = default_cores()
+            self.say(3, ready=True)
+        except Exception as e:
+            print('Setup: {}: {}'.format(self.STEPS[step], e))
+            self.say(step, error='Stopped.' if self.cancelled.is_set() else str(e))
+            if step == 0:
+                return  # (what is downloaded is kept, to go on from)
+        remove_tree(tmp)
+
+    def download(self, path):
+        import urllib.request
+        part = path + '.part'
+        for attempt in range(4):
+            have = os.path.getsize(part) if os.path.isfile(part) else 0
+            try:
+                if have < NATIVE_BYTES:
+                    req = urllib.request.Request(NATIVE_URL, headers={'Range': 'bytes={}-'.format(have)} if have else {})
+                    with urllib.request.urlopen(req, timeout=30) as r:
+                        if have and r.status != 206:
+                            have = 0
+                        last = 0.0
+                        with open(part, 'ab' if have else 'wb') as f:
+                            while True:
+                                if self.cancelled.is_set():
+                                    raise RuntimeError('Stopped.')
+                                chunk = r.read(1 << 18)
+                                if not chunk:
+                                    break
+                                f.write(chunk)
+                                have += len(chunk)
+                                if time.time() - last > 0.4:
+                                    last = time.time()
+                                    self.say(0, have, NATIVE_BYTES)
+                h = hashlib.sha256()
+                with open(part, 'rb') as f:
+                    for chunk in iter(lambda: f.read(1 << 20), b''):
+                        h.update(chunk)
+                if h.hexdigest() == NATIVE_SHA256:
+                    os.replace(part, path)
+                    return path
+                if have >= NATIVE_BYTES:
+                    os.remove(part)  # (not the file it should be: again from the start)
+            except OSError as e:
+                if attempt == 3:
+                    raise RuntimeError('The download failed ({}). Check the internet connection, then try again: it goes on from where it stopped.'.format(e))
+            time.sleep(1.5 * (attempt + 1))
+        raise RuntimeError('The download is not the file expected, so it was not used. Try again later.')
+
+    @staticmethod
+    def quiet(cmd, timeout, **kw):
+        return subprocess.run(cmd, timeout=timeout, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                              creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0), **kw)
+
+    @staticmethod
+    def move(src, dst):
+        for attempt in range(20):  # (a virus scanner may still hold a file just unpacked)
+            try:
+                os.rename(src, dst)
+                return
+            except PermissionError:
+                if attempt == 19:
+                    raise
+                time.sleep(0.5)
+
+    def install(self, exe, tmp):
+        raw = os.path.join(tmp, 'raw')
+        remove_tree(raw)
+        link = os.path.join(desktop_dir(), 'OpenFOAM-{}-MSYS2-Terminal.lnk'.format(NATIVE_VERSION))
+        had_link = os.path.exists(link)
+        r = self.quiet('"{}" /S /D={}'.format(exe, raw), 900)  # (its installer wants /D last and never quoted)
+        if not had_link and os.path.exists(link):
+            os.remove(link)  # (its terminal's shortcut: that terminal isn't kept)
+        src = os.path.join(raw, 'msys64', 'home', 'ofuser', 'OpenFOAM', 'OpenFOAM-' + NATIVE_VERSION)
+        if r.returncode != 0 or not os.path.isdir(os.path.join(src, 'platforms')):
+            raise RuntimeError('OpenFOAM\'s installer ended with {} and nothing usable (a virus scanner may have stopped it).'.format(r.returncode))
+        mpi_new = os.path.join(tmp, 'mpi')
+        self.unpack_mpi(os.path.join(raw, 'thirdParty', 'msmpisetup.exe'), tmp, mpi_new)
+        new = os.path.join(tmp, 'OpenFOAM-' + NATIVE_VERSION)
+        remove_tree(new)
+        os.makedirs(os.path.join(new, 'tutorials'))
+        for n in ('platforms', 'etc', 'COPYING', 'META-INFO', 'README.md'):
+            if os.path.exists(os.path.join(src, n)):
+                self.move(os.path.join(src, n), os.path.join(new, n))
+        self.move(os.path.join(src, 'tutorials', 'incompressible', 'simpleFoam', 'pitzDaily'), os.path.join(new, 'tutorials', 'pitzDaily'))
+        of = os.path.join(self.base, 'OpenFOAM-' + NATIVE_VERSION)
+        for a, b in ((mpi_new, os.path.join(self.base, 'mpi')), (new, of)):
+            remove_tree(b)
+            self.move(a, b)
+        return of
+
+    def unpack_mpi(self, setup, tmp, out):
+        """Microsoft MPI's runtime out of its setup (which would want an administrator): the 64-bit one of the packages in it."""
+        with open(setup, 'rb') as f:
+            data = f.read()
+        mark = b'\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1'
+        starts = [m.start() for m in re.finditer(re.escape(mark), data)]
+        for k, at in enumerate(starts):
+            msi, d = os.path.join(tmp, 'mpi{}.msi'.format(k)), os.path.join(tmp, 'mpi{}'.format(k))
+            with open(msi, 'wb') as f:
+                f.write(data[at:starts[k + 1] if k + 1 < len(starts) else len(data)])
+            for attempt in range(10):
+                r = self.quiet('msiexec /a "{}" /qn TARGETDIR="{}"'.format(msi, d), 300)
+                if r.returncode != 1618:  # (another installation is going on: wait for it)
+                    break
+                time.sleep(6)
+            dll = os.path.join(d, 'PFiles', 'System64', 'msmpi.dll')
+            if os.path.isfile(dll):
+                os.makedirs(out, exist_ok=True)
+                shutil.copy2(dll, out)
+                there = os.path.join(d, 'PFiles', 'Microsoft MPI')
+                for n in ('mpiexec.exe', 'smpd.exe'):
+                    shutil.copy2(os.path.join(there, 'Bin', n), out)
+                if os.path.isdir(os.path.join(there, 'License')):
+                    shutil.copytree(os.path.join(there, 'License'), os.path.join(out, 'License'))
+                return
+        raise RuntimeError('Microsoft MPI could not be unpacked.')
+
+    def test(self, of_dir, tmp):
+        of = find_openfoam(of_dir)
+        if not of or not of['mpi']:
+            raise RuntimeError('OpenFOAM is not where it was installed.')
+        d = os.path.join(tmp, 'test')
+        remove_tree(d)
+        shutil.copytree(os.path.join(of_dir, 'tutorials', 'pitzDaily'), d)
+        cd = os.path.join(d, 'system', 'controlDict')
+        with open(cd) as f:
+            text = f.read()
+        with open(cd, 'w', newline='\n') as f:
+            f.write(re.sub(r'(?m)^(endTime|writeInterval)(\s+)\S+;', r'\g<1>\g<2>5;', text))
+        with open(os.path.join(d, 'system', 'decomposeParDict'), 'w', newline='\n') as f:
+            f.write(decompose_dict(2))
+        for app, args, n in (('blockMesh', [], 1), ('decomposePar', ['-force'], 1), ('simpleFoam', [], 2)):
+            r = self.quiet(native_cmd(of, app, args, n), 180, cwd=d, env=native_env(of))
+            text = r.stdout.decode('utf-8', 'replace')
+            if r.returncode != 0 or not re.search(r'(?m)^End', text):
+                raise RuntimeError('{} did not run (exit {}): {}'.format(app, r.returncode, ' '.join(text.split()[-40:]) or 'it said nothing'))
+
+
+def decompose_dict(n):
+    return ('FoamFile\n{\n    version 2.0;\n    format ascii;\n    class dictionary;\n    object decomposeParDict;\n}\n\n'
+            'numberOfSubdomains %d;\n\nmethod scotch;\n' % n)
+
+
+def desktop_dir():
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r'Software\Microsoft\Windows\CurrentVersion\Explorer\User Shell Folders') as k:
+            return os.path.expandvars(winreg.QueryValueEx(k, 'Desktop')[0])
+    except (ImportError, OSError):
+        return os.path.join(os.path.expanduser('~'), 'Desktop')
+
+
+UNINSTALL_KEY = r'Software\Microsoft\Windows\CurrentVersion\Uninstall\SuspensionCalculatorCFD'
+
+
+def register(base):
+    """Windows, for this user only: the link the app starts the runner with (it takes nothing from the page), and an
+    entry in Settings > Apps to take it all away."""
+    import winreg
+    cmd = '"{}" "{}"'.format(os.path.join(base, 'python', 'pythonw.exe'), os.path.join(base, 'sc_cfd_runner.py'))
+    root = 'Software\\Classes\\' + START_LINK
+    for key, vals in ((root, {'': 'URL:Suspension Calculator CFD', 'URL Protocol': ''}), (root + r'\shell\open\command', {'': cmd + ' --app'}),
+                      (UNINSTALL_KEY, {'DisplayName': 'Suspension Calculator Aero (OpenFOAM)', 'Publisher': 'Suspension Calculator',
+                                       'DisplayVersion': NATIVE_VERSION, 'InstallLocation': base, 'UninstallString': cmd + ' --uninstall'})):
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, key) as k:
+            for name, v in vals.items():
+                winreg.SetValueEx(k, name, 0, winreg.REG_SZ, v)
+
+
+def uninstall(base):
+    """Takes away what the setup put here (the sweeps' folder is kept)."""
+    import winreg
+    root = 'Software\\Classes\\' + START_LINK
+    for key in (root + r'\shell\open\command', root + r'\shell\open', root + r'\shell', root, UNINSTALL_KEY):
+        try:
+            winreg.DeleteKey(winreg.HKEY_CURRENT_USER, key)
+        except OSError:
+            pass
+    for n in ('OpenFOAM-' + NATIVE_VERSION, 'mpi', 'setup'):
+        remove_tree(os.path.join(base, n))
+    for n in ('sc_cfd_runner.py', 'runner.log'):
+        try:
+            os.remove(os.path.join(base, n))
+        except OSError:
+            pass
+    # (This Python's own folder: once it has ended.)
+    subprocess.Popen('cmd /c ping -n 4 127.0.0.1 >nul & rmdir /s /q "{}"'.format(os.path.join(base, 'python')), cwd=os.environ.get('WINDIR'),
+                     creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+
+
 class RunnerServer(LiveServer):
     """The live link's server, on the address asked (WSL2: Windows reaches it on localhost, or here on 0.0.0.0)."""
 
@@ -454,7 +772,7 @@ def status_msg(runner, args):
     of = runner.openfoam
     return {'type': 'cfd.status', 'runner': RUNNER_VERSION, 'openfoam': of and {'version': of['version'], 'dir': of['dir']},
             'cores': runner.cores, 'cpus': os.cpu_count() or 1, 'wsl': is_wsl(), 'folder': runner.root,
-            'jobs': runner.summary(), 'progress': runner.progress()}
+            'jobs': runner.summary(), 'progress': runner.progress(), 'native': bool(of and of.get('bin')), 'setup': runner.setup and runner.setup.state}
 
 
 def handle(runner, srv, msg, args):
@@ -478,6 +796,12 @@ def handle(runner, srv, msg, args):
     elif t == 'cfd.cores':
         runner.cores = max(1, min(int(msg.get('cores') or 1), os.cpu_count() or 1))
         reply = status_msg(runner, args)
+    elif t == 'cfd.setup' and runner.setup:
+        if msg.get('stop'):
+            runner.setup.cancelled.set()
+        elif not runner.openfoam:
+            runner.setup.start()
+        reply = status_msg(runner, args)
     else:
         reply = {'type': 'cfd.error', 'text': 'Unknown request: {}'.format(t)}
     if reply is not None:
@@ -489,13 +813,23 @@ def handle(runner, srv, msg, args):
 def main(argv=None):
     ap = argparse.ArgumentParser(description='Suspension Calculator: runs its OpenFOAM cases (ESI OpenFOAM).')
     ap.add_argument('--folder', default=os.path.expanduser('~/sc-cfd'), help='where the queue and the cases are kept (default ~/sc-cfd)')
-    ap.add_argument('--cores', type=int, default=max(1, (os.cpu_count() or 2) - 1), help='cores a case runs on (default: all but one)')
+    ap.add_argument('--cores', type=int, default=default_cores(), help='cores a case runs on (default: all but one)')
     ap.add_argument('--port', type=int, default=DEFAULT_PORT)
     ap.add_argument('--host', default='127.0.0.1', help='address to listen on (WSL2: if Windows can\'t reach it, 0.0.0.0)')
     ap.add_argument('--openfoam', default=None, help='the OpenFOAM folder (with etc/bashrc), if not found on its own')
     ap.add_argument('--bash', default=shutil.which('bash') or '/bin/bash', help='the bash to run OpenFOAM in')
     ap.add_argument('--new-code', action='store_true', help='make a new pairing code')
+    ap.add_argument('--code', default=None, help='the pairing code to use (the app\'s setup gives its own)')
+    ap.add_argument('--app', action='store_true', help='started by the app: no window (what it says goes to runner.log), and it ends by itself when unused')
+    ap.add_argument('--setup', action='store_true', help='Windows: install OpenFOAM when it is missing')
+    ap.add_argument('--uninstall', action='store_true', help='Windows: take away what the setup installed')
     args = ap.parse_args(argv)
+    if args.uninstall:
+        uninstall(app_dir())
+        return 0
+    if args.app or sys.stdout is None:
+        os.makedirs(app_dir(), exist_ok=True)
+        sys.stdout = sys.stderr = open(os.path.join(app_dir(), 'runner.log'), 'w', encoding='utf-8', buffering=1)
     of = find_openfoam(args.openfoam)
     saved_path = os.path.join(args.folder, 'runner.json')
     saved = {}
@@ -506,7 +840,7 @@ def main(argv=None):
         except (OSError, ValueError):
             saved = {}
     info = {'target': 'openfoam', 'host': 'OpenFOAM runner ({})'.format(of['version'] if of else 'OpenFOAM not found'), 'runner': RUNNER_VERSION}
-    srv = RunnerServer(args.port, info, host=args.host, code=saved.get('code'))
+    srv = RunnerServer(args.port, info, host=args.host, code=args.code or saved.get('code'))
     # (The port first: a runner already there keeps its queue and its running case, which Runner() would take as cut off.)
     try:
         srv.start()
@@ -521,6 +855,13 @@ def main(argv=None):
         sys.stdout.flush()
         return 1
     runner = Runner(args.folder, of, args.cores, args.bash)
+    if os.name == 'nt':
+        runner.setup = Setup(runner)
+    if args.setup and runner.setup:
+        if os.path.isfile(os.path.join(app_dir(), 'python', 'pythonw.exe')):  # (the app's own copy: by hand there is none to start)
+            register(app_dir())
+        if not of:
+            runner.setup.start()
     with open(saved_path, 'w') as f:
         json.dump({'code': srv.code}, f)
     print('Suspension Calculator CFD runner {} on port {}.'.format(RUNNER_VERSION, args.port))
@@ -531,8 +872,14 @@ def main(argv=None):
     worker = threading.Thread(target=runner.work_loop, name='cases', daemon=True)
     worker.start()
     last = 0.0
+    used = time.time()
     try:
         while True:
+            if srv.paired or runner.busy() or (runner.setup and runner.setup.running()):
+                used = time.time()
+            elif args.app and time.time() - used > APP_IDLE:
+                print('Not used for {} minutes: ended. The app starts it again.'.format(APP_IDLE // 60))
+                break
             try:
                 kind, payload = srv.inbox.get(timeout=0.5)
             except queue.Empty:
@@ -554,10 +901,13 @@ def main(argv=None):
                     ev = runner.events.get_nowait()
                 except queue.Empty:
                     break
-                print('{} {}: {}{}'.format(ev['job'], ev['case'], ev['status'], ' (' + ev['error'] + ')' if ev.get('error') else ''))
-                sys.stdout.flush()
+                if ev['type'] == 'cfd.caseDone':
+                    print('{} {}: {}{}'.format(ev['job'], ev['case'], ev['status'], ' (' + ev['error'] + ')' if ev.get('error') else ''))
+                    sys.stdout.flush()
                 if srv.paired:
                     srv.send(ev)
+                    if ev.get('ready'):
+                        srv.send(status_msg(runner, args))
             if srv.paired and time.time() - last > 2.0:
                 last = time.time()
                 p = runner.progress()

@@ -188,6 +188,49 @@ describe.skipIf(!can)('the OpenFOAM runner (round 32, C6)', () => {
     await stop(r.proc);
   }, 120000);
 
+  it('native Windows OpenFOAM (C12): found by its programs, run directly or through its own MPI; a folder with read-only files goes', () => {
+    const base = path.join(dir, 'Jos\u00e9 Smith'), of12 = path.join(base, 'OpenFOAM-v2512'), bin = path.join(of12, 'platforms', 'win64MingwDPInt32Opt', 'bin');
+    fs.mkdirSync(bin, { recursive: true });
+    fs.mkdirSync(path.join(base, 'mpi'));
+    fs.writeFileSync(path.join(bin, 'simpleFoam.exe'), '');
+    fs.writeFileSync(path.join(base, 'mpi', 'mpiexec.exe'), '');
+    fs.mkdirSync(path.join(base, 'old', 'in'), { recursive: true });
+    fs.writeFileSync(path.join(base, 'old', 'in', 'locked'), 'x', { mode: 0o444 });
+    const code = `import sys, json, os; sys.path.insert(0, sys.argv[1]); import sc_cfd_runner as r
+r.remove_tree(os.path.join(sys.argv[2], 'old'))
+of = r.find_openfoam(os.path.join(sys.argv[2], 'OpenFOAM-v2512'))
+nat = bool(of and of.get('bin'))
+print(json.dumps({'gone': not os.path.exists(os.path.join(sys.argv[2], 'old')), 'nt': os.name == 'nt', 'native': nat, 'version': of and of['version'],
+  'one': nat and [os.path.basename(x) for x in r.native_cmd(of, 'blockMesh', [], 1)], 'four': nat and [os.path.basename(x) for x in r.native_cmd(of, 'simpleFoam', [], 4)], 'cores': r.default_cores()}))`;
+    const p = spawnSync(python!, ['-c', code, dir, base], { encoding: 'utf8', timeout: 30000 });
+    const x = JSON.parse(p.stdout || `{"err":${JSON.stringify(p.stderr)}}`);
+    expect(x.gone, p.stderr).toBe(true);
+    expect(x.cores).toBeGreaterThan(0);
+    if (!x.nt) return; // (Windows' build only)
+    expect(x).toMatchObject({ native: true, version: 'v2512', one: ['blockMesh.exe'], four: ['mpiexec.exe', '-n', '4', 'simpleFoam.exe', '-parallel'] });
+  });
+
+  it('saves its queue though another program has the file open (Windows refuses that): waits for it, and never fails for it', () => {
+    const code = `import sys, os, threading, time, json; sys.path.insert(0, sys.argv[1]); import sc_cfd_runner as r
+q = r.Runner(os.path.join(sys.argv[1], 'q6'), None, 1, None)
+def hold(s):
+    f = open(q.queue_path); up.set(); time.sleep(s); f.close()
+out = []
+for s in (0.5, 4.5):
+    up = threading.Event(); t = threading.Thread(target=hold, args=(s,)); t.start(); up.wait()
+    q.jobs = [{'id': 'held%s' % s, 'cases': []}]
+    q.save(); t.join()
+    out.append(json.load(open(q.queue_path))['jobs'])
+q.save()
+out.append(json.load(open(q.queue_path))['jobs'])
+print('RESULT' + json.dumps([[j['id'] for j in x] for x in out]))`;
+    const p = spawnSync(python!, ['-c', code, dir], { encoding: 'utf8', timeout: 30000 });
+    const x = JSON.parse(p.stdout.split('RESULT')[1] ?? 'null') as string[][] | null;
+    expect(x, p.stderr).not.toBeNull();
+    expect(x![0]).toEqual(['held0.5']);
+    expect(x![2]).toEqual(['held4.5']);
+  });
+
   it('a second runner started by mistake says the first is running, with its code, and leaves its case alone', async () => {
     const folder = path.join(dir, 'q5'), port = 47900 - Math.floor(Math.random() * 40);
     const r = await start(folder, port, [], { FAKE_DELAY: '0.5' });
@@ -222,9 +265,7 @@ describe.skipIf(!can)('the OpenFOAM runner (round 32, C6)', () => {
     await stop(r.proc);
     killStrays();
     const q = JSON.parse(fs.readFileSync(path.join(folder, 'queue.json'), 'utf8'));
-    // (Seen once under the full suite's load, 2026-12-27: no pid. The queue and the runner's output say why, if again.)
-    expect(q.jobs[0].cases[0].pid, `${JSON.stringify(q.jobs[0].cases[0])}\n${r.out().slice(-1500)}`).toBeGreaterThan(0);
-    expect(q.jobs[0].cases[0].status).toBe('running');
+    expect(q.jobs[0].cases[0], `${JSON.stringify(q.jobs[0].cases[0])}\n${r.out().slice(-1500)}`).toMatchObject({ status: 'running', pid: expect.any(Number) });
     const r2 = await start(folder, port + 1);
     const l2 = await link(port + 1, r2.code);
     const st = await l2.wait((m) => m.type === 'cfd.status');

@@ -114,7 +114,24 @@ The runner looks in `/usr/lib/openfoam`, `/opt` and `~/OpenFOAM`. If yours is el
 | `--host 0.0.0.0` | Listen beyond this computer's own address. Use it if the app can't reach a runner in WSL. |
 | `--new-code` | A new pairing code (the code is kept between starts otherwise). |
 
-Docker and the native Windows build of OpenFOAM aren't supported yet.
+| `--setup` | Windows: install OpenFOAM's native build (below), then run as usual. |
+| `--app` | No window: messages go to `runner.log`, and it ends after 15 minutes with nothing to do. |
+| `--code NNNNNN` | Use this pairing code. |
+| `--uninstall` | Windows: take away what `--setup` installed. |
+
+Docker isn't supported yet.
+
+#### Windows without WSL (native OpenFOAM)
+
+The runner can also use ESI's own Windows build of OpenFOAM, and install it itself: no WSL, no administrator, no restart. The app has no button for this yet (it is planned for the desktop app). By hand, with Python 3 on Windows, `python sc_cfd_runner.py --setup`:
+
+1. downloads ESI's v2512 installer from dl.openfoam.com (197 MB; carried on if cut off) and checks it is exactly the expected file;
+2. unpacks OpenFOAM and the Microsoft MPI that comes with it into `%LOCALAPPDATA%\SuspensionCalculator` (4 GB free while installing);
+3. runs OpenFOAM's pitzDaily example for 5 iterations on 2 cores.
+
+After that the runner finds it by itself. Take it away again with `python sc_cfd_runner.py --uninstall` (the cases you ran are kept).
+
+**Measured** (2026-12-27, the same desktop and car, the Coarse design case on 11 cores): 83.5 s native against 76–83 s in WSL. Drag 292.4 N and lift 361.6 N, against 289.2 N and 368.6 N in WSL (292.7 N and 360.6 N there on one core), so within the runs' own spread. The whole install took 68 s on a fast connection.
 
 ## When something goes wrong
 

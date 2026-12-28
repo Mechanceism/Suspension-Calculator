@@ -2,7 +2,7 @@
 use sim::{problem::*, surface::*, world::*, segments::SegmentSpec};
 use std::sync::Arc;
 #[derive(serde::Deserialize)]
-struct Case { name: String, problem: VehicleProblem, asm: AssembledIn, segs: Vec<SegmentSpec>, total: f64, h: f64, drives: Vec<Vec<f64>>, states: Vec<Vec<Option<f64>>>, com: Vec<f64>, #[serde(rename = "static")] static_load: Vec<f64>, pose: Vec<f64>, inertia: Vec<f64> }
+struct Case { name: String, problem: VehicleProblem, segs: Vec<SegmentSpec>, total: f64, h: f64, drives: Vec<Vec<f64>>, states: Vec<Vec<Option<f64>>>, com: Vec<f64>, #[serde(rename = "static")] static_load: Vec<f64>, pose: Vec<f64>, inertia: Vec<f64> }
 fn flat(s: &WorldState, ftw: bool) -> Vec<f64> {
     let mut v: Vec<f64> = s.p.iter().chain(&s.o).chain(&s.q).chain(&s.v).chain(&s.w).chain(&s.qd).chain(&s.eta).chain(&s.xi).copied().collect();
     if let Some(t) = &s.trailer { v.extend(t.o); v.extend(t.w); v.extend(t.eta); }
@@ -20,7 +20,7 @@ fn main() {
         let mut c: Case = match serde_json::from_str(&std::fs::read_to_string(&f).unwrap()) { Ok(c) => c, Err(e) => { println!("{f}: {e}"); continue } };
         let states: Vec<Vec<f64>> = std::mem::take(&mut c.states).into_iter().map(|s| s.into_iter().map(|x| x.unwrap_or(f64::NAN)).collect()).collect();
         let ftw = c.problem.frame_twist.is_some();
-        let asm = c.asm.build(); let map = Arc::new(surface_map(&c.segs));
+        let asm = sim::assemble::assemble_vehicle(&c.problem, &c.problem.geometries()).expect("builds"); let map = Arc::new(surface_map(&c.segs));
         let mut car = world_car(&c.problem, &asm, map);
         println!("{} — steady in {} iterations", c.name, car.c.steady.iterations);
         let p = car.c.steady.pose;

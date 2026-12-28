@@ -1,14 +1,16 @@
 //! The car as the app describes it, and as it's built for the solver.
 use crate::segments::*;
-use crate::spring::SpringSpec;
+use crate::assemble::*;
+use crate::solver::Str;
+use crate::spring::BumpStopKind;
+use crate::suspension::solid_axle::SolidAxleGeometry;
+use crate::suspension::wishbone::CornerGeometry;
 use crate::tire::geometry::TireProfile;
 use crate::tire::magic::*;
 use crate::tire::model::TireForceModel;
 use crate::v3::*;
 use crate::vehicle::aero::AeroInput;
-use crate::vehicle::axle_table::*;
 use crate::vehicle::brakes::BiasCurve;
-use crate::vehicle::corner_table::CornerTable;
 use crate::vehicle::torque_reaction::TorqueReaction;
 use crate::vehicle::towing::TrailerSpec;
 use crate::vehicle::vehicle::*;
@@ -22,6 +24,9 @@ pub struct FrameTwistSpec { pub stiffness: f64, #[serde(default, skip_serializin
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VehicleProblem {
+    #[serde(default)] pub designs: CorOpt<DesignIn>, pub roots: Cor<CornerId>, pub settings: Cor<CornerSetting>, pub cg: CgIn, pub droop: f64, pub bump: f64, pub auto_preload: bool,
+    #[serde(default)] pub ride_height: RideHeight, #[serde(default)] pub frame_offset: Option<f64>, #[serde(default)] pub drop_links: Ends<Option<Vec3>>, #[serde(default)] pub drop_link_on: EndsOpt<Str>,
+    #[serde(default)] pub axles: EndsOpt<SolidAxleGeometry>, #[serde(default)] pub table_samples: Option<usize>, #[serde(default)] pub tire_grip_rear: Option<TireGrip>, #[serde(default)] pub tire_grip_corners: CorOpt<TireGrip>,
     #[serde(default)] pub ride: Option<RideSpec>,
     #[serde(default)] pub aero: Option<AirSpec>,
     pub mass: f64, pub wheelbase: f64, pub brake_bias: f64, #[serde(default)] pub brake_bias_curve: Option<BiasCurve>, pub drive_split: f64,
@@ -30,31 +35,25 @@ pub struct VehicleProblem {
     #[serde(default)] pub tire_grip: Option<TireGrip>, #[serde(default)] pub brake_limit: Option<BrakeLimit>, #[serde(default)] pub trailer: Option<TrailerSpec>, #[serde(default)] pub rolling_resistance: Option<f64>,
     #[serde(default)] pub torque_reaction: Option<TorqueReaction>, #[serde(default)] pub frame_twist: Option<FrameTwistSpec>,
 }
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct TireIn { pub profile: TireProfile, pub model: TireForceModel, #[serde(default)] pub grip: Option<TireGrip> }
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct CgIn { pub x: f64, pub height: f64, pub z: f64 }
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BumpStop { pub length: f64, pub rate: f64, #[serde(default, skip_serializing_if = "Option::is_none")] pub kind: Option<BumpStopKind>, #[serde(default, skip_serializing_if = "Option::is_none")] pub damping: Option<f64> }
+/// One corner's design; other corners can copy it.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct CornerIn {
-    /// The corner's own table, or its axle's (by number) and side.
-    #[serde(default)] pub table: Option<CornerTable>, #[serde(default)] pub axle: Option<(usize, bool)>,
-    pub spring: SpringSpec, pub unsprung_mass: f64, pub tire: TireIn, #[serde(default)] pub brake: BrakeMount, #[serde(default)] pub drive: DriveMount, #[serde(default)] pub abs: Option<bool>, #[serde(default)] pub abs_low: bool,
-    #[serde(default)] pub damper: Option<DamperSpec>, #[serde(default)] pub rigid: bool,
+pub struct DesignIn {
+    pub geometry: CornerGeometry, pub profile: TireProfile, pub model: TireForceModel, #[serde(with = "crate::json::nan")] pub spring_rate: f64, #[serde(with = "crate::json::nan")] pub free_length: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub bump_stop: Option<BumpStop>, pub unsprung_mass: f64, #[serde(default, skip_serializing_if = "Option::is_none")] pub damping: Option<DamperSpec>,
 }
-/// A built car as JSON (the checks against the first version of the simulation).
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct AssembledIn { pub corners: Vec<CornerIn>, #[serde(default)] pub axles: Vec<AxleTable>, pub ground_y: f64, pub cg: Vec3, #[serde(default)] pub shared: Option<Ends<AxleShared>>, #[serde(default)] pub frame_axis_y: f64 }
-#[derive(Clone, Debug)]
-pub struct Assembled { pub corners: [VehicleCorner; 4], pub ground_y: f64, pub cg: Vec3, pub shared: Option<Ends<AxleShared>>, pub frame_axis_y: f64 }
-impl AssembledIn {
-    pub fn build(self) -> Assembled {
-        let axles: Vec<Arc<AxleTable>> = self.axles.into_iter().map(Arc::new).collect();
-        let corners: Vec<VehicleCorner> = self.corners.into_iter().map(|c| VehicleCorner {
-            table: match (c.table, c.axle) { (_, Some((i, left))) => Table::Axle(axles[i].clone(), left), (Some(t), _) => Table::Corner(Arc::new(t)), _ => panic!("a corner without a table") },
-            spring: c.spring, unsprung_mass: c.unsprung_mass, tire: CornerTire { profile: c.tire.profile, model: c.tire.model, grip: c.tire.grip }, brake: c.brake, drive: c.drive, abs: c.abs != Some(false), abs_low: c.abs_low, damper: c.damper, rigid: c.rigid, tire_table: None,
-        }).collect();
-        Assembled { corners: corners.try_into().unwrap(), ground_y: self.ground_y, cg: self.cg, shared: self.shared, frame_axis_y: self.frame_axis_y }
-    }
+pub struct CornerSetting { pub brake: BrakeMount, pub drive: DriveMount, #[serde(default, skip_serializing_if = "Option::is_none")] pub abs: Option<bool>, #[serde(default)] pub abs_low: bool }
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct RideHeight { #[serde(default, skip_serializing_if = "Option::is_none")] pub front: Option<f64>, #[serde(default, skip_serializing_if = "Option::is_none")] pub rear: Option<f64>, #[serde(default)] pub corners: CorOpt<f64> }
+impl RideHeight { /** A corner's own ride height. */ pub fn corner(&self, id: usize) -> Option<f64> { (if is_front(id) { self.front } else { self.rear }).map(|a| a + self.corners[id].unwrap_or(0.0)) } }
+impl VehicleProblem {
+    pub fn geometries(&self) -> CorOpt<CornerGeometry> { let mut o = CorOpt::default(); for k in 0..4 { o[k] = self.designs[k].as_ref().map(|d| d.geometry.clone()); } o }
 }
 /// What a load case asks of the car.
 #[derive(Clone, Copy, Debug, Default)]

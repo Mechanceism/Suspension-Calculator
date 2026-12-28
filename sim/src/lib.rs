@@ -1,6 +1,7 @@
 //! The simulation: the car, the tires, the road and the driver. The app uses it natively on all cores;
 //! the page and the tests use the same code as WebAssembly.
 pub mod api;
+pub mod assemble;
 pub mod checks;
 pub mod fault;
 pub mod jsm;

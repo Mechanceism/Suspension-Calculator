@@ -1,5 +1,7 @@
 //! A corner's movement against its wheel's travel, in a table with smooth curves between its rows.
 use crate::jsm::*;
+use crate::solver::Str;
+use crate::suspension::wishbone::{at as corner_at, Corner};
 use crate::v3::*;
 use serde::{Deserialize, Serialize};
 
@@ -89,5 +91,37 @@ impl CornerTable {
         if wc_only { go(0, false); go(1, false); go(2, false); return; }
         for k in [0, 1, 2, 9, 11] { go(k, true); }
         for k in [6, 7, 8, 13, 14, 15] { go(k, false); }
+    }
+}
+/// A point of the suspension the table follows besides the wheel (the anti-roll bar's drop link).
+#[derive(Clone, Debug)]
+pub struct TrackedPoint { pub body: Str, pub point: Vec3 }
+/// `n` values evenly from `lo` to `hi`.
+fn spread(lo: f64, hi: f64, n: usize) -> Vec<f64> { (0..n).map(|i| lo + ((hi - lo) * i as f64) / (n as f64 - 1.0)).collect() }
+impl CornerTable {
+    /// A corner solved at `n` travels, kept as far as it can move from ride height.
+    pub fn new(corner: &Corner, rack: f64, range: [f64; 2], n: usize, extra: Option<&TrackedPoint>) -> CornerTable {
+        let qs = spread(range[0], range[1], n);
+        let states = corner.sweep(&qs, |q| corner_at(q, rack));
+        let ok = |i: usize| states[i].solve.usable();
+        let a = qs.iter().position(|&q| q >= 0.0).unwrap_or(n - 1);
+        let (mut first, mut last) = (a, a);
+        while first > 0 && ok(first - 1) { first -= 1; }
+        while last < n - 1 && ok(last + 1) { last += 1; }
+        let rows = last - first + 1;
+        let mut data = Vec::with_capacity(rows * K);
+        for i in 0..rows {
+            let s = &states[first + i];
+            let p = &s.points;
+            let ex = extra.map_or(p.wheel_center, |e| corner.point_on(s, &e.body, e.point));
+            let (ia, ib) = ((first + i).saturating_sub(1).max(first), (first + i + 1).min(last));
+            // The point of the wheel now at the road, and where it is a row earlier and later.
+            let material = corner.design_point_of(s, "upright", p.contact);
+            let (pa, pb) = (corner.point_on(&states[ia], "upright", material), corner.point_on(&states[ib], "upright", material));
+            let dq = qs[ib] - qs[ia];
+            let (w, c, x) = (p.wheel_center, p.contact, s.spin_axis);
+            data.extend([w.x, w.y, w.z, c.x, c.y, c.z, x.x, x.y, x.z, s.spring_length().unwrap_or(f64::NAN), ex.x, ex.y, ex.z, (pb.x - pa.x) / dq, (pb.y - pa.y) / dq, (pb.z - pa.z) / dq]);
+        }
+        CornerTable { lo: qs[first], hi: qs[last], step: (range[1] - range[0]) / (n as f64 - 1.0), n: rows, data }
     }
 }

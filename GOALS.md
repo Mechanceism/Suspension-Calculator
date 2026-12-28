@@ -43,7 +43,7 @@ Calculating and visualizing come first. **Later:** export to modeling software (
 ## Current status and handoff (2026-12-24)
 Read this first when picking the work up again; the details of each item are in the sections below and in [docs/MATH.md](docs/MATH.md).
 
-**Newest (2026-12-28): rounds 32 (OpenFOAM, C1–C12) and 33 (easing into a slide, the end-speed check) are merged to main** (the user: "yes, merge both rounds into main and push"); the two together pass the full suite (295 files, 1637 tests). The desktop list below is done. **Next (the user, 2026-12-27): discuss program optimizations and language changes, then the desktop application** ("changing to an application is a larger task"); the *Set up Aero* button (C13) comes with it.
+**Newest (2026-12-28): rounds 32 (OpenFOAM, C1–C12) and 33 (easing into a slide, the end-speed check) are merged to main** (the user: "yes, merge both rounds into main and push"); the two together pass the full suite (295 files, 1637 tests). The desktop list below is done. **Round 34 (speed and languages) is started on `feature/round-34`: the measurements are done (below), the user picks what to build. Then the desktop application** ("changing to an application is a larger task"); the *Set up Aero* button (C13) comes with it.
 
 **Before that (2026-12-25): round 32, the OpenFOAM wind tunnel, was done on `feature/round-32` and pushed to GitHub, but not merged then** (the user: "don't merge to main yet since it is untested"). C1–C8 are committed; the full suite passed on 93170bc (291 files, 1621 tests, 1315 s). It waits for the desktop checks below (items 4 and 5), then the merge (item 6). Main has rounds 30 (aero version 2) and 31 (torque reaction and frame twist).
 
@@ -86,6 +86,39 @@ Round 32's known limits (noted, not planned): every case carries its own copy of
 | C11 | **A second runner started by mistake** (the user, 2026-12-27, starting a runner while one was on: a Python traceback, "Address already in use"). | ✅ Done: `runnerPy.ts` takes the port before it opens the queue, and when the port is taken says so: most likely the runner is already running, its pairing code, how to stop it or use another port. It also fixes a worse one behind it: the queue was opened first, so the second runner stopped the first one's running case as "cut off" and queued it again. Test: `tests/cfdRunner.test.ts` (the first runner's case carries on). |
 | C12 | **OpenFOAM without WSL, a trial**: ESI's native Windows build (MinGW; no virtualization, no restart; Microsoft MPI for several cores, which needs an administrator). Run the same Coarse case as in WSL (item 4) and compare the forces, the time and the install. It decides what C13 installs. | ✅ Done: **native it is.** ESI's v2512 installer (197 MB against 2–3 GB; 56 s, silent, no administrator, no restart) runs the same Coarse case unchanged in 83.5 s on 11 cores (WSL 76–83 s) with the same forces: drag 292.4 N, lift 361.6 N (WSL 11 cores 289.2 / 368.6, 1 core 292.7 / 360.6). Microsoft MPI (in the installer) unpacks without its own setup, so no administrator there either; no firewall prompt; folders with a space and an accent work; 639 MB of it is enough. The runner (`runnerPy.ts`, version 2) runs it directly: finds it, its own MPI, one rank a real core less one, no windows, a cancelled case's programs all stopped. **It also installs it itself** (`Setup`, `--setup`): the download checked by SHA-256 and carried on after a cut, unpacked into %LOCALAPPDATA%\SuspensionCalculator, tried on pitzDaily on 2 cores, its progress sent to the app (`cfd.setup`); an entry in Settings > Apps and `--uninstall`; `--app` (no window, ends after 15 min unused), `--code`, and a link that starts it. Run on the desktop into a throwaway folder: 68 s from start to tested with the whole download, then a 2-case job (one cancelled), then uninstalled. **A bug found on the way** (the queue test failed twice under the full suite): Windows refuses to replace `queue.json` while another program (a virus scanner) reads it, and the runner then failed the running case and could stop its queue. It waits and tries again now, and never fails a case for it (test in `cfdRunner.test.ts`). |
 | C13 | **One button** (the user, 2026-12-27, on C9's panel: "This is too many steps for the user, especially in this small settings menu … I imagine a setup aero button that prompts and after accepting installs OpenFOAM and then it signals when connected"). *Set up Aero* opens a window of its own: what it installs, the size, what Windows will ask; *Install* / *Not now*; the progress in plain words; then *Aero ready* by itself: no code to type (the app puts its own in the installer and watches for the runner), no Linux password, the runner started when it's needed. The zip, the cores and the steps by hand under *Advanced*. In the browser one downloaded file has to be opened; in the desktop app (after this round) *Install* runs it. | **Moved to the desktop app** (the user, 2026-12-27: "leave the Set up Aero button for the desktop app"). Until then the panel keeps C9's setup steps. The browser's half (a downloaded .cmd that fetches Python and starts the runner) was tried 2026-12-27 and dropped: Windows Defender stops its text as *Trojan:Win32/ClickFix* (a web page getting you to run a script that downloads and starts something: what it is, honestly meant or not), and working round a virus scanner isn't an option. The desktop app starts C12's runner itself, with no script; its installer should be signed. |
+
+**Round 34 (2026-12-28), speed and languages, on `feature/round-34`** (from main c7f1405). The user: "begin testing times to see if another languages would be better for different tasks including the main computations, visuals, testing, and etc". L1 (measuring) is done; nothing in the app is changed yet. Measured on the desktop (Ryzen 9 3900X, 12 cores) with the user's Visceral 2 (`tests/fixtures/slideCliff.susp.json`).
+
+*Where a test run's time goes:* Autocross (simple) 3.4–4 s, (complex) 20–22 s, Balanced 18–19.5 s. About half is the car's step (`world.ts`), the other half the ride loop around it (the driver, `car.result`, the planned line, the stop and course checks). Each test takes about 5 times the steps of one lap (the ladder's re-drives and the second line). Workers: 17 runs/min with 1, 89 with 6, 115 with 12, no more past 12.
+
+*The car's step alone, the same maths ported (each agrees with the app to about 1e-13 after 5,000 steps):*
+
+| Version | One core, µs a step | Against the app, like for like* | 12 at once, steps/ms |
+|---|---|---|---|
+| The app now | 60.3 (about 50 without the road lookup) | 1× | – |
+| Tuned JavaScript | 16.1–16.5 | about 3× | 564 |
+| Rust, WebAssembly | 13.8 | about 3.6× | – |
+| C++, WebAssembly | 10.8–10.9 | about 4.6× | 869 |
+| Rust, native | 10.9–11.2 | about 4.5× | – |
+| C++, native | 7.9–8.7 | about 6× | 1025 |
+
+*The ports leave out the road lookup (about 10 µs). The Rust port keeps its bounds checks and copies rows, so it isn't fully tuned.
+
+| Task | Measured | Language change? |
+|---|---|---|
+| Main computations | The table above. The step alone faster gives at most about 1.6–2× a whole run (estimate); more needs the whole ride loop reworked. | Maybe, after L2: structure gives the first 3× |
+| Visuals | Production build: 106 fps playing a run back, 116–120 cornering. Dev server: 16 and 51–80 (React's development mode). | No |
+| Design changes | About 160 ms with the Vehicle/Tests panels open, 12 ms in the Corner view. The CFD panel builds its case on every change; `assembleVehicle`, the shimmy check and the spring fit are most of the rest. | No: do less work |
+| Test suite | 1637 tests in 215–270 s; 40 of the 295 files take 82 % of the time, nearly all driving simulations. | No: it follows the simulation's speed |
+| Build, type check | 1.2 s, 3.1 s | No |
+
+| # | Planned (the user picks) |
+|---|---|
+| L2 | Restructure the car's step in TypeScript (flat arrays, nothing allocated or looked up by name per step), same results; prove the gain on whole runs. |
+| L3 | Then the ride loop: in TypeScript, or the step and loop together in C++ or Rust (WebAssembly in the browser, native in the desktop app). Decide from L2's numbers. |
+| L4 | Design changes: build the CFD case only when its section is in use; the shimmy check and spring fit after the edit settles. |
+| L5 | An easy way to start the production build, for normal use. |
+| L6 | Fewer re-drives per test (the 5×): changes which laps are driven, so it needs the benchmark. |
 
 **Round 33 (2026-12-27), the driver eases off as a slide starts, on `feature/round-33`** (from main b4789cc; merged to main 2026-12-28 with round 32). From round 32's P15 (on `feature/round-32`): the lap time's 0.1–0.5 s jumps with small design changes have three causes — the slide catch's cliff, the line variant flipping, the ladder's way in. The user (2026-12-27): "I like option A" (the driver easing the throttle as the rear nears its grip), then "drop B and do A on a seperate branch" (B, choosing the line by its driven time, mostly exists already: round 22's check drives the least curvature too when the chosen line drives 4 % over its plan, and keeps the quicker).
 

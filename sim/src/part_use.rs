@@ -74,6 +74,7 @@ impl PartUseTracker {
     }
     pub fn spec(&self, k: usize, part: &str) -> Option<&PartStrengthSpec> { self.corners[k].as_ref()?; self.strength.specs(k)?.get(part) }
     pub fn factor(&self, k: usize, part: &str) -> f64 { self.strength.factor_of(self.spec(k, part)) }
+    pub fn run_used(&self) -> bool { (0..4).any(|k| self.run[k].is_some()) }
     pub fn save(&self) -> PartUseState { PartUseState { run: self.run.clone(), gate: self.gate } }
     pub fn restore(&mut self, s: &PartUseState) {
         for k in 0..4 { if s.run[k].is_some() { self.run[k] = s.run[k].clone(); } if self.corners[k].is_some() && s.gate[k].is_some() { self.gate[k] = s.gate[k]; } }

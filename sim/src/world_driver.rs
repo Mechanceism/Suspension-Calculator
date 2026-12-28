@@ -39,7 +39,7 @@ pub struct DriverOptions {
 }
 impl Default for DriverOptions { fn default() -> Self { DriverOptions { hands: Default::default(), exact: false, k0: 0.0, resist: None, power: None, line: None, catch_slides: true, room: None, feet: true, slide_ease: true, line_ease: true } } }
 #[derive(Clone, Copy, Debug, Default)]
-pub struct CarOnCourse { pub segment: usize, pub s: f64, pub total: f64, pub e_y: f64, pub e_psi: f64, pub u: f64, pub v: f64, pub at: CourseWhere }
+pub struct CarOnCourse { pub segment: usize, pub s: f64, pub total: f64, pub e_y: f64, pub e_psi: f64, pub u: f64, pub v: f64, pub at: CourseWhere, /** The center of gravity and the body's heading. */ pub cg: V3, pub heading: f64 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Tech { Hb, Lfb, Ll, Clutch, Power }
@@ -332,7 +332,7 @@ impl WorldDriver {
         self.st.hint_cg = w.segment;
         let hd = car.attitude(s).0;
         let (fx, fy) = (cos(hd), sin(hd));
-        CarOnCourse { segment: front.segment, s: front.s, total: front.total, e_y: w.lateral, e_psi: wrap(hd - w.heading), u: cv[0] * fx + cv[1] * fy, v: -cv[0] * fy + cv[1] * fx, at: w }
+        CarOnCourse { segment: front.segment, s: front.s, total: front.total, e_y: w.lateral, e_psi: wrap(hd - w.heading), u: cv[0] * fx + cv[1] * fy, v: -cv[0] * fy + cv[1] * fx, at: w, cg: cp, heading: hd }
     }
     #[allow(non_snake_case)]
     pub fn command(&mut self, car: &mut WorldCar, s: &WorldState, last: Option<&WorldEval>, h: f64) -> (WorldDrive, CarOnCourse, DriverNote) {

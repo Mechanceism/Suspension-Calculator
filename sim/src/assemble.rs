@@ -33,6 +33,7 @@ pub struct Assembled {
 #[derive(Debug, Default)]
 pub struct Made {
     pub steer: OnceLock<Arc<SteerTable>>, pub levers: OnceLock<Option<Arc<SteerLevers>>>, pub turns: Mutex<HashMap<(PathKind, u64, u64), SteerNeed>>, pub ratings: Mutex<HashMap<(usize, u64), Option<f64>>>,
+    /** The grip the car has standing (g). */ pub rest_grip: OnceLock<f64>, pub tires: OnceLock<Arc<[crate::ride::TireRating; 4]>>,
 }
 fn bump_spec(d: &DesignIn, rate: f64, free_length: f64) -> SpringSpec {
     let mut s = SpringSpec { rate, free_length, bump_stop_length: None, bump_stop_rate: None, bump_stop_kind: None, bump_stop_damping: None };

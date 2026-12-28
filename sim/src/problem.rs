@@ -14,6 +14,7 @@ use crate::suspension::wishbone::CornerGeometry;
 use crate::tire::geometry::TireProfile;
 use crate::tire::magic::*;
 use crate::tire::model::TireForceModel;
+use crate::tire::thermal::TireCompound;
 use crate::v3::*;
 use crate::vehicle::aero::AeroInput;
 use crate::vehicle::brakes::BiasCurve;
@@ -42,7 +43,12 @@ pub struct VehicleProblem {
     #[serde(default)] pub torque_reaction: Option<TorqueReaction>, #[serde(default)] pub frame_twist: Option<FrameTwistSpec>,
     #[serde(default)] pub steering: Option<SteeringSpec>, #[serde(default)] pub steer_system: Option<SteerSystem>, #[serde(default)] pub pneumatic_trail: Option<f64>, #[serde(default)] pub powertrain: Option<Powertrain>, #[serde(default)] pub motors: Vec<Motor>,
     #[serde(default)] pub handbrake: Option<Vec<CornerId>>, #[serde(default)] pub steer_brakes: Vec<SteerBrake>, #[serde(default)] pub signals: Vec<SignalNode>, #[serde(default)] pub strength: Option<StrengthSettings>,
+    #[serde(default)] pub seat: Option<Seat>, #[serde(default)] pub tire_compound: EndsOpt<TireCompound>, #[serde(default)] pub tire_compound_corners: CorOpt<TireCompound>,
 }
+/// Where the driver sits, from the center of gravity (mm).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Seat { pub above: f64, pub ahead: f64 }
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CgIn { pub x: f64, pub height: f64, pub z: f64 }
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]

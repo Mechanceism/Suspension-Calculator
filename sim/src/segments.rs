@@ -1,4 +1,5 @@
 //! What a test is made of: its segments, their slopes, and the states of the car worth checking in them.
+use crate::drift::DriftPlan;
 use crate::checks::CheckProfile;
 use crate::jsm::*;
 use crate::plan::*;
@@ -71,6 +72,8 @@ pub struct SegmentSpec {
     /// The rules of this segment, when it has its own.
     #[serde(default, skip_serializing_if = "Option::is_none")] pub checks: Option<Arc<CheckProfile>>,
     #[serde(default, skip_serializing_if = "Option::is_none")] pub weight: Option<f64>,
+    /// The drift worked out for this turn.
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub drift: Option<Arc<DriftPlan>>,
 }
 impl SegmentSpec {
     pub fn lat(&self) -> Option<f64> { self.lat_g.filter(|x| x.is_finite()) }

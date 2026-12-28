@@ -106,6 +106,17 @@ fn run(name: &str, args: &str) -> Result<String, String> {
             }
             format!("[{}]", out.join(","))
         }
+        // A whole drive; `from`: driven again from that segment on, as a resumed one.
+        "rideReport" => {
+            #[derive(Deserialize)] #[serde(rename_all = "camelCase")] struct A { p: Arc<VehicleProblem>, segs: Vec<SegmentSpec>, handling: bool, driver_speed: bool, line: Option<f64>, lane_car_width: Option<f64>, from: Option<usize> }
+            let a: A = get(args)?; let p = &a.p;
+            let Some(m) = assemble_vehicle(p, &p.geometries()) else { return Ok("null".into()) };
+            let line = a.line.map(|w| crate::line::planned_line(&a.segs, &crate::line::LineOptions { car_width: w, ..Default::default() }));
+            let o = crate::ride::RideOptions { handling: a.handling, driver_speed: a.driver_speed, line, lane_car_width: a.lane_car_width, ..Default::default() };
+            let run = crate::ride_world::ride_world(p, &m, &a.segs, &o, &mut Default::default());
+            let again = a.from.filter(|&f| run.checkpoints.get(f).is_some_and(|c| c.is_some())).map(|f| { let r = crate::ride_world::ride_world(p, &m, &a.segs, &crate::ride::RideOptions { resume: run.checkpoints[f].clone(), ..o.clone() }, &mut Default::default()); crate::ride::join_ride(&run, r, f) });
+            format!("{{\"run\":{},\"again\":{}}}", to_js(&run), to_js(&again))
+        }
         _ => return Err(json!({ "unknown": name }).to_string()),
     })
 }

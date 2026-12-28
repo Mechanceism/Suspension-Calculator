@@ -8,7 +8,16 @@ import type { VehicleCorner } from '../vehicle/vehicle';
 import { G } from './segments';
 
 /** Tire tables already built, by tire (profile + force model): reused across runs (optimizers run many). */
-const TABLES = new Map<string, (h0: number, tilt: number) => number>();
+const TABLES = new Map<string, TireTable>();
+
+/** A tire's table as a function, with its numbers (round 34, L2: the driving model reads them itself). */
+export interface TireTable {
+  (h0: number, tilt: number): number;
+  /** Force by height (rows, from `hLo` every 0.5 mm, 0 from `hHi` on) and tilt (17 columns, −0.2 … 0.2 rad). */
+  grid: { data: Float64Array; hLo: number; hHi: number; rows: number };
+}
+/** The table's spacing: height (mm), tilt (rad), its first tilt, its columns. */
+export const TIRE_GRID = { dh: 0.5, dt: 0.025, t0: -0.2, cols: 17 } as const;
 
 /**
  * Round 6: the damping (N·s/m) of a tire bottomed on its rim — from 85 % of its section height, eased in over 5 mm, up to
@@ -24,7 +33,7 @@ export function rimDamping(c: Pick<VehicleCorner, 'tire' | 'tireForceAt'>, h0: n
 }
 
 /** Vertical tire force vs wheel-center height above the ground and tilt, tabulated once per tire. */
-export function tireTable(c: VehicleCorner): (h0: number, tilt: number) => number {
+export function tireTable(c: VehicleCorner): TireTable {
   const key = JSON.stringify([c.tire.profile, c.tire.model]);
   const hit = TABLES.get(key);
   if (hit) return hit;
@@ -34,7 +43,7 @@ export function tireTable(c: VehicleCorner): (h0: number, tilt: number) => numbe
   return fn;
 }
 
-function buildTireTable(c: VehicleCorner): (h0: number, tilt: number) => number {
+function buildTireTable(c: VehicleCorner): TireTable {
   const R = c.tire.profile.radius;
   const hLo = R - 90, hHi = R + 2, dh = 0.5;
   const tLo = -0.2, tHi = 0.2, dtl = 0.025;
@@ -46,7 +55,7 @@ function buildTireTable(c: VehicleCorner): (h0: number, tilt: number) => number 
       data[i * nt + j] = patch.inContact ? tireForce(c.tire.model, c.tire.profile, patch).force : 0;
     }
   }
-  return (h0, tilt) => {
+  const at = (h0: number, tilt: number) => {
     if (h0 >= hHi) return 0;
     const fi = Math.max(0, (h0 - hLo) / dh), fj = Math.min(nt - 1, Math.max(0, (tilt - tLo) / dtl));
     const i = Math.min(nh - 2, Math.floor(fi)), j = Math.min(nt - 2, Math.floor(fj));
@@ -56,5 +65,6 @@ function buildTireTable(c: VehicleCorner): (h0: number, tilt: number) => number 
     // Below the table (a huge deflection): keep the last slope so the tire still pushes back.
     return h0 >= hLo ? f : f + ((hLo - h0) / dh) * (v(0, j) - v(1, j));
   };
+  return Object.assign(at, { grid: { data, hLo, hHi, rows: nh } });
 }
 

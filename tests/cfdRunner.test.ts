@@ -46,7 +46,12 @@ describe.skipIf(!can)('the OpenFOAM runner (round 32, C6)', () => {
   const killStrays = () => {
     if (process.platform !== 'win32') return;
     const tag = path.basename(dir);
-    spawnSync('powershell', ['-NoProfile', '-Command', `Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*${tag}*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }`]);
+    spawnSync('powershell', ['-NoProfile', '-Command', `Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -like '*${tag}*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }`]);
+  };
+  /** Stop the runner of a folder alone, whatever it started left running (Windows; elsewhere `stop` does). */
+  const killRunner = (folder: string) => {
+    if (process.platform !== 'win32') return;
+    spawnSync('powershell', ['-NoProfile', '-Command', `Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -like '*--folder*${path.basename(dir)}*${path.basename(folder)}*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }`]);
   };
   afterAll(() => {
     for (const p of procs) p.kill();
@@ -262,6 +267,9 @@ print('RESULT' + json.dumps([[j['id'] for j in x] for x in out]))`;
     l.ask({ type: 'cfd.submit', job: { id: 'j4', cases: [{ name: 'long', files: caseFor('long', 0).files }] } });
     await l.wait((m) => m.type === 'cfd.progress' && m.stage === 'simpleFoam');
     l.ws.close();
+    // (The runner itself first: with its case's programs stopped a moment before it, a busy computer gave it the time to
+    // write the case down as failed.)
+    killRunner(folder);
     await stop(r.proc);
     killStrays();
     const q = JSON.parse(fs.readFileSync(path.join(folder, 'queue.json'), 'utf8'));

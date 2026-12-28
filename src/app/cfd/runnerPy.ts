@@ -21,7 +21,7 @@ export const CFD_RUNNER_FILE = 'sc_cfd_runner.py';
 const RUNNER_BODY = String.raw`
 
 # --- The OpenFOAM runner. ---
-import os, sys, time, argparse, subprocess, shutil, signal
+import os, sys, time, argparse, errno, subprocess, shutil, signal
 
 RUNNER_VERSION = __VERSION__
 DEFAULT_PORT = __PORT__
@@ -497,7 +497,6 @@ def main(argv=None):
     ap.add_argument('--new-code', action='store_true', help='make a new pairing code')
     args = ap.parse_args(argv)
     of = find_openfoam(args.openfoam)
-    runner = Runner(args.folder, of, args.cores, args.bash)
     saved_path = os.path.join(args.folder, 'runner.json')
     saved = {}
     if os.path.isfile(saved_path) and not args.new_code:
@@ -508,7 +507,20 @@ def main(argv=None):
             saved = {}
     info = {'target': 'openfoam', 'host': 'OpenFOAM runner ({})'.format(of['version'] if of else 'OpenFOAM not found'), 'runner': RUNNER_VERSION}
     srv = RunnerServer(args.port, info, host=args.host, code=saved.get('code'))
-    srv.start()
+    # (The port first: a runner already there keeps its queue and its running case, which Runner() would take as cut off.)
+    try:
+        srv.start()
+    except OSError as e:
+        # (Windows says a port held exclusively is 'forbidden'.)
+        if e.errno != errno.EADDRINUSE and getattr(e, 'winerror', None) not in (10048, 10013):
+            raise
+        print('Port {} is already in use: most likely the runner is already running, in another window.'.format(args.port))
+        if saved.get('code'):
+            print('You can use that one: its pairing code is {}.'.format(saved['code']))
+        print('To start a new one, stop the other first (Ctrl+C in its window), or give another port: --port {}'.format(args.port + 1))
+        sys.stdout.flush()
+        return 1
+    runner = Runner(args.folder, of, args.cores, args.bash)
     with open(saved_path, 'w') as f:
         json.dump({'code': srv.code}, f)
     print('Suspension Calculator CFD runner {} on port {}.'.format(RUNNER_VERSION, args.port))
@@ -561,7 +573,7 @@ def main(argv=None):
 
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main())
 `;
 
 /** The runner as the file you download. */

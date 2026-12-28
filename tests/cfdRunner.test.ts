@@ -188,6 +188,29 @@ describe.skipIf(!can)('the OpenFOAM runner (round 32, C6)', () => {
     await stop(r.proc);
   }, 120000);
 
+  it('a second runner started by mistake says the first is running, with its code, and leaves its case alone', async () => {
+    const folder = path.join(dir, 'q5'), port = 47900 - Math.floor(Math.random() * 40);
+    const r = await start(folder, port, [], { FAKE_DELAY: '0.5' });
+    const l = await link(port, r.code);
+    await l.wait((m) => m.type === 'cfd.status');
+    l.ask({ type: 'cfd.submit', job: { id: 'j5', cases: [{ name: 'long', files: caseFor('long', 0).files }] } });
+    await l.wait((m) => m.type === 'cfd.progress' && m.stage === 'simpleFoam' && Number(m.iteration) > 0);
+    const second = spawnSync(python!, [runnerFile, '--folder', folder, '--port', String(port), '--openfoam', of, '--bash', bash!], { encoding: 'utf8', timeout: 30000 });
+    expect(second.status, second.stderr).toBe(1);
+    expect(second.stderr).not.toMatch(/Traceback/);
+    expect(second.stdout).toMatch(/already in use: most likely the runner is already running/);
+    expect(second.stdout).toContain(`its pairing code is ${r.code}`);
+    // The queue still has the case running (a second runner used to stop it and queue it again), and it goes on.
+    const c = JSON.parse(fs.readFileSync(path.join(folder, 'queue.json'), 'utf8')).jobs[0].cases[0];
+    expect(c.status).toBe('running');
+    expect(c.note).toBeUndefined();
+    const seen = Math.max(...l.got.filter((m) => m.type === 'cfd.progress').map((m) => Number(m.iteration) || 0));
+    await l.wait((m) => m.type === 'cfd.progress' && Number(m.iteration) > seen);
+    l.ws.close();
+    await stop(r.proc);
+    killStrays();
+  }, 120000);
+
   it('keeps its queue: a case cut off by stopping runs again when it starts again, from the start', async () => {
     const folder = path.join(dir, 'q4'), port = 47950 + Math.floor(Math.random() * 40);
     const r = await start(folder, port, [], { FAKE_DELAY: '0.5' });

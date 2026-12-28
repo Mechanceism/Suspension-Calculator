@@ -270,10 +270,9 @@ function useCarDesign(car: ComparedCar, corner?: CornerId): DesignOverrideValue 
   const mode = useCompareView((s) => s.mode);
   const picked = useCompareView((s) => s.picked);
   const runs = useCompare((s) => s.runs);
-  const t = usePlayback((s) => (mode === 'tests' ? s.t : 0));
   const base = useMemo(() => (snap ? withActiveCorner(snap.design, activeCorner) : null), [snap, activeCorner]);
   const frames = useMemo(() => (snap && mode === 'tests' ? carFrames(pickedRow(), car) : []), [snap, car, mode, picked, runs]); // eslint-disable-line react-hooks/exhaustive-deps
-  const frame = frames.length ? frameAt(frames, t) : undefined;
+  const frame = usePlayback((s) => (frames.length ? frameAt(frames, s.t) : undefined));
   return useMemo(() => (base && frame ? { ...base, ...framePatch(frame) } : base), [base, frame]);
 }
 

@@ -13,7 +13,7 @@
  * No case split between "rectangle" (γ = 0) and "ellipse" (γ ≠ 0) patches is needed.
  */
 import { engine, engineAsking } from '../../sim/engine';
-import { type Vec3, add, scale, dot, cross, normalize, addScaled } from '../math/vec3';
+import type { Vec3 } from '../math/vec3';
 
 export interface TireProfile {
   /** Outer (unloaded) radius, mm. */
@@ -28,8 +28,6 @@ export interface TireProfile {
 
 /** Slice radius R(s): flat across the tread, quarter-circle shoulders (radius drops to R − r_e at the edge). */
 export const sliceRadius: (p: TireProfile, s: number) => number = engine('sliceRadius');
-
-const chord = (R: number, d: number) => (Math.abs(d) >= R ? 0 : 2 * Math.sqrt(R * R - d * d));
 
 export interface LocalPatch {
   inContact: boolean;
@@ -114,32 +112,7 @@ export interface ContactPatch extends LocalPatch {
 }
 
 /** World-space contact patch for a wheel at `center` with outboard unit spin axis `spinAxis`. */
-export function contactPatch(center: Vec3, spinAxis: Vec3, ground: Ground, p: TireProfile, outlineSamples = 40): ContactPatch {
-  const a = normalize(spinAxis);
-  const n = normalize(ground.normal);
-  const sinG = dot(n, a);
-  const cosG = Math.sqrt(Math.max(1e-12, 1 - sinG * sinG));
-  const h0 = dot(n, add(center, scale(ground.point, -1)));
-  const local = localPatch(p, h0, sinG);
-  const inclination = -Math.asin(Math.max(-1, Math.min(1, sinG)));
-  // In-plane "down" direction and rolling direction.
-  const u = normalize(addScaled(scale(n, -1), a, sinG));
-  const t = cross(a, u);
-  const at = (s: number, dist: number) => addScaled(addScaled(center, a, s), u, dist);
-  if (!local.inContact) return { ...local, inclination, centerHeight: h0, centroid: null, outline: [] };
-  const left: Vec3[] = [];
-  const right: Vec3[] = [];
-  for (let i = 0; i <= outlineSamples; i++) {
-    const s = local.sMin + ((local.sMax - local.sMin) * i) / outlineSamples;
-    const ds = (h0 + s * sinG) / cosG;
-    const halfL = chord(sliceRadius(p, s), ds) / 2;
-    const m = at(s, ds);
-    left.push(addScaled(m, t, halfL));
-    right.push(addScaled(m, t, -halfL));
-  }
-  const outline = [...left, ...right.reverse(), left[0]!];
-  return { ...local, inclination, centerHeight: h0, centroid: at(local.centroidS, local.centroidD), outline };
-}
+export const contactPatch: (center: Vec3, spinAxis: Vec3, ground: Ground, p: TireProfile, outlineSamples?: number) => ContactPatch = engine('contactPatch');
 
 /**
  * Area-weighted sample points over the contact patch (world coordinates), for integrals such as

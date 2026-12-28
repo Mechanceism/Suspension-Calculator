@@ -41,6 +41,7 @@ import { DIM_LABEL, dimValueNow, framePointKeys, isMirrored, parseDimRangeKey } 
 import type { VehicleModel, VehicleCornerView, AckermannAxle } from '../useVehicle';
 import { CameraRig, DevProjectBridge, ViewButtons, useMiddleDoubleClick, type FocusTarget } from './Viewport';
 import { FadeRoot } from './viewFade';
+import { RestWhenStill } from './RestWhenStill';
 import { COLORS, CustomDrawing } from './Scene';
 import { Joint, Seg, Polyline, Tri, Wheel, PatchMesh, Coilover, Arrow } from './primitives';
 import { tireColors, GRIP_STOPS, GRIP_OVER, LOAD_STOPS } from '../gripColors';
@@ -1045,6 +1046,7 @@ export function VehicleViewport({ model, memoryKey = 'vehicle', active = true, g
           ? <OrthographicCamera makeDefault position={[0, 300, 8000]} zoom={0.3} near={1} far={200000} />
           : <PerspectiveCamera makeDefault position={[0, 300, 6000]} fov={30} near={1} far={200000} />}
         <CameraRig target={target} memoryKey={memoryKey} fallbackKey={memoryKey === 'vehicle' ? 'testsStatic' : 'vehicle'} active={active} />
+        <RestWhenStill active={active} />
         <FadeRoot viewKey={memoryKey} />
         <DevProjectBridge />
         <group ref={carRef(tagRefs.objs, tags?.find((t) => t.main)?.id ?? 'main')}>{model && (mainHidden ? <VehicleScene model={model} arrows={[]} editable={false} hideCar /> : <VehicleScene model={model} arrows={arrows} editable={editable} paint={paint} />)}</group>

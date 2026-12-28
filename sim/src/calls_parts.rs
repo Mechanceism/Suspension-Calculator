@@ -182,6 +182,7 @@ pub fn call(name: &str, args: &str) -> Result<String, String> {
         "localPatch"(p: TireProfile, h0: f64, tilt: f64, sampled: Option<bool>) => local_patch(&p, h0, tilt, sampled != Some(false));
         "roadPatch"(p: TireProfile, h0: f64, tilt: f64, rise: Fun, up: f64, step: Option<f64>) => { let r = road_patch(&p, h0, tilt, |s, x, d| rise.at3(s, x, d), up, step.unwrap_or(50.0)); obj! { patch: r.patch, flat: r.flat, lean: r.lean, x: r.x, y: r.y } };
         "airVolume"(p: TireProfile) => air_volume(&p);
+        "contactPatch"(center: Vec3, axis: Vec3, g: Ground, p: TireProfile, n: Option<usize>) => contact_patch(center, axis, g.point, g.normal, &p, n.unwrap_or(40));
         "patchSamples"(center: Vec3, axis: Vec3, g: Ground, p: TireProfile, ns: Option<usize>, nt: Option<usize>) => { let (points, weights) = patch_samples(center, axis, g.point, g.normal, &p, ns.unwrap_or(40), nt.unwrap_or(16)); obj! { points: points, weights: weights } };
         "patchGrip"(center: Vec3, axis: Vec3, g: Ground, p: TireProfile, load: f64, m: GripModel) => patch_grip(center, axis, g.point, g.normal, &p, load, &m);
         "mfLateral"(m: TireGrip, alpha: f64, i: MFInputs) => magic::lateral(&m, alpha, &i);

@@ -3,7 +3,7 @@
  * model only, tests only. Plus settings export / import (preferences, not the project).
  * Unsaved changes are tracked per part (model, tests) since the last save or export of that part.
  */
-import { useMemo } from 'react';
+import { useMemo, useRef } from 'react';
 import { CAR_PROFILES, carProfileDesign } from './carProfiles';
 import { useShallow } from 'zustand/react/shallow';
 import { useApp, pickDesign } from './store';
@@ -33,15 +33,17 @@ let resultsSource: () => Record<string, SavedResult> = () => ({});
 export const setResultsSource = (fn: () => Record<string, SavedResult>) => { resultsSource = fn; };
 export const currentResults = () => resultsSource();
 
-/** Which parts differ from their last save / export. */
+/** Which parts differ from their last save / export (while something is dragged, as they were when the drag began: round 37). */
 export function useDirtyParts(): { model: boolean; tests: boolean } {
   const design = useApp(useShallow(pickDesign));
   const savedModel = useApp((s) => s.savedSnapshot);
   const savedTests = useApp((s) => s.savedTests);
-  return useMemo(() => ({
+  const dragging = useApp((s) => s.interacting);
+  const last = useRef<{ model: boolean; tests: boolean } | null>(null);
+  return useMemo(() => (dragging && last.current ? last.current : last.current = {
     model: modelSnapshot(design) !== savedModel,
     tests: testsSnapshot(design) !== (savedTests ?? testsSnapshot({ tests: [] })),
-  }), [design, savedModel, savedTests]);
+  }), [design, savedModel, savedTests, dragging]);
 }
 
 /** True when anything is unsaved. */

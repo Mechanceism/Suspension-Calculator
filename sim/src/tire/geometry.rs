@@ -210,6 +210,34 @@ pub fn air_volume(p: &TireProfile) -> f64 {
     v
 }
 /// Points over the patch with the area each stands for.
+/// A patch placed in the world, with its closed outline on the ground.
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContactPatch {
+    #[serde(flatten)] pub local: LocalPatch,
+    pub inclination: f64, pub center_height: f64, pub centroid: Option<crate::v3::Vec3>, pub outline: Vec<crate::v3::Vec3>,
+}
+pub fn contact_patch(center: crate::v3::Vec3, spin: crate::v3::Vec3, ground: crate::v3::Vec3, normal: crate::v3::Vec3, p: &TireProfile, n_out: usize) -> ContactPatch {
+    use crate::m3::*; use crate::v3::*;
+    let (a, n) = (normalize(spin), normalize(normal));
+    let sin_g = dot(n, a);
+    let cos_g = sqrt(max(1e-12, 1.0 - sin_g * sin_g));
+    let h0 = dot(n, add(center, scale(ground, -1.0)));
+    let local = local_patch(p, h0, sin_g, true);
+    let inclination = -asin(max(-1.0, min(1.0, sin_g)));
+    if !local.in_contact { return ContactPatch { local, inclination, center_height: h0, centroid: None, outline: vec![] }; }
+    // Down in the wheel's plane, and the rolling direction.
+    let u = normalize(add_scaled(scale(n, -1.0), a, sin_g));
+    let t = cross(a, u);
+    let at = |s: f64, d: f64| add_scaled(add_scaled(center, a, s), u, d);
+    let edge = |i: usize, side: f64| {
+        let s = local.s_min + ((local.s_max - local.s_min) * i as f64) / n_out as f64;
+        let d = (h0 + s * sin_g) / cos_g;
+        add_scaled(at(s, d), t, side * chord(slice_radius(p, s), d) / 2.0)
+    };
+    let outline = (0..=n_out).map(|i| edge(i, 1.0)).chain((0..=n_out).rev().map(|i| edge(i, -1.0))).chain([edge(0, 1.0)]).collect();
+    ContactPatch { local, inclination, center_height: h0, centroid: Some(at(local.centroid_s, local.centroid_d)), outline }
+}
 pub fn patch_samples(center: crate::v3::Vec3, spin: crate::v3::Vec3, ground: crate::v3::Vec3, normal: crate::v3::Vec3, p: &TireProfile, ns: usize, nt: usize) -> (Vec<crate::v3::Vec3>, Vec<f64>) {
     use crate::m3::*; use crate::v3::*;
     let (a, n) = (normalize(spin), normalize(normal));

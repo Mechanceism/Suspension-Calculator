@@ -32,6 +32,7 @@ import { between, ease, lastCamera, onScreen, placeFor, recallView, rememberView
 import { VIEWS, pinchScale } from './Viewport';
 import type { ViewName } from '../store';
 import { FadeRoot, fadeIn, isLeaving } from './viewFade';
+import { RestWhenStill } from './RestWhenStill';
 import { useCanvasSettings } from '../device';
 import { CarTagsSync, CarTagsLayer, useCarTagRefs, useCarFlags, carRef, carBox, type CarTag } from './CarTags';
 
@@ -1024,6 +1025,7 @@ export function CourseViewport({ model, test, ghosts = [], active = true, mainLa
         {ghosts.map((g) => <TrailerOnCourse key={`t|${g.label}|${g.color}`} frames={g.frames} color={g.color} />)}
         {/* The ground just below the course's lowest point (it can't cut through the road), potholes included. */}
         {groundOn && <CourseGround center={extent.center} low={extent.low} span={extent.span} bg={bg} />}
+        <RestWhenStill active={active} clock />
         <FadeRoot viewKey={SLOT} />
         <CourseCamera active={active} mode={tv.camera} follow={tv.follow} focus={focus} spread={spread} followPose={followPose} carPose={poseNow} carDistance={carDistance} trackAt={trackAt} roadUnder={roadUnder} length={length} groundY={model?.groundY ?? 0} size={size} reach={reach} resetKey={resetKey} viewRequest={viewRequest} fitSphere={fitSphere} lockTo={lockTo} frameSphere={frameSphere} hubRadius={hubRadius} />
         {tagged.length > 0 && <CarTagsSync cars={tagged} objs={tagRefs.objs} layer={tagRefs.layer} tip={tagRefs.tip} flags={flagsOn} />}

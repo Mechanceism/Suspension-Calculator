@@ -12,7 +12,7 @@ import * as THREE from 'three';
 import { create } from 'zustand';
 import { useApp, mergedCorners, rootOf } from '../store';
 import { segmentSpec, runTrackWidths, usesLine, type TestDesign } from '../tests';
-import { course, courseRoadHeight, placeOnCourse, type CoursePoint } from '../../core/tests/course';
+import { course, courseRoadHeights, placeOnCourse, type CoursePoint } from '../../core/tests/course';
 import type { PlaybackFrame } from '../../core/tests/run';
 import type { CornerId } from '../../core/vehicle/vehicle';
 import type { ChassisPose } from '../../core/vehicle/vehicle';
@@ -140,13 +140,14 @@ function Road({ points, segs, halfWidth }: { points: CoursePoint[]; segs: Return
     const M = 9; // across
     const pos: number[] = [], col: number[] = [], idx: number[] = [];
     const base = new THREE.Color('#3a4150'), rough = new THREE.Color('#4d4a3a'), up = new THREE.Color('#ffb703'), down = new THREE.Color('#4cc9f0');
+    const heights = courseRoadHeights(segs, points.flatMap((p) => Array.from({ length: M }, (_, j) => ({ segment: p.segment, s: p.s, lateral: halfWidth(p.segment) * ((2 * j) / (M - 1) - 1) }))));
     points.forEach((p, i) => {
       const w = halfWidth(p.segment);
       const sg = segs[p.segment];
       const isRough = !!sg?.road?.rough;
       for (let j = 0; j < M; j++) {
         const lat = -w + (2 * w * j) / (M - 1); // + = left
-        const h = courseRoadHeight(segs, p, lat); // mm
+        const h = heights[i * M + j]!; // mm
         const zz = p.z - lat * Math.sin(p.bank); // + bank: the left side lower
         const v = toScene(p.x - lat * Math.sin(p.heading), p.y + lat * Math.cos(p.heading), zz);
         v.y += h;
@@ -827,6 +828,7 @@ export function CourseViewport({ model, test, ghosts = [], active = true, mainLa
     // … and the track's edges the run judges by (the course type's width, else the Off the line lane as a share of the car).
     const out: [number, number, number][] = [], left: [number, number, number][] = [], right: [number, number, number][] = [];
     const tl: [number, number, number][] = [], tr: [number, number, number][] = [];
+    const lists = [out, left, right, tl, tr], under: { segment: number; s: number; lateral: number }[] = [];
     let j = 0;
     for (let i = 0; i < line.n.length; i++) {
       const d = line.total[i]!;
@@ -838,8 +840,9 @@ export function CourseViewport({ model, test, ghosts = [], active = true, mainLa
       const bank = L(a.bank, b.bank);
       const at = { ...a, x: L(a.x, b.x), y: L(a.y, b.y), z: L(a.z, b.z), heading: L(a.heading, b.heading), bank, s: L(a.s, b.s), total: d };
       const place = (lat: number): [number, number, number] => {
+        under.push({ segment: at.segment, s: at.s, lateral: lat });
         const v = toScene(at.x - lat * Math.sin(at.heading), at.y + lat * Math.cos(at.heading), at.z - lat * Math.sin(bank));
-        return [v.x, v.y + courseRoadHeight(segs, at, lat) + 30, v.z];
+        return [v.x, v.y + 30, v.z];
       };
       out.push(place(line.n[i]!));
       left.push(place(line.n[i]! + carWidth / 2));
@@ -847,6 +850,7 @@ export function CourseViewport({ model, test, ghosts = [], active = true, mainLa
       const half = halfWidth(line.segment[i]!);
       tl.push(place(half)); tr.push(place(-half));
     }
+    courseRoadHeights(segs, under).forEach((h, k) => { const l = lists[k % 5]!; l[Math.floor(k / 5)]![1] += h; });
     return { center: out, edges: [left, right], track: [tl, tr] };
   }, [tv.showLine, test, segs, points, carWidth, runSegs, halfWidth]);
   // The pose now (playback time), shared by the car and the camera; at the start before Play.

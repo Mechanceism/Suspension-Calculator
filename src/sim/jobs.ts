@@ -17,7 +17,8 @@ export interface Job<R> { done: Promise<R>; cancel(): void }
 export type News = { type: 'progress'; info: unknown } | { type: 'frames'; from: number; frames: unknown[] } | { type: 'stage'; text: string | null };
 type Message = News | { type: 'done'; result: unknown } | { type: 'error'; message: string };
 
-let next = 1;
+// (Numbers from the clock: a page loaded again never uses one its earlier self may still have going.)
+let next = Date.now() % 2 ** 31;
 /** Start a piece of work; `on` is told how it goes. */
 export function startJob<R>(name: string, args: unknown, on?: (n: News) => void, workers = 1): Job<R> {
   let end = () => {};

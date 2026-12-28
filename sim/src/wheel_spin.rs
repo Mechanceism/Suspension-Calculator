@@ -55,7 +55,8 @@ pub const DRIVE_BIN: f64 = 5.0;
 pub type DriveBins = BTreeMap<i64, (f64, f64)>;
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct DrivePoint { pub rpm: f64, pub torque: f64, pub power: f64 }
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct DriveTire { pub drive_ask: f64, pub brake_ask: f64, pub fx: f64, pub radius: f64, pub tread: f64 }
 pub fn drive_now(tires: &[Option<DriveTire>; 4]) -> Option<DrivePoint> {
     let (mut torque, mut power, mut w, mut n) = (0.0, 0.0, 0.0, 0.0);

@@ -3,7 +3,7 @@ import {
   vec3, X_AXIS, Y_AXIS, Z_AXIS, cross, dot, length, perpendicular, approxEqual,
   fromRotationVector, fromAxisAngle, mulVec, mul, transpose, IDENTITY,
   planeFromPoints, intersectPlanes, intersectLinePlane, lineThrough, rotatePointAboutAxis, plane,
-  solveLinear, rank, scale,
+  scale,
 } from '../src/core';
 
 describe('vec3', () => {
@@ -54,17 +54,5 @@ describe('geom', () => {
   it('Rodrigues point rotation about an offset axis', () => {
     const p = rotatePointAboutAxis(vec3(2, 0, 0), vec3(1, 0, 0), Z_AXIS, Math.PI / 2);
     expect(approxEqual(p, vec3(1, 1, 0), 1e-12)).toBe(true);
-  });
-});
-
-describe('linalg', () => {
-  it('solves a linear system', () => {
-    const x = solveLinear([[2, 1], [1, 3]], [3, 5]);
-    expect(x![0]).toBeCloseTo(0.8, 12);
-    expect(x![1]).toBeCloseTo(1.4, 12);
-  });
-  it('detects rank deficiency', () => {
-    expect(rank([[1, 2], [2, 4]]).rank).toBe(1);
-    expect(rank([[1, 0], [0, 1]]).rank).toBe(2);
   });
 });

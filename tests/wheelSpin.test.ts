@@ -1,8 +1,11 @@
 import { describe, it, expect } from 'vitest';
 import { rideRun, DEFAULT_MF, type VehicleProblem, type TireForceModel, type SegmentSpec } from '../src/core';
-import { spinSpeed, treadSpeed, wheelGroundSpeeds, WheelSpin, ABS_SLIP, type WheelMoment } from '../src/core/tests/wheelSpin';
+import { spinSpeed, treadSpeed, wheelGroundSpeeds, type WheelMoment } from '../src/core/tests/wheelSpin';
+import { driverNumbers } from './driverNumbers';
 import { SAMPLE_LAYOUTS, SAMPLE_SPRING } from '../src/examples/sampleLayouts';
 import { slow } from './slow';
+
+const { ABS_SLIP } = driverNumbers;
 
 // Round 10, L5: each wheel turns by its own speed — a locked wheel stops, a spinning one turns faster than the car.
 const wheel = (over: Partial<WheelMoment> = {}): WheelMoment => ({ ground: 20, radius: 0.25, load: 1500, brake: 0, ...over });
@@ -43,17 +46,6 @@ describe('a wheel\'s tread speed', () => {
     expect(g.RL).toBeCloseTo(9.7, 9);
     expect(g.FR).toBeCloseTo(10.3, 9);
     expect(g.RR).toBeCloseTo(10.3, 9);
-  });
-
-  it('angles add up: v ÷ r × dt each step, each wheel its own', () => {
-    const s = new WheelSpin(10);
-    const all = (w: WheelMoment) => ({ FL: w, FR: w, RL: w, RR: { ...w, grip: grip('locked', -1) } });
-    for (let k = 0; k < 10; k++) s.step(0.1, all(wheel({ ground: 10 })));
-    const a = s.snapshot();
-    expect(a.FL).toBeCloseTo(10 / 0.25, 9); // 10 m at 0.25 m: 40 rad
-    expect(a.RR).toBe(0);
-    s.angle.FL = 0;
-    expect(a.FL).toBeCloseTo(40, 9); // a copy
   });
 });
 

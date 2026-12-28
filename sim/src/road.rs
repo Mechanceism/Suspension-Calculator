@@ -10,11 +10,11 @@ pub struct RoughSurface { pub seed: f64, pub max_height: f64, pub scale: f64, pu
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum FeatureKind { Bump, Pothole }
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub enum Side { Left, Right, Both }
+pub enum Side { Left, Right, #[default] Both }
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-pub struct RoadFeature { pub kind: FeatureKind, pub at: f64, pub length: f64, pub height: f64, pub side: Side }
+pub struct RoadFeature { pub kind: FeatureKind, pub at: f64, pub length: f64, pub height: f64, #[serde(default)] pub side: Side }
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct RoadSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")] pub rough: Option<RoughSurface>,

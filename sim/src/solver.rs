@@ -291,3 +291,29 @@ fn rank(a: &mut [f64], m: usize, n: usize) -> (usize, f64) {
     }
     (r, if max_p > 0.0 && min_p.is_finite() { min_p / max_p } else { 0.0 })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn pendulum() -> System {
+        let mut s = System::default();
+        s.body("ground", vec3(0.0, 0.0, 0.0), true, 1.0);
+        s.body("arm", vec3(50.0, 0.0, 0.0), false, 50.0);
+        s.revolute("hinge", "ground", "arm", vec3(0.0, 0.0, -10.0), vec3(0.0, 0.0, 10.0));
+        s
+    }
+    #[test]
+    fn a_hinged_pendulum_driven_by_its_angle() {
+        let mut s = pendulum(); let angle = std::f64::consts::PI / 6.0;
+        s.hinge_angle("drive", "arm", vec3(0.0, 0.0, -10.0), vec3(0.0, 0.0, 10.0), vec3(100.0, 0.0, 0.0), angle);
+        let (ps, r) = s.solve(s.design_poses());
+        assert_eq!((r.status, r.equations, r.unknowns), (SolveStatus::Converged, 6, 6));
+        let tip = s.attach("arm", vec3(100.0, 0.0, 0.0)); let at = ps[tip.body].point(tip.local);
+        assert!((at.x - 100.0 * angle.cos()).abs() < 1e-8 && (at.y - 100.0 * angle.sin()).abs() < 1e-8 && at.z.abs() < 1e-8);
+    }
+    #[test]
+    fn says_when_something_is_left_free() {
+        let s = pendulum(); let (_, r) = s.solve(s.design_poses());
+        assert!(r.status == SolveStatus::UnderConstrained && r.rank < r.unknowns);
+    }
+}

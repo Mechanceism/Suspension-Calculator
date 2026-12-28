@@ -13,9 +13,11 @@ pub fn spring_energy(s: &SpringSpec, l: f64) -> f64 {
     let b = stop.map_or(0.0, |x| max(0.0, x.0 - l));
     0.5 * s.rate * a * a + if b > 0.0 { 0.5 * stop.unwrap().1 * b * b } else { 0.0 }
 }
-#[derive(Clone, Copy, Debug, Default, Serialize)]
+#[derive(Clone, Copy, Debug, Default, Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct DropCorner { pub energy: f64, pub sink: f64 }
-#[derive(Clone, Copy, Debug, Serialize)]
+#[derive(Clone, Copy, Debug, Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct DropEnergy { pub height: f64, pub energy: f64, pub sink: f64, pub corners: Cor<DropCorner> }
 /// `k`: how much more a real drop takes than the energy says.
 pub fn drop_energy(input: &VehicleInput, rest: &VehicleResult, k: f64) -> Option<DropEnergy> {

@@ -7,6 +7,7 @@
  * A logic input is true above 0.5; a logic or comparison node gives 1 (true) or 0 (false). What reaches a steering
  * brake's *Pull* sets how hard it brakes (0–1 of the wheel's grip), in place of its own rule.
  */
+import { call } from '../../sim/engine';
 import { CORNER_IDS, type CornerId } from '../vehicle/vehicle';
 
 /** What an Input node reads (units: see SIGNAL_SOURCES). */
@@ -70,61 +71,8 @@ export const zeroFrame = (): SignalFrame => ({
   load: Object.fromEntries(CORNER_IDS.map((id) => [id, 0])) as Record<CornerId, number>,
 });
 
-const truth = (x: number) => x > 0.5;
-const bit = (b: boolean) => (b ? 1 : 0);
-
 /** Every node's value at a frame (a node in a loop, or wired from one that isn't there, reads 0). */
-export function evalSignals(nodes: SignalNodeSpec[], f: SignalFrame): Map<string, number> {
-  const byId = new Map(nodes.map((n) => [n.id, n]));
-  const out = new Map<string, number>();
-  const busy = new Set<string>();
-  const val = (id: string | undefined): number => {
-    if (!id) return 0;
-    const hit = out.get(id);
-    if (hit !== undefined) return hit;
-    const n = byId.get(id);
-    if (!n || busy.has(id)) return 0;
-    busy.add(id);
-    const x = one(n);
-    busy.delete(id);
-    const v = Number.isFinite(x) ? x : 0;
-    out.set(id, v);
-    return v;
-  };
-  const one = (n: SignalNodeSpec): number => {
-    const a = () => val(n.a), b = () => val(n.b);
-    const lo = n.lo ?? 0, hi = n.hi ?? 1;
-    switch (n.op) {
-      case 'input': {
-        const s = n.source ?? 'speed';
-        if (s === 'slip' || s === 'load') return f[s][n.corner ?? 'FL'];
-        return f[s];
-      }
-      case 'value': return n.value ?? 0;
-      case 'inRange': { const x = a(); return bit(x >= Math.min(lo, hi) && x <= Math.max(lo, hi)); }
-      case 'scale': { const x = a(); return hi === lo ? bit(x >= lo) : Math.min(1, Math.max(0, (x - lo) / (hi - lo))); }
-      case 'abs': return Math.abs(a());
-      case 'add': return a() + b();
-      case 'sub': return a() - b();
-      case 'mul': return a() * b();
-      case 'div': { const d = b(); return Math.abs(d) < 1e-12 ? 0 : a() / d; }
-      case 'min': return Math.min(a(), b());
-      case 'max': return Math.max(a(), b());
-      case 'gt': return bit(a() > b());
-      case 'lt': return bit(a() < b());
-      case 'and': return bit(truth(a()) && truth(b()));
-      case 'or': return bit(truth(a()) || truth(b()));
-      case 'not': return bit(!truth(a()));
-      case 'nand': return bit(!(truth(a()) && truth(b())));
-      case 'nor': return bit(!(truth(a()) || truth(b())));
-      case 'xor': return bit(truth(a()) !== truth(b()));
-      case 'xnor': return bit(truth(a()) === truth(b()));
-    }
-    return 0;
-  };
-  for (const n of nodes) val(n.id);
-  return out;
-}
+export const evalSignals = (nodes: SignalNodeSpec[], f: SignalFrame): Map<string, number> => new Map(Object.entries(call<Record<string, number>>('evalSignals', [nodes, f])));
 
 /** Whether wiring `from` into `to` would close a loop (`to` already feeds `from`). */
 export function makesLoop(nodes: SignalNodeSpec[], from: string, to: string): boolean {

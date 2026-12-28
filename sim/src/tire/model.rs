@@ -31,7 +31,8 @@ impl TireForceModel {
     pub fn uses_penetration(&self) -> bool { match self { Self::Stiffness { .. } => true, Self::Gas { carcass_rate, .. } => carcass_rate.unwrap_or(0.0) != 0.0 } }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct TireForce { pub force: f64, pub pressure_gauge: Option<f64>, pub air_volume: Option<f64>, pub volume_change_ratio: Option<f64> }
 
 pub fn tire_force(model: &TireForceModel, profile: &TireProfile, patch: &LocalPatch) -> TireForce {

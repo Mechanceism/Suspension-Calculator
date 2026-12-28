@@ -420,16 +420,22 @@ fn moment_of(r: Vec3, f: Vec3) -> (f64, f64) { let m = cross(r, f); (m.z, m.x) }
 
 /// How an axle's braking splits between its wheels.
 pub fn brake_split(input: &VehicleInput, l: usize, r: usize, loads: &[f64; 4]) -> (f64, f64) {
-    let (cl, cr) = (&input.corners[l], &input.corners[r]);
+    let end = |k: usize| { let c = &input.corners[k]; BrakeEnd { brake: c.brake, drive: c.drive, abs: c.abs, abs_low: c.abs_low } };
+    split_between(end(l), end(r), input.diff_at(is_front(l)), input.lsd_bias, loads[l], loads[r])
+}
+/// What a wheel's share of its axle's braking hangs on.
+#[derive(Clone, Copy)]
+pub struct BrakeEnd { pub brake: BrakeMount, pub drive: DriveMount, pub abs: bool, pub abs_low: bool }
+pub fn split_between(cl: BrakeEnd, cr: BrakeEnd, diff: DiffType, lsd_bias: Option<f64>, load_l: f64, load_r: f64) -> (f64, f64) {
     let braked = (cl.brake != BrakeMount::None, cr.brake != BrakeMount::None);
     if !braked.0 || !braked.1 { return if braked.0 { (1.0, 0.0) } else if braked.1 { (0.0, 1.0) } else { (0.5, 0.5) }; }
     if cl.abs && cr.abs && !(cl.abs_low && cr.abs_low) {
-        let (a, b) = (max(0.0, loads[l]), max(0.0, loads[r]));
+        let (a, b) = (max(0.0, load_l), max(0.0, load_r));
         return if a + b > 0.0 { (a / (a + b), b / (a + b)) } else { (0.5, 0.5) };
     }
     let driven = cl.drive == DriveMount::Chassis || cr.drive == DriveMount::Chassis;
     let through = cl.brake == BrakeMount::Driveline || cr.brake == BrakeMount::Driveline;
-    diff_split(if driven || through { input.diff_at(is_front(l)) } else { DiffType::Open }, loads[l], loads[r], input.lsd_bias.unwrap_or(2.5))
+    diff_split(if driven || through { diff } else { DiffType::Open }, load_l, load_r, lsd_bias.unwrap_or(2.5))
 }
 fn brake_shares(input: &VehicleInput, loads: &[f64; 4]) -> [f64; 4] {
     let axle = |a: usize| (a..a + 2).filter(|&k| input.corners[k].brake != BrakeMount::None).fold(0.0, |s, k| s + max(0.0, loads[k]));

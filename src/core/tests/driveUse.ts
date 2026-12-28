@@ -10,7 +10,8 @@
  * torque F·r (r the loaded radius), its power F × its tread's speed (the wheel's real spin, so a spinning wheel takes
  * more power for the same push). The driven wheels' rpm: their mean spin (as a differential's output turns).
  */
-import { CORNER_IDS, type CornerId } from '../vehicle/vehicle';
+import { engine } from '../../sim/engine';
+import type { CornerId } from '../vehicle/vehicle';
 
 /** rpm per bin. */
 export const DRIVE_BIN = 5;
@@ -25,24 +26,7 @@ export interface DrivePoint { rpm: number; torque: number; power: number }
 export interface DriveTire { driveAsk: number; brakeAsk: number; fx: number; radius: number; tread: number }
 
 /** The driveline's delivered torque and power and the driven wheels' rpm now, or null when it isn't driving. */
-export function driveNow(tires: Partial<Record<CornerId, DriveTire>>): { rpm: number; torque: number; power: number } | null {
-  let torque = 0, power = 0, w = 0, n = 0;
-  for (const id of CORNER_IDS) {
-    const t = tires[id];
-    if (!t) continue;
-    const r = Math.max(t.radius, 0.05);
-    w += t.tread / r; n++;
-    if (!(t.driveAsk > 0)) continue;
-    const want = t.driveAsk + t.brakeAsk;
-    // (Held at the grip, the tire's force scales the drive and the brake alike: the drive's share of it.)
-    const F = Math.abs(want) > 1e-9 ? Math.max(0, (t.fx * t.driveAsk) / want) : 0;
-    torque += F * r;
-    power += F * Math.max(0, t.tread);
-  }
-  if (!n || !(torque > 0)) return null;
-  const rpm = ((w / n) * 60) / (2 * Math.PI);
-  return rpm >= 0 ? { rpm, torque, power } : null;
-}
+export const driveNow: (tires: Partial<Record<CornerId, DriveTire>>) => { rpm: number; torque: number; power: number } | null = engine('driveNow');
 
 /** Adds a moment to the bins (the most at its rpm). */
 export function addDrive(bins: DriveBins, d: { rpm: number; torque: number; power: number } | null): void {

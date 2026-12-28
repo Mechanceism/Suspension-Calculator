@@ -100,8 +100,8 @@ describe('Steering and Power steering nodes added', () => {
     // The rears turn the other way from the fronts.
     const k = t4.rack.length - 1;
     expect(Math.sign(t4.wheel.RL[k]!)).toBe(-Math.sign(t4.wheel.FL[k]!));
-    const nF = steerForTurn(asmF.built, front.roots, front.steering!, front.wheelbase, 'left', 12)!;
-    const n4 = steerForTurn(asm4.built, four.roots, four.steering!, four.wheelbase, 'left', 12)!;
+    const nF = steerForTurn(front, asmF, 'left', 12)!;
+    const n4 = steerForTurn(four, asm4, 'left', 12)!;
     expect(Math.abs(n4.rack)).toBeLessThan(Math.abs(nF.rack));
   });
 

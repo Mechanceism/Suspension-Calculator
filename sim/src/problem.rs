@@ -70,7 +70,8 @@ pub struct DesignIn {
 #[serde(rename_all = "camelCase")]
 pub struct CornerSetting { pub brake: BrakeMount, pub drive: DriveMount, #[serde(default, skip_serializing_if = "Option::is_none")] pub abs: Option<bool>, #[serde(default)] pub abs_low: bool }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub struct RideHeight { #[serde(default, skip_serializing_if = "Option::is_none")] pub front: Option<f64>, #[serde(default, skip_serializing_if = "Option::is_none")] pub rear: Option<f64>, #[serde(default)] pub corners: CorOpt<f64> }
+pub struct RideHeight { #[serde(default, skip_serializing_if = "Option::is_none")] pub front: Option<f64>, #[serde(default, skip_serializing_if = "Option::is_none")] pub rear: Option<f64>, #[serde(default, skip_serializing_if = "none_set")] pub corners: CorOpt<f64> }
+fn none_set(c: &CorOpt<f64>) -> bool { (0..4).all(|k| c[k].is_none()) }
 impl RideHeight { /** A corner's own ride height. */ pub fn corner(&self, id: usize) -> Option<f64> { (if is_front(id) { self.front } else { self.rear }).map(|a| a + self.corners[id].unwrap_or(0.0)) } }
 impl VehicleProblem {
     pub fn geometries(&self) -> CorOpt<CornerGeometry> { let mut o = CorOpt::default(); for k in 0..4 { o[k] = self.designs[k].as_ref().map(|d| d.geometry.clone()); } o }

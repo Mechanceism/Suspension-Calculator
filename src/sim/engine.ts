@@ -17,15 +17,26 @@ let module: WebAssembly.Module | null = null;
 let w: Exports | null = null;
 let onNews: ((json: string) => void) | null = null;
 let crash = '';
+/** Counts the engines started: what one kept, the next doesn't know. */
+let started = 0;
+
+/** The page's functions the engine may ask during a call, by number, and what the last one gave. */
+let asked: ((...a: never[]) => unknown)[] = [];
+let gave: number[] = [];
+const numbers = (r: unknown): number[] => (typeof r === 'object' && r !== null ? Object.values(r as Record<string, number>).map(Number) : [Number(r)]);
 
 function instance(): Exports {
   if (w) return w;
   if (!module) throw new Error('The simulation engine is not loaded yet.');
   const text = (p: number, n: number) => dec.decode(new Uint8Array(w!.memory.buffer, p, n));
   w = new WebAssembly.Instance(module, {
-    page: { tell: (p: number, n: number) => onNews?.(text(p, n)), now: () => performance.now(), crashed: (p: number, n: number) => { crash = text(p, n); } },
+    page: { tell: (p: number, n: number) => onNews?.(text(p, n)), now: () => performance.now(), crashed: (p: number, n: number) => { crash = text(p, n); },
+      ask: (f: number, a: number, b: number, c: number) => { gave = numbers((asked[f] as unknown as (...x: number[]) => unknown)(a, b, c)); return gave[0]!; }, more: (i: number) => gave[i]!,
+      // A yes or no, or a list (its length first; −1: no answer).
+      ask_with: (f: number, p: number, n: number) => { const r = (asked[f] as unknown as (...x: unknown[]) => unknown)(...fromEngine<unknown[]>(text(p, n))); gave = Array.isArray(r) ? [r.length, ...(r as number[])] : [-1]; return r === false ? 0 : 1; } },
   }).exports as unknown as Exports;
   w.start();
+  started++;
   return w;
 }
 
@@ -56,7 +67,7 @@ function ask(how: 'call' | 'work', name: string, args: unknown): string {
   return t;
 }
 
-/** Call one of the engine's functions (sim/src/api.rs). What it can't work out it throws. */
+/** Call one of the engine's functions (sim/src/calls.rs, sim/src/api.rs). What it can't work out it throws. */
 export const call = <T>(name: string, args: unknown): T => fromEngine<T>(ask('call', name, args));
 
 /** Do a piece of long work here and now (sim/src/live.rs), told how it goes. */
@@ -64,3 +75,36 @@ export function work<T>(name: string, args: unknown, news?: (m: unknown) => void
   onNews = news ? (t) => news(fromEngine(t)) : null;
   try { return fromEngine<T>(ask('work', name, args)); } finally { onNews = null; }
 }
+
+/** Something the engine keeps, as an argument. */
+export interface Sent { $: number }
+/**
+ * Something the engine keeps between calls (a built car, a corner's solver, a table): sent as its number. `make` makes it
+ * again when the engine was started anew (after a crash).
+ */
+export class Kept {
+  private at = started;
+  constructor(private id: number, private readonly make: () => number) { forgetting.register(this, { id, at: this.at }); }
+  toJSON(): Sent {
+    instance();
+    if (this.at !== started) { this.id = this.make(); this.at = started; forgetting.register(this, { id: this.id, at: this.at }); }
+    return { $: this.id };
+  }
+}
+/** Kept things the page has dropped are dropped in the engine too. */
+const forgetting = new FinalizationRegistry<{ id: number; at: number }>((k) => { if (k.at === started && w) call('forget', [k.id]); });
+/** Make something the engine keeps: `name` gives its number. */
+export const keepIn = (name: string, ...a: unknown[]): Kept => { const make = () => call<number>(name, a); return new Kept(make(), make); };
+/** An object that travels as something kept. (Not one of its listed fields: comparing two objects compares what they say.) */
+export const sentAs = <T extends object>(o: T, k: Kept): T => Object.defineProperty(o, 'toJSON', { value: () => k.toJSON(), enumerable: false, configurable: true });
+
+/** A function of the engine's, by its name there (sim/src/calls.rs). */
+export const engine = <F extends (...a: never[]) => unknown>(name: string): F => ((...a: unknown[]) => call(name, a)) as unknown as F;
+/** As `engine`, for one whose arguments hold functions (or whose options do): the engine asks them as it goes. */
+export const engineAsking = <F extends (...a: never[]) => unknown>(name: string): F => ((...a: unknown[]) => {
+  const before = asked;
+  asked = [...before];
+  const sent = (v: unknown): unknown => (typeof v === 'function' ? { $fn: asked.push(v as (typeof asked)[number]) - 1 } : v);
+  const withFns = (v: unknown): unknown => (v && typeof v === 'object' && !Array.isArray(v) && !('toJSON' in v) && Object.values(v).some((x) => typeof x === 'function') ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, sent(x)])) : sent(v));
+  try { return call(name, a.map(withFns)); } finally { asked = before; }
+}) as unknown as F;

@@ -22,7 +22,8 @@
  * speed, for the car and its parts: { "format": "suspension-aero", "version": 2, "ref", "samples", "parts", "symmetric",
  * "rideHeightRef" }, or CSV with the components' columns. A version 1 file reads as before.
  */
-import { readAero6, readAero6Csv, describeAero6, lookupSix, type Aero6, type AeroConditionKey, type AeroSample } from './aeroTable';
+import { engine } from '../../sim/engine';
+import { readAero6, readAero6Csv, describeAero6, type Aero6, type AeroConditionKey, type AeroSample } from './aeroTable';
 
 export interface AeroMap {
   rhFront: number[];
@@ -72,35 +73,10 @@ export interface AeroInput {
 }
 
 /** Air density from altitude (m) and temperature (°C), kg/m³ (standard atmosphere pressure, dry air). */
-export function airDensity(altitude: number, temperature: number): number {
-  const p = 101325 * Math.pow(1 - 2.25577e-5 * altitude, 5.25588);
-  return p / (287.05 * (temperature + 273.15));
-}
-
-function lerpTable(xs: number[], ys: number[], t: number[][], x: number, y: number): number {
-  const idx = (a: number[], v: number) => {
-    if (a.length < 2) return { i: 0, f: 0 };
-    const c = Math.min(Math.max(v, a[0]!), a[a.length - 1]!);
-    let i = 0;
-    while (i < a.length - 2 && c > a[i + 1]!) i++;
-    return { i, f: (c - a[i]!) / ((a[i + 1]! - a[i]!) || 1) };
-  };
-  const a = idx(xs, x), b = idx(ys, y);
-  const v = (i: number, j: number) => t[Math.min(i, xs.length - 1)]?.[Math.min(j, ys.length - 1)] ?? 0;
-  return (1 - a.f) * ((1 - b.f) * v(a.i, b.i) + b.f * v(a.i, b.i + 1)) + a.f * ((1 - b.f) * v(a.i + 1, b.i) + b.f * v(a.i + 1, b.i + 1));
-}
+export const airDensity: (altitude: number, temperature: number) => number = engine('airDensity');
 
 /** Coefficients at ride heights (mm, in the model's convention). */
-export function aeroCoefficients(m: AeroModel, rhF: number, rhR: number): { CdA: number; ClAf: number; ClAr: number } {
-  const p = m.parts;
-  if (!m.map) return p ? { CdA: m.CdA + p.CdA, ClAf: m.ClAf + p.ClAf, ClAr: m.ClAr + p.ClAr } : { CdA: m.CdA, ClAf: m.ClAf, ClAr: m.ClAr };
-  const k = m.map;
-  return {
-    CdA: lerpTable(k.rhFront, k.rhRear, k.CdA, rhF, rhR) + (p?.CdA ?? 0),
-    ClAf: lerpTable(k.rhFront, k.rhRear, k.ClAf, rhF, rhR) + (p?.ClAf ?? 0),
-    ClAr: lerpTable(k.rhFront, k.rhRear, k.ClAr, rhF, rhR) + (p?.ClAr ?? 0),
-  };
-}
+export const aeroCoefficients: (m: AeroModel, rhF: number, rhR: number) => { CdA: number; ClAf: number; ClAr: number } = engine('aeroCoefficients');
 
 /**
  * Round 30, A3: a version 2 model as its file (what parseAero reads back as the same model), for saving it in a
@@ -154,80 +130,20 @@ export interface AeroState {
  * its reference point; the constant-area parts (round 24, W6) as before (drag at the drag height, lift at the axles).
  * Empty for a version 1 model (aeroForces has it) or no air speed.
  */
-export function aeroLoads(a: AeroInput, s: AeroState): AeroLoad[] {
-  const m = a.model, six = m.six;
-  const q = 0.5 * a.rho * a.speed * a.speed;
-  if (!six || !(q > 0)) return [];
-  const change = m.rideHeightRef === 'change';
-  const cond = {
-    rhF: change ? s.rh.front - s.rh0.front : s.rh.front, rhR: change ? s.rh.rear - s.rh0.rear : s.rh.rear,
-    yaw: s.yaw * 180 / Math.PI, roll: s.roll * 180 / Math.PI, speed: a.speed,
-  };
-  const rideDefault = change ? { rhF: 0, rhR: 0 } : { rhF: s.rh0.front, rhR: s.rh0.rear };
-  // The design's ground at z (the reference points' heights are above it), in the body's frame.
-  const ground = (z: number) => -(s.rh0.front + (s.rh0.rear - s.rh0.front) * (-z / (s.wheelbase || 1)));
-  const out: AeroLoad[] = [];
-  const tables = [...(six.body ? [{ name: 'The car', t: six.body }] : []), ...six.parts.map((p) => ({ name: p.name, t: p.table }))];
-  for (const { name, t } of tables) {
-    const r = lookupSix(t, cond, six.symmetric, rideDefault);
-    const c = r.six;
-    out.push({
-      name, force: [q * c.CsA, q * c.ClA, -q * c.CdA], moment: [q * c.CmPitchA, q * c.CmYawA, q * c.CmRollA],
-      at: [t.ref.x, ground(t.ref.z) + t.ref.y, t.ref.z], outside: r.outside,
-    });
-  }
-  const p = m.parts;
-  if (p && (p.CdA || p.ClAf || p.ClAr)) {
-    const z = s.dragZ ?? -s.wheelbase / 2;
-    out.push({ name: 'Aero parts, drag', force: [0, 0, -q * p.CdA], moment: [0, 0, 0], at: [0, ground(z) + m.dragHeight, z], outside: [] });
-    out.push({ name: 'Aero parts, front', force: [0, q * p.ClAf, 0], moment: [0, 0, 0], at: [0, 0, 0], outside: [] });
-    out.push({ name: 'Aero parts, rear', force: [0, q * p.ClAr, 0], moment: [0, 0, 0], at: [0, 0, -s.wheelbase], outside: [] });
-  }
-  return out;
-}
+export const aeroLoads: (a: AeroInput, s: AeroState) => AeroLoad[] = engine('aeroLoads');
 
 /**
  * The loads as the simpler readouts take them: the drag (rearward), the side force (+ left), and the lift at the front
  * and rear axles that give the same up force and the same pitch (of the up forces and the pitch moments; the drag's
  * own pitch, from its height, apart). N.
  */
-export function loadsSummary(loads: AeroLoad[], wheelbase: number): { drag: number; liftF: number; liftR: number; side: number } {
-  let drag = 0, side = 0, up = 0, pitch = 0;
-  for (const l of loads) {
-    drag -= l.force[2];
-    side += l.force[0];
-    up += l.force[1];
-    // (About the front axle's line: the up force at z, and the moment about the leftward axis.)
-    pitch += -(l.at[2] / 1000) * l.force[1] + l.moment[0];
-  }
-  const liftR = wheelbase > 0 ? pitch / (wheelbase / 1000) : 0;
-  return { drag, liftF: up - liftR, liftR, side };
-}
+export const loadsSummary: (loads: AeroLoad[], wheelbase: number) => { drag: number; liftF: number; liftR: number; side: number } = engine('loadsSummary');
 
 /**
  * Aero forces, N: drag (rearward), lift at the front and rear axles (+ up). `rh` = absolute ride heights
  * (mm), `rh0` = the design ride heights (for maps in "change").
  */
-export function aeroForces(
-  a: AeroInput, rh: { front: number; rear: number }, rh0: { front: number; rear: number }, att: { roll?: number; sideslip?: number } = {},
-  wheelbase = 2600,
-): { drag: number; liftF: number; liftR: number; side: number } {
-  const q = 0.5 * a.rho * a.speed * a.speed;
-  if (!(q > 0)) return { drag: 0, liftF: 0, liftR: 0, side: 0 };
-  const m = a.model;
-  // (Round 30: version 2, its loads summed as these readouts take them.)
-  if (m.six) return loadsSummary(aeroLoads(a, { rh, rh0, yaw: att.sideslip ?? 0, roll: att.roll ?? 0, wheelbase }), wheelbase);
-  const c = m.rideHeightRef === 'change' ? aeroCoefficients(m, rh.front - rh0.front, rh.rear - rh0.rear) : aeroCoefficients(m, rh.front, rh.rear);
-  // Roll sensitivity (the body rolled either way) and the center of pressure moving with sideslip.
-  const rollDeg = Math.abs(att.roll ?? 0) * 180 / Math.PI, betaDeg = (att.sideslip ?? 0) * 180 / Math.PI;
-  let f = c.ClAf + (m.rollSens?.front ?? 0) * rollDeg, r = c.ClAr + (m.rollSens?.rear ?? 0) * rollDeg;
-  if (m.yawBalance && Math.abs(f + r) > 1e-12) {
-    const tot = f + r, share = Math.min(1, Math.max(0, f / tot + m.yawBalance * Math.abs(betaDeg)));
-    f = tot * share; r = tot - f;
-  }
-  // Side force against the sideways motion (+ = toward the left; sideslip + = moving toward the left).
-  return { drag: q * c.CdA, liftF: q * f, liftR: q * r, side: -q * (m.CsA ?? 0) * betaDeg };
-}
+export const aeroForces: (a: AeroInput, rh: { front: number; rear: number }, rh0: { front: number; rear: number }, att?: { roll?: number; sideslip?: number }, wheelbase?: number) => { drag: number; liftF: number; liftR: number; side: number } = engine('aeroForces');
 
 export interface AeroParse { model: AeroModel | null; warnings: string[]; errors: string[] }
 

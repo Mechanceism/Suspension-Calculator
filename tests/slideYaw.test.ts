@@ -5,12 +5,14 @@
  */
 import { describe, expect, it } from 'vitest';
 import { runTest } from '../src/core';
-import { SLIDE_YAW } from '../src/core/tests/worldDriver';
+import { driverNumbers } from './driverNumbers';
 import type { AppState } from '../src/app/store';
 import { buildVehicleProblem } from '../src/app/optimizer';
 import { segmentSpec, planOption, driverSpeedOf, TEST_PRESETS, type TestDesign } from '../src/app/tests';
 import { carProfileDesign } from '../src/app/carProfiles';
 import { slow } from './slow';
+
+const { SLIDE_YAW } = driverNumbers;
 
 describe('R12b: catching a slide by the yaw rate too', () => {
   it('the kart planned once through Balanced’s first turn: caught, on the course', () => {

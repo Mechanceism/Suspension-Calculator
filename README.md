@@ -148,6 +148,8 @@ Then ask in plain words: "make the rear a multilink and see what it does to the 
 
 ```sh
 npm test                  # run the test suite (Vitest; about a minute; clears Vitest's cache first)
+npm run engine            # build the simulation engine again after changing sim/ (needs Rust; docs/DESKTOP.md)
+npm run test:engine       # the engine's own tests
 npm run typecheck         # TypeScript type check
 npm run build             # type check + production build to dist/
 npm run compare:layouts   # print camber / roll center for the sample layouts
@@ -157,8 +159,9 @@ npm run compare:layouts   # print camber / roll center for the sample layouts
 
 | Path | Contents |
 |---|---|
-| `src/core/math` | Geometry basics: vectors, rotations, planes and lines, linear algebra, root finding |
-| `src/core/solver` | Generic rigid-body constraint system |
+| `sim` | **The simulation engine (Rust): all the physics below, the drives and the optimizers.** Built into the desktop app, and as WebAssembly (`src/sim/sim.wasm`) for the page and the tests. The files of `src/core` below give its functions' names, types and descriptions |
+| `src/sim` | How the page calls the engine: quick answers in the page, long work in the app or a worker |
+| `src/core/math` | Geometry basics: vectors, rotations, planes and lines |
 | `src/core/suspension` | Kinematics and characteristics for every suspension type |
 | `src/core/vehicle` | The whole car: load transfer, brakes, aero, powertrain, frame, setup character |
 | `src/core/tire` | Tire sizes, grip and the Magic Formula, `.tir` import |

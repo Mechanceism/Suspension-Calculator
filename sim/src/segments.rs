@@ -51,7 +51,7 @@ pub struct GradeOut { pub length: f64, pub to: f64 }
 #[serde(rename_all = "camelCase")]
 pub struct SegmentSpec {
     #[serde(default, skip_serializing_if = "Option::is_none")] pub name: Option<String>,
-    pub distance: f64, pub v0: f64, pub v1: f64, pub path: PathKind, #[serde(default)] pub radius: f64,
+    pub distance: f64, #[serde(default)] pub v0: f64, #[serde(default)] pub v1: f64, pub path: PathKind, #[serde(default)] pub radius: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")] pub lat_g: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")] pub long_g: Option<f64>,
     #[serde(default)] pub coast: bool,
@@ -183,6 +183,8 @@ pub fn segment_lat_g(s: &SegmentSpec, v: f64) -> f64 {
     if let Some(g) = s.lat() { return sg * g.abs(); }
     if s.radius > 0.0 { (sg * v * v) / (G * s.radius) } else { 0.0 }
 }
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct RoadEffective { pub lateral_g: f64, pub accel_g: f64, pub braking_g: f64, pub gravity_scale: f64 }
 pub fn road_effective(ay: f64, ax: f64, grade: f64, bank: f64, vert_g: f64) -> RoadEffective {
     let (ct, st, cp, sp) = (cos(bank), sin(bank), cos(grade), sin(grade));

@@ -27,8 +27,10 @@ pub const FRICTION_SHARE: f64 = 0.6;
 const ROAD_H: f64 = 1500.0; const PATCH_PRESSURE: f64 = 200.0;
 pub fn convection(v: f64) -> f64 { 6.0 + 3.7 * v.abs() }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct TireHeat { pub tread: f64, pub air: f64 }
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ThermalSpec { pub tread_c: f64, pub air_c: f64, pub tread_area: f64, pub side_area: f64, pub to_air: f64 }
 pub fn thermal_spec(p: &TireProfile) -> ThermalSpec {
     let (r_, w, r) = (p.radius / 1000.0, p.width / 1000.0, min(p.rim_radius, p.radius * 0.95) / 1000.0);

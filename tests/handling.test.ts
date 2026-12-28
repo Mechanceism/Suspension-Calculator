@@ -56,7 +56,7 @@ describe('handling over time (Phase C)', () => {
     const asm = assembleVehicle(p, { FL: geom })!;
     const ay = (v * v) / (G * R);
     const steady = solveCase(p, asm, { name: 's', kind: 'state', g: ay, lateralG: ay, brakingG: 0, accelG: 0 })!.result;
-    const need = steerForTurn(asm.built, p.roots, p.steering!, p.wheelbase, 'left', R, slipDifference(steady))!;
+    const need = steerForTurn(p, asm, 'left', R, slipDifference(steady))!;
     expect(Math.abs(mid.handling!.steer - need.wheelAngle)).toBeLessThan(0.5);
     // Turn-in and -out stay near the line; the whole run passes.
     expect(r.metrics.maxPathError!).toBeLessThan(0.5);

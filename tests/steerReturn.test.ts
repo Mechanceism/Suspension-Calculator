@@ -55,7 +55,7 @@ describe('round 21: the steering let go mid-turn', () => {
     expect(returnTimeValue(held[1]!)).toBeLessThan(returnTimeValue(held[0]!));
     expect(returnTimeValue(held[2]!)).toBeLessThan(returnTimeValue(held[1]!));
     // At pull 1 the wheel just starts to move: the reading meets "not back, stopped where it began" (5 + 100 ÷ 10).
-    expect(returnTimeValue({ time: Infinity, rest: 100, pull: 1 })).toBeCloseTo(15, 9);
+    expect(returnTimeValue({ time: Infinity, overshoot: 0, rest: 100, delta0: 0.1, pull: 1 })).toBeCloseTo(15, 9);
     // Turning further in (negative trail) reads worse still.
     const out = steerReturn({ ...car, trail: -0.01, friction: 10 })!;
     expect(out.pull).toBeLessThan(-1);

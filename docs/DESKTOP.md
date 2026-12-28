@@ -29,6 +29,17 @@ npm run desktop          # the app in a window, reloading as you edit
 npm run desktop:build    # the installer, in src-tauri/target/release/bundle/nsis
 ```
 
+**The simulation engine** (`sim/`, Rust) is part of the app: the long work (tests, optimizers, drops, tire fits) runs on as many processor cores as Settings gives it. The page's quick answers, the browser version and the tests use the same source as WebAssembly, `src/sim/sim.wasm`, which is in the repository. After changing `sim/`, build it again and check it:
+
+```sh
+rustup target add wasm32-unknown-unknown   # once
+npm run engine                             # writes src/sim/sim.wasm (about 2 minutes)
+npm run test:engine
+npm test
+```
+
+`tests/engineBuild.test.ts` fails when `sim.wasm` isn't from the current source.
+
 Use these rather than plain `cargo build`, which leaves the page out. `cargo test` in `src-tauri` tests the Rust side.
 
 | Path | Contents |

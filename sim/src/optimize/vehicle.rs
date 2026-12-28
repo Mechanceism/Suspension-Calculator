@@ -178,8 +178,8 @@ pub fn geometries_at(p: &OptProblem, x: &[f64]) -> Geometries {
     }
     out
 }
-struct CaseSpec { name: String, kind: CaseKind, g: f64, load: CaseLoad, state: Option<RoadState>, weight: f64 }
-fn case_list(a: &Ask) -> Vec<CaseSpec> {
+pub struct CaseSpec { pub name: String, pub kind: CaseKind, pub g: f64, pub load: CaseLoad, pub state: Option<RoadState>, pub weight: f64 }
+pub fn case_list(a: &Ask) -> Vec<CaseSpec> {
     if !a.states.is_empty() {
         return a.states.iter().map(|s| CaseSpec {
             name: s.name.clone(), kind: CaseKind::State, g: hypot2(s.ay, s.ax), weight: s.weight.unwrap_or(1.0), state: Some(s.clone()),
@@ -196,7 +196,7 @@ fn case_list(a: &Ask) -> Vec<CaseSpec> {
     if let Some(b) = c.exit.filter(|b| b.lateral_g != 0.0 && b.accel_g != 0.0) { add("exit", CaseKind::Exit, hypot2(b.lateral_g, b.accel_g), (b.lateral_g, 0.0, b.accel_g), w.exit); }
     out
 }
-fn patch_grips(p: &VehicleProblem, m: &GripModel, r: &VehicleResult) -> Cor<PatchGrip> {
+pub fn patch_grips(p: &VehicleProblem, m: &GripModel, r: &VehicleResult) -> Cor<PatchGrip> {
     Cor::from_fn(|k| { let c = &r.corners[k]; p.designs[p.roots[k].k()].as_ref().map_or_else(PatchGrip::default, |d| patch_grip(c.wheel_center, c.axis_world, vec3(0.0, c.ground_y, 0.0), Y_AXIS, &d.profile, c.tire_load, m)) })
 }
 const LIMIT_BRAKING_G: f64 = 0.5;
@@ -370,7 +370,7 @@ fn anti(p: &VehicleProblem, e: &VehicleEval, dive: bool) -> Option<f64> {
 }
 fn over_travel(p: &VehicleProblem, samples: usize) -> SampleAt { SampleAt { droop: -p.droop.abs(), bump: p.bump.abs(), samples: Some(samples), ..Default::default() } }
 fn bump_samples(p: &VehicleProblem, g: &CornerGeometry) -> Option<CornerSamples> { sample_corner(g, &over_travel(p, 9), Some(&[GoalKind::BumpSteer])) }
-fn design_samples(p: &VehicleProblem, g: &CornerGeometry, goals: &[Goal]) -> Option<CornerSamples> { sample_corner(g, &SampleAt { wheelbase: Some(p.wheelbase), ..over_travel(p, 9) }, Some(&goals.iter().map(|g| g.kind).collect::<Vec<_>>())) }
+pub fn design_samples(p: &VehicleProblem, g: &CornerGeometry, goals: &[Goal]) -> Option<CornerSamples> { sample_corner(g, &SampleAt { wheelbase: Some(p.wheelbase), ..over_travel(p, 9) }, Some(&goals.iter().map(|g| g.kind).collect::<Vec<_>>())) }
 fn steer_goal(k: VehicleGoalKind) -> Option<GoalKind> { Some(match k { V::SteeringEffort => GoalKind::SteeringEffort, V::ParkingEffort => GoalKind::ParkingEffort, V::ScrubLimit => GoalKind::ScrubLimit, V::Recentering => GoalKind::Recentering, _ => return None }) }
 /// The designs a goal looks at, through its corners.
 type Scope = [bool; 4];
@@ -422,8 +422,8 @@ pub fn vehicle_goal_value(kind: VehicleGoalKind, p: &OptProblem, e: &VehicleEval
         }
     }
 }
-type BoundAt = (Option<CornerId>, BoundKind);
-fn bound_values(p: &OptProblem, e: &VehicleEval) -> Vec<(BoundAt, Option<f64>)> {
+pub type BoundAt = (Option<CornerId>, BoundKind);
+pub fn bound_values(p: &OptProblem, e: &VehicleEval) -> Vec<(BoundAt, Option<f64>)> {
     let (car, bounds) = (&*p.car, &p.ask.bounds);
     let mut out = vec![];
     if bounds.iter().any(|b| b.kind.goal().is_some()) {
@@ -440,7 +440,7 @@ fn bound_values(p: &OptProblem, e: &VehicleEval) -> Vec<(BoundAt, Option<f64>)> 
     out
 }
 /// Each bounded number at the start.
-type BoundStart = HashMap<BoundAt, f64>;
+pub type BoundStart = HashMap<BoundAt, f64>;
 fn bound_start(p: &OptProblem, x0: &[f64], e: Option<&VehicleEval>) -> BoundStart {
     let Some(e) = e.filter(|_| !p.ask.bounds.is_empty()) else { return HashMap::new() };
     bound_values(&at_x(p, x0), e).into_iter().filter_map(|(k, v)| v.filter(|v| v.is_finite()).map(|v| (k, v))).collect()
@@ -455,7 +455,7 @@ fn bound_residuals(p: &OptProblem, e: &VehicleEval, start: &BoundStart) -> Vec<f
         (3.0 * (max(0.0, v - hi) + max(0.0, lo - v))) / (0.01 * span)
     }).collect()
 }
-fn active_bounds(p: &OptProblem, e: &VehicleEval, start: &BoundStart) -> Vec<ActiveBound> {
+pub fn active_bounds(p: &OptProblem, e: &VehicleEval, start: &BoundStart) -> Vec<ActiveBound> {
     bound_values(p, e).into_iter().filter_map(|(at, v)| {
         let (value, b) = (v.filter(|v| v.is_finite())?, bound_of(p, at.1));
         let (set_lo, set_hi) = (b.min.unwrap_or(-INF), b.max.unwrap_or(INF));
@@ -550,22 +550,24 @@ impl Objective {
         let bounds = vehicle_bounds(p);
         let goals: Vec<VehicleGoal> = p.ask.goals.iter().filter(|g| g.weight > 0.0).cloned().collect();
         let mut guesses = Guesses::default();
-        let first = evaluate_vehicle(&p.ask, &problem_at(p, &bounds.x0), geometries_at(p, &bounds.x0), None, Some(&mut guesses), false);
+        let q = at_x(p, &bounds.x0);
+        let first = evaluate_vehicle(&p.ask, &q.car, geometries_at(p, &bounds.x0), None, Some(&mut guesses), false);
         Objective {
-            refs: goals.iter().map(|g| first.as_ref().filter(|_| g.kind.how() == How::Maximize).and_then(|e| vehicle_goal_value(g.kind, p, e, &g.corners))).collect(),
+            refs: goals.iter().map(|g| first.as_ref().filter(|_| g.kind.how() == How::Maximize).and_then(|e| vehicle_goal_value(g.kind, &q, e, &g.corners))).collect(),
             designs: design_goals(&p.ask, true), holds: p.ask.holds.iter().map(|h| p.car.designs[h.root.k()].as_ref().map_or(f64::NAN, |d| hold_target(&d.geometry, &h.hold))).collect(),
             start: bound_start(p, &bounds.x0, first.as_ref()), goals, bounds, guesses, p: p.clone(),
         }
     }
-    fn evaluate(&self, x: &[f64]) -> Option<VehicleEval> { evaluate_vehicle(&self.p.ask, &problem_at(&self.p, x), geometries_at(&self.p, x), Some(&self.guesses), None, false) }
-    pub fn residuals(&self, x: &[f64]) -> Option<Vec<f64>> { attempt(|| self.residuals_of(x, &self.evaluate(x)?)).ok()? }
-    fn residuals_of(&self, x: &[f64], e: &VehicleEval) -> Option<Vec<f64>> {
+    fn evaluate(&self, q: &OptProblem, x: &[f64]) -> Option<VehicleEval> { evaluate_vehicle(&q.ask, &q.car, geometries_at(&self.p, x), Some(&self.guesses), None, false) }
+    pub fn residuals(&self, x: &[f64]) -> Option<Vec<f64>> { attempt(|| { let q = at_x(&self.p, x); self.residuals_of(x, &q, &self.evaluate(&q, x)?) }).ok()? }
+    /// `q`: the car as `x` makes it. Its goals are read with its own setup, not the one it started from.
+    fn residuals_of(&self, x: &[f64], q: &OptProblem, e: &VehicleEval) -> Option<Vec<f64>> {
         let (p, geoms) = (&self.p, &e.geometries);
         let hold = |k: CornerId, h: &Hold| geoms[k.k()].as_ref().map_or(f64::NAN, |g| hold_value(g, h));
         let mut r = vec![];
-        for (g, start) in self.goals.iter().zip(&self.refs) { let w = sqrt(g.weight); r.extend(goal_residuals(g, p, e, *start).iter().map(|v| w * v)); }
+        for (g, start) in self.goals.iter().zip(&self.refs) { let w = sqrt(g.weight); r.extend(goal_residuals(g, q, e, *start).iter().map(|v| w * v)); }
         for (k, list) in &self.designs {
-            let s = geoms[*k].as_ref().and_then(|g| design_samples(&p.car, g, list));
+            let s = geoms[*k].as_ref().and_then(|g| design_samples(&q.car, g, list));
             for g in list { let w = sqrt(g.weight); match &s { None => r.push(w * BAD), Some(s) => r.extend(corner_goal_residuals(g, s, None).iter().map(|v| w * v)) } }
         }
         for (h, v0) in p.ask.holds.iter().zip(&self.holds) { r.push((hold(h.root, &h.hold) - v0) / 1e-3); }
@@ -573,14 +575,15 @@ impl Objective {
         let keep = sqrt(p.ask.keep_close.unwrap_or(0.01));
         r.extend(x.iter().zip(&self.bounds.x0).map(|(v, x0)| (keep * (v - x0)) / 10.0));
         r.extend(packaging_residuals(p, geoms, e));
-        if !p.ask.bounds.is_empty() { r.extend(bound_residuals(p, e, &self.start)); }
+        if !p.ask.bounds.is_empty() { r.extend(bound_residuals(q, e, &self.start)); }
         Some(r)
     }
     /// The cost and every goal's number.
     pub fn sample(&self, x: &[f64]) -> SensitivitySample {
-        let e = self.evaluate(x);
-        let r = e.as_ref().and_then(|e| self.residuals_of(x, e));
-        SensitivitySample { cost: r.as_ref().map_or(f64::NAN, |r| half2(r)), values: self.goals.iter().map(|g| e.as_ref().filter(|_| r.is_some()).and_then(|e| vehicle_goal_value(g.kind, &self.p, e, &[])).unwrap_or(f64::NAN)).collect() }
+        let q = at_x(&self.p, x);
+        let e = self.evaluate(&q, x);
+        let r = e.as_ref().and_then(|e| self.residuals_of(x, &q, e));
+        SensitivitySample { cost: r.as_ref().map_or(f64::NAN, |r| half2(r)), values: self.goals.iter().map(|g| e.as_ref().filter(|_| r.is_some()).and_then(|e| vehicle_goal_value(g.kind, &q, e, &[])).unwrap_or(f64::NAN)).collect() }
     }
 }
 #[derive(Clone, Debug, Serialize)]
@@ -594,16 +597,16 @@ pub struct VehicleReport {
 pub fn report_vehicle(p: &OptProblem, x: &[f64]) -> VehicleReport {
     let x0 = vehicle_bounds(p).x0;
     let (g0, geometries) = (geometries_at(p, &x0), geometries_at(p, x));
-    let q = at_x(p, x);
-    let before = evaluate_vehicle(&p.ask, &problem_at(p, &x0), g0.clone(), None, None, false);
+    let (q0, q) = (at_x(p, &x0), at_x(p, x));
+    let before = evaluate_vehicle(&p.ask, &q0.car, g0.clone(), None, None, false);
     let after = evaluate_vehicle(&p.ask, &q.car, geometries.clone(), None, None, false);
-    let v = |e: &Option<VehicleEval>, g: &VehicleGoal| e.as_ref().and_then(|e| vehicle_goal_value(g.kind, p, e, &g.corners));
+    let v = |q: &OptProblem, e: &Option<VehicleEval>, g: &VehicleGoal| e.as_ref().and_then(|e| vehicle_goal_value(g.kind, q, e, &g.corners));
     VehicleReport {
         variables: p.ask.variables.iter().zip(&x0).zip(x).map(|((v, &b), &a)| variable_report(v, b, a)).collect(),
-        goals: p.ask.goals.iter().map(|g| VehicleGoalReport { kind: g.kind, target: g.target, before: v(&before, g), after: v(&after, g), lo: g.lo, hi: g.hi, corners: g.corners.clone() }).collect(),
+        goals: p.ask.goals.iter().map(|g| VehicleGoalReport { kind: g.kind, target: g.target, before: v(&q0, &before, g), after: v(&q, &after, g), lo: g.lo, hi: g.hi, corners: g.corners.clone() }).collect(),
         design_goals: (!p.ask.design_goals.is_empty()).then(|| design_goals(&p.ask, false).iter().flat_map(|(k, list)| {
-            let s = |g: &Geometries| g[*k].as_ref().and_then(|g| design_samples(&p.car, g, list));
-            let (b, a) = (s(&g0), s(&geometries));
+            let s = |q: &OptProblem, g: &Geometries| g[*k].as_ref().and_then(|g| design_samples(&q.car, g, list));
+            let (b, a) = (s(&q0, &g0), s(&q, &geometries));
             list.iter().map(|g| goal_report(g, Some(CornerId::of(*k)), b.as_ref(), a.as_ref())).collect::<Vec<_>>()
         }).collect()),
         at_bounds: after.as_ref().filter(|_| !p.ask.bounds.is_empty()).map(|a| active_bounds(&q, a, &bound_start(p, &x0, before.as_ref()))),

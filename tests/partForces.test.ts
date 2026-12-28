@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DoubleWishbone, rockerFromCoilover, customFromWishbone, assembleVehicle, DEFAULT_MF, type DoubleWishboneGeometry, type VehicleProblem, type TireForceModel } from '../src/core';
 import { vec3, sub, dot, distance, type Vec3 } from '../src/core/math/vec3';
-import { partsOf, RATED_CASES, tireForceInCorner } from '../src/core/suspension/partForces';
+import { RATED_CASES, tireForceInCorner } from '../src/core/suspension/partForces';
 import { worstPart } from '../src/core/tests/rideWorld';
 import { brokeFindings } from '../src/core/tests/ride';
 import type { Finding } from '../src/core';
@@ -47,14 +47,6 @@ describe('part forces (round 11, M4b)', () => {
     expect(f1.map((p) => p.part)).toContain('Lower ball joint');
     expect(f1.find((p) => p.part === 'Lower ball joint')!.force).toBeCloseTo(f0.find((p) => p.part === 'lower ball joint')!.force, 3);
     expect(coil(f1)).toBeCloseTo(coil(f0), 3);
-  });
-
-  it('a hinge\'s two pivots share the force along its axis', () => {
-    const p = partsOf({ name: 'LCA pivot', lambda: [0, 0, 100, 0, 0] }, { axis: vec3(0, 0, -1) });
-    expect(p.map((x) => x.force)).toEqual([50, 50]);
-    const q = partsOf({ name: 'UCA pivot', lambda: [30, 40, 0, 6, 8] }, { axis: vec3(0, 0, 1) });
-    expect(q.map((x) => [x.part, x.force])).toEqual([['upper arm, front leg', 50], ['upper arm, rear leg', 10]]);
-    expect(partsOf({ name: 'travel (wheel center)', lambda: [5] })).toEqual([]);
   });
 
   it('solid axles and the twist beam have no parts of their own (the corner is named alone)', () => {

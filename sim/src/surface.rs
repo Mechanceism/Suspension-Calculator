@@ -13,13 +13,13 @@ struct FastPiece {
 }
 #[derive(Clone, Debug)]
 pub struct SurfaceMap { pub pieces: Vec<Piece>, pub length: f64, fast: Vec<FastPiece>, any_road: bool }
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize)]
 pub struct CourseWhere { pub segment: usize, pub s: f64, pub total: f64, pub lateral: f64, pub heading: f64, pub grade: f64, pub bank: f64, pub curvature: f64 }
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize)]
 pub struct Rough { pub up: f64, pub fine: f64 }
 #[derive(Clone, Copy, Debug)]
 pub struct SurfacePoint { pub z: f64, pub normal: [f64; 3], pub at: CourseWhere, pub base_z: f64, pub base_normal: [f64; 3], pub rough: Option<Rough>, pub kink: bool }
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, serde::Deserialize)]
 pub struct Footprint { pub half: f64, pub reach: f64 }
 #[derive(Clone, Copy, Debug, Default)]
 pub struct SurfaceSlot { pub z: f64, pub nx: f64, pub ny: f64, pub nz: f64, pub at: CourseWhere, pub rough: Option<Rough>, pub kink: bool, pub crest: bool }
@@ -344,7 +344,7 @@ pub fn surface_at(m: &SurfaceMap, x: f64, y: f64, hint: usize, foot: Option<Foot
     }
     SurfacePoint { z, normal, at: w, base_z: base_z_, base_normal, rough, kink }
 }
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, serde::Serialize)]
 pub struct CenterPoint { pub x: f64, pub y: f64, pub z: f64, pub heading: f64, pub segment: usize, pub s: f64 }
 /// The middle of the track at a distance from the start (m).
 pub fn center_at(m: &SurfaceMap, total: f64) -> CenterPoint {
@@ -363,6 +363,30 @@ pub fn center_at(m: &SurfaceMap, total: f64) -> CenterPoint {
     }
     let e = plan(p, s);
     CenterPoint { x: e.x, y: e.y, z, heading: e.h, segment: i, s }
+}
+#[derive(Clone, Copy, Debug, serde::Serialize)]
+pub struct CoursePoint { pub segment: usize, pub s: f64, pub total: f64, pub x: f64, pub y: f64, pub z: f64, pub heading: f64, pub bank: f64, pub grade: f64 }
+/// The middle of the track about every `step` m (finer on arcs, and on rough or bumpy segments so their shape shows), plus each segment's ends.
+pub fn course(segs: &[SegmentSpec], step: f64) -> Vec<CoursePoint> {
+    let m = surface_map(segs);
+    let (mut out, mut z, mut total) = (vec![], 0.0, 0.0);
+    for (i, sg) in segs.iter().enumerate() {
+        let d = max(0.0, sg.distance);
+        let curv = if sg.path == PathKind::Straight { 0.0 } else { 1.0 / max(sg.radius, 0.1) };
+        let bumpy = sg.road.as_ref().is_some_and(|r| r.rough.is_some() || !r.features.is_empty());
+        let mut h = min(step, if bumpy { 0.25 } else { step });
+        if curv != 0.0 { h = min(h, (5.0 * std::f64::consts::PI) / 180.0 / curv); }
+        let n = max(1.0, (d / max(h, 1e-6)).ceil()) as usize;
+        let z0 = z;
+        for k in (if i > 0 { 1 } else { 0 })..=n {
+            let s = (d * k as f64) / n as f64;
+            let (x, y, heading) = center_on(&m, i, s);
+            z = z0 + height_along(sg, s);
+            out.push(CoursePoint { segment: i, s, total: total + s, x, y, z, heading, bank: sg.bank, grade: grade_along(sg, s) });
+        }
+        total += d;
+    }
+    out
 }
 /// The middle of the track at a place in a segment: x, y, heading.
 pub fn center_on(m: &SurfaceMap, i: usize, s: f64) -> (f64, f64, f64) {

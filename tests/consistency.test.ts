@@ -47,8 +47,8 @@ describe('the tests are consistent (round 34, L7)', () => {
     // (Its key had the top load rounded, the table the exact one: a nearly equal car got the table of the car driven
     // before it, and the FSAE car drove Autocross (simple) in 13.92 s alone, 13.67 s after itself 1 mm different.)
     const a = peaksTable(DEFAULT_MF, undefined, 7000.4), b = peaksTable(DEFAULT_MF, undefined, 6999.6);
-    expect(a.grid.fzMax).toBe(7000);
-    expect(b.grid).toEqual(a.grid);
+    expect(a.fzMax).toBe(7000);
+    expect({ fzMax: b.fzMax, df: b.df, at: b.at(3210, 0.02) }).toEqual({ fzMax: a.fzMax, df: a.df, at: a.at(3210, 0.02) });
   });
 
   it('a hair changes nothing that matters', () => {

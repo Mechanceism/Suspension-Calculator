@@ -3,8 +3,10 @@ use crate::jsm::*;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Hands { pub stiffness: f64, pub damping: f64 }
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct ShimmyAxle { pub inertia: f64, pub stiffness: f64, pub damping: f64, pub height: f64 }
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -161,4 +163,18 @@ pub fn shimmy_kick(p: &ShimmyParams, u: f64, imbalance: f64) -> ShimmyKick {
     }
     let ratio = if early > 0.0 { late / early } else { 0.0 };
     ShimmyKick { shimmies: ratio > 0.8 && late > max(1.5 * ((b * 180.0) / PI), 0.05), early, late, ratio }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn of(rows: &[&[f64]]) -> Vec<Cx> { let mut m: Mat = [[0.0; N]; N]; for (i, r) in rows.iter().enumerate() { m[i][..r.len()].copy_from_slice(r); } eigenvalues(&m, rows.len()) }
+    #[test]
+    fn eigenvalues_of_small_matrices() {
+        let e = of(&[&[0.0, 1.0], &[-4.0, -0.4]]);
+        assert!(e.iter().all(|x| (x.0 + 0.2).abs() < 1e-9 && (x.1.abs() - (4.0f64 - 0.04).sqrt()).abs() < 1e-9));
+        let mut d: Vec<f64> = of(&[&[-1.0, 0.0, 0.0], &[0.0, -2.0, 0.0], &[0.0, 0.0, 3.0]]).iter().map(|x| x.0).collect();
+        d.sort_by(f64::total_cmp);
+        for (a, b) in d.iter().zip([-2.0, -1.0, 3.0]) { assert!((a - b).abs() < 1e-8); }
+    }
 }

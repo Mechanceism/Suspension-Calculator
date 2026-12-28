@@ -193,7 +193,8 @@ fn lerp(n: usize, xs: impl Fn(usize) -> f64, ys: impl Fn(usize) -> f64, x: f64) 
     let w = xs(hi) - xs(lo);
     ys(lo) + if w > 0.0 { ((ys(hi) - ys(lo)) * (x - xs(lo))) / w } else { 0.0 }
 }
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct RackFor { pub rack: f64, pub needed: f64, pub at_lock: bool }
 impl SteerTable {
     /// The rack travel for an angle between the axles.

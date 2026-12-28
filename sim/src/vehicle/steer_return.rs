@@ -3,10 +3,11 @@ use crate::jsm::*;
 use serde::Serialize;
 
 #[allow(non_snake_case)]
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, serde::Deserialize)]
 pub struct SteerReturnParams { pub u: f64, pub ay: f64, pub m: f64, pub Iz: f64, pub a: f64, pub b: f64, pub Cf: f64, pub Cr: f64, pub trail: f64, pub inertia: f64, pub damping: f64, pub friction: f64 }
 /// `time` (s), `overshoot` and `rest` (% of the angle it was let go at), `pull`: the self-centering against the friction.
-#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SteerReturn { pub time: f64, pub overshoot: f64, pub rest: f64, pub delta0: f64, pub pull: f64 }
 pub fn return_time_value(r: &SteerReturn) -> f64 { if r.time.is_finite() { r.time } else { 5.0 + r.rest / 10.0 + 10.0 * max(0.0, 1.0 - r.pull) } }
 const T_END: f64 = 5.0;

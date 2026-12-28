@@ -2,6 +2,9 @@
 //! the page and the tests use the same code as WebAssembly.
 pub mod api;
 pub mod assemble;
+pub mod calls;
+pub mod calls_parts;
+pub mod calls_run;
 pub mod checks;
 pub mod drift;
 pub mod drives;
@@ -11,6 +14,8 @@ pub mod injury;
 pub mod jobs;
 pub mod jsm;
 pub mod json;
+pub mod read;
+pub mod keep;
 pub mod ladder;
 pub mod line;
 pub mod live;

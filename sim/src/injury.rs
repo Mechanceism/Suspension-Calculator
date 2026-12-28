@@ -9,6 +9,7 @@ pub const LOW: [[f64; 2]; 3] = [[28.0, 35.0], [15.0, 15.0], [13.4, 15.2]];
 pub const MEDIUM: [[f64; 2]; 3] = [[35.0, 40.0], [20.0, 20.0], [16.5, 18.0]];
 const G: f64 = 9.81;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SpineState { pub d: [f64; 3], pub dd: [f64; 3], pub started: bool }
 fn side(k: usize, x: f64) -> (f64, f64) { MODEL[k][if x >= 0.0 { 1 } else { 0 }] }
 impl SpineState {

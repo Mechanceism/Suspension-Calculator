@@ -94,7 +94,7 @@ impl CornerTable {
     }
 }
 /// A point of the suspension the table follows besides the wheel (the anti-roll bar's drop link).
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Deserialize)]
 pub struct TrackedPoint { pub body: Str, pub point: Vec3 }
 /// `n` values evenly from `lo` to `hi`.
 fn spread(lo: f64, hi: f64, n: usize) -> Vec<f64> { (0..n).map(|i| lo + ((hi - lo) * i as f64) / (n as f64 - 1.0)).collect() }

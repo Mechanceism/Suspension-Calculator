@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { defaultDesign, type AppState, type DesignState } from '../src/app/store';
 import { buildVehicleProblem } from '../src/app/optimizer';
 import { assembleVehicle, designRideHeight, solveCase, type VehicleProblem } from '../src/core/optimize/vehicle';
-import { frameMounts, frameRail, frameClearance, groundPlane, lowestPart, movingParts } from '../src/core/vehicle/frame';
+import { frameMounts, frameRail, frameClearance, lowestPart, movingParts } from '../src/core/vehicle/frame';
 import { classifyState, CHECK_META, PROFILES } from '../src/core/tests/checks';
 import { runTest } from '../src/core';
 import { newSegment, segmentSpec, defaultChecks, type TestDesign } from '../src/app/tests';
@@ -88,23 +88,16 @@ describe('frame clearance', () => {
     expect(hump.share).toBeCloseTo(0.5, 1);
   });
 
-  it('the ground plane through the wheels: bilinear between the four corners', () => {
-    const g = groundPlane(-100, { FL: 10, FR: 0, RL: 30, RR: 20 }, 1600, 600);
-    expect(g(600, 0)).toBeCloseTo(-90, 9);
-    expect(g(-600, -1600)).toBeCloseTo(-80, 9);
-    expect(g(0, -800)).toBeCloseTo(-85, 9);
-  });
-
   it('a Fail by default in every profile; the finding says where and how far', () => {
     for (const pr of Object.values(PROFILES)) expect(pr.checks.frameGround.severity).toBe('fail');
     expect(CHECK_META.frameGround.label).toBe('Frame hits the ground');
     const facts = { result: { converged: true, corners: {} } as never, lateralG: 0, rolloverG: 1, weight: 1, brakeForce: 0, requiredG: 0, availableG: 1 };
-    const on = (clearance: number) => classifyState({ ...facts, result: null, frame: { clearance, where: 'between the axles (left)' } }, defaultChecks()).filter((f) => f.check === 'frameGround');
+    const on = (clearance: number) => classifyState({ ...facts, result: null, frame: { clearance, left: true, share: 0.5 } }, defaultChecks()).filter((f) => f.check === 'frameGround');
     // (result null = can't settle, so only the solve-free checks; frame facts are judged with a solved state)
     expect(on(-12)).toEqual([]);
     const solved = buildVehicleProblem(defaultDesign() as AppState).problem;
     const r = solveCase(solved, assembleVehicle(solved, geomsOf(solved))!, { name: 'rest', kind: 'lateral', g: 0, lateralG: 0, brakingG: 0, accelG: 0 })!.result;
-    const at = (clearance: number) => classifyState({ ...facts, result: r, frame: { clearance, where: 'between the axles (left)' } }, defaultChecks()).filter((f) => f.check === 'frameGround');
+    const at = (clearance: number) => classifyState({ ...facts, result: r, frame: { clearance, left: true, share: 0.5 } }, defaultChecks()).filter((f) => f.check === 'frameGround');
     expect(at(5)).toEqual([]);
     expect(at(-12)).toEqual([{ check: 'frameGround', severity: 'fail', text: 'The frame hits the ground between the axles (left) (12 mm into it)', corners: undefined }]);
   }, slow(60000));

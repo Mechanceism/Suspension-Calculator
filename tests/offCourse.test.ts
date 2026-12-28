@@ -1,7 +1,10 @@
 import { describe, it, expect } from 'vitest';
 import { rideRun, runTest, DEFAULT_MF, type VehicleProblem, type TireForceModel, type SegmentSpec } from '../src/core';
-import { offCourseOf, offCourseLimit, OFF_COURSE_WIDTHS } from '../src/core/tests/ride';
+import { offCourseOf, offCourseLimit } from '../src/core/tests/ride';
+import { driverNumbers } from './driverNumbers';
 import { SAMPLE_LAYOUTS, SAMPLE_SPRING } from '../src/examples/sampleLayouts';
+
+const { OFF_COURSE_WIDTHS } = driverNumbers;
 
 // Round 4 (F25): a car that leaves the course or spins stops — the run ends there (did not finish) — instead of
 // driving on, weaving or crawling backwards far from the course (user report: the mower on the Rally stage).

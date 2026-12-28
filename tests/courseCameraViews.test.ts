@@ -9,6 +9,8 @@ describe('the dynamic view\'s cameras', () => {
     for (const [saved, want] of [['overhead', 'chase'], ['free', 'free'], ['chase', 'chase']] as const) {
       localStorage.setItem('susp.testView', JSON.stringify({ camera: saved, follow: 'track' }));
       vi.resetModules();
+     await import('./engineSetup');
+      await import('./engineSetup'); // (The engine again, for the fresh modules.)
       const { useTestView } = await import('../src/app/viewport/CourseView');
       expect(useTestView.getState().camera).toBe(want);
       expect(useTestView.getState().follow).toBe('track');
@@ -19,10 +21,12 @@ describe('the dynamic view\'s cameras', () => {
   it('locked rides with the frame by default, or a part picked on the car; the choice is kept', async () => {
     store.clear();
     vi.resetModules();
+    await import('./engineSetup');
     let m = await import('../src/app/viewport/CourseView');
     expect(m.useTestView.getState().lockTo).toBe('frame');
     m.setTestView({ camera: 'locked', lockTo: 'RR:lca' });
     vi.resetModules();
+    await import('./engineSetup');
     m = await import('../src/app/viewport/CourseView');
     expect(m.useTestView.getState().camera).toBe('locked');
     expect(m.useTestView.getState().lockTo).toBe('RR:lca');
@@ -30,6 +34,7 @@ describe('the dynamic view\'s cameras', () => {
     for (const [saved, want] of [['FL', 'FL:hub'], ['nonsense', 'frame']] as const) {
       store.set('susp.testView', JSON.stringify({ camera: 'locked', lockTo: saved }));
       vi.resetModules();
+      await import('./engineSetup');
       m = await import('../src/app/viewport/CourseView');
       expect(m.useTestView.getState().lockTo).toBe(want);
     }

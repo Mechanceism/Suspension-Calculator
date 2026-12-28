@@ -1,7 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dropHeight, dropHeightOf, dropOnce, notOnAllFour, type DropHeight } from '../src/core/tests/drop';
-import { worldCar } from '../src/core/tests/world';
-import { surfaceMap } from '../src/core/tests/surface';
+import { dropCheck, dropHeight, dropHeightOf, type DropHeight } from '../src/core/tests/drop';
 import { assembleVehicle } from '../src/core/optimize/vehicle';
 import { defaultDesign, type AppState } from '../src/app/store';
 import { buildVehicleProblem } from '../src/app/optimizer';
@@ -17,7 +15,7 @@ const carOf = (preset = 'C') => {
 
 describe('the drop height (round 11, M4d)', () => {
   it('the default car: about 20 cm, then a front lower ball joint breaks; each drop judged as a run judges it', () => {
-    const { p, asm } = carOf();
+    const { p, geoms, asm } = carOf();
     const d = dropHeight(p, asm) as DropHeight;
     expect('why' in d).toBe(false);
     expect(d.above).toBe(false);
@@ -36,9 +34,8 @@ describe('the drop height (round 11, M4d)', () => {
     expect(['FL', 'FR']).toContain(d.past!.broke!.id);
     expect(d.past!.broke!.ratio).toBeGreaterThan(1);
     // Higher drops fail too (the search assumes it); lower ones don't.
-    const car = worldCar(p, asm, surfaceMap([{ distance: 40, path: 'straight', radius: 0, grade: 0, bank: 0 }]));
-    for (const H of [0.05, 0.1, 0.15]) expect(dropOnce(p, asm, car, H).broke).toBeNull();
-    for (const H of [0.3, 0.5, 0.8]) expect(dropOnce(p, asm, car, H).broke).not.toBeNull();
+    for (const H of [0.05, 0.1, 0.15]) expect(dropCheck(p, geoms, H).outcome!.broke).toBeNull();
+    for (const H of [0.3, 0.5, 0.8]) expect(dropCheck(p, geoms, H).outcome!.broke).not.toBeNull();
   });
 
   it('stronger parts: the driver limits it (thrown down into the seat); weaker parts: lower', () => {
@@ -67,10 +64,8 @@ describe('the drop height (round 11, M4d)', () => {
     const d = dropHeightOf(p, geoms);
     expect('why' in d!).toBe(false);
     expect((d as DropHeight).height).toBeGreaterThan(0.02);
-    const why = notOnAllFour({ FL: 3000, FR: 3000, RL: 50, RR: 0 }, 1200);
-    expect(why).toBe('RL, RR carry almost no load at rest: the car doesn\'t rest on all four tires');
-    expect(notOnAllFour({ FL: 3000, FR: 3000, RL: 2900, RR: 2900 }, 1200)).toBeNull();
-    expect(dropRows('Body', { why: why! })).toMatchObject([{ label: 'Drop height', text: `not found: ${why}` }]);
+    const why = 'RL, RR carry almost no load at rest: the car doesn\'t rest on all four tires';
+    expect(dropRows('Body', { why })).toMatchObject([{ label: 'Drop height', text: `not found: ${why}` }]);
     expect(dropRows('Body', 'pending')).toMatchObject([{ label: 'Drop height', text: '…' }]);
     expect(dropRows('Body', null)).toEqual([]);
     const o = { height: 0.2, landing: 1.8, broke: null, hurt: null, peak: { r: 4.4, id: 'FL' as const }, beta: 0.3 };

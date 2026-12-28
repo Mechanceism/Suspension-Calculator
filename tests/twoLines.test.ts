@@ -1,12 +1,11 @@
 /**
  * Round 22 (the user: running *Autocross (complex)* "looks like it finishes and then starts over"): O5's check — the
  * line picked by planned time driving more than 4 % over its plan gets the test driven again on the least curvature —
- * in parts, so the two lines can be driven at once: the parts give runTest's run exactly, and the page's job (the
- * engine, in a browser's worker: one line after the other) too, saying what it does. The desktop app drives them at
+ * : the page's job (in a browser's worker: one line after the other) gives runTest's run, saying what it does. The desktop app drives them at
  * once when there are cores to spare: tested in the engine (sim/tests/two_lines.rs).
  */
 import { describe, expect, it, beforeAll, afterAll } from 'vitest';
-import { runTest, runChosenLine, runSmoothestLine, keepBetterLine, type TestRun } from '../src/core/tests/run';
+import { runTest, type TestRun } from '../src/core/tests/run';
 import { defaultDesign, type AppState } from '../src/app/store';
 import { carProfileDesign } from '../src/app/carProfiles';
 import { buildVehicleProblem, runTestJob, lineSlowText, isCancelled } from '../src/app/optimizer';
@@ -38,7 +37,7 @@ beforeAll(() => { putBack = useFakeWorker(); });
 afterAll(() => putBack());
 
 describe('round 22: the two lines at once', () => {
-  it('the default car (its line falls behind early): the parts give runTest\u2019s run; the page\u2019s job too, saying so', async () => {
+  it('the default car (its line falls behind early): driven again on the smoothest line; the page\u2019s job gives the same run, saying so', async () => {
     const { p, geoms, segments, opts } = setup('default');
     const ref = runTest(p, geoms, segments, opts);
     expect(ref.lineCheck).toBeDefined();
@@ -46,18 +45,8 @@ describe('round 22: the two lines at once', () => {
     // (The smoothest line goes off course: the chosen one kept.)
     expect(ref.lineCheck!.kept).toBe('chosen');
     expect(ref.lineCheck!.other).toBeUndefined();
-    // The parts: said late once, early on (by segment 4 of 21); the check due; the better of the two.
-    const late: number[] = [];
-    let frames = 0;
-    const a = runChosenLine(p, geoms, segments, { ...opts, onFrame: () => { frames++; }, onLate: () => late.push(frames) });
-    expect(late.length).toBe(1);
-    expect(late[0]).toBeLessThan(0.3 * frames);
-    expect(a.check).toEqual({ planned: ref.lineCheck!.planned, driven: ref.lineCheck!.driven });
-    const smooth = runSmoothestLine(p, geoms, segments, { ...opts, onLate: () => late.push(-1) });
-    expect(late.length).toBe(1); // (the smoothest line is never late for itself)
-    expect(keepBetterLine(a.run, smooth, a.check!)).toEqual(ref);
     // The page's job: the same run, said as it goes.
-    const slower = lineSlowText(a.check!);
+    const slower = lineSlowText(ref.lineCheck!);
     expect(slower).toMatch(/^the chosen line drove \d+ % slower than planned$/);
     const page = await job(p, segments, opts);
     expect(page.run.time).toBe(ref.time);

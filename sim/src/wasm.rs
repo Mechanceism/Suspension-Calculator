@@ -12,7 +12,7 @@ pub extern "C" fn math2(f: u32, x: f64, y: f64) -> f64 { match f { 0 => jsm::ata
 #[no_mangle] pub extern "C" fn text_room(n: usize) -> *mut u8 { let mut v = Vec::<u8>::with_capacity(n); let p = v.as_mut_ptr(); std::mem::forget(v); p }
 static mut ANSWER: Vec<u8> = Vec::new();
 static mut FAILED: bool = false;
-/// What the page gives: a place for news of long work, a clock (ms), and where a crash's message goes.
+// What the page gives: a place for news of long work, a clock (ms), and where a crash's message goes.
 #[link(wasm_import_module = "page")]
 extern "C" { fn tell(p: *const u8, n: usize); fn now() -> f64; fn crashed(p: *const u8, n: usize); }
 unsafe fn text(p: *mut u8, n: usize) -> String { String::from_utf8_unchecked(Vec::from_raw_parts(p, n, n)) }

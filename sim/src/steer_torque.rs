@@ -16,9 +16,11 @@ use std::sync::Arc;
 pub struct SteerSystem { pub assist_power: f64, pub assist_feel: f64, pub assist_taper: f64, pub assist_speed: f64, pub friction: f64, pub driver_torque: f64, pub hand_speed: f64, pub return_speed: f64, pub return_g: f64 }
 const DEG: f64 = PI / 180.0;
 impl Default for SteerSystem { fn default() -> Self { SteerSystem { assist_power: 0.0, assist_feel: 0.25, assist_taper: 0.5, assist_speed: 360.0 * DEG, friction: 1.0, driver_torque: 40.0, hand_speed: 900.0 * DEG, return_speed: 80.0 / 3.6, return_g: 0.4 } } }
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SteerLimit { pub up: f64, pub down: f64, pub pushed: f64, pub back: f64, pub hold: f64, pub share: f64 }
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SteerGroup { pub tires: f64, pub power: f64 }
 impl SteerSystem {
     fn powered(&self, w: f64) -> SteerSystem { SteerSystem { assist_power: w, ..*self } }

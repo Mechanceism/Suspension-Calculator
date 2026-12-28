@@ -55,8 +55,10 @@ pub fn from_axis_angle(axis: Vec3, angle: f64) -> Mat3 { from_rotation_vector(sc
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Line { pub point: Vec3, pub dir: Vec3 }
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Plane { pub point: Vec3, pub normal: Vec3 }
 pub fn line_through(a: Vec3, b: Vec3) -> Line { Line { point: a, dir: normalize(sub(b, a)) } }
 pub fn plane_from_points(a: Vec3, b: Vec3, c: Vec3) -> Option<Plane> {

@@ -41,3 +41,19 @@ pub fn solve_linear(a: &[Vec<f64>], b: &[f64]) -> Option<Vec<f64>> {
     }
     Some(x)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn a_bracketed_root() {
+        let f = |x: f64| x * x * x - 2.0;
+        assert!((illinois(f, 0.0, 2.0, f(0.0), f(2.0), 1e-12) - 2f64.cbrt()).abs() < 1e-6);
+    }
+    #[test]
+    fn a_small_linear_system() {
+        let x = solve_linear(&[vec![2.0, 1.0], vec![1.0, 3.0]], &[3.0, 5.0]).unwrap();
+        assert!((x[0] - 0.8).abs() < 1e-12 && (x[1] - 1.4).abs() < 1e-12);
+        assert!(solve_linear(&[vec![1.0, 2.0], vec![2.0, 4.0]], &[1.0, 2.0]).is_none());
+    }
+}

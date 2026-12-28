@@ -121,3 +121,13 @@ pub fn ground_plane(ground_y: f64, o: [f64; 4], wheelbase: f64, half_track: f64)
         ground_y + front + (rear - front) * u
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn the_ground_under_the_car_between_its_four_wheels() {
+        let g = ground_plane(-100.0, [10.0, 0.0, 30.0, 20.0], 1600.0, 600.0);
+        for (x, z, y) in [(600.0, 0.0, -90.0), (-600.0, -1600.0, -80.0), (0.0, -800.0, -85.0)] { assert!((g(x, z) - y).abs() < 1e-9); }
+    }
+}

@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { planSpeeds, type PlanCar } from '../src/core/tests/plan';
-import { PLAN_SHAPES } from '../src/core/tests/run';
+import { driverNumbers } from './driverNumbers';
 import type { SegmentSpec } from '../src/core/tests/segments';
+
+const { PLAN_SHAPES } = driverNumbers;
 
 const car: PlanCar = {
   muFront: 1, muRear: 1, frontShare: 0.5, cgHeight: 500, wheelbase: 2500, track: 1500, brakeBias: 0.65, driveSplit: 0,

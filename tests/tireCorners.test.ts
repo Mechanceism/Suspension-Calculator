@@ -117,7 +117,7 @@ describe('a tire grip model per corner', () => {
     const weak = { ...DEFAULT_MF, pDy1: 0.7 };
     const p: VehicleProblem = { ...base, tireGripCorners: { FR: weak, FL: weak } };
     const asm = assembleVehicle(p, geoms)!;
-    expect(asm.corners.find((c) => c.id === 'FR')!.tire.grip).toBe(weak);
+    expect(asm.corners.find((c) => c.id === 'FR')!.tire.grip).toEqual(weak);
     expect(asm.corners.find((c) => c.id === 'RL')!.tire.grip).toBeUndefined();
     expect(lateralLimit(p, asm)!.g).toBeLessThan(plain - 0.05);
   });

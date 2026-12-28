@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { planSpeeds, type PlanCar } from '../src/core/tests/plan';
 import { G, type SegmentSpec } from '../src/core/tests/segments';
-import { O11_STEP, O11_STEPS, O11_WIDE_SHARE, LINE_SHARES } from '../src/core/tests/run';
+import { driverNumbers } from './driverNumbers';
 import { readFileSync } from 'fs';
 import { runTest } from '../src/core';
 import type { AppState } from '../src/app/store';
@@ -11,6 +11,8 @@ import { importProject } from '../src/app/project';
 import { slowsFor } from '../src/core/tests/checks';
 import { carProfileDesign } from '../src/app/carProfiles';
 import { slow } from './slow';
+
+const { O11_STEP, O11_STEPS, O11_WIDE_SHARE, LINE_SHARES } = driverNumbers;
 
 // Round 13, O11: the grip-only ladder keeps the push (the user: "keep the target grip, maybe increase radius or decrease
 // speed at the current radius"): a failing segment is taken on a wider line at the turn's speed, then through its turn a

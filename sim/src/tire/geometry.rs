@@ -22,7 +22,8 @@ pub fn slice_radius(p: &TireProfile, s: f64) -> f64 {
 #[inline] fn chord(r: f64, d: f64) -> f64 { if d.abs() >= r { 0.0 } else { 2.0 * sqrt(r * r - d * d) } }
 #[inline] fn segment(r: f64, d: f64) -> f64 { if d >= r { 0.0 } else if d <= -r { PI * r * r } else { r * r * acos(d / r) - d * sqrt(r * r - d * d) } }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct LocalPatch {
     pub in_contact: bool, pub area: f64, pub volume: f64, pub centroid_s: f64, pub centroid_d: f64, pub s_min: f64, pub s_max: f64, pub length: f64,
     pub penetration: f64, pub bottomed_out: bool,

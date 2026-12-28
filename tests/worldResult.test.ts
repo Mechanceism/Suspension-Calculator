@@ -78,7 +78,7 @@ describe('the world state as the checks see it (round 11, M3e1)', () => {
     for (let n = 0; n < 3000; n++) e = c.step(st, 0.002, drive(st));
     const ay = speedOf(c, st) * st.w[2];
     const r = c.result(st, e);
-    const turn = solveVehicle({ ...vehicleInputOf(p, asmOf(p), { lateralG: ay / g, brakingG: 0, accelG: 0 }), corners: c.corners });
+    const turn = solveVehicle({ ...vehicleInputOf(p, asmOf(p), { lateralG: ay / g, brakingG: 0, accelG: 0 }) });
     expect(ay / g).toBeGreaterThan(0.25);
     same(r, turn, { mm: 0.3, load: 0.005, rad: 2e-4 });
     // The side forces: the sum is the steady solve's; each tire's by its own slip (the steady solve shares them by load).
@@ -142,7 +142,7 @@ describe('the world state as the checks see it (round 11, M3e1)', () => {
     expect((axle(r, 'RL', 'RR') - axle(c.steady, 'RL', 'RR')) / -e.aero!.liftR).toBeCloseTo(1, 1);
     // The steady solve with the same aero at that speed: the same pose and loads.
     const asm = asmOf(p);
-    const fast = solveVehicle({ ...vehicleInputOf(p, asm, { lateralG: 0, brakingG: 0, accelG: 0 }), corners: c.corners, aero: { model: p.aero!.model, rho: 1.2, speed: speedOf(c, st) } });
+    const fast = solveVehicle({ ...vehicleInputOf(p, asm, { lateralG: 0, brakingG: 0, accelG: 0 }), aero: { model: p.aero!.model, rho: 1.2, speed: speedOf(c, st) } });
     expect(r.pose.heave).toBeLessThan(c.steady.pose.heave - 2);
     expect(Math.abs(r.pose.heave - fast.pose.heave)).toBeLessThan(0.5);
     for (const id of IDS) expect(Math.abs(r.corners[id].tireLoad / fast.corners[id].tireLoad - 1)).toBeLessThan(0.02);
@@ -164,9 +164,8 @@ describe('the world state as the checks see it (round 11, M3e1)', () => {
 
   it('the grip read back: braking past the grip, ABS holds each tire at its limit; without it, they lock', () => {
     for (const abs of [true, false]) {
-      const p = base();
-      const c = car(p);
-      if (!abs) for (const k of c.corners) k.abs = false;
+      const b = base();
+      const c = car(abs ? b : { ...b, settings: Object.fromEntries(Object.entries(b.settings).map(([id, x]) => [id, { ...x, abs: false }])) as VehicleProblem['settings'] });
       const st = c.place(10);
       st.v = [20, 0, 0];
       const brake = { FL: 5000, FR: 5000, RL: 5000, RR: 5000 };

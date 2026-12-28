@@ -3,9 +3,9 @@
  * make (straights and arcs, the same exact arcs as the playback frames and the track map), its height from
  * the grades, its bank, and the road under it (rough surface, bumps / potholes) across its width.
  */
-import { heightAlong, gradeAlong, type SegmentSpec } from './segments';
-import { surfaceMap, centerOn } from './surface';
-import { roadHeight } from './road';
+import { call } from '../../sim/engine';
+import type { SegmentSpec } from './segments';
+import { roadHeights } from './road';
 import type { PlaybackFrame } from './run';
 
 export interface CoursePoint {
@@ -27,36 +27,18 @@ export interface CoursePoint {
  * Centerline samples: about every `step` m (finer on arcs, and on rough or bumpy segments so their shape
  * shows), plus each segment's ends.
  */
-export function course(segs: Pick<SegmentSpec, 'distance' | 'path' | 'radius' | 'grade' | 'gradeEnd' | 'gradeIn' | 'gradeOut' | 'bank' | 'road'>[], step = 1): CoursePoint[] {
-  const out: CoursePoint[] = [];
-  // The centerline as the ride drives it (round 11, M3a: surface.ts — a turn's angle by its road distance, over the
-  // ground at cos(grade) of it, exact also where an arc changes grade).
-  const m = surfaceMap(segs);
-  let z = 0, total = 0;
+export const course = (segs: Pick<SegmentSpec, 'distance' | 'path' | 'radius' | 'grade' | 'gradeEnd' | 'gradeIn' | 'gradeOut' | 'bank' | 'road'>[], step = 1): CoursePoint[] =>
+  call('course', [segs.map((sg) => ({ v0: 0, v1: 0, ...sg })), step]);
+
+/** Road heights (mm) at places on the course: the segment, the distance along it (m), and how far left of the centerline (m). */
+export function courseRoadHeights(segs: Pick<SegmentSpec, 'road'>[], at: { segment: number; s: number; lateral: number }[]): number[] {
+  const out = at.map(() => 0);
   segs.forEach((sg, i) => {
-    const d = Math.max(0, sg.distance);
-    const curv = sg.path === 'straight' ? 0 : 1 / Math.max(sg.radius, 0.1);
-    const bumpy = !!(sg.road?.rough || sg.road?.features?.length);
-    let h = Math.min(step, bumpy ? 0.25 : step);
-    if (curv) h = Math.min(h, (5 * Math.PI) / 180 / curv);
-    const n = Math.max(1, Math.ceil(d / Math.max(h, 1e-6)));
-    const z0 = z;
-    for (let k = 0; k <= n; k++) {
-      if (k === 0 && i > 0) continue; // the previous segment's end
-      const sAlong = (d * k) / n;
-      const c = centerOn(m, i, sAlong);
-      z = z0 + heightAlong(sg, sAlong);
-      out.push({ segment: i, s: sAlong, total: total + sAlong, x: c.x, y: c.y, z, heading: c.heading, bank: sg.bank, grade: gradeAlong(sg, sAlong) });
-    }
-    total += d;
+    if (!sg.road) return;
+    const here = at.flatMap((p, k) => (p.segment === i ? [k] : []));
+    if (here.length) roadHeights(sg.road, here.map((k) => [at[k]!.s, at[k]!.lateral] as const)).forEach((h, j) => { out[here[j]!] = h; });
   });
   return out;
-}
-
-/** Road height (mm) at a course point, `lateral` m left of the centerline (rough surface, bumps / potholes). */
-export function courseRoadHeight(segs: Pick<SegmentSpec, 'road'>[], p: CoursePoint, lateral: number): number {
-  const r = segs[p.segment]?.road;
-  return r ? roadHeight(r, p.s, lateral) : 0;
 }
 
 export interface CoursePlace { x: number; y: number; z: number; heading: number; grade: number; bank: number }

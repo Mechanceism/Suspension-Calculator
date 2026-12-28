@@ -20,8 +20,9 @@ pub const DEFAULT_MF: MFCoeffs = MFCoeffs {
 pub enum TireGrip { Tir(Arc<TirModel>), Mf(MFCoeffs) }
 impl Default for TireGrip { fn default() -> Self { TireGrip::Mf(DEFAULT_MF) } }
 
-#[derive(Clone, Copy, Debug, Default)]
-pub struct MFInputs { pub fz: f64, pub gamma: f64, pub pressure: Option<f64> }
+#[derive(Clone, Copy, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MFInputs { pub fz: f64, #[serde(default)] pub gamma: f64, #[serde(default)] pub pressure: Option<f64> }
 pub const GAMMA_MAX: f64 = 0.15;
 fn gam(g: f64) -> f64 { max(-GAMMA_MAX, min(GAMMA_MAX, g)) }
 #[derive(Clone, Copy)]
@@ -83,7 +84,8 @@ pub fn lateral_by(c: &LateralSetup, alpha: f64, fz: f64, gamma: f64) -> f64 {
     let bs = b * alpha;
     d * sin(cc * atan(bs - e * (bs - atan(bs)))) + c[12] * g * fz
 }
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct MFPeaks { pub y: f64, pub x: f64, pub slide_y: f64, pub slide_x: f64, pub ky: f64, pub kx: f64 }
 const ALPHA_MAX: f64 = 1.2;
 const KAPPA_MAX: f64 = 1.0;

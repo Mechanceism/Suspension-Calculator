@@ -33,8 +33,9 @@ impl Clone for TirModel {
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum TirKind { #[serde(rename = "tir")] Tir }
 
-#[derive(Clone, Copy, Debug)]
-pub struct TirInputs { pub fz: f64, pub kappa: f64, pub alpha: f64, pub gamma: f64, pub pressure: Option<f64> }
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TirInputs { pub fz: f64, #[serde(default)] pub kappa: f64, #[serde(default)] pub alpha: f64, #[serde(default)] pub gamma: f64, #[serde(default)] pub pressure: Option<f64> }
 const EPS: f64 = 1e-6;
 #[inline(always)] fn sgn(x: f64) -> f64 { if x > 0.0 { 1.0 } else if x < 0.0 { -1.0 } else { 0.0 } }
 macro_rules! c { ($q:expr, $n:ident) => { $q.$n.unwrap_or(0.0) } }

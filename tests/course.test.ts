@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { course, courseRoadHeight, placeOnCourse, trackPath } from '../src/core';
+import { course, courseRoadHeights, placeOnCourse, trackPath } from '../src/core';
 
 const straight = (d: number, extra = {}) => ({ distance: d, path: 'straight' as const, radius: 0, grade: 0, bank: 0, ...extra });
 const arc = (d: number, r: number, path: 'left' | 'right', extra = {}) => ({ distance: d, path, radius: r, grade: 0, bank: 0, ...extra });
@@ -48,8 +48,9 @@ describe('the course in 3D', () => {
     const road = { features: [{ at: 10, length: 2, height: 40, side: 'left' as const, kind: 'bump' as const }] };
     const pts = course([straight(30, { road })]);
     const on = pts.find((p) => Math.abs(p.s - 11) < 0.13)!;
-    expect(courseRoadHeight([{ road }], on, 0.6)).toBeGreaterThan(20);
-    expect(courseRoadHeight([{ road }], on, -0.6)).toBe(0);
+    const [left, right] = courseRoadHeights([{ road }], [{ segment: 0, s: on.s, lateral: 0.6 }, { segment: 0, s: on.s, lateral: -0.6 }]);
+    expect(left).toBeGreaterThan(20);
+    expect(right).toBe(0);
     // Bumpy segments are sampled finely so the bump's shape shows.
     expect(pts.length).toBeGreaterThan(100);
   });

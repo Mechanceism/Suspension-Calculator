@@ -21,8 +21,9 @@
  * It does not include camber thrust (most tires peak at slightly negative inclination); use the
  * inclination goal for that.
  */
-import { add, dot, normalize, scale, type Vec3 } from '../math/vec3';
-import { localPatch, sliceRadius, type Ground, type TireProfile } from './geometry';
+import { engine } from '../../sim/engine';
+import type { Vec3 } from '../math/vec3';
+import type { Ground, TireProfile } from './geometry';
 
 export interface GripModel {
   /** Friction coefficient at the reference pressure. */
@@ -51,51 +52,8 @@ export interface PatchGrip {
   pressureCenterS: number;
 }
 
-const NONE: PatchGrip = { area: 0, capacity: 0, mu: 0, pMean: 0, pMax: 0, pressureCenterS: 0 };
-
 /**
  * Grip of a tire carrying `load` (N) with its center at `center` and outboard spin axis `spinAxis`,
  * against `ground`. The geometry sets the patch shape; the load scales the pressures.
  */
-export function patchGrip(center: Vec3, spinAxis: Vec3, ground: Ground, p: TireProfile, load: number, m: GripModel, nS = 32, nT = 12): PatchGrip {
-  if (!(load > 0)) return NONE;
-  const a = normalize(spinAxis);
-  const n = normalize(ground.normal);
-  const sinG = dot(n, a);
-  const cosG = Math.sqrt(Math.max(1e-12, 1 - sinG * sinG));
-  const h0 = dot(n, add(center, scale(ground.point, -1)));
-  const local = localPatch(p, h0, sinG);
-  if (!local.inContact) return NONE;
-
-  // Samples over the patch: slice s across the tread, position v along the chord.
-  const ds = (local.sMax - local.sMin) / nS;
-  const w: number[] = [], delta: number[] = [], sPos: number[] = [];
-  for (let i = 0; i < nS; i++) {
-    const s = local.sMin + (i + 0.5) * ds;
-    const R = sliceRadius(p, s);
-    const d = (h0 + s * sinG) / cosG;
-    if (!(R > d)) continue;
-    const half = Math.sqrt(R * R - d * d);
-    for (let j = 0; j < nT; j++) {
-      const v = -half + ((j + 0.5) * 2 * half) / nT;
-      w.push(((2 * half) / nT) * ds / cosG);
-      // Depth of the undeformed surface below the ground at this point (along the ground normal).
-      delta.push(Math.max(0, (Math.sqrt(Math.max(0, R * R - v * v)) - d) * cosG));
-      sPos.push(s);
-    }
-  }
-  const area = w.reduce((x, y) => x + y, 0);
-  if (!(area > 0)) return NONE;
-  const dA = delta.reduce((acc, dd, i) => acc + dd * w[i]!, 0);
-  const beta = dA > 0 ? Math.min(1, Math.max(0, m.carcassShare)) : 0;
-  let capacity = 0, pMax = 0, ps = 0;
-  const pRef = m.pRef / 1000; // kPa → N/mm²
-  for (let i = 0; i < w.length; i++) {
-    const pr = (1 - beta) * (load / area) + (beta > 0 ? (beta * load * delta[i]!) / dA : 0); // N/mm²
-    if (pr <= 0) continue;
-    capacity += m.muRef * Math.pow(pr / pRef, -m.sensitivity) * pr * w[i]!;
-    pMax = Math.max(pMax, pr);
-    ps += pr * w[i]! * sPos[i]!;
-  }
-  return { area, capacity, mu: capacity / load, pMean: (load / area) * 1000, pMax: pMax * 1000, pressureCenterS: ps / load };
-}
+export const patchGrip: (center: Vec3, spinAxis: Vec3, ground: Ground, p: TireProfile, load: number, m: GripModel, nS?: number, nT?: number) => PatchGrip = engine('patchGrip');

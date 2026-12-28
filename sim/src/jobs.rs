@@ -22,3 +22,23 @@ impl Workers {
         done.into_iter().map(|d| d.1).collect()
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// The answers come in the items' order whatever finishes first, never more at once than asked: a search is the same on any computer.
+    #[test]
+    fn in_order_and_never_more_than_asked() {
+        let (now, most) = (std::sync::atomic::AtomicUsize::new(0), std::sync::atomic::AtomicUsize::new(0));
+        let one = |ms: &u64| {
+            use std::sync::atomic::Ordering::SeqCst;
+            most.fetch_max(now.fetch_add(1, SeqCst) + 1, SeqCst);
+            std::thread::sleep(std::time::Duration::from_millis(*ms));
+            now.fetch_sub(1, SeqCst);
+            ms * 10
+        };
+        let items = [25u64, 5, 20, 10, 15, 30];
+        assert_eq!(Workers(3).map(&items, one), Workers(1).map(&items, |ms| ms * 10));
+        assert!(most.load(std::sync::atomic::Ordering::SeqCst) <= 3);
+    }
+}

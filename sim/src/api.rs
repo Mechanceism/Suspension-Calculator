@@ -26,14 +26,14 @@ use crate::vehicle::axle_table::*;
 use crate::world::WorldEval;
 use crate::world_driver::*;
 use serde::Deserialize;
-use serde_json::json;
 use std::sync::Arc;
 
-fn get<'a, T: Deserialize<'a>>(a: &'a str) -> Result<T, String> { serde_json::from_str(a).map_err(|e| e.to_string()) }
+fn get<'a, T: Deserialize<'a>>(a: &'a str) -> Result<T, String> { crate::read::read(a).map_err(|e| e.to_string()) }
 #[derive(Deserialize)] struct DropAsk { p: VehicleProblem, #[serde(default)] height: f64, #[serde(default)] opts: DropOptions }
 /// The answer as JSON, or what went wrong.
 pub fn call(name: &str, args: &str) -> Result<String, String> { attempt(|| run(name, args))? }
 fn run(name: &str, args: &str) -> Result<String, String> {
+    if args.starts_with('[') { return crate::calls::call(name, args); } // (a list: one of the physics' functions)
     Ok(match name {
         // Everything about a corner at some positions (the comparison with the first version).
         "cornerReport" => {
@@ -150,6 +150,6 @@ fn run(name: &str, args: &str) -> Result<String, String> {
         "dropCheck" => { let a: DropAsk = get(args)?; to_js(&drop_check(&a.p, &a.p.geometries(), a.height, &a.opts)) }
         "dropCalibration" => { let a: DropAsk = get(args)?; to_js(&drop_calibration_of(&a.p, &a.p.geometries(), &a.opts)) }
         "rollover" => { #[derive(Deserialize)] #[serde(rename_all = "camelCase")] struct A { p: VehicleProblem, roll_inertia: f64 } let a: A = get(args)?; to_js(&assemble_vehicle(&a.p, &a.p.geometries()).and_then(|m| crate::vehicle::rollover::rollover_stats(&vehicle_input_of(&a.p, &m, &CaseLoad::default()), a.roll_inertia))) }
-        _ => return Err(json!({ "unknown": name }).to_string()),
+        _ => crate::calls::call(name, args)?,
     })
 }

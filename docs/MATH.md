@@ -4,6 +4,8 @@ The math the code implements, reviewed one layer at a time against the author's 
 
 Coordinate system and units are defined in [GOALS.md](../GOALS.md): right-handed, **X outboard, Y up, Z forward**, origin fixed to the chassis, base units mm / deg / N.
 
+**Where the code is (round 36).** The physics is written once, in Rust, in [`sim/`](../sim/src): `sim/src/suspension`, `tire`, `vehicle` and `optimize`, and the drives in `sim/src/*.rs` (`world.rs` the car's step, `world_driver.rs` the driver, `plan.rs` the speeds, `line.rs` the racing line, `ride_world.rs` and `test_run.rs` a whole test). The files of `src/core` named below keep each function's name, types and description, and call the engine for the answer; file formats, labels and the 3D helpers are still worked out there.
+
 Status key: ✅ agreed · 🔶 open / under discussion
 
 ---

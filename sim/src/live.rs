@@ -101,7 +101,7 @@ fn test(p: &Arc<VehicleProblem>, segments: &[SegmentSpec], opts: &TestRunOptions
         run
     })
 }
-fn get<'a, T: Deserialize<'a>>(a: &'a str) -> Result<T, String> { serde_json::from_str(a).map_err(|e| e.to_string()) }
+fn get<'a, T: Deserialize<'a>>(a: &'a str) -> Result<T, String> { crate::read::read(a).map_err(|e| e.to_string()) }
 /// The names `run` knows.
 pub const WORK: [&str; 11] = ["test", "optimizeVehicle", "optimizeCorner", "vehicleSensitivity", "tuneRates", "fitTire", "rollover", "dropHeight", "dropCheck", "dropCalibration", "reportVehicle"];
 /// Do a piece of work: its answer as JSON, what went wrong, or None when it was stopped.

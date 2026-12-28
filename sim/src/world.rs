@@ -34,25 +34,31 @@ impl Default for RideSpec { fn default() -> Self { RideSpec { roll_inertia: 35.0
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AirSpec { pub model: Arc<AeroModel>, pub rho: f64, #[serde(default, skip_serializing_if = "Option::is_none")] pub wind: Option<V3> }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct TrailerState { pub o: Quat, pub w: V3, pub eta: [f64; 2] }
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+fn still(x: &[f64; 2]) -> bool { *x == [0.0; 2] }
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct WorldState {
     /// The body: its origin (the middle between the front wheels' design centers), its turn, each wheel's travel (m).
     pub p: V3, pub o: Quat, pub q: [f64; 4],
     pub v: V3, pub w: V3, pub qd: [f64; 4],
     /// The tires' side and rolling stretch (m), the frame's twist, the trailer.
-    pub eta: [f64; 4], pub xi: [f64; 4], pub tw: [f64; 2], pub trailer: Option<TrailerState>,
+    pub eta: [f64; 4], pub xi: [f64; 4], #[serde(default, skip_serializing_if = "still")] pub tw: [f64; 2], #[serde(default, skip_serializing_if = "Option::is_none")] pub trailer: Option<TrailerState>,
 }
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct WorldTire {
     pub load: f64, pub normal: V3, pub contact: V3, pub wheel_center: V3, pub axis: V3, pub h0: f64, pub tilt: f64, pub segment: usize, pub follows: bool,
     pub fx: f64, pub fy: f64, pub slip: f64, pub vx: f64, pub vy: f64, pub gamma: f64, pub cap_x: f64, pub cap_y: f64, pub at_limit: bool, pub drive_ask: f64, pub brake_ask: f64, pub roll: f64,
     pub plane: V3, pub edge: bool,
 }
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct TrailerTire { pub load: f64, pub contact: V3, pub normal: V3, pub fy: f64, pub fx: f64, pub vx: f64 }
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct TrailerEval { pub hitch: V3, pub hitch_v: V3, pub force: V3, pub fwd: V3, pub up: V3, pub tires: [TrailerTire; 2], pub eta_rate: [f64; 2] }
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct WorldAero { pub f: AeroForces, pub outside: Vec<String> }
@@ -64,7 +70,7 @@ pub struct WorldEval {
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TrailerSize { pub length: f64, pub hitch_height: f64, pub track: f64, pub cg_up: f64 }
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, Serialize)]
 #[allow(non_snake_case)]
 pub struct RoadFrame { pub O: V3, pub left: V3, pub up: V3, pub fwd: V3, pub h: f64 }
 /// What the driver asks: the wheels' steer (rad), drive and brake force (N) at each, the trailer's brakes (N).

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { DoubleWishbone, rockerFromCoilover, customFromWishbone, type DoubleWishboneGeometry } from '../src/core';
 import { vec3, normalize, scale, dot } from '../src/core/math/vec3';
-import { directionWords, worstDirections, RATED_CASES } from '../src/core/suspension/partForces';
+import { directionWords, RATED_CASES } from '../src/core/suspension/partForces';
 import { SAMPLE_LAYOUTS, SAMPLE_MACPHERSON, SAMPLE_MULTILINK, SAMPLE_SWING_ARM, SAMPLE_TRAILING_ARM, SAMPLE_BEAM4 } from '../src/examples/sampleLayouts';
 
 // Round 17, R10: each part's worst tire force direction (within the grip cone) and the least tire force that breaks it.
@@ -81,20 +81,6 @@ describe('part strength (round 17, R10)', () => {
 
   it('none for a solid axle', () => {
     expect(new DoubleWishbone(SAMPLE_BEAM4).partStrength()).toBeNull();
-  });
-
-  it('worstDirections: one part loaded by a fixed direction is worst along it (clamped to the cone)', () => {
-    const u = normalize(vec3(0.3, 1, -0.4));
-    const basis = [[{ name: 'rod', lambda: [u.x] }], [{ name: 'rod', lambda: [u.y] }], [{ name: 'rod', lambda: [u.z] }]];
-    const [w] = worstDirections(basis, (j) => [{ part: j.name, force: Math.abs(j.lambda[0]!) }]);
-    expect(dot(w!.dir, u)).toBeCloseTo(1, 6);
-    expect(w!.gain).toBeCloseTo(1, 6);
-    // Outside the cone: the best is on its edge, toward it.
-    const v = normalize(vec3(4, 1, 0));
-    const [x] = worstDirections([[{ name: 'rod', lambda: [v.x] }], [{ name: 'rod', lambda: [v.y] }], [{ name: 'rod', lambda: [v.z] }]], (j) => [{ part: j.name, force: Math.abs(j.lambda[0]!) }]);
-    expect(x!.dir.x / x!.dir.y).toBeCloseTo(2, 6);
-    expect(x!.dir.z).toBeCloseTo(0, 6);
-    expect(scale(x!.dir, 1).y).toBeGreaterThan(0);
   });
 
   it('directionWords: the larger parts first, small ones left out', () => {

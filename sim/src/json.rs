@@ -8,6 +8,11 @@ macro_rules! null_as { ($m:ident, $v:expr) => {
 } }
 null_as!(nan, f64::NAN);
 null_as!(inf, f64::INFINITY);
+/// A number that may be left out: null is infinity, nothing is none.
+pub mod opt_inf {
+    use serde::{Deserialize, Deserializer};
+    pub fn deserialize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<f64>, D::Error> { Ok(Some(Option::<f64>::deserialize(d)?.unwrap_or(f64::INFINITY))) }
+}
 
 /// JSON for JavaScript: like serde_json, but infinity stays (1e999 reads as Infinity) and NaN is the string "NaN",
 /// which the page turns back.
@@ -44,7 +49,10 @@ impl<'a> ser::Serializer for &'a mut Js {
     fn serialize_unit(self) -> R { self.out.push_str("null"); Ok(()) }
     fn serialize_unit_struct(self, _: &'static str) -> R { self.serialize_unit() }
     fn serialize_unit_variant(self, _: &'static str, _: u32, v: &'static str) -> R { self.serialize_str(v) }
-    fn serialize_newtype_struct<T: Serialize + ?Sized>(self, _: &'static str, v: &T) -> R { v.serialize(self) }
+    fn serialize_newtype_struct<T: Serialize + ?Sized>(self, name: &'static str, v: &T) -> R {
+        if name == crate::keep::RAW { if let Ok(serde_json::Value::String(t)) = serde_json::to_value(v) { self.out.push_str(&t); return Ok(()); } }
+        v.serialize(self)
+    }
     fn serialize_newtype_variant<T: Serialize + ?Sized>(self, _: &'static str, _: u32, name: &'static str, v: &T) -> R { self.out.push('{'); self.text(name); self.out.push(':'); v.serialize(&mut *self)?; self.out.push('}'); Ok(()) }
     fn serialize_seq(self, _: Option<usize>) -> Result<Seq<'a>, NoJson> { self.open("[", "]") }
     fn serialize_tuple(self, _: usize) -> Result<Seq<'a>, NoJson> { self.open("[", "]") }

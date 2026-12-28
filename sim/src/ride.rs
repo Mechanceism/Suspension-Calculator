@@ -1,7 +1,7 @@
 //! What a drive is told by: its frames, findings and measures, and the texts of what happened.
 use crate::assemble::Assembled;
 use crate::checks::*;
-use crate::drives::steer_brakes_tied;
+use crate::drives::{steer_brakes_tied, TieIn};
 use crate::injury::*;
 use crate::jsm::*;
 use crate::line::PlannedLine;
@@ -155,10 +155,14 @@ impl TireRating {
     }
 }
 pub fn lost_acceleration(r: &VehicleResult, mass: f64) -> f64 {
-    let Some(g) = r.grip.as_ref().filter(|_| mass > 0.0) else { return 0.0 };
+    r.grip.as_ref().map_or(0.0, |g| lost_by(|k| (r.corners[k].longitudinal_force, r.corners[k].lateral_force, g.corners[k].shortfall), mass))
+}
+/// (Each corner's force along and across, and what of it can't be delivered.)
+pub fn lost_by(at: impl Fn(usize) -> (f64, f64, f64), mass: f64) -> f64 {
+    if !(mass > 0.0) { return 0.0; }
     let mut lost = 0.0;
     for k in 0..4 {
-        let fx = r.corners[k].longitudinal_force.abs(); let need = hypot2(fx, r.corners[k].lateral_force); let s = g.corners[k].shortfall;
+        let (fx, fy, s) = at(k); let fx = fx.abs(); let need = hypot2(fx, fy);
         if s > 0.0 && need > 1e-6 { lost += (s * fx) / need; }
     }
     lost / mass
@@ -367,7 +371,9 @@ pub fn frame_findings(severity: Severity, x: f64, before: &[(f64, f64); 4], afte
 }
 pub fn stuck_text(crawl: f64, s_now: f64, distance: f64, back: bool) -> String { format!("Stuck: the car couldn't keep moving by itself ({}) {} m into this segment's {} m", if back { "it rolled back".into() } else { format!("held at a crawl for {} s", fixed(crawl, 0)) }, fixed(max(0.0, s_now), 1), fixed(distance, 1)) }
 fn end_of(sg: &SegmentSpec) -> (f64, bool) { match sg.plan.as_ref().and_then(|p| p.v.last()) { Some(&v) => (v, true), None => (sg.v1, false) } }
-pub struct SpeedFacts { pub lifted: f64, pub slowed: f64, pub held: f64, pub u_end: f64, pub v_min: f64, pub can_drive: bool, pub t: f64 }
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SpeedFacts { pub lifted: f64, pub slowed: f64, pub held: f64, pub u_end: f64, #[serde(with = "crate::json::inf")] pub v_min: f64, pub can_drive: bool, pub t: f64 }
 pub fn speed_note(sg: &SegmentSpec, checks: &CheckProfile, d: &SpeedFacts) -> Option<Finding> {
     let (v_end, _) = end_of(sg); let planned = sg.plan.is_some();
     if sg.coast || !(d.lifted > 0.0 || d.slowed > 0.0 || d.held > 0.2) || !(d.u_end < v_end - 0.5) { return None; }
@@ -388,7 +394,8 @@ pub fn end_speed_note(sg: &SegmentSpec, checks: &CheckProfile, u_end: f64, t: f6
     Some(finding(CheckId::EndSpeed, c.severity, t, format!("Over the end speed: {} km/h at the end instead of {} km/h{} — the driver didn't slow down in time (more than {} km/h over)", kmh(u_end), kmh(v_end), if sg.plan.is_some() { " (planned)" } else { "" }, fixed(over, 0))))
 }
 /// What the driver did in a segment besides driving through it.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
 pub struct Techniques { pub hb_pulls: usize, pub hb_time: f64, pub lfb: f64, pub ll: f64, pub sb_time: f64, pub sb_most: f64, pub slides: usize, pub slide_time: f64, pub drift_time: f64, pub drift_sum: f64, pub ll_tread: Option<(f64, f64)>, pub clutch: usize, pub power: usize, pub swapped: usize, pub sized: usize }
 pub fn technique_text(q: &Techniques, p: &VehicleProblem) -> Option<String> {
     let mut did: Vec<String> = vec![];
@@ -403,7 +410,7 @@ pub fn technique_text(q: &Techniques, p: &VehicleProblem) -> Option<String> {
         did.push(format!("handbrake into {} ({} s, {} to their grip{}) to start the slide", into(q.hb_pulls), fixed(q.hb_time, 1), match &p.handbrake { Some(h) => format!("{} braked", h.iter().map(|c| NAMES[c.k()]).collect::<Vec<_>>().join(", ")), None => "the rear wheels braked".into() }, if cut { ", clutch in" } else { "" }));
     }
     if q.sb_time > 0.05 {
-        let tied = steer_brakes_tied(p);
+        let tied = steer_brakes_tied(&TieIn::of(p));
         did.push(format!("the steering brake on the inside wheel ({} s, at most {} % of its grip) to pivot the car{}", fixed(q.sb_time, 1), fixed(q.sb_most * 100.0, 0), if tied.is_empty() { String::new() } else { format!(" — {} tied to the other wheel on the axle (a locked differential or a brake before it), so it braked both, as a handbrake", tied.iter().map(|c| NAMES[c.k()]).collect::<Vec<_>>().join(", ")) }));
     }
     if q.lfb > 0.05 { did.push(format!("left-foot braking into the turns / crests ({} s, the throttle kept on)", fixed(q.lfb, 1))); }

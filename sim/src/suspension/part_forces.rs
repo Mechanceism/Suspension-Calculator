@@ -76,6 +76,7 @@ pub fn joint_forces(sys: &System, poses: &Poses, on: &str, point: Vec3, forces: 
     Some(out)
 }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PartForce { pub part: Str, pub force: f64 }
 #[derive(Clone, Copy, Debug, Default)]
 pub struct PartsOf { pub strut: bool, pub kind: Option<CustomJointKind>, pub axis: Option<Vec3>, pub ends: Option<[&'static str; 2]> }
@@ -199,4 +200,42 @@ pub fn worst_directions(basis: &[Vec<JointForce>], parts: impl Fn(&JointForce) -
         }
         (part, gain, at(a, b))
     }).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn joint(name: &'static str, l: &[f64]) -> JointForce { let mut a = [0.0; 5]; a[..l.len()].copy_from_slice(l); JointForce { name: name.into(), l: a, n: l.len() } }
+    fn near(a: f64, b: f64) { assert!((a - b).abs() < 1e-6, "{a} against {b}"); }
+    #[test]
+    fn a_hinges_pivots_share_the_force_along_it() {
+        let of = |j: &JointForce, axis: Option<Vec3>| parts_of(j, &PartsOf { axis, ..Default::default() }).into_iter().map(|p| (p.part.to_string(), p.force)).collect::<Vec<_>>();
+        assert_eq!(of(&joint("LCA pivot", &[0.0, 0.0, 100.0, 0.0, 0.0]), Some(vec3(0.0, 0.0, -1.0))).iter().map(|p| p.1).collect::<Vec<_>>(), [50.0, 50.0]);
+        assert_eq!(of(&joint("UCA pivot", &[30.0, 40.0, 0.0, 6.0, 8.0]), Some(vec3(0.0, 0.0, 1.0))), [("upper arm, front leg".into(), 50.0), ("upper arm, rear leg".into(), 10.0)]);
+        assert!(of(&joint("travel (wheel center)", &[5.0]), None).is_empty());
+    }
+    #[test]
+    fn worst_along_a_fixed_direction_within_the_tires_grip() {
+        let worst = |u: Vec3| { let b: Vec<_> = [u.x, u.y, u.z].iter().map(|&x| vec![joint("rod", &[x])]).collect(); worst_directions(&b, |j| vec![PartForce { part: j.name.clone(), force: j.l[0].abs() }], 2.0).remove(0) };
+        let u = normalize(vec3(0.3, 1.0, -0.4));
+        let w = worst(u); near(dot(w.2, u), 1.0); near(w.1, 1.0);
+        // Outside the cone: the best is on its edge, toward it.
+        let x = worst(normalize(vec3(4.0, 1.0, 0.0))); near(x.2.x / x.2.y, 2.0); near(x.2.z, 0.0); assert!(x.2.y > 0.0);
+    }
+    /// A 300 mm leg along x, 100 N up at its pivot, 400 N down at a mount 100 mm along it.
+    #[test]
+    fn a_leg_with_a_mount_on_it_by_hand() {
+        let (p, a, f0, fm) = (vec3(0.0, 0.0, 0.0), vec3(300.0, 0.0, 0.0), vec3(0.0, 100.0, 0.0), vec3(0.0, -400.0, 0.0));
+        let leg = |m: &[LegMount]| match leg_load("leg".into(), f0, p, a, m) { PartLoad::Leg { transverse, length, bending, torsion, axial_out, mount, .. } => (transverse * length, bending, torsion, axial_out, mount), _ => panic!("not a leg") };
+        let none = leg(&[]); near(none.0, 30000.0); assert!(none.1.is_none() && none.2.is_none());
+        // On its line: 100 x 100 at the mount, |100 x 300 - 400 x 200| = 50 000 at the ball joint: the worst.
+        let on = leg(&[LegMount { what: "coilover", at: vec3(100.0, 0.0, 0.0), f: fm }]);
+        near(on.1.unwrap(), 50000.0); near(on.2.unwrap(), 0.0); near(on.3.unwrap(), 0.0);
+        let m = on.4.unwrap(); assert_eq!(m.what, "coilover"); near(m.along, 1.0 / 3.0); near(m.off, 0.0);
+        // 50 mm off its line: the mount's force twists it, 400 x 50; the worst section still the ball joint's.
+        let off = leg(&[LegMount { what: "coilover", at: vec3(100.0, 0.0, 50.0), f: fm }]);
+        near(off.1.unwrap(), 50000.0); near(off.2.unwrap(), 20000.0); near(off.4.unwrap().off, 50.0);
+        // The nearer leg: a point by the rear leg of a triangle goes on it.
+        assert_eq!(nearer_leg(vec3(100.0, 0.0, -95.0), [vec3(0.0, 0.0, 100.0), vec3(0.0, 0.0, -100.0)], a), 1);
+    }
 }

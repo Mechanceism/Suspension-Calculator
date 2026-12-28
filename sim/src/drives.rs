@@ -69,11 +69,20 @@ pub fn axle_push(p: &VehicleProblem, asm: &Assembled) -> Option<AxlesFn> {
     }))
 }
 /// Whether braking a wheel brakes the one across from it too.
-pub fn tied_to_partner(p: &VehicleProblem, k: usize) -> bool {
-    if p.settings[k].brake == BrakeMount::Driveline { return true; }
-    *p.diff.at(is_front(k)) == Some(DiffType::Locked) && p.settings[k].drive == DriveMount::Chassis && p.settings[PARTNER[k]].drive == DriveMount::Chassis
+pub fn tied_to_partner(settings: &Cor<Mounts>, diff: &EndsOpt<DiffType>, k: usize) -> bool {
+    if settings[k].brake == BrakeMount::Driveline { return true; }
+    *diff.at(is_front(k)) == Some(DiffType::Locked) && settings[k].drive == DriveMount::Chassis && settings[PARTNER[k]].drive == DriveMount::Chassis
 }
-pub fn steer_brakes_tied(p: &VehicleProblem) -> Vec<CornerId> { (0..4).map(CornerId::of).filter(|c| p.steer_brakes.iter().any(|b| b.corners.contains(c)) && tied_to_partner(p, c.k())).collect() }
+/// Where a wheel's brake and drive sit.
+#[derive(Clone, Copy, serde::Deserialize)]
+pub struct Mounts { #[serde(default)] pub brake: BrakeMount, #[serde(default)] pub drive: DriveMount }
+/// What the ties are read from.
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TieIn { pub settings: Cor<Mounts>, #[serde(default)] pub diff: EndsOpt<DiffType>, #[serde(default)] pub steer_brakes: Vec<SteerBrakeOn> }
+impl TieIn { pub fn of(p: &VehicleProblem) -> TieIn { TieIn { settings: Cor::from_fn(|k| Mounts { brake: p.settings[k].brake, drive: p.settings[k].drive }), diff: p.diff, steer_brakes: p.steer_brakes.iter().map(|b| SteerBrakeOn { corners: b.corners.to_vec() }).collect() } } }
+#[derive(serde::Deserialize)] pub struct SteerBrakeOn { pub corners: Vec<CornerId> }
+pub fn steer_brakes_tied(p: &TieIn) -> Vec<CornerId> { (0..4).map(CornerId::of).filter(|c| p.steer_brakes.iter().any(|b| b.corners.contains(c)) && tied_to_partner(&p.settings, &p.diff, c.k())).collect() }
 /// How far behind the patch the side force acts (m).
 pub fn pneumatic_trail(p: &VehicleProblem) -> f64 {
     if let Some(t) = p.pneumatic_trail.filter(|&t| t > 0.0) { return t / 1000.0; }

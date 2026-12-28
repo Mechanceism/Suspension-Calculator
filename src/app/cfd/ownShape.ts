@@ -74,6 +74,9 @@ export function wheelOfPart(p: Surface, wheels: CarWheel[]): CarWheel | null {
   return near && (named || wheelSized) ? best : null;
 }
 
+/** A count of triangles as said: 12, 1.2 k, 150 k. */
+export const triCount = (n: number) => (n < 1000 ? `${n}` : `${n < 9950 ? (n / 1000).toFixed(1) : Math.round(n / 1000)} k`);
+
 export interface PlacedOwn { shape: CarShape; floorY: number; notes: string[]; tris: number; ownWheels: boolean }
 
 /**

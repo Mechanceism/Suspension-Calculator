@@ -11,7 +11,7 @@ import { useApp } from '../store';
 import { importAeroText } from '../panels/AeroPanel';
 import { LIVE_PROTOCOL } from '../live/liveServerPy';
 import { useLive, onLiveMesh, type MeshMessage } from '../live/liveLink';
-import { guessUnits, type OwnModel } from './ownShape';
+import { guessUnits, triCount, type OwnModel } from './ownShape';
 import type { Surface, Tri, P3 } from '../../core/cfd/mesh';
 
 export interface CfdCaseSummary { name: string; status: 'queued' | 'running' | 'done' | 'failed' | 'cancelled'; note?: string | null; error?: string | null; started?: string | null; finished?: string | null }
@@ -69,7 +69,7 @@ onLiveMesh((m, target, host) => {
   if (!own.parts.length) { useApp.getState().notify(`${host}: no bodies with a surface to send${m.selected ? ' among those picked' : ' (none visible)'}. The CFD's shape is as it was.`, 'warn'); return; }
   useCfd.setState({ own, useOwn: true });
   const n = own.parts.reduce((t, p) => t + p.tris.length, 0);
-  useApp.getState().notify(`CFD: the model from ${host}: ${own.parts.length} part${own.parts.length === 1 ? '' : 's'}${m.selected ? ' (the ones picked)' : ' (all visible)'}, ${Math.round(n / 1000)} k triangles, placed as the car is there. Aero → CFD shows it.`, 'info');
+  useApp.getState().notify(`CFD: the model from ${host}: ${own.parts.length} part${own.parts.length === 1 ? '' : 's'}${m.selected ? ' (the ones picked)' : m.other ? ' (all visible: what is picked there has no body)' : ' (all visible)'}, ${triCount(n)} triangles, placed as the car is there. Aero → CFD shows it.`, 'info');
 });
 
 /** Change the CFD settings (kept in this browser). */

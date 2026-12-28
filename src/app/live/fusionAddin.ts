@@ -91,9 +91,12 @@ _reset()
 
 
 def _bodies_of(e):
-    """A picked thing's bodies: a body itself, or an occurrence's (and those inside it)."""
+    """A picked thing's bodies: a body itself, the one a picked face, edge or corner is on (a click on a body in the
+    view picks its face), or an occurrence's (and those inside it)."""
     if isinstance(e, (adsk.fusion.BRepBody, adsk.fusion.MeshBody)):
         return [e]
+    if isinstance(e, (adsk.fusion.BRepFace, adsk.fusion.BRepEdge, adsk.fusion.BRepVertex)):
+        return [e.body]
     if isinstance(e, adsk.fusion.Occurrence):
         out = _occ_bodies(e)
         for o in e.childOccurrences:
@@ -119,9 +122,15 @@ def _mesh_msg(d):
     outside the app's own component, as triangles in the design's frame (mm; Fusion's own unit is the cm)."""
     root = d.rootComponent
     sel = _app.userInterface.activeSelections
-    picked = []
+    picked, other = [], 0
     for i in range(sel.count):
-        picked.extend(_bodies_of(sel.item(i).entity))
+        e = sel.item(i).entity
+        bodies = _bodies_of(e)
+        if not bodies and not isinstance(e, adsk.fusion.Component):  # (the whole design picked: all visible)
+            other += 1
+        for b in bodies:
+            if not any(b == x for x in picked):  # (two of its faces, or it and its component)
+                picked.append(b)
     use = picked
     if not use:
         use = [root.bRepBodies.item(i) for i in range(root.bRepBodies.count)] + [root.meshBodies.item(i) for i in range(root.meshBodies.count)]
@@ -147,7 +156,7 @@ def _mesh_msg(d):
         if b.assemblyContext is not None:
             name = '{} {}'.format(b.assemblyContext.name.split(':')[0], b.name)
         parts.append({'name': name, 'v': [round(x * 10, 4) for x in xyz], 'f': f})
-    return {'type': 'mesh', 'units': 'mm', 'parts': parts, 'selected': bool(picked), 'file': _doc_name()}
+    return {'type': 'mesh', 'units': 'mm', 'parts': parts, 'selected': bool(picked), 'other': other, 'file': _doc_name()}
 
 
 def _design():

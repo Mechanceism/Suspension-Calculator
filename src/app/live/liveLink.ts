@@ -281,7 +281,7 @@ function onMessage(text: string): void {
 }
 
 /** Round 32, C3: the car's model from Fusion or Blender (each part's vertices, flat, and its triangles' corners). */
-export interface MeshMessage { type: 'mesh'; units: 'mm' | 'm'; parts: { name: string; v: number[]; f: number[] }[]; selected?: boolean; file?: string | null }
+export interface MeshMessage { type: 'mesh'; units: 'mm' | 'm'; parts: { name: string; v: number[]; f: number[] }[]; selected?: boolean; /** Things picked there with no body (a sketch, a plane). */ other?: number; file?: string | null }
 let meshHandler: ((m: MeshMessage, target: LiveTarget, host: string) => void) | null = null;
 /** (The CFD takes the models that come.) */
 export function onLiveMesh(f: typeof meshHandler) { meshHandler = f; }

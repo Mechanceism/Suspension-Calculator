@@ -14,7 +14,7 @@ import { frameBottomY } from '../../core/vehicle/frame';
 import { sweepCarOf } from '../aeroSweepExport';
 import { zipFiles } from '../zip';
 import type { AppState } from '../store';
-import { placeOwn, type OwnModel } from './ownShape';
+import { placeOwn, triCount, type OwnModel } from './ownShape';
 
 export interface CfdOptions {
   mesh: MeshLevel;
@@ -66,7 +66,7 @@ export function cfdCarOf(s: AppState, o: CfdOptions = DEFAULT_CFD, own: OwnModel
     // (Your model: its lowest body point the floor the car pitches about.)
     const p = placeOwn(s, own, wheels, generic.parts.filter((x) => /^wheel_/.test(x.name)), seenUp);
     shape = p.shape; floorF = Math.max(5, p.floorY - asm.groundY); notes = p.notes;
-    shapeFrom = `${own.name} (${p.shape.parts.length - p.shape.wheels.length} part${p.shape.parts.length - p.shape.wheels.length === 1 ? '' : 's'}, ${p.ownWheels ? 'its own wheels' : 'the app\u2019s wheels'}, ${Math.round(p.tris / 1000)} k triangles)`;
+    shapeFrom = `${own.name} (${p.shape.parts.length - p.shape.wheels.length} part${p.shape.parts.length - p.shape.wheels.length === 1 ? '' : 's'}, ${p.ownWheels ? 'its own wheels' : 'the app\u2019s wheels'}, ${triCount(p.tris)} triangles)`;
   }
   const design: CfdDesign = { wheelbase: wb, rhF: car.rideHeight.front, rhR: car.rideHeight.rear, groundY: asm.groundY, floorF };
   return { name: c.name, design, shape, plan: sweepPlan(car, o.sweep), ref: [0, 0, -wb / 2], shapeFrom, notes };

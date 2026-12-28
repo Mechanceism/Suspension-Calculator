@@ -7,6 +7,7 @@
 mod aero;
 mod carry;
 mod files;
+mod engine;
 
 use tauri::{webview::NewWindowResponse, Manager, WebviewWindowBuilder};
 use tauri_plugin_opener::OpenerExt;
@@ -24,6 +25,7 @@ fn main() {
         .plugin(tauri_plugin_process::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(files::Files::default())
+        .manage(engine::Jobs::default())
         .setup(|app| {
             let conf = app.config().app.windows.first().expect("the window's settings (tauri.conf.json)").clone();
             let handle = app.handle().clone();
@@ -54,6 +56,9 @@ fn main() {
             carry::carry_stop,
             aero::aero_state,
             aero::aero_start,
+            engine::sim_start,
+            engine::sim_stop,
+            engine::sim_stop_all,
         ])
         .run(tauri::generate_context!())
         .expect("the app window could not be opened");

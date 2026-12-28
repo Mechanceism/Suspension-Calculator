@@ -18,6 +18,7 @@
     "typecheck": "tsc --noEmit",
     "compare:layouts": "tsx scripts/compare-layouts.ts",
     "speed": "tsx scripts/speed.ts",
+    "engine": "node scripts/build-engine.mjs",
     "desktop:runner": "tsx scripts/desktop-runner.ts",
     "desktop": "npm run desktop:runner && tauri dev",
     "desktop:build": "npm run desktop:runner && tauri build"

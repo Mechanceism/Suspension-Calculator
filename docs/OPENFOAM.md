@@ -51,9 +51,32 @@ The runner is one Python 3 script (`sc_cfd_runner.py`, nothing else to install) 
 
 ## Setting up OpenFOAM
 
+### The setup script (the easy way)
+
+In the app, open Aero → CFD → *Set up the runner…* and press **Download the setup for Windows** (`setup-openfoam.ps1`) or **for Linux** (`setup-openfoam.sh`).
+
+- **Windows:** right-click the file and choose **Run with PowerShell**. If Windows won't run it, use `powershell -ExecutionPolicy Bypass -File setup-openfoam.ps1` in a terminal.
+- **Linux** (Ubuntu or Debian): `bash setup-openfoam.sh`. It asks for your sudo password to install OpenFOAM.
+
+It checks each step first and does only what's missing, so it's safe to run again:
+
+1. **This computer.** Windows 10 2004 or newer, with virtualization turned on in the BIOS / UEFI (Intel VT-x or AMD SVM), and 10 GB free. If virtualization is off, the script says so; it can't turn it on.
+2. **WSL2** (Windows). Installs it. Windows asks for administrator approval and then one restart. The setup starts again by itself when you sign in.
+3. **Ubuntu in WSL** (Windows). Installs it (no administrator needed).
+4. **A Linux user** (Windows). Makes one named after your Windows user and asks you for its password once (for `sudo` inside Ubuntu).
+5. **ESI OpenFOAM.** Adds the repository from dl.openfoam.com and installs the newest `openfoamNNNN-default` (about 2 GB). On Windows it installs as root inside WSL, so no sudo password is needed.
+6. **The runner.** Copies `sc_cfd_runner.py` into your Linux home folder and adds a shortcut: **Suspension Calculator CFD runner** in the Start menu (or your applications menu on Linux).
+7. **A test case.** Runs OpenFOAM's pitzDaily tutorial for 5 iterations. If a program fails, the script shows the end of its log.
+
+At the end it starts the runner, which shows the code to type into the app. The Windows script keeps a log in `%LOCALAPPDATA%\SuspensionCalculator\setup-openfoam.log`. Its options: `-Distro <name>` (the WSL distribution to use or install, default `Ubuntu`) and `-NoStart`.
+
+**Measured** (2026-12-27, the desktop, Windows 11, WSL 3.0.5): against an Ubuntu that already had OpenFOAM, every step passed in 6 s. From nothing (a new distribution, `-Distro SC-Test`): Ubuntu, the user, OpenFOAM v2606 (the newest then) and the test in about 2 minutes on a fast connection. The Linux script from nothing, in another new Ubuntu: 81 s. The WSL install and its restart (step 2) haven't been run: this desktop already had WSL.
+
+### By hand
+
 The app uses **ESI OpenFOAM** (openfoam.com). Most people run it on Linux, or in WSL2 on Windows.
 
-### Windows: WSL2 (about 2–3 GB, one restart)
+#### Windows: WSL2 (about 2–3 GB, one restart)
 
 1. Open **PowerShell as administrator** and run `wsl --install`. Restart when it asks, then make a user name and password for Ubuntu when it opens. If Ubuntu doesn't open after the restart (`wsl -l -v` lists no distribution), run `wsl --install -d Ubuntu` in an ordinary terminal.
 2. In the Ubuntu window:
@@ -75,11 +98,11 @@ The app uses **ESI OpenFOAM** (openfoam.com). Most people run it on Linux, or in
 
 Keep the cases on the Linux side (the runner's `~/sc-cfd`, or `~/` for the zip), not under `/mnt/c`: they run much faster there.
 
-### Linux
+#### Linux
 
 Install ESI OpenFOAM from your distribution's packages (step 2 above, on Ubuntu or Debian), then run the runner as in steps 3 and 4.
 
-### Already have OpenFOAM?
+#### Already have OpenFOAM?
 
 The runner looks in `/usr/lib/openfoam`, `/opt` and `~/OpenFOAM`. If yours is elsewhere, start it with `--openfoam /path/to/openfoam2512`. The other options:
 

@@ -199,7 +199,8 @@ describe.skipIf(!can)('the OpenFOAM runner (round 32, C6)', () => {
     await stop(r.proc);
     killStrays();
     const q = JSON.parse(fs.readFileSync(path.join(folder, 'queue.json'), 'utf8'));
-    expect(q.jobs[0].cases[0].pid).toBeGreaterThan(0);
+    // (Seen once under the full suite's load, 2026-12-27: no pid. The queue and the runner's output say why, if again.)
+    expect(q.jobs[0].cases[0].pid, `${JSON.stringify(q.jobs[0].cases[0])}\n${r.out().slice(-1500)}`).toBeGreaterThan(0);
     expect(q.jobs[0].cases[0].status).toBe('running');
     const r2 = await start(folder, port + 1);
     const l2 = await link(port + 1, r2.code);

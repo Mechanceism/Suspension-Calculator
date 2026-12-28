@@ -13,6 +13,7 @@ import { parseMeshFile } from '../../core/cfd/importMesh';
 import { bounds } from '../../core/cfd/mesh';
 import { useLive, requestLiveMesh, codeFromText, LIVE_TARGET_NAME } from '../live/liveLink';
 import { cfdRunnerPy, CFD_RUNNER_FILE, CFD_PORT } from '../cfd/runnerPy';
+import { setupPs1, setupSh, SETUP_PS1_FILE, SETUP_SH_FILE, SETUP_STEPS } from '../cfd/setupScripts';
 import { importAeroText } from './AeroPanel';
 import { downloadBlob, downloadText } from '../fileActions';
 import { More } from './FieldRows';
@@ -152,7 +153,7 @@ export function CfdPanel() {
               </button>
             ))}
           </div>
-          <p className="hint">{MESH_HINT[o.mesh]} {MESH_LEVELS[o.mesh].iterations} iterations a case, the last {MESH_LEVELS[o.mesh].average} averaged; about 1 GB of memory per million cells.</p>
+          <p className="hint">{MESH_HINT[o.mesh]} {MESH_LEVELS[o.mesh].iterations} iterations a case, the last {MESH_LEVELS[o.mesh].average} averaged; about 2.5 GB of memory per million cells.</p>
           <label className="check-row" title="Each wheel's forces as an Aero part of its own (a node you can turn off), not in the car's own numbers.">
             <input type="checkbox" checked={o.wheelsAsParts} onChange={() => setCfdOptions({ wheelsAsParts: !o.wheelsAsParts })} />
             The wheels as Aero parts of their own
@@ -170,6 +171,19 @@ export function CfdPanel() {
 
           <h4>The linked runner</h4>
           <More label="Set up the runner…">
+            <p className="small-text">
+              <b>The setup does it for you:</b>{' '}
+              <button className="chip" onClick={() => downloadText(setupPs1(), SETUP_PS1_FILE, 'text/plain')} title="Windows: right-click the file and choose Run with PowerShell">Download the setup for Windows</button>{' '}
+              (right-click it → <i>Run with PowerShell</i>) ·{' '}
+              <button className="chip" onClick={() => downloadText(setupSh(), SETUP_SH_FILE, 'text/x-shellscript')} title="Linux (Ubuntu or Debian): bash setup-openfoam.sh">for Linux</button>{' '}
+              (<code>bash {SETUP_SH_FILE}</code>). Each step is checked first and done only if it&apos;s missing, so it&apos;s safe to run again; at the end it starts the runner, which shows the code to type below.
+            </p>
+            <ol className="small-text cfd-steps">
+              {SETUP_STEPS.map((st) => (
+                <li key={st.id} title={`If not: ${st.fix}`}><b>{st.title}</b>{st.windows && !st.linux ? ' (Windows)' : ''}: {st.check}</li>
+              ))}
+            </ol>
+            <p className="small-text">Windows asks for administrator approval once (to install WSL) and to restart once; the setup starts again by itself after the restart. The download is about 2–3 GB. Or by hand:</p>
             <ol className="small-text cfd-steps">
               <li><b>Windows</b>: in PowerShell as administrator, <code>wsl --install</code>, then restart and make a Ubuntu user (about 2–3 GB with OpenFOAM). <b>Linux</b>: nothing to add.</li>
               <li>In Ubuntu: <code>curl https://dl.openfoam.com/add-debian-repo.sh | sudo bash</code>, then <code>sudo apt-get install openfoam2512-default</code> (or the newest that <code>apt-cache search openfoam</code> lists).</li>

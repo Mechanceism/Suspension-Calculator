@@ -1,11 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
 import { useApp } from '../store';
-import { listLayouts, removeLayout, hasLayout, type LibraryEntry } from '../library';
+import { hasLayout } from '../library';
+import { isDesktop } from '../desktop/desktop';
+import { forgetProject, savedProjects, type SavedProject } from '../desktop/projects';
+import { CarryDialog, openCarry } from '../desktop/CarryDialog';
+import { AeroSetupDialog } from '../desktop/AeroSetup';
+import { UpdateDialog, checkForUpdate } from '../desktop/UpdateDialog';
 import { HardpointCsvDialog, openCsvDialog } from './HardpointCsvDialog';
 import { CadExportDialog, openCadExport } from './CadExportDialog';
 import { LiveLinkDialog, LiveSyncDialog, openLiveLink } from './LiveLinkDialog';
 import { AiLinkDialog, openAiLink } from './AiLinkDialog';
-import { useDirtyParts, newFromProfile, save, saveAs, openLayout, exportParts, importParts, exportSettings, importSettings, usePendingImport, setAfterSave, download, type Part } from '../fileActions';
+import { useDirtyParts, newFromProfile, save, saveAs, requestSaveAs, openFile, openLayout, exportParts, importParts, exportSettings, importSettings, usePendingImport, setAfterSave, download, type Part } from '../fileActions';
 import { exportSettingsFile } from '../settingsFile';
 import { importTireFile } from '../tireActions';
 import { openWizard } from './SetupWizard';
@@ -39,7 +44,9 @@ export function FileMenu() {
   const [open, setOpen] = useState(false);
   const [recentsOpen, setRecentsOpen] = useState(false);
   const [profilesOpen, setProfilesOpen] = useState(false);
-  const [recents, setRecents] = useState<LibraryEntry[]>([]);
+  const [recents, setRecents] = useState<SavedProject[]>([]);
+  const desktop = isDesktop();
+  const listRecents = () => { savedProjects().then(setRecents, (e: Error) => useApp.getState().notify(`The saved projects couldn’t be listed: ${e.message}`, 'error')); };
   const parts = useDirtyParts();
   const importInput = useRef<HTMLInputElement>(null);
   const settingsInput = useRef<HTMLInputElement>(null);
@@ -53,7 +60,7 @@ export function FileMenu() {
 
   useEffect(() => {
     if (!open) return;
-    setRecents(listLayouts());
+    listRecents();
     const close = (e: MouseEvent) => { if (!root.current?.contains(e.target as Node)) { setOpen(false); setRecentsOpen(false); } };
     window.addEventListener('mousedown', close);
     return () => window.removeEventListener('mousedown', close);
@@ -78,21 +85,22 @@ export function FileMenu() {
             )}
           </div>
           <button role="menuitem" onClick={run(() => openWizard())} title="Enter your car step by step: easy values first, measuring tools included">Setup wizard</button>
-          <button role="menuitem" onClick={run(save)}>Save<kbd>Ctrl+S</kbd></button>
-          <button role="menuitem" onClick={run(() => useApp.getState().set('saveAsOpen', true))}>Save as…<kbd>Ctrl+Shift+S</kbd></button>
+          {desktop && <button role="menuitem" onClick={run(() => { void openFile(parts); })} title="A project file (.susp.json); saving goes back to it">Open…<kbd>Ctrl+O</kbd></button>}
+          <button role="menuitem" onClick={run(() => { void save(); })}>Save<kbd>Ctrl+S</kbd></button>
+          <button role="menuitem" onClick={run(() => { void requestSaveAs(); })}>Save as…<kbd>Ctrl+Shift+S</kbd></button>
           <div className="menu-sub" onMouseEnter={() => setRecentsOpen(true)} onMouseLeave={() => setRecentsOpen(false)}>
             <button role="menuitem" aria-haspopup="menu" onClick={() => setRecentsOpen(!recentsOpen)}>Recents<span className="menu-arrow">▸</span></button>
             {recentsOpen && (
               <div className="menu submenu" role="menu">
                 {recents.length === 0 && <div className="menu-empty">No saved layouts yet</div>}
                 {recents.map((r) => (
-                  <div key={r.name} className="menu-recent">
-                    <button role="menuitem" onClick={run(() => openLayout(r.name, parts))}>
+                  <div key={r.id} className="menu-recent">
+                    <button role="menuitem" title={desktop ? r.id : undefined} onClick={run(() => { void openLayout(r.id, parts); })}>
                       <span>{r.name}</span><span className="muted small-text">{when(r.savedAt)}</span>
                     </button>
                     <button
                       className="icon-btn" title={`Remove “${r.name}” from Recents`}
-                      onClick={() => { if (window.confirm(`Delete “${r.name}” from this browser?`)) { removeLayout(r.name); setRecents(listLayouts()); } }}
+                      onClick={() => { if (desktop ? window.confirm(`Take “${r.name}” off this list? Its file stays where it is (one in the projects folder is still listed).`) : window.confirm(`Delete “${r.name}” from this browser?`)) void forgetProject(r.id).then(listRecents); }}
                     >✕</button>
                   </div>
                 ))}
@@ -101,9 +109,9 @@ export function FileMenu() {
           </div>
           <div className="menu-sep" />
           <div className="menu-head">Export to file</div>
-          <button role="menuitem" onClick={run(() => exportParts('all'))}>Model and tests{parts.model || parts.tests ? <span className="dirty-dot">•</span> : null}</button>
-          <button role="menuitem" onClick={run(() => exportParts('model'))}>Model only{parts.model ? <span className="dirty-dot">•</span> : null}</button>
-          <button role="menuitem" onClick={run(() => exportParts('tests'))}>Tests only{parts.tests ? <span className="dirty-dot">•</span> : null}</button>
+          <button role="menuitem" onClick={run(() => { void exportParts('all'); })}>Model and tests{parts.model || parts.tests ? <span className="dirty-dot">•</span> : null}</button>
+          <button role="menuitem" onClick={run(() => { void exportParts('model'); })}>Model only{parts.model ? <span className="dirty-dot">•</span> : null}</button>
+          <button role="menuitem" onClick={run(() => { void exportParts('tests'); })}>Tests only{parts.tests ? <span className="dirty-dot">•</span> : null}</button>
           <button role="menuitem" onClick={run(openCsvDialog)} title="Every corner's points as a CSV, in the frame and units you choose (and read one back)">Hardpoints CSV…</button>
           <button role="menuitem" onClick={run(() => openCadExport('fusion'))} title="A Fusion script: the points as user parameters (and the sizes, springs…), and a 3D sketch of the points and links">Fusion 360 script…</button>
           <button role="menuitem" onClick={run(() => openCadExport('blender'))} title="A Blender script: the points as empties, a rig with a bone per link to attach your models to, optional models, and the sweeps keyed (bump, roll, steering)">Blender script…</button>
@@ -123,8 +131,13 @@ export function FileMenu() {
           <button role="menuitem" onClick={run(() => snapshotInput.current?.click())} title="Project files as snapshots to compare with — one or several at once (the current design stays as it is)">Import snapshots…</button>
           <div className="menu-sep" />
           <div className="menu-head">Settings (units, view, pass-rule profiles)</div>
-          <button role="menuitem" onClick={run(exportSettings)}>Export settings</button>
+          <button role="menuitem" onClick={run(() => { void exportSettings(); })}>Export settings</button>
           <button role="menuitem" onClick={run(() => settingsInput.current?.click())}>Import settings</button>
+          {desktop && <>
+            <div className="menu-sep" />
+            <button role="menuitem" onClick={run(openCarry)} title="The projects and settings kept by the version you ran in the browser">Bring over from the browser…</button>
+            <button role="menuitem" onClick={run(() => { void checkForUpdate(true); })}>Check for updates…</button>
+          </>}
         </div>
       )}
       <input
@@ -148,6 +161,7 @@ export function FileMenu() {
         onChange={(e) => { const f = e.target.files?.[0]; if (f) usePendingImport.setState({ file: f, part: 'aero' }); e.target.value = ''; }}
       />
       <SaveAsDialog />
+      {desktop && <><CarryDialog /><UpdateDialog /><AeroSetupDialog /></>}
       <HardpointCsvDialog />
       <CadExportDialog />
       <LiveLinkDialog />
@@ -172,7 +186,7 @@ function SaveAsDialog() {
     const n = name.trim();
     if (!n) return;
     if (n !== fileName && hasLayout(n) && !window.confirm(`“${n}” already exists. Replace it?`)) return;
-    saveAs(n);
+    void saveAs(n);
   };
   return (
     <div className="modal-backdrop" onMouseDown={cancel}>
@@ -212,14 +226,14 @@ export function importPendingAsSnapshot() {
 /** Save the project, then `go` (before something replaces it); one not yet named: Save as first (`close` the prompt meanwhile). */
 export function saveThen(go: () => void, close: () => void) {
   const s = useApp.getState();
-  if (s.fileName) { save(); go(); return; }
+  if (s.fileName) { setAfterSave(go); void save(); return; }
   saveAsThen(go, close);
 }
 /** Save as (its dialog), then `go`. */
 export function saveAsThen(go: () => void, close: () => void) {
   setAfterSave(go);
   close();
-  useApp.getState().set('saveAsOpen', true);
+  void requestSaveAs();
 }
 
 /** Round 15, Q19: before a snapshot becomes the current design (⤒ in the Results list). */

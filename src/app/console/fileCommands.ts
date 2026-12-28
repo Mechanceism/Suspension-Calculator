@@ -5,8 +5,9 @@
  */
 import { useApp, pickDesign, defaultDesign } from '../store';
 import { modelSnapshot, testsSnapshot } from '../project';
-import { listLayouts, hasLayout } from '../library';
-import { newFromProfile, openLayout, saveAs, exportParts } from '../fileActions';
+import { isDesktop } from '../desktop/desktop';
+import { savedProjects } from '../desktop/projects';
+import { newFromProfile, openLayout, save, saveAs, exportParts } from '../fileActions';
 import { exportAeroSweep } from '../aeroSweepExport';
 import { CAR_PROFILES } from '../carProfiles';
 import { resetHistory } from '../history';
@@ -40,8 +41,9 @@ export const FILE_COMMAND: Command = {
     '`file open <saved project> [discard]`; `file save [<name>]` (in this browser, as Save / Save as); `file export [all|model|tests|aero-sweep]` (downloads a file; aero-sweep: the conditions for a CFD project to run, as a CSV to fill in and import).',
     'New and Open replace the project and can’t be undone: with unsaved changes, add `discard` to go ahead (or `file save` first).',
   ].join('\n'),
-  run: (args) => {
+  run: async (args) => {
     const s = useApp.getState();
+    const where = isDesktop() ? 'as files' : 'in this browser';
     const [sub = 'list', ...rest0] = args;
     const discard = rest0.some((w) => w.toLowerCase() === 'discard');
     const rest = rest0.filter((w) => w.toLowerCase() !== 'discard');
@@ -53,10 +55,10 @@ export const FILE_COMMAND: Command = {
     };
     switch (sub.toLowerCase()) {
       case 'list': {
-        const saved = listLayouts();
+        const saved = await savedProjects();
         return ok([
           `Project: ${s.fileName ?? 'Untitled'}${unsaved.model || unsaved.tests ? ` (unsaved: ${unsavedText(unsaved)})` : ' (saved)'}`,
-          `Saved in this browser: ${saved.length ? saved.map((e) => `“${e.name}”`).join(', ') : 'none'}`,
+          `Saved ${where}: ${saved.length ? saved.map((e) => `“${e.name}”`).join(', ') : 'none'}`,
           'Car profiles (`file new <number or name>`):',
           ...CAR_PROFILES.map((p, i) => `${i + 1}. ${p.label} (${p.id})`),
         ].join('\n'), { project: s.fileName, unsaved, saved: saved.map((e) => e.name), profiles: CAR_PROFILES.map((p) => p.id) });
@@ -79,27 +81,29 @@ export const FILE_COMMAND: Command = {
       }
       case 'open': {
         if (!want) return fail('`file open <name>`: `file list` lists the saved projects.');
-        const name = hasLayout(want) ? want : listLayouts().find((e) => norm(e.name) === norm(want))?.name;
-        if (!name) return fail(`No saved project “${want}”: \`file list\` lists them.`);
+        const saved = await savedProjects();
+        const found = saved.find((e) => e.name === want) ?? saved.find((e) => norm(e.name) === norm(want));
+        const name = found?.name;
+        if (!found) return fail(`No saved project “${want}”: \`file list\` lists them.`);
         const g = guard({ model: true, tests: true });
         if (g) return fail(g);
-        openLayout(name, false);
+        await openLayout(found.id, false);
         const after = useApp.getState();
         return after.fileName === name ? ok(`Opened “${name}”.${after.notice?.kind === 'warn' ? `\n${after.notice.text}` : ''}`) : fail(after.notice?.text ?? `Couldn’t open “${name}”.`);
       }
       case 'save': {
         const name = want || s.fileName;
         if (!name) return fail('Not saved yet: give a name (`file save <name>`).');
-        saveAs(name);
+        if (want) await saveAs(name); else await save();
         const after = useApp.getState();
-        return after.fileName === name && !unsavedNow().model ? ok(`Saved “${name}” in this browser (model and tests).`) : fail(after.notice?.text ?? 'Couldn’t save.');
+        return after.fileName !== null && norm(after.fileName) === norm(name) && !unsavedNow().model ? ok(`Saved “${after.fileName}” ${where} (model and tests).`) : fail(after.notice?.text ?? 'Couldn’t save.');
       }
       case 'export': {
         const part = (want || 'all').toLowerCase();
         // (Round 30, A5: the aero sweep plan for a CFD project.)
-        if (part === 'aero-sweep') { const f = exportAeroSweep(); return f ? ok(`Downloaded ${f}.`) : fail('The car can’t be built, so there is no sweep plan.'); }
+        if (part === 'aero-sweep') { const f = await exportAeroSweep(); return f ? ok(`Downloaded ${f}.`) : fail('Not saved: cancelled, or the car can’t be built (no sweep plan).'); }
         if (part !== 'all' && part !== 'model' && part !== 'tests') return fail('`file export all`, `model`, `tests` or `aero-sweep`.');
-        exportParts(part);
+        if (!(await exportParts(part))) return fail('Not exported.');
         return ok(useApp.getState().notice?.text ?? 'Exported.');
       }
       default:

@@ -14,7 +14,8 @@ export const LIVE_SERVER_PY = String.raw`# --- Suspension Calculator live link: 
 import socket, threading, hashlib, base64, struct, json, secrets, queue, re
 
 _GUID = b'258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
-_LOCAL_ORIGIN = re.compile(r'^https?://(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$', re.I)
+# (The desktop app's page is http://tauri.localhost on Windows, tauri://localhost elsewhere.)
+_LOCAL_ORIGIN = re.compile(r'^(https?://(localhost|127\.0\.0\.1|\[::1\]|tauri\.localhost)(:\d+)?|tauri://localhost)$', re.I)
 MAX_MESSAGE = 64 * 1024 * 1024
 PROTOCOL = ${LIVE_PROTOCOL}
 

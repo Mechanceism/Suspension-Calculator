@@ -19,12 +19,17 @@ export interface CfdJobSummary { id: string; name: string; created: string; case
 export interface CfdProgress { job: string; case: string; stage: string | null; iteration?: number; iterations?: number; residuals?: Record<string, number>; cells?: number }
 export interface CfdRunnerInfo { runner: number; openfoam: { version: string; dir: string } | null; cores: number; cpus: number; wsl: boolean; folder: string }
 
+/** The runner installing OpenFOAM (its `cfd.setup`): the step it's at (steps.length: done), bytes, what went wrong. */
+export interface CfdSetupState { step: number; steps: string[]; done: number | null; total: number | null; error: string | null; ready: boolean }
+
 export interface CfdLinkState {
   status: 'off' | 'connecting' | 'linked' | 'error';
   error: string | null;
   runner: CfdRunnerInfo | null;
   jobs: CfdJobSummary[];
   progress: CfdProgress | null;
+  /** Round 35: the installation, once the runner has said something about it. */
+  setup: CfdSetupState | null;
   /** The jobs whose results were imported. */
   imported: string[];
   /** The CFD settings (kept in this browser). */
@@ -36,7 +41,7 @@ export interface CfdLinkState {
 }
 
 const KEY = 'susp.cfd.v1';
-export const useCfd = create<CfdLinkState>(() => ({ status: 'off', error: null, runner: null, jobs: [], progress: null, imported: savedCfd().imported ?? [], options: { ...DEFAULT_CFD, ...savedCfd().options }, own: null, useOwn: false }));
+export const useCfd = create<CfdLinkState>(() => ({ status: 'off', error: null, runner: null, jobs: [], progress: null, setup: null, imported: savedCfd().imported ?? [], options: { ...DEFAULT_CFD, ...savedCfd().options }, own: null, useOwn: false }));
 
 /** The CFD car as it is now: this design, the settings, your model if there is one. */
 export const ownNow = () => (useCfd.getState().useOwn ? useCfd.getState().own : null);
@@ -118,8 +123,13 @@ function onMessage(m: Record<string, unknown>) {
       useCfd.setState({ status: 'error', error: String(m.text ?? 'The runner refused the link.') });
       break;
     case 'cfd.status': {
-      const { jobs, progress, ...info } = m as unknown as CfdRunnerInfo & { jobs: CfdJobSummary[]; progress: CfdProgress | null };
-      useCfd.setState({ runner: { runner: info.runner, openfoam: info.openfoam, cores: info.cores, cpus: info.cpus, wsl: info.wsl, folder: info.folder }, jobs: jobs ?? [], progress: progress ?? null });
+      const { jobs, progress, setup, ...info } = m as unknown as CfdRunnerInfo & { jobs: CfdJobSummary[]; progress: CfdProgress | null; setup?: CfdSetupState | null };
+      useCfd.setState({ runner: { runner: info.runner, openfoam: info.openfoam, cores: info.cores, cpus: info.cpus, wsl: info.wsl, folder: info.folder }, jobs: jobs ?? [], progress: progress ?? null, setup: setup ?? null });
+      break;
+    }
+    case 'cfd.setup': {
+      const { type: _, re: __, ...setup } = m as unknown as CfdSetupState & { type: string; re?: number };
+      useCfd.setState({ setup });
       break;
     }
     case 'cfd.progress':
@@ -185,6 +195,9 @@ export async function submitSweep(o: CfdOptions = useCfd.getState().options): Pr
 export const cancelJob = (job: string, kase?: string) => send({ type: 'cfd.cancel', job, ...(kase ? { case: kase } : {}) }).catch(() => undefined);
 export const removeJob = (job: string) => send({ type: 'cfd.remove', job }).catch(() => undefined);
 export const setRunnerCores = (cores: number) => send({ type: 'cfd.cores', cores }).catch(() => undefined);
+/** Round 35: OpenFOAM installed by the runner (Windows), or its installing stopped. */
+export const setupCfd = () => send({ type: 'cfd.setup' });
+export const stopSetupCfd = () => send({ type: 'cfd.setup', stop: true }).catch(() => undefined);
 export const refreshCfd = () => send({ type: 'cfd.status' }).catch(() => undefined);
 
 /** A job's results into the Aero panel (the cases that ran); what was said. */

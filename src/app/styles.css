@@ -348,6 +348,8 @@ input[type='range']:disabled { opacity: 0.4; }
 .menu-sub { position: relative; }
 .menu.submenu { top: -5px; left: 100%; margin-left: 4px; min-width: 260px; max-height: 360px; overflow-y: auto; }
 .menu-arrow { color: var(--muted); }
+/* (The File menu is long: closer together where the window is short, so its end stays on the screen.) */
+@media (max-height: 1080px) { .file-menu > .menu button[role='menuitem'] { padding-top: 2px; padding-bottom: 2px; } .file-menu > .menu .menu-sep { margin: 2px; } }
 .menu-empty { color: var(--muted); padding: 8px 10px; }
 .menu-recent { display: flex; align-items: center; }
 .menu-recent button[role='menuitem'] { flex: 1; }

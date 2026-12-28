@@ -26,7 +26,8 @@ import { blenderFrame, rigSolver, type FrameInput } from '../blenderExport';
 import { defaultMeasureFrame, type CadFrame, type MeasureFrame } from '../measureFrame';
 import { undo } from '../history';
 import { applyFusionParams, type ParamsMessage } from './liveParams';
-import { compareSides, pointsToTake, type SyncState, type StateMessage } from './liveSync';
+import { isDesktop } from '../desktop/desktop';
+import { compareSides, originFit, pointsToTake, type SyncState, type StateMessage } from './liveSync';
 import { CORNER_IDS, type CornerId } from '../../core/vehicle/vehicle';
 
 export type LiveTarget = 'blender' | 'fusion';
@@ -208,7 +209,7 @@ export function connectLive(target: LiveTarget, code: string, port = useLive.get
       useLive.setState({ status: 'waiting' });
       again();
     } else if (st.status === 'connecting' || st.status === 'waiting') {
-      useLive.setState({ status: 'error', error: st.error ?? `Couldn't reach ${name} on port ${port}. Is the add-on installed and its server started (${target === 'blender' ? 'the 3D view\'s sidebar → Suspension → Start' : 'Utilities → Suspension Calculator live'})? Only one app can be linked at a time.` });
+      useLive.setState({ status: 'error', error: st.error ?? `Couldn't reach ${name} on port ${port}. Is the add-on installed and its server started (${target === 'blender' ? 'the 3D view\'s sidebar → Suspension → Start' : 'Utilities → Suspension Calculator live'})? Only one app can be linked at a time.${isDesktop() ? ' An add-on downloaded before the desktop app refuses it: download it again here.' : ''}` });
     }
   };
 }
@@ -401,9 +402,8 @@ function stopWatching(): void {
 // ---- Picking up (round 27, P3) ----
 
 /** What the app would send now, in the add-on's frame and units; and sets what the next incoming points are read in. */
-function appSide(adopt: boolean) {
+function appSide(adopt: boolean, s: AppState = useApp.getState()) {
   const st = useLive.getState();
-  const s = useApp.getState();
   if (st.target === 'blender') {
     const pl = placementOf(s, 'blender');
     const r = liveBlender(designOf(s), { detail: st.blender.detail, forward: blenderForward(pl), post: postOf(pl) }, fileBase(s.fileName));
@@ -420,7 +420,11 @@ function appSide(adopt: boolean) {
   return { points, params, place: data.place, tol: 2e-3 };
 }
 
+/** What the add-on last said it holds (to compare again with another origin). */
+let lastState: StateMessage | null = null;
+
 function onState(msg: StateMessage): void {
+  lastState = msg;
   awaitingState = false;
   if (stateTimer) { clearTimeout(stateTimer); stateTimer = null; }
   if (typeof msg.file === 'string') useLive.setState({ file: msg.file });
@@ -429,9 +433,21 @@ function onState(msg: StateMessage): void {
   try {
     const side = appSide(false);
     sync = compareSides(side, msg, side.tol);
+    const s = useApp.getState(), target = useLive.getState().target;
+    sync.fit = originFit(sync, placementOf(s, target), side.tol, (p) => appSide(false, { ...s, placement: { ...s.placement, [target]: p } }).points);
   } catch { sendDesign(); return; }
   if (!sync.diffs.length) { sendDesign(); return; }
   useLive.setState({ sync });
+}
+
+/** Round 35, T5: the car's origin there is another one: take it (the project's Placement; one Undo) and compare again. */
+export function takeOriginFit(): void {
+  const { sync, target } = useLive.getState();
+  if (!sync?.fit || !lastState) return;
+  holding = true;
+  try { useApp.getState().setPlacement(target, sync.fit.placement); } finally { holding = false; }
+  useLive.setState({ sync: null });
+  onState({ ...lastState, note: undefined });
 }
 
 /** The user's choice: the app's design to Blender or Fusion, or theirs into the app (one Undo). */

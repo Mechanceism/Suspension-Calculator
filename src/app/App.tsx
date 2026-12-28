@@ -208,7 +208,10 @@ import { LimitAskDialog } from './panels/TestsPanels';
 import { openStartChoice, startsWithChoice } from './startChoice';
 import { initHistory, undo, redo, useHistory } from './history';
 import { initHeldDimensions } from './heldDimensions';
-import { save, useDirty } from './fileActions';
+import { openFile, requestSaveAs, save, useDirty } from './fileActions';
+import { isDesktop } from './desktop/desktop';
+import { closeAsks, showTitle } from './desktop/appWindow';
+import { checkForUpdateDaily } from './desktop/UpdateDialog';
 import { Viewport, type GridCorner } from './viewport/Viewport';
 import { CORNER_IDS } from '../core/vehicle/vehicle';
 import { LeftSidebar as LeftSidebarLive } from './panels/LeftSidebar';
@@ -296,6 +299,7 @@ export function App() {
     startAutoLink();
     // Round 29, K3: and the AI link, the same way.
     startAiAutoLink();
+    checkForUpdateDaily();
     // Round 9, K5: an untitled start (no ?options in the address) asks what the project is for.
     if (startsWithChoice(window.location.search, s.fileName)) openStartChoice(true);
   }, []);
@@ -304,6 +308,13 @@ export function App() {
   const note = workspace === 'corner' ? 'Chassis fixed · one corner' : workspace === 'vehicle' ? 'Whole car · quasi-static' : workspace === 'compare' ? (cars.length > 1 ? `Results · ${cars.length} cars compared` : cars.length ? `Results · ${cars[0]!.snap ? cars[0]!.label : 'current design'}` : 'Results · nothing ticked') : 'Tests · steady states + ride over time';
   const canUndo = useHistory((h) => h.canUndo);
   const canRedo = useHistory((h) => h.canRedo);
+
+  // Round 35, T2: the desktop window's title says the project; closing it with unsaved changes asks.
+  const projectName = useApp((s) => s.fileName);
+  const dirtyNow = useRef(dirty);
+  dirtyNow.current = dirty;
+  useEffect(() => showTitle(projectName, dirty), [projectName, dirty]);
+  useEffect(() => closeAsks(() => dirtyNow.current), []);
 
   // Warn before closing the tab with unsaved changes.
   useEffect(() => {
@@ -327,10 +338,11 @@ export function App() {
       if (!typing && e.key === '?') { setHelp((h) => !h); return; }
       if ((e.ctrlKey || e.metaKey) && (e.key === 's' || e.key === 'S')) {
         e.preventDefault();
-        if (e.shiftKey) s.set('saveAsOpen', true);
-        else save();
+        if (e.shiftKey) void requestSaveAs();
+        else void save();
         return;
       }
+      if (isDesktop() && (e.ctrlKey || e.metaKey) && (e.key === 'o' || e.key === 'O')) { e.preventDefault(); void openFile(dirtyNow.current); return; }
       if (e.key === 'Escape') {
         if (s.measureMode) s.toggleMeasure();
         else s.select(null);

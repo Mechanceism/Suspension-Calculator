@@ -24,11 +24,11 @@ export function sweepCarOf(s: AppState) {
   return { car, prob, asm, name: s.fileName?.replace(/\.[^.]+$/, '') || 'this car' };
 }
 
-export function exportAeroSweep(): string | null {
+export async function exportAeroSweep(): Promise<string | null> {
   const r = aeroSweepCsv();
   if (!r) { useApp.getState().notify('The car can’t be built, so there is no sweep plan for it.', 'error'); return null; }
-  const file = downloadText(r.csv, 'aero-sweep-plan.csv', 'text/csv');
-  useApp.getState().notify(`Aero sweep plan: ${r.runs} runs (${file}). Run them, fill in the components and import it here.`, 'info');
+  const file = await downloadText(r.csv, 'aero-sweep-plan.csv', 'text/csv');
+  if (file) useApp.getState().notify(`Aero sweep plan: ${r.runs} runs (${file}). Run them, fill in the components and import it here.`, 'info');
   return file;
 }
 

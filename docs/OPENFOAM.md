@@ -51,6 +51,10 @@ The runner is one Python 3 script (`sc_cfd_runner.py`, nothing else to install) 
 
 ## Setting up OpenFOAM
 
+### In the desktop app: one button
+
+Open Aero → CFD and press **Set up Aero**, then **Install**. The app installs OpenFOAM's own Windows build (about 210 MB to download, 4 GB free while installing, about 1 GB after), tests it, and says *Aero ready*. No administrator, no restart, no code to type. It takes about a minute on a fast connection. The rest of this section is for the browser version, Linux, or an OpenFOAM of your own.
+
 ### The setup script (the easy way)
 
 In the app, open Aero → CFD → *Set up the runner…* and press **Download the setup for Windows** (`setup-openfoam.ps1`) or **for Linux** (`setup-openfoam.sh`).
@@ -110,7 +114,7 @@ The runner looks in `/usr/lib/openfoam`, `/opt` and `~/OpenFOAM`. If yours is el
 |---|---|
 | `--cores N` | Cores each case runs on (default: all but one). The app can change it while linked. |
 | `--folder DIR` | Where the queue and cases go (default `~/sc-cfd`). |
-| `--port N` | The port (default 47914). |
+| `--port N` | The port (default 47934). |
 | `--host 0.0.0.0` | Listen beyond this computer's own address. Use it if the app can't reach a runner in WSL. |
 | `--new-code` | A new pairing code (the code is kept between starts otherwise). |
 
@@ -123,7 +127,7 @@ Docker isn't supported yet.
 
 #### Windows without WSL (native OpenFOAM)
 
-The runner can also use ESI's own Windows build of OpenFOAM, and install it itself: no WSL, no administrator, no restart. The app has no button for this yet (it is planned for the desktop app). By hand, with Python 3 on Windows, `python sc_cfd_runner.py --setup`:
+The runner can also use ESI's own Windows build of OpenFOAM, and install it itself: no WSL, no administrator, no restart. The desktop app's *Set up Aero* does this. By hand, with Python 3 on Windows, `python sc_cfd_runner.py --setup`:
 
 1. downloads ESI's v2512 installer from dl.openfoam.com (197 MB; carried on if cut off) and checks it is exactly the expected file;
 2. unpacks OpenFOAM and the Microsoft MPI that comes with it into `%LOCALAPPDATA%\SuspensionCalculator` (4 GB free while installing);
@@ -136,6 +140,7 @@ After that the runner finds it by itself. Take it away again with `python sc_cfd
 ## When something goes wrong
 
 - **The app can't reach the runner.** Check that the runner is still running and printed a code. WSL2 normally passes 127.0.0.1 through to Windows (it did on Windows 11 without any option); if it doesn't, start the runner with `--host 0.0.0.0`.
+- **The app says there is no runner on port 47934, but yours is running.** It is from before round 35, when the port was 47914 (which the AI link uses too). Download the runner again.
 - **OpenFOAM not found.** Install it (step 2) or point the runner at it with `--openfoam`.
 - **A case failed.** Hover over its count in the list to see the error. The case's folder has each step's log (`log.snappyHexMesh`, `log.simpleFoam`…).
 - **A model leaks or fails to mesh.** Its parts need to be closed: no holes bigger than the cells near the car. The section names the parts that aren't closed. Close them in the CAD, or use the body from the sizes.

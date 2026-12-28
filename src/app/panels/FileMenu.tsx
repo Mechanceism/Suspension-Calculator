@@ -261,7 +261,7 @@ export function AdoptDialog({ sn, parts }: { sn: Snapshot; parts: { model: boole
           <label><input type="radio" name="adopt-part" checked={part === 'model'} onChange={() => setPart('model')} /> Model only (your tests kept)</label>
           <label title="Your design as it is now goes to the list first (no file), to compare with or to bring back the same way"><input type="checkbox" checked={keep} onChange={(e) => setKeep(e.target.checked)} /> Keep the current design as a snapshot</label>
         </div>
-        <p className="hint">Save / Save as keep the current version in this browser (File → Recents) first.</p>
+        <p className="hint">Save / Save as keep the current version on this computer (File → Recents) first.</p>
         <div className="modal-actions">
           <button onClick={close}>Cancel</button>
           <button onClick={() => saveThen(go, close)}>Save</button>
@@ -324,7 +324,7 @@ export function ImportDialog({ file, part, parts, at }: { file: File; part: Part
         <p className="hint">
           {part === 'settings'
             ? 'Save / Save as export the current settings to a file first.'
-            : 'Save / Save as keep the current version in this browser (File → Recents) first.'}
+            : 'Save / Save as keep the current version on this computer (File → Recents) first.'}
           {project && ' Add as snapshot keeps your design as it is and puts the file beside it in Results, to compare.'}
         </p>
         <div className="modal-actions">

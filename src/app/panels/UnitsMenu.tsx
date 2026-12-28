@@ -57,7 +57,7 @@ export function UnitsMenu() {
           </table>
           <p className="hint units-hint">
             Rates and gains follow their parts (N/mm → lbf/in, °/mm → °/in). Typed numbers are read in these units;
-            a typed unit (<code>5in</code>, <code>12psi</code>) always wins. Saved in this browser, not in the project.
+            a typed unit (<code>5in</code>, <code>12psi</code>) always wins. Saved on this computer, not in the project.
           </p>
         </div>
       )}

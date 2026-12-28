@@ -89,7 +89,7 @@ export function ConsoleWindow() {
           {asking.script !== undefined ? (
             <div className="console-ask-text"><b>{clientLabel(aiClient)} asks to run this script (JavaScript):</b>
               <pre className="console-ask-script">{asking.script}</pre>
-              <span className="small-text muted">Read it first: a script can do anything this page can (change the design, run commands with no further asking, read what&apos;s kept in this browser). The whole script is one Undo step. Nothing runs until you choose.</span>
+              <span className="small-text muted">Read it first: a script can do anything this page can (change the design, run commands with no further asking, read what&apos;s kept on this computer). The whole script is one Undo step. Nothing runs until you choose.</span>
             </div>
           ) : (
             <div className="console-ask-text"><b>{clientLabel(aiClient)} asks to run:</b>

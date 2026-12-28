@@ -12,7 +12,7 @@ use std::{
 
 /// Written by `npm run desktop:runner` from runnerPy.ts (tests/desktopRunner.test.ts checks they agree).
 const RUNNER: &str = include_str!("../resources/sc_cfd_runner.py");
-const PORT: u16 = 47914;
+const PORT: u16 = 47934;
 
 #[derive(Serialize)]
 pub struct Started {

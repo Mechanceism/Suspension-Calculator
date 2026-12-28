@@ -279,7 +279,7 @@ export function WindowMenu({ titles }: { titles: Record<WinId, string> }) {
           })}
           <div className="menu-sep" />
           <button role="menuitem" onClick={() => { resetWindows(); setOpen(false); }} title="The inputs on the left, the results on the right, the node view closed">Reset the layout</button>
-          <p className="hint">Drag a window by its tab or title bar to move it: to the left, right or bottom edge to dock it there. A dock with more than one window shows them as tabs. Saved in this browser, not in the project.</p>
+          <p className="hint">Drag a window by its tab or title bar to move it: to the left, right or bottom edge to dock it there. A dock with more than one window shows them as tabs. Saved on this computer, not in the project.</p>
         </div>
       )}
     </div>

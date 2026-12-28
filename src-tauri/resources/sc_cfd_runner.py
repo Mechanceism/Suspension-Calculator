@@ -294,7 +294,7 @@ import os, sys, time, argparse, errno, subprocess, shutil, signal
 
 RUNNER_VERSION = 2
 APP_IDLE = 900  # (s: started by the app and unused this long, it ends)
-DEFAULT_PORT = 47914
+DEFAULT_PORT = 47934
 ALLOWED_DIRS = ('system/', 'constant/', '0.orig/')
 ALLOWED_FILES = ('caseInfo.json', 'Allrun', 'README.txt')
 _PATH_OK = re.compile(r'^[A-Za-z0-9_.\-]+(/[A-Za-z0-9_.\-]+)*$')

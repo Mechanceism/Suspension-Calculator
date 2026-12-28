@@ -4,6 +4,8 @@ import { existsSync, readFileSync } from 'fs';
 import { carried } from '../src/app/desktop/carry';
 import { cfdRunnerPy, CFD_PORT } from '../src/app/cfd/runnerPy';
 import { projectPath, setProjectFile } from '../src/app/desktop/projects';
+import { AI_PORT } from '../src/app/ai/aiLink';
+import { LIVE_PORT } from '../src/app/live/liveServerPy';
 
 const read = (p: string) => readFileSync(new URL(`../src-tauri/${p}`, import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 
@@ -21,6 +23,13 @@ describe('the desktop app (round 35)', () => {
     expect(existsSync(new URL('../src-tauri/resources/sc_cfd_runner.py', import.meta.url))).toBe(true);
     expect(read('resources/sc_cfd_runner.py')).toBe(cfdRunnerPy().replace(/\r\n/g, '\n'));
     expect(read('src/aero.rs')).toContain(`const PORT: u16 = ${CFD_PORT};`);
+  });
+
+  it('the links have ports of their own (the AI link takes the next free one of ten)', () => {
+    const ai = Array.from({ length: 10 }, (_, k) => AI_PORT + k);
+    expect(ai).not.toContain(CFD_PORT);
+    expect(ai).not.toContain(LIVE_PORT);
+    expect(CFD_PORT).not.toBe(LIVE_PORT);
   });
 
   it('a project keeps its file only while it goes by its name (a new or imported one asks where)', () => {

@@ -117,8 +117,8 @@ function CfdOpen() {
     <>
       <p className="hint">
         A virtual wind tunnel (<b>OpenFOAM</b>, openfoam.com, free) runs this car through its sweep plan: its ride heights through
-        its travel, yaw and roll, at the tests&apos; speeds. The results come back here as a version 2 aero file. Nothing is
-        installed for this: run the cases yourself, or link the runner. (Or run your own CFD from the sweep plan and import it above.)
+        its travel, yaw and roll, at the tests&apos; speeds. The results come back here as a version 2 aero file.{' '}
+        {desktop ? 'Set up Aero installs what it needs; or run the cases yourself.' : 'Nothing is installed for this: run the cases yourself, or link the runner.'} (Or run your own CFD from the sweep plan and import it above.)
       </p>
       {desktop && <AeroSetupRow />}
       {!car ? <p className="hint">{built.error ? `Your model can\u2019t be used: ${built.error}` : 'The car can\u2019t be built yet, so there is nothing to run.'}{built.error && <> <button className="chip" onClick={() => useCfd.setState({ useOwn: false })}>Use the body from the sizes</button></>}</p> : (

@@ -218,10 +218,9 @@ pub async fn project_save_as(app: AppHandle, window: WebviewWindow, files: State
         .await;
     let Some(f) = picked else { return Ok(None) };
     let mut path = f.path().to_path_buf();
-    if !path.to_string_lossy().to_lowercase().ends_with(".json") {
-        let mut p = path.into_os_string();
-        p.push(EXT);
-        path = p.into();
+    // (A name typed without the ending: Windows gives it only `.json`. A `.json` that's there already was picked as it is.)
+    if !path.to_string_lossy().to_lowercase().ends_with(EXT) && !path.exists() {
+        path = with_ending(&path);
         // (The window asked about the name without the ending: this one could be another project.)
         if path.exists() {
             return Err(format!("{} already exists: pick it to replace it, or give another name.", path.display()));
@@ -229,6 +228,13 @@ pub async fn project_save_as(app: AppHandle, window: WebviewWindow, files: State
     }
     files.used(&app, &path)?; // (picked: the page may write it)
     Ok(Some(Opened { name: name_of(&path), path, text: String::new() }))
+}
+
+/// The path with a project's whole ending (`two` and `two.json` → `two.susp.json`).
+fn with_ending(path: &Path) -> PathBuf {
+    let s = path.to_string_lossy();
+    let stem = if s.to_lowercase().ends_with(".json") { &s[..s.len() - 5] } else { &s[..] };
+    PathBuf::from(format!("{stem}{EXT}"))
 }
 
 /// Saved by its name in the projects folder (the console's `file save`, projects brought over from the browser).
@@ -323,6 +329,9 @@ mod tests {
         assert_eq!(name_of(Path::new("a/My car.SUSP.JSON")), "My car");
         assert_eq!(name_of(Path::new("a/x.json")), "x");
         assert_eq!(unescape("a%20%C3%A9%zz"), "a é%zz");
+        for typed in ["a/two", "a/two.json"] {
+            assert_eq!(with_ending(Path::new(typed)), Path::new("a/two.susp.json"));
+        }
     }
 
     #[test]

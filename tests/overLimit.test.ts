@@ -71,7 +71,8 @@ describe('over the limit: judged by what it costs', () => {
     // (Round 13, O7: a segment eased because the run was quicker so as driven notes its lower push; none other.)
     // (Round 18: the hairpin's exit is lowered by the ladder itself — no longer held at its set speeds first and then
     // eased by O7 — to the same 80.7 % and 13.40 s; the others keep the full push.)
-    expect(run.segments.some((s) => s.drivenQuicker)).toBe(true);
+    // (Round 34, L7: easing off by how far wide it runs, it isn't quicker on a lower push there either: the full push throughout.)
+    expect(run.segments.some((s) => s.drivenQuicker)).toBe(false);
     expect(run.segments.slice(0, -1).filter((s) => !s.drivenQuicker).flatMap((s) => s.findings).some((f) => f.check === 'gripTarget')).toBe(false);
     expect(run.time!).toBeLessThan(capped.time! - 0.3);
   }, slow(240000));

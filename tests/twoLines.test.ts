@@ -20,8 +20,8 @@ const setup = (car: string) => {
   const t = { ...TEST_PRESETS.find((x) => x.label.startsWith('Autocross (complex)'))!.make(), id: 't' } as TestDesign;
   const segments = t.segments.map((g) => segmentSpec(g, t));
   // (Round 33, D1: the cases as found, with the throttle held to the catch — eased as a slide starts, the default car's
-  // smoothest line no longer goes off course and the FSAE car's no longer does either: no case left for the page's jobs.)
-  const opts = { onFail: 'report' as const, speedLimits: true, ride: true, handling: true, driverSpeed: driverSpeedOf(t), ...planOption(t, false), slideEase: false };
+  // smoothest line no longer goes off course and the FSAE car's no longer does either: no case left for the page's jobs. Round 34, L7: and lifting all at once, for the same reason.)
+  const opts = { onFail: 'report' as const, speedLimits: true, ride: true, handling: true, driverSpeed: driverSpeedOf(t), ...planOption(t, false), slideEase: false, lineEase: false };
   return { p, geoms, segments, opts };
 };
 

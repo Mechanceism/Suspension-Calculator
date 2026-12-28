@@ -49,7 +49,7 @@ import { strengthRoot, partWarnAt } from '../suspension/strength';
 import {
   instantChecks, spellBook, landingPeaks, kickbackOf, kickbackFinding, steerHeavyFinding, endFinding, endSpeedNote, partFinding, brokeFindings, type Broken, type WorstPart, injuryFinding, type InjuryPeak, stuckText, type PartOver, speedNote, techniqueText, driverSteerNeed,
   offCourseLimit, offCourseOf, lostAcceleration,
-  type RideOptions, type RideRun, type RideCheckpoint, type RideEnd, type RideMeasures,
+  type RideOptions, type SegmentDrive, type RideRun, type RideCheckpoint, type RideEnd, type RideMeasures,
 } from './ride';
 
 const DEG = 180 / Math.PI;
@@ -173,7 +173,7 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
   const pulled = mass + (car.trailer?.mass ?? 0);
   // Round 13, O8: per segment, how far the car's center may stray with its edges on the track (the Off the line check's room).
   const room = segments.map((sg) => (trackOf(sg.trackWidth, laneShare((sg.checks ?? PROFILES.default.checks).pathError?.threshold), carWidth, o.laneCarWidth) - carWidth) / 2);
-  const driver = worldDriver(car, p, asm, map, segments, { ...o.driver, exact: !drv, resist: (u) => dragAt(u) + crr * pulled * G, ...(o.line ? { line: o.line } : {}), ...(o.catchSlides === false ? { catchSlides: false } : {}), ...(o.edgeRoom !== false ? { room } : {}), ...(o.feet === false ? { feet: false } : {}), ...(o.slideEase === false ? { slideEase: false } : {}) });
+  const driver = worldDriver(car, p, asm, map, segments, { ...o.driver, exact: !drv, resist: (u) => dragAt(u) + crr * pulled * G, ...(o.line ? { line: o.line } : {}), ...(o.catchSlides === false ? { catchSlides: false } : {}), ...(o.edgeRoom !== false ? { room } : {}), ...(o.feet === false ? { feet: false } : {}), ...(o.slideEase === false ? { slideEase: false } : {}), ...(o.lineEase === false ? { lineEase: false } : {}) });
   const ptForce = powertrainForce(p, asm);
   const L = Math.max(p.wheelbase, 1) / 1000;
   const kickback = kickbackOf(p, asm);
@@ -211,6 +211,7 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
   let t0 = 0, nextFrame = 0;
   const wheelSpin = new WheelSpin(segments[from]?.v0 ?? 0);
   const times: (number | undefined)[] = segments.map(() => undefined);
+  const how: (SegmentDrive | undefined)[] = segments.map(() => undefined);
   const aeroOutside = new Set<string>();
   const technique: (string | undefined)[] = segments.map(() => undefined);
   const tireTemps: (TireTemps | undefined)[] = segments.map(() => undefined);
@@ -345,6 +346,7 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
     let techPrev: DriverNote['tech'] = null;
     // (V5: this kick counted as held to the lock's catch already.)
     let kickSized = false;
+    let onEnd: CarOnCourse | null = null;
     for (let n = 1; n <= maxSteps && !segEnd; n++) {
       const tt = n * h;
       const t = t0 + tt;
@@ -395,6 +397,7 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
       const on: CarOnCourse = driver.locate(st);
       const sNow = on.total - starts[i]!;
       sEase = sNow;
+      onEnd = on;
       uNow = on.u;
       // What the driver did (the segment's notes) and the driving style's techniques.
       if (note.lifted) lifted += h;
@@ -655,7 +658,12 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
     // (The line-lock before the launch isn't part of the run's time: the clock starts when the car leaves the line.)
     times[i] = tEnd - tech.ll;
     t0 += tEnd;
-    if (i < stop && o.stopWhen?.(i, findings[i]!)) stop = i;
+    const hf = 1 / CORNER_IDS.length;
+    how[i] = {
+      lifted, slowed, held, slide: tech.slideTime, time: times[i]!,
+      end: { u: uNow, v: onEnd?.v ?? 0, yaw: st.w[2], eY: onEnd?.eY ?? 0, ePsi: onEnd?.ePsi ?? 0, roll: car.attitude(st).roll, heave: CORNER_IDS.reduce((a, _, k) => a + st.q[k]! * hf, 0), steer: driver.st.delta, tread: CORNER_IDS.reduce((a, id) => a + heat[id].tread * hf, 0) },
+    };
+    if (i < stop && o.stopWhen?.(i, findings[i]!, how[i])) stop = i;
   });
   if (!ended) checkpoints[stop + 1] = save(stop + 1);
   const nAcc = Math.max(1, metricCount);
@@ -672,7 +680,7 @@ export function rideWorld(p: VehicleProblem, asm: AssembledVehicle, segments: Te
     ...(Object.keys(driveBins).length ? { driveUse: driveCurve(driveBins) } : {}),
     ...(Object.keys(uses.run).length ? { partUse: uses.run } : {}),
   };
-  return { frames, findings, metrics, checkpoints, frameDt, last: stop, times, technique, tireTemps, tireStart, ...(ended ? { ended } : {}), ...(aeroOutside.size ? { aeroOutside: [...aeroOutside] } : {}) };
+  return { frames, findings, metrics, checkpoints, frameDt, last: stop, times, how, technique, tireTemps, tireStart, ...(ended ? { ended } : {}), ...(aeroOutside.size ? { aeroOutside: [...aeroOutside] } : {}) };
 }
 
 /** The body's up axis in the world (unit). */

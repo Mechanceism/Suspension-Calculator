@@ -12,7 +12,7 @@ import { planAt, planDuration, planSpeeds, SHAPE_LABEL, LAUNCH_SPEED, type PlanC
 import { wheelHeights } from './road';
 import { frameClearance, groundPlane, railPlace } from '../vehicle/frame';
 import { steerForTurn, type SteerNeed } from './steer';
-import { joinRide, type RideMeasures, type RideEnd, type RideOptions, type RideRun } from './ride';
+import { joinRide, type RideMeasures, type RideEnd, type RideOptions, type RideRun, type SegmentDrive } from './ride';
 import { rideWorld } from './rideWorld';
 import type { TrailerSize } from './world';
 import { classifyState, fadeFindings, pedalFindings, worstSeverity, slowsFor, PROFILES, CHECK_META, type CheckProfile, type CheckId, type Finding, type Severity } from './checks';
@@ -119,6 +119,8 @@ export interface TestRunOptions {
   feet?: boolean;
   /** Round 33, D1: false — the throttle held until a slide is caught, then back over a full second (RideOptions; before D1). */
   slideEase?: boolean;
+  /** Round 34, L7: false — the driver lifts all at once for running wide (before L7: the tests that reproduce cases found then). */
+  lineEase?: boolean;
   /** What to do when a segment fails. */
   onFail: 'report' | 'lift';
   /** Search the speed limit of failing segments (always on for 'lift'). */
@@ -606,6 +608,14 @@ export function keepBetterLine(r: TestRun, alt: TestRun, check: { planned: numbe
 const variantPlanned = new WeakMap<TestRun, number>();
 /** Round 13, O7: the drives the driven-time pass may spend per test, the time a segment must lose to be tried (s), and the gain a change must make (s). */
 const O7_DRIVES = 12, O7_LOST = 0.1, O7_GAIN = 0.02;
+/**
+ * Round 34, L6: when a try is decided before the test's end. The car back as it was at the end of a segment (within these:
+ * speeds in m/s, yaw rate in rad/s, the offset in m, angles in rad) and no quicker by then: what comes after is the same
+ * drive again, so the try is over. Or behind by O7_BEHIND s, past the segment tried. Of 230 tries on the benchmark one had
+ * won back more than 0.1 s.
+ */
+const BACK_AS_IT_WAS = { u: 0.05, v: 0.03, yaw: 0.02, eY: 0.02, ePsi: 0.004, roll: 0.003, steer: 0.004 }, O7_BEHIND = 0.15;
+const asItWas = (a: SegmentDrive, b: SegmentDrive) => (Object.keys(BACK_AS_IT_WAS) as (keyof typeof BACK_AS_IT_WAS)[]).every((k) => Math.abs(a.end[k] - b.end[k]) < BACK_AS_IT_WAS[k]);
 /** Round 18, S12, S13: the drives again with what the driver felt (the tires' grip at their temperature, the wind). */
 const LEARN_DRIVES = 2;
 /** O5: driven over this share of its planned time, a picked variant is checked against the least curvature driven. */
@@ -697,7 +707,7 @@ function runOnce(
       if (lateEnds && !lateSaid && f.segment > 0 && f.t > lateEnds[f.segment - 1]!) { lateSaid = true; opts.onLate!(); }
     }
     : opts.onFrame;
-  const rideOpts: RideOptions = { handling: !!opts.handling, driverSpeed: !!opts.handling && !!opts.driverSpeed, ...(onFrame ? { onFrame } : {}), ...(opts.laneCarWidth ? { laneCarWidth: opts.laneCarWidth } : {}), ...(line ? { line } : {}), ...(opts.catchSlides === false ? { catchSlides: false } : {}), ...(opts.edgeRoom === false ? { edgeRoom: false } : {}), ...(opts.feet === false ? { feet: false } : {}), ...(opts.slideEase === false ? { slideEase: false } : {}) };
+  const rideOpts: RideOptions = { handling: !!opts.handling, driverSpeed: !!opts.handling && !!opts.driverSpeed, ...(onFrame ? { onFrame } : {}), ...(opts.laneCarWidth ? { laneCarWidth: opts.laneCarWidth } : {}), ...(line ? { line } : {}), ...(opts.catchSlides === false ? { catchSlides: false } : {}), ...(opts.edgeRoom === false ? { edgeRoom: false } : {}), ...(opts.feet === false ? { feet: false } : {}), ...(opts.slideEase === false ? { slideEase: false } : {}), ...(opts.lineEase === false ? { lineEase: false } : {}) };
   const ride1 = (segs: TestSegmentSpec[], o: RideOptions): RideRun => rideWorld(p, asm, segs, o);
   let planRide: RideRun | null = null;
   /**
@@ -1249,6 +1259,10 @@ function runOnce(
               const sg = segments[k]!, t = tries[k]!, dt = run.times?.[k];
               // (Not one that keeps its speed for a break or the driver hurt: that is found at the push, not eased — M4c3.)
               if (tried.has(k) || !sg.plan || dt === undefined || slower(k, run.findings[k] ?? []) || holdingFor(rulesOf(k), run.findings[k] ?? []).length) continue;
+              // (L6: only where the driver had to do something for the car — lift, catch a slide — or held the set speeds: of the
+              // benchmark's tries elsewhere, following a little behind the plan, 3 of 64 gained, 0.15 s in all.)
+              const h = run.how?.[k];
+              if (!t.capped && h && !(h.lifted > 0 || h.slide > 0)) continue;
               const lost = t.capped ? Math.max(O7_LOST + 1e-6, dt - planDuration(sg.plan) + O7_LOST) : dt - planDuration(sg.plan);
               if (lost > most) { most = lost; pick = k; }
             }
@@ -1275,7 +1289,17 @@ function runOnce(
               budget--;
               const cp = from > 0 ? run.checkpoints?.[from] : undefined;
               // (Stopped at the first segment that fails and passed before: it isn't kept anyway.)
-              const part = ride1(segments, { ...rideOpts, frameDt, ...(cp ? { resume: cp } : {}), stopWhen: (j: number, fs: Finding[]) => slower(j, fs) && !was[j] });
+              let change = 0, decided = false;
+              const stopTry = (j: number, fs: Finding[], how?: SegmentDrive) => {
+                if (slower(j, fs) && !was[j]) return true;
+                const old = run.how?.[j];
+                if (!how || !old) return false;
+                change += how.time - old.time;
+                decided = j >= k && (change > O7_BEHIND || (change > -O7_GAIN && asItWas(how, old)));
+                return decided;
+              };
+              const part = ride1(segments, { ...rideOpts, frameDt, ...(cp ? { resume: cp } : {}), stopWhen: stopTry });
+              if (decided) { tries[k] = keep; segments = before; break; }
               const next = cp ? joinRide(run, part, from) : part;
               const now = failing(next);
               if (!next.ended && now.every((f, j) => !f || was[j]) && driven(next) < driven(run) - O7_GAIN) { run = next; t.o7 = true; continue; }

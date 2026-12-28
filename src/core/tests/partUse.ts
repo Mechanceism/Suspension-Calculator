@@ -44,7 +44,7 @@ export function steerRatingOf(p: VehicleProblem, asm: AssembledVehicle, id: Corn
   if (!p.steering?.steered[id] || !(staticLoad > 0)) return undefined;
   let byCorner = steerRatings.get(asm);
   if (!byCorner) steerRatings.set(asm, (byCorner = new Map()));
-  const key = `${id}|${staticLoad.toFixed(1)}`;
+  const key = `${id}|${staticLoad}`; // (the exact load: rounded, a load would get the answer of the one asked first)
   if (byCorner.has(key)) return byCorner.get(key);
   let out: ReadonlyMap<string, number> | undefined;
   try {

@@ -20,7 +20,7 @@ const geoms = Object.fromEntries(Object.entries(p.designs).map(([k, x]) => [k, x
 const once = (label: string, course = false, slideEase = true) => {
   const t0 = { ...TEST_PRESETS.find((x) => x.label.startsWith(label))!.make(), id: 't' } as TestDesign;
   const t = course ? { ...t0, course: { ...t0.course!, on: true } } : t0;
-  return runTest(p, geoms as never, t.segments.map((s) => segmentSpec(s, t)), { onFail: 'report', speedLimits: true, ride: true, handling: true, driverSpeed: driverSpeedOf(t), ...planOption(t, false), ...(slideEase ? {} : { slideEase: false }) });
+  return runTest(p, geoms as never, t.segments.map((s) => segmentSpec(s, t)), { onFail: 'report', speedLimits: true, ride: true, handling: true, driverSpeed: driverSpeedOf(t), ...planOption(t, false), ...(slideEase ? {} : { slideEase: false, lineEase: false }) }); // (round 34, L7: the drivers as they were lift all at once too)
 };
 const maxSlip = (r: ReturnType<typeof once>) => Math.max(...r.ride!.frames.map((f) => Math.abs(f.handling?.sideslip ?? 0)));
 

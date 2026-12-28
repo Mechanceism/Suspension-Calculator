@@ -16,7 +16,8 @@ import { slow } from './slow';
 const car = () => importProject(JSON.parse(readFileSync(new URL('./fixtures/slideCliff.susp.json', import.meta.url), 'utf8'))).design as unknown as AppState;
 /**
  * The test `k` of the car, its lower ball joints `dy` mm up, with the eased throttle or (false) without — and then as
- * before D2 too (no *Over the end speed*: with it the ladder slows the old driver into the stop).
+ * before D2 too (no *Over the end speed*: with it the ladder slows the old driver into the stop) and before round 34's L7
+ * (lifting all at once when wide of the line).
  */
 function drive(k: number, dy: number, slideEase: boolean): TestRun {
   const d = car();
@@ -26,7 +27,7 @@ function drive(k: number, dy: number, slideEase: boolean): TestRun {
   const { problem: p } = buildVehicleProblem(d);
   const geoms = Object.fromEntries(Object.entries(p.designs).map(([id, x]) => [id, x!.geometry]));
   return runTest(p, geoms as never, t.segments.map((s) => segmentSpec(s, t)), {
-    onFail: t.onFail, speedLimits: true, ride: true, handling: true, driverSpeed: driverSpeedOf(t), ...planOption(t), ...(slideEase ? {} : { slideEase: false }),
+    onFail: t.onFail, speedLimits: true, ride: true, handling: true, driverSpeed: driverSpeedOf(t), ...planOption(t), ...(slideEase ? {} : { slideEase: false, lineEase: false }),
   });
 }
 
@@ -36,11 +37,11 @@ describe('the throttle eased as a slide starts (D1)', () => {
     const now = { a: drive(0, 3.5, true).time!, b: drive(0, 4, true).time! };
     // Before D1: 13.143 → 13.533 s, the 4 mm car caught sliding out of the hairpin (the throttle cut, back over 1 s).
     expect(before.b - before.a).toBeGreaterThan(0.3);
-    // Now: 13.147 → 13.177 s.
+    // Now (round 34, L7, the lift eased too): within 0.1 s of each other.
     expect(Math.abs(now.b - now.a)).toBeLessThan(0.1);
-    expect(now.b).toBeLessThan(before.b - 0.25);
-    // The design as it is (no slide there): its time kept (13.077 → 13.075 s).
-    expect(Math.abs(drive(0, 0, true).time! - drive(0, 0, false).time!)).toBeLessThan(0.02);
+    expect(now.b).toBeLessThan(before.b - 0.1);
+    // The design as it is (no slide there): its time kept (13.077 → 13.13 s, the lift eased).
+    expect(Math.abs(drive(0, 0, true).time! - drive(0, 0, false).time!)).toBeLessThan(0.1);
   }, slow(240000));
 
   it('Autocross (complex): no slide into the stop, so it brakes in time and stops at the end (it had crossed it at 4 m/s)', () => {

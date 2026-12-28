@@ -332,8 +332,10 @@ const PEAKS = new Map<string, PeaksTable>();
  * (the Magic Formula's peak search is ≈ 20 µs a call, 16 calls a step): loads 0 … fzMax in 80 steps, camber ±0.2 rad in
  * 0.025 steps, bilinear between (within 0.5 %); past fzMax (a hard landing) the Magic Formula itself.
  */
-export function peaksTable(grip: TireGrip, pressure: number | undefined, fzMax: number): PeaksTable {
-  const key = JSON.stringify([grip, pressure, Math.round(fzMax)]);
+export function peaksTable(grip: TireGrip, pressure: number | undefined, topLoad: number): PeaksTable {
+  // (Built from the same whole newtons the key has: a car's table must not depend on which car was driven before it.)
+  const fzMax = Math.max(1, Math.round(topLoad));
+  const key = JSON.stringify([grip, pressure, fzMax]);
   const hit = PEAKS.get(key);
   if (hit) return hit;
   const nf = 81, ng = 17, g0 = -0.2, dg = 0.025, df = fzMax / (nf - 1);

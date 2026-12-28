@@ -8,6 +8,10 @@ macro_rules! coefficients { ($($n:ident)*) => {
     #[allow(non_snake_case)]
     #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
     pub struct Coef { $(#[serde(default, skip_serializing_if = "Option::is_none")] pub $n: Option<f64>,)* }
+    impl Coef {
+        /// A coefficient by its name in the file.
+        pub fn at_mut(&mut self, name: &str) -> Option<&mut Option<f64>> { Some(match name { $(stringify!($n) => &mut self.$n,)* _ => return None }) }
+    }
 } }
 coefficients! { INFLPRES_KPA UNLOADED_RADIUS LFZO LHX LVX LMUX LCX LKX LEX LCY LMUY LKY LKYC LVY LHY LEY LTR LRES LKZC LXAL LVYKA LYKA
     PHX1 PHX2 PVX1 PVX2 PCX1 PDX1 PDX2 PDX3 PPX1 PPX2 PPX3 PPX4 PKX1 PKX2 PKX3 PEX1 PEX2 PEX3 PEX4
@@ -21,6 +25,10 @@ pub struct TirModel {
     /// Found once: the signs the file's axes use, and the peaks on a grid.
     #[serde(skip)] pub signs: OnceLock<(f64, f64)>,
     #[serde(skip)] pub peaks: OnceLock<std::sync::Mutex<std::collections::HashMap<String, std::sync::Arc<super::magic::PeakGrid>>>>,
+}
+/// A copy finds its signs and peaks again (its coefficients may be changed).
+impl Clone for TirModel {
+    fn clone(&self) -> Self { TirModel { kind: self.kind, name: self.name.clone(), fittyp: self.fittyp, version: self.version.clone(), fnomin: self.fnomin, nompres: self.nompres, p: self.p, signs: OnceLock::new(), peaks: OnceLock::new() } }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub enum TirKind { #[serde(rename = "tir")] Tir }

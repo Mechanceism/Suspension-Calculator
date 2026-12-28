@@ -75,6 +75,13 @@ macro_rules! corner_points { ($($need:ident)*; $($opt:ident)*) => {
         #[serde(default, skip_serializing_if = "Option::is_none")] pub axle_ends: Option<[Vec3; 2]>,
     }
     impl CornerPoints {
+        /// A point by its name in the app ("ucaOut").
+        pub fn by_name(&self, name: &str) -> Option<Vec3> {
+            let snake: String = name.chars().flat_map(|c| c.is_ascii_uppercase().then_some('_').into_iter().chain([c.to_ascii_lowercase()])).collect();
+            $(if snake == stringify!($need) { return Some(self.$need); })*
+            $(if snake == stringify!($opt) { return self.$opt; })*
+            None
+        }
         fn mirrored(mut self) -> Self {
             $(self.$need = mirror(self.$need);)*
             $(self.$opt = self.$opt.map(mirror);)*

@@ -17,7 +17,9 @@ use crate::tire::model::TireForceModel;
 use crate::tire::thermal::TireCompound;
 use crate::v3::*;
 use crate::vehicle::aero::AeroInput;
-use crate::vehicle::brakes::BiasCurve;
+use crate::shimmy_of::ShimmySpec;
+use crate::vehicle::brake_thermal::BrakeThermal;
+use crate::vehicle::brakes::{BiasCurve, BrakeDetail, BrakeSystem};
 use crate::vehicle::torque_reaction::TorqueReaction;
 use crate::vehicle::towing::TrailerSpec;
 use crate::vehicle::vehicle::*;
@@ -44,7 +46,11 @@ pub struct VehicleProblem {
     #[serde(default)] pub steering: Option<SteeringSpec>, #[serde(default)] pub steer_system: Option<SteerSystem>, #[serde(default)] pub pneumatic_trail: Option<f64>, #[serde(default)] pub powertrain: Option<Powertrain>, #[serde(default)] pub motors: Vec<Motor>,
     #[serde(default)] pub handbrake: Option<Vec<CornerId>>, #[serde(default)] pub steer_brakes: Vec<SteerBrake>, #[serde(default)] pub signals: Vec<SignalNode>, #[serde(default)] pub strength: Option<StrengthSettings>,
     #[serde(default)] pub seat: Option<Seat>, #[serde(default)] pub tire_compound: EndsOpt<TireCompound>, #[serde(default)] pub tire_compound_corners: CorOpt<TireCompound>,
+    #[serde(default)] pub brake_thermal: Option<BrakeThermal>, #[serde(default)] pub brake_detail: Option<BrakeParts>, #[serde(default)] pub shimmy: Option<ShimmySpec>,
 }
+/// The brake system's parts, for the pedal's travel.
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+pub struct BrakeParts { pub system: BrakeSystem, pub detail: BrakeDetail }
 /// Where the driver sits, from the center of gravity (mm).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]

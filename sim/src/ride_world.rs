@@ -223,6 +223,7 @@ pub fn ride_world(p: &Arc<VehicleProblem>, asm: &Assembled, segments: &[SegmentS
         let mut stable = true;
         for n in 1..=max_steps {
             if seg_end { break; }
+            if n % 16 == 0 { crate::live::check(); }
             let tt = n as f64 * h; let t = q.t0 + tt;
             if easing && k_ease < 1.0 { k_ease = ease_hold(&mut car, s_ease); }
             let (drive, _, note) = driver.command(&mut car, &st, last.as_ref(), h);

@@ -5,6 +5,10 @@ use crate::drives::*;
 use crate::fault::attempt;
 use crate::json::to_js;
 use crate::problem::*;
+use crate::drop::*;
+use crate::jobs::Workers;
+use crate::optimize::{corner::*, dimensions::*, moves::*, rates::*, vehicle::*};
+use crate::score::ScoreMode;
 use crate::solver::Poses;
 use crate::segments::*;
 use crate::steer::*;
@@ -26,6 +30,7 @@ use serde_json::json;
 use std::sync::Arc;
 
 fn get<'a, T: Deserialize<'a>>(a: &'a str) -> Result<T, String> { serde_json::from_str(a).map_err(|e| e.to_string()) }
+#[derive(Deserialize)] struct DropAsk { p: VehicleProblem, #[serde(default)] height: f64, #[serde(default)] opts: DropOptions }
 /// The answer as JSON, or what went wrong.
 pub fn call(name: &str, args: &str) -> Result<String, String> { attempt(|| run(name, args))? }
 fn run(name: &str, args: &str) -> Result<String, String> {
@@ -117,6 +122,34 @@ fn run(name: &str, args: &str) -> Result<String, String> {
             let again = a.from.filter(|&f| run.checkpoints.get(f).is_some_and(|c| c.is_some())).map(|f| { let r = crate::ride_world::ride_world(p, &m, &a.segs, &crate::ride::RideOptions { resume: run.checkpoints[f].clone(), ..o.clone() }, &mut Default::default()); crate::ride::join_ride(&run, r, f) });
             format!("{{\"run\":{},\"again\":{}}}", to_js(&run), to_js(&again))
         }
+        // A test, run as the app runs it.
+        "runTest" => {
+            #[derive(Deserialize)] struct A { p: Arc<VehicleProblem>, geometries: Option<Geometries>, segments: Vec<SegmentSpec>, opts: crate::test_run::TestRunOptions }
+            let a: A = get(args)?;
+            to_js(&crate::test_run::run_test(&a.p, &a.geometries.unwrap_or_else(|| a.p.geometries()), &a.segments, &a.opts, &Default::default()))
+        }
+        // The shimmy and the steering's return (the comparison with the first version).
+        "steerFeel" => { let p: VehicleProblem = get(args)?; to_js(&(crate::shimmy_of::shimmy_report(&p, None, 30), crate::shimmy_of::steer_return_of(&p, None), crate::shimmy_of::shimmy_kicks(&p, 25.0, None))) }
+        // The optimizer.
+        "vehicleBounds" => to_js(&vehicle_bounds(&get::<OptProblem>(args)?)),
+        "reportVehicle" => { #[derive(Deserialize)] struct A { problem: OptProblem, x: Vec<f64> } let a: A = get(args)?; to_js(&report_vehicle(&a.problem, &a.x)) }
+        "optimizeVehicle" => { #[derive(Deserialize)] struct A { problem: OptProblem, #[serde(default)] parallel: Option<usize> } let a: A = get(args)?; to_js(&optimize_vehicle(&a.problem, a.parallel.unwrap_or(TOGETHER), Workers::all(), &mut |_| true)) }
+        "vehicleSensitivity" => { #[derive(Deserialize)] struct A { problem: OptProblem, samples: f64 } let a: A = get(args)?; to_js(&vehicle_sensitivity(&a.problem, a.samples, Workers::all(), &|_, _| true)) }
+        // How far each design is off its goals (the comparison with the first version).
+        "vehicleResiduals" => { #[derive(Deserialize)] struct A { problem: OptProblem, xs: Vec<Vec<f64>> } let a: A = get(args)?; let o = Objective::new(&a.problem); to_js(&a.xs.iter().map(|x| (o.residuals(x), o.sample(x))).collect::<Vec<_>>()) }
+        "withinBounds" => { #[derive(Deserialize)] struct A { problem: OptProblem, x0: Vec<f64>, xs: Vec<Vec<f64>> } let a: A = get(args)?; to_js(&within_bounds(&a.problem, &a.x0, &a.xs)) }
+        "optimizeCorner" => to_js(&get::<CornerProblem>(args)?.optimize(&mut |_| true)),
+        "reportCorner" => { #[derive(Deserialize)] struct A { problem: CornerProblem, x: Vec<f64> } let a: A = get(args)?; to_js(&a.problem.report(&a.x)) }
+        "designCharacteristics" => { #[derive(Deserialize)] struct A { geometry: CornerGeometry, droop: f64, bump: f64, kinds: Vec<HeldKind> } let a: A = get(args)?; to_js(&design_characteristics(&a.geometry, a.droop, a.bump, &a.kinds)) }
+        "designJacobian" => { #[derive(Deserialize)] struct A { geometry: CornerGeometry, variables: Vec<Variable>, cols: Vec<usize>, x: Vec<f64>, droop: f64, bump: f64, kinds: Vec<HeldKind>, h: f64 } let a: A = get(args)?; to_js(&design_jacobian(&a.geometry, &a.variables, &a.cols, &a.x, a.droop, a.bump, &a.kinds, a.h)) }
+        "resolveDimensions" => { #[derive(Deserialize)] struct A { geometry: CornerGeometry, dims: Vec<DimensionSpec>, fixed: Vec<String> } let a: A = get(args)?; to_js(&resolve_dimensions(&a.geometry, &a.dims, &a.fixed)) }
+        "tuneRates" => { #[derive(Deserialize)] struct A { p: VehicleProblem, tests: Vec<RateTest>, vars: Vec<RateVar>, budget: f64, batch: usize, mode: ScoreMode } let a: A = get(args)?; to_js(&tune_rates(&a.p, &a.tests, &a.vars, a.budget, a.batch, a.mode, Workers::all(), &mut |_| true)) }
+        "fitTire" => { use crate::tire::fit::*; #[derive(Deserialize)] struct A { samples: Vec<TireSample>, #[serde(default)] opts: TireFitOptions } let a: A = get(args)?; to_js(&fit_tire(&a.samples, &a.opts, &mut |_, _| {})) }
+        // The car dropped onto the road.
+        "dropHeight" => { let a: DropAsk = get(args)?; to_js(&drop_height_of(&a.p, &a.p.geometries(), &a.opts)) }
+        "dropCheck" => { let a: DropAsk = get(args)?; to_js(&drop_check(&a.p, &a.p.geometries(), a.height, &a.opts)) }
+        "dropCalibration" => { let a: DropAsk = get(args)?; to_js(&drop_calibration_of(&a.p, &a.p.geometries(), &a.opts)) }
+        "rollover" => { #[derive(Deserialize)] #[serde(rename_all = "camelCase")] struct A { p: VehicleProblem, roll_inertia: f64 } let a: A = get(args)?; to_js(&assemble_vehicle(&a.p, &a.p.geometries()).and_then(|m| crate::vehicle::rollover::rollover_stats(&vehicle_input_of(&a.p, &m, &CaseLoad::default()), a.roll_inertia))) }
         _ => return Err(json!({ "unknown": name }).to_string()),
     })
 }

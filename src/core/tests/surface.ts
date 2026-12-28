@@ -24,12 +24,35 @@ interface Piece {
   x0: number; y0: number; z0: number; h0: number; total0: number;
   /** Curvature per road distance, 1/m (+ = left: a turn's angle is its distance / radius, as the course is drawn); length along the road, m. */
   c: number; d: number;
+  /** Its grade, part by part (gradeParts). */
+  parts: ReturnType<typeof gradeParts>;
+}
+
+/**
+ * Round 34, L2: what a tire's lookup needs of a segment, worked out once (surfaceInto). Only a segment at one grade
+ * (`even`), its bank its neighbours' too, has its own fast way (a turn between two others, or any straight); the rest go
+ * the general way.
+ */
+interface FastPiece {
+  even: boolean;
+  /** Its grade: sin, cos; its start heading: sin, cos; sin / cos of heading ± grade; its bank: the angle, tan, cos (at least 0.05). */
+  sG: number; cG: number; sH: number; cH: number;
+  sHp: number; cHp: number; sHm: number; cHm: number;
+  bank: number; tB: number; cB: number;
+  /** A turn's circle: its centre, the heading at its middle, its radius over the ground (Infinity on a straight). */
+  cx: number; cy: number; mid: number; rIn: number;
+  grade: number;
+  /** The joins at its start and end: whether the grade changes there, and whether it falls. */
+  kink0: boolean; kink1: boolean; crest: boolean;
 }
 
 export interface SurfaceMap {
   pieces: Piece[];
   /** The whole course's length along the road, m. */
   length: number;
+  fast: FastPiece[];
+  /** Whether any of it has rough surface, bumps or potholes. */
+  anyRoad: boolean;
 }
 
 /** Where a ground point is on the course. */
@@ -72,13 +95,31 @@ export function surfaceMap(segs: SurfaceSegment[]): SurfaceMap {
   for (const sg of segs) {
     const d = Math.max(0, sg.distance);
     const c = sg.path === 'straight' ? 0 : (sg.path === 'left' ? 1 : -1) / Math.max(sg.radius, 0.1);
-    pieces.push({ sg, x0: x, y0: y, z0: z, h0: h, total0: total, c, d });
+    pieces.push({ sg, x0: x, y0: y, z0: z, h0: h, total0: total, c, d, parts: gradeParts(sg) });
     const e = plan(pieces[pieces.length - 1]!, d);
     x = e.x; y = e.y; h = e.h;
     z += heightAlong(sg, d);
     total += d;
   }
-  return { pieces, length: total };
+  const m: SurfaceMap = { pieces, length: total, fast: [], anyRoad: pieces.some((p) => !!p.sg.road) };
+  m.fast = pieces.map((_, i) => fastPiece(m, i));
+  return m;
+}
+
+function fastPiece(m: SurfaceMap, i: number): FastPiece {
+  const ps = m.pieces, p = ps[i]!, sg = p.sg, g = sg.grade, h = p.h0, bank = sg.bank ?? 0;
+  const oneGrade = gradeParts(sg).length === 1 && gradeParts(sg)[0]!.g0 === g && (sg.gradeEnd === undefined || sg.gradeEnd === g);
+  const bankOf = (j: number) => (j >= 0 && j < ps.length ? ps[j]!.sg.bank ?? 0 : bank), sameBank = bankOf(i - 1) === bank && bankOf(i + 1) === bank;
+  const straight = Math.abs(p.c) < 1e-12, inner = i > 0 && i < ps.length - 1, cg = Math.max(Math.cos(g), 0.05);
+  return {
+    even: oneGrade && sameBank && !sg.road && p.d > 0 && (p.c === 0 || (!straight && inner)),
+    sG: Math.sin(g), cG: Math.cos(g), sH: Math.sin(h), cH: Math.cos(h),
+    sHp: Math.sin(g + h), cHp: Math.cos(g + h), sHm: Math.sin(h - g), cHm: Math.cos(h - g),
+    bank, tB: Math.tan(bank), cB: Math.max(Math.cos(bank), 0.05),
+    cx: straight ? 0 : p.x0 - (cg * Math.sin(h)) / p.c, cy: straight ? 0 : p.y0 + (cg * Math.cos(h)) / p.c,
+    mid: h + (p.c * p.d) / 2, rIn: straight ? Infinity : Math.cos(g) / Math.abs(p.c),
+    grade: g, kink0: kinkAt(m, i), kink1: kinkAt(m, i + 1), crest: crestAt(m, i) || crestAt(m, i + 1),
+  };
 }
 
 /** ∫₀ˢ cos(a + b·t) dt and ∫₀ˢ sin(a + b·t) dt. */
@@ -103,7 +144,7 @@ function partInto(p: Piece, x: number, y: number, h: number, gA: number, gk: num
 }
 /** As plan, into out (round 14, the restructure: the lookups ask it in their Newton steps; the same arithmetic). */
 function planInto(p: Piece, s: number, out: Plan): Plan {
-  const parts = gradeParts(p.sg);
+  const parts = p.parts;
   if (parts.length > 1) {
     // Round 16, R7: a rounded segment, part by part (straight on at its end grade past the end).
     if (s < 0) return partInto(p, p.x0, p.y0, p.h0, parts[0]!.g0, 0, s, out);
@@ -360,6 +401,88 @@ function kinkAt(m: SurfaceMap, j: number): boolean {
   return j > 0 && j < N && Math.abs(gradeOf(m.pieces[j - 1]!, m.pieces[j - 1]!.d) - gradeOf(m.pieces[j]!, 0)) > 1e-9;
 }
 
+/** Join j falls: the grade after it lower than before (a crest, a ledge's lip). */
+function crestAt(m: SurfaceMap, j: number): boolean {
+  const ps = m.pieces;
+  return j > 0 && j < ps.length && gradeOf(ps[j]!, 0) < gradeOf(ps[j - 1]!, ps[j - 1]!.d) - 1e-9;
+}
+
+/** A tire's lookup, written into one record kept by the caller (surfaceInto). */
+export class SurfaceSlot {
+  /** As surfaceAt's `base`: height and normal. */
+  z = 0.5; nx = 0.5; ny = 0.5; nz = 0.5;
+  where: CourseWhere = { segment: 0, s: 0.5, total: 0.5, lateral: 0.5, heading: 0.5, grade: 0.5, bank: 0.5, curvature: 0.5 };
+  rough: { up: number; fine: number } | null = null;
+  kink = false;
+  /** A join where the grade falls is at one of this segment's ends (crestNear is worth asking). */
+  crest = false;
+}
+
+/**
+ * Round 34, L2: as surfaceAt for a tire (its `base`, `where`, `rough` and `kink`), into `out`: the driving model asks it
+ * twenty times a step. Along the middle of a smooth segment at one grade and bank, it is worked out here from
+ * what the map keeps of the segment, the same sums as the general way (so the same numbers to the last digit;
+ * tests/surfaceFast.test.ts); anywhere else, the general way.
+ */
+export function surfaceInto(m: SurfaceMap, x: number, y: number, hint: number, foot: Footprint, out: SurfaceSlot): void {
+  const f = m.fast[hint], a = foot.half;
+  if (f !== undefined && f.even) {
+    const p = m.pieces[hint]!, c = p.c, d = p.d, h0 = p.h0;
+    let s: number, n = 0, sh = f.sH, ch = f.cH, ok = false;
+    if (c === 0) {
+      s = ((x - p.x0) * f.cH + (y - p.y0) * f.sH) / Math.max(f.cG, 0.05);
+      for (let k = 0; k < 8; k++) {
+        const dx = x - (p.x0 + (s * f.cHm + s * f.cHp) / 2), dy = y - (p.y0 + (s * f.sHp + s * f.sHm) / 2);
+        const e = dx * ch + dy * sh;
+        n = -dx * sh + dy * ch;
+        if (Math.abs(e) < 1e-10) { ok = true; break; }
+        const den = f.cG - c * n;
+        if (!(Math.abs(den) > 1e-6)) break;
+        s += e / den;
+      }
+    } else {
+      const px = x - f.cx, py = y - f.cy;
+      s = d / 2 + wrap((c > 0 ? Math.atan2(px, -py) : Math.atan2(-px, py)) - f.mid) / c;
+      const level = f.grade === 0;
+      for (let k = 0; k < 8; k++) {
+        const cs = c * s;
+        if (Math.abs(cs) < 1e-9) break;
+        // (∫ of the heading's cos and sin at the grade: iCos / iSin at heading ± grade, as partInto.)
+        const h = h0 + cs;
+        sh = Math.sin(h); ch = Math.cos(h);
+        const sp = level ? sh : Math.sin(f.grade + h0 + cs), cp = level ? ch : Math.cos(h0 + f.grade + cs);
+        const sm = level ? sh : Math.sin(h0 - f.grade + cs), cm = level ? ch : Math.cos(h0 - f.grade + cs);
+        const dx = x - (p.x0 + ((sm - f.sHm) / c + (sp - f.sHp) / c) / 2), dy = y - (p.y0 + ((f.cHp - cp) / c + (f.cHm - cm) / c) / 2);
+        const e = dx * ch + dy * sh;
+        n = -dx * sh + dy * ch;
+        if (Math.abs(e) < 1e-10) { ok = true; break; }
+        const den = f.cG - c * n;
+        if (!(Math.abs(den) > 1e-6)) break;
+        s += e / den;
+      }
+    }
+    // (Inside the segment, not over a join where the grade changes; else the general way.)
+    // (On a straight a hair inside: at the course's ends the road past them starts there.)
+    const hair = c === 0 ? 1e-6 : 0;
+    if (ok && s >= hair && s <= d - hair && (c === 0 || Math.sign(c) * n < f.rIn) && !(s - a < 0 && f.kink0) && !(s + a > d && f.kink1)) {
+      const w = out.where, cg = Math.max(f.cG, 0.05);
+      w.segment = hint; w.s = s; w.total = p.total0 + s; w.lateral = n; w.heading = h0 + c * s; w.grade = f.grade; w.bank = f.bank; w.curvature = c;
+      const zc = p.z0 + s * f.sG, dzdn = -f.tB;
+      const gAlong = f.sG / (cg * Math.max(1 - (c / cg) * n, 0.05));
+      const gx = gAlong * ch - dzdn * sh, gy = gAlong * sh + dzdn * ch;
+      const k = 1 / Math.sqrt(1 + gx * gx + gy * gy);
+      out.z = zc - n * f.tB; out.nx = -gx * k; out.ny = -gy * k; out.nz = k;
+      out.rough = m.anyRoad ? roughWithin(m, w, foot.reach) : null; out.kink = false; out.crest = f.crest;
+      return;
+    }
+  }
+  const g = surfaceAt(m, x, y, hint, foot), b = g.base;
+  out.z = b.z; out.nx = b.normal.x; out.ny = b.normal.y; out.nz = b.normal.z;
+  const w = out.where, v = g.where;
+  w.segment = v.segment; w.s = v.s; w.total = v.total; w.lateral = v.lateral; w.heading = v.heading; w.grade = v.grade; w.bank = v.bank; w.curvature = v.curvature;
+  out.rough = g.rough; out.kink = !!g.kink; out.crest = m.fast[v.segment]?.crest ?? false;
+}
+
 export function surfaceAt(m: SurfaceMap, x: number, y: number, hint = 0, foot?: Footprint): SurfacePoint {
   const c = roadZ(m, x, y, hint);
   const w = c.where, p = m.pieces[w.segment];
@@ -443,7 +566,7 @@ export interface CrestJoin {
 export function crestNear(m: SurfaceMap, w: CourseWhere, reach: number, skip: number): CrestJoin | null {
   const ps = m.pieces, p = ps[w.segment];
   if (!p || w.s < 0 || w.s > p.d) return null;
-  const crest = (j: number) => j > 0 && j < ps.length && gradeOf(ps[j]!, 0) < gradeOf(ps[j - 1]!, ps[j - 1]!.d) - 1e-9;
+  const crest = (j: number) => crestAt(m, j);
   let j = -1, side: 1 | -1 = 1;
   if (w.s >= skip && w.s < reach && crest(w.segment)) j = w.segment;
   else if (p.d - w.s >= skip && p.d - w.s < reach && crest(w.segment + 1)) { j = w.segment + 1; side = -1; }

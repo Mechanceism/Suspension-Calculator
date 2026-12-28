@@ -60,7 +60,7 @@ export interface RideOptions {
   /** Stop after this segment (index): a ladder judging one segment needn't drive the rest. */
   stopAfter?: number;
   /** Stop after the first segment this says yes to (given its findings over time): a ladder fixing segments in order. */
-  stopWhen?: (segment: number, findings: Finding[]) => boolean;
+  stopWhen?: (segment: number, findings: Finding[], how?: SegmentDrive) => boolean;
   /** Time between recorded frames, s (default from the test's length); a resumed run keeps its checkpoint's. */
   frameDt?: number;
   /**
@@ -83,6 +83,8 @@ export interface RideOptions {
   feet?: boolean;
   /** Round 33, D1: false — the throttle held until a slide is caught, then back over a full second (before D1). */
   slideEase?: boolean;
+  /** Round 34, L7: false — the driver lifts all at once for running wide (before L7: the tests that reproduce cases found then). */
+  lineEase?: boolean;
 }
 
 /** The car's whole state at the start of a segment (opaque), to resume a ride from there. */
@@ -97,6 +99,16 @@ export interface RideCheckpoint {
 /** Whether the rear wheels are powered (the handbrake note: the clutch goes in). */
 const cut0 = (p: VehicleProblem) => (p.handbrake ?? ['RL', 'RR'] as const).some((id) => (p.settings[id]?.drive ?? 'none') !== 'none');
 
+/**
+ * Round 34, L6: how a segment was driven: what the driver had to do for the car in it (s: lifted to stay on the line, slowed
+ * for a bend past the plan, held back by the tires or pedals, caught a slide), how long it took, and the car at its end
+ * (speeds in m/s, the offset from the road's center in m, angles in rad, the tires' treads in °C).
+ */
+export interface SegmentDrive {
+  lifted: number; slowed: number; held: number; slide: number; time: number;
+  end: { u: number; v: number; yaw: number; eY: number; ePsi: number; roll: number; heave: number; steer: number; tread: number };
+}
+
 export interface RideRun {
   frames: PlaybackFrame[];
   /** Findings over time per segment (first time each one happens). */
@@ -109,6 +121,8 @@ export interface RideRun {
   frameDt?: number;
   /** The last segment driven (index). */
   last?: number;
+  /** How each segment was driven (L6). */
+  how?: (SegmentDrive | undefined)[];
   /** How long each segment took as driven, s (with the pedal driver: until its distance was covered). */
   times?: (number | undefined)[];
   /** Round 5: what the driver did with both pedals (or the handbrake) in each segment, by the driving style. */
@@ -173,6 +187,7 @@ export function joinRide(prev: RideRun, next: RideRun, from: number): RideRun {
     ...(next.error ?? prev.error ? { error: next.error ?? prev.error } : {}),
     checkpoints: cps,
     times: Array.from({ length: n }, (_, i) => (i < from ? prev.times?.[i] : next.times?.[i])),
+    how: Array.from({ length: n }, (_, i) => (i < from ? prev.how?.[i] : next.how?.[i])),
     technique: Array.from({ length: n }, (_, i) => (i < from ? prev.technique?.[i] : next.technique?.[i])),
     tireTemps: Array.from({ length: n }, (_, i) => (i < from ? prev.tireTemps?.[i] : next.tireTemps?.[i])),
     tireStart: Array.from({ length: n }, (_, i) => (i < from ? prev.tireStart?.[i] : next.tireStart?.[i])),

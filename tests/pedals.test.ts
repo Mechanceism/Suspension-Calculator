@@ -18,7 +18,7 @@ const drive = (d: AppState, label: string, feet: boolean) => {
   const { problem: p } = buildVehicleProblem(d);
   const geoms = Object.fromEntries(Object.entries(p.designs).map(([k, x]) => [k, x!.geometry]));
   return runTest(p, geoms as never, t.segments.map((s) => segmentSpec(s, t)), {
-    onFail: 'report', speedLimits: true, ride: true, handling: true, driverSpeed: driverSpeedOf(t), ...planOption(t, false), ...(feet ? {} : { feet: false }),
+    onFail: 'report', speedLimits: true, ride: true, handling: true, driverSpeed: driverSpeedOf(t), ...planOption(t, false), ...(feet ? {} : { feet: false, lineEase: false }), // (round 34, L7: eased by how far wide, the lift itself hardly flicks any more: before O10 it was all at once)
   });
 };
 

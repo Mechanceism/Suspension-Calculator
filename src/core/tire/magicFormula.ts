@@ -118,6 +118,25 @@ function peakSlip(c: Curve, max: number): number {
 export const mfLateral = (m: TireGrip, alpha: number, i: MFInputs): number => (isTir(m)
   ? Math.sign(alpha || 1) * tirLateralToward(m, Math.abs(alpha), i.fz, Math.sign(alpha || 1) * (gam(i)), i.pressure)
   : curve(lateralCurve(m, i), alpha));
+/**
+ * Round 34, L2: mfLateral for the driving model, which asks it 16 times a step at one pressure: what doesn't change with
+ * the load, slip and lean worked out once (null: a .tir model, ask mfLateral). The same sums in the same
+ * order, so the same numbers.
+ */
+export function mfLateralSetup(m: TireGrip, pressure: number | undefined): Float64Array | null {
+  if (isTir(m)) return null;
+  const dp = dpOf(m, pressure);
+  return Float64Array.of(m.fz0, m.pCy1, m.pDy1, m.pDy2, 1 + m.ppy3 * dp, m.pDy3, m.pKy1 * m.fz0, Math.max(m.pKy2 * m.fz0, 1e-9), m.pKy3, 1 + m.ppy1 * dp, m.pEy1, m.pEy2, m.pVy3);
+}
+/** Lateral force at slip angle α (rad), N, by a setup (the load over 0). */
+export function mfLateralBy(c: Float64Array, alpha: number, fz: number, gamma: number): number {
+  const g = Math.max(-GAMMA_MAX, Math.min(GAMMA_MAX, gamma)), fz0 = c[0]!, dfz = (fz - fz0) / fz0, C = c[1]!;
+  const D = Math.max(0, (c[2]! + c[3]! * dfz) * c[4]! * (1 - c[5]! * g * g)) * fz;
+  const K = c[6]! * Math.sin(2 * Math.atan(fz / c[7]!)) * Math.max(0, 1 - c[8]! * Math.abs(g)) * c[9]!;
+  const B = D > 0 && C ? K / (C * D) : 0, E = Math.min(1, c[10]! + c[11]! * dfz);
+  const bs = B * alpha;
+  return D * Math.sin(C * Math.atan(bs - E * (bs - Math.atan(bs)))) + c[12]! * g * fz;
+}
 /** Longitudinal force at slip ratio κ, N. */
 export const mfLongitudinal = (m: TireGrip, kappa: number, i: MFInputs): number => (isTir(m)
   ? Math.sign(kappa || 1) * tirLongitudinalToward(m, Math.abs(kappa), i.fz, gam(i), i.pressure)

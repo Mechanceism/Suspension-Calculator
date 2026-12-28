@@ -6,14 +6,14 @@
 import { useMemo } from 'react';
 import { useApp, PT_KEYS, PT_META, PT_GAS_ONLY } from '../store';
 import { switchPowertrainKind } from '../nodes/edits';
-import { buildVehicleProblem, powertrainOf } from '../optimizer';
-import { assembleVehicle } from '../../core/optimize/vehicle';
+import { currentCar, powertrainOf } from '../optimizer';
 import { drivenRadius } from '../../core/tests/run';
 import { aeroForces } from '../../core/vehicle/aero';
 import { wheelDrive, topSpeed } from '../../core/vehicle/powertrain';
 import { torqueCurve, peakOf, pushCurve, curveStartRpm } from '../../core/vehicle/powertrainCurve';
 import { PowertrainCurves, PushChart, type ChartMark } from './PowertrainChart';
 import { FieldRows, fmt } from './FieldRows';
+import { useShownMemo } from './shown';
 import { useDisplay } from '../units';
 import { drivelineOf, driveUnits, MAIN_MOTOR } from '../driveline';
 import { motorLayout, axleShafts, type ShaftLay, type MotorSits } from '../torqueReaction';
@@ -73,11 +73,10 @@ export function PowertrainPanel() {
   const disp = useDisplay();
   // What it gives this car: the driven wheels' radius, the mass, drag and rolling resistance.
   const vehicle = useApp((s) => s.vehicle), corners = useApp((s) => s.corners), settings = useApp((s) => s.settings), aero = useApp((s) => s.aero);
-  const info = useMemo(() => {
+  const info = useShownMemo(() => {
     const p = powertrainOf({ powertrain: pt });
     if (!p) return null;
-    const prob = buildVehicleProblem(useApp.getState()).problem;
-    const asm = assembleVehicle(prob, Object.fromEntries(Object.entries(prob.designs).map(([r, d]) => [r, d!.geometry])));
+    const { problem: prob, asm } = currentCar(useApp.getState());
     if (!asm) return null;
     const r = drivenRadius(prob, asm);
     const dragArea = prob.aero ? aeroForces({ model: prob.aero.model, rho: prob.aero.rho, speed: 10 }, { front: -asm.groundY, rear: -asm.groundY }, { front: -asm.groundY, rear: -asm.groundY }).drag / 100 : 0;

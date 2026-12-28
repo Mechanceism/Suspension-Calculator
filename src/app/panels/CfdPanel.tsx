@@ -3,7 +3,7 @@
  * opt-in: import a file (the Aero panel's Import), export the case folders to run yourself, or the linked runner
  * (one Python script where OpenFOAM is). The results come back as a version 2 aero file.
  */
-import { useMemo, useRef, useState } from 'react';
+import { useContext, useMemo, useRef, useState } from 'react';
 import { useApp } from '../store';
 import { MESH_LEVELS, openfoamCase, type MeshLevel } from '../../core/cfd/openfoamCase';
 import { cfdCarOf, cfdZip, cfdResultsFromFiles, cfdAeroText, caseName } from '../cfd/cfdSetup';
@@ -13,6 +13,7 @@ import { parseMeshFile } from '../../core/cfd/importMesh';
 import { bounds } from '../../core/cfd/mesh';
 import { useLive, requestLiveMesh, codeFromText, LIVE_TARGET_NAME } from '../live/liveLink';
 import { cfdRunnerPy, CFD_RUNNER_FILE, CFD_PORT } from '../cfd/runnerPy';
+import { ShownContext } from './shown';
 import { setupPs1, setupSh, SETUP_PS1_FILE, SETUP_SH_FILE, SETUP_STEPS } from '../cfd/setupScripts';
 import { importAeroText } from './AeroPanel';
 import { downloadBlob, downloadText } from '../fileActions';
@@ -29,6 +30,15 @@ const millions = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)} M` : `${Mat
 const WANTED = /(^|\/)caseInfo\.json$|(^|\/)postProcessing\/[^/]+\/[^/]+\/(force|moment|forces)\.dat$/;
 
 export function CfdPanel() {
+  return <More label="CFD: run this car in OpenFOAM…" id="cfd"><CfdBody /></More>;
+}
+
+/** Built only while the section is open: the tunnel's shape and its case are most of what an edit would cost (round 34, L4). */
+function CfdBody() {
+  return useContext(ShownContext) ? <CfdOpen /> : null;
+}
+
+function CfdOpen() {
   const vehicle = useApp((s) => s.vehicle), corners = useApp((s) => s.corners), tests = useApp((s) => s.tests);
   const notify = useApp((s) => s.notify);
   const cfd = useCfd();
@@ -101,7 +111,7 @@ export function CfdPanel() {
   };
 
   return (
-    <More label="CFD: run this car in OpenFOAM…" id="cfd">
+    <>
       <p className="hint">
         A virtual wind tunnel (<b>OpenFOAM</b>, openfoam.com, free) runs this car through its sweep plan: its ride heights through
         its travel, yaw and roll, at the tests&apos; speeds. The results come back here as a version 2 aero file. Nothing is
@@ -240,6 +250,6 @@ export function CfdPanel() {
           )}
         </>
       )}
-    </More>
+    </>
   );
 }

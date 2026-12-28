@@ -12,6 +12,7 @@ import { designRideHeight, staticTravelFor } from '../../core/optimize/vehicle';
 import { designFrameRail } from '../frame';
 import { parseValue } from '../../core/units/units';
 import { FieldRows, fmt } from './FieldRows';
+import { useShownMemo } from './shown';
 import { useDisplay } from '../units';
 
 const fieldOf = (v: number): Field => ({ text: String(Math.round(v * 10) / 10), value: v });
@@ -20,7 +21,7 @@ const fieldOf = (v: number): Field => ({ text: String(Math.round(v * 10) / 10), 
 export function useDesignRideHeight(): { front: number; rear: number } | null {
   const corners = useApp((s) => s.corners), vehicle = useApp((s) => s.vehicle), links = useApp((s) => s.links), settings = useApp((s) => s.settings), geom = useApp((s) => s.geom);
   const offset = useApp((s) => s.rideHeight.offset.value);
-  return useMemo(() => {
+  return useShownMemo(() => {
     try {
       const d = designRideHeight(buildVehicleProblem(useApp.getState()).problem);
       return Number.isFinite(d.front) && Number.isFinite(d.rear) ? d : null;

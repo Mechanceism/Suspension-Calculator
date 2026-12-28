@@ -67,6 +67,8 @@ export interface WorldDriverOptions extends DriverSpec {
   feet?: boolean;
   /** Round 33, D1: false — the throttle held until a slide is caught (SLIDE_PEDALS), then back over SLIDE_BACK (before D1). */
   slideEase?: boolean;
+  /** Round 34, L7: false — the lift rules hold the throttle off all at once, as O10 had them. */
+  lineEase?: boolean;
 }
 
 /** Where the car is on the course. */
@@ -152,6 +154,8 @@ export interface WorldDriverState {
    * yet), the time both have been off (s), and the lift rules holding (running wide of the line, at the edge).
    */
   pedal?: { F: number; side: number; off: number; line: boolean; edge: boolean };
+  /** Round 34, L7: the share of the push eased off for running wide (0–1), fading once the car is back. */
+  ease?: number;
 }
 
 export interface WorldDriver {
@@ -329,6 +333,22 @@ export const PEDAL_LEAD = PEDAL_SWITCH + 0.1;
  * default car's rally off the throttle until it went off the course (planned once); 0.05 m finishes as many as before O10.
  */
 export const LIFT_BAND = 0.05;
+/**
+ * Round 34, L7: the driver eases off as the car runs wide, not all at once. Before, 0.25 m wide of the line at the grip (or
+ * 0.1 m from the track's edge) took the throttle off and put 0.15 g of braking on, and a car a centimetre less wide did
+ * nothing: the user's Visceral 2 on *Balanced* drove 36.06 s, and 37.38 s with a lower ball joint 0.5 mm higher. Now the push is
+ * eased in proportion: running wide of the line from LINE_EASE_FROM (m) to all of it at LINE_WIDE, by how near the tires
+ * are to their grip (none at LINE_GRIP_FROM of it, all at WIDE_AT_LIMIT); toward the track's edge over EDGE_EASE (m) before
+ * WIDE_MARGIN; past those, braking that grows from nothing (LINE_BRAKE g per m, at most 0.5 g). It comes back over
+ * LINE_EASE_BACK (s).
+ */
+export const LINE_EASE_FROM = 0.1;
+export const LINE_WIDE = 0.25;
+export const LINE_GRIP_FROM = 0.8;
+export const EDGE_EASE = 0.2;
+export const LINE_BRAKE = 1.6;
+export const LINE_EASE_BACK = 0.5;
+const ramp = (x: number, from: number, to: number) => Math.max(0, Math.min(1, (x - from) / (to - from)));
 const wrap = (a: number) => a - 2 * Math.PI * Math.round(a / (2 * Math.PI));
 const REARS: CornerId[] = ['RL', 'RR'];
 const FRONTS: CornerId[] = ['FL', 'FR'];
@@ -805,12 +825,20 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
     const P = (st.pedal ??= { F: NaN, side: 0, off: Infinity, line: false, edge: false });
     let offThrottle = false;
     const band = o.feet === false ? 0 : LIFT_BAND;
+    const gradual = o.lineEase !== false;
+    let edgeEase = 0, over = 0;
     if (room !== undefined) {
       // O8: by the room left to the track's edge, a moment ahead (the car's center across the road then).
       const eP = on.eY + Math.hypot(u, on.v) * Math.sin(chi) * WIDE_LOOK;
       const side = Math.sign(eP), spare = room - Math.abs(eP);
       const outside = Math.abs(kNow) < WIDE_STRAIGHT || -Math.sign(kNow) === side;
-      P.edge = outside && !sliding && spare < WIDE_MARGIN + (P.edge ? band : 0);
+      if (gradual) {
+        // (The inside of a bend doesn't count, coming in as the bend straightens to WIDE_STRAIGHT.)
+        const counts = -Math.sign(kNow) === side ? 1 : 1 - ramp(Math.abs(kNow), WIDE_STRAIGHT / 2, WIDE_STRAIGHT);
+        edgeEase = counts * ramp(WIDE_MARGIN + EDGE_EASE - spare, 0, EDGE_EASE);
+        over = counts * Math.max(0, WIDE_MARGIN - spare);
+      }
+      P.edge = !gradual && outside && !sliding && spare < WIDE_MARGIN + (P.edge ? band : 0);
       if (P.edge) {
         if (spare < WIDE_MARGIN) aCmd = Math.min(aCmd, -G * Math.min(0.5, 0.15 + (WIDE_MARGIN - spare)));
         offThrottle = true; note.lifted = true;
@@ -826,13 +854,24 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
     const atLimit = room === undefined || useMax > WIDE_AT_LIMIT;
     // (Round 21: not at a crawl — there lifting tightens nothing, and the Visceral 2, braked to a stop 1.5 m wide on a
     // drift turn, sat there with the throttle held off until the run called it stuck.)
-    P.line = !sliding && u > LINE_CRAWL && (P.line && band > 0 ? wide > 0.25 - band : wide > 0.25 && atLimit);
+    P.line = !gradual && !sliding && u > LINE_CRAWL && (P.line && band > 0 ? wide > 0.25 - band : wide > 0.25 && atLimit);
     if (P.line) {
       if (wide > 0.25 && atLimit) aCmd = Math.min(aCmd, -G * Math.min(0.5, 0.15 + (wide - 0.25)));
       offThrottle = true; note.lifted = true;
     }
     let Ft = sg.coast ? 0 : pulled * aCmd + gradeF + res;
     if (offThrottle && o.feet !== false) Ft = Math.min(Ft, 0);
+    // L7: how much of the push is eased off for running wide, and the braking past that (a slide's own easing first: no
+    // braking then).
+    let easeBrake = 0;
+    if (gradual) {
+      const g = room === undefined ? 1 : ramp(useMax, LINE_GRIP_FROM, WIDE_AT_LIMIT), crawl = ramp(u, LINE_CRAWL, 2 * LINE_CRAWL);
+      const calm = catches ? 1 - (st.slide.m ?? 0) / SLIDE_PEDALS : 1;
+      const now = Math.max(edgeEase, g * ramp(wide, LINE_EASE_FROM, LINE_WIDE)) * crawl;
+      st.ease = Math.max(now, (st.ease ?? 0) - h / LINE_EASE_BACK);
+      easeBrake = pulled * G * Math.min(0.5, LINE_BRAKE * Math.max(over, g * Math.max(0, wide - LINE_WIDE))) * crawl * calm;
+      note.lifted = st.ease > 0.5;
+    }
 
     // The driving styles.
     const kAhead = lineK(on.total + 0.3 * Math.max(u, 0));
@@ -872,6 +911,7 @@ export function worldDriver(car: WorldCar, p: VehicleProblem, asm: AssembledVehi
     const brakeMax = canBrake ? along('brake', T) / (1 - tShare) : 0;
     const want = Ft;
     Ft = Math.max(-brakeMax, Math.min(driveMax, Ft));
+    if (gradual && !sg.coast) Ft = Ft > 0 ? Math.max(-brakeMax, Ft * (1 - (st.ease ?? 0)) - easeBrake) : Math.min(Ft, Math.max(-brakeMax, -easeBrake));
     // O6: sliding, a steady throttle — enough to hold the speed (the grade, the drag) — and no braking (braking to hold the
     // speed down a slope, the user's car on Hills spun: 83°, where coasting caught the slide); after it the push comes
     // back over SLIDE_BACK seconds.

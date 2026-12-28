@@ -49,7 +49,7 @@ import { lockKeys, pointAxisLocked } from './locks';
 import { toSpec } from './heldDimensions';
 import type { SegmentSpec } from '../core/tests/segments';
 import { keepBetterLine, type TestRun, type TestRunOptions, type PlaybackFrame } from '../core/tests/run';
-import type { VehicleSensitivity } from '../core/optimize/vehicle';
+import { assembleVehicle, type VehicleSensitivity } from '../core/optimize/vehicle';
 import { rateSteps, type RateVar, type RateTest, type RateProgress, type RateResult } from '../core/optimize/rates';
 import { runSteps } from '../core/optimize/leastSquares';
 import { POOL_SIZE, createPool } from './workerPool';
@@ -712,6 +712,21 @@ export function geometryDims(s: AppState, root: CornerId, g: DoubleWishboneGeome
   }
   return { variables, setBy };
 }
+
+/**
+ * The car as the app has it now, as a problem and built once: the panels that read it share one build (round 34, L4;
+ * the store's state is never changed in place, so the same state is the same car). Read only.
+ */
+export function currentCar(s: AppState): { problem: VehicleProblem; asm: ReturnType<typeof assembleVehicle> } {
+  let c = CURRENT_CAR.get(s);
+  if (!c) {
+    const { problem } = buildVehicleProblem(s);
+    c = { problem, asm: assembleVehicle(problem, Object.fromEntries(Object.entries(problem.designs).map(([r, d]) => [r, d!.geometry]))) };
+    CURRENT_CAR.set(s, c);
+  }
+  return c;
+}
+const CURRENT_CAR = new WeakMap<AppState, { problem: VehicleProblem; asm: ReturnType<typeof assembleVehicle> }>();
 
 /** `caseSource` overrides the optimizer's load-case source (a test id or 'all'), e.g. for the Tests optimize loop. */
 export function buildVehicleProblem(s: AppState, over: { caseSource?: string; plans?: Parameters<typeof statesForTests>[3] } = {}): BuiltProblem<VehicleProblem> {

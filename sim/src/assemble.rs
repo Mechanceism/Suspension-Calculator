@@ -3,7 +3,7 @@ use crate::fault::attempt;
 use crate::jsm::*;
 use crate::m3::*;
 use crate::problem::*;
-use crate::segments::G;
+use crate::segments::{PathKind, G};
 use crate::spring::*;
 use crate::suspension::characteristics::*;
 use crate::suspension::solid_axle::*;
@@ -16,7 +16,10 @@ use crate::vehicle::corner_table::*;
 use crate::vehicle::frame::*;
 use crate::vehicle::vehicle::*;
 use serde::{Deserialize, Serialize};
-use std::sync::Arc;
+use crate::steer::{SteerNeed, SteerTable};
+use crate::steer_torque::SteerLevers;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, OnceLock};
 
 pub type Geometries = CorOpt<CornerGeometry>;
 /// The car as built. The corners' own solvers are by design (a corner's root).
@@ -24,6 +27,12 @@ pub type Geometries = CorOpt<CornerGeometry>;
 pub struct Assembled {
     pub corners: [VehicleCorner; 4], pub ground_y: f64, pub cg: Vec3, pub chars: [Characteristics; 4], pub built: CorOpt<Arc<Corner>>,
     pub frame: Option<FrameRail>, pub shared: Option<Ends<AxleShared>>, pub frame_axis_y: f64,
+    /// What is worked out once from the built car and kept with it.
+    pub made: Arc<Made>,
+}
+#[derive(Debug, Default)]
+pub struct Made {
+    pub steer: OnceLock<Arc<SteerTable>>, pub levers: OnceLock<Option<Arc<SteerLevers>>>, pub turns: Mutex<HashMap<(PathKind, u64, u64), SteerNeed>>, pub ratings: Mutex<HashMap<(usize, u64), Option<f64>>>,
 }
 fn bump_spec(d: &DesignIn, rate: f64, free_length: f64) -> SpringSpec {
     let mut s = SpringSpec { rate, free_length, bump_stop_length: None, bump_stop_rate: None, bump_stop_kind: None, bump_stop_damping: None };
@@ -130,7 +139,7 @@ fn assemble(p: &VehicleProblem, geoms: &Geometries) -> Option<Assembled> {
     let shared = fit_monoshocks(&p.shared, &corners, |id| design(id).map_or(0.0, |d| max(0.0, loads[id] - d.unsprung_mass * G)), rest, p.auto_preload);
     let mounts: Vec<f64> = (0..4).flat_map(|id| geoms[root(id)].as_ref().map(frame_mounts).unwrap_or_default()).map(|m| m.p.y).collect();
     let frame_axis_y = if mounts.is_empty() { ground_y + p.cg.height / 2.0 } else { mounts.iter().fold(0.0, |a, b| a + b) / mounts.len() as f64 };
-    Some(Assembled { corners, ground_y, cg: vec3(p.cg.x, ground_y + p.cg.height, p.cg.z), chars, built, frame, shared, frame_axis_y })
+    Some(Assembled { corners, ground_y, cg: vec3(p.cg.x, ground_y + p.cg.height, p.cg.z), chars, built, frame, shared, frame_axis_y, made: Default::default() })
 }
 /// Single-spring axles preloaded to hold the car at its ride height; none when nothing changed.
 pub fn fit_monoshocks(shared: &Ends<AxleShared>, corners: &[VehicleCorner; 4], sprung: impl Fn(usize) -> f64, rest: impl Fn(usize) -> f64, auto: bool) -> Option<Ends<AxleShared>> {

@@ -10,7 +10,7 @@ use std::sync::Arc;
 /// Gravity (m/s²).
 pub const G: f64 = 9.80665;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum PathKind { Straight, Left, Right }
 impl PathKind {

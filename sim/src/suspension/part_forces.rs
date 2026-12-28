@@ -14,6 +14,18 @@ impl<T> ByPart<T> {
     pub fn get(&self, k: &str) -> Option<&T> { self.0.iter().find(|x| x.0 == k).map(|x| &x.1) }
     pub fn set(&mut self, k: Str, v: T) { match self.0.iter_mut().find(|x| x.0 == k) { Some(x) => x.1 = v, None => self.0.push((k, v)) } }
 }
+impl<T: Serialize> Serialize for ByPart<T> { fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> { s.collect_map(self.0.iter().map(|x| (&x.0, &x.1))) } }
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for ByPart<T> {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V<T>(std::marker::PhantomData<T>);
+        impl<'de, T: Deserialize<'de>> serde::de::Visitor<'de> for V<T> {
+            type Value = ByPart<T>;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { f.write_str("values by part") }
+            fn visit_map<A: serde::de::MapAccess<'de>>(self, mut m: A) -> Result<ByPart<T>, A::Error> { let mut o = ByPart(vec![]); while let Some((k, v)) = m.next_entry::<String, T>()? { o.set(k.into(), v); } Ok(o) }
+        }
+        d.deserialize_map(V(std::marker::PhantomData))
+    }
+}
 impl ByPart<f64> {
     /// Keep the larger.
     pub fn raise(&mut self, k: &Str, v: f64) { match self.0.iter_mut().find(|x| x.0 == *k) { Some(x) => x.1 = max(x.1, v), None => self.0.push((k.clone(), max(0.0, v))) } }

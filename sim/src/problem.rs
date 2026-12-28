@@ -1,7 +1,13 @@
 //! The car as the app describes it, and as it's built for the solver.
 use crate::segments::*;
 use crate::assemble::*;
+use crate::drives::{Motor, SteerBrake};
+use crate::signals::SignalNode;
 use crate::solver::Str;
+use crate::steer::SteeringSpec;
+use crate::steer_torque::SteerSystem;
+use crate::suspension::strength::StrengthSettings;
+use crate::vehicle::powertrain::Powertrain;
 use crate::spring::BumpStopKind;
 use crate::suspension::solid_axle::SolidAxleGeometry;
 use crate::suspension::wishbone::CornerGeometry;
@@ -34,6 +40,8 @@ pub struct VehicleProblem {
     #[serde(default)] pub diff: EndsOpt<DiffType>, #[serde(default)] pub center_diff: DiffType, #[serde(default, rename = "brakeTC")] pub brake_tc: bool,
     #[serde(default)] pub tire_grip: Option<TireGrip>, #[serde(default)] pub brake_limit: Option<BrakeLimit>, #[serde(default)] pub trailer: Option<TrailerSpec>, #[serde(default)] pub rolling_resistance: Option<f64>,
     #[serde(default)] pub torque_reaction: Option<TorqueReaction>, #[serde(default)] pub frame_twist: Option<FrameTwistSpec>,
+    #[serde(default)] pub steering: Option<SteeringSpec>, #[serde(default)] pub steer_system: Option<SteerSystem>, #[serde(default)] pub pneumatic_trail: Option<f64>, #[serde(default)] pub powertrain: Option<Powertrain>, #[serde(default)] pub motors: Vec<Motor>,
+    #[serde(default)] pub handbrake: Option<Vec<CornerId>>, #[serde(default)] pub steer_brakes: Vec<SteerBrake>, #[serde(default)] pub signals: Vec<SignalNode>, #[serde(default)] pub strength: Option<StrengthSettings>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 pub struct CgIn { pub x: f64, pub height: f64, pub z: f64 }

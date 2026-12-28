@@ -1,10 +1,16 @@
 //! What the app calls, by name, with JSON in and out.
 use crate::assemble::*;
+use crate::drift::*;
+use crate::drives::*;
 use crate::fault::attempt;
 use crate::json::to_js;
 use crate::problem::*;
 use crate::solver::Poses;
+use crate::segments::*;
+use crate::steer::*;
+use crate::steer_torque::*;
 use crate::suspension::characteristics::*;
+use crate::suspension::effort::*;
 use crate::suspension::compliance::*;
 use crate::suspension::part_forces::*;
 use crate::suspension::solid_axle::*;
@@ -13,6 +19,8 @@ use crate::suspension::travel::*;
 use crate::suspension::wishbone::*;
 use crate::v3::*;
 use crate::vehicle::axle_table::*;
+use crate::world::WorldEval;
+use crate::world_driver::*;
 use serde::Deserialize;
 use serde_json::json;
 use std::sync::Arc;
@@ -58,6 +66,45 @@ fn run(name: &str, args: &str) -> Result<String, String> {
                 format!("{{\"table\":{table},\"spring\":{},\"unsprungMass\":{},\"grip\":{},\"damper\":{},\"rigid\":{}}}", to_js(&c.spring), c.unsprung_mass, c.tire.grip.is_some(), to_js(&c.damper), c.rigid)
             }).collect();
             format!("{{\"corners\":[{}],\"groundY\":{},\"cg\":{},\"chars\":{},\"frame\":{},\"shared\":{},\"frameAxisY\":{}}}", corners.join(","), to_js(&a.ground_y), to_js(&a.cg), to_js(&a.chars), to_js(&a.frame), to_js(&a.shared), to_js(&a.frame_axis_y))
+        }
+        // The steering, drive and drift worked out from the built car (the comparison with the first version).
+        "carReport" => {
+            #[derive(Deserialize)] struct A { p: VehicleProblem, turns: Vec<(PathKind, f64, f64)>, drifts: Vec<(f64, f64)>, plan: DriftIn }
+            #[derive(Deserialize)] #[serde(rename_all = "camelCase")] struct DriftIn { mass: f64, wheelbase: f64, front_share: f64, cg_height: f64, driven_rear: bool, rolling_resistance: f64 }
+            let a: A = get(args)?; let p = a.p;
+            let Some(m) = assemble_vehicle(&p, &p.geometries()) else { return Ok("null".into()) };
+            let t = steer_table(&p, &m);
+            let turns: Vec<_> = a.turns.iter().map(|x| steer_for_turn(&p, &m, x.0, x.1, x.2)).collect();
+            let force = powertrain_force(&p, &m); let axles = axle_push(&p, &m);
+            let speeds = [0.0, 3.0, 11.0, 27.0, 60.0];
+            let push: Vec<_> = speeds.iter().map(|&v| (force.as_ref().map(|f| f(v)), axles.as_ref().map(|f| f(v)))).collect();
+            let car = crate::plan::PlanCar { mass: a.plan.mass, wheelbase: a.plan.wheelbase, front_share: a.plan.front_share, cg_height: a.plan.cg_height, driven_rear: a.plan.driven_rear, rolling_resistance: a.plan.rolling_resistance, drive: force.clone(), ..Default::default() };
+            let dc = drift_car(&p, &m, &car);
+            let drifts: Vec<_> = a.drifts.iter().map(|d| { let x = drift_plan(&dc, d.0, d.1); (x.clone(), x.text()) }).collect();
+            let effort: Vec<_> = (0..4).map(|k| m.built[p.roots[k].k()].as_ref().and_then(|c| attempt(|| steering_effort(c, c.design(), &EffortSpec { c_factor: 45.0, mu: 1.1, load: 2500.0, lateral_g: 0.8, pneumatic_trail: 20.0, tire: Some(EffortTire { profile: m.corners[k].tire.profile, model: m.corners[k].tire.model.clone() }), assist: p.steer_system }, true)).ok().flatten())).collect();
+            let rating: Vec<_> = (0..4).map(|k| crate::part_use::steer_rating(&p, &m, k, 2000.0)).collect();
+            format!("{{\"table\":{},\"turns\":{},\"push\":{},\"drifts\":{},\"effort\":{},\"rating\":{},\"trail\":{},\"levers\":{}}}", to_js(&*t), to_js(&turns), to_js(&push), to_js(&drifts), to_js(&effort), to_js(&rating), to_js(&pneumatic_trail(&p)),
+                to_js(&steer_levers(&p, &m, &t).map(|l| l.levers.iter().map(|x| x.iter().map(|v| v.map(|v| (v.a, v.u, v.d))).collect::<Vec<_>>()).collect::<Vec<_>>())))
+        }
+        // The driver at the wheel for some steps.
+        "driveReport" => {
+            #[derive(Deserialize)] struct A { p: Arc<VehicleProblem>, segs: Vec<SegmentSpec>, total: f64, v: f64, h: f64, steps: usize, exact: bool, line: bool, #[serde(default)] width: f64, room: Option<Vec<f64>>, drift: Vec<Option<crate::drift::DriftPlan>> }
+            let a: A = get(args)?; let p = &a.p;
+            let Some(m) = assemble_vehicle(p, &p.geometries()) else { return Ok("null".into()) };
+            let map = Arc::new(crate::surface::surface_map(&a.segs));
+            let mut car = world_car(p, &m, map.clone());
+            let line = if a.line { Some(crate::line::planned_line(&a.segs, &crate::line::LineOptions { car_width: a.width, ..Default::default() })) } else { None };
+            let ds = a.segs.iter().zip(a.drift).map(|(s, d)| DriverSegment::of(s, d)).collect();
+            let mut d = WorldDriver::new(&car, p, &m, &map, ds, DriverOptions { exact: a.exact, line, room: a.room, ..Default::default() });
+            let mut st = car.place(a.total);
+            let f = crate::world::mul(&crate::world::mat_of(&st.o), [0.0, 0.0, 1.0], a.v); st.v = f;
+            let mut last: Option<WorldEval> = None; let mut out = vec![];
+            for i in 0..a.steps {
+                let (dr, on, note) = d.command(&mut car, &st, last.as_ref(), a.h);
+                if i % 25 == 0 || i < 3 { out.push(format!("[{},{},{},{},{}]", to_js(&[&st.p[..], &st.o, &st.q, &st.v, &st.w].concat()), to_js(&(dr.steer, dr.drive, dr.brake, dr.trailer_brake)), to_js(&(on.segment, on.s, on.e_y, on.e_psi, on.u, on.v)), to_js(&note), to_js(&d.st.steer_fx))); }
+                last = Some(car.step(&mut st, a.h, Some(&dr)));
+            }
+            format!("[{}]", out.join(","))
         }
         _ => return Err(json!({ "unknown": name }).to_string()),
     })

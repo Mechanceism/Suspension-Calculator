@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import type { Field } from '../store';
 import { ValueInput } from './ValueInput';
 import { useDisplay } from '../units';
+import { ShownContext, useDetailsShown } from './shown';
 
 export interface Row {
   label: string;
@@ -42,10 +43,11 @@ export function FieldRows({ rows }: { rows: Row[] }) {
 
 /** Collapsible section used across the inspector and readouts. */
 export function Section({ title, children, open = true, extra, id }: { title: string; children: ReactNode; open?: boolean; extra?: ReactNode; id?: string }) {
+  const { shown, onToggle } = useDetailsShown(open);
   return (
-    <details className="section" open={open} id={id}>
+    <details className="section" open={open} id={id} onToggle={onToggle}>
       <summary><span>{title}</span>{extra}</summary>
-      <div className="section-body">{children}</div>
+      <div className="section-body"><ShownContext.Provider value={shown}>{children}</ShownContext.Provider></div>
     </details>
   );
 }
@@ -55,20 +57,22 @@ export function Section({ title, children, open = true, extra, id }: { title: st
  * (round 8, J3: the Inputs tabs start tidy and still say what is in each block).
  */
 export function Fold({ title, summary, open = false, id, children }: { title: string; summary?: ReactNode; open?: boolean; id?: string; children: ReactNode }) {
+  const { shown, onToggle } = useDetailsShown(open);
   return (
-    <details className="panel fold" open={open} id={id}>
+    <details className="panel fold" open={open} id={id} onToggle={onToggle}>
       <summary><h2>{title}</h2>{summary !== undefined && <span className="fold-sum">{summary}</span>}</summary>
-      {children}
+      <ShownContext.Provider value={shown}>{children}</ShownContext.Provider>
     </details>
   );
 }
 
 /** Values that are rarely changed, behind a closed "More…" (round 8, J3). */
 export function More({ label = 'More…', id, children }: { label?: string; id?: string; children: ReactNode }) {
+  const { shown, onToggle } = useDetailsShown(false);
   return (
-    <details className="more" id={id}>
+    <details className="more" id={id} onToggle={onToggle}>
       <summary>{label}</summary>
-      <div className="more-body">{children}</div>
+      <div className="more-body"><ShownContext.Provider value={shown}>{children}</ShownContext.Provider></div>
     </details>
   );
 }

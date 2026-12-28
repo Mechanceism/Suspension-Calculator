@@ -10,6 +10,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
+    "start": "vite build && vite preview --open",
     "pretest": "node scripts/clear-test-cache.mjs",
     "test": "vitest run",
     "pretest:watch": "node scripts/clear-test-cache.mjs",

@@ -37,6 +37,7 @@ import type { BrakeMount } from '../../core/vehicle/vehicle';
 import { ValueInput } from './ValueInput';
 import type { VehicleModel } from '../useVehicle';
 import { FieldRows, Section, More, fmt } from './FieldRows';
+import { useShownMemo } from './shown';
 import { Local, Val } from './UnitText';
 import { TireGripFields, TireGripLink, TireGripBadge, TIRE_GRIP_SECTION } from './TireGripPanel';
 
@@ -674,7 +675,7 @@ function ShimmyPanel() {
   const setM = useApp((s) => s.setShimmy);
   const disp = useDisplay();
   const geom = useApp((s) => s.geom), corners = useApp((s) => s.corners), steer = useApp((s) => s.steer), vehicle = useApp((s) => s.vehicle), settings = useApp((s) => s.settings);
-  const rep = useMemo(() => {
+  const rep = useShownMemo(() => {
     try {
       const { problem } = buildVehicleProblem(useApp.getState());
       const r = shimmyReport(problem, undefined, 40);

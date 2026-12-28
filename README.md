@@ -24,16 +24,16 @@ You need [Node.js](https://nodejs.org/) 20 or newer.
 
 ```sh
 npm install
-npm run dev
+npm start
 ```
 
-Then open <http://localhost:5173> in your browser.
+That builds the app and opens it at <http://localhost:5173> in your browser.
 
-For faster optimizer runs and smoother playback, use the production build instead:
+To work on the code, use the development server instead (stop the other first: it has the same address). It reloads
+as you edit, but plays tests back several times slower:
 
 ```sh
-npm run build
-npm run preview
+npm run dev
 ```
 
 ## A quick tour

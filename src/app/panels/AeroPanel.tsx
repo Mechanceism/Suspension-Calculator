@@ -3,18 +3,18 @@
  * rear, drag height, air), or characteristics imported from a file (constants or a ride-height map, e.g.
  * exported from a CFD tool; format in docs/MATH.md § Aero). Shows what they mean at a reference speed.
  */
-import { useMemo, useRef } from 'react';
+import { useRef } from 'react';
 import { parseAero } from '../../core/vehicle/aero';
 import { aeroForces } from '../../core/vehicle/aero';
 import { describeAero6 } from '../../core/vehicle/aeroTable';
-import { assembleVehicle } from '../../core';
 import { useApp, AERO_KEYS, AERO_META } from '../store';
-import { aeroOf, buildVehicleProblem } from '../optimizer';
+import { aeroOf, currentCar } from '../optimizer';
 import { exportAeroSweep } from '../aeroSweepExport';
 import { FieldRows, fmt } from './FieldRows';
 import { useDisplay } from '../units';
 import { Local, Val } from './UnitText';
 import { CfdPanel } from './CfdPanel';
+import { useShownMemo } from './shown';
 
 /** Load aero characteristics (File → Import → Aero data, or the Aero panel). */
 export async function importAeroFile(file: File) {
@@ -48,9 +48,8 @@ export function AeroPanel() {
   const aeroParts = useApp((s) => s.aeroParts);
   const vehicle = useApp((s) => s.vehicle), corners = useApp((s) => s.corners);
   // The car's design ride height (where an absolute map or table is read) and its wheelbase.
-  const car = useMemo(() => {
-    const prob = buildVehicleProblem(useApp.getState()).problem;
-    const asm = assembleVehicle(prob, Object.fromEntries(Object.entries(prob.designs).map(([r, d]) => [r, d!.geometry])));
+  const car = useShownMemo(() => {
+    const { problem: prob, asm } = currentCar(useApp.getState());
     return asm ? { rh: -asm.groundY, wheelbase: prob.wheelbase } : null;
   }, [vehicle, corners]);
   const a = aeroOf({ aero, aeroParts });

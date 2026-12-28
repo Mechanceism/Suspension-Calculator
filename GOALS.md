@@ -112,12 +112,14 @@ Round 32's known limits (noted, not planned): every case carries its own copy of
 | Test suite | 1637 tests in 215–270 s; 40 of the 295 files take 82 % of the time, nearly all driving simulations. | No: it follows the simulation's speed |
 | Build, type check | 1.2 s, 3.1 s | No |
 
-| # | Planned (the user picks) |
+The user (2026-12-28): "yes, start with the quick fixes, then restructure the physics step. Then compare the C++ and rust decision. Let's assume that everything is moving to the desktop app, so the optimizations should be based on that". So the order is L4 + L5, L2, then L3's comparison for native code.
+
+| # | Item |
 |---|---|
 | L2 | Restructure the car's step in TypeScript (flat arrays, nothing allocated or looked up by name per step), same results; prove the gain on whole runs. |
 | L3 | Then the ride loop: in TypeScript, or the step and loop together in C++ or Rust (WebAssembly in the browser, native in the desktop app). Decide from L2's numbers. |
-| L4 | Design changes: build the CFD case only when its section is in use; the shimmy check and spring fit after the edit settles. |
-| L5 | An easy way to start the production build, for normal use. |
+| L4 | **Done.** A closed section calculates nothing from the car (`panels/shown.ts`: `useShownMemo`; its fields stay in the page for the settings search), the CFD section is built only while open, and the open panels share one built car (`currentCar`). A design change with the Vehicle inputs up: wheelbase 166 → 47 ms, a hardpoint 157 → 35 ms (production build). `tests/closedSections.test.ts`. |
+| L5 | **Done.** `npm start` builds the app and opens it at the dev server's address (so what the browser keeps for it is the same; stop the dev server first). |
 | L6 | Fewer re-drives per test (the 5×): changes which laps are driven, so it needs the benchmark. |
 
 **Round 33 (2026-12-27), the driver eases off as a slide starts, on `feature/round-33`** (from main b4789cc; merged to main 2026-12-28 with round 32). From round 32's P15 (on `feature/round-32`): the lap time's 0.1–0.5 s jumps with small design changes have three causes — the slide catch's cliff, the line variant flipping, the ladder's way in. The user (2026-12-27): "I like option A" (the driver easing the throttle as the rear nears its grip), then "drop B and do A on a seperate branch" (B, choosing the line by its driven time, mostly exists already: round 22's check drives the least curvature too when the chosen line drives 4 % over its plan, and keeps the quicker).

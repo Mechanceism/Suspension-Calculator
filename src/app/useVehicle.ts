@@ -273,7 +273,8 @@ export function useVehicle(enabled: boolean): VehicleModel | null {
         const d = all[rootOf(id, s.links)];
         const b = setup.built.get(d)!;
         // (Round 24, W7: a corner on a Steering node added at its own rack's travel.)
-        const own = ownRacks?.[id] ? cornerRackOf({ racks: ownRacks }, id, rack) : rack;
+        const at = rideView?.racks?.[id] ?? rack;
+        const own = ownRacks?.[id] ? cornerRackOf({ racks: ownRacks }, id, at) : at;
         const cornerRack = s.settings[id].steered ? (isLeft(id) ? own : -own) : 0;
         racks[id] = cornerRack;
         // Playing back (pose and travels given): the tables at the rack rounded to 1 mm, with 21 points, kept in

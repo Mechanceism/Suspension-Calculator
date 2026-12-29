@@ -160,7 +160,7 @@ struct Twist { stiffness: f64, ay: f64, mr: f64, cg_r: V3, rear: f64, c: f64, wi
 pub struct Car {
     pub input: VehicleInput, pub sprung: Sprung, pub inertia: V3, pub static_load: [f64; 4], pub steady: VehicleResult, pub foot: [Footprint; 4],
     pub map: Arc<SurfaceMap>, pub lost_drive: [bool; 4], pub lost_brake: [bool; 4],
-    ride: RideSpec, air: Option<AirSpec>, six: Option<SixReady>, crr: f64, relax: f64, open: Ends<bool>,
+    ride: RideSpec, air: Option<(AirSpec, Option<SixReady>)>, /** The automatic Switches' inputs' aero, and how much of each now (`None` inside: the car's own). */ air_sets: Vec<Option<(AirSpec, Option<SixReady>)>>, air_now: Option<Vec<(f64, Option<usize>)>>, crr: f64, relax: f64, open: Ends<bool>,
     spring_now: [Option<SpringSpec>; 4], axle_now: [AxleShared; 4], no_damper: [bool; 4],
     cg_b: V3, rad: [f64; 4], rim: [(f64, f64); 4], ex0: [f64; 4], side: [f64; 4], dz: [f64; 4], mass_now: [f64; 5], locks: [bool; 4],
     grip: [TireGrip; 4], pressure: [Option<f64>; 4], tables: [Arc<TireTable>; 4], peaks: [Arc<PeaksTable>; 4], lat: [Option<LateralSetup>; 4],
@@ -190,6 +190,11 @@ impl Buf {
         q[0] += f[0]; q[1] += f[1]; q[2] += f[2];
         q[3] += r[1] * f[2] - r[2] * f[1]; q[4] += r[2] * f[0] - r[0] * f[2]; q[5] += r[0] * f[1] - r[1] * f[0];
         if set != NONE { for j in 0..self.col_n[set] { let t = &self.col_t[set][j]; q[6 + self.col_i[set][j]] += f[0] * t[0] + f[1] * t[1] + f[2] * t[2]; } }
+    }
+    fn add_aero(&mut self, f: AeroForces, outside: Vec<String>, share: f64) {
+        let Some(a) = &mut self.aero else { self.aero = Some(WorldAero { f: if share == 1.0 { f } else { AeroForces { drag: f.drag * share, lift_f: f.lift_f * share, lift_r: f.lift_r * share, side: f.side * share } }, outside }); return };
+        a.f.drag += f.drag * share; a.f.lift_f += f.lift_f * share; a.f.lift_r += f.lift_r * share; a.f.side += f.side * share;
+        for o in outside { if !a.outside.contains(&o) { a.outside.push(o); } }
     }
     #[inline(always)]
     fn add_col(&mut self, set: usize, i: usize, t: V3) { let j = self.col_n[set]; self.col_n[set] += 1; self.col_i[set][j] = i; self.col_t[set][j] = t; }
@@ -376,7 +381,7 @@ impl Car {
         }
         b.shaft_drive = [0.0; 4]; b.shaft_on = [false; 4];
     }
-    fn air_forces(&self, b: &mut Buf, y: &Y, air: &AirSpec) {
+    fn air_forces(&self, b: &mut Buf, y: &Y, (air, six): &(AirSpec, Option<SixReady>), share: f64) {
         let (w, bv, bp, r_cg) = ([y[14], y[15], y[16]], [y[11], y[12], y[13]], [y[0], y[1], y[2]], b.r_p[8]);
         let mut v_cg = add3(bv, crs3(w, r_cg));
         if let Some(wind) = air.wind { v_cg = sub3(v_cg, wind); }
@@ -394,25 +399,25 @@ impl Car {
         let roll = asin(max(-1.0, min(1.0, dot3(left, n_g))));
         let sideslip = atan2(dot3(v_cg, left), dot3(v_cg, fwd).abs());
         let a = AeroInput { model: air.model.clone(), rho: air.rho, speed };
-        if let Some(six) = &self.six {
+        if let Some(six) = six {
             let loads = aero_loads_ready(&a, &AeroState { rh, rh0, yaw: sideslip, roll, wheelbase: wb, drag_z: None }, six);
             let f_h = norm3(sub3(fwd, scl3(n_g, dot3(fwd, n_g)))); let l_h = crs3(n_g, f_h);
             let in_level = |v: V3| add3(add3(scl3(l_h, v[0]), scl3(n_g, v[1])), scl3(f_h, v[2]));
             let mut outside: Vec<String> = vec![];
             for l in &loads {
-                force(b, in_level(l.force), mul(&rm, l.at, 1.0 / 1000.0));
-                let mw = in_level(l.moment);
+                force(b, scl3(in_level(l.force), share), mul(&rm, l.at, 1.0 / 1000.0));
+                let mw = scl3(in_level(l.moment), share);
                 b.qv[3] += mw[0]; b.qv[4] += mw[1]; b.qv[5] += mw[2];
                 for o in &l.outside { if !outside.contains(o) { outside.push(o.clone()); } }
             }
-            b.aero = Some(WorldAero { f: loads_summary(&loads, wb), outside });
+            b.add_aero(loads_summary(&loads, wb), outside, share);
         } else {
             let f = aero_forces(&a, rh, rh0, roll, sideslip, 2600.0); let cg = self.cg_b;
-            force(b, scl3(v_cg, -f.drag / speed), mul(&rm, [cg[0] * 1000.0, self.input.ground_y + air.model.drag_height, cg[2] * 1000.0], 1.0 / 1000.0));
-            force(b, scl3(up, f.lift_f), r_f);
-            force(b, scl3(up, f.lift_r), r_r);
-            if f.side != 0.0 { force(b, scl3(left, f.side), mul(&rm, [cg[0] * 1000.0, cg[1] * 1000.0, -air.model.side_cp.unwrap_or(0.6 * wb)], 1.0 / 1000.0)); }
-            b.aero = Some(WorldAero { f, outside: vec![] });
+            force(b, scl3(v_cg, (-f.drag / speed) * share), mul(&rm, [cg[0] * 1000.0, self.input.ground_y + air.model.drag_height, cg[2] * 1000.0], 1.0 / 1000.0));
+            force(b, scl3(up, f.lift_f * share), r_f);
+            force(b, scl3(up, f.lift_r * share), r_r);
+            if f.side != 0.0 { force(b, scl3(left, f.side * share), mul(&rm, [cg[0] * 1000.0, cg[1] * 1000.0, -air.model.side_cp.unwrap_or(0.6 * wb)], 1.0 / 1000.0)); }
+            b.add_aero(f, vec![], share);
         }
     }
     fn towed(&self, b: &mut Buf, y: &Y, drive: bool) {
@@ -737,7 +742,10 @@ impl Car {
         }
         if drive && !self.shafts.is_empty() { self.turn_shafts(b); }
         b.aero = None;
-        if drive { if let Some(air) = &self.air { self.air_forces(b, y, air); } }
+        if drive { match &self.air_now {
+            None => if let Some(air) = &self.air { self.air_forces(b, y, air, 1.0); },
+            Some(now) => for &(w, i) in now { if let Some(air) = match i { None => &self.air, Some(i) => &self.air_sets[i] } { self.air_forces(b, y, air, w); } },
+        } }
         b.trailer = None;
         b.diss = diss;
         if self.tr.is_some() { self.towed(b, y, drive); }
@@ -783,9 +791,14 @@ fn record(c: &Car, b: &Buf) -> WorldEval {
 }
 /// What a car needs besides the solver's input.
 #[derive(Clone, Debug, Default)]
-pub struct WorldSpec { pub ride: Option<RideSpec>, pub air: Option<AirSpec>, pub rolling_resistance: f64 }
+pub struct WorldSpec { pub ride: Option<RideSpec>, pub air: Option<AirSpec>, pub air_sets: Vec<Option<AirSpec>>, pub rolling_resistance: f64 }
 pub struct WorldCar { pub c: Car, b: Box<Buf> }
 
+impl Car {
+    /// How much of each input's aero there is (`None`: the car's own alone).
+    pub fn set_air(&mut self, now: Option<Vec<(f64, Option<usize>)>>) { self.air_now = now; }
+    pub fn set_abs(&mut self, abs: [bool; 4]) { self.locks = abs.map(|a| !a); }
+}
 impl WorldCar {
     /// `input`: the car standing still (no accelerations).
     pub fn new(input: &VehicleInput, spec: &WorldSpec, map: Arc<SurfaceMap>) -> WorldCar {
@@ -834,11 +847,11 @@ impl WorldCar {
             let j = h.rear * max(ride.roll_inertia, 1e-3) + mr * sq(cg_r[1] - ay) + [RL, RR].iter().fold(0.0, |a, &k| { let wc = wc_design(k); a + in0.corners[k].unsprung_mass * (sq(wc.x / 1000.0) + sq(wc.y / 1000.0 - ay)) });
             Twist { stiffness: f.stiffness, ay, mr, cg_r, rear: h.rear, c: 2.0 * f.damping.unwrap_or(0.05) * sqrt(f.stiffness * j), wi: nu - 1, k: nu - 7, y: ny }
         });
-        let air = spec.air.clone().filter(|a| a.rho > 0.0);
         let rh0 = (-in0.ground_y, -in0.ground_y);
+        let ready = |a: &Option<AirSpec>| a.clone().filter(|a| a.rho > 0.0).map(|a| { let six = SixReady::new(&a.model, rh0); (a, six) });
         let rad: [f64; 4] = std::array::from_fn(|k| in0.corners[k].tire.profile.radius / 1000.0);
         let c = Car {
-            six: air.as_ref().and_then(|a| SixReady::new(&a.model, rh0)), air, crr: max(0.0, spec.rolling_resistance), relax: max(0.0, ride.relaxation.unwrap_or(0.0) / 1000.0),
+            air: ready(&spec.air), air_sets: spec.air_sets.iter().map(ready).collect(), air_now: None, crr: max(0.0, spec.rolling_resistance), relax: max(0.0, ride.relaxation.unwrap_or(0.0) / 1000.0),
             open: Ends { front: in0.diff.front == DiffType::Open, rear: in0.diff.rear == DiffType::Open },
             spring_now: std::array::from_fn(|k| Some(in0.corners[k].spring)), axle_now: std::array::from_fn(|k| if is_front(k) { in0.shared.front.clone() } else { in0.shared.rear.clone() }), no_damper: [false; 4],
             lost_drive: [false; 4], lost_brake: [false; 4], cg_b: [sp.cg.x / 1000.0, sp.cg.y / 1000.0, sp.cg.z / 1000.0],

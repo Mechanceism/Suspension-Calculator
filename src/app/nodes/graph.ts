@@ -35,6 +35,7 @@ import { brakesOf } from '../optimizer';
 import { componentDefs, pointLabel } from '../components';
 import { mountChoices, mountOn, mountWire, brakeCornersOf, twinBody, MOUNT_POINT, type MountKind, type MountOp, type ToCustomOp, type Refusal } from './mounts';
 import { customRefusal } from '../../core/suspension/asCustom';
+import { switchWire, withSwitches, type SwitchOp } from './switches';
 import { bodyNode, bodyRows, jointWires, linkageRows, linkageWire, type JointEdit, type LinkageOp } from './linkageNodes';
 import { movingBodies, type CustomJointKind } from '../../core/suspension/customLinkage';
 import { lockKeys } from '../locks';
@@ -45,7 +46,9 @@ import { outputsOf, axleRollStiffness, OUTPUT_META, type OutputKey, type DesignO
 import { CORNER_IDS, isFront, type CornerId } from '../../core/vehicle/vehicle';
 
 /** What a socket carries (its colour): a joint's kind inside a corner, or what reaches a corner on the car. */
-export type SocketKind = 'pivot' | 'ball' | 'mount' | 'hub' | 'body' | 'steer' | 'drive' | 'brake' | 'hand' | 'steerBrake' | 'abs' | 'bar' | 'grip' | 'contact' | 'link' | 'air' | 'hitch' | 'signal';
+export type SocketKind = 'pivot' | 'ball' | 'mount' | 'hub' | 'body' | 'steer' | 'drive' | 'brake' | 'hand' | 'steerBrake' | 'abs' | 'bar' | 'grip' | 'contact' | 'link' | 'air' | 'hitch' | 'signal'
+  // (Round 38: a Switch nothing is wired to yet; a node's versions.)
+  | 'any';
 
 /**
  * Round 24, Y2: what a row's typed value changes, as data (the view makes the store call — the same one the panels
@@ -72,6 +75,8 @@ export type EditTo =
   | { op: 'signalNum'; id: string; key: 'value' | 'lo' | 'hi' }
   // (Round 31, R1: a differential's final-drive ratio.)
   | { op: 'diffFinal'; id: string }
+  // (Round 38: where a Switch's input takes over — by its number — or how long a change takes.)
+  | { op: 'switchNum'; id: string; key: number | 'blend' }
   // (Round 28, C3: a custom linkage joint's point.)
   | JointEdit;
 /** A typed value on a row: its field (base units), the unit it's in, what it changes, its lock. */
@@ -91,7 +96,13 @@ export type ChoiceTo =
   // (W13: a Tire model node's grip against temperature.)
   | { op: 'tireCompound'; id: string }
   // (Round 31, R1: a motor's torque reaction, on or off, and how it sits.)
-  | { op: 'ptLayout'; key: 'reaction' | 'shaft' | 'spin' | 'sits'; motor?: string };
+  | { op: 'ptLayout'; key: 'reaction' | 'shaft' | 'spin' | 'sits'; motor?: string }
+  // (Round 38: a Switch by hand or by itself, and the reading it goes by.)
+  | { op: 'switchHow'; id: string } | { op: 'switchSource'; id: string } | { op: 'switchCorner'; id: string };
+/** Round 38: what a small button on a row does: a Switch's input picked, inputs added; a node's versions. */
+export type ActTo =
+  | { op: 'switchPick'; id: string; input: number } | { op: 'switchInputs'; id: string; by: 1 | -1 }
+  | { op: 'versionPick' | 'versionName' | 'versionRemove'; id: string; input: number } | { op: 'versionAdd'; id: string };
 export interface RowChoice { value: string; options: [string, string][]; to: ChoiceTo }
 export interface RowCheck { label: string; value: boolean; to: ChoiceTo; disabled?: boolean; title?: string }
 
@@ -114,6 +125,10 @@ export interface NodeRow {
   choice?: RowChoice;
   /** Y2: tick boxes. */
   checks?: RowCheck[];
+  /** Round 38: one of a few, this one in use or not (a Switch's inputs, a node's versions). */
+  radio?: { on: boolean; disabled?: boolean; to: ActTo; title?: string };
+  /** Round 38: small buttons. */
+  acts?: { label: string; title: string; to: ActTo }[];
   /** Y2: a button (opens the Strength menu at the node's corner). */
   action?: { label: string; to: 'strength'; title?: string };
   /**
@@ -156,6 +171,8 @@ export type WireOp =
   // Round 28, C1: inside a corner design, a mount moved to another part (`mounts.ts`); C3: a custom linkage's joints
   // and bodies (`linkageNodes.ts`).
   | MountOp | LinkageOp
+  // Round 38: a Switch's wires, and an Aero node on the body (`switches.ts`).
+  | SwitchOp
   // (C4: made a custom linkage, then the rewire done in it.)
   | ToCustomOp;
 /** W3: what a node's mode switch changes (W4: the Brakes — W5: the master cylinder —, a differential; W5: the valve, the handbrake). */
@@ -166,7 +183,7 @@ export type ModeTo = 'aero' | 'tow' | 'powerSteering' | 'brakes' | 'valve' | 'ha
 export interface NodeModeSwitch { value: NodeMode; options: NodeMode[]; to: ModeTo; hints: Partial<Record<NodeMode, string>> }
 
 /** What a node is (its header colour): a part of a corner, or one of the car's. */
-export type NodeTone = ComponentId | 'body' | 'system' | 'axle' | 'grip' | 'group' | 'road' | 'groupIo' | 'linkage' | 'signal';
+export type NodeTone = ComponentId | 'body' | 'system' | 'axle' | 'grip' | 'group' | 'road' | 'groupIo' | 'linkage' | 'signal' | 'switch' | 'userGroup';
 
 export interface GraphNode {
   id: string;
@@ -188,6 +205,9 @@ export interface GraphNode {
   /** W4: its name can be changed (`level/node id` in the design's `nodeNames`), and the name it has without one. */
   nameKey?: string;
   defaultTitle?: string;
+  /** Round 38: it can have versions of its values (what they're of: `versions.ts`); a group of the user's, closed. */
+  versions?: string;
+  userGroup?: boolean;
   /** W4: it can be taken out (a differential the user added or the settings made). */
   removable?: boolean;
 }
@@ -211,6 +231,8 @@ export const ADDABLE = [
   { kind: 'tire', label: 'Tire model', hint: 'A kind of tire of its own (its grip model and grip vs temperature, a copy of the first one’s to start): wire it to the corners that have it' },
   // W11: signal and logic nodes (into a steering brake's Pull).
   ...SIGNAL_KINDS.map(([k, label, hint]) => ({ kind: `signal:${k}` as const, label, hint })),
+  // Round 38: one of two or more like nodes passed on.
+  { kind: 'switch', label: 'Switch', hint: 'Wire two or more like nodes in (two Steering nodes, two valves, two motors…) and its output to what they feed: pick the one in use, or let it change by itself while driving. The others stay connected' },
 ] as const;
 export const ONE_ONLY = [
   { label: 'Trailer', hint: 'One trailer at the hitch' },
@@ -248,6 +270,8 @@ export const nodeHeight = (n: Pick<GraphNode, 'rows' | 'subtitle'>) => 34 + (n.s
 const valueWidth = (r: NodeRow) => {
   if (r.inputs?.length) return r.inputs.length * (r.inputs.length > 1 ? 56 : 66) + (r.lockKeys || r.inputs.some((i) => i.lockKey) ? 24 : 0) + (r.inputs.length > 1 ? 0 : 34);
   if (r.choice) return 30 + 6.4 * Math.max(...r.choice.options.map((o) => o[1].length));
+  if (r.acts) return r.acts.reduce((w, a) => w + 14 + 6.6 * a.label.length, 0) + (r.text ? 6.6 * r.text.length : 0) + (r.radio ? 20 : 0);
+  if (r.radio) return 20;
   if (r.checks) return r.checks.reduce((w, c) => w + 26 + 6.4 * c.label.length, 0) + (r.text ? 6.6 * r.text.length : 0);
   if (r.action) return 20 + 6.6 * r.action.label.length + (r.text ? 6.6 * r.text.length : 0);
   return r.text ? 6.6 * r.text.length : 0;
@@ -324,6 +348,9 @@ const cornerOfNode = (nodeId: string): CornerId | null => {
  * fixed for now.
  */
 export function wireFor(from: { node: string; row: string }, to: { node: string; row: string }, d?: DesignState, level: NodeLevel = 'car'): WireOp | Refusal {
+  // Round 38: into or out of a Switch.
+  const sw = switchWire(from, to, d, level);
+  if (sw) return sw;
   // Round 28, C1: inside a corner design, a wire moves a mount.
   if (level !== 'car') {
     const root = d ? rootOf(level, d.links) : level;
@@ -332,6 +359,8 @@ export function wireFor(from: { node: string; row: string }, to: { node: string;
     if (c && c.kind === 'custom' && c.custom) { const r = linkageWire(from, to, c.custom, root); if (r) return r; }
     return mountWire(from, to, d, root);
   }
+  // (Round 38: an Aero node on the body: On.)
+  if (from.row === 'air') return to.node === 'body' && to.row === 'aero' ? { op: 'air', node: from.node, on: true } : { refused: 'Aero goes on the body.' };
   const corner = cornerOfNode(to.node);
   const src = `${from.node}:${from.row}`;
   // W4: the drive — the motor's Drive or a differential's output, into a corner's Drive or a differential's input.
@@ -449,7 +478,7 @@ function carGraph(d: DesignState): NodeGraph {
     // Every socket is always there (the user: a connection shouldn't disappear when a feature is off; the node
     // says it's off and its wire is faint).
     rows: [
-      { id: 'aero', label: 'Aero', in: 'air' },
+      { id: 'aero', label: 'Aero', in: 'air', wire: true, hint: 'Aero nodes, or a Switch between them' },
       { id: 'hitch', label: 'Trailer hitch', in: 'hitch' },
       veh('mass', 'Mass (all of it)', 'mass'),
       veh('cgY', 'CG height', 'cgY'),
@@ -470,7 +499,7 @@ function carGraph(d: DesignState): NodeGraph {
       ...(d.aero.on
         ? (['CdA', 'downF', 'downR'] as const).map((k) => valueRow(k, k === 'CdA' ? 'Drag area' : k === 'downF' ? 'Downforce area, front' : 'Downforce area, rear', input(d.aero[k], AERO_META[k].unit, { op: 'aero', key: k })))
         : []),
-      { id: 'air', label: 'On the body', out: 'air' },
+      { id: 'air', label: 'On the body', out: 'air', wire: true },
     ],
   };
   // W6 (the user: "Please also check for that same kind of connection for all the other nodes"): more Aero nodes — a front
@@ -489,7 +518,7 @@ function carGraph(d: DesignState): NodeGraph {
     mode: { value: x.on ? 'on' : 'off', options: ['on', 'off'], to: { aeroPart: x.id }, hints: { on: 'Its drag and downforce on the body, added to the others', off: 'Not counted' } },
     rows: [
       ...(x.on ? AERO_PART_KEYS.map((k) => valueRow(k, k === 'CdA' ? 'Drag area' : k === 'downF' ? 'Downforce area, front' : 'Downforce area, rear', input(x[k], AERO_META[k].unit, { op: 'aeroPart', id: x.id, key: k }))) : []),
-      { id: 'air', label: 'On the body', out: 'air' },
+      { id: 'air', label: 'On the body', out: 'air', wire: true },
     ],
   }));
   const tow: GraphNode = {
@@ -1189,9 +1218,12 @@ function groupGraph(d: DesignState, level: CornerId): NodeGraph {
   return { nodes: [...linkage, groupIn, ...partNodes, ...bodyNodes, groupOut], edges: dedupe(edges) };
 }
 
+/** The design's own graph at a level: without its Switches, versions and names (Round 38). */
+export const plainGraph = (d: DesignState, level: NodeLevel): NodeGraph => (level === 'car' ? carGraph(d) : groupGraph(d, level));
+
 /** The node view's graph at a level (inside a corner: the design that corner uses). */
 export function nodeGraph(d: DesignState, level: NodeLevel): NodeGraph {
-  const g = level === 'car' ? carGraph(d) : groupGraph(d, level);
+  const g = withSwitches(plainGraph(d, level), d, level);
   // W4: every node can be given a name of its own (the user: "edit node names to help with user clearifications like
   // the front and rear"); its usual one stays as `defaultTitle`.
   const names = d.nodeNames ?? {};

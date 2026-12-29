@@ -452,7 +452,7 @@ pub fn playback_frames(p: &VehicleProblem, asm: &Assembled, segments: &[SegmentS
                 _ => spin.step(step, &std::array::from_fn(|k| WheelMoment { ground: v, radius: radius[k], grip: None, load: 1e3, brake: 0.0 }), None),
             }
             last_t = t0 + tt;
-            frames.push(Arc::new(PlaybackFrame {
+            frames.push(Arc::new(PlaybackFrame { switches: vec![], racks: None,
                 t: t0 + tt, segment: i, s, speed: v, ay, ax, grade, bank: sg.bank, ground_offset: ground, pos: Xyz { x, y, z }, heading, rack: r.steer.map_or(0.0, |s| s.rack_used), severity: r.severity,
                 utilization: Cor::from_fn(|k| r.grip.as_ref().map_or(f64::NAN, |g| g.corners[k].utilization)), tire_load: r.corners.map(|c| Cor::from_fn(|k| c[k].tire_load)),
                 findings: r.findings.into_iter().filter(|f| f.severity != Severity::Pass).map(|f| f.text).collect(), brake_temp, tire_temp: None, wheel_rotation: Some(spin.snapshot()), ride: None, world: None, handling: None,

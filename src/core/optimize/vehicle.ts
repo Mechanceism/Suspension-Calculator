@@ -163,6 +163,25 @@ export interface ActiveBound {
   held?: boolean; set?: number;
 }
 
+/** What the car has with one of a Switch's inputs passed on (the pick: nothing, the car as described; no `aero`: none). */
+export interface AutoSwitchSet {
+  steering?: SteeringSpec;
+  brake?: { bias: number; curve?: BiasCurve; abs: Record<CornerId, boolean>; absLow: Record<CornerId, boolean> };
+  aero?: { model: AeroModel; rho: number; wind?: [number, number, number] };
+}
+export interface AutoSwitchSpec {
+  kind: 'steer' | 'brake' | 'air';
+  /** The signal node it goes by (absent: 0, the first input). */
+  signal?: string;
+  /** Where each input after the first takes over: the signal at or above it, lowest first. */
+  at: number[];
+  /** How long a change takes, s. */
+  blend: number;
+  /** The input the car itself is described with. */
+  pick: number;
+  sets: AutoSwitchSet[];
+}
+
 export interface VehicleProblem {
   /** Corner designs keyed by root corner. */
   designs: Partial<Record<CornerId, VehicleDesignIn>>;
@@ -191,6 +210,8 @@ export interface VehicleProblem {
   steerBrakes?: { corners: CornerId[]; from: number; /** W11: the signal node wired to its Pull (its value, 0–1, how hard; in place of `from`'s rule). */ pull?: string }[];
   /** Round 24, W11: the signal and logic nodes (worked out each step of a run; `core/tests/signals.ts`). */
   signals?: SignalNodeSpec[];
+  /** Round 38, step 5: the Switches that work by themselves: during a run each follows a signal, changing over `blend` s. */
+  switches?: AutoSwitchSpec[];
   /** Brake-based traction control on open differentials (round 5; off by default). */
   brakeTC?: boolean;
   /** R3: Corner goals kept for each design (absent: none). */

@@ -18,14 +18,17 @@ import { useApp, pickDesign, rootOf, selectedPoints, resolvedCorner, layoutOf, a
 import { pointLabel } from '../components';
 import { sensitivities, OUTPUT_META, type OutputKey, type Sensitivity } from './outputs';
 import {
-  nodeGraph, placed, layoutKey, designGroups, designTypeName, nodeWidth, nodeHeight, wireFor, ADDABLE, ONE_ONLY,
+  nodeGraph, placed, layoutKey, designGroups, designTypeName, nodeWidth, nodeHeight, wireFor,
   type GraphNode, type GraphEdge, type NodeRow, type NodeLevel, type SocketKind, type NodeTone, type NodeModeSwitch, type WireOp,
 } from './graph';
-import { activate, applyEdit, applyChoice, applyWire, applyMode, addDiff, addMotor, addAero, addSteerRack, addAssist, addBrakePart, addSignal, addTireModel, removeDiffNode, addLinkBody, renameLinkBody } from './edits';
+import {
+  activate, applyEdit, applyChoice, applyWire, applyMode, applyAct, removeDiffNode, renameLinkBody, addVersions, putSwitchIn, groupNodes, ungroupNodes, openGroup, renameGroup,
+} from './edits';
+import { addMenu, type AddItem } from './addMenu';
+import { withGroups, realSocket, isGroupId, type GroupFrame } from './nodeGroups';
 import { isBodyNode, JOINT_KINDS, JOINT_KIND_LABEL, JOINT_KIND_HINT } from './linkageNodes';
 import type { CustomJointKind } from '../../core/suspension/customLinkage';
 import type { CornerId } from '../../core/vehicle/vehicle';
-import type { SignalKind } from '../signalNodes';
 import { useNodeView, setNodeLevel } from './nodeViewStore';
 import { COLORS } from '../viewport/Scene';
 import { Local } from '../panels/UnitText';
@@ -35,11 +38,11 @@ import { openWindow } from '../windows/windowStore';
 /** Each socket kind's colour (what the wire carries). */
 export const SOCKET_COLORS: Record<SocketKind, string> = {
   pivot: '#9aa3b2', ball: '#e9c46a', mount: '#ff7eb6', hub: '#8ecae6', body: '#e76f51', steer: '#f5d547', drive: '#06d6a0',
-  brake: '#ef476f', hand: '#f4a261', steerBrake: '#ff9f9f', abs: '#4cc9f0', bar: '#c77dff', grip: '#ffb347', contact: '#90be6d', link: '#c77dff', air: '#adb5bd', hitch: '#bc8a5f', signal: '#b8f2e6',
+  brake: '#ef476f', hand: '#f4a261', steerBrake: '#ff9f9f', abs: '#4cc9f0', bar: '#c77dff', grip: '#ffb347', contact: '#90be6d', link: '#c77dff', air: '#adb5bd', hitch: '#bc8a5f', signal: '#b8f2e6', any: '#c9d1dc',
 };
 const TONE_COLORS: Record<NodeTone, string> = {
   ...COLORS, rack: COLORS.steering,
-  body: '#b5523b', system: '#3f6fa8', axle: '#7a5aa8', grip: '#b7832f', group: '#2f8a5c', road: '#55606e', groupIo: '#4a5160', linkage: '#6b7f3a', signal: '#2c7a7b',
+  body: '#b5523b', system: '#3f6fa8', axle: '#7a5aa8', grip: '#b7832f', group: '#2f8a5c', road: '#55606e', groupIo: '#4a5160', linkage: '#6b7f3a', signal: '#2c7a7b', switch: '#8a5a2b', userGroup: '#6a6f7a',
 } as Record<NodeTone, string>;
 
 interface NodeData extends Record<string, unknown> {
@@ -52,7 +55,11 @@ interface NodeData extends Record<string, unknown> {
   /** Y3: the pointer is over a result (its sensitivities shown). */
   onResult: (row: NodeRow) => void;
 }
-type FlowNode = Node<NodeData, 'part'>;
+type PartFlow = Node<NodeData, 'part'>;
+/** Round 38: the frame round an open group of the user's. */
+type FrameFlow = Node<{ frame: GroupFrame }, 'frame'>;
+type FlowNode = PartFlow | FrameFlow;
+const isPart = (n: FlowNode): n is PartFlow => n.type === 'part';
 /** A wire, with the graph's edge (what taking it away does). */
 type WireEdge = Edge<{ edge: GraphEdge }>;
 
@@ -62,7 +69,8 @@ type WireEdge = Edge<{ edge: GraphEdge }>;
  */
 const wireOfConnection = (c: { source: string | null; sourceHandle?: string | null; target: string | null; targetHandle?: string | null }, level: NodeLevel) =>
   (c.source && c.target
-    ? wireFor({ node: c.source, row: (c.sourceHandle ?? '').replace(/:out$/, '') }, { node: c.target, row: (c.targetHandle ?? '').replace(/:in$/, '') }, useApp.getState(), level)
+    // (Round 38: a closed group's socket is one of its nodes'.)
+    ? wireFor(realSocket({ node: c.source, row: (c.sourceHandle ?? '').replace(/:out$/, '') }), realSocket({ node: c.target, row: (c.targetHandle ?? '').replace(/:in$/, '') }), useApp.getState(), level)
     : { refused: '' });
 
 /**
@@ -97,6 +105,7 @@ function NodeTitle({ n }: { n: GraphNode }) {
     if (text === null || !n.nameKey) return;
     // (Round 28, C3: a custom linkage's body: its own name.)
     if (isBodyNode(n.id)) return renameLinkBody(n.id, text);
+    if (n.userGroup) return renameGroup(n.id, text);
     useApp.getState().renameNode(n.nameKey, text.trim() === n.defaultTitle ? '' : text);
   };
   if (renaming) {
@@ -109,7 +118,7 @@ function NodeTitle({ n }: { n: GraphNode }) {
   }
   return (
     <b title={n.opens ? 'F2 (with it picked) or ✎ to rename' : 'Double-click (or F2) to rename'} onDoubleClick={n.opens ? undefined : (e) => { e.stopPropagation(); useRenaming.setState({ id: n.id }); }}>
-      {n.opens ? '▣ ' : ''}{n.title}
+      {n.opens || n.userGroup ? '▣ ' : ''}{n.title}
     </b>
   );
 }
@@ -154,6 +163,8 @@ function RowValue({ n, r, onResult }: { n: GraphNode; r: NodeRow; onResult: (row
         </label>
       ))}
       {r.text && !r.inputs && !r.choice && <span className="gnode-val"><Local text={r.text} /></span>}
+      {/* Round 38: a Switch's or a node's versions' small buttons. */}
+      {r.acts?.map((a) => <button key={a.label} className="chip" title={a.title} aria-label={a.title} onClick={(e) => { e.stopPropagation(); applyAct(a.to); }}>{a.label}</button>)}
       {r.action && (
         <button className="chip" title={r.action.title} onClick={(e) => {
           e.stopPropagation();
@@ -180,17 +191,43 @@ function ModeSwitch({ m }: { m: NodeModeSwitch }) {
   );
 }
 
-const PartNode = memo(function PartNode({ data }: NodeProps<FlowNode>) {
+/** Round 38: an open group of the user's — a frame with its name; dragging its bar moves its nodes with it. */
+const FrameNode = memo(function FrameNode({ data }: NodeProps<FrameFlow>) {
+  const f = data.frame;
+  const renaming = useRenaming((s) => s.id === f.id);
+  const done = (text: string | null) => { useRenaming.setState({ id: null }); if (text) renameGroup(f.id, text); };
+  return (
+    <div className="gframe" style={{ width: f.w, height: f.h }}>
+      <div className="gframe-head" onDoubleClick={(e) => { e.stopPropagation(); openGroup(f.id, false); }} title="Drag to move the group · double-click to close it">
+        {renaming
+          ? <input className="gnode-rename nodrag" autoFocus defaultValue={f.name} aria-label="Group name" maxLength={60} onFocus={(e) => e.currentTarget.select()} onDoubleClick={(e) => e.stopPropagation()}
+              onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') done(e.currentTarget.value); else if (e.key === 'Escape') done(null); }} onBlur={(e) => done(e.currentTarget.value)} />
+          : <b>{f.name}</b>}
+        <span className="nodrag">
+          <button className="chip" title="Rename the group" onClick={() => useRenaming.setState({ id: f.id })}>✎</button>
+          <button className="chip" title="Close it to one node" onClick={() => openGroup(f.id, false)}>Close</button>
+          <button className="chip" title="Take the group apart: its nodes stay as they are (Ctrl+Shift+G)" onClick={() => ungroupNodes(f.id)}>Ungroup</button>
+        </span>
+      </div>
+    </div>
+  );
+});
+
+const PartNode = memo(function PartNode({ data }: NodeProps<PartFlow>) {
   const n = data.node;
   return (
     <div className={`gnode${n.off ? ' off' : ''}${n.mode?.value === 'bypass' ? ' bypass' : ''}${data.picked ? ' picked' : ''}${n.opens ? ' group' : ''}`} style={{ ['--tone' as string]: TONE_COLORS[n.tone], width: nodeWidth(n) }}
-      title={n.opens ? 'Double-click (or Tab) to open this corner’s design' : undefined}>
+      title={n.opens ? 'Double-click (or Tab) to open this corner’s design' : n.userGroup ? 'Double-click to open this group' : undefined}>
       <div className="gnode-head">
         <span className="gnode-title">
           <NodeTitle n={n} />
           {/* W4: rename, and take out a node that can be (a differential). */}
           <span className="gnode-tools nodrag">
             {n.nameKey && <button title={`Rename (F2)${n.defaultTitle && n.title !== n.defaultTitle ? ` · its usual name: ${n.defaultTitle}` : ''}`} aria-label="Rename" onClick={(e) => { e.stopPropagation(); useRenaming.setState({ id: n.id }); }} onDoubleClick={(e) => e.stopPropagation()}>✎</button>}
+            {/* Round 38: two versions of its values; a closed group opened, or taken apart. */}
+            {n.versions && <button title={`Two versions of ${n.opens ? 'this corner’s design' : 'its values'}, to switch between`} aria-label="Two versions" onClick={(e) => { e.stopPropagation(); addVersions(n.pick && !n.opens ? n.pick.corner : 'car', n.versions!); }} onDoubleClick={(e) => e.stopPropagation()}>⇄</button>}
+            {n.userGroup && <button title="Open the group in place" aria-label="Open the group" onClick={(e) => { e.stopPropagation(); openGroup(n.id, true); }} onDoubleClick={(e) => e.stopPropagation()}>⤢</button>}
+            {n.userGroup && <button title="Take the group apart: its nodes stay as they are (Ctrl+Shift+G)" aria-label="Ungroup" onClick={(e) => { e.stopPropagation(); ungroupNodes(n.id); }} onDoubleClick={(e) => e.stopPropagation()}>✕</button>}
             {n.removable && <button title="Take it out (Delete): what's wired from it loses it" aria-label="Take it out" onClick={(e) => { e.stopPropagation(); removeDiffNode(n.id); }} onDoubleClick={(e) => e.stopPropagation()}>✕</button>}
           </span>
         </span>
@@ -202,7 +239,11 @@ const PartNode = memo(function PartNode({ data }: NodeProps<FlowNode>) {
           onClick={r.point ? (e) => { e.stopPropagation(); data.onRow(n, r); } : undefined} title={r.point ? 'Pick this point' : undefined}>
           {/* W3: a socket that takes wires is round and ringed: drag from an output to it, or off it to take the wire away. */}
           {r.in && <Handle type="target" position={Position.Left} id={`${r.id}:in`} isConnectable={!!r.wire} className={`sock${r.wire ? ' wire' : ''}`} style={{ background: SOCKET_COLORS[r.in] }} title={r.hint} />}
-          <span className="gnode-label">{r.label}</span>
+          {r.radio
+            ? <label className={`gnode-label gnode-radio nodrag${r.radio.on ? ' on' : ''}`} title={r.radio.title}>
+                <input type="radio" checked={r.radio.on} disabled={r.radio.disabled} onChange={() => applyAct(r.radio!.to)} />{r.label}
+              </label>
+            : <span className="gnode-label">{r.label}</span>}
           <RowValue n={n} r={r} onResult={data.onResult} />
           {r.out && <Handle type="source" position={Position.Right} id={`${r.id}:out`} isConnectable={!!r.wire} className={`sock${r.wire ? ' wire' : ''}`} style={{ background: SOCKET_COLORS[r.out] }}
             title={r.hint ?? (r.wire ? (r.out === 'drive' ? 'Drag from here to a corner’s Drive or a differential’s input' : 'Drag from here to a corner to wire it') : undefined)} />}
@@ -211,7 +252,10 @@ const PartNode = memo(function PartNode({ data }: NodeProps<FlowNode>) {
     </div>
   );
 });
-const NODE_TYPES = { part: PartNode };
+const NODE_TYPES = { part: PartNode, frame: FrameNode };
+
+/** Round 38: a wire a Switch can be put in: one the user draws, between two nodes (not a joint, a signal's, or a Switch's own). */
+const switchable = (e: GraphEdge) => !!e.cut && ['steer', 'brake', 'driveCut', 'tire', 'lever', 'absIn'].includes(e.cut.op);
 
 /** W5: the wire the pointer is over (its ✕ shown), kept a moment after it leaves so the ✕ can be reached. */
 const useWireHover = create<{ id: string | null }>(() => ({ id: null }));
@@ -338,10 +382,9 @@ function NodeCanvas({ level, setNodeLevel, hint = false }: { level: NodeLevel; s
   // (Round 28, C1: the level a wire is drawn at — inside a corner, it moves a mount.)
   const levelRef = useRef<NodeLevel>(shownLevel);
   levelRef.current = shownLevel;
-  // (C3: inside a custom corner, the Add menu adds a body of its linkage.)
-  const linkageLevel = shownLevel !== 'car' && resolvedCorner(design, shownLevel).geom.kind === 'custom' && !!resolvedCorner(design, shownLevel).geom.custom;
 
-  const graph = useMemo(() => placed(nodeGraph(design, shownLevel), shownLevel, design.nodeLayout), [design, shownLevel]);
+  // (Round 38: with the user's groups, closed to a node each or framed.)
+  const graph = useMemo(() => withGroups(placed(nodeGraph(design, shownLevel), shownLevel, design.nodeLayout), design, shownLevel), [design, shownLevel]);
   const activeRoot = rootOf(design.activeCorner, design.links);
   const pickedPoints = useMemo(() => selectedPoints(selection, () => []), [selection]);
 
@@ -360,21 +403,23 @@ function NodeCanvas({ level, setNodeLevel, hint = false }: { level: NodeLevel; s
   const hoveredRow = hovered ? graph.nodes.find((n) => n.id === hovered.node)?.rows.find((r) => r.id === hovered.row) : undefined;
   useEffect(() => setHovered(null), [shownLevel]);
 
-  const flowNodes = useMemo<FlowNode[]>(() => graph.nodes.map((n) => {
+  const flowNodes = useMemo<FlowNode[]>(() => [...graph.frames.map((f): FlowNode => ({
+    id: f.id, type: 'frame', position: { x: f.x, y: f.y }, data: { frame: f }, deletable: false, connectable: false, zIndex: -1, dragHandle: '.gframe-head',
+  })), ...graph.nodes.map((n): FlowNode => {
     const inActive = n.pick ? rootOf(n.pick.corner, design.links) === activeRoot : false;
     const picked = n.opens ? inActive : !!n.pick?.component && inActive && selection?.kind === 'component' && selection.id === n.pick.component;
     const lit = inActive ? n.rows.filter((r) => r.point && pickedPoints.includes(r.point)).map((r) => r.id) : [];
     // (W3: its sockets say whether they take wires.)
     // (W4: a node that can be taken out can be picked and deleted.)
     return { id: n.id, type: 'part', position: { x: n.x, y: n.y }, data: { node: n, picked, lit, onRow, onResult }, deletable: !!n.removable, connectable: n.rows.some((r) => r.wire) };
-  }), [graph, selection, pickedPoints, activeRoot, design.links, onRow, onResult]);
+  })], [graph, selection, pickedPoints, activeRoot, design.links, onRow, onResult]);
 
   const [nodes, setNodes, onNodesChange] = useNodesState<FlowNode>(flowNodes);
   // The graph changed (an edit, the level, a pick): the new nodes, keeping what React Flow measured and a drag in hand.
   useEffect(() => {
     setNodes((prev) => flowNodes.map((n) => {
       const p = prev.find((q) => q.id === n.id);
-      return p ? { ...p, data: n.data, position: p.dragging ? p.position : n.position } : n;
+      return p && p.type === n.type ? { ...p, data: n.data, position: p.dragging ? p.position : n.position } as FlowNode : n;
     }));
   }, [flowNodes, setNodes]);
 
@@ -444,7 +489,7 @@ function NodeCanvas({ level, setNodeLevel, hint = false }: { level: NodeLevel; s
 
   // W5 (the user: "I need a way to remove wires to a node"): besides dragging a wire off its input and Delete, its ✕,
   // its right-click menu, and Blender's knife — Ctrl+right-drag across wires cuts every wire the stroke crosses.
-  const [wireMenu, setWireMenu] = useState<{ x: number; y: number; cut: WireOp; joint?: { corner: CornerId; id: string; kind: CustomJointKind } } | null>(null);
+  const [wireMenu, setWireMenu] = useState<{ x: number; y: number; cut: WireOp; edge: GraphEdge; joint?: { corner: CornerId; id: string; kind: CustomJointKind } } | null>(null);
   const [knife, setKnife] = useState<[number, number][] | null>(null);
   const knifeRef = useRef<[number, number][] | null>(null);
   const knifeEnded = useRef(0);
@@ -479,7 +524,16 @@ function NodeCanvas({ level, setNodeLevel, hint = false }: { level: NodeLevel; s
   const [addAt, setAddAt] = useState<{ x: number; y: number } | null>(null);
   const pointer = useRef<{ x: number; y: number } | null>(null);
   const openAdd = useCallback((x: number, y: number) => setAddAt({ x, y }), []);
-  const addNode = useCallback((kind: (typeof ADDABLE)[number]['kind'] | 'body') => {
+  // (Round 38: what can be added here, as the design is.)
+  const addSections = useMemo(() => (addAt ? addMenu(design, shownLevel) : []), [addAt, design, shownLevel]);
+  // (The menu moved in when it would reach past the view's edge.)
+  const keepIn = useCallback((el: HTMLDivElement | null) => {
+    const r = el?.parentElement?.getBoundingClientRect(), m = el?.getBoundingClientRect();
+    if (!el || !r || !m) return;
+    if (m.right > r.right - 6) el.style.left = `${Math.max(6, r.width - m.width - 6)}px`;
+    if (m.bottom > r.bottom - 6) el.style.top = `${Math.max(6, r.height - m.height - 6)}px`;
+  }, []);
+  const addNode = useCallback((item: AddItem) => {
     if (!addAt) return;
     const p = rf.screenToFlowPosition(addAt);
     // (W7: not on top of a node already there — added twice at one spot, the second covered the first: moved down
@@ -488,22 +542,11 @@ function NodeCanvas({ level, setNodeLevel, hint = false }: { level: NodeLevel; s
     const w = 240, h = 200;
     const bottom = (n: { position: { y: number }; measured?: { height?: number } }) => n.position.y + (n.measured?.height ?? h);
     for (let k = 0; k < 40; k++) {
-      const under = rf.getNodes().filter((n) => p.x < n.position.x + (n.measured?.width ?? w) && p.x + w > n.position.x && p.y < bottom(n) && p.y + h > n.position.y);
+      const under = rf.getNodes().filter((n) => n.type !== 'frame' && p.x < n.position.x + (n.measured?.width ?? w) && p.x + w > n.position.x && p.y < bottom(n) && p.y + h > n.position.y);
       if (!under.length) break;
       p.y = Math.max(...under.map(bottom)) + 24;
     }
-    // (W6: a motor of its own too; W6: an aero part.)
-    if (kind === 'motor') addMotor([p.x, p.y]); else if (kind === 'aero') addAero([p.x, p.y]);
-    else if (kind === 'steering') addSteerRack([p.x, p.y]); else if (kind === 'psteer') addAssist([p.x, p.y]);
-    // (W8: a master cylinder, a proportioning valve.)
-    else if (kind === 'mc' || kind === 'valve' || kind === 'abs') addBrakePart(kind, [p.x, p.y]);
-    // (W11: a signal or logic node.)
-    else if (kind.startsWith('signal:')) addSignal(kind.slice(7) as SignalKind, [p.x, p.y]);
-    // (W13: a Tire model.)
-    else if (kind === 'tire') addTireModel([p.x, p.y]);
-    // (Round 28, C3: a body of this corner's custom linkage.)
-    else if (kind === 'body') { if (levelRef.current !== 'car') addLinkBody(levelRef.current, [p.x, p.y]); }
-    else addDiff([p.x, p.y]);
+    item.run([p.x, p.y]);
     setAddAt(null);
   }, [addAt, rf]);
 
@@ -546,20 +589,41 @@ function NodeCanvas({ level, setNodeLevel, hint = false }: { level: NodeLevel; s
   }, [shownLevel, rf, fit]);
 
   const onNodeClick = useCallback((_: unknown, node: FlowNode) => {
+    if (!isPart(node)) return;
     const pick = node.data.node.pick;
     if (!pick) return;
     activate(pick.corner);
     if (pick.component) useApp.getState().select({ kind: 'component', id: pick.component as ComponentId });
   }, []);
   const onNodeDoubleClick = useCallback((_: unknown, node: FlowNode) => {
+    if (!isPart(node)) return;
+    if (node.data.node.userGroup) return openGroup(node.id, true);
     const opens = node.data.node.opens;
     if (opens) { activate(opens); setNodeLevel(opens); }
   }, [setNodeLevel]);
-  const onNodeDragStop = useCallback((_: unknown, _node: FlowNode, moved: FlowNode[]) => {
+  // (Round 38: a frame dragged takes its nodes with it.)
+  const frameFrom = useRef<{ x: number; y: number; of: Map<string, { x: number; y: number }> } | null>(null);
+  const onNodeDragStart = useCallback((_: unknown, node: FlowNode) => {
+    frameFrom.current = isPart(node) ? null : { ...node.position, of: new Map(rf.getNodes().filter((n) => node.data.frame.nodes.includes(n.id)).map((n) => [n.id, n.position])) };
+  }, [rf]);
+  const onNodeDrag = useCallback((_: unknown, node: FlowNode) => {
+    const f = frameFrom.current;
+    if (!f || isPart(node)) return;
+    const dx = node.position.x - f.x, dy = node.position.y - f.y;
+    setNodes((ns) => ns.map((n) => { const p = f.of.get(n.id); return p ? { ...n, position: { x: p.x + dx, y: p.y + dy } } : n; }));
+  }, [setNodes]);
+  const onNodeDragStop = useCallback((_: unknown, node: FlowNode, all: FlowNode[]) => {
     const s = useApp.getState();
     const layout = { ...(s.nodeLayout ?? {}) };
+    const f = isPart(node) ? null : frameFrom.current;
+    const moved = [...all.filter(isPart), ...(f ? [...f.of].map(([id, p]) => ({ id, position: { x: p.x + node.position.x - f.x, y: p.y + node.position.y - f.y } })) : [])];
+    frameFrom.current = null;
     for (const m of moved) layout[layoutKey(shownLevel, m.id)] = [Math.round(m.position.x), Math.round(m.position.y)];
     useApp.setState({ nodeLayout: layout });
+  }, [shownLevel]);
+  const makeGroup = useCallback((ids: string[]) => {
+    const id = groupNodes(shownLevel, ids.filter((x) => !graphRef.current.frames.some((f) => f.id === x)));
+    if (id) useRenaming.setState({ id }); else useApp.getState().notify('Pick two nodes or more to group them: Shift+drag a box round them, or Ctrl+click each.', 'info');
   }, [shownLevel]);
   const onKeyDown = useCallback((e: KeyboardEvent) => {
     // (By tag name: in a window of its own the boxes belong to that window's document.)
@@ -570,7 +634,14 @@ function NodeCanvas({ level, setNodeLevel, hint = false }: { level: NodeLevel; s
       if (sel) { e.preventDefault(); useRenaming.setState({ id: sel.id }); }
       return;
     }
-    if ((e.key === 'A' || e.key === 'a') && e.shiftKey && !e.ctrlKey && !e.metaKey && (shownLevel === 'car' || linkageLevel)) {
+    // Round 38: Ctrl+G groups the picked nodes; Ctrl+Shift+G takes the picked groups apart.
+    if ((e.key === 'g' || e.key === 'G') && (e.ctrlKey || e.metaKey)) {
+      e.preventDefault(); e.stopPropagation();
+      const ids = rf.getNodes().filter((n) => n.selected).map((n) => n.id);
+      if (e.shiftKey) ids.filter(isGroupId).forEach(ungroupNodes); else makeGroup(ids);
+      return;
+    }
+    if ((e.key === 'A' || e.key === 'a') && e.shiftKey && !e.ctrlKey && !e.metaKey) {
       e.preventDefault();
       const r = box.current?.getBoundingClientRect();
       const at = pointer.current ?? (r ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : { x: 200, y: 200 });
@@ -582,7 +653,7 @@ function NodeCanvas({ level, setNodeLevel, hint = false }: { level: NodeLevel; s
     e.preventDefault();
     if (shownLevel === 'car') setNodeLevel(rootOf(useApp.getState().activeCorner, useApp.getState().links));
     else setNodeLevel('car');
-  }, [shownLevel, setNodeLevel, rf, openAdd, addAt, wireMenu, linkageLevel]);
+  }, [shownLevel, setNodeLevel, rf, openAdd, addAt, wireMenu, makeGroup]);
 
   const group = shownLevel === 'car' ? null : groups.find((g) => g.root === shownLevel);
   const dragged = Object.keys(design.nodeLayout ?? {}).some((k) => k.startsWith(`${shownLevel}/`));
@@ -592,6 +663,7 @@ function NodeCanvas({ level, setNodeLevel, hint = false }: { level: NodeLevel; s
     window.setTimeout(() => fit(), 60);
   };
 
+  const pickedNodes = nodes.filter((n) => n.selected && isPart(n)).map((n) => n.id);
   const display = useNodeDisplay(useShallow((s) => ({ offNodes: s.offNodes, offWires: s.offWires })));
   const [showDisplay, setShowDisplay] = useState(false);
   const boxRect = box.current?.getBoundingClientRect();
@@ -604,10 +676,10 @@ function NodeCanvas({ level, setNodeLevel, hint = false }: { level: NodeLevel; s
       onContextMenuCapture={(e) => { if (knifeRef.current || Date.now() - knifeEnded.current < 400) { e.preventDefault(); e.stopPropagation(); } }}>
       <ReactFlow<FlowNode, WireEdge>
         nodes={nodes} edges={edges} nodeTypes={NODE_TYPES} edgeTypes={EDGE_TYPES} onNodesChange={onNodesChange} onEdgesChange={onEdgesChange}
-        onNodeClick={onNodeClick} onNodeDoubleClick={onNodeDoubleClick} onNodeDragStop={onNodeDragStop}
+        onNodeClick={onNodeClick} onNodeDoubleClick={onNodeDoubleClick} onNodeDragStart={onNodeDragStart} onNodeDrag={onNodeDrag} onNodeDragStop={onNodeDragStop}
         onPaneClick={() => { setAddAt(null); setWireMenu(null); setShowDisplay(false); useApp.getState().select(null); }}
-        onPaneContextMenu={(e) => { e.preventDefault(); setWireMenu(null); if (shownLevel === 'car' || linkageLevel) openAdd(e.clientX, e.clientY); }}
-        onEdgeContextMenu={(e, ed) => { e.preventDefault(); setAddAt(null); if (ed.data?.edge.cut) setWireMenu({ x: e.clientX, y: e.clientY, cut: ed.data.edge.cut, ...(ed.data.edge.joint ? { joint: ed.data.edge.joint } : {}) }); }}
+        onPaneContextMenu={(e) => { e.preventDefault(); setWireMenu(null); openAdd(e.clientX, e.clientY); }}
+        onEdgeContextMenu={(e, ed) => { e.preventDefault(); setAddAt(null); if (ed.data?.edge.cut) setWireMenu({ x: e.clientX, y: e.clientY, cut: ed.data.edge.cut, edge: ed.data.edge, ...(ed.data.edge.joint ? { joint: ed.data.edge.joint } : {}) }); }}
         onEdgeMouseEnter={(_, ed) => { if (ed.data?.edge.cut) hoverWire(ed.id); }} onEdgeMouseLeave={() => hoverWire(null)}
         isValidConnection={isValidConnection} onConnect={onConnect} onConnectEnd={onConnectEnd}
         onReconnect={onReconnect} onReconnectEnd={onReconnectEnd} onDelete={onDelete}
@@ -621,10 +693,9 @@ function NodeCanvas({ level, setNodeLevel, hint = false }: { level: NodeLevel; s
           <button className={`chip${group ? '' : ' on'}`} onClick={() => setNodeLevel('car')} title="The whole car (Tab)">Car</button>
           {group && <><span className="muted">›</span><span className="chip on" title="This design's parts (the corners that share it all change with it)">Design {'ABCD'[groups.indexOf(group)]}: {group.corners.join(', ')} · {designTypeName(design, group.root)}</span></>}
           {dragged && <button className="chip" onClick={resetLayout} title="Put this level's nodes back where the layout puts them">Reset layout</button>}
-          {(!group || linkageLevel) && (
-            <button className="chip" title={group ? 'Add a body to the linkage (Shift+A, or right-click the background)' : 'Add a node (Shift+A, or right-click the background)'}
-              onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); openAdd(r.left, r.bottom + 4); }}>+ Add</button>
-          )}
+          <button className="chip" title="Add a node (Shift+A, or right-click the background)"
+            onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); openAdd(r.left, r.bottom + 4); }}>+ Add</button>
+          {pickedNodes.length > 1 && <button className="chip" title="Make the picked nodes one group (Ctrl+G)" onClick={() => makeGroup(pickedNodes)}>▣ Group {pickedNodes.length}</button>}
           <button className={`chip${showDisplay ? ' on' : ''}`} title="How faint nodes that are off and wires that carry nothing are drawn" onClick={() => setShowDisplay((v) => !v)}>◐ Display</button>
         </Panel>
         {showDisplay && (
@@ -670,19 +741,23 @@ function NodeCanvas({ level, setNodeLevel, hint = false }: { level: NodeLevel; s
               {wireMenu.joint!.kind === k ? '● ' : '○ '}{JOINT_KIND_LABEL[k]}
             </button>
           ))}
+          {/* Round 38: a Switch put in the wire (its other input free for another). */}
+          {switchable(wireMenu.edge) && <button role="menuitem" title="Then wire another like it into the Switch’s second input, to choose between them" onClick={() => {
+            const a = realSocket({ node: wireMenu.edge.from, row: wireMenu.edge.fromRow }), b = realSocket({ node: wireMenu.edge.to, row: wireMenu.edge.toRow });
+            const p = rf.screenToFlowPosition({ x: wireMenu.x, y: wireMenu.y });
+            putSwitchIn(shownLevel, `${a.node}:${a.row}`, `${b.node}:${b.row}`, [p.x - 120, p.y - 60]); setWireMenu(null);
+          }}>⇄ Put a Switch in it</button>}
           <button role="menuitem" onClick={() => { applyWire(wireMenu.cut); setWireMenu(null); }}>✕ {wireMenu.joint ? 'Take the joint away' : 'Take the wire away'}</button>
         </div>
       )}
       {addAt && (
-        <div className="node-add-menu" role="menu" style={{ left: addAt.x - (boxRect?.left ?? 0), top: addAt.y - (boxRect?.top ?? 0) }}>
-          <div className="node-add-head">Add</div>
-          {linkageLevel ? (
-            <button role="menuitem" title="A body of the linkage (an arm, a link, a rocker…): wire its New joint to the others to join it" onClick={() => addNode('body')}>Body</button>
-          ) : <>
-            {ADDABLE.map((a) => <button key={a.kind} role="menuitem" title={a.hint} onClick={() => addNode(a.kind)}>{a.label}</button>)}
-            <div className="node-add-head muted">One per car</div>
-            {ONE_ONLY.map((a) => <button key={a.label} role="menuitem" disabled title={a.hint}>{a.label}</button>)}
-          </>}
+        <div className="node-add-menu wide" role="menu" ref={keepIn} style={{ left: addAt.x - (boxRect?.left ?? 0), top: addAt.y - (boxRect?.top ?? 0) }}>
+          {addSections.map((a) => (a.items.length ? (
+            <div key={a.head} className="node-add-section">
+              <div className="node-add-head">{a.head}</div>
+              {a.items.map((x) => <button key={x.label} role="menuitem" disabled={!!x.off} title={x.off ? `${x.off}. ${x.hint}.` : x.hint} onClick={() => addNode(x)}>{x.label}</button>)}
+            </div>
+          ) : null))}
         </div>
       )}
     </div>

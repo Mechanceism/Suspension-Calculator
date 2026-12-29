@@ -1,4 +1,5 @@
 //! A whole drive over the course: the driver, the car and everything noted on the way.
+use crate::switches::SwitchKind;
 use crate::assemble::Assembled;
 use crate::checks::*;
 use crate::drives::powertrain_force;
@@ -133,9 +134,9 @@ pub fn ride_world(p: &Arc<VehicleProblem>, asm: &Assembled, segments: &[SegmentS
     let pulled = mass + trailer.map_or(0.0, |t| t.0);
     let width_checks = |sg: &SegmentSpec| lane_share(sg.checks.as_ref().unwrap_or(&BASE).threshold(CheckId::PathError));
     let room = segments.iter().map(|sg| (track_of(sg.track_width, width_checks(sg), car_width, o.lane_car_width) - car_width) / 2.0).collect();
-    let resist: SpeedFn = { let air = p.aero.clone(); Arc::new(move |u| air.as_ref().filter(|_| u > 0.0).map_or(0.0, |a| aero_forces(&AeroInput { model: a.model.clone(), rho: a.rho, speed: u }, rh0, rh0, 0.0, 0.0, 2600.0).drag) + crr * pulled * G) };
+    let resist_of = |air: Option<AirSpec>| -> SpeedFn { Arc::new(move |u| air.as_ref().filter(|_| u > 0.0).map_or(0.0, |a| aero_forces(&AeroInput { model: a.model.clone(), rho: a.rho, speed: u }, rh0, rh0, 0.0, 0.0, 2600.0).drag) + crr * pulled * G) };
     let mut driver = WorldDriver::new(&car, p, asm, &map, segments.iter().map(|s| DriverSegment::of(s, s.drift.as_deref().cloned())).collect(), DriverOptions {
-        hands: o.driver, exact: !drv, resist: Some(resist), line: o.line.clone(), catch_slides: o.catch_slides, room: if o.edge_room { Some(room) } else { None }, feet: o.feet, slide_ease: o.slide_ease, line_ease: o.line_ease, ..Default::default() });
+        hands: o.driver, exact: !drv, resist: Some(resist_of(p.aero.clone())), resist_sets: air_sets(p).into_iter().map(resist_of).collect(), line: o.line.clone(), catch_slides: o.catch_slides, room: if o.edge_room { Some(room) } else { None }, feet: o.feet, slide_ease: o.slide_ease, line_ease: o.line_ease, ..Default::default() });
     let pt = powertrain_force(p, asm); let push_of: Push = pt.as_deref();
     let L = max(p.wheelbase, 1.0) / 1000.0;
     let kickback = Kickback::new(p, asm);
@@ -160,15 +161,16 @@ pub fn ride_world(p: &Arc<VehicleProblem>, asm: &Assembled, segments: &[SegmentS
         roll_margin: None, t0: 0.0, next_frame: 0.0, sway: trailer.map(|_| SwayState::default()), max_sway: 0.0, pedal_swaps: 0.0, pedal_side: 0.0, wheels: WheelSpin::new(segments[from].v0), spine: Default::default(),
         heat: [TireHeat { tread: air0, air: air0 }; 4], steer: Default::default(), drive: Default::default(),
     };
-    if let Some(r) = resume { st = r.st; last = r.last.clone(); driver.st = r.driver; car.recall(&r.memory); q = r.notes.clone(); uses.restore(&r.part_use); }
+    if let Some(r) = resume { st = r.st; last = r.last.clone(); driver.st = r.driver.clone(); car.recall(&r.memory); q = r.notes.clone(); uses.restore(&r.part_use); }
     let apply_heat = |car: &mut WorldCar, heat: &[TireHeat; 4]| car.set_tire_heat(Some(std::array::from_fn(|k| grip_at_temperature(compound[k], heat[k].tread))), Some(std::array::from_fn(|k| stiffness_at(&corners[k].tire.model, heat[k].air))));
     let temps_of = |heat: &[TireHeat; 4]| TireTemps::from_fn(|k| TireTemp { tread: heat[k].tread, air: heat[k].air, pressure: hot_pressure(&corners[k].tire.model, heat[k].air) });
     apply_heat(&mut car, &q.heat);
     let ratings = tire_ratings(asm);
     let mut fs_in = vehicle_input_of(p, asm, &CaseLoad { speed: 1.0, ..Default::default() });
+    let autos = !p.switches.is_empty();
     let (fs_aero, fs_rolling) = (fs_in.aero.clone(), fs_in.rolling_resistance);
     let mut aero_outside: Vec<String> = vec![];
-    macro_rules! save { ($i:expr) => { Some(Arc::new(RideCheckpoint { segment: $i, frame_count: before + run.frames.len(), frame_dt, st, last: last.clone(), driver: driver.st, memory: car.memory(), notes: q.clone(), part_use: uses.save() })) } }
+    macro_rules! save { ($i:expr) => { Some(Arc::new(RideCheckpoint { segment: $i, frame_count: before + run.frames.len(), frame_dt, st, last: last.clone(), driver: driver.st.clone(), memory: car.memory(), notes: q.clone(), part_use: uses.save() })) } }
 
     for (i, sg) in segments.iter().enumerate() {
         if i < from { continue; }
@@ -243,9 +245,9 @@ pub fn ride_world(p: &Arc<VehicleProblem>, asm: &Assembled, segments: &[SegmentS
                     if inj_low.is_none_or(|x| l.beta > x.beta) { inj_low = Some(l); }
                 }
             }
-            let rack = driver.st.hands.rack;
+            let racks: [f64; 4] = if autos { std::array::from_fn(|k| driver.rack_of(k)) } else { [driver.st.hands.rack; 4] };
             for k in 0..4 {
-                let w = &e.tires[k]; let m = PartMoment { fx: w.fx, fy: w.fy, load: w.load, travel: st.q[k] * 1000.0, rack, force: None };
+                let w = &e.tires[k]; let m = PartMoment { fx: w.fx, fy: w.fy, load: w.load, travel: st.q[k] * 1000.0, rack: racks[k], force: None };
                 uses.step(k, &m, t, i);
             }
             if rated { for k in 0..4 {
@@ -257,7 +259,7 @@ pub fn ride_world(p: &Arc<VehicleProblem>, asm: &Assembled, segments: &[SegmentS
                 if sp.most == 0.0 { sp.n += 1; }
                 if !(r > sp.most) && t - sp.last < 0.01 { continue; }
                 sp.most = max(sp.most, r); sp.last = t;
-                let worst = worst_part(p, asm, k, &PartMoment { fx: w.fx, fy: w.fy, load: w.load, travel: st.q[k] * 1000.0, rack, force: None }, static_load[k], break_at);
+                let worst = worst_part(p, asm, k, &PartMoment { fx: w.fx, fy: w.fy, load: w.load, travel: st.q[k] * 1000.0, rack: racks[k], force: None }, static_load[k], break_at);
                 let ratio = worst.as_ref().map_or(r / break_at, |w| w.1);
                 if over.as_ref().is_none_or(|o| ratio > o.ratio) { over = Some(PartOver { r, k, t, ratio, worst: worst.as_ref().map(|w| (w.0.clone(), w.1)) }); }
                 let past: Vec<(Option<Str>, f64)> = match worst { Some(w) => w.2.into_iter().map(|x| (Some(x.0), x.1)).collect(), None if ratio > 1.0 => vec![(None, ratio)], None => vec![] };
@@ -358,6 +360,11 @@ pub fn ride_world(p: &Arc<VehicleProblem>, asm: &Assembled, segments: &[SegmentS
             let moving = u_now > 0.0;
             fs_in.speed = if moving { Some(u_now) } else { None }; fs_in.rolling_resistance = if moving { fs_rolling } else { 0.0 };
             fs_in.aero = if moving { fs_aero.clone().map(|a| AeroInput { speed: u_now, ..a }) } else { None };
+            if autos {
+                if let Some(x) = driver.air_in() { fs_in.aero = x.aero.as_ref().filter(|_| moving).map(|a| AeroInput { model: a.model.clone(), rho: a.rho, speed: u_now }); }
+                let b = driver.brake_in().and_then(|x| x.brake.as_ref());
+                fs_in.brake_bias = Some(b.map_or(p.brake_bias, |b| b.bias)); fs_in.brake_bias_curve = b.map_or_else(|| p.brake_bias_curve.clone(), |b| b.curve.clone());
+            }
             let fs = force_setup(&fs_in);
             let mut result = car.result(&st, e, fs.notes, fs.unmet);
             if let Some(a) = &e.aero { for k in &a.outside { if !aero_outside.contains(k) { aero_outside.push(k.clone()); } } }
@@ -427,6 +434,7 @@ pub fn ride_world(p: &Arc<VehicleProblem>, asm: &Assembled, segments: &[SegmentS
             let frame = Arc::new(PlaybackFrame {
                 t, segment: i, s: s_now, speed: u_now, ay, ax, grade: w.grade, bank: w.bank, ground_offset: offsets, pos: Xyz { x: fr.O[0], y: fr.O[1], z: fr.O[2] }, heading,
                 rack: steer.map_or(ds.rack, |s| s.rack_used), severity: worst_severity(&found), tire_load: None, brake_temp: None,
+                switches: if autos { driver.inputs() } else { vec![] }, racks: if autos && p.switches.iter().any(|s| s.kind == SwitchKind::Steer) { Some(Cor::from_fn(|k| racks[k])) } else { None },
                 handling: if handling { Some(FrameHandling { path_error: on.e_y, sideslip: beta, yaw_rate, steer: ds.delta * DEG, at_lock: ds.at_lock, path: Xy { x: path.x, y: path.y }, trailer: sw.map(|s| FrameTrailerAngles { articulation: s.0.phi * DEG, sway: s.1.0 * DEG }) }) } else { None },
                 utilization: Cor::from_fn(|k| { let u = result.grip.as_ref().unwrap().corners[k].utilization; if loads[k] > 25.0 && u < 100.0 { u } else { f64::NAN } }),
                 findings: found.into_iter().filter(|x| x.severity != Severity::Pass).map(|x| x.text).collect(),

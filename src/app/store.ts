@@ -35,11 +35,14 @@ import type { TireCompound } from '../core/tire/thermal';
 import { driveSettings, matchesSettings, reconcileDrive, keepMotors, MAIN_MOTOR, type Driveline } from './driveline';
 import { wireSteerTo, tidySteerNodes, isRackId, isAssistId, MAIN_RACK, MAIN_ASSIST, type SteerNodes } from './steerNodes';
 import type { SignalNodeSpec } from './signalNodes';
+import type { SwitchSpec } from './nodes/switches';
+import type { PartVersions } from './nodes/versions';
+import type { NodeGroupSpec } from './nodes/nodeGroups';
 import { isDefaultFrame, type MeasureFrame } from './measureFrame';
 import { isDefaultPlacement, type Placement, type PlaceTarget } from './placement';
 import { changeTiresOn, oneTireForAll, wireTire, unwireTire, addTire, removeTire, MAIN_TIRE, type TireSpec } from './tireNodes';
 import {
-  mcMode, settleBrakes, wireBrakeLines, wireHandbrake, wireLever, brakeSource, sourceMc, parseSource, mcOn, mcOf, mcsOf, valveOf, valveModeOf,
+  mcMode, settleBrakes, wireBrakeLines, compactLines, wireHandbrake, wireLever, brakeSource, sourceMc, parseSource, mcOn, mcOf, mcsOf, valveOf, valveModeOf,
   putMc, putValve, putAbs, newBrakeId, dropDangling, dualOf, brakeWired, kneeOf, slopeOf, isAbsId, MAIN_MC, MAIN_HANDBRAKE, MAIN_VALVE, MAIN_ABS,
   chainOf, absModeOf, absOf, absInput, channelsOf, defaultCh, sourceExists, feedRefusal, putAbsInput, feedCorner, absTickLines,
   type BrakeLines, type BrakeSource, type McType,
@@ -636,7 +639,7 @@ export interface AppState extends DesignState {
   testView: { segment: number; sample: number } | null;
   /** The car posed from the ride over time (playback): body pose and travels, no equilibrium solve. */
   /** (Round 30, A4: with the frame's speed, m/s, and sideslip, rad, for the aero drawn.) */
-  rideView: { pose: ChassisPose; travel: Record<CornerId, number>; air?: { speed: number; sideslip: number } } | null;
+  rideView: { pose: ChassisPose; travel: Record<CornerId, number>; air?: { speed: number; sideslip: number }; /** With a Switch between steerings: each corner's rack (as the first rack's travel). */ racks?: Record<CornerId, number> } | null;
   /** The playback frame's grip use per tire (round 10, L2: the tires' colours in playback match its numbers); null = the solved car's. */
   gripView: Record<CornerId, number> | null;
   /** The playback frame's tire loads (N) for the load colours; null when the frame has none. */
@@ -1618,6 +1621,10 @@ export interface DesignState {
   steerNodes?: SteerNodes;
   /** W11: the signal and logic nodes (`signalNodes.ts`; absent: none). */
   signals?: SignalNodeSpec[];
+  /** Round 38: the Switch nodes (`nodes/switches.ts`), the nodes' versions (`nodes/versions.ts`), the user's node groups (`nodes/nodeGroups.ts`). */
+  switches?: SwitchSpec[];
+  versions?: PartVersions[];
+  nodeGroups?: NodeGroupSpec[];
   /** Round 25, Z2: what the points are shown and read from (`measureFrame.ts`; absent: the tool's own frame). */
   measureFrame?: MeasureFrame;
   /** Round 27, P1: where the car sits in Fusion and in Blender (`placement.ts`; absent: each one's default). */
@@ -1804,6 +1811,9 @@ export const pickDesign = (s: DesignState): DesignState => ({
   aeroParts: s.aeroParts,
   steerNodes: s.steerNodes,
   signals: s.signals,
+  switches: s.switches,
+  versions: s.versions,
+  nodeGroups: s.nodeGroups,
   measureFrame: s.measureFrame,
   placement: s.placement,
 });
@@ -2019,11 +2029,6 @@ function settleLines(lines: BrakeLines | undefined, nodeModes = useApp.getState(
 }
 /** W8: a brake source from this part (a master cylinder, or a valve's output). */
 const sourceGone = (src: BrakeSource, id: string) => { const p = parseSource(src); return 'mc' in p ? p.mc === id : 'valve' in p ? p.valve === id : p.abs === id; };
-const compactLines = (l: BrakeLines): BrakeLines | undefined => {
-  const out: BrakeLines = {};
-  for (const [k, v] of Object.entries(l) as [keyof BrakeLines, unknown][]) if (v !== undefined && !(Array.isArray(v) && !v.length && k !== 'handbrake')) (out as Record<string, unknown>)[k] = v;
-  return Object.keys(out).length ? out : undefined;
-};
 
 export const useApp = create<AppState>((set, get) => ({
   ...initialDesign,
@@ -2883,7 +2888,7 @@ export const useApp = create<AppState>((set, get) => ({
     set({ vehicle: { ...v, [key]: parseField(text, VEHICLE_META[key].quantity, v[key]) } });
   },
   applyDesign: (design, fileName, savedModel, savedTests = null, base) => set({
-    ...design, ...design.corners[rootOf(design.activeCorner, design.links)], bumpStopKind: design.corners[rootOf(design.activeCorner, design.links)].bumpStopKind, nodeLayout: design.nodeLayout, nodeModes: design.nodeModes, driveline: design.driveline, nodeNames: design.nodeNames, brakeLines: design.brakeLines, aeroParts: design.aeroParts, steerNodes: design.steerNodes, signals: design.signals, measureFrame: design.measureFrame, placement: design.placement, fileName, savedSnapshot: savedModel, savedTests, tireSizeError: null,
+    ...design, ...design.corners[rootOf(design.activeCorner, design.links)], bumpStopKind: design.corners[rootOf(design.activeCorner, design.links)].bumpStopKind, nodeLayout: design.nodeLayout, nodeModes: design.nodeModes, driveline: design.driveline, nodeNames: design.nodeNames, brakeLines: design.brakeLines, aeroParts: design.aeroParts, steerNodes: design.steerNodes, signals: design.signals, switches: design.switches, versions: design.versions, nodeGroups: design.nodeGroups, measureFrame: design.measureFrame, placement: design.placement, fileName, savedSnapshot: savedModel, savedTests, tireSizeError: null,
     // A kept base takes the opened design's tests (it's compared as a car; the tests are the work's).
     opened: base === 'keep' ? (get().opened ? { ...get().opened!, design: { ...get().opened!.design, tests: design.tests } } : { design, name: fileName, at: new Date().toISOString() })
       : base ? { design: base.design, name: fileName, at: base.at } : { design, name: fileName, at: new Date().toISOString() },

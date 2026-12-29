@@ -44,7 +44,7 @@ pub struct VehicleProblem {
     #[serde(default)] pub tire_grip: Option<TireGrip>, #[serde(default)] pub brake_limit: Option<BrakeLimit>, #[serde(default)] pub trailer: Option<TrailerSpec>, #[serde(default)] pub rolling_resistance: Option<f64>,
     #[serde(default)] pub torque_reaction: Option<TorqueReaction>, #[serde(default)] pub frame_twist: Option<FrameTwistSpec>,
     #[serde(default)] pub steering: Option<SteeringSpec>, #[serde(default)] pub steer_system: Option<SteerSystem>, #[serde(default)] pub pneumatic_trail: Option<f64>, #[serde(default)] pub powertrain: Option<Powertrain>, #[serde(default)] pub motors: Vec<Motor>,
-    #[serde(default)] pub handbrake: Option<Vec<CornerId>>, #[serde(default)] pub steer_brakes: Vec<SteerBrake>, #[serde(default)] pub signals: Vec<SignalNode>, #[serde(default)] pub strength: Option<StrengthSettings>,
+    #[serde(default)] pub handbrake: Option<Vec<CornerId>>, #[serde(default)] pub steer_brakes: Vec<SteerBrake>, #[serde(default)] pub signals: Vec<SignalNode>, /** The Switches that work by themselves. */ #[serde(default)] pub switches: Vec<crate::switches::AutoSwitch>, #[serde(default)] pub strength: Option<StrengthSettings>,
     #[serde(default)] pub seat: Option<Seat>, #[serde(default)] pub tire_compound: EndsOpt<TireCompound>, #[serde(default)] pub tire_compound_corners: CorOpt<TireCompound>,
     #[serde(default)] pub brake_thermal: Option<BrakeThermal>, #[serde(default)] pub brake_detail: Option<BrakeParts>, #[serde(default)] pub shimmy: Option<ShimmySpec>,
 }
@@ -82,7 +82,7 @@ pub struct CaseLoad { pub lateral_g: f64, pub braking_g: f64, pub accel_g: f64, 
 pub fn vehicle_input_of(p: &VehicleProblem, asm: &Assembled, c: &CaseLoad) -> VehicleInput {
     let v = c.speed;
     VehicleInput {
-        aero: p.aero.as_ref().filter(|_| v > 0.0).map(|a| AeroInput { model: a.model.clone(), rho: a.rho, speed: v }),
+        aero: p.aero_at(v).filter(|_| v > 0.0).map(|a| AeroInput { model: a.model.clone(), rho: a.rho, speed: v }),
         corners: asm.corners.clone(), total_mass: p.mass, cg: asm.cg, wheelbase: p.wheelbase, ground_y: asm.ground_y,
         lateral_g: c.lateral_g, braking_g: c.braking_g, brake_bias: Some(p.brake_bias), brake_bias_curve: p.brake_bias_curve.clone(), accel_g: c.accel_g, drive_split: Some(p.drive_split),
         shared: asm.shared.clone().unwrap_or_else(|| p.shared.clone()), links: p.links.clone(), gravity_scale: c.gravity_scale.unwrap_or(1.0), ground_offset: c.ground_offset,
@@ -92,8 +92,10 @@ pub fn vehicle_input_of(p: &VehicleProblem, asm: &Assembled, c: &CaseLoad) -> Ve
         frame_twist: p.frame_twist.filter(|f| f.stiffness > 0.0).map(|f| FrameTwist { stiffness: f.stiffness, damping: f.damping, axis_y: f.axis_height.map_or(asm.frame_axis_y, |h| asm.ground_y + h) }),
     }
 }
+/// The aero of every automatic Switch's inputs, one after another.
+pub fn air_sets(p: &VehicleProblem) -> Vec<Option<AirSpec>> { p.switches.iter().flat_map(|s| s.sets.iter().map(|x| x.aero.clone())).collect() }
 /// The time-stepped car on a course.
 pub fn world_car(p: &VehicleProblem, asm: &Assembled, map: Arc<crate::surface::SurfaceMap>) -> WorldCar {
-    WorldCar::new(&vehicle_input_of(p, asm, &CaseLoad::default()), &WorldSpec { ride: p.ride, air: p.aero.clone(), rolling_resistance: p.rolling_resistance.unwrap_or(0.0) }, map)
+    WorldCar::new(&vehicle_input_of(p, asm, &CaseLoad::default()), &WorldSpec { ride: p.ride, air: p.aero.clone(), air_sets: air_sets(p), rolling_resistance: p.rolling_resistance.unwrap_or(0.0) }, map)
 }
 pub type Segments = Vec<SegmentSpec>;

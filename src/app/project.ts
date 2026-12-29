@@ -77,12 +77,15 @@ import { torqueReactionOf, DEFAULT_FINAL_DRIVE } from './torqueReaction';
 import { mcsOf, valvesOf, isMcId, isValveId, isAbsId, dualOf, MC_TYPES, MAIN_MC, MAIN_HANDBRAKE, type BrakeLines, type McSpec, type ValveSpec, type AbsSpec } from './brakeLines';
 import { tidySteerNodes, MAIN_RACK, type SteerNodes, type SteerRackSpec, type AssistSpec } from './steerNodes';
 import { readSignals, isSignalId, type SignalNodeSpec } from './signalNodes';
+import { readSwitches, type SwitchSpec } from './nodes/switches';
+import { readVersions, type PartVersions } from './nodes/versions';
+import { readGroups, type NodeGroupSpec } from './nodes/nodeGroups';
 import { readMeasureFrame, isDefaultFrame, type MeasureFrame } from './measureFrame';
 import { readPlacement, type Placement, type PlaceTarget } from './placement';
 import { isTireId, tidyTires, type TireSpec } from './tireNodes';
 
 export const FILE_FORMAT = 'suspension-calculator-project';
-export const FORMAT_VERSION = 92;
+export const FORMAT_VERSION = 93;
 export const APP_VERSION: string = pkg.version;
 
 type FieldJson = { text: string; value: number };
@@ -223,6 +226,10 @@ export interface ProjectFile {
   brakeLines?: BrakeLines;
   /** W11: the signal and logic nodes (format 88). */
   signals?: SignalNodeSpec[];
+  /** Format 93 (round 38): the Switch nodes, the nodes' versions and the user's node groups (absent: none). */
+  switches?: SwitchSpec[];
+  versions?: PartVersions[];
+  nodeGroups?: NodeGroupSpec[];
   /** Round 25, Z2: what the points are measured from (absent: the tool's own frame). */
   measureFrame?: MeasureFrame;
   /** Round 27, P1: where the car sits in Fusion and Blender (absent: each one's default). */
@@ -381,6 +388,10 @@ export function serializeProject(d: DesignState, name: string, include: { tests:
     ...(d.brakeLines && Object.keys(d.brakeLines).length ? { brakeLines: JSON.parse(JSON.stringify(d.brakeLines)) as BrakeLines } : {}),
     // (Format 88, W11: the signal and logic nodes.)
     ...(d.signals?.length ? { signals: JSON.parse(JSON.stringify(d.signals)) as SignalNodeSpec[] } : {}),
+    ...(d.switches?.length ? { switches: JSON.parse(JSON.stringify(d.switches)) as SwitchSpec[] } : {}),
+    // (The picked version's values are the design's own: not written twice.)
+    ...(d.versions?.length ? { versions: JSON.parse(JSON.stringify(d.versions.map((v) => ({ ...v, values: v.values.map((x, i) => (i === v.pick ? null : x)) })))) as PartVersions[] } : {}),
+    ...(d.nodeGroups?.length ? { nodeGroups: JSON.parse(JSON.stringify(d.nodeGroups)) as NodeGroupSpec[] } : {}),
     ...(!isDefaultFrame(d.measureFrame) ? { measureFrame: JSON.parse(JSON.stringify(d.measureFrame)) as MeasureFrame } : {}),
     ...(d.placement && Object.keys(d.placement).length ? { placement: JSON.parse(JSON.stringify(d.placement)) as Partial<Record<PlaceTarget, Placement>> } : {}),
     ...(include.tests ? { tests: JSON.parse(JSON.stringify(d.tests)) as unknown[] } : {}),
@@ -726,6 +737,8 @@ const MIGRATIONS: Record<number, (f: Json) => Json> = {
   // 91 → 92: the driveshafts' torque reaction (round 31, R1), on by default: an older file has it on (a note says so when
   // it turns a solid axle), each motor's layout automatic, each differential's final drive 3.5.
   91: (f) => ({ ...f, formatVersion: 92 }),
+  // 92 → 93: Switch nodes, nodes' versions and the user's node groups (round 38): an older file has none.
+  92: (f) => ({ ...f, formatVersion: 93 }),
   39:(f) => ({ ...f, formatVersion: 40, ...(isObj(f.vehicle) && isObj(f.vehicle.fields) ? { vehicle: { ...f.vehicle, fields: { ...f.vehicle.fields, rollingResistance: { text: '0', value: 0 } } } } : {}) }),
   // 34 → 35: aero side force, roll sensitivity and balance shift off.
   34: (f) => ({ ...f, formatVersion: 35, ...(isObj(f.aero) && isObj(f.aero.fields) ? { aero: { ...f.aero, fields: { ...f.aero.fields, CsA: { text: '0', value: 0 }, sideCp: { text: '900', value: 900 }, rollSensF: { text: '0', value: 0 }, rollSensR: { text: '0', value: 0 }, yawBalance: { text: '0', value: 0 } } } } : {}) }),
@@ -1702,6 +1715,8 @@ export function importProject(data: unknown): ImportResult {
     })()),
     ...((() => { const l = readBrakeLines(f.brakeLines, warnings); return l ? { brakeLines: l } : {}; })()),
     ...((() => { const sg = readSignals(f.signals, warnings); return sg ? { signals: sg } : {}; })()),
+    ...((() => { const sw = readSwitches(f.switches, warnings); return sw ? { switches: sw } : {}; })()),
+    ...((() => { const ng = readGroups(f.nodeGroups, warnings); return ng ? { nodeGroups: ng } : {}; })()),
     ...((() => { const mf = readMeasureFrame(f.measureFrame); return mf && !isDefaultFrame(mf) ? { measureFrame: mf } : {}; })()),
     ...((() => {
       const raw = f.placement && typeof f.placement === 'object' ? f.placement as Record<string, unknown> : {};
@@ -1729,6 +1744,9 @@ export function importProject(data: unknown): ImportResult {
   Object.assign(design, corners[rootOf(activeCorner, links)]);
   // (W8: two master cylinders or one is the wiring's.)
   design.brakes = { ...design.brakes, dualMc: dualOf(design) };
+  // (Round 38: the nodes' versions, made to fit what they're of.)
+  const versions = readVersions(f.versions, design, warnings);
+  if (versions) design.versions = versions;
   // (W11: a steering brake's Pull from a signal node the file doesn't have goes back to its own rule.)
   if (design.brakeLines?.mcs?.some((m) => m.pull && !design.signals?.some((n) => n.id === m.pull))) {
     design.brakeLines = { ...design.brakeLines, mcs: design.brakeLines.mcs.map((m) => (m.pull && !design.signals?.some((n) => n.id === m.pull) ? (({ pull: _p, ...rest }) => rest)(m) : m)) };

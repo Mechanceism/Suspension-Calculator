@@ -854,6 +854,12 @@ Off by default (the brakes can always make the braking asked; only grip limits i
   - **Logic**: on a > 0.5 and b > 0.5, giving 1 or 0.
 
   A steering brake with *Signal in* wired brakes with s = clamp(its signal, 0, 1) on the inside wheel of the way the car steers (the sign of the effective steer angle), in place of the *Starts at* rule.
+- **A Switch that works by itself** (round 38; `sim/src/switches.rs`): each step it reads its signal x (a reading that is + to the left: |x|) and aims for input n = the number of thresholds at or below x. Each input has a share w, together 1. With h the step and T *Changes over*, the aimed input's share grows by h ÷ T and the others shrink in proportion; at a run's start it is there at once. Then:
+  - **Aero:** each input's forces are worked out at the car's pose and speed and added, each × its share. The driver's allowance for drag is mixed the same way.
+  - **Brakes:** the front share is Σ w·b(F), with b each input's split at the braking force F. The most braking is the largest F with neither axle past its grip. ABS on or off is the largest share's.
+  - **Steering:** each input has its own table of wheel angles against the rack's travel, solved with its own ratio and limit; the tables are mixed at the same turn of the steering wheel, and the tires' levers on the rack with them. While it changes, the hands stay still and the wheels turn. The power steering is the largest share's.
+  - Several Switches of a kind add their changes from the car as described: value = own + Σ w·(input's − own).
+  - The steady solves at a speed (the grip in turns, the judged states) use the Aero in force at that speed when the Switch goes by the speed itself.
 - **Pedal force needed** for a braking case: everything is linear in the pedal force, so per axle it is (demand ÷ capacity) × the most pedal force; the larger axle sets it. More than the most pedal force → the new pass rule **Brakes too weak** (Fail by default; no suspension change can fix it).
 - Defaults: 500 N pedal, 4 : 1, no booster, 3/4" master cylinder, 2 × 32 mm pistons per side front, 1 × 28 mm rear, μ 0.45, 100 / 90 mm effective radius. That gives 7.0 MPa, 7.8 / 2.7 kN per axle, 3.6 g of brake capacity on the default car and a 74 % hydraulic bias; a 1.2 g stop needs 262 N of pedal.
 - Tested: the hand-calculated pressure, torque and tire force; the balance-bar split; linear pedal force; a 1.2 g stop beyond weak brakes fails *Brakes too weak* and is fine with strong ones; the axle that needs more pedal sets the pedal force.

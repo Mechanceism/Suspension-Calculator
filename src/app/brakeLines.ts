@@ -620,3 +620,10 @@ export function dropDangling(d: BrakeState, lines: BrakeLines | undefined): { li
   }
   return { lines: Object.keys(next).length ? next : undefined, unwired };
 }
+
+/** The brake lines without what's empty (undefined: nothing left). */
+export const compactLines = (l: BrakeLines): BrakeLines | undefined => {
+  const out: BrakeLines = {};
+  for (const [k, v] of Object.entries(l) as [keyof BrakeLines, unknown][]) if (v !== undefined && !(Array.isArray(v) && !v.length && k !== 'handbrake')) (out as Record<string, unknown>)[k] = v;
+  return Object.keys(out).length ? out : undefined;
+};

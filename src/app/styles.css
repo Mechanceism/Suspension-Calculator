@@ -1138,6 +1138,16 @@ tr.clickable:hover { background: var(--panel-2); }
 .gnode-edit .chip { padding: 0 8px; height: 20px; font-size: 12px; }
 .gnode-check { display: inline-flex; align-items: center; gap: 3px; margin-right: 6px; color: var(--text); white-space: nowrap; }
 .gnode-check input { margin: 0; }
+/* Round 38: a Switch's inputs and a node's versions: one of them in use. */
+.gnode-radio { display: inline-flex; align-items: center; gap: 6px; flex: 1; min-width: 0; color: var(--muted); }
+.gnode-radio.on { color: var(--text); font-weight: 600; }
+.gnode-radio input { margin: 0; flex: none; }
+/* An open group of the user's: a frame round its nodes. */
+.react-flow__node-frame { pointer-events: none !important; }
+.gframe { box-sizing: border-box; border: 1px solid #596070; border-radius: calc(var(--r) + 3px); background: rgba(120, 130, 150, 0.09); }
+.gframe-head { pointer-events: auto; display: flex; align-items: center; justify-content: space-between; gap: 10px; height: 32px; padding: 0 8px 0 12px; cursor: grab; font-size: 14px; border-bottom: 1px solid #434951; }
+.gframe-head > span { display: inline-flex; gap: 4px; }
+.gframe-head .chip { height: 22px; padding: 0 8px; font-size: 12px; }
 .gnode-row.result .gnode-label { font-style: italic; }
 .gnode-val.result { color: #8ecae6; cursor: help; }
 .gnode-row.result:hover { background: rgba(142, 202, 230, 0.08); }
@@ -1187,6 +1197,8 @@ tr.clickable:hover { background: var(--panel-2); }
 .node-add-menu button { text-align: left; background: none; border: none; color: #e4e7ec; padding: 4px 10px; border-radius: var(--r); font-size: 13.5px; cursor: default; }
 .node-add-menu button:hover:not(:disabled) { background: var(--pick); }
 .node-add-menu button:disabled { color: #7d8594; cursor: default; }
+.node-add-menu.wide { display: block; columns: 2 200px; column-gap: 6px; width: 430px; max-width: calc(100% - 12px); max-height: calc(100% - 12px); overflow: auto; box-sizing: border-box; }
+.node-add-section { break-inside: avoid; display: flex; flex-direction: column; padding-bottom: 6px; }
 .node-add-head { font-size: 12px; font-weight: 600; padding: 4px 10px 2px; color: #aab2bf; }
 .react-flow__panel.node-display { margin-top: 48px; display: flex; flex-direction: column; gap: 6px; background: rgb(23 25 28 / 0.95); border: 1px solid #434951; padding: 8px 10px; border-radius: var(--r); font-size: 13.5px; }
 .node-display label { display: grid; grid-template-columns: 150px 120px 44px; align-items: center; gap: 8px; }

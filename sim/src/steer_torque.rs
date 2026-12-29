@@ -74,8 +74,15 @@ impl SteerSystem {
 pub struct Lever { pub a: Vec3, pub u: Vec3, pub d: f64 }
 #[derive(Clone, Debug)]
 pub struct SteerLevers { pub ids: Vec<usize>, pub rack: Vec<f64>, pub levers: [Vec<Option<Lever>>; 4] }
+impl SteerLevers {
+    /// A wheel's lever at a rack's travel.
+    pub fn at(&self, id: usize, rack: f64) -> Option<Lever> {
+        let (k, w) = place(&self.rack, rack);
+        match (self.levers[id][k], self.levers[id][k + 1]) { (Some(a), Some(b)) => Some(Lever { a: mix(a.a, b.a, w), u: normalize(mix(a.u, b.u, w)), d: a.d + (b.d - a.d) * w }), (Some(a), None) | (None, Some(a)) => Some(a), _ => None }
+    }
+}
 pub fn steer_levers(p: &VehicleProblem, asm: &Assembled, t: &SteerTable) -> Option<Arc<SteerLevers>> { asm.made.levers.get_or_init(|| make_levers(p, asm, t).map(Arc::new)).clone() }
-fn make_levers(p: &VehicleProblem, asm: &Assembled, t: &SteerTable) -> Option<SteerLevers> {
+pub fn make_levers(p: &VehicleProblem, asm: &Assembled, t: &SteerTable) -> Option<SteerLevers> {
     let s = p.steering.as_ref().filter(|_| !t.ideal && !t.none && t.rack.len() > 1)?;
     let ids: Vec<usize> = (0..4).filter(|&id| s.steers(id) && if is_front(id) { p.axles.front.is_none() } else { s.own_rack(id).is_some() && p.axles.rear.is_none() }).collect();
     let mut levers: [Vec<Option<Lever>>; 4] = Default::default();

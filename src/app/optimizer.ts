@@ -10,6 +10,7 @@ import type { BrakeThermal } from '../core/vehicle/brakeThermal';
 import type { TrailerSpec } from '../core/vehicle/towing';
 import { centerDiffOf, drivelineOf, driveUnits } from './driveline';
 import { torqueReactionOf } from './torqueReaction';
+import { autoSwitchesOf } from './autoSwitches';
 import { dualOf, valveGains, valveBias, handbrakeFor, steerBrakesFor, kneeOnAxle, absFor, absLowFor } from './brakeLines';
 import {
   GOAL_META, variableValue, getPoint,
@@ -839,6 +840,8 @@ export function buildVehicleProblem(s: AppState, over: { caseSource?: string; pl
     ...(steerBrakesFor(s) ? { steerBrakes: steerBrakesFor(s) } : {}),
     // (W11: the signal nodes, when a steering brake's Pull is wired from one.)
     ...(s.signals?.length && steerBrakesFor(s)?.some((b) => b.pull) ? { signals: s.signals } : {}),
+    // (Round 38: the Switches that work by themselves, with the signals they go by: absent when there's none.)
+    ...(autoSwitchesOf(s) ?? {}),
     ...(s.brakes.tc ? { brakeTC: true } : {}),
     ...(brakes?.thermal ? { brakeThermal: brakes.thermal } : {}),
     ...(brakes?.detail ? { brakeDetail: { system: brakes.system, detail: brakes.detail } } : {}),

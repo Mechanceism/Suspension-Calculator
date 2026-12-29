@@ -346,6 +346,8 @@ export interface PlaybackFrame {
   findings: string[];
   /** Brake fade modeled: rotor temperatures at this moment, °C. */
   brakeTemp?: AxleTemps;
+  /** Round 38: the input each Switch that works by itself is on (in `VehicleProblem.switches`' order); with one between steerings, each corner's rack, as the first rack's travel. */
+  switches?: number[]; racks?: Record<CornerId, number>;
   /** Round 18, S8: each tire's temperatures and pressure at this moment (over time). */
   tireTemp?: TireTemps;
   /** Round 10, L5: each wheel's angle (rad, + rolling forward), added up from the run's start: its own speed, so a locked one stops and a spinning one turns faster. */

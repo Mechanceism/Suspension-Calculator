@@ -40,6 +40,7 @@ pub mod spring;
 pub mod steer;
 pub mod steer_torque;
 pub mod surface;
+pub mod switches;
 pub mod suspension;
 pub mod test_run;
 pub mod tire;

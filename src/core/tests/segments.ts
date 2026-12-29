@@ -11,10 +11,11 @@
  * along the road (uphill needs drive), across it m·(a_y·cos(bank) − g·sin(bank)) (a bank toward the inside
  * of the turn helps), and turning on a bank also presses the car into the road.
  */
+import { engine } from '../../sim/engine';
 import type { CornerId } from '../vehicle/vehicle';
 import type { CheckProfile } from './checks';
-import { wheelHeights, worstRoadSpots, type RoadSpec } from './road';
-import { planAt, planCurvature, type SegmentPlan } from './plan';
+import type { RoadSpec } from './road';
+import { planAt, type SegmentPlan } from './plan';
 
 export const G = 9.80665;
 
@@ -145,57 +146,18 @@ export function gradeParts(s: GradeSpec): GradePart[] {
 }
 /** The grade at a segment's start / end, rad. */
 export const startGrade = (s: GradeSpec) => (rounded(s) ? gradeParts(s)[0]!.g0 : s.grade);
-export function endGrade(s: GradeSpec): number {
-  if (!rounded(s)) return s.gradeEnd ?? s.grade;
-  const p = gradeParts(s), q = p[p.length - 1]!;
-  return q.g0 + q.k * q.len;
-}
-const partAt = (s: GradeSpec, x: number) => { const p = gradeParts(s); for (const q of p) if (x <= q.x0 + q.len) return q; return p[p.length - 1]!; };
-/** ∫ f(g0 + k·t) dt over [0, l] for f = sin (rise) or cos (horizontal). */
-const intSin = (g0: number, k: number, l: number) => (Math.abs(k) < 1e-12 ? l * Math.sin(g0) : (Math.cos(g0) - Math.cos(g0 + k * l)) / k);
-const intCos = (g0: number, k: number, l: number) => (Math.abs(k) < 1e-12 ? l * Math.cos(g0) : (Math.sin(g0 + k * l) - Math.sin(g0)) / k);
-/** Rounded segments: the integral along the parts to x (before the start / past the end: straight on). */
-function alongParts(s: GradeSpec, x: number, f: (g0: number, k: number, l: number) => number): number {
-  if (x <= 0) return f(startGrade(s), 0, x);
-  let sum = 0;
-  for (const q of gradeParts(s)) {
-    if (x <= q.x0) break;
-    sum += f(q.g0, q.k, Math.min(q.len, x - q.x0));
-  }
-  return x > s.distance ? sum + f(endGrade(s), 0, x - s.distance) : sum;
-}
-
+export const endGrade: (s: GradeSpec) => number = engine('endGrade');
 /** The road's grade at distance x along a segment, rad (a transition's changes evenly from start to end; R7: rounded ends). */
-export function gradeAlong(s: GradeSpec, x: number): number {
-  if (rounded(s)) { const X = Math.min(Math.max(0, x), s.distance), q = partAt(s, X); return q.g0 + q.k * (X - q.x0); }
-  if (s.gradeEnd === undefined || !(s.distance > 0)) return s.grade;
-  return s.grade + (s.gradeEnd - s.grade) * Math.min(1, Math.max(0, x / s.distance));
-}
+export const gradeAlong: (s: GradeSpec, x: number) => number = engine('gradeAlong');
 /** The road's rise from a segment's start to distance x along it, m. */
-export function heightAlong(s: GradeSpec, x: number): number {
-  if (rounded(s)) return alongParts(s, x, intSin);
-  const k = vertCurvature(s);
-  if (Math.abs(k) < 1e-12) return x * Math.sin(s.grade);
-  const X = Math.min(Math.max(0, x), s.distance);
-  // ∫ sin(γ₀ + k·t) dt over the curve, then straight on at its end grade.
-  return (Math.cos(s.grade) - Math.cos(s.grade + k * X)) / k + Math.max(0, x - s.distance) * Math.sin(s.gradeEnd ?? s.grade);
-}
+export const heightAlong: (s: GradeSpec, x: number) => number = engine('heightAlong');
 /**
  * The horizontal distance covered from a segment's start to distance x along it (along the road), m: x·cos γ on
  * one grade, ∫ cos(γ₀ + k·t) dt over a transition (round 6: a steep slope is drawn and flown over as steep as it is).
  */
-export function horizAlong(s: GradeSpec, x: number): number {
-  if (rounded(s)) return alongParts(s, x, intCos);
-  const k = vertCurvature(s);
-  if (Math.abs(k) < 1e-12) return x * Math.cos(s.grade);
-  const X = Math.min(Math.max(0, x), s.distance);
-  return (Math.sin(s.grade + k * X) - Math.sin(s.grade)) / k + Math.max(0, x - s.distance) * Math.cos(s.gradeEnd ?? s.grade);
-}
+export const horizAlong: (s: GradeSpec, x: number) => number = engine('horizAlong');
 /** A segment's vertical curvature at x, 1/m (+ = a dip, − = a crest; 0 on one grade; R7: a rounded end's where it is). */
-export function vertCurvature(s: GradeSpec, x = s.distance / 2): number {
-  if (rounded(s)) return x < 0 || x > s.distance ? 0 : partAt(s, x).k;
-  return s.gradeEnd === undefined || !(s.distance > 0) ? 0 : (s.gradeEnd - s.grade) / s.distance;
-}
+export const vertCurvature: (s: GradeSpec, x?: number) => number = engine('vertCurvature');
 
 /**
  * Over a transition's crest at speed the tires can be left with almost no load (the car going light, or flying):
@@ -203,11 +165,6 @@ export function vertCurvature(s: GradeSpec, x = s.distance / 2): number {
  * True when the road's push on the car (in g, normal to it) is under LIGHT_G.
  */
 export const LIGHT_G = 0.15;
-const tooLight = (s: SegmentSpec, ay: number, ax: number, grade: number, v: number, at?: number) => {
-  const vertG = (v * v * vertCurvature(s, at)) / G;
-  return vertG < 0 && Math.cos(s.bank) * Math.cos(grade) + ay * Math.sin(s.bank) - ax * Math.sin(grade) + vertG < LIGHT_G;
-};
-
 /** The speed at distance s along a segment (its plan, or v₀ → v₁ at constant acceleration). */
 export function speedAlong(s: SegmentSpec, at: number): number {
   if (s.plan) return planAt(s.plan, at).v;
@@ -249,19 +206,10 @@ export interface RoadState {
 }
 
 /** Longitudinal acceleration of a segment, g (+ accelerating). */
-export function segmentLongG(s: SegmentSpec): number {
-  if (s.longG !== null && s.longG !== undefined && Number.isFinite(s.longG)) return s.longG;
-  if (!(s.distance > 0)) return 0;
-  return (s.v1 * s.v1 - s.v0 * s.v0) / (2 * s.distance) / G;
-}
+export const segmentLongG: (s: SegmentSpec) => number = engine('segmentLongG');
 
 /** Lateral acceleration at speed v, g (+ = left turn). */
-export function segmentLatG(s: SegmentSpec, v: number): number {
-  if (s.path === 'straight') return 0;
-  const sign = s.path === 'left' ? 1 : -1;
-  if (s.latG !== null && s.latG !== undefined && Number.isFinite(s.latG)) return sign * Math.abs(s.latG);
-  return s.radius > 0 ? (sign * v * v) / (G * s.radius) : 0;
-}
+export const segmentLatG: (s: SegmentSpec, v: number) => number = engine('segmentLatG');
 
 /**
  * Fold grade and bank into what the solver needs: the car's acceleration and gravity resolved in the road
@@ -282,94 +230,7 @@ export function roadEffective(ay: number, ax: number, grade: number, bank: numbe
 }
 
 /** Steady states of one segment (speeds scaled by `speedScale`, e.g. for a speed-limit search). */
-export function segmentStates(s: SegmentSpec, index: number, speedScale = 1, dims?: CarDims): RoadState[] {
-  if (s.plan && s.plan.s.length > 1) return planStates(s, index, dims);
-  const v0 = s.v0 * speedScale, v1 = s.v1 * speedScale;
-  const n = Math.abs(v1 - v0) < 1e-9 ? 1 : Math.max(2, Math.round(s.samples ?? 3));
-  const scaled: SegmentSpec = { ...s, v0, v1 };
-  // A g override scales with speed² so a speed-limit search still means something.
-  if (scaled.longG !== null && scaled.longG !== undefined && Number.isFinite(scaled.longG)) scaled.longG *= speedScale * speedScale;
-  const ax = segmentLongG(scaled);
-  const out: RoadState[] = [];
-  for (let i = 0; i < n; i++) {
-    const v = n === 1 ? v0 : v0 + ((v1 - v0) * i) / (n - 1);
-    let ay = segmentLatG(scaled, v);
-    if (s.latG !== null && s.latG !== undefined && Number.isFinite(s.latG)) ay *= speedScale * speedScale;
-    // (A transition: the grade where this sample is — along the segment as its speed is — and the curve's lift.)
-    const x = n === 1 ? s.distance / 2 : (s.distance * i) / (n - 1);
-    const gr = gradeAlong(s, x);
-    if (tooLight(s, ay, ax, gr, v)) continue;
-    const eff = roadEffective(ay, ax, gr, s.bank, (v * v * vertCurvature(s, x)) / G);
-    out.push({
-      name: `${index + 1}${n > 1 ? `.${i + 1}` : ''}`, segment: index, speed: v, ay, ax,
-      ...eff, groundOffset: { ...(s.bumps ?? {}) }, grade: gr, bank: s.bank,
-    });
-  }
-  // Rough road / bumps: the worst spots along the segment, at the speed the car has there.
-  if (dims && s.road) {
-    const wb = dims.wheelbase / 1000, ht = dims.halfTrack / 1000;
-    worstRoadSpots(s.road, s.distance, wb, ht).forEach((at, k) => {
-      const frac = s.distance > 0 ? Math.min(1, at / s.distance) : 0;
-      const v = Math.sqrt(Math.max(0, v0 * v0 + (v1 * v1 - v0 * v0) * frac));
-      let ay = segmentLatG(scaled, v);
-      if (s.latG !== null && s.latG !== undefined && Number.isFinite(s.latG)) ay *= speedScale * speedScale;
-      if (tooLight(s, ay, ax, gradeAlong(s, at), v, at)) return;
-      const h = wheelHeights(s.road!, at, wb, ht);
-      const ground: Partial<Record<CornerId, number>> = {};
-      for (const id of ['FL', 'FR', 'RL', 'RR'] as CornerId[]) {
-        const v2 = (s.bumps?.[id] ?? 0) + h[id];
-        if (Math.abs(v2) > 1e-6) ground[id] = v2;
-      }
-      out.push({
-        name: `${index + 1}.r${k + 1}`, segment: index, speed: v, ay, ax, at,
-        ...roadEffective(ay, ax, gradeAlong(s, at), s.bank, (v * v * vertCurvature(s, at)) / G), groundOffset: ground, grade: gradeAlong(s, at), bank: s.bank,
-      });
-    });
-  }
-  return out;
-}
-
-/**
- * Steady states of a planned segment: its fastest and slowest points and where it brakes and drives hardest
- * (each at the speed and acceleration planned there), plus the rough road's worst spots at the planned speed.
- */
-function planStates(s: SegmentSpec, index: number, dims?: CarDims): RoadState[] {
-  const pl = s.plan!;
-  // Round 13, O4: planned on the line, the cornering at each point is the line's (its curvature there), not the segment's radius.
-  const latOf = (x: number, v: number) => {
-    const k = s.latG !== null && s.latG !== undefined && Number.isFinite(s.latG) ? null : planCurvature(pl, x);
-    return k === null ? segmentLatG(s, v) : (v * v * k) / G;
-  };
-  const at = pl.s.map((x) => ({ x, ...planAt(pl, Math.min(x + 1e-6, s.distance)) }));
-  const pick = new Map<number, (typeof at)[number]>();
-  const by = (f: (p: (typeof at)[number]) => number) => at.reduce((a, p) => (f(p) > f(a) ? p : a), at[0]!);
-  for (const p of [by((p) => p.v), by((p) => -p.v), by((p) => -p.a), by((p) => p.a)]) pick.set(Math.round(p.x * 10), p);
-  // (On the line: also where it corners hardest.)
-  if (pl.k) { const p = by((q) => Math.abs(latOf(q.x, q.v))); pick.set(Math.round(p.x * 10), p); }
-  const out: RoadState[] = [];
-  let k = 0;
-  for (const p of [...pick.values()].sort((a, b) => a.x - b.x)) {
-    const ay = latOf(p.x, p.v), ax = Math.abs(p.a) > 1e-6 ? p.a / G : 0;
-    if (tooLight(s, ay, ax, gradeAlong(s, p.x), p.v, p.x)) continue;
-    out.push({ name: `${index + 1}.${++k}`, segment: index, speed: p.v, ay, ax, at: p.x, ...roadEffective(ay, ax, gradeAlong(s, p.x), s.bank, (p.v * p.v * vertCurvature(s, p.x)) / G), groundOffset: { ...(s.bumps ?? {}) }, grade: gradeAlong(s, p.x), bank: s.bank });
-  }
-  if (dims && s.road) {
-    const wb = dims.wheelbase / 1000, ht = dims.halfTrack / 1000;
-    worstRoadSpots(s.road, s.distance, wb, ht).forEach((x, j) => {
-      const q = planAt(pl, x);
-      const ay = latOf(x, q.v), ax = q.a / G;
-      if (tooLight(s, ay, ax, gradeAlong(s, x), q.v, x)) return;
-      const h = wheelHeights(s.road!, x, wb, ht);
-      const ground: Partial<Record<CornerId, number>> = {};
-      for (const id of ['FL', 'FR', 'RL', 'RR'] as CornerId[]) {
-        const v2 = (s.bumps?.[id] ?? 0) + h[id];
-        if (Math.abs(v2) > 1e-6) ground[id] = v2;
-      }
-      out.push({ name: `${index + 1}.r${j + 1}`, segment: index, speed: q.v, ay, ax, at: x, ...roadEffective(ay, ax, gradeAlong(s, x), s.bank, (q.v * q.v * vertCurvature(s, x)) / G), groundOffset: ground, grade: gradeAlong(s, x), bank: s.bank });
-    });
-  }
-  return out;
-}
+export const segmentStates: (s: SegmentSpec, index: number, speedScale?: number, dims?: CarDims) => RoadState[] = engine('segmentStates');
 
 export const testStates = (segments: SegmentSpec[], dims?: CarDims): RoadState[] => segments.flatMap((s, i) => segmentStates(s, i, 1, dims));
 
@@ -380,38 +241,8 @@ export interface TrackPoint { x: number; y: number; heading: number }
  * The track drawn from the segments alone (top view): straights and arcs of the turn radius, chained.
  * One polyline per segment, each starting where the previous one ended.
  */
-export function trackPath(segs: (Pick<SegmentSpec, 'distance' | 'path' | 'radius'> & Partial<Pick<SegmentSpec, 'grade' | 'gradeEnd' | 'gradeIn' | 'gradeOut'>>)[], maxStep = 2): TrackPoint[][] {
-  let x = 0, y = 0, heading = 0;
-  return segs.map((s) => {
-    const pts: TrackPoint[] = [{ x, y, heading }];
-    const d = Math.max(0, s.distance);
-    const curv = s.path === 'straight' ? 0 : (s.path === 'left' ? 1 : -1) / Math.max(s.radius, 0.1);
-    // Arcs: at most ~10° per step so they look round.
-    const step = curv ? Math.min(maxStep, (10 * Math.PI) / 180 / Math.abs(curv)) : d;
-    const n = Math.max(1, Math.ceil(d / Math.max(step, 1e-6)));
-    const x0 = x, y0 = y, h0 = heading;
-    for (let i = 1; i <= n; i++) {
-      const sAlong = (d * i) / n;
-      // Over the ground (round 6): a slope covers less ground than its length — as the 3D course draws it.
-      const g = { grade: s.grade ?? 0, gradeEnd: s.gradeEnd, gradeIn: s.gradeIn, gradeOut: s.gradeOut, distance: d };
-      const hd = horizAlong(g, sAlong), c = sAlong > 1e-9 ? hd / sAlong : Math.cos(g.grade);
-      if (curv) {
-        heading = h0 + curv * sAlong;
-        x = x0 + (c * (Math.sin(heading) - Math.sin(h0))) / curv;
-        y = y0 - (c * (Math.cos(heading) - Math.cos(h0))) / curv;
-      } else {
-        x = x0 + hd * Math.cos(h0);
-        y = y0 + hd * Math.sin(h0);
-      }
-      pts.push({ x, y, heading });
-    }
-    return pts;
-  });
-}
+export const trackPath: (segs: (Pick<SegmentSpec, 'distance' | 'path' | 'radius'> & Partial<Pick<SegmentSpec, 'grade' | 'gradeEnd' | 'gradeIn' | 'gradeOut'>>)[], maxStep?: number) => TrackPoint[][] = engine('trackPath');
 
 /** Segment duration, s (constant acceleration over the distance). */
-export function segmentDuration(s: SegmentSpec): number {
-  const v = (s.v0 + s.v1) / 2;
-  return v > 0 ? s.distance / v : Infinity;
-}
+export const segmentDuration: (s: SegmentSpec) => number = engine('segmentDuration');
 

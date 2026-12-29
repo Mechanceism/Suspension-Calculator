@@ -11,8 +11,10 @@ import { type AppState } from '../src/app/store';
 import { buildVehicleProblem } from '../src/app/optimizer';
 import { importProject } from '../src/app/project';
 import { segmentSpec, planOption, driverSpeedOf, TEST_PRESETS, type TestDesign } from '../src/app/tests';
-import { SLIDE_BETA } from '../src/core/tests/worldDriver';
+import { driverNumbers } from './driverNumbers';
 import { slow } from './slow';
+
+const { SLIDE_BETA } = driverNumbers;
 
 const user = importProject(JSON.parse(readFileSync(new URL('./fixtures/hairpinSpin.susp.json', import.meta.url), 'utf8'))).design as unknown as AppState;
 const { problem: p } = buildVehicleProblem(user);

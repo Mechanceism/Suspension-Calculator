@@ -30,7 +30,7 @@ describe('both pedals at once in the vehicle model', () => {
   const loads = { FL: 3500, FR: 3500, RL: 3500, RR: 3500 };
   const at = (o: Parameters<typeof vehicleInputOf>[2], overlap?: Parameters<typeof overlapNet>[0]) => {
     const input = { ...vehicleInputOf(p, asm, o), ...(overlap ? { overlap } : {}) };
-    return fx(tireForcesFor(input, forceSetup(input), loads, caps()));
+    return fx(tireForcesFor(input, loads, caps()));
   };
 
   it('left-foot braking: the same net push, the driven wheels brake less, the others more', () => {
@@ -60,7 +60,7 @@ describe('brake-based traction control (open differential)', () => {
   const loads = { FL: 3500, FR: 3500, RL: 2000, RR: 5000 };
   const rearFx = (tc: boolean, accelG: number, light: number) => {
     const input = { ...vehicleInputOf(p, asm, { lateralG: 0, brakingG: 0, accelG }), ...(tc ? {} : { brakeTC: false }) };
-    const f = fx(tireForcesFor(input, forceSetup(input), loads, caps({ RL: light, RR: 6000 })));
+    const f = fx(tireForcesFor(input, loads, caps({ RL: light, RR: 6000 })));
     return [f.RL, f.RR];
   };
   it('equal drive while both grip; past the lighter wheel\'s grip it is held there and the other takes the rest', () => {

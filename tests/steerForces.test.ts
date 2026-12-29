@@ -8,7 +8,7 @@ import { runTest } from '../src/core';
 import { defaultDesign, type AppState } from '../src/app/store';
 import { buildVehicleProblem } from '../src/app/optimizer';
 import { segmentSpec, planOption, driverSpeedOf, TEST_PRESETS, type TestDesign } from '../src/app/tests';
-import { steerLimit, driverShare, assistMax, steerLevers, tireSteerTorque, DEFAULT_STEER_SYSTEM as S } from '../src/core/tests/steerTorque';
+import { steerLimit, driverShare, assistMax, tireSteerTorque, DEFAULT_STEER_SYSTEM as S } from '../src/core/tests/steerTorque';
 import { steerTable } from '../src/core/tests/handling';
 import { assembleVehicle } from '../src/core/optimize/vehicle';
 import { steeringEffort } from '../src/core/suspension/steeringEffort';
@@ -60,8 +60,8 @@ describe('round 21: the tires\u2019 torque on the steering wheel', () => {
     const geoms = Object.fromEntries(Object.entries(p.designs).map(([k, x]) => [k, x!.geometry]));
     const asm = assembleVehicle(p, geoms as never)!;
     const table = steerTable(p, asm);
-    const L = steerLevers(p, asm, table)!;
-    expect(L).not.toBeNull();
+    const torque = tireSteerTorque(p, asm)!;
+    expect(torque).not.toBeNull();
     const R = p.designs[p.roots.FL]!.profile.radius / 1000;
     // The body's frame as the world (o = identity): x left, y up, z forward; wheel centers where the corners put them.
     const tire = (id: 'FL' | 'FR', fy: number) => {
@@ -69,7 +69,7 @@ describe('round 21: the tires\u2019 torque on the steering wheel', () => {
       return { load: 2000, normal: [0, 1, 0], contact: [x, 0, 0], wheelCenter: [x, R, 0], axis: [id === 'FL' ? 1 : -1, 0, 0], fx: 0, fy, capY: 1e9 } as never;
     };
     // A left turn's side force (to the left) on both fronts, straight ahead.
-    const T = (tp: number, fy: number) => tireSteerTorque(L, p, 0, { FL: tire('FL', fy), FR: tire('FR', fy) } as never, {}, [1, 0, 0, 0], tp);
+    const T = (tp: number, fy: number) => torque(0, { FL: tire('FL', fy), FR: tire('FR', fy) } as never, [1, 0, 0, 0], tp);
     const effUp = table.eff[table.eff.length - 1]! > table.eff[0]! ? 1 : -1;
     // + toward + rack; + rack turns the effective angle by effUp: back toward center from a left turn is −effUp.
     expect(Math.sign(T(0.02, 1000))).toBe(-effUp);

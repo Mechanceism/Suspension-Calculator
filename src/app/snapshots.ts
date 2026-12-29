@@ -11,6 +11,7 @@ import { create } from 'zustand';
 import { useApp, pickDesign, defaultDesign, type DesignState } from './store';
 import { serializeProject, importProject } from './project';
 import { currentResults, download, importedName } from './fileActions';
+import { call, isDesktop } from './desktop/desktop';
 import type { SavedResult } from './savedResults';
 import { CAR_PROFILES, carProfileDesign } from './carProfiles';
 import { resetHistory } from './history';
@@ -139,12 +140,15 @@ export function takeSnapshot(): Snapshot {
   const name = s.fileName ?? 'Untitled layout';
   const now = new Date();
   const file = serializeProject(pickDesign(s), name, { tests: true, results: currentResults() });
-  const fileName = download(file, `${name} snapshot ${stamp(now)}.susp.json`);
+  // (Desktop: kept in the projects folder's Snapshots, without asking.)
+  const fileName = `${name} snapshot ${stamp(now)}.susp.json`.replace(/[\\/:*?"<>|]+/g, '_');
+  if (isDesktop()) call('snapshot_save', { name: fileName, text: JSON.stringify(file, null, 2) }).catch((e: Error) => s.notify(`The snapshot couldn’t be saved as a file (it is in the Results tab until the app is closed): ${e.message}`, 'error'));
+  else void download(file, fileName);
   // What the snapshot holds is what the file holds: read back from it.
   const r = importProject(JSON.parse(JSON.stringify(file)));
   const sn = add({ name, fileName, takenAt: now.toISOString(), design: r.design, results: r.results, source: 'taken' });
   const n = Object.keys(r.results).length;
-  s.notify(`Snapshot “${name}” taken (${n ? `${n} test result${n === 1 ? '' : 's'} saved with it` : 'no up-to-date test results to save with it'}), saved as “${fileName}”. Compare it in the Results tab.`);
+  s.notify(`Snapshot “${name}” taken (${n ? `${n} test result${n === 1 ? '' : 's'} saved with it` : 'no up-to-date test results to save with it'}), saved as “${fileName}”${isDesktop() ? ' in Documents\\Suspension Calculator\\Snapshots' : ''}. Compare it in the Results tab.`);
   return sn;
 }
 

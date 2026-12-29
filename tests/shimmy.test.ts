@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  eigenvalues, deadZoneGain, shimmyScan, shimmyKick, wornParams, shimmyMatrix, shimmyParams, shimmyReport,
+  deadZoneGain, shimmyScan, shimmyKick, wornParams, shimmyParams, shimmyReport,
   vehicleGoalValue, evaluateVehicle, runTest, type ShimmyParams,
 } from '../src/core';
 import { defaultDesign, type AppState } from '../src/app/store';
@@ -17,17 +17,6 @@ const soft: ShimmyParams = { ...car, stiffness: 3000 };
 const axle = (damper: number): ShimmyParams => ({ ...car, stiffness: 6000, damper, spinInertia: 3, radius: 0.45, axle: { inertia: 30, stiffness: 2 * 250000 * 0.75 ** 2, damping: 2 * 1000 * 0.75 ** 2, height: 0.35 } });
 
 describe('shimmy model', () => {
-  it('eigenvalues of small matrices', () => {
-    const e = eigenvalues([[0, 1], [-4, -0.4]]);
-    expect(Math.max(...e.map((x) => Math.abs(x.im)))).toBeCloseTo(Math.sqrt(4 - 0.04), 9);
-    expect(e.every((x) => Math.abs(x.re + 0.2) < 1e-9)).toBe(true);
-    const d = eigenvalues([[-1, 0, 0], [0, -2, 0], [0, 0, 3]]).map((x) => x.re).sort((a, b) => a - b);
-    d.forEach((v, i) => expect(v).toBeCloseTo([-2, -1, 3][i]!, 8));
-    // The model's matrix: a 5-state system, 7 with a solid axle.
-    expect(shimmyMatrix(car, 20)).toHaveLength(5);
-    expect(shimmyMatrix(axle(20), 20)).toHaveLength(7);
-  });
-
   it('free play as a spring: nothing inside the play, the whole spring far beyond it', () => {
     expect(deadZoneGain(0.01, 0.005)).toBe(0);
     expect(deadZoneGain(0.01, 0.02)).toBeCloseTo(0.391, 3);

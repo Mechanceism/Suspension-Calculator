@@ -1,6 +1,6 @@
 # Suspension Calculator
 
-Design, check and tune a car's suspension in your browser. Lay out the arms and links in 3D, see what the geometry does through bump, roll and steering, then put the whole car through driving tests and let the optimizer find a better setup.
+Design, check and tune a car's suspension, in your browser or as a Windows app. Lay out the arms and links in 3D, see what the geometry does through bump, roll and steering, then put the whole car through driving tests and let the optimizer find a better setup.
 
 ![The whole car in the Vehicle view, cornering at 0.75 g with the tires colored by how much of their grip they use](docs/images/vehicle.webp)
 
@@ -35,6 +35,10 @@ as you edit, but plays tests back several times slower:
 ```sh
 npm run dev
 ```
+
+### As a Windows app
+
+The same app can also run as a program of its own, with projects as files, a one-button wind tunnel setup and updates. No installer is published yet: [docs/DESKTOP.md](docs/DESKTOP.md) says how to build one.
 
 ## A quick tour
 
@@ -136,6 +140,7 @@ Then ask in plain words: "make the rear a multilink and see what it does to the 
 - [docs/FEATURES.md](docs/FEATURES.md): every feature, in detail.
 - [docs/MATH.md](docs/MATH.md): the math behind each result.
 - [docs/OPENFOAM.md](docs/OPENFOAM.md): running your car in the OpenFOAM wind tunnel.
+- [docs/DESKTOP.md](docs/DESKTOP.md): the Windows app: what it adds, building and publishing it.
 - [docs/CHARACTER_SOURCES.md](docs/CHARACTER_SOURCES.md): where the typical ranges in Results → Character come from.
 - [GOALS.md](GOALS.md): the project plan, what's done and what's next.
 
@@ -143,6 +148,8 @@ Then ask in plain words: "make the rear a multilink and see what it does to the 
 
 ```sh
 npm test                  # run the test suite (Vitest; about a minute; clears Vitest's cache first)
+npm run engine            # build the simulation engine again after changing sim/ (needs Rust; docs/DESKTOP.md)
+npm run test:engine       # the engine's own tests
 npm run typecheck         # TypeScript type check
 npm run build             # type check + production build to dist/
 npm run compare:layouts   # print camber / roll center for the sample layouts
@@ -152,8 +159,9 @@ npm run compare:layouts   # print camber / roll center for the sample layouts
 
 | Path | Contents |
 |---|---|
-| `src/core/math` | Geometry basics: vectors, rotations, planes and lines, linear algebra, root finding |
-| `src/core/solver` | Generic rigid-body constraint system |
+| `sim` | **The simulation engine (Rust): all the physics below, the drives and the optimizers.** Built into the desktop app, and as WebAssembly (`src/sim/sim.wasm`) for the page and the tests. The files of `src/core` below give its functions' names, types and descriptions |
+| `src/sim` | How the page calls the engine: quick answers in the page, long work in the app or a worker |
+| `src/core/math` | Geometry basics: vectors, rotations, planes and lines |
 | `src/core/suspension` | Kinematics and characteristics for every suspension type |
 | `src/core/vehicle` | The whole car: load transfer, brakes, aero, powertrain, frame, setup character |
 | `src/core/tire` | Tire sizes, grip and the Magic Formula, `.tir` import |
@@ -163,6 +171,7 @@ npm run compare:layouts   # print camber / roll center for the sample layouts
 | `src/core/units` | Unit-aware value entry |
 | `src/core/cfd` | The OpenFOAM wind tunnel: the car's shape, the cases, reading the forces back, STL / OBJ |
 | `src/app` | The app (React + Three.js); it uses `src/core` only through its public functions |
+| `src-tauri` | The desktop app's Rust program (files, windows, updates) |
 | `src/examples` | Sample geometries |
 | `scripts` | Command-line analysis scripts |
 | `tests` | Vitest tests |

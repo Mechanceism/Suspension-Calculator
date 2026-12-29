@@ -14,7 +14,7 @@ import { segmentSpec, planOption, driverSpeedOf, defaultChecks, type TestDesign 
 import { importProject } from '../src/app/project';
 import { slow } from './slow';
 
-const stop = (o: Partial<TestSegmentSpec> = {}) => ({ v0: 17, v1: 0, distance: 30, plan: { s: [0, 30], v: [17, 0] }, ...o }) as unknown as TestSegmentSpec;
+const stop = (o: Partial<TestSegmentSpec> = {}) => ({ path: 'straight', radius: 0, v0: 17, v1: 0, distance: 30, plan: { s: [0, 30], v: [17, 0] }, ...o }) as unknown as TestSegmentSpec;
 const base = PROFILES.default.checks;
 
 describe('Over the end speed (D2)', () => {

@@ -13,10 +13,7 @@
  * axis are found from the motion itself (screw axes between nearby solved poses), so any linkage gives
  * camber / toe curves, instant centers, roll center, KPI and caster like the built-in types.
  */
-import { type Vec3, vec3, add, sub, scale, cross, dot, length, normalize, distance as dist } from '../math/vec3';
-import { mul, mulVec, transpose } from '../math/mat3';
-import { ConstraintSystem, type Pose, coincident, fixedDistance, revolute, cylindrical, prismatic } from '../solver/system';
-import type { Bushing } from './compliance';
+import { type Vec3, vec3, add, scale, distance as dist } from '../math/vec3';
 
 export type CustomJointKind = 'ball' | 'hinge' | 'rod' | 'cylinder' | 'slider';
 
@@ -84,48 +81,6 @@ export function customOrigin(c: CustomLinkage, body: string, wheelCenter: Vec3):
   if (body === 'upright') pts.push(wheelCenter);
   if (!pts.length) return wheelCenter;
   return scale(pts.reduce((a, p) => add(a, p), vec3(0, 0, 0)), 1 / pts.length);
-}
-
-/** Add the linkage's bodies (except the upright, chassis and rack, already there) and joints. */
-export function buildCustom(sys: ConstraintSystem, c: CustomLinkage, wheelCenter: Vec3, bushings?: Bushing[]): void {
-  for (const b of c.bodies) {
-    if (b.id === 'upright') continue;
-    const o = customOrigin(c, b.id, wheelCenter);
-    const pts = c.joints.flatMap((j) => jointPointsOn(j, b.id));
-    sys.addBody(b.id, o, { size: Math.max(1, ...pts.map((p) => dist(p, o))) });
-  }
-  for (const j of c.joints) {
-    // Round 17, R9 (compliance): a joint to the frame is rubber — a hinge's bushings, a rod's end bushings along it, a
-    // ball mount every way; sliding joints stay rigid.
-    const toFrame = j.a === 'chassis' ? j.b : j.b === 'chassis' ? j.a : null;
-    if (bushings && toFrame && toFrame !== 'rack') {
-      if (j.kind === 'hinge') { bushings.push({ name: j.name, body: toFrame, p1: j.p, p2: j.q! }); continue; }
-      if (j.kind === 'ball') { bushings.push({ name: j.name, body: toFrame, p1: j.p }); continue; }
-      if (j.kind === 'rod') {
-        const [frame, end] = j.a === 'chassis' ? [j.p, j.q!] : [j.q!, j.p];
-        bushings.push({ name: j.name, body: toFrame, p1: end, along: sub(end, frame) });
-        continue;
-      }
-    }
-    if (j.kind === 'ball') sys.add(coincident(j.name, sys.attach(j.a, j.p), sys.attach(j.b, j.p)));
-    else if (j.kind === 'hinge') sys.add(revolute(sys, j.name, j.a, j.b, j.p, j.q!));
-    else if (j.kind === 'cylinder') sys.add(cylindrical(sys, j.name, j.a, j.b, j.p, j.q!));
-    else if (j.kind === 'slider') sys.add(prismatic(sys, j.name, j.a, j.b, j.p, j.q!));
-    else sys.add(fixedDistance(j.name, sys.attach(j.a, j.p), sys.attach(j.b, j.q!), dist(j.p, j.q!)));
-  }
-}
-
-/**
- * The screw axis of a body's small motion between two poses (body frames as the solver keeps them): a line
- * (point nearest the origin, direction), or null when it barely turns (a pure translation).
- */
-export function screwBetween(a: Pose, b: Pose): { point: Vec3; dir: Vec3; w: Vec3; v: Vec3 } | null {
-  const R = mul(b.rotation, transpose(a.rotation));
-  // Rotation vector of R (small angles): ω ≈ ½ (R32 − R23, R13 − R31, R21 − R12).
-  const w = vec3((R[7] - R[5]) / 2, (R[2] - R[6]) / 2, (R[3] - R[1]) / 2);
-  const t = sub(b.position, mulVec(R, a.position)); // where the world origin goes
-  if (length(w) < 1e-12) return null;
-  return { point: scale(cross(w, t), 1 / dot(w, w)), dir: normalize(w), w, v: t };
 }
 
 /**

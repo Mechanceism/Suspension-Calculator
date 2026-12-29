@@ -101,11 +101,11 @@ describe('ride over time (Phase B)', () => {
       { kind: 'bump' as const, root: 'FL' as const, lo: 100, hi: 6000, value: 150, label: 'bump' },
       { kind: 'rebound' as const, root: 'FL' as const, lo: 100, hi: 8000, value: 250, label: 'rebound' },
     ];
-    const r = tuneRates(p, tests, vars, { budget: 7, seed: 3 });
+    const r = tuneRates(p, tests, vars, { budget: 7 });
     expect(r.evaluations).toBe(7);
     expect(r.after).toBeLessThan(r.before * 0.9);
     // Stiffer damping than the soft start was found.
     expect(r.x[0]! + r.x[1]!).toBeGreaterThan(400);
-    expect(scoreTests(p, tests).score).toBeCloseTo(r.before, 6);
+    expect(scoreTests(p, tests)).toBeCloseTo(r.before, 6);
   }, slow(400_000));
 });

@@ -14,7 +14,8 @@
  */
 import { LIVE_SERVER_PY } from '../live/liveServerPy';
 
-export const CFD_PORT = 47914;
+/** (Not 47914–47923: those are the AI link's, aiLink.ts. Until round 35 it was 47914, so the two met.) */
+export const CFD_PORT = 47934;
 export const CFD_RUNNER_VERSION = 2;
 export const CFD_RUNNER_FILE = 'sc_cfd_runner.py';
 

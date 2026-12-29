@@ -1,22 +1,13 @@
 import { describe, it, expect } from 'vitest';
 import {
   DoubleWishbone, springLength, springForce, wheelLoadAt, solveEquilibrium, fitFreeLength, rideMetrics,
-  tireRate, illinois, distance, type SpringSpec, type TireForceModel,
+  tireRate, distance, type SpringSpec, type TireForceModel,
 } from '../src/core';
 import { SAMPLE_LAYOUTS } from '../src/examples/sampleLayouts';
 
 const geom = SAMPLE_LAYOUTS.find((l) => l.id === 'C')!.geometry;
 const corner = new DoubleWishbone(geom);
 const spec: SpringSpec = { rate: 60, freeLength: 406 };
-
-describe('illinois root finder', () => {
-  it('finds a bracketed root', () => {
-    expect(illinois((x) => x * x * x - 2, 0, 2)).toBeCloseTo(Math.cbrt(2), 6);
-  });
-  it('rejects an unbracketed interval', () => {
-    expect(() => illinois((x) => x * x + 1, -1, 1)).toThrow();
-  });
-});
 
 describe('spring geometry', () => {
   it('design length is the mount-to-mount distance', () => {

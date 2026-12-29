@@ -2,12 +2,11 @@
  * Tire vertical force models (L4, docs/MATH.md § L4). Pressures in kPa, forces in N, lengths in mm.
  * 1 kPa = 0.001 N/mm².
  */
-import { bisect } from '../math/quadrature';
-import { localPatch, airVolume, type LocalPatch, type TireProfile } from './geometry';
+import { engine } from '../../sim/engine';
+import type { LocalPatch, TireProfile } from './geometry';
 
 /** Standard-atmosphere ambient pressure at altitude (m), kPa. */
-export const ambientPressure = (altitudeM: number): number =>
-  101.325 * Math.pow(1 - 2.25577e-5 * altitudeM, 5.25588);
+export const ambientPressure: (altitudeM: number) => number = engine('ambientPressure');
 
 export interface TireConditions {
   /** Gauge pressure the tire was set to, kPa. */
@@ -47,37 +46,10 @@ export interface TireForce {
 }
 
 /** Vertical tire force for a given patch. */
-export function tireForce(model: TireForceModel, profile: TireProfile, patch: LocalPatch): TireForce {
-  if (!patch.inContact) return { force: 0 };
-  if (model.kind === 'stiffness') return { force: model.rate * Math.max(0, patch.penetration) };
-  const c = model.conditions;
-  const v1 = airVolume(profile);
-  const v2 = model.volumeChange ? Math.max(v1 * 1e-3, v1 - model.volumeFactor * patch.volume) : v1;
-  const p1Abs = c.setPressure + ambientPressure(c.setAltitude);
-  const t1 = c.setTemperature + 273.15;
-  const t2 = c.operatingTemperature + 273.15;
-  const p2Abs = p1Abs * (v1 / v2) * (t2 / t1);
-  const gauge = p2Abs - ambientPressure(c.operatingAltitude);
-  const force = gauge * 1e-3 * patch.area + (model.carcassRate ?? 0) * Math.max(0, patch.penetration);
-  return { force, pressureGauge: gauge, airVolume: v2, volumeChangeRatio: (v2 - v1) / v1 };
-}
-
-/**
- * Does the force model use the patch's sampled penetration (a stiffness tire, a carcass rate)? When not,
- * localPatch(…, sampled = false) gives the same force cheaper — the vehicle solve's hot path.
- */
-export const usesPenetration = (model: TireForceModel): boolean =>
-  model.kind === 'stiffness' || (model.carcassRate ?? 0) !== 0;
+export const tireForce: (model: TireForceModel, profile: TireProfile, patch: LocalPatch) => TireForce = engine('tireForce');
 
 /** Vertical tire stiffness at a load, N/mm (central difference on the back-solved height). */
-export function tireRate(model: TireForceModel, profile: TireProfile, tilt: number, load: number): number {
-  const d = Math.max(load * 0.02, 1);
-  const fLo = Math.max(load - d, 1e-6);
-  const fHi = load + d;
-  const hLo = solveLoadedHeight(model, profile, tilt, fLo).centerHeight;
-  const hHi = solveLoadedHeight(model, profile, tilt, fHi).centerHeight;
-  return (fHi - fLo) / (hLo - hHi);
-}
+export const tireRate: (model: TireForceModel, profile: TireProfile, tilt: number, load: number) => number = engine('tireRate');
 
 export interface LoadedTire {
   /** Wheel center height above the ground that carries the load, mm. */
@@ -92,25 +64,7 @@ export interface LoadedTire {
  * Back-solve the wheel-center height at which the tire carries `load` (N), at axle tilt n·a.
  * Force decreases monotonically with height, so a bracketed bisection always converges.
  */
-export function solveLoadedHeight(model: TireForceModel, profile: TireProfile, tilt: number, load: number): LoadedTire {
-  const evalAt = (h: number) => {
-    const patch = localPatch(profile, h, tilt);
-    return { patch, result: tireForce(model, profile, patch) };
-  };
-  const cosG = Math.sqrt(Math.max(1e-12, 1 - tilt * tilt));
-  // Highest height with possible contact, and lowest before the rim meets the ground everywhere.
-  const hi = profile.radius * cosG + Math.abs(tilt) * profile.width / 2 + 1e-6;
-  const lo = profile.rimRadius * cosG - Math.abs(tilt) * profile.width / 2;
-  if (load <= 0) {
-    const r = evalAt(hi);
-    return { centerHeight: hi, ...r, bottomedOut: false };
-  }
-  const atLo = evalAt(lo);
-  if (atLo.result.force < load) return { centerHeight: lo, ...atLo, bottomedOut: true };
-  const h = bisect((x) => evalAt(x).result.force - load, lo, hi, 1e-5);
-  const r = evalAt(h);
-  return { centerHeight: h, ...r, bottomedOut: r.patch.bottomedOut };
-}
+export const solveLoadedHeight: (model: TireForceModel, profile: TireProfile, tilt: number, load: number) => LoadedTire = engine('solveLoadedHeight');
 
 /**
  * Set pressure with no load (gauge, kPa) from a pressure measured with the tire carrying `load` (N) at the

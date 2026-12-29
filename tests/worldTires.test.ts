@@ -97,7 +97,7 @@ describe('the tires along the road in the world frame (round 11, M3c)', () => {
     }
     expect(stopped).toBe(true);
     expect((x - x0) / (v0 * v0 / (2 * 0.5 * g))).toBeCloseTo(1, 2);
-    const dive = solveVehicle({ ...vehicleInputOf(p, asmOf(p), { lateralG: 0, brakingG: 0.5, accelG: 0 }), corners: c.corners });
+    const dive = solveVehicle({ ...vehicleInputOf(p, asmOf(p), { lateralG: 0, brakingG: 0.5, accelG: 0 }) });
     expect(-pitch / (dive.pose.pitch - c.steady.pose.pitch)).toBeCloseTo(1, 1);
     // Stopped, it holds.
     const xs = c.centerOfMass(st).p[0];
@@ -142,7 +142,7 @@ describe('the tires along the road in the world frame (round 11, M3c)', () => {
     expect(st.w[2]).toBeCloseTo(r0, 3);
     // Against the steady solve at that lateral acceleration.
     const asm = asmOf(p);
-    const turn = solveVehicle({ ...vehicleInputOf(p, asm, { lateralG: ay / g, brakingG: 0, accelG: 0 }), corners: c.corners });
+    const turn = solveVehicle({ ...vehicleInputOf(p, asm, { lateralG: ay / g, brakingG: 0, accelG: 0 }) });
     const att = c.attitude(st);
     expect(att.roll / turn.pose.roll).toBeCloseTo(1, 1);
     for (const id of IDS) expect(e.tires[id].load / turn.corners[id].tireLoad).toBeCloseTo(1, 1);
@@ -159,7 +159,7 @@ describe('the tires along the road in the world frame (round 11, M3c)', () => {
   it('the tabulated tire peaks match the Magic Formula itself (to 0.5 %; past its top load, the formula itself)', () => {
     const t = peaksTable(DEFAULT_MF, 83, 4000);
     const err = (fz: number, gm: number) => {
-      const a = t(fz, gm), b = mfPeaks(DEFAULT_MF, { fz, gamma: gm, pressure: 83 });
+      const a = t.at(fz, gm), b = mfPeaks(DEFAULT_MF, { fz, gamma: gm, pressure: 83 });
       return Math.max(Math.abs(a.x / b.x - 1), Math.abs(a.ky / b.ky - 1), Math.abs(a.y / b.y - 1), Math.abs(a.slideX - b.slideX));
     };
     let inside = 0, past = 0;

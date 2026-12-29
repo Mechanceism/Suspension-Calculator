@@ -14,6 +14,7 @@ import { CORNER_COLORS } from '../compareView';
 import { QuarterView, type QuarterViewValue } from './SafeHtml';
 import { between, cornerFrame, ease, lastCamera, onScreen, placeFor, recallView, rememberView, sameFrame, sweepStep, viewHeight, type CamPose } from './cameraMemory';
 import { FadeRoot, fadeIn, isLeaving } from './viewFade';
+import { RestWhenStill } from './RestWhenStill';
 import { Local } from '../panels/UnitText';
 import { useCanvasSettings } from '../device';
 
@@ -536,6 +537,7 @@ export function Viewport({ model, active = true, design = null, ghosts = [], edi
           ? <OrthographicCamera makeDefault position={[300, 150, 5000]} zoom={0.6} near={1} far={100000} />
           : <PerspectiveCamera makeDefault position={[300, 150, 3500]} fov={30} near={1} far={100000} />}
         <CameraRig target={target} memoryKey="corner" frame={frame} active={active} mirror={mirror} />
+        <RestWhenStill active={active} />
         <FadeRoot viewKey="corner" />
         <DevProjectBridge />
         {/* A right-hand corner is drawn mirrored (its design is the left one's): the right side, as on the car. */}

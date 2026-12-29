@@ -91,9 +91,9 @@ export function AiLinkDialog() {
           </label>
         ))}
         <label className="check-row" style={{ margin: '8px 0 2px', alignItems: 'baseline' }}>
-          <input type="checkbox" checked={ai.scripts} onChange={(e) => setAiScripts(e.target.checked)} /> <span><b>Let the AI run scripts</b> (JavaScript, off by default) <span className="hint small-text">For sweeps that would take it many requests (a loop over values, a test each). Every script it sends waits in the console with its whole code for you to read and Allow, whatever the setting above: a script can do anything this page can, including read what&apos;s kept in this browser.{ai.scripts && ai.status === 'paired' && (ai.bridge ?? 1) < 2 ? ' This link was downloaded before scripts: download it again and restart your AI.' : ''}</span></span>
+          <input type="checkbox" checked={ai.scripts} onChange={(e) => setAiScripts(e.target.checked)} /> <span><b>Let the AI run scripts</b> (JavaScript, off by default) <span className="hint small-text">For sweeps that would take it many requests (a loop over values, a test each). Every script it sends waits in the console with its whole code for you to read and Allow, whatever the setting above: a script can do anything this page can, including read what&apos;s kept on this computer.{ai.scripts && ai.status === 'paired' && (ai.bridge ?? 1) < 2 ? ' This link was downloaded before scripts: download it again and restart your AI.' : ''}</span></span>
         </label>
-        <p className="hint small-text">When it asks, the console shows what and waits for <b>Allow</b> or <b>Deny</b>. <b>Pause</b> (here or in the console) turns away what it sends until you carry on. Kept in this browser.</p>
+        <p className="hint small-text">When it asks, the console shows what and waits for <b>Allow</b> or <b>Deny</b>. <b>Pause</b> (here or in the console) turns away what it sends until you carry on. Kept on this computer.</p>
         <div className="modal-actions"><button onClick={close}>Close</button></div>
       </div>
     </div>

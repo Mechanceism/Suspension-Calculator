@@ -15,6 +15,7 @@
  */
 
 /** A material's handbook values (yield strength MPa = N/mm², Young's modulus GPa). */
+import { engine } from '../../sim/engine';
 export interface Material { id: string; label: string; yieldMPa: number; modulusGPa: number; note?: string }
 
 /**
@@ -161,40 +162,17 @@ export interface LegMountAt { what: string; along: number; off: number }
 export const legMoments = (l: Extract<PartLoad, { kind: 'leg' }>) => ({ bending: l.bending ?? l.transverse * l.length, torsion: l.torsion ?? 0 });
 
 /** A part's load in a few words (its biggest force, N, for tables). */
-export function loadSize(l: PartLoad): number {
-  switch (l.kind) {
-    case 'link': return Math.abs(l.axial);
-    case 'leg': return Math.hypot(l.axial, l.transverse);
-    case 'joint': return Math.hypot(l.radial, l.axial);
-    case 'other': return l.force;
-  }
-}
+export const loadSize: (l: PartLoad) => number = engine('loadSize');
 
 /** A round tube's section: area (mm²), second moment (mm⁴), radius of gyration (mm), outer fibre (mm). Null: not a tube. */
-export function tubeSection(od: number, wall: number): { area: number; inertia: number; gyration: number; c: number } | null {
-  if (!(od > 0) || !(wall > 0)) return null;
-  const id = Math.max(0, od - 2 * wall);
-  const area = (Math.PI / 4) * (od ** 2 - id ** 2);
-  const inertia = (Math.PI / 64) * (od ** 4 - id ** 4);
-  return { area, inertia, gyration: Math.sqrt(inertia / area), c: od / 2 };
-}
+export const tubeSection: (od: number, wall: number) => { area: number; inertia: number; gyration: number; c: number } | null = engine('tubeSection');
 
 /**
  * A tube's strength along it (N): pulled, at yield (σ_y A); pushed, the buckling load with its ends pinned (K = 1) —
  * Euler's π² E A / λ² for a slender tube (λ = L / r ≥ λc = √(2π² E / σ_y)), Johnson's A (σ_y − (σ_y λ / 2π)² / E) for a
  * short one, where Euler's would overstate it (it is at most the yield load). `mode`: which held.
  */
-export function tubeAxialStrength(t: { od: number; wall: number; yieldMPa: number; modulusGPa: number }, length: number): { tension: number; compression: number; mode: 'yield' | 'johnson' | 'euler' } | null {
-  const s = tubeSection(t.od, t.wall);
-  if (!s || !(t.yieldMPa > 0) || !(t.modulusGPa > 0)) return null;
-  const Sy = t.yieldMPa, E = t.modulusGPa * 1000;
-  const tension = Sy * s.area;
-  if (!(length > 0)) return { tension, compression: tension, mode: 'yield' };
-  const lam = length / s.gyration;
-  const lamC = Math.sqrt((2 * Math.PI ** 2 * E) / Sy);
-  if (lam >= lamC) return { tension, compression: (Math.PI ** 2 * E * s.area) / lam ** 2, mode: 'euler' };
-  return { tension, compression: s.area * (Sy - (Sy * lam / (2 * Math.PI)) ** 2 / E), mode: 'johnson' };
-}
+export const tubeAxialStrength: (t: { od: number; wall: number; yieldMPa: number; modulusGPa: number }, length: number) => { tension: number; compression: number; mode: 'yield' | 'johnson' | 'euler' } | null = engine('tubeAxialStrength');
 
 /** A spec's tube values (its material's, or its own custom ones), or null when it isn't a complete tube. */
 export function tubeOf(spec: PartStrengthSpec): { od: number; wall: number; yieldMPa: number; modulusGPa: number } | null {
@@ -216,24 +194,7 @@ export function sourcesFor(kind: LoadKind): StrengthSource[] {
  * A part's strength as forces (N): what it holds pulled and pushed (a joint: radial and axial). `estimate`: the app's
  * generic rating for it (N). Null: not enough set to say (a tube without its sizes, say).
  */
-export function strengthForces(spec: PartStrengthSpec | undefined, kind: LoadKind, length: number, estimate: number | null): { tension: number; compression: number } | { radial: number; axial: number } | null {
-  const s = spec ?? { source: 'estimate' as const };
-  if (s.source === 'entered') {
-    if (!(s.tension! > 0)) return null;
-    return kind === 'joint' ? { radial: s.tension!, axial: s.compression! > 0 ? s.compression! : s.tension! } : { tension: s.tension!, compression: s.compression! > 0 ? s.compression! : s.tension! };
-  }
-  if (s.source === 'tube' && (kind === 'link' || kind === 'leg')) {
-    const t = tubeOf(s);
-    const a = t ? tubeAxialStrength(t, length) : null;
-    return a ? { tension: a.tension, compression: a.compression } : null;
-  }
-  if (s.source === 'catalog' && kind === 'joint') {
-    if (!(s.radial! > 0)) return null;
-    return { radial: s.radial!, axial: s.axial! > 0 ? s.axial! : s.radial! };
-  }
-  if (!(estimate! > 0)) return null;
-  return kind === 'joint' ? { radial: estimate!, axial: estimate! } : { tension: estimate!, compression: estimate! };
-}
+export const strengthForces: (spec: PartStrengthSpec | undefined, kind: LoadKind, length: number, estimate: number | null) => { tension: number; compression: number } | { radial: number; axial: number } | null = engine('strengthForces');
 
 /**
  * How much of a part's strength a load uses (1: at its strength). Each way the strength is given, its share, added
@@ -246,31 +207,7 @@ export function strengthForces(spec: PartStrengthSpec | undefined, kind: LoadKin
  *   estimate / entered on other parts — the force's size ÷ the strength.
  * Null: the strength isn't known.
  */
-export function strengthUse(load: PartLoad, spec: PartStrengthSpec | undefined, estimate: number | null): number | null {
-  const s = spec ?? { source: 'estimate' as const };
-  const length = load.kind === 'link' || load.kind === 'leg' ? load.length : 0;
-  // The generic estimate rates a part by its force's size, as the tests' part check always has.
-  if (s.source === 'estimate') return estimate! > 0 ? loadSize(load) / estimate! : null;
-  const f = strengthForces(s, load.kind, length, estimate);
-  if (!f) return null;
-  if ('radial' in f) {
-    if (load.kind !== 'joint') return loadSize(load) / f.radial;
-    return load.radial / f.radial + Math.abs(load.axial) / f.axial;
-  }
-  if (load.kind === 'joint' || load.kind === 'other') return loadSize(load) / f.tension;
-  const alongOf = (x: number) => (x >= 0 ? x / f.tension : -x / f.compression);
-  // A leg with a mount on it: the worse of its force along it at the pivot and past the mount.
-  const along = Math.max(alongOf(load.axial), load.kind === 'leg' && load.axialOut !== undefined ? alongOf(load.axialOut) : 0);
-  if (load.kind !== 'leg') return along;
-  const { bending, torsion } = legMoments(load);
-  if (!(bending > 0) && !(torsion > 0)) return along;
-  const t = tubeOf(s);
-  const sec = t ? tubeSection(t.od, t.wall) : null;
-  // Entered: only the force along it is rated (its across is said apart: bendingNote).
-  if (!t || !sec) return along;
-  // The worst section's bending and twist as one stress (von Mises: σ = M c / I, τ = T c / 2I).
-  return along + (Math.hypot(bending, Math.sqrt(0.75) * torsion) * sec.c) / sec.inertia / t.yieldMPa;
-}
+export const strengthUse: (load: PartLoad, spec: PartStrengthSpec | undefined, estimate: number | null) => number | null = engine('strengthUse');
 
 /**
  * Round 23, step 2: the assembly a part belongs to, for the Strength menu's list (the user: "grouped by their

@@ -1,10 +1,14 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
-import { App } from './App';
+import { loadEngine } from '../sim/load';
+import { call, isDesktop } from './desktop/desktop';
 import './styles.css';
 
-createRoot(document.getElementById('root')!).render(
-  <StrictMode>
-    <App />
-  </StrictMode>,
+// In the desktop app, work started before the page was loaded again has nobody to tell: stop it.
+if (isDesktop()) void call('sim_stop_all').catch(() => undefined);
+// The simulation engine first: the app's own modules may ask it things as they load.
+const root = createRoot(document.getElementById('root')!);
+loadEngine().then(() => import('./App')).then(
+  ({ App }) => root.render(<StrictMode><App /></StrictMode>),
+  (e: unknown) => root.render(<p style={{ padding: 24 }}>The app could not start: {e instanceof Error ? e.message : String(e)}</p>),
 );

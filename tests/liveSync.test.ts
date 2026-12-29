@@ -2,7 +2,8 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { useApp, defaultDesign } from '../src/app/store';
 import { initHistory, resetHistory, undo } from '../src/app/history';
-import { connectLive, disconnectLive, setSocketMaker, useLive, resolveSync, STATE_MS, DESIGN_MS } from '../src/app/live/liveLink';
+import { connectLive, disconnectLive, setSocketMaker, useLive, resolveSync, takeOriginFit, STATE_MS, DESIGN_MS } from '../src/app/live/liveLink';
+import { defaultPlacement } from '../src/app/placement';
 import { fusionAddinPy } from '../src/app/live/fusionAddin';
 import { blenderAddonPy } from '../src/app/live/blenderAddon';
 
@@ -154,6 +155,33 @@ describe('picking up: Fusion', () => {
     expect(py).toContain('_server.send(_state_msg())');
     expect(py).toContain("out['params'][q.name] = round(_val(q, _unit_kind(q.unit)), 6)");
   });
+
+  // Round 35, T5 (the user: "I was immediatly met with the dimenions are off message because I selected the front axle
+  // origin in the program before and it didn't assume that on the refresh").
+  it('the origin alone differs: said so, with the one that fits; taking it leaves nothing to choose', () => {
+    const there = { ...defaultPlacement('fusion'), ref: { at: 'front' as const, point: '', height: 'own' as const, center: true } };
+    st().setPlacement('fusion', there);
+    link(fusionHolding(first));
+    const held = (() => { resolveSync('app'); return fusionHolding(sock.of('design').at(-1)); })();
+    disconnectLive();
+    // The page refreshed: the project's origin back to its default.
+    useApp.setState({ placement: undefined });
+    link(held);
+    const fit = useLive.getState().sync!.fit!;
+    expect(fit.text).toBe('the front axle, at the wheel centers');
+    expect(fit.same).toBe(useLive.getState().sync!.diffs.filter((d) => d.kind === 'point').length);
+    takeOriginFit();
+    expect(useLive.getState().sync).toBeNull();
+    expect(st().placement!.fusion!.ref).toMatchObject({ at: 'front', height: 'own' });
+    expect(fusionHolding(sock.of('design').at(-1)).points).toEqual(held.points);
+  });
+
+  it('points changed on their own: no origin offered', () => {
+    const held = fusionHolding(first);
+    Object.values(held.points).slice(0, 6).forEach((p, i) => { p[i % 3]! += 3 + i; });
+    link(held);
+    expect(useLive.getState().sync!.fit).toBeNull();
+  });
 });
 
 describe('picking up: Blender', () => {
@@ -188,6 +216,29 @@ describe('picking up: Blender', () => {
     resolveSync('cad');
     const after = st().geom.points.lcaOut.map((f) => f.value);
     expect(Math.hypot(after[0]! - before[0]!, after[1]! - before[1]!, after[2]! - before[2]!)).toBeCloseTo(10, 2);
+  });
+
+  it('another origin there and a point changed too (round 35, T5): the origin offered, the point still asked about', () => {
+    disconnectLive();
+    const there = { ...defaultPlacement('blender'), ref: { at: 'rear' as const, point: '', height: 'ground' as const, center: true } };
+    st().setPlacement('blender', there);
+    connectLive('blender', '42');
+    sock.open();
+    sock.recv({ type: 'welcome', target: 'blender', protocol: 3, host: 'Blender 5.3.1' });
+    sock.recv({ type: 'state', units: 'm', points: {}, synced: null });
+    const points: Record<string, number[]> = Object.fromEntries(sock.of('design').at(-1).rig.points.map((p: any) => [p.name, [...p.rest]]));
+    disconnectLive();
+    useApp.setState({ placement: undefined });
+    const one = Object.keys(points)[3]!;
+    points[one]![2]! += 0.007;
+    connectLive('blender', '42');
+    sock.open();
+    sock.recv({ type: 'welcome', target: 'blender', protocol: 3, host: 'Blender 5.3.1' });
+    sock.recv({ type: 'state', units: 'm', points, synced: null });
+    expect(useLive.getState().sync!.fit!.text).toBe('the rear axle, on the ground');
+    takeOriginFit();
+    expect(useLive.getState().sync!.diffs.map((d) => d.name)).toEqual([one]);
+    expect(useLive.getState().sync!.fit).toBeNull();
   });
 
   it('the add-on keeps the record in the .blend (and a posed rig stands for its record)', () => {

@@ -3,34 +3,15 @@
  * width and a margin; outside – apex – outside, not the shortest.
  */
 import { describe, expect, it } from 'vitest';
-import { plannedLine, lineAt, solveBoxQP, bandedCholeskySolve, LINE_MARGIN, LINE_MARGIN_SHARE, type LineSegment } from '../src/core/tests/line';
+import { plannedLine, lineAt, type LineSegment } from '../src/core/tests/line';
+import { driverNumbers } from './driverNumbers';
 import { slow } from './slow';
+
+const { LINE_MARGIN, LINE_MARGIN_SHARE } = driverNumbers;
 
 const seg = (path: 'straight' | 'left' | 'right', distance: number, radius = 0, trackWidth?: number): LineSegment =>
   ({ distance, path, radius, grade: 0, bank: 0, ...(trackWidth !== undefined ? { trackWidth } : {}) });
-const maxAbs = (a: Float64Array, from = 0, to = a.length) => { let m = 0; for (let i = from; i < to; i++) m = Math.max(m, Math.abs(a[i]!)); return m; };
-
-describe('the solver', () => {
-  it('banded Cholesky solves a banded system', () => {
-    // Tridiagonal 4 −1: A x = b with x = [1, 2, 3, 4].
-    const A = [0, 1, 2, 3].map((i) => Float64Array.from([4, i < 3 ? -1 : 0]));
-    const x = [1, 2, 3, 4];
-    const b = Float64Array.from(x.map((v, i) => 4 * v - (i > 0 ? x[i - 1]! : 0) - (i < 3 ? x[i + 1]! : 0)));
-    const s = bandedCholeskySolve(A, b);
-    x.forEach((v, i) => expect(s[i]!).toBeCloseTo(v, 10));
-  });
-  it('box bounds: the unconstrained answer clamped where it must be, the rest re-solved', () => {
-    // min ½ Σ (x_i − t_i)² + ½ Σ (x_{i+1} − x_i)² with x ≤ 1: H tridiagonal.
-    const t = [0, 3, 0];
-    const Hb = [Float64Array.from([2, -1]), Float64Array.from([3, -1]), Float64Array.from([2, 0])];
-    const g = Float64Array.from(t.map((v) => -v));
-    const r = solveBoxQP(Hb, g, Float64Array.from([-9, -9, -9]), Float64Array.from([9, 1, 9]));
-    expect(r.x[1]!).toBeCloseTo(1, 12);
-    // The others then minimise (x0 − 0)² + (1 − x0)²: 0.5.
-    expect(r.x[0]!).toBeCloseTo(0.5, 10);
-    expect(r.x[2]!).toBeCloseTo(0.5, 10);
-  });
-});
+const maxAbs = (a: number[], from = 0, to = a.length) => { let m = 0; for (let i = from; i < to; i++) m = Math.max(m, Math.abs(a[i]!)); return m; };
 
 describe('the planned line', () => {
   // (The O3 geometry: the margin alone — O4's share of the room tested below.)

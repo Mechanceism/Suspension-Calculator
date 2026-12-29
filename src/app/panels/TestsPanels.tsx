@@ -531,7 +531,7 @@ export function PassRules({ test }: { test: TestDesign }) {
         <button className="chip" onClick={() => {
           const name = prompt('Save these pass rules as a profile named:');
           if (name?.trim()) { saveProfile({ name: name.trim(), checks: withoutIgnore(test.checks) }); updateTest(test.id, (t) => ({ ...t, profile: `user:${name.trim()}` })); }
-        }} title="Keep these rules for other tests (saved in this browser; Settings export includes them)">Save as profile…</button>
+        }} title="Keep these rules for other tests (saved on this computer; Settings export includes them)">Save as profile…</button>
       </div>
       <ChecksTable checks={test.checks} onChange={(checks) => updateTest(test.id, (t) => ({ ...t, checks, profile: onlyIgnoreChanged(t.checks, checks) ? t.profile : 'custom' }))} />
       <p className="hint">Pass = never checked · Warning = reported, the test still passes · Fail. The optimizer must meet Fail rules and tries to reduce Warnings. <b>Ignore</b> turns a rule off for now (it counts as Pass) and keeps its severity for when you tick it back on — to see what you're looking for. A segment with its own rules has its own ticks.</p>

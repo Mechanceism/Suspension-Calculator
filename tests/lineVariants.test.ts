@@ -42,10 +42,10 @@ describe('the line’s variants', () => {
     // Away from the turn the line is free to leave the middle again: well out of the turn's band before the straights end.
     expect(Math.abs(lineAt(gentler, 25).n)).toBeGreaterThan(3.3 * (1 - LINE_SHARES[2]!) + 0.2);
   });
-  it('plannedLine keeps the lines it solved: the same road and options give the same line', () => {
-    expect(plannedLine(specs, { carWidth: 1.4 })).toBe(least);
-    expect(plannedLine(specs.map((s) => ({ ...s })), { carWidth: 1.4 })).toBe(least);
-    expect(plannedLine(specs, { carWidth: 1.5 })).not.toBe(least);
+  it('the same road and options give the same line, another width another', () => {
+    expect(plannedLine(specs, { carWidth: 1.4 })).toEqual(least);
+    expect(plannedLine(specs.map((s) => ({ ...s })), { carWidth: 1.4 })).toEqual(least);
+    expect(plannedLine(specs, { carWidth: 1.5 })).not.toEqual(least);
   });
 });
 

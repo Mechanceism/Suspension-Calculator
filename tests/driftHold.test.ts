@@ -1,12 +1,14 @@
 // Round 17, R12c: the driver holds the drift the handbrake starts (the Drift style's drift angle).
 import { describe, expect, it } from 'vitest';
 import { runTest, DEFAULT_STYLE_VALUES } from '../src/core';
-import { DRIFT_GAIN } from '../src/core/tests/worldDriver';
+import { driverNumbers } from './driverNumbers';
 import type { VehicleProblem } from '../src/core/optimize/vehicle';
 import { defaultDesign, type AppState } from '../src/app/store';
 import { buildVehicleProblem } from '../src/app/optimizer';
 import { TEST_PRESETS, segmentSpec, planOption, driverSpeedOf, newSegment, type TestDesign } from '../src/app/tests';
 import { slow } from './slow';
+
+const { DRIFT_GAIN } = driverNumbers;
 
 const problem = () => buildVehicleProblem(defaultDesign() as unknown as AppState).problem;
 const geoms = (p: VehicleProblem) => Object.fromEntries(Object.entries(p.designs).map(([r, x]) => [r, x!.geometry]));

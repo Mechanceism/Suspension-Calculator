@@ -7,7 +7,7 @@
  *
  * Blender's world is the run's: metres, x and y level, z up (the course starts at the origin heading +x).
  */
-import { course, courseRoadHeight, placeOnCourse } from '../core/tests/course';
+import { course, courseRoadHeights, placeOnCourse } from '../core/tests/course';
 import type { PlaybackFrame } from '../core/tests/run';
 import { CORNER_IDS, isLeft, type CornerId } from '../core/vehicle/vehicle';
 import type { CadFrame, Dir } from './measureFrame';
@@ -164,12 +164,13 @@ export function bakeRun(run: BlenderRun, fps: number, cad: CadFrame): RunBake {
   const verts: number[] = [], faces: number[] = [];
   let minZ = Infinity;
   const box = [Infinity, -Infinity, Infinity, -Infinity];
+  const heights = courseRoadHeights(run.segs, points.flatMap((p) => Array.from({ length: M }, (_, j) => ({ segment: p.segment, s: p.s, lateral: (run.halfWidth[p.segment] ?? 3) * ((2 * j) / (M - 1) - 1) }))));
   points.forEach((pt, i) => {
     const w = run.halfWidth[pt.segment] ?? 3;
     for (let j = 0; j < M; j++) {
       const lat = -w + (2 * w * j) / (M - 1);
       const x = pt.x - lat * Math.sin(pt.heading), y = pt.y + lat * Math.cos(pt.heading);
-      const z = pt.z - lat * Math.sin(pt.bank) + courseRoadHeight(run.segs, pt, lat) / 1000;
+      const z = pt.z - lat * Math.sin(pt.bank) + heights[i * M + j]! / 1000;
       verts.push(r5(x), r5(y), r5(z));
       minZ = Math.min(minZ, z);
       box[0] = Math.min(box[0]!, x); box[1] = Math.max(box[1]!, x); box[2] = Math.min(box[2]!, y); box[3] = Math.max(box[3]!, y);

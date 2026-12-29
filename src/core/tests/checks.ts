@@ -3,7 +3,8 @@
  * the test still passes, Fail) and, where it makes sense, a threshold. Profiles set them all at once.
  * The optimizer treats Fail checks as hard requirements and Warning checks as soft penalties.
  */
-import { CORNER_IDS, isFront, type CornerId, type VehicleResult } from '../vehicle/vehicle';
+import { engine } from '../../sim/engine';
+import type { CornerId, VehicleResult } from '../vehicle/vehicle';
 import type { SteerNeed } from './steer';
 
 export type Severity = 'pass' | 'warn' | 'fail';
@@ -239,166 +240,17 @@ export interface StateFacts {
     laneCarWidth?: number;
   };
   /** Round 9, K1: the frame's least clearance to the ground now (mm; < 0 = into it) and where. */
-  frame?: { clearance: number; where: string };
+  frame?: { clearance: number; /** Which side, and how far back from the front axle (a share of the wheelbase). */ left: boolean; share: number };
   /** Towing: the load on the hitch ball now (N), the hitch's rating (N, 0 = none) and the static tongue share (0–1). */
   hitch?: { load: number; limit: number; share: number };
 }
 
-const pct = (x: number) => `${(x * 100).toFixed(0)}%`;
-const sevOf = (p: CheckProfile, id: CheckId) => (p[id] ?? base[id]).severity;
-
 /** Findings for one solved state (only checks whose severity isn't Pass). */
-export function classifyState(f: StateFacts, profile: CheckProfile): Finding[] {
-  const out: Finding[] = [];
-  const add = (check: CheckId, text: string, corners?: CornerId[]) => {
-    const severity = sevOf(profile, check);
-    if (severity !== 'pass') out.push({ check, severity, text, corners });
-  };
-  const r = f.result;
-  // Independent of the solve: more than the tires can give at rest can never pass.
-  if (f.requiredG > f.availableG * 1.001) add('beyondGrip', `Needs ${f.requiredG.toFixed(2)} g, the tires give at most about ${f.availableG.toFixed(2)} g: no suspension can pass this`);
-  const st = f.steer;
-  if (st?.none) add('steerLimit', "No steered wheels (or the rack doesn't turn them): the car can't follow the turn");
-  else if (st?.over && st.offLine !== undefined) {
-    // Over time, steering back to the line (the car ran wide or slid): not the turn being too tight.
-    add('steerLimit', `Steering at full lock to get back to the line (${Math.abs(st.offLine).toFixed(2)} m ${st.offLine > 0 ? 'left' : 'right'} of it): it asks ${Math.abs(st.wheelAngle).toFixed(1)}° at the road wheels`
-      + `${(st.turnAngle ?? 0) !== 0 ? `, the turn itself ${Math.abs(st.turnAngle!).toFixed(1)}°` : ' on a straight'}; full lock gives ${st.maxAngle.toFixed(1)}°`);
-  } else if (st?.over) {
-    add('steerLimit', `Too tight for the steering: needs ${Math.abs(st.wheelAngle).toFixed(1)}° at the road wheels${Math.abs(st.slip) > 0.05 ? ` (${st.slip > 0 ? '+' : '−'}${Math.abs(st.slip).toFixed(1)}° of it for the tires' slip)` : ''}`
-      + `${Number.isFinite(st.rack) ? ` (rack ${Math.abs(st.rack).toFixed(1)} mm, limit ±${st.limit.toFixed(0)} mm)` : ''}; full lock gives ${st.maxAngle.toFixed(1)}°`);
-  }
-  const hd = f.handling;
-  if (hd) {
-    // Round 13, O2: the car's edges within the track (its width from the course type or the segment, else the lane as a
-    // share of the car's width, round 4): the car's center may stray (track − car width) / 2 either side.
-    const lane = laneShare(profile.pathError?.threshold);
-    const width = hd.carWidth && hd.carWidth > 0 ? hd.carWidth : 1.4;
-    const track = trackOf(hd.trackWidth, lane, width, hd.laneCarWidth);
-    const allowed = (track - width) / 2;
-    const what = hd.trackWidth !== undefined && hd.trackWidth > 0 ? `the car's edges within the track, ${track.toFixed(2)} m wide`
-      : `a lane ${Math.round(lane * 100)} % of the car's width${hd.laneCarWidth !== undefined && hd.laneCarWidth > 0 && Math.abs(hd.laneCarWidth - width) > 0.0005 ? ` as the optimizing began (${track.toFixed(2)} m)` : ''}`;
-    if (allowed < 0) add('pathError', `The car (${width.toFixed(2)} m wide over its tires) is wider than the track (${track.toFixed(2)} m)`);
-    else if (Math.abs(hd.pathError) > allowed) add('pathError', `${Math.abs(hd.pathError).toFixed(2)} m off the line (${hd.pathError > 0 ? 'left' : 'right'} of the path; allowed ${allowed.toFixed(2)} m: ${what})${hd.atLock ? ', steering at full lock' : ''}`);
-    if (Math.abs(hd.sideslip) > (profile.spin?.threshold ?? 12)) add('spin', `Sideslip ${Math.abs(hd.sideslip).toFixed(1)}°: the car slides sideways / spins`);
-    if (hd.jackknife) add('trailerSway', `The trailer jackknifes (articulation ${Math.abs(hd.articulation ?? 0).toFixed(0)}°)`);
-    else if (hd.sway !== undefined && hd.sway > (profile.trailerSway?.threshold ?? 5)) add('trailerSway', `Trailer sway ±${hd.sway.toFixed(1)}°`);
-  }
-  const hi = f.hitch;
-  if (hi && hi.share * 100 < (profile.lightTongue?.threshold ?? 10)) add('lightTongue', `Tongue weight is ${(hi.share * 100).toFixed(0)} % of the trailer: below ${(profile.lightTongue?.threshold ?? 10).toFixed(0)} % a trailer tends to sway`);
-  if (hi && hi.limit > 0 && hi.load > hi.limit * (1 + 1e-6)) add('hitchLoad', `Hitch load ${hi.load.toFixed(0)} N is above its rating (${hi.limit.toFixed(0)} N)`);
-  if (!r || !r.converged) { add('noSolution', "The car can't settle in this state"); return out; }
-  const g = r.grip;
-  if (r.unmet.accel) add('speedNotReached', 'No powered wheels: the car cannot accelerate (or hold speed uphill)');
-  if (r.unmet.brake) add('speedNotReached', 'No braked wheels: the car cannot slow down');
-  if (r.unmet.brakeCapacity && r.brakePedal) add('brakeLimit', `The brakes can't make this braking: it needs ${Number.isFinite(r.brakePedal.needed) ? r.brakePedal.needed.toFixed(0) : '∞'} N of pedal force, the most is ${r.brakePedal.max.toFixed(0)} N`);
-  if (Math.abs(f.lateralG) > f.rolloverG) add('rollover', `Cornering ${Math.abs(f.lateralG).toFixed(2)} g is beyond the rollover threshold (${f.rolloverG.toFixed(2)} g)`);
-  if (g) {
-    const reserve = (profile.nearLimit.threshold ?? 10) / 100;
-    const near = CORNER_IDS.filter((id) => g.corners[id].utilization > 1 - reserve && g.corners[id].utilization <= 1);
-    if (near.length) add('nearLimit', `${near.join(', ')} above ${pct(1 - reserve)} grip use (max ${pct(Math.max(...near.map((id) => g.corners[id].utilization)))})`, near);
-    // An axle in the air has no grip to be over (round 6: it showed as "Infinity %"): its lift is Wheels lift's to report.
-    const ax = { front: Number.isFinite(g.axles.front) ? g.axles.front : 0, rear: Number.isFinite(g.axles.rear) ? g.axles.rear : 0 };
-    const uAllow = 1 + (profile.understeer.threshold ?? 0) / 100;
-    if (ax.front > uAllow) add('understeer', `Front axle at ${pct(ax.front)} of its grip: understeer, the car runs wide`, ['FL', 'FR']);
-    const oAllow = 1 + (profile.oversteer.threshold ?? 0) / 100;
-    const frontReserve = (profile.oversteer.threshold2 ?? 10) / 100;
-    if (ax.rear > oAllow) add('oversteer', `Rear axle at ${pct(ax.rear)} of its grip: oversteer, the rear slides`, ['RL', 'RR']);
-    else if (ax.rear > 1 && ax.front > 1 - frontReserve) add('oversteer', `Rear sliding (${pct(ax.rear)}) with too little front grip left to catch it (front at ${pct(ax.front)})`, ['RL', 'RR']);
-    const wAllow = 1 + (profile.wheelspin.threshold ?? 0) / 100;
-    const spin = CORNER_IDS.filter((id) => r.corners[id].driveForce > 0 && r.corners[id].driveForce / Math.max(g.corners[id].capacity, 1e-9) > wAllow);
-    if (spin.length) add('wheelspin', `${spin.join(', ')} wheelspin: not enough traction`, spin);
-    const abs = CORNER_IDS.filter((id) => g.corners[id].state === 'abs-limit');
-    if (abs.length) {
-      add('absActive', `${abs.join(', ')} at the ABS limit`, abs);
-      // Braking shortfall only: a tire's braking beyond its longitudinal peak (not its cornering share).
-      const short = abs.reduce((a, id) => a + Math.max(0, Math.min(-r.corners[id].brakeForce, -r.corners[id].brakeForce - g.corners[id].capX)), 0);
-      if (f.brakeForce > 0 && short / f.brakeForce > (profile.absActive.threshold ?? 5) / 100) {
-        add('speedNotReached', `ABS can only give ${pct(Math.max(0, 1 - short / f.brakeForce))} of the braking asked: the car can't slow down in the distance`, abs);
-      }
-    }
-    const locked = CORNER_IDS.filter((id) => g.corners[id].state === 'locked');
-    if (locked.length) add('lockup', `${locked.join(', ')} lock up (no ABS): sliding, no steering grip`, locked);
-    // A single tire sliding on its own (within its axle's limit), e.g. from combined braking + cornering.
-    const sliding = CORNER_IDS.filter((id) => g.corners[id].state === 'sliding'
-      && !(isFront(id) ? g.axles.front > uAllow : g.axles.rear > oAllow));
-    for (const id of sliding) add(isFront(id) ? 'understeer' : 'oversteer', `${id} sliding (${pct(g.corners[id].utilization)})`, [id]);
-  }
-  const onStop = CORNER_IDS.filter((id) => r.corners[id].onBumpStop);
-  if (onStop.length) add('bumpStop', `${onStop.join(', ')} on the bump stop`, onStop);
-  if (f.frame && f.frame.clearance < 0) add('frameGround', `The frame hits the ground ${f.frame.where} (${(-f.frame.clearance).toFixed(0)} mm into it)`);
-  const atLimit = CORNER_IDS.filter((id) => r.corners[id].status !== 'ok');
-  if (atLimit.length) add('bottoming', `${atLimit.map((id) => `${id} ${r.corners[id].status === 'bump-limit' ? 'bottoms out' : 'tops out'}`).join(', ')}`, atLimit);
-  const lifted = CORNER_IDS.filter((id) => r.corners[id].tireLoad < 25);
-  if (lifted.length) add('wheelLift', `${lifted.join(', ')} lifts off the ground`, lifted);
-  const least = profile.airborne?.threshold ?? 3;
-  if (4 - lifted.length < least) add('airborne', `Only ${4 - lifted.length} wheel${4 - lifted.length === 1 ? '' : 's'} on the ground (at least ${least}): ${lifted.join(', ')} in the air`, lifted);
-  return out;
-}
-
-/**
- * Brake fade at a solved state (rotor temperatures and pad-friction factors per axle; the hydraulics'
- * cold capacity per axle): a warning when the pads have lost more than the allowed share, and Brakes too
- * weak when the faded brakes can't make the braking the state asks (and the cold ones could).
- */
-export function fadeFindings(
-  r: VehicleResult | null, fade: { temp: { front: number; rear: number }; factor: { front: number; rear: number } },
-  limit: { front: number; rear: number; maxPedal: number }, profile: CheckProfile,
-): Finding[] {
-  const out: Finding[] = [];
-  const add = (check: CheckId, text: string) => { const severity = sevOf(profile, check); if (severity !== 'pass') out.push({ check, severity, text }); };
-  const loss = 1 - Math.min(fade.factor.front, fade.factor.rear);
-  const temps = `rotors ${fade.temp.front.toFixed(0)} °C front, ${fade.temp.rear.toFixed(0)} °C rear`;
-  if (loss * 100 > (profile.brakeFade?.threshold ?? 10)) add('brakeFade', `Brakes fading: ${temps}; the pads have lost ${pct(1 - fade.factor.front)} / ${pct(1 - fade.factor.rear)} of their grip`);
-  if (r?.converged && !r.unmet.brakeCapacity) {
-    const demand = { front: -(r.corners.FL.brakeForce + r.corners.FR.brakeForce), rear: -(r.corners.RL.brakeForce + r.corners.RR.brakeForce) };
-    const need = (d: number, c: number) => (d > 1e-9 ? (c > 0 ? (d / c) * limit.maxPedal : Infinity) : 0);
-    const needed = Math.max(need(demand.front, limit.front * fade.factor.front), need(demand.rear, limit.rear * fade.factor.rear));
-    if (needed > limit.maxPedal * (1 + 1e-6)) add('brakeLimit', `Brake fade: hot (${temps}) the brakes can't make this braking; it needs ${Number.isFinite(needed) ? needed.toFixed(0) : '∞'} N of pedal force, the most is ${limit.maxPedal.toFixed(0)} N`);
-  }
-  return out;
-}
+export const classifyState: (f: StateFacts, profile: CheckProfile) => Finding[] = engine('classifyState');
 
 /**
  * Continuous "how far over" amounts for the optimizer (≥ 0; 1 ≈ 1 % over a grip rule), scaled by the
  * rule's severity: Fail = 1, Warning = 0.3, Pass = 0. Failures geometry can't change (no drive /
  * brakes, beyond the tires, rollover) are left out.
  */
-export function checkResiduals(r: VehicleResult | null, profile: CheckProfile): number[] {
-  if (!r?.converged || !r.grip) return [];
-  const g = r.grip;
-  const w = (id: CheckId) => (profile[id].severity === 'fail' ? 1 : profile[id].severity === 'warn' ? 0.3 : 0);
-  const over = (x: number) => Math.max(0, x) / 0.01;
-  const out: number[] = [];
-  const reserve = (profile.nearLimit.threshold ?? 10) / 100;
-  if (w('nearLimit')) for (const id of CORNER_IDS) out.push(w('nearLimit') * over(g.corners[id].utilization - (1 - reserve)));
-  if (w('understeer')) out.push(w('understeer') * over(g.axles.front - (1 + (profile.understeer.threshold ?? 0) / 100)));
-  if (w('oversteer')) {
-    out.push(w('oversteer') * over(g.axles.rear - (1 + (profile.oversteer.threshold ?? 0) / 100)));
-    if (g.axles.rear > 1) out.push(w('oversteer') * over(g.axles.front - (1 - (profile.oversteer.threshold2 ?? 10) / 100)));
-  }
-  for (const id of CORNER_IDS) {
-    const c = r.corners[id];
-    const cap = Math.max(g.corners[id].capacity, 1e-9);
-    if (w('wheelspin') && c.driveForce > 0) out.push(w('wheelspin') * over(c.driveForce / cap - (1 + (profile.wheelspin.threshold ?? 0) / 100)));
-    if (c.brakeForce < 0) {
-      const k = g.corners[id].state === 'locked' ? 'lockup' : 'absActive';
-      if (w(k)) out.push(w(k) * over(-c.brakeForce / cap - 1));
-    }
-    if (w('bumpStop') && c.onBumpStop) out.push(w('bumpStop') * 5);
-    if (w('bottoming') && c.status !== 'ok') out.push(w('bottoming') * 20);
-    // Wheel lift is noted, not fought (round 4): only when the rules make it a Fail.
-    if (profile.wheelLift.severity === 'fail') out.push(w('wheelLift') * Math.max(0, 25 - c.tireLoad) / 2.5);
-  }
-  return out;
-}
-
-export const worstSeverity = (fs: Finding[]): Severity => (fs.some((x) => x.severity === 'fail') ? 'fail' : fs.some((x) => x.severity === 'warn') ? 'warn' : 'pass');
-
-/** Detailed hydraulics at a stop: the pedal travel and master-cylinder stroke it takes (brakes.ts § pedalTravel). */
-export function pedalFindings(t: { pedal: number; strokeUse: number }, maxPedalTravel: number, profile: CheckProfile): Finding[] {
-  const out: Finding[] = [];
-  const add = (check: CheckId, text: string) => { const severity = sevOf(profile, check); if (severity !== 'pass') out.push({ check, severity, text }); };
-  if (t.strokeUse > 1 + 1e-9) add('mcStroke', `The master cylinder runs out: this stop needs ${(100 * t.strokeUse).toFixed(0)} % of its stroke`);
-  else if (maxPedalTravel > 0 && t.pedal > maxPedalTravel * (1 + 1e-9)) add('longPedal', `Long pedal: ${t.pedal.toFixed(0)} mm of pedal travel (most ${maxPedalTravel.toFixed(0)} mm)`);
-  return out;
-}
+export const checkResiduals: (r: VehicleResult | null, profile: CheckProfile) => number[] = engine('checkResiduals');

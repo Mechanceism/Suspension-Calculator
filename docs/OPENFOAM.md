@@ -16,20 +16,31 @@ The app runs your car through its **sweep plan**. That plan is the same list of 
 
   | Mesh | Cells (a small road car) | Iterations | Use it for |
   |---|---|---|---|
-  | Coarse | about 0.1–0.2 M | 800 | Trying it out; trends. Quick, but the numbers are rough. |
-  | Medium | about 1–1.5 M | 1500 | Numbers to use. |
-  | Fine | about 3.5–5 M | 2500 | Checking Medium. Slow on a laptop. |
+  | Coarse | about 0.1–0.2 M | 800 | Trying it out, and a first look at how the forces change. The numbers are rough. |
+  | Medium | about 1–1.5 M | 1500 | A closer look. Not final numbers: see below. |
+  | Fine | about 3–5 M | 2500 | The numbers to trust most. Hours a case. |
 
-  Plan on about 2.5 GB of memory per million cells.
+  Plan on about 2.5 GB of memory per million cells (Fine needed less: about 5 GB for 3 million).
 
-  **Measured** (2026-12-27, the body from a small car's sizes, a 12-core Ryzen 9 3900X desktop, Ubuntu in WSL2, OpenFOAM v2512, cases on 11 cores):
+  **Measured** (2026-12-27 and 28, the body from a small car's sizes, a 12-core Ryzen 9 3900X desktop, Ubuntu in WSL2, OpenFOAM v2512, cases on 11 cores):
 
   | Mesh | Cells | A case | The 17-case sweep | Memory | Disk a case |
   |---|---|---|---|---|---|
   | Coarse | 0.11 M | about 80 s (6 min on 1 core) | 23 min | under 1 GB | 38 MB |
   | Medium | 1.04 M | 40 min | about 11–12 h (overnight) | 2.5 GB | 286 MB |
+  | Fine | 3.04 M | 3 h 42 min | about 2.6 days (worked out, not run) | about 5 GB | 811 MB |
 
-  How rough Coarse is: on the same car, Medium gave 10 % more drag and 49 % more lift than Coarse. Use Coarse for how the forces change with ride height, yaw and roll, and Medium for the numbers themselves.
+  **Medium isn't enough for final numbers.** The same car at its design ride height, all three settled:
+
+  | Mesh | Drag area (m²) | Lift area (m²) | Pitch (m³) | Wall spacing on the body (average y+) |
+  |---|---|---|---|---|
+  | Coarse | 0.61–0.62 | 0.76–0.78 | −0.49 to −0.50 | 680 |
+  | Medium | 0.67 | 1.16 | −0.60 | 297 |
+  | Fine | 0.56 | 0.62 | −0.53 | 110 |
+
+  Medium gave 20 % more drag and 87 % more lift than Fine, and was further from it than Coarse was. Coarse being closer is chance: the numbers go up and then down again from mesh to mesh, so Fine isn't proven final either (a finer mesh still would show it). Nearly all of the difference is on the body. The likely cause is the cells at its surface: the wall model works best with a y+ of about 30–300, which Fine is well inside, Medium is at the edge of, and Coarse is far above.
+
+  So: use **Fine** at the design ride height when the numbers matter, and allow for tens of percent on the lift with the other two. Whether Coarse and Medium at least get the *changes* right (with ride height, yaw and roll) hasn't been checked against Fine. This was one car, with the simple body made from its sizes; a detailed model may behave differently.
 - **The result.** Each part's forces and moments are averaged over the last iterations. They come back as the six aero components (drag, side force, lift, and the roll, pitch and yaw moments) for each condition. Each part of your model (a wing, the floor) becomes an Aero node of its own. A case is **settled** when its averaged drag and lift are each within 2 % of the same number of iterations before them, so running on wouldn't change the answer. The forces swinging from one iteration to the next doesn't count: the wake behind a car is unsteady, and on a Coarse mesh the lift swings 4–13 % while its average holds within 2 %. The import names any case that didn't settle: give it more iterations or a finer mesh.
 
 ## Two ways to run it
@@ -50,6 +61,10 @@ When they are done, press **Import results…** and pick that folder. Only each 
 The runner is one Python 3 script (`sc_cfd_runner.py`, nothing else to install) that runs where OpenFOAM is. You link it to the app with a code, as with Fusion and Blender. The app sends it the cases, shows each one's progress (meshing, then the solver's iteration), and imports the results when you press **Import**. The runner keeps its queue in `~/sc-cfd`, so a long sweep carries on if the app is closed. Open the app again and link it to see where it got to.
 
 ## Setting up OpenFOAM
+
+### In the desktop app: one button
+
+Open Aero → CFD and press **Set up Aero**, then **Install**. The app installs OpenFOAM's own Windows build (about 210 MB to download, 4 GB free while installing, about 1 GB after), tests it, and says *Aero ready*. No administrator, no restart, no code to type. It takes about a minute on a fast connection. The rest of this section is for the browser version, Linux, or an OpenFOAM of your own.
 
 ### The setup script (the easy way)
 
@@ -110,7 +125,7 @@ The runner looks in `/usr/lib/openfoam`, `/opt` and `~/OpenFOAM`. If yours is el
 |---|---|
 | `--cores N` | Cores each case runs on (default: all but one). The app can change it while linked. |
 | `--folder DIR` | Where the queue and cases go (default `~/sc-cfd`). |
-| `--port N` | The port (default 47914). |
+| `--port N` | The port (default 47934). |
 | `--host 0.0.0.0` | Listen beyond this computer's own address. Use it if the app can't reach a runner in WSL. |
 | `--new-code` | A new pairing code (the code is kept between starts otherwise). |
 
@@ -123,7 +138,7 @@ Docker isn't supported yet.
 
 #### Windows without WSL (native OpenFOAM)
 
-The runner can also use ESI's own Windows build of OpenFOAM, and install it itself: no WSL, no administrator, no restart. The app has no button for this yet (it is planned for the desktop app). By hand, with Python 3 on Windows, `python sc_cfd_runner.py --setup`:
+The runner can also use ESI's own Windows build of OpenFOAM, and install it itself: no WSL, no administrator, no restart. The desktop app's *Set up Aero* does this. By hand, with Python 3 on Windows, `python sc_cfd_runner.py --setup`:
 
 1. downloads ESI's v2512 installer from dl.openfoam.com (197 MB; carried on if cut off) and checks it is exactly the expected file;
 2. unpacks OpenFOAM and the Microsoft MPI that comes with it into `%LOCALAPPDATA%\SuspensionCalculator` (4 GB free while installing);
@@ -136,10 +151,11 @@ After that the runner finds it by itself. Take it away again with `python sc_cfd
 ## When something goes wrong
 
 - **The app can't reach the runner.** Check that the runner is still running and printed a code. WSL2 normally passes 127.0.0.1 through to Windows (it did on Windows 11 without any option); if it doesn't, start the runner with `--host 0.0.0.0`.
+- **The app says there is no runner on port 47934, but yours is running.** It is from before round 35, when the port was 47914 (which the AI link uses too). Download the runner again.
 - **OpenFOAM not found.** Install it (step 2) or point the runner at it with `--openfoam`.
 - **A case failed.** Hover over its count in the list to see the error. The case's folder has each step's log (`log.snappyHexMesh`, `log.simpleFoam`…).
 - **A model leaks or fails to mesh.** Its parts need to be closed: no holes bigger than the cells near the car. The section names the parts that aren't closed. Close them in the CAD, or use the body from the sizes.
-- **The numbers look off.** Check the model's size and floor line in the section. A model in the wrong units or axes sits in the wrong place: it may be below the road, or not the car's length. Coarse is only for trends: use Medium for numbers.
+- **The numbers look off.** Check the model's size and floor line in the section. A model in the wrong units or axes sits in the wrong place: it may be below the road, or not the car's length. Coarse and Medium can be tens of percent out on the lift: check with one Fine case.
 
 ## What's safe
 

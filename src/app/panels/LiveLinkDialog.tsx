@@ -5,7 +5,7 @@
 import { useState } from 'react';
 import { useApp } from '../store';
 import { create } from 'zustand';
-import { useLive, connectLive, disconnectLive, resolveSync, savedLink, setLivePaused, codeFromText, LIVE_TARGET_NAME, type LiveTarget } from '../live/liveLink';
+import { useLive, connectLive, disconnectLive, resolveSync, takeOriginFit, savedLink, setLivePaused, codeFromText, LIVE_TARGET_NAME, type LiveTarget } from '../live/liveLink';
 import { LIVE_PORT } from '../live/liveServerPy';
 import { blenderAddonZip, BLENDER_ADDON } from '../live/blenderAddon';
 import { fusionAddinZip, FUSION_ADDIN } from '../live/fusionAddin';
@@ -141,6 +141,12 @@ export function LiveSyncDialog() {
         <p>{what} differ between the app&apos;s design and {file ? <b>{file}</b> : `${name}’s`}. Nothing is sent until you choose which to keep.</p>
         <p className="hint">{hint}{sync.recommend ? ` Recommended: ${sync.recommend === 'app' ? 'the app’s' : `${name}’s`}.` : ''}</p>
         {other}
+        {sync.fit && (
+          <p className="hint" style={{ color: 'var(--text)' }}>
+            {sync.fit.same === pts ? 'All' : `${sync.fit.same} of`} {sync.fit.same === pts ? `${pts} points` : pts} are off by the same amount: in {name} the car&apos;s origin is {sync.fit.text}, not where this project has it.{' '}
+            <button className="primary" onClick={takeOriginFit} title="This project's Placement takes that origin; then the two are compared again">Use that origin</button>
+          </p>
+        )}
         <table className="opt-table small-text"><thead><tr><th /><th>The app</th><th>{name}</th></tr></thead><tbody>
           {shown.map((d) => <tr key={d.name}><td><code>{d.name}</code></td><td>{fmt(d.app)}{d.kind === 'point' ? unit : ''}</td><td>{fmt(d.cad)}{d.kind === 'point' ? unit : ''}</td></tr>)}
           {sync.diffs.length > shown.length && <tr><td colSpan={3} className="hint">and {sync.diffs.length - shown.length} more</td></tr>}

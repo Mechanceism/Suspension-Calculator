@@ -1,6 +1,6 @@
 /**
  * App side of the optimizers: turns the setups (free coordinates + ranges, goals, locks) into a
- * CornerProblem or a VehicleProblem, and runs them in a Web Worker so the UI stays responsive.
+ * CornerProblem or a VehicleProblem, and runs them as jobs in the simulation engine (src/sim/jobs.ts).
  */
 import { blendCurves, parseDamperCurve } from '../core/vehicle/vehicle';
 import type { RolloverStats } from '../core/vehicle/rollover';
@@ -12,12 +12,12 @@ import { centerDiffOf, drivelineOf, driveUnits } from './driveline';
 import { torqueReactionOf } from './torqueReaction';
 import { dualOf, valveGains, valveBias, handbrakeFor, steerBrakesFor, kneeOnAxle, absFor, absLowFor } from './brakeLines';
 import {
-  GOAL_META, reportCorner, variableValue, getPoint,
+  GOAL_META, variableValue, getPoint,
   type CornerProblem, type CornerReport, type HardpointId, type ProgressInfo, type Variable, type Hold,
 } from '../core/optimize/corner';
 import {
-  VEHICLE_GOAL_META, reportVehicle, vehicleSteps, vehicleBounds, sensitivityPlan, sensitivityResult,
-  type SensitivitySample, type VehicleProblem, type VehicleReport, type VehicleVariable, type VehicleHold, type BoundKind, designRideHeight, vehicleVariableValue, geometriesAt } from '../core/optimize/vehicle';
+  VEHICLE_GOAL_META, vehicleBounds,
+  type VehicleProblem, type VehicleReport, type VehicleVariable, type VehicleHold, type BoundKind, designRideHeight, vehicleVariableValue, geometriesAt } from '../core/optimize/vehicle';
 import { dimensionMoves, frameGroups, keyDimOf, offeredDims } from '../core/optimize/keyDims';
 import type { DoubleWishboneGeometry } from '../core/suspension/doubleWishbone';
 import { CAR_DIMS, DIM_LABEL, dimRangeKey, dimState, isMirrored, parseDimRangeKey } from './keyDims';
@@ -48,11 +48,12 @@ import { STATE_KEY } from './anchors';
 import { lockKeys, pointAxisLocked } from './locks';
 import { toSpec } from './heldDimensions';
 import type { SegmentSpec } from '../core/tests/segments';
-import { keepBetterLine, type TestRun, type TestRunOptions, type PlaybackFrame } from '../core/tests/run';
+import { type TestRun, type TestRunOptions, type PlaybackFrame } from '../core/tests/run';
 import { assembleVehicle, type VehicleSensitivity } from '../core/optimize/vehicle';
-import { rateSteps, type RateVar, type RateTest, type RateProgress, type RateResult } from '../core/optimize/rates';
-import { runSteps } from '../core/optimize/leastSquares';
-import { POOL_SIZE, createPool } from './workerPool';
+import { type RateVar, type RateTest, type RateProgress, type RateResult } from '../core/optimize/rates';
+import { call } from '../sim/engine';
+import { startJob, JobCancelled, isCancelled } from '../sim/jobs';
+import { POOL_SIZE } from './workerPool';
 import { statesForTests } from './tests';
 
 const AXES = ['x', 'y', 'z'] as const;
@@ -887,42 +888,35 @@ export interface RunHandle<R> {
   done: Promise<{ result: RunResult<R>; stopped: boolean }>;
 }
 
-type Msg<R> = { type: 'progress'; info: ProgressInfo } | { type: 'done'; result: R & { lsq: { status: string; iterations: number; cost0: number; cost: number } } } | { type: 'error'; message: string };
-
-function run<P, R>(kind: 'corner' | 'vehicle', problem: P, onProgress: (p: ProgressInfo) => void, reportAt: (x: number[] | null) => R): RunHandle<R> {
-  const worker = new Worker(new URL('./optimizer.worker.ts', import.meta.url), { type: 'module' });
+/** What a job's optimizer answers: the report, and how the search went. */
+type Searched<R> = R & { lsq: { status: string; iterations: number; cost0: number; cost: number } };
+/**
+ * An optimizer job in the engine (jobs.ts): on the Device menu's workers in the desktop app, in one worker in a browser;
+ * the same steps and result either way. Stopped, it answers with the best point so far.
+ */
+function run<P, R>(name: 'optimizeCorner' | 'optimizeVehicle', problem: P, onProgress: (p: ProgressInfo) => void, reportAt: (x: number[] | null) => R): RunHandle<R> {
   let last: ProgressInfo | null = null;
-  let finish: (v: Awaited<RunHandle<R>['done']>) => void = () => {};
-  let fail: (e: unknown) => void = () => {};
-  const done = new Promise<Awaited<RunHandle<R>['done']>>((res, rej) => { finish = res; fail = rej; });
-  worker.onmessage = (e: MessageEvent) => {
-    const m = e.data as Msg<R>;
-    if (m.type === 'progress') { last = m.info; onProgress(m.info); return; }
-    worker.terminate();
-    if (m.type === 'error') { fail(new Error(m.message)); return; }
-    const r = m.result;
-    finish({ result: { ...r, status: r.lsq.status, iterations: r.lsq.iterations, cost0: r.lsq.cost0, cost: r.lsq.cost }, stopped: false });
-  };
-  worker.onerror = (e) => { worker.terminate(); fail(new Error(e.message || 'Optimizer worker failed')); };
-  worker.postMessage({ kind, problem });
+  let stopped = false;
+  const job = startJob<Searched<R>>(name, { problem }, (n) => { if (n.type === 'progress') { last = n.info as ProgressInfo; onProgress(last); } }, POOL_SIZE);
   return {
-    done,
-    stop: () => {
-      worker.terminate();
-      // Best point so far (or the start, if no iteration finished yet).
-      const report = reportAt(last?.x ?? null);
-      finish({ result: { ...report, status: 'stopped', iterations: last?.iteration ?? 0, cost0: last?.cost0 ?? NaN, cost: last?.cost ?? NaN }, stopped: true });
-    },
+    done: job.done.then(
+      (r) => ({ result: { ...r, status: r.lsq.status, iterations: r.lsq.iterations, cost0: r.lsq.cost0, cost: r.lsq.cost }, stopped: false }),
+      (e: unknown) => {
+        if (!stopped) throw e;
+        // Best point so far (or the start, if no iteration finished yet).
+        return { result: { ...reportAt(last?.x ?? null), status: 'stopped', iterations: last?.iteration ?? 0, cost0: last?.cost0 ?? NaN, cost: last?.cost ?? NaN }, stopped: true };
+      }),
+    stop: () => { stopped = true; job.cancel(); },
   };
 }
 
+const reportCar = (problem: VehicleProblem, x: number[]) => call<VehicleReport>('reportVehicle', { problem, x });
+
 export const runOptimizer = (problem: CornerProblem, onProgress: (p: ProgressInfo) => void): RunHandle<CornerReport> =>
-  run('corner', problem, onProgress, (x) => reportCorner(problem, x ?? problem.variables.map((v) => variableValue(problem.geometry, v))));
+  run('optimizeCorner', problem, onProgress, (x) => call<CornerReport>('reportCorner', { problem, x: x ?? problem.variables.map((v) => variableValue(problem.geometry, v)) }));
 
 const runVehicleOnce = (problem: VehicleProblem, onProgress: (p: ProgressInfo) => void): RunHandle<VehicleReport> =>
-  POOL_SIZE > 1 && problem.variables.length > 1
-    ? runVehicleParallel(problem, onProgress)
-    : run('vehicle', problem, onProgress, (x) => reportVehicle(problem, x ?? (() => { const ride0 = problem.variables.some((v) => v.point === 'rideHeight') ? designRideHeight(problem) : undefined; return problem.variables.map((v) => vehicleVariableValue(problem, v, ride0)); })()));
+  run('optimizeVehicle', problem, onProgress, (x) => reportCar(problem, x ?? vehicleBounds(problem).x0));
 
 /**
  * The vehicle optimizer. Final checks before the result is offered:
@@ -989,7 +983,7 @@ export function runVehicleOptimizer(problem: VehicleProblem, onProgress: (p: Pro
       cur = runVehicleOnce(q, onProgress);
       const next = await cur.done;
       // Report against the original start (the moves add up).
-      const rep = reportVehicle(base, next.result.variables.map((v) => v.after));
+      const rep = reportCar(base, next.result.variables.map((v) => v.after));
       out = { result: { ...next.result, ...rep, ...(shimmyK ? { shimmyRecheck: shimmyK } : {}), ...(dropK ? { dropRecheck: dropK } : {}) } as RunResult<VehicleReport>, stopped: next.stopped };
     }
     if (check || cal) out = { ...out, result: { ...out.result, ...(check ? { dropCheck: check } : {}), ...(cal ? { dropCalibration: cal } : {}) } };
@@ -1003,209 +997,64 @@ export function runVehicleOptimizer(problem: VehicleProblem, onProgress: (p: Pro
       if (cur) cur.stop();
       else {
         // Stopped during the calibration: nothing moved.
-        const x = problem.variables.length ? reportVehicle(problem, vehicleBounds(problem).x0) : reportVehicle(problem, []);
+        const x = reportCar(problem, vehicleBounds(problem).x0);
         finishEarly({ result: { ...x, status: 'stopped', iterations: 0, cost0: NaN, cost: NaN } as RunResult<VehicleReport>, stopped: true });
       }
     },
   };
 }
 
-/**
- * The vehicle optimizer over a pool of workers: the search runs here (light), every point it needs is
- * evaluated in a worker (the Jacobian's columns at once, `pool.size` damping trials at once).
- */
-function runVehicleParallel(problem: VehicleProblem, onProgress: (p: ProgressInfo) => void): RunHandle<VehicleReport> {
-  const pool = createPool({ type: 'vehicle', problem });
-  let last: ProgressInfo | null = null;
-  let stopped = false;
-  let finish: (v: Awaited<RunHandle<VehicleReport>['done']>) => void = () => {};
-  let fail: (e: unknown) => void = () => {};
-  const done = new Promise<Awaited<RunHandle<VehicleReport>['done']>>((res, rej) => { finish = res; fail = rej; });
-  const steps = vehicleSteps(problem, (info) => { last = info; onProgress(info); return !stopped; }, pool.size);
-  runSteps(steps, (xs) => pool.map<number[] | null>(xs.map((x) => ({ kind: 'residuals', x }))))
-    .then(async (lsq) => {
-      const report = await pool.run<VehicleReport>({ kind: 'report', x: lsq.x });
-      pool.terminate();
-      finish({ result: { ...report, lsq, status: lsq.status, iterations: lsq.iterations, cost0: lsq.cost0, cost: lsq.cost } as RunResult<VehicleReport>, stopped: false });
-    })
-    .catch((e: unknown) => { pool.terminate(); if (!stopped) fail(e); });
-  return {
-    done,
-    stop: () => {
-      if (stopped) return;
-      stopped = true;
-      pool.terminate();
-      const report = reportVehicle(problem, last?.x ?? vehicleBounds(problem).x0);
-      finish({ result: { ...report, status: 'stopped', iterations: last?.iteration ?? 0, cost0: last?.cost0 ?? NaN, cost: last?.cost ?? NaN }, stopped: true });
-    },
-  };
-}
+export { JobCancelled, isCancelled };
 
-/** A job stopped by the user (its worker terminated): the wait ends with this, not an error to show. */
-export class JobCancelled extends Error {
-  constructor() { super('Stopped'); this.name = 'JobCancelled'; }
-}
-export const isCancelled = (e: unknown) => e instanceof JobCancelled;
+/** One engine job with one answer (no progress), cancellable. */
+const carJob = <T>(name: string, problem: VehicleProblem, more: object = {}) => startJob<T | null>(name, { p: problem, ...more });
 
-/** One worker job with one answer (no progress), cancellable. */
-function runOneJob<T>(job: { kind: string; problem: VehicleProblem; height?: number }, name: string): { done: Promise<T | null>; cancel(): void } {
-  const worker = new Worker(new URL('./optimizer.worker.ts', import.meta.url), { type: 'module' });
-  let stop = () => {};
-  const done = new Promise<T | null>((res, rej) => {
-    stop = () => rej(new JobCancelled());
-    worker.onmessage = (e: MessageEvent) => {
-      const m = e.data as { type: 'done'; result: T | null } | { type: 'error'; message: string };
-      worker.terminate();
-      if (m.type === 'error') rej(new Error(m.message)); else res(m.result);
-    };
-    worker.onerror = (e) => { worker.terminate(); rej(new Error(e.message || `${name} worker failed`)); };
-  });
-  worker.postMessage(job);
-  return { done, cancel: () => { worker.terminate(); stop(); } };
-}
+/** Rollover stats (round 5: a dozen whole-car solves, too slow for the view's own update). */
+export const runRolloverJob = (problem: VehicleProblem) => carJob<RolloverStats>('rollover', problem, { rollInertia: problem.ride?.rollInertia ?? 0 });
 
-/** Rollover stats in the worker (round 5: a dozen whole-car solves, too slow for the view's own update). */
-export const runRolloverJob = (problem: VehicleProblem) => runOneJob<RolloverStats>({ kind: 'rollover', problem }, 'Rollover');
-
-/** Round 11, M4d: the drop height in the worker (the car dropped from heights in turn: about 0.5–3 s). */
-export const runDropJob = (problem: VehicleProblem) => runOneJob<DropResult>({ kind: 'drop', problem }, 'Drop height');
-/** R4: the Survives-a-drop goal's calibration (the start's real drop height and the factor on the energy), in the worker. */
-export const runDropCalibrationJob = (problem: VehicleProblem) => runOneJob<{ k: number; real: number }>({ kind: 'dropCal', problem }, 'Drop calibration');
-/** R4: one drop from `height` (the Survives-a-drop goal's real check), in the worker. */
-export const runDropCheckJob = (problem: VehicleProblem, height: number) => runOneJob<DropCheck>({ kind: 'dropAt', problem, height }, 'Drop check');
+/** Round 11, M4d: the drop height (the car dropped from heights in turn). */
+export const runDropJob = (problem: VehicleProblem) => carJob<DropResult>('dropHeight', problem);
+/** R4: the Survives-a-drop goal's calibration (the start's real drop height and the factor on the energy). */
+export const runDropCalibrationJob = (problem: VehicleProblem) => carJob<{ k: number; real: number }>('dropCalibration', problem);
+/** R4: one drop from `height` (the Survives-a-drop goal's real check). */
+export const runDropCheckJob = (problem: VehicleProblem, height: number) => carJob<DropCheck>('dropCheck', problem, { height });
 
 /**
- * Run a test in the worker. Cancelling ends the wait (with JobCancelled) — it used to wait forever.
+ * Run a test. Cancelling ends the wait (with JobCancelled).
  * `onFrames` (round 10, L4): the run's frames over time as they're worked out — the frames from index `from` on
  * (replacing any there were from there), about every 100 ms.
+ * `lines` (round 22): a run that falls behind its plan is also driven on the smoothest line (O5's check); in the desktop
+ * app alongside, when the Device menu's workers allow (sim/src/live.rs) — the answer is the same either way. `onStage`
+ * gets what's happening, for the progress line (null: nothing to add).
  */
 export function runTestJob(problem: VehicleProblem, segments: SegmentSpec[], opts: TestRunOptions, onFrames?: (from: number, frames: PlaybackFrame[]) => void, lines?: LineAsk): { done: Promise<TestRun>; cancel(): void } {
-  if (lines) return twoLineJob(problem, segments, opts, onFrames, lines);
-  const job = testWorker<TestRun>({ kind: 'test', problem, segments, opts, ...(onFrames ? { stream: true } : {}) }, onFrames);
-  return { done: job.done, cancel: job.cancel };
+  return startJob<TestRun>('test', { problem, segments, opts, stream: !!onFrames }, (n) => {
+    if (n.type === 'frames') onFrames?.(n.from, n.frames as PlaybackFrame[]);
+    else if (n.type === 'stage') lines?.onStage?.(n.text);
+  }, POOL_SIZE);
 }
-
-/**
- * Round 22 (the user: running *Autocross (complex)* "looks like it finishes and then starts over"): runTestJob drives
- * O5's two lines as their own jobs, the least curvature in a second worker started by how many of the Device menu's
- * workers (POOL_SIZE) are free (`freeTestWorkers`) at the time:
- * - two or more free when the line is picked (before any driving; a big machine, or a batch with room): at once;
- * - one free when the drive on the line picked falls behind (TestRunOptions.onLate: the check likely due): then;
- * - else after the first drive, only when the check is due (as runTest drives them).
- * Dropped if the check isn't due after all. The answer is runTest's either way. Why not always at once: measured on a
- * 2-core, 4-thread laptop (POOL_SIZE 2), the road car's *Autocross (complex)* took 15.6 s one after the other and
- * 11.5 s with both started together — but a run that didn't need the second (the FSAE car's) went from 6.3 to 9.1 s,
- * the two sharing the cores; so with one worker to spare it waits for the run to fall behind (the default car: by
- * segment 4 of 21). `onStage` gets what's happening, for the progress line (null: nothing to add).
- */
 export interface LineAsk { onStage?: (text: string | null) => void }
-
-/** Round 22: test workers running now (runTestJob's), to judge whether a second line has a worker to spare. */
-let busyTestWorkers = 0;
-/** The Device menu's workers not running a test now (round 22). */
-export const freeTestWorkers = () => POOL_SIZE - busyTestWorkers;
-const STAGE_EARLY = 'also driving the smoothest line alongside, in case the chosen one drives slower than planned';
-const STAGE_LATE = 'the chosen line is driving slower than planned: also driving the smoothest line alongside';
 
 /** O5's check in words: how much slower than planned the chosen line drove. */
 export const lineSlowText = (c: { planned: number; driven: number }) => `the chosen line drove ${Math.round((c.driven / c.planned - 1) * 100)} % slower than planned`;
 
+/** An engine job with progress; stop() ends it (the caller keeps the last progress). */
+function progressJob<R, P>(name: string, args: object, onProgress: (p: P) => void): { done: Promise<R>; stop(): void } {
+  const job = startJob<R>(name, args, (n) => { if (n.type === 'progress') onProgress(n.info as P); }, POOL_SIZE);
+  return { done: job.done.catch((e: unknown) => { throw isCancelled(e) ? new Error('stopped') : e; }), stop: job.cancel };
+}
+
+/** What matters most (DOE sensitivity) for a vehicle problem. */
+export const runSensitivityJob = (problem: VehicleProblem, samples: number, onProgress: (p: { sample: number; of: number }) => void) =>
+  progressJob<VehicleSensitivity | null, { sample: number; of: number }>('vehicleSensitivity', { problem, samples }, onProgress);
+
 /**
- * One test job in its own worker (counted busy until it answers or is stopped): its answer, its streamed frames, and
- * round 22's line pick and running late; cancel ends the wait.
+ * Tune springs / dampers / bars on the ride (Bayesian optimization). Round 19: `batch` rate sets suggested together (the
+ * project's search plan), whatever the workers: the same sets, the same result.
  */
-function testWorker<R>(msg: object, onFrames?: (from: number, frames: PlaybackFrame[]) => void, on?: { line?: (variant: number) => void; late?: () => void }): { done: Promise<R>; cancel(): void } {
-  const worker = new Worker(new URL('./optimizer.worker.ts', import.meta.url), { type: 'module' });
-  busyTestWorkers++;
-  let busy = true;
-  const end = () => { worker.terminate(); if (busy) { busy = false; busyTestWorkers--; } };
-  let stop = () => {};
-  const done = new Promise<R>((res, rej) => {
-    stop = () => rej(new JobCancelled());
-    worker.onmessage = (e: MessageEvent) => {
-      const m = e.data as { type: 'done'; result: R } | { type: 'error'; message: string } | { type: 'frames'; from: number; frames: PlaybackFrame[] } | { type: 'line'; variant: number } | { type: 'late' };
-      if (m.type === 'frames') { onFrames?.(m.from, m.frames); return; }
-      if (m.type === 'line') { on?.line?.(m.variant); return; }
-      if (m.type === 'late') { on?.late?.(); return; }
-      end();
-      if (m.type === 'error') rej(new Error(m.message)); else res(m.result);
-    };
-    worker.onerror = (e) => { end(); rej(new Error(e.message || 'Test worker failed')); };
-  });
-  worker.postMessage(msg);
-  return { done, cancel: () => { end(); stop(); } };
-}
+export const runRatesJob = (problem: VehicleProblem, tests: RateTest[], vars: RateVar[], budget: number, mode: 'pass' | 'improve', batch: number, onProgress: (p: RateProgress) => void) =>
+  progressJob<RateResult, RateProgress>('tuneRates', { problem, tests, vars, budget, mode, batch: Math.max(1, Math.round(batch)) }, onProgress);
 
-/** Round 22: the test with O5's two lines as their own jobs (runTest's answer, the same run for run). */
-function twoLineJob(problem: VehicleProblem, segments: SegmentSpec[], opts: TestRunOptions, onFrames: ((from: number, frames: PlaybackFrame[]) => void) | undefined, { onStage }: LineAsk): { done: Promise<TestRun>; cancel(): void } {
-  let other: ReturnType<typeof testWorker<TestRun>> | null = null;
-  let cancelled = false;
-  const startOther = () => { other ??= testWorker<TestRun>({ kind: 'test', problem, segments, opts, line: 'smoothest' }); return other; };
-  // (Started alongside only with a worker free for it: two free at the pick, one once the first falls behind.)
-  const alongside = (need: number, stage: string) => {
-    if (cancelled || other || freeTestWorkers() < need) return;
-    startOther();
-    onStage?.(stage);
-  };
-  const chosen = testWorker<{ run: TestRun; check: { planned: number; driven: number } | null }>(
-    { kind: 'test', problem, segments, opts, line: 'chosen', ...(onFrames ? { stream: true } : {}) }, onFrames,
-    { line: (variant) => { if (variant > 0) alongside(2, STAGE_EARLY); }, late: () => alongside(1, STAGE_LATE) });
-  const done = chosen.done.then(async ({ run, check }) => {
-    if (!check) { other?.cancel(); other?.done.catch(() => {}); onStage?.(null); return run; }
-    const o = other;
-    onStage?.(o ? `${lineSlowText(check)}: finishing the drive on the smoothest line…` : `driving it again on the smoothest line (${lineSlowText(check)})…`);
-    const alt = await startOther().done;
-    onStage?.(null);
-    return keepBetterLine(run, alt, check);
-  });
-  done.catch(() => { other?.cancel(); other?.done.catch(() => {}); onStage?.(null); });
-  return { done, cancel: () => { cancelled = true; chosen.cancel(); other?.cancel(); other?.done.catch(() => {}); } };
-}
-
-/** A worker job with progress messages; stop() ends it (the caller keeps the last progress). */
-function progressJob<R, P>(msg: unknown, onProgress: (p: P) => void): { done: Promise<R>; stop(): void } {
-  const worker = new Worker(new URL('./optimizer.worker.ts', import.meta.url), { type: 'module' });
-  let finish: (r: R) => void = () => {};
-  let fail: (e: unknown) => void = () => {};
-  const done = new Promise<R>((res, rej) => { finish = res; fail = rej; });
-  worker.onmessage = (e: MessageEvent) => {
-    const m = e.data as { type: 'progress'; info: P } | { type: 'done'; result: R } | { type: 'error'; message: string };
-    if (m.type === 'progress') { onProgress(m.info); return; }
-    worker.terminate();
-    if (m.type === 'error') fail(new Error(m.message)); else finish(m.result);
-  };
-  worker.onerror = (e) => { worker.terminate(); fail(new Error(e.message || 'Worker failed')); };
-  worker.postMessage(msg);
-  return { done, stop: () => { worker.terminate(); fail(new Error('stopped')); } };
-}
-
-/** What matters most (DOE sensitivity) for a vehicle problem, in the worker. */
-export function runSensitivityJob(problem: VehicleProblem, samples: number, onProgress: (p: { sample: number; of: number }) => void): { done: Promise<VehicleSensitivity | null>; stop(): void } {
-  if (POOL_SIZE < 2) return progressJob<VehicleSensitivity | null, { sample: number; of: number }>({ kind: 'sensitivity', problem, samples }, onProgress);
-  // Every DOE sample in its own task, over the pool.
-  const pool = createPool({ type: 'vehicle', problem });
-  const { us, xs } = sensitivityPlan(problem, samples);
-  let n = 0;
-  const done = Promise.all(xs.map((x) => pool.run<SensitivitySample>({ kind: 'sensitivity', x }).then((r) => { onProgress({ sample: ++n, of: xs.length }); return r; })))
-    .then((out) => sensitivityResult(problem, us, out))
-    .finally(() => pool.terminate());
-  return { done, stop: () => pool.terminate() };
-}
-
-/** Tune springs / dampers / bars on the ride (Bayesian optimization), in the worker. */
-export function runRatesJob(problem: VehicleProblem, tests: RateTest[], vars: RateVar[], budget: number, mode: 'pass' | 'improve', batch: number, onProgress: (p: RateProgress) => void): { done: Promise<RateResult>; stop(): void } {
-  // Round 19: `batch` rate sets suggested together (the project's search plan), whatever the workers: one worker scores
-  // them one after another, more score them side by side — the same sets, the same result.
-  if (POOL_SIZE < 2) return progressJob<RateResult, RateProgress>({ kind: 'rates', problem, tests, vars, budget, mode, batch }, onProgress);
-  // Bayesian batches of rate sets ("constant liar"), spread over the workers.
-  const pool = createPool({ type: 'rates', problem, tests, vars, mode });
-  let stopped = false;
-  const steps = rateSteps(vars, { budget, batch }, (i) => { onProgress(i); return !stopped; });
-  const done = runSteps(steps, (xs) => pool.map<number[]>(xs.map((x) => ({ kind: 'score', x })))).finally(() => pool.terminate());
-  return { done, stop: () => { stopped = true; pool.terminate(); } };
-}
-
-/** Fit a tire model to measured data, in the worker. */
+/** Fit a tire model to measured data. */
 export const runTireFitJob = (samples: TireSample[], name: string, onProgress: (p: { stage: string; iteration: number }) => void, unloadedRadius?: number) =>
-  progressJob<TireFitResult, { stage: string; iteration: number }>({ kind: 'tirefit', samples, name, ...(unloadedRadius ? { unloadedRadius } : {}) }, onProgress);
-
+  progressJob<TireFitResult, { stage: string; iteration: number }>('fitTire', { samples, opts: { name, ...(unloadedRadius ? { unloadedRadius } : {}) } }, onProgress);

@@ -9,21 +9,17 @@
  * starting design when the goals alone don't pin it down (e.g. six free tie-rod coordinates for one
  * toe curve).
  */
-import { ackermann } from '../suspension/derived';
-import { headingAngle } from '../suspension/steering';
-import { vec3, addScaled, dot, Y_AXIS, type Vec3 } from '../math/vec3';
-import { patchGrip, DEFAULT_GRIP, type GripModel, type PatchGrip } from '../tire/grip';
-import { mfPeaks, DEFAULT_MF, type TireGrip } from '../tire/magicFormula';
-import { solveLoadedHeight, type TireForceModel } from '../tire/model';
+import { call, engine, engineAsking, Kept, sentAs } from '../../sim/engine';
+import type { Vec3 } from '../math/vec3';
+import type { GripModel, PatchGrip } from '../tire/grip';
+import type { TireGrip } from '../tire/magicFormula';
+import type { TireForceModel } from '../tire/model';
 import type { TireProfile } from '../tire/geometry';
-import { dimensionMoves, geometryDimValue, keyDimOf } from './keyDims';
-import { DoubleWishbone, spinAxisFromCamberToe, type CornerState, type DoubleWishboneGeometry } from '../suspension/doubleWishbone';
-import { characteristics, deg, rad, type Characteristics } from '../suspension/characteristics';
-import { armMetrics } from '../suspension/armGeometry';
+import type { DoubleWishboneGeometry } from '../suspension/doubleWishbone';
+import { deg, type Characteristics } from '../suspension/characteristics';
 import { type LsqResult } from './leastSquares';
-import { multiStartLeastSquares } from './search';
-import { dimensionValue, type DimensionSpec } from '../suspension/dimensions';
-import { steeringEffort, type EffortSpec, type SteeringEffort } from '../suspension/steeringEffort';
+import type { DimensionSpec } from '../suspension/dimensions';
+import type { EffortSpec, SteeringEffort } from '../suspension/steeringEffort';
 
 export type HardpointId =
   | 'ucaFwd' | 'ucaAft' | 'ucaOut' | 'lcaFwd' | 'lcaAft' | 'lcaOut'
@@ -47,7 +43,6 @@ export type HardpointId =
 
 /** Variables that aren't point coordinates. */
 export const SCALAR_VARIABLES = ['staticCamber', 'staticToe', 'tirePressure', 'rideHeight', 'springRate', 'barRate'] as const;
-const isScalar = (id: string) => (SCALAR_VARIABLES as readonly string[]).includes(id) || id.startsWith('dim:');
 /** Static camber and toe of a geometry, deg (from its spin axis). */
 export const staticCamberToe = (g: DoubleWishboneGeometry) => {
   const a = g.wheel.spinAxis;
@@ -118,10 +113,7 @@ export const LOWER_LIMIT_GOALS: readonly string[] = ['steeringEffort', 'parkingE
 /**
  * N3: how far a value misses its goal — outside a range (lo and hi both given: 0 inside it), or from the target.
  */
-export function goalMiss(v: number, target: number, lo?: number, hi?: number): number {
-  if (lo !== undefined && hi !== undefined) return v < lo ? v - lo : v > hi ? v - hi : 0;
-  return v - target;
-}
+export const goalMiss: (v: number, target: number, lo?: number, hi?: number) => number = engine('goalMiss');
 /** N3: a limit's excess: above it, or below its lower limit when it has one. */
 export const limitMiss = (v: number, max: number, lo?: number) => Math.max(0, v - max, lo !== undefined ? lo - v : 0);
 export interface Variable {
@@ -137,9 +129,6 @@ export interface Variable {
 export type Hold =
   | { arm: 'uca' | 'lca'; which: 'length' | 'inclination' | 'planAngle' | 'frontViewAngle' }
   | { dimension: DimensionSpec };
-
-/** The value a hold must keep (arm dimensions: as they are now; held dimensions: their set value). */
-export const holdTarget = (g: DoubleWishboneGeometry, h: Hold): number => ('dimension' in h ? h.dimension.value : holdValue(g, h));
 
 export interface CornerProblem {
   geometry: DoubleWishboneGeometry;
@@ -170,8 +159,6 @@ export interface CornerProblem {
   starts?: number;
 }
 
-const AXES = ['x', 'y', 'z'] as const;
-
 export function getPoint(g: DoubleWishboneGeometry, id: HardpointId): Vec3 | undefined {
   switch (id) {
     case 'ucaFwd': return g.uca.fwd; case 'ucaAft': return g.uca.aft; case 'ucaOut': return g.uca.out;
@@ -198,58 +185,9 @@ export function getPoint(g: DoubleWishboneGeometry, id: HardpointId): Vec3 | und
 }
 
 /** A copy of the geometry with the variables set to x. */
-export function withVariables(g: DoubleWishboneGeometry, vars: Variable[], x: number[]): DoubleWishboneGeometry {
-  const pts = new Map<HardpointId, Vec3>();
-  // Static camber / toe: a new spin axis.
-  const ct = staticCamberToe(g);
-  let spin = g.wheel.spinAxis;
-  const ic = vars.findIndex((v) => v.point === 'staticCamber'), it = vars.findIndex((v) => v.point === 'staticToe');
-  if (ic >= 0 || it >= 0) spin = spinAxisFromCamberToe(rad(ic >= 0 ? x[ic]! : ct.camber), rad(it >= 0 ? x[it]! : ct.toe));
-  vars.forEach((v, i) => {
-    if (isScalar(v.point)) return;
-    const p = pts.get(v.point) ?? getPoint(g, v.point);
-    if (!p) return;
-    pts.set(v.point, vec3(v.axis === 0 ? x[i]! : p.x, v.axis === 1 ? x[i]! : p.y, v.axis === 2 ? x[i]! : p.z));
-  });
-  // Dimension variables (K2): their x moves on top of the point variables.
-  for (const [id, dx] of dimensionMoves(g, vars, x)) {
-    const p = pts.get(id) ?? getPoint(g, id);
-    if (p) pts.set(id, vec3(p.x + dx, p.y, p.z));
-  }
-  const P = (id: HardpointId) => pts.get(id) ?? getPoint(g, id)!;
-  return {
-    ...g,
-    uca: { fwd: P('ucaFwd'), aft: P('ucaAft'), out: P('ucaOut'), ...(g.uca.out2 ? { out2: P('ucaOut2') } : {}) },
-    lca: { fwd: P('lcaFwd'), aft: P('lcaAft'), out: P('lcaOut'), ...(g.lca.out2 ? { out2: P('lcaOut2') } : {}) },
-    tieRod: { inner: P('trInner'), outer: P('trOuter') },
-    wheel: { ...g.wheel, center: P('wheelCenter'), spinAxis: spin },
-    damper: g.damper ? { ...g.damper, chassis: P('damperChassis'), armPoint: P('damperArm') } : undefined,
-    ...(g.steering?.kind === 'arm' ? { steering: { kind: 'arm' as const, pivot1: P('steerPivot1'), pivot2: P('steerPivot2') } } : {}),
-    ...(g.steering?.kind === 'centerLink' ? { steering: { kind: 'centerLink' as const, pivot1: P('steerPivot1'), pivot2: P('steerPivot2'), pitmanEnd: P('pitmanEnd'), idlerPivot1: P('idlerPivot1'), idlerPivot2: P('idlerPivot2'), idlerEnd: P('idlerEnd') } } : {}),
-    ...(g.rocker ? { rocker: { ...g.rocker, pivot1: P('rockerPivot1'), pivot2: P('rockerPivot2'), pushrodLower: P('pushrodLower'), pushrodUpper: P('pushrodUpper') } } : {}),
-    ...(g.custom ? {
-      custom: {
-        ...g.custom,
-        joints: g.custom.joints.map((j) => ({ ...j, p: pts.get(`custom:${j.id}:p`) ?? j.p, ...(j.q ? { q: pts.get(`custom:${j.id}:q`) ?? j.q } : {}) })),
-      },
-    } : {}),
-  };
-}
+export const withVariables: (g: DoubleWishboneGeometry, vars: Variable[], x: number[]) => DoubleWishboneGeometry = engine('withVariables');
 
-export const variableValue = (g: DoubleWishboneGeometry, v: Variable): number =>
-  keyDimOf(v.point) ? geometryDimValue(g, keyDimOf(v.point)!, !!v.mirror) : v.point === 'staticCamber' ? staticCamberToe(g).camber : v.point === 'staticToe' ? staticCamberToe(g).toe : getPoint(g, v.point)?.[AXES[v.axis]] ?? NaN;
-
-/** A variable's value now, the tire pressure from the problem's tire. */
-const valueIn = (p: CornerProblem, v: Variable) => (v.point === 'tirePressure' ? p.tire?.pressure ?? NaN : variableValue(p.geometry, v));
-
-/** The problem's tire at the variables (the tire pressure variable sets its pressure). */
-function tireAt(p: CornerProblem, x: number[]): CornerProblem['tire'] {
-  const i = p.variables.findIndex((v) => v.point === 'tirePressure');
-  if (i < 0 || !p.tire) return p.tire;
-  const pr = x[i]!;
-  const model = p.tire.model.kind === 'gas' ? { ...p.tire.model, conditions: { ...p.tire.model.conditions, setPressure: pr } } : p.tire.model;
-  return { ...p.tire, model, pressure: pr };
-}
+export const variableValue: (g: DoubleWishboneGeometry, v: Variable) => number = engine('variableValue');
 
 /** Solved samples of one geometry, the raw material for every goal. */
 export interface CornerSamples {
@@ -274,225 +212,24 @@ export interface CornerSamples {
   effort?: SteeringEffort | null;
 }
 
-/**
- * Grip of the tire on a corner state against ground with normal `n` (corner frame), carrying `load`.
- * The ground height is solved so the tire carries the load.
- */
-export function cornerGrip(state: CornerState, n: Vec3, profile: TireProfile, model: TireForceModel, load: number, grip: GripModel): PatchGrip {
-  const wc = state.points.wheelCenter;
-  const h = solveLoadedHeight(model, profile, dot(n, state.spinAxis), Math.max(load, 1)).centerHeight;
-  return patchGrip(wc, state.spinAxis, { point: addScaled(wc, n, -h), normal: n }, profile, load, grip);
-}
-
-export function travelSamples(droop: number, bump: number, n = 9): number[] {
-  const lo = Math.min(0, droop), hi = Math.max(0, bump);
-  const k = Math.max(3, n | 1);
-  const out = new Set<number>([0]);
-  for (let i = 0; i < k; i++) out.add(Number((lo + ((hi - lo) * i) / (k - 1)).toFixed(6)));
-  return [...out].sort((a, b) => a - b);
-}
-
-const converged = (s: CornerState) => s.solve.status === 'converged';
+export const travelSamples: (droop: number, bump: number, n?: number) => number[] = engine('travelSamples');
 
 /** Sweep the geometry and gather what the goals need. null = the linkage can't be assembled. */
 export function sampleCorner(geometry: DoubleWishboneGeometry, p: Omit<CornerProblem, 'geometry' | 'goals' | 'variables'> & { goals?: Goal[] }): CornerSamples | null {
-  let corner: DoubleWishbone;
-  try { corner = new DoubleWishbone(geometry); } catch { return null; }
-  const travels = travelSamples(p.droop, p.bump, p.samples);
-  const states = corner.sweep(travels, (travel) => ({ travel }));
-  if (!states.every(converged)) return null;
-  const chars = states.map(characteristics);
-  const i0 = travels.indexOf(0);
-  const need = new Set((p.goals ?? []).map((g) => g.kind));
-  const all = !p.goals;
-
-  const rackToe: CornerSamples['rackToe'] = [];
-  if (all || need.has('bumpSteer')) {
-    for (const rack of p.rackPositions ?? []) {
-      if (!rack) continue;
-      const rs = corner.sweep(travels, (travel) => ({ travel, rack }));
-      if (!rs.every(converged)) return null;
-      rackToe.push({ rack, toe: rs.map((s) => characteristics(s).toe) });
-    }
-  }
-
-  let roll: CornerSamples['roll'] = null;
-  const needGrip = (all || need.has('contactArea') || need.has('grip')) && !!p.tire;
-  let rollState: CornerState | null = null;
-  if ((all || need.has('rollCamber') || needGrip) && p.rollAngle) {
-    // Outside wheel: the body rolls φ over it, so it moves up ≈ half track · tan φ relative to the body.
-    const phi = rad(Math.abs(p.rollAngle));
-    const travel = chars[i0]!.halfTrack * Math.tan(phi);
-    const s = corner.solve({ travel }, states[i0]!.poses);
-    if (!converged(s)) return null;
-    roll = { travel, chars: characteristics(s), angle: phi };
-    rollState = s;
-  }
-
-  let grip: CornerSamples['grip'] = null;
-  if (needGrip && p.tire) {
-    const t = p.tire;
-    const gm = t.grip ?? DEFAULT_GRIP;
-    const st = cornerGrip(states[i0]!, Y_AXIS, t.profile, t.model, t.staticLoad, gm);
-    // Outside wheel in roll: the ground tilts by phi relative to the body (top of the wheel leans out).
-    const phi = roll?.angle ?? 0;
-    const rn = vec3(-Math.sin(phi), Math.cos(phi), 0);
-    const rl = rollState ? cornerGrip(rollState, rn, t.profile, t.model, t.staticLoad * t.rollLoadFactor, gm) : null;
-    // Inclination to the ground, + = top outboard.
-    const incl = (st0: CornerState, n: Vec3) => -Math.asin(Math.max(-1, Math.min(1, dot(st0.spinAxis, n))));
-    const mf = t.tireGrip ?? DEFAULT_MF;
-    const g0 = incl(states[i0]!, Y_AXIS);
-    // Straight ahead: either lean direction (camber only lowers the peak).
-    const staticPeak = (mfPeaks(mf, { fz: t.staticLoad, gamma: g0, pressure: t.pressure }).y + mfPeaks(mf, { fz: t.staticLoad, gamma: -g0, pressure: t.pressure }).y) / 2;
-    const rollPeak = rollState ? mfPeaks(mf, { fz: t.staticLoad * t.rollLoadFactor, gamma: -incl(rollState, rn), pressure: t.pressure }).y : null;
-    grip = { static: st, roll: rl, staticPeak, rollPeak };
-  }
-
-  let motionRatio: number | null = null;
-  if ((all || need.has('motionRatio')) && geometry.damper) {
-    const d = 1;
-    const a = corner.solve({ travel: -d }, states[i0]!.poses);
-    const b = corner.solve({ travel: d }, states[i0]!.poses);
-    const ca = characteristics(a), cb = characteristics(b);
-    if (converged(a) && converged(b) && ca.damperLength !== undefined && cb.damperLength !== undefined) {
-      motionRatio = -(cb.damperLength - ca.damperLength) / (cb.contactPoint.y - ca.contactPoint.y);
-    }
-  }
-  let ackermannPct: number | null = null;
-  if (all || need.has('ackermann')) {
-    // The mirrored pair at ± rack travel: this wheel at +r, its mirror image (the other side) at −r.
-    const r = Math.max(...(p.rackPositions ?? []).map(Math.abs), 0) || 20;
-    const h0 = headingAngle(states[i0]!.spinAxis);
-    const a = corner.solve({ rack: r }, states[i0]!.poses), b = corner.solve({ rack: -r }, states[i0]!.poses);
-    const g = chars[i0]!.steeringAxisAtGround;
-    if (converged(a) && converged(b)) {
-      const v = ackermann(headingAngle(a.spinAxis) - h0, -(headingAngle(b.spinAxis) - h0), p.wheelbase ?? 1550, 2 * Math.abs(g ? g.x : chars[i0]!.contactPoint.x)).percent;
-      ackermannPct = Number.isFinite(v) ? v : null;
-    }
-  }
-  let effort: SteeringEffort | null = null;
-  if ((all || need.has('parkingEffort') || need.has('steeringEffort') || need.has('recentering')) && p.steering) {
-    effort = steeringEffort(corner, states[i0]!, { ...p.steering, ...(p.tire && !p.steering.tire ? { tire: { profile: p.tire.profile, model: p.tire.model } } : {}) }, all || need.has('recentering'));
-  }
-  return { travels, chars, i0, rackToe, roll, motionRatio, grip, ackermann: ackermannPct, effort };
+  const { goals, ...at } = p;
+  const make = () => call<{ data: CornerSamples; id: number } | null>('sampleCorner', [geometry, at, goals?.map((g) => g.kind)]);
+  const m = make();
+  return m && sentAs(m.data, new Kept(m.id, () => make()!.id));
 }
-
-/** Least-squares slope through the origin-shifted points (x, y − y0). */
-const slopeThrough = (xs: number[], ys: number[], i0: number) => {
-  let sxy = 0, sxx = 0;
-  xs.forEach((x, i) => { sxy += x * (ys[i]! - ys[i0]!); sxx += x * x; });
-  return sxx > 0 ? sxy / sxx : 0;
-};
 
 /**
  * The value reported for a goal (in its unit). For bump steer this is the largest deviation of the toe
  * curve from the target slope (°), so "0" means none at all.
  */
-export function goalValue(kind: GoalKind, s: CornerSamples, target = GOAL_META[kind].target): number | null {
-  const c0 = s.chars[s.i0]!;
-  switch (kind) {
-    case 'bumpSteer': {
-      const curves = [s.chars.map((c) => c.toe), ...s.rackToe.map((r) => r.toe)];
-      let worst = 0;
-      for (const toe of curves) {
-        s.travels.forEach((t, i) => { worst = Math.max(worst, Math.abs(deg(toe[i]! - toe[s.i0]!) - (target / 100) * t)); });
-      }
-      return worst;
-    }
-    case 'camberGain': return 100 * deg(slopeThrough(s.travels, s.chars.map((c) => c.camber), s.i0));
-    case 'rollCamber': return s.roll ? deg(s.roll.chars.camber + s.roll.angle) : null;
-    case 'rollCenter': return c0.rollCenterHeight;
-    case 'rcMigration': {
-      const rc = s.chars.map((c) => c.rollCenterHeight);
-      if (rc.some((v) => v === null)) return null;
-      return 100 * slopeThrough(s.travels, rc as number[], s.i0);
-    }
-    case 'kpi': return deg(c0.kpi);
-    case 'caster': return deg(c0.caster);
-    case 'scrubRadius': return c0.scrubRadius;
-    case 'trail': return c0.mechanicalTrail;
-    case 'antiAngle': return deg(c0.antiAngleContact);
-    case 'motionRatio': return s.motionRatio;
-    case 'casterGain': return 100 * deg(slopeThrough(s.travels, s.chars.map((c) => c.caster), s.i0));
-    case 'trackChange': return 100 * slopeThrough(s.travels, s.chars.map((c) => c.halfTrack), s.i0);
-    case 'ackermann': return s.ackermann ?? null;
-    case 'parkingEffort': return s.effort?.parking ?? null;
-    case 'steeringEffort': return s.effort?.atSpeed ?? null;
-    case 'scrubLimit': return Math.abs(c0.scrubRadius);
-    case 'recentering': {
-      // At speed (slow when there is no check g); the slow part is in the residuals.
-      const r = s.effort?.recenter;
-      return r ? r.speed ?? r.slow : null;
-    }
-    case 'contactArea': {
-      if (!s.grip) return null;
-      const v = [s.grip.static.area, ...(s.grip.roll ? [s.grip.roll.area] : [])];
-      return v.reduce((a, b) => a + b, 0) / v.length / 100; // cm²
-    }
-    case 'grip': {
-      if (!s.grip) return null;
-      const v = [s.grip.staticPeak, ...(s.grip.rollPeak !== null ? [s.grip.rollPeak] : [])];
-      return v.reduce((a, b) => a + b, 0) / v.length;
-    }
-  }
-}
-
-const BAD = 1e3;
+export const goalValue = (kind: GoalKind, s: CornerSamples, target = GOAL_META[kind].target): number | null => call('goalValue', [kind, s, target]);
 
 /** Residuals of one goal (already divided by its tolerance, before the weight). */
-export function cornerGoalResiduals(goal: Goal, s: CornerSamples, ref?: number | null): number[] {
-  const tol = GOAL_META[goal.kind].tolerance;
-  if (GOAL_META[goal.kind].maximize) {
-    // Larger is better: start value / value, scaled so a 1 % gain counts about as much as removing
-    // one tolerance of miss on a target goal.
-    const v = goalValue(goal.kind, s);
-    return [v === null || !(v > 0) || !ref ? BAD : (ref / v) / Math.sqrt(tol)];
-  }
-  if (goal.kind === 'recentering') {
-    // R4: the target at speed, and slow at least back to center (> 0; the target when there is no check g); only
-    // what is short counts; not steered: nothing.
-    const r = s.effort?.recenter;
-    if (!s.effort) return [];
-    if (!r) return [BAD];
-    if (r.speed === null) return [Math.max(0, goal.target - r.slow) / tol];
-    return [Math.max(0, goal.target - r.speed) / tol, Math.max(0, -r.slow) / tol];
-  }
-  if (GOAL_META[goal.kind].limit) {
-    // A maximum: nothing below it, the excess above it (a goal that doesn't apply here adds nothing).
-    const v = goalValue(goal.kind, s, goal.target);
-    if (v === null) return [];
-    return [Number.isFinite(v) ? limitMiss(v, goal.target, goal.lo) / tol : BAD];
-  }
-  switch (goal.kind) {
-    case 'bumpSteer': {
-      const curves = [s.chars.map((c) => c.toe), ...s.rackToe.map((r) => r.toe)];
-      return curves.flatMap((toe) => s.travels.map((t, i) => (deg(toe[i]! - toe[s.i0]!) - (goal.target / 100) * t) / tol));
-    }
-    case 'camberGain':
-      return s.travels.map((t, i) => (deg(s.chars[i]!.camber - s.chars[s.i0]!.camber) - (goal.target / 100) * t) / tol);
-    case 'casterGain':
-      return s.travels.map((t, i) => (deg(s.chars[i]!.caster - s.chars[s.i0]!.caster) - (goal.target / 100) * t) / tol);
-    case 'trackChange':
-      return s.travels.map((t, i) => (s.chars[i]!.halfTrack - s.chars[s.i0]!.halfTrack - (goal.target / 100) * t) / tol);
-    case 'rcMigration': {
-      const rc0 = s.chars[s.i0]!.rollCenterHeight;
-      return s.travels.map((t, i) => {
-        const rc = s.chars[i]!.rollCenterHeight;
-        return rc === null || rc0 === null ? BAD : (rc - rc0 - (goal.target / 100) * t) / tol;
-      });
-    }
-    default: {
-      const v = goalValue(goal.kind, s, goal.target);
-      return [v === null || !Number.isFinite(v) ? BAD : goalMiss(v, goal.target, goal.lo, goal.hi) / tol];
-    }
-  }
-}
-
-export function holdValue(g: DoubleWishboneGeometry, h: Hold): number {
-  if ('dimension' in h) return dimensionValue(g, h.dimension) ?? NaN;
-  const m = armMetrics(g[h.arm]);
-  return h.which === 'length' ? m.length : deg(h.which === 'inclination' ? m.inclination : h.which === 'planAngle' ? m.planAngle : m.frontViewAngle);
-}
+export const cornerGoalResiduals: (goal: Goal, s: CornerSamples, ref?: number | null) => number[] = engine('cornerGoalResiduals');
 
 export interface GoalReport { kind: GoalKind; target: number; before: number | null; after: number | null; lo?: number; hi?: number }
 
@@ -507,69 +244,7 @@ export interface CornerOptimizeResult extends CornerReport { lsq: LsqResult }
 
 export type ProgressInfo = { iteration: number; cost: number; cost0: number; evaluations: number; x: number[] };
 
-// R4: the steering inputs and the wheelbase too (before, the steering goals and Ackermann's wheelbase never reached the
-// sweep: the Corner optimizer's effort goals did nothing, Ackermann used 1550 mm).
-const sampleOpts = (p: CornerProblem, goals?: Goal[]) =>
-  ({ droop: p.droop, bump: p.bump, samples: p.samples, rackPositions: p.rackPositions, rollAngle: p.rollAngle, tire: p.tire, goals,
-    ...(p.steering ? { steering: p.steering } : {}), ...(p.wheelbase ? { wheelbase: p.wheelbase } : {}) });
-
 /** Before / after report for variable values x (also used for a stopped run's best point so far). */
-export function reportCorner(p: CornerProblem, x: number[]): CornerReport {
-  const geometry = withVariables(p.geometry, p.variables, x);
-  const before = sampleCorner(p.geometry, sampleOpts(p));
-  const after = sampleCorner(geometry, { ...sampleOpts(p), tire: tireAt(p, x) });
-  const tol = 1e-9;
-  return {
-    geometry,
-    variables: p.variables.map((v, i) => {
-      const b = valueIn(p, v);
-      const a = x[i]!;
-      const onLimit = a <= Math.min(v.lo, v.hi) + tol || a >= Math.max(v.lo, v.hi) - tol;
-      return { ...v, before: b, after: a, atLimit: onLimit && Math.abs(a - b) > 1e-6 };
-    }),
-    goals: p.goals.map((g) => ({
-      kind: g.kind, target: g.target, ...(g.lo !== undefined ? { lo: g.lo } : {}), ...(g.hi !== undefined ? { hi: g.hi } : {}),
-      before: before ? goalValue(g.kind, before, g.target) : null,
-      after: after ? goalValue(g.kind, after, g.target) : null,
-    })),
-  };
-}
+export const reportCorner: (p: CornerProblem, x: number[]) => CornerReport = engine('reportCorner');
 
-export function optimizeCorner(p: CornerProblem, onIteration?: (info: ProgressInfo) => boolean | void): CornerOptimizeResult {
-  const vars = p.variables;
-  const goals = p.goals.filter((g) => g.weight > 0);
-  const x0 = vars.map((v) => valueIn(p, v));
-  const lo = vars.map((v) => Math.min(v.lo, v.hi));
-  const hi = vars.map((v) => Math.max(v.lo, v.hi));
-  const holds = (p.holds ?? []).map((h) => ({ h, v0: holdTarget(p.geometry, h) }));
-  const keep = Math.sqrt(p.keepClose ?? 0.01);
-  const opts = sampleOpts(p, goals);
-  const start = sampleCorner(p.geometry, opts);
-  const refs = new Map(goals.filter((g) => GOAL_META[g.kind].maximize).map((g) => [g.kind, start ? goalValue(g.kind, start) : null]));
-
-  const residuals = (x: number[]): number[] | null => {
-    const g = withVariables(p.geometry, vars, x);
-    const s = sampleCorner(g, { ...opts, tire: tireAt(p, x) });
-    if (!s) return null;
-    const r: number[] = [];
-    for (const goal of goals) {
-      const w = Math.sqrt(goal.weight);
-      for (const v of cornerGoalResiduals(goal, s, refs.get(goal.kind))) r.push(w * v);
-    }
-    // Held (locked) derived dimensions: stiff, tolerance 0.001 mm / 0.001°.
-    for (const { h, v0 } of holds) r.push((holdValue(g, h) - v0) / 1e-3);
-    // Dimensions kept within a range: nothing inside it, stiff outside (0.01 mm / 0.01°).
-    for (const { hold, lo: l, hi: hgh } of p.ranges ?? []) {
-      const v = holdValue(g, hold);
-      r.push(Number.isFinite(v) ? Math.max(0, Math.min(l, hgh) - v, v - Math.max(l, hgh)) / 1e-2 : 0);
-    }
-    x.forEach((v, i) => r.push((keep * (v - x0[i]!)) / 10));
-    return r;
-  };
-
-  const lsq = multiStartLeastSquares(residuals, x0, lo, hi, {
-    maxIterations: p.maxIterations ?? 60, step: 0.01, relTol: 1e-7,
-    onIteration: onIteration ? (i) => onIteration({ iteration: i.iteration, cost: i.cost, cost0: i.cost0, evaluations: i.evaluations, x: i.x }) : undefined,
-  }, { starts: p.starts ?? 1 });
-  return { lsq, ...reportCorner(p, lsq.x) };
-}
+export const optimizeCorner: (p: CornerProblem, onIteration?: (info: ProgressInfo) => boolean | void) => CornerOptimizeResult = engineAsking('optimizeCorner');

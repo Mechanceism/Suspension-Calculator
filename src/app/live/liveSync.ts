@@ -7,7 +7,7 @@
  * Blender or Fusion and, against the record, which side changed since: the hint. Nothing is sent until the user picks
  * a side (liveLink.ts holds the design meanwhile).
  */
-import type { V3 } from '../placement';
+import { REF_AT, REF_HEIGHTS, type Placement, type PlaceRef, type RefAt, type RefHeight, type V3 } from '../placement';
 
 export interface SyncDiff { name: string; kind: 'point' | 'param' | 'place'; app: number[]; cad: number[]; synced: number[] | null }
 export interface SyncState {
@@ -20,7 +20,11 @@ export interface SyncState {
   /** The record's time and project, when there is one. */
   syncedAt: string | null;
   syncedProject: string | null;
+  /** Round 35, T5: another origin for the car there, with which (nearly) all of these points are the same. */
+  fit?: OriginFit | null;
 }
+/** `text`: what is at the origin then, in words; `same`: the points that then agree, of those that differ now. */
+export interface OriginFit { placement: Placement; text: string; same: number }
 
 export interface StateMessage {
   type: 'state'; units?: 'm' | 'mm'; file?: string | null; note?: string;
@@ -99,4 +103,40 @@ export function pointsToTake(diffs: SyncDiff[], appNow: Map<string, V3>, tol: nu
     if (cadEdited || appEdited) out.push([d.name, d.cad[0]!, d.cad[1]!, d.cad[2]!]);
   }
   return out;
+}
+
+const AT_TEXT: Record<Exclude<RefAt, 'point'>, string> = { middle: 'the middle of the wheelbase', front: 'the front axle', rear: 'the rear axle', cg: 'the center of gravity' };
+const HEIGHT_TEXT: Record<RefHeight, (at: RefAt) => string> = {
+  ground: () => 'on the ground', frame: () => 'at the frame bottom', own: (at) => (at === 'cg' ? 'at its own height' : 'at the wheel centers'),
+};
+export const refText = (r: PlaceRef) => `${AT_TEXT[r.at as Exclude<RefAt, 'point'>] ?? r.point}, ${HEIGHT_TEXT[r.height](r.at)}`;
+
+/**
+ * Round 35, T5 (the user: "We need a way to identify offsets or origin changes perhaps"): every point differs, but only
+ * because the car sits at another origin there — the project was opened without the origin it was linked with. Tries the
+ * other origins (what sits there, how high) and gives the one with which at least 90 % of the points that differ (4 or
+ * more) are the same. (A plain move isn't on the points: both programs keep it on what holds them.) `at`: the app's
+ * points with a placement.
+ */
+export function originFit(sync: SyncState, now: Placement, pointTol: number, at: (p: Placement) => Map<string, V3>): OriginFit | null {
+  const pts = sync.diffs.filter((d) => d.kind === 'point');
+  if (pts.length < 4) return null;
+  const same = (p: Placement) => {
+    let there: Map<string, V3>;
+    try { there = at(p); } catch { return 0; }
+    // (Rounded once more on the way: twice the comparison's own tolerance.)
+    return pts.filter((d) => { const a = there.get(d.name); return !!a && close(a, d.cad, 2 * pointTol); }).length;
+  };
+  let best: OriginFit | null = null;
+  const look = (placement: Placement, text: string) => {
+    const n = same(placement);
+    if (n >= 0.9 * pts.length && n > (best?.same ?? 0)) best = { placement, text, same: n };
+  };
+  if (now.frame === 'cad') return null; // (it has an origin of its own)
+  for (const a of REF_AT) for (const height of REF_HEIGHTS) {
+    if (a === 'point' || (a === now.ref.at && height === now.ref.height && now.ref.center)) continue;
+    const ref: PlaceRef = { at: a, point: '', height, center: true };
+    look({ ...now, ref }, refText(ref));
+  }
+  return best;
 }

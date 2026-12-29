@@ -4,8 +4,9 @@ import { readFileSync } from 'fs';
 import { runTest, DEFAULT_STYLE_VALUES } from '../src/core';
 import { assembleVehicle, type VehicleProblem } from '../src/core/optimize/vehicle';
 import { planCarOf } from '../src/core/tests/run';
-import { driftCarOf, driftPlan, driftSteady, driftText, canDrift, driftAim, LOCK_SHARE, type DriftCar } from '../src/core/tests/driftSteady';
-import { kickShare, KICK_MIN, CLUTCH_TIME, ENTRY_LEAD } from '../src/core/tests/worldDriver';
+import { driftCarOf, driftCarWith, driftPlan, driftSteady, driftText, canDrift, driftAim, LOCK_SHARE, type DriftCar } from '../src/core/tests/driftSteady';
+import { kickShare } from '../src/core/tests/worldDriver';
+import { driverNumbers } from './driverNumbers';
 import { techniqueText } from '../src/core/tests/ride';
 import { mfLateral, mfPeaks } from '../src/core/tire/magicFormula';
 import { G, DRIFT_ENTRIES, type DriftEntry } from '../src/core/tests/segments';
@@ -15,6 +16,8 @@ import { buildVehicleProblem } from '../src/app/optimizer';
 import { FORMAT_VERSION, serializeProject, importProject } from '../src/app/project';
 import { TEST_PRESETS, segmentSpec, planOption, driverSpeedOf, newSegment, type TestDesign } from '../src/app/tests';
 import { slow } from './slow';
+
+const { KICK_MIN, CLUTCH_TIME, ENTRY_LEAD } = driverNumbers;
 
 const geoms = (p: VehicleProblem) => Object.fromEntries(Object.entries(p.designs).map(([r, x]) => [r, x!.geometry]));
 const problemOf = (id?: string) => buildVehicleProblem((id ? carProfileDesign(id) : defaultDesign()) as unknown as AppState).problem;
@@ -34,7 +37,7 @@ const turn = (driftAngle: number, driftEntry: DriftEntry): TestDesign => ({
 describe('the steady drift (S9)', () => {
   it('balances: no yaw moment, the speed steady, the rears on their limit, the fronts within theirs', () => {
     // (The balance without the aero and rolling resistance; those are checked below.)
-    const c = { ...carOf(problemOf('formula')), aero: null, rollingResistance: 0 }, R = 15, beta = 15 * DEG;
+    const c = driftCarWith(carOf(problemOf('formula')), { noDrag: true }), R = 15, beta = 15 * DEG;
     const d = driftSteady(c, R, beta);
     expect(canDrift(d)).toBe(true);
     if (!canDrift(d)) return;
@@ -79,7 +82,7 @@ describe('the steady drift (S9)', () => {
     expect(driftText(f)).toMatch(/; the driver aims for a \d+° drift held at \d+ km\/h/);
     expect(driftAim(def)).toBeNull();
     // Too weak an engine for the push.
-    const weak = driftSteady({ ...carOf(problemOf('formula')), drive: () => 100 }, 15, 15 * DEG);
+    const weak = driftSteady(driftCarWith(carOf(problemOf('formula')), { push: 100 }), 15, 15 * DEG);
     expect(driftText(weak)).toMatch(/the engine can't push the rears past their grip at \d+ km\/h/);
   });
 });
@@ -140,9 +143,9 @@ describe('into the drift and through it (S9)', () => {
       if (!h) continue;
       expect(h.catch).toBeGreaterThan(h.beta);
       // At the catch the steady drift needs no more than the whole lock; a step past it, more (or it can't be held).
-      const at = driftSteady({ ...c, lock: c.lock! / LOCK_SHARE }, 15, h.catch!);
+      const at = driftSteady(driftCarWith(c, { lock: c.lock! / LOCK_SHARE }), 15, h.catch!);
       expect(canDrift(at) && at.countersteer <= c.lock! + 1e-9).toBe(true);
-      expect(canDrift(driftSteady({ ...c, lock: c.lock! / LOCK_SHARE }, 15, h.catch! + 0.5 * DEG))).toBe(false);
+      expect(canDrift(driftSteady(driftCarWith(c, { lock: c.lock! / LOCK_SHARE }), 15, h.catch! + 0.5 * DEG))).toBe(false);
     }
   });
 
@@ -156,7 +159,7 @@ describe('into the drift and through it (S9)', () => {
     expect(s).toBeGreaterThan(KICK_MIN);
     expect(kickShare(5.3, 1.83, 8 * DEG)).toBeLessThan(KICK_MIN);
     // Said in the results.
-    const tech = { hbPulls: 1, hbTime: 0.2, lfb: 0, ll: 0, entries: { clutch: 0, power: 0, swapped: 1, sized: 0 } };
+    const tech = { hbPulls: 1, hbTime: 0.2, lfb: 0, ll: 0, swapped: 1 };
     expect(techniqueText(tech, problemOf('formula'))).toMatch(/the handbrake in place of the clutch kick asked for into the turn \(even a gentle kick would swing the rear past what the steering's lock can catch\)/);
   });
 

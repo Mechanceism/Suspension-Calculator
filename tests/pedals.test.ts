@@ -1,12 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'fs';
 import { runTest } from '../src/core';
-import { PEDAL_APPLY, PEDAL_RELEASE, PEDAL_SWITCH, LIFT_BAND } from '../src/core/tests/worldDriver';
+import { driverNumbers } from './driverNumbers';
 import { type AppState, defaultDesign } from '../src/app/store';
 import { buildVehicleProblem } from '../src/app/optimizer';
 import { segmentSpec, planOption, driverSpeedOf, TEST_PRESETS, type TestDesign } from '../src/app/tests';
 import { importProject } from '../src/app/project';
 import { slow } from './slow';
+
+const { PEDAL_APPLY, PEDAL_RELEASE, PEDAL_SWITCH, LIFT_BAND } = driverNumbers;
 
 // Round 13, O10: the driver's feet. Before O10 the force on the pedals was taken at once every 5 ms step, and the lift
 // rules (running wide) flicked it between the throttle and the brake: 545 moves on the user's Autocross (complex)

@@ -7,7 +7,8 @@
  * dropped when the linear model says it can't be (the chosen one reached less than half, or another moved by more
  * than a third of it).
  */
-import { sampleCorner, withVariables, travelSamples, type Variable } from './corner';
+import { engine } from '../../sim/engine';
+import { travelSamples, type Variable } from './corner';
 import type { DoubleWishboneGeometry } from '../suspension/doubleWishbone';
 
 /** The characteristics held (toe gain: the fitted toe slope, signed, where the bump-steer goal reports its worst deviation). */
@@ -26,37 +27,8 @@ export const HELD_META: Record<HeldKind, { label: string; unit: string; steered?
   trackChange: { label: 'Track change', unit: 'mm/100 mm' },
 };
 
-const deg = (r: number) => (r * 180) / Math.PI;
-const slope = (xs: number[], ys: number[], i0: number) => {
-  let sxy = 0, sxx = 0;
-  xs.forEach((x, i) => { sxy += x * (ys[i]! - ys[i0]!); sxx += x * x; });
-  return sxx > 0 ? sxy / sxx : 0;
-};
-
 /** A design's characteristics (one sweep over the travel, 5 samples); null when its linkage can't be assembled. */
-export function designCharacteristics(g: DoubleWishboneGeometry, travel: { droop: number; bump: number }, kinds: readonly HeldKind[] = HELD_KINDS): Partial<Record<HeldKind, number>> | null {
-  const s = sampleCorner(g, { droop: -Math.abs(travel.droop), bump: Math.abs(travel.bump), samples: 5, goals: [] });
-  if (!s) return null;
-  const c0 = s.chars[s.i0]!;
-  const out: Partial<Record<HeldKind, number>> = {};
-  for (const k of kinds) {
-    let v: number | null = null;
-    switch (k) {
-      case 'camberGain': v = 100 * deg(slope(s.travels, s.chars.map((c) => c.camber), s.i0)); break;
-      case 'toeGain': v = 100 * deg(slope(s.travels, s.chars.map((c) => c.toe), s.i0)); break;
-      case 'rollCenter': v = c0.rollCenterHeight; break;
-      case 'rcMigration': { const rc = s.chars.map((c) => c.rollCenterHeight); v = rc.every((x) => x !== null) ? 100 * slope(s.travels, rc as number[], s.i0) : null; break; }
-      case 'kpi': v = deg(c0.kpi); break;
-      case 'caster': v = deg(c0.caster); break;
-      case 'scrubRadius': v = c0.scrubRadius; break;
-      case 'trail': v = c0.mechanicalTrail; break;
-      case 'antiAngle': v = deg(c0.antiAngleContact); break;
-      case 'trackChange': v = 100 * slope(s.travels, s.chars.map((c) => c.halfTrack), s.i0); break;
-    }
-    if (v !== null && Number.isFinite(v)) out[k] = v;
-  }
-  return out;
-}
+export const designCharacteristics: (g: DoubleWishboneGeometry, travel: { droop: number; bump: number }, kinds?: readonly HeldKind[]) => Partial<Record<HeldKind, number>> | null = engine('designCharacteristics');
 
 /** How a design's characteristics answer its point coordinates: J[i][j] = ∂ kind i / ∂ x j (per mm). */
 export interface DesignJacobian {
@@ -71,22 +43,7 @@ export interface DesignJacobian {
  * The Jacobian of a design about x (forward differences, `h` mm): `vars` the search's variables, `cols` those that are
  * this design's points (their `point` a hardpoint, not a setup value or a key dimension).
  */
-export function designJacobian(g0: DoubleWishboneGeometry, vars: readonly Variable[], cols: number[], x: readonly number[], travel: { droop: number; bump: number }, kinds: readonly HeldKind[], h = 0.5): DesignJacobian | null {
-  const sub = cols.map((j) => vars[j]!);
-  const xs = cols.map((j) => x[j]!);
-  const at = (xx: number[]) => designCharacteristics(withVariables(g0, sub, xx), travel, kinds);
-  const c0 = at(xs);
-  if (!c0) return null;
-  const use = kinds.filter((k) => c0[k] !== undefined);
-  const J = use.map(() => cols.map(() => 0));
-  for (let j = 0; j < cols.length; j++) {
-    const xp = xs.slice(); xp[j] = xp[j]! + h;
-    const cp = at(xp);
-    if (!cp) continue;
-    use.forEach((k, i) => { const v = cp[k]; if (v !== undefined) J[i]![j] = (v - c0[k]!) / h; });
-  }
-  return { kinds: use, cols, J, c0 };
-}
+export const designJacobian: (g0: DoubleWishboneGeometry, vars: readonly Variable[], cols: number[], x: readonly number[], travel: { droop: number; bump: number }, kinds: readonly HeldKind[], h?: number) => DesignJacobian | null = engine('designJacobian');
 
 /** Solve A y = b (small, dense; Gaussian elimination with partial pivoting). null when singular. */
 function solve(A: number[][], b: number[]): number[] | null {

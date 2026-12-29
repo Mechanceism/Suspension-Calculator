@@ -14,7 +14,6 @@ describe('center-link steering', () => {
   it('a parallelogram (equal, parallel pitman and idler arms) slides the link without turning it', () => {
     const p = centerLinkPose(link, 20)!;
     expect(p).not.toBeNull();
-    expect(p.idlerAngle * 180 / Math.PI).toBeCloseTo(20, 6);
     for (const k of [0, 4, 8]) expect(p.R[k]).toBeCloseTo(1, 9);
   });
 

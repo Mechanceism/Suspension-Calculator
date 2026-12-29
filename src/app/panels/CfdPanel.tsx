@@ -18,12 +18,14 @@ import { setupPs1, setupSh, SETUP_PS1_FILE, SETUP_SH_FILE, SETUP_STEPS } from '.
 import { importAeroText } from './AeroPanel';
 import { downloadBlob, downloadText } from '../fileActions';
 import { More } from './FieldRows';
+import { isDesktop } from '../desktop/desktop';
+import { AeroSetupRow } from '../desktop/AeroSetup';
 
 const MESH_NAMES: Record<MeshLevel, string> = { coarse: 'Coarse', medium: 'Medium', fine: 'Fine' };
 const MESH_HINT: Record<MeshLevel, string> = {
-  coarse: 'To try it out and for trends: quick, but its numbers are rough.',
-  medium: 'For numbers to use: the surface refined more, two layers on the walls.',
-  fine: 'To check Medium: three times its cells; slow on a laptop.',
+  coarse: 'To try it out: quick, but its numbers are rough.',
+  medium: 'A closer look: the surface refined more, two layers on the walls. Its lift can still be far off: check it with Fine.',
+  fine: 'The numbers to trust most: three times the cells of Medium, and hours a case.',
 };
 const millions = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(1)} M` : `${Math.round(n / 1e3)} k`);
 /** Only what the import reads from a run's folder. */
@@ -73,6 +75,7 @@ function CfdOpen() {
   };
   const cells = useMemo(() => (car && car.plan[0] ? Object.fromEntries((Object.keys(MESH_LEVELS) as MeshLevel[]).map((m) => [m,
     openfoamCase({ name: caseName(0, car.plan[0]!), shape: car.shape, design: car.design, ref: car.ref, mesh: m, condition: car.plan[0]! }).info.cellsEstimate])) as Record<MeshLevel, number> : null), [car]);
+  const desktop = isDesktop();
   const linked = cfd.status === 'linked';
 
   const exportZip = () => {
@@ -114,9 +117,10 @@ function CfdOpen() {
     <>
       <p className="hint">
         A virtual wind tunnel (<b>OpenFOAM</b>, openfoam.com, free) runs this car through its sweep plan: its ride heights through
-        its travel, yaw and roll, at the tests&apos; speeds. The results come back here as a version 2 aero file. Nothing is
-        installed for this: run the cases yourself, or link the runner. (Or run your own CFD from the sweep plan and import it above.)
+        its travel, yaw and roll, at the tests&apos; speeds. The results come back here as a version 2 aero file.{' '}
+        {desktop ? 'Set up Aero installs what it needs; or run the cases yourself.' : 'Nothing is installed for this: run the cases yourself, or link the runner.'} (Or run your own CFD from the sweep plan and import it above.)
       </p>
+      {desktop && <AeroSetupRow />}
       {!car ? <p className="hint">{built.error ? `Your model can\u2019t be used: ${built.error}` : 'The car can\u2019t be built yet, so there is nothing to run.'}{built.error && <> <button className="chip" onClick={() => useCfd.setState({ useOwn: false })}>Use the body from the sizes</button></>}</p> : (
         <>
           <div className="jm-row" title="What is put in the tunnel: a body from the car's sizes, or your model of it (from a file, Fusion or Blender)">
@@ -179,8 +183,8 @@ function CfdOpen() {
             <input ref={folder} type="file" hidden multiple {...{ webkitdirectory: '', directory: '' }} onChange={(e) => { void importFolder(e.target.files); e.target.value = ''; }} />
           </div>
 
-          <h4>The linked runner</h4>
-          <More label="Set up the runner…">
+          {!(desktop && linked) && <h4>The linked runner</h4>}
+          <More label={desktop ? 'Advanced: a runner of your own (Linux, WSL, another folder)…' : 'Set up the runner…'}>
             <p className="small-text">
               <b>The setup does it for you:</b>{' '}
               <button className="chip" onClick={() => downloadText(setupPs1(), SETUP_PS1_FILE, 'text/plain')} title="Windows: right-click the file and choose Run with PowerShell">Download the setup for Windows</button>{' '}
@@ -201,7 +205,7 @@ function CfdOpen() {
               <li>Start it: <code>python3 ~/{CFD_RUNNER_FILE}</code>. It prints a code: type or paste it below. It keeps its queue in <code>~/sc-cfd</code>, so a sweep carries on if the app is closed. (If the app can&apos;t reach it in WSL, start it with <code>--host 0.0.0.0</code>.)</li>
             </ol>
           </More>
-          {!linked && (
+          {!linked && !(desktop && cfd.status === 'connecting') && (
             <div className="jm-row">
               <input aria-label="Runner code" value={code} placeholder="123456" inputMode="numeric" maxLength={8} style={{ width: 90, letterSpacing: 2 }} onChange={(e) => setCode(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && code.trim()) connectCfd(code); }} />
               <button className="chip" disabled={!code.trim() || cfd.status === 'connecting'} onClick={() => connectCfd(code)}>{cfd.status === 'connecting' ? 'Connecting…' : 'Connect'}</button>
@@ -217,7 +221,7 @@ function CfdOpen() {
                 <input type="number" min={1} max={cfd.runner.cpus} value={cfd.runner.cores} style={{ width: 44 }} onChange={(e) => void setRunnerCores(Number(e.target.value) || 1)} /> of its {cfd.runner.cpus} cores ·{' '}
                 <button className="chip" onClick={() => void refreshCfd()}>Refresh</button> <button className="chip" onClick={disconnectCfd}>Disconnect</button>
               </p>
-              {!cfd.runner.openfoam && <p className="hint">The runner didn&apos;t find OpenFOAM: install it (Set up, step 2), or start the runner with <code>--openfoam /usr/lib/openfoam/openfoam2512</code>.</p>}
+              {!cfd.runner.openfoam && !desktop && <p className="hint">The runner didn&apos;t find OpenFOAM: install it (Set up, step 2), or start the runner with <code>--openfoam /usr/lib/openfoam/openfoam2512</code>.</p>}
               <div className="jm-row">
                 <button className="chip" disabled={busy || !cfd.runner.openfoam} onClick={() => void send()}>Run this car&apos;s sweep ({car.plan.length} cases, {MESH_NAMES[o.mesh]})</button>
               </div>

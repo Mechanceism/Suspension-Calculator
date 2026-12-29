@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { lostAcceleration, LOST_SPEED_FAIL, spellBook, instantChecks } from '../src/core/tests/ride';
+import { lostAcceleration, spellBook } from '../src/core/tests/ride';
+import { driverNumbers } from './driverNumbers';
 import { PROFILES } from '../src/core/tests/checks';
 import { runTest } from '../src/core';
 import type { AppState } from '../src/app/store';
@@ -8,6 +9,8 @@ import { buildVehicleProblem } from '../src/app/optimizer';
 import { TEST_PRESETS, segmentSpec, planOption } from '../src/app/tests';
 import type { VehicleResult } from '../src/core/vehicle/vehicle';
 import { slow } from './slow';
+
+const { LOST_SPEED_FAIL } = driverNumbers;
 
 // Round 4 (F10): over the limit is judged by what it costs — a moment past the grip (a squeal) is noted; it fails
 // only when it loses speed in the direction the car is trying to go, or the car runs off the line.
@@ -35,11 +38,9 @@ describe('over the limit: judged by what it costs', () => {
   it('a brief overload is noted (a Warning), one that costs speed fails', () => {
     const under = { check: 'understeer' as const, severity: 'fail' as const, text: 'Understeer: FL, FR past their grip' };
     const judge = (lostAcc: number, steps: number) => {
-      const book = spellBook(instantChecks(true), 0.1);
+      const book = spellBook(true, 0.1);
       for (let k = 0; k < 40; k++) book.see(k >= 10 && k < 10 + steps ? [under] : [], k * 0.02, k >= 10 && k < 10 + steps ? lostAcc : 0, 0.02);
-      const out: { check: string; severity: string; text: string }[] = [];
-      book.report(out as never, true);
-      return out;
+      return book.report();
     };
     // 0.2 s at 0.3 m/s² lost: 0.06 m/s, under the 1 km/h that fails.
     const brief = judge(0.3, 10);

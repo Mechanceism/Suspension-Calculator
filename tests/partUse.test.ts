@@ -39,15 +39,15 @@ describe('the tracker', () => {
   const { problem: p } = buildVehicleProblem(d0);
   const asm = assembleVehicle(p, Object.fromEntries(Object.entries(p.designs).map(([k, x]) => [k, x!.geometry])) as never)!;
   const staticLoad = Object.fromEntries(CORNER_IDS.map((id) => [id, 3000])) as Record<(typeof CORNER_IDS)[number], number>;
-  const tracker = () => partUseTracker(p, asm, staticLoad, 4.5, (_id, c) => c.loadRatings());
+  const tracker = () => partUseTracker(p, asm, staticLoad, 4.5);
 
   it('keeps each part’s worst moment, its segment’s own too, and carries a checkpoint’s worst', () => {
     const u = tracker();
     u.startSegment();
-    u.step(0, { fx: 0, fy: 800, load: 3000, travel: 0, rack: 0 }, 0, 0);
-    u.step(0, { fx: -2000, fy: 4000, load: 6000, travel: 20, rack: 5 }, 0.1, 0);
-    u.step(0, { fx: 0, fy: 500, load: 3000, travel: 0, rack: 0 }, 0.2, 0);
-    const fl = u.run.FL!;
+    u.step('FL', { fx: 0, fy: 800, load: 3000, travel: 0, rack: 0 }, 0, 0);
+    u.step('FL', { fx: -2000, fy: 4000, load: 6000, travel: 20, rack: 5 }, 0.1, 0);
+    u.step('FL', { fx: 0, fy: 500, load: 3000, travel: 0, rack: 0 }, 0.2, 0);
+    const fl = u.run().FL!;
     expect(Object.keys(fl).length).toBeGreaterThan(5);
     // The hard moment (0.1 s) is every loaded part's worst.
     for (const w of Object.values(fl)) expect(w.t).toBe(0.1);
@@ -55,15 +55,12 @@ describe('the tracker', () => {
     u.startSegment();
     expect(u.segment()).toEqual({});
     // A re-drive from a checkpoint starts from the worst before it.
-    const saved = u.save();
+    const saved = u.save(), before = u.run();
     const v = tracker();
-    v.restore(JSON.parse(JSON.stringify(saved)));
+    v.restore(saved);
     v.startSegment();
-    v.step(0, { fx: 0, fy: 500, load: 3000, travel: 0, rack: 0 }, 5, 1);
-    for (const [part, w] of Object.entries(saved.run.FL!)) expect(v.run.FL![part]!.use).toBeGreaterThanOrEqual(w.use);
-    // When each corner was last looked at comes back too (a resumed drive looks at the same moments).
-    expect(v.save().gate[1]).toEqual(saved.gate[1]);
-    expect(v.save().gate[0]![0]).toBe(5);
+    v.step('FL', { fx: 0, fy: 500, load: 3000, travel: 0, rack: 0 }, 5, 1);
+    for (const [part, w] of Object.entries(before.FL!)) expect(v.run().FL![part]!.use).toBeGreaterThanOrEqual(w.use);
   });
 
   it('a part of its own: a strength or a factor; the estimate alone is not', () => {

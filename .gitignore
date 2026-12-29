@@ -12,3 +12,7 @@ coverage/
 .npmrc
 id_rsa*
 id_ed25519*
+
+# The desktop app (Tauri)
+src-tauri/target/
+src-tauri/gen/schemas/

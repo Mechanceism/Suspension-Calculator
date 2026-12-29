@@ -30,7 +30,7 @@ export interface MeshSpec {
   average: number;
 }
 
-/** Coarse: a quick look (a laptop, a few hundred thousand cells); Medium: the usual; Fine: for the final numbers. */
+/** Coarse: a quick look (a laptop, a few hundred thousand cells); Medium: a closer look, its lift can be far off (round 37: +87 % against Fine); Fine: for the final numbers. */
 export const MESH_LEVELS: Record<MeshLevel, MeshSpec> = {
   coarse: { perLength: 6, surface: [3, 4], near: 2, wake: 1, layers: 0, iterations: 800, average: 200 },
   medium: { perLength: 8, surface: [4, 5], near: 3, wake: 2, layers: 2, iterations: 1500, average: 400 },

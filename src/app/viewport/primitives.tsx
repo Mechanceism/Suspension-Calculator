@@ -1,9 +1,11 @@
 /** Small reusable 3D pieces. Scene units are mm; axes map 1:1 (X outboard, Y up, Z forward). */
-import { useEffect, useLayoutEffect, useMemo, useRef } from 'react';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { useThree } from '@react-three/fiber';
 import { Line2 } from 'three/examples/jsm/lines/Line2.js';
 import { LineGeometry } from 'three/examples/jsm/lines/LineGeometry.js';
+import { LineSegments2 } from 'three/examples/jsm/lines/LineSegments2.js';
+import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeometry.js';
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
 import { SafeHtml as Html } from './SafeHtml';
 import type { Vec3 } from '../../core/math/vec3';
@@ -11,13 +13,30 @@ import type { Vec3 } from '../../core/math/vec3';
 export type V3 = [number, number, number];
 export const arr = (v: Vec3): V3 => [v.x, v.y, v.z];
 
+const samePlace = (a: unknown, b: unknown): boolean => {
+  if (Object.is(a, b)) return true;
+  if (!a || !b || typeof a !== 'object' || typeof b !== 'object') return false;
+  if (Array.isArray(a)) return Array.isArray(b) && a.length === b.length && a.every((x, i) => samePlace(x, b[i]));
+  if (!('x' in a) || !('x' in b)) return false;
+  const p = a as Vec3, q = b as Vec3;
+  return p.x === q.x && p.y === q.y && p.z === q.z;
+};
+/**
+ * Whether a piece is drawn just as it was: its points compared by where they are. Every position of the car makes new
+ * points for all of it, but what's on the chassis stays put in the chassis's own frame (round 37).
+ */
+const drawnTheSame = (a: object, b: object) => {
+  const k = Object.keys(a), q = b as Record<string, unknown>;
+  return k.length === Object.keys(b).length && k.every((n) => samePlace((a as Record<string, unknown>)[n], q[n]));
+};
+
 /**
  * A fat line (Line2) whose points update in place. drei's <Line> builds a new geometry for every change
  * of its points and disposes its material with it, so while the car moves (playback, dragging) every
  * line's material was thrown away each frame and the line shader recompiled: most of the playback lag.
  * Here one geometry and one material live as long as the line; the vertex buffer is rewritten.
  */
-export function Line({ points, color, lineWidth = 1, transparent = false, opacity = 1, dashed = false, dashSize = 1, gapSize = 1 }: {
+export const Line = memo(function Line({ points, color, lineWidth = 1, transparent = false, opacity = 1, dashed = false, dashSize = 1, gapSize = 1 }: {
   points: V3[]; color: string; lineWidth?: number; transparent?: boolean; opacity?: number; dashed?: boolean; dashSize?: number; gapSize?: number;
 }) {
   const size = useThree((st) => st.size);
@@ -49,7 +68,20 @@ export function Line({ points, color, lineWidth = 1, transparent = false, opacit
     if (dashed) lineDistancesInPlace(line);
   }, [line, points, dashed]);
   return <primitive object={line} />;
-}
+}, drawnTheSame);
+
+/** Separate straight pieces (each a pair of points) drawn as one: for marks that never change. */
+const Pieces = memo(function Pieces({ pairs, color, lineWidth, opacity = 1 }: { pairs: V3[][]; color: string; lineWidth: number; opacity?: number }) {
+  const size = useThree((st) => st.size);
+  const lines = useMemo(() => {
+    const g = new LineSegmentsGeometry();
+    g.setPositions(pairs.flat(2));
+    return new LineSegments2(g, new LineMaterial({ side: THREE.DoubleSide, linewidth: lineWidth, transparent: opacity < 1, opacity }));
+  }, [pairs, lineWidth, opacity]);
+  useEffect(() => () => { lines.geometry.dispose(); lines.material.dispose(); }, [lines]);
+  useLayoutEffect(() => { lines.material.color.set(color); lines.material.resolution.set(size.width, size.height); }, [lines, color, size.width, size.height]);
+  return <primitive object={lines} />;
+});
 
 /** Write a polyline into a line geometry's segment buffer when it has room for exactly these points. */
 function setSegmentsInPlace(g: LineGeometry, pts: V3[]): boolean {
@@ -84,16 +116,16 @@ function lineDistancesInPlace(line: Line2) {
   d.data.needsUpdate = true;
 }
 
-export function Joint({ p, color, r = 7 }: { p: Vec3; color: string; r?: number }) {
+export const Joint = memo(function Joint({ p, color, r = 7 }: { p: Vec3; color: string; r?: number }) {
   return (
     <mesh position={arr(p)}>
       <sphereGeometry args={[r, 16, 12]} />
       <meshStandardMaterial color={color} />
     </mesh>
   );
-}
+}, drawnTheSame);
 
-export function Seg({ a, b, color, width = 2, dashed = false, opacity = 1 }: {
+export const Seg = memo(function Seg({ a, b, color, width = 2, dashed = false, opacity = 1 }: {
   a: Vec3; b: Vec3; color: string; width?: number; dashed?: boolean; opacity?: number;
 }) {
   return (
@@ -102,9 +134,9 @@ export function Seg({ a, b, color, width = 2, dashed = false, opacity = 1 }: {
       dashed={dashed} dashSize={20} gapSize={12} transparent={opacity < 1} opacity={opacity}
     />
   );
-}
+}, drawnTheSame);
 
-export function Polyline({ pts, color, width = 2, opacity = 1, dashed = false }: {
+export const Polyline = memo(function Polyline({ pts, color, width = 2, opacity = 1, dashed = false }: {
   pts: Vec3[]; color: string; width?: number; opacity?: number; dashed?: boolean;
 }) {
   if (pts.length < 2) return null;
@@ -114,10 +146,10 @@ export function Polyline({ pts, color, width = 2, opacity = 1, dashed = false }:
       transparent={opacity < 1} opacity={opacity} dashed={dashed} dashSize={20} gapSize={12}
     />
   );
-}
+}, drawnTheSame);
 
 /** Filled triangle whose vertices update in place (no geometry churn while animating). */
-export function Tri({ a, b, c, color, opacity = 0.35 }: { a: Vec3; b: Vec3; c: Vec3; color: string; opacity?: number }) {
+export const Tri = memo(function Tri({ a, b, c, color, opacity = 0.35 }: { a: Vec3; b: Vec3; c: Vec3; color: string; opacity?: number }) {
   const positions = useMemo(() => new Float32Array(9), []);
   const geom = useRef<THREE.BufferGeometry>(null);
   useLayoutEffect(() => {
@@ -133,10 +165,11 @@ export function Tri({ a, b, c, color, opacity = 0.35 }: { a: Vec3; b: Vec3; c: V
       <bufferGeometry ref={geom}>
         <bufferAttribute attach="attributes-position" args={[positions, 3]} />
       </bufferGeometry>
-      <meshStandardMaterial color={color} side={THREE.DoubleSide} transparent opacity={opacity} depthWrite={false} />
+      {/* (Flat: one pass draws both sides. Without it three.js draws twice and looks its shader up again each time.) */}
+      <meshStandardMaterial color={color} side={THREE.DoubleSide} forceSinglePass transparent opacity={opacity} depthWrite={false} />
     </mesh>
   );
-}
+}, drawnTheSame);
 
 const circlePoints = (r: number, y: number, n = 72): V3[] =>
   Array.from({ length: n + 1 }, (_, i) => {
@@ -170,7 +203,7 @@ function tireProfile(radius: number, width: number, shoulder: number, rimRadius:
 }
 
 /** Tire with rounded shoulders, aligned with the spin axis, plus center-plane and tread-edge circles. */
-export function Wheel({ center, axis, radius, width, color, ghost = false, shoulder = 0, rimRadius, simple = false, fill, spin, name }: {
+export const Wheel = memo(function Wheel({ center, axis, radius, width, color, ghost = false, shoulder = 0, rimRadius, simple = false, fill, spin, name }: {
   center: Vec3; axis: Vec3; radius: number; width: number; color: string; ghost?: boolean;
   shoulder?: number; rimRadius?: number;
   /** Plain open cylinder (tread only), less busy than the full tire. */
@@ -222,24 +255,26 @@ export function Wheel({ center, axis, radius, width, color, ghost = false, shoul
   }, [turning, rim, radius, width, re]);
   return (
     <group position={arr(center)} quaternion={quat} {...(name ? { name } : {})}><group rotation={[0, turning ? spin! : 0, 0]}>
-      {geometry && (
-        <mesh geometry={geometry}>
-          <meshStandardMaterial color={fill ?? color} transparent opacity={fill ? 0.5 : 0.16} side={THREE.DoubleSide} depthWrite={false} />
+      {/* The far side, then the near one, each its own material: a two-sided one is switched between them, its shader
+          looked up again, at every draw (round 37). */}
+      {geometry && ([THREE.BackSide, THREE.FrontSide] as const).map((side) => (
+        <mesh key={side} geometry={geometry}>
+          <meshStandardMaterial color={fill ?? color} transparent opacity={fill ? 0.5 : 0.16} side={side} depthWrite={false} />
         </mesh>
-      )}
+      ))}
       <Line points={mid} color={color} lineWidth={ghost ? 1 : 1.5} transparent opacity={ghost ? 0.35 : 0.9} dashed={!ghost} dashSize={25} gapSize={15} />
       {!ghost && <Line points={outer} color={color} lineWidth={2} />}
       {!ghost && <Line points={inner} color={color} lineWidth={2} />}
       {!ghost && !simple && <Line points={rimOut} color={color} lineWidth={1} transparent opacity={0.45} />}
       {!ghost && !simple && <Line points={rimIn} color={color} lineWidth={1} transparent opacity={0.45} />}
-      {marks?.spokes.map((s, i) => <Line key={`s${i}`} points={s} color={color} lineWidth={2} />)}
-      {marks?.tread.map((s, i) => <Line key={`t${i}`} points={s} color={color} lineWidth={1.5} transparent opacity={0.8} />)}
+      {marks && <Pieces pairs={marks.spokes} color={color} lineWidth={2} />}
+      {marks && <Pieces pairs={marks.tread} color={color} lineWidth={1.5} opacity={0.8} />}
     </group></group>
   );
-}
+}, drawnTheSame);
 
 /** Force arrow: shaft from `from` along `vec` (already scaled to mm) with a cone head. */
-export function Arrow({ from, vec, color, width = 3 }: { from: Vec3; vec: Vec3; color: string; width?: number }) {
+export const Arrow = memo(function Arrow({ from, vec, color, width = 3 }: { from: Vec3; vec: Vec3; color: string; width?: number }) {
   const geo = useMemo(() => {
     const len = Math.hypot(vec.x, vec.y, vec.z);
     if (len < 1) return null;
@@ -258,16 +293,16 @@ export function Arrow({ from, vec, color, width = 3 }: { from: Vec3; vec: Vec3; 
   return (
     <group>
       <Line points={geo.shaft} color={color} lineWidth={width} />
-      <mesh position={geo.headPos} quaternion={geo.quat}>
-        <coneGeometry args={[geo.head * 0.38, geo.head, 14]} />
+      <mesh position={geo.headPos} quaternion={geo.quat} scale={geo.head}>
+        <coneGeometry args={[0.38, 1, 14]} />
         <meshBasicMaterial color={color} />
       </mesh>
     </group>
   );
-}
+}, drawnTheSame);
 
 /** Invisible, clickable cylinder along a link (thin lines are hard to hit with the mouse). */
-export function HitLink({ a, b, radius }: { a: Vec3; b: Vec3; radius: number }) {
+export const HitLink = memo(function HitLink({ a, b, radius }: { a: Vec3; b: Vec3; radius: number }) {
   const { position, quaternion, len } = useMemo(() => {
     const A = new THREE.Vector3(a.x, a.y, a.z);
     const B = new THREE.Vector3(b.x, b.y, b.z);
@@ -276,15 +311,16 @@ export function HitLink({ a, b, radius }: { a: Vec3; b: Vec3; radius: number }) 
     return { position: A.add(B).multiplyScalar(0.5), quaternion: q, len: dir.length() };
   }, [a, b]);
   return (
-    <mesh position={position} quaternion={quaternion}>
-      <cylinderGeometry args={[radius, radius, len, 8, 1]} />
+    // (One shape, stretched: a length of its own would build it again at every position.)
+    <mesh position={position} quaternion={quaternion} scale={[radius, len, radius]}>
+      <cylinderGeometry args={[1, 1, 1, 8, 1]} />
       <meshBasicMaterial transparent opacity={0} depthWrite={false} colorWrite={false} />
     </mesh>
   );
-}
+}, drawnTheSame);
 
 /** Coilover between two mounts: damper body + shaft, with a helical spring drawn around it. */
-export function Coilover({ a, b, color, coils = 9, radius = 26 }: { a: Vec3; b: Vec3; color: string; coils?: number; radius?: number }) {
+export const Coilover = memo(function Coilover({ a, b, color, coils = 9, radius = 26 }: { a: Vec3; b: Vec3; color: string; coils?: number; radius?: number }) {
   const geo = useMemo(() => {
     const A = new THREE.Vector3(a.x, a.y, a.z);
     const B = new THREE.Vector3(b.x, b.y, b.z);
@@ -316,10 +352,10 @@ export function Coilover({ a, b, color, coils = 9, radius = 26 }: { a: Vec3; b: 
       <Line points={geo.helix} color={color} lineWidth={2} />
     </group>
   );
-}
+}, drawnTheSame);
 
 /** Filled contact patch (triangle fan from the centroid) with its outline, lifted slightly off the ground. */
-export function PatchMesh({ outline, centroid, color }: { outline: Vec3[]; centroid: Vec3; color: string }) {
+export const PatchMesh = memo(function PatchMesh({ outline, centroid, color }: { outline: Vec3[]; centroid: Vec3; color: string }) {
   const lift = 0.6;
   const geometry = useMemo(() => {
     const pos: number[] = [];
@@ -336,12 +372,12 @@ export function PatchMesh({ outline, centroid, color }: { outline: Vec3[]; centr
   return (
     <group>
       <mesh geometry={geometry}>
-        <meshBasicMaterial color={color} transparent opacity={0.55} side={THREE.DoubleSide} depthWrite={false} />
+        <meshBasicMaterial color={color} transparent opacity={0.55} side={THREE.DoubleSide} forceSinglePass depthWrite={false} />
       </mesh>
       <Line points={outline.map((q) => [q.x, q.y + lift, q.z] as V3)} color={color} lineWidth={2} />
     </group>
   );
-}
+}, drawnTheSame);
 
 export function Label({ p, text }: { p: Vec3; text: string }) {
   return (

@@ -88,7 +88,7 @@ export function DropDialog({ rows, parts, setRows }: { rows: DropRow[]; parts: {
           </tbody>
         </table>
         <p>{replaced ? `This will replace ${replaced}.` : 'Nothing of yours is replaced.'}{save ? ' You have unsaved changes there.' : ''}</p>
-        {save && <p className="hint">Save / Save as keep the current version in this browser (File → Recents) first.</p>}
+        {save && <p className="hint">Save / Save as keep the current version on this computer (File → Recents) first.</p>}
         <div className="modal-actions">
           <button onClick={close}>Cancel</button>
           {save && <button onClick={() => saveThen(go, close)}>Save</button>}

@@ -7,6 +7,7 @@
  */
 import { useEffect, useMemo, useRef } from 'react';
 import { create } from 'zustand';
+import { useShallow } from 'zustand/react/shallow';
 import type { PlaybackFrame } from '../../core/tests/run';
 import { trackPath } from '../../core/tests/segments';
 import type { Severity } from '../../core/tests/checks';
@@ -71,6 +72,15 @@ export const frameAt = (frames: PlaybackFrame[], t: number) => {
   let lo = 0, hi = frames.length - 1;
   while (lo < hi) { const m = (lo + hi + 1) >> 1; if (frames[m]!.t <= t) lo = m; else hi = m - 1; }
   return frames[lo];
+};
+
+/**
+ * The time the panels show (round 37): while playing, the frame's own, so they're drawn again with each of the car's
+ * positions (25 a second) rather than each frame of the screen. Past the last frame (a ghost still driving), 25 a second too.
+ */
+export const shownTime = ({ playing, frames, t }: Pick<PlaybackState, 'playing' | 'frames' | 't'>) => {
+  const end = frames[frames.length - 1]?.t;
+  return !playing || end === undefined ? t : t < end ? frameAt(frames, t)!.t : Math.max(end, Math.floor(t * 25) / 25);
 };
 
 /** Each frame's pose object, kept so the 3D view can reuse what it built for that frame. */
@@ -343,7 +353,7 @@ function TrackMap({ frames, current, ghosts = [] }: { frames: PlaybackFrame[]; c
  * one — Play only plays them (it never works the current design's test out), and the Tests tab's runs aren't brought in.
  */
 export function PlaybackBar({ test, compare = false }: { test: TestDesign | null; compare?: boolean }) {
-  const pb = usePlayback();
+  const pb = usePlayback(useShallow((s) => ({ ...s, t: shownTime(s) })));
   const geom = useApp((s) => s.geom);
   const corners = useApp((s) => s.corners);
   const disp = useDisplay();

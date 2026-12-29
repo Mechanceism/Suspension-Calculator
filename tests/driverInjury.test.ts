@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { rideRun, DEFAULT_MF, PROFILES, CHECK_META, type VehicleProblem, type TireForceModel, type TestSegmentSpec, type CheckProfile, type Finding } from '../src/core';
-import { newSpine, spineStep, dynamicResponse, riskCriterion, DR_LIMITS, injuryDirection } from '../src/core/tests/injury';
+import { newSpine, spineStep, dynamicResponse, riskCriterion, injuryDirection } from '../src/core/tests/injury';
 import { injuryFinding } from '../src/core/tests/ride';
 import { SAMPLE_LAYOUTS, SAMPLE_SPRING } from '../src/examples/sampleLayouts';
 import { useApp, VEHICLE_META } from '../src/app/store';
@@ -56,7 +56,7 @@ describe('Brinkley\'s model (round 11, M4c)', () => {
   });
 
   it('the risk criterion: β = √Σ (DR / limit)², each limit by the sign; the 5 % vertical limit is 18', () => {
-    expect(DR_LIMITS.medium.z.pos).toBe(18);
+    expect(riskCriterion([0, 0, 1], 'medium').limit).toBe(18);
     expect(riskCriterion([0, 0, 18], 'medium').beta).toBeCloseTo(1, 12);
     const b = riskCriterion([20, 0, 9], 'medium');
     expect(b.beta).toBeCloseTo(Math.SQRT1_2, 12);

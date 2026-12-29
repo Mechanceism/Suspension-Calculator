@@ -127,7 +127,7 @@ export function DeviceMenu() {
           <p className="hint device-hint">
             The tests and the optimizer run on the CPU: a test is one long chain of small time steps, each from the
             last, in double precision, with the driver deciding as it goes. A GPU is fast at thousands of the same
-            short sums side by side, so it can't run them; it draws the 3D views. Saved in this browser, not in the project
+            short sums side by side, so it can't run them; it draws the 3D views. Saved on this computer, not in the project
             (except the search plan).
           </p>
         </div>

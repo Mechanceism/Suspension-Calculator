@@ -5,7 +5,7 @@
 import { useEffect, useMemo, useRef } from 'react';
 import { parseValue, type Quantity } from '../../core/units/units';
 import { CORNER_IDS } from '../../core/vehicle/vehicle';
-import { roadHeight } from '../../core/tests/road';
+import { roadHeights } from '../../core/tests/road';
 import { useApp, mergedCorners, rootOf, toGeometry, type Field } from '../store';
 import { newFeature, newSeed, roadSpecOf, ROUNDINGS, ROUNDING_LABEL, DEFAULT_ROUNDING, type Rounding, type TestSegment } from '../tests';
 import { ValueInput } from './ValueInput';
@@ -40,11 +40,11 @@ function RoadPreview({ seg }: { seg: TestSegment }) {
     if (!ctx) return;
     const w = c.width, h = c.height;
     const img = ctx.createImageData(w, h);
+    const across = Array.from({ length: h }, (_, py) => W / 2 - (py / (h - 1)) * W);
+    const heights = roadHeights(road, Array.from({ length: w }, (_, px) => across.map((y) => [(px / (w - 1)) * L, y] as const)).flat());
     for (let px = 0; px < w; px++) {
-      const s = (px / (w - 1)) * L;
       for (let py = 0; py < h; py++) {
-        const y = W / 2 - (py / (h - 1)) * W;
-        const v = Math.max(-1, Math.min(1, roadHeight(road, s, y) / maxH));
+        const v = Math.max(-1, Math.min(1, heights[px * h + py]! / maxH));
         // Pothole blue, flat grey, bump orange.
         const r = v > 0 ? 70 + 185 * v : 70 * (1 + v);
         const g = v > 0 ? 70 + 90 * v : 70 + 40 * -v;
@@ -63,7 +63,7 @@ function RoadPreview({ seg }: { seg: TestSegment }) {
   }, [key, W, maxH, dims.halfTrack]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!road) return null;
   const N = 160;
-  const prof = (y: number) => Array.from({ length: N }, (_, i) => { const s = (i / (N - 1)) * L; return [s, roadHeight(road, s, y)] as const; });
+  const prof = (y: number) => { const s = Array.from({ length: N }, (_, i) => (i / (N - 1)) * L); const z = roadHeights(road, s.map((x) => [x, y] as const)); return s.map((x, i) => [x, z[i]!] as const); };
   const toPath = (pts: readonly (readonly [number, number])[]) => pts.map(([s, v], i) => `${i ? 'L' : 'M'}${((s / L) * 260).toFixed(1)},${(30 - (v / maxH) * 26).toFixed(1)}`).join('');
   return (
     <div className="road-preview" title="Top view (left of the car at the top); dashed lines = wheel paths. Orange = bump, blue = pothole.">

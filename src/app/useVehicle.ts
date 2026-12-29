@@ -208,6 +208,9 @@ export function useVehicle(enabled: boolean): VehicleModel | null {
   // anything else about the car changes).
   const frameCache = useMemo(() => new WeakMap<object, VehicleModel | null>(),
     [enabled, setup, s.vehicle, s.links, s.settings, s.autoPreload, s.droop, s.bump, s.shared, s.cornerLinks, s.nodeModes, s.brakeLines, tires, aeroSettings, aeroParts, brakeSettings, towSettings, speed, rideSettings, ownRacks, torqueReaction]);
+  // Round 37: what the car's motion doesn't change (its loads and springs at rest, the ground, its lowest parts), worked
+  // out once per design (made anew with frameCache): a play or a playback only works out what moves.
+  const atRest = useMemo<{ car?: ReturnType<typeof restOf>; freeLength: Partial<Record<CornerId, number>> }>(() => ({ freeLength: {} }), [frameCache]); // eslint-disable-line react-hooks/exhaustive-deps
   const result = useMemo<VehicleModel | null>(() => {
     if (rideView && frameCache.has(rideView)) return frameCache.get(rideView)!;
     // The motion plays step through the same positions every cycle (playLoop.ts): each step's car is kept
@@ -226,6 +229,27 @@ export function useVehicle(enabled: boolean): VehicleModel | null {
   // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [enabled, setup, s.vehicle, s.links, s.settings, s.autoPreload, s.droop, s.bump, s.shared, s.cornerLinks, s.nodeModes, s.brakeLines, rack, lateralG, brakingG, accelG, road.gravityScale, wheelBumps, tires, rideView, aeroSettings, aeroParts, brakeSettings, towSettings, speed, frameCache, steerPlay, vehiclePlay, rideSettings, ownRacks, torqueReaction]);
 
+  function restOf(all: Record<CornerId, CornerDesign>, built: NonNullable<NonNullable<typeof setup>['built']>) {
+    const v = s.vehicle, wheelbase = v.wheelbase.value;
+    const staticLoads = vehicleStaticLoads(v, all, s.links);
+    // The ground at the design position first (the design and the static loads only): a set ride height
+    // puts each axle at some travel at rest, and the springs' preload is fitted there (round 4, F21).
+    const groundY = designGroundY(CORNER_IDS.map((id) => {
+      const d = all[rootOf(id, s.links)];
+      const b = built.get(d)!;
+      const design = b.corner.design();
+      return { contactY: design.points.contact.y, profile: b.profile, model: b.model, staticLoad: staticLoads[id], tilt: design.spinAxis.y };
+    }));
+    const rideSet = rideSettings;
+    // The frame's bottom (round 9, K1): the ride height is its height above the ground.
+    const roots = Object.fromEntries(CORNER_IDS.map((id) => [id, rootOf(id, s.links)])) as Record<CornerId, CornerId>;
+    const geoms = Object.fromEntries(CORNER_IDS.map((id) => [roots[id], built.get(all[roots[id]])!.corner.geometry])) as Partial<Record<CornerId, DoubleWishboneGeometry>>;
+    const frame = frameRail({ roots, wheelbase, frameOffset: rideSet?.offset?.value ?? 0 }, geoms);
+    const low = lowestPart({ roots, wheelbase }, geoms);
+    const restTravels = Object.fromEntries(CORNER_IDS.map((id) => [id, staticTravelFor(groundY, rideSet?.on ? (isFront(id) ? rideSet.front.value : rideSet.rear.value) + (rideSet.corners?.[id]?.value ?? 0) : undefined, s.droop, s.bump, frameBottomY(frame, isFront(id) ? 'front' : 'rear')).travel])) as Record<CornerId, number>;
+    return { staticLoads, groundY, roots, geoms, frame, low, restTravels };
+  }
+
   function computeModel(): VehicleModel | null {
     if (!enabled || !setup) return null;
     const v = s.vehicle;
@@ -240,25 +264,11 @@ export function useVehicle(enabled: boolean): VehicleModel | null {
     if (!setup.all || !setup.built) return empty;
     const all = setup.all;
     try {
-      const staticLoads = vehicleStaticLoads(v, all, s.links);
+      const { staticLoads, groundY, roots, geoms, frame, low, restTravels } = (atRest.car ??= restOf(all, setup.built));
+      const restTravel = (id: CornerId) => restTravels[id];
       const range: [number, number] = [-Math.abs(s.droop), Math.abs(s.bump)];
       const corners: VehicleCorner[] = [];
       const racks = {} as Record<CornerId, number>;
-      // The ground at the design position first (the design and the static loads only): a set ride height
-      // puts each axle at some travel at rest, and the springs' preload is fitted there (round 4, F21).
-      const groundY = designGroundY(CORNER_IDS.map((id) => {
-        const d = all[rootOf(id, s.links)];
-        const b = setup.built.get(d)!;
-        const design = b.corner.design();
-        return { contactY: design.points.contact.y, profile: b.profile, model: b.model, staticLoad: staticLoads[id], tilt: design.spinAxis.y };
-      }));
-      const rideSet = rideSettings;
-      // The frame's bottom (round 9, K1): the ride height is its height above the ground.
-      const roots = Object.fromEntries(CORNER_IDS.map((id) => [id, rootOf(id, s.links)])) as Record<CornerId, CornerId>;
-      const geoms = Object.fromEntries(CORNER_IDS.map((id) => [roots[id], setup.built.get(all[roots[id]])!.corner.geometry])) as Partial<Record<CornerId, DoubleWishboneGeometry>>;
-      const frame = frameRail({ roots, wheelbase, frameOffset: rideSet?.offset?.value ?? 0 }, geoms);
-      const low = lowestPart({ roots, wheelbase }, geoms);
-      const restTravel = (id: CornerId) => staticTravelFor(groundY, rideSet?.on ? (isFront(id) ? rideSet.front.value : rideSet.rear.value) + (rideSet.corners?.[id]?.value ?? 0) : undefined, s.droop, s.bump, frameBottomY(frame, isFront(id) ? 'front' : 'rear')).travel;
       for (const id of CORNER_IDS) {
         const d = all[rootOf(id, s.links)];
         const b = setup.built.get(d)!;
@@ -321,7 +331,7 @@ export function useVehicle(enabled: boolean): VehicleModel | null {
             }
           }
           table = t;
-          if (s.autoPreload && !rigid && !mono) freeLength = fitFreeLength(b.corner, d.spring.springRate.value, Math.max(0, staticLoads[id] - mu * G), restTravel(id));
+          if (s.autoPreload && !rigid && !mono) freeLength = atRest.freeLength[id] ??= fitFreeLength(b.corner, d.spring.springRate.value, Math.max(0, staticLoads[id] - mu * G), restTravel(id));
         }
         corners.push({
           id, table: table!, ...(axleRef ? { axle: axleRef } : {}), unsprungMass: mu, ...(rigid ? { rigid: true } : {}), tire: { profile: b.profile, model: b.model, ...(tireOf(tires, id) !== tireOf(tires, 'FL') ? { grip: tireGripForCorner({ tires }, id) } : {}) }, brake: s.settings[id].brake, abs: absFor(s, id), ...(absLowFor(s, id) ? { absLow: true } : {}),

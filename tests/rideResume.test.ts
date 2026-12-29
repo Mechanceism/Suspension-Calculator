@@ -34,7 +34,7 @@ describe('ride over time resumed from a segment', () => {
     const part = rideRun(p, geoms, specs, { ...o, resume: cp, stopAfter: k + 1 });
     expect(part.findings.slice(k, k + 2)).toEqual(full.findings.slice(k, k + 2));
     expect(part.findings.slice(k + 2).every((f) => f.length === 0)).toBe(true);
-    expect(part.checkpoints![k + 2]!.state).toEqual(full.checkpoints![k + 2]!.state);
+    expect(part.checkpoints![k + 2]).toEqual(full.checkpoints![k + 2]);
     // A run resumed from that one's end carries on exactly as the full run.
     const tail = rideRun(p, geoms, specs, { ...o, resume: part.checkpoints![k + 2]! });
     expect(joinRide(joinRide(full, part, k), tail, k + 2).frames).toEqual(full.frames);

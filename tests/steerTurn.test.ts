@@ -23,15 +23,15 @@ describe('steering for a turn', () => {
   const asm = assembleVehicle(p, { FL: geom })!;
 
   it('tighter turns need more rack, left and right are opposite', () => {
-    const wide = steerForTurn(asm.built, p.roots, p.steering!, p.wheelbase, 'left', 40)!;
-    const tight = steerForTurn(asm.built, p.roots, p.steering!, p.wheelbase, 'left', 10)!;
-    const right = steerForTurn(asm.built, p.roots, p.steering!, p.wheelbase, 'right', 40)!;
+    const wide = steerForTurn(p, asm, 'left', 40)!;
+    const tight = steerForTurn(p, asm, 'left', 10)!;
+    const right = steerForTurn(p, asm, 'right', 40)!;
     expect(wide.none).toBe(false);
     expect(Math.abs(tight.rack)).toBeGreaterThan(Math.abs(wide.rack) * 3);
     expect(Math.sign(right.rack)).toBe(-Math.sign(wide.rack));
     expect(right.rack).toBeCloseTo(-wide.rack, 0);
     expect(wide.wheelAngle).toBeCloseTo((Math.atan(1.55 / 40) * 180) / Math.PI, 6);
-    expect(steerForTurn(asm.built, p.roots, p.steering!, p.wheelbase, 'straight', 40)).toBeNull();
+    expect(steerForTurn(p, asm, 'straight', 40)).toBeNull();
   });
 
   it('a turn tighter than the rack allows fails Steering lock; no steered wheels fails too', () => {
@@ -60,13 +60,14 @@ describe('track path', () => {
 
 describe('full lock from a measured wheel angle', () => {
   it('finds the rack travel that gives the measured angle; inside turns more than outside (Ackermann)', async () => {
-    const { rackForWheelAngle, wheelSteerAngle, DoubleWishbone } = await import('../src/core');
+    const { rackForWheelAngle, headingAngle, DoubleWishbone } = await import('../src/core');
     const corner = new DoubleWishbone(geom);
     const span = rackForWheelAngle(corner, (60 * Math.PI) / 180, 'span')!;
     expect(((span.inside + span.outside) * 180) / Math.PI).toBeCloseTo(60, 3);
     const inside = rackForWheelAngle(corner, (35 * Math.PI) / 180, 'inside')!;
     expect((inside.inside * 180) / Math.PI).toBeCloseTo(35, 3);
-    expect(Math.abs(wheelSteerAngle(corner, inside.rack)) + Math.abs(wheelSteerAngle(corner, -inside.rack))).toBeGreaterThan(0);
+    const at = (rack: number) => headingAngle(corner.solve({ rack }).spinAxis);
+    expect(Math.max(Math.abs(at(inside.rack) - at(0)), Math.abs(at(-inside.rack) - at(0)))).toBeCloseTo(inside.inside, 6);
     expect(rackForWheelAngle(corner, 3, 'inside')).toBeNull(); // 172°: out of reach
   });
 });

@@ -8,7 +8,6 @@ import {
   tubeSection, tubeAxialStrength, strengthUse, strengthForces, factorOf, marginOf, strengthRoot, sourcesFor, loadSize,
   MATERIALS, DEFAULT_STRENGTH, readStrength, strengthToJson, legMoments, type PartLoad,
 } from '../src/core/suspension/strength';
-import { legLoad, nearerLeg } from '../src/core/suspension/partForces';
 import { defaultDesign } from '../src/app/store';
 import { FORMAT_VERSION, serializeProject, importProject } from '../src/app/project';
 
@@ -74,28 +73,14 @@ describe('how much of a part’s strength a load uses', () => {
 
   it('a leg with a mount on it, by hand: the moment along it, the worst section, the twist from its offset', () => {
     // A 300 mm leg along x, 100 N up at its pivot, 400 N down at a mount 100 mm along it.
-    const P = vec3(0, 0, 0), A = vec3(300, 0, 0), F0 = vec3(0, 100, 0), Fm = vec3(0, -400, 0);
-    const none = legLoad('leg', F0, P, A) as Extract<PartLoad, { kind: 'leg' }>;
-    expect(none.bending).toBeUndefined();
+    // (Worked out by hand in the engine's own tests, part_forces.rs: with the mount 50 mm off the leg's line.)
+    const none: PartLoad = { part: 'leg', kind: 'leg', axial: 0, transverse: 100, length: 300 };
     expect(legMoments(none)).toEqual({ bending: 100 * 300, torsion: 0 });
-    // On its line: 100 × 100 at the mount, |100 × 300 − 400 × 200| = 50 000 at the ball joint: the worst.
-    const on = legLoad('leg', F0, P, A, [{ what: 'coilover', at: vec3(100, 0, 0), F: Fm }]) as Extract<PartLoad, { kind: 'leg' }>;
-    expect(on.bending).toBeCloseTo(50000, 6);
-    expect(on.torsion).toBeCloseTo(0, 6);
-    expect(on.axialOut).toBeCloseTo(0, 9);
-    expect(on.mount).toEqual({ what: 'coilover', along: 1 / 3, off: 0 });
-    // 50 mm off its line: the mount's force twists it, 400 × 50 = 20 000 from the mount on; the worst section still the
-    // ball joint's (√(50 000² + ¾ 20 000²) against √(10 000² + ¾ 20 000²) at the mount).
-    const off = legLoad('leg', F0, P, A, [{ what: 'coilover', at: vec3(100, 0, 50), F: Fm }]) as Extract<PartLoad, { kind: 'leg' }>;
-    expect(off.bending).toBeCloseTo(50000, 6);
-    expect(off.torsion).toBeCloseTo(20000, 6);
-    expect(off.mount!.off).toBeCloseTo(50, 9);
+    const off: Extract<PartLoad, { kind: 'leg' }> = { ...none, bending: 50000, torsion: 20000, axialOut: 0, mount: { what: 'coilover', along: 1 / 3, off: 50 } };
     // As a tube: the two as one stress.
     const s = tubeSection(T.od, T.wall)!;
     const along = Math.max(100 / tubeAxialStrength(T, 300)!.tension, 0);
     expect(strengthUse({ ...off, axial: 100, axialOut: 0 }, tube, null)).toBeCloseTo(along + (Math.hypot(50000, Math.sqrt(0.75) * 20000) * s.c) / s.inertia / 460, 9);
-    // The nearer leg: a point by the rear leg of a triangle goes on it.
-    expect(nearerLeg(vec3(100, 0, -95), [vec3(0, 0, 100), vec3(0, 0, -100)], vec3(300, 0, 0))).toBe(1);
   });
 
   it('a joint: radial and axial shares added; an axial rating left out counts as the radial', () => {

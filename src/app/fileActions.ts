@@ -3,12 +3,14 @@
  * model only, tests only. Plus settings export / import (preferences, not the project).
  * Unsaved changes are tracked per part (model, tests) since the last save or export of that part.
  */
-import { useMemo } from 'react';
+import { useMemo, useRef } from 'react';
 import { CAR_PROFILES, carProfileDesign } from './carProfiles';
 import { useShallow } from 'zustand/react/shallow';
 import { useApp, pickDesign } from './store';
 import { serializeProject, importProject, modelSnapshot, testsSnapshot, serializeTests, importTests, addedTests } from './project';
-import { saveLayout, getLayout, touchLayout } from './library';
+import { saveLayout, touchLayout } from './library';
+import { call, isDesktop } from './desktop/desktop';
+import { exportBytes, projectPath, readProject, setProjectFile, type OpenedFile } from './desktop/projects';
 import { resetHistory } from './history';
 import { exportSettingsFile, applySettingsFile } from './settingsFile';
 import { newTestId } from './tests';
@@ -31,15 +33,17 @@ let resultsSource: () => Record<string, SavedResult> = () => ({});
 export const setResultsSource = (fn: () => Record<string, SavedResult>) => { resultsSource = fn; };
 export const currentResults = () => resultsSource();
 
-/** Which parts differ from their last save / export. */
+/** Which parts differ from their last save / export (while something is dragged, as they were when the drag began: round 37). */
 export function useDirtyParts(): { model: boolean; tests: boolean } {
   const design = useApp(useShallow(pickDesign));
   const savedModel = useApp((s) => s.savedSnapshot);
   const savedTests = useApp((s) => s.savedTests);
-  return useMemo(() => ({
+  const dragging = useApp((s) => s.interacting);
+  const last = useRef<{ model: boolean; tests: boolean } | null>(null);
+  return useMemo(() => (dragging && last.current ? last.current : last.current = {
     model: modelSnapshot(design) !== savedModel,
     tests: testsSnapshot(design) !== (savedTests ?? testsSnapshot({ tests: [] })),
-  }), [design, savedModel, savedTests]);
+  }), [design, savedModel, savedTests, dragging]);
 }
 
 /** True when anything is unsaved. */
@@ -75,52 +79,120 @@ export function newFromProfile(id: string, dirty: boolean | { model: boolean; te
   useApp.getState().notify(`New ${p.label} (your tests kept): ${p.hint} Springs from a ride frequency, dampers from critical damping; every value is a starting point to edit.`);
 }
 
-export function saveAs(name: string): void {
+/** The project is saved as `name`: marked so, said, and what waited for it (an import) goes on. */
+function saved(name: string, snap: { model: string; tests: string }, where = ''): void {
   const s = useApp.getState();
-  const design = pickDesign(s);
-  const file = serializeProject(design, name, { tests: true, base: s.opened });
-  if (!saveLayout(file)) { s.notify('Could not save: browser storage is unavailable. Use Export instead.', 'error'); return; }
-  const snap = currentSnapshots();
   s.markSaved(name, snap.model, snap.tests);
   s.set('saveAsOpen', false);
-  s.notify(`Saved “${name}” (model and tests).`);
+  s.notify(`Saved “${name}” (model and tests)${where}.`);
   const next = afterSave;
   afterSave = null;
   next?.();
 }
+const why = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
-export function save(): void {
+/** The project as its file's text, and what is saved with it (the design can change while a file is being written). */
+const projectText = (name: string) => {
   const s = useApp.getState();
-  if (s.fileName) saveAs(s.fileName);
-  else s.set('saveAsOpen', true);
+  return { text: JSON.stringify(serializeProject(pickDesign(s), name, { tests: true, base: s.opened }), null, 2), snap: currentSnapshots() };
+};
+
+/** Saved by name: in this browser, or (desktop) in the projects folder, replacing the one of that name. */
+export async function saveAs(name: string): Promise<boolean> {
+  const s = useApp.getState();
+  if (isDesktop()) {
+    try {
+      const { text, snap } = projectText(name);
+      const f = await call<OpenedFile>('project_save_named', { name, text, replace: true });
+      setProjectFile(f);
+      saved(f.name, snap, `: ${f.path}`);
+      return true;
+    } catch (e) { s.notify(`Could not save: ${why(e)}`, 'error'); return false; }
+  }
+  const file = serializeProject(pickDesign(s), name, { tests: true, base: s.opened });
+  if (!saveLayout(file)) { s.notify('Could not save: browser storage is unavailable. Use Export instead.', 'error'); return false; }
+  saved(name, currentSnapshots());
+  return true;
 }
 
-export function openLayout(name: string, dirty: boolean | { model: boolean; tests: boolean }): void {
+/** File → Save: to the file (or the browser entry) it has, else *Save as*. */
+export async function save(): Promise<void> {
+  const s = useApp.getState();
+  if (!isDesktop()) { if (!s.fileName) s.set('saveAsOpen', true); else if (!(await saveAs(s.fileName))) afterSave = null; return; }
+  const path = projectPath(s.fileName);
+  if (!path || !s.fileName) { await requestSaveAs(); return; }
+  try {
+    const { text, snap } = projectText(s.fileName);
+    await call('project_write', { path, text });
+    saved(s.fileName, snap);
+  } catch (e) { afterSave = null; s.notify(`Could not save: ${why(e)}`, 'error'); }
+}
+
+/** File → Save as…: the system's window (desktop), or the page's own. */
+export async function requestSaveAs(): Promise<void> {
+  const s = useApp.getState();
+  if (!isDesktop()) { s.set('saveAsOpen', true); return; }
+  try {
+    const f = await call<OpenedFile | null>('project_save_as', { name: s.fileName ?? 'My car', beside: projectPath(s.fileName) });
+    if (!f) { afterSave = null; return; }
+    const { text, snap } = projectText(f.name);
+    await call('project_write', { path: f.path, text });
+    setProjectFile(f);
+    saved(f.name, snap, `: ${f.path}`);
+  } catch (e) { afterSave = null; s.notify(`Could not save: ${why(e)}`, 'error'); }
+}
+
+/** A saved project's contents shown as the project. */
+function show(name: string, data: unknown, path?: string): void {
+  const s = useApp.getState();
+  const r = importProject(data);
+  s.applyDesign(r.design, name, modelSnapshot(r.design), testsSnapshot(r.design), r.base ?? 'keep');
+  setProjectFile(path ? { path, name } : null);
+  resetHistory();
+  s.notify(r.warnings.length ? `Opened “${name}” with notes:\n${r.warnings.join('\n')}` : `Opened “${name}”.`, r.warnings.length ? 'warn' : 'info');
+}
+
+/** File → Recents: a saved project (savedProjects' `id`) opened. */
+export async function openLayout(id: string, dirty: boolean | { model: boolean; tests: boolean }): Promise<void> {
   if (!confirmDiscard(dirty)) return;
   const s = useApp.getState();
-  const entry = getLayout(name);
-  if (!entry) { s.notify(`“${name}” is no longer in Recents.`, 'error'); return; }
   try {
-    const r = importProject(entry.data);
-    s.applyDesign(r.design, name, modelSnapshot(r.design), testsSnapshot(r.design), r.base ?? 'keep');
-    resetHistory();
-    touchLayout(name);
-    s.notify(r.warnings.length ? `Opened “${name}” with notes:\n${r.warnings.join('\n')}` : `Opened “${name}”.`, r.warnings.length ? 'warn' : 'info');
+    const p = await readProject(id);
+    if (!p) { s.notify(`“${id}” is no longer in Recents.`, 'error'); return; }
+    show(p.name, p.data, p.path);
+    if (!p.path) touchLayout(p.name);
   } catch (e) {
-    s.notify(`Could not open “${name}”: ${e instanceof Error ? e.message : String(e)}`, 'error');
+    s.notify(`Could not open “${id}”: ${why(e)}`, 'error');
   }
 }
 
-export function download(data: unknown, filename: string): string {
+/** File → Open… (desktop): a project file picked in the system's window; saving goes back to it. */
+export async function openFile(dirty: Dirty): Promise<void> {
+  if (!confirmDiscard(dirty)) return;
+  try {
+    const f = await call<OpenedFile | null>('project_open');
+    if (f) show(f.name, JSON.parse(f.text), f.path);
+  } catch (e) {
+    useApp.getState().notify(`Could not open it: ${why(e)}`, 'error');
+  }
+}
+
+/** A file given to you: downloaded (its name), or (desktop) saved where you say (its path; null: cancelled). */
+export function download(data: unknown, filename: string): Promise<string | null> {
   return downloadBlob(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }), filename);
 }
 
 /** Round 25, Z4: a text file (CSV, a script) or bytes (a zip) downloaded under a safe name. */
-export function downloadText(text: string, filename: string, type = 'text/plain'): string {
+export function downloadText(text: string, filename: string, type = 'text/plain'): Promise<string | null> {
   return downloadBlob(new Blob([text], { type }), filename);
 }
 
-export function downloadBlob(blob: Blob, filename: string): string {
+export async function downloadBlob(blob: Blob, filename: string): Promise<string | null> {
+  if (!isDesktop()) return browserDownload(blob, filename);
+  try { return await exportBytes(blob, filename); } catch (e) { useApp.getState().notify(`Could not save “${filename}”: ${why(e)}`, 'error'); return null; }
+}
+
+function browserDownload(blob: Blob, filename: string): string {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -133,21 +205,24 @@ export function downloadBlob(blob: Blob, filename: string): string {
 }
 
 /** Export model and tests, the model only, or the tests only. */
-export function exportParts(part: Part): void {
+export async function exportParts(part: Part): Promise<boolean> {
   const s = useApp.getState();
   const name = s.fileName ?? 'Untitled layout';
   const d = pickDesign(s);
   const snap = currentSnapshots();
   if (part === 'tests') {
-    const f = download(serializeTests(d, name), `${name} tests.susp-tests.json`);
+    const f = await download(serializeTests(d, name), `${name} tests.susp-tests.json`);
+    if (!f) return false;
     s.markSaved(s.fileName, undefined, snap.tests);
     s.notify(`Exported ${d.tests.length} test(s) to “${f}”.`);
-    return;
+    return true;
   }
   const file = serializeProject(d, name, { tests: part === 'all', ...(part === 'all' ? { results: currentResults() } : {}), base: s.opened });
-  const f = download(file, `${name}${part === 'model' ? ' model' : ''}.susp.json`);
+  const f = await download(file, `${name}${part === 'model' ? ' model' : ''}.susp.json`);
+  if (!f) return false;
   s.markSaved(s.fileName, snap.model, part === 'all' ? snap.tests : undefined);
   s.notify(`Exported ${part === 'all' ? 'model and tests' : 'the model'} to “${f}” (file format v${file.formatVersion}, app ${file.appVersion}).`);
+  return true;
 }
 
 /**
@@ -189,6 +264,7 @@ export async function importParts(file: File, part: Part, add = false): Promise<
     const design = keepTests ? { ...r.design, tests: s.tests } : r.design;
     // Imported parts count as unsaved in this browser until saved; kept tests keep their saved state.
     s.applyDesign(design, name, null, keepTests ? s.savedTests : null, r.base ? { ...r.base, design: { ...r.base.design, tests: design.tests } } : 'keep');
+    setProjectFile(null); // (Save asks where: not over the file that was open)
     resetHistory();
     s.notify(
       r.warnings.length ? `Imported “${name}” (${keepTests ? 'model only' : 'model and tests'}) with notes:\n${r.warnings.join('\n')}` : `Imported “${name}” (${keepTests ? 'model only, current tests kept' : 'model and tests'}). Save to add it to Recents.`,
@@ -199,9 +275,9 @@ export async function importParts(file: File, part: Part, add = false): Promise<
   }
 }
 
-export function exportSettings(): void {
-  const f = download(exportSettingsFile(), 'Suspension Calculator settings.susp-settings.json');
-  useApp.getState().notify(`Exported settings to “${f}”.`);
+export async function exportSettings(): Promise<void> {
+  const f = await download(exportSettingsFile(), 'Suspension Calculator settings.susp-settings.json');
+  if (f) useApp.getState().notify(`Exported settings to “${f}”.`);
 }
 
 export async function importSettings(file: File): Promise<void> {

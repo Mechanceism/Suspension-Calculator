@@ -10,9 +10,8 @@
  *   vertical (tongue load)  V = m_t · g · gs · τ + (h_h · F_trailer − h_cg · m_t · a_x) / L_t,   F_y = −V
  * (vehicle frame: x left, y up, z forward; a_x + = accelerating; gs = gravity share normal to the road).
  */
+import { engine } from '../../sim/engine';
 import { type Vec3, vec3 } from '../math/vec3';
-
-const G = 9.80665;
 
 export interface TrailerSpec {
   /** Trailer mass, kg. */
@@ -40,11 +39,4 @@ export const hitchPoint = (t: TrailerSpec, groundY: number, wheelbase: number): 
   vec3(0, groundY + t.hitchHeight, -wheelbase - t.hitchBehindRear);
 
 /** Force of the trailer on the car at the hitch, N (lateralG + = left turn; longG + = accelerating). */
-export function hitchForce(t: TrailerSpec, lateralG: number, longG: number, gravityScale = 1): Vec3 {
-  const m = Math.max(0, t.mass), tau = Math.min(1, Math.max(0, t.tongueShare));
-  const ax = longG * G, ay = lateralG * G;
-  const Ft = m * ax - (ax < 0 ? Math.min(1, Math.max(0, t.brakeShare)) * m * ax : 0);
-  const L = Math.max(t.hitchToAxle, 1);
-  const V = m * G * gravityScale * tau + (t.hitchHeight * Ft - t.cgHeight * m * ax) / L;
-  return vec3(-m * ay * tau, -V, -Ft);
-}
+export const hitchForce: (t: TrailerSpec, lateralG: number, longG: number, gravityScale?: number) => Vec3 = engine('hitchForce');

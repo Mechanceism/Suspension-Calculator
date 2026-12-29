@@ -27,7 +27,7 @@ The app runs your car through its **sweep plan**. That plan is the same list of 
   | Mesh | Cells | A case | The 17-case sweep | Memory | Disk a case |
   |---|---|---|---|---|---|
   | Coarse | 0.11 M | about 80 s (6 min on 1 core) | 23 min | under 1 GB | 38 MB |
-  | Medium | 1.71 M | 1 h 20 min | about 23 h (worked out, not run) | about 4.5 GB (worked out) | about 470 MB (worked out) |
+  | Medium | 1.72 M | 1 h 15 min | about 21 h (worked out, not run) | about 4.5 GB (worked out) | 455 MB |
   | Fine | 4.21 M | 5 h 29 min | about 3.9 days (worked out, not run) | about 7 GB (worked out) | about 1.1 GB |
 
   **How close Medium is.** The same car at its design ride height, all settled:
@@ -37,10 +37,10 @@ The app runs your car through its **sweep plan**. That plan is the same list of 
   | Coarse | 0.61–0.62 | 0.76–0.78 | −0.49 to −0.50 | 680 |
   | Medium before (no small cells under the floor) | 0.67 | 1.16 | −0.60 | 297 |
   | Fine before (no small cells under the floor) | 0.56 | 0.62 | −0.53 | 110 |
-  | **Medium** (the trial) | 0.54 | 0.46 | −0.66 | |
+  | **Medium** (the app's own case) | 0.54 | 0.46 | −0.66 | |
   | **Fine** (the trial) | 0.53 | 0.47 | −0.59 | |
 
-  The air under the floor makes most of the difference: it speeds up in the gap to the road, and its suction needs cells small enough to follow it. Without small cells there, Medium's lift was 2.5 times as much and Fine's 30 % more. Both now fill the gap with about twelve cells or more (none smaller than those on the car itself), from the road to just above the floor. In trials with nearly the same box, Medium came within 2 % of Fine on drag and on lift, and within 11 % on pitch, in about a quarter of the time. The cells there are the same size in every case of a sweep, so the cases compare fairly. Coarse doesn't have them, so its numbers stay rough.
+  The air under the floor makes most of the difference: it speeds up in the gap to the road, and its suction needs cells small enough to follow it. Without small cells there, Medium's lift was 2.5 times as much and Fine's 30 % more. Both now fill the gap with about twelve cells or more (none smaller than those on the car itself), from the road to just above the floor. The Fine case's box was set by hand, nearly the same as the app's. Medium came within 2 % of Fine on drag and on lift, and within 11 % on pitch, in about a quarter of the time. The cells there are the same size in every case of a sweep, so the cases compare fairly. Coarse doesn't have them, so its numbers stay rough.
 
   So: use **Medium** for sweeps and for most answers, and one **Fine** case at the design ride height as a check when the numbers matter. Two meshes agreeing is a good sign, not proof: a finer one still could move them, and whether the *changes* agree as well (with ride height, yaw and roll) hasn't been checked. This was one car, with the simple body made from its sizes; a detailed model may behave differently.
 - **The result.** Each part's forces and moments are averaged over the last iterations. They come back as the six aero components (drag, side force, lift, and the roll, pitch and yaw moments) for each condition. Each part of your model (a wing, the floor) becomes an Aero node of its own. A case is **settled** when its averaged drag and lift are each within 2 % of the same number of iterations before them, so running on wouldn't change the answer. The forces swinging from one iteration to the next doesn't count: the wake behind a car is unsteady, and on a Coarse mesh the lift swings 4–13 % while its average holds within 2 %. The import names any case that didn't settle: give it more iterations or a finer mesh.

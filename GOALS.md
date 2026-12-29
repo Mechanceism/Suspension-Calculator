@@ -95,10 +95,11 @@ Round 32's known limits (noted, not planned): every case carries its own copy of
 |---|---|---|
 | U1 | **+ Add inside every corner's nodes**, with all the nodes that are used or could be used there: linkage parts, a second spring or damper; "some of the nodes have connections that can't be made without more nodes" | Agreed, details open |
 | U2 | **Strength opens like the Optimize window**, and both can be proper windows too | Agreed |
-| U3 | **Any window anywhere, any size, clicked together in a grid**, the 3D view a window as well (today one window shows at a time on each side) | Agreed, details open |
-| U4 | **Tabs: Design, Tests, Optimize, Aero (OpenFOAM), Results**, one topic at a time, instructions behind an info mark; without losing the distinctions of today's tabs | To try; layout being discussed |
-| U5 | **A look of its own**, not like a web page: three were drawn for the user to pick from | Waits for the pick |
+| U3 | **Any window anywhere, any size, clicked together in a grid**, the 3D view a window as well (today one window shows at a time on each side). **Today's arrangement stays as *Default***, with other ready-made layouts to choose from | Agreed |
+| U4 | **Tabs: Design, Tests, Optimize, Aero (OpenFOAM), Results**, one topic at a time, instructions behind an info mark; without losing the distinctions of today's tabs: Design keeps **One corner** (chassis held) and **Whole car** as a switch; Optimize holds the corner, vehicle and test optimizers; Aero the aerodynamics and OpenFOAM; strengths are set in Design, their margins shown in Results | Agreed |
+| U5 | **Organized for an expert, not simplified.** Three drawn looks were turned down: "way too over simplified and misses so much. The current viewer is just fine"; "Blender and fusion are vast and detailed but they don't feel crammed"; not "a tablet in toddler mode". Keep the viewer and all the detail; make things easy to find and well ordered | Direction agreed, to be shown on the real app |
 | U6 | **A Linking menu** (Blender, Fusion, AI) outside File | Agreed |
+| U8 | **The user's own node groups**: pack picked nodes into one compressed node (as the corners are) and expand it in the whole tree | Agreed |
 | U7 | **A Switch / Case node in every node space**: two or more nodes wired in, one passed on; switched by hand, or by a value read in the run (one node, set either way) | Agreed, details open |
 
 **For later (the user, 2026-12-28):**

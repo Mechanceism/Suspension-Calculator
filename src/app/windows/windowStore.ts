@@ -22,8 +22,9 @@ export interface WindowsState {
   saved: SavedLayout[];
 }
 
-export const TOPBAR = 40;
-export const page = () => (typeof window === 'undefined' ? { w: 1440, h: 900 } : { w: window.innerWidth, h: window.innerHeight });
+export const TOPBAR = 40, STATUSBAR = 24;
+/** The room the windows have, with the top bar and without the status bar. */
+export const page = () => (typeof window === 'undefined' ? { w: 1440, h: 900 } : { w: window.innerWidth, h: window.innerHeight - STATUSBAR });
 
 export const defaultWindows = (): WindowsState => ({
   tab: 'corner', tabs: Object.fromEntries(TAB_IDS.map((t) => [t, defaultLayout(t)])) as Record<TabId, Layout>, popped: {}, saved: [],

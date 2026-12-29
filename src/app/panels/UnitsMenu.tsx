@@ -1,4 +1,4 @@
-/** Units menu (top bar): Metric / Imperial, or Custom with a unit per quantity. Display only. */
+/** Units menu (status bar): Metric / Imperial, or Custom with a unit per quantity. Display only. */
 import { useEffect, useRef, useState } from 'react';
 import { useUnits, activeUnits, DISPLAY_UNITS, QUANTITY_LABELS, type DisplayQuantity, type UnitSystem } from '../units';
 

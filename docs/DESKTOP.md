@@ -8,6 +8,7 @@ Suspension Calculator can run as a program of its own on Windows, as well as in 
 - **Bring over from the browser…** (File menu, and asked the first time it opens): copies the projects and settings that the browser version keeps on this computer. They stay in the browser too.
 - **Set up Aero**: one button in Aerodynamics → CFD. It says what it will install and how big it is, installs OpenFOAM when you agree (about 210 MB to download, about a minute on a fast connection; no administrator, no restart), tests it, and says *Aero ready*. See [OPENFOAM.md](OPENFOAM.md).
 - **It asks before it closes** with unsaved changes.
+- **It behaves as a program**: the top bar is its title bar, and the web page's own keys and right-click menu (reload, print, zoom) are switched off. Ctrl+F goes to the search.
 - **Updates**: once a day it looks for a newer version, and *Check for updates…* in the File menu looks now. Nothing is installed until you press *Update now*. The app takes only updates signed with the project's key.
 
 The links to Blender, Fusion and an AI work as in the browser. **Download the Blender or Fusion add-on again** from the app: an add-on from before the desktop app doesn't know its address and refuses it.
@@ -25,7 +26,7 @@ You need [Node.js](https://nodejs.org/) 20 or newer and [Rust](https://rustup.rs
 
 ```sh
 npm install
-npm run desktop          # the app in a window, reloading as you edit
+npm run desktop          # the app in a window, reloading as you edit (its own settings; runs beside the installed one)
 npm run desktop:build    # the installer, in src-tauri/target/release/bundle/nsis
 ```
 

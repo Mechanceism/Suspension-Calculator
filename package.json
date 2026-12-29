@@ -21,7 +21,7 @@
     "engine": "node scripts/build-engine.mjs",
     "test:engine": "cargo test --release --manifest-path sim/Cargo.toml",
     "desktop:runner": "tsx scripts/desktop-runner.ts",
-    "desktop": "npm run desktop:runner && tauri dev",
+    "desktop": "npm run desktop:runner && tauri dev --config src-tauri/tauri.dev.json",
     "desktop:build": "npm run desktop:runner && tauri build"
   },
   "devDependencies": {

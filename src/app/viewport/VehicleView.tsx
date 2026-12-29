@@ -1064,7 +1064,6 @@ export function VehicleViewport({ model, memoryKey = 'vehicle', active = true, g
       <ViewButtons />
       <ForceToggles />
       {paint !== undefined ? <StrengthKey any={!!paint} /> : <GripKey model={mainHidden ? null : model} />}
-      <div className="viewport-hint">{editable ? 'Click a joint to move it (linked corners move mirrored) · ' : ''}📏 Measure between any points · double-click a corner to edit it in the Corner view · arrows start where each force acts</div>
       {model?.error && <div className="viewport-error">{disp.local(model.error)}</div>}
     </div>
   );

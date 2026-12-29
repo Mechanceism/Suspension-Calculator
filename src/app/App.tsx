@@ -5,8 +5,10 @@ import { useApp, pickDesign } from './store';
 import { modelSnapshot, testsSnapshot } from './project';
 import { FileMenu, FileTitle, Notice } from './panels/FileMenu';
 import { ViewMenu } from './panels/ViewMenu';
-import { UnitsMenu } from './panels/UnitsMenu';
-import { DeviceMenu } from './panels/DeviceMenu';
+import { StatusBar } from './panels/StatusBar';
+import { AskDialog } from './panels/AskDialog';
+import { WindowButtons } from './desktop/WindowButtons';
+import { Icon, Logo } from './icons';
 import { OptimizerPicker, OptimizeRun, OptimizeSettings, OptimizeWindow } from './panels/OptimizeMenu';
 import { useOptimizeMenu } from './optimizeMenuStore';
 import { AeroResults, AeroSidebar } from './panels/AeroTab';
@@ -206,7 +208,6 @@ function GridFrom({ stores, on, children }: { stores: CarModelsStore[]; on: bool
   return <>{children(grid)}</>;
 }
 import { HelpOverlay } from './panels/HelpOverlay';
-import { BusyIndicator } from './panels/BusyIndicator';
 import { SetupWizard } from './panels/SetupWizard';
 import { StartChoice } from './panels/StartChoice';
 import { LimitAskDialog } from './panels/TestsPanels';
@@ -235,7 +236,6 @@ import { PlaybackBar } from './panels/Playback';
 import type { TestDesign } from './tests';
 import type { PlaybackFrame } from '../core/tests/run';
 import { installWorkspacePoses } from './workspacePose';
-import { LiveBadge } from './panels/LiveLinkDialog';
 import { startAutoLink } from './live/liveLink';
 import { startAiAutoLink } from './ai/aiLink';
 
@@ -385,30 +385,26 @@ export function App() {
   };
   return (
     <div className="app">
-      <header className="topbar">
-        <div className="topbar-left">
-          <h1>Suspension Calculator</h1>
-          <FileTitle />
+      {/* (In the desktop app it is the window's title bar: its bare parts move the window, a double-click fills the screen.) */}
+      <header className="topbar" data-tauri-drag-region>
+        <div className="topbar-left" data-tauri-drag-region>
+          <h1 data-tauri-drag-region><Logo /><span className="sr-only">Suspension Calculator</span></h1>
           <FileMenu />
-          <div className="history-btns">
-            <button className="menu-btn" onClick={undo} disabled={!canUndo} title="Undo (Ctrl+Z)">↶</button>
-            <button className="menu-btn" onClick={redo} disabled={!canRedo} title="Redo (Ctrl+Y)">↷</button>
-          </div>
           <ViewMenu />
           <WindowMenu contents={contents} />
           <LinkingMenu />
           <StrengthButton />
+          <button className="menu-btn help-btn" onClick={() => setHelp(true)} title="Keyboard & mouse controls (?)">Keybinds</button>
+          <div className="history-btns">
+            <button className="menu-btn" onClick={undo} disabled={!canUndo} title="Undo (Ctrl+Z)" aria-label="Undo"><Icon name="undo" size={17} /></button>
+            <button className="menu-btn" onClick={redo} disabled={!canRedo} title="Redo (Ctrl+Y)" aria-label="Redo"><Icon name="redo" size={17} /></button>
+          </div>
         </div>
         <TabSwitch />
-        <div className="topbar-right">
-          <div className="topbar-status">
-            <LiveBadge />
-            <BusyIndicator />
-          </div>
+        <div className="topbar-right" data-tauri-drag-region>
+          <FileTitle />
           <SearchBox />
-          <button className="menu-btn help-btn" onClick={() => setHelp(true)} title="Keyboard & mouse controls (?)">Keybinds</button>
-          <UnitsMenu />
-          <DeviceMenu />
+          <WindowButtons />
         </div>
       </header>
       {help && <HelpOverlay onClose={() => setHelp(false)} />}
@@ -417,6 +413,8 @@ export function App() {
       <LimitAskDialog />
       <Notice />
       <WindowArea contents={contents} />
+      <StatusBar view={activeView} editable={!inCompare && workspace !== 'tests'} />
+      <AskDialog />
     </div>
   );
 }

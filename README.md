@@ -123,7 +123,7 @@ The **Character** view shows how each car's setup matches each kind of driving, 
 - **Take snapshot** saves another version of the design to compare against later.
 - **Import → Tire (.tir)** and **Import → Aero data** bring in tire models and aero data from other tools. Aero data can be a CFD sweep: forces and moments over ride height, yaw, roll and speed, with each part (a wing, the floor) as its own node. The **Aero** tab goes through it step by step: the shape, the mesh, the conditions to run for your car (exported for your own CFD too), and the run in OpenFOAM.
 - **Export → Hardpoints CSV**, **Fusion 360 script** and **Blender script** take the points to other tools (the CSV imports too). **Linking → Blender…** or **Fusion 360…** keeps Fusion 360 or Blender in step both ways: download the add-in from that dialog, start it there, then **Copy code** and **Paste and connect**. The badge at the top right shows the link; its ⏸ pauses the poses going out.
-- **Units** (top bar): metric, imperial, or your own mix. Every value on screen follows this setting.
+- **Units** (at the right of the bar along the bottom): metric, imperial, or your own mix. Every value on screen follows this setting.
 
 ## The console and an AI
 

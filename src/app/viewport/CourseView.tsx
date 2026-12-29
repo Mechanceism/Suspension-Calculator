@@ -1101,7 +1101,6 @@ export function CourseViewport({ model, test, ghosts = [], active = true, mainLa
           <button className="banner-btn" onClick={() => setPicking(false)} title="Keep the lock as it was (Esc)">Cancel</button>
         </div>
       )}
-      {!frames.length && <div className="viewport-hint">▶ Play (or Space) drives the car through the course.</div>}
     </div>
   );
 }

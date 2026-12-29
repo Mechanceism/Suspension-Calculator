@@ -327,7 +327,7 @@ function SensitivityPanel({ row, design, onClose }: { row: NodeRow; design: Desi
   );
 }
 
-function NodeCanvas({ level, setNodeLevel }: { level: NodeLevel; setNodeLevel: (l: NodeLevel) => void }) {
+function NodeCanvas({ level, setNodeLevel, hint = false }: { level: NodeLevel; setNodeLevel: (l: NodeLevel) => void; hint?: boolean }) {
   const design = useApp(useShallow(pickDesign));
   const selection = useApp((s) => s.selection);
   const rf = useReactFlow();
@@ -649,10 +649,11 @@ function NodeCanvas({ level, setNodeLevel }: { level: NodeLevel; setNodeLevel: (
         {hoveredRow?.result && (
           <Panel position="top-right"><SensitivityPanel row={hoveredRow} design={design} onClose={() => setHovered(null)} /></Panel>
         )}
-        <Panel position="bottom-center" className="node-hint muted">
-          {group ? 'Click a part or a point to pick it · drag to move · Tab or Car to go back'
-            : 'Double-click a corner (or Tab) to open its design · drag from a ringed socket to wire it · a wire’s ✕, a right-click on it, dragging it off its end or Ctrl+right-drag across wires takes them away · Shift+A to add'}
-        </Panel>
+        {/* (In the view's place the status bar says it.) */}
+        {hint && <Panel position="bottom-center" className="node-hint muted">
+            {group ? 'Click a part or a point to pick it · drag to move · Tab or Car to go back'
+              : 'Double-click a corner (or Tab) to open its design · drag from a ringed socket to wire it · a wire’s ✕, a right-click on it, dragging it off its end or Ctrl+right-drag across wires takes them away · Shift+A to add'}
+          </Panel>}
       </ReactFlow>
       {knife && knife.length > 1 && (
         <svg className="node-knife" aria-hidden>
@@ -697,7 +698,7 @@ export function NodeView({ own = false }: { own?: boolean }) {
   const [mine, setMine] = useState<NodeLevel>('car');
   return (
     <ReactFlowProvider>
-      <NodeCanvas level={own ? mine : shared} setNodeLevel={own ? setMine : setNodeLevel} />
+      <NodeCanvas level={own ? mine : shared} setNodeLevel={own ? setMine : setNodeLevel} hint={own} />
     </ReactFlowProvider>
   );
 }

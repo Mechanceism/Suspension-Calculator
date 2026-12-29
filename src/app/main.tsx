@@ -2,7 +2,14 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { loadEngine } from '../sim/load';
 import { call, isDesktop } from './desktop/desktop';
+import { addDoc } from './windows/docs';
+import { startTips } from './tips';
+import { asAnApp } from './desktop/asAnApp';
 import './styles.css';
+
+addDoc(document);
+startTips();
+if (isDesktop()) asAnApp();
 
 // In the desktop app, work started before the page was loaded again has nobody to tell: stop it.
 if (isDesktop()) void call('sim_stop_all').catch(() => undefined);

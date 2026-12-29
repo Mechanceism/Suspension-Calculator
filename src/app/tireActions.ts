@@ -2,6 +2,7 @@
  * Loading `.tir` tire files (File → Import → Tire, and the tire grip editor): parse, report, use the model
  * on both axles / the front / the rear, and offer the file's tire size when it has one.
  */
+import { ask } from './ask';
 import { parseTir, type TirModel } from '../core/tire/tir';
 import { useApp, type TireAxle } from './store';
 import { CORNER_NAMES } from './store';
@@ -35,7 +36,7 @@ export async function importTireFile(file: File, axle: TireAxle | CornerId | { t
     const dims = tirDimensions(r.model);
     if (dims && whole) {
       const parts = [dims.outerDiameter ? `${dims.outerDiameter.toFixed(0)} mm diameter` : '', dims.width ? `${dims.width.toFixed(0)} mm wide` : '', dims.rimDiameter ? `${(dims.rimDiameter / 25.4).toFixed(1)}" rim` : ''].filter(Boolean).join(', ');
-      if (window.confirm(`${file.name} gives a tire size: ${parts}. Use it for ${axleText(whole)}?`)) s.applyTireDims(whole, dims);
+      if (await ask(`Use the file’s tire size for ${axleText(whole)}?`, { text: `${file.name} gives ${parts}.`, yes: 'Use it', no: 'Keep mine' })) s.applyTireDims(whole, dims);
     }
     return r.model;
   }
@@ -51,7 +52,7 @@ export async function importTireFile(file: File, axle: TireAxle | CornerId | { t
   const dims = tirDimensions(r.model);
   if (dims) {
     const parts = [dims.outerDiameter ? `${dims.outerDiameter.toFixed(0)} mm diameter` : '', dims.width ? `${dims.width.toFixed(0)} mm wide` : '', dims.rimDiameter ? `${(dims.rimDiameter / 25.4).toFixed(1)}" rim` : ''].filter(Boolean).join(', ');
-    if (window.confirm(`${file.name} gives a tire size: ${parts}. Use it for ${axleText(axle)}?`)) s.applyTireDims(axle, dims);
+    if (await ask(`Use the file’s tire size for ${axleText(axle)}?`, { text: `${file.name} gives ${parts}.`, yes: 'Use it', no: 'Keep mine' })) s.applyTireDims(axle, dims);
   }
   return r.model;
 }

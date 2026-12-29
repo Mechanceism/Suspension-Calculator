@@ -1,3 +1,4 @@
+import { ask, askText } from '../ask';
 import { USE_CASES, applyUseCase, useCaseSpec, type UseCase } from '../useCases';
 import { Topics, type Topic } from './Topics';
 import { setTestTopic, useTestTopic, type TestTopic } from '../testTopic';
@@ -532,8 +533,9 @@ export function PassRules({ test }: { test: TestDesign }) {
         <span className="muted">Profile</span>
         <ProfilePicker value={test.profile} onPick={(name, checks) => { if (name && checks) updateTest(test.id, (t) => ({ ...t, profile: name, checks: keepIgnored(t.checks, checks) })); }} />
         <button className="chip" onClick={() => {
-          const name = prompt('Save these pass rules as a profile named:');
-          if (name?.trim()) { saveProfile({ name: name.trim(), checks: withoutIgnore(test.checks) }); updateTest(test.id, (t) => ({ ...t, profile: `user:${name.trim()}` })); }
+          void askText('Save these pass rules as', '', { text: 'A profile of this name, for any test.', yes: 'Save' }).then((name) => {
+            if (name) { saveProfile({ name, checks: withoutIgnore(test.checks) }); updateTest(test.id, (t) => ({ ...t, profile: `user:${name}` })); }
+          });
         }} title="Keep these rules for other tests (saved on this computer; Settings export includes them)">Save as profile…</button>
       </div>
       <ChecksTable checks={test.checks} onChange={(checks) => updateTest(test.id, (t) => ({ ...t, checks, profile: onlyIgnoreChanged(t.checks, checks) ? t.profile : 'custom' }))} />
@@ -803,7 +805,7 @@ function TestList({ tests, activeId }: { tests: TestDesign[]; activeId: string |
               useApp.getState().updateTests((ts) => [...ts.slice(0, i + 1), copy, ...ts.slice(i + 1)]);
               set('activeTestId', copy.id);
             }}>⧉</button>
-            <button className="icon-btn" title="Delete this test" onClick={() => { if (confirm(`Delete test “${t.name}”?`)) useApp.getState().updateTests((ts) => ts.filter((x) => x.id !== t.id)); }}>✕</button>
+            <button className="icon-btn" title="Delete this test" onClick={() => { void ask(`Delete the test “${t.name}”?`, { yes: 'Delete', danger: true }).then((yes) => { if (yes) useApp.getState().updateTests((ts) => ts.filter((x) => x.id !== t.id)); }); }}>✕</button>
           </span>
         </li>
       ))}
@@ -1360,7 +1362,7 @@ export function TestsOptimizerSettings() {
         <span className="muted">Use case</span>
         <select value={useCase ?? ''} disabled={loop.running} onChange={(e) => {
           const id = e.target.value as UseCase;
-          if (id && window.confirm(`Set up for ${useCaseSpec(id)!.label}? ${useCaseSpec(id)!.hint}\n\nIts tests are added (if missing) and turned on, the other tests turned off (not deleted), and the optimizer's goals set.`)) applyUseCase(id);
+          if (id) void ask(`Set up for ${useCaseSpec(id)!.label}?`, { text: `${useCaseSpec(id)!.hint}\n\nIts tests are added (if missing) and turned on, the other tests turned off (not deleted), and the optimizer's goals set.`, yes: 'Set up' }).then((yes) => { if (yes) applyUseCase(id); });
         }}>
           <option value="" disabled>Choose…</option>
           {USE_CASES.map((u) => <option key={u.id} value={u.id}>{u.label}</option>)}
@@ -1881,7 +1883,7 @@ export function LimitAskBox({ ask, onLater }: { ask: LimitAsk; onLater?: () => v
         </button>
         <button className="chip" onClick={() => answerLimitAsk(new Set())}>Keep {n === 1 ? 'it' : 'all'} within</button>
         {n > 1 && <button className="link-btn small-text" onClick={() => setOn(on.size ? new Set() : new Set(ask.items.map((i) => i.key)))}>{on.size ? 'Untick all' : 'Tick all'}</button>}
-        {onLater && <button className="link-btn small-text limit-later" onClick={onLater} title="Close this to look at the design; the question stays in Optimize → Tests and the top bar (click it to come back)">Look at the design first</button>}
+        {onLater && <button className="link-btn small-text limit-later" onClick={onLater} title="Close this to look at the design; the question stays in Optimize → Tests and the status bar (click it to come back)">Look at the design first</button>}
       </div>
     </div>
   );
@@ -1889,7 +1891,7 @@ export function LimitAskBox({ ask, onLater }: { ask: LimitAsk; onLater?: () => v
 
 /**
  * (L4 review: the question was easy to miss) The optimize loop's limit question as a dialog over any workspace, until
- * answered or put aside (*Look at the design first*: the box in Optimize → Tests and the top bar's pill stay). While
+ * answered or put aside (*Look at the design first*: the box in Optimize → Tests and the status bar's pill stay). While
  * it waits, the browser tab's title says so too.
  */
 export function LimitAskDialog() {

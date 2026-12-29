@@ -48,6 +48,16 @@ const P: Record<string, ReactNode> = {
   undo: <path d="M7 4L3.5 7.5 7 11M4 7.5h8a4.5 4.5 0 010 9H8" />,
   redo: <path d="M13 4l3.5 3.5L13 11M16 7.5H8a4.5 4.5 0 000 9h4" />,
 };
+/** The app's mark: a wheel on its two arms (the app's icon without its tile). */
+export function Logo({ size = 20 }: { size?: number }) {
+  return (
+    <svg className="logo" viewBox="3 5.5 27.5 21" width={size * 1.31} height={size} fill="none" aria-hidden>
+      <circle cx="20" cy="16" r="9" stroke="var(--accent)" strokeWidth="3" />
+      <path d="M4 10 L17 12 M4 22 L17 20" stroke="#36c2b4" strokeWidth="2.6" strokeLinecap="round" />
+    </svg>
+  );
+}
+
 export type IconName = keyof typeof P & string;
 
 export function Icon({ name, size = 18 }: { name: IconName; size?: number }) {

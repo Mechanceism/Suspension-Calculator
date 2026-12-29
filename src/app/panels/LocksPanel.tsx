@@ -3,6 +3,7 @@
  * optimizer. Clicking an item goes to it: switches workspace / corner, selects the part or joint
  * (highlighting it in the viewport), opens the inspector and flashes the row that holds the setting.
  */
+import { ask } from '../ask';
 import { useMemo } from 'react';
 import { Hint } from './info';
 import {
@@ -174,7 +175,7 @@ export function LocksPanel({ compact = false }: { compact?: boolean }) {
         </div>
       ))}
       {items.length > 0 && (
-        <button className="wide-btn" onClick={() => { if (confirm(`Unlock all ${items.length} locked values? (Held dimensions stay.)`)) clearLocks(); }}>
+        <button className="wide-btn" onClick={() => { void ask(`Unlock all ${items.length} locked values?`, { text: 'Held dimensions stay.', yes: 'Unlock all' }).then((yes) => { if (yes) clearLocks(); }); }}>
           Unlock all
         </button>
       )}

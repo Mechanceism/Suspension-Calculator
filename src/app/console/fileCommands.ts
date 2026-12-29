@@ -7,7 +7,7 @@ import { useApp, pickDesign, defaultDesign } from '../store';
 import { modelSnapshot, testsSnapshot } from '../project';
 import { isDesktop } from '../desktop/desktop';
 import { savedProjects } from '../desktop/projects';
-import { newFromProfile, openLayout, save, saveAs, exportParts } from '../fileActions';
+import { takeProfile, openLayout, save, saveAs, exportParts } from '../fileActions';
 import { exportAeroSweep } from '../aeroSweepExport';
 import { CAR_PROFILES } from '../carProfiles';
 import { resetHistory } from '../history';
@@ -76,7 +76,7 @@ export const FILE_COMMAND: Command = {
         if (!p) return fail(`No car profile “${want}”: \`file list\` lists them.`);
         const g = guard({ model: true, tests: false });
         if (g) return fail(g);
-        newFromProfile(p.id, false);
+        takeProfile(p.id);
         return ok(`New ${p.label} (the tests kept): ${p.hint} Undo starts again from here.`);
       }
       case 'open': {

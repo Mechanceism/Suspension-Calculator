@@ -1,3 +1,4 @@
+import { ask, askText } from '../ask';
 import { useEffect, useRef, useState } from 'react';
 import { useApp } from '../store';
 import { offer } from '../commands';
@@ -32,7 +33,7 @@ export function FileTitle() {
   const parts = useDirtyParts();
   const dirty = parts.model || parts.tests;
   return (
-    <span className="file-title" title={`${fileName ?? 'Untitled'}: ${dirty ? `unsaved changes to ${[parts.model && 'the model', parts.tests && 'the tests'].filter(Boolean).join(' and ')} since the last save / export` : 'saved'}`}>
+    <span className="file-title" data-tauri-drag-region title={`${fileName ?? 'Untitled'}: ${dirty ? `unsaved changes to ${[parts.model && 'the model', parts.tests && 'the tests'].filter(Boolean).join(' and ')} since the last save / export` : 'saved'}`}>
       <span className="file-name">{fileName ?? 'Untitled'}</span>
       {dirty && <span className="dirty-dot" aria-label="Unsaved changes"> •</span>}
     </span>
@@ -120,7 +121,7 @@ export function FileMenu() {
                     </button>
                     <button
                       className="icon-btn" title={`Remove “${r.name}” from Recents`}
-                      onClick={() => { if (desktop ? window.confirm(`Take “${r.name}” off this list? Its file stays where it is (one in the projects folder is still listed).`) : window.confirm(`Delete “${r.name}” from this browser?`)) void forgetProject(r.id).then(listRecents); }}
+                      onClick={() => { void ask(desktop ? `Take “${r.name}” off this list?` : `Delete “${r.name}” from this browser?`, desktop ? { text: 'Its file stays where it is (one in the projects folder is still listed).', yes: 'Take off' } : { yes: 'Delete', danger: true }).then((yes) => { if (yes) void forgetProject(r.id).then(listRecents); }); }}
                     >✕</button>
                   </div>
                 ))}
@@ -197,10 +198,10 @@ function SaveAsDialog() {
   useEffect(() => { if (openDialog) setName(fileName ?? 'My layout'); }, [openDialog, fileName]);
   if (!openDialog) return null;
   const cancel = () => { setAfterSave(null); set('saveAsOpen', false); };
-  const submit = () => {
+  const submit = async () => {
     const n = name.trim();
     if (!n) return;
-    if (n !== fileName && hasLayout(n) && !window.confirm(`“${n}” already exists. Replace it?`)) return;
+    if (n !== fileName && hasLayout(n) && !await ask(`Replace “${n}”?`, { text: 'A saved layout already has this name.', yes: 'Replace', danger: true })) return;
     void saveAs(n);
   };
   return (
@@ -320,11 +321,11 @@ export function ImportDialog({ file, part, parts, at }: { file: File; part: Part
     if (part === 'settings') { exportSettings(); go(); return; }
     saveThen(go, close);
   };
-  const saveAsFirst = () => {
+  const saveAsFirst = async () => {
     if (part === 'settings') {
-      const name = window.prompt('Save the current settings as:', 'My settings');
-      if (!name?.trim()) return;
-      download(exportSettingsFile(), `${name.trim()}.susp-settings.json`);
+      const name = await askText('Save the current settings as', 'My settings', { yes: 'Save' });
+      if (!name) return;
+      download(exportSettingsFile(), `${name}.susp-settings.json`);
       go();
       return;
     }

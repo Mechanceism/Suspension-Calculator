@@ -1,5 +1,5 @@
 /**
- * Round 14, P1: the Device menu (top bar): this computer's settings — the workers that run tests and optimizer
+ * Round 14, P1: the Device menu (status bar): this computer's settings — the workers that run tests and optimizer
  * evaluations at once, and how the 3D views use the GPU. Saved in this browser, not in the project.
  * Round 19: also the search plan (the optimizer's batch sizes), which is saved with the project: it decides the result.
  */
@@ -16,7 +16,7 @@ const withValue = (choices: number[], v: number) => (choices.includes(v) ? choic
 const GPU_CHOICES: { id: GpuPreference; label: string; hint: string }[] = [
   { id: 'high-performance', label: 'High performance', hint: 'the faster GPU, on a computer with two' },
   { id: 'low-power', label: 'Power saving', hint: 'the built-in GPU: cooler, longer battery' },
-  { id: 'default', label: 'Browser default', hint: 'let the browser choose' },
+  { id: 'default', label: 'Default', hint: 'let the system choose' },
 ];
 
 export function DeviceMenu() {

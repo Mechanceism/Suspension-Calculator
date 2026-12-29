@@ -17,6 +17,7 @@ import {
   type Layout, type SplitBox, type TileBox, type WinId, type WinRect,
 } from './layout';
 import { useApp } from '../store';
+import { addDoc } from './docs';
 
 /** What a window shows now: its title, its contents, whether its contents scroll as one (else they lay out their own). */
 export interface WinContent {
@@ -266,8 +267,10 @@ function PopoutWin({ id, c }: { id: WinId; c: WinContent }) {
     // The page reloaded or closed: its windows go with it (they are back in their places).
     const bye = () => win.close();
     window.addEventListener('pagehide', bye);
+    const forget = addDoc(doc);
     setRoot(div);
     return () => {
+      forget();
       window.removeEventListener('pagehide', bye);
       win.removeEventListener('pagehide', gone);
       win.removeEventListener('keydown', key);

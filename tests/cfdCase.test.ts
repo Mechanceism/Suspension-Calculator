@@ -148,13 +148,13 @@ describe('the CFD case (round 32, C1 / C2)', () => {
     expect(() => openfoamCase({ name: 'x', shape, design, condition: { ...straight, speed: 0 }, ref: [0, 0, 0], mesh: 'coarse' })).toThrow(/speed/);
   });
 
-  // Round 38, V6: Medium's cells were too few under the floor (half its suction).
+  // Round 38, V6: Medium's cells were too few under the floor (half its suction), and Fine's too (its lift 30 % up).
   const snappy = (c: typeof straight, mesh: 'coarse' | 'medium' | 'fine' = 'medium', s = shape, d = design) => openfoamCase({ name: 'f', shape: s, design: d, condition: c, ref: [0, 0, 0], mesh });
   const boxOf = (t: string) => { const m = t.match(/refineFloor \{ type searchableBox; min \(([^)]*)\); max \(([^)]*)\);/); return m && { min: m[1]!.split(' ').map(Number), max: m[2]!.split(' ').map(Number) }; };
   const levelOf = (t: string) => Number(t.match(/refineFloor \{ mode inside; levels \(\(1e15 (\d+)\)\)/)?.[1] ?? 0);
 
-  it('Medium fills the gap under the floor with cells: from the road to just above the floor, under the whole body', () => {
-    const t = snappy(straight).files['system/snappyHexMeshDict']!;
+  it.each(['medium', 'fine'] as const)('%s fills the gap under the floor with cells: from the road to just above the floor, under the whole body', (mesh) => {
+    const t = snappy(straight, mesh).files['system/snappyHexMeshDict']!;
     expect(foamSyntax(t)).toEqual([]);
     const b = boxOf(t)!;
     expect(b.min[2]).toBe(0);
@@ -162,7 +162,8 @@ describe('the CFD case (round 32, C1 / C2)', () => {
     expect(b.max[2]).toBeLessThan(0.2);
     expect(b.min[0]).toBeLessThan(-0.6);
     expect(b.max[1]).toBeGreaterThan(0.8);
-    expect(levelOf(t)).toBe(MESH_LEVELS.medium.surface[1]);
+    expect(levelOf(t)).toBeGreaterThan(MESH_LEVELS[mesh].near);
+    expect(levelOf(t)).toBeLessThanOrEqual(MESH_LEVELS[mesh].surface[1]);
     expect(boxOf(snappy(straight, 'coarse').files['system/snappyHexMeshDict']!)).toBeNull();
   });
 

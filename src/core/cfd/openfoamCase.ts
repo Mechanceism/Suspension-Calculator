@@ -32,11 +32,11 @@ export interface MeshSpec {
   average: number;
 }
 
-/** Coarse: a quick look (a laptop, a few hundred thousand cells); Medium: a sweep overnight or over a weekend, the air under the floor refined (round 38: without it the lift was +90 % against Fine); Fine: for the final numbers. */
+/** Coarse: a quick look (a laptop, a few hundred thousand cells); Medium: a sweep overnight or over a weekend; Fine: for the final numbers. Both fill the gap under the floor (round 38: without that the lift was 2.5 times as much on Medium, and 30 % more on Fine). */
 export const MESH_LEVELS: Record<MeshLevel, MeshSpec> = {
   coarse: { perLength: 6, surface: [3, 4], near: 2, wake: 1, floor: 0, layers: 0, iterations: 800, average: 200 },
   medium: { perLength: 8, surface: [4, 5], near: 3, wake: 2, floor: 12, layers: 2, iterations: 1500, average: 400 },
-  fine: { perLength: 10, surface: [5, 6], near: 3, wake: 2, floor: 0, layers: 3, iterations: 2500, average: 600 },
+  fine: { perLength: 10, surface: [5, 6], near: 3, wake: 2, floor: 12, layers: 3, iterations: 2500, average: 600 },
 };
 
 export interface CaseInput {

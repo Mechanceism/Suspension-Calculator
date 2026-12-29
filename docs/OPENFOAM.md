@@ -18,17 +18,17 @@ The app runs your car through its **sweep plan**. That plan is the same list of 
   |---|---|---|---|
   | Coarse | about 0.1–0.2 M | 800 | Trying it out, and a first look at how the forces change. The numbers are rough. |
   | Medium | about 1.5–2 M | 1500 | Sweeps: how the forces change with ride height, yaw and roll. |
-  | Fine | about 3–5 M | 2500 | The numbers to trust most. Hours a case. |
+  | Fine | about 4–6 M | 2500 | The numbers to trust most. Hours a case. |
 
-  Plan on about 2.5 GB of memory per million cells (Fine needed less: about 5 GB for 3 million).
+  Plan on about 2.5 GB of memory per million cells (Fine needed less: about 5 GB for 3 million, before its small cells under the floor).
 
-  **Measured** (2026-12-27 and 28, the body from a small car's sizes, a 12-core Ryzen 9 3900X desktop, Ubuntu in WSL2, OpenFOAM v2512, cases on 11 cores):
+  **Measured** (2026-12-27 to 29, the body from a small car's sizes, a 12-core Ryzen 9 3900X desktop, Ubuntu in WSL2, OpenFOAM v2512, cases on 11 cores):
 
   | Mesh | Cells | A case | The 17-case sweep | Memory | Disk a case |
   |---|---|---|---|---|---|
   | Coarse | 0.11 M | about 80 s (6 min on 1 core) | 23 min | under 1 GB | 38 MB |
   | Medium | 1.71 M | 1 h 20 min | about 23 h (worked out, not run) | about 4.5 GB (worked out) | about 470 MB (worked out) |
-  | Fine | 3.04 M | 3 h 42 min | about 2.6 days (worked out, not run) | about 5 GB | 811 MB |
+  | Fine | 4.21 M | 5 h 29 min | about 3.9 days (worked out, not run) | about 7 GB (worked out) | about 1.1 GB |
 
   **How close Medium is.** The same car at its design ride height, all settled:
 
@@ -36,12 +36,13 @@ The app runs your car through its **sweep plan**. That plan is the same list of 
   |---|---|---|---|---|
   | Coarse | 0.61–0.62 | 0.76–0.78 | −0.49 to −0.50 | 680 |
   | Medium before (no small cells under the floor) | 0.67 | 1.16 | −0.60 | 297 |
-  | Medium (the trial) | 0.54 | 0.46 | | |
-  | Fine | 0.56 | 0.62 | −0.53 | 110 |
+  | Fine before (no small cells under the floor) | 0.56 | 0.62 | −0.53 | 110 |
+  | **Medium** (the trial) | 0.54 | 0.46 | −0.66 | |
+  | **Fine** (the trial) | 0.53 | 0.47 | −0.59 | |
 
-  The air under the floor makes most of the difference: it speeds up in the gap to the road, and its suction needs cells small enough to follow it. Medium used to have three or four cells across that gap, half the suction Fine has, and so 90 % more lift. It now fills the gap with about twelve (none smaller than those on the car itself), from the road to just above the floor. In a trial with nearly the same box, that brought its drag within 3 % of Fine's and its lift within 25 %, in about a third of Fine's time. The cells there are the same size in every case of a sweep, so the cases compare fairly. Coarse being close on lift is chance: its numbers aren't settled by its mesh.
+  The air under the floor makes most of the difference: it speeds up in the gap to the road, and its suction needs cells small enough to follow it. Without small cells there, Medium's lift was 2.5 times as much and Fine's 30 % more. Both now fill the gap with about twelve cells or more (none smaller than those on the car itself), from the road to just above the floor. In trials with nearly the same box, Medium came within 2 % of Fine on drag and on lift, and within 11 % on pitch, in about a quarter of the time. The cells there are the same size in every case of a sweep, so the cases compare fairly. Coarse doesn't have them, so its numbers stay rough.
 
-  So: use **Medium** for sweeps and **Fine** at the design ride height when the numbers matter, and allow for a quarter either way on Medium's lift. Fine isn't proven final either (a finer mesh still would show it), and whether the other two get the *changes* right (with ride height, yaw and roll) hasn't been checked against it. This was one car, with the simple body made from its sizes; a detailed model may behave differently.
+  So: use **Medium** for sweeps and for most answers, and one **Fine** case at the design ride height as a check when the numbers matter. Two meshes agreeing is a good sign, not proof: a finer one still could move them, and whether the *changes* agree as well (with ride height, yaw and roll) hasn't been checked. This was one car, with the simple body made from its sizes; a detailed model may behave differently.
 - **The result.** Each part's forces and moments are averaged over the last iterations. They come back as the six aero components (drag, side force, lift, and the roll, pitch and yaw moments) for each condition. Each part of your model (a wing, the floor) becomes an Aero node of its own. A case is **settled** when its averaged drag and lift are each within 2 % of the same number of iterations before them, so running on wouldn't change the answer. The forces swinging from one iteration to the next doesn't count: the wake behind a car is unsteady, and on a Coarse mesh the lift swings 4–13 % while its average holds within 2 %. The import names any case that didn't settle: give it more iterations or a finer mesh.
 
 ## Two ways to run it
@@ -156,7 +157,7 @@ After that the runner finds it by itself. Take it away again with `python sc_cfd
 - **OpenFOAM not found.** Install it (step 2) or point the runner at it with `--openfoam`.
 - **A case failed.** Hover over its count in the list to see the error. The case's folder has each step's log (`log.snappyHexMesh`, `log.simpleFoam`…).
 - **A model leaks or fails to mesh.** Its parts need to be closed: no holes bigger than the cells near the car. The section names the parts that aren't closed. Close them in the CAD, or use the body from the sizes.
-- **The numbers look off.** Check the model's size and floor line in the section. A model in the wrong units or axes sits in the wrong place: it may be below the road, or not the car's length. Coarse and Medium can be tens of percent out on the lift: check with one Fine case.
+- **The numbers look off.** Check the model's size and floor line in the section. A model in the wrong units or axes sits in the wrong place: it may be below the road, or not the car's length. Coarse can be tens of percent out on the lift: use Medium, and check with one Fine case.
 
 ## What's safe
 

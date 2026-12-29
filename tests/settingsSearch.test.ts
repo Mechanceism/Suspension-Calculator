@@ -25,8 +25,8 @@ describe('settings search', () => {
     expect(index.length).toBeGreaterThan(150);
     for (const t of CORNER_SECTIONS) expect(index.some((e) => e.page === 'corner' && e.label === t)).toBe(true);
     for (const t of VEHICLE_SECTIONS) expect(index.some((e) => e.page === 'vehicle' && e.label === t)).toBe(true);
-    expect(index.find((e) => e.label === 'Static camber')?.where).toBe('Corner → Inputs → Hardpoints');
-    expect(index.find((e) => e.label.startsWith('Rolling resistance'))?.where).toBe('Vehicle → Inputs → Vehicle');
+    expect(index.find((e) => e.label === 'Static camber')?.where).toBe('One corner → Inputs → Hardpoints');
+    expect(index.find((e) => e.label.startsWith('Rolling resistance'))?.where).toBe('Whole car → Inputs → Vehicle');
     expect(index.find((e) => e.label === 'Pass rules')?.page).toBe('tests');
     // The points, by their names for the active corner.
     expect(index.some((e) => e.find === 'FL_UCA_Fwd')).toBe(true);
@@ -44,7 +44,7 @@ describe('settings search', () => {
     expect(searchSettings(index, 'a', 5)).toHaveLength(5);
   });
 
-  it('every Corner entry is on Corner → Inputs (its label, or its block\'s title)', () => {
+  it('every Corner entry is on One corner → Inputs (its label, or its block\'s title)', () => {
     const model = { current: null, sweep: [], error: null } as never;
     const texts = [
       ...pieces(createElement(Hardpoints)), ...pieces(createElement(SpringPanel, { model })),
@@ -56,7 +56,7 @@ describe('settings search', () => {
     for (const f of ['Static camber', 'Upper arm length', 'Spring rate', 'FL_UCA_Fwd', 'Size', 'Mechanism']) expect(shows(texts, f)).toBe(true);
   });
 
-  it('every Vehicle entry is on Vehicle → Inputs (its label, or its section\'s title when the current choices hide it)', () => {
+  it('every Vehicle entry is on Whole car → Inputs (its label, or its section\'s title when the current choices hide it)', () => {
     const texts = pieces(createElement(VehicleSidebar, { model: null }));
     const missing = index.filter((e) => e.page === 'vehicle' && !shows(texts, e.find) && !(e.section && shows(texts, e.section)));
     expect(missing.map((e) => e.label)).toEqual([]);

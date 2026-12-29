@@ -96,7 +96,7 @@ export function TirePanel() {
   return (
     <Fold title="Tire" summary={size || `${disp.format(g.tireDiameter.value, 'mm', 0)} × ${disp.format(g.tireWidth.value, 'mm', 0)}`} id="corner-tire">
       <TireFields />
-      <p className="hint">Grip (<TireGripBadge />): the Magic Formula, per axle, for the whole car — <TireGripLink>Vehicle → Inputs → Tire grip model</TireGripLink>.</p>
+      <p className="hint">Grip (<TireGripBadge />): the Magic Formula, per axle, for the whole car — <TireGripLink>Whole car → Inputs → Tire grip model</TireGripLink>.</p>
     </Fold>
   );
 }

@@ -2,7 +2,7 @@
  * Static ride height (round 4, F21; round 9, K1: of the frame bottom): the frame bottom's height above the ground
  * at the front and rear axle at rest (the axle's lowest frame mount, less the frame offset). Set, the springs' preload is fitted so the car rests there — the suspension sits at some travel (the
  * dampers at another length); not set, it rests at the design position. An input, not something the optimizers
- * change. In Vehicle → Inputs and the setup wizard.
+ * change. In Whole car → Inputs and the setup wizard.
  */
 import { useMemo } from 'react';
 import { useApp, CORNER_NAMES, type Field } from '../store';

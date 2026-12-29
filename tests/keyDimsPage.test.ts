@@ -2,7 +2,6 @@ import { describe, expect, it, beforeEach } from 'vitest';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { defaultDesign, useApp, pickDesign, type AppState, type DesignState } from '../src/app/store';
-import { closeWindow, useWindows, winShown } from '../src/app/windows/windowStore';
 import { USE_CASE_DIMS, allDims, dimCounts, dimLockKey, dimRangeKey, dimState, framePointKeys, isAdded, DIM_MEASURE } from '../src/app/keyDims';
 import { addDim, applySuggestions, chooseDim, removeDim, showDim } from '../src/app/keyDimActions';
 import { KeyDimensionsPage, lookOf } from '../src/app/panels/KeyDimensionsPage';
@@ -106,9 +105,9 @@ describe('Key dimensions page', () => {
     requestVehicleRun();
     expect(useVehicleRun.getState().startRequested).toBe(true);
     expect(useOptimizeMenu.getState()).toMatchObject({ tab: 'vehicle' });
-    expect(winShown(useWindows.getState(), 'optimize')).toBe(true);
+    expect(useApp.getState().workspace).toBe('optimize');
     useVehicleRun.setState({ startRequested: false });
-    closeWindow('optimize');
+    useApp.setState({ workspace: 'corner' });
   });
 
   it('saves and loads the added dimensions (format 57)', () => {

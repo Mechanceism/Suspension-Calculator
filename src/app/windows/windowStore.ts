@@ -5,13 +5,14 @@
  * that window is closed. Saved on this computer, not in the project, with the layouts you save by name.
  */
 import { create } from 'zustand';
+import type { Workspace } from '../store';
 import {
   WIN_IDS, PRESETS, boxesOf, closeWin, defaultLayout, dropWin, fromDocks, homeOf, isShown, openWin as openIn, placeOf, readLayout, stackWith, without,
   type Layout, type PresetId, type TileBox, type SplitBox, type WinId, type WinRect,
 } from './layout';
 
-export type TabId = 'corner' | 'vehicle' | 'tests' | 'compare';
-export const TAB_IDS: TabId[] = ['corner', 'vehicle', 'tests', 'compare'];
+export type TabId = Workspace;
+export const TAB_IDS: TabId[] = ['corner', 'vehicle', 'tests', 'optimize', 'aero', 'compare'];
 export interface SavedLayout { name: string; layout: Layout }
 export interface WindowsState {
   tab: TabId;
@@ -25,14 +26,14 @@ export const TOPBAR = 40;
 export const page = () => (typeof window === 'undefined' ? { w: 1440, h: 900 } : { w: window.innerWidth, h: window.innerHeight });
 
 export const defaultWindows = (): WindowsState => ({
-  tab: 'corner', tabs: Object.fromEntries(TAB_IDS.map((t) => [t, defaultLayout()])) as Record<TabId, Layout>, popped: {}, saved: [],
+  tab: 'corner', tabs: Object.fromEntries(TAB_IDS.map((t) => [t, defaultLayout(t)])) as Record<TabId, Layout>, popped: {}, saved: [],
 });
 
 const KEY = 'susp.windows.v2', OLD_KEY = 'susp.windows.v1';
 export function readWindows(raw: unknown, old: unknown = null): WindowsState {
   const d = defaultWindows();
   const docks = fromDocks(old);
-  if (docks) for (const t of TAB_IDS) d.tabs[t] = structuredClone(docks);
+  if (docks) for (const t of ['corner', 'vehicle', 'tests', 'compare'] as const) d.tabs[t] = structuredClone(docks);
   const r = raw as Partial<WindowsState> | null;
   if (!r || typeof r !== 'object') return d;
   for (const t of TAB_IDS) d.tabs[t] = readLayout(r.tabs?.[t]) ?? d.tabs[t];
@@ -102,7 +103,7 @@ export const fillPage = (id: WinId) => updateLayout((l) => ({ ...l, full: l.full
 export function applyPreset(id: PresetId) {
   const p = PRESETS.find((x) => x.id === id)!;
   useWindows.setState({ popped: {} });
-  updateLayout((l) => ({ ...p.make(), rects: l.rects }));
+  updateLayout((l) => ({ ...(id === 'default' ? defaultLayout(useWindows.getState().tab) : p.make()), rects: l.rects }));
   for (const w of p.pop ?? []) popOut(w);
 }
 export const applyLayout = (layout: Layout) => { useWindows.setState({ popped: {} }); updateLayout(() => structuredClone(layout)); };

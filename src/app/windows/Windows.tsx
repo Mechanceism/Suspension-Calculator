@@ -19,7 +19,11 @@ import {
 import { useApp } from '../store';
 
 /** What a window shows now: its title, its contents, whether its contents scroll as one (else they lay out their own). */
-export interface WinContent { title: string; body: ReactNode; scroll?: boolean }
+export interface WinContent {
+  title: string; body: ReactNode; scroll?: boolean;
+  /** Not in this tab (its contents are the tab's own): only in a window of its own. */
+  off?: boolean;
+}
 export type WinContents = Record<WinId, WinContent>;
 
 const onResize = (f: () => void) => { window.addEventListener('resize', f); return () => window.removeEventListener('resize', f); };
@@ -282,6 +286,7 @@ export function WindowArea({ contents }: { contents: WinContents }) {
   const auto = useMotionHeight((m) => m.h);
   const l = layoutNow(s);
   const { tiles, splits } = pageBoxes(s, pageSize, auto);
+  const off = (id: WinId) => !!contents[id].off;
   // Esc closes Optimize or Strength floating over the page (the top one), as the menus they were.
   useEffect(() => {
     const esc = (e: KeyboardEvent) => {
@@ -303,6 +308,7 @@ export function WindowArea({ contents }: { contents: WinContents }) {
         const tile = tiles.find((t) => t.active === id), float = l.floats[id];
         const at = full ? (full === id ? 'full' as const : null) : float ? 'float' as const : tile ? 'tile' as const : null;
         const rect = at === 'full' ? { x: 0, y: TOPBAR, w: pageSize.w, h: pageSize.h - TOPBAR } : at === 'float' ? float!.rect : tile?.rect;
+        if (off(id)) return null;
         if (id === 'view' && at && rect) lastView.current = rect;
         // (The 3D view is kept while it isn't shown, not drawn: building it again takes a second.)
         if (!at || !rect) return id === 'view' ? <Win key={id} id={id} contents={contents} rect={lastView.current} tabs={[id]} at="hidden" z={0} /> : null;
@@ -329,7 +335,7 @@ function Thumb({ layout }: { layout: Layout }) {
 const PLACE_WORDS = { tile: 'in the grid', float: 'floating', popout: 'own window', closed: 'closed' };
 
 /** Window menu (top bar): ready-made layouts and your own, then each window: open, close, where it is. */
-export function WindowMenu({ titles }: { titles: Record<WinId, string> }) {
+export function WindowMenu({ contents }: { contents: WinContents }) {
   const [open, setOpen] = useState(false);
   const [name, setName] = useState('');
   const root = useRef<HTMLDivElement>(null);
@@ -366,13 +372,13 @@ export function WindowMenu({ titles }: { titles: Record<WinId, string> }) {
           </div>
           <div className="menu-sep" />
           <div className="menu-head">Windows</div>
-          {WIN_IDS.map((id) => {
+          {WIN_IDS.filter((id) => !contents[id].off).map((id) => {
             const p = whereIs(s, id);
             return (
               <div key={id} className="window-row">
                 <label className="window-name">
                   <input type="checkbox" checked={p !== 'closed'} onChange={(e) => (e.target.checked ? openWindow(id) : closeWindow(id))} />
-                  <span>{titles[id]}</span> <span className="muted small-text">{PLACE_WORDS[p]}</span>
+                  <span>{contents[id].title}</span> <span className="muted small-text">{PLACE_WORDS[p]}</span>
                 </label>
                 {p !== 'closed' && <WinTools id={id} at={p === 'popout' ? 'popout' : p} />}
               </div>

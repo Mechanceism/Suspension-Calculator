@@ -11,12 +11,12 @@ import {
 import type { CornerId } from '../core/vehicle/vehicle';
 import { pointLabel } from './components';
 
-export type SettingPage = 'corner' | 'vehicle' | 'tests';
+export type SettingPage = 'corner' | 'vehicle' | 'tests' | 'aero';
 
 export interface SettingEntry {
   /** What the result list shows. */
   label: string;
-  /** "Vehicle → Inputs → Brake system". */
+  /** "Whole car → Inputs → Brake system". */
   where: string;
   page: SettingPage;
   /** The text on screen that marks it: a field's label or a section's title (matched from the start). */
@@ -27,9 +27,9 @@ export interface SettingEntry {
   keywords?: string;
 }
 
-/** The Vehicle → Inputs sections, in order. */
+/** The Whole car → Inputs sections, in order. */
 export const VEHICLE_SECTIONS = ['Vehicle', 'Tire grip model', 'Aerodynamics', 'Static ride height', 'Powertrain', 'Towing', 'Brake system', 'Shimmy / death wobble', 'Shared components (per axle)'];
-/** The Corner → Inputs blocks, in order. */
+/** The One corner → Inputs blocks, in order. */
 export const CORNER_SECTIONS = ['Hardpoints', 'Spring & load', 'Steering', 'Tire'];
 
 /** Other words people use for the same thing. */
@@ -60,11 +60,11 @@ export function settingsIndex(s: { activeCorner: CornerId; geom: EditableGeometr
     seen.add(key);
     out.push({ label, where, page, find, ...(section ? { section } : {}), ...(keywordsFor(`${label} ${section ?? ''}`) ? { keywords: keywordsFor(`${label} ${section ?? ''}`) } : {}) });
   };
-  const corner = (section: string, label: string, find = label) => add('corner', `Corner → Inputs → ${section}`, label, section, find);
-  const vehicle = (section: string, label: string, find = label) => add('vehicle', `Vehicle → Inputs → ${section}`, label, section, find);
+  const corner = (section: string, label: string, find = label) => add('corner', `One corner → Inputs → ${section}`, label, section, find);
+  const vehicle = (section: string, label: string, find = label) => add('vehicle', `Whole car → Inputs → ${section}`, label, section, find);
 
-  // Corner → Inputs
-  for (const t of CORNER_SECTIONS) add('corner', 'Corner → Inputs', t, undefined);
+  // One corner → Inputs
+  for (const t of CORNER_SECTIONS) add('corner', 'One corner → Inputs', t, undefined);
   corner('Hardpoints', 'Suspension type', `${s.activeCorner} type`);
   corner('Hardpoints', 'Preset (sample layout)', 'Preset');
   corner('Hardpoints', SCALAR_META.staticCamber.label);
@@ -88,11 +88,11 @@ export function settingsIndex(s: { activeCorner: CornerId; geom: EditableGeometr
   for (const m of Object.values(TIRE_META)) corner('Tire', m.label);
   corner('Tire', 'Tire size', 'Size');
 
-  // Vehicle → Inputs
-  for (const t of VEHICLE_SECTIONS) add('vehicle', 'Vehicle → Inputs', t, undefined);
+  // Whole car → Inputs
+  for (const t of VEHICLE_SECTIONS) add('vehicle', 'Whole car → Inputs', t, undefined);
   for (const m of Object.values(VEHICLE_META)) vehicle('Vehicle', m.label);
   for (const m of Object.values(MF_META)) vehicle('Tire grip model', m.label);
-  for (const m of Object.values(AERO_META)) vehicle('Aerodynamics', m.label);
+  for (const m of Object.values(AERO_META)) add('aero', 'Aero → In use', m.label);
   vehicle('Static ride height', 'Set spring preload per corner for design ride height');
   for (const m of Object.values(PT_META)) vehicle('Powertrain', m.label);
   for (const m of Object.values(TOW_META)) vehicle('Towing', m.label);

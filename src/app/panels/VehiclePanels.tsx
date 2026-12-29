@@ -5,7 +5,7 @@ import { steeringWheelAngle, inputForWheelAngle } from '../../core/tests/steer';
 import { useMemo } from 'react';
 import { Num, UnitLabel } from './UnitText';
 import { EstimatedNote } from './SetupWizard';
-import { AeroPanel } from './AeroPanel';
+import { AeroBrief } from './AeroPanel';
 import { PowertrainPanel, PowertrainBadge } from './PowertrainPanel';
 import { RideHeightPanel } from './RideHeightPanel';
 import { brakesOf, buildVehicleProblem, runRolloverJob, runDropJob } from '../optimizer';
@@ -161,7 +161,7 @@ const VEHICLE_TABS = [
   { id: 'locks', label: 'Locks' },
 ] as const;
 
-/** Vehicle workspace sidebar: key dimensions (round 9, K3), inputs, and locks with what the optimizer may move (the optimizer itself: the Optimize menu). */
+/** Vehicle workspace sidebar: key dimensions (round 9, K3), inputs, and locks with what the optimizer may move (the optimizer itself: the Optimize tab). */
 export function VehicleSidebar({ model }: { model: VehicleModel | null }) {
   const tab = useApp((s) => s.vehicleTab);
   const set = useApp((s) => s.set);
@@ -212,7 +212,7 @@ export function VehicleInputs({ model }: { model: VehicleModel | null }) {
         <TireGripFields />
       </Section>
       <Section title="Aerodynamics" open={false} extra={<AeroBadge />}>
-        <AeroPanel />
+        <AeroBrief />
       </Section>
       <Section title="Static ride height" open={false} extra={<span className="muted small-text">{useApp.getState().rideHeight.on ? 'set' : 'design'}</span>}>
         <RideHeightPanel />
@@ -251,7 +251,7 @@ function SharedBadge() {
   return <span className="muted small-text">Front: {one(shared.front)} · Rear: {one(shared.rear)}{nLinks ? ` · ${nLinks} link${nLinks > 1 ? 's' : ''} between axles` : ''}</span>;
 }
 
-/** The static corner weights from the CG (a result; was in Vehicle → Inputs until round 8, J3). */
+/** The static corner weights from the CG (a result; was in Whole car → Inputs until round 8, J3). */
 export function StaticWeights({ loads }: { loads: Record<CornerId, number> }) {
   const total = CORNER_IDS.reduce((a, id) => a + loads[id], 0);
   return (
@@ -654,7 +654,7 @@ function BrakePanel() {
                     )))}
                     {pedalFixes(brk.system, worst).map((f) => <li key={f.what} className={f.fits ? '' : 'muted'}>{f.what}: {fmt(f.now, 2)} → {fmt(f.needed, 2)} {f.unit}{f.fits ? '' : ' (beyond the usual)'}</li>)}
                   </ul>
-                  <p className="muted">Or let the brake ladder pick sizes: Tests → Optimize → Brakes (step ladder).</p>
+                  <p className="muted">Or let the brake ladder pick sizes: Optimize → Tests → Brakes (step ladder).</p>
                 </>
               )}
             </div>

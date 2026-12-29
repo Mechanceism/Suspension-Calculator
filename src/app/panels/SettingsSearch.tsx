@@ -6,6 +6,7 @@
 import { useMemo, useRef, useState } from 'react';
 import { useApp } from '../store';
 import { switchWorkspace } from '../viewport/SafeHtml';
+import { useAeroStep } from './aeroStep';
 import { normalize, searchSettings, settingsIndex, type SettingEntry } from '../settingsSearch';
 
 /** Labels, titles and names the search can land on, in the left panel. */
@@ -41,6 +42,7 @@ export function goToSetting(e: SettingEntry) {
   const set = useApp.getState().set;
   if (e.page === 'corner') set('leftTab', 'table');
   if (e.page === 'vehicle') set('vehicleTab', 'inputs');
+  if (e.page === 'aero') useAeroStep.setState({ step: 'use' });
   setTimeout(() => {
     // The inputs window first, then the results one (wherever they are: round 24's windows), then anywhere.
     const roots: ParentNode[] = [];

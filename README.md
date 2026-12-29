@@ -56,7 +56,7 @@ You can come back to this choice at any time with **File → New…**.
 
 ### 2. Shape one corner
 
-The **Corner** page is the workbench for a single corner. Click any part to edit it in the panel on the left. Drag a joint by its arrows, or type its position; values accept units, such as `5in` or `250 + 3in`. The travel, load and steering sliders at the bottom move the corner, and the results and curves on the right update as it moves.
+**Design → One corner** is the workbench for a single corner. Click any part to edit it in the panel on the left. Drag a joint by its arrows, or type its position; values accept units, such as `5in` or `250 + 3in`. The travel, load and steering sliders at the bottom move the corner, and the results and curves on the right update as it moves.
 
 ![A supercar's front corner, with its arms, upright, tie rod and coilover](docs/images/corner.webp)
 
@@ -71,13 +71,13 @@ Useful tools on this page:
 
 ### 3. See the whole car
 
-The **Vehicle** page sets the whole car on its springs and tires. Corner it, brake it, accelerate it or steer it with the sliders, and see the loads, roll, pitch, roll centers and grip at each tire. The tires turn from grey through yellow to red as they use up their grip, or show their load instead. Force arrows show where each force acts.
+**Design → Whole car** sets the whole car on its springs and tires. Corner it, brake it, accelerate it or steer it with the sliders, and see the loads, roll, pitch, roll centers and grip at each tire. The tires turn from grey through yellow to red as they use up their grip, or show their load instead. Force arrows show where each force acts.
 
-The picture at the top of this page is the Vehicle view.
+The picture at the top of this page is the Whole car view.
 
 ### 4. Design from key dimensions
 
-**Vehicle → Key dimensions** draws the car like a spec sheet. Mark each dimension as **Known** (fixed), **Find it for me** (the optimizer picks it within a range) or **Not sure**. *How to measure* explains how to take each one on a real car with a plumb line and a tape. *Suggestions* says which to fix and which to leave free for your kind of driving.
+**Whole car → Key dimensions** draws the car like a spec sheet. Mark each dimension as **Known** (fixed), **Find it for me** (the optimizer picks it within a range) or **Not sure**. *How to measure* explains how to take each one on a real car with a plumb line and a tape. *Suggestions* says which to fix and which to leave free for your kind of driving.
 
 ![The Key dimensions page for an FSAE car, with front and side drawings](docs/images/key-dimensions.webp)
 
@@ -95,7 +95,7 @@ The driver turns the steering wheel against the tires' forces with their own str
 
 ### 6. Let the optimizer improve it
 
-The **Optimize** menu at the top has two optimizers. **Corner** tunes one corner's geometry. **Whole car** tunes every corner together for the load cases and tests. Pick goals and weights, choose which points and settings are free and how far they may move, and press **▶ Optimize**. You see each goal before and after and how far each point moved. Then you can apply the result, undo it, or discard it.
+The **Optimize** tab has three optimizers. **Corner** tunes one corner's geometry. **Whole car** tunes every corner together for the load cases. **Tests** drives your tests, moves the design and drives them again, until they pass or get quicker. Pick goals and weights, choose which points and settings are free and how far they may move, and press **▶ Optimize**. You see each goal before and after and how far each point moved. Then you can apply the result, undo it, or discard it.
 
 From the Tests page, *Optimize until it passes* and *Improve* work toward the tests themselves. They can also tune springs and dampers, size the brakes and choose tires. **For: All enabled tests** improves the car on every test at once, and is the default when two or more tests are ticked. *This test* improves only the one shown, and the others may get slower. Your choice holds until you reload the page, and the optimize log's first line says which tests it scores. *Search moves* sets whether the search moves single points, whole assemblies (the upright, an arm's pivots, the tie rod, the damper), single characteristics such as caster or camber gain, or a mix. **What the lap responds to** plots how the time changed with each characteristic. A test's *Vary the road* setting drives a slightly different road each round (and optionally a little more or less grip, or some wind), so the car isn't tuned to one exact road.
 
@@ -109,7 +109,7 @@ The **Device** menu at the top sets how many of your computer's cores the tests 
 
 ![The current design compared with a road-car profile, drawn over each other](docs/images/results.webp)
 
-The **Corners** view is the Corner page for every car at once: the corner in 3D with the other cars drawn over it in their colors, the travel, load and steering sliders moving them all, and each car's results and curves side by side. Pick the corner, or tick *All four* to see every corner's table.
+The **Corners** view is *Design → One corner* for every car at once: the corner in 3D with the other cars drawn over it in their colors, the travel, load and steering sliders moving them all, and each car's results and curves side by side. Pick the corner, or tick *All four* to see every corner's table.
 
 The **Character** view shows how each car's setup matches each kind of driving, such as autocross, circuit, road, rally, drift, drag or towing. Every characteristic is drawn against the range that's typical for each kind.
 
@@ -120,7 +120,7 @@ The **Character** view shows how each car's setup matches each kind of driving, 
 - **File → Save** (<kbd>Ctrl+S</kbd>) and **Save as** keep your project as a `.susp.json` file, with its model and tests. **Recents** lists projects saved in this browser.
 - **Export / Import** can take the model and tests together, or either one alone.
 - **Take snapshot** saves another version of the design to compare against later.
-- **Import → Tire (.tir)** and **Import → Aero data** bring in tire models and aero data from other tools. Aero data can be a CFD sweep: forces and moments over ride height, yaw, roll and speed, with each part (a wing, the floor) as its own node. The Aero panel's **Export sweep plan** lists the runs to make for your car, and its **CFD** section runs them in OpenFOAM for you.
+- **Import → Tire (.tir)** and **Import → Aero data** bring in tire models and aero data from other tools. Aero data can be a CFD sweep: forces and moments over ride height, yaw, roll and speed, with each part (a wing, the floor) as its own node. The **Aero** tab goes through it step by step: the shape, the mesh, the conditions to run for your car (exported for your own CFD too), and the run in OpenFOAM.
 - **Export → Hardpoints CSV**, **Fusion 360 script** and **Blender script** take the points to other tools (the CSV imports too). **Linking → Blender…** or **Fusion 360…** keeps Fusion 360 or Blender in step both ways: download the add-in from that dialog, start it there, then **Copy code** and **Paste and connect**. The badge at the top right shows the link; its ⏸ pauses the poses going out.
 - **Units** (top bar): metric, imperial, or your own mix. Every value on screen follows this setting.
 

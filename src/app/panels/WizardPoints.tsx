@@ -183,7 +183,7 @@ export function WizardPointsPage({ onTable }: { onTable: () => void }) {
       <p className="hint">Tip: <b>Measure</b> (M) in the view checks a length or an angle against the car. Until you enter them, the sample layout fitted to your sizes is used (<i>Use an estimate</i>).</p>
       <div className="jm-row">
         <button className="chip" onClick={openCsvDialog} title="Every corner's points from a CSV (CAD, a spreadsheet), or out to one, in the frame chosen above">Import / export a CSV…</button>
-        <button className="chip" onClick={() => { onTable(); goToPointTable(); }}>Open the full point table (Corner → Inputs)</button>
+        <button className="chip" onClick={() => { onTable(); goToPointTable(); }}>Open the full point table (One corner → Inputs)</button>
       </div>
     </>
   );

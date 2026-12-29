@@ -165,7 +165,7 @@ function edgesInto(level: NodeLevel, node: string, row: string): GraphEdge[] {
 
 const KIND_WORDS = new Map<string, SuspensionKind>(SUSPENSION_KINDS.flatMap((k) => [[norm(k), k], [norm(SUSPENSION_LABELS[k].replace(/\s*\(.*$/, '')), k]] as [string, SuspensionKind][]));
 const LINK_KEYS: (keyof CornerLinks)[] = ['frontPair', 'rearPair', 'rearFromFront'];
-const WORKSPACES = ['corner', 'vehicle', 'tests', 'compare'] as const;
+const WORKSPACES = ['corner', 'vehicle', 'tests', 'optimize', 'aero', 'compare'] as const;
 
 function testOf(word: string | undefined): TestDesign | null {
   const ts = useApp.getState().tests;

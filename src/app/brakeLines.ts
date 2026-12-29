@@ -342,7 +342,7 @@ export function feedCorner(d: BrakeState, lines: BrakeLines, c: CornerId, src: B
 }
 
 /**
- * W14: a corner's ABS tick (Corner → Inputs): on puts its line through the first ABS module — its usual channel, fed
+ * W14: a corner's ABS tick (One corner → Inputs): on puts its line through the first ABS module — its usual channel, fed
  * from where the corner was — and turns that module on; off takes the ABS out of its line (wired from what fed its
  * channel). `settings`: the corners' ticks after. `stuck`: corners whose ABS is before their valve (it can't be taken
  * out for one corner).

@@ -19,10 +19,10 @@ import { switchWorkspace } from '../viewport/SafeHtml';
 import { useDisplay } from '../units';
 import { TIRE_COMPOUNDS, COMPOUND_CURVES, COMPOUND_LABEL, gripAtTemperature, type TireCompound } from '../../core/tire/thermal';
 
-/** Round 7 (I2): the tire grip model is the whole car's (per axle) — Vehicle → Inputs → *Tire grip model*. */
+/** Round 7 (I2): the tire grip model is the whole car's (per axle) — Whole car → Inputs → *Tire grip model*. */
 export const TIRE_GRIP_SECTION = 'tire-grip-model';
 
-/** Go to Vehicle → Inputs → Tire grip model, opened and scrolled into view. */
+/** Go to Whole car → Inputs → Tire grip model, opened and scrolled into view. */
 export function goToTireGripModel(): void {
   switchWorkspace('vehicle');
   useApp.getState().set('vehicleTab', 'inputs');
@@ -36,7 +36,7 @@ export function goToTireGripModel(): void {
 
 /** A link to the tire grip model (from the pages that use it). */
 export function TireGripLink({ children = 'Tire grip model' }: { children?: ReactNode }) {
-  return <button className="link-btn" onClick={goToTireGripModel} title="Vehicle → Inputs → Tire grip model (Magic Formula, per axle, .tir files)">{children}</button>;
+  return <button className="link-btn" onClick={goToTireGripModel} title="Whole car → Inputs → Tire grip model (Magic Formula, per axle, .tir files)">{children}</button>;
 }
 
 /** What the grip model is: generic, or the .tir file(s) — the section's badge (W13: each Tire model node's). */

@@ -81,7 +81,7 @@ const UseStep: StepView = ({ apply }) => {
   const current = useApp((s) => s.useCase);
   return (
     <>
-      <p className="hint">What should the optimizer make this car best at? This picks the tests, their pass rules and what the optimizer counts (it adds the tests you don&apos;t have and turns the others off, without deleting any). You can change it later in Tests → Optimize.</p>
+      <p className="hint">What should the optimizer make this car best at? This picks the tests, their pass rules and what the optimizer counts (it adds the tests you don&apos;t have and turns the others off, without deleting any). You can change it later in Optimize → Tests.</p>
       <div className="use-cases">
         {USE_CASES.map((u) => (
           <button key={u.id} className={`use-case${current === u.id ? ' on' : ''}`} onClick={() => apply(() => { applyUseCase(u.id); return []; })}>
@@ -175,7 +175,7 @@ const DriveStep: StepView = ({ apply }) => {
           })}
         </tbody>
       </table>
-      <p className="hint">Changes apply right away. Brake bias and the drive split are on the weight page and in Vehicle → Inputs.</p>
+      <p className="hint">Changes apply right away. Brake bias and the drive split are on the weight page and in Whole car → Inputs.</p>
       <div className="jm-row"><button className="wide-btn primary" onClick={() => apply(() => {})}>That&apos;s my car: next</button></div>
     </>
   );
@@ -535,7 +535,7 @@ const DampersStep: StepView = ({ apply }) => {
               {' '}<Num value={rates[a].rebound} unit="N·s/m" q="damping" width={60} onChange={(x) => setRates((r) => ({ ...r, [a]: { ...r[a], rebound: x } }))} />
             </Row>
           ))}
-          <Row label="Front anti-roll bar (rate at the wheel)" hint="0 = none. Torsion-bar geometry can be entered in Vehicle → Inputs"><Num value={bars.front} unit="N/mm" q="rate" onChange={(x) => setBars((b) => ({ ...b, front: x }))} /></Row>
+          <Row label="Front anti-roll bar (rate at the wheel)" hint="0 = none. Torsion-bar geometry can be entered in Whole car → Inputs"><Num value={bars.front} unit="N/mm" q="rate" onChange={(x) => setBars((b) => ({ ...b, front: x }))} /></Row>
           <Row label="Rear anti-roll bar (rate at the wheel)"><Num value={bars.rear} unit="N/mm" q="rate" onChange={(x) => setBars((b) => ({ ...b, rear: x }))} /></Row>
         </tbody>
       </table>
@@ -614,7 +614,7 @@ const GripStep: StepView = ({ apply }) => {
       <p>Now: {now.join('; ')}.</p>
       <ul className="small-text">
         <li><b>A .tir file</b> (a fitted Magic Formula model of your tire, from the tire maker, a sim or published data): Import .tir.</li>
-        <li><b>Your own measurements</b> (slip angle, load, forces…): fit a model in Vehicle → Inputs → Tire grip model → <i>Fit a tire model to measured data</i>.</li>
+        <li><b>Your own measurements</b> (slip angle, load, forces…): fit a model in Whole car → Inputs → Tire grip model → <i>Fit a tire model to measured data</i>.</li>
         <li><b>Neither yet:</b> use an estimate (the generic model) and come back later.</li>
       </ul>
       <div className="jm-row">

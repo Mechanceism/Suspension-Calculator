@@ -8,6 +8,7 @@
  */
 import { useDesignApp } from './designOverride';
 import { useCompareView } from './compareView';
+import { useOptimizeMenu } from './optimizeMenuStore';
 import { useMemo, useRef } from 'react';
 import { ratioSpecOf, toGeometry, toProfile, toForceModel, sprungLoad, vehicleStaticLoads, mergedCorners } from './store';
 import { DoubleWishbone, type CornerState, type PartStrength } from '../core/suspension/doubleWishbone';
@@ -140,7 +141,9 @@ export function useModel(): Model {
   // and its wheel snapped straight on leaving with the steering turned (user, round 4).
   // (Round 16, R2: and Results → Corners, which has the Corner page's sliders.)
   const cornersInResults = useCompareView((v) => v.mode === 'corners');
-  const cornerRack = useDesignApp((s) => (s.workspace === 'corner' || (s.workspace === 'compare' && cornersInResults) ? s.rack : null));
+  // (Round 38: and the Optimize tab at the corner's optimizer.)
+  const cornerOptimizer = useOptimizeMenu((v) => v.tab === 'corner');
+  const cornerRack = useDesignApp((s) => (s.workspace === 'corner' || (s.workspace === 'compare' && cornersInResults) || (s.workspace === 'optimize' && cornerOptimizer) ? s.rack : null));
   const heldRack = useRef(0);
   if (cornerRack !== null) heldRack.current = cornerRack;
   const rawRack = cornerRack ?? heldRack.current;

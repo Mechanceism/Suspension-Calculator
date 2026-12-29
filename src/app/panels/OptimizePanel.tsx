@@ -1,5 +1,5 @@
 /**
- * Optimizer panels, all shown in the Optimize menu (top bar):
+ * Optimizer panels, all shown in the Optimize tab (top bar):
  *  - CornerOptimizeRun + CornerOptimizeSettings: one corner design, kinematic + per-tire grip goals.
  *  - VehicleOptimizeRun + VehicleOptimizeSettings + VehicleWhatMatters: every corner design at once, goals from
  *    the whole-car solve in chosen load cases (cornering, braking, accelerating).
@@ -53,7 +53,7 @@ import { openOptimizeSettings } from '../optimizeMenuStore';
 import { dropCheckText, type DropCheck } from '../../core/tests/drop';
 
 const FREE_VALUES_ID = 'free-values';
-/** Go to a page's Locks tab, scrolled to its free values (from the Optimize menu, which stays open). */
+/** Go to a page's Locks tab, scrolled to its free values (from the Optimize tab, which stays open). */
 export function goToFreeValues(workspace: 'corner' | 'vehicle'): void {
   switchWorkspace(workspace);
   const st = useApp.getState();
@@ -401,7 +401,7 @@ const makeRunStore = (): RunStore => create<RunState>(() => ({ running: false, p
 export const useCornerRun = makeRunStore();
 export const useVehicleRun = makeRunStore();
 
-/** Round 9, K3: run the vehicle optimizer from another page — the Optimize menu opens at Whole car and starts it there. */
+/** Round 9, K3: run the vehicle optimizer from another page — the Optimize tab opens at Whole car and starts it there. */
 export function requestVehicleRun() {
   useVehicleRun.setState({ startRequested: true });
   openOptimizeSettings('vehicle');
@@ -736,7 +736,7 @@ export function CornerOptimizeSettings() {
   );
 }
 
-/** Round 7 (I3): what the corner optimizer may move — in Corner → Locks, under the locks (it isn't locked). */
+/** Round 7 (I3): what the corner optimizer may move — in One corner → Locks, under the locks (it isn't locked). */
 export function CornerFreeValues() {
   const setup = useSetup();
   const update = useApp((s) => s.updateOptimizer);
@@ -758,7 +758,7 @@ export function CornerFreeValues() {
 
   return (
     <FreeValues n={free + scalarsOn + Object.keys(setup.lengthRanges ?? {}).length + dimsFound}
-      hint={<>What the <b>{root}</b> design&apos;s optimizer (Optimize menu → Corner) may move: every coordinate that isn&apos;t locked, and the setup values you free.</>}>
+      hint={<>What the <b>{root}</b> design&apos;s optimizer (Optimize tab → Corner) may move: every coordinate that isn&apos;t locked, and the setup values you free.</>}>
       <FreeCoordinates rows={rows} update={(fn) => update((o) => ({ ...o, ranges: fn(o.ranges) }))} />
       <Section title="Setup values">
         <p className="hint">Not moved unless you free them.</p>
@@ -797,7 +797,7 @@ export function CornerFreeValues() {
   );
 }
 
-/** The Optimize menu's Corner tab, top: run the corner optimizer (its settings follow it in the menu). */
+/** The Optimize tab's Corner, top: run the corner optimizer (its settings follow it in the menu). */
 export function CornerOptimizeRun() {
   const setup = useSetup();
   const rows = useApp((s) => s.vehicleOptimizer.goals);
@@ -871,7 +871,7 @@ export function CornerOptimizeRun() {
               });
               useApp.getState().setCustom({ ...c0, joints });
             }
-            notify(`Optimized design applied to ${sharers.join(', ')}. Undo is in the Optimize menu (Corner tab).`);
+            notify(`Optimized design applied to ${sharers.join(', ')}. Undo is in the Optimize tab (Corner).`);
           }}
           undo={{ available: !!optUndo && optUndo.root === root, run: undoOptimized }}
         />
@@ -1151,7 +1151,7 @@ export function VehicleOptimizeSettings({ extra }: { extra?: ReactNode }) {
       </Section>
       <Section title="Goals">
         <p className="hint small-text">
-          One list for the whole project: the Corner tab shows the rows about its design. Goals about tires and corners take
+          One list for the whole project: the Corner optimizer shows the rows about its design. Goals about tires and corners take
           the corners ticked; a kind may be added again for other corners or another target. Kinematic goals (camber gain,
           roll center…) are kept for each design in scope.
         </p>
@@ -1188,7 +1188,7 @@ export function VehicleOptimizeSettings({ extra }: { extra?: ReactNode }) {
 
 const onGoals = (g: string[]) => (g.length ? g.join(', ') : 'none on');
 
-/** Round 7 (I3): what the vehicle (and Tests) optimizer may move — in Vehicle → Locks, under the locks. */
+/** Round 7 (I3): what the vehicle (and Tests) optimizer may move — in Whole car → Locks, under the locks. */
 export function VehicleFreeValues() {
   const o = useApp((s) => s.vehicleOptimizer);
   const update = useApp((s) => s.updateVehicleOptimizer);
@@ -1207,7 +1207,7 @@ export function VehicleFreeValues() {
 
   return (
     <FreeValues n={freeAll + others}
-      hint={<>What the whole-car optimizer and the Tests optimizer (Optimize menu → Whole car) may move: every coordinate that isn&apos;t locked, and the adjustments you free.</>}>
+      hint={<>What the whole-car optimizer and the Tests optimizer (Optimize tab) may move: every coordinate that isn&apos;t locked, and the adjustments you free.</>}>
       <FreeCoordinates
         rows={rows} update={(fn) => update((v) => ({ ...v, ranges: fn(v.ranges) }))}
         header={roots.length > 1 && (
@@ -1236,19 +1236,19 @@ function FreeValues({ n, hint, children }: { n: number; hint: ReactNode; childre
   );
 }
 
-/** The Optimize menu's line about the free values, with the way to them (the page's Locks tab). */
+/** The Optimize tab's line about the free values, with the way to them (the page's Locks tab). */
 function FreeLine({ count, what, workspace }: { count: number; what: string; workspace: 'corner' | 'vehicle' }) {
   return (
     <p className="small-text opt-summary free-line">
       {what}: <b>{count || 'none'}</b> ·{' '}
       <button className="link-btn" onClick={() => goToFreeValues(workspace)} title="Where they are picked: under the locks in that page's Locks tab">
-        edit in {workspace === 'corner' ? 'Corner' : 'Vehicle'} → Locks
+        edit in {workspace === 'corner' ? 'One corner' : 'Whole car'} → Locks
       </button>
     </p>
   );
 }
 
-/** The Optimize menu's Whole car tab, top: run the vehicle optimizer (its settings follow it in the menu). */
+/** The Optimize tab's Whole car, top: run the vehicle optimizer (its settings follow it in the menu). */
 export function VehicleOptimizeRun() {
   const o = useApp((s) => s.vehicleOptimizer);
   const links = useApp((s) => s.links);
@@ -1298,7 +1298,7 @@ export function VehicleOptimizeRun() {
           start={(onP) => runVehicleOptimizer(built.problem, onP)}
           onApply={(r) => {
             applyVehicleOptimized(vehUpdatesOf(built.problem, r.variables as never, r.variables.map((v) => v.after)));
-            notify('Optimized geometry applied to the corner designs. Undo is in the Optimize menu (Whole car tab).');
+            notify('Optimized geometry applied to the corner designs. Undo is in the Optimize tab (Whole car).');
           }}
           undo={{ available: !!vehOptUndo, run: undoVehicleOptimized }}
         />
@@ -1307,7 +1307,7 @@ export function VehicleOptimizeRun() {
   );
 }
 
-/** The Optimize menu's Whole car tab, bottom: which free values move the optimizer's miss the most. */
+/** The Optimize tab's Whole car, bottom: which free values move the optimizer's miss the most. */
 export function VehicleWhatMatters() {
   const geomNow = useApp((s) => s.geom);
   const cornersNow = useApp((s) => s.corners);

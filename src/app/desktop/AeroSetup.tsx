@@ -49,7 +49,7 @@ export function AeroSetupDialog() {
           <progress style={{ width: '100%' }} {...(at.done != null && at.total ? { value: at.done, max: at.total } : {})} />
           <p className="hint">You can go on working: this window comes back when it’s done.</p>
         </>}
-        {step === 'ready' && <p role="status">OpenFOAM is installed and tested. Aero → CFD runs this car’s sweep with it.</p>}
+        {step === 'ready' && <p role="status">OpenFOAM is installed and tested. Aero → Run runs this car’s sweep with it.</p>}
         {step === 'failed' && <p className="warn-text" role="alert">{error}</p>}
         <div className="modal-actions">
           {step === 'asking' && <><button onClick={close}>Not now</button><button className="primary" onClick={() => { void installAero(); }}>Install</button></>}

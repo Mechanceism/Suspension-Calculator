@@ -1,6 +1,6 @@
 # Running your car in OpenFOAM
 
-The app can put your car through a virtual wind tunnel with [OpenFOAM](https://www.openfoam.com), a free CFD program, and bring the forces back as an aero file (Vehicle → Inputs → *Aerodynamics*). This page says how to set it up and what the results mean.
+The app can put your car through a virtual wind tunnel with [OpenFOAM](https://www.openfoam.com), a free CFD program, and bring the forces back as an aero file (Whole car → Inputs → *Aerodynamics*). This page says how to set it up and what the results mean.
 
 None of it is needed to use the app. It is all in **Aerodynamics → CFD: run this car in OpenFOAM…**.
 
@@ -64,11 +64,11 @@ The runner is one Python 3 script (`sc_cfd_runner.py`, nothing else to install) 
 
 ### In the desktop app: one button
 
-Open Aero → CFD and press **Set up Aero**, then **Install**. The app installs OpenFOAM's own Windows build (about 210 MB to download, 4 GB free while installing, about 1 GB after), tests it, and says *Aero ready*. No administrator, no restart, no code to type. It takes about a minute on a fast connection. The rest of this section is for the browser version, Linux, or an OpenFOAM of your own.
+Open Aero → Run and press **Set up Aero**, then **Install**. The app installs OpenFOAM's own Windows build (about 210 MB to download, 4 GB free while installing, about 1 GB after), tests it, and says *Aero ready*. No administrator, no restart, no code to type. It takes about a minute on a fast connection. The rest of this section is for the browser version, Linux, or an OpenFOAM of your own.
 
 ### The setup script (the easy way)
 
-In the app, open Aero → CFD → *Set up the runner…* and press **Download the setup for Windows** (`setup-openfoam.ps1`) or **for Linux** (`setup-openfoam.sh`).
+In the app, open Aero → Run → *Set up the runner…* and press **Download the setup for Windows** (`setup-openfoam.ps1`) or **for Linux** (`setup-openfoam.sh`).
 
 - **Windows:** right-click the file and choose **Run with PowerShell**. If Windows won't run it, use `powershell -ExecutionPolicy Bypass -File setup-openfoam.ps1` in a terminal.
 - **Linux** (Ubuntu or Debian): `bash setup-openfoam.sh`. It asks for your sudo password to install OpenFOAM.

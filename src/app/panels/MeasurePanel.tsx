@@ -249,7 +249,7 @@ export function MeasurePanel({ cur }: { cur: Current | null }) {
               Type a value and press Enter: <b>{anchorLabel(movingId!)}</b> moves, the other stays.
               {mode !== 'once' && ' The value is then held (🔒) and kept when you edit other points.'}
               {' '}🔓 holds the current value. Held dimensions are listed in the Locks tab.
-              {bothPoints && ' ☆ adds it as a key dimension (Vehicle → Key dimensions).'}
+              {bothPoints && ' ☆ adds it as a key dimension (Whole car → Key dimensions).'}
             </p>
           )}
         </>

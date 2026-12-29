@@ -298,7 +298,11 @@ export const PRESETS: { id: PresetId; label: string; hint: string; make: () => L
   { id: 'two', label: 'Two screens', hint: 'The view fills this window; the inputs and the results open in windows of their own, to drag to another screen',
     make: () => layoutOf(split('row', [stack('inputs'), 330], [center(), 900], [stack('results'), 320])), pop: ['inputs', 'results'] },
 ];
-export const defaultLayout = (): Layout => PRESETS[0]!.make();
+/** *Default* for a tab: Optimize and Aero have more room at the sides (tables, and the run's log). */
+export const defaultLayout = (tab?: string): Layout => {
+  const wide = tab === 'optimize' ? [470, 420] as const : tab === 'aero' ? [400, 400] as const : null;
+  return wide ? layoutOf(split('row', [stack('inputs'), wide[0]], [center(), 900], [stack('results'), wide[1]])) : PRESETS[0]!.make();
+};
 
 // ── Reading a saved one ─────────────────────────────────────────────────────────────────────────────────────
 

@@ -7,7 +7,10 @@ import { FileMenu, FileTitle, Notice } from './panels/FileMenu';
 import { ViewMenu } from './panels/ViewMenu';
 import { UnitsMenu } from './panels/UnitsMenu';
 import { DeviceMenu } from './panels/DeviceMenu';
-import { OptimizeButton, OptimizeWindow } from './panels/OptimizeMenu';
+import { OptimizerPicker, OptimizeRun, OptimizeSettings, OptimizeWindow } from './panels/OptimizeMenu';
+import { useOptimizeMenu } from './optimizeMenuStore';
+import { AeroResults, AeroSidebar } from './panels/AeroTab';
+import { TabSwitch } from './panels/TabSwitch';
 import { StrengthButton, StrengthWindow, useCarsPartWorst } from './panels/StrengthMenu';
 import { LinkingMenu } from './panels/LinkingMenu';
 import { partPaint, useStrengthBy } from './strengthPaint';
@@ -222,7 +225,6 @@ import { Readout as ReadoutLive } from './panels/Readout';
 import { useCalm } from './playLoop';
 import { useVehicle } from './useVehicle';
 import { VehicleViewport } from './viewport/VehicleView';
-import { switchWorkspace } from './viewport/SafeHtml';
 import { SettingsSearch } from './panels/SettingsSearch';
 import { VehicleSidebar as VehicleSidebarLive, VehicleResults as VehicleResultsLive, VehicleMotionBar } from './panels/VehiclePanels';
 import { withActiveCorner } from './designOverride';
@@ -250,7 +252,6 @@ const VehicleResults = memo(VehicleResultsLive);
 export function App() {
   const liveModel = useModel();
   const workspace = useApp((s) => s.workspace);
-  const setWorkspace = switchWorkspace;
   const liveVehicle = useVehicle(workspace !== 'corner');
   const playing = useApp((s) => s.playing || s.playingSteer || s.playingLateral || s.playingLongitudinal);
   const panelModel = useCalm(liveModel, playing);
@@ -275,7 +276,10 @@ export function App() {
   const compareTests = workspace === 'compare' && compareMode === 'tests';
   // Round 16, R2: Results → Corners shows the Corner view (every car's corner), with the Corner page's sliders.
   const compareCorners = workspace === 'compare' && compareMode === 'corners';
-  const activeView: ViewKey = workspace === 'tests' || compareTests ? (testMode === 'static' ? 'testsStatic' : 'testsDynamic') : compareCorners ? 'corner' : workspace === 'compare' ? 'vehicle' : workspace;
+  // Round 38, U4: the Optimize tab shows what its optimizer works on: the corner, or the car.
+  const optimizeCorner = useOptimizeMenu((s) => s.tab === 'corner') && workspace === 'optimize';
+  const oneCorner = workspace === 'corner' || compareCorners || optimizeCorner;
+  const activeView: ViewKey = workspace === 'tests' || compareTests ? (testMode === 'static' ? 'testsStatic' : 'testsDynamic') : oneCorner ? 'corner' : 'vehicle';
   const course = useMemo(() => {
     if (!compareTests) return undefined;
     const row = pickedRow();
@@ -307,7 +311,7 @@ export function App() {
   }, []);
   const [help, setHelp] = useState(false);
   // The top bar's note on the tab shown (shortened with … when the bar is narrow; the full text on hover).
-  const note = workspace === 'corner' ? 'Chassis fixed · one corner' : workspace === 'vehicle' ? 'Whole car · quasi-static' : workspace === 'compare' ? (cars.length > 1 ? `Results · ${cars.length} cars compared` : cars.length ? `Results · ${cars[0]!.snap ? cars[0]!.label : 'current design'}` : 'Results · nothing ticked') : 'Tests · steady states + ride over time';
+  const note = workspace === 'corner' ? 'Chassis fixed · one corner' : workspace === 'vehicle' ? 'Whole car · quasi-static' : workspace === 'optimize' ? 'Moves the design to meet your goals' : workspace === 'aero' ? 'Forces of the air on the car' : workspace === 'compare' ? (cars.length > 1 ? `Results · ${cars.length} cars compared` : cars.length ? `Results · ${cars[0]!.snap ? cars[0]!.label : 'current design'}` : 'Results · nothing ticked') : 'Tests · steady states + ride over time';
   const canUndo = useHistory((h) => h.canUndo);
   const canRedo = useHistory((h) => h.canRedo);
 
@@ -358,27 +362,28 @@ export function App() {
 
   // Round 38, U3: the page is a grid of windows, each tab with its own layout.
   useLayoutEffect(() => setTab(workspace), [workspace]);
-  const bar = workspace === 'corner' ? <MotionBar model={model} />
-    : workspace === 'compare' ? (compareTests ? <PlaybackBar test={course?.test ?? null} compare /> : compareCorners ? <MotionBar model={model} /> : <VehicleMotionBar />)
-      : workspace === 'tests' ? <TestViewBar /> : <VehicleMotionBar />;
+  const bar = oneCorner ? <MotionBar model={model} /> : compareTests ? <PlaybackBar test={course?.test ?? null} compare /> : workspace === 'tests' ? <TestViewBar /> : <VehicleMotionBar />;
   const contents: WinContents = {
     inputs: workspace === 'corner' ? { title: 'Inputs', body: <><SettingsSearch /><LeftSidebar model={panelModel} /></> }
       : workspace === 'compare' ? { title: 'Cars', body: <div className="tab-body"><CompareSidebar /></div> }
         : workspace === 'tests' ? { title: 'Tests', body: <><SettingsSearch /><div className="tab-body"><TestsSidebar /></div></> }
-          : { title: 'Inputs', body: <><SettingsSearch /><VehicleSidebar model={panelVehicle} /></> },
+          : workspace === 'optimize' ? { title: 'Goals and limits', body: <><OptimizerPicker /><div className="tab-body"><OptimizeSettings /></div></> }
+            : workspace === 'aero' ? { title: 'Aerodynamics', body: <AeroSidebar /> }
+              : { title: 'Inputs', body: <><SettingsSearch /><VehicleSidebar model={panelVehicle} /></> },
     results: workspace === 'corner' ? { title: 'Results', scroll: true, body: <><Readout model={panelModel} /><CornerCurvesM model={panelModel} /></> }
       : workspace === 'compare' ? { title: 'Results', scroll: true, body: <CompareResults corner={model} vehicle={vehicle} /> }
         : workspace === 'tests' ? { title: 'Test results', scroll: true, body: <TestResults /> }
-          : { title: 'Results', scroll: true, body: <VehicleResults model={panelVehicle} /> },
+          : workspace === 'optimize' ? { title: 'Run', scroll: true, body: <OptimizeRun /> }
+            : workspace === 'aero' ? { title: 'Aero results', scroll: true, body: <AeroResults /> }
+              : { title: 'Results', scroll: true, body: <VehicleResults model={panelVehicle} /> },
     nodes: { title: 'Nodes', body: <NodeView own /> },
     console: { title: 'Console', body: <ConsoleWindow /> },
     // (One view window for every tab: the 3D views are kept, not rebuilt — no black flash.)
     view: { title: 'View', body: <ViewStack corner={model} vehicle={vehicleShown} active={activeView} cars={inCompare ? cars : NO_CARS} course={course} /> },
     motion: { title: workspace === 'tests' || compareTests ? 'Playback' : 'Motion', body: bar },
-    optimize: { title: 'Optimize', body: <OptimizeWindow /> },
+    optimize: { title: 'Optimize', body: <OptimizeWindow />, off: workspace === 'optimize' },
     strength: { title: 'Part strengths', scroll: true, body: <StrengthWindow /> },
   };
-  const titles = Object.fromEntries(Object.entries(contents).map(([k, v]) => [k, v.title])) as Record<keyof WinContents, string>;
   return (
     <div className="app">
       <header className="topbar">
@@ -391,17 +396,11 @@ export function App() {
             <button className="menu-btn" onClick={redo} disabled={!canRedo} title="Redo (Ctrl+Y)">↷</button>
           </div>
           <ViewMenu />
-          <WindowMenu titles={titles} />
+          <WindowMenu contents={contents} />
           <LinkingMenu />
-          <OptimizeButton />
           <StrengthButton />
         </div>
-        <nav className="workspace-switch" role="tablist" aria-label="Workspace">
-          <button role="tab" aria-selected={workspace === 'corner'} className={workspace === 'corner' ? 'on' : ''} onClick={() => setWorkspace('corner')}>Corner</button>
-          <button role="tab" aria-selected={workspace === 'vehicle'} className={workspace === 'vehicle' ? 'on' : ''} onClick={() => setWorkspace('vehicle')}>Vehicle</button>
-          <button role="tab" aria-selected={workspace === 'tests'} className={workspace === 'tests' ? 'on' : ''} onClick={() => setWorkspace('tests')} title="Chains of driving segments run on the whole car">Tests</button>
-          <button role="tab" aria-selected={workspace === 'compare'} className={workspace === 'compare' ? 'on' : ''} onClick={() => setWorkspace('compare')} title="The current design's results — vehicles, tests, setup character — on their own, or beside a snapshot (another design: File → Take snapshot / Import snapshot)">Results</button>
-        </nav>
+        <TabSwitch />
         <div className="topbar-right">
           <div className="topbar-status">
             <LiveBadge />

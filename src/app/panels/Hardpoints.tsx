@@ -14,7 +14,7 @@ import { armMetrics } from '../../core/suspension/armGeometry';
 /** The X/Y/Z table's More… (the setup wizard opens it). */
 export const POINT_TABLE_ID = 'corner-point-table';
 
-/** Corner → Inputs with the point table open and in view. */
+/** One corner → Inputs with the point table open and in view. */
 export function goToPointTable() {
   switchWorkspace('corner');
   useApp.getState().set('leftTab', 'table');

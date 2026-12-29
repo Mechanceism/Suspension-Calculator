@@ -13,8 +13,9 @@ import { exportAeroSweep } from '../aeroSweepExport';
 import { FieldRows, fmt } from './FieldRows';
 import { useDisplay } from '../units';
 import { Local, Val } from './UnitText';
-import { CfdPanel } from './CfdPanel';
 import { useShownMemo } from './shown';
+import { switchWorkspace } from '../viewport/SafeHtml';
+import { useAeroStep } from './aeroStep';
 
 /** Load aero characteristics (File → Import → Aero data, or the Aero panel). */
 export async function importAeroFile(file: File) {
@@ -39,31 +40,12 @@ export function importAeroText(text: string, fileName: string, extra: string[] =
   return true;
 }
 
-export function AeroPanel() {
+/** Off, generic or from a file: the choice (and the file's import), with the fields it has. */
+export function AeroInUse() {
   const aero = useApp((s) => s.aero);
   const setAero = useApp((s) => s.setAero);
   const setField = useApp((s) => s.setAeroField);
   const input = useRef<HTMLInputElement>(null);
-  const disp = useDisplay();
-  const aeroParts = useApp((s) => s.aeroParts);
-  const vehicle = useApp((s) => s.vehicle), corners = useApp((s) => s.corners);
-  // The car's design ride height (where an absolute map or table is read) and its wheelbase.
-  const car = useShownMemo(() => {
-    const { problem: prob, asm } = currentCar(useApp.getState());
-    return asm ? { rh: -asm.groundY, wheelbase: prob.wheelbase } : null;
-  }, [vehicle, corners]);
-  const a = aeroOf({ aero, aeroParts });
-  const rh = { front: car?.rh ?? 0, rear: car?.rh ?? 0 };
-  const at = (v: number, att: { roll?: number; sideslip?: number } = {}) => (a ? aeroForces({ ...a, speed: v }, rh, rh, att, car?.wheelbase) : null);
-  const ref = 100 / 3.6;
-  const f = at(ref);
-  const down = f ? -(f.liftF + f.liftR) : 0;
-  // Round 30, A4: through yaw (the sideslip) and roll, at the reference speed.
-  const D = Math.PI / 180;
-  const sweep = a ? [
-    ...[0, 2, 5, 10].map((y) => ({ key: `y${y}`, label: `yaw ${y}°`, f: at(ref, { sideslip: y * D })! })),
-    ...[1, 2].map((r) => ({ key: `r${r}`, label: `roll ${r}°`, f: at(ref, { roll: r * D })! })),
-  ] : [];
   return (
     <>
       <div className="jm-row" title="Off = aerodynamic forces are negligible (slow cars). On: drag on the body and downforce / lift at each axle, at the car's speed.">
@@ -87,6 +69,40 @@ export function AeroPanel() {
           <div className="jm-row"><button className="chip" onClick={() => setAero({ file: null })}>Remove the file (generic values)</button></div>
         </>
       )}
+      <p className="hint">
+        Drag acts on the body (the tires must drive against it; up high it moves load rearward); downforce / lift acts on the body
+        at each axle, so it loads the tires and pitches the car. Tests use each moment&apos;s speed; the Vehicle view has a speed slider.
+      </p>
+    </>
+  );
+}
+
+/** What the aero in use gives this car: at a reference speed, and as it yaws and rolls. */
+export function AeroNumbers() {
+  const aero = useApp((s) => s.aero);
+  const disp = useDisplay();
+  const aeroParts = useApp((s) => s.aeroParts);
+  const vehicle = useApp((s) => s.vehicle), corners = useApp((s) => s.corners);
+  // The car's design ride height (where an absolute map or table is read) and its wheelbase.
+  const car = useShownMemo(() => {
+    const { problem: prob, asm } = currentCar(useApp.getState());
+    return asm ? { rh: -asm.groundY, wheelbase: prob.wheelbase } : null;
+  }, [vehicle, corners]);
+  const a = aeroOf({ aero, aeroParts });
+  const rh = { front: car?.rh ?? 0, rear: car?.rh ?? 0 };
+  const at = (v: number, att: { roll?: number; sideslip?: number } = {}) => (a ? aeroForces({ ...a, speed: v }, rh, rh, att, car?.wheelbase) : null);
+  const ref = 100 / 3.6;
+  const f = at(ref);
+  const down = f ? -(f.liftF + f.liftR) : 0;
+  // Round 30, A4: through yaw (the sideslip) and roll, at the reference speed.
+  const D = Math.PI / 180;
+  const sweep = a ? [
+    ...[0, 2, 5, 10].map((y) => ({ key: `y${y}`, label: `yaw ${y}°`, f: at(ref, { sideslip: y * D })! })),
+    ...[1, 2].map((r) => ({ key: `r${r}`, label: `roll ${r}°`, f: at(ref, { roll: r * D })! })),
+  ] : [];
+  if (!a || !f) return <p className="muted small-text">Aerodynamics are off: no drag, no downforce. Turn them on under <i>In use</i> on the left.</p>;
+  return (
+    <>
       {a && f && (
         <p className="small-text">
           At {disp.format(ref, 'm/s', 0)}: drag <b>{disp.format(f.drag, 'N', 0)}</b> · downforce <b>{disp.format(down, 'N', 0)}</b>
@@ -111,11 +127,21 @@ export function AeroPanel() {
           </tbody>
         </table>
       )}
-      <p className="hint">
-        Drag acts on the body (the tires must drive against it; up high it moves load rearward); downforce / lift acts on the body
-        at each axle, so it loads the tires and pitches the car. Tests use each moment&apos;s speed; the Vehicle view has a speed slider.
-      </p>
-      <CfdPanel />
+    </>
+  );
+}
+
+/** In Design → Whole car: the choice in short, and the way to the Aero tab. */
+export function AeroBrief() {
+  const aero = useApp((s) => s.aero);
+  const setAero = useApp((s) => s.setAero);
+  return (
+    <>
+      <div className="jm-row">
+        <button className={`chip${!aero.on ? ' on' : ''}`} onClick={() => setAero({ on: false })} title="Aerodynamic forces are negligible (slow cars)">Off (negligible)</button>
+        <button className={`chip${aero.on ? ' on' : ''}`} onClick={() => setAero({ on: true })} title="Drag on the body, downforce or lift at each axle, at the car's speed">On: {aero.file ? aero.file.name : 'generic values'}</button>
+      </div>
+      <div className="jm-row"><button className="wide-btn" onClick={() => { useAeroStep.setState({ step: 'use' }); switchWorkspace('aero'); }} title="Its values, a file, and the wind tunnel (OpenFOAM)">Open in the Aero tab</button></div>
     </>
   );
 }

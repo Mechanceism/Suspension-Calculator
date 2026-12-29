@@ -6,7 +6,7 @@ import { buildVehicleProblem, currentCar } from '../src/app/optimizer';
 import { assembleVehicle } from '../src/core/optimize/vehicle';
 import { Fold, More, Section } from '../src/app/panels/FieldRows';
 import { useShownMemo } from '../src/app/panels/shown';
-import { CfdPanel } from '../src/app/panels/CfdPanel';
+import { CfdStep } from '../src/app/panels/CfdPanel';
 import { VehicleInputs } from '../src/app/panels/VehiclePanels';
 
 // Round 34, L4: a closed section calculates nothing from the car.
@@ -29,9 +29,12 @@ describe('closed sections', () => {
 
   it('keep their fields in the page for the settings search', () => {
     const html = renderToStaticMarkup(createElement(VehicleInputs, { model: null }));
-    for (const t of ['Steering-wheel inertia', 'Aerodynamics', 'CFD: run this car in OpenFOAM']) expect(html).toContain(t);
-    // (The CFD section's inside waits until it's opened.)
-    expect(renderToStaticMarkup(createElement(CfdPanel))).not.toContain('Export the cases');
+    for (const t of ['Steering-wheel inertia', 'Aerodynamics']) expect(html).toContain(t);
+    // (Round 38: the wind tunnel's steps are the Aero tab's; a step in a closed section builds nothing.)
+    expect(html).toContain('Open in the Aero tab');
+    const run = createElement(CfdStep, { step: 'run' });
+    expect(renderToStaticMarkup(run)).toContain('Export the cases');
+    expect(renderToStaticMarkup(createElement(Section, { title: 'a', open: false, children: run }))).not.toContain('Export the cases');
   });
 });
 

@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { VehicleSidebar } from '../src/app/panels/VehiclePanels';
 
 // Round 8: the Inputs tabs, less cluttered.
-describe('Vehicle → Inputs', () => {
+describe('Whole car → Inputs', () => {
   it('has no Corners section (J1: the Corner page has the corner box)', () => {
     const h = renderToStaticMarkup(createElement(VehicleSidebar, { model: null }));
     expect(h).toContain('<summary><span>Vehicle</span>');
@@ -33,7 +33,7 @@ describe('the Optimize window beside the inputs (J2; round 38: a window)', () =>
 });
 
 describe('Inputs declutter (J3)', () => {
-  it('Vehicle → Inputs: the key values first, the rarely changed ones under More…, blocks closed with a summary', async () => {
+  it('Whole car → Inputs: the key values first, the rarely changed ones under More…, blocks closed with a summary', async () => {
     const h = renderToStaticMarkup(createElement(VehicleSidebar, { model: null }));
     const more = /<details class="more"><summary>More…[^<]*<\/summary>([\s\S]*?)<\/details>/.exec(h);
     expect(more).not.toBeNull();
@@ -61,7 +61,7 @@ describe('Inputs declutter (J3)', () => {
     expect(results.slice(0, results.indexOf('\n}\n'))).toContain('<StaticWeights loads={model.staticLoads} />');
   });
 
-  it('Corner → Inputs: Hardpoints open with the known dimensions first and the X/Y/Z table under More…', async () => {
+  it('One corner → Inputs: Hardpoints open with the known dimensions first and the X/Y/Z table under More…', async () => {
     const { Hardpoints } = await import('../src/app/panels/Hardpoints');
     const h = renderToStaticMarkup(createElement(Hardpoints));
     expect(h).toMatch(/^<details class="panel fold" open="" id="corner-hardpoints"><summary><h2>Hardpoints<\/h2><span class="fold-sum">[^<]*camber/);
@@ -72,7 +72,7 @@ describe('Inputs declutter (J3)', () => {
     expect(h.indexOf('<table class="hp-table">')).toBeGreaterThan(more);
   });
 
-  it('Corner → Inputs: Spring & load, Steering and Tire start closed with a summary', async () => {
+  it('One corner → Inputs: Spring & load, Steering and Tire start closed with a summary', async () => {
     const { SpringPanel } = await import('../src/app/panels/SpringPanel');
     const { SteeringPanel } = await import('../src/app/panels/SteeringPanel');
     const { TirePanel } = await import('../src/app/panels/TirePanel');

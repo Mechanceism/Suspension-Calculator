@@ -1,7 +1,7 @@
 /**
  * Round 25, Z5–Z6: File → Export → *Fusion 360 script…* and *Blender script…*: what to include and the download (a
  * zipped script folder), with how to run it. Fusion: the CAD frame (My CAD's axes and origin). Blender: its own frame
- * (Z up, the car facing −Y or +Y), the detail (points and links; generic sizes; the Strength menu's tubes), the sweeps.
+ * (Z up, the car facing −Y or +Y), the detail (points and links; generic sizes; the Strength window's tubes), the sweeps.
  */
 import { useState } from 'react';
 import { create } from 'zustand';
@@ -78,7 +78,7 @@ function FusionPage() {
 export const DETAILS: { id: BlenderDetail; label: string; hint: string }[] = [
   { id: 'points', label: 'Points and links', hint: 'An empty per hardpoint and a bone per link: parent your own models to the bones (the default).' },
   { id: 'generic', label: 'Generic sizes', hint: 'Also a tube on every link, a ball on every joint, and the wheels and tires at their sizes, to render as it is.' },
-  { id: 'strength', label: 'Sizes from the Strength menu', hint: 'As generic, but each link given a tube in the Strength menu at that tube\u2019s diameter (shown in orange); the rest generic.' },
+  { id: 'strength', label: 'Sizes from the Strength window', hint: 'As generic, but each link given a tube in the Strength window at that tube\u2019s diameter (shown in orange); the rest generic.' },
 ];
 
 function BlenderPage() {

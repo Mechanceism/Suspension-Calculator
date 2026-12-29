@@ -98,7 +98,7 @@ function usePickComponent(id: ComponentId) {
 }
 
 /**
- * Round 23, step 2: the Strength menu's row under the pointer, when it is one of this corner's parts (the corner drawn:
+ * Round 23, step 2: the Strength window's row under the pointer, when it is one of this corner's parts (the corner drawn:
  * each of All's quarters its own); the car drawn in the design being edited only.
  */
 function useStrengthLit() {

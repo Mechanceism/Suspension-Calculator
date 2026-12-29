@@ -1,5 +1,5 @@
 /**
- * Round 23, step 2: the Strength menu (top bar, beside Optimize; the user: "a full seperate dropdown like optimize …
+ * Round 23, step 2: the Strength window (top bar, beside Optimize; the user: "a full seperate dropdown like optimize …
  * I don't really want this to have its own tab"). Every part of each strength group — a linked axle once, else each
  * corner — grouped by its connections (an arm with its legs, pivots and ball joint; a rod with its ends; …), with its
  * length, where its strength comes from (the estimate, your own figures, a tube, a catalog rating), what it holds and
@@ -8,7 +8,7 @@
  *
  * Picking goes both ways: a row shows its part in the 3D view (hover lights it, a click selects it and makes its corner
  * the active one), and a part or joint picked in the view marks its rows here. It stays open while the car is worked
- * on, as the Optimize menu: it closes with ✕, Esc, its button, or another top-bar menu opened.
+ * on, as the Optimize tab: it closes with ✕, Esc, its button, or another top-bar menu opened.
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useApp, pickDesign, CORNER_NAMES } from '../store';
@@ -27,7 +27,7 @@ import { localNow } from '../units';
 
 /**
  * Round 23, step 3: each part's worst over every test's last run on the design as it is (stale runs left out), keyed
- * `${corner} ${part}` — the Strength menu's Margin, Results → Strength.
+ * `${corner} ${part}` — the Strength window's Margin, Results → Strength.
  */
 export function useTestsPartWorst(on = true): Map<string, PartWorstAt> {
   const results = useRun((s) => s.results);

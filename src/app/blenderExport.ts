@@ -10,7 +10,7 @@
  *     between parts (a tie rod, a multilink link, the Panhard rod) is aimed from end to end; the spring and damper
  *     also stretches. A wheel bone sits on each hub along its spin axis, with a spin bone under it for a wheel model
  *     (turned by a run, Z7);
- *   - optionally, models on the bones: tubes of a generic size, or of the tubes set in the Strength menu, and the
+ *   - optionally, models on the bones: tubes of a generic size, or of the tubes set in the Strength window, and the
  *     wheels and tires at their sizes;
  *   - the sweeps baked as keyframes: bump and droop, roll, and steering lock to lock, each marked on the timeline.
  *
@@ -54,7 +54,7 @@ export const DEFAULT_BLENDER: BlenderOptions = { detail: 'points', sweeps: { bum
 /** The sweeps' lengths (s). */
 const SWEEP_SECONDS = { bump: 2, roll: 2, steer: 3 } as const;
 
-/** Generic tube diameters (mm) by part, for *Generic sizes* and where the Strength menu gives no tube. */
+/** Generic tube diameters (mm) by part, for *Generic sizes* and where the Strength window gives no tube. */
 const GENERIC_DIA: Record<string, number> = {
   uca: 25, lca: 28, tieRod: 18, pushrod: 20, rocker: 22, spring: 55, locate: 30, steer: 20, upright: 35, axle: 75, chassis: 16,
 };
@@ -157,7 +157,7 @@ export interface BlenderData {
   run: (Omit<RunBake, 'inputs' | 'markers' | 'notes'> & { name: string; switchCameras: boolean; chase: [number, number] }) | null;
 }
 
-/** The strength part a link is (its tube in the Strength menu), by its ends. */
+/** The strength part a link is (its tube in the Strength window), by its ends. */
 function strengthPartOf(part: string, a: PointKey, b: PointKey, multi: boolean): string[] {
   const has = (k: PointKey) => a === k || b === k;
   if (part === 'uca' || part === 'lca') {
@@ -336,7 +336,7 @@ export function blenderData(s: DesignState & { droop?: number; bump?: number }, 
     }
     const lens = shown.map((f) => dist(f[c].pts.get(l.a)!, f[pb.corner].pts.get(l.b)!));
     const stretch = !body && (part === 'spring' || part === 'second' || Math.max(...lens) - Math.min(...lens) > 1e-4);
-    // Its size: the Strength menu's tube, else the generic one.
+    // Its size: the Strength window's tube, else the generic one.
     let dia = genericDia(axleLine ? 'axle' : part), sized: BlenderBone['sized'] = 'generic';
     if (opts.detail === 'strength') {
       const g = corners[rootOf(c, s.links)].geom;

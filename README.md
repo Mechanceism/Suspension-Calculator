@@ -2,7 +2,7 @@
 
 Design, check and tune a car's suspension, in your browser or as a Windows app. Lay out the arms and links in 3D, see what the geometry does through bump, roll and steering, then put the whole car through driving tests and let the optimizer find a better setup.
 
-![The whole car in the Vehicle view, cornering at 0.75 g with the tires colored by how much of their grip they use](docs/images/vehicle.webp)
+![The Whole car view, cornering at 0.75 g with the tires colored by how much of their grip they use](docs/images/vehicle.webp)
 
 It works for anything with four wheels: a road car, an FSAE or formula car, a kart, a trophy truck, a UTV, a pickup towing a trailer, even a riding mower. You can start from one of these car profiles, model a car you already have, or design one from a few key dimensions.
 
@@ -100,9 +100,9 @@ The **Optimize** tab has three optimizers. **Corner** tunes one corner's geometr
 
 From the Tests page, *Optimize until it passes* and *Improve* work toward the tests themselves. They can also tune springs and dampers, size the brakes and choose tires. **For: All enabled tests** improves the car on every test at once, and is the default when two or more tests are ticked. *This test* improves only the one shown, and the others may get slower. Your choice holds until you reload the page, and the optimize log's first line says which tests it scores. *Search moves* sets whether the search moves single points, whole assemblies (the upright, an arm's pivots, the tie rod, the damper), single characteristics such as caster or camber gain, or a mix. **What the lap responds to** plots how the time changed with each characteristic. A test's *Vary the road* setting drives a slightly different road each round (and optionally a little more or less grip, or some wind), so the car isn't tuned to one exact road.
 
-The **Device** menu at the top sets how many of your computer's cores the tests use at once and how much memory (RAM) the app may keep. It is saved in your browser, not in the project.
+**Device**, at the bottom right, sets how many of your computer's cores the tests use at once and how much memory (RAM) the app may keep. It is saved in your browser, not in the project.
 
-![The Optimize menu with the whole-car optimizer's goals and settings](docs/images/optimize.webp)
+![The Optimize tab with the whole-car optimizer's goals and settings](docs/images/optimize.webp)
 
 ### 7. Compare cars
 

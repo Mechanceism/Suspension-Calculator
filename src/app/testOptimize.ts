@@ -240,7 +240,7 @@ export function sizeBrakesFrom(runs?: TestRun[]): BrakeSizing | null {
   if (Object.keys(z.patch).length) useApp.getState().setBrakes(z.patch);
   return z;
 }
-/** Round 10, L4k: the rate tuning's choices (its settings are in the Optimize menu). */
+/** Round 10, L4k: the rate tuning's choices (its settings are in the Optimize tab). */
 export const RATE_SPREAD_CHOICES = [1.5, 2, 2.5, 4];
 export const RATE_BUDGET_CHOICES = [15, 30, 60, 100];
 

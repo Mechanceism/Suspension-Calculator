@@ -1,12 +1,12 @@
 // Round 23, step 2 (the user: a list of every part "grouped by their connections with their strength, lengths,
 // material, and etc that can be edited", picked both ways with the 3D view; strength links apart from the dimension
-// links): the Strength menu's groups and rows, the edits, and where each part is in the view.
+// links): the Strength window's groups and rows, the edits, and where each part is in the view.
 import { describe, expect, it } from 'vitest';
 import { defaultDesign } from '../src/app/store';
 import { strengthGroups, partPlace, rowPicked, strengthGroupRoots, STRENGTH_LIMIT } from '../src/app/strengthTable';
 import { withPartSpec, withStrengthLink, tubeAxialStrength, assemblyOf, DEFAULT_STRENGTH } from '../src/core/suspension/strength';
 
-describe('the Strength menu’s groups', () => {
+describe('the Strength window’s groups', () => {
   it('a new design: front and rear, each axle’s sides linked; every part with its estimate', () => {
     const d = defaultDesign();
     expect(strengthGroupRoots(d.strength.links)).toEqual(['FL', 'RL']);

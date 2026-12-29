@@ -1,6 +1,6 @@
 # Running your car in OpenFOAM
 
-The app can put your car through a virtual wind tunnel with [OpenFOAM](https://www.openfoam.com), a free CFD program, and bring the forces back as an aero file (Whole car → *Aerodynamics*). This page says how to set it up and what the results mean.
+The app can put your car through a virtual wind tunnel with [OpenFOAM](https://www.openfoam.com), a free CFD program, and bring the forces back as an aero file (the *Aero* tab). This page says how to set it up and what the results mean.
 
 None of it is needed to use the app. It is all in **Aerodynamics → CFD: run this car in OpenFOAM…**.
 

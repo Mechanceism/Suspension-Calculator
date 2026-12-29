@@ -1391,7 +1391,7 @@ export interface VehicleOptimizerSetup {
   /** F28: at a bound mid-run, ask whether to go past it (off: stay within). */
   askLimits: boolean;
   /**
-   * Round 12, N6: the optimize loop's settings (Optimize menu), saved with the project. None (a new project, a file
+   * Round 12, N6: the optimize loop's settings (Optimize tab), saved with the project. None (a new project, a file
    * saved before format 62): the settings in use stay, and are what a save writes.
    */
   loop?: LoopSettings;

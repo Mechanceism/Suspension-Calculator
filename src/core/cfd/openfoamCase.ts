@@ -23,6 +23,8 @@ export interface MeshSpec {
   surface: [number, number];
   near: number;
   wake: number;
+  /** Cells wanted between the car's floor and the road (0: only what the box round the car gives), no finer than the car's own surface. */
+  floor: number;
   /** Prism layers on the car (0: none). */
   layers: number;
   /** simpleFoam's iterations, and how many of the last are averaged. */
@@ -30,11 +32,11 @@ export interface MeshSpec {
   average: number;
 }
 
-/** Coarse: a quick look (a laptop, a few hundred thousand cells); Medium: a closer look, its lift can be far off (round 37: +87 % against Fine); Fine: for the final numbers. */
+/** Coarse: a quick look (a laptop, a few hundred thousand cells); Medium: a sweep overnight or over a weekend, the air under the floor refined (round 38: without it the lift was +90 % against Fine); Fine: for the final numbers. */
 export const MESH_LEVELS: Record<MeshLevel, MeshSpec> = {
-  coarse: { perLength: 6, surface: [3, 4], near: 2, wake: 1, layers: 0, iterations: 800, average: 200 },
-  medium: { perLength: 8, surface: [4, 5], near: 3, wake: 2, layers: 2, iterations: 1500, average: 400 },
-  fine: { perLength: 10, surface: [5, 6], near: 3, wake: 2, layers: 3, iterations: 2500, average: 600 },
+  coarse: { perLength: 6, surface: [3, 4], near: 2, wake: 1, floor: 0, layers: 0, iterations: 800, average: 200 },
+  medium: { perLength: 8, surface: [4, 5], near: 3, wake: 2, floor: 12, layers: 2, iterations: 1500, average: 400 },
+  fine: { perLength: 10, surface: [5, 6], near: 3, wake: 2, floor: 0, layers: 3, iterations: 2500, average: 600 },
 };
 
 export interface CaseInput {
@@ -105,6 +107,27 @@ function partPatches(parts: Surface[]): string[] {
   });
 }
 
+/** How far the car's floor sits off the road: the height a quarter (by area) of its lower half's downward faces
+ *  are below, so neither a low lip nor ends that curve up decide it. 0: no floor. */
+export function floorHeight(parts: Surface[]): number {
+  if (!parts.length) return 0;
+  const { lo, hi } = bounds(parts);
+  const mid = (lo[2] + hi[2]) / 2;
+  const faces: { z: number; a: number }[] = [];
+  for (const s of parts) for (const [p, q, r] of s.tris) {
+    const z = (p[2] + q[2] + r[2]) / 3;
+    if (z > mid) continue;
+    const u = [q[0] - p[0], q[1] - p[1], q[2] - p[2]], v = [r[0] - p[0], r[1] - p[1], r[2] - p[2]];
+    const n = [u[1]! * v[2]! - u[2]! * v[1]!, u[2]! * v[0]! - u[0]! * v[2]!, u[0]! * v[1]! - u[1]! * v[0]!];
+    // Within 45° of straight down; its area as seen from below.
+    if (-n[2]! > 0.7071 * Math.hypot(n[0]!, n[1]!, n[2]!)) faces.push({ z, a: -n[2]! });
+  }
+  faces.sort((a, b) => a.z - b.z);
+  let left = faces.reduce((s, f) => s + f.a, 0) / 4;
+  for (const f of faces) if ((left -= f.a) <= 0) return Math.max(0, f.z);
+  return 0;
+}
+
 export function openfoamCase(i: CaseInput): FoamCase {
   const spec = { ...MESH_LEVELS[i.mesh], ...(i.iterations ? { iterations: i.iterations } : {}), ...(i.average ? { average: i.average } : {}) };
   const air = i.air ?? AIR;
@@ -127,6 +150,19 @@ export function openfoamCase(i: CaseInput): FoamCase {
   const nx = Math.max(4, Math.round((X1 - X0) / h)), ny = Math.max(4, Math.round((Y1 - Y0) / h)), nz = Math.max(4, Math.round(Z1 / h));
   const near = { min: [lo[0] - 0.3 * L, lo[1] - 0.3 * L, 0] as P3, max: [hi[0] + 1.0 * L, hi[1] + 0.3 * L, hi[2] + 0.4 * L] as P3 };
   const wake = { min: [lo[0] - 0.6 * L, lo[1] - 0.6 * L, 0] as P3, max: [hi[0] + 3 * L, hi[1] + 0.6 * L, hi[2] + 0.8 * L] as P3 };
+  // The air between the floor and the road: a thin gap whose suction needs cells of its own (V6). Its level comes from the
+  // car as designed, so every case of a sweep has the same; the box follows the car's own pose.
+  const pieces = surfaces.filter((_, k) => !wheelNames.has(i.shape.parts[k]!.name));
+  const asDesigned = tunnelFrame(i.design, { rhF: i.design.rhF, rhR: i.design.rhR, yaw: 0, roll: 0, speed: V });
+  const designed = i.shape.parts.map((p) => ({ name: p.name, tris: p.tris.map((t) => t.map(wheelNames.has(p.name) ? asDesigned.wheel : asDesigned.body) as typeof t) }));
+  const dBox = bounds(designed), gap0 = floorHeight(designed.filter((p) => !wheelNames.has(p.name)));
+  const floorLevel = spec.floor > 0 && gap0 > 0
+    ? Math.min(spec.surface[1], Math.ceil(Math.log2((dBox.hi[0] - dBox.lo[0]) / spec.perLength * spec.floor / gap0))) : 0;
+  const gap = floorLevel > spec.near ? floorHeight(pieces) : 0;
+  const under = gap > 0 ? bounds(pieces) : null;
+  const floor = under && {
+    min: [under.lo[0] - 0.1 * L, under.lo[1] - 0.03 * L, 0] as P3, max: [under.hi[0] + 0.1 * L, under.hi[1] + 0.03 * L, 1.2 * gap] as P3,
+  };
   // In the air ahead of the car, off any cell face.
   const inside: P3 = [lo[0] - 1.5 * L + 0.0137 * h, (lo[1] + hi[1]) / 2 + 0.0213 * h, Math.min(Z1 / 2, hi[2] + 0.5 * L) + 0.0179 * h];
 
@@ -174,6 +210,7 @@ export function openfoamCase(i: CaseInput): FoamCase {
     'geometry', '{',
     ...patches.map((p) => `    ${p} { type triSurfaceMesh; file "${p}.stl"; }`),
     `    refineNear { type searchableBox; min ${vec(near.min)}; max ${vec(near.max)}; }`,
+    ...(floor ? [`    refineFloor { type searchableBox; min ${vec(floor.min)}; max ${vec(floor.max)}; }`] : []),
     `    refineWake { type searchableBox; min ${vec(wake.min)}; max ${vec(wake.max)}; }`,
     '}', '',
     'castellatedMeshControls', '{',
@@ -187,6 +224,7 @@ export function openfoamCase(i: CaseInput): FoamCase {
     '    resolveFeatureAngle 30;', '',
     '    refinementRegions', '    {',
     `        refineNear { mode inside; levels ((1e15 ${spec.near})); }`,
+    ...(floor ? [`        refineFloor { mode inside; levels ((1e15 ${floorLevel})); }`] : []),
     `        refineWake { mode inside; levels ((1e15 ${spec.wake})); }`,
     '    }', '',
     `    locationInMesh ${vec(inside)};`, '    allowFreeStandingZoneFaces true;', '}', '',
@@ -302,7 +340,7 @@ export function openfoamCase(i: CaseInput): FoamCase {
     const u = [q[0] - p[0], q[1] - p[1], q[2] - p[2]], v = [r[0] - p[0], r[1] - p[1], r[2] - p[2]];
     return b + 0.5 * Math.hypot(u[1]! * v[2]! - u[2]! * v[1]!, u[2]! * v[0]! - u[0]! * v[2]!, u[0]! * v[1]! - u[1]! * v[0]!);
   }, 0), 0);
-  const cellsEstimate = Math.round(nx * ny * nz + box(wake) / (h / 2 ** spec.wake) ** 3 + box(near) / (h / 2 ** spec.near) ** 3 + 3 * area / (h / 2 ** sMax) ** 2);
+  const cellsEstimate = Math.round(nx * ny * nz + box(wake) / (h / 2 ** spec.wake) ** 3 + box(near) / (h / 2 ** spec.near) ** 3 + (floor ? box(floor) / (h / 2 ** floorLevel) ** 3 : 0) + 3 * area / (h / 2 ** sMax) ** 2);
 
   const info: CaseInfo = {
     format: 'suspension-cfd-case', version: 1, name: i.name, condition: i.condition, design: i.design, ref: i.ref, air, mesh: i.mesh,

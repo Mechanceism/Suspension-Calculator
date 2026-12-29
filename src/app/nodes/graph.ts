@@ -133,7 +133,7 @@ export interface NodeRow {
   radio?: { on: boolean; disabled?: boolean; to: ActTo; title?: string };
   /** Round 38: small buttons. */
   acts?: { label: string; title: string; to: ActTo }[];
-  /** Y2: a button (opens the Strength menu at the node's corner). */
+  /** Y2: a button (opens the Strength window at the node's corner). */
   action?: { label: string; to: 'strength'; title?: string };
   /**
    * Y3: a characteristic this node sets (its value in `text`), of the design `corner` uses; hovering it shows how
@@ -491,7 +491,7 @@ function carGraph(d: DesignState): NodeGraph {
       // Round 31, R2: the frame twisting between its halves (0: rigid).
       veh('frameK', 'Frame twist stiffness (0 = rigid)', 'frameStiffness'),
       ...(v.frameStiffness.value > 0 ? [veh('frameAxis', 'Twist axis height (0 = automatic)', 'frameAxis'), veh('frameDamp', 'Twist damping', 'frameDamping')] : []),
-      { id: 'factor', label: 'Parts’ safety factor', inputs: [{ field: { text: String(factor), value: factor }, unit: '×', to: { op: 'factor' }, title: 'The factor every part needs unless it has its own (Strength menu)' }] },
+      { id: 'factor', label: 'Parts’ safety factor', inputs: [{ field: { text: String(factor), value: factor }, unit: '×', to: { op: 'factor' }, title: 'The factor every part needs unless it has its own (Strength window)' }] },
       { id: 'chassis', label: 'Chassis mounts', out: 'body' },
     ],
   };
@@ -1047,7 +1047,7 @@ const MOUNTS = new Set<PointKey>(['dmpChassis', 'dmpArm', 'secChassis', 'secArm'
 export const jointKind = (k: PointKey): SocketKind => (k === 'wheelCenter' ? 'hub' : PIVOTS.has(k) ? 'pivot' : MOUNTS.has(k) ? 'mount' : 'ball');
 
 const PART_ORDER: ComponentId[] = ['chassis', 'rack', 'uca', 'lca', 'tieRod', 'spring', 'second', 'upright', 'wheel'];
-/** The parts the Strength menu lists rows for (its arms, links, joints, tie rod, pushrod and coilover). */
+/** The parts the Strength window lists rows for (its arms, links, joints, tie rod, pushrod and coilover). */
 const STRENGTH_PARTS: ComponentId[] = ['uca', 'lca', 'tieRod', 'spring', 'second'];
 const BEAMS: SuspensionKind[] = ['twistBeam', 'beamLeaf', 'beam4', 'beam3', 'beamWatts'];
 
@@ -1118,12 +1118,12 @@ function groupGraph(d: DesignState, level: CornerId): NodeGraph {
   const mountRow = (k: PointKey) => (k === 'dmpArm' && movable('damper')) || (k === 'prArm' && movable('pushrod')) || (k === 'secArm' && movable('second'));
 
   const root = group.root;
-  // The parts' own strengths (the Strength menu's: its groups follow the strength links, not the dimension links).
+  // The parts' own strengths (the Strength window's: its groups follow the strength links, not the dimension links).
   const specs = Object.entries(d.strength.parts[strengthRoot(root, d.strength.links)] ?? {}) as [string, PartStrengthSpec][];
   const strengthRow = (id: ComponentId): NodeRow[] => {
     if (!STRENGTH_PARTS.includes(id) || kind === 'custom' || BEAMS.includes(kind)) return [];
     const own = specs.filter(([part, s]) => partPlace(part).component === id && (s.source !== 'estimate' || s.factor! > 0)).length;
-    return [{ id: 'strength', label: 'Strength', text: own ? `${own} set by you` : 'Estimate', action: { label: 'Edit…', to: 'strength', title: 'Open the Strength menu at this corner' } }];
+    return [{ id: 'strength', label: 'Strength', text: own ? `${own} set by you` : 'Estimate', action: { label: 'Edit…', to: 'strength', title: 'Open the Strength window at this corner' } }];
   };
   const pointRow = (k: PointKey, ins: Set<PointKey>, outs: Set<PointKey>): NodeRow => ({
     id: `pt-${k}`, label: pointLabel(k, kind, layout), text: xyz(g.points[k]), point: k,

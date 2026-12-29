@@ -2,6 +2,7 @@ import { describe, it, expect, beforeAll } from 'vitest';
 import { useApp } from '../src/app/store';
 import { installWorkspacePoses, carryPoseOver, resetWorkspacePoses } from '../src/app/workspacePose';
 import { usePlayback } from '../src/app/panels/Playback';
+import { useCompareView } from '../src/app/compareView';
 
 const go = (w: 'vehicle' | 'tests' | 'corner' | 'compare') => useApp.getState().set('workspace', w);
 const g = () => useApp.getState();
@@ -34,6 +35,34 @@ describe('Tests keep their own pose (round 10, L2 review)', () => {
     expect(g().lateralG).toBe(1.2);
     go('corner');
     expect(g().lateralG).toBe(0.4);
+  });
+
+  it('Results at the sliders never shows a playback frame; Tests gets it back (round 38)', () => {
+    const frame = { pose: { heave: 1, roll: 0.02, pitch: 0 }, travel: { FL: 1, FR: 2, RL: 3, RR: 4 } } as unknown as NonNullable<ReturnType<typeof g>['rideView']>;
+    useCompareView.setState({ mode: 'vehicles' });
+    go('tests');
+    useApp.setState({ lateralG: 0.5, rideView: frame, gripView: use });
+    usePlayback.setState({ playing: true });
+    go('compare');
+    expect(g().rideView).toBeNull();
+    expect(g().gripView).toBeNull();
+    expect(usePlayback.getState().playing).toBe(false);
+    useApp.setState({ lateralG: 1 }); // (a slider moved in Results)
+    go('tests');
+    expect(g().rideView).toBe(frame);
+    expect(g().lateralG).toBe(0.5);
+    // By way of the Design tab, both ways.
+    go('compare'); go('vehicle'); go('compare');
+    expect(g().rideView).toBeNull();
+    go('vehicle'); go('tests');
+    expect(g().rideView).toBe(frame);
+    // Results' own Tests page plays runs: the frame stays.
+    useCompareView.setState({ mode: 'tests' });
+    go('compare');
+    expect(g().rideView).toBe(frame);
+    useCompareView.setState({ mode: 'vehicles' });
+    go('vehicle');
+    useApp.setState({ rideView: null, gripView: null });
   });
 
   it('Show in Vehicle view carries the state over', () => {

@@ -1,4 +1,5 @@
 import { layoutOf, useApp, forCorner, rootOf, activePointKeys, POINT_NAMES, SCALAR_KEYS, SCALAR_META } from '../store';
+import { Hint } from './info';
 import { SuspensionTypeRow } from './Inspector';
 import { pointLabel } from '../components';
 import { lockKeys, pointAxisLocked } from '../locks';
@@ -6,7 +7,8 @@ import { PRESET_LAYOUTS } from '../../examples/sampleLayouts';
 import { ValueInput, LockButton } from './ValueInput';
 import { UnitLabel } from './UnitText';
 import { switchWorkspace } from '../viewport/SafeHtml';
-import { Fold, More, FieldRows, fmt, derivedField } from './FieldRows';
+import { More, FieldRows, fmt, derivedField } from './FieldRows';
+import { LinkageEditor } from './LinkageEditor';
 import { SUSPENSION_LABELS, isBeam } from '../../core/suspension/doubleWishbone';
 import { toGeometry } from '../store';
 import { armMetrics } from '../../core/suspension/armGeometry';
@@ -14,14 +16,20 @@ import { armMetrics } from '../../core/suspension/armGeometry';
 /** The X/Y/Z table's More… (the setup wizard opens it). */
 export const POINT_TABLE_ID = 'corner-point-table';
 
-/** One corner → Inputs with the point table open and in view. */
+/** One corner → Hardpoints with the point table open and in view. */
 export function goToPointTable() {
   switchWorkspace('corner');
-  useApp.getState().set('leftTab', 'table');
+  useApp.getState().set('leftTab', 'hardpoints');
   setTimeout(() => {
     const d = document.getElementById(POINT_TABLE_ID) as HTMLDetailsElement | null;
     if (d) { d.open = true; d.scrollIntoView({ block: 'start' }); }
   }, 50);
+}
+
+/** "Double wishbone · camber −1.5° · toe 0°". */
+export function HardpointsNote() {
+  const g = useApp((s) => s.geom);
+  return <>{SUSPENSION_LABELS[g.kind ?? 'doubleWishbone']} · camber {fmt(g.scalars.staticCamber.value, 2)}° · toe {fmt(g.scalars.staticToe.value, 2)}°</>;
 }
 
 export function Hardpoints() {
@@ -34,9 +42,8 @@ export function Hardpoints() {
   const locks = useApp((s) => s.locks);
   const root = useApp((s) => rootOf(s.activeCorner, s.links));
   const kind = geom.kind ?? 'doubleWishbone';
-  const summary = `${SUSPENSION_LABELS[kind]} · camber ${fmt(geom.scalars.staticCamber.value, 2)}° · toe ${fmt(geom.scalars.staticToe.value, 2)}°`;
   return (
-    <Fold title="Hardpoints" summary={summary} open id="corner-hardpoints">
+    <>
       <SuspensionTypeRow />
       <div className="row">
         <span className="muted">Preset</span>
@@ -63,7 +70,7 @@ export function Hardpoints() {
       </table>
       <KnownDimensions />
       <More label="All point coordinates (X / Y / Z)…" id={POINT_TABLE_ID}>
-      <p className="hint">In <UnitLabel unit="mm" /> (Units menu) unless a unit is typed (e.g. <code>5in</code>, <code>1ft 2in</code>). Enter to apply.</p>
+      <Hint>In <UnitLabel unit="mm" /> (Units menu) unless a unit is typed (e.g. <code>5in</code>, <code>1ft 2in</code>). Enter to apply.</Hint>
       <table className="hp-table">
         <thead>
           <tr><th>Point</th><th>X</th><th>Y</th><th>Z</th><th /></tr>
@@ -82,9 +89,10 @@ export function Hardpoints() {
           ))}
         </tbody>
       </table>
-      <p className="hint">Axes: X outboard, Y up (0 = frame bottom), Z forward.</p>
+      <Hint>Axes: X outboard, Y up (0 = frame bottom), Z forward.</Hint>
       </More>
-    </Fold>
+      <LinkageEditor />
+    </>
   );
 }
 
@@ -108,7 +116,7 @@ function KnownDimensions() {
         hint: 'Ball joint to the pivot axis. Moves the frame pivots; the ball joint stays put',
         onCommit: (t: string) => setArmDerived(arm, 'length', t), lockKey: lockKeys.derived(root, arm, 'length'),
       }))} />
-      <p className="hint">Click a part in the 3D view for all of its dimensions.</p>
+      <Hint>Click a part in the 3D view for all of its dimensions.</Hint>
     </>
   );
 }

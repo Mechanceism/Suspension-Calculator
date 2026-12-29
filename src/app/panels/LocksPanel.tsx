@@ -4,11 +4,13 @@
  * (highlighting it in the viewport), opens the inspector and flashes the row that holds the setting.
  */
 import { useMemo } from 'react';
+import { Hint } from './info';
 import {
   useApp, mergedCorners, toGeometry, rootOf, VEHICLE_META, STEER_META, SHARED_META, SPRING_META, DAMPER_META, TIRE_META, SCALAR_META,
   type DesignState, type PointKey, isHeld,
 } from '../store';
 import { describeLock, flashLockRow, type LockInfo } from '../locks';
+import { topicOfLock } from '../topics';
 import { armMetrics } from '../../core/suspension/armGeometry';
 import { deg } from '../../core/suspension/characteristics';
 import { switchWorkspace } from '../viewport/SafeHtml';
@@ -77,7 +79,7 @@ export function goToLock(info: LockInfo): void {
     if (t.corner && t.corner !== now.activeCorner) now.setActiveCorner(t.corner);
     if (t.selection) useApp.getState().select(t.selection);
     else if (t.workspace === 'corner') useApp.getState().set('leftTab', 'inspector');
-    if (t.workspace === 'vehicle') useApp.getState().set('vehicleTab', 'inputs');
+    if (t.workspace === 'vehicle') useApp.getState().set('vehicleTab', topicOfLock(info.key));
     flashLockRow(info.key);
   };
   if (s.workspace === t.workspace) { finish(); return; }
@@ -119,11 +121,11 @@ export function LocksPanel({ compact = false }: { compact?: boolean }) {
   return (
     <div className="locks-panel">
       {!compact && (
-        <p className="hint">
+        <Hint>
           Locked values are fixed for the optimizer: it has to work around them. Lock anything you have already
           built or bought with the 🔓 buttons next to values, joints and parts. Values you enter in the setup
           wizard are locked for you (marked &quot;setup wizard&quot;). Click an item to find it.
-        </p>
+        </Hint>
       )}
       {items.length === 0 && dims.length === 0 && <p className="muted">Nothing is locked yet.</p>}
       {dims.length > 0 && (

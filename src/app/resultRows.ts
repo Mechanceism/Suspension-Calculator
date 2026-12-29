@@ -179,7 +179,7 @@ export function vehicleResultRows(model: VehicleModel | null, rollover?: Rollove
     r(B, 'Ride height, front axle', model.rideHeight.front, 1, 'mm', 'frame bottom to ground (the lowest frame mount, less the frame offset)'),
     r(B, 'Ride height, rear axle', model.rideHeight.rear, 1, 'mm'),
     // Round 16, R6b: the diagonal's share of the tire loads (50 % = balanced); a corner's own ride height moves it.
-    r(B, 'Cross weight (FL + RR)', crossWeight(res), 1, '%', 'The front-left and rear-right tires’ share of the load, in this state (at rest with no g set): 50 % is balanced; above, the car turns right more readily than left. A corner’s own ride height (Inputs → Static ride height) moves it'),
+    r(B, 'Cross weight (FL + RR)', crossWeight(res), 1, '%', 'The front-left and rear-right tires’ share of the load, in this state (at rest with no g set): 50 % is balanced; above, the car turns right more readily than left. A corner’s own ride height (Whole car → Static ride height) moves it'),
     r(B, `Ground clearance${model.groundClearance ? ` (${model.groundClearance.what})` : ''}`, model.groundClearance?.value, 1, 'mm', 'the lowest of the frame bottom and the suspension parts'),
     r(B, 'Roll center height, front', model.rollCenters.front?.h, 1, 'mm', 'from the actual left/right corners'),
     r(B, 'Roll center height, rear', model.rollCenters.rear?.h, 1, 'mm'),
@@ -247,3 +247,22 @@ export function vehicleResultRows(model: VehicleModel | null, rollover?: Rollove
   }
   return rows;
 }
+
+/** The rows' names, for the search (the ones a car usually has; a test checks them against the rows). */
+export const RESULT_LABELS: Record<'corner' | 'vehicle', Record<string, string[]>> = {
+  corner: {
+    Geometry: ['Camber', 'Camber gain', 'Toe', 'Bump steer', 'Caster', 'Caster gain', 'KPI', 'KPI gain', 'Roll camber', 'KPI in roll', 'Caster in roll', 'Compliance steer, side force', 'Compliance camber, side force',
+      'Compliance steer, braking', 'Track change (scrub)', 'Scrub radius', 'Mechanical trail', 'Kingpin offset @ WC', 'Caster offset @ WC', 'FVSA', 'Roll center height', 'Roll center migration', 'SVSA', 'Anti angle (contact)',
+      'Half track', 'Wheel center Y', 'Ground Y'],
+    'Spring & ride': ['Wheel travel', 'Sprung load on spring', 'Spring force', 'Spring length', 'Spring compression', 'Motion ratio', 'Wheel rate', 'Tire rate', 'Ride rate', 'Ride frequency', 'Damping ratio, bump', 'Damping ratio, rebound'],
+    'Tire & contact patch': ['Tire load', 'Deflection', 'Patch area', 'Patch length', 'Patch width', 'Inclination', 'Pressure (gauge)', 'Air volume change', 'Effective scrub', 'Effective trail'],
+  },
+  vehicle: {
+    Grip: ['Most grip use (any tire)'],
+    Body: ['Roll', 'Pitch', 'Heave', 'Ride height, front axle', 'Ride height, rear axle', 'Cross weight (FL + RR)', 'Roll center height, front', 'Roll center height, rear', 'Roll center lateral, front', 'Rollover threshold (rigid)',
+      'Inside wheels lift at', 'Tipping angle', 'Trip speed', 'Drop height'],
+    'Lateral load transfer': ['Front total', 'Front, through links (roll center)', 'Front, through springs (body roll)', 'Rear total', 'Rear, through links (roll center)', 'Rear, through springs (body roll)', 'Front share (LLTD)',
+      'Roll stiffness, front', 'Roll stiffness, rear', 'Roll stiffness, front share', 'Roll gradient'],
+    'Braking & acceleration': ['Load moved onto the front axle', 'Anti-dive, braking (front)', 'Anti-lift, braking (rear)', 'Anti-squat, accelerating (rear)', 'Anti-lift, accelerating (front)'],
+  },
+};

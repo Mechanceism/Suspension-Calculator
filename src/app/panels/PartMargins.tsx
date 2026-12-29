@@ -50,15 +50,15 @@ export function showPart(id: CornerId) {
 }
 
 /** A test's weakest parts (its results; round 23, step 3). */
-export function PartMargins({ r }: { r: TestRun }) {
+export function PartMargins({ r, open }: { r: TestRun; /** Every part, unfolded (its own topic). */ open?: boolean }) {
   const strength = useApp((s) => s.strength);
   const list = weakestParts(r);
   if (!list.length) return null;
-  const rows = list.slice(0, 5);
+  const rows = open ? list : list.slice(0, 5);
   const factor = (x: PartWorstAt) => factorOf(strength.parts[strengthRoot(x.id, strength.links)]?.[x.part], strength);
   const under = list.filter((x) => x.w.use * factor(x) > 1).length;
   return (
-    <details className="sub-fold part-margins" open={under > 0}>
+    <details className="sub-fold part-margins" open={open || under > 0}>
       <summary title="Round 23: each part's strength (Strength menu: the estimate, your figures, a tube, a catalog rating) ÷ the most this test loaded it, against the safety factor it needs">
         Weakest parts: {marginText(list[0]!.w.use)} margin ({list[0]!.id} {list[0]!.part}){under ? <span className="warn-text"> · {under} under {under > 1 ? 'their' : 'its'} safety factor</span> : null}
       </summary>

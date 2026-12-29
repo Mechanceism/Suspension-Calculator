@@ -7,18 +7,16 @@ import { create } from 'zustand';
 import { useApp } from './store';
 
 export type OptimizeMenuTab = 'corner' | 'vehicle' | 'tests';
-export const useOptimizeMenu = create<{ tab: OptimizeMenuTab }>(() => ({ tab: 'vehicle' }));
+/** Round 38, step 3: what the optimizer shown works with, one topic at a time. */
+export type OptimizeTopic = 'loop' | 'rates' | 'goals' | 'cases' | 'limits' | 'search';
+export const useOptimizeMenu = create<{ tab: OptimizeMenuTab; topic: Record<OptimizeMenuTab, OptimizeTopic> }>(() => ({
+  tab: 'vehicle', topic: { corner: 'goals', vehicle: 'goals', tests: 'loop' },
+}));
+export const setOptimizeTopic = (tab: OptimizeMenuTab, topic: OptimizeTopic) => useOptimizeMenu.setState((s) => ({ topic: { ...s.topic, [tab]: topic } }));
 
-/** The Optimize tab at an optimizer (from a page's link); with `section`, scrolled to that section (its element id) and opened. */
-export function openOptimizeSettings(tab: OptimizeMenuTab, section?: string) {
+/** The Optimize tab at an optimizer (from a page's link), and at a topic of it. */
+export function openOptimizeSettings(tab: OptimizeMenuTab, topic?: OptimizeTopic) {
   useOptimizeMenu.setState({ tab });
+  if (topic) setOptimizeTopic(tab, topic);
   if (useApp.getState().workspace !== 'optimize') useApp.getState().set('workspace', 'optimize');
-  if (!section || typeof document === 'undefined') return;
-  // After the tab has rendered.
-  setTimeout(() => {
-    const el = document.getElementById(section);
-    if (!el) return;
-    if (el instanceof HTMLDetailsElement) el.open = true;
-    el.scrollIntoView({ block: 'start', behavior: 'smooth' });
-  }, 50);
 }

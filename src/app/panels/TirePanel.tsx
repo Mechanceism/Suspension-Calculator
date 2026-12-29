@@ -1,10 +1,10 @@
 import { useEffect, useState } from 'react';
+import { Hint } from './info';
 import { useApp, SCALAR_META, TIRE_KEYS, TIRE_META, rootOf, type ScalarKey, type TireModelKind } from '../store';
 import { lockKeys } from '../locks';
 import { ValueInput } from './ValueInput';
 import { UnitLabel } from './UnitText';
 import { TireGripLink, TireGripBadge } from './TireGripPanel';
-import { Fold } from './FieldRows';
 import { useDisplay } from '../units';
 
 const DIM_KEYS: ScalarKey[] = ['tireDiameter', 'tireWidth', 'rimDiameter', 'shoulderRadius'];
@@ -81,22 +81,25 @@ export function TireFields() {
           Apply air-volume change from displaced volume
         </label>
       )}
-      <p className="hint">
+      <Hint>
         Units can be typed: <code>12psi</code>, <code>2.2bar</code>, <code>200lbf</code>, <code>5000ft</code>, <code>68F</code>.
         The patch is a rigid-cylinder approximation; compare designs with it, calibrate later.
-      </p>
+      </Hint>
     </>
   );
 }
 
-export function TirePanel() {
+export function TireNote() {
   const size = useApp((s) => s.tireSizeText);
   const g = useApp((s) => s.geom.scalars);
   const disp = useDisplay();
+  return <>{size || `${disp.format(g.tireDiameter.value, 'mm', 0)} × ${disp.format(g.tireWidth.value, 'mm', 0)}`}</>;
+}
+export function TirePanel() {
   return (
-    <Fold title="Tire" summary={size || `${disp.format(g.tireDiameter.value, 'mm', 0)} × ${disp.format(g.tireWidth.value, 'mm', 0)}`} id="corner-tire">
+    <>
       <TireFields />
-      <p className="hint">Grip (<TireGripBadge />): the Magic Formula, per axle, for the whole car — <TireGripLink>Whole car → Inputs → Tire grip model</TireGripLink>.</p>
-    </Fold>
+      <p className="hint">Grip (<TireGripBadge />): the Magic Formula, per axle, for the whole car: <TireGripLink>Whole car → Tire grip model</TireGripLink>.</p>
+    </>
   );
 }

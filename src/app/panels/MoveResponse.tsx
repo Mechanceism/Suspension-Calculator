@@ -5,6 +5,7 @@
  * Δcharacteristic across, Δscore or Δlap time up; kept tries filled, the rest rings; hover a dot for its move).
  */
 import { useMemo, useState, type PointerEvent } from 'react';
+import { Hint } from './info';
 import type { MoveRecord } from '../testOptimize';
 import { HELD_META, responseSlopes, type ResponseSlope } from '../../core/optimize/characteristicMoves';
 import { niceStep } from './PowertrainChart';
@@ -127,7 +128,7 @@ export function MoveResponse({ moves }: { moves: MoveRecord[] }) {
                 ))}
               </tbody>
             </table>
-            <p className="hint small-text">A steep line with |r| near 1: the lap answers that characteristic (negative slope: raising it helps). Moves that change several at once blur the lines; <b>Held only</b> keeps them apart.</p>
+            <Hint>A steep line with |r| near 1: the lap answers that characteristic (negative slope: raising it helps). Moves that change several at once blur the lines; <b>Held only</b> keeps them apart.</Hint>
           </>
         )}
     </figure>

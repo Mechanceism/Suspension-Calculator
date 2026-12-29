@@ -285,8 +285,8 @@ export function WindowArea({ contents }: { contents: WinContents }) {
   const pageSize = usePageSize();
   const auto = useMotionHeight((m) => m.h);
   const l = layoutNow(s);
-  const { tiles, splits } = pageBoxes(s, pageSize, auto);
   const off = (id: WinId) => !!contents[id].off;
+  const { tiles, splits } = pageBoxes(s, pageSize, auto, WIN_IDS.filter(off));
   // Esc closes Optimize or Strength floating over the page (the top one), as the menus they were.
   useEffect(() => {
     const esc = (e: KeyboardEvent) => {

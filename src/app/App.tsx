@@ -225,7 +225,7 @@ import { Readout as ReadoutLive } from './panels/Readout';
 import { useCalm } from './playLoop';
 import { useVehicle } from './useVehicle';
 import { VehicleViewport } from './viewport/VehicleView';
-import { SettingsSearch } from './panels/SettingsSearch';
+import { SearchBox } from './panels/SearchBox';
 import { VehicleSidebar as VehicleSidebarLive, VehicleResults as VehicleResultsLive, VehicleMotionBar } from './panels/VehiclePanels';
 import { withActiveCorner } from './designOverride';
 import { CompareSidebar, CompareResults, CornerCurves, EachCarTo, CarsFrom, useCarModelsStore, useCompareView, pickedRow, carFrames, type CarModels, type CarModelsStore } from './panels/ComparePanels';
@@ -310,8 +310,6 @@ export function App() {
     if (startsWithChoice(window.location.search, s.fileName)) openStartChoice(true);
   }, []);
   const [help, setHelp] = useState(false);
-  // The top bar's note on the tab shown (shortened with … when the bar is narrow; the full text on hover).
-  const note = workspace === 'corner' ? 'Chassis fixed · one corner' : workspace === 'vehicle' ? 'Whole car · quasi-static' : workspace === 'optimize' ? 'Moves the design to meet your goals' : workspace === 'aero' ? 'Forces of the air on the car' : workspace === 'compare' ? (cars.length > 1 ? `Results · ${cars.length} cars compared` : cars.length ? `Results · ${cars[0]!.snap ? cars[0]!.label : 'current design'}` : 'Results · nothing ticked') : 'Tests · steady states + ride over time';
   const canUndo = useHistory((h) => h.canUndo);
   const canRedo = useHistory((h) => h.canRedo);
 
@@ -364,18 +362,19 @@ export function App() {
   useLayoutEffect(() => setTab(workspace), [workspace]);
   const bar = oneCorner ? <MotionBar model={model} /> : compareTests ? <PlaybackBar test={course?.test ?? null} compare /> : workspace === 'tests' ? <TestViewBar /> : <VehicleMotionBar />;
   const contents: WinContents = {
-    inputs: workspace === 'corner' ? { title: 'Inputs', body: <><SettingsSearch /><LeftSidebar model={panelModel} /></> }
+    inputs: workspace === 'corner' ? { title: 'Inputs', body: <LeftSidebar model={panelModel} /> }
       : workspace === 'compare' ? { title: 'Cars', body: <div className="tab-body"><CompareSidebar /></div> }
-        : workspace === 'tests' ? { title: 'Tests', body: <><SettingsSearch /><div className="tab-body"><TestsSidebar /></div></> }
-          : workspace === 'optimize' ? { title: 'Goals and limits', body: <><OptimizerPicker /><div className="tab-body"><OptimizeSettings /></div></> }
+        : workspace === 'tests' ? { title: 'Tests', body: <TestsSidebar /> }
+          : workspace === 'optimize' ? { title: 'Goals and limits', body: <><OptimizerPicker /><OptimizeSettings /></> }
             : workspace === 'aero' ? { title: 'Aerodynamics', body: <AeroSidebar /> }
-              : { title: 'Inputs', body: <><SettingsSearch /><VehicleSidebar model={panelVehicle} /></> },
-    results: workspace === 'corner' ? { title: 'Results', scroll: true, body: <><Readout model={panelModel} /><CornerCurvesM model={panelModel} /></> }
-      : workspace === 'compare' ? { title: 'Results', scroll: true, body: <CompareResults corner={model} vehicle={vehicle} /> }
-        : workspace === 'tests' ? { title: 'Test results', scroll: true, body: <TestResults /> }
+              : { title: 'Inputs', body: <VehicleSidebar model={panelVehicle} corner={panelModel} /> },
+    results: workspace === 'corner' ? { title: 'Results', body: <Readout model={panelModel} /> }
+      : workspace === 'compare' ? { title: 'Results', body: <CompareResults corner={model} vehicle={vehicle} /> }
+        : workspace === 'tests' ? { title: 'Test results', body: <TestResults /> }
           : workspace === 'optimize' ? { title: 'Run', scroll: true, body: <OptimizeRun /> }
             : workspace === 'aero' ? { title: 'Aero results', scroll: true, body: <AeroResults /> }
-              : { title: 'Results', scroll: true, body: <VehicleResults model={panelVehicle} /> },
+              : { title: 'Results', body: <VehicleResults model={panelVehicle} /> },
+    curves: { title: 'Curves', scroll: true, body: <CornerCurvesM model={panelModel} />, off: workspace !== 'corner' },
     nodes: { title: 'Nodes', body: <NodeView own /> },
     console: { title: 'Console', body: <ConsoleWindow /> },
     // (One view window for every tab: the 3D views are kept, not rebuilt — no black flash.)
@@ -405,8 +404,8 @@ export function App() {
           <div className="topbar-status">
             <LiveBadge />
             <BusyIndicator />
-            <span className="muted topbar-note" title={note}>{note}</span>
           </div>
+          <SearchBox />
           <button className="menu-btn help-btn" onClick={() => setHelp(true)} title="Keyboard & mouse controls (?)">Keybinds</button>
           <UnitsMenu />
           <DeviceMenu />

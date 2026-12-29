@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useApp } from '../store';
+import { offer } from '../commands';
 import { hasLayout } from '../library';
 import { isDesktop } from '../desktop/desktop';
 import { forgetProject, savedProjects, type SavedProject } from '../desktop/projects';
@@ -64,6 +65,27 @@ export function FileMenu() {
     return () => window.removeEventListener('mousedown', close);
   }, [open]);
 
+  // For the search box: this menu's commands (they need its file pickers).
+  useEffect(() => {
+    const cmd = (label: string, go: () => void, more: { keys?: string; keywords?: string } = {}) => ({ where: 'File', label, run: go, ...more });
+    offer('file', [
+      cmd('New…', () => openStartChoice(), { keywords: 'start project' }),
+      cmd('Setup wizard', () => openWizard(), { keywords: 'model my car' }),
+      ...(desktop ? [cmd('Open…', () => { void openFile(parts); }, { keys: 'Ctrl+O' })] : []),
+      cmd('Save', () => { void save(); }, { keys: 'Ctrl+S' }),
+      cmd('Save as…', () => { void requestSaveAs(); }, { keys: 'Ctrl+Shift+S' }),
+      ...CAR_PROFILES.map((c) => cmd(`New from car profile: ${c.label}`, () => newFromProfile(c.id, parts))),
+      cmd('Export model and tests', () => { void exportParts('all'); }), cmd('Export model only', () => { void exportParts('model'); }), cmd('Export tests only', () => { void exportParts('tests'); }),
+      cmd('Hardpoints CSV…', openCsvDialog, { keywords: 'import export spreadsheet' }),
+      cmd('Export a Fusion script…', () => openCadExport('fusion'), { keywords: 'cad' }), cmd('Export a Blender script…', () => openCadExport('blender')),
+      cmd('Import model and tests', () => pickImport('all')), cmd('Import model only', () => pickImport('model')), cmd('Import tests only', () => pickImport('tests')),
+      cmd('Import a tire model (.tir)', () => tireInput.current?.click(), { keywords: 'magic formula' }), cmd('Import aero data…', () => aeroInput.current?.click()),
+      cmd('Take a snapshot', () => { takeSnapshot(); }, { keywords: 'compare' }), cmd('Import snapshots…', () => snapshotInput.current?.click(), { keywords: 'compare' }),
+      cmd('Export settings', () => { void exportSettings(); }), cmd('Import settings', () => settingsInput.current?.click()),
+      ...(desktop ? [cmd('Check for updates…', () => { void checkForUpdate(true); })] : []),
+    ]);
+  }, [parts, desktop]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const run = (fn: () => void) => () => { setOpen(false); setRecentsOpen(false); setProfilesOpen(false); fn(); };
 
   return (
@@ -118,7 +140,7 @@ export function FileMenu() {
           <button role="menuitem" onClick={run(() => pickImport('all'))} title="Replace the model and the tests">Model and tests</button>
           <button role="menuitem" onClick={run(() => pickImport('model'))} title="Replace the model, keep the current tests">Model only</button>
           <button role="menuitem" onClick={run(() => pickImport('tests'))} title="Add tests from a tests or project file to the current ones, or replace them">Tests only</button>
-          <button role="menuitem" onClick={run(() => tireInput.current?.click())} title="Use a fitted Magic Formula tire model (.tir file) for all four tires. Front and rear can differ: Whole car → Inputs → Tire grip model">Tire (.tir)</button>
+          <button role="menuitem" onClick={run(() => tireInput.current?.click())} title="Use a fitted Magic Formula tire model (.tir file) for all four tires. Front and rear can differ: Whole car → Tire grip model">Tire (.tir)</button>
           <button role="menuitem" onClick={run(() => aeroInput.current?.click())} title="Aerodynamic characteristics: constant coefficients or a ride-height map (JSON or CSV, e.g. from a CFD tool)">Aero data</button>
           <button role="menuitem" onClick={run(openCsvDialog)} title="Points from a CSV (CAD, a spreadsheet, or one exported here), in the frame and units you choose">Hardpoints CSV…</button>
           <div className="menu-sep" />

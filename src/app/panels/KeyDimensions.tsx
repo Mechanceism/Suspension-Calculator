@@ -5,6 +5,7 @@
  * The pieces (value box, choice, range) are shared with the Key dimensions page (K3, KeyDimensionsPage.tsx).
  */
 import { useState } from 'react';
+import { Hint } from './info';
 import type { CornerId } from '../../core/vehicle/vehicle';
 import { GEOMETRY_DIMS, type KeyDim } from '../../core/optimize/keyDims';
 import { useApp } from '../store';
@@ -124,11 +125,11 @@ export function KeyDimensions({ roots, geometryOnly = false }: { roots: CornerId
   if (!groups.length) return null;
   return (
     <Section title="Key dimensions" open={startOpen}>
-      <p className="hint">
+      <Hint>
         The numbers you design to. <b>Known</b>: the optimizer leaves it (locked). <b>Find it for me</b>: the optimizer picks it within
         the range, moving its points together. <b>Not sure</b>: left as it is (its points free or not as they are). The upper frame
         width can follow the lower instead. Type a value to move the points to it. More on the Key dimensions tab.{geometryOnly && ' The same setting serves the Whole car and Tests optimizers.'}
-      </p>
+      </Hint>
       <table className="opt-table key-dims">
         <thead><tr><th>Dimension</th><th>Now</th><th>You</th></tr></thead>
         <tbody>

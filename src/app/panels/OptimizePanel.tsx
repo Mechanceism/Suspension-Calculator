@@ -1,12 +1,13 @@
 /**
  * Optimizer panels, all shown in the Optimize tab (top bar):
- *  - CornerOptimizeRun + CornerOptimizeSettings: one corner design, kinematic + per-tire grip goals.
- *  - VehicleOptimizeRun + VehicleOptimizeSettings + VehicleWhatMatters: every corner design at once, goals from
+ *  - CornerOptimizeRun + CornerGoals, CornerSearch: one corner design, kinematic + per-tire grip goals.
+ *  - VehicleOptimizeRun + VehicleGoals, VehicleCases, Limits, VehicleSearch + VehicleWhatMatters: every corner design at once, goals from
  *    the whole-car solve in chosen load cases (cornering, braking, accelerating).
  * Both: pick goals and free coordinates (each with a range), run in the background, review
  * before → after, Apply (with Undo). Locked coordinates never move; locked arm dimensions are held.
  */
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
+import { Hint } from './info';
 import { create, type StoreApi, type UseBoundStore } from 'zustand';
 import { parseValue, type Quantity } from '../../core/units/units';
 import {
@@ -224,10 +225,10 @@ function GoalList({ rows, show, now, onChange, kinds, addCorners, conflicts, emp
       </div>
       {allShown.length > 0 ? (
         <table className="opt-table goal-list">
-          <thead><tr><th /><th>Goal</th><th>Corners</th><th>Target</th><th>Wt</th><th>Now</th><th /><th /></tr></thead>
+          <thead><tr><th /><th>Goal</th><th>Corners</th><th>Target</th><th title="Weight: how much this goal counts">Wt</th><th>Now</th><th /></tr></thead>
           <tbody>
             {sections.flatMap((sec) => [
-              <tr key={`sec:${sec.key}`} className="goal-group"><td colSpan={8}>{sec.title}</td></tr>,
+              <tr key={`sec:${sec.key}`} className="goal-group"><td colSpan={7}>{sec.title}</td></tr>,
               ...sec.rows.map((g) => {
                 const m = metaFor(g.kind);
                 const clash = conflicts.has(g.id);
@@ -246,8 +247,7 @@ function GoalList({ rows, show, now, onChange, kinds, addCorners, conflicts, emp
                         : <GoalTarget kind={g.kind} m={m} g={g} ranged={rangeable(g.kind)} onChange={(p) => patch(g.id, p)} />}
                     </td>
                     <td><ValueInput field={g.weight} unit="" width={36} onCommit={(t) => patch(g.id, { weight: parseField(t, 'ratio', g.weight) })} /></td>
-                    <td className="mono muted nowrap">{ph ? '' : now ? nowText(m, now(g)) : '…'}</td>
-                    <td className="unit nowrap">{g.kind === 'bumpSteer' ? '° (max)' : disp.conv(m.unit).unit}</td>
+                    <td className="mono muted goal-now">{ph ? '' : now ? nowText(m, now(g)) : '…'} <span className="unit nowrap">{g.kind === 'bumpSteer' ? '° (max)' : disp.conv(m.unit).unit}</span></td>
                     <td className="nowrap">
                       {!ph && <button className="icon-btn" onClick={() => onChange(duplicateRow(rows, g.id))} title="Duplicate this goal (then give the copy other corners or another target)">⧉</button>}
                       {removable(allShown, g) && <button className="icon-btn" onClick={() => remove(g.id)} title="Remove this goal">✕</button>}
@@ -332,7 +332,7 @@ function FreeCoordinates({ rows, header, update }: { rows: FreeRow[]; header?: R
   return (
     <Section title={`Free coordinates (${free.length})`}>
       {header}
-      <p className="hint">Every coordinate that isn&apos;t locked is free: the optimizer may move it within ±{OPT_DEFAULT_RANGE} mm of where it is, unless you give it its own range (Min / Max). 🔒 keeps one where it is.</p>
+      <Hint>Every coordinate that isn&apos;t locked is free: the optimizer may move it within ±{OPT_DEFAULT_RANGE} mm of where it is, unless you give it its own range (Min / Max). 🔒 keeps one where it is.</Hint>
       {own.length > 0 && (
         <div className="jm-row">
           <button className="chip" title="Forget the ranges you set (and the ones a Tests optimize run widened): back to ±25 mm about where each coordinate is now"
@@ -640,7 +640,7 @@ function LengthRanges({ setup, update }: { setup: OptimizerSetup; update: (fn: (
   });
   return (
     <Section title={`Length ranges (${Object.keys(lr).length})`} open={Object.keys(lr).length > 0}>
-      <p className="hint small-text">Keep a length between a min and max while the points move (an arm: pivot axis to ball joint). Lock it instead to hold it exactly.</p>
+      <Hint>Keep a length between a min and max while the points move (an arm: pivot axis to ball joint). Lock it instead to hold it exactly.</Hint>
       <table className="opt-table">
         <thead><tr><th /><th>Now</th><th>Min</th><th>Max</th></tr></thead>
         <tbody>
@@ -661,9 +661,8 @@ function LengthRanges({ setup, update }: { setup: OptimizerSetup; update: (fn: (
   );
 }
 
-export function CornerOptimizeSettings() {
-  const setup = useSetup();
-  const update = useApp((s) => s.updateOptimizer);
+/** Optimize → Corner → Goals: the rows about the active corner's design, and its presets. */
+export function CornerGoals() {
   const rows = useApp((s) => s.vehicleOptimizer.goals);
   const updateVehicle = useApp((s) => s.updateVehicleOptimizer);
   const droop = useApp((s) => s.droop);
@@ -687,50 +686,60 @@ export function CornerOptimizeSettings() {
   // R3: the rows about this design (a corner of it ticked) that the Corner optimizer uses.
   const mine = (r: GoalRow) => !!cornerKindOf(r.kind) && sharers.some((id) => rowCovers(r, id));
 
+  return (
+    <div className="inspector optimize-panel">
+      <CornerPresets />
+      <Hint>
+        The <b>{root}</b> design{sharers.length > 1 ? ` (shared with ${sharers.filter((s) => s !== root).join(', ')})` : ''} (the active corner's): the
+        optimizer moves only the free coordinates, each within its range, to meet the goals. Locked values never move; locked arm dimensions are held.
+        Travel range <Val v={-Math.abs(droop)} unit="mm" digits={0} /> to +<Val v={Math.abs(bump)} unit="mm" digits={0} /> (motion bar).
+      </Hint>
+        <Hint>
+          The goals about the {root} design (one of its corners ticked). It is one list with the Whole car tab's: a goal added
+          here is for {sharers.join(', ')}; there you see them all.
+        </Hint>
+        <GoalList rows={rows} show={mine} now={now} onChange={(goals) => updateVehicle((v) => ({ ...v, goals }))}
+          kinds={LIST_KINDS.filter((k) => !!cornerKindOf(k))} addCorners={sharers} conflicts={clashIds(rows, links)} metaFor={(k) => GOAL_META[cornerKindOf(k)!]}
+          empty={<>No goals for this design yet: add one below, or use a preset above.</>} />
+    </div>
+  );
+}
+
+/** Optimize → Corner → Search: how the design is judged and searched, and what may move. */
+export function CornerSearch() {
+  const setup = useSetup();
+  const update = useApp((s) => s.updateOptimizer);
+  // (The count of free values follows the design, its locks and the ranges.)
+  useProblemDeps();
   const setField = (k: 'rollAngle' | 'rackCheck' | 'keepClose' | 'rollLoadFactor', q: Quantity, text: string) =>
     update((o) => ({ ...o, [k]: parseField(text, q, o[k]) }));
 
   return (
     <div className="inspector optimize-panel">
-      <p className="hint">
-        The <b>{root}</b> design{sharers.length > 1 ? ` (shared with ${sharers.filter((s) => s !== root).join(', ')})` : ''} (the active corner's): the
-        optimizer moves only the free coordinates, each within its range, to meet the goals. Locked values never move; locked arm dimensions are held.
-        Travel range <Val v={-Math.abs(droop)} unit="mm" digits={0} /> to +<Val v={Math.abs(bump)} unit="mm" digits={0} /> (motion bar).
-      </p>
-      <CornerPresets />
-      <Section title="Goals">
-        <p className="hint small-text">
-          The goals about the {root} design (one of its corners ticked). It is one list with the Whole car tab's: a goal added
-          here is for {sharers.join(', ')}; there you see them all.
-        </p>
-        <GoalList rows={rows} show={mine} now={now} onChange={(goals) => updateVehicle((v) => ({ ...v, goals }))}
-          kinds={LIST_KINDS.filter((k) => !!cornerKindOf(k))} addCorners={sharers} conflicts={clashIds(rows, links)} metaFor={(k) => GOAL_META[cornerKindOf(k)!]}
-          empty={<>No goals for this design yet: add one below, or use a preset above.</>} />
-        <table className="opt-table">
-          <tbody>
-            <tr title="Body roll for the outside-wheel inclination, contact-area and grip goals">
-              <td>Roll angle</td>
-              <td className="nowrap"><ValueInput field={setup.rollAngle} unit="°" width={52} onCommit={(t) => setField('rollAngle', 'angle', t)} /> °</td>
-            </tr>
-            <tr title="Outside-wheel tire load in roll, as a multiple of the static corner load (contact-area and grip goals)">
-              <td>Outside-wheel load in roll</td>
-              <td className="nowrap"><ValueInput field={setup.rollLoadFactor} unit="×" width={52} onCommit={(t) => setField('rollLoadFactor', 'ratio', t)} /> × static</td>
-            </tr>
-            <tr title="Bump steer is also checked with the rack moved this far each way (0 = straight ahead only)">
-              <td>Bump steer also at rack ±</td>
-              <td className="nowrap"><ValueInput field={setup.rackCheck} unit="mm" width={52} onCommit={(t) => setField('rackCheck', 'length', t)} /> mm</td>
-            </tr>
-            <tr title="Keeps the result near the current design when the goals alone don't pin it down. 0 = off.">
-              <td>Prefer small changes</td>
-              <td><ValueInput field={setup.keepClose} unit="" width={52} onCommit={(t) => setField('keepClose', 'ratio', t)} /></td>
-            </tr>
-            <tr>
-              <td>Search</td>
-              <td><SearchSelect value={setup.starts} onChange={(n) => update((o) => ({ ...o, starts: n }))} /></td>
-            </tr>
-          </tbody>
-        </table>
-      </Section>
+      <table className="opt-table">
+        <tbody>
+          <tr title="Body roll for the outside-wheel inclination, contact-area and grip goals">
+            <td>Roll angle</td>
+            <td className="nowrap"><ValueInput field={setup.rollAngle} unit="°" width={52} onCommit={(t) => setField('rollAngle', 'angle', t)} /> °</td>
+          </tr>
+          <tr title="Outside-wheel tire load in roll, as a multiple of the static corner load (contact-area and grip goals)">
+            <td>Outside-wheel load in roll</td>
+            <td className="nowrap"><ValueInput field={setup.rollLoadFactor} unit="×" width={52} onCommit={(t) => setField('rollLoadFactor', 'ratio', t)} /> × static</td>
+          </tr>
+          <tr title="Bump steer is also checked with the rack moved this far each way (0 = straight ahead only)">
+            <td>Bump steer also at rack ±</td>
+            <td className="nowrap"><ValueInput field={setup.rackCheck} unit="mm" width={52} onCommit={(t) => setField('rackCheck', 'length', t)} /> mm</td>
+          </tr>
+          <tr title="Keeps the result near the current design when the goals alone don't pin it down. 0 = off.">
+            <td>Prefer small changes</td>
+            <td><ValueInput field={setup.keepClose} unit="" width={52} onCommit={(t) => setField('keepClose', 'ratio', t)} /></td>
+          </tr>
+          <tr>
+            <td>Search</td>
+            <td><SearchSelect value={setup.starts} onChange={(n) => update((o) => ({ ...o, starts: n }))} /></td>
+          </tr>
+        </tbody>
+      </table>
       <FreeLine count={Object.keys(freeCornerRanges(useApp.getState()).ranges).length + Object.keys(setup.lengthRanges ?? {}).length} what="Free coordinates, setup values and length ranges" workspace="corner" />
     </div>
   );
@@ -761,7 +770,7 @@ export function CornerFreeValues() {
       hint={<>What the <b>{root}</b> design&apos;s optimizer (Optimize tab → Corner) may move: every coordinate that isn&apos;t locked, and the setup values you free.</>}>
       <FreeCoordinates rows={rows} update={(fn) => update((o) => ({ ...o, ranges: fn(o.ranges) }))} />
       <Section title="Setup values">
-        <p className="hint">Not moved unless you free them.</p>
+        <Hint>Not moved unless you free them.</Hint>
         <table className="opt-table">
           <thead><tr><th>Value</th><th /><th>Min</th><th>Max</th></tr></thead>
           <tbody>
@@ -922,7 +931,7 @@ export function atBoundsText(list: ActiveBound[]): string {
  * F28 (round 5): bounds on the characteristics. The optimizer moves the points for the goals; these keep it from
  * wandering into what no one would build. Generic and wide (the same for every car); past one costs heavily.
  */
-function Limits() {
+export function Limits() {
   const o = useApp((s) => s.vehicleOptimizer);
   const update = useApp((s) => s.updateVehicleOptimizer);
   const setB = (k: (typeof BOUND_KINDS)[number], fn: (b: (typeof o.bounds)[typeof k]) => (typeof o.bounds)[typeof k]) =>
@@ -931,10 +940,9 @@ function Limits() {
     const n = Number(text);
     if (Number.isFinite(n)) setB(k, (b) => ({ ...b, [which]: { text, value: n } }));
   };
-  const on = BOUND_KINDS.filter((k) => o.bounds[k].on).length;
   return (
-    <Section title={`Limits (${on} on)`} open={false}>
-      <p className="hint">Bounds on the characteristics: inside them the optimizer is free; past one costs heavily, so it stops there. They are wide and generic on purpose (the same for every car and use) — they only stop designs no one would build. The steering ones apply to steered designs; anti-dive and anti-squat to the car. These also apply to the Tests optimizer.</p>
+    <div className="inspector optimize-panel">
+      <Hint>Bounds on the characteristics: inside them the optimizer is free; past one costs heavily, so it stops there. They are wide and generic on purpose (the same for every car and use) — they only stop designs no one would build. The steering ones apply to steered designs; anti-dive and anti-squat to the car. These also apply to the Tests optimizer.</Hint>
       <label className="check-row" title="When the Tests optimizer reaches a limit (or an adjustment's range end), ask whether to let it go further. Off: it stays within them.">
         <input type="checkbox" checked={o.askLimits} onChange={(e) => update((v) => ({ ...v, askLimits: e.target.checked }))} /> Ask before going past a limit
       </label>
@@ -957,7 +965,7 @@ function Limits() {
       <div className="jm-row">
         <button className="chip" onClick={() => update((v) => ({ ...v, bounds: defaultBounds() }))}>Default limits</button>
       </div>
-    </Section>
+    </div>
   );
 }
 
@@ -1007,7 +1015,7 @@ function Adjustments({ roots, all, ranges, update }: {
   });
   return (
     <Section title="Adjustments" open={startOpen}>
-      <p className="hint">What a mechanic sets without moving a pickup point: static camber and toe (the wheel's alignment at the design position — moving points changes how they change with travel, not these), tire pressure (gas tire model), ride height (the spring preload), and the spring and anti-roll bar rates (judged here in the steady cases; the Tests optimizer also tunes them on the tests driven over time). Free ones move with the points; locked ones (Locks tab) can't be freed.</p>
+      <Hint>What a mechanic sets without moving a pickup point: static camber and toe (the wheel's alignment at the design position — moving points changes how they change with travel, not these), tire pressure (gas tire model), ride height (the spring preload), and the spring and anti-roll bar rates (judged here in the steady cases; the Tests optimizer also tunes them on the tests driven over time). Free ones move with the points; locked ones (Locks tab) can't be freed.</Hint>
       <div className="jm-row">
         <button className="chip" onClick={() => update((r) => ({ ...r, ...adjustmentRanges(useApp.getState()) }))} title="Free every adjustment that isn't locked, with its default range">Free all</button>
         <button className="chip" onClick={() => update((r) => Object.fromEntries(Object.entries(r).filter(([k]) => !parseVehScalarKey(k))))} title="Fix every adjustment">Fix all</button>
@@ -1038,10 +1046,10 @@ function Adjustments({ roots, all, ranges, update }: {
   );
 }
 
-export function VehicleOptimizeSettings({ extra }: { extra?: ReactNode }) {
+/** Optimize → Whole car → Goals: the project's one goal list, with its presets. */
+export function VehicleGoals() {
   const o = useApp((s) => s.vehicleOptimizer);
   const update = useApp((s) => s.updateVehicleOptimizer);
-  const tests = useApp((s) => s.tests);
   const links = useApp((s) => s.links);
   const interacting = useApp((s) => s.interacting);
   const deps = useProblemDeps();
@@ -1088,7 +1096,44 @@ export function VehicleOptimizeSettings({ extra }: { extra?: ReactNode }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [built, interacting]);
 
-  const setField = (k: 'lateralG' | 'brakingG' | 'accelG' | 'keepClose' | 'combinedLatG' | 'combinedBrakeG' | 'exitLatG' | 'exitAccelG', text: string) =>
+  return (
+    <div className="inspector optimize-panel">
+      <Hint>
+        Every corner design together, judged by the whole-car solve. The Tests optimizer uses these settings too: it
+        moves what is free here and stays within the limits (its goals are the tests' pass rules; the goals here are kept alongside).
+        Designs: {roots.map((r) => `${r.root}${r.corners.length > 1 ? ` (${r.corners.join(', ')})` : ''}`).join(' · ')}.
+        Locked values never move; locked arm dimensions are held.
+      </Hint>
+      <VehiclePresets />
+        <Hint>
+          One list for the whole project: the Corner optimizer shows the rows about its design. Goals about tires and corners take
+          the corners ticked; a kind may be added again for other corners or another target. Kinematic goals (camber gain,
+          roll center…) are kept for each design in scope.
+        </Hint>
+        {conflicts.size > 0 && (
+          <p className="hint warn-text">⚠ Rows marked ⚠ ask one design for two different values: the optimizer settles between them. Change a target or the corners.</p>
+        )}
+        <GoalList rows={o.goals} now={nowRow} onChange={(goals) => update((v) => ({ ...v, goals }))} kinds={LIST_KINDS} conflicts={conflicts}
+          empty={<>No goals yet: add one below, or use a preset above.</>} />
+        {goalOn(o.goals, 'lateralLimit') && limitNow && (
+          <p className="hint">
+            Now: the {limitNow.axle} axle runs out of grip first at {limitNow.g.toFixed(3)} g, with the {limitNow.axle === 'front' ? 'rear' : 'front'} at {(limitNow.other * 100).toFixed(0)}%
+            {limitNow.axle === 'front' ? ' (the car pushes wide at the limit).' : ' (the rear slides at the limit).'} The closer the other axle is to 100%, the more of the car's grip is used.
+          </p>
+        )}
+    </div>
+  );
+}
+
+/** Optimize → Whole car → Load cases: the states the car is judged in. */
+export function VehicleCases() {
+  const o = useApp((s) => s.vehicleOptimizer);
+  const update = useApp((s) => s.updateVehicleOptimizer);
+  const tests = useApp((s) => s.tests);
+  const deps = useProblemDeps();
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const built = useMemo(() => buildVehicleProblem(useApp.getState()), deps);
+  const setField = (k: 'lateralG' | 'brakingG' | 'accelG' | 'combinedLatG' | 'combinedBrakeG' | 'exitLatG' | 'exitAccelG', text: string) =>
     update((v) => ({ ...v, [k]: parseField(text, 'ratio', v[k] ?? { text: '0', value: 0 }) }));
   const zeroG = { text: '0', value: 0 };
   const weightCell = (k: FixedCaseKind, on: boolean) => (
@@ -1102,14 +1147,6 @@ export function VehicleOptimizeSettings({ extra }: { extra?: ReactNode }) {
 
   return (
     <div className="inspector optimize-panel">
-      <p className="hint">
-        Every corner design together, judged by the whole-car solve. The Tests optimizer uses these settings too: it
-        moves what is free here and stays within the limits (its goals are the tests' pass rules; the goals here are kept alongside).
-        Designs: {roots.map((r) => `${r.root}${r.corners.length > 1 ? ` (${r.corners.join(', ')})` : ''}`).join(' · ')}.
-        Locked values never move; locked arm dimensions are held.
-      </p>
-      <VehiclePresets />
-      <Section title="Load cases">
         <div className="jm-row">
           <span className="muted">Use</span>
           <select value={o.caseSource && (o.caseSource === 'all' || tests.some((t) => t.id === o.caseSource)) ? o.caseSource : ''}
@@ -1121,7 +1158,7 @@ export function VehicleOptimizeSettings({ extra }: { extra?: ReactNode }) {
           </select>
         </div>
         {built.problem.states && (
-          <p className="hint">Every segment's speed samples of that test are load cases ({built.problem.states?.length ?? 0} states). Turn on <b>Test passes</b> to make every tire stay within its grip.</p>
+          <Hint>Every segment's speed samples of that test are load cases ({built.problem.states?.length ?? 0} states). Turn on <b>Test passes</b> to make every tire stay within its grip.</Hint>
         )}
         <table className="opt-table">
           <thead><tr><th /><th>g</th><th>Weight</th></tr></thead>
@@ -1147,30 +1184,23 @@ export function VehicleOptimizeSettings({ extra }: { extra?: ReactNode }) {
             </tr>
           </tbody>
         </table>
-        <p className="hint">0 = off. Grip, contact area and test reserve are averaged over the cases that are on, by weight. The cornering limit goals find their own cases (while braking: at the braking g of Braking in a turn, else {LIMIT_BRAKING_G} g).</p>
-      </Section>
-      <Section title="Goals">
-        <p className="hint small-text">
-          One list for the whole project: the Corner optimizer shows the rows about its design. Goals about tires and corners take
-          the corners ticked; a kind may be added again for other corners or another target. Kinematic goals (camber gain,
-          roll center…) are kept for each design in scope.
-        </p>
-        {conflicts.size > 0 && (
-          <p className="hint warn-text">⚠ Rows marked ⚠ ask one design for two different values: the optimizer settles between them. Change a target or the corners.</p>
-        )}
-        <GoalList rows={o.goals} now={nowRow} onChange={(goals) => update((v) => ({ ...v, goals }))} kinds={LIST_KINDS} conflicts={conflicts}
-          empty={<>No goals yet: add one below, or use a preset above.</>} />
-        {goalOn(o.goals, 'lateralLimit') && limitNow && (
-          <p className="hint">
-            Now: the {limitNow.axle} axle runs out of grip first at {limitNow.g.toFixed(3)} g, with the {limitNow.axle === 'front' ? 'rear' : 'front'} at {(limitNow.other * 100).toFixed(0)}%
-            {limitNow.axle === 'front' ? ' (the car pushes wide at the limit).' : ' (the rear slides at the limit).'} The closer the other axle is to 100%, the more of the car's grip is used.
-          </p>
-        )}
+        <Hint>0 = off. Grip, contact area and test reserve are averaged over the cases that are on, by weight. The cornering limit goals find their own cases (while braking: at the braking g of Braking in a turn, else {LIMIT_BRAKING_G} g).</Hint>
+    </div>
+  );
+}
+
+/** Optimize → Whole car → Search: how hard it looks, and what may move. */
+export function VehicleSearch() {
+  const o = useApp((s) => s.vehicleOptimizer);
+  const update = useApp((s) => s.updateVehicleOptimizer);
+  useProblemDeps();
+  return (
+    <div className="inspector optimize-panel">
         <table className="opt-table">
           <tbody>
             <tr title="Keeps the result near the current design when the goals alone don't pin it down. 0 = off.">
               <td>Prefer small changes</td>
-              <td><ValueInput field={o.keepClose} unit="" width={52} onCommit={(t) => setField('keepClose', t)} /></td>
+              <td><ValueInput field={o.keepClose} unit="" width={52} onCommit={(t) => update((v) => ({ ...v, keepClose: parseField(t, 'ratio', v.keepClose) }))} /></td>
             </tr>
             <tr>
               <td>Search</td>
@@ -1178,10 +1208,7 @@ export function VehicleOptimizeSettings({ extra }: { extra?: ReactNode }) {
             </tr>
           </tbody>
         </table>
-      </Section>
       <FreeLine count={Object.keys(freeVehicleRanges(useApp.getState()).ranges).length} what="Free coordinates and adjustments" workspace="vehicle" />
-      <Limits />
-      {extra}
     </div>
   );
 }
@@ -1230,7 +1257,7 @@ function FreeValues({ n, hint, children }: { n: number; hint: ReactNode; childre
   return (
     <div className="free-values" id={FREE_VALUES_ID}>
       <div className="free-head">↔ Free for the optimizer <span className="muted">({n})</span></div>
-      <p className="hint">{hint}</p>
+      <Hint>{hint}</Hint>
       {children}
     </div>
   );
@@ -1278,7 +1305,7 @@ export function VehicleOptimizeRun() {
       {goalOn(o.goals, 'lltd') && !roots.some((r) => r.corners.includes('RL') && !r.corners.includes('FL')) && (
         <p className="hint warn-text">
           Front and rear share one design, so the optimizer can't make them differ, and the front share of load transfer
-          (LLTD) depends on exactly that difference. Untick “Rear same dimensions as front” (Corner box) to optimize them separately.
+          (LLTD) depends on exactly that difference. Untick “Rear same dimensions as front” (One corner → Corner) to optimize them separately.
         </p>
       )}
       <Section title="Run">

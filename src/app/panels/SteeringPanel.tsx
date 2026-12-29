@@ -5,7 +5,7 @@ import { parseValue } from '../../core/units/units';
 import { lockKeys } from '../locks';
 import { deg } from '../../core/suspension/characteristics';
 import type { Model } from '../useModel';
-import { FieldRows, Fold, More, fmt } from './FieldRows';
+import { FieldRows, More, fmt } from './FieldRows';
 import { powerSteeringOn } from '../optimizer';
 
 const SYSTEM: SteerKey[] = ['cFactor', 'cFactorLock', 'rackLimit'];
@@ -195,17 +195,17 @@ export function SteeringReadout({ model }: { model: Model }) {
 
 const MECHANISM_SHORT = { rack: 'Rack and pinion', arm: 'Steering arm / plate', centerLink: 'Pitman, idler and center link' } as const;
 
-export function SteeringPanel({ model }: { model: Model }) {
-  const m = useApp((s) => s.geom.steerMechanism ?? 'rack');
+export function SteeringNote() {
+  return <>{MECHANISM_SHORT[useApp((s) => s.geom.steerMechanism ?? 'rack')]}</>;
+}
+export function SteeringPanel() {
   return (
-    <Fold title="Steering" summary={MECHANISM_SHORT[m]} id="corner-steering">
+    <>
       <SteeringSystemFields />
       <More label="Tire forces at the patch…">
         <TireForceFields />
       </More>
       <PowerSteeringFields />
-      <h3 className="subhead">Results</h3>
-      <SteeringReadout model={model} />
-    </Fold>
+    </>
   );
 }

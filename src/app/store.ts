@@ -2,6 +2,7 @@
  * UI state. Geometry fields keep the text the user typed (e.g. "5in") alongside the parsed
  * base-unit value (mm / deg), per GOALS.md § Units.
  */
+import type { CornerTopic, VehicleTopic } from './topics';
 import { create } from 'zustand';
 import { BOUND_KINDS, BOUND_META, type BoundKind } from '../core/optimize/vehicle';
 import { parseValue, formatValue, type Quantity } from '../core/units/units';
@@ -573,6 +574,8 @@ export function parseField(text: string, quantity: Quantity, prev: Field): Field
   return r.ok ? { text, value: r.value } : { text, value: prev.value, error: r.error };
 }
 
+const inspect = (s: { workspace: Workspace }) => (s.workspace === 'vehicle' ? { vehicleTab: 'inspector' as const } : { leftTab: 'inspector' as const });
+
 export interface AppState extends DesignState {
   presetId: string;
   geom: EditableGeometry;
@@ -621,9 +624,9 @@ export interface AppState extends DesignState {
   steer: Record<SteerKey, Field>;
 
   selection: Selection;
-  leftTab: 'inspector' | 'browser' | 'table' | 'locks';
-  /** Vehicle workspace sidebar tab. */
-  vehicleTab: 'keydims' | 'inputs' | 'locks';
+  /** The topic shown in the inputs (round 38: one at a time), for one corner and for the whole car. */
+  leftTab: CornerTopic;
+  vehicleTab: VehicleTopic;
   /** Round 9, K3: the key dimension drawn in the Vehicle view (its range key; null: none). */
   keyDimShown: string | null;
   /** Road under the Vehicle view: grade (%, + uphill), bank (deg, + left side lower), bumps per wheel (mm). */
@@ -2897,8 +2900,8 @@ export const useApp = create<AppState>((set, get) => ({
   },
 
   selection: null,
-  leftTab: 'inspector',
-  vehicleTab: 'inputs',
+  leftTab: 'hardpoints',
+  vehicleTab: 'vehicle',
   keyDimShown: null,
   roadGrade: 0,
   activeTestId: null,
@@ -2918,7 +2921,8 @@ export const useApp = create<AppState>((set, get) => ({
   measureMode: false,
   measure: [],
 
-  select: (selection) => set(selection ? { selection, leftTab: 'inspector', customPick: null } : { selection, customPick: null }),
+  // (The inputs follow what is picked: its Inspector, beside the view it was picked in.)
+  select: (selection) => set(selection ? { selection, ...inspect(get()), customPick: null } : { selection, customPick: null }),
   customPick: null,
   previewGeometry: null,
   movePoints: (keys, delta) => {
@@ -2947,7 +2951,7 @@ export const useApp = create<AppState>((set, get) => ({
     const next = allIn ? current.filter((k) => !keys.includes(k)) : [...new Set([...current, ...keys])];
     set({
       selection: next.length === 0 ? null : next.length === 1 ? { kind: 'point', id: next[0]! } : { kind: 'points', ids: next },
-      leftTab: 'inspector',
+      ...inspect(get()),
     });
   },
   movePoint: (key, delta) => {

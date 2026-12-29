@@ -4,6 +4,7 @@
  * or a body you add. A corner needs exactly one free motion with the steering held (the travel).
  */
 import { useApp } from '../store';
+import { Hint } from './info';
 import { ValueInput } from './ValueInput';
 import { parseValue } from '../../core/units/units';
 import { customFreedom, customProblems, JOINT_EQUATIONS, type CustomJoint, type CustomJointKind, type CustomLinkage } from '../../core/suspension/customLinkage';
@@ -126,11 +127,11 @@ export function LinkageEditor() {
         </select>
         <span className="muted">(its points: Coilover in the parts below)</span>
       </div>
-      <p className="hint small-text">
+      <Hint>
         Click a joint's point in the view to move it with the X / Y / Z arrows. The corner optimizer can move them too (One corner → Locks → Free for the optimizer → Linkage points).
         Steering: a rod (or joint) to the Steering rack steers the knuckle; without one the corner doesn&apos;t steer. The instant axis,
         roll center and steering axis (KPI, caster) come from how the knuckle actually moves.
-      </p>
+      </Hint>
     </div>
   );
 }

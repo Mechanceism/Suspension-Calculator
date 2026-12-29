@@ -5,6 +5,7 @@
  * editable (kept in this browser).
  */
 import { Fragment, useEffect, useMemo, useState } from 'react';
+import { Hint } from './info';
 import { useApp } from '../store';
 import { modelSnapshot } from '../project';
 import { characterValues, useCharacterRefs, setReference, resetReferences } from '../character';
@@ -127,7 +128,7 @@ function CarsCharacter({ list, refs }: { list: CarChar[]; refs: References }) {
     <>
       <p className="char-summary">{list.map((c) => <Fragment key={c.car.id}><span className="nowrap"><CarName car={c.car} bold name={`${c.car.snap ? `“${c.car.label}”` : 'Current design'}:`} /></span> {characterSummary(c.m)}<br /></Fragment>)}</p>
       <Section title="Match by kind of driving">
-        {!one && <p className="hint">Each car's overall match (hover a cell for its front, rear and car).</p>}
+        {!one && <Hint>Each car's overall match (hover a cell for its front, rear and car).</Hint>}
         <table className="opt-table char-match">
           <thead><tr><th>Kind</th>{one ? <><th>Front</th><th>Rear</th><th>Car</th><th>Overall</th></> : list.map(dot)}</tr></thead>
           <tbody>
@@ -151,7 +152,7 @@ function CarsCharacter({ list, refs }: { list: CarChar[]; refs: References }) {
         </table>
       </Section>
       <Section title="Characteristics">
-        <p className="hint">Under each: the typical range of each kind as a band (colors as above; hover for the numbers) and {one ? 'the car’s value as a line' : 'each car’s value as a line in its color'}, on a scale in the row's unit (hover a line for its value). <span className="char-approx">≈</span> and a hatched band: an estimate — no published value was found, so it's a ballpark (a row marked ≈ has only estimates).</p>
+        <Hint>Under each: the typical range of each kind as a band (colors as above; hover for the numbers) and {one ? 'the car’s value as a line' : 'each car’s value as a line in its color'}, on a scale in the row's unit (hover a line for its value). <span className="char-approx">≈</span> and a hatched band: an estimate — no published value was found, so it's a ballpark (a row marked ≈ has only estimates).</Hint>
         <table className="opt-table char-rows">
           <thead><tr><th>Characteristic</th>{list.map(head)}</tr></thead>
           <tbody>
@@ -225,10 +226,10 @@ export function CharacterPanel({ cars }: { cars: ComparedCar[] }) {
   return (
     <section className="panel compare-panel">
       <h2>Setup character</h2>
-      <p className="hint">Each axle's characteristics and adjustments against the ranges typical for each kind of driving, and how well {one || !list ? 'the car matches' : 'each car matches'} each: 100 % at the middle of a range, 50 % at its ends, 0 a whole range-width from the middle. A car tuned for two kinds should sit between them. The ranges are typical values, rounded and wide — a guide, not rules (edit them below); hover a characteristic for where its ranges come from. The optimizer doesn't aim for them: it moves the free coordinates for its goals and the tests, within its Limits.</p>
+      <Hint>Each axle's characteristics and adjustments against the ranges typical for each kind of driving, and how well {one || !list ? 'the car matches' : 'each car matches'} each: 100 % at the middle of a range, 50 % at its ends, 0 a whole range-width from the middle. A car tuned for two kinds should sit between them. The ranges are typical values, rounded and wide — a guide, not rules (edit them below); hover a characteristic for where its ranges come from. The optimizer doesn't aim for them: it moves the free coordinates for its goals and the tests, within its Limits.</Hint>
       {body}
       <Section title="Reference ranges" open={false}>
-        <p className="hint">Typical values per kind of driving, rounded and wide: from published sources where there are any (ride frequency, KPI, roll-center height), from setup guides and judgment otherwise — hover a row for its sources (all of them: docs/CHARACTER_SOURCES.md). ≈: an estimate (a range you edit is yours: no ≈). Pick a kind and edit its ranges; your edits are kept on this computer for every design.</p>
+        <Hint>Typical values per kind of driving, rounded and wide: from published sources where there are any (ride frequency, KPI, roll-center height), from setup guides and judgment otherwise — hover a row for its sources (all of them: docs/CHARACTER_SOURCES.md). ≈: an estimate (a range you edit is yours: no ≈). Pick a kind and edit its ranges; your edits are kept on this computer for every design.</Hint>
         <div className="jm-row">
           {STYLES.map((st) => (
             <button key={st} className={`chip${st === edit ? ' on' : ''}`} onClick={() => setEdit(st)}><span className="char-dot" style={{ background: STYLE_COLOR[st] }} />{STYLE_LABEL[st]}</button>

@@ -4,6 +4,7 @@
  * (one Python script where OpenFOAM is). The results come back as a version 2 aero file.
  */
 import { useContext, useMemo, useRef, useState } from 'react';
+import { Hint } from './info';
 import { useApp } from '../store';
 import { MESH_LEVELS, openfoamCase, type MeshLevel } from '../../core/cfd/openfoamCase';
 import { cfdCarOf, cfdZip, cfdResultsFromFiles, cfdAeroText, caseName } from '../cfd/cfdSetup';
@@ -119,7 +120,7 @@ function CfdOpen({ step }: { step: 'shape' | 'mesh' | 'conditions' | 'run' }) {
     <>
       {step === 'shape' && (
         <>
-          <p className="hint">What goes in the virtual wind tunnel. The wheels turn at the road&apos;s speed.</p>
+          <Hint>What goes in the virtual wind tunnel. The wheels turn at the road&apos;s speed.</Hint>
           <div className="jm-row" title="What is put in the tunnel: a body from the car's sizes, or your model of it (from a file, Fusion or Blender)">
             <span className="small-text">Shape</span>
             <button className={`chip${!own ? ' on' : ''}`} onClick={() => useCfd.setState({ useOwn: false })} title="A closed, rounded body over the wheelbase, tracks and ride heights, with the car's wheels and tires">A body from the sizes</button>
@@ -166,7 +167,7 @@ function CfdOpen({ step }: { step: 'shape' | 'mesh' | 'conditions' | 'run' }) {
               </button>
             ))}
           </div>
-          <p className="hint">{MESH_HINT[o.mesh]} {MESH_LEVELS[o.mesh].iterations} iterations a case, the last {MESH_LEVELS[o.mesh].average} averaged; about 2.5 GB of memory per million cells.</p>
+          <Hint>{MESH_HINT[o.mesh]} {MESH_LEVELS[o.mesh].iterations} iterations a case, the last {MESH_LEVELS[o.mesh].average} averaged; about 2.5 GB of memory per million cells.</Hint>
           <label className="check-row" title="Each wheel's forces as an Aero part of its own (a node you can turn off), not in the car's own numbers.">
             <input type="checkbox" checked={o.wheelsAsParts} onChange={() => setCfdOptions({ wheelsAsParts: !o.wheelsAsParts })} />
             The wheels as Aero parts of their own
@@ -176,10 +177,10 @@ function CfdOpen({ step }: { step: 'shape' | 'mesh' | 'conditions' | 'run' }) {
       )}
       {step === 'conditions' && (
         <>
-          <p className="hint">
+          <Hint>
             The sweep plan: the ride heights through the car&apos;s travel, yaw and roll, at the tests&apos; speeds, so the result covers how the car is driven.
             Running your own CFD or a wind tunnel? Take the plan as a file, and import the results under <i>In use</i>.
-          </p>
+          </Hint>
           <div className="jm-row"><button className="chip" onClick={() => exportAeroSweep()} title="A CSV with a row a condition, its forces to fill in">Export the plan (.csv)</button></div>
           <table className="small-table">
             <thead><tr><th>#</th><th>For</th><th>Speed</th><th title="Ride height at the front / rear axle">Ride height</th><th>Yaw</th><th>Roll</th></tr></thead>

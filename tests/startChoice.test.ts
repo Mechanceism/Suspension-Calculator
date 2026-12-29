@@ -9,7 +9,7 @@ import { useStartChoice, openStartChoice, startWith, startsWithChoice, exploreDe
 import { StartChoice, StartChoiceWindow } from '../src/app/panels/StartChoice';
 
 const reset = () => {
-  useApp.setState({ ...defaultDesign(), workspace: 'corner', vehicleTab: 'inputs', fileName: null, notice: null } as Partial<AppState>);
+  useApp.setState({ ...defaultDesign(), workspace: 'corner', vehicleTab: 'vehicle', fileName: null, notice: null } as Partial<AppState>);
   useWizard.setState({ open: false, step: 0 });
   useStartChoice.setState({ open: false, startup: false });
 };

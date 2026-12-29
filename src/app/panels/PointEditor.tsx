@@ -4,6 +4,7 @@
  * pivot axis). Steps and typed amounts follow the display units.
  */
 import { useEffect, useMemo, useState } from 'react';
+import { Hint } from './info';
 import { vec3, sub, length, normalize, type Vec3 } from '../../core/math/vec3';
 import { parseValue, UNITS } from '../../core/units/units';
 import { alongLine } from '../../core/math/dimension';
@@ -127,7 +128,7 @@ export function GroupMove({ ids }: { ids: PointKey[] }) {
       <StepRow />
       <SnapRow />
       <MoveBy onMove={(d) => movePoints(ids, d)} />
-      <p className="hint">Or drag the X / Y / Z arrows at the center of the selection in the viewport.</p>
+      <Hint>Or drag the X / Y / Z arrows at the center of the selection in the viewport.</Hint>
     </div>
   );
 }
@@ -206,10 +207,10 @@ function AlongLine({ id }: { id: PointKey }) {
           </tr>
         </tbody>
       </table>
-      <p className="hint">
+      <Hint>
         Slides this joint on its current line to {pointLabel(toward, geom.kind, layoutOf(geom))} (+ = toward), keeping the direction: no need to work out X, Y and Z.
         Or drag the yellow arrow in the viewport.{blocked && ` Locked: ${lockedAxes.map((a) => AXES[a]).join(', ')}.`}
-      </p>
+      </Hint>
     </div>
   );
 }
@@ -250,7 +251,7 @@ export function PointEditor({ id }: { id: PointKey }) {
       </table>
       <StepRow />
       <SnapRow />
-      <p className="hint">Drag the X / Y / Z arrows on the joint in the viewport to move it.</p>
+      <Hint>Drag the X / Y / Z arrows on the joint in the viewport to move it.</Hint>
       <MoveBy onMove={(d) => movePoint(id, d)} />
       <AlongLine id={id} />
       <div className="jm-row">

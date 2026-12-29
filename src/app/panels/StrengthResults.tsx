@@ -6,6 +6,7 @@
  * several: each part's margin in each car, the reference car's order.
  */
 import { useMemo } from 'react';
+import { Hint } from './info';
 import { useApp } from '../store';
 import { factorOf, strengthRoot, type StrengthSettings } from '../../core/suspension/strength';
 import { loadText } from '../../core/tests/partUse';
@@ -51,7 +52,7 @@ function OneCar({ p, by }: { p: CarParts; by: StrengthBy }) {
         {own ? '' : <>“{p.car.tag}” · </>}From {ran} of {tests.length} test{tests.length === 1 ? '' : 's'}: the least margin <b>{marginText(rows.reduce((a, b) => (b.w.use > a.w.use ? b : a)).w.use)}</b>
         {broke ? <span className="warn-text"> · {broke} part{broke > 1 ? 's' : ''} would have broken</span> : under ? <span className="warn-text"> · {under} under {under > 1 ? 'their' : 'its'} safety factor</span> : <> · every part within its safety factor</>}
       </p>
-      <p className="hint">The colour: the part&apos;s worst load {by === 'factor' ? '× the safety factor it needs ' : ''}as a share of its strength (the switch at the 3D view&apos;s bottom right). Parts on the estimate share one general rating; give a part its own strength in the Strength menu{own ? ' (a row opens it there)' : ''}.</p>
+      <Hint>The colour: the part&apos;s worst load {by === 'factor' ? '× the safety factor it needs ' : ''}as a share of its strength (the switch at the 3D view&apos;s bottom right). Parts on the estimate share one general rating; give a part its own strength in the Strength menu{own ? ' (a row opens it there)' : ''}.</Hint>
       <table className="corner-table strength-results-table">
         <thead><tr><th /><th>Part</th><th title="Its strength ÷ the most any test loaded it">Margin</th><th title="The safety factor it needs (Strength menu)">Needs</th><th>Test</th><th>Load then</th></tr></thead>
         <tbody>
@@ -82,7 +83,7 @@ function ManyCars({ parts, by }: { parts: CarParts[]; by: StrengthBy }) {
   const missing = parts.filter((p) => !p.worst.size);
   return (
     <>
-      <p className="hint">Each part&apos;s margin (its strength ÷ the most any of that car&apos;s tests loaded it) in each car, coloured as the 3D view (the reference car, {parts[0]!.car.tag}, is the one coloured there). The current design&apos;s from its tests&apos; last runs; a snapshot&apos;s as saved with it.</p>
+      <Hint>Each part&apos;s margin (its strength ÷ the most any of that car&apos;s tests loaded it) in each car, coloured as the 3D view (the reference car, {parts[0]!.car.tag}, is the one coloured there). The current design&apos;s from its tests&apos; last runs; a snapshot&apos;s as saved with it.</Hint>
       {missing.length > 0 && <p className="muted small-text">No part loads for {missing.map((p) => `“${p.car.tag}”`).join(', ')}: {missing.some((p) => !p.car.snap) ? 'run the current design’s tests; ' : ''}a snapshot saved before part loads were kept, or without its tests run, has none.</p>}
       {keys.length > 0 && (
         <table className="corner-table strength-results-table">

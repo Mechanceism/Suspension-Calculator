@@ -16,7 +16,7 @@ const SECTIONS: { title: string; rows: [string, string][] }[] = [
   {
     title: 'Editing',
     rows: [
-      ['Click a part or joint', 'Edit it in the Inspector (Corner and Vehicle tabs; Tests and Results only show the car)'],
+      ['Click a part or joint', 'Its settings, results, loads and strength together: the Inspector (One corner, Whole car)'],
       ['Shift / Ctrl + click', 'Add to a multi-selection'],
       ['Drag X / Y / Z arrows', 'Move the selection (snaps to the grid if on)'],
       ['Drag the yellow → arrow', 'Slide a joint along its line (Inspector → Along the line toward)'],
@@ -66,6 +66,7 @@ const SECTIONS: { title: string; rows: [string, string][] }[] = [
   {
     title: 'File & history',
     rows: [
+      ['Ctrl + K', 'Search: settings, results, parts, joints and commands'],
       ['Ctrl + Z', 'Undo'],
       ['Ctrl + Y / Ctrl + Shift + Z', 'Redo'],
       ['Ctrl + S', 'Save'],

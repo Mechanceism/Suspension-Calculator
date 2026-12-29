@@ -7,7 +7,7 @@
 import { create } from 'zustand';
 import type { Workspace } from '../store';
 import {
-  WIN_IDS, PRESETS, boxesOf, closeWin, defaultLayout, dropWin, fromDocks, homeOf, isShown, openWin as openIn, placeOf, readLayout, stackWith, without,
+  WIN_IDS, PRESETS, boxesOf, closeWin, defaultLayout, dropWin, fromDocks, homeOf, isShown, openWin as openIn, placeOf, readLayout, stackWith, withCurves, without,
   type Layout, type PresetId, type TileBox, type SplitBox, type WinId, type WinRect,
 } from './layout';
 
@@ -34,9 +34,12 @@ export function readWindows(raw: unknown, old: unknown = null): WindowsState {
   const d = defaultWindows();
   const docks = fromDocks(old);
   if (docks) for (const t of ['corner', 'vehicle', 'tests', 'compare'] as const) d.tabs[t] = structuredClone(docks);
-  const r = raw as Partial<WindowsState> | null;
+  if (docks) d.tabs.corner = withCurves(d.tabs.corner);
+  const r = raw as (Partial<WindowsState> & { curves?: true }) | null;
   if (!r || typeof r !== 'object') return d;
   for (const t of TAB_IDS) d.tabs[t] = readLayout(r.tabs?.[t]) ?? d.tabs[t];
+  // (Saved before the curves had a window: a tab behind the results, once.)
+  if (!r.curves) d.tabs.corner = withCurves(d.tabs.corner);
   // (Popped-out windows don't survive a reload — the browser closes them —: they are back in their places.)
   for (const s of Array.isArray(r.saved) ? r.saved : []) {
     const layout = readLayout(s?.layout);
@@ -47,7 +50,7 @@ export function readWindows(raw: unknown, old: unknown = null): WindowsState {
 const stored = (k: string): unknown => { try { return JSON.parse(globalThis.localStorage?.getItem(k) ?? 'null'); } catch { return null; } };
 
 export const useWindows = create<WindowsState>(() => readWindows(stored(KEY), stored(OLD_KEY)));
-useWindows.subscribe((s) => { try { globalThis.localStorage?.setItem(KEY, JSON.stringify({ tabs: s.tabs, saved: s.saved })); } catch { /* private mode: not saved */ } });
+useWindows.subscribe((s) => { try { globalThis.localStorage?.setItem(KEY, JSON.stringify({ tabs: s.tabs, saved: s.saved, curves: true })); } catch { /* private mode: not saved */ } });
 
 /** The layout of the tab shown. */
 export const layoutNow = (s: WindowsState = useWindows.getState()): Layout => s.tabs[s.tab];
@@ -63,10 +66,10 @@ export const whereIs = (s: WindowsState, id: WinId) => (s.popped[id] ? 'popout' 
 /** Whether a window can be seen (its tab shown, or in a window of its own). */
 export const winShown = (s: WindowsState, id: WinId) => !!s.popped[id] || isShown(layoutNow(s), id);
 
-/** The tiles and handles on the page now (the popped-out windows' room given to the others). */
-export function pageBoxes(s: WindowsState, size: { w: number; h: number }, auto?: number): { tiles: TileBox[]; splits: SplitBox[] } {
+/** The tiles and handles on the page now (the popped-out windows' room given to the others; `off`: not in this tab). */
+export function pageBoxes(s: WindowsState, size: { w: number; h: number }, auto?: number, off: readonly WinId[] = []): { tiles: TileBox[]; splits: SplitBox[] } {
   const l = layoutNow(s);
-  return boxesOf(without(l.tree, Object.keys(s.popped) as WinId[]), { x: 0, y: TOPBAR, w: size.w, h: size.h - TOPBAR }, auto);
+  return boxesOf(without(l.tree, [...Object.keys(s.popped) as WinId[], ...off]), { x: 0, y: TOPBAR, w: size.w, h: size.h - TOPBAR }, auto);
 }
 /** The room the 3D view has (a window that opens floating is put over it). */
 const viewRect = () => { const s = useWindows.getState(); return pageBoxes(s, page()).tiles.find((t) => t.tabs.includes('view'))?.rect; };

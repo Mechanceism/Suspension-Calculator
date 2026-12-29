@@ -16,7 +16,18 @@ export const carDash = (i: number) => CAR_DASHES[i % CAR_DASHES.length]!;
 
 /** Round 23, step 4: Strength — the current design's parts coloured by the tests' worst loads. */
 export type CompareMode = 'corners' | 'vehicles' | 'tests' | 'character' | 'strength';
-const loadPins = (): string[] => { try { return JSON.parse(localStorage.getItem('susp.comparePins') ?? '[]') as string[]; } catch { return []; } };
+/** The result rows pinned (`corner|Geometry|Camber`): shown first, in the Design tab's results and in Results. */
+export const FIRST_PINS = ['corner|Geometry|Camber', 'corner|Geometry|Toe', 'corner|Geometry|Roll center height', 'corner|Spring & ride|Motion ratio', 'corner|Spring & ride|Ride frequency',
+  'vehicle|Grip|Most grip use (any tire)', 'vehicle|Body|Roll', 'vehicle|Lateral load transfer|Front share (LLTD)', 'vehicle|Lateral load transfer|Roll gradient'];
+const loadPins = (): string[] => {
+  try { const v = JSON.parse(localStorage.getItem('susp.comparePins') ?? 'null') as unknown; return Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : FIRST_PINS; } catch { return FIRST_PINS; }
+};
 export const useCompareView = create<{ mode: CompareMode; pins: string[]; onlyDiff: boolean; picked: string | null; allCorners: boolean }>(() => ({
   mode: 'vehicles', pins: loadPins(), onlyDiff: false, picked: null, allCorners: false,
 }));
+export function togglePin(key: string) {
+  const pins = useCompareView.getState().pins;
+  const next = pins.includes(key) ? pins.filter((k) => k !== key) : [...pins, key];
+  useCompareView.setState({ pins: next });
+  try { localStorage.setItem('susp.comparePins', JSON.stringify(next)); } catch { /* private mode */ }
+}

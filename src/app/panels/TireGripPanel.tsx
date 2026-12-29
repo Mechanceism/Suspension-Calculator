@@ -5,6 +5,7 @@
  * best lean, sliding share). The contact-patch pressure model below it only feeds the contact-area goal.
  */
 import { useMemo, useRef, useState, type ReactNode } from 'react';
+import { Hint } from './info';
 import { mfLateral, mfLongitudinal, mfPeaks, mfPeakSlips, nominalLoad, type TireGrip } from '../../core/tire/magicFormula';
 import type { TirModel } from '../../core/tire/tir';
 import { useApp, MF_KEYS, MF_META, GRIP_META, CORNER_NAMES, type MFKey, type TireAxle } from '../store';
@@ -19,24 +20,16 @@ import { switchWorkspace } from '../viewport/SafeHtml';
 import { useDisplay } from '../units';
 import { TIRE_COMPOUNDS, COMPOUND_CURVES, COMPOUND_LABEL, gripAtTemperature, type TireCompound } from '../../core/tire/thermal';
 
-/** Round 7 (I2): the tire grip model is the whole car's (per axle) — Whole car → Inputs → *Tire grip model*. */
-export const TIRE_GRIP_SECTION = 'tire-grip-model';
-
-/** Go to Whole car → Inputs → Tire grip model, opened and scrolled into view. */
+/** Round 7 (I2): the tire grip model is the whole car's (per axle) — Whole car → *Tire grip model*. */
+/** Go to Whole car → Tire grip model, shown. */
 export function goToTireGripModel(): void {
   switchWorkspace('vehicle');
-  useApp.getState().set('vehicleTab', 'inputs');
-  setTimeout(() => {
-    const el = document.getElementById(TIRE_GRIP_SECTION) as HTMLDetailsElement | null;
-    if (!el) return;
-    el.open = true;
-    el.scrollIntoView({ block: 'start', behavior: 'smooth' });
-  }, 50);
+  useApp.getState().set('vehicleTab', 'grip');
 }
 
 /** A link to the tire grip model (from the pages that use it). */
 export function TireGripLink({ children = 'Tire grip model' }: { children?: ReactNode }) {
-  return <button className="link-btn" onClick={goToTireGripModel} title="Whole car → Inputs → Tire grip model (Magic Formula, per axle, .tir files)">{children}</button>;
+  return <button className="link-btn" onClick={goToTireGripModel} title="Whole car → Tire grip model (Magic Formula, per axle, .tir files)">{children}</button>;
 }
 
 /** What the grip model is: generic, or the .tir file(s) — the section's badge (W13: each Tire model node's). */
@@ -269,10 +262,10 @@ export function TireGripFields() {
       <details className="tire-advanced">
         <summary>Contact patch (contact-area goal)</summary>
         <FieldRows rows={[{ label: GRIP_META.carcassShare.label, field: grip.carcassShare, unit: '', hint: GRIP_META.carcassShare.hint, onCommit: (t: string) => setGripField('carcassShare', t) }]} />
-        <p className="hint">
+        <Hint>
           The patch shape and its pressure spread come from the tire geometry: they feed the <i>contact area</i> goal and the
           pressure readouts. Grip, slip and pass / fail use the tire grip model above.
-        </p>
+        </Hint>
       </details>
       <TireFit />
     </div>

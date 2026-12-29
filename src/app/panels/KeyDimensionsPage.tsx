@@ -8,6 +8,7 @@
  * keyDimActions.ts): this page keeps no copy of its own, only which Not sure ones are listed (`keyDims`).
  */
 import { useState, type ReactNode } from 'react';
+import { Hint } from './info';
 import { CORNER_IDS, type CornerId } from '../../core/vehicle/vehicle';
 import { frameGroups, type KeyDim } from '../../core/optimize/keyDims';
 import { getPoint, type HardpointId } from '../../core/optimize/corner';
@@ -315,10 +316,10 @@ export function KeyDimensionsPage({ model }: { model: VehicleModel | null }) {
         <b>{n.known}</b> known · <b className="kd-c-find">{n.find}</b> to find · <b className="kd-c-est">{n.estimated}</b> estimated
         {n.linked > 0 && <> · <b>{n.linked}</b> linked</>}
       </p>
-      <p className="hint">
+      <Hint>
         The numbers you design to. Click a faint one to add it; then say whether you <b>know</b> it (locked), want the optimizer
         to <b>find it for you</b> within a min–max, or are <b>not sure</b> (left as it is, an estimate). Typing a value moves the points.
-      </p>
+      </Hint>
       {rootR !== rootF && (
         <nav className="seg-switch" role="tablist">
           <button role="tab" aria-selected={view === 'front'} className={`chip${view === 'front' ? ' on' : ''}`} onClick={() => setView('front')}>Front design</button>

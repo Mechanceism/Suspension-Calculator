@@ -4,10 +4,10 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { useApp } from '../src/app/store';
 import { buildVehicleProblem, currentCar } from '../src/app/optimizer';
 import { assembleVehicle } from '../src/core/optimize/vehicle';
-import { Fold, More, Section } from '../src/app/panels/FieldRows';
+import { More, Section } from '../src/app/panels/FieldRows';
 import { useShownMemo } from '../src/app/panels/shown';
 import { CfdStep } from '../src/app/panels/CfdPanel';
-import { VehicleInputs } from '../src/app/panels/VehiclePanels';
+import { Topics } from '../src/app/panels/Topics';
 
 // Round 34, L4: a closed section calculates nothing from the car.
 describe('closed sections', () => {
@@ -22,16 +22,14 @@ describe('closed sections', () => {
     const closed = counted(createElement(Section, { title: 'a', open: false, children: costly }));
     expect(closed.runs).toBe(0);
     expect(closed.html).toContain('waiting'); // still in the page
-    expect(counted(createElement(Fold, { title: 'a', children: costly })).runs).toBe(0);
     expect(counted(createElement(More, { children: costly })).runs).toBe(0);
     expect(counted(createElement(Section, { title: 'a', open: false, children: createElement(Section, { title: 'b', open: true, children: costly }) })).runs).toBe(0);
   });
 
-  it('keep their fields in the page for the settings search', () => {
-    const html = renderToStaticMarkup(createElement(VehicleInputs, { model: null }));
-    for (const t of ['Steering-wheel inertia', 'Aerodynamics']) expect(html).toContain(t);
-    // (Round 38: the wind tunnel's steps are the Aero tab's; a step in a closed section builds nothing.)
-    expect(html).toContain('Open in the Aero tab');
+  it('nor does a topic that is not shown, nor a wind-tunnel step in a closed section', () => {
+    const topics = (['a', 'b'] as const).map((id) => ({ id, short: id, icon: 'tire' as const, body: () => (id === 'a' ? costly : createElement('p', null, 'b')) }));
+    const show = (active: 'a' | 'b') => counted(createElement(Topics<'a' | 'b'>, { topics, active, onPick: () => {}, label: 't' })).runs;
+    expect([show('a'), show('b')]).toEqual([1, 0]);
     const run = createElement(CfdStep, { step: 'run' });
     expect(renderToStaticMarkup(run)).toContain('Export the cases');
     expect(renderToStaticMarkup(createElement(Section, { title: 'a', open: false, children: run }))).not.toContain('Export the cases');

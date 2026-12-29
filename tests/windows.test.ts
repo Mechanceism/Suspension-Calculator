@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
   boxesOf, clampRect, closeWin, defaultLayout, dropAt, dropWin, floatWin, fromDocks, homeOf, isShown, openWin, placeOf, PRESETS, raiseWin, readLayout,
-  resetSplit, resizeSplit, showTab, split, stack, stackWith, tiled, without, WIN_IDS, layoutOf, GAP, type Layout, type WinId,
+  resetSplit, resizeSplit, showTab, split, stack, stackWith, tiled, withCurves, without, WIN_IDS, layoutOf, GAP, type Layout, type WinId,
   type DropTarget,
 } from '../src/app/windows/layout';
 import {
@@ -29,9 +29,9 @@ function tilesFit(l: Layout) {
 describe('the grid of windows', () => {
   it('Default is the page as it was: inputs, the view over the motion bar, results', () => {
     const l = defaultLayout();
-    expect(box(l, 'inputs')).toEqual({ x: 0, y: 40, w: 330, h: 860 });
-    expect(box(l, 'results')).toEqual({ x: 1120, y: 40, w: 320, h: 860 });
-    expect(box(l, 'view')).toEqual({ x: 335, y: 40, w: 780, h: 860 - 110 - GAP });
+    expect(box(l, 'inputs')).toEqual({ x: 0, y: 40, w: 350, h: 860 });
+    expect(box(l, 'results')).toEqual({ x: 1100, y: 40, w: 340, h: 860 });
+    expect(box(l, 'view')).toEqual({ x: 355, y: 40, w: 740, h: 860 - 110 - GAP });
     // The motion bar is as tall as its contents.
     expect(box(l, 'motion', 164).h).toBe(164);
     expect(placeOf(l, 'nodes')).toBe('closed');
@@ -40,8 +40,8 @@ describe('the grid of windows', () => {
 
   it('a wider page gives its room to the view; the side panels keep their widths', () => {
     const wide = boxesOf(defaultLayout().tree, { ...PAGE, w: 2400 }).tiles;
-    expect(wide.find((t) => t.active === 'inputs')!.rect.w).toBe(330);
-    expect(wide.find((t) => t.active === 'view')!.rect.w).toBe(2400 - 330 - 320 - 2 * GAP);
+    expect(wide.find((t) => t.active === 'inputs')!.rect.w).toBe(350);
+    expect(wide.find((t) => t.active === 'view')!.rect.w).toBe(2400 - 350 - 340 - 2 * GAP);
     // On a narrow one the view keeps some room.
     const narrow = boxesOf(defaultLayout().tree, { ...PAGE, w: 700 }).tiles;
     expect(narrow.find((t) => t.active === 'view')!.rect.w).toBeGreaterThan(200);
@@ -50,8 +50,8 @@ describe('the grid of windows', () => {
   it('the view moved elsewhere takes the room left: the panels keep their widths', () => {
     const from = defaultLayout(), l = dropWin(from, 'view', { at: 'left', win: 'inputs' }, box(from, 'inputs'));
     expect(box(l, 'view').x).toBe(0);
-    expect(box(l, 'inputs').w).toBe(330);
-    expect(box(l, 'results').w).toBe(320);
+    expect(box(l, 'inputs').w).toBe(350);
+    expect(box(l, 'results').w).toBe(340);
     expect(box(l, 'motion').w).toBe(420);
   });
 
@@ -75,7 +75,7 @@ describe('the grid of windows', () => {
   it('two windows on one side, one above the other (what the docks could not do)', () => {
     const l = dropWin(defaultLayout(), 'console', { at: 'bottom', win: 'inputs' }, box(defaultLayout(), 'inputs'));
     expect(box(l, 'inputs').x).toBe(box(l, 'console').x);
-    expect(box(l, 'inputs').w).toBe(330);
+    expect(box(l, 'inputs').w).toBe(350);
     expect(box(l, 'console').h).toBeCloseTo(240, -1);
   });
 
@@ -100,7 +100,7 @@ describe('the grid of windows', () => {
 
   it('the handles size the two tiles beside them and stop at the smallest', () => {
     const l = defaultLayout(), s = boxes(l).splits.find((x) => x.dir === 'row' && x.i === 0)!;
-    expect(box(resizeSplit(l, s.path, 0, 70, s.px), 'inputs').w).toBe(400);
+    expect(box(resizeSplit(l, s.path, 0, 70, s.px), 'inputs').w).toBe(420);
     expect(box(resizeSplit(l, s.path, 0, -900, s.px), 'inputs').w).toBe(90);
     // The motion bar sized by hand stays that size; double-click: as tall as its contents again.
     const m = boxes(l).splits.find((x) => x.dir === 'col')!;
@@ -148,8 +148,8 @@ describe('the grid of windows', () => {
       expect(box(back, id).y).toBeCloseTo(box(l, id).y, 0);
     }
     const s = openWin(l, 'strength', SIZE, box(l, 'view')).floats.strength!.rect;
-    expect(s.x).toBeGreaterThan(330);
-    expect(s.x + s.w).toBeLessThan(1120);
+    expect(s.x).toBeGreaterThan(350);
+    expect(s.x + s.w).toBeLessThan(1100);
     // Both open: neither title bar hidden under the other.
     const both = openWin(openWin(l, 'strength', SIZE, box(l, 'view')), 'optimize', SIZE, box(l, 'view')).floats;
     expect(both.optimize!.rect.y).not.toBe(both.strength!.rect.y);
@@ -193,7 +193,7 @@ describe('the grid of windows', () => {
   it('splits in one direction are joined, with their sizes', () => {
     const l = layoutOf(split('row', [stack('inputs'), 300], [stack('view'), 800]));
     const x = dropWin(l, 'results', { at: 'left', win: 'view' }, { w: 800, h: 800 });
-    expect(x.tree).toMatchObject({ kind: 'split', dir: 'row', px: [300, 320, 480] });
+    expect(x.tree).toMatchObject({ kind: 'split', dir: 'row', px: [300, 340, 460] });
     expect(without(x.tree, ['results', 'view'])).toEqual(stack('inputs'));
   });
 });
@@ -214,6 +214,7 @@ describe('the windows, tab by tab', () => {
   });
 
   it('a window of its own stays out in every tab and comes back to its place', () => {
+    setTab('vehicle');
     popOut('results');
     expect(whereIs(useWindows.getState(), 'results')).toBe('popout');
     const v = pageBoxes(useWindows.getState(), SIZE).tiles.find((t) => t.active === 'view')!.rect;
@@ -240,11 +241,27 @@ describe('the windows, tab by tab', () => {
   });
 
   it('one window fills the page and is put back', () => {
+    const was = layoutNow();
     fillPage('results');
     expect(winShown(useWindows.getState(), 'view')).toBe(false);
     expect(winShown(useWindows.getState(), 'results')).toBe(true);
     fillPage('results');
-    expect(layoutNow()).toEqual(defaultLayout());
+    expect(layoutNow()).toEqual(was);
+  });
+
+  it('the curves: a tab behind One corner\'s results, put there once in a layout saved before they had a window', () => {
+    const at = (s: ReturnType<typeof useWindows.getState>) => stackWith(s.tabs.corner.tree, 'results')!;
+    expect(at(useWindows.getState())).toEqual({ kind: 'stack', tabs: ['results', 'curves'], active: 'results' });
+    expect(whereIs(useWindows.getState(), 'curves')).toBe('tile');
+    setTab('vehicle');
+    expect(whereIs(useWindows.getState(), 'curves')).toBe('closed');
+    const old = { tabs: { ...useWindows.getState().tabs, corner: defaultLayout() }, saved: [] };
+    const back = readWindows(JSON.parse(JSON.stringify(old)));
+    expect(at(back).tabs).toEqual(['results', 'curves']);
+    // Closed by the user since: it stays closed.
+    expect(at(readWindows(JSON.parse(JSON.stringify({ ...old, curves: true })))).tabs).toEqual(['results']);
+    // Behind its tab it takes no room where it has nothing to show.
+    expect(withCurves(withCurves(defaultLayout()))).toEqual(withCurves(defaultLayout()));
   });
 
   it('ready-made layouts and your own, saved by name', () => {

@@ -4,6 +4,7 @@
  * exported from a CFD tool; format in docs/MATH.md § Aero). Shows what they mean at a reference speed.
  */
 import { useRef } from 'react';
+import { Hint } from './info';
 import { parseAero } from '../../core/vehicle/aero';
 import { aeroForces } from '../../core/vehicle/aero';
 import { describeAero6 } from '../../core/vehicle/aeroTable';
@@ -69,10 +70,10 @@ export function AeroInUse() {
           <div className="jm-row"><button className="chip" onClick={() => setAero({ file: null })}>Remove the file (generic values)</button></div>
         </>
       )}
-      <p className="hint">
+      <Hint>
         Drag acts on the body (the tires must drive against it; up high it moves load rearward); downforce / lift acts on the body
         at each axle, so it loads the tires and pitches the car. Tests use each moment&apos;s speed; the Vehicle view has a speed slider.
-      </p>
+      </Hint>
     </>
   );
 }

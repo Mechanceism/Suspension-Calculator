@@ -7,8 +7,8 @@
  * Sizes are pixels. In a split the child holding the 3D view takes what the others leave (so the side panels keep
  * their widths when the page grows); with no view in it, the children share the room in proportion to their sizes.
  */
-export type WinId = 'view' | 'inputs' | 'results' | 'motion' | 'nodes' | 'console' | 'optimize' | 'strength';
-export const WIN_IDS: WinId[] = ['view', 'inputs', 'results', 'motion', 'nodes', 'console', 'optimize', 'strength'];
+export type WinId = 'view' | 'inputs' | 'results' | 'curves' | 'motion' | 'nodes' | 'console' | 'optimize' | 'strength';
+export const WIN_IDS: WinId[] = ['view', 'inputs', 'results', 'curves', 'motion', 'nodes', 'console', 'optimize', 'strength'];
 export interface WinRect { x: number; y: number; w: number; h: number }
 export type Side = 'left' | 'right' | 'top' | 'bottom';
 
@@ -35,7 +35,7 @@ export const HEAD = 28;
 
 /** A window's own size when it is first put in the grid (its width at a side, its height above or below). */
 export const PREFERRED: Record<WinId, { w: number; h: number }> = {
-  view: { w: 900, h: 600 }, inputs: { w: 330, h: 320 }, results: { w: 320, h: 320 }, motion: { w: 420, h: 150 },
+  view: { w: 900, h: 600 }, inputs: { w: 350, h: 320 }, results: { w: 340, h: 320 }, curves: { w: 340, h: 320 }, motion: { w: 420, h: 150 },
   nodes: { w: 720, h: 420 }, console: { w: 420, h: 240 }, optimize: { w: 560, h: 420 }, strength: { w: 560, h: 420 },
 };
 
@@ -169,6 +169,8 @@ export function showTab(l: Layout, id: WinId): Layout {
 export function homeOf(l: Layout, id: WinId): DropTarget {
   const has = (w: WinId) => !!stackWith(l.tree, w);
   if (id === 'inputs') return { at: 'left', win: null };
+  if (id === 'curves' && has('results')) return { at: 'tab', win: 'results' };
+  if (id === 'results' && has('curves')) return { at: 'tab', win: 'curves' };
   if (id === 'motion') return { at: 'bottom', win: has('view') ? 'view' : null };
   if (id === 'console') return { at: 'bottom', win: has('motion') ? 'motion' : has('view') ? 'view' : null };
   if (id === 'nodes') return has('view') ? { at: 'right', win: 'view' } : { at: 'right', win: null };
@@ -288,21 +290,28 @@ export type PresetId = 'default' | 'large' | 'nodes' | 'charts' | 'two';
 const center = () => split('col', [stack('view'), 600], [stack('motion'), null]);
 export const PRESETS: { id: PresetId; label: string; hint: string; make: () => Layout; pop?: WinId[] }[] = [
   { id: 'default', label: 'Default', hint: 'The inputs on the left, the results on the right, the view between them',
-    make: () => layoutOf(split('row', [stack('inputs'), 330], [center(), 900], [stack('results'), 320])) },
+    make: () => layoutOf(split('row', [stack('inputs'), 350], [center(), 900], [stack('results'), 340])) },
   { id: 'large', label: 'Large view', hint: 'The view as large as it goes; the inputs and the results share one side, as tabs',
-    make: () => layoutOf(split('row', [center(), 1200], [stack('inputs', 'results'), 330])) },
+    make: () => layoutOf(split('row', [center(), 1200], [stack('inputs', 'results'), 360])) },
   { id: 'nodes', label: 'Nodes + 3D', hint: 'The node view beside the 3D view; the inputs and the results share one side, as tabs',
-    make: () => layoutOf(split('row', [center(), 700], [stack('nodes'), 760], [stack('inputs', 'results'), 330])) },
+    make: () => layoutOf(split('row', [center(), 700], [stack('nodes'), 760], [stack('inputs', 'results'), 360])) },
   { id: 'charts', label: 'Wide results', hint: 'Room for the charts and tables: the results take about half the page',
     make: () => layoutOf(split('row', [stack('inputs'), 300], [center(), 600], [stack('results'), 820])) },
   { id: 'two', label: 'Two screens', hint: 'The view fills this window; the inputs and the results open in windows of their own, to drag to another screen',
-    make: () => layoutOf(split('row', [stack('inputs'), 330], [center(), 900], [stack('results'), 320])), pop: ['inputs', 'results'] },
+    make: () => layoutOf(split('row', [stack('inputs'), 350], [center(), 900], [stack('results'), 340])), pop: ['inputs', 'results'] },
 ];
 /** *Default* for a tab: Optimize and Aero have more room at the sides (tables, and the run's log). */
 export const defaultLayout = (tab?: string): Layout => {
-  const wide = tab === 'optimize' ? [470, 420] as const : tab === 'aero' ? [400, 400] as const : null;
-  return wide ? layoutOf(split('row', [stack('inputs'), wide[0]], [center(), 900], [stack('results'), wide[1]])) : PRESETS[0]!.make();
+  const wide = tab === 'optimize' ? [480, 420] as const : tab === 'aero' ? [400, 400] as const : null;
+  return wide ? layoutOf(split('row', [stack('inputs'), wide[0]], [center(), 900], [stack('results'), wide[1]])) : tab === 'corner' ? withCurves(PRESETS[0]!.make()) : PRESETS[0]!.make();
 };
+/** The curves (round 38, step 3: a window of their own) as a tab behind the results, where they had been under them. */
+export function withCurves(l: Layout): Layout {
+  if (placeOf(l, 'curves') !== 'closed' || !stackWith(l.tree, 'results')) return l;
+  const go = (t: Tile): Tile => (t.kind === 'split' ? { ...t, kids: t.kids.map(go) }
+    : t.tabs.includes('results') ? { ...t, tabs: t.tabs.flatMap((w): WinId[] => (w === 'results' ? ['results', 'curves'] : [w])) } : t);
+  return { ...l, tree: go(l.tree!) };
+}
 
 // ── Reading a saved one ─────────────────────────────────────────────────────────────────────────────────────
 

@@ -4,6 +4,7 @@
  * result most, and which pairs act together).
  */
 import { useState } from 'react';
+import { Hint } from './info';
 import { create } from 'zustand';
 import type { VehicleProblem, VehicleSensitivity } from '../../core/optimize/vehicle';
 import { VEHICLE_GOAL_META } from '../../core/optimize/vehicle';
@@ -91,7 +92,7 @@ export function SensitivityReport({ build, current, what }: { build: () => Built
               </p>
             );
           })}
-          <p className="hint">Positive = moving it toward the high end of its range makes {what} worse. Freeing only the top few coordinates makes the optimizer faster and its result easier to build.</p>
+          <Hint>Positive = moving it toward the high end of its range makes {what} worse. Freeing only the top few coordinates makes the optimizer faster and its result easier to build.</Hint>
         </>
       )}
     </div>

@@ -4,6 +4,7 @@
  * drag, the push at a few speeds and the top speed (the redline or the drag).
  */
 import { useMemo } from 'react';
+import { Hint } from './info';
 import { useApp, PT_KEYS, PT_META, PT_GAS_ONLY } from '../store';
 import { switchPowertrainKind } from '../nodes/edits';
 import { currentCar, powertrainOf } from '../optimizer';
@@ -116,7 +117,7 @@ export function PowertrainPanel() {
       <TorqueReactionRows />
       {curves && <PowertrainCurves {...curves} />}
       {info && info.powered && <PushChart points={info.push} weight={info.mass * G} top={info.top.v} />}
-      {info && !info.powered && <p className="hint">No corner is powered: the powertrain has nothing to drive (Corner box → Powered).</p>}
+      {info && !info.powered && <p className="hint">No corner is powered: the powertrain has nothing to drive (One corner → Corner → Powered).</p>}
       {info && info.powered && (
         <>
           <table className="compare-table small-text">
@@ -141,11 +142,11 @@ export function PowertrainPanel() {
           </p>
         </>
       )}
-      <p className="hint">
+      <Hint>
         The push is what the powertrain can give at that speed; the tires may allow less (traction). Tests with speeds set to
         Grip only have no top-speed cap with a powertrain: the power, the gear&apos;s most rpm, aero drag and rolling resistance limit the straights.
         One gear for now (gears and shift points later).
-      </p>
+      </Hint>
     </>
   );
 }

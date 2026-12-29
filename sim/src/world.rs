@@ -161,7 +161,7 @@ pub struct Car {
     pub input: VehicleInput, pub sprung: Sprung, pub inertia: V3, pub static_load: [f64; 4], pub steady: VehicleResult, pub foot: [Footprint; 4],
     pub map: Arc<SurfaceMap>, pub lost_drive: [bool; 4], pub lost_brake: [bool; 4],
     ride: RideSpec, air: Option<(AirSpec, Option<SixReady>)>, /** The automatic Switches' inputs' aero, and how much of each now (`None` inside: the car's own). */ air_sets: Vec<Option<(AirSpec, Option<SixReady>)>>, air_now: Option<Vec<(f64, Option<usize>)>>, crr: f64, relax: f64, open: Ends<bool>,
-    spring_now: [Option<SpringSpec>; 4], axle_now: [AxleShared; 4], no_damper: [bool; 4],
+    spring_now: [Option<SpringSpec>; 4], axle_now: [AxleShared; 4], no_damper: [bool; 4], no_second: [bool; 4],
     cg_b: V3, rad: [f64; 4], rim: [(f64, f64); 4], ex0: [f64; 4], side: [f64; 4], dz: [f64; 4], mass_now: [f64; 5], locks: [bool; 4],
     grip: [TireGrip; 4], pressure: [Option<f64>; 4], tables: [Arc<TireTable>; 4], peaks: [Arc<PeaksTable>; 4], lat: [Option<LateralSetup>; 4],
     shafts: Vec<Shaft>, tr: Option<Towed>, ftw: Option<Twist>, nu: usize, ny: usize, any_rigid: bool,
@@ -175,7 +175,7 @@ struct Buf {
     m: [[f64; NM]; NM], qv: [f64; NM], acc: [f64; NM],
     val: [[f64; K]; 4], der: [[f64; K]; 4], ax_s: [V3; 4], dwc_x: [V3; 4], dcp_x: [V3; 4], dl_x: [f64; 4],
     col_n: [usize; 8], col_i: [[usize; 3]; 8], col_t: [[V3; 3]; 8],
-    r_p: [V3; 9], w: V3, qd: [f64; 8], r: Mat, tw_r: Mat, iw: Mat, f_spring: [f64; 4],
+    r_p: [V3; 9], w: V3, qd: [f64; 8], r: Mat, tw_r: Mat, iw: Mat, f_spring: [f64; 4], second: [SecondAt; 4],
     cos_s: [f64; 4], sin_s: [f64; 4], drive_f: [f64; 4], brake_f: [f64; 4], trailer_brake: f64,
     eta_r: [f64; 4], xi_r: [f64; 4], t: [WorldTire; 4], diss: f64, aero: Option<WorldAero>, trailer: Option<TrailerEval>,
     t_sum: V3, rho_cg: V3, r_h: V3, shaft_drive: [f64; 4], shaft_radius: [f64; 4], shaft_on: [bool; 4], tan_slip: f64,
@@ -540,6 +540,7 @@ impl Car {
             let kp = PARTNER[k]; let q = y[7 + k] * 1000.0;
             qi[k] += (if dl.is_finite() { fs * dl } else { 0.0 }) + self.shared_at(b, k, q, y[7 + kp] * 1000.0) + if links.is_empty() { 0.0 } else { link_force(links, k, q, |o| y[7 + o] * 1000.0) };
             if c_[k].on_axle() && b.dl_x[k].is_finite() { qi[kp] += fs * b.dl_x[k]; }
+            if let Some(u) = c_[k].second.as_ref().filter(|_| !self.no_second[k]) { let a = u.at(q, y[7 + kp] * 1000.0); let f2 = u.force(a.l); b.second[k] = a; qi[k] += f2 * a.dl; qi[kp] += f2 * a.dl_x; }
         }
         for k in 0..4 { b.qv[6 + k] += qi[k]; }
         b.eta_r = [0.0; 4]; b.xi_r = [0.0; 4];
@@ -601,6 +602,12 @@ impl Car {
                     b.qv[6 + k] += dl * fb;
                     if dx != 0.0 { b.qv[6 + kp] += dx * fb; }
                 } } }
+                if let Some(dm) = c.second.as_ref().filter(|_| !self.no_second[k]).and_then(|u| u.damper.as_ref()) {
+                    let a = b.second[k]; let v2 = a.dl * qd + a.dl_x * qdp; let f2 = damper_force(dm, v2);
+                    diss += f2 * v2;
+                    b.qv[6 + k] -= a.dl * f2;
+                    if a.dl_x != 0.0 { b.qv[6 + kp] -= a.dl_x * f2; }
+                }
                 for l in links {
                     let (la, lb) = (l.a.k(), l.b.k());
                     let Some(dm) = &l.damper else { continue };
@@ -853,7 +860,7 @@ impl WorldCar {
         let c = Car {
             air: ready(&spec.air), air_sets: spec.air_sets.iter().map(ready).collect(), air_now: None, crr: max(0.0, spec.rolling_resistance), relax: max(0.0, ride.relaxation.unwrap_or(0.0) / 1000.0),
             open: Ends { front: in0.diff.front == DiffType::Open, rear: in0.diff.rear == DiffType::Open },
-            spring_now: std::array::from_fn(|k| Some(in0.corners[k].spring)), axle_now: std::array::from_fn(|k| if is_front(k) { in0.shared.front.clone() } else { in0.shared.rear.clone() }), no_damper: [false; 4],
+            spring_now: std::array::from_fn(|k| Some(in0.corners[k].spring)), axle_now: std::array::from_fn(|k| if is_front(k) { in0.shared.front.clone() } else { in0.shared.rear.clone() }), no_damper: [false; 4], no_second: [false; 4],
             lost_drive: [false; 4], lost_brake: [false; 4], cg_b: [sp.cg.x / 1000.0, sp.cg.y / 1000.0, sp.cg.z / 1000.0],
             rim: std::array::from_fn(|k| { let t = &in0.corners[k].tire.profile; (t.radius, 0.85 * (t.radius - t.rim_radius)) }),
             ex0: std::array::from_fn(|k| if in0.corners[k].on_axle() { f64::NAN } else { in0.corners[k].table.at(0.0).ex.y }),
@@ -866,7 +873,7 @@ impl WorldCar {
         };
         let b = Box::new(Buf {
             m: [[0.0; NM]; NM], qv: [0.0; NM], acc: [0.0; NM], val: [[0.0; K]; 4], der: [[0.0; K]; 4], ax_s: [ZERO3; 4], dwc_x: [ZERO3; 4], dcp_x: [ZERO3; 4], dl_x: [0.0; 4],
-            col_n: [0; 8], col_i: [[0; 3]; 8], col_t: [[ZERO3; 3]; 8], r_p: [ZERO3; 9], w: ZERO3, qd: [0.0; 8], r: [ZERO3; 3], tw_r: [ZERO3; 3], iw: [ZERO3; 3], f_spring: [0.0; 4],
+            col_n: [0; 8], col_i: [[0; 3]; 8], col_t: [[ZERO3; 3]; 8], r_p: [ZERO3; 9], w: ZERO3, qd: [0.0; 8], r: [ZERO3; 3], tw_r: [ZERO3; 3], iw: [ZERO3; 3], f_spring: [0.0; 4], second: [SecondAt::default(); 4],
             cos_s: [0.0; 4], sin_s: [0.0; 4], drive_f: [0.0; 4], brake_f: [0.0; 4], trailer_brake: 0.0, eta_r: [0.0; 4], xi_r: [0.0; 4], t: Default::default(), diss: 0.0, aero: None, trailer: None,
             t_sum: ZERO3, rho_cg: ZERO3, r_h: ZERO3, shaft_drive: [0.0; 4], shaft_radius: [0.0; 4], shaft_on: [false; 4], tan_slip: tan(SLIP_LIMIT),
             mem: Memory { last_n: [[0.0, 0.0, 1.0]; 4], last_t: rad, ..Default::default() },
@@ -1037,6 +1044,7 @@ impl WorldCar {
             let fs = match &c.spring_now[k] { Some(sn) if s.own.l.is_finite() => spring_force(sn, s.own.l), _ => 0.0 };
             out[k] += (if s.own.dl.is_finite() { fs * s.own.dl } else { 0.0 }) + shared_force(cc, Some(&c.input.corners[kp]), &c.axle_now[k], q[k] * 1000.0, q[kp] * 1000.0) + if c.input.links.is_empty() { 0.0 } else { link_force(&c.input.links, k, q[k] * 1000.0, |o| q[o] * 1000.0) };
             if let Some((_, _, dl)) = s.other { if dl.is_finite() { out[kp] += fs * dl; } }
+            if let Some(u) = cc.second.as_ref().filter(|_| !c.no_second[k]) { let a = u.at(q[k] * 1000.0, q[kp] * 1000.0); let f2 = u.force(a.l); out[k] += f2 * a.dl; out[kp] += f2 * a.dl_x; }
         }
         out
     }
@@ -1113,6 +1121,7 @@ impl WorldCar {
             let on = b.filter(|b| b.corner.k() == k).map(|b| b.part); let pair = b.filter(|b| b.corner.k() == PARTNER[k]).map(|b| b.part);
             c.spring_now[k] = match on { Some(BrokenKind::Pushrod) => None, Some(BrokenKind::Spring) => Some(SpringSpec { rate: 0.0, ..spring }), _ => Some(spring) };
             c.no_damper[k] = matches!(on, Some(BrokenKind::Damper | BrokenKind::Pushrod));
+            c.no_second[k] = on == Some(BrokenKind::Second);
             c.axle_now[k] = if on == Some(BrokenKind::AntiRollBar) || pair == Some(BrokenKind::AntiRollBar) { AxleShared { anti_roll_bar: AntiRollBar::None, ..own.clone() } } else { own.clone() };
             c.lost_brake[k] = on == Some(BrokenKind::Brake);
             c.lost_drive[k] = on == Some(BrokenKind::DriveShaft) || (pair == Some(BrokenKind::DriveShaft) && c.input.corners[k].drive != DriveMount::Hub && if front { c.open.front } else { c.open.rear });
@@ -1141,6 +1150,7 @@ impl WorldCar {
                 spring_force: e.spring_force[k], shared_force: if cc.rigid { 0.0 } else { shared_force(cc, Some(&c.input.corners[kp]), &c.axle_now[k], q, qp) },
                 contact, wheel_center: pt(t.wheel_center), inclination: -asin(max(-1.0, min(1.0, axis.y))), axis_world: axis, spring_length: l,
                 on_bump_stop: c.spring_now[k].is_some() && cc.spring.bump_stop_length.is_some_and(|b| l.is_finite() && l < b), ground_y: contact.y,
+                second_force: cc.second.as_ref().filter(|_| !cc.rigid).map(|u| if c.no_second[k] { 0.0 } else { u.force(u.at(q, qp).l) }),
             }
         });
         let lat_total = corners.iter().fold(0.0, |a, x| a + x.lateral_force);

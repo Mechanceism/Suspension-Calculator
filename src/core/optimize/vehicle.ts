@@ -423,10 +423,12 @@ export interface AssembledVehicle {
 }
 
 /** What the engine says of a car it built: its parts are kept there, by number. */
+/** A movement table as the engine names it. */
+type SentTable = { id: number; lo: number; hi: number; side?: 'L' | 'R'; hasExtra?: boolean };
 interface CarMade {
   id: number;
   data: Pick<AssembledVehicle, 'groundY' | 'cg' | 'chars' | 'frame' | 'frameAxisY'> & {
-    corners: (Omit<VehicleCorner, 'table' | 'axle'> & { table: { id: number; lo: number; hi: number; side?: 'L' | 'R'; hasExtra?: boolean } })[];
+    corners: (Omit<VehicleCorner, 'table' | 'axle' | 'second'> & { table: SentTable; second?: Omit<NonNullable<VehicleCorner['second']>, 'table'> & { table: SentTable } | null })[];
     built: (Pick<DoubleWishbone, 'rackAxis' | 'kind' | 'bodies'> & { root: CornerId; id: number; design: CornerState })[];
     shared: VehicleProblem['shared'] | null;
   };
@@ -446,16 +448,26 @@ export function assembleVehicle(p: VehicleProblem, geometries: Partial<Record<Co
   const range: [number, number] = [-Math.abs(p.droop), Math.abs(p.bump)];
   const built = new Map(solvers.map((b, k) => [b.root, new DoubleWishbone(geometries[b.root]!, { ...b, again: () => make()!.data.built[k]!.id }, b.design)]));
   const axles = new Map<number, AxleTable>(), tables = new Map<number, CornerTable>();
-  const corners = list.map(({ table: t, ...rest }, k): VehicleCorner => {
-    const again = () => make()!.data.corners[k]!.table.id;
-    if (t.side) {
-      const table = axles.get(t.id) ?? new AxleTable(null, range, undefined, 0, undefined, { id: t.id, lo: t.lo, hi: t.hi, hasExtra: !!t.hasExtra, again });
-      axles.set(t.id, table);
-      return { ...said(rest), table: new AxleCornerTable(table, t.side), axle: { table, side: t.side } };
-    }
+  const axleTable = (t: SentTable, again: () => number) => {
+    const table = axles.get(t.id) ?? new AxleTable(null, range, undefined, 0, undefined, { id: t.id, lo: t.lo, hi: t.hi, hasExtra: !!t.hasExtra, again });
+    axles.set(t.id, table);
+    return table;
+  };
+  const cornerTable = (t: SentTable, again: () => number) => {
     const table = tables.get(t.id) ?? new CornerTable(null, 0, range, undefined, undefined, { id: t.id, lo: t.lo, hi: t.hi, again });
     tables.set(t.id, table);
-    return { ...said(rest), table };
+    return table;
+  };
+  const corners = list.map(({ table: t, second: u, ...rest }, k): VehicleCorner => {
+    // (Round 38, step 6: a second spring's own table, following its lower mount.)
+    const twice = () => make()!.data.corners[k]!.second!.table.id;
+    const second = u ? { second: { ...said(u), table: u.table.side ? new AxleCornerTable(axleTable(u.table, twice), u.table.side) : cornerTable(u.table, twice) } } : {};
+    const again = () => make()!.data.corners[k]!.table.id;
+    if (t.side) {
+      const table = axleTable(t, again);
+      return { ...said(rest), table: new AxleCornerTable(table, t.side), axle: { table, side: t.side }, ...second };
+    }
+    return { ...said(rest), table: cornerTable(t, again), ...second };
   });
   const asm: AssembledVehicle = { ...rest, corners, built, designState: new Map(solvers.map((b) => [b.root, b.design])), ...(shared ? { shared } : {}) };
   return sentAs(asm, new Kept(m.id, () => make()!.id));

@@ -8,6 +8,7 @@ import {
   BRAKE_MORE_META, SHIMMY_META, TOW_META, AERO_META, PT_META, MF_META, POINT_NAMES, activePointKeys, layoutOf, forCorner,
   type EditableGeometry,
 } from './store';
+import { SECOND_META, secondKeys, secondOf } from './second';
 import type { CornerId } from '../core/vehicle/vehicle';
 import { pointLabel } from './components';
 import { CORNER_TOPIC, VEHICLE_TOPIC } from './topics';
@@ -82,11 +83,12 @@ export function settingsIndex(s: { activeCorner: CornerId; geom: EditableGeometr
   corner('Hardpoints', 'All point coordinates (X / Y / Z)…');
   const kind = s.geom.kind ?? 'doubleWishbone';
   const layout = layoutOf(s.geom);
-  for (const k of activePointKeys(kind, layout, s.geom.steerMechanism, s.geom.steeredAxle)) {
+  for (const k of activePointKeys(kind, layout, s.geom.steerMechanism, s.geom.steeredAxle, s.geom.second)) {
     const name = forCorner(s.activeCorner, POINT_NAMES[k]);
     corner('Hardpoints', `${pointLabel(k, kind, layout)} (${name})`, name);
   }
   for (const m of Object.values(SPRING_META)) corner('Spring & load', m.label);
+  for (const t of ['Second spring / damper', ...(secondOf(s.geom) ? ['Its lower end on', ...secondKeys(secondOf(s.geom)!).map((k) => SECOND_META[k].label)] : [])]) corner('Spring & load', t);
   for (const m of Object.values(DAMPER_META)) corner('Damper & bump stop', m.label);
   corner('Damper & bump stop', 'Damper curve');
   corner('Damper & bump stop', 'Target ζ');

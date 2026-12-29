@@ -34,10 +34,10 @@ export const outsideRange = (d: Pick<HeldDimension, 'role' | 'lo' | 'hi'>, v: nu
 export const keyDimSpan = (m: DimMeasure) => (m === 'front' || m === 'side' || m === 'top' || m === 'slope' ? 2 : 10);
 
 /** Rigid parts (points that keep their distances through travel). The chassis never moves in the corner frame. */
-function rigidGroups(damperArm: ArmChoice, kind: SuspensionKind = 'doubleWishbone', layout: 'coilover' | 'rocker' = 'coilover'): { chassis: PointKey[]; moving: PointKey[][] } {
-  const d = componentDefs(damperArm, kind, layout);
+function rigidGroups(damperArm: ArmChoice, kind: SuspensionKind = 'doubleWishbone', layout: 'coilover' | 'rocker' = 'coilover', second?: { arm: string }): { chassis: PointKey[]; moving: PointKey[][] } {
+  const d = componentDefs(damperArm, kind, layout, 'lca', 'rack', false, second);
   return {
-    chassis: ['ucaFwd', 'ucaAft', 'lcaFwd', 'lcaAft', 'dmpChassis'],
+    chassis: ['ucaFwd', 'ucaAft', 'lcaFwd', 'lcaAft', 'dmpChassis', 'secChassis'],
     moving: [d.uca.points, d.lca.points, d.upright.points, d.tieRod.points],
   };
 }
@@ -46,8 +46,8 @@ function rigidGroups(damperArm: ArmChoice, kind: SuspensionKind = 'doubleWishbon
  * Can this dimension be held permanently (true at every travel)? Any measure between two chassis
  * points; a distance between two points of the same moving part. Everything else changes with travel.
  */
-export function permanentAllowed(a: PointKey, b: PointKey, measure: DimMeasure, damperArm: ArmChoice, kind: SuspensionKind = 'doubleWishbone', layout: 'coilover' | 'rocker' = 'coilover'): { ok: boolean; why: string } {
-  const g = rigidGroups(damperArm, kind, layout);
+export function permanentAllowed(a: PointKey, b: PointKey, measure: DimMeasure, damperArm: ArmChoice, kind: SuspensionKind = 'doubleWishbone', layout: 'coilover' | 'rocker' = 'coilover', second?: { arm: string }): { ok: boolean; why: string } {
+  const g = rigidGroups(damperArm, kind, layout, second);
   if (g.chassis.includes(a) && g.chassis.includes(b)) return { ok: true, why: 'Both points are on the chassis, which does not move' };
   const part = g.moving.find((p) => p.includes(a) && p.includes(b));
   if (part && measure === 'distance') return { ok: true, why: 'Both points are on the same rigid part, so their distance never changes' };
@@ -98,7 +98,7 @@ export function initHeldDimensions(): void {
     if (!dims.length) { baseline = s.geom; if (s.dimViolations.length) useApp.setState({ dimViolations: [] }); return; }
     const base = baseline ?? s.geom;
     const changed = (k: PointKey, axis: 0 | 1 | 2) => base.points[k][axis].value !== s.geom.points[k][axis].value;
-    const isFixed = (k: PointKey, axis: 0 | 1 | 2) => changed(k, axis) || pointAxisLocked(s.locks, root, k, axis, s.geom.damperArm, s.geom.kind, layoutOf(s.geom), s.geom.steerMechanism, s.geom.steeredAxle);
+    const isFixed = (k: PointKey, axis: 0 | 1 | 2) => changed(k, axis) || pointAxisLocked(s.locks, root, k, axis, s.geom.damperArm, s.geom.kind, layoutOf(s.geom), s.geom.steerMechanism, s.geom.steeredAxle, s.geom.second);
     const r = resolveActive(s.geom, dims, isFixed);
     resolving = true;
     try {

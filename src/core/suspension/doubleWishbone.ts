@@ -53,6 +53,7 @@ import { TwistBeam, type TwistBeamGeometry } from './twistBeam';
 import type { CenterLinkGeometry } from './steering';
 import type { BushingStiffness, ComplianceResult } from './compliance';
 import type { PartForce } from './partForces';
+import type { DamperSpec } from '../vehicle/vehicle';
 import type { PartLoad } from './strength';
 import { customOrigin, type CustomLinkage, type CustomJoint } from './customLinkage';
 import { SolidAxle, type SolidAxleGeometry, type AxleState, type AxleCharacteristics } from './solidAxle';
@@ -135,6 +136,24 @@ export interface DoubleWishboneGeometry {
    * required, it is the strut (chassis = the top mount, armPoint = a point on the strut axis fixed to the upright).
    */
   readonly damper?: { readonly chassis: Vec3; readonly arm: MountBody; readonly armPoint: Vec3 };
+  /** Round 38, step 6: a second spring, damper or both beside the coilover, on its own mounts. */
+  readonly second?: SecondUnit;
+}
+
+/**
+ * A second spring, damper or both at a corner. `arm`: the body its lower mount is on (in a custom linkage, the body's id;
+ * on a solid axle or a twist beam always the axle or the arm). No `springRate`: a damper alone; no `damping`: a spring alone.
+ */
+export interface SecondUnit {
+  readonly chassis: Vec3;
+  readonly arm: string;
+  readonly armPoint: Vec3;
+  /** N/mm and mm. */
+  readonly springRate?: number;
+  readonly freeLength?: number;
+  readonly damping?: DamperSpec;
+  /** The corner's own spring's rate: how a load is shared between the two (for the parts' strength). */
+  readonly mainRate?: number;
 }
 
 /** Any corner type's geometry. */
@@ -173,6 +192,9 @@ export interface CornerPoints {
   contact: Vec3;
   damperChassis?: Vec3;
   damperArm?: Vec3;
+  /** The second spring / damper's mounts. */
+  secondChassis?: Vec3;
+  secondArm?: Vec3;
   /** Steering (kingpin) axis: lower and upper points (ball joints; MacPherson: LBJ and top mount; multilink: virtual pivots). */
   steerLower: Vec3;
   steerUpper: Vec3;

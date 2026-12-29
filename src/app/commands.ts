@@ -61,8 +61,8 @@ export function commands(): Command[] {
   // The parts and joints of the corner being edited: picked, in the Inspector.
   const { geom, activeCorner } = s, kind = geom.kind ?? 'doubleWishbone', layout = layoutOf(geom);
   const pick = (what: Parameters<typeof s.select>[0]) => () => { if (s.workspace !== 'corner') switchWorkspace('corner'); openWindow('inputs'); useApp.getState().select(what); };
-  const defs = componentDefs(geom.damperArm, geom.kind, layout, geom.pushrodOn ?? 'lca', geom.steerMechanism ?? 'rack', !!geom.steeredAxle);
+  const defs = componentDefs(geom.damperArm, geom.kind, layout, geom.pushrodOn ?? 'lca', geom.steerMechanism ?? 'rack', !!geom.steeredAxle, geom.second);
   for (const id of Object.keys(defs) as ComponentId[]) if (!defs[id].absent) add(`Part of ${activeCorner}`, defs[id].label, pick({ kind: 'component', id }), { keywords: 'select pick inspector' });
-  for (const k of activePointKeys(kind, layout, geom.steerMechanism, geom.steeredAxle)) add(`Joint of ${activeCorner}`, pointLabel(k, geom.kind, layout), pick({ kind: 'point', id: k }), { keywords: `select pick point ${forCorner(activeCorner, POINT_NAMES[k])}` });
+  for (const k of activePointKeys(kind, layout, geom.steerMechanism, geom.steeredAxle, geom.second)) add(`Joint of ${activeCorner}`, pointLabel(k, geom.kind, layout), pick({ kind: 'point', id: k }), { keywords: `select pick point ${forCorner(activeCorner, POINT_NAMES[k])}` });
   return out;
 }

@@ -28,11 +28,19 @@ import { drivelineOf, cutDrive, wireDrive, newDiffId, removeDiff, newMotorId, re
 import { newSteerId, removeSteerNode, MAIN_RACK } from '../steerNodes';
 import { isMcId, isValveId, isAbsId, type McType } from '../brakeLines';
 import { isTireId } from '../tireNodes';
+import { useNodeView } from './nodeViewStore';
+import type { SecondWhat } from '../second';
 import type { TireCompound } from '../../core/tire/thermal';
 import {
   isSignalId, newSignal, newSignalId, removeSignal, wireSignal, withOp, PER_WHEEL,
   type SignalKind, type SignalNodeSpec, type SignalOp, type SignalSource,
 } from '../signalNodes';
+
+/** Round 38, step 6: a second spring, damper or both added inside a corner (or the one it has made both). */
+export function addSecond(corner: CornerId, what: SecondWhat) {
+  activate(corner);
+  useApp.getState().setSecond(what);
+}
 
 /** Make a corner the active one when it isn't (or another corner sharing its design isn't). */
 export function activate(corner: CornerId) {
@@ -70,6 +78,7 @@ export function applyEdit(to: EditTo, text: string, corner?: CornerId) {
     case 'steer': return s.setSteerField(to.key, text);
     case 'spring': return s.setSpringField(to.key, text);
     case 'damper': return s.setDamperField(to.key, text);
+    case 'second': return s.setSecondField(to.key, text);
     case 'scalar': return s.setScalar(to.key, text);
     case 'shared': return s.setSharedField(to.axle, to.key, text);
     case 'aero': return s.setAeroField(to.key, text);
@@ -138,6 +147,9 @@ export function applyChoice(to: ChoiceTo, value: string | boolean, corner?: Corn
     case 'heave': return s.setShared(to.axle, { heaveSpring: value as SharedDesign['heaveSpring'] });
     case 'kind': return s.setSuspensionKindFor(to.corner, value as SuspensionKind);
     case 'layout': if (corner) activate(corner); return useApp.getState().setSpringLayout(value as SpringLayout);
+    // (Round 38, step 6: what the second spring / damper is, and what its lower end is on.)
+    case 'secondWhat': if (corner) activate(corner); return useApp.getState().setSecond(value as SecondWhat);
+    case 'secondArm': if (corner) activate(corner); return useApp.getState().setSecondArm(String(value));
     case 'steered': return s.setCornerSetting(to.corner, 'steered', !!value);
     case 'powered': return s.setCornerSetting(to.corner, 'powered', !!value);
     case 'diffType': return editDiff(to.id, (d) => ({ ...d, type: value as DiffType }));
@@ -252,6 +264,7 @@ function wireMount(op: MountOp) {
   activate(op.corner);
   const s = useApp.getState();
   if (mountOn(s, op.corner, op.mount) === op.on) return;
+  if (op.mount === 'second') return s.setSecondArm(op.on);
   const corners = op.mount === 'brake' ? brakeCornersOf(s, op.corner) : [];
   if (op.mount === 'damper' || op.mount === 'pushrod') {
     const next = op.mount === 'damper' ? { ...s.geom, damperArm: armOf(op.on) } : { ...s.geom, pushrodOn: armOf(op.on) };
@@ -459,6 +472,12 @@ export function removeDiffNode(id: string) {
 }
 
 function takeOut(id: string) {
+  // (Round 38, step 6: the second spring / damper of the corner shown.)
+  if (id === 'part-second') {
+    const level = useNodeView.getState().level;
+    if (level !== 'car') activate(level);
+    return useApp.getState().setSecond(null);
+  }
   // (Round 28, C3: a body of a custom linkage, with its joints.)
   if (isBodyNode(id)) {
     const corner = cornerOfBodyNode(id)!, body = bodyOfNode(id)!;

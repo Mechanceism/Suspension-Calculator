@@ -61,6 +61,7 @@ export function partPlace(part: string): { component: ComponentId | null; point:
     case 'pushrod, upper end': return at('spring', 'prRkr');
     case 'rocker pivot': return at('spring', 'rkrPiv1');
     case 'coilover and its mounts': case 'strut': return at('spring');
+    case 'second spring and its mounts': return at('second');
     case 'strut (side load)': return at('spring', 'dmpChassis');
     case 'kingpin': return at('upright');
   }
@@ -93,11 +94,12 @@ function cornerParts(d: DesignState, id: CornerId, staticLoad: number) {
   const all = mergedCorners(d);
   const c = all[rootOf(id, d.links)];
   const steered = !!d.settings[id]?.steered;
-  const key = JSON.stringify([c.geom, steered ? [d.steer, d.steerCurve, c.tireModel, c.tire, c.volumeChange, Math.round(staticLoad)] : 0]);
+  const mainRate = c.geom.second ? c.spring.springRate.value : undefined;
+  const key = JSON.stringify([c.geom, mainRate, steered ? [d.steer, d.steerCurve, c.tireModel, c.tire, c.volumeChange, Math.round(staticLoad)] : 0]);
   if (cache.has(key)) return cache.get(key)!;
   let out: { loads: ReturnType<DoubleWishbone['partLoads']>; ratings: Map<string, number> | null } | null = null;
   try {
-    const corner = new DoubleWishbone(toGeometry(c.geom));
+    const corner = new DoubleWishbone(toGeometry(c.geom, mainRate));
     const st = corner.design();
     if (st.solve.status === 'converged') {
       // (Round 21: a steered corner's tie rod also rated for turning the wheels at standstill, as the tests' check.)

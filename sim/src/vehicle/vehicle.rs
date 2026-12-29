@@ -32,6 +32,22 @@ pub struct VehicleCorner {
     pub abs: bool, pub abs_low: bool, pub damper: Option<DamperSpec>, pub rigid: bool,
     /// The tire's force from a table (a drive), instead of from the patch itself.
     pub tire_table: Option<Arc<TireTable>>,
+    pub second: Option<SecondCorner>,
+}
+/// A second spring, damper or both at a corner: where its lower mount goes, from a table that follows it.
+#[derive(Clone, Debug)]
+pub struct SecondCorner { pub table: Table, pub chassis: Vec3, pub spring: Option<SpringSpec>, pub damper: Option<DamperSpec> }
+/// Its length (mm), and that per mm of the wheel's own travel and of the other wheel's.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SecondAt { pub l: f64, pub dl: f64, pub dl_x: f64 }
+impl SecondCorner {
+    pub fn at(&self, q: f64, other: f64) -> SecondAt {
+        let (p, d, dx) = match &self.table { Table::Corner(t) => { let (p, d) = t.ex_at(q); (p, d, vec3(0.0, 0.0, 0.0)) } Table::Axle(t, left) => { let s = t.at(*left, q, other); (s.own.ex, s.own.dex, s.dex_x) } };
+        let r = sub(p, self.chassis); let l = max(sqrt(dot(r, r)), 1e-9);
+        SecondAt { l, dl: dot(r, d) / l, dl_x: dot(r, dx) / l }
+    }
+    /// The spring's push (N).
+    pub fn force(&self, l: f64) -> f64 { match &self.spring { Some(s) if l.is_finite() => spring_force(s, l), _ => 0.0 } }
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct CornerSample { pub own: CornerSampleAt, /** Per mm of the other wheel: center, contact, damper length. */ pub other: Option<(Vec3, Vec3, f64)> }
@@ -234,6 +250,8 @@ pub enum CornerStatus { Ok, DroopLimit, BumpLimit }
 pub struct CornerResult {
     pub id: CornerId, pub travel: f64, pub status: CornerStatus, pub tire_load: f64, pub lateral_force: f64, pub longitudinal_force: f64, pub brake_force: f64, pub drive_force: f64, pub spring_force: f64, pub shared_force: f64,
     pub contact: Vec3, pub wheel_center: Vec3, pub inclination: f64, pub axis_world: Vec3, #[serde(with = "crate::json::nan")] pub spring_length: f64, pub on_bump_stop: bool, pub ground_y: f64,
+    /// The second spring's push (N), when the corner has one.
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub second_force: Option<f64>,
 }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -309,7 +327,7 @@ pub fn shared_force(c: &VehicleCorner, partner: Option<&VehicleCorner>, axle: &A
 pub struct CornerLoads { pub lateral: f64, pub brake: f64, pub drive: f64, pub a_z: f64, pub couple: f64 }
 /// What a corner shares with the rest of the car.
 struct Sharing<'a> { partner: Option<&'a VehicleCorner>, axle: &'a AxleShared, links: &'a [CornerLink], held: [f64; 4] }
-struct Work { work: f64, cross: f64, ft: f64, fs: f64, f_shared: f64, s: CornerSampleAt, wc: Vec3, axis: Vec3, p: PoseFns, pl: Placement, g_y: f64 }
+struct Work { work: f64, cross: f64, ft: f64, fs: f64, second: Option<f64>, f_shared: f64, s: CornerSampleAt, wc: Vec3, axis: Vec3, p: PoseFns, pl: Placement, g_y: f64 }
 #[allow(clippy::too_many_arguments)]
 fn corner_work(k: usize, input: &VehicleInput, pose: &ChassisPose, f: &CornerLoads, sh: &Sharing, q: f64, q_other: f64) -> Work {
     let c = &input.corners[k];
@@ -332,20 +350,23 @@ fn corner_work(k: usize, input: &VehicleInput, pose: &ChassisPose, f: &CornerLoa
     let (um, gs, lg) = (c.unsprung_mass, input.gravity_scale, input.lateral_g);
     let work = ft * dcp.y + f.lateral * dcp.x + f.brake * (if inboard { dwc.z } else { dcp.z }) + f.drive * (if hub { dcp.z } else { dwc.z })
         - um * G * gs * dwc.y - um * lg * G * dwc.x - um * f.a_z * dwc.z + (if s.dl.is_finite() { fs * s.dl } else { 0.0 }) + f_shared + (if f.couple != 0.0 { f.couple * pl.dir(s.dwc).y } else { 0.0 });
+    let second = c.second.as_ref().filter(|_| !c.rigid).map(|u| { let a = u.at(q, q_other); (u.force(a.l), a) });
+    let work = match second { Some((f2, a)) => work + f2 * a.dl, None => work };
     let mut cross = 0.0;
     if let Some((dwc_o, dcp_o, dl_o)) = smp.other {
         let (dcp_x, dwc_x) = (p.rot(pl.dir(dcp_o)), p.rot(pl.dir(dwc_o)));
         cross = ft * dcp_x.y + f.lateral * dcp_x.x + f.brake * (if inboard { dwc_x.z } else { dcp_x.z }) + f.drive * (if hub { dcp_x.z } else { dwc_x.z })
             - um * G * gs * dwc_x.y - um * lg * G * dwc_x.x - um * f.a_z * dwc_x.z + (if dl_o.is_finite() { fs * dl_o } else { 0.0 }) + (if f.couple != 0.0 { f.couple * pl.dir(dwc_o).y } else { 0.0 });
     }
-    Work { work, cross, ft, fs, f_shared, s, wc, axis, p, pl, g_y }
+    if let Some((f2, a)) = second { cross += f2 * a.dl_x; }
+    Work { work, cross, ft, fs, second: second.map(|x| x.0), f_shared, s, wc, axis, p, pl, g_y }
 }
 fn corner_result(k: usize, c: &VehicleCorner, f: &CornerLoads, q: f64, status: CornerStatus, r: &Work) -> CornerResult {
     let cp = r.p.point(r.pl.point(r.s.cp));
     CornerResult {
         id: CornerId::of(k), travel: q, status, tire_load: r.ft, lateral_force: f.lateral, longitudinal_force: f.brake + f.drive, brake_force: f.brake, drive_force: f.drive, spring_force: r.fs, shared_force: r.f_shared,
         contact: vec3(cp.x, r.g_y, cp.z), wheel_center: r.wc, inclination: -asin(max(-1.0, min(1.0, r.axis.y))), axis_world: r.axis, ground_y: r.g_y, spring_length: r.s.l,
-        on_bump_stop: c.spring.bump_stop_length.is_some_and(|b| r.s.l.is_finite() && r.s.l < b),
+        on_bump_stop: c.spring.bump_stop_length.is_some_and(|b| r.s.l.is_finite() && r.s.l < b), second_force: r.second,
     }
 }
 fn settle1(work: impl Fn(f64) -> f64, lo: f64, hi: f64, guess: Option<f64>) -> (f64, CornerStatus) {

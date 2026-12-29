@@ -33,7 +33,8 @@ export interface CornerSampleAt {
 }
 
 export interface TrackedPoint {
-  body: 'uca' | 'lca' | 'upright' | 'rocker';
+  /** An arm, the upright, the rocker, or a custom linkage's body. */
+  body: string;
   /** Design position, corner frame. */
   point: Vec3;
 }

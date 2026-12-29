@@ -8,7 +8,7 @@ import type { Model } from '../useModel';
 import type { CornerTopic } from '../topics';
 import { Inspector } from './Inspector';
 import { Hardpoints, HardpointsNote } from './Hardpoints';
-import { SpringFields, DamperFields, SpringNote, DamperNote } from './SpringPanel';
+import { SpringFields, DamperFields, SecondFields, SpringNote, DamperNote } from './SpringPanel';
 import { TirePanel, TireNote } from './TirePanel';
 import { SteeringPanel, SteeringNote } from './SteeringPanel';
 import { CornerSetup, CornerPick } from './VehiclePanels';
@@ -20,7 +20,7 @@ export const cornerTopics = (model: Model, locks: number): Topic<CornerTopic>[] 
   { id: 'inspector', short: 'Inspector', icon: 'inspector', bare: true, body: () => <Inspector model={model} /> },
   { id: 'corner', short: 'Corner', icon: 'corner', apart: true, body: () => <CornerSetup /> },
   { id: 'hardpoints', short: 'Points', title: 'Hardpoints', icon: 'hardpoints', note: <HardpointsNote />, body: () => <Hardpoints /> },
-  { id: 'spring', short: 'Spring', title: 'Spring & load', icon: 'spring', note: <SpringNote />, body: () => <SpringFields /> },
+  { id: 'spring', short: 'Spring', title: 'Spring & load', icon: 'spring', note: <SpringNote />, body: () => <><SpringFields /><SecondFields /></> },
   { id: 'damper', short: 'Damper', title: 'Damper & bump stop', icon: 'damper', note: <DamperNote />, body: () => <DamperFields model={model} /> },
   { id: 'steering', short: 'Steering', icon: 'steering', note: <SteeringNote />, body: () => <SteeringPanel /> },
   { id: 'tire', short: 'Tire', icon: 'tire', note: <TireNote />, body: () => <TirePanel /> },

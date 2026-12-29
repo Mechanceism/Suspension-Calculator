@@ -48,7 +48,7 @@ export function hardpointCsv(s: DesignState, units: CsvUnits = 'mm'): string {
     const g = corners[rootOf(c, s.links)].geom;
     const kind = g.kind ?? 'doubleWishbone';
     const cols = columns(s.measureFrame, c, wb);
-    for (const k of activePointKeys(kind, layoutOf(g), g.steerMechanism, g.steeredAxle)) {
+    for (const k of activePointKeys(kind, layoutOf(g), g.steerMechanism, g.steeredAxle, g.second)) {
       const p = g.points[k].map((f) => f.value) as [number, number, number];
       const v = toShown(cols, p);
       lines.push([forCorner(c, POINT_NAMES[k]), c, num(v[0], units), num(v[1], units), num(v[2], units), q(pointLabel(k, kind, layoutOf(g)))].join(','));
@@ -155,7 +155,7 @@ export function applyHardpointCsv(s: DesignState, parsed: ParsedCsv, units: CsvU
   for (const root of pointRoots(s.links)) {
     const g = corners[root].geom;
     const kind = g.kind ?? 'doubleWishbone';
-    const keys = activePointKeys(kind, layoutOf(g), g.steerMechanism, g.steeredAxle);
+    const keys = activePointKeys(kind, layoutOf(g), g.steerMechanism, g.steeredAxle, g.second);
     const group = CORNER_IDS.filter((c) => rootOf(c, s.links) === root);
     // The design's own corner's rows, else the first linked corner's that has some.
     const from = [root, ...group.filter((c) => c !== root)].find((c) => parsed.rows.some((r) => r.corner === c));
@@ -169,7 +169,7 @@ export function applyHardpointCsv(s: DesignState, parsed: ParsedCsv, units: CsvU
       let held = false;
       if (opts.locks) {
         for (const i of [0, 1, 2] as const) {
-          if (pointAxisLocked(opts.locks, root, r.key, i, g.damperArm, kind, layoutOf(g), g.steerMechanism, g.steeredAxle) && Math.abs(t[i] - old[i]!.value) > 1e-6) { t[i] = old[i]!.value; held = true; }
+          if (pointAxisLocked(opts.locks, root, r.key, i, g.damperArm, kind, layoutOf(g), g.steerMechanism, g.steeredAxle, g.second) && Math.abs(t[i] - old[i]!.value) > 1e-6) { t[i] = old[i]!.value; held = true; }
         }
         if (held) locked.push(forCorner(from, POINT_NAMES[r.key]));
       }

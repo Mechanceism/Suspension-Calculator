@@ -1,5 +1,6 @@
 import { useApp, layoutOf, rockerAllowed, toGeometry, DEFAULT_DAMPER_CURVE, type DamperCurveText, type SpringLayout, SPRING_KEYS, SPRING_META, DAMPER_KEYS, DAMPER_META, DAMPER_TWO_STAGE_KEYS, rootOf, type ArmChoice, type SpringKey } from '../store';
 import { lockKeys } from '../locks';
+import { SECOND_META, SECOND_WHAT, secondAllowed, secondArm, secondArms, secondKeys, secondOf, type SecondWhat } from '../second';
 import type { Model } from '../useModel';
 import { FieldRows, fmt } from './FieldRows';
 import { useDisplay } from '../units';
@@ -63,6 +64,34 @@ export function SpringFields({ keys = SPRING_KEYS }: { keys?: readonly SpringKey
       <button className="wide-btn" onClick={fitSpring} title="Free length that holds the static corner load at the design position (travel 0)">
         Fit free length to design ride height
       </button>
+    </>
+  );
+}
+
+/** Round 38, step 6: a second spring, damper or both at the corner: what it is, what its lower end is on, its values. */
+export function SecondFields() {
+  const geom = useApp((s) => s.geom);
+  const setSecond = useApp((s) => s.setSecond);
+  const setSecondField = useApp((s) => s.setSecondField);
+  const setSecondArm = useApp((s) => s.setSecondArm);
+  if (!secondAllowed(geom.kind)) return null;
+  const u = secondOf(geom), arms = secondArms(geom);
+  return (
+    <>
+      <div className="row" title="A spring, a damper or both beside the corner's own, on mounts of their own (a helper spring, twin shocks, a separate spring and damper). It keeps the values set here: the corner's own spring is what the preload is fitted with">
+        <span className="muted">Second spring / damper</span>
+        <select value={u?.what ?? ''} onChange={(e) => setSecond((e.target.value || null) as SecondWhat | null)}>
+          <option value="">None</option>
+          {(Object.keys(SECOND_WHAT) as SecondWhat[]).map((w) => <option key={w} value={w}>{w === 'coilover' ? 'Both' : SECOND_WHAT[w]}</option>)}
+        </select>
+      </div>
+      {u && arms.length > 1 && (
+        <div className="row" title="The part that carries its lower mount (the mount's point stays where it is)">
+          <span className="muted">Its lower end on</span>
+          <select value={secondArm(geom)} onChange={(e) => setSecondArm(e.target.value)}>{arms.map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}</select>
+        </div>
+      )}
+      {u && <FieldRows rows={secondKeys(u).map((k) => ({ label: SECOND_META[k].label, field: u[k], unit: SECOND_META[k].unit, onCommit: (t: string) => setSecondField(k, t) }))} />}
     </>
   );
 }

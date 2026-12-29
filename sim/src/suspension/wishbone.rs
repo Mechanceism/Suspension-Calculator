@@ -36,6 +36,17 @@ pub struct Rocker { pub pivot1: Vec3, pub pivot2: Vec3, pub pushrod_body: Str, p
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DamperMount { pub chassis: Vec3, pub arm: Str, pub arm_point: Vec3 }
+/// A second spring, damper or both at the corner, on its own mounts.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SecondUnit {
+    pub chassis: Vec3, pub arm: Str, pub arm_point: Vec3,
+    /// Its spring: N/mm and mm; none: a damper alone.
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub spring_rate: Option<f64>, #[serde(default, skip_serializing_if = "Option::is_none")] pub free_length: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub damping: Option<crate::vehicle::vehicle::DamperSpec>,
+    /// The corner's own spring's rate: how a load is shared between the two (for the parts' strength).
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub main_rate: Option<f64>,
+}
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CornerGeometry {
@@ -48,6 +59,7 @@ pub struct CornerGeometry {
     #[serde(default, skip_serializing_if = "Option::is_none")] pub custom: Option<CustomLinkage>,
     #[serde(default, skip_serializing_if = "Option::is_none")] pub rocker: Option<Rocker>,
     #[serde(default, skip_serializing_if = "Option::is_none")] pub damper: Option<DamperMount>,
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub second: Option<SecondUnit>,
 }
 impl CornerGeometry { pub fn kind(&self) -> SuspensionKind { self.kind.unwrap_or_default() } }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -92,7 +104,7 @@ macro_rules! corner_points { ($($need:ident)*; $($opt:ident)*) => {
     }
 } }
 corner_points! { uca_fwd uca_aft uca_out lca_fwd lca_aft lca_out tr_inner tr_outer wheel_center contact steer_lower steer_upper;
-    damper_chassis damper_arm uca_out2 lca_out2 strut_top pitman_end idler_pivot1 idler_pivot2 idler_end axis_a axis_b strut_lower steer_pivot1 steer_pivot2 panhard_chassis panhard_axle axle_right leaf_eye leaf_shackle rocker_pivot1 rocker_pivot2 pushrod_lower pushrod_upper }
+    damper_chassis damper_arm second_chassis second_arm uca_out2 lca_out2 strut_top pitman_end idler_pivot1 idler_pivot2 idler_end axis_a axis_b strut_lower steer_pivot1 steer_pivot2 panhard_chassis panhard_axle axle_right leaf_eye leaf_shackle rocker_pivot1 rocker_pivot2 pushrod_lower pushrod_upper }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CornerState {
@@ -103,7 +115,8 @@ pub struct CornerState {
 /// The whole axle a corner is one side of.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct OnAxle { pub state: AxleState, pub chars: AxleCharacteristics }
-impl CornerState { pub fn spring_length(&self) -> Option<f64> { self.points.damper_chassis.zip(self.points.damper_arm).map(|(c, a)| dist(c, a)) } }
+impl CornerState { pub fn spring_length(&self) -> Option<f64> { self.points.damper_chassis.zip(self.points.damper_arm).map(|(c, a)| dist(c, a)) }
+    pub fn second_length(&self) -> Option<f64> { self.points.second_chassis.zip(self.points.second_arm).map(|(c, a)| dist(c, a)) } }
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PartStrength { pub part: Str, pub multiple: f64, pub dir: Vec3, pub at: Option<Vec3> }
 /// The wheel's spin axis from its camber and toe (rad).
@@ -185,6 +198,7 @@ impl Corner {
                 if kind == K::Multilink { for l in multi_links(g) { put((&format!("{} link ends", l.0), l.1, l.2)); } put(("upper links", g.uca.fwd, g.uca.aft)); }
             }
         }
+        if let Some(u) = g.second.as_ref().filter(|_| kind != K::Rigid) { pairs.push(("second spring / damper mounts".into(), u.chassis, u.arm_point)); }
         for (label, a, b) in &pairs { if same(*a, *b) { return bad(label); } }
         Ok(c)
     }
@@ -205,6 +219,8 @@ impl Corner {
         if body == "rocker" { return if self.geometry.rocker.is_some() { "rocker" } else { "upright" }; }
         if self.bodies.iter().any(|b| b == body) { body } else { "upright" }
     }
+    /// The corner's second spring or damper (a corner without suspension has none).
+    pub fn second(&self) -> Option<&SecondUnit> { self.geometry.second.as_ref().filter(|_| self.kind != K::Rigid) }
     /// Where a point of a body (given at design) is in a state.
     pub fn point_on(&self, s: &CornerState, body: &str, p: Vec3) -> Vec3 { let b = self.mount_body(body); s.poses.get(b).unwrap().point(sub(p, self.origin(b))) }
     pub fn design_point_of(&self, s: &CornerState, body: &str, world: Vec3) -> Vec3 {
@@ -264,6 +280,7 @@ impl Corner {
         }
         if let (Some(r), Some((lo, hi))) = (&g.rocker, &refs.pushrod) { p.rocker_pivot1 = Some(r.pivot1); p.rocker_pivot2 = Some(r.pivot2); p.pushrod_lower = Some(w(lo)); p.pushrod_upper = Some(w(hi)); }
         let poses = sys.named(&ps);
+        if let Some(u) = self.second() { let b = self.mount_body(&u.arm); p.second_chassis = Some(u.chassis); p.second_arm = poses.get(b).map(|q| q.point(sub(u.arm_point, self.origin(b)))); }
         if self.kind == K::Custom && !internal { self.custom_axes(&full, &poses, &mut p, &sys, &ps); }
         CornerState { kind: self.kind, axle: None, inputs: full, solve, poses, points: p, spin_axis }
     }
@@ -320,6 +337,7 @@ impl Corner {
             p.cross_tie_rod = Some(if left { [s.arm.left, s.arm.right] } else { [s.arm.right, s.arm.left] });
         }
         if let (Some(s), Some(_)) = (&ax.geometry.springs, &st.spring_length) { p.damper_chassis = Some(mq(s.left.chassis)); p.damper_arm = Some(on(mq(s.left.axle))); }
+        if let Some(u) = self.second() { p.second_chassis = Some(mq(u.chassis)); p.second_arm = Some(on(mq(u.arm_point))); }
         let mut poses = st.poses.clone();
         poses.set("upright", Pose { position: on(mq(self.origin("upright"))), rotation: axle.rotation });
         let chars = attempt(|| axle_characteristics(ax, st)).ok();
@@ -337,7 +355,8 @@ impl Corner {
             uca_fwd: mq(g.uca.fwd), uca_aft: mq(g.uca.aft), uca_out: arm.point(mq(g.uca.out)), lca_fwd: mq(g.lca.fwd), lca_aft: sc, lca_out: arm.point(mq(g.lca.out)),
             tr_inner: mq(g.tie_rod.inner), tr_outer: arm.point(mq(g.tie_rod.outer)), wheel_center: w.center, contact: w.contact, steer_lower: w.contact, steer_upper: add(w.center, scale(Y_AXIS, 100.0)),
             axle_right: Some(other.center), axle_ends: Some([arm.point(mq(beam_at)), other_arm.point(mq(mirror(beam_at)))]),
-            damper_chassis: g.damper.as_ref().map(|d| mq(d.chassis)), damper_arm: g.damper.as_ref().map(|d| arm.point(mq(d.arm_point))), ..Default::default()
+            damper_chassis: g.damper.as_ref().map(|d| mq(d.chassis)), damper_arm: g.damper.as_ref().map(|d| arm.point(mq(d.arm_point))),
+            second_chassis: g.second.as_ref().map(|u| mq(u.chassis)), second_arm: g.second.as_ref().map(|u| arm.point(mq(u.arm_point))), ..Default::default()
         };
         let mut poses = st.poses.clone();
         poses.set("upright", Pose { position: arm.point(mq(self.origin("upright"))), rotation: arm.rotation });
@@ -369,8 +388,25 @@ impl Corner {
         if self.solid_axle.is_some() || self.kind == K::TwistBeam { return None; }
         attempt(|| {
             let (sys, _) = self.build(&s.inputs, BuildFor { bushings: None, spring_held: s.spring_length() });
-            joint_forces(&sys, &s.poses, "upright", s.points.contact, forces)
+            let mut out = joint_forces(&sys, &s.poses, "upright", s.points.contact, forces)?;
+            self.share_with_second(&sys, s, &mut out);
+            Some(out)
         }).ok().flatten()
+    }
+    /// A load on two springs: each takes its share by its rate and its leverage on the wheel, and pushes on its own mounts.
+    fn share_with_second(&self, sys: &System, s: &CornerState, all: &mut [Vec<JointForce>]) {
+        let Some(u) = self.second() else { return };
+        let (Some(k2), Some(k1), Some(ch), Some(at)) = (u.spring_rate, u.main_rate, s.points.second_chassis, s.points.second_arm) else { return };
+        if !(k1 > 0.0 && k2 > 0.0) { return; }
+        // What the second spring pushing with 1 N does to every joint: the main one then carries less.
+        let Some(push) = joint_forces(sys, &s.poses, self.mount_body(&u.arm), at, &[normalize(sub(at, ch))]).and_then(|v| v.into_iter().next()) else { return };
+        let Some(m) = push.iter().position(|j| j.name == "spring / damper") else { return };
+        let (r, x) = (k2 / k1, -push[m].l[0]);
+        for js in all.iter_mut() {
+            let n2 = r * x * js[m].l[0] / (1.0 + r * x * x);
+            for (j, p) in js.iter_mut().zip(&push) { for i in 0..5 { j.l[i] += n2 * p.l[i]; } }
+            js.push(JointForce { name: SECOND.into(), l: [n2, 0.0, 0.0, 0.0, 0.0], n: 1 });
+        }
     }
     fn parts(&self, j: &JointForce) -> Vec<PartForce> {
         let g = &self.geometry;
@@ -389,7 +425,7 @@ impl Corner {
         let (p, g) = (&s.points, &self.geometry);
         let strut = self.kind == K::Macpherson;
         // What pushes on the arms between their ends: the coilover and the pushrod.
-        let damper_body = g.damper.as_ref().map(|d| self.mount_body(&d.arm));
+        let damper_body = g.damper.as_ref().map(|d| self.mount_body(&d.arm)); let second_body = self.second().map(|u| self.mount_body(&u.arm));
         let pushrod_body = g.rocker.as_ref().map(|r| self.mount_body(if r.pushrod_body == "rocker" { "lca" } else { &r.pushrod_body }));
         let mut mounts: [Vec<LegMount>; 2] = [vec![], vec![]];
         let mut put = |body: Option<&str>, what: &'static str, at: Option<Vec3>, to: Option<Vec3>, j: &JointForce| {
@@ -398,6 +434,7 @@ impl Corner {
         };
         for j in js {
             if j.name == "spring / damper" { put(damper_body, if strut { "strut" } else { "coilover" }, p.damper_arm, p.damper_chassis, j); }
+            else if j.name == SECOND { put(second_body, "second spring", p.second_arm, p.second_chassis, j); }
             else if j.name == "pushrod" { put(pushrod_body, "pushrod", p.pushrod_lower, p.pushrod_upper, j); }
         }
         let steer_axis = match p.strut_top { Some(t) if strut => sub(t, p.lca_out), _ => sub(p.uca_out, p.lca_out) };
@@ -423,6 +460,7 @@ impl Corner {
                 "tie rod" => { let n = j.link(); out.push(PartLoad::Link { part: "tie rod".into(), axial: n, length: dist(p.tr_inner, p.tr_outer) }); ends("tie rod, inner end".into(), "tie rod, outer end".into(), n, &mut out); }
                 "pushrod" => { let n = j.link(); out.push(PartLoad::Link { part: "pushrod".into(), axial: n, length: p.pushrod_lower.zip(p.pushrod_upper).map_or(0.0, |(a, b)| dist(a, b)) }); ends("pushrod, lower end".into(), "pushrod, upper end".into(), n, &mut out); }
                 "spring / damper" => out.push(PartLoad::Link { part: if strut { "strut" } else { "coilover and its mounts" }.into(), axial: j.link(), length: s.spring_length().unwrap_or(0.0) }),
+                SECOND => out.push(PartLoad::Link { part: SECOND_PART.into(), axial: j.link(), length: p.second_arm.zip(p.second_chassis).map_or(0.0, |(a, b)| dist(a, b)) }),
                 "strut through the top mount" => out.push(PartLoad::Joint { part: "strut (side load)".into(), radial: hypot(j.v()), axial: 0.0 }),
                 "rocker pivot" | "kingpin" => {
                     let e = if j.name == "kingpin" { Some((p.lca_out, p.uca_out)) } else { p.rocker_pivot1.zip(p.rocker_pivot2) };
@@ -492,7 +530,7 @@ impl Corner {
             "upper front link" => mid(Some(p.uca_fwd), Some(p.uca_out)), "upper rear link" => mid(Some(p.uca_aft), p.uca_out2.or(Some(p.uca_out))),
             "lower front link" => mid(Some(p.lca_fwd), Some(p.lca_out)), "lower rear link" => mid(Some(p.lca_aft), p.lca_out2.or(Some(p.lca_out))),
             "upper arm, front leg" => Some(p.uca_fwd), "upper arm, rear leg" => Some(p.uca_aft), "lower arm, front leg" => Some(p.lca_fwd), "lower arm, rear leg" => Some(p.lca_aft),
-            "upper ball joint" => Some(p.uca_out), "lower ball joint" => Some(p.lca_out), "strut (side load)" => p.strut_top, "strut" | "coilover and its mounts" => mid(p.damper_chassis, p.damper_arm),
+            "upper ball joint" => Some(p.uca_out), "lower ball joint" => Some(p.lca_out), "strut (side load)" => p.strut_top, "strut" | "coilover and its mounts" => mid(p.damper_chassis, p.damper_arm), SECOND_PART => mid(p.second_chassis, p.second_arm),
             "tie rod" => mid(Some(p.tr_inner), Some(p.tr_outer)), "pushrod" => mid(p.pushrod_lower, p.pushrod_upper), "rocker pivot" => mid(p.rocker_pivot1, p.rocker_pivot2), "kingpin" => mid(Some(p.steer_lower), Some(p.steer_upper)),
             _ => {
                 if let Some(e) = part.strip_prefix("arm, ") { return Some(if e == self.arm_ends()[0] { p.lca_fwd } else { p.lca_aft }); }

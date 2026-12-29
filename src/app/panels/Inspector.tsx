@@ -21,7 +21,8 @@ function useDefs() {
   const pushrodOn = useApp((s) => s.geom.pushrodOn ?? 'lca');
   const steer = useApp((s) => s.geom.steerMechanism ?? 'rack');
   const steeredAxle = useApp((s) => !!s.geom.steeredAxle);
-  return componentDefs(arm, kind, layout, pushrodOn, steer, steeredAxle);
+  const second = useApp((s) => s.geom.second);
+  return componentDefs(arm, kind, layout, pushrodOn, steer, steeredAxle, second);
 }
 const labelOf = (k: PointKey) => { const g = useApp.getState().geom; return pointLabel(k, g.kind, layoutOf(g)); };
 import { armMetrics } from '../../core/suspension/armGeometry';
@@ -33,13 +34,13 @@ import { FieldRows, Section, fmt, derivedField } from './FieldRows';
 import { ValueInput, LockButton } from './ValueInput';
 import { useDisplay } from '../units';
 import { PointEditor, GroupMove } from './PointEditor';
-import { SpringFields, DamperFields } from './SpringPanel';
+import { SpringFields, DamperFields, SecondFields } from './SpringPanel';
 import { TireFields } from './TirePanel';
 import { SteeringSystemFields, TireForceFields, SteeringReadout } from './SteeringPanel';
 
 const COMPONENT_COLOR: Record<ComponentId, string> = {
   chassis: COLORS.chassis, uca: COLORS.uca, lca: COLORS.lca, upright: COLORS.upright,
-  tieRod: COLORS.tieRod, rack: COLORS.chassis, spring: COLORS.spring, wheel: COLORS.wheel,
+  tieRod: COLORS.tieRod, rack: COLORS.chassis, spring: COLORS.spring, second: COLORS.second, wheel: COLORS.wheel,
 };
 
 function Chip({ id, label }: { id: ComponentId; label: string }) {
@@ -82,7 +83,7 @@ function PointsTable({ points }: { points: PointKey[] }) {
             </td>
             {([0, 1, 2] as const).map((i) => (
               <td key={i} data-lock-key={lockKeys.point(root, k, i)}>
-                <ValueInput field={geom.points[k][i]} unit="mm" onCommit={(t) => setPoint(k, i, t)} locked={pointAxisLocked(locks, root, k, i, geom.damperArm, geom.kind, layoutOf(geom), geom.steerMechanism, geom.steeredAxle)} />
+                <ValueInput field={geom.points[k][i]} unit="mm" onCommit={(t) => setPoint(k, i, t)} locked={pointAxisLocked(locks, root, k, i, geom.damperArm, geom.kind, layoutOf(geom), geom.steerMechanism, geom.steeredAxle, geom.second)} />
               </td>
             ))}
             <td><LockButton keys={([0, 1, 2] as const).map((i) => lockKeys.point(root, k, i))} title="Lock / unlock X, Y and Z of this point" /></td>
@@ -139,7 +140,7 @@ function CoiloverPlacement() {
   const c = coiloverGeometry(d.chassis, d.armPoint, arm);
   const put = (moves: { key: 'dmpChassis' | 'dmpArm'; p: Vec3 }[]) => {
     const updates = moves.flatMap(({ key, p }) => ([0, 1, 2] as const).map((axis) => ({ key, axis, value: [p.x, p.y, p.z][axis]! })));
-    const blocked = updates.filter((u) => Math.abs(u.value - geom.points[u.key][u.axis].value) > 1e-9 && pointAxisLocked(locks, root, u.key, u.axis, geom.damperArm, geom.kind, layoutOf(geom), geom.steerMechanism, geom.steeredAxle));
+    const blocked = updates.filter((u) => Math.abs(u.value - geom.points[u.key][u.axis].value) > 1e-9 && pointAxisLocked(locks, root, u.key, u.axis, geom.damperArm, geom.kind, layoutOf(geom), geom.steerMechanism, geom.steeredAxle, geom.second));
     if (blocked.length) { notify(`${blocked.map((u) => `${labelOf(u.key)} ${'XYZ'[u.axis]}`).join(', ')} locked: unlock to move the ${kind === 'macpherson' ? 'strut' : 'coilover'}.`, 'warn'); return; }
     setPointsAxis(updates);
   };
@@ -246,6 +247,19 @@ function ChassisSection() {
   );
 }
 
+/** Round 38, step 6: the second one's length, push and motion ratio at this position. */
+function SecondResults({ model }: { model: Model }) {
+  const u = model.current?.spring?.second;
+  if (!u) return null;
+  return (
+    <FieldRows rows={[
+      { label: 'Length', value: fmt(u.length, 1), unit: 'mm' },
+      { label: 'Spring force', value: fmt(u.force, 0), unit: 'N' },
+      { label: 'Motion ratio', value: fmt(u.motionRatio, 3), unit: '' },
+    ]} />
+  );
+}
+
 function SpringResults({ model }: { model: Model }) {
   const sp = model.current?.spring;
   if (!sp) return null;
@@ -297,6 +311,12 @@ function ComponentInspector({ id, model }: { id: ComponentId; model: Model }) {
           <Section title="Spring"><SpringFields keys={['springRate', 'freeLength']} /></Section>
           <Section title="Damper & bump stop"><DamperFields model={model} /></Section>
           <Section title="Results"><SpringResults model={model} /></Section>
+        </>
+      )}
+      {id === 'second' && (
+        <>
+          <Section title="Second spring / damper"><SecondFields /></Section>
+          <Section title="Results"><SecondResults model={model} /></Section>
         </>
       )}
       {id === 'wheel' && (

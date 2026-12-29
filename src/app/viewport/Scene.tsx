@@ -35,6 +35,7 @@ export const COLORS = {
   ground: '#3a4150',
   patch: '#ffb347',
   spring: '#ff7eb6',
+  second: '#e58bff',
   select: '#ffffff',
 };
 
@@ -87,7 +88,7 @@ function usePickComponent(id: ComponentId) {
         e.stopPropagation();
         // Shift / Ctrl / Cmd adds the part's points to a multi-selection.
         const n = e.nativeEvent;
-        if (n.shiftKey || n.ctrlKey || n.metaKey) { const g = useApp.getState().geom; useApp.getState().toggleSelectPoints(componentDefs(g.damperArm, g.kind, layoutOf(g), g.pushrodOn ?? 'lca', g.steerMechanism)[id].points); }
+        if (n.shiftKey || n.ctrlKey || n.metaKey) { const g = useApp.getState().geom; useApp.getState().toggleSelectPoints(componentDefs(g.damperArm, g.kind, layoutOf(g), g.pushrodOn ?? 'lca', g.steerMechanism, g.steeredAxle, g.second)[id].points); }
         else select({ kind: 'component', id });
       },
       onPointerOver: (e: ThreeEvent<PointerEvent>) => { e.stopPropagation(); setHover(true); document.body.style.cursor = 'pointer'; },
@@ -211,6 +212,7 @@ function OptimizedGhost({ travel, rack }: { travel: number; rack: number }) {
 
 function Linkage({ state, faint = false, tint }: { state: CornerState; faint?: boolean; tint?: string }) {
   const vis = useApp((s) => s.visibility);
+  const secondWhat = useDesignApp((s) => s.geom.second?.what);
   const p = state.points;
   const sh = linkageShape(p, state.kind);
   const custom = state.kind === 'custom';
@@ -226,6 +228,7 @@ function Linkage({ state, faint = false, tint }: { state: CornerState; faint?: b
         {tint && <Seg a={spindleFoot(p)} b={p.wheelCenter} color={tint} width={w} opacity={o} />}
         {vis.tieRod && (!isBeam(state.kind) || !!p.crossTieRod) && state.kind !== 'twistBeam' && !custom && <Seg a={p.trInner} b={p.trOuter} color={c(COLORS.tieRod)} width={w} opacity={o} dashed={!!tint} />}
         {vis.spring && p.damperChassis && p.damperArm && <Seg a={p.damperChassis} b={p.damperArm} color={c(COLORS.spring)} width={w} opacity={o} />}
+        {vis.spring && p.secondChassis && p.secondArm && <Seg a={p.secondChassis} b={p.secondArm} color={c(COLORS.second)} width={w} opacity={o} />}
       </group>
     );
   }
@@ -278,6 +281,14 @@ function Linkage({ state, faint = false, tint }: { state: CornerState; faint?: b
           </>
         )}</Part>
       )}
+      {vis.spring && p.secondChassis && p.secondArm && (
+        <Part id="second">{(e) => (
+          <>
+            <Coilover a={p.secondChassis!} b={p.secondArm!} color={e === 2 ? COLORS.select : COLORS.second} radius={18} what={secondWhat} />
+            <HitLink a={p.secondChassis!} b={p.secondArm!} radius={24} />
+          </>
+        )}</Part>
+      )}
       {vis.spring && p.damperChassis && p.damperArm && (
         <Part id="spring">{(e) => (
           <>
@@ -315,7 +326,7 @@ function PickJoint({ id, p, color, r = 7 }: { id: AnchorId; p: Vec3; color: stri
   const lit = useStrengthLit()?.point === id;
   const hover = hoverHere || lit;
   const isPoint = id in STATE_KEY;
-  const locked = useApp((s) => isPoint && anyAxisLocked(s.locks, rootOf(s.activeCorner, s.links), id as PointKey, s.geom.damperArm, s.geom.kind, layoutOf(s.geom), s.geom.steerMechanism));
+  const locked = useApp((s) => isPoint && anyAxisLocked(s.locks, rootOf(s.activeCorner, s.links), id as PointKey, s.geom.damperArm, s.geom.kind, layoutOf(s.geom), s.geom.steerMechanism, s.geom.steeredAxle, s.geom.second));
   const selected = (selection?.kind === 'point' && selection.id === id)
     || (selection?.kind === 'points' && selection.ids.includes(id as PointKey))
     || measure.includes(id);
@@ -363,6 +374,8 @@ function Joints({ state, cur }: { state: CornerState; cur: Current }) {
       {vis.chassis && p.idlerEnd && <PickJoint id="idlEnd" p={p.idlerEnd} color={COLORS.tieRod} />}
       {vis.spring && p.damperChassis && <PickJoint id="dmpChassis" p={p.damperChassis} color={COLORS.chassis} />}
       {vis.spring && p.damperArm && <PickJoint id="dmpArm" p={p.damperArm} color={COLORS.spring} />}
+      {vis.spring && p.secondChassis && <PickJoint id="secChassis" p={p.secondChassis} color={COLORS.chassis} />}
+      {vis.spring && p.secondArm && <PickJoint id="secArm" p={p.secondArm} color={COLORS.second} />}
       {vis.spring && p.rockerPivot1 && <PickJoint id="rkrPiv1" p={p.rockerPivot1} color={COLORS.chassis} />}
       {vis.spring && p.rockerPivot2 && <PickJoint id="rkrPiv2" p={p.rockerPivot2} color={COLORS.chassis} />}
       {vis.spring && p.pushrodLower && <PickJoint id="prArm" p={p.pushrodLower} color={COLORS.tieRod} />}
@@ -480,7 +493,7 @@ function Trails({ sweep }: { sweep: Sample[] }) {
   // Only the points this type really has as moving joints (others, e.g. an unused upper ball joint on a
   // MacPherson or twist beam, or a solid axle's tie rod when it doesn't steer, would leave stray trails).
   const g = useApp((s) => s.geom);
-  const keys = new Set<string>(activePointKeys(g.kind ?? 'doubleWishbone', layoutOf(g), g.steerMechanism ?? 'rack', g.steeredAxle));
+  const keys = new Set<string>(activePointKeys(g.kind ?? 'doubleWishbone', layoutOf(g), g.steerMechanism ?? 'rack', g.steeredAxle, g.second));
   return (
     <group>
       {TRAIL_KEYS.filter(({ key }) => key === 'wheelCenter' || key === 'contact' || keys.has(key)).map(({ key, color }) => (
@@ -523,8 +536,8 @@ export function CornerGhost({ model, color }: { model: Model; color: string }) {
   );
 }
 
-/** A part's visibility switch (the rack is drawn with the chassis). */
-const visOf = (c: ComponentId): VisKey => (c === 'rack' ? 'chassis' : c);
+/** A part's visibility switch (the rack is drawn with the chassis, a second spring with the spring). */
+const visOf = (c: ComponentId): VisKey => (c === 'rack' ? 'chassis' : c === 'second' ? 'spring' : c);
 
 function Labels({ state }: { state: CornerState }) {
   // (The corner drawn: Results → Corners' All four draws each corner under its own design — round 22, W3.)
@@ -533,7 +546,7 @@ function Labels({ state }: { state: CornerState }) {
   const g = useDesignApp((s) => s.geom);
   const p = state.points;
   // A point's name shows only while one of the parts it belongs to is shown.
-  const defs = componentDefs(g.damperArm, g.kind, layoutOf(g), g.pushrodOn ?? 'lca', g.steerMechanism, g.steeredAxle);
+  const defs = componentDefs(g.damperArm, g.kind, layoutOf(g), g.pushrodOn ?? 'lca', g.steerMechanism, g.steeredAxle, g.second);
   const shown = (k: PointKey) => { const owners = ownersOf(k, defs); return !owners.length || owners.some((c) => vis[visOf(c)]); };
   const entries: [Vec3, string][] = (Object.keys(STATE_KEY) as PointKey[])
     .filter(shown)
@@ -584,6 +597,8 @@ export function Scene({ model, hideCar = false }: { model: Model; hideCar?: bool
   const layout = useDesignApp((s) => layoutOf(s.geom));
   const pushrodOn = useDesignApp((s) => s.geom.pushrodOn ?? 'lca');
   const steerMech = useDesignApp((s) => s.geom.steerMechanism ?? 'rack');
+  const steeredAxle = useDesignApp((s) => !!s.geom.steeredAxle);
+  const second = useDesignApp((s) => s.geom.second);
   const rimRadius = useDesignApp((s) => s.geom.scalars.rimDiameter.value / 2);
   const editable = useContext(SceneEditable);
   // (All's quarters: the selection, its arrows, the optimizer's preview, a measurement and the held dimensions are the
@@ -631,7 +646,7 @@ export function Scene({ model, hideCar = false }: { model: Model; hideCar?: bool
       {ghosts && <Ghosts sweep={model.sweep} radius={radius} />}
       {vis.labels && !hideCar && <Labels state={state} />}
       {!measureMode && editable && selection && (
-        <MoveGizmo ids={selectedPoints(selection, (c) => componentDefs(damperArm, kind, layout, pushrodOn, steerMech)[c].points)} cur={cur} />
+        <MoveGizmo ids={selectedPoints(selection, (c) => componentDefs(damperArm, kind, layout, pushrodOn, steerMech, steeredAxle, second)[c].points)} cur={cur} />
       )}
       {measureMode && active && <MeasureOverlay cur={cur} />}
       {vis.dimensions && active && <DimensionsOverlay cur={cur} />}

@@ -722,6 +722,14 @@ Two operating modes:
   - **Starting layout** (`rockerFromCoilover`) when switching from a coilover. The pushrod starts at the old lower mount and goes to a rocker a quarter of the coilover's length below its top, on a fore-aft axis. The pushrod lever (60 mm) is square to the pushrod. The spring lever (50 mm) is square to the spring, which keeps its length and runs up and inboard at 45°. The levers' sides are chosen so the spring compresses in bump. On sample C the motion ratio goes from 0.68 to 0.59. Back to a coilover: from the pushrod's lower end to the rocker pivot.
   - Tested: the pushrod keeps its length and the rocker turns; the spring shortens in bump; the whole car settles at its design height with the preload fitted; a rocker on a MacPherson is refused; files before format 19 get a rocker built from their coilover, quietly.
 
+**A second spring or damper ✅** (round 38, step 6; `SecondUnit`, `src/app/second.ts`, `sim/src/suspension/wishbone.rs`): a spring, a damper or both from a frame mount to a point on a body of the corner.
+- Its length L₂(q) follows its own two mounts, so it has its own motion ratio MR₂ = −dL₂/dy_c. Its spring only pushes: F₂ = k₂ · max(0, L₂,free − L₂). Its damper's force follows dL₂/dt.
+- **At one corner:** F_w = F_s·MR + F₂·MR₂. The free length fitted to the ride height leaves it its share: L_free = L(q₀) + (W_s − F₂·MR₂) / (MR · k).
+- **On the car:** each corner that has one gets a second table of its lower mount through travel (a solid axle or twist beam: through both wheels' travels). The settled car and the runs over time add its force and work the same way as the coilover's.
+- **The parts' loads:** a corner has one free motion, so the joints alone can't say how two springs share a load. They share it as springs do, by rate and leverage: f₂ / f₁ = (k₂·dL₂) / (k₁·dL₁) for the same small travel, together holding the wheel. Every other part's load follows from those two. A damper alone takes no part in it.
+- **Tested** (`tests/secondSpring.test.ts`): on the coilover's own mounts, two springs are the same as one of their summed rate (every type), and a coilover split 60 / 40 drives the same as the whole one (double wishbone, solid axle, twist beam; each travel within 0.05 mm all through a run); the loads split in halves for equal rates; the same run gives the same result.
+- **Limits:** the optimizers move its points, not its rates or free length. A damper alone isn't in the parts' strength. It has no bump stop of its own.
+
 **Relations (virtual work, chassis fixed, 1 DOF = travel q)**
 - Spring force (compression only): `F_s = k · max(0, L_free − L(q))`
 - Motion ratio: `MR = −dL / dy_c` (spring compression per mm of contact-point travel)

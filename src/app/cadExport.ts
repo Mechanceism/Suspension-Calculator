@@ -10,6 +10,7 @@ import {
   mergedCorners, rootOf, toGeometry, activePointKeys, layoutOf, forCorner, POINT_NAMES, SCALAR_KEYS, SCALAR_META, SPRING_META,
   type DesignState, type EditableGeometry, type PointKey,
 } from './store';
+import { secondArm } from './second';
 import { componentDefs, pointLabel } from './components';
 import { columns, defaultMeasureFrame, toShown, DIR_LABELS, type CadFrame, type MeasureFrame } from './measureFrame';
 import {
@@ -118,7 +119,7 @@ export function placementText(p: Placement, m: CadModel, seenUp: 'Z' | 'Y' | nul
 /** A corner's links: [from, to, part id] (a part's lines; the upright drawn as a star from the hub). */
 export function cornerLinks(g: EditableGeometry): [PointKey, PointKey, string][] {
   const kind: SuspensionKind = g.kind ?? 'doubleWishbone';
-  const keys = activePointKeys(kind, layoutOf(g), g.steerMechanism, g.steeredAxle);
+  const keys = activePointKeys(kind, layoutOf(g), g.steerMechanism, g.steeredAxle, g.second);
   const has = (k: PointKey) => keys.includes(k);
   const multi = kind === 'multilink';
   const beam = isBeam(kind);
@@ -132,6 +133,7 @@ export function cornerLinks(g: EditableGeometry): [PointKey, PointKey, string][]
     add('rkrPiv1', 'rkrPiv2', 'rocker'); add('prArm', 'prRkr', 'pushrod'); add('prRkr', 'dmpArm', 'rocker');
   }
   add('dmpChassis', 'dmpArm', 'spring');
+  add('secChassis', 'secArm', 'second');
   add('strPiv1', 'strPiv2', 'steer'); add('strPiv2', 'trInner', 'steer');
   add('pitEnd', 'idlEnd', 'steer'); add('idlPiv1', 'idlPiv2', 'steer'); add('idlPiv2', 'idlEnd', 'steer');
   // The upright / axle housing: its points to the hub.
@@ -141,6 +143,7 @@ export function cornerLinks(g: EditableGeometry): [PointKey, PointKey, string][]
     : kind === 'macpherson' ? ['lcaOut', 'dmpArm', 'trOuter']
       : kind === 'singleArm' || kind === 'twistBeam' ? ['lcaOut', 'ucaOut', 'trOuter', 'dmpArm']
         : ['ucaOut', 'lcaOut', 'ucaOut2', 'lcaOut2', 'trOuter', ...(g.damperArm === 'upright' ? ['dmpArm' as PointKey] : [])];
+  if (kind !== 'custom' && secondArm(g) === 'upright') hubbed.push('secArm');
   for (const k of hubbed) add(k, 'wheelCenter', 'upright');
   // (A twist beam's arm and beam; a leaf's eyes to the seat.)
   return out;
@@ -157,9 +160,9 @@ export function cadModel(s: DesignState, cad: CadFrame = cadFrameOf(s)): CadMode
   for (const c of CORNER_IDS) {
     const g = corners[rootOf(c, s.links)].geom;
     const kind = g.kind ?? 'doubleWishbone';
-    const keys = activePointKeys(kind, layoutOf(g), g.steerMechanism, g.steeredAxle);
+    const keys = activePointKeys(kind, layoutOf(g), g.steerMechanism, g.steeredAxle, g.second);
     const cols = columns(mf, c, wb);
-    const defs = componentDefs(g.damperArm, kind, layoutOf(g), g.pushrodOn, g.steerMechanism, g.steeredAxle);
+    const defs = componentDefs(g.damperArm, kind, layoutOf(g), g.pushrodOn, g.steerMechanism, g.steeredAxle, g.second);
     const n = (k: PointKey) => forCorner(c, POINT_NAMES[k]);
     const partName = (id: string) => `${c}_${id}`;
     for (const k of keys) {

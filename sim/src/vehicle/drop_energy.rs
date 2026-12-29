@@ -29,8 +29,10 @@ pub fn drop_energy(input: &VehicleInput, rest: &VehicleResult, k: f64) -> Option
         let (a, b) = (c.table.at(qs), c.table.at(qb));
         let travel = max(0.0, qb - qs);
         let es = if c.rigid || !a.l.is_finite() || !b.l.is_finite() { 0.0 } else { max(0.0, spring_energy(&c.spring, b.l) - spring_energy(&c.spring, a.l)) };
+        let second = c.second.as_ref().filter(|_| !c.rigid).and_then(|u| u.spring.map(|s| (s, u.at(qs, qs), u.at(qb, qb))));
+        let es = second.map_or(es, |(s, x, y)| es + max(0.0, spring_energy(&s, y.l) - spring_energy(&s, x.l)));
         let fs = max(0.0, rc.tire_load);
-        let fb = if c.rigid || !b.l.is_finite() { fs } else { max(fs, spring_force(&c.spring, b.l) * max(0.0, -b.dl) + c.unsprung_mass * G) };
+        let fb = if c.rigid || !b.l.is_finite() { fs } else { max(fs, spring_force(&c.spring, b.l) * max(0.0, -b.dl) + second.map_or(0.0, |(s, _, y)| spring_force(&s, y.l) * max(0.0, -y.dl)) + c.unsprung_mass * G) };
         let h = |f: f64| solve_loaded_height(&c.tire.model, &c.tire.profile, b.axis.y, f).center_height;
         let (mut et, h0, n) = (0.0, h(fs), 8.0);
         let mut before = h0;

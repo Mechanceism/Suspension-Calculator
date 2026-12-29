@@ -39,6 +39,7 @@ import type { SwitchSpec } from './nodes/switches';
 import type { PartVersions } from './nodes/versions';
 import type { NodeGroupSpec } from './nodes/nodeGroups';
 import { isDefaultFrame, type MeasureFrame } from './measureFrame';
+import { SECOND_META, SECOND_POINTS, newSecond, secondAllowed, secondArm, secondArms, secondGeometry, secondOf, type EditableSecond, type SecondKey, type SecondWhat } from './second';
 import { isDefaultPlacement, type Placement, type PlaceTarget } from './placement';
 import { changeTiresOn, oneTireForAll, wireTire, unwireTire, addTire, removeTire, MAIN_TIRE, type TireSpec } from './tireNodes';
 import {
@@ -56,7 +57,7 @@ export interface Field {
 }
 
 /** Hardpoints of every suspension type (each type uses some of them: activePointKeys). */
-export const POINT_KEYS = ['ucaFwd', 'ucaAft', 'ucaOut', 'lcaFwd', 'lcaAft', 'lcaOut', 'trInner', 'trOuter', 'wheelCenter', 'dmpChassis', 'dmpArm', 'ucaOut2', 'lcaOut2', 'rkrPiv1', 'rkrPiv2', 'prArm', 'prRkr', 'strPiv1', 'strPiv2', 'phChs', 'phAxle', 'pitEnd', 'idlPiv1', 'idlPiv2', 'idlEnd'] as const;
+export const POINT_KEYS = ['ucaFwd', 'ucaAft', 'ucaOut', 'lcaFwd', 'lcaAft', 'lcaOut', 'trInner', 'trOuter', 'wheelCenter', 'dmpChassis', 'dmpArm', 'ucaOut2', 'lcaOut2', 'rkrPiv1', 'rkrPiv2', 'prArm', 'prRkr', 'strPiv1', 'strPiv2', 'phChs', 'phAxle', 'pitEnd', 'idlPiv1', 'idlPiv2', 'idlEnd', 'secChassis', 'secArm'] as const;
 /**
  * Steering mechanism: a rack (input = rack travel, mm), a steering arm / plate on a pivot (input = its angle, °),
  * or a pitman arm, idler arm and center link (input = the pitman's angle, °; the inner tie-rod joint is on the link).
@@ -81,6 +82,8 @@ export const POINT_NAMES: Record<PointKey, string> = {
   strPiv1: 'FL_Str_Piv1', strPiv2: 'FL_Str_Piv2',
   pitEnd: 'FL_Pitman_End', idlPiv1: 'FL_Idler_Piv1', idlPiv2: 'FL_Idler_Piv2', idlEnd: 'FL_Idler_End',
   phChs: 'FL_PH_Chs', phAxle: 'FL_PH_Axle',
+  // (Round 38, step 6: the second spring / damper's mounts.)
+  secChassis: 'FL_Dmp2_Chs', secArm: 'FL_Dmp2_Arm',
 };
 
 /** Parameter name of a hardpoint or scalar for a corner (FL_UCA_Fwd → RR_UCA_Fwd). */
@@ -207,7 +210,7 @@ export const STEER_META: Record<SteerKey, { label: string; quantity: Quantity; u
 export const ARM_DERIVED = ['length', 'inclination', 'planAngle', 'frontViewAngle'] as const;
 export type ArmDerived = (typeof ARM_DERIVED)[number];
 
-export type ComponentId = 'chassis' | 'uca' | 'lca' | 'upright' | 'tieRod' | 'rack' | 'spring' | 'wheel';
+export type ComponentId = 'chassis' | 'uca' | 'lca' | 'upright' | 'tieRod' | 'rack' | 'spring' | 'second' | 'wheel';
 export type Selection =
   | { kind: 'component'; id: ComponentId }
   | { kind: 'point'; id: PointKey }
@@ -242,6 +245,8 @@ export interface EditableGeometry {
   steeredAxle?: boolean;
   /** Custom linkage: its bodies and joints (mm; kept when switching to another type and back). */
   custom?: CustomLinkage;
+  /** Round 38, step 6: a second spring, damper or both on its own mounts (secChassis, secArm). */
+  second?: EditableSecond;
 }
 
 export const VIS_KEYS = [
@@ -278,6 +283,7 @@ export function editableFromGeometry(g: DoubleWishboneGeometry): EditableGeometr
       ...centerLinkDefaults(g.tieRod.inner, g.steering?.kind === 'centerLink' ? g.steering : undefined),
       phChs: fields(g.panhard?.chassis ?? vec3(-(g.wheel.center.x - 250), g.wheel.center.y + 60, g.wheel.center.z - 80)),
       phAxle: fields(g.panhard?.axle ?? vec3(g.wheel.center.x - 200, g.wheel.center.y + 60, g.wheel.center.z - 80)),
+      ...secondPointDefaults(g),
     },
     steerMechanism: g.steering?.kind === 'arm' ? 'arm' : g.steering?.kind === 'centerLink' ? 'centerLink' : 'rack',
     springLayout: g.rocker ? 'rocker' : 'coilover',
@@ -296,6 +302,12 @@ export function editableFromGeometry(g: DoubleWishboneGeometry): EditableGeometr
       rimWidth: { text: '', value: NaN },
     },
   };
+}
+
+/** A second spring / damper's mounts: given, or beside the coilover (only used once one is added, which places them again). */
+function secondPointDefaults(g: DoubleWishboneGeometry): Record<'secChassis' | 'secArm', [Field, Field, Field]> {
+  const c = g.second?.chassis, a = g.second?.armPoint, dc = g.damper?.chassis ?? vec3(300, 380, 30), da = g.damper?.armPoint ?? vec3(480, 45, 30);
+  return { secChassis: fields(c ?? vec3(dc.x, dc.y, dc.z - 85)), secArm: fields(a ?? vec3(da.x, da.y, da.z - 85)) };
 }
 
 /** Rocker points: the given rocker, or a working one built from the coilover (rockerFromCoilover). */
@@ -328,11 +340,13 @@ export function centerLinkDefaults(i: Vec3, given?: { pivot1: Vec3; pivot2: Vec3
   };
 }
 
+const isSecondPoint = (k: PointKey) => (SECOND_POINTS as readonly string[]).includes(k);
 /** Rocker layouts are for types with an arm or knuckle to push from. */
 export const rockerAllowed = (kind: SuspensionKind) => kind !== 'macpherson' && kind !== 'rigid' && !isBeam(kind);
 export const layoutOf = (e: Pick<EditableGeometry, 'kind' | 'springLayout'>): SpringLayout => (e.springLayout === 'rocker' && rockerAllowed(e.kind ?? 'doubleWishbone') ? 'rocker' : 'coilover');
 
-export function toGeometry(e: EditableGeometry): DoubleWishboneGeometry {
+/** `mainRate` (N/mm): the corner's own spring's, for sharing a load with a second spring (the parts' strength). */
+export function toGeometry(e: EditableGeometry, mainRate?: number): DoubleWishboneGeometry {
   const p = (k: PointKey) => vec3(e.points[k][0].value, e.points[k][1].value, e.points[k][2].value);
   const s = e.scalars;
   const spinAxis = spinAxisFromCamberToe((s.staticCamber.value * Math.PI) / 180, (s.staticToe.value * Math.PI) / 180);
@@ -342,8 +356,10 @@ export function toGeometry(e: EditableGeometry): DoubleWishboneGeometry {
   const kind = e.kind ?? 'doubleWishbone';
   // Second upright points: the multilink's rear links, or a steered solid axle's kingpin (top / bottom).
   const ml = kind === 'multilink' || (isBeam(kind) && !!e.steeredAxle);
+  const second = secondGeometry(e, mainRate);
   return {
     kind,
+    ...(second ? { second } : {}),
     uca: { fwd: p('ucaFwd'), aft: p('ucaAft'), out: p('ucaOut'), ...(ml ? { out2: p('ucaOut2') } : {}) },
     lca: { fwd: p('lcaFwd'), aft: p('lcaAft'), out: p('lcaOut'), ...(ml ? { out2: p('lcaOut2') } : {}) },
     tieRod: { inner: p('trInner'), outer: p('trOuter') },
@@ -418,10 +434,11 @@ export function ratioSpecOf(s: Pick<DesignState, 'steer' | 'steerCurve'>) {
   };
 }
 
-export function activePointKeys(kind: SuspensionKind, layout: SpringLayout = 'coilover', steer: SteerMechanism = 'rack', steeredAxle = false): PointKey[] {
+export function activePointKeys(kind: SuspensionKind, layout: SpringLayout = 'coilover', steer: SteerMechanism = 'rack', steeredAxle = false, second?: unknown): PointKey[] {
   // A steered solid axle: its kingpins (UCA_Out2 top, LCA_Out2 bottom), knuckle arm and drag link.
   const base = isBeam(kind) && steeredAxle ? [...kindPointKeys(kind), 'ucaOut2', 'lcaOut2', 'trInner', 'trOuter'] as PointKey[] : kindPointKeys(kind);
-  const withRocker = layout === 'rocker' && rockerAllowed(kind) ? [...base, ...ROCKER_KEYS] : base;
+  const springs = layout === 'rocker' && rockerAllowed(kind) ? [...base, ...ROCKER_KEYS] : base;
+  const withRocker = second && secondAllowed(kind) ? [...springs, ...SECOND_POINTS] : springs;
   return steer === 'arm' ? [...withRocker, 'strPiv1', 'strPiv2'] : steer === 'centerLink' ? [...withRocker, 'strPiv1', 'strPiv2', ...CENTER_LINK_KEYS] : withRocker;
 }
 function kindPointKeys(kind: SuspensionKind): PointKey[] {
@@ -916,6 +933,11 @@ export interface AppState extends DesignState {
   setSpringLayout(layout: SpringLayout): void;
   /** Rocker layout: move the pushrod's lower end to an arm or the knuckle. */
   setPushrodOn(on: ArmChoice): void;
+  /** Round 38, step 6: a second spring, damper or both added to the active design, or what it is changed; null: taken out. */
+  setSecond(what: SecondWhat | null): void;
+  setSecondField(key: SecondKey, text: string): void;
+  /** What its lower end is on (its point stays where it is). */
+  setSecondArm(arm: string): void;
   /** Set a point of any corner's design (the active one or another), mm in that corner's own frame. */
   setCornerPoint(id: CornerId, key: PointKey, v: Vec3): void;
   /** Arm pivot bushing stiffness (N/mm). */
@@ -3142,6 +3164,40 @@ export const useApp = create<AppState>((set, get) => ({
     const from = geom.pushrodOn ?? 'lca';
     const moved = from !== 'upright' && on !== 'upright' ? transferArmPoint(lo, g[from as 'uca' | 'lca'], g[on]) : lo;
     set({ geom: { ...geom, pushrodOn: on, points: { ...geom.points, prArm: fields(moved) } }, presetId: 'custom' });
+  },
+  setSecond: (what) => {
+    const s = get();
+    const geom = s.geom, had = secondOf(geom);
+    if (what === null ? !geom.second : had?.what === what) return;
+    if (what !== null && !secondAllowed(geom.kind)) { s.notify('A corner without suspension has nothing for a second spring or damper to work on.', 'warn'); return; }
+    let next: EditableGeometry;
+    if (what === null) { const { second: _s, ...rest } = geom; next = rest; }
+    else if (geom.second) next = { ...geom, second: { ...geom.second, what } };
+    else next = newSecond(geom, what, { rate: s.spring.springRate.value, bump: s.damper.bumpDamping.value, rebound: s.damper.reboundDamping.value });
+    try { new DoubleWishbone(toGeometry(next)).design(); } catch (err) {
+      s.notify(`Can't change it: ${err instanceof Error ? err.message : String(err)}`, 'error');
+      return;
+    }
+    const sel = s.selection;
+    const gone = what === null && (sel?.kind === 'component' ? sel.id === 'second' : sel?.kind === 'point' ? isSecondPoint(sel.id) : sel?.kind === 'points' ? sel.ids.some(isSecondPoint) : false);
+    set({ geom: next, presetId: 'custom', spring: fittedSpring(next, s.spring), ...(gone ? { selection: null } : {}) });
+    if (what !== null && !geom.second) {
+      const arm = secondArms(next).find((a) => a.id === secondArm(next))?.label.toLowerCase();
+      s.notify(`${what === 'coilover' ? 'A second spring and damper' : `A second ${what}`} added: from the frame to the ${arm}, with 30 % of the corner's own ${what === 'spring' ? 'rate' : what === 'damper' ? 'damping' : 'rate and damping'}${what === 'damper' ? '' : ', just touching at ride height, so the car stands as it did'}.`, 'info', { label: 'Select', run: () => get().select({ kind: 'component', id: 'second' }) });
+    }
+  },
+  setSecondField: (key, text) => {
+    const geom = get().geom;
+    if (!geom.second) return;
+    set({ geom: { ...geom, second: { ...geom.second, [key]: parseField(text, SECOND_META[key].quantity, geom.second[key]) } }, presetId: 'custom' });
+  },
+  setSecondArm: (arm) => {
+    const s = get(), geom = s.geom;
+    if (!geom.second || secondArm(geom) === arm || !secondArms(geom).some((a) => a.id === arm)) return;
+    const next = { ...geom, second: { ...geom.second, arm } };
+    try { new DoubleWishbone(toGeometry(next)).design(); } catch (err) { s.notify(`Can't move it there: ${err instanceof Error ? err.message : String(err)}`, 'error'); return; }
+    set({ geom: next, presetId: 'custom', spring: fittedSpring(next, s.spring) });
+    s.notify(`The second one's lower end is now on the ${secondArms(geom).find((a) => a.id === arm)!.label.toLowerCase()}, its point where it was: it may sit off that part.`, 'info', { label: 'Select', run: () => get().select({ kind: 'point', id: 'secArm' }) });
   },
   setSuspensionKind: (kind) => {
     if ((get().geom.kind ?? 'doubleWishbone') === kind) return;

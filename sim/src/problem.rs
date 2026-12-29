@@ -74,7 +74,7 @@ pub struct RideHeight { #[serde(default, skip_serializing_if = "Option::is_none"
 fn none_set(c: &CorOpt<f64>) -> bool { (0..4).all(|k| c[k].is_none()) }
 impl RideHeight { /** A corner's own ride height. */ pub fn corner(&self, id: usize) -> Option<f64> { (if is_front(id) { self.front } else { self.rear }).map(|a| a + self.corners[id].unwrap_or(0.0)) } }
 impl VehicleProblem {
-    pub fn geometries(&self) -> CorOpt<CornerGeometry> { let mut o = CorOpt::default(); for k in 0..4 { o[k] = self.designs[k].as_ref().map(|d| d.geometry.clone()); } o }
+    pub fn geometries(&self) -> CorOpt<CornerGeometry> { let mut o = CorOpt::default(); for k in 0..4 { o[k] = self.designs[k].as_ref().map(|d| { let mut g = d.geometry.clone(); if let Some(u) = &mut g.second { u.main_rate = Some(d.spring_rate); } g }); } o }
 }
 /// What a load case asks of the car.
 #[derive(Clone, Copy, Debug, Default)]

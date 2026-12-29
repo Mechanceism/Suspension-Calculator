@@ -26,6 +26,7 @@ macro_rules! points { ($name:ident, $some:ident, [$($r:tt)*]) => {
             "lcaFwd" => & $($r)* g.lca.fwd, "lcaAft" => & $($r)* g.lca.aft, "lcaOut" => & $($r)* g.lca.out, "lcaOut2" => g.lca.out2.$some()?,
             "trInner" => & $($r)* g.tie_rod.inner, "trOuter" => & $($r)* g.tie_rod.outer, "wheelCenter" => & $($r)* g.wheel.center,
             "damperChassis" => & $($r)* g.damper.$some()?.chassis, "damperArm" => & $($r)* g.damper.$some()?.arm_point,
+            "secondChassis" => & $($r)* g.second.$some()?.chassis, "secondArm" => & $($r)* g.second.$some()?.arm_point,
             "rockerPivot1" => & $($r)* g.rocker.$some()?.pivot1, "rockerPivot2" => & $($r)* g.rocker.$some()?.pivot2,
             "pushrodLower" => & $($r)* g.rocker.$some()?.pushrod_lower, "pushrodUpper" => & $($r)* g.rocker.$some()?.pushrod_upper,
             "steerPivot1" => match g.steering.$some()? { Steering::Arm { pivot1, .. } => pivot1, Steering::CenterLink(c) => & $($r)* c.pivot1, _ => return None },

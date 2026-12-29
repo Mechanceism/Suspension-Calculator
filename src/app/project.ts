@@ -82,10 +82,11 @@ import { readVersions, type PartVersions } from './nodes/versions';
 import { readGroups, type NodeGroupSpec } from './nodes/nodeGroups';
 import { readMeasureFrame, isDefaultFrame, type MeasureFrame } from './measureFrame';
 import { readPlacement, type Placement, type PlaceTarget } from './placement';
+import { SECOND_KEYS, SECOND_META, newSecond, type EditableSecond } from './second';
 import { isTireId, tidyTires, type TireSpec } from './tireNodes';
 
 export const FILE_FORMAT = 'suspension-calculator-project';
-export const FORMAT_VERSION = 93;
+export const FORMAT_VERSION = 94;
 export const APP_VERSION: string = pkg.version;
 
 type FieldJson = { text: string; value: number };
@@ -283,6 +284,7 @@ function cornerToJson(id: CornerId, c: CornerDesign): CornerJson {
     ...(c.geom.steeredAxle ? { steeredAxle: true } : {}),
     ...(c.geom.bushing ? { bushing: { radial: fj(c.geom.bushing.radial), axial: fj(c.geom.bushing.axial) } } : {}),
     ...(c.geom.custom ? { custom: JSON.parse(JSON.stringify(c.geom.custom)) as unknown } : {}),
+    ...(c.geom.second ? { second: { what: c.geom.second.what, arm: c.geom.second.arm, fields: mapFields(SECOND_KEYS, c.geom.second) } } : {}),
     spring: mapFields(SPRING_KEYS, c.spring),
     damper: { fields: mapFields(DAMPER_KEYS, c.damper), bumpStop: c.bumpStop, ...(c.bumpStopKind && c.bumpStopKind !== 'elastic' ? { bumpStopKind: c.bumpStopKind } : {}), mode: c.damperMode, ...(c.damperCurve ? { curve: c.damperCurve } : {}) },
     tire: { model: c.tireModel, volumeChange: c.volumeChange, sizeText: c.tireSizeText, fields: mapFields(TIRE_KEYS, c.tire) },
@@ -739,6 +741,8 @@ const MIGRATIONS: Record<number, (f: Json) => Json> = {
   91: (f) => ({ ...f, formatVersion: 92 }),
   // 92 → 93: Switch nodes, nodes' versions and the user's node groups (round 38): an older file has none.
   92: (f) => ({ ...f, formatVersion: 93 }),
+  // 93 → 94: a second spring or damper per corner (round 38, step 6): an older file has none.
+  93: (f) => ({ ...f, formatVersion: 94 }),
   39:(f) => ({ ...f, formatVersion: 40, ...(isObj(f.vehicle) && isObj(f.vehicle.fields) ? { vehicle: { ...f.vehicle, fields: { ...f.vehicle.fields, rollingResistance: { text: '0', value: 0 } } } } : {}) }),
   // 34 → 35: aero side force, roll sensitivity and balance shift off.
   34: (f) => ({ ...f, formatVersion: 35, ...(isObj(f.aero) && isObj(f.aero.fields) ? { aero: { ...f.aero, fields: { ...f.aero.fields, CsA: { text: '0', value: 0 }, sideCp: { text: '900', value: 900 }, rollSensF: { text: '0', value: 0 }, rollSensR: { text: '0', value: 0 }, yawBalance: { text: '0', value: 0 } } } } : {}) }),
@@ -1230,6 +1234,17 @@ function withRockerDefaults(points: CornerDesign['geom']['points']): CornerDesig
   return { ...points, rkrPiv1: f(lay.pivot1), rkrPiv2: f(lay.pivot2), prArm: f(lay.pushrodLower), prRkr: f(lay.pushrodUpper) };
 }
 
+/** Round 38, step 6: a corner's second spring / damper (none in the file: none). */
+function readSecond(raw: unknown, id: CornerId, def: CornerDesign, w: string[]): { second?: EditableSecond } {
+  if (!isObj(raw)) return {};
+  const own = newSecond(def.geom, 'coilover', { rate: def.spring.springRate.value, bump: def.damper.bumpDamping.value, rebound: def.damper.reboundDamping.value }).second!;
+  return { second: {
+    what: raw.what === 'spring' || raw.what === 'damper' ? raw.what : 'coilover',
+    arm: typeof raw.arm === 'string' ? raw.arm : own.arm,
+    ...readRecord(raw.fields, SECOND_KEYS, (k) => SECOND_META[k].quantity, own, `${id}.second`, w),
+  } };
+}
+
 function readCorner(raw: unknown, id: CornerId, def: CornerDesign, warnings: string[], original = FORMAT_VERSION): CornerDesign {
   const c = isObj(raw) ? raw : {};
   if (!isObj(raw)) warnings.push(`${id}: missing, using the default corner`);
@@ -1249,6 +1264,8 @@ function readCorner(raw: unknown, id: CornerId, def: CornerDesign, warnings: str
     if (!isObj(p) && (k === 'strPiv1' || k === 'strPiv2')) { pivotMissing = true; continue; }
     // Format 24 added the Panhard rod (solid axle, 3-link): older files take the default, quietly.
     if (!isObj(p) && (k === 'phChs' || k === 'phAxle')) continue;
+    // Format 94 added the second spring's mounts: older files take the default (used only once one is added).
+    if (!isObj(p) && (k === 'secChassis' || k === 'secArm') && !isObj(c.second)) continue;
     // Format 31 added the center-link steering points: older files get them around the inner tie-rod joint, quietly.
     if (!isObj(p) && (k === 'pitEnd' || k === 'idlPiv1' || k === 'idlPiv2' || k === 'idlEnd')) { linkMissing = true; continue; }
     if (!isObj(p)) w.push(`${name}: missing, using default`);
@@ -1276,7 +1293,7 @@ function readCorner(raw: unknown, id: CornerId, def: CornerDesign, warnings: str
       springLayout: c.springLayout === 'rocker' ? 'rocker' : 'coilover',
       pushrodOn: c.pushrodOn === 'uca' || c.pushrodOn === 'upright' ? c.pushrodOn : 'lca',
       damperArm: c.damperArm === 'uca' || c.damperArm === 'upright' ? c.damperArm : 'lca', kind: (SUSPENSION_KINDS as string[]).includes(c.type as string) ? c.type as SuspensionKind : 'doubleWishbone',
-      ...(() => { const cl = readCustom(c.custom, `${id}.custom`, w); return cl ? { custom: cl } : {}; })() },
+      ...(() => { const cl = readCustom(c.custom, `${id}.custom`, w); return cl ? { custom: cl } : {}; })(), ...readSecond(c.second, id, def, w) },
     spring: readRecord(c.spring, SPRING_KEYS, (k) => SPRING_META[k].quantity, def.spring, `${id}.spring`, w),
     // Damping rates are new in format 8: older files take the defaults quietly.
     damper: (() => {

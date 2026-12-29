@@ -219,6 +219,7 @@ export function assemblyOf(part: string): string {
   if (part.startsWith('arm, ') || part === 'kingpin') return 'Arm and kingpin';
   if (part.startsWith('tie rod')) return 'Tie rod';
   if (part.startsWith('pushrod') || part === 'rocker pivot') return 'Pushrod and rocker';
+  if (part === 'second spring and its mounts') return 'Second spring and damper';
   if (part === 'coilover and its mounts') return 'Spring and damper';
   if (part.startsWith('strut')) return 'Strut';
   const link = /^(.+ link)(, .+)?$/.exec(part);

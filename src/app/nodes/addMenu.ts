@@ -9,8 +9,9 @@ import { customRefusal } from '../../core/suspension/asCustom';
 import { SUSPENSION_LABELS } from '../../core/suspension/doubleWishbone';
 import type { SignalKind } from '../signalNodes';
 import { ask } from '../ask';
+import { secondAllowed, secondOf, type SecondWhat } from '../second';
 import { ADDABLE, designGroups, nodeGraph, type NodeLevel } from './graph';
-import { activate, addAero, addAssist, addBrakePart, addDiff, addLinkBody, addMotor, addSignal, addSteerRack, addSwitch, addTireModel, addVersions, makeCustom } from './edits';
+import { activate, addAero, addSecond, addAssist, addBrakePart, addDiff, addLinkBody, addMotor, addSignal, addSteerRack, addSwitch, addTireModel, addVersions, makeCustom } from './edits';
 
 export interface AddItem {
   label: string;
@@ -89,7 +90,17 @@ function cornerItems(d: DesignState, level: CornerId): AddSection[] {
   const bar = axles.filter((a) => d.shared[a].antiRollBar === 'none'), heave = axles.filter((a) => d.shared[a].heaveSpring === 'none');
   const noBrake = corners.filter((id) => d.settings[id].brake === 'none'), noSteer = corners.filter((id) => !d.settings[id].steered), noDrive = corners.filter((id) => !d.settings[id].powered);
   const st = () => useApp.getState();
+  const u = secondOf(g);
+  const second = (what: SecondWhat, label: string, hint: string): AddItem => ({
+    label, hint, ...(!secondAllowed(kind) ? { off: `A ${type} has no suspension to work on` } : u && (u.what === what || u.what === 'coilover') ? { off: 'It has one already: a corner has one second spring and one second damper' } : {}),
+    run: () => addSecond(level, u ? 'coilover' : what),
+  });
   return [
+    { head: 'Springs and dampers', items: [
+      second('spring', 'Second spring', 'Beside the coilover, on mounts of its own: a helper spring, or a spring apart from the damper'),
+      second('damper', 'Second damper', 'Beside the coilover, on mounts of its own: twin shocks'),
+      second('coilover', 'Second coilover', 'A spring and a damper together, on mounts of their own'),
+    ] },
     { head: 'Linkage', items: [
       linkPart('Arm or link', 'A body of the linkage: wire its New joint to the parts it joins'),
       { label: 'Pushrod and rocker', hint: 'The coilover worked by a pushrod through a rocker', ...(noRocker ? { off: noRocker } : {}), run: () => { activate(level); st().setSpringLayout('rocker'); } },

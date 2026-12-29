@@ -34,7 +34,7 @@ pub struct StyleValues {
 pub const DEFAULT_STYLE_VALUES: StyleValues = StyleValues { handbrake: 0.5, left_foot: 0.3, line_lock: 1.5, drift_angle: 25.0, drift_entry: None };
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub enum BrokenKind { Damper, Spring, Pushrod, AntiRollBar, Brake, DriveShaft }
+pub enum BrokenKind { Damper, Spring, Pushrod, AntiRollBar, Brake, DriveShaft, Second }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BrokenPart { pub corner: CornerId, pub part: BrokenKind }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]

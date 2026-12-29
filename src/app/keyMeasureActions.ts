@@ -55,7 +55,7 @@ export function setMeasuredValue(id: string, v: number): boolean {
   const geom = geomOf(s, d.root);
   const now = dimensionNow(geom, d);
   if (now !== null && Math.abs(now - v) < 1e-3) return true; // (the enforcer already moved it)
-  const locked = (k: PointKey, ax: 0 | 1 | 2) => pointAxisLocked(s.locks, d.root, k, ax, geom.damperArm, geom.kind, layoutOf(geom), geom.steerMechanism, geom.steeredAxle);
+  const locked = (k: PointKey, ax: 0 | 1 | 2) => pointAxisLocked(s.locks, d.root, k, ax, geom.damperArm, geom.kind, layoutOf(geom), geom.steerMechanism, geom.steeredAxle, geom.second);
   const target: HeldDimension = { ...d, role: undefined, value: v };
   const others = s.dimensions.filter((x) => x.root === d.root && isHeld(x) && x.id !== id);
   // At ride height (or a part dimension) with no other held dimension on the point: the exact move, as the

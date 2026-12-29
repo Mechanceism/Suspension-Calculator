@@ -14,7 +14,7 @@
  */
 import { engine } from '../../sim/engine';
 import { distance } from '../math/vec3';
-import type { DoubleWishbone, CornerState } from './doubleWishbone';
+import type { DoubleWishbone, DoubleWishboneGeometry, CornerState } from './doubleWishbone';
 import type { Poses } from '../solver/system';
 
 export interface SpringSpec {
@@ -63,9 +63,22 @@ export interface WheelLoad {
   length: number;
   springForce: number;
   motionRatio: number;
-  /** Vertical force the spring supports at the contact patch, N. */
+  /** Vertical force the spring supports at the contact patch, N (a second spring's share in it). */
   wheelForce: number;
+  /** The second spring's push, N (a corner that has one). */
+  secondForce?: number;
 }
+
+/** The second spring / damper's length now, mm (null: none). */
+export function secondLength(state: CornerState): number | null {
+  const p = state.points;
+  return p.secondChassis && p.secondArm ? distance(p.secondChassis, p.secondArm) : null;
+}
+/** The second spring's push at a length, N (it only pushes; a damper alone: 0). */
+export const secondForceAt = (g: DoubleWishboneGeometry, L: number | null): number => {
+  const u = g.second;
+  return L === null || !u?.springRate || u.freeLength === undefined ? 0 : Math.max(0, u.springRate * (u.freeLength - L));
+};
 
 /** Spring state and wheel force at a wheel-center travel (uses ±h solves for the motion ratio). */
 export const wheelLoadAt: (corner: DoubleWishbone, spec: SpringSpec, travel: number, rack?: number, warm?: Poses, h?: number) => WheelLoad = engine('wheelLoadAt');

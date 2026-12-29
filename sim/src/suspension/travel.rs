@@ -38,7 +38,9 @@ pub fn damper_travel_limits(c: &Corner, min_length: f64, max_length: f64, rack: 
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct WheelLoad { pub travel: f64, pub state: CornerState, pub length: f64, pub spring_force: f64, pub motion_ratio: f64, pub wheel_force: f64 }
+pub struct WheelLoad { pub travel: f64, pub state: CornerState, pub length: f64, pub spring_force: f64, pub motion_ratio: f64, pub wheel_force: f64,
+    /// The second spring's push (N), when the corner has one; it is in the wheel's force.
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub second_force: Option<f64> }
 pub fn wheel_load_at(c: &Corner, spec: &SpringSpec, travel: f64, rack: f64, warm: Option<&Poses>) -> WheelLoad {
     let h = 0.25;
     let s = c.solve(&at(travel, rack), warm);
@@ -46,9 +48,16 @@ pub fn wheel_load_at(c: &Corner, spec: &SpringSpec, travel: f64, rack: f64, warm
     let p = c.solve(&at(travel + h, rack), Some(&s.poses));
     let len = |x: &CornerState| x.spring_length().unwrap_or_else(|| { crate::fault::raise("Corner has no spring mounts"); f64::NAN });
     let l = len(&s);
-    let motion_ratio = -(len(&p) - len(&m)) / (p.points.contact.y - m.points.contact.y);
+    let rise = p.points.contact.y - m.points.contact.y;
+    let motion_ratio = -(len(&p) - len(&m)) / rise;
     let f = spring_force(spec, l);
-    WheelLoad { travel, state: s, length: l, spring_force: f, motion_ratio, wheel_force: f * motion_ratio }
+    let mut wheel_force = f * motion_ratio;
+    let second_force = c.second().and_then(|u| {
+        let f2 = max(0.0, u.spring_rate? * (u.free_length? - s.second_length()?));
+        wheel_force += f2 * -(p.second_length()? - m.second_length()?) / rise;
+        Some(f2)
+    });
+    WheelLoad { travel, state: s, length: l, spring_force: f, motion_ratio, wheel_force, second_force }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -75,8 +84,8 @@ pub fn solve_equilibrium(c: &Corner, spec: &SpringSpec, sprung_load: f64, range:
     let load = load_at(t);
     Equilibrium { status: Ok, travel: t, load, wheel_rate: rate_at(t) }
 }
-/// The spring's free length that holds a load at a travel.
+/// The spring's free length that holds a load at a travel (what the second spring already holds taken off).
 pub fn fit_free_length(c: &Corner, rate: f64, sprung_load: f64, travel: f64, rack: f64) -> f64 {
     let w = wheel_load_at(c, &SpringSpec { rate, free_length: 0.0, bump_stop_length: None, bump_stop_rate: None, bump_stop_kind: None, bump_stop_damping: None }, travel, rack, None);
-    w.length + sprung_load / w.motion_ratio / rate
+    w.length + (if w.second_force.is_some() { sprung_load - w.wheel_force } else { sprung_load }) / w.motion_ratio / rate
 }

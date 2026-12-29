@@ -56,6 +56,15 @@ impl CornerTable {
         let g = |a: &[f64; K], k: usize| vec3(a[k], a[k + 1], a[k + 2]);
         CornerSampleAt { wc: g(&v, 0), cp: g(&v, 3), axis: normalize(g(&v, 6)), l: v[9], ex: g(&v, 10), dwc: g(&d, 0), dcp: g(&d, 3), dcpm: g(&v, 13), dl: d[9], dex: g(&d, 10) }
     }
+    /// The followed point and its movement per mm of travel.
+    pub fn ex_at(&self, q: f64) -> (Vec3, Vec3) {
+        let (i, t) = self.place(q);
+        let (t2, t3) = (t * t, t * t * t);
+        let inside = i >= 1 && i + 2 <= self.n - 1;
+        let v = |k| { let (p, a1, a2, a3) = self.curve(i, k, inside); (0.5 * (p + a1 * t + a2 * t2 + a3 * t3), (0.5 * (a1 + 2.0 * a2 * t + 3.0 * a3 * t2)) / self.step) };
+        let (x, y, z) = (v(10), v(11), v(12));
+        (vec3(x.0, y.0, z.0), vec3(x.1, y.1, z.1))
+    }
     pub fn wc_at(&self, q: f64) -> Vec3 {
         let (i, t) = self.place(q);
         let (t2, t3) = (t * t, t * t * t);

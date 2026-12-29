@@ -335,7 +335,7 @@ export function blenderData(s: DesignState & { droop?: number; bump?: number }, 
       for (const id of ids) if (shown.every((f) => { const d = f[c].bodies.get(id)!; return dist(apply(d, restOf.get(l.a)!), f[c].pts.get(l.a)!) < 5e-5 && dist(apply(d, restOf.get(l.b)!), f[pb.corner].pts.get(l.b)!) < 5e-5; })) { body = `${c}_${id}`; usedBodies.add(`${c}:${id}`); break; }
     }
     const lens = shown.map((f) => dist(f[c].pts.get(l.a)!, f[pb.corner].pts.get(l.b)!));
-    const stretch = !body && (part === 'spring' || Math.max(...lens) - Math.min(...lens) > 1e-4);
+    const stretch = !body && (part === 'spring' || part === 'second' || Math.max(...lens) - Math.min(...lens) > 1e-4);
     // Its size: the Strength menu's tube, else the generic one.
     let dia = genericDia(axleLine ? 'axle' : part), sized: BlenderBone['sized'] = 'generic';
     if (opts.detail === 'strength') {
@@ -686,7 +686,7 @@ def build_models(rig, models_coll):
     rx = Matrix.Rotation(math.radians(-90.0), 4, 'X')
     for b in DATA['bones']:
         bone = rig.data.bones[b['name']]
-        mat = spring if b['part'] == 'spring' else strong if b['sized'] == 'strength' else tube
+        mat = spring if b['part'] in ('spring', 'second') else strong if b['sized'] == 'strength' else tube
         o = cylinder(b['name'], b['radius'], bone.length, models_coll, mat)
         on_bone(o, rig, bone, Matrix.Translation((0.0, bone.length / 2, 0.0)) @ rx)
     for p in DATA['points']:

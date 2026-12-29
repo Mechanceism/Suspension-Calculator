@@ -295,8 +295,8 @@ interface FreeRow {
 /** A design's hardpoints (every one its type uses), free or locked. */
 function pointRows(root: CornerId, g: CornerDesign['geom'], locks: Locks, ranges: RangeMap, key: (k: PointKey, a: 0 | 1 | 2) => string): FreeRow[] {
   const layout = layoutOf(g);
-  return activePointKeys(g.kind, layout, g.steerMechanism, g.steeredAxle).flatMap((k) => ([0, 1, 2] as const).map((a) => {
-    const locked = pointAxisLocked(locks, root, k, a, g.damperArm, g.kind, layout, g.steerMechanism, g.steeredAxle);
+  return activePointKeys(g.kind, layout, g.steerMechanism, g.steeredAxle, g.second).flatMap((k) => ([0, 1, 2] as const).map((a) => {
+    const locked = pointAxisLocked(locks, root, k, a, g.damperArm, g.kind, layout, g.steerMechanism, g.steeredAxle, g.second);
     const lk = lockKeys.point(root, k, a);
     return { key: key(k, a), k, label: `${pointLabel(k, g.kind, layout)} ${AXES[a]}`, now: g.points[k][a].value, range: ranges[key(k, a)], locked, ...(!locked || locks[lk] ? { lockKey: lk } : {}) };
   }));

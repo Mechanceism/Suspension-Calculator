@@ -78,6 +78,8 @@ export interface VehicleCorner {
   absLow?: boolean;
   /** Damper at the damper (coaxial with the spring): bump = compression, rebound = extension. */
   damper?: DamperSpec;
+  /** Round 38, step 6: a second spring, damper or both (its table follows its lower mount). */
+  second?: { table: CornerTableLike; chassis: Vec3; spring?: SpringSpec | null; damper?: DamperSpec | null };
   /** No suspension: the corner's travel is held at 0 (only the tire is compliant). */
   rigid?: boolean;
   /** Fast vertical tire force (N) from the wheel-center height above the ground h0 (mm) and tilt (a lookup table). */
@@ -424,6 +426,8 @@ export interface CornerResult {
   /** Spring length, mm, and whether the bump stop is engaged. */
   springLength: number;
   onBumpStop: boolean;
+  /** The second spring's push, N (a corner that has one). */
+  secondForce?: number;
   /** Ground height under this wheel (world Y), mm. */
   groundY: number;
 }

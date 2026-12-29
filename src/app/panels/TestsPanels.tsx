@@ -22,6 +22,7 @@ import { CORNER_IDS, isFront, type CornerId } from '../../core/vehicle/vehicle';
 import { segmentLongG, segmentLatG, segmentDuration, type PathKind } from '../../core/tests/segments';
 import { LINE_VARIANTS, LINE_SHARES, type TestRun, type StateResult, type PlaybackFrame } from '../../core/tests/run';
 import { CHECK_IDS, CHECK_META, PROFILES, cloneProfile, effectiveChecks, rulesSummary, slowsFor, type CheckProfile, type CheckId, type Severity, type BuiltinProfile, type Finding } from '../../core/tests/checks';
+import { secondOf } from '../second';
 import { useApp, BRAKE_MORE_META, mergedCorners, layoutOf, rootOf, type Field, type AppState } from '../store';
 import { useShallow } from 'zustand/react/shallow';
 import { goalOf, withGoal, newRow, metaOf, isScoped, rowCorners, scopeText } from '../goalList';
@@ -1717,8 +1718,9 @@ export function RateTuningSettings() {
 function BrokenPartRow({ test }: { test: TestDesign }) {
   const settings = useApp((s) => s.settings);
   const rocker = useApp(useShallow((s) => { const c = mergedCorners(s); return Object.fromEntries(CORNER_IDS.map((id) => [id, layoutOf(c[rootOf(id, s.links)].geom) === 'rocker'])) as Record<CornerId, boolean>; }));
+  const seconds = useApp(useShallow((s) => { const c = mergedCorners(s); return Object.fromEntries(CORNER_IDS.map((id) => [id, !!secondOf(c[rootOf(id, s.links)].geom)])) as Record<CornerId, boolean>; }));
   const bars = useApp(useShallow((s) => ({ front: s.shared.front.antiRollBar !== 'none', rear: s.shared.rear.antiRollBar !== 'none' })));
-  const has = (id: CornerId, k: BrokenKind) => k === 'pushrod' ? rocker[id] : k === 'antiRollBar' ? (isFront(id) ? bars.front : bars.rear) && id.endsWith('L')
+  const has = (id: CornerId, k: BrokenKind) => k === 'pushrod' ? rocker[id] : k === 'second' ? seconds[id] : k === 'antiRollBar' ? (isFront(id) ? bars.front : bars.rear) && id.endsWith('L')
     : k === 'driveShaft' ? settings[id].powered && settings[id].drive === 'chassis' : k === 'brake' ? settings[id].brake !== 'none' : true;
   const value = test.broken ? `${test.broken.corner}:${test.broken.part}` : '';
   return (

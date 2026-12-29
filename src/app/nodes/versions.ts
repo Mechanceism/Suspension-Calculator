@@ -51,7 +51,7 @@ export function versionKey(level: NodeLevel, node: string, d: DesignState): stri
 /** The points a part has. */
 function pointsOf(d: DesignState, level: CornerId, part: ComponentId): PointKey[] {
   const g = resolvedCorner(d, level).geom;
-  return componentDefs(g.damperArm, g.kind ?? 'doubleWishbone', g.springLayout ?? 'coilover', g.pushrodOn ?? 'lca', g.steerMechanism ?? 'rack', !!g.steeredAxle)[part]?.points ?? [];
+  return componentDefs(g.damperArm, g.kind ?? 'doubleWishbone', g.springLayout ?? 'coilover', g.pushrodOn ?? 'lca', g.steerMechanism ?? 'rack', !!g.steeredAxle, g.second)[part]?.points ?? [];
 }
 
 /** A node's values now. */
@@ -72,6 +72,7 @@ export function valuesOf(d: DesignState, level: NodeLevel, node: string): unknow
   const part = node.slice(5) as ComponentId;
   const points = pick(c.geom.points, pointsOf(d, level, part));
   if (part === 'spring') return { points, layout: pick(c.geom, LAYOUT_KEYS as string[]), design: pick(c, ['spring', 'damper', 'bumpStop', 'bumpStopKind', 'damperMode', 'damperCurve']) };
+  if (part === 'second') return { points, second: c.geom.second };
   if (part === 'wheel') return { points, scalars: pick(c.geom.scalars, SCALAR_KEYS), design: pick(c, ['tireModel', 'tire', 'volumeChange', 'tireSizeText']) };
   return { points };
 }
@@ -93,6 +94,7 @@ export function withValues(d: DesignState, level: NodeLevel, node: string, value
   const geom: EditableGeometry = {
     ...d.geom, points: { ...d.geom.points, ...(v.points as object) },
     ...(v.scalars ? { scalars: { ...d.geom.scalars, ...(v.scalars as object) } } : {}),
+    ...(v.second ? { second: v.second as EditableGeometry['second'] } : {}),
     ...(v.layout ? { springLayout: undefined, pushrodOn: undefined, ...(v.layout as object) } : {}),
   };
   return { geom, presetId: 'custom', ...(node === 'part-spring' ? { bumpStopKind: undefined, damperCurve: undefined } : {}), ...((v.design ?? {}) as object) } as Partial<DesignState>;

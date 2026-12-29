@@ -18,14 +18,16 @@ type E = Ends<f64>;
 #[derive(Deserialize)] #[serde(rename_all = "camelCase")]
 pub struct CornerIn {
     id: CornerId, table: TableIn, #[serde(default)] axle: Option<AxleOf>, spring: SpringSpec, unsprung_mass: f64, tire: TireIn, #[serde(default)] brake: BrakeMount, #[serde(default)] drive: DriveMount,
-    #[serde(default)] abs: Option<bool>, #[serde(default)] abs_low: bool, #[serde(default)] damper: Option<DamperSpec>, #[serde(default)] rigid: bool,
+    #[serde(default)] abs: Option<bool>, #[serde(default)] abs_low: bool, #[serde(default)] damper: Option<DamperSpec>, #[serde(default)] rigid: bool, #[serde(default)] second: Option<SecondIn>,
 }
+#[derive(Deserialize)] struct SecondIn { table: TableIn, chassis: Vec3, #[serde(default)] spring: Option<SpringSpec>, #[serde(default)] damper: Option<DamperSpec> }
 #[derive(Deserialize)] struct TireIn { profile: TireProfile, model: TireForceModel, #[serde(default)] grip: Option<TireGrip> }
 impl CornerIn {
     pub fn corner(self) -> VehicleCorner {
         let axle = |a: AxleOf| Table::Axle((*a.axle.0).clone(), a.side == "L");
         let table = match (self.axle, self.table) { (Some(a), _) => axle(a), (None, TableIn::Axle(a)) => axle(a), (None, TableIn::Corner(t)) => Table::Corner((*t.0).clone()) };
-        VehicleCorner { table, spring: self.spring, unsprung_mass: self.unsprung_mass, tire: CornerTire { profile: self.tire.profile, model: self.tire.model, grip: self.tire.grip }, brake: self.brake, drive: self.drive, abs: self.abs != Some(false), abs_low: self.abs_low, damper: self.damper, rigid: self.rigid, tire_table: None }
+        VehicleCorner { table, spring: self.spring, unsprung_mass: self.unsprung_mass, tire: CornerTire { profile: self.tire.profile, model: self.tire.model, grip: self.tire.grip }, brake: self.brake, drive: self.drive, abs: self.abs != Some(false), abs_low: self.abs_low, damper: self.damper, rigid: self.rigid, tire_table: None,
+            second: self.second.map(|u| SecondCorner { table: match u.table { TableIn::Axle(a) => Table::Axle((*a.axle.0).clone(), a.side == "L"), TableIn::Corner(t) => Table::Corner((*t.0).clone()) }, chassis: u.chassis, spring: u.spring, damper: u.damper }) }
     }
 }
 #[derive(Deserialize)] struct OverlapIn { #[serde(default)] drive: f64, #[serde(default, rename = "pedalBrake")] pedal_brake: f64, #[serde(default)] brake: CorOpt<f64>, #[serde(default)] cut: Vec<CornerId> }

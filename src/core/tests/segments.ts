@@ -53,7 +53,7 @@ export const DRIFT_ENTRY_LABEL: Record<DriftEntry, string> = { handbrake: 'Handb
  * with an open differential none to the other wheel of the axle either). Arms, ball joints and tie rods aren't: the
  * corner's linkage would need to come apart in the model.
  */
-export type BrokenKind = 'damper' | 'spring' | 'pushrod' | 'antiRollBar' | 'brake' | 'driveShaft';
+export type BrokenKind = 'damper' | 'spring' | 'pushrod' | 'antiRollBar' | 'brake' | 'driveShaft' | 'second';
 export interface BrokenPart { corner: CornerId; part: BrokenKind }
 export const DEFAULT_STYLE_VALUES: StyleValues = { handbrake: 0.5, leftFoot: 0.3, lineLock: 1.5, driftAngle: 25 };
 

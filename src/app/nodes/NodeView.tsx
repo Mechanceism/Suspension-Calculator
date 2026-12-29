@@ -338,7 +338,7 @@ function SensitivityPanel({ row, design, onClose }: { row: NodeRow; design: Desi
     setList('working');
     // (After a frame: worked out once per design, and kept.)
     const t = window.setTimeout(() => {
-      const pts = activePointKeys(kind, layout, g.steerMechanism ?? 'rack', !!g.steeredAxle);
+      const pts = activePointKeys(kind, layout, g.steerMechanism ?? 'rack', !!g.steeredAxle, g.second);
       const all = sensitivities(g, c.spring.springRate.value, pts)?.[res.key as OutputKey] ?? null;
       // (The ones that matter: a thousandth of the largest or more.)
       const top = Math.abs(all?.[0]?.perMm ?? 0);

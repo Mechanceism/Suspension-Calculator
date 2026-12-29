@@ -1,6 +1,6 @@
 [package]
 name = "suspension-calculator"
-version = "0.2.0"
+version = "0.3.0"
 description = "Suspension geometry calculator, visualizer and optimizer"
 authors = ["Chance Johnson"]
 license = "AGPL-3.0-only"

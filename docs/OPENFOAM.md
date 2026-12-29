@@ -17,7 +17,7 @@ The app runs your car through its **sweep plan**. That plan is the same list of 
   | Mesh | Cells (a small road car) | Iterations | Use it for |
   |---|---|---|---|
   | Coarse | about 0.1–0.2 M | 800 | Trying it out, and a first look at how the forces change. The numbers are rough. |
-  | Medium | about 1–1.5 M | 1500 | A closer look. Not final numbers: see below. |
+  | Medium | about 1.5–2 M | 1500 | Sweeps: how the forces change with ride height, yaw and roll. |
   | Fine | about 3–5 M | 2500 | The numbers to trust most. Hours a case. |
 
   Plan on about 2.5 GB of memory per million cells (Fine needed less: about 5 GB for 3 million).
@@ -27,20 +27,21 @@ The app runs your car through its **sweep plan**. That plan is the same list of 
   | Mesh | Cells | A case | The 17-case sweep | Memory | Disk a case |
   |---|---|---|---|---|---|
   | Coarse | 0.11 M | about 80 s (6 min on 1 core) | 23 min | under 1 GB | 38 MB |
-  | Medium | 1.04 M | 40 min | about 11–12 h (overnight) | 2.5 GB | 286 MB |
+  | Medium | 1.71 M | 1 h 20 min | about 23 h (worked out, not run) | about 4.5 GB (worked out) | about 470 MB (worked out) |
   | Fine | 3.04 M | 3 h 42 min | about 2.6 days (worked out, not run) | about 5 GB | 811 MB |
 
-  **Medium isn't enough for final numbers.** The same car at its design ride height, all three settled:
+  **How close Medium is.** The same car at its design ride height, all settled:
 
   | Mesh | Drag area (m²) | Lift area (m²) | Pitch (m³) | Wall spacing on the body (average y+) |
   |---|---|---|---|---|
   | Coarse | 0.61–0.62 | 0.76–0.78 | −0.49 to −0.50 | 680 |
-  | Medium | 0.67 | 1.16 | −0.60 | 297 |
+  | Medium before (no small cells under the floor) | 0.67 | 1.16 | −0.60 | 297 |
+  | Medium (the trial) | 0.54 | 0.46 | | |
   | Fine | 0.56 | 0.62 | −0.53 | 110 |
 
-  Medium gave 20 % more drag and 87 % more lift than Fine, and was further from it than Coarse was. Coarse being closer is chance: the numbers go up and then down again from mesh to mesh, so Fine isn't proven final either (a finer mesh still would show it). Nearly all of the difference is on the body. The likely cause is the cells at its surface: the wall model works best with a y+ of about 30–300, which Fine is well inside, Medium is at the edge of, and Coarse is far above.
+  The air under the floor makes most of the difference: it speeds up in the gap to the road, and its suction needs cells small enough to follow it. Medium used to have three or four cells across that gap, half the suction Fine has, and so 90 % more lift. It now fills the gap with about twelve (none smaller than those on the car itself), from the road to just above the floor. In a trial with nearly the same box, that brought its drag within 3 % of Fine's and its lift within 25 %, in about a third of Fine's time. The cells there are the same size in every case of a sweep, so the cases compare fairly. Coarse being close on lift is chance: its numbers aren't settled by its mesh.
 
-  So: use **Fine** at the design ride height when the numbers matter, and allow for tens of percent on the lift with the other two. Whether Coarse and Medium at least get the *changes* right (with ride height, yaw and roll) hasn't been checked against Fine. This was one car, with the simple body made from its sizes; a detailed model may behave differently.
+  So: use **Medium** for sweeps and **Fine** at the design ride height when the numbers matter, and allow for a quarter either way on Medium's lift. Fine isn't proven final either (a finer mesh still would show it), and whether the other two get the *changes* right (with ride height, yaw and roll) hasn't been checked against it. This was one car, with the simple body made from its sizes; a detailed model may behave differently.
 - **The result.** Each part's forces and moments are averaged over the last iterations. They come back as the six aero components (drag, side force, lift, and the roll, pitch and yaw moments) for each condition. Each part of your model (a wing, the floor) becomes an Aero node of its own. A case is **settled** when its averaged drag and lift are each within 2 % of the same number of iterations before them, so running on wouldn't change the answer. The forces swinging from one iteration to the next doesn't count: the wake behind a car is unsteady, and on a Coarse mesh the lift swings 4–13 % while its average holds within 2 %. The import names any case that didn't settle: give it more iterations or a finer mesh.
 
 ## Two ways to run it

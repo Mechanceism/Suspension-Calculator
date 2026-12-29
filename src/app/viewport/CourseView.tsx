@@ -1061,10 +1061,10 @@ export function CourseViewport({ model, test, ghosts = [], active = true, mainLa
         </select>
         </div>
         <div className="cam-row">
-        <span className="muted small-text" title="What chase follows">Follow</span>
+        <span className="muted small-text" title={tv.camera === 'chase' ? 'What chase follows' : 'For the Chase camera only'}>Follow</span>
         {(['vehicle', 'track'] as const).map((f) => (
           <button key={f} className={`chip${tv.follow === f ? ' on' : ''}`} disabled={tv.camera !== 'chase'}
-            title={f === 'vehicle' ? 'Follow the car itself; right-drag pans in the car\u2019s own frame (the camera keeps moving with it)' : 'Follow the point of the track\u2019s center line nearest the car (steadier: the car\u2019s wander off the line and its sideslip don\u2019t swing the view); right-drag slides the view along the track from the car, and across it'}
+            title={tv.camera !== 'chase' ? `For the Chase camera only: the ${tv.camera === 'locked' ? 'Locked camera rides with the car' : 'Free camera stays where you put it'}. Press Chase to use it.` : f === 'vehicle' ? 'Follow the car itself; right-drag pans in the car\u2019s own frame (the camera keeps moving with it)' : 'Follow the point of the track\u2019s center line nearest the car (steadier: the car\u2019s wander off the line and its sideslip don\u2019t swing the view); right-drag slides the view along the track from the car, and across it'}
             onClick={() => setTestView({ follow: f })}>{f === 'vehicle' ? 'Vehicle' : 'Track'}</button>
         ))}
         </div>

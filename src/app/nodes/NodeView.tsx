@@ -30,7 +30,7 @@ import { useNodeView, setNodeLevel } from './nodeViewStore';
 import { COLORS } from '../viewport/Scene';
 import { Local } from '../panels/UnitText';
 import { ValueInput, LockButton } from '../panels/ValueInput';
-import { useStrengthMenu } from '../strengthTable';
+import { openWindow } from '../windows/windowStore';
 
 /** Each socket kind's colour (what the wire carries). */
 export const SOCKET_COLORS: Record<SocketKind, string> = {
@@ -159,7 +159,7 @@ function RowValue({ n, r, onResult }: { n: GraphNode; r: NodeRow; onResult: (row
           e.stopPropagation();
           if (corner) activate(corner);
           if (n.pick?.component) useApp.getState().select({ kind: 'component', id: n.pick.component });
-          useStrengthMenu.setState({ open: true });
+          openWindow('strength');
         }}>{r.action.label}</button>
       )}
     </span>

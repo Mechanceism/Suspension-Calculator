@@ -35,6 +35,11 @@ export function lastCamera(fromVehicle: (v: THREE.Vector3) => THREE.Vector3): Ca
   return lastInVehicle ? { pos: fromVehicle(lastInVehicle.pos.clone()), target: fromVehicle(lastInVehicle.target.clone()), ...extras(lastInVehicle) } : null;
 }
 
+/** Quite another place or size: its middle a quarter of the canvas away, or a third narrower or lower (or as much larger). */
+const elsewhere = (a: ScreenRect, b: ScreenRect, dx: number, dy: number) => {
+  const far = (d: number, x: number, y: number) => Math.abs(d) > 0.25 * Math.min(x, y), other = (x: number, y: number) => Math.min(x, y) < 0.67 * Math.max(x, y);
+  return far(dx, a.width, b.width) || far(dy, a.height, b.height) || other(a.width, b.width) || other(a.height, b.height);
+};
 const WORLD_UP = new THREE.Vector3(0, 1, 0);
 /**
  * Round 20: a camera shown in a canvas of another size or place — the same scale on screen (mm a pixel) and each point
@@ -43,6 +48,10 @@ const WORLD_UP = new THREE.Vector3(0, 1, 0);
  * camera handed over by its visible height alone was drawn 20 % smaller there, its middle 70 px higher — the car
  * jumped, then swept. `up`: the camera's up (the world's unless it rolls with a part). Looking straight along `up`
  * (Top, Bottom) only the scale is kept.
+ *
+ * Round 38: the view is a window, put anywhere at any size (each tab's own layout, or a window of its own on another
+ * screen). In a quite different place or size the car would be off to a side: there it keeps its place in the canvas
+ * instead, scaled with the canvas.
  */
 export function onScreen(p: CamPose, rect: ScreenRect, up: THREE.Vector3 = WORLD_UP): CamPose {
   if (!p.rect || !p.height || !(p.rect.height > 0) || !(rect.height > 0)) return p;
@@ -50,6 +59,12 @@ export function onScreen(p: CamPose, rect: ScreenRect, up: THREE.Vector3 = WORLD
   // The page's pixels from the old canvas's middle to the new one's (y down the page).
   const dx = rect.left + rect.width / 2 - (p.rect.left + p.rect.width / 2);
   const dy = rect.top + rect.height / 2 - (p.rect.top + p.rect.height / 2);
+  if (elsewhere(p.rect, rect, dx, dy)) {
+    // (By the smaller of its height and width, a view wider than 4:3 counted by its height: there and back is the same.)
+    const room = (r: ScreenRect) => Math.max(1, Math.min(r.height, r.width * 0.75));
+    const scale = (mmPerPx * room(p.rect)) / room(rect);
+    return { pos: p.pos.clone(), target: p.target.clone(), height: scale * rect.height, rect: { ...rect } };
+  }
   const fwd = p.target.clone().sub(p.pos).normalize();
   const right = fwd.clone().cross(up);
   const shift = new THREE.Vector3();

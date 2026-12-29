@@ -8,23 +8,27 @@ import { TirePanel } from '../src/app/panels/TirePanel';
 import { LocksPanel } from '../src/app/panels/LocksPanel';
 import { TIRE_GRIP_SECTION } from '../src/app/panels/TireGripPanel';
 import { TestsOptimizerSettings } from '../src/app/panels/TestsPanels';
-import { OptimizeMenu, OptimizeCornerPicker } from '../src/app/panels/OptimizeMenu';
+import { OptimizeButton, OptimizeWindow, OptimizeCornerPicker } from '../src/app/panels/OptimizeMenu';
 import { useApp } from '../src/app/store';
+import { closeWindow, useWindows, winShown } from '../src/app/windows/windowStore';
 
 // Round 6 (H3), round 7: the optimizers in one place — the Optimize menu (top bar): run first, then the settings.
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const html = (c: (p: any) => ReturnType<typeof createElement> | null, props: object = {}) => renderToStaticMarkup(createElement(c, props));
 
-describe('the Optimize menu', () => {
+/** The window open or not, and its tab. */
+const menu = () => ({ open: winShown(useWindows.getState(), 'optimize'), tab: useOptimizeMenu.getState().tab });
+
+describe('the Optimize window', () => {
   it('a page\'s "Optimizer settings…" opens it at that optimizer\'s tab', () => {
-    expect(useOptimizeMenu.getState().open).toBe(false);
+    expect(menu().open).toBe(false);
     openOptimizeSettings('corner');
-    expect(useOptimizeMenu.getState()).toEqual({ open: true, tab: 'corner' });
+    expect(menu()).toEqual({ open: true, tab: 'corner' });
     openOptimizeSettings('vehicle');
-    expect(useOptimizeMenu.getState()).toEqual({ open: true, tab: 'vehicle' });
-    useOptimizeMenu.setState({ open: false });
-    // (Rendered on the server a store shows its first state — the menu shut: its button only.)
-    expect(html(OptimizeMenu)).toContain('>Optimize</button>');
+    expect(menu()).toEqual({ open: true, tab: 'vehicle' });
+    closeWindow('optimize');
+    expect(html(OptimizeButton)).toContain('>Optimize</button>');
+    expect(html(OptimizeWindow)).toContain('Whole car (Vehicle + Tests)');
     // Its tabs: the whole car's settings with the Tests optimizer's own, and the corner's.
     const m = html(VehicleOptimizeSettings, { extra: createElement(TestsOptimizerSettings) });
     for (const s of ['Load cases', 'Goals', 'Limits', 'Tests optimizer', 'Max widening', 'Use case', 'Time weight', 'edit in Vehicle → Locks']) expect(m).toContain(s);
@@ -56,18 +60,19 @@ describe('the Optimize menu', () => {
     expect(side).not.toContain('>Optimize<');
   });
   it("its button opens it at the page's tab, and keeps a tab picked by hand until the page changes", () => {
-    useOptimizeMenu.setState({ open: false, tab: 'vehicle', from: undefined });
+    closeWindow('optimize');
+    useOptimizeMenu.setState({ tab: 'vehicle', from: undefined });
     toggleOptimizeMenu('corner');
-    expect(useOptimizeMenu.getState()).toMatchObject({ open: true, tab: 'corner' });
+    expect(menu()).toMatchObject({ open: true, tab: 'corner' });
     useOptimizeMenu.setState({ tab: 'vehicle' }); // picked by hand
     toggleOptimizeMenu('corner');
-    expect(useOptimizeMenu.getState().open).toBe(false);
+    expect(menu().open).toBe(false);
     toggleOptimizeMenu('corner');
-    expect(useOptimizeMenu.getState()).toMatchObject({ open: true, tab: 'vehicle' });
+    expect(menu()).toMatchObject({ open: true, tab: 'vehicle' });
     toggleOptimizeMenu('corner');
     for (const [w, tab] of [['vehicle', 'vehicle'], ['tests', 'vehicle'], ['corner', 'corner']] as const) {
       toggleOptimizeMenu(w);
-      expect(useOptimizeMenu.getState()).toMatchObject({ open: true, tab });
+      expect(menu()).toMatchObject({ open: true, tab });
       toggleOptimizeMenu(w);
     }
   });

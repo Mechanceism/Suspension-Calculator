@@ -13,15 +13,22 @@ describe('Vehicle → Inputs', () => {
   });
 });
 
-describe('the Optimize menu beside the left panel (J2)', () => {
-  it('is placed from the left panel\'s width, which the app keeps in --left-w as the panel is resized', async () => {
-    const { readFileSync } = await import('node:fs');
-    const css = readFileSync('src/app/styles.css', 'utf8');
-    const rule = /\.optimize-menu-panel \{([^}]*)\}/.exec(css)?.[1] ?? '';
-    expect(rule).toContain('position: fixed');
-    expect(rule).toMatch(/left: calc\(var\(--left-w/);
-    expect(rule).toMatch(/bottom: \d+px/);
-    expect(readFileSync('src/app/App.tsx', 'utf8')).toMatch(/\['--left-w' as string\]: `\$\{leftW\}px`/);
+describe('the Optimize window beside the inputs (J2; round 38: a window)', () => {
+  it('opens over the view, clear of the inputs however wide they are, as Strength does', async () => {
+    const { boxesOf, defaultLayout, openWin, resizeSplit, stackWith } = await import('../src/app/windows/layout');
+    const page = { x: 0, y: 40, w: 1920, h: 1040 };
+    for (const by of [0, 120]) {
+      const l0 = defaultLayout();
+      const first = boxesOf(l0.tree, page).splits.find((s) => s.path.length === 0 && s.i === 0)!;
+      const l = resizeSplit(l0, first.path, first.i, by, first.px);
+      const rect = (id: 'inputs' | 'view' | 'results') => boxesOf(l.tree, page).tiles.find((t) => t.tabs.includes(id))!.rect;
+      expect(stackWith(l.tree, 'inputs')).toBeTruthy();
+      for (const id of ['optimize', 'strength'] as const) {
+        const r = openWin(l, id, { w: 1920, h: 1080 }, rect('view')).floats[id]!.rect;
+        expect(r.x).toBeGreaterThanOrEqual(rect('inputs').x + rect('inputs').w);
+        expect(r.x + r.w).toBeLessThanOrEqual(rect('results').x);
+      }
+    }
   });
 });
 

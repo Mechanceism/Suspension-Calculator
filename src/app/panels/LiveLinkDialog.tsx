@@ -1,5 +1,5 @@
 /**
- * Round 26, L5: File → *Live link…*: Blender or Fusion, the add-on's download and how to install and start it, the
+ * Round 26, L5: Linking → *Blender…* / *Fusion 360…*: Blender or Fusion, the add-on's download and how to install and start it, the
  * code, Connect; while linked, its state. And the top bar's badge while a link is on (a click opens the dialog).
  */
 import { useState } from 'react';
@@ -13,13 +13,15 @@ import { downloadBlob } from '../fileActions';
 import { DETAILS } from './CadExportDialog';
 import { PlacementPanel } from './PlacementPanel';
 
-export const useLiveDialog = create<{ open: boolean }>(() => ({ open: false }));
-export const openLiveLink = () => useLiveDialog.setState({ open: true });
+export const useLiveDialog = create<{ open: boolean; target?: LiveTarget }>(() => ({ open: false }));
+/** Opened at an add-on (from the Linking menu), or as it was left. */
+export const openLiveLink = (target?: LiveTarget) => useLiveDialog.setState({ open: true, ...(target ? { target } : {}) });
 
 export function LiveLinkDialog() {
   const open = useLiveDialog((s) => s.open);
   const live = useLive();
-  const [target, setTarget] = useState<LiveTarget>(live.target);
+  const target = useLiveDialog((s) => s.target) ?? live.target;
+  const setTarget = (t: LiveTarget) => useLiveDialog.setState({ target: t });
   const [code, setCode] = useState(() => savedLink()?.code ?? '');
   const [port, setPort] = useState(String(live.port));
   const [pasteError, setPasteError] = useState<string | null>(null);
@@ -170,7 +172,7 @@ export function LiveBadge() {
   const name = LIVE_TARGET_NAME[target];
   return (
     <span className={`live-badge${status === 'paired' ? ' on' : ''}${paused ? ' paused' : ''}`}>
-      <button className="live-badge-main" onClick={openLiveLink} title={status === 'paired' ? `Live link to ${host}${paused ? ': poses paused' : ''}. Click for its state, or to disconnect` : status === 'waiting' ? `Waiting for ${name}: the app links again by itself once its live link is running. Click to stop.` : `Connecting to ${name}…`}>
+      <button className="live-badge-main" onClick={() => openLiveLink()} title={status === 'paired' ? `Live link to ${host}${paused ? ': poses paused' : ''}. Click for its state, or to disconnect` : status === 'waiting' ? `Waiting for ${name}: the app links again by itself once its live link is running. Click to stop.` : `Connecting to ${name}…`}>
         <span className="live-dot" aria-hidden="true" />{paused ? 'Paused' : 'Live'}: {name}
       </button>
       <button className="live-badge-pause" aria-label={paused ? 'Carry on sending poses' : 'Pause poses'} aria-pressed={paused} onClick={() => setLivePaused(!paused)}

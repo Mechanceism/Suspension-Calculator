@@ -2,6 +2,7 @@ import { describe, expect, it, beforeEach } from 'vitest';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { defaultDesign, useApp, pickDesign, type AppState, type DesignState } from '../src/app/store';
+import { closeWindow, useWindows, winShown } from '../src/app/windows/windowStore';
 import { USE_CASE_DIMS, allDims, dimCounts, dimLockKey, dimRangeKey, dimState, framePointKeys, isAdded, DIM_MEASURE } from '../src/app/keyDims';
 import { addDim, applySuggestions, chooseDim, removeDim, showDim } from '../src/app/keyDimActions';
 import { KeyDimensionsPage, lookOf } from '../src/app/panels/KeyDimensionsPage';
@@ -101,12 +102,13 @@ describe('Key dimensions page', () => {
   });
 
   it('Find the best design asks the Whole car optimizer to run', () => {
-    useOptimizeMenu.setState({ open: false, tab: 'corner' });
+    useOptimizeMenu.setState({ tab: 'corner' });
     requestVehicleRun();
     expect(useVehicleRun.getState().startRequested).toBe(true);
-    expect(useOptimizeMenu.getState()).toMatchObject({ open: true, tab: 'vehicle' });
+    expect(useOptimizeMenu.getState()).toMatchObject({ tab: 'vehicle' });
+    expect(winShown(useWindows.getState(), 'optimize')).toBe(true);
     useVehicleRun.setState({ startRequested: false });
-    useOptimizeMenu.setState({ open: false });
+    closeWindow('optimize');
   });
 
   it('saves and loads the added dimensions (format 57)', () => {

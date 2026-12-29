@@ -65,7 +65,7 @@ Useful tools on this page:
 - **Measure** (<kbd>M</kbd>): the distance and angles between any two points. You can also type a new value to move one of them.
 - **Locks** 🔒: lock what you've already built or bought, so the optimizer works around it.
 - **Nodes**: switch the view from **3D** to **Nodes** to see the whole car as a node graph, like Blender's node editor: what feeds each corner, and inside each corner every part wired joint by joint. Click a node to pick that part. Wiring changes the car: drag the steering, the power steering, the brakes or the motor's drive to a corner and that corner gets it, or the drive through differentials you add (**Shift+A**); drag a wire off to take it away. Rename any node to keep track (double-click its title).
-- **Windows**: the inputs, the results and the node view are windows. Drag one by its tab or title bar to move it around the page, or to the left, right or bottom edge to dock it there (as tabs when they share a dock). You can also give one a browser window of its own to drag to another screen, or close it. The **Window** menu opens them again or resets the layout.
+- **Windows**: the page is a grid of windows: the 3D view, the inputs, the results, the nodes, Optimize and the rest. Drag one by its title (the view by the grip at its top) and guides show where it can go: beside another, into it as a tab, or floating. Any window can go on another screen. The **Window** menu has ready layouts, saves your own, and *Default* puts everything back.
 - **Undo / redo**: <kbd>Ctrl+Z</kbd> / <kbd>Ctrl+Y</kbd>.
 - **Help**: press <kbd>?</kbd> or **Keybinds** for every keyboard and mouse control.
 
@@ -121,14 +121,14 @@ The **Character** view shows how each car's setup matches each kind of driving, 
 - **Export / Import** can take the model and tests together, or either one alone.
 - **Take snapshot** saves another version of the design to compare against later.
 - **Import → Tire (.tir)** and **Import → Aero data** bring in tire models and aero data from other tools. Aero data can be a CFD sweep: forces and moments over ride height, yaw, roll and speed, with each part (a wing, the floor) as its own node. The Aero panel's **Export sweep plan** lists the runs to make for your car, and its **CFD** section runs them in OpenFOAM for you.
-- **Export → Hardpoints CSV**, **Fusion 360 script** and **Blender script** take the points to other tools (the CSV imports too). **File → Live link to Blender / Fusion…** keeps Fusion 360 or Blender in step both ways: download the add-in from that dialog, start it there, then **Copy code** and **Paste and connect**. The badge at the top right shows the link; its ⏸ pauses the poses going out.
+- **Export → Hardpoints CSV**, **Fusion 360 script** and **Blender script** take the points to other tools (the CSV imports too). **Linking → Blender…** or **Fusion 360…** keeps Fusion 360 or Blender in step both ways: download the add-in from that dialog, start it there, then **Copy code** and **Paste and connect**. The badge at the top right shows the link; its ⏸ pauses the poses going out.
 - **Units** (top bar): metric, imperial, or your own mix. Every value on screen follows this setting.
 
 ## The console and an AI
 
 **Window → Console** opens a command line under the views. `help` lists the commands and Tab completes them. Every value in the node view has a path, such as `set car/body/mass 1250` or `set FL/part-uca/pt-ucaOut.y 330`. `results FL` reads a corner's characteristics, and `test add drag strip` then `test run 1` drive a test. Each command is one Undo step. Switch the box to **JavaScript** for scripts of your own (`await app.set(…)` in a loop, `app.results('FL')`).
 
-**File → AI link…** lets an AI use the same console:
+**Linking → AI…** lets an AI use the same console:
 1. Download the small link script from the dialog. It needs Node.js.
 2. Add it to Claude Code with the line the dialog gives (or to Claude Desktop's config).
 3. Ask the AI to link to the Suspension Calculator, and type the code it gives you.

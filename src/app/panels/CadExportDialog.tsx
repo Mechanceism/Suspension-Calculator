@@ -70,7 +70,7 @@ function FusionPage() {
         <li>In Fusion: <b>Utilities → Add-Ins → Scripts and Add-Ins</b>, then <b>+</b> and pick that folder.</li>
         <li>Open your design (with design history on), select <b>{FUSION_SCRIPT}</b> and <b>Run</b>.</li>
       </ol>
-      <p className="hint small-text">For changes here to show in Fusion as you make them (and back), use <b>File → Live link…</b> instead: it uses this placement too.</p>
+      <p className="hint small-text">For changes here to show in Fusion as you make them (and back), use <b>Linking menu</b> instead: it uses this placement too.</p>
     </>
   );
 }
@@ -162,7 +162,7 @@ function BlenderPage() {
         <li><b>Text → Open</b>, pick <code>{BLENDER_SCRIPT}.py</code>, then <b>Run Script</b>.</li>
         <li>To attach a model: select it, then the rig; in Pose Mode select the bone; <b>Ctrl+P → Bone</b>. Wheels go on the <code>FL_Wheel_Spin</code> bones.</li>
       </ol>
-      <p className="hint small-text">For changes here to show in Blender as you make them (and back), use <b>File → Live link…</b>: it uses this placement too.</p>
+      <p className="hint small-text">For changes here to show in Blender as you make them (and back), use <b>Linking menu</b>: it uses this placement too.</p>
     </>
   );
 }

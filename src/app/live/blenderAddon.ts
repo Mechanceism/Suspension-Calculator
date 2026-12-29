@@ -1,5 +1,5 @@
 /**
- * Round 26, L3: the Blender add-on for the live link (File → Live link… → Blender: the download). Installed once
+ * Round 26, L3: the Blender add-on for the live link (Linking → Blender…: the download). Installed once
  * (Preferences → Add-ons → Install from Disk), it adds a *Suspension* tab to the 3D view's sidebar: *Start* opens the
  * server (liveServerPy.ts) and shows the pairing code to type in the app. Then:
  *   - the design: the rig the app sends is built in the collection "Suspension Calculator" like the export's script
@@ -22,7 +22,7 @@ export function blenderAddonPy(): string {
   return String.raw`# Suspension Calculator live link for Blender (4.2 or later).
 # Install: Edit > Preferences > Add-ons > (the menu at the top right) Install from Disk..., pick this zip, tick it.
 # Then in the 3D view's sidebar (N): the Suspension tab > Start, and type the code it shows in the app
-# (File > Live link...). The rig follows the app's design and pose; hardpoints moved here change the design.
+# (the Linking menu). The rig follows the app's design and pose; hardpoints moved here change the design.
 bl_info = {
     'name': 'Suspension Calculator live link',
     'author': 'Suspension Calculator',
@@ -448,7 +448,7 @@ def stop(forget=True):
 class SC_OT_live_start(bpy.types.Operator):
     bl_idname = 'suspension.live_start'
     bl_label = 'Start'
-    bl_description = 'Start the live link: shows a code to type in the app (File > Live link...)'
+    bl_description = 'Start the live link: shows a code to type in the app (the Linking menu)'
 
     def execute(self, context):
         try:
@@ -483,7 +483,7 @@ class SC_OT_live_new_code(bpy.types.Operator):
 class SC_OT_live_copy_code(bpy.types.Operator):
     bl_idname = 'suspension.live_copy_code'
     bl_label = 'Copy code'
-    bl_description = 'Copy the code, for the app\'s Paste and connect (File > Live link...)'
+    bl_description = 'Copy the code, for the app\'s Paste and connect (the Linking menu)'
 
     def execute(self, context):
         if _server is not None:
@@ -586,6 +586,6 @@ def unregister():
 export function blenderAddonZip(): Uint8Array {
   return zipFiles([
     { path: `${BLENDER_ADDON}/__init__.py`, text: blenderAddonPy() },
-    { path: `${BLENDER_ADDON}/README.txt`, text: 'Suspension Calculator live link for Blender (4.2 or later)\n\n1. In Blender: Edit > Preferences > Add-ons, the menu at the top right > Install from Disk..., pick this zip (don\'t unzip it), and tick "Suspension Calculator live link".\n2. In the 3D view, press N for the sidebar: the Suspension tab > Start. It shows a code.\n3. In the app: File > Live link..., choose Blender, type the code and Connect (or Copy beside the code, then Paste and connect in the app).\n\nThe rig (collection "Suspension Calculator") follows the app: its design, and the pose its Corner sliders or a Tests playback give. Move a hardpoint (an empty in "Hardpoints") and the design changes in the app (Undo there). While the app poses the car, the hardpoints are locked, or, if you choose "Taken back to design" in the panel, a move is taken back to the design by the app, which tells you (with Undo).\nThe code is kept (the panel\'s New code makes another), and a link running when Blender closes starts again with it: the app links again by itself.\nOnly this computer can connect, and only with the code.\n' },
+    { path: `${BLENDER_ADDON}/README.txt`, text: 'Suspension Calculator live link for Blender (4.2 or later)\n\n1. In Blender: Edit > Preferences > Add-ons, the menu at the top right > Install from Disk..., pick this zip (don\'t unzip it), and tick "Suspension Calculator live link".\n2. In the 3D view, press N for the sidebar: the Suspension tab > Start. It shows a code.\n3. In the app: the Linking menu, choose Blender, type the code and Connect (or Copy beside the code, then Paste and connect in the app).\n\nThe rig (collection "Suspension Calculator") follows the app: its design, and the pose its Corner sliders or a Tests playback give. Move a hardpoint (an empty in "Hardpoints") and the design changes in the app (Undo there). While the app poses the car, the hardpoints are locked, or, if you choose "Taken back to design" in the panel, a move is taken back to the design by the app, which tells you (with Undo).\nThe code is kept (the panel\'s New code makes another), and a link running when Blender closes starts again with it: the app links again by itself.\nOnly this computer can connect, and only with the code.\n' },
   ]);
 }

@@ -9,7 +9,7 @@ import { loadText, type PartWorst, type PartUse } from '../../core/tests/partUse
 import type { Snapshot } from '../snapshots';
 import { CORNER_IDS, type CornerId } from '../../core/vehicle/vehicle';
 import type { TestRun } from '../../core/tests/run';
-import { useStrengthMenu } from '../strengthTable';
+import { openWindow } from '../windows/windowStore';
 import { Local } from './UnitText';
 
 /** A part's worst in one run, or over several: its corner, the test's name, and its moment. */
@@ -46,7 +46,7 @@ export const marginText = (use: number) => (use > 0 ? `${(1 / use).toFixed(1 / u
 export function showPart(id: CornerId) {
   const app = useApp.getState();
   if (app.activeCorner !== id) app.setActiveCorner(id);
-  useStrengthMenu.setState({ open: true });
+  openWindow('strength');
 }
 
 /** A test's weakest parts (its results; round 23, step 3). */

@@ -1,5 +1,5 @@
 /**
- * Round 29, K3: File → *AI link…* (and the console's *AI link* button): the bridge's download, the line that adds it to
+ * Round 29, K3: Linking → *AI…* (and the console's *AI link* button): the bridge's download, the line that adds it to
  * Claude Code or Claude Desktop, the code, Connect; while linked, its state.
  */
 import { useState } from 'react';

@@ -286,9 +286,9 @@ const valueWidth = (r: NodeRow) => {
   return r.text ? 6.6 * r.text.length : 0;
 };
 /** About how wide a node is drawn (its widest row or title), between its least and most width. */
-export const nodeWidth = (n: Pick<GraphNode, 'rows' | 'title' | 'subtitle'> & Partial<Pick<GraphNode, 'mode'>>) => Math.min(400, Math.max(230,
+export const nodeWidth = (n: Pick<GraphNode, 'rows' | 'title' | 'subtitle'> & Partial<Pick<GraphNode, 'mode' | 'opens' | 'userGroup'>>) => Math.min(400, Math.max(230,
   // (W3: the title beside its mode switch, ~46 px a choice; W4: and its rename / take-out buttons.)
-  24 + 7.2 * n.title.length + 40 + (n.mode ? 12 + 46 * n.mode.options.length : 0), 24 + 6 * (n.subtitle?.length ?? 0),
+  24 + 7.2 * n.title.length + 40 + (n.mode ? 12 + 46 * n.mode.options.length : 0) + (n.userGroup ? 145 : n.opens ? 85 : 0), 24 + 6 * (n.subtitle?.length ?? 0),
   ...n.rows.map((r) => 34 + 6.4 * r.label.length + valueWidth(r))));
 
 /** A typed value from its field (and the lock the panels give it). */

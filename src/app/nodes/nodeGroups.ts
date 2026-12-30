@@ -58,8 +58,25 @@ export function withGroups(g: NodeGraph, d: Pick<DesignState, 'nodeGroups' | 'li
     if (s.open) {
       // (A frame holds only its own: with others among them, its nodes stand together under the rest — those the user has
       // put somewhere stay there.)
-      const others = nodes.filter((n) => !s.nodes.includes(n.id));
-      if (others.some((n) => inBox(n, boxOf(mine)))) {
+      const own = new Set(mine.map((n) => n.id));
+      const put0 = (n: GraphNode) => !!d.nodeLayout?.[`${root}/${n.id}`];
+      const tight = () => { const b = boxOf(mine); return { x: b.x + PAD, y: b.y + PAD + HEAD, w: b.w - 2 * PAD, h: b.h - 2 * PAD - HEAD - 12 }; };
+      const among = nodes.some((n) => !own.has(n.id) && inBox(n, tight()));
+      // (Only its border on a neighbour: they stay where they were, the group's down for its bar, those under it for its
+      // lower edge.)
+      if (!among) {
+        const b = tight(), box = boxOf(mine);
+        const cols = nodes.filter((n) => n.x < box.x + box.w && n.x + nodeWidth(n) > box.x);
+        const above = Math.max(-Infinity, ...cols.filter((n) => !own.has(n.id) && n.y < b.y).map((n) => n.y + nodeHeight(n)));
+        const top = Math.max(0, above + 14 - box.y);
+        const below = Math.min(Infinity, ...cols.filter((n) => !own.has(n.id) && n.y > b.y).map((n) => n.y));
+        const foot = Math.max(top, box.y + box.h + top + 14 - below);
+        const move = new Map(cols.filter((n) => !put0(n) && n.y >= b.y).map((n) => [n.id, own.has(n.id) ? top : foot]));
+        nodes = nodes.map((n) => { const dy = move.get(n.id); return dy && Number.isFinite(dy) ? { ...n, y: n.y + dy } : n; });
+        mine = nodes.filter((n) => own.has(n.id));
+      }
+      const others = nodes.filter((n) => !own.has(n.id));
+      if (among) {
         const at = packed(mine, x0, Math.max(...others.map((n) => n.y + nodeHeight(n))) + 2 * PAD + HEAD + 60);
         const put = new Map(mine.map((n) => [n.id, d.nodeLayout?.[`${root}/${n.id}`] ? n : { ...n, x: at.get(n.id)![0], y: at.get(n.id)![1] }]));
         nodes = nodes.map((n) => put.get(n.id) ?? n);

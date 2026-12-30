@@ -206,6 +206,23 @@ describe('The user’s own node groups', () => {
     expect(st().nodeGroups).toBeUndefined();
     expect(groupNodes('car', ['steering'])).toBeNull();
   });
+  it('nodes side by side stay where they were when their group is opened, the others making room for its frame', () => {
+    const clear = (g: ReturnType<typeof withGroups>) => {
+      const f = g.frames[0]!;
+      expect(g.nodes.filter((n) => n.x < f.x + f.w && n.x + nodeWidth(n) > f.x && n.y < f.y + f.h && n.y + nodeHeight(n) > f.y).map((n) => n.id).sort()).toEqual([...f.nodes].sort());
+      for (const [i, a] of g.nodes.entries()) for (const b of g.nodes.slice(i + 1)) expect(a.x < b.x + nodeWidth(b) && b.x < a.x + nodeWidth(a) && a.y < b.y + nodeHeight(b) && b.y < a.y + nodeHeight(a), `${a.id} on ${b.id}`).toBe(false);
+    };
+    for (const ids of [['steering', 'psteer'], ['powertrain', 'mc'], ['corner-FL', 'corner-FR'], ['corner-FR', 'corner-RL']]) {
+      const was = graph().nodes;
+      const id = groupNodes('car', ids)!;
+      openGroup(id, true);
+      const g = shown();
+      clear(g);
+      for (const n of g.nodes.filter((x) => ids.includes(x.id))) { const w = was.find((x) => x.id === n.id)!; expect(n.x).toBe(w.x); expect(Math.abs(n.y - w.y)).toBeLessThan(80); }
+      ungroupNodes(id);
+      expect(graph().nodes).toEqual(was);
+    }
+  });
   it('an open group’s frame holds only its own nodes, wherever they were', () => {
     const id = groupNodes('car', ['mc', 'valve', 'abs', 'handbrake'])!;
     openGroup(id, true);

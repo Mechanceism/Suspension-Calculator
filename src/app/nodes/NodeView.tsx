@@ -26,7 +26,7 @@ import {
 } from './edits';
 import { addMenu, type AddItem } from './addMenu';
 import { withGroups, realSocket, isGroupId, type GroupFrame } from './nodeGroups';
-import { withCorners, wireShown, splitNode, plainId, cardKey, originKey, type CornerOrigins } from './cornerExpand';
+import { withCorners, wireShown, splitNode, frameId, plainId, cardKey, originKey, type CornerOrigins } from './cornerExpand';
 import { isBodyNode, JOINT_KINDS, JOINT_KIND_LABEL, JOINT_KIND_HINT } from './linkageNodes';
 import type { CustomJointKind } from '../../core/suspension/customLinkage';
 import { CORNER_IDS, type CornerId } from '../../core/vehicle/vehicle';
@@ -103,6 +103,14 @@ export const useNodeDisplay = create<NodeDisplay & { setDisplay: (p: Partial<Nod
 /** W4: the node whose name is being typed (double-click its title, or F2 with it picked). */
 const useRenaming = create<{ id: string | null }>(() => ({ id: null }));
 
+/** The name box takes the keyboard as soon as it can: a node just made isn't visible yet, and can't. */
+const focusSoon = (el: HTMLInputElement | null) => {
+  if (!el) return;
+  const w = el.ownerDocument.defaultView ?? window;
+  let left = 30;
+  const go = () => { if (!el.isConnected) return; el.focus(); if (el.ownerDocument.activeElement !== el && left-- > 0) w.requestAnimationFrame(go); };
+  go();
+};
 /** W4: a node's title — its own name or its usual one; double-click (or F2) to type another, empty for the usual. */
 function NodeTitle({ n }: { n: GraphNode }) {
   const renaming = useRenaming((s) => s.id === n.id);
@@ -116,7 +124,7 @@ function NodeTitle({ n }: { n: GraphNode }) {
   };
   if (renaming) {
     return (
-      <input className="gnode-rename nodrag" autoFocus defaultValue={n.title} placeholder={n.defaultTitle} aria-label="Node name" maxLength={60}
+      <input className="gnode-rename nodrag" ref={focusSoon} defaultValue={n.title} placeholder={n.defaultTitle} aria-label="Node name" maxLength={60}
         onFocus={(e) => e.currentTarget.select()} onDoubleClick={(e) => e.stopPropagation()}
         onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') done(e.currentTarget.value); else if (e.key === 'Escape') done(null); }}
         onBlur={(e) => done(e.currentTarget.value)} />
@@ -206,7 +214,7 @@ const FrameNode = memo(function FrameNode({ data }: NodeProps<FrameFlow>) {
     <div className="gframe" style={{ width: f.w, height: f.h }}>
       <div className="gframe-head" onDoubleClick={(e) => { e.stopPropagation(); if (f.corner) expandCorner([f.corner], false); else openGroup(f.id, false); }} title={`Drag to move the ${f.corner ? 'corner' : 'group'} · double-click to close it`}>
         {renaming && !f.corner
-          ? <input className="gnode-rename nodrag" autoFocus defaultValue={f.name} aria-label="Group name" maxLength={60} onFocus={(e) => e.currentTarget.select()} onDoubleClick={(e) => e.stopPropagation()}
+          ? <input className="gnode-rename nodrag" ref={focusSoon} defaultValue={f.name} aria-label="Group name" maxLength={60} onFocus={(e) => e.currentTarget.select()} onDoubleClick={(e) => e.stopPropagation()}
               onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') done(e.currentTarget.value); else if (e.key === 'Escape') done(null); }} onBlur={(e) => done(e.currentTarget.value)} />
           : <b>{f.name}</b>}
         {f.corner ? <span className="nodrag">
@@ -223,6 +231,7 @@ const FrameNode = memo(function FrameNode({ data }: NodeProps<FrameFlow>) {
 });
 
 const PartNode = memo(function PartNode({ data }: NodeProps<PartFlow>) {
+  const renaming = useRenaming((x) => x.id === data.node.id);
   const n = data.node;
   return (
     <div className={`gnode${n.off ? ' off' : ''}${n.mode?.value === 'bypass' ? ' bypass' : ''}${data.picked ? ' picked' : ''}${n.opens ? ' group' : ''}`} style={{ ['--tone' as string]: TONE_COLORS[n.tone], width: nodeWidth(n) }}
@@ -231,14 +240,15 @@ const PartNode = memo(function PartNode({ data }: NodeProps<PartFlow>) {
         <span className="gnode-title">
           <NodeTitle n={n} />
           {/* (Always shown: a node that holds others, opened where it is.) */}
-          {(n.opens || n.userGroup) && !n.expanded && <button className="gnode-expand nodrag" title={n.opens ? 'Expand: this corner’s parts here, among the car’s nodes' : 'Expand: the group’s nodes here'} aria-label="Expand"
+          {(n.opens || n.userGroup) && !n.expanded && !renaming && <button className="gnode-expand nodrag" title={n.opens ? 'Expand: this corner’s parts here, among the car’s nodes' : 'Expand: the group’s nodes here'} aria-label="Expand"
             onClick={(e) => { e.stopPropagation(); if (n.opens) expandCorner([n.pick!.corner], true); else openGroup(n.id, true); }} onDoubleClick={(e) => e.stopPropagation()}>⤢ Expand</button>}
+          {n.userGroup && !renaming && <button className="gnode-expand nodrag" title="Take the group apart: its nodes stay as they are (Ctrl+Shift+G)"
+            onClick={(e) => { e.stopPropagation(); ungroupNodes(n.id); }} onDoubleClick={(e) => e.stopPropagation()}>Ungroup</button>}
           {/* W4: rename, and take out a node that can be (a differential). */}
           <span className="gnode-tools nodrag">
             {n.nameKey && <button title={`Rename (F2)${n.defaultTitle && n.title !== n.defaultTitle ? ` · its usual name: ${n.defaultTitle}` : ''}`} aria-label="Rename" onClick={(e) => { e.stopPropagation(); useRenaming.setState({ id: n.id }); }} onDoubleClick={(e) => e.stopPropagation()}>✎</button>}
             {/* Round 38: two versions of its values; a closed group opened, or taken apart. */}
             {n.versions && <button title={`Two versions of ${n.opens ? 'this corner’s design' : 'its values'}, to switch between`} aria-label="Two versions" onClick={(e) => { e.stopPropagation(); addVersions(n.pick && !n.opens ? n.pick.corner : 'car', n.versions!); }} onDoubleClick={(e) => e.stopPropagation()}>⇄</button>}
-            {n.userGroup && <button title="Take the group apart: its nodes stay as they are (Ctrl+Shift+G)" aria-label="Ungroup" onClick={(e) => { e.stopPropagation(); ungroupNodes(n.id); }} onDoubleClick={(e) => e.stopPropagation()}>✕</button>}
             {n.removable && <button title="Take it out (Delete): what's wired from it loses it" aria-label="Take it out" onClick={(e) => { e.stopPropagation(); removeDiffNode(n.id); }} onDoubleClick={(e) => e.stopPropagation()}>✕</button>}
           </span>
         </span>
@@ -605,26 +615,28 @@ function NodeCanvas({ level, setNodeLevel, hint = false }: { level: NodeLevel; s
     const s = useApp.getState();
     if (s.selection && !s.openCorners?.includes(s.activeCorner)) setNodeLevel(rootOf(s.activeCorner, s.links));
   }, []);
-  // A corner expanded: shown whole, if the text stays readable; closed again: its node in the middle.
-  const wasOpen = useRef(design.openCorners);
+  // A corner or a group expanded: shown whole, if the text stays readable; closed again: its node in the middle.
+  const framed = graph.frames.map((f) => f.id).join();
+  const wasOpen = useRef({ level: shownLevel, ids: framed });
   useEffect(() => {
-    const was = wasOpen.current ?? [], now = design.openCorners ?? [];
-    wasOpen.current = design.openCorners;
+    const last = wasOpen.current, was = last.ids.split(',').filter(Boolean), now = framed.split(',').filter(Boolean);
+    wasOpen.current = { level: shownLevel, ids: framed };
     const changed = [...now.filter((c) => !was.includes(c)), ...was.filter((c) => !now.includes(c))];
-    if (shownLevel !== 'car' || !changed.length) return;
+    if (last.level !== shownLevel || !changed.length) return;
     const t = window.setTimeout(() => {
       const g = graphRef.current;
-      const f = changed.length === 1 ? g.frames.find((x) => x.corner === changed[0]) : undefined;
-      const n = changed.length === 1 ? g.nodes.find((x) => x.opens && x.pick?.corner === changed[0]) : undefined;
+      const f = changed.length === 1 ? g.frames.find((x) => x.id === changed[0]) : undefined;
+      const n = changed.length === 1 ? g.nodes.find((x) => x.id === changed[0] || (x.opens && frameId(x.pick!.corner) === changed[0])) : undefined;
       const el = box.current;
-      if (!el || (!f && !n)) return fit();
+      if (!el) return;
+      if (!f && !n) { if (changed.length > 1) fit(); return; } // (Taken apart: its nodes are where they were.)
       const W = el.clientWidth, H = el.clientHeight, r = f ?? { x: n!.x, y: n!.y, w: nodeWidth(n!), h: nodeHeight(n!) };
       const zoom = f ? Math.min(1, Math.max(0.6, Math.min((W - 60) / r.w, (H - 100) / r.h))) : rf.getZoom();
       const x = r.w * zoom <= W - 40 ? (W - r.w * zoom) / 2 - r.x * zoom : 20 - r.x * zoom, y = r.h * zoom <= H - 80 ? (H - r.h * zoom) / 2 + 20 - r.y * zoom : 60 - r.y * zoom;
       void rf.setViewport({ x, y, zoom }, { duration: 200 });
     }, 60);
     return () => window.clearTimeout(t);
-  }, [design.openCorners, shownLevel, rf, fit]);
+  }, [framed, shownLevel, rf, fit]);
   const first = useRef(true);
   useEffect(() => {
     const t = window.setTimeout(() => {
@@ -688,6 +700,11 @@ function NodeCanvas({ level, setNodeLevel, hint = false }: { level: NodeLevel; s
     }
     useApp.setState({ nodeLayout: layout });
   }, [shownLevel]);
+  /** The user's groups picked: closed to a node, open (its frame), or by a node in an open one. */
+  const pickedGroupsOf = useCallback((ids: string[]) => {
+    const open = graphRef.current.frames.filter((f) => !f.corner && (ids.includes(f.id) || f.nodes.some((n) => ids.includes(n)))).map((f) => f.id);
+    return [...new Set([...ids.filter((x) => isGroupId(plainId(x))), ...open])];
+  }, []);
   const makeGroup = useCallback((ids: string[]) => {
     const mine = ids.filter((x) => !graphRef.current.frames.some((f) => f.id === x)).map(splitNode);
     const corner = mine[0]?.corner ?? null;
@@ -709,7 +726,7 @@ function NodeCanvas({ level, setNodeLevel, hint = false }: { level: NodeLevel; s
     if ((e.key === 'g' || e.key === 'G') && (e.ctrlKey || e.metaKey)) {
       e.preventDefault(); e.stopPropagation();
       const ids = rf.getNodes().filter((n) => n.selected).map((n) => n.id);
-      if (e.shiftKey) ids.filter((x) => isGroupId(plainId(x))).forEach(ungroupNodes); else makeGroup(ids);
+      if (e.shiftKey) pickedGroupsOf(ids).forEach(ungroupNodes); else makeGroup(ids);
       return;
     }
     if ((e.key === 'A' || e.key === 'a') && e.shiftKey && !e.ctrlKey && !e.metaKey) {
@@ -735,6 +752,7 @@ function NodeCanvas({ level, setNodeLevel, hint = false }: { level: NodeLevel; s
   };
 
   const pickedNodes = nodes.filter((n) => n.selected && isPart(n)).map((n) => n.id);
+  const pickedGroups = pickedGroupsOf(nodes.filter((n) => n.selected).map((n) => n.id));
   const allOpen = CORNER_IDS.every((c) => design.openCorners?.includes(c));
   const display = useNodeDisplay(useShallow((s) => ({ offNodes: s.offNodes, offWires: s.offWires })));
   const [showDisplay, setShowDisplay] = useState(false);
@@ -768,6 +786,7 @@ function NodeCanvas({ level, setNodeLevel, hint = false }: { level: NodeLevel; s
           <button className="chip" title="Add a node (Shift+A, or right-click the background)"
             onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); openAdd(r.left, r.bottom + 4); }}>+ Add</button>
           <button className="chip" title="Make the picked nodes one node, a group that can be expanded and closed (Ctrl+G). Pick them first: Ctrl+click each, or Shift+drag a box round them." onClick={() => makeGroup(pickedNodes)}>▣ Group{pickedNodes.length > 1 ? ` ${pickedNodes.length}` : ''}</button>
+          {pickedGroups.length > 0 && <button className="chip" title="Take the picked group apart: its nodes stay as they are (Ctrl+Shift+G)" onClick={() => pickedGroups.forEach(ungroupNodes)}>Ungroup</button>}
           {!group && <button className={`chip${allOpen ? ' on' : ''}`} title={allOpen ? 'Close the corners to one node each' : 'Show every corner’s parts here, among the car’s nodes'} onClick={() => expandCorner([...CORNER_IDS], !allOpen)}>{allOpen ? '⤡ Close corners' : '⤢ Expand corners'}</button>}
           <button className={`chip${showDisplay ? ' on' : ''}`} title="How faint nodes that are off and wires that carry nothing are drawn" onClick={() => setShowDisplay((v) => !v)}>◐ Display</button>
         </Panel>

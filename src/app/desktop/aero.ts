@@ -16,7 +16,14 @@ export interface AeroSetupState {
   first: [number, number] | null;
   error: string | null;
   /** What this computer has (null: not looked yet). */
-  has: { can: boolean; ready: boolean; installed: boolean } | null;
+  has: AeroHas | null;
+}
+export interface AeroHas {
+  can: boolean; ready: boolean; installed: boolean;
+  /** Where OpenFOAM goes (or is), and where the runs are kept; each the usual folder, or one picked. */
+  program: string; runs: string; programDefault: boolean; runsDefault: boolean;
+  /** OpenFOAM can't work in one of them (an apostrophe in the user's name, say): why, and what to do. */
+  trouble?: string | null;
 }
 export const useAero = create<AeroSetupState>(() => ({ open: false, step: 'asking', first: null, error: null, has: null }));
 
@@ -54,6 +61,15 @@ export async function linkAeroIfSetUp(): Promise<void> {
 }
 
 export const openAeroSetup = () => useAero.setState({ open: true, step: 'asking', first: null, error: null });
+
+/** *Change…*: Windows' window to pick the folder in (the page never names one); `usual`: back to where it goes by itself. */
+export async function pickAeroFolder(which: 'program' | 'runs', usual = false): Promise<void> {
+  try {
+    useAero.setState({ has: await call<AeroHas>('aero_folder', { which, usual }), error: null });
+  } catch (e) {
+    useAero.setState({ error: typeof e === 'string' ? e : (e as Error).message });
+  }
+}
 
 /** *Install*: Python if missing, the runner, then OpenFOAM; its progress arrives as the runner's `cfd.setup`. */
 export async function installAero(): Promise<void> {

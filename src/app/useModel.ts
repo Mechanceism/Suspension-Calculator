@@ -8,6 +8,7 @@
  */
 import { useDesignApp } from './designOverride';
 import { useCompareView } from './compareView';
+import { useOptimizeMenu } from './optimizeMenuStore';
 import { useMemo, useRef } from 'react';
 import { ratioSpecOf, toGeometry, toProfile, toForceModel, sprungLoad, vehicleStaticLoads, mergedCorners } from './store';
 import { DoubleWishbone, type CornerState, type PartStrength } from '../core/suspension/doubleWishbone';
@@ -20,7 +21,7 @@ const mechanismOf = steeringMechanism;
 import { characteristics, deg, type Characteristics } from '../core/suspension/characteristics';
 import { loadCorner, type LoadedCorner } from '../core/suspension/loaded';
 import {
-  springLength, springForce, wheelLoadAt, solveEquilibrium, rideMetrics,
+  springLength, secondLength, secondForceAt, springForce, wheelLoadAt, solveEquilibrium, rideMetrics,
   type SpringSpec, type EquilibriumStatus,
 } from '../core/suspension/spring';
 import { tireRate } from '../core/tire/model';
@@ -53,7 +54,10 @@ export interface SpringInfo {
   compression: number;
   force: number;
   motionRatio: number;
+  /** At the wheel, a second spring's share in it. */
   wheelForce: number;
+  /** The second spring / damper (a corner that has one): its length, push and motion ratio. */
+  second?: { length: number; force: number; motionRatio: number };
   wheelRate: number;
   tireRate: number;
   rideRate: number;
@@ -140,7 +144,9 @@ export function useModel(): Model {
   // and its wheel snapped straight on leaving with the steering turned (user, round 4).
   // (Round 16, R2: and Results → Corners, which has the Corner page's sliders.)
   const cornersInResults = useCompareView((v) => v.mode === 'corners');
-  const cornerRack = useDesignApp((s) => (s.workspace === 'corner' || (s.workspace === 'compare' && cornersInResults) ? s.rack : null));
+  // (Round 38: and the Optimize tab at the corner's optimizer.)
+  const cornerOptimizer = useOptimizeMenu((v) => v.tab === 'corner');
+  const cornerRack = useDesignApp((s) => (s.workspace === 'corner' || (s.workspace === 'compare' && cornersInResults) || (s.workspace === 'optimize' && cornerOptimizer) ? s.rack : null));
   const heldRack = useRef(0);
   if (cornerRack !== null) heldRack.current = cornerRack;
   const rawRack = cornerRack ?? heldRack.current;
@@ -196,6 +202,8 @@ export function useModel(): Model {
   // Plays (see the held sweeps below): a search over the travel range at each rack step is held while steering plays.
   const playingTravel = useDesignApp((s) => !!s.playing);
   const playingSteer = useDesignApp((s) => !!s.playingSteer);
+  // (Its spring's rate: how the parts' loads are shared with a second spring.)
+  const mainRate = geom.second ? spring.springRate.value : undefined;
   const lastLimits = useRef<{ key: unknown[]; value: TravelLimits | null } | null>(null);
   const damperLimits = useMemo(() => {
     const corner = built.corner;
@@ -246,6 +254,8 @@ export function useModel(): Model {
 
   const sweep = useMemo<Sample[]>(() => {
     const lengths = kinematicSweep.map((s) => springLength(s.state));
+    const g = built.corner?.geometry;
+    const seconds = g?.second?.springRate ? kinematicSweep.map((s) => secondLength(s.state)) : null;
     const ys = kinematicSweep.map((s) => s.state.points.contact.y);
     const n = kinematicSweep.length;
     // Motion ratio and wheel force from neighbouring samples (central differences).
@@ -255,7 +265,8 @@ export function useModel(): Model {
       const a = Math.max(0, i - 1);
       const b = Math.min(n - 1, i + 1);
       const mr = -((lengths[b] ?? 0) - (lengths[a] ?? 0)) / (ys[b]! - ys[a]!);
-      return { length: L, motionRatio: mr, wheelForce: springForce(spec, L) * mr, wheelRate: NaN };
+      const second = seconds && g ? secondForceAt(g, seconds[i]!) * -((seconds[b] ?? 0) - (seconds[a] ?? 0)) / (ys[b]! - ys[a]!) : 0;
+      return { length: L, motionRatio: mr, wheelForce: springForce(spec, L) * mr + second, wheelRate: NaN };
     });
     springs.forEach((s, i) => {
       if (!s) return;
@@ -266,7 +277,7 @@ export function useModel(): Model {
       if (fa && fb) s.wheelRate = (fb.wheelForce - fa.wheelForce) / (ys[b]! - ys[a]!);
     });
     return kinematicSweep.map((s, i) => ({ ...s, loaded: sweepLoader ? sweepLoader(s.state, s.chars) : null, spring: springs[i] ?? null }));
-  }, [kinematicSweep, sweepLoader, spec]);
+  }, [kinematicSweep, sweepLoader, spec]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const computeCurrent = (): Current | null => {
     const corner = live.corner;
@@ -314,7 +325,9 @@ export function useModel(): Model {
         wheelRate = (b.wheelForce - a.wheelForce) / (b.state.points.contact.y - a.state.points.contact.y);
       }
       const force = springForce(spec, L);
-      const wheelForce = force * mr;
+      const L2 = secondLength(state);
+      const second = L2 === null ? undefined : { length: L2, force: secondForceAt(corner.geometry, L2), motionRatio: -(secondLength(plusState)! - secondLength(minusState)!) / dy };
+      const wheelForce = force * mr + (second ? second.force * second.motionRatio : 0);
       if (mode !== 'loaded' && staticSprung > 0) effFactor = Math.max(0, wheelForce / staticSprung);
       const kt = interacting ? lastSlow.current.tireRate : tireSetup
         ? tireRate(tireSetup.model, tireSetup.profile, dot(Y_AXIS, state.spinAxis), Math.max(spring.cornerLoad.value * effFactor, 1))
@@ -322,7 +335,7 @@ export function useModel(): Model {
       // Natural frequency uses the static sprung mass; the load factor is extra g, not extra mass.
       const ride = rideMetrics(wheelRate, kt, staticSprung / G);
       springInfo = {
-        length: L, compression: spec.freeLength - L, force, motionRatio: mr, wheelForce,
+        length: L, compression: spec.freeLength - L, force, motionRatio: mr, wheelForce, ...(second ? { second } : {}),
         wheelRate, tireRate: kt, rideRate: ride.rideRate, frequency: ride.frequency,
         sprungLoad: mode === 'loaded' ? ws : wheelForce, status,
       };
@@ -460,7 +473,7 @@ export function useModel(): Model {
     let parts: PartStrength[] | null = null;
     try {
       // (Round 21: a steered corner's tie rod also rated for turning the wheels at standstill.)
-      const c = built.corner;
+      const c = built.corner && mainRate !== undefined ? new DoubleWishbone(toGeometry(sweepGeom, mainRate)) : built.corner;
       let extra: Map<string, number> | undefined;
       if (c && steered && staticLoad > 0) {
         const st = c.design();
@@ -470,7 +483,7 @@ export function useModel(): Model {
       parts = c?.partStrength(limit, undefined, extra) ?? null;
     } catch { parts = null; }
     return parts && parts.length ? { staticLoad, limit, parts } : null;
-  }, [built, staticLoad, steered, tireSetup, cFactor, ratioSpec.cFactorLock]);
+  }, [built, staticLoad, steered, tireSetup, cFactor, ratioSpec.cFactorLock, mainRate]); // eslint-disable-line react-hooks/exhaustive-deps
 
   return { error: live.error, corner: live.corner, strength, sweep, current, steerSweep, damperLimits };
 }

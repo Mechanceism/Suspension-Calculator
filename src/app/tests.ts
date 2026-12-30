@@ -225,9 +225,9 @@ export function variedTest(t: TestDesign, seed: number, k: number): TestDesign {
 }
 
 /** Round 17, R10b: the parts a failure test can break, as the test's setting names them. */
-export const BROKEN_KINDS: readonly BrokenKind[] = ['damper', 'spring', 'pushrod', 'antiRollBar', 'brake', 'driveShaft'];
+export const BROKEN_KINDS: readonly BrokenKind[] = ['damper', 'spring', 'second', 'pushrod', 'antiRollBar', 'brake', 'driveShaft'];
 export const BROKEN_LABEL: Record<BrokenKind, string> = {
-  damper: 'damper', spring: 'spring (onto its bump stop)', pushrod: 'pushrod (spring and damper gone)', antiRollBar: 'anti-roll bar (the axle’s)', brake: 'brake', driveShaft: 'drive shaft',
+  damper: 'damper', spring: 'spring (onto its bump stop)', second: 'second spring / damper', pushrod: 'pushrod (spring and damper gone)', antiRollBar: 'anti-roll bar (the axle’s)', brake: 'brake', driveShaft: 'drive shaft',
 };
 
 /** Round 16, R7: how a grade change is rounded. */

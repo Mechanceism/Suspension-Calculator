@@ -1,15 +1,15 @@
 import { usePlayLoop } from '../playLoop';
+import { Hint } from './info';
 import { KeyDimensionsPage } from './KeyDimensionsPage';
 import { vehicleResultRows } from '../resultRows';
 import { steeringWheelAngle, inputForWheelAngle } from '../../core/tests/steer';
-import { useMemo } from 'react';
 import { Num, UnitLabel } from './UnitText';
 import { EstimatedNote } from './SetupWizard';
-import { AeroPanel } from './AeroPanel';
+import { AeroBrief } from './AeroPanel';
 import { PowertrainPanel, PowertrainBadge } from './PowertrainPanel';
 import { RideHeightPanel } from './RideHeightPanel';
 import { brakesOf, buildVehicleProblem, runRolloverJob, runDropJob } from '../optimizer';
-import { hydraulicSplit, absFor } from '../brakeLines';
+import { hydraulicSplit } from '../brakeLines';
 import { useWorkerValue } from '../workerValue';
 import type { RolloverStats } from '../../core/vehicle/rollover';
 import type { DropResult } from '../../core/tests/drop';
@@ -28,18 +28,27 @@ import { useCompareView } from '../compareView';
 import { deg } from '../../core/suspension/characteristics';
 import { isOneAxle, SUSPENSION_LABELS } from '../../core/suspension/doubleWishbone';
 import { angleInput, ratioSpecOf,
-  useApp, VEHICLE_KEYS, VEHICLE_META, type VehicleKey, CORNER_NAMES, SHARED_META, rootOf, resolvedCorner, canSteer,
-  type CornerLinks, type DiffType, type Axle, type SharedDesign, type CornerLinkDesign, parseField,
+  useApp, VEHICLE_KEYS, type VehicleKey, CORNER_NAMES, SHARED_META, rootOf, resolvedCorner,
+  type CornerLinks, type Axle, type SharedDesign, type CornerLinkDesign, parseField,
   BRAKE_KEYS, BRAKE_META, FADE_KEYS, FADE_META, BRAKE_MORE_META, type BrakeMoreKey, SHIMMY_KEYS, SHIMMY_META, TOW_KEYS, TOW_META,
   isHeld,
 } from '../store';
-import type { BrakeMount } from '../../core/vehicle/vehicle';
 import { ValueInput } from './ValueInput';
 import type { VehicleModel } from '../useVehicle';
 import { FieldRows, Section, More, fmt } from './FieldRows';
 import { useShownMemo } from './shown';
 import { Local, Val } from './UnitText';
-import { TireGripFields, TireGripLink, TireGripBadge, TIRE_GRIP_SECTION } from './TireGripPanel';
+import { TireGripFields, TireGripLink, TireGripBadge } from './TireGripPanel';
+import { Inspector } from './Inspector';
+import { Topics, type Topic } from './Topics';
+import { Slider } from './Slider';
+import { BushingFields, CornerBrake, CornerDrive, CornerSteers, EachBrake, PreloadTick } from './CornerSettings';
+import { CarSteering, SteeringNote } from './SteeringPanel';
+import { VehicleRows } from './VehicleRows';
+import { PinnedResults, ResultTable } from './ResultRows';
+import { useResultsTopic, type VehicleResultTopic } from '../resultsTopic';
+import type { VehicleTopic } from '../topics';
+import type { Model } from '../useModel';
 
 const G = 9.80665;
 
@@ -49,197 +58,111 @@ const LINK_LABELS: Record<keyof CornerLinks, string> = {
   rearFromFront: 'Rear same dimensions as front',
 };
 
-/** Corner picker + per-corner settings + dimension links (used in both workspaces). */
-export function CornerSetup({ compact = false }: { compact?: boolean }) {
+/** The corner being edited: the four of them, and which share its dimensions. */
+export function CornerPick() {
   const active = useApp((s) => s.activeCorner);
   const links = useApp((s) => s.links);
   const settings = useApp((s) => s.settings);
-  // (Round 24, W9: whether the corner has ABS — wired to an ABS module that's On, the first or one added.)
-  const hasAbs = useApp((s) => absFor(s, s.activeCorner));
   const allCorners = useCompareView((s) => s.allCorners);
-  const setLink = useApp((s) => s.setLink);
-  const setCornerSetting = useApp((s) => s.setCornerSetting);
-  // A solid axle or twist beam is one part under both wheels: its left / right link can't be undone.
-  const axleKind = (s: Parameters<typeof resolvedCorner>[0], id: CornerId) => { const k = resolvedCorner(s, id).geom.kind; return isOneAxle(k) ? k! : null; };
-  const frontAxle = useApp((s) => axleKind(s, 'FL'));
-  const rearAxle = useApp((s) => axleKind(s, 'RL'));
-  const activeKind = useApp((s) => resolvedCorner(s, s.activeCorner).geom.kind);
-  const lockedBy = (k: keyof CornerLinks) => (k === 'frontPair' ? frontAxle : k === 'rearPair' ? rearAxle : null);
   const root = rootOf(active, links);
   const sharedWith = CORNER_IDS.filter((id) => id !== active && rootOf(id, links) === root);
   return (
-    <div className="corner-setup">
+    <div className="corner-pick">
       <CornerButtons active={active} all={allCorners} label="Corner being edited" titleOf={(id) => CORNER_NAMES[id]}
         flagsOf={(id) => cornerFlags(settings[id])} />
-      <p className="hint">
-        Editing <b>{CORNER_NAMES[active]}</b>
-        {sharedWith.length > 0 && <> — dimensions shared with {sharedWith.join(', ')} (linked)</>}
+      <p title={sharedWith.length ? 'Linked: a change here changes them all (Corner: which corners share their dimensions)' : undefined}>
+        <b>{CORNER_NAMES[active]}</b>{sharedWith.length > 0 && <span className="muted"> · shared with {sharedWith.join(', ')}</span>}
       </p>
-      <div className="setting-row">
-        <label className="check-inline" title={canSteer(activeKind) ? undefined : "A twist beam doesn't steer: its hub is fixed to the trailing arm (no knuckle or tie rod)"}>
-          <input type="checkbox" checked={settings[active].steered} disabled={!canSteer(activeKind) && !settings[active].steered} onChange={(e) => setCornerSetting(active, 'steered', e.target.checked)} />
-          Steers
-        </label>
-        <label className="check-inline" title="Drive forces come later; this marks the corner as powered">
-          <input type="checkbox" checked={settings[active].powered} onChange={(e) => setCornerSetting(active, 'powered', e.target.checked)} />
-          Powered
-        </label>
-      </div>
-      {/* Round 23: under Steers, and only while the corner steers (as Powered's drive and differential). */}
-      {settings[active].steered && (
-        <div className="setting-row sub-setting">
-          <label className="check-inline" title="Power steering on this axle: the assist (Steering → Power steering: its watts) takes part of the driver’s effort. Ticked with Steers; both sides of the axle take it.">
-            <input type="checkbox" checked={settings[active].powerSteering !== false} onChange={(e) => setCornerSetting(active, 'powerSteering', e.target.checked)} />
-            Power steering
-          </label>
-        </div>
-      )}
-      {settings[active].powered && (
-        <div className="row">
-          <span className="muted">Drive</span>
-          <select
-            value={settings[active].drive} onChange={(e) => setCornerSetting(active, 'drive', e.target.value as 'chassis' | 'hub')}
-            title="Chassis diff: drive torque through a halfshaft, so the force acts at the wheel center. Hub motor: torque into the upright, so it acts at the contact patch."
-          >
-            <option value="chassis">Chassis diff + halfshaft</option>
-            <option value="hub">Hub motor</option>
-          </select>
-        </div>
-      )}
-      {settings[active].powered && settings[active].drive === 'chassis' && (
-        <div className="row">
-          <span className="muted">Differential</span>
-          <select
-            value={settings[active].diff} onChange={(e) => setCornerSetting(active, 'diff', e.target.value as DiffType)}
-            title="Open: equal torque to both wheels (the weaker tire limits the axle). Locked: both wheels turn together (force follows grip). Limited-slip: in between (up to 2.5× torque bias). One differential per axle: set here, both sides of the axle take it."
-          >
-            <option value="open">Open</option>
-            <option value="lsd">Limited-slip</option>
-            <option value="locked">Locked / spool</option>
-          </select>
-        </div>
-      )}
-      <div className="row">
-        <span className="muted">Brake</span>
-        <select
-          value={settings[active].brake} onChange={(e) => {
-            // (A brake before the differential is the axle's: the store sets both of its corners — N2.)
-            setCornerSetting(active, 'brake', e.target.value as BrakeMount);
-          }}
-          title="Outboard: brake torque goes into the upright (force acts at the contact patch). Inboard: into the chassis (force acts at the wheel center). Both are a brake at each corner: without ABS both wheels of an axle get the same force, and the differential ties the sides — open: separate (the lighter wheel locks first, a wheel in the air locks harmlessly); locked: the two sides' braking added together; limited-slip: together up to its bias, then separate. Before the differential (a transaxle brake, e.g. a riding mower's): one brake for the axle, shared as the differential shares the drive — open: the easier wheel limits it (a wheel in the air spins backwards and the other gets almost nothing); locked: both sides combined."
-        >
-          <option value="outboard">Outboard (at the wheel)</option>
-          <option value="inboard">Inboard (on the chassis)</option>
-          <option value="driveline">Before the differential (transaxle brake)</option>
-          <option value="none">None</option>
-        </select>
-        {settings[active].brake !== 'none' && (
-          <label className="check-inline" title="Anti-lock brakes on this corner. Without ABS a tire braked past its grip locks and slides (less braking force, no cornering grip).">
-            <input type="checkbox" checked={hasAbs} onChange={(e) => setCornerSetting(active, 'abs', e.target.checked)} />
-            ABS
-          </label>
-        )}
-      </div>
-      {!compact && (
-        <div className="link-rows">
-          {(Object.keys(LINK_LABELS) as (keyof CornerLinks)[]).map((k) => (
-            <label key={k} className="check-row" title={lockedBy(k) && links[k] ? `${SUSPENSION_LABELS[lockedBy(k)!]}: one axle under both wheels, so left and right share one design` : undefined}>
-              <input type="checkbox" checked={links[k]} disabled={!!lockedBy(k) && links[k]} onChange={(e) => setLink(k, e.target.checked)} />
-              {LINK_LABELS[k]}
-            </label>
-          ))}
-          <p className="hint">Unlinking gives that corner its own copy to edit, starting from the shared dimensions.</p>
-        </div>
-      )}
     </div>
   );
 }
 
-const VEHICLE_TABS = [
-  { id: 'keydims', label: 'Key dimensions' },
-  { id: 'inputs', label: 'Inputs' },
-  { id: 'locks', label: 'Locks' },
-] as const;
+/** Per-corner settings and dimension links. */
+export function CornerSetup() {
+  const active = useApp((s) => s.activeCorner);
+  const links = useApp((s) => s.links);
+  const setLink = useApp((s) => s.setLink);
+  // A solid axle or twist beam is one part under both wheels: its left / right link can't be undone.
+  const axleKind = (s: Parameters<typeof resolvedCorner>[0], id: CornerId) => { const k = resolvedCorner(s, id).geom.kind; return isOneAxle(k) ? k! : null; };
+  const frontAxle = useApp((s) => axleKind(s, 'FL'));
+  const rearAxle = useApp((s) => axleKind(s, 'RL'));
+  const lockedBy = (k: keyof CornerLinks) => (k === 'frontPair' ? frontAxle : k === 'rearPair' ? rearAxle : null);
+  return (
+    <div className="corner-setup">
+      <CornerSteers id={active} />
+      <CornerDrive id={active} />
+      <CornerBrake id={active} />
+      <div className="link-rows">
+        {(Object.keys(LINK_LABELS) as (keyof CornerLinks)[]).map((k) => (
+          <label key={k} className="check-row" title={lockedBy(k) && links[k] ? `${SUSPENSION_LABELS[lockedBy(k)!]}: one axle under both wheels, so left and right share one design` : undefined}>
+            <input type="checkbox" checked={links[k]} disabled={!!lockedBy(k) && links[k]} onChange={(e) => setLink(k, e.target.checked)} />
+            {LINK_LABELS[k]}
+          </label>
+        ))}
+        <Hint>Unlinking gives that corner its own copy to edit, starting from the shared dimensions.</Hint>
+      </div>
+      <More label="Bushings…"><BushingFields /></More>
+    </div>
+  );
+}
 
-/** Vehicle workspace sidebar: key dimensions (round 9, K3), inputs, and locks with what the optimizer may move (the optimizer itself: the Optimize menu). */
-export function VehicleSidebar({ model }: { model: VehicleModel | null }) {
+/**
+ * Design → Whole car: its inputs, a topic at a time (round 38, step 3); the optimizer itself is in the Optimize tab.
+ * The Inspector follows a joint picked in the view.
+ */
+export const vehicleTopics = (model: VehicleModel | null, corner: Model | null, locks: number): Topic<VehicleTopic>[] => [
+  { id: 'keydims', short: 'Key sizes', title: 'Key dimensions', icon: 'keydims', body: () => <KeyDimensionsPage model={model} /> },
+  ...(corner ? [{ id: 'inspector' as const, short: 'Inspector', icon: 'inspector', bare: true, body: () => <><CornerPick /><Inspector model={corner} /></> }] : []),
+  { id: 'vehicle', short: 'Vehicle', icon: 'vehicle', apart: true, note: <VehicleNote />, body: () => <VehicleFields /> },
+  { id: 'grip', short: 'Tire grip', title: 'Tire grip model', icon: 'grip', note: <TireGripBadge />, body: () => <TireGripFields /> },
+  { id: 'aero', short: 'Aero', title: 'Aerodynamics', icon: 'aero', note: <AeroBadge />, body: () => <AeroBrief /> },
+  { id: 'ride', short: 'Height', title: 'Static ride height', icon: 'ride', note: <RideNote />, body: () => <RideFields /> },
+  { id: 'powertrain', short: 'Power', title: 'Powertrain', icon: 'powertrain', note: <PowertrainBadge />, body: () => <PowertrainPanel /> },
+  { id: 'steering', short: 'Steering', icon: 'steering', note: <SteeringNote />, body: () => <CarSteering pick={<CornerPick />} /> },
+  { id: 'brakes', short: 'Brakes', title: 'Brake system', icon: 'brakes', note: <OnNote of="brakes" on="hydraulics" />, body: () => <BrakePanel /> },
+  { id: 'shared', short: 'Roll bars', title: 'Shared components (per axle)', icon: 'shared', note: <SharedBadge />, body: () => <><SharedEditor axle="front" /><SharedEditor axle="rear" /><CornerLinksEditor /></> },
+  { id: 'tow', short: 'Towing', icon: 'tow', note: <OnNote of="tow" on="trailer" />, body: () => <TowPanel /> },
+  { id: 'shimmy', short: 'Shimmy', title: 'Shimmy / death wobble', icon: 'shimmy', body: () => <ShimmyPanel /> },
+  { id: 'locks', short: 'Locks', title: 'Locks and free values', icon: 'locks', apart: true, badge: locks || undefined, body: () => <><LocksPanel /><VehicleFreeValues /></> },
+];
+export function VehicleSidebar({ model, corner = null }: { model: VehicleModel | null; corner?: Model | null }) {
   const tab = useApp((s) => s.vehicleTab);
   const set = useApp((s) => s.set);
   const nLocks = useApp((s) => Object.keys(s.locks).length + s.dimensions.filter(isHeld).length);
-  return (
-    <>
-      <nav className="tabs" role="tablist">
-        {VEHICLE_TABS.map((t) => (
-          <button key={t.id} role="tab" aria-selected={tab === t.id} className={tab === t.id ? 'on' : ''} onClick={() => set('vehicleTab', t.id)}>
-            {t.label}{t.id === 'locks' && nLocks > 0 && <span className="tab-count">{nLocks}</span>}
-          </button>
-        ))}
-      </nav>
-      <div className="tab-body">
-        {tab === 'keydims' && <KeyDimensionsPage model={model} />}
-        {tab === 'inputs' && <VehicleInputs model={model} />}
-        {tab === 'locks' && <><LocksPanel /><VehicleFreeValues /></>}
-      </div>
-    </>
-  );
+  return <Topics label="Inputs" topics={vehicleTopics(model, corner, nLocks)} active={tab} onPick={(t) => set('vehicleTab', t)} />;
 }
+function VehicleNote() {
+  const v = useApp((s) => s.vehicle);
+  const disp = useDisplay();
+  return <>{disp.format(v.mass.value, 'kg', 0)} · wheelbase {disp.format(v.wheelbase.value, 'mm', 0)}</>;
+}
+const RideNote = () => <>{useApp((s) => s.rideHeight.on) ? 'set' : 'design'}</>;
+const OnNote = ({ of, on }: { of: 'brakes' | 'tow'; on: string }) => <>{useApp((s) => s[of].on) ? on : 'off'}</>;
 
 /** Vehicle values set once and seldom changed: under More… (round 8, J3). */
 const VEHICLE_MORE_KEYS: readonly VehicleKey[] = ['rollInertia', 'pitchInertia', 'yawInertia', 'tireDamping', 'relaxation', 'rollingResistance', 'seatAhead', 'seatAbove', 'frameStiffness', 'frameAxis', 'frameDamping'];
 const VEHICLE_MAIN_KEYS = VEHICLE_KEYS.filter((k) => !VEHICLE_MORE_KEYS.includes(k));
 
-export function VehicleInputs({ model }: { model: VehicleModel | null }) {
-  const vehicle = useApp((s) => s.vehicle);
-  const setVehicleField = useApp((s) => s.setVehicleField);
-  const autoPreload = useApp((s) => s.autoPreload);
-  const set = useApp((s) => s.set);
-  const disp = useDisplay();
-  const rows = (keys: readonly VehicleKey[]) => keys.map((k) => ({
-    label: VEHICLE_META[k].label, field: vehicle[k], unit: VEHICLE_META[k].unit, hint: VEHICLE_META[k].hint,
-    onCommit: (t: string) => setVehicleField(k, t), lockKey: `vehicle.${k}`,
-  }));
+/** Mass, CG, wheelbase, brake balance…; the rarely changed ones under More. */
+function VehicleFields() {
   return (
-    <div className="inspector">
-      {/* (Round 23: the Setup wizard is opened from File and the starting choice only.) */}
-      <Section title="Vehicle" extra={<span className="muted small-text">{disp.format(vehicle.mass.value, 'kg', 0)} · wheelbase {disp.format(vehicle.wheelbase.value, 'mm', 0)}</span>}>
-        <FieldRows rows={rows(VEHICLE_MAIN_KEYS)} />
-        <More label="More… (inertias, tire damping, rolling resistance, the driver's seat)">
-          <FieldRows rows={rows(VEHICLE_MORE_KEYS)} />
-        </More>
-        <p className="hint">Corner unsprung masses are set per corner (Spring &amp; load). The CG is the whole car at static ride height.</p>
-      </Section>
-      <Section title="Tire grip model" open={false} id={TIRE_GRIP_SECTION} extra={<TireGripBadge />}>
-        <TireGripFields />
-      </Section>
-      <Section title="Aerodynamics" open={false} extra={<AeroBadge />}>
-        <AeroPanel />
-      </Section>
-      <Section title="Static ride height" open={false} extra={<span className="muted small-text">{useApp.getState().rideHeight.on ? 'set' : 'design'}</span>}>
-        <RideHeightPanel />
-        <label className="check-row">
-          <input type="checkbox" checked={autoPreload} onChange={() => set('autoPreload', !autoPreload)} />
-          Set spring preload per corner for design ride height
-        </label>
-        <p className="hint">Like adjusting each coilover's collar: each corner's free length is fitted to its static weight (the static corner weights are in the results). Off = use each corner's own free length.</p>
-      </Section>
-      <Section title="Powertrain" open={false} extra={<PowertrainBadge />}>
-        <PowertrainPanel />
-      </Section>
-      <Section title="Towing" open={false} extra={<span className="muted small-text">{useApp.getState().tow.on ? 'trailer' : 'off'}</span>}>
-        <TowPanel />
-      </Section>
-      <Section title="Brake system" open={false} extra={<span className="muted small-text">{useApp.getState().brakes.on ? 'hydraulics' : 'off'}</span>}>
-        <BrakePanel />
-      </Section>
-      <Section title="Shimmy / death wobble" open={false}>
-        <ShimmyPanel />
-      </Section>
-      <Section title="Shared components (per axle)" open={false} extra={<SharedBadge />}>
-        <SharedEditor axle="front" />
-        <SharedEditor axle="rear" />
-        <CornerLinksEditor />
-      </Section>
-    </div>
+    <>
+      <VehicleRows keys={VEHICLE_MAIN_KEYS} />
+      <More label="More… (inertias, tire damping, rolling resistance, the driver's seat)">
+        <VehicleRows keys={VEHICLE_MORE_KEYS} />
+      </More>
+      <Hint>Corner unsprung masses are set per corner (Spring &amp; load). The CG is the whole car at static ride height.</Hint>
+    </>
+  );
+}
+
+function RideFields() {
+  return (
+    <>
+      <RideHeightPanel />
+      <PreloadTick />
+      <Hint>Like adjusting each coilover's collar: each corner's free length is fitted to its static weight (the static corner weights are in the results). Off = use each corner's own free length.</Hint>
+    </>
   );
 }
 
@@ -248,10 +171,10 @@ function SharedBadge() {
   const shared = useApp((s) => s.shared);
   const nLinks = useApp((s) => s.cornerLinks?.length ?? 0);
   const one = (sh: SharedDesign) => [sh.antiRollBar !== 'none' && 'anti-roll bar', sh.heaveSpring === 'monoshock' ? 'monoshock' : sh.heaveSpring !== 'none' && 'heave spring'].filter(Boolean).join(' + ') || 'none';
-  return <span className="muted small-text">Front: {one(shared.front)} · Rear: {one(shared.rear)}{nLinks ? ` · ${nLinks} link${nLinks > 1 ? 's' : ''} between axles` : ''}</span>;
+  return <>Front: {one(shared.front)} · Rear: {one(shared.rear)}{nLinks ? ` · ${nLinks} link${nLinks > 1 ? 's' : ''} between axles` : ''}</>;
 }
 
-/** The static corner weights from the CG (a result; was in Vehicle → Inputs until round 8, J3). */
+/** The static corner weights from the CG (a result; was in Whole car → Inputs until round 8, J3). */
 export function StaticWeights({ loads }: { loads: Record<CornerId, number> }) {
   const total = CORNER_IDS.reduce((a, id) => a + loads[id], 0);
   return (
@@ -411,6 +334,7 @@ const rolloverStatsCache = new WeakMap<object, RolloverStats | null>();
 const dropCache = new WeakMap<object, DropResult | null>();
 
 export function VehicleResults({ model }: { model: VehicleModel | null }) {
+  const topic = useResultsTopic((s) => s.vehicle);
   const rollover = useWorkerValue(model?.designKey, rolloverStatsCache, runRolloverJob, 400);
   const drop = useWorkerValue(model?.designKey, dropCache, runDropJob, 800);
   const r = model?.result;
@@ -418,24 +342,15 @@ export function VehicleResults({ model }: { model: VehicleModel | null }) {
   const corners = CORNER_IDS.map((id) => ({ id, c: r.corners[id], v: model.corners[id], s: model.staticLoads[id] }));
   // The rows (shared with the Compare tab); the rollover stats come from a worker, once per design.
   const shared = vehicleResultRows(model, rollover === undefined ? 'pending' : rollover, drop === undefined ? 'pending' : drop);
-  return (
-    <section className="panel">
-      <h2>
-        Vehicle results
-        <span className={`status ${r.converged ? 'status-converged' : 'status-not-converged'}`}>{r.converged ? 'Settled' : 'Not converged'}</span>
-      </h2>
-      <EstimatedNote />
-      {r.grip && <GripSection grip={r.grip} />}
-      {(['Aero', 'Body', 'Lateral load transfer', 'Braking & acceleration'] as const).map((g) => {
-        const rows = shared.filter((x) => x.group === g);
-        return rows.length ? (
-          <Section key={g} title={g}>
-            <FieldRows rows={rows.map((x) => ({ label: x.label, unit: x.unit, hint: x.hint, value: x.text ?? (x.of !== undefined ? `${fmt(x.value, x.digits)} of ${fmt(x.of, x.digits)}` : fmt(x.value, x.digits)) }))} />
-          </Section>
-        ) : null;
-      })}
-      <StaticWeights loads={model.staticLoads} />
-      <Section title="Corners">
+  const rowsOf = (g: string) => shared.filter((x) => x.group === g);
+  const table = (g: string) => <ResultTable set="vehicle" rows={rowsOf(g)} />;
+  const parts: Topic<VehicleResultTopic>[] = [
+    ...(r.grip ? [{ id: 'grip' as const, short: 'Grip', title: 'Grip (tires)', icon: 'grip', note: <GripNote grip={r.grip} />, body: () => <GripTable grip={r.grip!} /> }] : []),
+    { id: 'body', short: 'Body', icon: 'body', body: () => table('Body') },
+    { id: 'transfer', short: 'Transfer', title: 'Lateral load transfer', icon: 'transfer', body: () => table('Lateral load transfer') },
+    { id: 'braking', short: 'Braking', title: 'Braking & acceleration', icon: 'brakes', body: () => table('Braking & acceleration') },
+    ...(rowsOf('Aero').length ? [{ id: 'aero' as const, short: 'Aero', icon: 'aero', body: () => table('Aero') }] : []),
+    { id: 'corners', short: 'Corners', icon: 'corners', body: () => <><StaticWeights loads={model.staticLoads} />
         <table className="corner-table">
           <thead><tr><th /><th>Load <UnitLabel unit="N" /></th><th>Δ static</th><th title="Longitudinal tire force: − braking, + drive">Long. <UnitLabel unit="N" /></th><th>Travel <UnitLabel unit="mm" /></th><th>Incl. °</th><th>Toe °</th></tr></thead>
           <tbody>
@@ -452,9 +367,21 @@ export function VehicleResults({ model }: { model: VehicleModel | null }) {
             ))}
           </tbody>
         </table>
-        <p className="hint">Inclination: wheel vs. ground, + = top toward that corner's outboard side. Toe: + = toe-in.</p>
-      </Section>
-    </section>
+        <Hint>Inclination: wheel vs. ground, + = top toward that corner's outboard side. Toe: + = toe-in.</Hint></> },
+  ];
+  const every: Topic<VehicleResultTopic> = {
+    id: 'all', short: 'All', icon: 'all', bare: true,
+    body: () => parts.map((t) => <Section key={t.id} title={t.title ?? t.short} extra={t.note}>{t.body()}</Section>),
+  };
+  return (
+    <>
+      <div className="results-top">
+        <span className={`status ${r.converged ? 'status-converged' : 'status-not-converged'}`}>{r.converged ? 'Settled' : 'Not converged'}</span>
+        <EstimatedNote />
+        <PinnedResults set="vehicle" rows={shared} />
+      </div>
+      <Topics label="Results" side="right" topics={[every, ...parts]} active={topic} onPick={(v) => useResultsTopic.setState({ vehicle: v })} />
+    </>
   );
 }
 
@@ -488,12 +415,8 @@ export function VehicleMotionBar() {
       <div className="motion-group">
         <label className="slider">
           <span>Lateral acceleration <b>{lateralG.toFixed(2)}</b> g {lateralG > 0 ? '(left turn)' : lateralG < 0 ? '(right turn)' : ''}</span>
-          <input type="range" min={-2} max={2} step={0.01} value={lateralG} onChange={(e) => setG(Number(e.target.value))} onDoubleClick={() => setG(0)} />
-          <span className="quick">
-            <button onClick={() => setG(-1)}>−1 g</button>
-            <button onClick={() => setG(0)}>0</button>
-            <button onClick={() => setG(1)}>+1 g</button>
-          </span>
+          <Slider min={-2} max={2} step={0.01} value={lateralG} onChange={setG} reset={0}
+            marks={[{ at: -1, label: '−1 g' }, { at: 0, label: '0' }, { at: 1, label: '+1 g' }]} />
         </label>
         <button className={playing ? 'active' : ''} onClick={() => set('playingLateral', !playing)} title="Animate ±1.2 g">
           {playing ? '❚❚' : '▶'} Corner
@@ -505,12 +428,8 @@ export function VehicleMotionBar() {
             Longitudinal <b>{Math.abs(longG).toFixed(2)}</b> g {longG < 0 ? '(braking)' : longG > 0 ? '(accelerating)' : ''}
             {longG > 0 && !anyPowered && <em className="muted"> — no powered corners</em>}
           </span>
-          <input type="range" min={-1.6} max={1.2} step={0.01} value={longG} onChange={(e) => setL(Number(e.target.value))} onDoubleClick={() => setL(0)} />
-          <span className="quick">
-            <button onClick={() => setL(-1)}>Brake 1 g</button>
-            <button onClick={() => setL(0)}>0</button>
-            <button onClick={() => setL(0.5)} disabled={!anyPowered}>Accel 0.5 g</button>
-          </span>
+          <Slider min={-2} max={2} step={0.01} value={longG} onChange={setL} reset={0}
+            marks={[{ at: -1, label: 'Brake 1 g' }, { at: 0, label: '0' }, { at: 0.5, label: 'Accel 0.5 g', disabled: !anyPowered }]} />
         </label>
         <button className={playingLong ? 'active' : ''} onClick={() => set('playingLongitudinal', !playingLong)} title="Animate braking (and accelerating if any corner is powered)">
           {playingLong ? '❚❚' : '▶'} Brake/accel
@@ -519,12 +438,8 @@ export function VehicleMotionBar() {
       <div className="motion-group">
         <label className="slider">
           <span>Steering wheel <b>{steeringWheelAngle(rack, ratio).toFixed(0)}</b>° · {armMech ? <>{useApp.getState().geom.steerMechanism === 'centerLink' ? 'pitman' : 'arm'} <b>{rack.toFixed(1)}°</b></> : <>rack <b><Num text={rack.toFixed(1)} unit="mm" withUnit /></b></>}</span>
-          <input type="range" min={-swLimit} max={swLimit} step={1} value={steeringWheelAngle(rack, ratio)} onChange={(e) => setRack(inputForWheelAngle(Number(e.target.value), ratio))} onDoubleClick={() => setRack(0)} />
-          <span className="quick">
-            <button onClick={() => setRack(-rackLimit)}>◀ Lock</button>
-            <button onClick={() => setRack(0)}>0</button>
-            <button onClick={() => setRack(rackLimit)}>Lock ▶</button>
-          </span>
+          <Slider min={-swLimit} max={swLimit} step={1} value={steeringWheelAngle(rack, ratio)} angle unit="°" onChange={(a) => setRack(inputForWheelAngle(a, ratio))} reset={0}
+            marks={[{ at: -swLimit, label: '◀ Lock' }, { at: 0, label: '0' }, { at: swLimit, label: 'Lock ▶' }]} />
         </label>
         <button className={playingSteer ? 'active' : ''} onClick={() => set('playingSteer', !playingSteer)}>{playingSteer ? '❚❚' : '▶'} Steer</button>
       </div>
@@ -545,7 +460,7 @@ function SpeedControl() {
     <div className="motion-group">
       <label className="slider" title="The car's speed: drag and downforce grow with speed²">
         <span>Speed <b>{toDisplay(speed, conv).toFixed(0)}</b> {conv.unit} (aero)</span>
-        <input type="range" min={0} max={90} step={0.5} value={speed} onChange={(e) => { set('rideView', null); set('vehicleSpeed', Number(e.target.value)); }} onDoubleClick={() => set('vehicleSpeed', 0)} />
+        <Slider min={0} max={90} step={0.5} value={speed} per={toDisplay(1, conv)} reset={0} onChange={(v) => { set('rideView', null); set('vehicleSpeed', v); }} />
       </label>
     </div>
   );
@@ -592,6 +507,8 @@ function BrakePanel() {
   const worst = use ? Math.max(use.front, use.rear) : 0;
   return (
     <>
+      <EachBrake />
+      <VehicleRows keys={['brakeBias']} />
       <label className="check-row" title="Brake-based traction control: on a driven axle with an open differential, a wheel spinning past its grip is braked, so the differential sends the drive to the other wheel — the axle gives up to both wheels' grip instead of twice the lighter one's. Off by default.">
         <input type="checkbox" checked={!!b.tc} onChange={(e) => setB({ tc: e.target.checked })} /> Brake-based traction control (open differentials)
       </label>
@@ -613,7 +530,7 @@ function BrakePanel() {
           </div>
           <FieldRows rows={keys.map((k) => ({ label: BRAKE_META[k].label, field: b[k], unit: BRAKE_META[k].unit, hint: BRAKE_META[k].hint, onCommit: (t: string) => setF(k, t) }))} />
           {drumKeys.length > 0 && <FieldRows rows={moreKeys(drumKeys)} />}
-          <FieldRows rows={moreKeys(['brakeRoom', 'padHeight'])} />
+          <FieldRows rows={moreKeys(['brakeRoom', 'padHeight', 'ladderReserve'])} />
           {fit.map(({ a, m, ok, drum }) => (
             <p key={a} className={`small-text ${ok ? 'muted' : 'bad-text'}`} title="From the rim diameter, the room for the caliper and the pad height">
               {a === 'front' ? 'Front' : 'Rear'} wheel fits <Local text={drum ? `a drum up to ${fmt(m.drumRadius, 0)} mm radius` : `a rotor up to ${fmt(m.diameter, 0)} mm (effective radius ${fmt(m.effectiveRadius, 0)} mm)`} />{ok ? '' : ': the brake is larger than fits!'}
@@ -654,7 +571,7 @@ function BrakePanel() {
                     )))}
                     {pedalFixes(brk.system, worst).map((f) => <li key={f.what} className={f.fits ? '' : 'muted'}>{f.what}: {fmt(f.now, 2)} → {fmt(f.needed, 2)} {f.unit}{f.fits ? '' : ' (beyond the usual)'}</li>)}
                   </ul>
-                  <p className="muted">Or let the brake ladder pick sizes: Tests → Optimize → Brakes (step ladder).</p>
+                  <p className="muted">Or let the brake ladder pick sizes: Optimize → Tests → Brakes (step ladder).</p>
                 </>
               )}
             </div>
@@ -689,7 +606,7 @@ function ShimmyPanel() {
     : <span className={sc.minZeta < 0.05 ? 'warn-text' : 'ok-text'}>stable to {kmh(m.shimMaxSpeed.value)} (least damping {fmt(sc.minZeta, 3)} at {kmh(sc.worstSpeed)})</span>;
   return (
     <>
-      <p className="hint">The front wheels' oscillation about their steering axes (4–25 Hz): trail and tire relaxation, the steering system's stiffness and damping, the steering wheel, and on a steered solid axle its tramp with the wheels' gyroscopic coupling (death wobble). Checked with new parts and worn ones (free play, softer, a tired damper). The car's path is held straight in this model, so the slow hands-off steering response isn't judged.</p>
+      <Hint>The front wheels' oscillation about their steering axes (4–25 Hz): trail and tire relaxation, the steering system's stiffness and damping, the steering wheel, and on a steered solid axle its tramp with the wheels' gyroscopic coupling (death wobble). Checked with new parts and worn ones (free play, softer, a tired damper). The car's path is held straight in this model, so the slow hands-off steering response isn't judged.</Hint>
       <FieldRows rows={SHIMMY_KEYS.map((k) => ({ label: SHIMMY_META[k].label, field: m[k], unit: SHIMMY_META[k].unit, hint: SHIMMY_META[k].hint, onCommit: (t: string) => setF(k, t) }))} />
       <label className="check-row" title="Hands lightly on the wheel (else hands off, the worst case)"><input type="checkbox" checked={m.handsOn} onChange={(e) => setM({ handsOn: e.target.checked })} /> Driver's hands lightly on the wheel</label>
       <label className="check-row" title="Each test kicks the front wheels at its fastest speeds (one-sided bump) with new and worn parts: Shimmy fails when they keep wobbling"><input type="checkbox" checked={m.check} onChange={(e) => setM({ check: e.target.checked })} /> Check shimmy in the tests</label>
@@ -698,7 +615,7 @@ function ShimmyPanel() {
           <p>New parts: {line(rep.r.fresh)}</p>
           <p>Worn parts: {line(rep.r.worn)}</p>
           {rep.kick && <p className={rep.kick.worn.shimmies || rep.kick.fresh.shimmies ? 'bad-text' : 'muted'}>Kicked at {kmh(m.shimMaxSpeed.value)} (free play and wheel imbalance as set): {rep.kick.fresh.shimmies ? 'wobbles even with new parts' : rep.kick.worn.shimmies ? `wobbles with worn parts (${fmt(rep.kick.worn.late, 2)}° a second later)` : 'settles'}.</p>}
-          <p className="muted">Trail <Val v={rep.r.params.trail * 1000} unit="mm" digits={0} /> + pneumatic <Val v={rep.r.params.pneumaticTrail * 1000} unit="mm" digits={0} />{steer.pneumaticTrail.value > 0 ? '' : ' (estimated)'}, relaxation length <Val v={rep.r.params.relaxation * 1000} unit="mm" digits={0} />{vehicle.relaxation.value > 0 ? '' : ' (estimated)'}{rep.r.params.axle ? ', solid axle: tramp included' : ''}. Goal: Optimize menu → Whole car → Shimmy margin.</p>
+          <p className="muted">Trail <Val v={rep.r.params.trail * 1000} unit="mm" digits={0} /> + pneumatic <Val v={rep.r.params.pneumaticTrail * 1000} unit="mm" digits={0} />{steer.pneumaticTrail.value > 0 ? '' : ' (estimated)'}, relaxation length <Val v={rep.r.params.relaxation * 1000} unit="mm" digits={0} />{vehicle.relaxation.value > 0 ? '' : ' (estimated)'}{rep.r.params.axle ? ', solid axle: tramp included' : ''}. Goal: Optimize tab → Whole car → Shimmy margin.</p>
         </div>
       )}
     </>
@@ -722,11 +639,11 @@ function RoadControls() {
     <div className="motion-group road-group">
       <label className="slider" title="Road grade, % (+ = uphill)">
         <span>Grade <b>{grade.toFixed(0)}</b> % {grade > 0 ? '(uphill)' : grade < 0 ? '(downhill)' : ''}</span>
-        <input type="range" min={-30} max={30} step={1} value={grade} onChange={(e) => set('roadGrade', Number(e.target.value))} onDoubleClick={() => set('roadGrade', 0)} />
+        <Slider min={-30} max={30} step={1} unit="%" value={grade} onChange={(v) => set('roadGrade', v)} reset={0} />
       </label>
       <label className="slider" title="Road bank, deg (+ = left side lower)">
         <span>Bank <b>{bank.toFixed(0)}</b>°</span>
-        <input type="range" min={-20} max={20} step={1} value={bank} onChange={(e) => set('roadBank', Number(e.target.value))} onDoubleClick={() => set('roadBank', 0)} />
+        <Slider min={-20} max={20} step={1} unit="°" value={bank} onChange={(v) => set('roadBank', v)} reset={0} />
       </label>
       <div className="bump-inputs" title="Ground height under each wheel: + bump, − pothole">
         <span className="muted">Bumps ({lenC.unit})</span>
@@ -748,9 +665,10 @@ function RoadControls() {
 const SLIP_TEXT: Record<SlipState, string> = { grip: 'grip', sliding: 'sliding', 'abs-limit': 'ABS limit', locked: 'locked', wheelspin: 'wheelspin' };
 
 /** Grip use per tire and what limits the car (placeholder grip model). */
-function GripSection({ grip }: { grip: GripSummary }) {
+const GripNote = ({ grip }: { grip: GripSummary }) => <span className={`status ${grip.passed ? 'status-converged' : 'status-not-converged'}`}>{grip.passed ? 'All gripping' : 'Over the limit'}</span>;
+function GripTable({ grip }: { grip: GripSummary }) {
   return (
-    <Section title="Grip (tires)" extra={<span className={`status ${grip.passed ? 'status-converged' : 'status-not-converged'}`}>{grip.passed ? 'All gripping' : 'Over the limit'}</span>}>
+    <>
       <table className="corner-table grip-table">
         <thead><tr><th /><th title="Combined force ÷ what the tire can carry (friction ellipse, 100% = sliding)">Grip use</th><th>State</th><th title="Slip angle the tire needs for its side force (— = past its peak)">Slip</th><th title="Lean toward the turn: + gains camber thrust">Lean</th><th title="Peak force in the direction the tire pushes">Peak <UnitLabel unit="N" /></th></tr></thead>
         <tbody>
@@ -772,8 +690,8 @@ function GripSection({ grip }: { grip: GripSummary }) {
       </table>
       <p className="small-text">Axles (cornering): front {fmt(grip.axles.front * 100, 0)} % · rear {fmt(grip.axles.rear * 100, 0)} %</p>
       {grip.limits.map((l) => <p key={l.text} className="hint warn-text"><Local text={l.text} /></p>)}
-      <p className="hint">Tire grip: Magic Formula with generic coefficients (edit in <TireGripLink>Inputs → Tire grip model</TireGripLink>). Lean = inclination toward the turn: leaning into it adds camber thrust.</p>
-    </Section>
+      <Hint>Tire grip: Magic Formula with generic coefficients (edit in <TireGripLink>Tire grip model</TireGripLink>). Lean = inclination toward the turn: leaning into it adds camber thrust.</Hint>
+    </>
   );
 }
 

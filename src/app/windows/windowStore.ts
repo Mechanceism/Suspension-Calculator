@@ -1,144 +1,126 @@
 /**
- * Round 24, windows (the user: "windows and side tabs that can be can be open, closed, changed size, move to another
- * screen, the current ones by default"; then "a way to click and drag them around on the page and to have a bottom of
- * the screen option too"): the side panels and the node view are windows. Each is docked at the left, right or
- * bottom (a dock holding more than one shows them as tabs), floating over the page (moved by its title bar or by
- * dragging a docked one's tab out, sized from its corner), popped out into a browser window of its own (to drag to
- * another screen), or closed (the Window menu opens it again). The default is the layout as it was: the inputs on the
- * left, the results on the right, the node view closed. Saved in this browser, not in the project (as the Units and
- * Device menus).
+ * Round 24 (docks), round 38 (a grid): the page's windows — the 3D view, the motion bar under it, the inputs, the
+ * results, the nodes, the console, Optimize and Strength. Each tab of the app keeps its own layout (layout.ts); a
+ * window popped out into one of its own (another screen) stays out in every tab, and comes back to its place when
+ * that window is closed. Saved on this computer, not in the project, with the layouts you save by name.
  */
 import { create } from 'zustand';
+import type { Workspace } from '../store';
+import {
+  WIN_IDS, PRESETS, boxesOf, closeWin, defaultLayout, dropWin, fromDocks, homeOf, isShown, openWin as openIn, placeOf, readLayout, stackWith, withCurves, without,
+  type Layout, type PresetId, type TileBox, type SplitBox, type WinId, type WinRect,
+} from './layout';
 
-export type WinId = 'inputs' | 'results' | 'nodes' | 'console';
-export type Dock = 'left' | 'right' | 'bottom';
-export type Place = Dock | 'float' | 'popout' | 'closed';
-export interface WinRect { x: number; y: number; w: number; h: number }
-export interface WinState {
-  place: Place;
-  /** Where it floats (page pixels). */
-  rect: WinRect;
-  /** Its stacking order while floating (higher = in front). */
-  z: number;
-  /** The dock it goes back to when docked again (its last one). */
-  last: Dock;
-}
+export type TabId = Workspace;
+export const TAB_IDS: TabId[] = ['corner', 'vehicle', 'tests', 'optimize', 'aero', 'compare'];
+export interface SavedLayout { name: string; layout: Layout }
 export interface WindowsState {
-  wins: Record<WinId, WinState>;
-  /** The tab shown at each dock (null: none docked there). */
-  active: Record<Dock, WinId | null>;
-  /** Each dock's size, px: the sides' widths, the bottom's height. */
-  size: Record<Dock, number>;
+  tab: TabId;
+  tabs: Record<TabId, Layout>;
+  /** The windows in windows of their own, and where those are on the screen (from the page's corner). */
+  popped: Partial<Record<WinId, WinRect>>;
+  saved: SavedLayout[];
 }
 
-export const WIN_IDS: WinId[] = ['inputs', 'results', 'nodes', 'console'];
-export const DOCKS: Dock[] = ['left', 'right', 'bottom'];
-export const isDock = (p: unknown): p is Dock => p === 'left' || p === 'right' || p === 'bottom';
-export const DEFAULT_SIZE: Record<Dock, number> = { left: 330, right: 320, bottom: 280 };
-const SIZE_LIMIT: Record<Dock, [number, number]> = { left: [200, 900], right: [200, 900], bottom: [120, 800] };
+export const TOPBAR = 40, STATUSBAR = 24;
+/** The room the windows have, with the top bar and without the status bar. */
+export const page = () => (typeof window === 'undefined' ? { w: 1440, h: 900 } : { w: window.innerWidth, h: window.innerHeight - STATUSBAR });
 
-export function defaultWindows(): WindowsState {
-  return {
-    wins: {
-      inputs: { place: 'left', rect: { x: 80, y: 80, w: 360, h: 600 }, z: 1, last: 'left' },
-      results: { place: 'right', rect: { x: 900, y: 80, w: 360, h: 600 }, z: 2, last: 'right' },
-      nodes: { place: 'closed', rect: { x: 260, y: 90, w: 900, h: 560 }, z: 3, last: 'bottom' },
-      // (Round 29, K1: the console, opened at the bottom.)
-      console: { place: 'closed', rect: { x: 300, y: 420, w: 760, h: 320 }, z: 4, last: 'bottom' },
-    },
-    active: { left: 'inputs', right: 'results', bottom: null },
-    size: { ...DEFAULT_SIZE },
-  };
-}
+export const defaultWindows = (): WindowsState => ({
+  tab: 'corner', tabs: Object.fromEntries(TAB_IDS.map((t) => [t, defaultLayout(t)])) as Record<TabId, Layout>, popped: {}, saved: [],
+});
 
-/** The windows docked at a dock, in tab order. */
-export const docked = (s: WindowsState, dock: Dock): WinId[] => WIN_IDS.filter((id) => s.wins[id].place === dock);
-/** The tab shown at a dock: the active one if it's still there, else the first. */
-export const shownAt = (s: WindowsState, dock: Dock): WinId | null => {
-  const ids = docked(s, dock);
-  return s.active[dock] && ids.includes(s.active[dock]!) ? s.active[dock] : ids[0] ?? null;
-};
-const topZ = (s: WindowsState) => Math.max(...WIN_IDS.map((id) => s.wins[id].z));
-
-/** Put a window somewhere (docking makes it that dock's tab; floating brings it to the front). */
-export function placeWin(s: WindowsState, id: WinId, place: Place): WindowsState {
-  const w = s.wins[id];
-  const next: WinState = { ...w, place, ...(isDock(place) ? { last: place } : {}), ...(place === 'float' ? { z: topZ(s) + 1 } : {}) };
-  const out: WindowsState = { ...s, wins: { ...s.wins, [id]: next }, active: { ...s.active } };
-  if (isDock(place)) out.active[place] = id;
-  for (const d of DOCKS) if (out.active[d] && out.wins[out.active[d]!].place !== d) out.active[d] = docked(out, d)[0] ?? null;
-  return out;
-}
-
-/** Open a closed window where it was last docked (the node view floats); an open one comes to the front. */
-export function openWin(s: WindowsState, id: WinId): WindowsState {
-  const w = s.wins[id];
-  if (w.place === 'closed') return placeWin(s, id, id === 'nodes' ? 'float' : w.last);
-  if (w.place === 'float') return raiseWin(s, id);
-  if (isDock(w.place)) return { ...s, active: { ...s.active, [w.place]: id } };
-  return s;
-}
-
-export const raiseWin = (s: WindowsState, id: WinId): WindowsState =>
-  (s.wins[id].z === topZ(s) ? s : { ...s, wins: { ...s.wins, [id]: { ...s.wins[id], z: topZ(s) + 1 } } });
-
-/** A floating window's place and size, kept on the page (at least its title bar reachable). */
-export function setRect(s: WindowsState, id: WinId, r: WinRect, page: { w: number; h: number }): WindowsState {
-  const w = Math.max(240, Math.min(r.w, page.w)), h = Math.max(140, Math.min(r.h, page.h - 40));
-  const x = Math.max(-w + 120, Math.min(r.x, page.w - 120)), y = Math.max(40, Math.min(r.y, page.h - 32));
-  return { ...s, wins: { ...s.wins, [id]: { ...s.wins[id], rect: { x: Math.round(x), y: Math.round(y), w: Math.round(w), h: Math.round(h) } } } };
-}
-
-export const setDockSize = (s: WindowsState, dock: Dock, px: number): WindowsState =>
-  ({ ...s, size: { ...s.size, [dock]: Math.round(Math.max(SIZE_LIMIT[dock][0], Math.min(SIZE_LIMIT[dock][1], px))) } });
-
-/** Where a window dragged to this point on the page would dock (near an edge), if anywhere. */
-export function edgeAt(x: number, y: number, page: { w: number; h: number }, margin = 28): Dock | null {
-  if (y < 40) return null;
-  if (x < margin) return 'left';
-  if (x > page.w - margin) return 'right';
-  if (y > page.h - margin) return 'bottom';
-  return null;
-}
-
-// ── Saved in this browser ───────────────────────────────────────────────────────────────────────────────────
-
-const KEY = 'susp.windows.v1';
-/** A saved layout, checked field by field (anything odd: the default's). */
-export function readWindows(raw: unknown): WindowsState {
+const KEY = 'susp.windows.v2', OLD_KEY = 'susp.windows.v1';
+export function readWindows(raw: unknown, old: unknown = null): WindowsState {
   const d = defaultWindows();
-  if (!raw || typeof raw !== 'object') return d;
-  // (`width` before the bottom dock: the sides' widths.)
-  const r = raw as Partial<WindowsState> & { width?: Partial<Record<Dock, number>> };
-  const places: Place[] = ['left', 'right', 'bottom', 'float', 'popout', 'closed'];
-  const num = (v: unknown, f: number) => (typeof v === 'number' && Number.isFinite(v) ? v : f);
-  for (const id of WIN_IDS) {
-    const w = (r.wins as Record<string, Partial<WinState>> | undefined)?.[id];
-    if (!w) continue;
-    const last = isDock(w.last) ? w.last : d.wins[id].last;
-    // A popped-out window doesn't survive a reload (the browser closes it): it comes back where it was docked.
-    const place = places.includes(w.place as Place) ? (w.place === 'popout' ? last : w.place as Place) : d.wins[id].place;
-    d.wins[id] = {
-      place, z: num(w.z, d.wins[id].z), last,
-      rect: { x: num(w.rect?.x, d.wins[id].rect.x), y: num(w.rect?.y, d.wins[id].rect.y), w: num(w.rect?.w, d.wins[id].rect.w), h: num(w.rect?.h, d.wins[id].rect.h) },
-    };
-  }
-  const sizes = r.size ?? r.width;
-  for (const dock of DOCKS) {
-    const a = r.active?.[dock];
-    d.active[dock] = a && WIN_IDS.includes(a) && d.wins[a].place === dock ? a : docked(d, dock)[0] ?? null;
-    d.size[dock] = Math.max(SIZE_LIMIT[dock][0], Math.min(SIZE_LIMIT[dock][1], num(sizes?.[dock], d.size[dock])));
+  const docks = fromDocks(old);
+  if (docks) for (const t of ['corner', 'vehicle', 'tests', 'compare'] as const) d.tabs[t] = structuredClone(docks);
+  if (docks) d.tabs.corner = withCurves(d.tabs.corner);
+  const r = raw as (Partial<WindowsState> & { curves?: true }) | null;
+  if (!r || typeof r !== 'object') return d;
+  for (const t of TAB_IDS) d.tabs[t] = readLayout(r.tabs?.[t]) ?? d.tabs[t];
+  // (Saved before the curves had a window: a tab behind the results, once.)
+  if (!r.curves) d.tabs.corner = withCurves(d.tabs.corner);
+  // (Popped-out windows don't survive a reload — the browser closes them —: they are back in their places.)
+  for (const s of Array.isArray(r.saved) ? r.saved : []) {
+    const layout = readLayout(s?.layout);
+    if (layout && typeof s.name === 'string' && s.name.trim()) d.saved.push({ name: s.name.slice(0, 40), layout });
   }
   return d;
 }
-const load = (): WindowsState => { try { return readWindows(JSON.parse(globalThis.localStorage?.getItem(KEY) ?? 'null')); } catch { return defaultWindows(); } };
+const stored = (k: string): unknown => { try { return JSON.parse(globalThis.localStorage?.getItem(k) ?? 'null'); } catch { return null; } };
 
-export const useWindows = create<WindowsState>(() => load());
-useWindows.subscribe((s) => { try { globalThis.localStorage?.setItem(KEY, JSON.stringify(s)); } catch { /* private mode: not saved */ } });
+export const useWindows = create<WindowsState>(() => readWindows(stored(KEY), stored(OLD_KEY)));
+useWindows.subscribe((s) => { try { globalThis.localStorage?.setItem(KEY, JSON.stringify({ tabs: s.tabs, saved: s.saved, curves: true })); } catch { /* private mode: not saved */ } });
 
-/** Change the layout (one of the pure functions above). */
-export const updateWindows = (fn: (s: WindowsState) => WindowsState) => useWindows.setState(fn(useWindows.getState()), true);
-export const resetWindows = () => useWindows.setState(defaultWindows(), true);
+/** The layout of the tab shown. */
+export const layoutNow = (s: WindowsState = useWindows.getState()): Layout => s.tabs[s.tab];
+/** Change the shown tab's layout (with one of layout.ts's functions). */
+export const updateLayout = (fn: (l: Layout) => Layout) => useWindows.setState((s) => {
+  const next = fn(s.tabs[s.tab]);
+  return next === s.tabs[s.tab] ? s : { tabs: { ...s.tabs, [s.tab]: next } };
+});
+export const setTab = (tab: TabId) => { if (useWindows.getState().tab !== tab) useWindows.setState({ tab }); };
 
-/** The dock a window being dragged would go to if dropped now (drawn as a hint). */
-export const useDropHint = create<{ dock: Dock | null }>(() => ({ dock: null }));
+/** Where a window is: popped out, in the grid, floating or closed. */
+export const whereIs = (s: WindowsState, id: WinId) => (s.popped[id] ? 'popout' as const : placeOf(layoutNow(s), id));
+/** Whether a window can be seen (its tab shown, or in a window of its own). */
+export const winShown = (s: WindowsState, id: WinId) => !!s.popped[id] || isShown(layoutNow(s), id);
+
+/** The tiles and handles on the page now (the popped-out windows' room given to the others; `off`: not in this tab). */
+export function pageBoxes(s: WindowsState, size: { w: number; h: number }, auto?: number, off: readonly WinId[] = []): { tiles: TileBox[]; splits: SplitBox[] } {
+  const l = layoutNow(s);
+  return boxesOf(without(l.tree, [...Object.keys(s.popped) as WinId[], ...off]), { x: 0, y: TOPBAR, w: size.w, h: size.h - TOPBAR }, auto);
+}
+/** The room the 3D view has (a window that opens floating is put over it). */
+const viewRect = () => { const s = useWindows.getState(); return pageBoxes(s, page()).tiles.find((t) => t.tabs.includes('view'))?.rect; };
+
+/** Open a window, or bring it forward. */
+export function openWindow(id: WinId) {
+  if (useWindows.getState().popped[id]) return;
+  updateLayout((l) => openIn(l, id, page(), viewRect()));
+}
+export function closeWindow(id: WinId) {
+  popIn(id);
+  updateLayout((l) => closeWin(l, id));
+}
+export const toggleWindow = (id: WinId) => (winShown(useWindows.getState(), id) ? closeWindow(id) : openWindow(id));
+/** Into the grid, at its usual place (or back to it from a window of its own). */
+export function tileWindow(id: WinId) {
+  popIn(id);
+  updateLayout((l) => (stackWith(l.tree, id) ? l : dropWin(l, id, homeOf(l, id), { w: page().w, h: page().h - TOPBAR })));
+}
+export function popOut(id: WinId) {
+  const s = useWindows.getState(), l = layoutNow(s);
+  const box = l.floats[id]?.rect ?? pageBoxes(s, page()).tiles.find((t) => t.tabs.includes(id))?.rect;
+  useWindows.setState({ popped: { ...s.popped, [id]: box ? { ...box, w: Math.max(360, box.w), h: Math.max(300, box.h) } : { x: 80, y: 80, w: 480, h: 640 } } });
+}
+export function popIn(id: WinId) {
+  const { [id]: was, ...popped } = useWindows.getState().popped;
+  if (was) useWindows.setState({ popped });
+}
+/** Fill the page with a window, or put it back. */
+export const fillPage = (id: WinId) => updateLayout((l) => ({ ...l, full: l.full === id ? null : id }));
+
+// ── Whole layouts ───────────────────────────────────────────────────────────────────────────────────────────
+
+export function applyPreset(id: PresetId) {
+  const p = PRESETS.find((x) => x.id === id)!;
+  useWindows.setState({ popped: {} });
+  updateLayout((l) => ({ ...(id === 'default' ? defaultLayout(useWindows.getState().tab) : p.make()), rects: l.rects }));
+  for (const w of p.pop ?? []) popOut(w);
+}
+export const applyLayout = (layout: Layout) => { useWindows.setState({ popped: {} }); updateLayout(() => structuredClone(layout)); };
+/** The shown tab's layout for the other tabs too. */
+export const layoutForAll = () => useWindows.setState((s) => ({ tabs: Object.fromEntries(TAB_IDS.map((t) => [t, t === s.tab ? s.tabs[t] : structuredClone(layoutNow(s))])) as Record<TabId, Layout> }));
+export const saveLayout = (name: string) => useWindows.setState((s) => {
+  const n = name.trim().slice(0, 40);
+  return n ? { saved: [...s.saved.filter((x) => x.name !== n), { name: n, layout: { ...structuredClone(layoutNow(s)), full: null } }] } : s;
+});
+export const forgetLayout = (name: string) => useWindows.setState((s) => ({ saved: s.saved.filter((x) => x.name !== name) }));
+
+/** A window being dragged: where it would go if dropped now (null: it floats). */
+export const useWinDrag = create<{ id: WinId | null; x: number; y: number }>(() => ({ id: null, x: 0, y: 0 }));
+/** The height the motion bar's contents want (measured where it is drawn). */
+export const useMotionHeight = create<{ h: number }>(() => ({ h: 110 }));
+export { WIN_IDS };

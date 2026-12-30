@@ -15,7 +15,7 @@
 import { useApp, pickDesign, rootOf, resolvedCorner, type CornerLinks } from '../store';
 import { FILE_COMMAND } from './fileCommands';
 import { nodeGraph, wireFor, designGroups, layoutKey, ADDABLE, type GraphNode, type NodeRow, type NodeLevel, type WireOp, type GraphEdge } from '../nodes/graph';
-import {
+import { addSwitch, addVersions, applyAct,
   applyEdit, applyChoice, applyWire, applyMode, addDiff, addMotor, addAero, addSteerRack, addAssist, addBrakePart, addSignal, addTireModel,
   removeDiffNode, addLinkBody, renameLinkBody,
 } from '../nodes/edits';
@@ -165,7 +165,7 @@ function edgesInto(level: NodeLevel, node: string, row: string): GraphEdge[] {
 
 const KIND_WORDS = new Map<string, SuspensionKind>(SUSPENSION_KINDS.flatMap((k) => [[norm(k), k], [norm(SUSPENSION_LABELS[k].replace(/\s*\(.*$/, '')), k]] as [string, SuspensionKind][]));
 const LINK_KEYS: (keyof CornerLinks)[] = ['frontPair', 'rearPair', 'rearFromFront'];
-const WORKSPACES = ['corner', 'vehicle', 'tests', 'compare'] as const;
+const WORKSPACES = ['corner', 'vehicle', 'tests', 'optimize', 'aero', 'compare'] as const;
 
 function testOf(word: string | undefined): TestDesign | null {
   const ts = useApp.getState().tests;
@@ -263,6 +263,13 @@ export const COMMANDS: Command[] = [
         const after = rowOf(nodeAt(path.level, n.id) ?? n, r.id);
         return ok(`${r.label}: ${after ? rowText(after) : 'set'}`);
       }
+      // (Round 38: a Switch's input or a node's version: this one in use.)
+      if (r.radio) {
+        if (r.radio.disabled) return fail(`${r.label}: ${r.radio.title}.`);
+        if (bool(vals[0]) !== true) return fail(`\`set ${p} on\`: use this one.`);
+        applyAct(r.radio.to);
+        return ok(`In use: ${r.label}`);
+      }
       if (r.choice) {
         const want = vals.join(' ');
         const opt = r.choice.options.find(([k]) => k === want) ?? r.choice.options.find(([k, l]) => norm(k) === norm(want) || norm(l) === norm(want));
@@ -332,7 +339,7 @@ export const COMMANDS: Command[] = [
   },
   {
     name: 'add', usage: 'add <kind> [<level>]', effect: 'change',
-    help: `Add a node: ${ADDABLE.map((a) => a.kind).join(', ')} on the car; body in a custom corner (\`add body FL\`).`,
+    help: `Add a node: ${ADDABLE.map((a) => a.kind).join(', ')} on the car (switch: in a corner too, \`add switch FL\`); body in a custom corner (\`add body FL\`).`,
     run: ([kind, lw]) => {
       const before = new Set(nodeGraph(design(), levelOf(lw ?? 'car') ?? 'car').nodes.map((n) => n.id));
       const k = (kind ?? '').toLowerCase();
@@ -348,9 +355,21 @@ export const COMMANDS: Command[] = [
       else if (k === 'mc' || k === 'valve' || k === 'abs') addBrakePart(k);
       else if (k === 'tire') addTireModel();
       else if (k.startsWith('signal:')) addSignal(k.slice(7) as SignalKind);
+      // (Round 38: a Switch, on the car or in a corner.)
+      else if (k === 'switch') addSwitch(levelOf(lw ?? 'car') ?? 'car');
       else return fail(`Kinds: ${ADDABLE.map((a) => a.kind).join(', ')}, body.`);
       const added = nodeGraph(design(), levelOf(lw ?? 'car') ?? 'car').nodes.filter((n) => !before.has(n.id));
       return ok(added.length ? `Added ${added.map((n) => `${n.id} (${n.title})`).join(', ')}.` : 'Added.');
+    },
+  },
+  {
+    name: 'versions', usage: 'versions <level>/<node>', effect: 'change',
+    help: 'Keep two versions of a node’s values, to switch between (`set <level>/ver-1/v0 on` uses the first).',
+    run: ([p]) => {
+      const path = pathOf(p);
+      if (path.error) return fail(path.error);
+      if (!path.node?.versions) return fail(`${path.node?.title ?? 'That'} can’t have versions${path.node ? ' (it has them already, or two of it can be wired into a Switch)' : ''}.`);
+      return ok(`Added ${addVersions(path.level, path.node.versions)}: Version B is in use.`);
     },
   },
   {

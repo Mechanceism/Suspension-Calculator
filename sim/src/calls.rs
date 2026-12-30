@@ -46,12 +46,16 @@ fn car_data(a: Assembled) -> Raw {
     let a = Arc::new(a);
     let mut shared_c: Vec<(*const CornerTable, u32)> = vec![];
     let mut shared_a: Vec<(*const AxleTable, u32)> = vec![];
-    let corners: Vec<Raw> = a.corners.iter().enumerate().map(|(k, c)| {
-        let table = match &c.table {
+    let mut table_data = |t: &Table| -> Raw {
+        match t {
             Table::Corner(t) => { let q = Arc::as_ptr(t); let id = shared_c.iter().find(|x| x.0 == q).map(|x| x.1).unwrap_or_else(|| { let id = keep(t.clone()); shared_c.push((q, id)); id }); obj! { id: id, lo: t.lo, hi: t.hi } }
             Table::Axle(t, left) => { let q = Arc::as_ptr(t); let id = shared_a.iter().find(|x| x.0 == q).map(|x| x.1).unwrap_or_else(|| { let id = keep(t.clone()); shared_a.push((q, id)); id }); obj! { id: id, lo: t.lo, hi: t.hi, side: if *left { "L" } else { "R" }, hasExtra: t.has_extra } }
-        };
-        obj! { id: CornerId::of(k), table: table, spring: c.spring, unsprungMass: c.unsprung_mass, tire: { let t = obj! { profile: c.tire.profile, model: c.tire.model }; match &c.tire.grip { Some(g) => t.and(obj! { grip: g }), None => t } }, brake: c.brake, drive: c.drive, abs: c.abs, absLow: c.abs_low, damper: c.damper, rigid: c.rigid }
+        }
+    };
+    let corners: Vec<Raw> = a.corners.iter().enumerate().map(|(k, c)| {
+        let table = table_data(&c.table);
+        let own = obj! { id: CornerId::of(k), table: table, spring: c.spring, unsprungMass: c.unsprung_mass, tire: { let t = obj! { profile: c.tire.profile, model: c.tire.model }; match &c.tire.grip { Some(g) => t.and(obj! { grip: g }), None => t } }, brake: c.brake, drive: c.drive, abs: c.abs, absLow: c.abs_low, damper: c.damper, rigid: c.rigid };
+        match &c.second { None => own, Some(u) => { let t = table_data(&u.table); own.and(obj! { second: obj! { table: t, chassis: u.chassis, spring: u.spring, damper: u.damper } }) } }
     }).collect();
     let built: Vec<Raw> = (0..4).filter_map(|k| a.built[k].as_ref().map(|c| obj! { root: CornerId::of(k), id: keep(c.clone()), rackAxis: c.rack_axis, kind: c.kind, bodies: c.bodies, design: c.design() })).collect();
     let chars = Cor::from_fn(|k| a.chars[k]);

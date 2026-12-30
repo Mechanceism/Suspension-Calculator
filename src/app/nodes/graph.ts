@@ -34,7 +34,9 @@ import {
 import { brakesOf } from '../optimizer';
 import { componentDefs, pointLabel } from '../components';
 import { mountChoices, mountOn, mountWire, brakeCornersOf, twinBody, MOUNT_POINT, type MountKind, type MountOp, type ToCustomOp, type Refusal } from './mounts';
+import { SECOND_META, SECOND_WHAT, secondArm, secondArms, secondKeys, type SecondKey, type SecondWhat } from '../second';
 import { customRefusal } from '../../core/suspension/asCustom';
+import { switchWire, withSwitches, type SwitchOp } from './switches';
 import { bodyNode, bodyRows, jointWires, linkageRows, linkageWire, type JointEdit, type LinkageOp } from './linkageNodes';
 import { movingBodies, type CustomJointKind } from '../../core/suspension/customLinkage';
 import { lockKeys } from '../locks';
@@ -45,7 +47,9 @@ import { outputsOf, axleRollStiffness, OUTPUT_META, type OutputKey, type DesignO
 import { CORNER_IDS, isFront, type CornerId } from '../../core/vehicle/vehicle';
 
 /** What a socket carries (its colour): a joint's kind inside a corner, or what reaches a corner on the car. */
-export type SocketKind = 'pivot' | 'ball' | 'mount' | 'hub' | 'body' | 'steer' | 'drive' | 'brake' | 'hand' | 'steerBrake' | 'abs' | 'bar' | 'grip' | 'contact' | 'link' | 'air' | 'hitch' | 'signal';
+export type SocketKind = 'pivot' | 'ball' | 'mount' | 'hub' | 'body' | 'steer' | 'drive' | 'brake' | 'hand' | 'steerBrake' | 'abs' | 'bar' | 'grip' | 'contact' | 'link' | 'air' | 'hitch' | 'signal'
+  // (Round 38: a Switch nothing is wired to yet; a node's versions.)
+  | 'any';
 
 /**
  * Round 24, Y2: what a row's typed value changes, as data (the view makes the store call — the same one the panels
@@ -54,6 +58,7 @@ export type SocketKind = 'pivot' | 'ball' | 'mount' | 'hub' | 'body' | 'steer' |
  */
 export type EditTo =
   | { op: 'vehicle'; key: VehicleKey } | { op: 'steer'; key: SteerKey } | { op: 'spring'; key: SpringKey }
+  | { op: 'second'; key: SecondKey }
   | { op: 'damper'; key: DamperKey } | { op: 'scalar'; key: ScalarKey } | { op: 'shared'; axle: Axle; key: SharedFieldKey }
   // (W6: `motor`, a motor added; none: the first, the design's powertrain.)
   | { op: 'aero'; key: AeroKey } | { op: 'powertrain'; key: PtKey; motor?: string } | { op: 'tow'; key: TowKey }
@@ -72,6 +77,8 @@ export type EditTo =
   | { op: 'signalNum'; id: string; key: 'value' | 'lo' | 'hi' }
   // (Round 31, R1: a differential's final-drive ratio.)
   | { op: 'diffFinal'; id: string }
+  // (Round 38: where a Switch's input takes over — by its number — or how long a change takes.)
+  | { op: 'switchNum'; id: string; key: number | 'blend' }
   // (Round 28, C3: a custom linkage joint's point.)
   | JointEdit;
 /** A typed value on a row: its field (base units), the unit it's in, what it changes, its lock. */
@@ -79,6 +86,8 @@ export interface RowInput { field: Field; unit: string; to: EditTo; lockKey?: st
 /** What a row's drop-down or tick box changes. */
 export type ChoiceTo =
   | { op: 'aeroOn' } | { op: 'towOn' } | { op: 'brakesOn' } | { op: 'steerMech' } | { op: 'ptKind'; motor?: string }
+  // (Round 38, step 6: what a second spring / damper is, and what its lower end is on.)
+  | { op: 'secondWhat' } | { op: 'secondArm' }
   | { op: 'diff'; corner: CornerId } | { op: 'arb'; axle: Axle } | { op: 'heave'; axle: Axle }
   | { op: 'kind'; corner: CornerId } | { op: 'layout' } | { op: 'steered'; corner: CornerId } | { op: 'powered'; corner: CornerId }
   | { op: 'diffType'; id: string } | { op: 'hydraulics' }
@@ -91,7 +100,13 @@ export type ChoiceTo =
   // (W13: a Tire model node's grip against temperature.)
   | { op: 'tireCompound'; id: string }
   // (Round 31, R1: a motor's torque reaction, on or off, and how it sits.)
-  | { op: 'ptLayout'; key: 'reaction' | 'shaft' | 'spin' | 'sits'; motor?: string };
+  | { op: 'ptLayout'; key: 'reaction' | 'shaft' | 'spin' | 'sits'; motor?: string }
+  // (Round 38: a Switch by hand or by itself, and the reading it goes by.)
+  | { op: 'switchHow'; id: string } | { op: 'switchSource'; id: string } | { op: 'switchCorner'; id: string };
+/** Round 38: what a small button on a row does: a Switch's input picked, inputs added; a node's versions. */
+export type ActTo =
+  | { op: 'switchPick'; id: string; input: number } | { op: 'switchInputs'; id: string; by: 1 | -1 }
+  | { op: 'versionPick' | 'versionName' | 'versionRemove'; id: string; input: number } | { op: 'versionAdd'; id: string };
 export interface RowChoice { value: string; options: [string, string][]; to: ChoiceTo }
 export interface RowCheck { label: string; value: boolean; to: ChoiceTo; disabled?: boolean; title?: string }
 
@@ -114,7 +129,11 @@ export interface NodeRow {
   choice?: RowChoice;
   /** Y2: tick boxes. */
   checks?: RowCheck[];
-  /** Y2: a button (opens the Strength menu at the node's corner). */
+  /** Round 38: one of a few, this one in use or not (a Switch's inputs, a node's versions). */
+  radio?: { on: boolean; disabled?: boolean; to: ActTo; title?: string };
+  /** Round 38: small buttons. */
+  acts?: { label: string; title: string; to: ActTo }[];
+  /** Y2: a button (opens the Strength window at the node's corner). */
   action?: { label: string; to: 'strength'; title?: string };
   /**
    * Y3: a characteristic this node sets (its value in `text`), of the design `corner` uses; hovering it shows how
@@ -125,6 +144,9 @@ export interface NodeRow {
   wire?: boolean;
   /** Round 28, C1: what dragging from its socket does (its tooltip), where it isn't the car's usual. */
   hint?: string;
+  /** An expanded corner's own node: its right side goes to its parts, and whether a wire can be drawn from there. */
+  outWire?: boolean;
+  outHint?: string;
   /** Round 28, C3: a sentence (what's wrong with a linkage): its text wraps. */
   wrap?: boolean;
 }
@@ -156,6 +178,8 @@ export type WireOp =
   // Round 28, C1: inside a corner design, a mount moved to another part (`mounts.ts`); C3: a custom linkage's joints
   // and bodies (`linkageNodes.ts`).
   | MountOp | LinkageOp
+  // Round 38: a Switch's wires, and an Aero node on the body (`switches.ts`).
+  | SwitchOp
   // (C4: made a custom linkage, then the rewire done in it.)
   | ToCustomOp;
 /** W3: what a node's mode switch changes (W4: the Brakes — W5: the master cylinder —, a differential; W5: the valve, the handbrake). */
@@ -166,7 +190,7 @@ export type ModeTo = 'aero' | 'tow' | 'powerSteering' | 'brakes' | 'valve' | 'ha
 export interface NodeModeSwitch { value: NodeMode; options: NodeMode[]; to: ModeTo; hints: Partial<Record<NodeMode, string>> }
 
 /** What a node is (its header colour): a part of a corner, or one of the car's. */
-export type NodeTone = ComponentId | 'body' | 'system' | 'axle' | 'grip' | 'group' | 'road' | 'groupIo' | 'linkage' | 'signal';
+export type NodeTone = ComponentId | 'body' | 'system' | 'axle' | 'grip' | 'group' | 'road' | 'groupIo' | 'linkage' | 'signal' | 'switch' | 'userGroup';
 
 export interface GraphNode {
   id: string;
@@ -188,6 +212,15 @@ export interface GraphNode {
   /** W4: its name can be changed (`level/node id` in the design's `nodeNames`), and the name it has without one. */
   nameKey?: string;
   defaultTitle?: string;
+  /** A corner node whose parts are shown beside it (`cornerExpand.ts`). */
+  expanded?: boolean;
+  /** What is left of a corner's node once it's ungrouped: its type and links, its parts free among the car's nodes. */
+  loose?: boolean;
+  /** A part of an ungrouped corner: which corner it is of (shown before its title). */
+  tag?: string;
+  /** Round 38: it can have versions of its values (what they're of: `versions.ts`); a group of the user's, closed. */
+  versions?: string;
+  userGroup?: boolean;
   /** W4: it can be taken out (a differential the user added or the settings made). */
   removable?: boolean;
 }
@@ -211,6 +244,8 @@ export const ADDABLE = [
   { kind: 'tire', label: 'Tire model', hint: 'A kind of tire of its own (its grip model and grip vs temperature, a copy of the first one’s to start): wire it to the corners that have it' },
   // W11: signal and logic nodes (into a steering brake's Pull).
   ...SIGNAL_KINDS.map(([k, label, hint]) => ({ kind: `signal:${k}` as const, label, hint })),
+  // Round 38: one of two or more like nodes passed on.
+  { kind: 'switch', label: 'Switch', hint: 'Wire two or more like nodes in (two Steering nodes, two valves, two motors…) and its output to what they feed: pick the one in use, or let it change by itself while driving. The others stay connected' },
 ] as const;
 export const ONE_ONLY = [
   { label: 'Trailer', hint: 'One trailer at the hitch' },
@@ -248,14 +283,16 @@ export const nodeHeight = (n: Pick<GraphNode, 'rows' | 'subtitle'>) => 34 + (n.s
 const valueWidth = (r: NodeRow) => {
   if (r.inputs?.length) return r.inputs.length * (r.inputs.length > 1 ? 56 : 66) + (r.lockKeys || r.inputs.some((i) => i.lockKey) ? 24 : 0) + (r.inputs.length > 1 ? 0 : 34);
   if (r.choice) return 30 + 6.4 * Math.max(...r.choice.options.map((o) => o[1].length));
+  if (r.acts) return r.acts.reduce((w, a) => w + 14 + 6.6 * a.label.length, 0) + (r.text ? 6.6 * r.text.length : 0) + (r.radio ? 20 : 0);
+  if (r.radio) return 20;
   if (r.checks) return r.checks.reduce((w, c) => w + 26 + 6.4 * c.label.length, 0) + (r.text ? 6.6 * r.text.length : 0);
   if (r.action) return 20 + 6.6 * r.action.label.length + (r.text ? 6.6 * r.text.length : 0);
   return r.text ? 6.6 * r.text.length : 0;
 };
 /** About how wide a node is drawn (its widest row or title), between its least and most width. */
-export const nodeWidth = (n: Pick<GraphNode, 'rows' | 'title' | 'subtitle'> & Partial<Pick<GraphNode, 'mode'>>) => Math.min(400, Math.max(230,
+export const nodeWidth = (n: Pick<GraphNode, 'rows' | 'title' | 'subtitle'> & Partial<Pick<GraphNode, 'mode' | 'opens' | 'userGroup' | 'loose' | 'tag'>>) => Math.min(400, Math.max(230,
   // (W3: the title beside its mode switch, ~46 px a choice; W4: and its rename / take-out buttons.)
-  24 + 7.2 * n.title.length + 40 + (n.mode ? 12 + 46 * n.mode.options.length : 0), 24 + 6 * (n.subtitle?.length ?? 0),
+  24 + 7.2 * n.title.length + (n.tag ? 30 : 0) + 62 + (n.mode ? 12 + 46 * n.mode.options.length : 0) + (n.userGroup ? 145 : n.loose ? 60 : n.opens ? 160 : 0), 24 + 6 * (n.subtitle?.length ?? 0),
   ...n.rows.map((r) => 34 + 6.4 * r.label.length + valueWidth(r))));
 
 /** A typed value from its field (and the lock the panels give it). */
@@ -324,6 +361,9 @@ const cornerOfNode = (nodeId: string): CornerId | null => {
  * fixed for now.
  */
 export function wireFor(from: { node: string; row: string }, to: { node: string; row: string }, d?: DesignState, level: NodeLevel = 'car'): WireOp | Refusal {
+  // Round 38: into or out of a Switch.
+  const sw = switchWire(from, to, d, level);
+  if (sw) return sw;
   // Round 28, C1: inside a corner design, a wire moves a mount.
   if (level !== 'car') {
     const root = d ? rootOf(level, d.links) : level;
@@ -332,6 +372,8 @@ export function wireFor(from: { node: string; row: string }, to: { node: string;
     if (c && c.kind === 'custom' && c.custom) { const r = linkageWire(from, to, c.custom, root); if (r) return r; }
     return mountWire(from, to, d, root);
   }
+  // (Round 38: an Aero node on the body: On.)
+  if (from.row === 'air') return to.node === 'body' && to.row === 'aero' ? { op: 'air', node: from.node, on: true } : { refused: 'Aero goes on the body.' };
   const corner = cornerOfNode(to.node);
   const src = `${from.node}:${from.row}`;
   // W4: the drive — the motor's Drive or a differential's output, into a corner's Drive or a differential's input.
@@ -449,7 +491,7 @@ function carGraph(d: DesignState): NodeGraph {
     // Every socket is always there (the user: a connection shouldn't disappear when a feature is off; the node
     // says it's off and its wire is faint).
     rows: [
-      { id: 'aero', label: 'Aero', in: 'air' },
+      { id: 'aero', label: 'Aero', in: 'air', wire: true, hint: 'Aero nodes, or a Switch between them' },
       { id: 'hitch', label: 'Trailer hitch', in: 'hitch' },
       veh('mass', 'Mass (all of it)', 'mass'),
       veh('cgY', 'CG height', 'cgY'),
@@ -458,7 +500,7 @@ function carGraph(d: DesignState): NodeGraph {
       // Round 31, R2: the frame twisting between its halves (0: rigid).
       veh('frameK', 'Frame twist stiffness (0 = rigid)', 'frameStiffness'),
       ...(v.frameStiffness.value > 0 ? [veh('frameAxis', 'Twist axis height (0 = automatic)', 'frameAxis'), veh('frameDamp', 'Twist damping', 'frameDamping')] : []),
-      { id: 'factor', label: 'Parts’ safety factor', inputs: [{ field: { text: String(factor), value: factor }, unit: '×', to: { op: 'factor' }, title: 'The factor every part needs unless it has its own (Strength menu)' }] },
+      { id: 'factor', label: 'Parts’ safety factor', inputs: [{ field: { text: String(factor), value: factor }, unit: '×', to: { op: 'factor' }, title: 'The factor every part needs unless it has its own (Strength window)' }] },
       { id: 'chassis', label: 'Chassis mounts', out: 'body' },
     ],
   };
@@ -470,7 +512,7 @@ function carGraph(d: DesignState): NodeGraph {
       ...(d.aero.on
         ? (['CdA', 'downF', 'downR'] as const).map((k) => valueRow(k, k === 'CdA' ? 'Drag area' : k === 'downF' ? 'Downforce area, front' : 'Downforce area, rear', input(d.aero[k], AERO_META[k].unit, { op: 'aero', key: k })))
         : []),
-      { id: 'air', label: 'On the body', out: 'air' },
+      { id: 'air', label: 'On the body', out: 'air', wire: true },
     ],
   };
   // W6 (the user: "Please also check for that same kind of connection for all the other nodes"): more Aero nodes — a front
@@ -489,7 +531,7 @@ function carGraph(d: DesignState): NodeGraph {
     mode: { value: x.on ? 'on' : 'off', options: ['on', 'off'], to: { aeroPart: x.id }, hints: { on: 'Its drag and downforce on the body, added to the others', off: 'Not counted' } },
     rows: [
       ...(x.on ? AERO_PART_KEYS.map((k) => valueRow(k, k === 'CdA' ? 'Drag area' : k === 'downF' ? 'Downforce area, front' : 'Downforce area, rear', input(x[k], AERO_META[k].unit, { op: 'aeroPart', id: x.id, key: k }))) : []),
-      { id: 'air', label: 'On the body', out: 'air' },
+      { id: 'air', label: 'On the body', out: 'air', wire: true },
     ],
   }));
   const tow: GraphNode = {
@@ -1009,13 +1051,13 @@ const dedupe = (edges: GraphEdge[]) => [...new Map(edges.map((e) => [e.id, e])).
 // ── Inside a corner design ───────────────────────────────────────────────────────────────────────────────────
 
 const PIVOTS = new Set<PointKey>(['ucaFwd', 'ucaAft', 'lcaFwd', 'lcaAft', 'rkrPiv1', 'rkrPiv2', 'strPiv1', 'strPiv2', 'idlPiv1', 'idlPiv2', 'phChs']);
-const MOUNTS = new Set<PointKey>(['dmpChassis', 'dmpArm']);
+const MOUNTS = new Set<PointKey>(['dmpChassis', 'dmpArm', 'secChassis', 'secArm']);
 /** What kind of joint a hardpoint is (its wire's colour). */
 export const jointKind = (k: PointKey): SocketKind => (k === 'wheelCenter' ? 'hub' : PIVOTS.has(k) ? 'pivot' : MOUNTS.has(k) ? 'mount' : 'ball');
 
-const PART_ORDER: ComponentId[] = ['chassis', 'rack', 'uca', 'lca', 'tieRod', 'spring', 'upright', 'wheel'];
-/** The parts the Strength menu lists rows for (its arms, links, joints, tie rod, pushrod and coilover). */
-const STRENGTH_PARTS: ComponentId[] = ['uca', 'lca', 'tieRod', 'spring'];
+const PART_ORDER: ComponentId[] = ['chassis', 'rack', 'uca', 'lca', 'tieRod', 'spring', 'second', 'upright', 'wheel'];
+/** The parts the Strength window lists rows for (its arms, links, joints, tie rod, pushrod and coilover). */
+const STRENGTH_PARTS: ComponentId[] = ['uca', 'lca', 'tieRod', 'spring', 'second'];
 const BEAMS: SuspensionKind[] = ['twistBeam', 'beamLeaf', 'beam4', 'beam3', 'beamWatts'];
 
 function groupGraph(d: DesignState, level: CornerId): NodeGraph {
@@ -1024,7 +1066,7 @@ function groupGraph(d: DesignState, level: CornerId): NodeGraph {
   const g = c.geom;
   const kind = g.kind ?? 'doubleWishbone';
   const layout = g.springLayout ?? 'coilover';
-  const defs = componentDefs(g.damperArm, kind, layout, g.pushrodOn ?? 'lca', g.steerMechanism ?? 'rack', !!g.steeredAxle);
+  const defs = componentDefs(g.damperArm, kind, layout, g.pushrodOn ?? 'lca', g.steerMechanism ?? 'rack', !!g.steeredAxle, g.second);
   // (C3: a custom linkage's steering rack is a body of it: its node is there for its joints.)
   const link = kind === 'custom' ? g.custom : undefined;
   const present = PART_ORDER.filter((id) => (!defs[id].absent || (link && id === 'rack')) && (defs[id].points.length > 0 || id === 'wheel' || id === 'upright' || (link && id === 'rack')));
@@ -1071,26 +1113,26 @@ function groupGraph(d: DesignState, level: CornerId): NodeGraph {
       const i = allInputs.find((x) => x.id === m)!;
       if (i.part !== id && choices[m].includes(id) && movable(m)) rows.push({ id: `in-${m}`, label: i.label, text: m === 'bar' ? 'Not on this part' : id === 'chassis' ? 'Not inboard' : 'Not at the wheel', in: i.kind, wire: true });
     }
-    for (const m of ['damper', 'pushrod'] as const) {
+    for (const m of ['damper', 'pushrod', 'second'] as const) {
       const k = MOUNT_POINT[m]!;
       const on = mountOn(d, group.root, m);
-      if (id !== 'spring' && id !== on && targets(m).includes(id) && movable(m) && !defs[id].points.includes(k)) {
-        rows.push({ id: `pt-${k}`, label: pointLabel(k, kind, layout), text: 'Not on this part', out: jointKind(k), wire: true, hint: `Drag from here to the ${m === 'damper' ? 'coilover' : 'pushrod'}’s lower end to put it on this part (its point stays where it is)` });
+      if (id !== 'spring' && id !== 'second' && id !== on && targets(m).includes(id) && movable(m) && !defs[id].points.includes(k)) {
+        rows.push({ id: `pt-${k}`, label: pointLabel(k, kind, layout), text: 'Not on this part', out: jointKind(k), wire: true, hint: `Drag from here to the ${m === 'damper' ? 'coilover' : m === 'second' ? 'second spring / damper' : 'pushrod'}’s lower end to put it on this part (its point stays where it is)` });
       }
     }
     // (C4: a part that's a body of the custom twin can be joined to another — beyond the type.)
     if (twin.get(id)) rows.push({ id: 'join', label: 'New joint', in: 'ball', out: 'ball', wire: true, hint: 'Drag from here to another part’s New joint to join them with a rod: beyond this type, so it offers to make the corner a custom linkage' });
     return rows;
   };
-  const mountRow = (k: PointKey) => (k === 'dmpArm' && movable('damper')) || (k === 'prArm' && movable('pushrod'));
+  const mountRow = (k: PointKey) => (k === 'dmpArm' && movable('damper')) || (k === 'prArm' && movable('pushrod')) || (k === 'secArm' && movable('second'));
 
   const root = group.root;
-  // The parts' own strengths (the Strength menu's: its groups follow the strength links, not the dimension links).
+  // The parts' own strengths (the Strength window's: its groups follow the strength links, not the dimension links).
   const specs = Object.entries(d.strength.parts[strengthRoot(root, d.strength.links)] ?? {}) as [string, PartStrengthSpec][];
   const strengthRow = (id: ComponentId): NodeRow[] => {
     if (!STRENGTH_PARTS.includes(id) || kind === 'custom' || BEAMS.includes(kind)) return [];
     const own = specs.filter(([part, s]) => partPlace(part).component === id && (s.source !== 'estimate' || s.factor! > 0)).length;
-    return [{ id: 'strength', label: 'Strength', text: own ? `${own} set by you` : 'Estimate', action: { label: 'Edit…', to: 'strength', title: 'Open the Strength menu at this corner' } }];
+    return [{ id: 'strength', label: 'Strength', text: own ? `${own} set by you` : 'Estimate', action: { label: 'Edit…', to: 'strength', title: 'Open the Strength window at this corner' } }];
   };
   const pointRow = (k: PointKey, ins: Set<PointKey>, outs: Set<PointKey>): NodeRow => ({
     id: `pt-${k}`, label: pointLabel(k, kind, layout), text: xyz(g.points[k]), point: k,
@@ -1119,6 +1161,12 @@ function groupGraph(d: DesignState, level: CornerId): NodeGraph {
       else rows.push(dm('bumpDamping', c.damperMode === 'twoStage' ? 'Bump, low speed' : 'Damping, bump'), dm('reboundDamping', c.damperMode === 'twoStage' ? 'Rebound, low speed' : 'Damping, rebound'));
       rows.push(...resultRows(out, ['motionRatio', 'wheelRate'], root));
     }
+    if (id === 'second' && g.second) {
+      const u = g.second, arms = secondArms(g);
+      rows.push({ id: 'what', label: 'What it is', choice: { value: u.what, options: (Object.keys(SECOND_WHAT) as SecondWhat[]).map((w) => [w, SECOND_WHAT[w]]), to: { op: 'secondWhat' } } });
+      if (arms.length > 1) rows.push({ id: 'on', label: 'Lower end on', choice: { value: secondArm(g), options: arms.map((a) => [a.id, a.label]), to: { op: 'secondArm' } } });
+      rows.push(...secondKeys(u).map((k) => valueRow(k, SECOND_META[k].label.replace(/^Second /, '').replace(/^./, (x) => x.toUpperCase()), input(u[k], SECOND_META[k].unit, { op: 'second', key: k }))));
+    }
     if (id === 'upright') rows.push(...resultRows(out, ['kpi', 'caster', 'scrub', 'trail'], root));
     if (id === 'wheel') {
       const sc = (k: ScalarKey, label: string, unit: string) => valueRow(k, label, input(g.scalars[k], unit, { op: 'scalar', key: k }, lockKeys.field(root, 'scalar', k)));
@@ -1134,8 +1182,9 @@ function groupGraph(d: DesignState, level: CornerId): NodeGraph {
       const at = rows.findIndex((r) => r.result || r.id === 'strength');
       rows.splice(at < 0 ? rows.length : at, 0, ...(bodyRows(link, id) as NodeRow[]), ...(id === 'upright' ? damperRows('upright') : []));
     }
+    if (link && id === 'second') { const r = rows.find((x) => x.id === 'pt-secArm'); if (r) Object.assign(r, { in: 'mount' }); }
     if (link && id === 'spring') { const r = rows.find((x) => x.id === 'pt-dmpArm'); if (r) Object.assign(r, { in: 'mount', wire: true, hint: 'Wire a body’s coilover socket here to put the lower end on it' }); }
-    return { id: `part-${id}`, tone: id === 'rack' && link ? 'linkage' : id, title: id === 'rack' && link ? 'Steering rack' : def.label, x: 0, y: 0, rows, pick: { corner: root, component: id } };
+    return { id: `part-${id}`, tone: id === 'rack' && link ? 'linkage' : id, title: id === 'rack' && link ? 'Steering rack' : def.label, x: 0, y: 0, ...(id === 'second' ? { removable: true } : {}), rows, pick: { corner: root, component: id } };
   });
   /** C3: the coilover's lower end on a body (its point), or a spare socket to wire it there. */
   function damperRows(body: string): NodeRow[] {
@@ -1145,7 +1194,7 @@ function groupGraph(d: DesignState, level: CornerId): NodeGraph {
   }
   const bodyNodes: GraphNode[] = link ? link.bodies.map((b) => ({
     id: bodyNode(root, b.id), tone: 'linkage' as const, title: b.name, subtitle: 'A body of the linkage', x: 0, y: 0, removable: true,
-    rows: [...bodyRows(link, b.id) as NodeRow[], ...damperRows(b.id)], pick: { corner: root },
+    rows: [...bodyRows(link, b.id) as NodeRow[], ...damperRows(b.id), ...(g.second && secondArm(g) === b.id ? [pointRow('secArm', new Set(), new Set(['secArm']))] : [])], pick: { corner: root },
   })) : [];
   const linkage: GraphNode[] = link
     ? [{ id: 'linkage', tone: 'linkage', title: 'Linkage', subtitle: 'Its bodies and joints: here, or the Linkage editor', x: 0, y: 0, rows: linkageRows(link), pick: { corner: group.root } }]
@@ -1167,7 +1216,7 @@ function groupGraph(d: DesignState, level: CornerId): NodeGraph {
   const columns: GraphNode[][] = [[groupIn, ...linkage]];
   const partNode = (id: ComponentId) => partNodes.filter((n) => n.pick!.component === id);
   // (C3: a custom linkage left to right — the frame and the steering, its bodies, the knuckle and the coilover, the wheel.)
-  if (link) columns.push([...partNode('chassis'), ...partNode('rack')], bodyNodes, [...partNode('upright'), ...partNode('spring')], partNode('wheel'));
+  if (link) columns.push([...partNode('chassis'), ...partNode('rack')], bodyNodes, [...partNode('upright'), ...partNode('spring'), ...partNode('second')], partNode('wheel'));
   else for (let i = 0; i <= maxDepth; i++) columns.push(partNodes.filter((n) => depth.get(n.pick!.component!) === i));
   columns.push([groupOut]);
   stack(columns);
@@ -1185,13 +1234,18 @@ function groupGraph(d: DesignState, level: CornerId): NodeGraph {
     for (const w of jointWires(link, root)) edges.push({ ...edge(w.from, w.row, w.to, w.row, w.kind), cut: { op: 'linkUnjoin', corner: root, joint: w.joint.id }, joint: w.joint });
     const db = link.damperBody && movingBodies(link).includes(link.damperBody) ? link.damperBody : 'upright';
     edges.push(edge(bodyNode(root, db), 'pt-dmpArm', 'part-spring', 'pt-dmpArm', 'mount'));
+    // (The second spring's, from the body it's on: the knuckle's is a shared point like any part's.)
+    if (g.second && secondArm(g) !== 'upright') edges.push(edge(bodyNode(root, secondArm(g)), 'pt-secArm', 'part-second', 'pt-secArm', 'mount'));
   }
   return { nodes: [...linkage, groupIn, ...partNodes, ...bodyNodes, groupOut], edges: dedupe(edges) };
 }
 
+/** The design's own graph at a level: without its Switches, versions and names (Round 38). */
+export const plainGraph = (d: DesignState, level: NodeLevel): NodeGraph => (level === 'car' ? carGraph(d) : groupGraph(d, level));
+
 /** The node view's graph at a level (inside a corner: the design that corner uses). */
 export function nodeGraph(d: DesignState, level: NodeLevel): NodeGraph {
-  const g = level === 'car' ? carGraph(d) : groupGraph(d, level);
+  const g = withSwitches(plainGraph(d, level), d, level);
   // W4: every node can be given a name of its own (the user: "edit node names to help with user clearifications like
   // the front and rear"); its usual one stays as `defaultTitle`.
   const names = d.nodeNames ?? {};

@@ -1,4 +1,4 @@
-// Round 10, L4k: the springs & dampers tuning's settings moved to the Optimize menu; the Tests page keeps its run
+// Round 10, L4k: the springs & dampers tuning's settings moved to the Optimize tab; the Tests page keeps its run
 // with a line saying what it will tune.
 import { describe, it, expect } from 'vitest';
 import { rateTuningSummary, RATE_SPREAD_CHOICES, RATE_BUDGET_CHOICES, setRateSettings, useLoop } from '../src/app/testOptimize';

@@ -10,6 +10,7 @@ import type { BrakeThermal } from '../core/vehicle/brakeThermal';
 import type { TrailerSpec } from '../core/vehicle/towing';
 import { centerDiffOf, drivelineOf, driveUnits } from './driveline';
 import { torqueReactionOf } from './torqueReaction';
+import { autoSwitchesOf } from './autoSwitches';
 import { dualOf, valveGains, valveBias, handbrakeFor, steerBrakesFor, kneeOnAxle, absFor, absLowFor } from './brakeLines';
 import {
   GOAL_META, variableValue, getPoint,
@@ -175,9 +176,9 @@ export function freeVehicleRanges(s: AppState): { ranges: RangeMap; defaults: Se
   const all = mergedCorners(s);
   for (const { root } of designRoots(s)) {
     const g = all[root].geom;
-    for (const k of activePointKeys(g.kind, layoutOf(g), g.steerMechanism, g.steeredAxle)) for (const a of [0, 1, 2] as const) {
+    for (const k of activePointKeys(g.kind, layoutOf(g), g.steerMechanism, g.steeredAxle, g.second)) for (const a of [0, 1, 2] as const) {
       const key = vehVarKey(root, k, a);
-      if (ranges[key] || pointAxisLocked(s.locks, root, k, a, g.damperArm, g.kind, layoutOf(g), g.steerMechanism, g.steeredAxle)) continue;
+      if (ranges[key] || pointAxisLocked(s.locks, root, k, a, g.damperArm, g.kind, layoutOf(g), g.steerMechanism, g.steeredAxle, g.second)) continue;
       ranges[key] = around(g.points[k][a].value);
       defaults.add(key);
     }
@@ -191,9 +192,9 @@ export function freeCornerRanges(s: AppState): { ranges: RangeMap; defaults: Set
   const defaults = new Set<string>();
   const g = s.geom;
   const root = rootOf(s.activeCorner, s.links);
-  for (const k of activePointKeys(g.kind, layoutOf(g), g.steerMechanism, g.steeredAxle)) for (const a of [0, 1, 2] as const) {
+  for (const k of activePointKeys(g.kind, layoutOf(g), g.steerMechanism, g.steeredAxle, g.second)) for (const a of [0, 1, 2] as const) {
     const key = varKey(k, a);
-    if (ranges[key] || pointAxisLocked(s.locks, root, k, a, g.damperArm, g.kind, layoutOf(g), g.steerMechanism, g.steeredAxle)) continue;
+    if (ranges[key] || pointAxisLocked(s.locks, root, k, a, g.damperArm, g.kind, layoutOf(g), g.steerMechanism, g.steeredAxle, g.second)) continue;
     ranges[key] = around(g.points[k][a].value);
     defaults.add(key);
   }
@@ -536,7 +537,7 @@ export function buildProblem(s: AppState): BuiltProblem<CornerProblem> {
     const v = parseVarKey(key);
     if (!v) continue;
     if (v.axis === 0 && gd.setBy.has(STATE_KEY[v.k] as HardpointId)) { if (!free.defaults.has(key)) skippedDims.push(key); continue; }
-    if (pointAxisLocked(s.locks, root, v.k, v.axis, s.geom.damperArm, s.geom.kind, layoutOf(s.geom), s.geom.steerMechanism, s.geom.steeredAxle)) { skippedLocked.push(key); continue; }
+    if (pointAxisLocked(s.locks, root, v.k, v.axis, s.geom.damperArm, s.geom.kind, layoutOf(s.geom), s.geom.steerMechanism, s.geom.steeredAxle, s.geom.second)) { skippedLocked.push(key); continue; }
     variables.push({ point: STATE_KEY[v.k] as HardpointId, axis: v.axis, lo: r.lo.value, hi: r.hi.value });
   }
   // Round 16, R3: the project's goal rows that cover a corner of this design.
@@ -742,7 +743,7 @@ export function buildVehicleProblem(s: AppState, over: { caseSource?: string; pl
   for (const root of roots) {
     const d = all[root];
     designs[root] = {
-      geometry: toGeometry(d.geom), profile: toProfile(d.geom), model: toForceModel(d.tireModel, d.tire, d.volumeChange) ?? RIGID_TIRE,
+      geometry: toGeometry(d.geom, d.geom.second ? d.spring.springRate.value : undefined), profile: toProfile(d.geom), model: toForceModel(d.tireModel, d.tire, d.volumeChange) ?? RIGID_TIRE,
       springRate: d.spring.springRate.value, freeLength: d.spring.freeLength.value, unsprungMass: d.spring.unsprungMass.value,
       damping: damperOf(d),
       bumpStop: d.bumpStop ? { length: d.damper.bumpStopLength.value, rate: d.damper.bumpStopRate.value, ...(d.bumpStopKind && d.bumpStopKind !== 'elastic' ? { kind: d.bumpStopKind, damping: d.damper.bumpStopDamping.value } : {}) } : undefined,
@@ -792,7 +793,7 @@ export function buildVehicleProblem(s: AppState, over: { caseSource?: string; pl
     const v = parseVehVarKey(key);
     if (!v) continue;
     if (v.axis === 0 && setBy.has(`${v.root}.${STATE_KEY[v.k]}`)) { if (!free.defaults.has(key)) skippedDims.push(key); continue; }
-    if (!roots.includes(v.root) || pointAxisLocked(s.locks, v.root, v.k, v.axis, all[v.root].geom.damperArm, all[v.root].geom.kind, layoutOf(all[v.root].geom), all[v.root].geom.steerMechanism, all[v.root].geom.steeredAxle)) { skippedLocked.push(key); continue; }
+    if (!roots.includes(v.root) || pointAxisLocked(s.locks, v.root, v.k, v.axis, all[v.root].geom.damperArm, all[v.root].geom.kind, layoutOf(all[v.root].geom), all[v.root].geom.steerMechanism, all[v.root].geom.steeredAxle, all[v.root].geom.second)) { skippedLocked.push(key); continue; }
     variables.push({ root: v.root, point: STATE_KEY[v.k] as HardpointId, axis: v.axis, lo: r.lo.value, hi: r.hi.value });
   }
   const holds: VehicleHold[] = roots.flatMap((root) => holdsFor(s, root).map((h) => ({ ...h, root })));
@@ -839,6 +840,8 @@ export function buildVehicleProblem(s: AppState, over: { caseSource?: string; pl
     ...(steerBrakesFor(s) ? { steerBrakes: steerBrakesFor(s) } : {}),
     // (W11: the signal nodes, when a steering brake's Pull is wired from one.)
     ...(s.signals?.length && steerBrakesFor(s)?.some((b) => b.pull) ? { signals: s.signals } : {}),
+    // (Round 38: the Switches that work by themselves, with the signals they go by: absent when there's none.)
+    ...(autoSwitchesOf(s) ?? {}),
     ...(s.brakes.tc ? { brakeTC: true } : {}),
     ...(brakes?.thermal ? { brakeThermal: brakes.thermal } : {}),
     ...(brakes?.detail ? { brakeDetail: { system: brakes.system, detail: brakes.detail } } : {}),

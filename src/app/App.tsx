@@ -5,19 +5,24 @@ import { useApp, pickDesign } from './store';
 import { modelSnapshot, testsSnapshot } from './project';
 import { FileMenu, FileTitle, Notice } from './panels/FileMenu';
 import { ViewMenu } from './panels/ViewMenu';
-import { UnitsMenu } from './panels/UnitsMenu';
-import { DeviceMenu } from './panels/DeviceMenu';
-import { OptimizeMenu } from './panels/OptimizeMenu';
-import { StrengthMenu, useCarsPartWorst } from './panels/StrengthMenu';
+import { StatusBar } from './panels/StatusBar';
+import { AskDialog } from './panels/AskDialog';
+import { WindowButtons } from './desktop/WindowButtons';
+import { Icon, Logo } from './icons';
+import { OptimizerPicker, OptimizeRun, OptimizeSettings, OptimizeWindow } from './panels/OptimizeMenu';
+import { useOptimizeMenu } from './optimizeMenuStore';
+import { AeroResults, AeroSidebar } from './panels/AeroTab';
+import { TabSwitch } from './panels/TabSwitch';
+import { StrengthButton, StrengthWindow, useCarsPartWorst } from './panels/StrengthMenu';
+import { LinkingMenu } from './panels/LinkingMenu';
 import { partPaint, useStrengthBy } from './strengthPaint';
 import { TestsSidebar as TestsSidebarRaw, TestResults as TestResultsRaw, TestViewBar as TestViewBarRaw, useActiveTest } from './panels/TestsPanels';
 import { CourseViewport, useTestView, setTestView } from './viewport/CourseView';
 import { NodeView } from './nodes/NodeView';
 import { ConsoleWindow } from './console/ConsoleWindow';
 import { useNodeView, setNodesOn } from './nodes/nodeViewStore';
-import { useShallow } from 'zustand/react/shallow';
-import { useWindows, shownAt } from './windows/windowStore';
-import { DockArea, DockSplitter, WindowLayer, WindowMenu, type WinContents } from './windows/Windows';
+import { useWindows, winShown, setTab } from './windows/windowStore';
+import { WindowArea, WindowMenu, type WinContents } from './windows/Windows';
 
 /** No other cars (a stable empty list, outside Results). */
 const NO_CARS: never[] = [];
@@ -127,8 +132,10 @@ function ViewStack({ corner, vehicle, active, cars = [], course }: {
   const paint = useMemo(() => (strengthOn ? (refParts ? partPaint(refParts.worst, refParts.strength, by) : null) : undefined), [strengthOn, refParts, by]);
   const sGrid = [useCarModelsStore(), useCarModelsStore(), useCarModelsStore(), useCarModelsStore()];
   // Round 24, Y1: with the node view shown, no 3D view draws (it stays underneath, as it was).
+  // (Round 38, U3: nor while its window is closed, behind a tab, or behind one filling the page.)
   const nodesOn = useNodeView((s) => s.on);
-  const live = (k: ViewKey) => active === k && !nodesOn;
+  const seen = useWindows((s) => winShown(s, 'view'));
+  const live = (k: ViewKey) => active === k && !nodesOn && seen;
   // Build the others a little after start, one at a time, so the first visit to each doesn't flash either.
   useEffect(() => {
     const timers = VIEW_KEYS.map((k, i) => window.setTimeout(() => setBuilt((b) => (b[k] ? b : { ...b, [k]: true })), 2500 + i * 700));
@@ -201,7 +208,6 @@ function GridFrom({ stores, on, children }: { stores: CarModelsStore[]; on: bool
   return <>{children(grid)}</>;
 }
 import { HelpOverlay } from './panels/HelpOverlay';
-import { BusyIndicator } from './panels/BusyIndicator';
 import { SetupWizard } from './panels/SetupWizard';
 import { StartChoice } from './panels/StartChoice';
 import { LimitAskDialog } from './panels/TestsPanels';
@@ -220,8 +226,7 @@ import { Readout as ReadoutLive } from './panels/Readout';
 import { useCalm } from './playLoop';
 import { useVehicle } from './useVehicle';
 import { VehicleViewport } from './viewport/VehicleView';
-import { switchWorkspace } from './viewport/SafeHtml';
-import { SettingsSearch } from './panels/SettingsSearch';
+import { SearchBox } from './panels/SearchBox';
 import { VehicleSidebar as VehicleSidebarLive, VehicleResults as VehicleResultsLive, VehicleMotionBar } from './panels/VehiclePanels';
 import { withActiveCorner } from './designOverride';
 import { CompareSidebar, CompareResults, CornerCurves, EachCarTo, CarsFrom, useCarModelsStore, useCompareView, pickedRow, carFrames, type CarModels, type CarModelsStore } from './panels/ComparePanels';
@@ -231,7 +236,6 @@ import { PlaybackBar } from './panels/Playback';
 import type { TestDesign } from './tests';
 import type { PlaybackFrame } from '../core/tests/run';
 import { installWorkspacePoses } from './workspacePose';
-import { LiveBadge } from './panels/LiveLinkDialog';
 import { startAutoLink } from './live/liveLink';
 import { startAiAutoLink } from './ai/aiLink';
 
@@ -248,7 +252,6 @@ const VehicleResults = memo(VehicleResultsLive);
 export function App() {
   const liveModel = useModel();
   const workspace = useApp((s) => s.workspace);
-  const setWorkspace = switchWorkspace;
   const liveVehicle = useVehicle(workspace !== 'corner');
   const playing = useApp((s) => s.playing || s.playingSteer || s.playingLateral || s.playingLongitudinal);
   const panelModel = useCalm(liveModel, playing);
@@ -273,7 +276,10 @@ export function App() {
   const compareTests = workspace === 'compare' && compareMode === 'tests';
   // Round 16, R2: Results → Corners shows the Corner view (every car's corner), with the Corner page's sliders.
   const compareCorners = workspace === 'compare' && compareMode === 'corners';
-  const activeView: ViewKey = workspace === 'tests' || compareTests ? (testMode === 'static' ? 'testsStatic' : 'testsDynamic') : compareCorners ? 'corner' : workspace === 'compare' ? 'vehicle' : workspace;
+  // Round 38, U4: the Optimize tab shows what its optimizer works on: the corner, or the car.
+  const optimizeCorner = useOptimizeMenu((s) => s.tab === 'corner') && workspace === 'optimize';
+  const oneCorner = workspace === 'corner' || compareCorners || optimizeCorner;
+  const activeView: ViewKey = workspace === 'tests' || compareTests ? (testMode === 'static' ? 'testsStatic' : 'testsDynamic') : oneCorner ? 'corner' : 'vehicle';
   const course = useMemo(() => {
     if (!compareTests) return undefined;
     const row = pickedRow();
@@ -304,8 +310,6 @@ export function App() {
     if (startsWithChoice(window.location.search, s.fileName)) openStartChoice(true);
   }, []);
   const [help, setHelp] = useState(false);
-  // The top bar's note on the tab shown (shortened with … when the bar is narrow; the full text on hover).
-  const note = workspace === 'corner' ? 'Chassis fixed · one corner' : workspace === 'vehicle' ? 'Whole car · quasi-static' : workspace === 'compare' ? (cars.length > 1 ? `Results · ${cars.length} cars compared` : cars.length ? `Results · ${cars[0]!.snap ? cars[0]!.label : 'current design'}` : 'Results · nothing ticked') : 'Tests · steady states + ride over time';
   const canUndo = useHistory((h) => h.canUndo);
   const canRedo = useHistory((h) => h.canRedo);
 
@@ -354,67 +358,53 @@ export function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  // Round 24, windows: the side panels are windows (docked left, right or at the bottom under the view — a dock with
-  // two shows tabs —, floating, in a window of their own, or closed), as is the node view. Each dock's size (drag its
-  // edge) is saved with the layout in this browser; a dock with nothing in it takes no room.
-  const sides = useWindows(useShallow((s) => ({
-    left: shownAt(s, 'left'), right: shownAt(s, 'right'), bottom: shownAt(s, 'bottom'), lw: s.size.left, rw: s.size.right, bh: s.size.bottom,
-  })));
-  const leftW = sides.left ? sides.lw : 0;
-  const rightW = sides.right ? sides.rw : 0;
-  const bottomH = sides.bottom ? sides.bh : 0;
+  // Round 38, U3: the page is a grid of windows, each tab with its own layout.
+  useLayoutEffect(() => setTab(workspace), [workspace]);
+  const bar = oneCorner ? <MotionBar model={model} /> : compareTests ? <PlaybackBar test={course?.test ?? null} compare /> : workspace === 'tests' ? <TestViewBar /> : <VehicleMotionBar />;
   const contents: WinContents = {
-    inputs: workspace === 'corner' ? { title: 'Inputs', body: <><SettingsSearch /><LeftSidebar model={panelModel} /></> }
+    inputs: workspace === 'corner' ? { title: 'Inputs', body: <LeftSidebar model={panelModel} /> }
       : workspace === 'compare' ? { title: 'Cars', body: <div className="tab-body"><CompareSidebar /></div> }
-        : workspace === 'tests' ? { title: 'Tests', body: <><SettingsSearch /><div className="tab-body"><TestsSidebar /></div></> }
-          : { title: 'Inputs', body: <><SettingsSearch /><VehicleSidebar model={panelVehicle} /></> },
-    results: workspace === 'corner' ? { title: 'Results', scroll: true, body: <><Readout model={panelModel} /><CornerCurvesM model={panelModel} /></> }
-      : workspace === 'compare' ? { title: 'Results', scroll: true, body: <CompareResults corner={model} vehicle={vehicle} /> }
-        : workspace === 'tests' ? { title: 'Test results', scroll: true, body: <TestResults /> }
-          : { title: 'Results', scroll: true, body: <VehicleResults model={panelVehicle} /> },
+        : workspace === 'tests' ? { title: 'Tests', body: <TestsSidebar /> }
+          : workspace === 'optimize' ? { title: 'Goals and limits', body: <><OptimizerPicker /><OptimizeSettings /></> }
+            : workspace === 'aero' ? { title: 'Aerodynamics', body: <AeroSidebar /> }
+              : { title: 'Inputs', body: <VehicleSidebar model={panelVehicle} corner={panelModel} /> },
+    results: workspace === 'corner' ? { title: 'Results', body: <Readout model={panelModel} /> }
+      : workspace === 'compare' ? { title: 'Results', body: <CompareResults corner={model} vehicle={vehicle} /> }
+        : workspace === 'tests' ? { title: 'Test results', body: <TestResults /> }
+          : workspace === 'optimize' ? { title: 'Run', scroll: true, body: <OptimizeRun /> }
+            : workspace === 'aero' ? { title: 'Aero results', scroll: true, body: <AeroResults /> }
+              : { title: 'Results', body: <VehicleResults model={panelVehicle} /> },
+    curves: { title: 'Curves', scroll: true, body: <CornerCurvesM model={panelModel} />, off: workspace !== 'corner' },
     nodes: { title: 'Nodes', body: <NodeView own /> },
     console: { title: 'Console', body: <ConsoleWindow /> },
+    // (One view window for every tab: the 3D views are kept, not rebuilt — no black flash.)
+    view: { title: 'View', body: <ViewStack corner={model} vehicle={vehicleShown} active={activeView} cars={inCompare ? cars : NO_CARS} course={course} /> },
+    motion: { title: workspace === 'tests' || compareTests ? 'Playback' : 'Motion', body: bar },
+    optimize: { title: 'Optimize', body: <OptimizeWindow />, off: workspace === 'optimize' },
+    strength: { title: 'Part strengths', scroll: true, body: <StrengthWindow /> },
   };
-  const bar = workspace === 'corner' ? <MotionBar model={model} />
-    : workspace === 'compare' ? (compareTests ? <PlaybackBar test={course?.test ?? null} compare /> : compareCorners ? <MotionBar model={model} /> : <VehicleMotionBar />)
-      : workspace === 'tests' ? <TestViewBar /> : <VehicleMotionBar />;
-
   return (
-    // --left-w: the Optimize menu sits beside the left panel and follows its edge (round 8, J2).
-    <div className="app" style={{
-      gridTemplateColumns: `${leftW}px ${leftW ? 5 : 0}px minmax(200px, 1fr) ${rightW ? 5 : 0}px ${rightW}px`,
-      gridTemplateRows: `40px minmax(120px, 1fr) ${bottomH ? 5 : 0}px ${bottomH}px`,
-      ['--left-w' as string]: `${leftW}px`,
-    }}>
-      <header className="topbar">
-        <div className="topbar-left">
-          <h1>Suspension Calculator</h1>
-          <FileTitle />
+    <div className="app">
+      {/* (In the desktop app it is the window's title bar: its bare parts move the window, a double-click fills the screen.) */}
+      <header className="topbar" data-tauri-drag-region>
+        <div className="topbar-left" data-tauri-drag-region>
+          <h1 data-tauri-drag-region><Logo /><span className="sr-only">Suspension Calculator</span></h1>
           <FileMenu />
-          <div className="history-btns">
-            <button className="menu-btn" onClick={undo} disabled={!canUndo} title="Undo (Ctrl+Z)">↶</button>
-            <button className="menu-btn" onClick={redo} disabled={!canRedo} title="Redo (Ctrl+Y)">↷</button>
-          </div>
           <ViewMenu />
-          <WindowMenu titles={{ inputs: contents.inputs.title, results: contents.results.title, nodes: contents.nodes.title, console: contents.console.title }} />
-          <OptimizeMenu />
-          <StrengthMenu />
-        </div>
-        <nav className="workspace-switch" role="tablist" aria-label="Workspace">
-          <button role="tab" aria-selected={workspace === 'corner'} className={workspace === 'corner' ? 'on' : ''} onClick={() => setWorkspace('corner')}>Corner</button>
-          <button role="tab" aria-selected={workspace === 'vehicle'} className={workspace === 'vehicle' ? 'on' : ''} onClick={() => setWorkspace('vehicle')}>Vehicle</button>
-          <button role="tab" aria-selected={workspace === 'tests'} className={workspace === 'tests' ? 'on' : ''} onClick={() => setWorkspace('tests')} title="Chains of driving segments run on the whole car">Tests</button>
-          <button role="tab" aria-selected={workspace === 'compare'} className={workspace === 'compare' ? 'on' : ''} onClick={() => setWorkspace('compare')} title="The current design's results — vehicles, tests, setup character — on their own, or beside a snapshot (another design: File → Take snapshot / Import snapshot)">Results</button>
-        </nav>
-        <div className="topbar-right">
-          <div className="topbar-status">
-            <LiveBadge />
-            <BusyIndicator />
-            <span className="muted topbar-note" title={note}>{note}</span>
-          </div>
+          <WindowMenu contents={contents} />
+          <LinkingMenu />
+          <StrengthButton />
           <button className="menu-btn help-btn" onClick={() => setHelp(true)} title="Keyboard & mouse controls (?)">Keybinds</button>
-          <UnitsMenu />
-          <DeviceMenu />
+          <div className="history-btns">
+            <button className="menu-btn" onClick={undo} disabled={!canUndo} title="Undo (Ctrl+Z)" aria-label="Undo"><Icon name="undo" size={17} /></button>
+            <button className="menu-btn" onClick={redo} disabled={!canRedo} title="Redo (Ctrl+Y)" aria-label="Redo"><Icon name="redo" size={17} /></button>
+          </div>
+        </div>
+        <TabSwitch />
+        <div className="topbar-right" data-tauri-drag-region>
+          <FileTitle />
+          <SearchBox />
+          <WindowButtons />
         </div>
       </header>
       {help && <HelpOverlay onClose={() => setHelp(false)} />}
@@ -422,18 +412,9 @@ export function App() {
       <StartChoice />
       <LimitAskDialog />
       <Notice />
-      <DockArea side="left" contents={contents} />
-      {leftW > 0 && <DockSplitter side="left" />}
-      <main className="center">
-        {/* One view area for every tab (the 3D views are kept, not rebuilt: no black flash). */}
-        <ViewStack corner={model} vehicle={vehicleShown} active={activeView} cars={inCompare ? cars : NO_CARS} course={course} />
-        {bar}
-      </main>
-      {rightW > 0 && <DockSplitter side="right" />}
-      <DockArea side="right" contents={contents} />
-      {bottomH > 0 && <DockSplitter side="bottom" />}
-      <DockArea side="bottom" contents={contents} />
-      <WindowLayer contents={contents} />
+      <WindowArea contents={contents} />
+      <StatusBar view={activeView} editable={!inCompare && workspace !== 'tests'} />
+      <AskDialog />
     </div>
   );
 }

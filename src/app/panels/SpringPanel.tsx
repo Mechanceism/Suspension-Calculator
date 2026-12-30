@@ -1,7 +1,8 @@
 import { useApp, layoutOf, rockerAllowed, toGeometry, DEFAULT_DAMPER_CURVE, type DamperCurveText, type SpringLayout, SPRING_KEYS, SPRING_META, DAMPER_KEYS, DAMPER_META, DAMPER_TWO_STAGE_KEYS, rootOf, type ArmChoice, type SpringKey } from '../store';
 import { lockKeys } from '../locks';
+import { SECOND_META, SECOND_WHAT, secondAllowed, secondArm, secondArms, secondKeys, secondOf, type SecondWhat } from '../second';
 import type { Model } from '../useModel';
-import { FieldRows, Fold, fmt } from './FieldRows';
+import { FieldRows, fmt } from './FieldRows';
 import { useDisplay } from '../units';
 import { useState } from 'react';
 import { dampingRatio, dampingForRatio } from '../../core/suspension/spring';
@@ -9,6 +10,8 @@ import { damperForce, parseDamperCurve, DYNO_SPEEDS } from '../../core/vehicle/v
 import { DamperSheet } from './DamperSheet';
 import { damperOf } from '../optimizer';
 import { ValueInput } from './ValueInput';
+import { Slider } from './Slider';
+import { CornerLoadFields, PreloadTick, TravelFields } from './CornerSettings';
 import { parseValue } from '../../core/units/units';
 import { rockerRatio, rockerRatioMove } from '../../core/suspension/coilover';
 import { Local, Val } from './UnitText';
@@ -56,13 +59,43 @@ export function SpringFields({ keys = SPRING_KEYS }: { keys?: readonly SpringKey
           </select>
         </div>
       )}
-      <FieldRows rows={keys.map((k) => ({
+      {keys.includes('cornerLoad') && <CornerLoadFields />}
+      <FieldRows rows={keys.filter((k) => k !== 'cornerLoad' && k !== 'unsprungMass').map((k) => ({
         label: SPRING_META[k].label, field: spring[k], unit: SPRING_META[k].unit, onCommit: (t: string) => setSpringField(k, t),
         lockKey: lockKeys.field(root, 'spring', k),
       }))} />
       <button className="wide-btn" onClick={fitSpring} title="Free length that holds the static corner load at the design position (travel 0)">
         Fit free length to design ride height
       </button>
+      {keys.includes('cornerLoad') && <PreloadTick />}
+    </>
+  );
+}
+
+/** Round 38, step 6: a second spring, damper or both at the corner: what it is, what its lower end is on, its values. */
+export function SecondFields() {
+  const geom = useApp((s) => s.geom);
+  const setSecond = useApp((s) => s.setSecond);
+  const setSecondField = useApp((s) => s.setSecondField);
+  const setSecondArm = useApp((s) => s.setSecondArm);
+  if (!secondAllowed(geom.kind)) return null;
+  const u = secondOf(geom), arms = secondArms(geom);
+  return (
+    <>
+      <div className="row" title="A spring, a damper or both beside the corner's own, on mounts of their own (a helper spring, twin shocks, a separate spring and damper). It keeps the values set here: the corner's own spring is what the preload is fitted with">
+        <span className="muted">Second spring / damper</span>
+        <select value={u?.what ?? ''} onChange={(e) => setSecond((e.target.value || null) as SecondWhat | null)}>
+          <option value="">None</option>
+          {(Object.keys(SECOND_WHAT) as SecondWhat[]).map((w) => <option key={w} value={w}>{w === 'coilover' ? 'Both' : SECOND_WHAT[w]}</option>)}
+        </select>
+      </div>
+      {u && arms.length > 1 && (
+        <div className="row" title="The part that carries its lower mount (the mount's point stays where it is)">
+          <span className="muted">Its lower end on</span>
+          <select value={secondArm(geom)} onChange={(e) => setSecondArm(e.target.value)}>{arms.map((a) => <option key={a.id} value={a.id}>{a.label}</option>)}</select>
+        </div>
+      )}
+      {u && <FieldRows rows={secondKeys(u).map((k) => ({ label: SECOND_META[k].label, field: u[k], unit: SECOND_META[k].unit, onCommit: (t: string) => setSecondField(k, t) }))} />}
     </>
   );
 }
@@ -122,6 +155,7 @@ export function DamperFields({ model }: { model: Model }) {
         { label: 'Droop limit from damper', value: fmt(lim?.droop ?? null, 1), unit: 'mm', hint: 'wheel-center travel where the damper is fully extended' },
         { label: 'Bump limit from damper', value: fmt(lim?.bump ?? null, 1), unit: 'mm', hint: 'wheel-center travel where the damper is fully compressed' },
       ]} />
+      <TravelFields />
       <button className="wide-btn" onClick={useLimits} disabled={!lim || (lim.droop === null && lim.bump === null)}>
         Use damper limits as the travel range
       </button>
@@ -129,16 +163,17 @@ export function DamperFields({ model }: { model: Model }) {
   );
 }
 
-export function SpringPanel({ model }: { model: Model }) {
+/** "35 N/mm · free 250 mm". */
+export function SpringNote() {
   const spring = useApp((s) => s.spring);
   const disp = useDisplay();
-  return (
-    <Fold title="Spring & load" summary={`${disp.format(spring.springRate.value, 'N/mm', 1)} · free ${disp.format(spring.freeLength.value, 'mm', 0)}`} id="corner-spring">
-      <SpringFields />
-      <h3 className="subhead">Damper & bump stop</h3>
-      <DamperFields model={model} />
-    </Fold>
-  );
+  return <>{disp.format(spring.springRate.value, 'N/mm', 1)} · free {disp.format(spring.freeLength.value, 'mm', 0)}</>;
+}
+/** "1500 / 3000 N·s/m": bump and rebound. */
+export function DamperNote() {
+  const d = useApp((s) => s.damper), mode = useApp((s) => s.damperMode);
+  const disp = useDisplay();
+  return <>{mode === 'curve' ? 'dyno curve' : `${disp.text(fmt(d.bumpDamping.value, 0), '').text} / ${disp.format(d.reboundDamping.value, 'N·s/m', 0)}`}</>;
 }
 
 const G = 9.80665;
@@ -162,7 +197,7 @@ function DampingFit({ model }: { model: Model }) {
     <div className="damping-fit">
       <div className="muted small-text">
         Damping ratio now: bump <b>{now(damper.bumpDamping.value)}</b> · rebound <b>{now(damper.reboundDamping.value)}</b>
-        {' '}(0.25–0.4 ride, 0.6–0.7 handling). Dampers act in motion: they matter in the time-based tests (planned); steady states don't use them.
+        {' '}(0.25–0.4 ride, 0.6–0.7 handling). Dampers act in motion: the tests driven over time use them, steady states don't.
       </div>
       <div className="jm-row">
         <span className="muted">Target ζ</span>
@@ -266,7 +301,7 @@ function DynoCurveFields() {
           {c.clicks > 0 && (
             <>
               <span className="muted">Setting</span>
-              <input type="range" min={0} max={c.clicks} step={1} value={c.click} onChange={(e) => put({ click: Number(e.target.value) })} />
+              <Slider min={0} max={c.clicks} step={1} value={c.click} onChange={(click) => put({ click })} />
               <b>{c.click}</b><span className="muted">/ {c.clicks} (0 = full soft)</span>
             </>
           )}

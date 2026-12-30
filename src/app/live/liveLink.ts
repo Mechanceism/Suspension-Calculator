@@ -200,7 +200,7 @@ export function connectLive(target: LiveTarget, code: string, port = useLive.get
     const auto = savedLink()?.auto === true;
     if (st.status === 'paired' && auto) {
       useLive.setState({ status: 'waiting', error: null });
-      useApp.getState().notify(`The live link to ${st.host ?? name} closed. The app links again by itself when it's back (File → Live link… to stop).`, 'warn');
+      useApp.getState().notify(`The live link to ${st.host ?? name} closed. The app links again by itself when it's back (Linking menu to stop).`, 'warn');
       again();
     } else if (st.status === 'paired') {
       useLive.setState({ status: 'off', error: `${st.host ?? name} closed the link.` });

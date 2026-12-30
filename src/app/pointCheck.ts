@@ -25,7 +25,7 @@ const r1 = (v: number) => Math.round(v * 10) / 10;
  */
 export function checkPoints(geom: EditableGeometry, travel: { droop: number; bump: number }, measured?: CarRef): PointCheck {
   const kind: SuspensionKind = geom.kind ?? 'doubleWishbone';
-  const keys = activePointKeys(kind, layoutOf(geom), geom.steerMechanism, geom.steeredAxle);
+  const keys = activePointKeys(kind, layoutOf(geom), geom.steerMechanism, geom.steeredAxle, geom.second);
   const name = (k: PointKey) => pointLabel(k, kind, layoutOf(geom));
   const P = (k: PointKey) => ({ x: geom.points[k][0].value, y: geom.points[k][1].value, z: geom.points[k][2].value });
   const issues: CheckIssue[] = [];

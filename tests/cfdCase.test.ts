@@ -3,7 +3,7 @@ import { genericBody, WHEEL_SINK, type GenericBodyInput } from '../src/core/cfd/
 import { closedCheck, volume, cross3, type P3 } from '../src/core/cfd/mesh';
 import { tunnelFrame, bodyPose, sixFromForces, carToTunnel0, type CfdDesign } from '../src/core/cfd/tunnel';
 import { apply } from '../src/core/cfd/mesh';
-import { openfoamCase, MESH_LEVELS } from '../src/core/cfd/openfoamCase';
+import { openfoamCase, floorHeight, MESH_LEVELS } from '../src/core/cfd/openfoamCase';
 
 // Round 32, C1 / C2: the body from the app's sizes, the tunnel's frame and the OpenFOAM case.
 const car: GenericBodyInput = {
@@ -146,5 +146,39 @@ describe('the CFD case (round 32, C1 / C2)', () => {
     expect(cells[1]).toBeLessThan(cells[2]!);
     expect(cells[0]).toBeLessThan(1.5e6);
     expect(() => openfoamCase({ name: 'x', shape, design, condition: { ...straight, speed: 0 }, ref: [0, 0, 0], mesh: 'coarse' })).toThrow(/speed/);
+  });
+
+  // Round 38, V6: Medium's cells were too few under the floor (half its suction), and Fine's too (its lift 30 % up).
+  const snappy = (c: typeof straight, mesh: 'coarse' | 'medium' | 'fine' = 'medium', s = shape, d = design) => openfoamCase({ name: 'f', shape: s, design: d, condition: c, ref: [0, 0, 0], mesh });
+  const boxOf = (t: string) => { const m = t.match(/refineFloor \{ type searchableBox; min \(([^)]*)\); max \(([^)]*)\);/); return m && { min: m[1]!.split(' ').map(Number), max: m[2]!.split(' ').map(Number) }; };
+  const levelOf = (t: string) => Number(t.match(/refineFloor \{ mode inside; levels \(\(1e15 (\d+)\)\)/)?.[1] ?? 0);
+
+  it.each(['medium', 'fine'] as const)('%s fills the gap under the floor with cells: from the road to just above the floor, under the whole body', (mesh) => {
+    const t = snappy(straight, mesh).files['system/snappyHexMeshDict']!;
+    expect(foamSyntax(t)).toEqual([]);
+    const b = boxOf(t)!;
+    expect(b.min[2]).toBe(0);
+    expect(b.max[2]).toBeGreaterThan(0.15);
+    expect(b.max[2]).toBeLessThan(0.2);
+    expect(b.min[0]).toBeLessThan(-0.6);
+    expect(b.max[1]).toBeGreaterThan(0.8);
+    expect(levelOf(t)).toBeGreaterThan(MESH_LEVELS[mesh].near);
+    expect(levelOf(t)).toBeLessThanOrEqual(MESH_LEVELS[mesh].surface[1]);
+    expect(boxOf(snappy(straight, 'coarse').files['system/snappyHexMeshDict']!)).toBeNull();
+  });
+
+  it('every case of a sweep has the same cells there; the box follows the ride height; a high floor needs none', () => {
+    const at = (c: Partial<typeof straight>) => snappy({ ...straight, ...c }).files['system/snappyHexMeshDict']!;
+    const low = at({ rhF: 270, rhR: 270 }), high = at({ rhF: 340, rhR: 340 });
+    for (const t of [low, high, at({ yaw: 10 }), at({ roll: 3 })]) expect(levelOf(t)).toBe(levelOf(at({})));
+    expect(boxOf(high)!.max[2]! - boxOf(low)!.max[2]!).toBeCloseTo(1.2 * 0.07, 3);
+    const up = { ...shape, parts: shape.parts.map((p) => (p.name === 'body' ? { ...p, tris: p.tris.map((t) => t.map((q) => [q[0], q[1] + 900, q[2]]) as typeof t) } : p)) };
+    expect(boxOf(snappy(straight, 'medium', up).files['system/snappyHexMeshDict']!)).toBeNull();
+  });
+
+  it('the floor’s height: the broad floor’s, not a low lip’s', () => {
+    const slab = (x0: number, x1: number, z: number, name: string) => ({ name, tris: [[[x0, -0.5, z], [x1, 0.5, z], [x1, -0.5, z]], [[x0, -0.5, z], [x0, 0.5, z], [x1, 0.5, z]], [[x0, -0.5, z + 1], [x1, -0.5, z + 1], [x1, 0.5, z + 1]]] as [P3, P3, P3][] });
+    expect(floorHeight([slab(0, 3, 0.15, 'floor'), slab(-0.2, 0, 0.05, 'lip')])).toBeCloseTo(0.15, 9);
+    expect(floorHeight([])).toBe(0);
   });
 });

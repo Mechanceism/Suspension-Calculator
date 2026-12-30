@@ -3,35 +3,11 @@
  * Browser tab. Stays open while you toggle; closes on a click outside or Esc.
  */
 import { useEffect, useRef, useState } from 'react';
-import { useApp, type VisKey, type ComponentId } from '../store';
+import { useApp } from '../store';
+import { SHOWN_PARTS, SHOWN_MARKS } from '../viewItems';
 import { COLORS } from '../viewport/Scene';
 import { GRIP_STOPS, LOAD_STOPS } from '../gripColors';
 import { useCarFlags, setCarFlags } from '../viewport/CarTags';
-
-const COMPONENTS: { key: VisKey; label: string; color: string; select: ComponentId }[] = [
-  { key: 'chassis', label: 'Chassis pivots, frame & rack', color: COLORS.chassis, select: 'chassis' },
-  { key: 'uca', label: 'Upper control arm (UCA)', color: COLORS.uca, select: 'uca' },
-  { key: 'lca', label: 'Lower control arm (LCA)', color: COLORS.lca, select: 'lca' },
-  { key: 'upright', label: 'Upright / knuckle', color: COLORS.upright, select: 'upright' },
-  { key: 'tieRod', label: 'Tie rod', color: COLORS.tieRod, select: 'tieRod' },
-  { key: 'spring', label: 'Coilover (spring/damper)', color: COLORS.spring, select: 'spring' },
-  { key: 'wheel', label: 'Wheel & tire', color: COLORS.wheel, select: 'wheel' },
-];
-
-const CONSTRUCTION: { key: VisKey; label: string; color: string }[] = [
-  { key: 'patch', label: 'Contact patch (loaded)', color: COLORS.patch },
-  { key: 'steeringAxis', label: 'Steering axis', color: COLORS.steering },
-  { key: 'icConstruction', label: 'Front-view IC lines', color: COLORS.ic },
-  { key: 'rollCenter', label: 'Roll center', color: COLORS.rc },
-  { key: 'ackermann', label: 'Ackermann lines (Vehicle view; drag to move the tie-rod joints)', color: COLORS.steering },
-  { key: 'cg', label: 'CG, sprung (Vehicle view)', color: '#ffffff' },
-  { key: 'arb', label: 'Anti-roll bar links (Vehicle view)', color: '#c77dff' },
-  { key: 'strength', label: 'Part strength (Corner view: each part’s weakest way, as the tire force that breaks it; red under 3×)', color: '#ff4d4d' },
-  { key: 'ground', label: 'Ground plane', color: COLORS.ground },
-  { key: 'datum', label: 'Origin axes', color: '#ffffff' },
-  { key: 'labels', label: 'Labels (point and marker names; each shows only with its item)', color: '#ffffff' },
-  { key: 'dimensions', label: 'Held dimensions', color: '#ffd60a' },
-];
 
 function Row({ label, color, checked, onToggle, onEdit }: { label: string; color: string; checked: boolean; onToggle: () => void; onEdit?: () => void }) {
   return (
@@ -79,7 +55,7 @@ export function ViewMenu() {
       {open && (
         <div className="menu view-menu-panel" role="menu">
           <div className="menu-head">Parts <span className="muted">(all views)</span></div>
-          {COMPONENTS.map((c) => (
+          {SHOWN_PARTS.map((c) => (
             <Row
               key={c.key} label={c.label} color={c.color} checked={vis[c.key]} onToggle={() => toggle(c.key)}
               onEdit={workspace === 'corner' ? () => { select({ kind: 'component', id: c.select }); setOpen(false); } : undefined}
@@ -87,7 +63,7 @@ export function ViewMenu() {
           ))}
           <div className="menu-sep" />
           <div className="menu-head">Construction</div>
-          {CONSTRUCTION.map((c) => <Row key={c.key} label={c.label} color={c.color} checked={vis[c.key]} onToggle={() => toggle(c.key)} />)}
+          {SHOWN_MARKS.map((c) => <Row key={c.key} label={c.label} color={c.color} checked={vis[c.key]} onToggle={() => toggle(c.key)} />)}
           <div className="menu-sep" />
           <div className="menu-head">Motion & display</div>
           <Row label="Motion trails (corner)" color="#ffffff" checked={trails} onToggle={() => set('trails', !trails)} />

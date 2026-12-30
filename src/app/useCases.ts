@@ -2,7 +2,7 @@
  * What the car is for (round 4, F20): one choice sets the tests, their pass rules and what the optimizer counts,
  * so it chases what matters for that use (a lap time on a track; ride and steering on the road; travel off-road…).
  * Applying adds the use case's preset tests that are missing and turns them on; the other tests are turned off,
- * not deleted. Chosen in the setup wizard (its first step) or in Tests → Optimize; saved with the design.
+ * not deleted. Chosen in the setup wizard (its first step) or in Optimize → Tests; saved with the design.
  */
 import { goalOf, withGoal } from './goalList';
 import { useApp, type DesignState } from './store';
@@ -20,7 +20,7 @@ export interface UseCaseSpec {
   tests: string[];
   speedMode: 'grip' | 'max';
   profile: BuiltinProfile;
-  /** How much the lap time counts (Tests → Optimize: Time weight). */
+  /** How much the lap time counts (Optimize → Tests: Time weight). */
   timeWeight: number;
   /** Optimizer goals switched on (the rest of the extra goals off). */
   goals: VehicleGoalKind[];
@@ -42,7 +42,7 @@ export const USE_CASES: UseCaseSpec[] = [
     tests: ['Hills', 'Rally stage'], speedMode: 'grip', profile: 'offroad', timeWeight: 0.5, goals: ['steeringEffort', 'parkingEffort', 'returnTime', 'returnOvershoot', 'shimmy'], targets: { returnOvershoot: 25 } },
   { id: 'drift', label: 'Drift', hint: 'Sliding on purpose: the Drift pass rules (a wider lane, slides and wheelspin noted); lap tests scored on time.',
     tests: ['Autocross (simple)', 'Autocross (complex)'], speedMode: 'grip', profile: 'drift', timeWeight: 1, goals: ['steeringEffort', 'returnTime'] },
-  { id: 'towing', label: 'Towing / utility', hint: 'Pulling a trailer: the trailer switched on (Vehicle → Towing), hills and turns at their set speeds with the street pass rules; hitch load and sway are checked; time a little.',
+  { id: 'towing', label: 'Towing / utility', hint: 'Pulling a trailer: the trailer switched on (Whole car → Towing), hills and turns at their set speeds with the street pass rules; hitch load and sway are checked; time a little.',
     tests: ['Hills', 'Balanced'], speedMode: 'max', profile: 'street', timeWeight: 0.25, goals: ['steeringEffort', 'parkingEffort', 'scrubLimit', 'returnTime', 'returnOvershoot', 'shimmy'], targets: { returnTime: 1, returnOvershoot: 10 }, trailer: true },
   { id: 'drag', label: 'Drag', hint: 'Straight-line acceleration: a quarter mile from standing, scored on how long it takes; the front lifting is fine, the rear stepping out is not.',
     tests: ['Drag strip'], speedMode: 'grip', profile: 'drag', timeWeight: 1, goals: ['returnTime', 'returnOvershoot'], targets: { returnOvershoot: 10 } },

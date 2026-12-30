@@ -86,6 +86,7 @@ pub struct FrameWorld { pub p: V3, pub o: [f64; 4], #[serde(skip_serializing_if 
 pub struct PlaybackFrame {
     pub t: f64, pub segment: usize, pub s: f64, pub speed: f64, pub ay: f64, pub ax: f64, pub grade: f64, pub bank: f64, pub ground_offset: CorOpt<f64>, pub pos: Xyz, pub heading: f64, pub rack: f64, pub severity: Severity,
     pub utilization: Cor<f64>, #[serde(skip_serializing_if = "Option::is_none")] pub tire_load: Option<Cor<f64>>, pub findings: Vec<String>, #[serde(skip_serializing_if = "Option::is_none")] pub brake_temp: Option<Ends<f64>>,
+    /** The input each automatic Switch is on, and with one between steerings each corner's rack (as the first rack's travel). */ #[serde(skip_serializing_if = "Vec::is_empty")] pub switches: Vec<usize>, #[serde(skip_serializing_if = "Option::is_none")] pub racks: Option<Cor<f64>>,
     #[serde(skip_serializing_if = "Option::is_none")] pub tire_temp: Option<TireTemps>, #[serde(skip_serializing_if = "Option::is_none")] pub wheel_rotation: Option<Cor<f64>>,
     #[serde(skip_serializing_if = "Option::is_none")] pub ride: Option<FrameRide>, #[serde(skip_serializing_if = "Option::is_none")] pub world: Option<FrameWorld>, #[serde(skip_serializing_if = "Option::is_none")] pub handling: Option<FrameHandling>,
 }

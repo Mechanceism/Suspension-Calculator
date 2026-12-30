@@ -101,12 +101,13 @@ describe('Key dimensions page', () => {
   });
 
   it('Find the best design asks the Whole car optimizer to run', () => {
-    useOptimizeMenu.setState({ open: false, tab: 'corner' });
+    useOptimizeMenu.setState({ tab: 'corner' });
     requestVehicleRun();
     expect(useVehicleRun.getState().startRequested).toBe(true);
-    expect(useOptimizeMenu.getState()).toMatchObject({ open: true, tab: 'vehicle' });
+    expect(useOptimizeMenu.getState()).toMatchObject({ tab: 'vehicle' });
+    expect(useApp.getState().workspace).toBe('optimize');
     useVehicleRun.setState({ startRequested: false });
-    useOptimizeMenu.setState({ open: false });
+    useApp.setState({ workspace: 'corner' });
   });
 
   it('saves and loads the added dimensions (format 57)', () => {

@@ -139,7 +139,7 @@ describe('the driver on a crest jump (round 11, M4c)', () => {
 });
 
 describe('the seat in the app (round 11, M4c)', () => {
-  it('Vehicle → Inputs: the seat ahead of and above the CG, at the CG by default, in the problem and the file', () => {
+  it('Whole car → Inputs: the seat ahead of and above the CG, at the CG by default, in the problem and the file', () => {
     expect(VEHICLE_META.seatAhead.label).toMatch(/seat ahead of the CG/);
     useApp.setState({ vehicle: { ...useApp.getState().vehicle } });
     expect(buildVehicleProblem(useApp.getState()).problem.seat).toEqual({ ahead: 0, above: 0 });

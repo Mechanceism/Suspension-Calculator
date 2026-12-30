@@ -7,7 +7,9 @@ import { buildVehicleProblem } from '../src/app/optimizer';
 import { TEST_PRESETS, segmentSpec, defaultChecks, type TestDesign } from '../src/app/tests';
 import { CHECK_IDS, effectiveChecks, rulesSummary, type CheckProfile } from '../src/core/tests/checks';
 import { serializeProject, importProject } from '../src/app/project';
-import { PassRules, ChecksTable, rulesKey, withoutIgnore, onlyIgnoreChanged, keepIgnored, ignoredChecks } from '../src/app/panels/TestsPanels';
+import { TestsSidebar, ChecksTable, rulesKey, withoutIgnore, onlyIgnoreChanged, keepIgnored, ignoredChecks } from '../src/app/panels/TestsPanels';
+import { useTestTopic } from '../src/app/testTopic';
+import { shown } from './shown';
 import { slow } from './slow';
 
 const ignoring = (c: CheckProfile, ...ids: (keyof CheckProfile)[]): CheckProfile => ({ ...c, ...Object.fromEntries(ids.map((id) => [id, { ...c[id], ignore: true }])) });
@@ -80,10 +82,15 @@ describe('ignoring a pass rule', () => {
 });
 
 describe('the pass rules on the Tests page', () => {
-  it('are the first block under the test\'s name, with the profile and counts in view and an id the results link to', () => {
+  it('are a topic of their own, with the profile and counts beside its title', () => {
     const t = { ...TEST_PRESETS.find((x) => x.label.startsWith('Pothole'))!.make(), id: 't' } as TestDesign;
-    const h = renderToStaticMarkup(createElement(PassRules, { test: { ...t, checks: ignoring(t.checks, 'nearLimit') } }));
-    expect(h).toMatch(/^<div class="pass-rules"><details class="section" id="pass-rules"><summary><span>Pass rules<\/span><span[^>]*>Default · \d+ Fail · \d+ Warning · 1 ignored<\/span>/);
+    shown(useApp, { tests: [{ ...t, checks: ignoring(t.checks, 'nearLimit') }], activeTestId: 't' });
+    shown(useTestTopic, { topic: 'rules' });
+    const h = renderToStaticMarkup(createElement(TestsSidebar));
+    expect(h).toMatch(/<h2>Pass rules<\/h2>[\s\S]*?<span class="topic-note">[^<]*(<[^>]+>[^<]*)*?Default[^A-Z]*\d+ Fail · \d+ Warning · 1 ignored/);
+    expect(h).toContain('checks-table');
+    shown(useTestTopic, { topic: 'list' });
+    expect(renderToStaticMarkup(createElement(TestsSidebar))).not.toContain('checks-table');
   });
 
   it('each rule has an Ignore tick (not the fixed ones); an ignored rule is marked and "Ignore none" appears', () => {
@@ -96,13 +103,11 @@ describe('the pass rules on the Tests page', () => {
     expect(renderToStaticMarkup(createElement(ChecksTable, { checks: defaultChecks(), onChange: () => {} }))).not.toContain('Ignore none');
   });
 
-  it('sit at the top of the test editor (after the Run button, before the test settings), and the results link to them', async () => {
+  it('Run test stays in sight over the topics, and the results link to the rules', async () => {
+    const h = renderToStaticMarkup(createElement(TestsSidebar));
+    expect(h.indexOf('Run test')).toBeGreaterThan(-1);
+    expect(h.indexOf('Run test')).toBeLessThan(h.indexOf('topic-rail'));
     const { readFileSync } = await import('node:fs');
-    const src = readFileSync('src/app/panels/TestsPanels.tsx', 'utf8');
-    // Round 10, L3: ▶ Run test comes first, right under "Editing:", then the pass rules.
-    const top = src.slice(src.indexOf('Editing: {test.name}'), src.indexOf('<table className="opt-table">'));
-    expect(top).toMatch(/run-test-row[\s\S]*▶ Run test[\s\S]*<PassRules test=\{test\} \/>\s*$/);
-    expect(src.match(/<PassRules test=\{test\} \/>/g)).toHaveLength(1);
-    expect(src).toContain('<RulesLine test={test} ran={entry?.test} />');
+    expect(readFileSync('src/app/panels/TestsPanels.tsx', 'utf8')).toContain('<RulesLine test={test} ran={entry?.test} />');
   });
 });

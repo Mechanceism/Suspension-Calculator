@@ -1,95 +1,283 @@
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import {
-  defaultWindows, docked, shownAt, placeWin, openWin, raiseWin, setRect, setDockSize, readWindows, edgeAt,
+  boxesOf, clampRect, closeWin, defaultLayout, dropAt, dropWin, floatWin, fromDocks, homeOf, isShown, openWin, placeOf, PRESETS, raiseWin, readLayout,
+  resetSplit, resizeSplit, showTab, split, stack, stackWith, tiled, withCurves, without, WIN_IDS, layoutOf, GAP, type Layout, type WinId,
+  type DropTarget,
+} from '../src/app/windows/layout';
+import {
+  useWindows, defaultWindows, readWindows, updateLayout, layoutNow, setTab, openWindow, closeWindow, toggleWindow, popOut, popIn, winShown, whereIs,
+  tileWindow, applyPreset, applyLayout, saveLayout, forgetLayout, layoutForAll, pageBoxes, fillPage,
 } from '../src/app/windows/windowStore';
 
-// Round 24, windows: the side panels and the node view as windows (docked with tabs, floating, their own window, closed).
-describe('window layout', () => {
-  it('starts as the page always was: the inputs on the left, the results on the right, the node view closed', () => {
-    const s = defaultWindows();
-    expect(docked(s, 'left')).toEqual(['inputs']);
-    expect(docked(s, 'right')).toEqual(['results']);
-    expect(s.wins.nodes.place).toBe('closed');
-    expect(shownAt(s, 'bottom')).toBeNull();
-    expect(s.size).toEqual({ left: 330, right: 320, bottom: 280 });
+// Round 24's windows, round 38's grid (the user: "a grid layout so any window can be placed any size and anywhere,
+// clicked together. That would mean that the viewer is also a window as well").
+const PAGE = { x: 0, y: 40, w: 1440, h: 860 }, SIZE = { w: 1440, h: 900 };
+const boxes = (l: Layout, auto = 110) => boxesOf(l.tree, PAGE, auto);
+const box = (l: Layout, id: WinId, auto = 110) => boxes(l, auto).tiles.find((t) => t.tabs.includes(id))!.rect;
+/** Every tile inside the page, none over another, all the room used. */
+function tilesFit(l: Layout) {
+  const { tiles, splits } = boxes(l);
+  const area = [...tiles, ...splits].reduce((a, t) => a + t.rect.w * t.rect.h, 0);
+  expect(area).toBeCloseTo(PAGE.w * PAGE.h, 0);
+  for (const t of tiles) { expect(t.rect.w).toBeGreaterThan(40); expect(t.rect.h).toBeGreaterThan(40); }
+  tiles.forEach((a, i) => tiles.slice(i + 1).forEach((b) => {
+    const over = Math.min(a.rect.x + a.rect.w, b.rect.x + b.rect.w) - Math.max(a.rect.x, b.rect.x) > 0.5 && Math.min(a.rect.y + a.rect.h, b.rect.y + b.rect.h) - Math.max(a.rect.y, b.rect.y) > 0.5;
+    expect(over).toBe(false);
+  }));
+}
+
+describe('the grid of windows', () => {
+  it('Default is the page as it was: inputs, the view over the motion bar, results', () => {
+    const l = defaultLayout();
+    expect(box(l, 'inputs')).toEqual({ x: 0, y: 40, w: 350, h: 860 });
+    expect(box(l, 'results')).toEqual({ x: 1100, y: 40, w: 340, h: 860 });
+    expect(box(l, 'view')).toEqual({ x: 355, y: 40, w: 740, h: 860 - 110 - GAP });
+    // The motion bar is as tall as its contents.
+    expect(box(l, 'motion', 164).h).toBe(164);
+    expect(placeOf(l, 'nodes')).toBe('closed');
+    tilesFit(l);
   });
 
-  it('the bottom dock (the user: "a bottom of the screen option"): tabs like the sides, its height kept', () => {
-    let s = placeWin(defaultWindows(), 'nodes', 'bottom');
-    s = placeWin(s, 'results', 'bottom');
-    expect(docked(s, 'bottom')).toEqual(['results', 'nodes']);
-    expect(shownAt(s, 'bottom')).toBe('results');
-    expect(shownAt(s, 'right')).toBeNull();
-    expect(s.wins.nodes.last).toBe('bottom');
-    expect(setDockSize(s, 'bottom', 50).size.bottom).toBe(120);
-    expect(setDockSize(s, 'bottom', 400).size.bottom).toBe(400);
+  it('a wider page gives its room to the view; the side panels keep their widths', () => {
+    const wide = boxesOf(defaultLayout().tree, { ...PAGE, w: 2400 }).tiles;
+    expect(wide.find((t) => t.active === 'inputs')!.rect.w).toBe(350);
+    expect(wide.find((t) => t.active === 'view')!.rect.w).toBe(2400 - 350 - 340 - 2 * GAP);
+    // On a narrow one the view keeps some room.
+    const narrow = boxesOf(defaultLayout().tree, { ...PAGE, w: 700 }).tiles;
+    expect(narrow.find((t) => t.active === 'view')!.rect.w).toBeGreaterThan(200);
   });
 
-  it('dragged to a page edge, a window docks there (the left, right or bottom; not over the top bar)', () => {
-    const page = { w: 1280, h: 720 };
-    expect(edgeAt(10, 300, page)).toBe('left');
-    expect(edgeAt(1270, 300, page)).toBe('right');
-    expect(edgeAt(600, 710, page)).toBe('bottom');
-    expect(edgeAt(600, 300, page)).toBeNull();
-    expect(edgeAt(10, 20, page)).toBeNull();
+  it('the view moved elsewhere takes the room left: the panels keep their widths', () => {
+    const from = defaultLayout(), l = dropWin(from, 'view', { at: 'left', win: 'inputs' }, box(from, 'inputs'));
+    expect(box(l, 'view').x).toBe(0);
+    expect(box(l, 'inputs').w).toBe(350);
+    expect(box(l, 'results').w).toBe(340);
+    expect(box(l, 'motion').w).toBe(420);
   });
 
-  it('two windows at one side become tabs, the one just docked shown; the empty side shows nothing', () => {
-    let s = placeWin(defaultWindows(), 'inputs', 'right');
-    expect(docked(s, 'right')).toEqual(['inputs', 'results']);
-    expect(shownAt(s, 'right')).toBe('inputs');
-    expect(shownAt(s, 'left')).toBeNull();
-    // Moving the shown tab away shows the other one.
-    s = placeWin(s, 'inputs', 'float');
-    expect(shownAt(s, 'right')).toBe('results');
-    expect(s.wins.inputs.last).toBe('right');
+  it('any window goes beside any other, on each side, the view too', () => {
+    for (const id of WIN_IDS) for (const win of WIN_IDS) for (const at of ['left', 'right', 'top', 'bottom', 'tab'] as const) {
+      const from = defaultLayout();
+      if (!stackWith(from.tree, win)) continue;
+      const l = dropWin(from, id, { at, win } as DropTarget, box(from, win));
+      tilesFit(l);
+      expect(tiled(l.tree).filter((w) => w === id)).toHaveLength(1);
+      if (id === win) { expect(l).toBe(from); continue; }
+      const a = box(l, id), b = box(l, win);
+      if (at === 'left') expect(a.x + a.w + GAP).toBeCloseTo(b.x, 0);
+      if (at === 'right') expect(b.x + b.w + GAP).toBeCloseTo(a.x, 0);
+      if (at === 'top') expect(a.y + a.h + GAP).toBeCloseTo(b.y, 0);
+      if (at === 'bottom') expect(b.y + b.h + GAP).toBeCloseTo(a.y, 0);
+      if (at === 'tab') { expect(a).toEqual(b); expect(stackWith(l.tree, id)!.active).toBe(id); }
+    }
   });
 
-  it('floating brings a window to the front; raising one already in front changes nothing', () => {
-    let s = placeWin(defaultWindows(), 'inputs', 'float');
-    s = placeWin(s, 'results', 'float');
-    expect(s.wins.results.z).toBeGreaterThan(s.wins.inputs.z);
-    s = raiseWin(s, 'inputs');
-    expect(s.wins.inputs.z).toBeGreaterThan(s.wins.results.z);
-    expect(raiseWin(s, 'inputs')).toBe(s);
+  it('two windows on one side, one above the other (what the docks could not do)', () => {
+    const l = dropWin(defaultLayout(), 'console', { at: 'bottom', win: 'inputs' }, box(defaultLayout(), 'inputs'));
+    expect(box(l, 'inputs').x).toBe(box(l, 'console').x);
+    expect(box(l, 'inputs').w).toBe(350);
+    expect(box(l, 'console').h).toBeCloseTo(240, -1);
   });
 
-  it('opening: a closed side panel goes back to its side, the node view floats', () => {
-    let s = placeWin(defaultWindows(), 'results', 'closed');
-    expect(shownAt(s, 'right')).toBeNull();
-    s = openWin(s, 'results');
-    expect(s.wins.results.place).toBe('right');
-    s = openWin(s, 'nodes');
-    expect(s.wins.nodes.place).toBe('float');
-    // Opening one docked behind another tab shows it.
-    s = placeWin(s, 'nodes', 'right');
-    s = placeWin(s, 'results', 'right');
-    expect(shownAt(s, 'right')).toBe('results');
-    expect(shownAt(openWin(s, 'nodes'), 'right')).toBe('nodes');
+  it('along a side of the page', () => {
+    const l = dropWin(defaultLayout(), 'console', { at: 'bottom', win: null }, PAGE);
+    expect(box(l, 'console')).toMatchObject({ x: 0, w: 1440 });
+    tilesFit(l);
   });
 
-  it('a floating window stays on the page, at least its title bar, and no smaller than 240 × 140', () => {
-    const page = { w: 1280, h: 720 };
-    const s = setRect(defaultWindows(), 'nodes', { x: 5000, y: -300, w: 50, h: 9000 }, page);
-    expect(s.wins.nodes.rect).toEqual({ x: 1160, y: 40, w: 240, h: 680 });
-    expect(setDockSize(s, 'left', 50).size.left).toBe(200);
-    expect(setDockSize(s, 'right', 5000).size.right).toBe(900);
+  it('a tab dragged out beside its own tile; the last window of a tile leaves no hole', () => {
+    let l = dropWin(defaultLayout(), 'inputs', { at: 'tab', win: 'results' });
+    expect(tiled(l.tree)).toEqual(['view', 'motion', 'results', 'inputs']);
+    tilesFit(l);
+    l = dropWin(l, 'inputs', { at: 'top', win: 'inputs' }, box(l, 'inputs'));
+    expect(box(l, 'inputs').y).toBe(40);
+    expect(box(l, 'results').y).toBeGreaterThan(200);
+    for (const id of ['inputs', 'results', 'motion'] as WinId[]) l = closeWin(l, id);
+    expect(l.tree).toEqual(stack('view'));
+    expect(closeWin(l, 'view').tree).toBeNull();
+    expect(dropWin(closeWin(l, 'view'), 'results', { at: 'left', win: null }).tree).toEqual(stack('results'));
   });
 
-  it('a saved layout is read back field by field; a popped-out window comes back docked; junk gives the default', () => {
-    let s = placeWin(defaultWindows(), 'nodes', 'popout');
-    s = placeWin(s, 'inputs', 'float');
-    s = setDockSize(s, 'right', 410);
-    const back = readWindows(JSON.parse(JSON.stringify(s)));
-    // (The node view was last docked at the bottom, its default.)
-    expect(back.wins.nodes.place).toBe('bottom');
-    expect(back.wins.inputs.place).toBe('float');
-    expect(back.size.right).toBe(410);
-    expect(back.active.left).toBeNull();
-    // A layout saved before the bottom dock (its sizes under `width`).
-    const old = readWindows({ wins: defaultWindows().wins, active: { left: 'inputs', right: 'results' }, width: { left: 400, right: 300 } });
-    expect(old.size).toEqual({ left: 400, right: 300, bottom: 280 });
+  it('the handles size the two tiles beside them and stop at the smallest', () => {
+    const l = defaultLayout(), s = boxes(l).splits.find((x) => x.dir === 'row' && x.i === 0)!;
+    expect(box(resizeSplit(l, s.path, 0, 70, s.px), 'inputs').w).toBe(420);
+    expect(box(resizeSplit(l, s.path, 0, -900, s.px), 'inputs').w).toBe(90);
+    // The motion bar sized by hand stays that size; double-click: as tall as its contents again.
+    const m = boxes(l).splits.find((x) => x.dir === 'col')!;
+    const tall = resizeSplit(l, m.path, m.i, -60, m.px);
+    expect(box(tall, 'motion', 300).h).toBe(170);
+    expect(box(resetSplit(tall, m.path, m.i), 'motion', 130).h).toBe(130);
+    // Sizing the sides leaves it as tall as its contents.
+    expect(box(resizeSplit(l, s.path, 0, 70, s.px), 'motion', 222).h).toBe(222);
+  });
+
+  it('dragging: title bars and the middle guide make tabs, sides split, anywhere else floats', () => {
+    const l = defaultLayout(), t = boxes(l).tiles, v = box(l, 'view'), mid = { x: v.x + v.w / 2, y: v.y + v.h / 2 };
+    const at = (x: number, y: number, id: WinId = 'nodes') => dropAt(t, PAGE, x, y, id);
+    expect(at(mid.x, mid.y)).toEqual({ at: 'tab', win: 'view' });
+    expect(at(mid.x - 38, mid.y)).toEqual({ at: 'left', win: 'view' });
+    expect(at(mid.x, mid.y + 38)).toEqual({ at: 'bottom', win: 'view' });
+    expect(at(mid.x, mid.y - 38)).toEqual({ at: 'top', win: 'view' });
+    expect(at(1300, 50)).toEqual({ at: 'tab', win: 'results' });
+    expect(at(v.x + 10, mid.y)).toEqual({ at: 'left', win: 'view' });
+    expect(at(3, 400)).toEqual({ at: 'left', win: null });
+    expect(at(700, 895)).toEqual({ at: 'bottom', win: null });
+    expect(at(mid.x + 150, mid.y + 100)).toBeNull();
+    // Not onto itself, nor over the top bar.
+    expect(at(mid.x, mid.y, 'view')).toBeNull();
+    expect(at(700, 20)).toBeNull();
+  });
+
+  it('floating: in front, kept on the page, put where it last was', () => {
+    let l = floatWin(defaultLayout(), 'results', { x: 700, y: 90, w: 400, h: 500 });
+    l = floatWin(l, 'inputs', { x: 100, y: 90, w: 400, h: 500 });
+    expect(l.floats.inputs!.z).toBeGreaterThan(l.floats.results!.z);
+    l = raiseWin(l, 'results');
+    expect(l.floats.results!.z).toBeGreaterThan(l.floats.inputs!.z);
+    expect(raiseWin(l, 'results')).toBe(l);
+    expect(clampRect({ x: 5000, y: -300, w: 50, h: 9000 }, { w: 1280, h: 720 })).toEqual({ x: 1160, y: 40, w: 240, h: 680 });
+    const strength = floatWin(defaultLayout(), 'strength', { x: 500, y: 120, w: 600, h: 500 });
+    expect(openWin(closeWin(strength, 'strength'), 'strength', SIZE).floats.strength!.rect).toEqual({ x: 500, y: 120, w: 600, h: 500 });
+  });
+
+  it('opening: the panels at their places, Optimize and Strength over the view, the results left uncovered', () => {
+    const l = defaultLayout();
+    for (const id of ['inputs', 'results', 'motion'] as WinId[]) {
+      const back = openWin(closeWin(l, id), id, { w: PAGE.w, h: PAGE.h });
+      expect(box(back, id).x).toBeCloseTo(box(l, id).x, 0);
+      expect(box(back, id).y).toBeCloseTo(box(l, id).y, 0);
+    }
+    const s = openWin(l, 'strength', SIZE, box(l, 'view')).floats.strength!.rect;
+    expect(s.x).toBeGreaterThan(350);
+    expect(s.x + s.w).toBeLessThan(1100);
+    // Both open: neither title bar hidden under the other.
+    const both = openWin(openWin(l, 'strength', SIZE, box(l, 'view')), 'optimize', SIZE, box(l, 'view')).floats;
+    expect(both.optimize!.rect.y).not.toBe(both.strength!.rect.y);
+    // One behind a tab is brought forward.
+    const tabs = showTab(dropWin(l, 'console', { at: 'tab', win: 'results' }), 'results');
+    expect(isShown(tabs, 'console')).toBe(false);
+    expect(isShown(openWin(tabs, 'console', SIZE), 'console')).toBe(true);
+    expect(homeOf(l, 'console')).toEqual({ at: 'bottom', win: 'motion' });
+  });
+
+  it('the ready-made layouts all fit and have the view', () => {
+    for (const p of PRESETS) {
+      const l = p.make();
+      tilesFit(l);
+      expect(tiled(l.tree)).toContain('view');
+      expect(tiled(l.tree)).toEqual(expect.arrayContaining(['inputs', 'results', 'motion']));
+    }
+    expect(box(PRESETS.find((p) => p.id === 'large')!.make(), 'view').w).toBeGreaterThan(box(defaultLayout(), 'view').w);
+  });
+
+  it('a saved layout read back whole; junk, unknown and repeated windows left out', () => {
+    let l = dropWin(defaultLayout(), 'nodes', { at: 'left', win: 'view' }, { w: 780, h: 700 });
+    l = floatWin(l, 'console', { x: 200, y: 200, w: 500, h: 300 });
+    expect(readLayout(JSON.parse(JSON.stringify(l)))).toEqual(l);
+    expect(readLayout('nonsense')).toBeNull();
+    expect(readLayout({ tree: { kind: 'split', dir: 'row', kids: [stack('view'), { kind: 'stack', tabs: ['view', 'gone', 'inputs'], active: 'gone' }], px: ['x', 200] } })!.tree)
+      .toEqual({ kind: 'split', dir: 'row', kids: [stack('view'), stack('inputs')], px: [300, 200] });
+    expect(readLayout({ tree: { kind: 'split', kids: 'no' } })!.tree).toBeNull();
+  });
+
+  it('a layout from before the grid keeps its docks, sizes and floating windows', () => {
+    const l = fromDocks({ wins: { inputs: { place: 'right' }, results: { place: 'right' }, nodes: { place: 'bottom' }, console: { place: 'float', rect: { x: 1, y: 50, w: 400, h: 300 } } }, size: { left: 330, right: 410, bottom: 260 }, active: { right: 'results' } })!;
+    expect(stackWith(l.tree, 'inputs')).toEqual({ kind: 'stack', tabs: ['inputs', 'results'], active: 'results' });
+    expect(box(l, 'results').w).toBe(410);
+    expect(box(l, 'nodes').h).toBe(260);
+    expect(l.floats.console!.rect.w).toBe(400);
+    tilesFit(l);
+    expect(fromDocks(null)).toBeNull();
+  });
+
+  it('splits in one direction are joined, with their sizes', () => {
+    const l = layoutOf(split('row', [stack('inputs'), 300], [stack('view'), 800]));
+    const x = dropWin(l, 'results', { at: 'left', win: 'view' }, { w: 800, h: 800 });
+    expect(x.tree).toMatchObject({ kind: 'split', dir: 'row', px: [300, 340, 460] });
+    expect(without(x.tree, ['results', 'view'])).toEqual(stack('inputs'));
+  });
+});
+
+describe('the windows, tab by tab', () => {
+  beforeEach(() => useWindows.setState(defaultWindows(), true));
+
+  it('each tab keeps its own layout, until one is used for all', () => {
+    setTab('tests');
+    updateLayout((l) => closeWin(l, 'results'));
+    expect(whereIs(useWindows.getState(), 'results')).toBe('closed');
+    setTab('vehicle');
+    expect(whereIs(useWindows.getState(), 'results')).toBe('tile');
+    setTab('tests');
+    layoutForAll();
+    setTab('corner');
+    expect(whereIs(useWindows.getState(), 'results')).toBe('closed');
+  });
+
+  it('a window of its own stays out in every tab and comes back to its place', () => {
+    setTab('vehicle');
+    popOut('results');
+    expect(whereIs(useWindows.getState(), 'results')).toBe('popout');
+    const v = pageBoxes(useWindows.getState(), SIZE).tiles.find((t) => t.active === 'view')!.rect;
+    expect(v.x + v.w).toBe(1440);
+    setTab('tests');
+    expect(whereIs(useWindows.getState(), 'results')).toBe('popout');
+    popIn('results');
+    expect(whereIs(useWindows.getState(), 'results')).toBe('tile');
+    expect(layoutNow()).toEqual(defaultLayout());
+  });
+
+  it('open, close, toggle and into the grid', () => {
+    openWindow('strength');
+    expect(whereIs(useWindows.getState(), 'strength')).toBe('float');
+    tileWindow('strength');
+    expect(whereIs(useWindows.getState(), 'strength')).toBe('tile');
+    toggleWindow('strength');
+    expect(whereIs(useWindows.getState(), 'strength')).toBe('closed');
+    toggleWindow('strength');
+    expect(winShown(useWindows.getState(), 'strength')).toBe(true);
+    popOut('strength');
+    closeWindow('strength');
+    expect(whereIs(useWindows.getState(), 'strength')).toBe('closed');
+  });
+
+  it('one window fills the page and is put back', () => {
+    const was = layoutNow();
+    fillPage('results');
+    expect(winShown(useWindows.getState(), 'view')).toBe(false);
+    expect(winShown(useWindows.getState(), 'results')).toBe(true);
+    fillPage('results');
+    expect(layoutNow()).toEqual(was);
+  });
+
+  it('the curves: a tab behind One corner\'s results, put there once in a layout saved before they had a window', () => {
+    const at = (s: ReturnType<typeof useWindows.getState>) => stackWith(s.tabs.corner.tree, 'results')!;
+    expect(at(useWindows.getState())).toEqual({ kind: 'stack', tabs: ['results', 'curves'], active: 'results' });
+    expect(whereIs(useWindows.getState(), 'curves')).toBe('tile');
+    setTab('vehicle');
+    expect(whereIs(useWindows.getState(), 'curves')).toBe('closed');
+    const old = { tabs: { ...useWindows.getState().tabs, corner: defaultLayout() }, saved: [] };
+    const back = readWindows(JSON.parse(JSON.stringify(old)));
+    expect(at(back).tabs).toEqual(['results', 'curves']);
+    // Closed by the user since: it stays closed.
+    expect(at(readWindows(JSON.parse(JSON.stringify({ ...old, curves: true })))).tabs).toEqual(['results']);
+    // Behind its tab it takes no room where it has nothing to show.
+    expect(withCurves(withCurves(defaultLayout()))).toEqual(withCurves(defaultLayout()));
+  });
+
+  it('ready-made layouts and your own, saved by name', () => {
+    applyPreset('nodes');
+    expect(whereIs(useWindows.getState(), 'nodes')).toBe('tile');
+    saveLayout('  mine ');
+    applyPreset('two');
+    expect(Object.keys(useWindows.getState().popped)).toEqual(['inputs', 'results']);
+    applyLayout(useWindows.getState().saved.find((s) => s.name === 'mine')!.layout);
+    expect(useWindows.getState().popped).toEqual({});
+    expect(whereIs(useWindows.getState(), 'nodes')).toBe('tile');
+    // Saved again under the same name: replaced; read back; forgotten.
+    saveLayout('mine');
+    expect(readWindows(JSON.parse(JSON.stringify(useWindows.getState()))).saved).toHaveLength(1);
+    forgetLayout('mine');
+    expect(useWindows.getState().saved).toEqual([]);
     expect(readWindows('nonsense')).toEqual(defaultWindows());
-    expect(readWindows({ wins: { inputs: { place: 'upside down', rect: { x: 'a' } } } }).wins.inputs.place).toBe('left');
   });
 });

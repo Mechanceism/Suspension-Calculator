@@ -79,13 +79,13 @@ export const VEHICLE_GOAL_META: Record<VehicleGoalKind, VehicleGoalMeta> = {
   steeringEffort: { short: 'Effort at speed', label: 'Steering effort at speed (steered designs)', unit: 'N·m', target: 8, tolerance: 0.2, limit: true, uses: 'geometry', hint: 'Steering-wheel torque to hold both front wheels at the lateral g set in the Steering panel (Effort check at), from the side force on the mechanical + pneumatic trail, through the steering ratio. Only above the limit counts. Reported: the heaviest steered design.' },
   parkingEffort: { short: 'Parking effort', label: 'Steering effort when parking (steered designs)', unit: 'N·m', target: 20, tolerance: 0.5, limit: true, uses: 'geometry', hint: 'Steering-wheel torque to turn both front wheels at standstill (patch twisted about the steering axis’s ground point). Grows with the scrub radius. Only above the limit counts.' },
   scrubLimit: { short: 'Scrub limit', label: 'Scrub radius limit (steered designs)', unit: 'mm', target: 50, tolerance: 1, limit: true, uses: 'geometry', hint: 'Keeps each steered design’s scrub radius (+ or −) under this size: a large one lets braking and bump forces kick the steering. Only above the limit counts.' },
-  shimmy: { short: 'Shimmy margin', label: 'Shimmy margin with worn parts (least damping ratio)', unit: '', target: 0.05, tolerance: 0.005, atLeast: true, uses: 'geometry', hint: 'The least damping of the front wheels’ oscillation about their steering axes (4–25 Hz) at any speed up to the shimmy check’s fastest, with worn parts (free play, softer steering, a weaker damper). Below 0 the wheels shimmy (death wobble on a solid axle). Only a value below the target counts. Inputs: Vehicle → Inputs → Shimmy.' },
+  shimmy: { short: 'Shimmy margin', label: 'Shimmy margin with worn parts (least damping ratio)', unit: '', target: 0.05, tolerance: 0.005, atLeast: true, uses: 'geometry', hint: 'The least damping of the front wheels’ oscillation about their steering axes (4–25 Hz) at any speed up to the shimmy check’s fastest, with worn parts (free play, softer steering, a weaker damper). Below 0 the wheels shimmy (death wobble on a solid axle). Only a value below the target counts. Inputs: Whole car → Shimmy.' },
   recentering: { short: 'Recentering', label: 'Recentering at speed, at least (steered designs)', unit: 'N·m', target: 1, tolerance: 0.05, atLeast: true, uses: 'geometry', hint: 'The torque at the steering wheel that turns both front wheels back to center at speed: the side force at the Effort check g (Steering panel) on the mechanical trail alone — caster makes it; the tire’s pneumatic trail adds to it. Slow, the weight lift must turn them back too (steered a quarter turn of the steering wheel, the front of the car rises — KPI, with caster and scrub — and its weight pushes the wheels back): it only has to be more than 0, being small on a light car (with the check g at 0 the target is for it). Only a value below the target counts. A caster of 0 with no trail is fine in theory but leaves the steering with no return at speed. Reported: the weakest steered design.' },
   rollover: { short: 'Rollover', label: 'Rollover: lift-off g, at least', unit: 'g', target: 1.2, tolerance: 0.01, atLeast: true, uses: 'liftOff', hint: 'The steady lateral g at which the inside wheels lift (the whole car solved: body roll, tire squash and the CG moving out; tires assumed to hold, so it is the margin against tipping, as in Vehicle results → Rollover). Only a value below the target counts. Several solves an evaluation.' },
   drop: { short: 'Drop', label: 'Survives a drop of, at least', unit: 'm', target: 0.5, tolerance: 0.01, atLeast: true, uses: 'drop', hint: 'The flat drop (level, from a standstill) the car takes before its suspension runs out of travel: the energy the springs, bump stops and tires store from ride height to full bump against the car\'s weight falling the drop plus how far the body sinks (the dampers\' share left out: on the safe side). Ride height, the motion ratios and the bump travel move it. After a run the real drop from the target is driven (parts and the driver judged as in Vehicle results → Drop height); if it fails, the target goes up 10 % and the run continues (at most twice). Only a value below the target counts.' },
   returnTime: { short: 'Back to center', label: 'Back to center within (steering let go mid-turn)', unit: 's', target: 1.5, tolerance: 0.02, limit: true, uses: 'geometry', hint: 'Round 21: the steering wheel let go mid-turn (Steering → Power steering and the driver: the speed and lateral g of the check), hands off: the time until the wheels are back within 10 % of where they were — the trail (caster and the tire\u2019s pneumatic trail) turns them back against the steering\u2019s friction and inertia. Too little trail and it is slow or stops short (the friction holds it); only above the limit counts. With Overshoot at most and Effort at speed, caster comes from these instead of a target.' },
   returnOvershoot: { short: 'Overshoot', label: 'Overshoot past center at most (steering let go mid-turn)', unit: '%', target: 15, tolerance: 0.5, limit: true, uses: 'geometry', hint: 'Round 21: in the same check, how far the wheels swing past center after coming back, as a share of where they started: too much trail (or too little damping) and the steering overshoots and oscillates. Only above the limit counts.' },
-  partStrength: { short: 'Part strength', label: 'Parts with their own strength within their safety factor (load cases)', unit: '%', target: 100, tolerance: 1, limit: true, uses: 'all', hint: 'Round 23: in every load case (a test\u2019s steady states when one is selected), each part with a strength or a safety factor of its own (Strength menu: your figures, a tube, a catalog rating) \u2014 its load \u00d7 the factor it needs, as a share of its strength. 100 % = right at its factor; only above the limit counts. Reported: the nearest part. Parts left on the estimate aren\u2019t judged: the estimate is rated for what the part\u2019s own geometry puts on it, so moving points moves it too (as the tests\u2019 *Part under its safety factor*). The tests\u2019 own drives can load parts harder than these steady states (bumps, landings): check *Weakest parts* in the results.' },
+  partStrength: { short: 'Part strength', label: 'Parts with their own strength within their safety factor (load cases)', unit: '%', target: 100, tolerance: 1, limit: true, uses: 'all', hint: 'Round 23: in every load case (a test\u2019s steady states when one is selected), each part with a strength or a safety factor of its own (Strength window: your figures, a tube, a catalog rating) \u2014 its load \u00d7 the factor it needs, as a share of its strength. 100 % = right at its factor; only above the limit counts. Reported: the nearest part. Parts left on the estimate aren\u2019t judged: the estimate is rated for what the part\u2019s own geometry puts on it, so moving points moves it too (as the tests\u2019 *Part under its safety factor*). The tests\u2019 own drives can load parts harder than these steady states (bumps, landings): check *Weakest parts* in the results.' },
   bumpSteer: { short: 'Bump steer', label: 'Bump steer (every design)', unit: '°', target: 0, tolerance: 0.01, uses: 'geometry', hint: 'Keeps every corner design free of bump steer over the travel range while the rest is optimized. Reported: worst deviation, °.' },
 };
 export const VEHICLE_GOAL_KINDS = Object.keys(VEHICLE_GOAL_META) as VehicleGoalKind[];
@@ -163,6 +163,25 @@ export interface ActiveBound {
   held?: boolean; set?: number;
 }
 
+/** What the car has with one of a Switch's inputs passed on (the pick: nothing, the car as described; no `aero`: none). */
+export interface AutoSwitchSet {
+  steering?: SteeringSpec;
+  brake?: { bias: number; curve?: BiasCurve; abs: Record<CornerId, boolean>; absLow: Record<CornerId, boolean> };
+  aero?: { model: AeroModel; rho: number; wind?: [number, number, number] };
+}
+export interface AutoSwitchSpec {
+  kind: 'steer' | 'brake' | 'air';
+  /** The signal node it goes by (absent: 0, the first input). */
+  signal?: string;
+  /** Where each input after the first takes over: the signal at or above it, lowest first. */
+  at: number[];
+  /** How long a change takes, s. */
+  blend: number;
+  /** The input the car itself is described with. */
+  pick: number;
+  sets: AutoSwitchSet[];
+}
+
 export interface VehicleProblem {
   /** Corner designs keyed by root corner. */
   designs: Partial<Record<CornerId, VehicleDesignIn>>;
@@ -191,6 +210,8 @@ export interface VehicleProblem {
   steerBrakes?: { corners: CornerId[]; from: number; /** W11: the signal node wired to its Pull (its value, 0–1, how hard; in place of `from`'s rule). */ pull?: string }[];
   /** Round 24, W11: the signal and logic nodes (worked out each step of a run; `core/tests/signals.ts`). */
   signals?: SignalNodeSpec[];
+  /** Round 38, step 5: the Switches that work by themselves: during a run each follows a signal, changing over `blend` s. */
+  switches?: AutoSwitchSpec[];
   /** Brake-based traction control on open differentials (round 5; off by default). */
   brakeTC?: boolean;
   /** R3: Corner goals kept for each design (absent: none). */
@@ -402,10 +423,12 @@ export interface AssembledVehicle {
 }
 
 /** What the engine says of a car it built: its parts are kept there, by number. */
+/** A movement table as the engine names it. */
+type SentTable = { id: number; lo: number; hi: number; side?: 'L' | 'R'; hasExtra?: boolean };
 interface CarMade {
   id: number;
   data: Pick<AssembledVehicle, 'groundY' | 'cg' | 'chars' | 'frame' | 'frameAxisY'> & {
-    corners: (Omit<VehicleCorner, 'table' | 'axle'> & { table: { id: number; lo: number; hi: number; side?: 'L' | 'R'; hasExtra?: boolean } })[];
+    corners: (Omit<VehicleCorner, 'table' | 'axle' | 'second'> & { table: SentTable; second?: Omit<NonNullable<VehicleCorner['second']>, 'table'> & { table: SentTable } | null })[];
     built: (Pick<DoubleWishbone, 'rackAxis' | 'kind' | 'bodies'> & { root: CornerId; id: number; design: CornerState })[];
     shared: VehicleProblem['shared'] | null;
   };
@@ -425,16 +448,26 @@ export function assembleVehicle(p: VehicleProblem, geometries: Partial<Record<Co
   const range: [number, number] = [-Math.abs(p.droop), Math.abs(p.bump)];
   const built = new Map(solvers.map((b, k) => [b.root, new DoubleWishbone(geometries[b.root]!, { ...b, again: () => make()!.data.built[k]!.id }, b.design)]));
   const axles = new Map<number, AxleTable>(), tables = new Map<number, CornerTable>();
-  const corners = list.map(({ table: t, ...rest }, k): VehicleCorner => {
-    const again = () => make()!.data.corners[k]!.table.id;
-    if (t.side) {
-      const table = axles.get(t.id) ?? new AxleTable(null, range, undefined, 0, undefined, { id: t.id, lo: t.lo, hi: t.hi, hasExtra: !!t.hasExtra, again });
-      axles.set(t.id, table);
-      return { ...said(rest), table: new AxleCornerTable(table, t.side), axle: { table, side: t.side } };
-    }
+  const axleTable = (t: SentTable, again: () => number) => {
+    const table = axles.get(t.id) ?? new AxleTable(null, range, undefined, 0, undefined, { id: t.id, lo: t.lo, hi: t.hi, hasExtra: !!t.hasExtra, again });
+    axles.set(t.id, table);
+    return table;
+  };
+  const cornerTable = (t: SentTable, again: () => number) => {
     const table = tables.get(t.id) ?? new CornerTable(null, 0, range, undefined, undefined, { id: t.id, lo: t.lo, hi: t.hi, again });
     tables.set(t.id, table);
-    return { ...said(rest), table };
+    return table;
+  };
+  const corners = list.map(({ table: t, second: u, ...rest }, k): VehicleCorner => {
+    // (Round 38, step 6: a second spring's own table, following its lower mount.)
+    const twice = () => make()!.data.corners[k]!.second!.table.id;
+    const second = u ? { second: { ...said(u), table: u.table.side ? new AxleCornerTable(axleTable(u.table, twice), u.table.side) : cornerTable(u.table, twice) } } : {};
+    const again = () => make()!.data.corners[k]!.table.id;
+    if (t.side) {
+      const table = axleTable(t, again);
+      return { ...said(rest), table: new AxleCornerTable(table, t.side), axle: { table, side: t.side }, ...second };
+    }
+    return { ...said(rest), table: cornerTable(t, again), ...second };
   });
   const asm: AssembledVehicle = { ...rest, corners, built, designState: new Map(solvers.map((b) => [b.root, b.design])), ...(shared ? { shared } : {}) };
   return sentAs(asm, new Kept(m.id, () => make()!.id));
@@ -579,7 +612,7 @@ export interface VehicleOptimizeResult extends VehicleReport { lsq: LsqResult }
 
 export const reportVehicle: (p: VehicleProblem, x: number[]) => VehicleReport = engine('reportVehicle');
 
-/** R3: a design's sweep for its Corner goals (the travel range, the wheelbase for Ackermann); the Optimize menu's Now too. */
+/** R3: a design's sweep for its Corner goals (the travel range, the wheelbase for Ackermann); the Optimize tab's Now too. */
 export const designSamples = (p: VehicleProblem, g: DoubleWishboneGeometry, goals: Goal[]) =>
   sampleCorner(g, { droop: -Math.abs(p.droop), bump: Math.abs(p.bump), samples: 9, wheelbase: p.wheelbase, goals });
 

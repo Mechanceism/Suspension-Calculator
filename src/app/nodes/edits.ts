@@ -10,7 +10,13 @@ import {
 import { formatValue } from '../../core/units/units';
 import type { SuspensionKind } from '../../core/suspension/doubleWishbone';
 import type { CornerId } from '../../core/vehicle/vehicle';
-import type { EditTo, ChoiceTo, WireOp, ModeTo } from './graph';
+import { plainGraph, wireFor, type EditTo, type ChoiceTo, type WireOp, type ModeTo, type ActTo, type NodeLevel } from './graph';
+import { DEFAULT_BLEND, MOST_INPUTS, defaultAt, feeds, isSwitchId, newSwitch, newSwitchId, socket, tidyAuto, withoutNode, type Socket, type SwitchAuto, type SwitchOp, type SwitchSpec } from './switches';
+import { isVersionId, newVersionId, pickVersion, valuesOf, type PartVersions } from './versions';
+import { grouped, isGroupId } from './nodeGroups';
+import { recolored } from './nodeColors';
+import { frameId, plainId, splitNode, cardKey, originKey } from './cornerExpand';
+import { askText } from '../ask';
 import { mountOn, brakeCornersOf, armOf, movedNotice, MOUNT_POINT, type MountOp, type ToCustomOp } from './mounts';
 import { customOf } from '../../core/suspension/asCustom';
 import { joined, withKind, withoutJoint, withBody, withoutBody, isBodyNode, bodyOfNode, cornerOfBodyNode, bodyNode, JOINT_KIND_LABEL, type LinkageOp } from './linkageNodes';
@@ -24,11 +30,19 @@ import { drivelineOf, cutDrive, wireDrive, newDiffId, removeDiff, newMotorId, re
 import { newSteerId, removeSteerNode, MAIN_RACK } from '../steerNodes';
 import { isMcId, isValveId, isAbsId, type McType } from '../brakeLines';
 import { isTireId } from '../tireNodes';
+import { useNodeView } from './nodeViewStore';
+import type { SecondWhat } from '../second';
 import type { TireCompound } from '../../core/tire/thermal';
 import {
   isSignalId, newSignal, newSignalId, removeSignal, wireSignal, withOp, PER_WHEEL,
   type SignalKind, type SignalNodeSpec, type SignalOp, type SignalSource,
 } from '../signalNodes';
+
+/** Round 38, step 6: a second spring, damper or both added inside a corner (or the one it has made both). */
+export function addSecond(corner: CornerId, what: SecondWhat) {
+  activate(corner);
+  useApp.getState().setSecond(what);
+}
 
 /** Make a corner the active one when it isn't (or another corner sharing its design isn't). */
 export function activate(corner: CornerId) {
@@ -66,6 +80,7 @@ export function applyEdit(to: EditTo, text: string, corner?: CornerId) {
     case 'steer': return s.setSteerField(to.key, text);
     case 'spring': return s.setSpringField(to.key, text);
     case 'damper': return s.setDamperField(to.key, text);
+    case 'second': return s.setSecondField(to.key, text);
     case 'scalar': return s.setScalar(to.key, text);
     case 'shared': return s.setSharedField(to.axle, to.key, text);
     case 'aero': return s.setAeroField(to.key, text);
@@ -102,6 +117,11 @@ export function applyEdit(to: EditTo, text: string, corner?: CornerId) {
       if (Number.isFinite(v) && v > 0) editDiff(to.id, (d) => ({ ...d, finalDrive: v }));
       return;
     }
+    case 'switchNum': {
+      const v = Number(text.replace(/\s*[a-z°%/]*\s*$/i, ''));
+      if (!Number.isFinite(v)) return;
+      return editSwitch(to.id, (x) => (!x.auto ? x : { ...x, auto: to.key === 'blend' ? { ...x.auto, blend: Math.min(5, Math.max(0, v)) } : { ...x.auto, at: x.auto.at.map((y, i) => (i === to.key ? v : y)).sort((a, b) => a - b) } }));
+    }
     case 'signalNum': {
       const v = Number(text.trim());
       if (Number.isFinite(v)) editSignal(to.id, (n) => ({ ...n, [to.key]: v }));
@@ -129,6 +149,9 @@ export function applyChoice(to: ChoiceTo, value: string | boolean, corner?: Corn
     case 'heave': return s.setShared(to.axle, { heaveSpring: value as SharedDesign['heaveSpring'] });
     case 'kind': return s.setSuspensionKindFor(to.corner, value as SuspensionKind);
     case 'layout': if (corner) activate(corner); return useApp.getState().setSpringLayout(value as SpringLayout);
+    // (Round 38, step 6: what the second spring / damper is, and what its lower end is on.)
+    case 'secondWhat': if (corner) activate(corner); return useApp.getState().setSecond(value as SecondWhat);
+    case 'secondArm': if (corner) activate(corner); return useApp.getState().setSecondArm(String(value));
     case 'steered': return s.setCornerSetting(to.corner, 'steered', !!value);
     case 'powered': return s.setCornerSetting(to.corner, 'powered', !!value);
     case 'diffType': return editDiff(to.id, (d) => ({ ...d, type: value as DiffType }));
@@ -147,6 +170,16 @@ export function applyChoice(to: ChoiceTo, value: string | boolean, corner?: Corn
       return { ...rest, source, ...(PER_WHEEL.includes(source) ? { corner: n.corner ?? 'FL' } : {}) };
     });
     case 'signalCorner': return editSignal(to.id, (n) => ({ ...n, corner: value as CornerId }));
+    // (Round 38: a Switch by hand, or by itself on a reading — its first input is the one it rests on.)
+    case 'switchHow': return editSwitch(to.id, (x) => {
+      const { auto: _a, ...rest } = x;
+      return value === 'auto' ? { ...rest, auto: { source: 'speed', at: defaultAt('speed', x.inputs.length - 1), blend: DEFAULT_BLEND } } : rest;
+    });
+    case 'switchSource': return editSwitch(to.id, (x) => {
+      const source = value as SwitchAuto['source'];
+      return x.auto ? { ...x, auto: { source, at: defaultAt(source, x.inputs.length - 1), blend: x.auto.blend, ...(source !== 'signal' && PER_WHEEL.includes(source) ? { corner: x.auto.corner ?? 'FL' } : {}), ...(source === 'signal' && x.auto.signal ? { signal: x.auto.signal } : {}) } } : x;
+    });
+    case 'switchCorner': return editSwitch(to.id, (x) => (x.auto ? { ...x, auto: { ...x.auto, corner: value as CornerId } } : x));
     // (W13: a Tire model node's grip against temperature.)
     case 'tireCompound': return s.setTireNode(to.id, { compound: value as TireCompound });
     // (Round 31, R1: a motor's torque reaction, on or off, and how it sits.)
@@ -189,6 +222,9 @@ function editDiff(id: string, f: (d: DiffSpec) => DiffSpec) {
  * motor or a differential's output (one that the simulation can't drive is refused, with why).
  */
 export function applyWire(op: WireOp) {
+  // (Round 38: a Switch's wires; an Aero node on the body.)
+  if (op.op === 'switchIn' || op.op === 'switchOut' || op.op === 'switchWhen') return wireSwitch(op);
+  if (op.op === 'air') return applyMode(op.node === 'aero' ? 'aero' : { aeroPart: op.node }, op.on ? 'on' : 'off');
   // (Round 28, C1: a mount moved inside a corner design.)
   if (op.op === 'mount') return wireMount(op);
   // (C3: a custom linkage's joints and the coilover's body.)
@@ -230,6 +266,7 @@ function wireMount(op: MountOp) {
   activate(op.corner);
   const s = useApp.getState();
   if (mountOn(s, op.corner, op.mount) === op.on) return;
+  if (op.mount === 'second') return s.setSecondArm(op.on);
   const corners = op.mount === 'brake' ? brakeCornersOf(s, op.corner) : [];
   if (op.mount === 'damper' || op.mount === 'pushrod') {
     const next = op.mount === 'damper' ? { ...s.geom, damperArm: armOf(op.on) } : { ...s.geom, pushrodOn: armOf(op.on) };
@@ -282,6 +319,16 @@ function toCustom(op: ToCustomOp) {
   const from = s.geom.kind ?? 'doubleWishbone';
   useApp.setState({ geom: { ...s.geom, kind: 'custom', springLayout: 'coilover', custom: c }, presetId: 'custom', selection: null });
   s.notify(`This corner is now a custom linkage that moved as the ${from === 'doubleWishbone' ? 'double wishbone' : from === 'macpherson' ? 'MacPherson strut' : from === 'singleArm' ? 'single arm' : from} did${then.op === 'linkJoin' ? `, with a rod joining them (${c.joints.at(-1)!.name}): the Linkage node says what to change for one free motion` : ''}. Undo puts it back.`, 'info');
+}
+
+/** Round 38: a corner made a custom linkage that moves as it does now (false: its type can't be one; a notice says why). */
+export function makeCustom(corner: CornerId): boolean {
+  activate(corner);
+  const s = useApp.getState();
+  const c = customOf(toGeometry(s.geom));
+  if ('refused' in c) { s.notify(c.refused, 'warn'); return false; }
+  useApp.setState({ geom: { ...s.geom, kind: 'custom', springLayout: 'coilover', custom: c }, presetId: 'custom', selection: null });
+  return true;
 }
 
 /** C3: a body added to a corner's custom linkage, where it's put in the node view. */
@@ -413,7 +460,29 @@ const place = (id: string, at?: [number, number]) => {
  * W4: a differential taken out (its wires with it: what it drove isn't driven). W6: or a motor added; W6: an aero part.
  * W7: or a Steering or Power steering node added (the corners wired to it stop steering).
  */
-export function removeDiffNode(id: string) {
+export function removeDiffNode(shown: string) {
+  // (A part of a corner expanded in the car's nodes: of that corner.)
+  const { corner, id } = splitNode(shown);
+  if (corner) activate(corner);
+  // (Round 38: a Switch — what it fed keeps the input in use; a node's versions — its values stay as they are; a group.)
+  if (isGroupId(id)) return ungroupNodes(id);
+  if (isVersionId(id)) {
+    const left = (useApp.getState().versions ?? []).filter((v) => v.id !== id);
+    return useApp.setState({ versions: left.length ? left : undefined });
+  }
+  if (isSwitchId(id)) return setSwitches((useApp.getState().switches ?? []).filter((s) => s.id !== id));
+  takeOut(id, corner);
+  // (It's no longer wired into a Switch.)
+  if (useApp.getState().switches) setSwitches(withoutNode(useApp.getState().switches, id) ?? []);
+}
+
+function takeOut(id: string, corner: CornerId | null) {
+  // (Round 38, step 6: the second spring / damper of the corner shown.)
+  if (id === 'part-second') {
+    const level = useNodeView.getState().level;
+    if (!corner && level !== 'car') activate(level);
+    return useApp.getState().setSecond(null);
+  }
   // (Round 28, C3: a body of a custom linkage, with its joints.)
   if (isBodyNode(id)) {
     const corner = cornerOfBodyNode(id)!, body = bodyOfNode(id)!;
@@ -437,4 +506,204 @@ export function removeDiffNode(id: string) {
   }
   const dl = drivelineOf(s);
   s.setDriveline(dl.motors?.some((m) => m.id === id) ? removeMotor(dl, id) : removeDiff(dl, id));
+}
+
+// ── Round 38: Switches, versions, groups ─────────────────────────────────────
+
+const setSwitches = (list: SwitchSpec[]) => useApp.setState({ switches: list.length ? list : undefined });
+const switchOf = (id: string) => useApp.getState().switches?.find((s) => s.id === id);
+/** One Switch changed. */
+function editSwitch(id: string, f: (s: SwitchSpec) => SwitchSpec) {
+  setSwitches((useApp.getState().switches ?? []).map((s) => (s.id === id ? tidyAuto(f(s)) : s)));
+}
+
+/** The levels' own names, and a place for a node put there. */
+const levelKey = (level: NodeLevel) => (level === 'car' ? 'car' : rootOf(level, useApp.getState().links));
+const placeAt = (level: NodeLevel, id: string, at?: [number, number]) => {
+  if (at) useApp.setState({ nodeLayout: { ...(useApp.getState().nodeLayout ?? {}), [`${levelKey(level)}/${id}`]: [Math.round(at[0]), Math.round(at[1])] as [number, number] } });
+};
+
+/** A Switch added at a level, nothing wired to it. */
+export function addSwitch(level: NodeLevel, at?: [number, number]): string {
+  const s = useApp.getState();
+  const id = newSwitchId(s.switches);
+  setSwitches([...(s.switches ?? []), newSwitch(id, levelKey(level) as NodeLevel)]);
+  placeAt(level, id, at);
+  return id;
+}
+
+/** A Switch put in a wire that's there: what the wire came from its first input, what it went to what it feeds. */
+export function putSwitchIn(level: NodeLevel, from: Socket, to: Socket, at?: [number, number]): string {
+  const id = addSwitch(level, at);
+  editSwitch(id, (s) => ({ ...s, inputs: [from, null], to: [to] }));
+  return id;
+}
+
+/** Whether a source is what a socket gets, in the design as it is. */
+const isWired = (level: NodeLevel, from: Socket, to: Socket) =>
+  plainGraph(useApp.getState(), level).edges.some((e) => `${e.from}:${e.fromRow}` === from && `${e.to}:${e.toRow}` === to && !(e.kind === 'air' && e.off));
+
+/**
+ * What a Switch feeds, wired from `src` in place of its other inputs (null: from nothing): the same wires the user would
+ * draw. False: the car can't have it so (a notice says why).
+ */
+function feedFrom(s: SwitchSpec, to: Socket[], src: Socket | null): boolean {
+  const others = new Set(s.inputs.filter((x) => x && x !== src));
+  for (const e of plainGraph(useApp.getState(), s.level).edges) {
+    if (!to.includes(`${e.to}:${e.toRow}`) || !others.has(`${e.from}:${e.fromRow}`)) continue;
+    if (e.kind === 'air') { if (!e.off) applyWire({ op: 'air', node: e.from, on: false }); continue; }
+    // (The others' wires are replaced by the new one where a socket takes one. The drive is cut first, so one axle isn't
+    // refused for the other's; a lever's wire is one of several; a wire to nothing is taken away.)
+    if (e.cut && (!src || e.kind === 'drive' || e.cut.op === 'lever')) applyWire(e.cut);
+  }
+  if (!src) return true;
+  let ok = true;
+  for (const t of to) {
+    if (isWired(s.level, src, t)) continue;
+    const w = wireFor(socket(src), socket(t), useApp.getState(), s.level);
+    if ('refused' in w) { useApp.getState().notify(w.refused, 'warn'); ok = false; continue; }
+    applyWire(w);
+    if (!isWired(s.level, src, t)) ok = false;
+  }
+  return ok;
+}
+
+/** The input a Switch passes on. */
+export function pickInput(id: string, input: number) {
+  const s = switchOf(id);
+  if (!s || input === s.pick || !s.inputs[input]) return;
+  const before = useApp.getState();
+  if (s.level !== 'car') activate(s.level);
+  const to = feeds(plainGraph(before, s.level), s);
+  if (!feedFrom(s, to, s.inputs[input]!)) {
+    // (As it was: a wire made and another refused would leave the car between the two.)
+    const { notice } = useApp.getState();
+    useApp.setState({ ...before, notice });
+    return;
+  }
+  editSwitch(id, (x) => ({ ...x, pick: input, to }));
+}
+
+function wireSwitch(op: Exclude<SwitchOp, { op: 'air' }>) {
+  const s = switchOf(op.id);
+  if (!s) return;
+  if (s.level !== 'car') activate(s.level);
+  if (op.op === 'switchWhen') return editSwitch(op.id, (x) => {
+    if (!x.auto) return x;
+    const { signal: _s, ...auto } = x.auto;
+    return { ...x, auto: { ...auto, ...(op.from ? { signal: op.from } : {}) } };
+  });
+  const g = plainGraph(useApp.getState(), s.level);
+  const to = feeds(g, s);
+  if (op.op === 'switchOut') {
+    if (!op.on) {
+      feedFrom(s, [op.to], null);
+      // (Its picked input's own wire too.)
+      const e = plainGraph(useApp.getState(), s.level).edges.find((x) => `${x.to}:${x.toRow}` === op.to && `${x.from}:${x.fromRow}` === s.inputs[s.pick]);
+      if (e?.kind === 'air') applyWire({ op: 'air', node: e.from, on: false }); else if (e?.cut) applyWire(e.cut);
+      return editSwitch(op.id, (x) => ({ ...x, to: to.filter((t) => t !== op.to) }));
+    }
+    const src = s.inputs[s.pick] ?? null;
+    // (Nothing wired in yet: what the socket has now becomes its first input.)
+    const now = g.edges.find((e) => `${e.to}:${e.toRow}` === op.to && !(e.kind === 'air' && e.off));
+    if (!src) return editSwitch(op.id, (x) => ({ ...x, inputs: now ? x.inputs.map((i, k) => (k === x.pick ? `${now.from}:${now.fromRow}` : i)) : x.inputs, to: now ? [op.to] : [...new Set([...to, op.to])] }));
+    if (!feedFrom(s, [op.to], src)) return;
+    return editSwitch(op.id, (x) => ({ ...x, to: [...new Set([...to, op.to])] }));
+  }
+  const inputs = s.inputs.map((x, i) => (i === op.input ? op.from : x));
+  // (The input in use taken away: another that's wired takes over.)
+  const pick = inputs[s.pick] ? s.pick : Math.max(0, inputs.findIndex((x) => x));
+  if (inputs[pick] !== s.inputs[s.pick] && !feedFrom({ ...s, inputs: [...new Set([...s.inputs, ...inputs])] }, to, inputs[pick] ?? null)) return;
+  editSwitch(op.id, (x) => ({ ...x, inputs, pick, to }));
+}
+
+/** A small button on a row. */
+export function applyAct(to: ActTo) {
+  const s = useApp.getState();
+  if (to.op === 'switchPick') return pickInput(to.id, to.input);
+  if (to.op === 'switchInputs') {
+    return editSwitch(to.id, (x) => ({ ...x, inputs: to.by > 0 ? (x.inputs.length < MOST_INPUTS ? [...x.inputs, null] : x.inputs) : x.inputs.length > 2 && x.inputs.at(-1) === null ? x.inputs.slice(0, -1) : x.inputs }));
+  }
+  const v = s.versions?.find((x) => x.id === to.id);
+  if (!v) return;
+  const put = (next: PartVersions) => useApp.setState({ versions: (useApp.getState().versions ?? []).map((x) => (x.id === v.id ? next : x)) });
+  if (to.op === 'versionPick') {
+    const corner = v.level !== 'car' ? v.level : v.node.startsWith('design-') ? v.node.slice(7) as CornerId : null;
+    if (corner) activate(corner);
+    return useApp.setState(pickVersion(useApp.getState(), v, to.input));
+  }
+  if (to.op === 'versionName') {
+    void askText('Name this version', v.names[to.input] ?? '').then((name) => {
+      const n = name?.trim().slice(0, 40);
+      const now = useApp.getState().versions?.find((x) => x.id === v.id);
+      if (n && now) put({ ...now, names: now.names.map((x, i) => (i === to.input ? n : x)) });
+    });
+    return;
+  }
+  if (to.op === 'versionRemove') {
+    if (to.input === v.pick || v.names.length <= 2) return;
+    return put({ ...v, names: v.names.filter((_, i) => i !== to.input), values: v.values.filter((_, i) => i !== to.input), pick: v.pick - (to.input < v.pick ? 1 : 0) });
+  }
+  put({ ...v, names: [...v.names, versionName(v.names)], values: [...v.values, valuesOf(s, v.level, v.node)] });
+}
+const versionName = (names: string[]) => { for (const l of 'ABCDEFGHIJ') if (!names.includes(`Version ${l}`)) return `Version ${l}`; return `Version ${names.length + 1}`; };
+
+/** Two versions of a node's values, both as they are now; the second in use, to change. */
+export function addVersions(level: NodeLevel, node: string): string {
+  const s = useApp.getState();
+  const values = valuesOf(s, level, node);
+  const id = newVersionId(s.versions);
+  useApp.setState({ versions: [...(s.versions ?? []), { id, level: levelKey(level) as NodeLevel, node, names: ['Version A', 'Version B'], pick: 1, values: [values, values] }] });
+  s.notify('Two versions of it, the same for now: B is in use. Change it, then switch between them on its Versions node.', 'info');
+  return id;
+}
+
+/** The picked nodes made one of the user's groups (its name asked for with F2 or ✎). */
+export function groupNodes(level: NodeLevel, ids: string[]): string | null {
+  const s = useApp.getState();
+  const r = grouped(s.nodeGroups, levelKey(level) as NodeLevel, ids);
+  if (!r) return null;
+  useApp.setState({ nodeGroups: r.list });
+  return r.id;
+}
+/** A group taken apart: its nodes as they were. */
+export function ungroupNodes(shown: string) {
+  const id = plainId(shown);
+  const s = useApp.getState(), gone = s.nodeGroups?.find((g) => g.id === id);
+  const left = (s.nodeGroups ?? []).filter((g) => g.id !== id);
+  // (Its color and its place go with it: the next group may get its number.)
+  const key = gone && `${levelKey(gone.level)}/${id}`;
+  const layout = Object.fromEntries(Object.entries(s.nodeLayout ?? {}).filter(([k]) => k !== key));
+  useApp.setState({ nodeGroups: left.length ? left : undefined, ...(key ? { nodeColors: recolored(s.nodeColors, [key], null), nodeLayout: Object.keys(layout).length ? layout : undefined } : {}) });
+}
+/** These nodes (their `nameKey`s) in a color, or their usual one (null). */
+export function colorNodes(keys: string[], color: string | null) {
+  useApp.setState({ nodeColors: recolored(useApp.getState().nodeColors, keys, color) });
+}
+/** Corners ungrouped: their parts free among the car's nodes (`expandCorner(…, false)`: one node each again). */
+export function ungroupCorner(corners: CornerId[]) {
+  expandCorner(corners, true);
+  const s = useApp.getState();
+  useApp.setState({ looseCorners: CORNER_IDS.filter((c) => corners.includes(c) || s.looseCorners?.includes(c)) });
+}
+/** A corner expanded in the car's nodes, or closed to its one node again (where it stood is forgotten). */
+export function expandCorner(corners: CornerId[], open: boolean) {
+  const s = useApp.getState();
+  const now = CORNER_IDS.filter((c) => (corners.includes(c) ? open : s.openCorners?.includes(c)));
+  const gone = new Set(open ? [] : corners.flatMap((c) => [cardKey(c), originKey(c)]));
+  const layout = Object.fromEntries(Object.entries(s.nodeLayout ?? {}).filter(([k]) => !gone.has(k)));
+  // (Closed: a group again. Expanding one that is ungrouped leaves it so.)
+  const loose = (s.looseCorners ?? []).filter((c) => now.includes(c));
+  useApp.setState({ openCorners: now.length ? now : undefined, looseCorners: loose.length ? loose : undefined, nodeLayout: Object.keys(layout).length ? layout : undefined });
+}
+export const isCornerFrame = (id: string) => CORNER_IDS.some((c) => frameId(c) === id);
+/** A group opened in place, or closed again. */
+export function openGroup(shown: string, open: boolean) {
+  const id = plainId(shown);
+  useApp.setState({ nodeGroups: (useApp.getState().nodeGroups ?? []).map((g) => { const { open: _o, ...rest } = g; return g.id === id ? { ...rest, ...(open ? { open } : {}) } : g; }) });
+}
+export function renameGroup(shown: string, name: string) {
+  const id = plainId(shown);
+  const n = name.trim().slice(0, 60);
+  if (n) useApp.setState({ nodeGroups: (useApp.getState().nodeGroups ?? []).map((g) => (g.id === id ? { ...g, name: n } : g)) });
 }

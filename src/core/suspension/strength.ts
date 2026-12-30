@@ -210,7 +210,7 @@ export const strengthForces: (spec: PartStrengthSpec | undefined, kind: LoadKind
 export const strengthUse: (load: PartLoad, spec: PartStrengthSpec | undefined, estimate: number | null) => number | null = engine('strengthUse');
 
 /**
- * Round 23, step 2: the assembly a part belongs to, for the Strength menu's list (the user: "grouped by their
+ * Round 23, step 2: the assembly a part belongs to, for the Strength window's list (the user: "grouped by their
  * connections"): an arm with its legs, pivots and ball joint; a rod with its ends; the spring and damper; the rest.
  */
 export function assemblyOf(part: string): string {
@@ -219,6 +219,7 @@ export function assemblyOf(part: string): string {
   if (part.startsWith('arm, ') || part === 'kingpin') return 'Arm and kingpin';
   if (part.startsWith('tie rod')) return 'Tie rod';
   if (part.startsWith('pushrod') || part === 'rocker pivot') return 'Pushrod and rocker';
+  if (part === 'second spring and its mounts') return 'Second spring and damper';
   if (part === 'coilover and its mounts') return 'Spring and damper';
   if (part.startsWith('strut')) return 'Strut';
   const link = /^(.+ link)(, .+)?$/.exec(part);
@@ -226,7 +227,7 @@ export function assemblyOf(part: string): string {
   return 'Other joints';
 }
 
-/** One part's line in the Strength menu (round 23, step 2). Forces N, lengths mm. */
+/** One part's line in the Strength window (round 23, step 2). Forces N, lengths mm. */
 export interface PartRow {
   part: string;
   assembly: string;

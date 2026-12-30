@@ -10,6 +10,9 @@
  * one driven in the 3D views, drawn solid; the others are drawn see-through in their colors, each on its own run.
  */
 import { Fragment, memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { Hint } from './info';
+import { Topics } from './Topics';
+import type { IconName } from '../icons';
 import { create, type StoreApi, type UseBoundStore } from 'zustand';
 import { useApp, pickDesign, type CornerSettings } from '../store';
 import { useShallow } from 'zustand/react/shallow';
@@ -22,7 +25,7 @@ import {
   CURRENT, CURRENT_COLOR, DEFAULT_CAR_ID, moveCar, moveCarTo, makeReference, setVisible, refOf, refFirst, useListedCars, shownCars, CURRENT_ALONE, type ComparedCar,
 } from '../snapshots';
 import { CAR_PROFILES } from '../carProfiles';
-import { useCompareView, CORNER_COLORS, carDash, type CompareMode } from '../compareView';
+import { useCompareView, togglePin, CORNER_COLORS, carDash, type CompareMode } from '../compareView';
 import { CORNER_IDS, type CornerId } from '../../core/vehicle/vehicle';
 import { useCompare, runCompare, keptRun, designDifferences, compareTests, testSets, type CompareTest } from '../compare';
 import { useRun, currentResult } from './TestsPanels';
@@ -97,13 +100,6 @@ export function pickRow(row: CompareTest) {
   const f = frames.length ? frameAt(frames, t) : undefined;
   if (f) useApp.setState(framePatch(f));
 }
-function togglePin(key: string) {
-  const pins = useCompareView.getState().pins;
-  const next = pins.includes(key) ? pins.filter((k) => k !== key) : [...pins, key];
-  useCompareView.setState({ pins: next });
-  try { localStorage.setItem('susp.comparePins', JSON.stringify(next)); } catch { /* private mode */ }
-}
-
 const SEV_ICON: Record<Severity, string> = { pass: '✓', warn: '⚠', fail: '✗' };
 
 /**
@@ -199,7 +195,16 @@ function CarList() {
   );
 }
 
-/** Left: the cars and what to compare. */
+/** What Results shows of the cars (the column at its side). */
+const MODES: { id: CompareMode; short: string; title: string; icon: IconName }[] = [
+  { id: 'corners', short: 'Corners', title: 'Corners', icon: 'corners' },
+  { id: 'vehicles', short: 'Vehicles', title: 'Whole cars', icon: 'vehicle' },
+  { id: 'tests', short: 'Tests', title: 'Tests', icon: 'tests' },
+  { id: 'character', short: 'Character', title: 'Character', icon: 'driver' },
+  { id: 'strength', short: 'Strength', title: 'Strength', icon: 'strength' },
+];
+
+/** Left: the cars, and what the view shown needs (which corner, running the tests). */
 export function CompareSidebar() {
   const list = useSnapshots((st) => st.list), currentListed = useSnapshots((st) => st.currentListed);
   const cars = useComparedCars();
@@ -210,7 +215,7 @@ export function CompareSidebar() {
   return (
     <div className="compare-side">
       <Section title="Cars compared">
-        <p className="hint">Add the cars to compare — the current design, a snapshot (model, tests and their last results, each its own file), the base vehicle (the car the project started from), the app's default car, or a car profile — as many as wanted, a column each, or one alone; tick the ones to compare. A car's place in the list is its number (drag it or ↑ ↓); the reference (“ref” in a Results heading; every difference is car − it) is drawn solid in the 3D views, the others see-through in their colors, 👁 hides one. The list lasts while the page is open.</p>
+        <Hint>Add the cars to compare — the current design, a snapshot (model, tests and their last results, each its own file), the base vehicle (the car the project started from), the app's default car, or a car profile — as many as wanted, a column each, or one alone; tick the ones to compare. A car's place in the list is its number (drag it or ↑ ↓); the reference (“ref” in a Results heading; every difference is car − it) is drawn solid in the 3D views, the others see-through in their colors, 👁 hides one. The list lasts while the page is open.</Hint>
         <div className="jm-row">
           <button className="wide-btn" onClick={() => takeSnapshot()} title="Save the current design (model, tests and their up-to-date results) as a file and add it here">Take snapshot</button>
           <button className="wide-btn" onClick={() => input.current?.click()} title="Project files as snapshots — one or several at once (the current design stays as it is)">Import…</button>
@@ -232,14 +237,7 @@ export function CompareSidebar() {
         <CarList />
         {!list.length && !currentListed && <p className="muted small-text">Nothing to compare yet (above: take a snapshot, import one, or add the base vehicle, a car profile or the current design).</p>}
       </Section>
-      <Section title="Show">
-        <div className="jm-row" role="tablist">
-          <button className={`chip${mode === 'corners' ? ' on' : ''}`} onClick={() => setCompareMode('corners')} title="The cars' corners, as on the Corner page: the corner in 3D (each car in its color), the travel / steering / load sliders moving them all, their curves and results — one corner or all four">Corners</button>
-          <button className={`chip${mode === 'vehicles' ? ' on' : ''}`} onClick={() => setCompareMode('vehicles')} title="The whole cars at the Vehicle view's sliders: their results and the design values that differ">Vehicles</button>
-          <button className={`chip${mode === 'tests' ? ' on' : ''}`} onClick={() => setCompareMode('tests')} title="Every car on all their tests: the scores side by side, and the whole car's results">Tests</button>
-          <button className={`chip${mode === 'character' ? ' on' : ''}`} onClick={() => setCompareMode('character')} title="The setup's character: each axle's characteristics against the ranges typical for each kind of driving (the current design, and the first other car ticked)">Character</button>
-          <button className={`chip${mode === 'strength' ? ' on' : ''}`} onClick={() => setCompareMode('strength')} title="Round 23: the parts coloured by how near the tests brought them to breaking — the current design's from each test's last run, a snapshot's as saved with it (the Strength menu sets each part's strength and safety factor)">Strength</button>
-        </div>
+      <Section title={MODES.find((m) => m.id === mode)!.title!}>
         {mode === 'corners' && <CornerPicker />}
         {mode === 'tests' && (
           <>
@@ -249,7 +247,7 @@ export function CompareSidebar() {
             {cmp.error && <p className="hint warn-text">{cmp.error}</p>}
           </>
         )}
-        {mode === 'strength' && <p className="hint">The current design&apos;s parts from each test&apos;s last run on it as it is (the Tests tab, or Run all there); a snapshot&apos;s from the part loads saved with its results. The 3D view colours the reference car.</p>}
+        {mode === 'strength' && <Hint>The current design&apos;s parts from each test&apos;s last run on it as it is (the Tests tab, or Run all there); a snapshot&apos;s from the part loads saved with its results. The 3D view colours the reference car.</Hint>}
         {!cars.length && <p className="hint">{mode === 'corners' || mode === 'vehicles' || mode === 'strength' ? 'Nothing ticked: the current design is shown on its own; tick cars above to compare them.' : 'Nothing ticked: tick a car above to see its results.'}</p>}
         {cars.length === 1 && <p className="hint">{cars[0]!.snap ? `“${cars[0]!.tag}”` : 'The current design'} alone; tick others above to see them beside it.</p>}
       </Section>
@@ -388,8 +386,14 @@ const usePlaying = () => {
   return pb || app;
 };
 
-/** Right: the comparison (the cars' models worked out here; while playing, 5 times a second). */
-export function CompareResults({ corner, vehicle }: { corner: Model; vehicle: VehicleModel | null }) {
+/** Right: the comparison, one view of the cars at a time. */
+export function CompareResults(p: { corner: Model; vehicle: VehicleModel | null }) {
+  const mode = useCompareView((s) => s.mode);
+  return <Topics side="right" label="Compare" active={mode} onPick={setCompareMode} topics={MODES.map((m) => ({ ...m, bare: true, body: () => <CompareView {...p} /> }))} />;
+}
+
+/** The view shown (the cars' models worked out here; while playing, 5 times a second). */
+function CompareView({ corner, vehicle }: { corner: Model; vehicle: VehicleModel | null }) {
   const mode = useCompareView((s) => s.mode);
   // Round 22, W3: Corners and Vehicles show the current design alone when nothing is ticked.
   const listed = useComparedCars();

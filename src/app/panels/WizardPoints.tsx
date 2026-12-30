@@ -45,7 +45,7 @@ const ORDER: { id: string; keys: PointKey[] }[] = [
   { id: 'upper', keys: ['ucaFwd', 'ucaAft', 'ucaOut', 'ucaOut2'] },
   { id: 'lower', keys: ['lcaFwd', 'lcaAft', 'lcaOut', 'lcaOut2'] },
   { id: 'steer', keys: ['trInner', 'trOuter', 'strPiv1', 'strPiv2', 'pitEnd', 'idlPiv1', 'idlPiv2', 'idlEnd'] },
-  { id: 'spring', keys: ['dmpChassis', 'dmpArm', 'rkrPiv1', 'rkrPiv2', 'prArm', 'prRkr'] },
+  { id: 'spring', keys: ['dmpChassis', 'dmpArm', 'rkrPiv1', 'rkrPiv2', 'prArm', 'prRkr', 'secChassis', 'secArm'] },
   { id: 'locate', keys: ['phChs', 'phAxle'] },
   { id: 'wheel', keys: ['wheelCenter'] },
 ];
@@ -89,6 +89,7 @@ export function measureHint(k: PointKey, kind: SuspensionKind): string {
   if (kind === 'twistBeam' && k === 'lcaAft') return 'Where the beam twists (its shear center), on the car’s centerline';
   if (kind === 'beamLeaf' && k === 'lcaOut') return 'The center of the spring pad on the axle';
   if (kind === 'beamLeaf' && (k === 'lcaFwd' || k === 'lcaAft')) return 'The center of the eye’s bolt';
+  if (k === 'secChassis' || k === 'secArm') return 'The center of the mount’s bolt or bushing eye';
   if (k === 'dmpChassis' || k === 'dmpArm') return kind === 'macpherson' && k === 'dmpChassis'
     ? 'The center of the top mount’s bearing (where the strut pivots)'
     : 'The center of the mount’s bolt or bushing eye';
@@ -116,7 +117,7 @@ export function WizardPointsPage({ onTable }: { onTable: () => void }) {
     if (sel?.kind === 'point') useApp.getState().set('selection', null);
   }, []);
   const kind = geom.kind ?? 'doubleWishbone';
-  const keys = activePointKeys(kind, layoutOf(geom), geom.steerMechanism, geom.steeredAxle);
+  const keys = activePointKeys(kind, layoutOf(geom), geom.steerMechanism, geom.steeredAxle, geom.second);
   const light = (k: PointKey) => {
     const sel = useApp.getState().selection;
     if (sel?.kind !== 'point' || sel.id !== k) useApp.getState().set('selection', { kind: 'point', id: k });
@@ -169,7 +170,7 @@ export function WizardPointsPage({ onTable }: { onTable: () => void }) {
                   {cols.map((c, i) => (
                     <td key={i}>
                       <ValueInput field={shownField(k, c)} unit="mm" width={64} onCommit={(t) => commit(k, c, t)}
-                        locked={pointAxisLocked(locks, root, k, c.tool, geom.damperArm, geom.kind, layoutOf(geom), geom.steerMechanism, geom.steeredAxle)} />
+                        locked={pointAxisLocked(locks, root, k, c.tool, geom.damperArm, geom.kind, layoutOf(geom), geom.steerMechanism, geom.steeredAxle, geom.second)} />
                     </td>
                   ))}
                   <td><LockButton keys={([0, 1, 2] as const).map((a) => lockKeys.point(root, k, a))} title="Lock / unlock X, Y and Z of this point" /></td>
@@ -183,7 +184,7 @@ export function WizardPointsPage({ onTable }: { onTable: () => void }) {
       <p className="hint">Tip: <b>Measure</b> (M) in the view checks a length or an angle against the car. Until you enter them, the sample layout fitted to your sizes is used (<i>Use an estimate</i>).</p>
       <div className="jm-row">
         <button className="chip" onClick={openCsvDialog} title="Every corner's points from a CSV (CAD, a spreadsheet), or out to one, in the frame chosen above">Import / export a CSV…</button>
-        <button className="chip" onClick={() => { onTable(); goToPointTable(); }}>Open the full point table (Corner → Inputs)</button>
+        <button className="chip" onClick={() => { onTable(); goToPointTable(); }}>Open the full point table (One corner → Hardpoints)</button>
       </div>
     </>
   );
@@ -232,7 +233,7 @@ export function pointLockKeys(): string[] {
   const corners = mergedCorners(s);
   return pointRoots(s.links).flatMap((r) => {
     const g = corners[r].geom;
-    const ks = activePointKeys(g.kind ?? 'doubleWishbone', layoutOf(g), g.steerMechanism, g.steeredAxle);
+    const ks = activePointKeys(g.kind ?? 'doubleWishbone', layoutOf(g), g.steerMechanism, g.steeredAxle, g.second);
     return ks.flatMap((k) => ([0, 1, 2] as const).map((a) => lockKeys.point(r, k, a)));
   });
 }

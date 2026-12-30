@@ -27,6 +27,7 @@ export type HardpointId =
   /** Multilink: the rear links' upright ends. */
   | 'ucaOut2' | 'lcaOut2'
   /** Rocker layout: pivot axis and pushrod ends. */
+  | 'secondChassis' | 'secondArm'
   | 'rockerPivot1' | 'rockerPivot2' | 'pushrodLower' | 'pushrodUpper'
   /** Steering-arm mechanism: its pivot axis. */
   | 'steerPivot1' | 'steerPivot2'
@@ -167,6 +168,7 @@ export function getPoint(g: DoubleWishboneGeometry, id: HardpointId): Vec3 | und
     case 'wheelCenter': return g.wheel.center;
     case 'damperChassis': return g.damper?.chassis; case 'damperArm': return g.damper?.armPoint;
     case 'ucaOut2': return g.uca.out2; case 'lcaOut2': return g.lca.out2;
+    case 'secondChassis': return g.second?.chassis; case 'secondArm': return g.second?.armPoint;
     case 'rockerPivot1': return g.rocker?.pivot1; case 'rockerPivot2': return g.rocker?.pivot2;
     case 'pushrodLower': return g.rocker?.pushrodLower; case 'pushrodUpper': return g.rocker?.pushrodUpper;
     case 'steerPivot1': return g.steering?.kind === 'arm' || g.steering?.kind === 'centerLink' ? g.steering.pivot1 : undefined;

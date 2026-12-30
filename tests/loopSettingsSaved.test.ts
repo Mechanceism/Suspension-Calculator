@@ -1,5 +1,5 @@
 // Round 12, N6 (user): "I know the model and tests are saved, but are the optimize goals also saved somewhere?" — the
-// goals were; the loop's own settings (Optimize menu) were kept only in the browser. Now saved with the project.
+// goals were; the loop's own settings (Optimize tab) were kept only in the browser. Now saved with the project.
 import { beforeEach, describe, expect, it } from 'vitest';
 import { useApp, defaultDesign, pickDesign } from '../src/app/store';
 import { serializeProject, importProject, modelSnapshot, FORMAT_VERSION } from '../src/app/project';

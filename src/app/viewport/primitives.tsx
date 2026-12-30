@@ -319,8 +319,8 @@ export const HitLink = memo(function HitLink({ a, b, radius }: { a: Vec3; b: Vec
   );
 }, drawnTheSame);
 
-/** Coilover between two mounts: damper body + shaft, with a helical spring drawn around it. */
-export const Coilover = memo(function Coilover({ a, b, color, coils = 9, radius = 26 }: { a: Vec3; b: Vec3; color: string; coils?: number; radius?: number }) {
+/** Coilover between two mounts: damper body + shaft, with a helical spring drawn around it (or one of them alone). */
+export const Coilover = memo(function Coilover({ a, b, color, coils = 9, radius = 26, what = 'coilover' }: { a: Vec3; b: Vec3; color: string; coils?: number; radius?: number; what?: 'spring' | 'damper' | 'coilover' }) {
   const geo = useMemo(() => {
     const A = new THREE.Vector3(a.x, a.y, a.z);
     const B = new THREE.Vector3(b.x, b.y, b.z);
@@ -347,9 +347,9 @@ export const Coilover = memo(function Coilover({ a, b, color, coils = 9, radius 
   }, [a, b, coils, radius]);
   return (
     <group>
-      <Line points={geo.body} color="#6b7280" lineWidth={9} />
-      <Line points={geo.shaft} color="#cbd2dc" lineWidth={3} />
-      <Line points={geo.helix} color={color} lineWidth={2} />
+      {what !== 'spring' && <Line points={geo.body} color={what === 'damper' ? color : '#6b7280'} lineWidth={what === 'damper' ? 7 : 9} />}
+      {what !== 'spring' && <Line points={geo.shaft} color="#cbd2dc" lineWidth={3} />}
+      {what !== 'damper' && <Line points={geo.helix} color={color} lineWidth={2} />}
     </group>
   );
 }, drawnTheSame);

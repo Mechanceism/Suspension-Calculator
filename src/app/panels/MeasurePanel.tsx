@@ -110,7 +110,7 @@ export function MeasurePanel({ cur }: { cur: Current | null }) {
     const span = keyDimSpan(m);
     holdDimension({ root, a: ia as PointKey, b: ib as PointKey, measure: m, value: v, travel: useTravel ? t : 0, role: 'find', key: true, lo: v - span, hi: v + span });
   };
-  const permanentFor = (m: DimMeasure) => (bothPoints ? permanentAllowed(ia as PointKey, ib as PointKey, m, geom.damperArm, geom.kind, layoutOf(geom)) : { ok: false, why: 'Needs two joints' });
+  const permanentFor = (m: DimMeasure) => (bothPoints ? permanentAllowed(ia as PointKey, ib as PointKey, m, geom.damperArm, geom.kind, layoutOf(geom), geom.second) : { ok: false, why: 'Needs two joints' });
 
   const close = () => toggleMeasure();
 
@@ -118,7 +118,7 @@ export function MeasurePanel({ cur }: { cur: Current | null }) {
   const setValue = (m: DimMeasure, v: number) => {
     if (!movingId || !isPoint(movingId) || !a || !b) return;
     const k = movingId;
-    const lockedAxis = ([0, 1, 2] as const).filter((ax) => pointAxisLocked(locks, root, k, ax, geom.damperArm, geom.kind, layoutOf(geom), geom.steerMechanism, geom.steeredAxle));
+    const lockedAxis = ([0, 1, 2] as const).filter((ax) => pointAxisLocked(locks, root, k, ax, geom.damperArm, geom.kind, layoutOf(geom), geom.steerMechanism, geom.steeredAxle, geom.second));
     const others = dims.filter((d) => d.root === root && isHeld(d)); // (Find / Not sure ones don't drive points)
     const sharesPoint = others.some((d) => d.a === k || d.b === k);
     if (!useTravel && !sharesPoint) {
@@ -249,7 +249,7 @@ export function MeasurePanel({ cur }: { cur: Current | null }) {
               Type a value and press Enter: <b>{anchorLabel(movingId!)}</b> moves, the other stays.
               {mode !== 'once' && ' The value is then held (🔒) and kept when you edit other points.'}
               {' '}🔓 holds the current value. Held dimensions are listed in the Locks tab.
-              {bothPoints && ' ☆ adds it as a key dimension (Vehicle → Key dimensions).'}
+              {bothPoints && ' ☆ adds it as a key dimension (Whole car → Key dimensions).'}
             </p>
           )}
         </>

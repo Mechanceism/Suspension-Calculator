@@ -12,12 +12,14 @@ import type { PlaybackFrame } from '../../core/tests/run';
 import { trackPath } from '../../core/tests/segments';
 import type { Severity } from '../../core/tests/checks';
 import { CORNER_IDS } from '../../core/vehicle/vehicle';
+import { autoSwitchNames } from '../autoSwitches';
 import { useApp } from '../store';
 import type { TestDesign } from '../tests';
 import { useRun, startTestRun } from './TestsPanels';
 import { useDisplay } from '../units';
 import { fmt } from './FieldRows';
 import { Local, Val } from './UnitText';
+import { Slider } from './Slider';
 import { setRunShowing } from '../live/liveLink';
 
 export interface PlaybackState {
@@ -107,10 +109,10 @@ export function rideViewOf(f: PlaybackFrame): RideView | undefined {
     const x = (v: number, v0: number) => v0 + k * (v - v0);
     // (Round 30, A4: the frame's speed and sideslip, for the aero drawn on the car.)
     const air = { speed: f.speed, sideslip: ((f.handling?.sideslip ?? 0) * Math.PI) / 180 };
-    rv = k === 1 ? { pose: f.ride.pose, travel: f.ride.travel, air } : {
+    rv = k === 1 ? { pose: f.ride.pose, travel: f.ride.travel, air, ...(f.racks ? { racks: f.racks } : {}) } : {
       pose: { heave: shownHeave(f), roll: x(f.ride.pose.roll, r0.pose.roll), pitch: shownPitch(f), ...(f.ride.pose.twist !== undefined ? { twist: x(f.ride.pose.twist, r0.pose.twist ?? 0) } : {}) },
       travel: Object.fromEntries(Object.entries(f.ride.travel).map(([id, v]) => [id, x(v, r0.travel[id as keyof typeof r0.travel])])) as RideView['travel'],
-      air,
+      air, ...(f.racks ? { racks: f.racks } : {}),
     };
     if (rv.pose !== f.ride.pose) truePoses.set(rv.pose, f.ride.pose);
     m.set(f, rv);
@@ -402,6 +404,11 @@ export function PlaybackBar({ test, compare = false }: { test: TestDesign | null
     return () => cancelAnimationFrame(raf.current);
   }, [pb.playing, frames, total]);
 
+  // (Round 38: the Switches that work by themselves: what each has passed on now, in words.)
+  const designSwitches = useApp((s) => s.switches);
+  const switching = !!frames[0]?.switches;
+  const switchNames = useMemo(() => (switching && designSwitches ? autoSwitchNames(useApp.getState()) : []), [switching, designSwitches]);
+
   const play = async () => {
     if (!test) return;
     // Paused while Play's run streams in: play on.
@@ -459,7 +466,7 @@ export function PlaybackBar({ test, compare = false }: { test: TestDesign | null
             : !pb.playing
             ? <button onClick={() => void play()} disabled={!test || (compare && !frames.length)} title={compare && !frames.length ? 'Run the cars on the tests first (left)' : `${pb.live ? 'Play the run as it is worked out' : frames.length && !stale ? 'Play the last run' : 'Run the test (results and playback in one go), playing it as it goes'} (Space)`}>▶ Play</button>
             : <button onClick={() => usePlayback.setState({ playing: false })} title="Pause (Space)">❚❚ Pause</button>}
-          <input type="range" min={0} max={total || 1} step={0.05} value={Math.min(pb.t, total)} disabled={!frames.length} onChange={(e) => seek(Number(e.target.value))} className="playback-slider" />
+          <Slider min={0} max={total || 1} step={0.05} value={Math.min(pb.t, total)} disabled={!frames.length} onChange={seek} className="playback-slider" />
           <span className="mono small-text">{fmt(Math.min(pb.t, total), 1)} / {fmt(total, 1)} s</span>
           <select value={pb.rate} onChange={(e) => usePlayback.setState({ rate: Number(e.target.value) })} title="Playback speed">
             {[0.25, 0.5, 1, 2].map((r) => <option key={r} value={r}>{r}×</option>)}
@@ -482,6 +489,7 @@ export function PlaybackBar({ test, compare = false }: { test: TestDesign | null
             <b>{cur.segment + 1}. {test.segments[cur.segment]?.name}</b> · {disp.format(cur.speed, 'm/s', 0)} · lateral {fmt(cur.ay, 2)} g · long. {fmt(cur.ax, 2)} g
             {cur.rack ? <> · rack <Val v={cur.rack} unit="mm" digits={1} /></> : ''}
             {cur.ride ? ` · roll ${fmt((cur.ride.pose.roll * 180) / Math.PI, 2)}° · pitch ${fmt((cur.ride.pose.pitch * 180) / Math.PI, 2)}°` : ''}
+            {cur.switches?.map((i, k) => <span key={k} title="What the Switch passes on at this moment"> · switch{cur.switches!.length > 1 ? ` ${k + 1}` : ''}: {switchNames[k]?.[i] ?? `input ${i + 1}`}</span>)}
             {cur.handling && (
               <span title="Handling (driver steering): distance off the path (+ = left of it), sideslip angle (where the car points vs where it goes) and the road-wheel steer angle">
                 {' · off line '}<span className={Math.abs(cur.handling.pathError) > 1 ? 'bad-text' : Math.abs(cur.handling.pathError) > 0.5 ? 'warn-text' : ''}><Val v={cur.handling.pathError} unit="m" digits={2} /></span>

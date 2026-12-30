@@ -47,6 +47,7 @@ import { Joint, Seg, Polyline, Tri, Wheel, PatchMesh, Coilover, Arrow } from './
 import { tireColors, GRIP_STOPS, GRIP_OVER, LOAD_STOPS } from '../gripColors';
 import { PAINT_NONE, useStrengthBy, type PartPaint, type PieceKey } from '../strengthPaint';
 import { GHOST_COLOR } from '../panels/Playback';
+import { Slider } from '../panels/Slider';
 import { useCanvasSettings } from '../device';
 import { CarTagsSync, CarTagsLayer, useCarTagRefs, useCarFlags, carRef, carBox, type CarTag } from './CarTags';
 
@@ -130,6 +131,9 @@ function CornerDrawing({ view, onOpen, active, wheelbase, tint, spin, hubName, t
       )}
       {vis.spring && p.damperChassis && p.damperArm && (
         <PartGroup name={nm('spring')} pts={[p.damperChassis, p.damperArm]} pick={pickPart}><Coilover a={p.damperChassis} b={p.damperArm} color={col('spring', COLORS.spring)} radius={22} coils={7} /></PartGroup>
+      )}
+      {vis.spring && p.secondChassis && p.secondArm && (
+        <PartGroup name={nm('second')} pts={[p.secondChassis, p.secondArm]} pick={pickPart}><Coilover a={p.secondChassis} b={p.secondArm} color={col('second', COLORS.second)} radius={16} coils={7} what={view.second ?? 'coilover'} /></PartGroup>
       )}
       {vis.spring && p.rockerPivot1 && p.rockerPivot2 && p.pushrodUpper && p.pushrodLower && p.damperArm && (
         <>
@@ -254,6 +258,11 @@ function forceList(model: VehicleModel): ForceArrow[] {
         const d = normalize(sub(ch, arm));
         out.push({ key: `${id}-sb`, kind: 'springs', from: ch, vec: scale(d, c.springForce), label: `${id} spring ${c.springForce.toFixed(0)} N (on body)` });
         out.push({ key: `${id}-sa`, kind: 'springs', from: arm, vec: scale(d, -c.springForce), label: `${id} spring (on arm)` });
+      }
+      if (pts.secondChassis && pts.secondArm && (c.secondForce ?? 0) > 0) {
+        const ch = toW(pts.secondChassis), arm = toW(pts.secondArm), d = normalize(sub(ch, arm)), f = c.secondForce!;
+        out.push({ key: `${id}-tb`, kind: 'springs', from: ch, vec: scale(d, f), label: `${id} second spring ${f.toFixed(0)} N (on body)` });
+        out.push({ key: `${id}-ta`, kind: 'springs', from: arm, vec: scale(d, -f), label: `${id} second spring (on arm)` });
       }
       if (Math.abs(c.sharedForce) > 0.5) {
         out.push({ key: `${id}-sh`, kind: 'shared', from: c.wheelCenter, vec: vec3(0, c.sharedForce, 0), label: `${id} bar/heave ${c.sharedForce.toFixed(0)} N` });
@@ -581,7 +590,7 @@ function AckermannLines({ model, frame }: { model: VehicleModel; frame: RefObjec
       if (!ids.includes(l.id)) continue;
       const root = rootOf(l.id, s.links);
       const g = all[root].geom;
-      if (([0, 2] as const).some((ax) => pointAxisLocked(s.locks, root, 'trOuter', ax, g.damperArm, g.kind, layoutOf(g), g.steerMechanism, g.steeredAxle))) {
+      if (([0, 2] as const).some((ax) => pointAxisLocked(s.locks, root, 'trOuter', ax, g.damperArm, g.kind, layoutOf(g), g.steerMechanism, g.steeredAxle, g.second))) {
         s.notify(`${l.id}'s outer tie-rod joint is locked (X or Z): unlock it to move it here.`, 'warn');
         return false;
       }
@@ -834,7 +843,7 @@ function VehiclePoints({ model, frame, editable }: { model: VehicleModel; frame:
         const cv = model.corners[id];
         if (!cv) return null;
         const g = all[rootOf(id, designs.links)].geom;
-        const keys = activePointKeys(g.kind ?? 'doubleWishbone', layoutOf(g), g.steerMechanism ?? 'rack', g.steeredAxle);
+        const keys = activePointKeys(g.kind ?? 'doubleWishbone', layoutOf(g), g.steerMechanism ?? 'rack', g.steeredAxle, g.second);
         const pl = placement(id, L);
         const tw = twistIn(model);
         return keys.map((k) => {
@@ -937,7 +946,7 @@ function ForceToggles() {
       </label>
       <label className="force-scale">
         Size
-        <input type="range" min={0.02} max={0.4} step={0.01} value={k} onChange={(e) => set('forceScale', Number(e.target.value))} />
+        <Slider min={0.02} max={0.4} step={0.01} numbers={false} value={k} onChange={(v) => set('forceScale', v)} />
       </label>
     </details>
   );
@@ -1064,7 +1073,6 @@ export function VehicleViewport({ model, memoryKey = 'vehicle', active = true, g
       <ViewButtons />
       <ForceToggles />
       {paint !== undefined ? <StrengthKey any={!!paint} /> : <GripKey model={mainHidden ? null : model} />}
-      <div className="viewport-hint">{editable ? 'Click a joint to move it (linked corners move mirrored) · ' : ''}📏 Measure between any points · double-click a corner to edit it in the Corner view · arrows start where each force acts</div>
       {model?.error && <div className="viewport-error">{disp.local(model.error)}</div>}
     </div>
   );

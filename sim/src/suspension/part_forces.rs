@@ -7,6 +7,9 @@ use crate::solver::*;
 use crate::v3::*;
 use serde::{Deserialize, Serialize};
 
+/// The second spring's joint, and what it is called as a part.
+pub const SECOND: &str = "second spring / damper";
+pub const SECOND_PART: &str = "second spring and its mounts";
 /// Numbers by part, in the order they came.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ByPart<T>(pub Vec<(Str, T)>);
@@ -96,6 +99,7 @@ pub fn parts_of(j: &JointForce, o: &PartsOf) -> Vec<PartForce> {
             "UCA ball joint" => return one("upper ball joint".into(), j.mag(0, 5)),
             "LCA ball joint" => return one("lower ball joint".into(), j.mag(0, 5)),
             "strut through the top mount" => return one("strut (side load)".into(), j.mag(0, 5)),
+            SECOND => return one(SECOND_PART.into(), j.mag(0, 5)),
             "spring / damper" => return one(if o.strut { "strut" } else { "coilover and its mounts" }.into(), j.mag(0, 5)),
             _ => {}
         }

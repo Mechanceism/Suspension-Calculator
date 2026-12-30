@@ -56,6 +56,7 @@ fn arm_mounted(g: &CornerGeometry, arm: &str) -> Vec<(&'static str, f64)> {
     let share = |p: Vec3| if span.abs() > 1.0 { (p.x - xp) / span } else { 0.5 };
     let mut out = vec![];
     if let Some(d) = g.damper.as_ref().filter(|d| d.arm == arm) { out.push(("damperArm", share(d.arm_point))); }
+    if let Some(u) = g.second.as_ref().filter(|u| u.arm == arm) { out.push(("secondArm", share(u.arm_point))); }
     if let Some(r) = g.rocker.as_ref().filter(|r| r.pushrod_body == arm) { out.push(("pushrodLower", share(r.pushrod_lower))); }
     out
 }
@@ -64,6 +65,7 @@ fn upright_points(g: &CornerGeometry) -> Vec<&'static str> {
     if g.uca.out2.is_some() { ids.push("ucaOut2"); }
     if g.lca.out2.is_some() { ids.push("lcaOut2"); }
     if g.damper.as_ref().is_some_and(|d| d.arm == "upright") { ids.push("damperArm"); }
+    if g.second.as_ref().is_some_and(|u| u.arm == "upright") { ids.push("secondArm"); }
     if g.rocker.as_ref().is_some_and(|r| r.pushrod_body == "upright") { ids.push("pushrodLower"); }
     ids
 }

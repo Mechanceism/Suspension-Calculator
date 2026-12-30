@@ -1,4 +1,5 @@
 //! The driver: where the car is on the course, the steering toward the line, and the pedals toward the planned speed.
+use crate::switches::*;
 use crate::assemble::Assembled;
 use crate::drift::*;
 use crate::drives::*;
@@ -35,9 +36,9 @@ impl DriverSegment {
 #[derive(Clone)]
 pub struct DriverOptions {
     pub hands: DriverSpec, pub exact: bool, pub k0: f64, pub resist: Option<SpeedFn>, /** Some: in place of the car's own engines (`None` inside: not limited). */ pub power: Option<Option<SpeedFn>>,
-    pub line: Option<Arc<PlannedLine>>, pub catch_slides: bool, pub room: Option<Vec<f64>>, pub feet: bool, pub slide_ease: bool, pub line_ease: bool,
+    pub resist_sets: Vec<SpeedFn>, pub line: Option<Arc<PlannedLine>>, pub catch_slides: bool, pub room: Option<Vec<f64>>, pub feet: bool, pub slide_ease: bool, pub line_ease: bool,
 }
-impl Default for DriverOptions { fn default() -> Self { DriverOptions { hands: Default::default(), exact: false, k0: 0.0, resist: None, power: None, line: None, catch_slides: true, room: None, feet: true, slide_ease: true, line_ease: true } } }
+impl Default for DriverOptions { fn default() -> Self { DriverOptions { hands: Default::default(), exact: false, k0: 0.0, resist: None, resist_sets: vec![], power: None, line: None, catch_slides: true, room: None, feet: true, slide_ease: true, line_ease: true } } }
 #[derive(Clone, Copy, Debug, Default)]
 pub struct CarOnCourse { pub segment: usize, pub s: f64, pub total: f64, pub e_y: f64, pub e_psi: f64, pub u: f64, pub v: f64, pub at: CourseWhere, /** The center of gravity and the body's heading. */ pub cg: V3, pub heading: f64 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -59,11 +60,12 @@ pub struct SlideState { pub b: f64, #[serde(with = "crate::json::inf")] pub sinc
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[allow(non_snake_case)]
 pub struct PedalState { #[serde(with = "crate::json::nan")] pub F: f64, pub side: f64, #[serde(with = "crate::json::inf")] pub off: f64, pub line: bool, pub edge: bool }
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Debug, PartialEq)]
 #[allow(non_snake_case)]
 pub struct WorldDriverState {
     pub hands: SteerState, pub K: f64, pub hint: usize, pub hint_cg: usize, pub sty: StyleState, pub fresh: bool, pub steer_fx: Option<SteerFx>,
     pub slide: SlideState, pub drift: (f64, bool), pub pedal: PedalState, pub ease: f64,
+    /** The automatic Switches: how much of each input there is, and the last push with the most the car could drive (N). */ pub mix: Mix, pub push: (f64, f64),
 }
 pub const LINE_RESERVE: f64 = 0.45;
 pub const SLIDE_BETA: f64 = 0.06; pub const SLIDE_FEEL: f64 = 0.15; pub const SLIDE_PEDALS: f64 = 0.02; pub const SLIDE_BACK: f64 = 1.0; pub const SLIDE_LEAD: f64 = 0.075; pub const SLIDE_RATE_FEEL: f64 = 0.05; pub const SLIDE_YAW: f64 = 0.1;
@@ -94,13 +96,17 @@ fn sum4(f: impl Fn(usize) -> f64) -> f64 { (0..4).fold(0.0, |a, k| a + f(k)) }
 /// The car and course as the driver knows them, fixed for the run.
 #[allow(non_snake_case)]
 struct Knows {
-    p: Arc<VehicleProblem>, table: Arc<SteerTable>, sys: Option<SteerSystem>, levers: Option<Arc<SteerLevers>>, tp: f64, eff_sign: f64, L: f64, a_cg: f64, b_cg: f64, mass: f64, pulled: f64, t_share: f64,
+    p: Arc<VehicleProblem>, /** The car with the steering in use. */ steer_p: Arc<VehicleProblem>, table: Arc<SteerTable>, sys: Option<SteerSystem>, levers: Option<Arc<SteerLevers>>, tp: f64, eff_sign: f64, L: f64, a_cg: f64, b_cg: f64, mass: f64, pulled: f64, t_share: f64,
     static_load: [f64; 4], drive: [DriveMount; 4], brake: [BrakeMount; 4], abs: On, abs_low: On, diff: [DiffType; 2], drives: On, brakes: On, hb: On, s_brakes: Vec<SBrake>,
     power: Option<SpeedFn>, units: Vec<DriveUnit>, multi: bool, cd0: DiffType, rear_power: Option<SpeedFn>, mu: f64, a_brake: f64, a_drive: f64,
     segs: Vec<DriverSegment>, starts: Vec<f64>, map: Arc<SurfaceMap>, o: DriverOptions,
     // Changing each step:
     u_now: f64, need: [f64; 4], reserve: bool,
+    // The automatic Switches (none: all as the car is described): the inputs' steering, and the mix it's made for.
+    base: Option<Box<Own>>, sets: Arc<Vec<Option<SteerSet>>>, made: Mix, split: Option<Split>, resist_now: Vec<(f64, Option<usize>)>, brake_in: Option<(usize, usize)>, air_in: Option<(usize, usize)>,
 }
+/// The car's own, as described.
+struct Own { p: Arc<VehicleProblem>, table: Arc<SteerTable>, levers: Option<Arc<SteerLevers>>, abs: On, abs_low: On }
 pub struct WorldDriver { pub st: WorldDriverState, k: Knows }
 impl Knows {
     fn has_drives(&self, k: usize) -> bool { self.drives[k] }
@@ -169,7 +175,7 @@ impl Knows {
         if drive {
             let (lo, hi) = drive_band(cd, self.p.drive_split);
             if hi - lo > 1e-9 { return min3(f + r, if lo > 1e-6 { f / lo } else { INF }, if hi < 1.0 - 1e-6 { r / (1.0 - hi) } else { INF }); }
-        } else { return most_braking(f, r, self.p.brake_bias, self.p.brake_bias_curve.as_ref()); }
+        } else { return match &self.split { Some(s) => s.most(f, r), None => most_braking(f, r, self.p.brake_bias, self.p.brake_bias_curve.as_ref()) }; }
         let share = min(0.999, max(0.001, self.p.drive_split));
         min(f / share, r / (1.0 - share))
     }
@@ -189,7 +195,7 @@ impl Knows {
         let has = |k: usize| (if drive { self.drives[k] } else { self.brakes[k] }) && !cut[k];
         let (fr, re) = (has(FL) || has(FR), has(RL) || has(RR));
         if !fr && !re { return; }
-        let mut sf = min(1.0, max(0.0, if drive { self.p.drive_split } else { bias_at(self.p.brake_bias, self.p.brake_bias_curve.as_ref(), f) }));
+        let mut sf = min(1.0, max(0.0, if drive { self.p.drive_split } else { match &self.split { Some(s) => s.at(f), None => bias_at(self.p.brake_bias, self.p.brake_bias_curve.as_ref(), f) } }));
         if drive && fr && re {
             let (lo, hi) = drive_band(cd, self.p.drive_split);
             if hi - lo > 1e-9 {
@@ -230,6 +236,57 @@ impl Knows {
             for k in 0..4 { if b.corners[k] && is_left(k) == (side > 0.0) { brake[k] = max(brake[k], amt * max(0.0, t[k].cap_x)); most = max(most, amt); } }
         }
         if most > 0.0 { note.steer_brake = Some(most); }
+    }
+    /// The automatic Switches a step on, and the car made for where they are.
+    fn switches(&mut self, st: &mut WorldDriverState, car: &mut WorldCar, t: &Tires, u: f64, beta: f64, yaw: f64, h: f64) {
+        {
+            let frac = if self.table.limit > 0.0 && self.table.limit.is_finite() { min(1.0, st.hands.rack.abs() / self.table.limit) } else { 0.0 };
+            let frame = self.signal_frame(st, t, frac, Now { u, beta, yaw, ft: st.push.0, drive_max: st.push.1 });
+            let sig = eval_signals(&self.p.signals, &frame);
+            let fresh = st.fresh;
+            mix_step(&self.p.switches, &mut st.mix, |id| sig.get(id).copied().unwrap_or(0.0), h, fresh);
+        }
+        if self.made == st.mix { return; }
+        self.made = st.mix.clone();
+        let Some(own) = &self.base else { return };
+        let (own_p, own_table, own_levers, own_abs, own_low) = (own.p.clone(), own.table.clone(), own.levers.clone(), own.abs, own.abs_low);
+        let sw = &own_p.switches;
+        let steer = parts_of(sw, &st.mix, SwitchKind::Steer);
+        let set = |at: Option<(usize, usize)>| at.and_then(|a| self.sets[flat(sw, a)].as_ref());
+        if !self.table.ideal && sw.iter().any(|s| s.kind == SwitchKind::Steer) {
+            let (table, levers) = match steer[..] {
+                [(_, at)] => set(at).map_or((own_table.clone(), own_levers.clone()), |s| (s.table.clone(), s.levers.clone())),
+                _ => {
+                    let table = mix_tables(&steer.iter().map(|&(w, at)| (w, set(at).map_or(&*own_table, |s| &*s.table))).collect::<Vec<_>>());
+                    let levers = mix_levers(&steer.iter().map(|&(w, at)| (w, set(at).map_or(own_levers.as_deref(), |s| s.levers.as_deref()))).collect::<Vec<_>>(), &table.rack);
+                    (Arc::new(table), levers.map(Arc::new))
+                }
+            };
+            let p = set(most_of(&steer)).map_or(own_p.clone(), |s| s.p.clone());
+            // (The hands stay where they are: the wheels turn with the ratio.)
+            if !st.fresh && !table.none { let l = table.limit; st.hands.rack = max(-l, min(l, st.hands.rack)); st.hands.delta = table.eff_at(st.hands.rack, st.hands.delta); }
+            self.table = table; self.levers = levers; self.steer_p = p;
+        }
+        if sw.iter().any(|s| s.kind == SwitchKind::Brake) {
+            let parts = parts_of(sw, &st.mix, SwitchKind::Brake);
+            let of = |a: (usize, usize)| sw[a.0].sets[a.1].brake.as_ref();
+            self.split = Some(Split { of: parts.iter().map(|&(w, at)| at.and_then(of).map_or_else(|| (w, own_p.brake_bias, own_p.brake_bias_curve.clone()), |b| (w, b.bias, b.curve.clone()))).collect() });
+            self.brake_in = most_of(&parts);
+            let b = self.brake_in.and_then(of);
+            self.abs = b.map_or(own_abs, |b| std::array::from_fn(|k| b.abs[k])); self.abs_low = b.map_or(own_low, |b| std::array::from_fn(|k| b.abs_low[k]));
+            car.c.set_abs(self.abs);
+        }
+        if sw.iter().any(|s| s.kind == SwitchKind::Air) {
+            let parts = parts_of(sw, &st.mix, SwitchKind::Air);
+            self.air_in = most_of(&parts);
+            self.resist_now = parts.iter().map(|&(w, at)| (w, at.map(|a| flat(sw, a)))).collect();
+            car.c.set_air(Some(self.resist_now.clone()));
+        }
+    }
+    fn resist(&self, u: f64) -> f64 {
+        let own = || self.o.resist.as_ref().map_or(0.0, |f| f(u));
+        if self.resist_now.is_empty() { return own(); }
+        self.resist_now.iter().fold(0.0, |a, &(w, i)| a + w * i.and_then(|i| self.o.resist_sets.get(i)).map_or_else(own, |f| f(u)))
     }
     fn signal_frame(&self, st: &WorldDriverState, t: &Tires, frac: f64, now: Now) -> SignalFrame {
         let sgn = or(sign(st.hands.delta), 1.0);
@@ -313,9 +370,12 @@ impl WorldDriver {
         segs.iter().fold(0.0, |a, s| { starts.push(a); a + s.distance });
         let st = WorldDriverState {
             hands: SteerState::default(), K: o.k0, hint: 0, hint_cg: 0, sty: StyleState { hb: 0.0, turn: 0.0, ll: 0.0, ll_done: false, en: INF, side: 0.0, onset: INF, kicked: false, swap: false }, fresh: true, steer_fx: None,
-            slide: SlideState { b: 0.0, since: INF, m: 0.0, pb: None, r: 0.0 }, drift: (0.0, false), pedal: PedalState { F: f64::NAN, side: 0.0, off: INF, line: false, edge: false }, ease: 0.0,
+            slide: SlideState { b: 0.0, since: INF, m: 0.0, pb: None, r: 0.0 }, drift: (0.0, false), pedal: PedalState { F: f64::NAN, side: 0.0, off: INF, line: false, edge: false }, ease: 0.0, mix: vec![], push: (0.0, 0.0),
         };
+        let autos = !p.switches.is_empty();
+        let base = autos.then(|| Box::new(Own { p: p.clone(), table: table.clone(), levers: levers.clone(), abs: std::array::from_fn(|k| cs[k].abs), abs_low: std::array::from_fn(|k| cs[k].abs_low) }));
         let k = Knows {
+            base, sets: if p.switches.iter().any(|s| s.kind == SwitchKind::Steer) { steer_sets(p, asm) } else { Default::default() }, made: vec![], split: None, resist_now: vec![], brake_in: None, air_in: None, steer_p: p.clone(),
             tp: if sys.is_some() { pneumatic_trail(p) } else { 0.0 }, table, sys, levers, eff_sign, L: l, a_cg: max(0.05 * l, l - b_cg), b_cg, mass, pulled, t_share, static_load: sl,
             drive: std::array::from_fn(|k| cs[k].drive), brake: std::array::from_fn(|k| cs[k].brake), abs: std::array::from_fn(|k| cs[k].abs), abs_low: std::array::from_fn(|k| cs[k].abs_low),
             diff: [p.diff.front.unwrap_or_default(), p.diff.rear.unwrap_or_default()], drives, brakes, hb, s_brakes, power, units, multi, cd0, rear_power, mu, a_brake, a_drive, segs, starts, map: map.clone(), o, p: p.clone(),
@@ -324,6 +384,22 @@ impl WorldDriver {
         WorldDriver { st, k }
     }
     pub fn table(&self) -> &Arc<SteerTable> { &self.k.table }
+    /// What a corner's own rack is at, as the first rack's travel that would put it there.
+    pub fn rack_of(&self, k: usize) -> f64 {
+        let rack = self.st.hands.rack;
+        let Some(own) = self.k.base.as_ref().filter(|b| !Arc::ptr_eq(&b.p, &self.k.steer_p) || self.k.p.switches.iter().any(|s| s.kind == SwitchKind::Steer)) else { return rack };
+        let sw = &own.p.switches; let mut at = 0.0;
+        for (w, i) in parts_of(sw, &self.st.mix, SwitchKind::Steer) {
+            let p = i.and_then(|a| self.k.sets[flat(sw, a)].as_ref()).map_or(&own.p, |s| &s.p);
+            at += w * p.steering.as_ref().map_or(rack, |s| s.corner_rack(k, rack));
+        }
+        match own.p.steering.as_ref().and_then(|s| s.own_rack(k)) { Some(r) if r.scale.abs() > 1e-9 => at / r.scale, _ => at }
+    }
+    /// The input each automatic Switch has the most of.
+    pub fn inputs(&self) -> Vec<usize> { self.st.mix.iter().map(|w| w.iter().enumerate().fold((0, -1.0), |a, (i, &x)| if x > a.1 { (i, x) } else { a }).0).collect() }
+    /// The aero and the brakes' split in use, where a Switch has them other than the car's own.
+    pub fn air_in(&self) -> Option<&SwitchSet> { self.k.air_in.map(|a| &self.k.p.switches[a.0].sets[a.1]) }
+    pub fn brake_in(&self) -> Option<&SwitchSet> { self.k.brake_in.map(|a| &self.k.p.switches[a.0].sets[a.1]) }
     pub fn locate(&mut self, car: &WorldCar, s: &WorldState) -> CarOnCourse {
         let front = locate(&self.k.map, s.p[0], s.p[1], self.st.hint);
         self.st.hint = front.segment;
@@ -345,6 +421,7 @@ impl WorldDriver {
         let (L, mass, pulled) = (k.L, k.mass, k.pulled);
         let (u, w) = (on.u, on.at);
         k.u_now = max(u, 0.0);
+        if k.base.is_some() { k.switches(st, car, &T, u, atan2(on.v, max(u.abs(), 0.5)), s.w[2], h); }
         let grav = G * sin(w.bank) * cos(w.grade);
         if last.is_some() && !st.fresh && u >= KINEMATIC_SPEED {
             let ay = sum4(|i| T[i].fy) / (mass * G);
@@ -417,11 +494,11 @@ impl WorldDriver {
             st.fresh = false;
         } else if let (Some(lv), Some(sys)) = (&k.levers, &k.sys) {
             let mut per = [None; 4];
-            let assisted = k.p.steering.as_ref().is_some_and(|s| s.assist.is_some());
-            let tq = tire_steer_torque(lv, &k.p, st.hands.rack, &T, &k.table.wheel_angles(st.hands.rack, st.hands.delta), &s.o, k.tp, if assisted { Some(&mut per) } else { None });
-            let groups = if assisted { Some(steer_groups(lv, &k.p, &per, sys)) } else { None };
+            let assisted = k.steer_p.steering.as_ref().is_some_and(|s| s.assist.is_some());
+            let tq = tire_steer_torque(lv, &k.steer_p, st.hands.rack, &T, &k.table.wheel_angles(st.hands.rack, st.hands.delta), &s.o, k.tp, if assisted { Some(&mut per) } else { None });
+            let groups = if assisted { Some(steer_groups(lv, &k.steer_p, &per, sys)) } else { None };
             let lim = match &groups { Some(g) => sys.limit_by(g, u), None => sys.limit(tq, u) };
-            let kr = or(road_per_wheel(&k.table, &k.p, st.hands.rack), 1e-6);
+            let kr = or(road_per_wheel(&k.table, &k.steer_p, st.hands.rack), 1e-6);
             let sgn = k.eff_sign;
             let to_eff = SteerRates { up: (if sgn > 0.0 { lim.up } else { lim.down }) * kr, down: (if sgn > 0.0 { lim.down } else { lim.up }) * kr, pushed: lim.pushed * sgn, back: lim.back * kr };
             let d = &k.o.hands;
@@ -441,7 +518,7 @@ impl WorldDriver {
         let Some(sg) = k.segs.get(i) else { return (dr, on, note) };
         let s_in = min(max(on.s, 0.0), sg.distance);
         let (v_set, a_set) = sg.set(s_in);
-        let grade_f = pulled * G * sin(k.slope(on.total)); let res = k.o.resist.as_ref().map_or(0.0, |f| f(max(u, 0.0)));
+        let grade_f = pulled * G * sin(k.slope(on.total)); let res = k.resist(max(u, 0.0));
         note.set = v_set;
         let yaw = s.w[2];
         if k.o.exact {
@@ -452,6 +529,7 @@ impl WorldDriver {
             note.force = ft;
             if ft > 0.0 && can_drive { k.share_out(ft, true, &T, &NONE, &mut dr.drive); } else if ft < 0.0 && can_brake { k.share_out(-ft * (1.0 - k.t_share), false, &T, &NONE, &mut dr.brake); }
             let drive_max = if can_drive { k.along(true, &T, &NONE) } else { 0.0 };
+            st.push = (ft, drive_max);
             k.steer_braking(st, &mut dr.brake, &T, on.total, &mut note, Now { u, beta, yaw, ft, drive_max });
             dr.trailer_brake = k.trailer_braking(ft);
             return (dr, on, note);
@@ -605,6 +683,7 @@ impl WorldDriver {
             }
             k.share_out(-ft * (1.0 - k.t_share) + extra, false, &T, &NONE, &mut dr.brake);
         }
+        st.push = (ft, drive_max);
         k.steer_braking(st, &mut dr.brake, &T, on.total, &mut note, Now { u, beta, yaw, ft, drive_max });
         dr.trailer_brake = k.trailer_braking(ft);
         (dr, on, note)

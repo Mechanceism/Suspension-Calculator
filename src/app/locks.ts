@@ -38,22 +38,22 @@ export const lockKeys = {
  * Is this coordinate locked, directly or because a part it belongs to is locked? A point the corner's
  * suspension type doesn't use counts as locked (nothing may free it).
  */
-export function pointAxisLocked(locks: Locks, root: CornerId, k: PointKey, axis: 0 | 1 | 2, damperArm: ArmChoice, kind: SuspensionKind = 'doubleWishbone', layout: SpringLayout = 'coilover', steer: 'rack' | 'arm' | 'centerLink' = 'rack', steeredAxle = false): boolean {
-  if (!activePointKeys(kind, layout, steer, steeredAxle).includes(k)) return true;
+export function pointAxisLocked(locks: Locks, root: CornerId, k: PointKey, axis: 0 | 1 | 2, damperArm: ArmChoice, kind: SuspensionKind = 'doubleWishbone', layout: SpringLayout = 'coilover', steer: 'rack' | 'arm' | 'centerLink' = 'rack', steeredAxle = false, second?: { arm: string } | null): boolean {
+  if (!activePointKeys(kind, layout, steer, steeredAxle, second).includes(k)) return true;
   if (locks[lockKeys.point(root, k, axis)]) return true;
-  return ownersOf(k, componentDefs(damperArm, kind, layout, 'lca', steer, steeredAxle)).some((c) => locks[lockKeys.part(root, c)]);
+  return ownersOf(k, componentDefs(damperArm, kind, layout, 'lca', steer, steeredAxle, second)).some((c) => locks[lockKeys.part(root, c)]);
 }
 
-export const pointLocked = (locks: Locks, root: CornerId, k: PointKey, damperArm: ArmChoice, kind: SuspensionKind = 'doubleWishbone', layout: SpringLayout = 'coilover', steer: 'rack' | 'arm' | 'centerLink' = 'rack') =>
-  ([0, 1, 2] as const).every((a) => pointAxisLocked(locks, root, k, a, damperArm, kind, layout, steer));
+export const pointLocked = (locks: Locks, root: CornerId, k: PointKey, damperArm: ArmChoice, kind: SuspensionKind = 'doubleWishbone', layout: SpringLayout = 'coilover', steer: 'rack' | 'arm' | 'centerLink' = 'rack', steeredAxle = false, second?: { arm: string } | null) =>
+  ([0, 1, 2] as const).every((a) => pointAxisLocked(locks, root, k, a, damperArm, kind, layout, steer, steeredAxle, second));
 
-export const anyAxisLocked = (locks: Locks, root: CornerId, k: PointKey, damperArm: ArmChoice, kind: SuspensionKind = 'doubleWishbone', layout: SpringLayout = 'coilover', steer: 'rack' | 'arm' | 'centerLink' = 'rack') =>
-  ([0, 1, 2] as const).some((a) => pointAxisLocked(locks, root, k, a, damperArm, kind, layout, steer));
+export const anyAxisLocked = (locks: Locks, root: CornerId, k: PointKey, damperArm: ArmChoice, kind: SuspensionKind = 'doubleWishbone', layout: SpringLayout = 'coilover', steer: 'rack' | 'arm' | 'centerLink' = 'rack', steeredAxle = false, second?: { arm: string } | null) =>
+  ([0, 1, 2] as const).some((a) => pointAxisLocked(locks, root, k, a, damperArm, kind, layout, steer, steeredAxle, second));
 
 const DERIVED_LABELS: Record<string, string> = { length: 'length', inclination: 'pivot-axis inclination', planAngle: 'pivot-axis plan angle', frontViewAngle: 'front-view angle' };
 const PART_LABELS: Record<ComponentId, string> = {
   chassis: 'Chassis / frame (all mounts)', uca: 'Upper control arm (whole part)', lca: 'Lower control arm (whole part)',
-  upright: 'Upright (whole part)', tieRod: 'Tie rod (whole part)', rack: 'Steering rack mount', spring: 'Coilover mounts', wheel: 'Wheel center',
+  upright: 'Upright (whole part)', tieRod: 'Tie rod (whole part)', rack: 'Steering rack mount', spring: 'Coilover mounts', second: 'Second spring / damper mounts', wheel: 'Wheel center',
 };
 
 export interface LockInfo {

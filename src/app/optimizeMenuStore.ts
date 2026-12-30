@@ -1,33 +1,22 @@
 /**
- * Round 6 (H3), round 7: the optimizers live in the Optimize menu in the top bar — their run buttons, results and
- * settings in one place (the Tests page keeps its own run, with the menu's settings). The menu's state: open or not,
- * and which optimizer it shows (the whole car's — Vehicle and Tests — or the active corner design's).
+ * Round 6 (H3), round 7, round 38 (U4): the optimizers live in the Optimize tab — which one it shows: the active corner
+ * design's, the whole car's, or the tests'. (Its window, *Optimize* in the Window menu, shows the same beside the other
+ * tabs.)
  */
 import { create } from 'zustand';
-import type { Workspace } from './store';
+import { useApp } from './store';
 
-export type OptimizeMenuTab = 'vehicle' | 'corner';
-export const useOptimizeMenu = create<{ open: boolean; tab: OptimizeMenuTab; from?: Workspace }>(() => ({ open: false, tab: 'vehicle' }));
+export type OptimizeMenuTab = 'corner' | 'vehicle' | 'tests';
+/** Round 38, step 3: what the optimizer shown works with, one topic at a time. */
+export type OptimizeTopic = 'loop' | 'rates' | 'goals' | 'cases' | 'limits' | 'search';
+export const useOptimizeMenu = create<{ tab: OptimizeMenuTab; topic: Record<OptimizeMenuTab, OptimizeTopic> }>(() => ({
+  tab: 'vehicle', topic: { corner: 'goals', vehicle: 'goals', tests: 'loop' },
+}));
+export const setOptimizeTopic = (tab: OptimizeMenuTab, topic: OptimizeTopic) => useOptimizeMenu.setState((s) => ({ topic: { ...s.topic, [tab]: topic } }));
 
-/** Open the Optimize menu at a tab (from a page's "Settings…" link); with `section`, scrolled to that section (its
- * element id) and opened. */
-export function openOptimizeSettings(tab: OptimizeMenuTab, section?: string) {
-  useOptimizeMenu.setState({ open: true, tab });
-  if (!section || typeof document === 'undefined') return;
-  // After the menu has rendered.
-  setTimeout(() => {
-    const el = document.getElementById(section);
-    if (!el) return;
-    if (el instanceof HTMLDetailsElement) el.open = true;
-    el.scrollIntoView({ block: 'start', behavior: 'smooth' });
-  }, 50);
-}
-
-/** The menu's own button: it opens at the tab for the page you are on (Corner → the corner's, any other → the whole
- * car's); a tab picked by hand is kept until the page changes. */
-export function toggleOptimizeMenu(workspace: Workspace) {
-  const m = useOptimizeMenu.getState();
-  if (m.open) { useOptimizeMenu.setState({ open: false }); return; }
-  const tab = m.from === workspace ? m.tab : workspace === 'corner' ? 'corner' : 'vehicle';
-  useOptimizeMenu.setState({ open: true, tab, from: workspace });
+/** The Optimize tab at an optimizer (from a page's link), and at a topic of it. */
+export function openOptimizeSettings(tab: OptimizeMenuTab, topic?: OptimizeTopic) {
+  useOptimizeMenu.setState({ tab });
+  if (topic) setOptimizeTopic(tab, topic);
+  if (useApp.getState().workspace !== 'optimize') useApp.getState().set('workspace', 'optimize');
 }

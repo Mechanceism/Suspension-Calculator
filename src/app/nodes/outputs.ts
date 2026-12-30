@@ -6,7 +6,7 @@
 import { toGeometry, resolvedCorner, type DesignState, type EditableGeometry, type PointKey, type Axle } from '../store';
 import { DoubleWishbone, type CornerState } from '../../core/suspension/doubleWishbone';
 import { characteristics, deg } from '../../core/suspension/characteristics';
-import { springLength } from '../../core/suspension/spring';
+import { springLength, secondLength, secondForceAt } from '../../core/suspension/spring';
 import type { CornerId } from '../../core/vehicle/vehicle';
 
 export type OutputKey = 'kpi' | 'caster' | 'scrub' | 'trail' | 'camberGain' | 'bumpSteer' | 'rcHeight' | 'rcMigration' | 'motionRatio' | 'wheelRate';
@@ -58,7 +58,10 @@ export function outputsOf(g: EditableGeometry, springRate: number): DesignOutput
         if (lm !== null && lp !== null && Math.abs(dy) > 1e-9) {
           const mr = -(lp - lm) / dy;
           put(out, 'motionRatio', mr);
-          put(out, 'wheelRate', springRate * mr * mr);
+          // (Round 38, step 6: a second spring's as it is there: just touching, half of it.)
+          const l1 = secondLength(minus), l2 = secondLength(plus);
+          const second = l1 !== null && l2 !== null ? ((secondForceAt(corner.geometry, l2) - secondForceAt(corner.geometry, l1)) / dy) * (-(l2 - l1) / dy) : 0;
+          put(out, 'wheelRate', springRate * mr * mr + second);
         }
       }
     }

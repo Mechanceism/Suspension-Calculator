@@ -2,32 +2,49 @@ import { describe, expect, it } from 'vitest';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { VehicleSidebar } from '../src/app/panels/VehiclePanels';
+import { LeftSidebar } from '../src/app/panels/LeftSidebar';
+import { useApp } from '../src/app/store';
+import { shown } from './shown';
+import type { CornerTopic, VehicleTopic } from '../src/app/topics';
+
+// Round 38, step 3: one topic at a time.
+const car = (vehicleTab: VehicleTopic) => { shown(useApp, { vehicleTab }); return renderToStaticMarkup(createElement(VehicleSidebar, { model: null, corner: null })); };
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+const noModel = { current: null, sweep: [], error: null } as any;
+const corner = (leftTab: CornerTopic) => { shown(useApp, { leftTab }); return renderToStaticMarkup(createElement(LeftSidebar, { model: noModel })); };
 
 // Round 8: the Inputs tabs, less cluttered.
-describe('Vehicle → Inputs', () => {
+describe('Whole car → Inputs', () => {
   it('has no Corners section (J1: the Corner page has the corner box)', () => {
-    const h = renderToStaticMarkup(createElement(VehicleSidebar, { model: null }));
-    expect(h).toContain('<summary><span>Vehicle</span>');
-    expect(h).not.toContain('<summary><span>Corners</span>');
+    const h = car('vehicle');
+    expect(h).toContain('<h2>Vehicle</h2>');
+    expect(h).not.toContain('title="Corners"');
     expect(h).not.toContain('Front left / right same dimensions');
   });
 });
 
-describe('the Optimize menu beside the left panel (J2)', () => {
-  it('is placed from the left panel\'s width, which the app keeps in --left-w as the panel is resized', async () => {
-    const { readFileSync } = await import('node:fs');
-    const css = readFileSync('src/app/styles.css', 'utf8');
-    const rule = /\.optimize-menu-panel \{([^}]*)\}/.exec(css)?.[1] ?? '';
-    expect(rule).toContain('position: fixed');
-    expect(rule).toMatch(/left: calc\(var\(--left-w/);
-    expect(rule).toMatch(/bottom: \d+px/);
-    expect(readFileSync('src/app/App.tsx', 'utf8')).toMatch(/\['--left-w' as string\]: `\$\{leftW\}px`/);
+describe('the Optimize window beside the inputs (J2; round 38: a window)', () => {
+  it('opens over the view, clear of the inputs however wide they are, as Strength does', async () => {
+    const { boxesOf, defaultLayout, openWin, resizeSplit, stackWith } = await import('../src/app/windows/layout');
+    const page = { x: 0, y: 40, w: 1920, h: 1040 };
+    for (const by of [0, 120]) {
+      const l0 = defaultLayout();
+      const first = boxesOf(l0.tree, page).splits.find((s) => s.path.length === 0 && s.i === 0)!;
+      const l = resizeSplit(l0, first.path, first.i, by, first.px);
+      const rect = (id: 'inputs' | 'view' | 'results') => boxesOf(l.tree, page).tiles.find((t) => t.tabs.includes(id))!.rect;
+      expect(stackWith(l.tree, 'inputs')).toBeTruthy();
+      for (const id of ['optimize', 'strength'] as const) {
+        const r = openWin(l, id, { w: 1920, h: 1080 }, rect('view')).floats[id]!.rect;
+        expect(r.x).toBeGreaterThanOrEqual(rect('inputs').x + rect('inputs').w);
+        expect(r.x + r.w).toBeLessThanOrEqual(rect('results').x);
+      }
+    }
   });
 });
 
 describe('Inputs declutter (J3)', () => {
-  it('Vehicle → Inputs: the key values first, the rarely changed ones under More…, blocks closed with a summary', async () => {
-    const h = renderToStaticMarkup(createElement(VehicleSidebar, { model: null }));
+  it('Whole car → Inputs: the key values first, the rarely changed ones under More…, each topic with a summary', async () => {
+    const h = car('vehicle');
     const more = /<details class="more"><summary>More…[^<]*<\/summary>([\s\S]*?)<\/details>/.exec(h);
     expect(more).not.toBeNull();
     for (const label of ['Body roll inertia', 'Tire damping', 'Rolling resistance']) {
@@ -38,9 +55,10 @@ describe('Inputs declutter (J3)', () => {
     expect(h.indexOf('Total mass')).toBeLessThan(more!.index);
     // Static corner weights are a result now; the preload setting stays (with the ride height).
     expect(h).not.toContain('Static corner weights');
-    expect(h).toContain('Set spring preload per corner for design ride height');
-    // Shared components: closed, with a one-line summary.
-    expect(h).toMatch(/<details class="section"><summary><span>Shared components \(per axle\)<\/span><span[^>]*>Front: [^<]*· Rear: /);
+    expect(h).not.toContain('Set spring preload');
+    expect(car('ride')).toContain('Set spring preload per corner for design ride height');
+    // Shared components: what is set, beside the title.
+    expect(car('shared')).toMatch(/<h2>Shared components \(per axle\)<\/h2>[\s\S]*?<span class="topic-note">[\s\S]*?Front: [^<]*· Rear: /);
   });
 
   it('the static corner weights are in the Vehicle results', async () => {
@@ -54,29 +72,38 @@ describe('Inputs declutter (J3)', () => {
     expect(results.slice(0, results.indexOf('\n}\n'))).toContain('<StaticWeights loads={model.staticLoads} />');
   });
 
-  it('Corner → Inputs: Hardpoints open with the known dimensions first and the X/Y/Z table under More…', async () => {
-    const { Hardpoints } = await import('../src/app/panels/Hardpoints');
-    const h = renderToStaticMarkup(createElement(Hardpoints));
-    expect(h).toMatch(/^<details class="panel fold" open="" id="corner-hardpoints"><summary><h2>Hardpoints<\/h2><span class="fold-sum">[^<]*camber/);
-    const more = h.indexOf('<details class="more" id="corner-point-table"><summary>All point coordinates (X / Y / Z)…</summary>');
+  it('One corner → Hardpoints: the known dimensions first and the X/Y/Z table under More…', () => {
+    const h = corner('hardpoints');
+    expect(h).toMatch(/<h2>Hardpoints<\/h2>[\s\S]*?<span class="topic-note">[^<]*camber/);
+    const more = h.search(/<details class="more" id="corner-point-table"><summary>(<[^>]+>)*All point coordinates \(X \/ Y \/ Z\)…/);
     expect(more).toBeGreaterThan(-1);
     expect(h.indexOf('Upper arm length')).toBeGreaterThan(-1);
     expect(h.indexOf('Upper arm length')).toBeLessThan(more);
     expect(h.indexOf('<table class="hp-table">')).toBeGreaterThan(more);
   });
 
-  it('Corner → Inputs: Spring & load, Steering and Tire start closed with a summary', async () => {
-    const { SpringPanel } = await import('../src/app/panels/SpringPanel');
-    const { SteeringPanel } = await import('../src/app/panels/SteeringPanel');
-    const { TirePanel } = await import('../src/app/panels/TirePanel');
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const model = { current: null, sweep: [], error: null } as any;
-    const spring = renderToStaticMarkup(createElement(SpringPanel, { model }));
-    expect(spring).toMatch(/^<details class="panel fold" id="corner-spring"><summary><h2>Spring &amp; load<\/h2><span class="fold-sum">[^<]*free/);
-    const steer = renderToStaticMarkup(createElement(SteeringPanel, { model }));
-    expect(steer).toMatch(/^<details class="panel fold" id="corner-steering"><summary><h2>Steering<\/h2><span class="fold-sum">Rack and pinion/);
-    expect(steer).toContain('<details class="more"><summary>Tire forces at the patch…</summary>');
-    const tire = renderToStaticMarkup(createElement(TirePanel));
-    expect(tire).toMatch(/^<details class="panel fold" id="corner-tire"><summary><h2>Tire<\/h2><span class="fold-sum">[^<]+</);
+  it('One corner: a topic each, what is set beside its title, the others not in the page', () => {
+    const spring = corner('spring');
+    expect(spring).toMatch(/<h2>Spring &amp; load<\/h2>[\s\S]*?<span class="topic-note">[^<]*free/);
+    expect(spring).not.toContain('<h2>Tire</h2>');
+    const steer = corner('steering');
+    expect(steer).toMatch(/<h2>Steering<\/h2>[\s\S]*?<span class="topic-note">Rack and pinion/);
+    expect(steer).toContain('Tire forces at the patch…');
+    expect(corner('tire')).toMatch(/<h2>Tire<\/h2>[\s\S]*?<span class="topic-note">[^<]+</);
+    // The corner is picked at the top, whatever the topic.
+    for (const t of ['spring', 'locks', 'inspector'] as const) expect(corner(t).indexOf('corner-pick')).toBeLessThan(corner(t).indexOf('topic-rail'));
+  });
+
+  it('picking a part or a joint shows it: in the page being used', () => {
+    useApp.setState({ workspace: 'corner', leftTab: 'spring', vehicleTab: 'aero', selection: null });
+    useApp.getState().select({ kind: 'component', id: 'lca' });
+    expect(useApp.getState()).toMatchObject({ leftTab: 'inspector', vehicleTab: 'aero' });
+    shown(useApp, { selection: { kind: 'component', id: 'lca' } });
+    const h = corner('inspector');
+    expect(h).toContain('Lower control arm');
+    useApp.setState({ workspace: 'vehicle', leftTab: 'spring' });
+    useApp.getState().select({ kind: 'point', id: 'lcaOut' });
+    expect(useApp.getState()).toMatchObject({ leftTab: 'spring', vehicleTab: 'inspector' });
+    shown(useApp, { workspace: 'corner', selection: null });
   });
 });

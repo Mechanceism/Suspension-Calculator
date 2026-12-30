@@ -37,8 +37,8 @@ export function startsWithChoice(search: string, fileName: string | null, pref =
 }
 
 /** Replace the project with `d` (saved as is: nothing to lose yet). False when the user kept their changes. */
-function fresh(d: DesignState, dirty: Dirty): boolean {
-  if (!confirmDiscard(dirty)) return false;
+async function fresh(d: DesignState, dirty: Dirty): Promise<boolean> {
+  if (!await confirmDiscard(dirty)) return false;
   useApp.getState().applyDesign(d, null, modelSnapshot(d), testsSnapshot(d));
   resetHistory();
   return true;
@@ -50,10 +50,10 @@ export function exploreDesign(id: string): DesignState {
 }
 
 /** Take one of the three paths (`profile`: the car profile for Just explore). Closes the window when done. */
-export function startWith(path: StartPath, dirty: Dirty, profile = CAR_PROFILES[0]!.id): boolean {
+export async function startWith(path: StartPath, dirty: Dirty, profile = CAR_PROFILES[0]!.id): Promise<boolean> {
   const p = CAR_PROFILES.find((c) => c.id === profile);
   if (path === 'explore' && !p) return false;
-  if (!fresh(path === 'explore' ? exploreDesign(profile) : defaultDesign(), dirty)) return false;
+  if (!await fresh(path === 'explore' ? exploreDesign(profile) : defaultDesign(), dirty)) return false;
   closeStartChoice();
   const s = useApp.getState();
   if (path === 'design') {

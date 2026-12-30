@@ -16,6 +16,7 @@ export const STATE_KEY: Record<PointKey, keyof CornerPoints> = {
   strPiv1: 'steerPivot1', strPiv2: 'steerPivot2',
   pitEnd: 'pitmanEnd', idlPiv1: 'idlerPivot1', idlPiv2: 'idlerPivot2', idlEnd: 'idlerEnd',
   phChs: 'panhardChassis', phAxle: 'panhardAxle',
+  secChassis: 'secondChassis', secArm: 'secondArm',
 };
 
 export const DERIVED_LABELS: Record<Exclude<AnchorId, PointKey>, string> = {

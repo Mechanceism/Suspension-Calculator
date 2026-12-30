@@ -342,7 +342,7 @@ export function feedCorner(d: BrakeState, lines: BrakeLines, c: CornerId, src: B
 }
 
 /**
- * W14: a corner's ABS tick (Corner → Inputs): on puts its line through the first ABS module — its usual channel, fed
+ * W14: a corner's ABS tick (One corner → Inputs): on puts its line through the first ABS module — its usual channel, fed
  * from where the corner was — and turns that module on; off takes the ABS out of its line (wired from what fed its
  * channel). `settings`: the corners' ticks after. `stuck`: corners whose ABS is before their valve (it can't be taken
  * out for one corner).
@@ -620,3 +620,10 @@ export function dropDangling(d: BrakeState, lines: BrakeLines | undefined): { li
   }
   return { lines: Object.keys(next).length ? next : undefined, unwired };
 }
+
+/** The brake lines without what's empty (undefined: nothing left). */
+export const compactLines = (l: BrakeLines): BrakeLines | undefined => {
+  const out: BrakeLines = {};
+  for (const [k, v] of Object.entries(l) as [keyof BrakeLines, unknown][]) if (v !== undefined && !(Array.isArray(v) && !v.length && k !== 'handbrake')) (out as Record<string, unknown>)[k] = v;
+  return Object.keys(out).length ? out : undefined;
+};

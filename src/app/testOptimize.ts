@@ -240,7 +240,7 @@ export function sizeBrakesFrom(runs?: TestRun[]): BrakeSizing | null {
   if (Object.keys(z.patch).length) useApp.getState().setBrakes(z.patch);
   return z;
 }
-/** Round 10, L4k: the rate tuning's choices (its settings are in the Optimize menu). */
+/** Round 10, L4k: the rate tuning's choices (its settings are in the Optimize tab). */
 export const RATE_SPREAD_CHOICES = [1.5, 2, 2.5, 4];
 export const RATE_BUDGET_CHOICES = [15, 30, 60, 100];
 
@@ -618,7 +618,7 @@ export interface LimitAsk { items: LimitChoice[] }
 export type LimitChooser = (items: LimitChoice[]) => Promise<Set<string>>;
 
 let limitAnswer: ((keys: Set<string>) => void) | null = null;
-/** The in-panel question: shown in Tests → Optimize, answered by {@link answerLimitAsk}. */
+/** The in-panel question: shown in Optimize → Tests, answered by {@link answerLimitAsk}. */
 const askInPanel: LimitChooser = (items) => new Promise((resolve) => {
   limitAnswer?.(new Set());
   limitAnswer = resolve;
@@ -901,7 +901,7 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
   };
   setRoad(0);
   const alsoVaried = [varied.some((t) => t.vary?.grip) ? 'the grip' : '', varied.some((t) => t.vary?.wind) ? (useApp.getState().aero.on ? 'the wind' : '') : ''].filter(Boolean);
-  if (varied.some((t) => t.vary?.wind) && !useApp.getState().aero.on) log('Wind: aero is off (Vehicle → Aero), so no wind.');
+  if (varied.some((t) => t.vary?.wind) && !useApp.getState().aero.on) log('Wind: aero is off (Aero), so no wind.');
   if (varied.length) log(`Roads vary between rounds${alsoVaried.length ? `, and ${alsoVaried.join(' and ')}` : ''} (${varied.map((t) => t.name).join(', ')}): seed ${roadSeed}${givenSeed === undefined ? ' (new each run; set it in the test to repeat these roads)' : ''}.`);
   // N1: at the end (stopped, done or failed), the best design found is the one left.
   let finishBest: (() => void) | null = null;

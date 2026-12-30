@@ -17,7 +17,7 @@ import { gripColor } from './gripColors';
 import type { PartWorstAt } from './panels/PartMargins';
 
 /** A piece the Vehicle view draws for a corner. */
-export type PieceKey = 'uca0' | 'uca1' | 'lca0' | 'lca1' | 'lca2' | 'ucaOut' | 'lcaOut' | 'tieRod' | 'spring' | 'pushrod' | 'rocker' | 'upright';
+export type PieceKey = 'uca0' | 'uca1' | 'lca0' | 'lca1' | 'lca2' | 'ucaOut' | 'lcaOut' | 'tieRod' | 'spring' | 'second' | 'pushrod' | 'rocker' | 'upright';
 /** Each corner's pieces' colours (a piece left out: no part of it loaded in a test). */
 export type PartPaint = Partial<Record<CornerId, Partial<Record<PieceKey, string>>>>;
 /** A piece with no loads to show (drawn dim under the colours, so the coloured ones stand out). */
@@ -39,6 +39,7 @@ export function pieceOf(part: string): PieceKey | null {
     case 'upper ball joint': return 'ucaOut';
     case 'lower ball joint': return 'lcaOut';
     case 'coilover and its mounts': case 'strut': case 'strut (side load)': return 'spring';
+    case 'second spring and its mounts': return 'second';
     case 'rocker pivot': return 'rocker';
     case 'kingpin': return 'upright';
   }

@@ -15,10 +15,10 @@ import {
 import { DoubleWishbone, type CornerState, type DoubleWishboneGeometry } from '../core/suspension/doubleWishbone';
 import { frameRail, frameBottomY, frameClearance, lowestPart, railPlace, frameMounts } from '../core/vehicle/frame';
 import { characteristics, type Characteristics } from '../core/suspension/characteristics';
-import { fitFreeLength } from '../core/suspension/spring';
+import { fitFreeLength, secondForceAt } from '../core/suspension/spring';
 import { contactPatch, type ContactPatch, type TireProfile } from '../core/tire/geometry';
 import type { TireForceModel } from '../core/tire/model';
-import { CornerTable } from '../core/vehicle/cornerTable';
+import { CornerTable, type TrackedPoint } from '../core/vehicle/cornerTable';
 import { AxleTable, AxleCornerTable } from '../core/vehicle/axleTable';
 import type { CornerTableLike } from '../core/vehicle/vehicle';
 import { brakeOnChassis, barArmAngle, driveBand, aeroLoadsAt } from '../core/vehicle/vehicle';
@@ -35,7 +35,8 @@ import {
   type CornerId, type VehicleResult, type ChassisPose, type VehicleCorner, type AxleShared,
 } from '../core/vehicle/vehicle';
 import type { SharedDesign } from './store';
-import { vec3, Y_AXIS, type Vec3 } from '../core/math/vec3';
+import { vec3, distance, dot, Y_AXIS, type Vec3 } from '../core/math/vec3';
+import { secondOf, type SecondWhat } from './second';
 import { roadEffective } from '../core/tests/segments';
 import { tireGripFor, tireGripForCorner, aeroOf, cornerLinksOf, frameTwistOf } from './optimizer';
 import { tireOf } from './tireNodes';
@@ -56,6 +57,8 @@ export interface VehicleCornerView {
   profile: TireProfile;
   /** Anti-roll-bar drop-link mount (corner frame, moved with the arm), if a torsion bar is used. */
   dropLink: Vec3 | null;
+  /** Round 38, step 6: what its second unit is (none: it has none). */
+  second?: SecondWhat;
   /** Round 17, R11a: the torsion bar's pivot on the chassis and its arm's tip now (corner frame), with its geometry on. */
   bar?: { pivot: Vec3; tip: Vec3 } | null;
   unsprungMass: number;
@@ -273,7 +276,8 @@ export function useVehicle(enabled: boolean): VehicleModel | null {
         const d = all[rootOf(id, s.links)];
         const b = setup.built.get(d)!;
         // (Round 24, W7: a corner on a Steering node added at its own rack's travel.)
-        const own = ownRacks?.[id] ? cornerRackOf({ racks: ownRacks }, id, rack) : rack;
+        const at = rideView?.racks?.[id] ?? rack;
+        const own = ownRacks?.[id] ? cornerRackOf({ racks: ownRacks }, id, at) : at;
         const cornerRack = s.settings[id].steered ? (isLeft(id) ? own : -own) : 0;
         racks[id] = cornerRack;
         // Playing back (pose and travels given): the tables at the rack rounded to 1 mm, with 21 points, kept in
@@ -297,31 +301,48 @@ export function useVehicle(enabled: boolean): VehicleModel | null {
         let axleRef: { table: AxleTable; side: 'L' | 'R' } | undefined;
         let table: CornerTableLike | undefined;
         let freeLength = d.spring.freeLength.value;
+        // Round 38, step 6: a second spring / damper, with a table of its own following its lower mount.
+        const u = rigid ? undefined : b.corner.geometry.second;
+        let secondTable: CornerTableLike | undefined;
         const coupled = b.corner.solidAxle ?? b.corner.twistBeam;
         if (coupled) {
           const axRack0 = b.corner.geometry.steeredAxle && s.settings[id].steered ? rack : 0;
           const axRack = quick ? Math.round(axRack0) : axRack0;
           // A drop-link anti-roll bar: the table tracks its mount on the axle (or on each twist-beam arm).
-          const akey = `axle|${range[0]}|${range[1]}|${axRack}|${dl ? `${dl.x},${dl.y},${dl.z}` : '-'}`;
-          let at = axleCache.current.get(b.corner)?.get(akey);
-          if (!at) {
-            at = new AxleTable(coupled, range, 17, axRack, dl ?? undefined);
+          const following = (p: Vec3 | null) => {
+            const akey = `axle|${range[0]}|${range[1]}|${axRack}|${p ? `${p.x},${p.y},${p.z}` : '-'}`;
             const byKey = axleCache.current.get(b.corner) ?? new Map<string, AxleTable>();
-            byKey.set(akey, at);
-            if (byKey.size > 12) byKey.delete(byKey.keys().next().value!);
-            axleCache.current.set(b.corner, byKey);
-          }
+            let t = byKey.get(akey);
+            if (!t) {
+              t = new AxleTable(coupled, range, 17, axRack, p ?? undefined);
+              byKey.set(akey, t);
+              if (byKey.size > 12) byKey.delete(byKey.keys().next().value!);
+              axleCache.current.set(b.corner, byKey);
+            }
+            return t;
+          };
+          const at = following(dl);
           const side = isLeft(id) ? 'L' : 'R';
           axleRef = { table: at, side };
           table = new AxleCornerTable(at, side);
           const tr = restTravel(id);
           const s0 = at.at(side, tr, tr), mr = -(s0.dL + s0.dLX);
-          if (s.autoPreload && !mono && Number.isFinite(s0.L) && mr > 1e-6) freeLength = s0.L + Math.max(0, staticLoads[id] - mu * G) / mr / d.spring.springRate.value;
+          // What the second spring holds at rest is taken off the preload.
+          let held = 0;
+          if (u) {
+            const t2 = following(u.armPoint);
+            secondTable = new AxleCornerTable(t2, side);
+            const s2 = t2.at(side, tr, tr), l = distance(u.chassis, s2.ex);
+            const e = { x: (s2.ex.x - u.chassis.x) / l, y: (s2.ex.y - u.chassis.y) / l, z: (s2.ex.z - u.chassis.z) / l };
+            held = -secondForceAt(b.corner.geometry, l) * dot(e, { x: s2.dex.x + s2.dexX.x, y: s2.dex.y + s2.dexX.y, z: s2.dex.z + s2.dexX.z });
+          }
+          if (s.autoPreload && !mono && Number.isFinite(s0.L) && mr > 1e-6) freeLength = s0.L + (Math.max(0, staticLoads[id] - mu * G) - held) / mr / d.spring.springRate.value;
         } else {
-          const shared = quick ? `${b.key}|${key}` : null;
-          let t = shared ? PLAYBACK_TABLES.get(shared) : byRack.get(key);
-          if (!t) {
-            t = new CornerTable(b.corner, tableRack, range, quick ? 21 : 41, dl ? { body: dlOn, point: dl } : undefined);
+          const following = (key: string, extra?: TrackedPoint) => {
+            const shared = quick ? `${b.key}|${key}` : null;
+            let t = shared ? PLAYBACK_TABLES.get(shared) : byRack.get(key);
+            if (t) return t;
+            t = new CornerTable(b.corner, tableRack, range, quick ? 21 : 41, extra);
             if (shared) {
               PLAYBACK_TABLES.set(shared, t);
               if (PLAYBACK_TABLES.size > 160) PLAYBACK_TABLES.delete(PLAYBACK_TABLES.keys().next().value!);
@@ -329,13 +350,17 @@ export function useVehicle(enabled: boolean): VehicleModel | null {
               byRack.set(key, t);
               if (byRack.size > 24) byRack.delete(byRack.keys().next().value!);
             }
-          }
-          table = t;
+            return t;
+          };
+          table = following(key, dl ? { body: dlOn, point: dl } : undefined);
+          // (Its mount is part of the design, so `b` and this key say it all.)
+          if (u) secondTable = following(`${tableRack.toFixed(3)}|${range[0]}|${range[1]}|second`, { body: u.arm, point: u.armPoint });
           if (s.autoPreload && !rigid && !mono) freeLength = atRest.freeLength[id] ??= fitFreeLength(b.corner, d.spring.springRate.value, Math.max(0, staticLoads[id] - mu * G), restTravel(id));
         }
         corners.push({
           id, table: table!, ...(axleRef ? { axle: axleRef } : {}), unsprungMass: mu, ...(rigid ? { rigid: true } : {}), tire: { profile: b.profile, model: b.model, ...(tireOf(tires, id) !== tireOf(tires, 'FL') ? { grip: tireGripForCorner({ tires }, id) } : {}) }, brake: s.settings[id].brake, abs: absFor(s, id), ...(absLowFor(s, id) ? { absLow: true } : {}),
           drive: s.settings[id].powered ? s.settings[id].drive : 'none',
+          ...(u && secondTable ? { second: { table: secondTable, chassis: u.chassis, spring: u.springRate ? { rate: u.springRate, freeLength: u.freeLength ?? 0 } : null, damper: u.damping ?? null } } : {}),
           spring: {
             rate: mono ? 0 : d.spring.springRate.value, freeLength,
             ...(d.bumpStop ? { bumpStopLength: d.damper.bumpStopLength.value, bumpStopRate: d.damper.bumpStopRate.value, ...(d.bumpStopKind && d.bumpStopKind !== 'elastic' ? { bumpStopKind: d.bumpStopKind, bumpStopDamping: d.damper.bumpStopDamping.value } : {}) } : {}),
@@ -429,7 +454,7 @@ export function useVehicle(enabled: boolean): VehicleModel | null {
             bar = { pivot: ends.pivot, tip: vec3(ends.tip.x, ends.pivot.y + ry * cth - rz * sth, ends.pivot.z + ry * sth + rz * cth) };
           }
         }
-        views[c.id] = { id: c.id, root: rootOf(c.id, s.links), rack: racks[c.id], state, chars: characteristics(state), patch, axisWorld, profile: b.profile, dropLink, bar, unsprungMass: c.unsprungMass };
+        views[c.id] = { id: c.id, root: rootOf(c.id, s.links), rack: racks[c.id], state, chars: characteristics(state), patch, axisWorld, profile: b.profile, dropLink, bar, ...(secondOf(d.geom) ? { second: secondOf(d.geom)!.what } : {}), unsprungMass: c.unsprungMass };
       }
 
       // Roll centers from the actual left/right corners (front view, world).

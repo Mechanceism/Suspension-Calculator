@@ -1,5 +1,5 @@
 /**
- * Round 26, L4: the Fusion add-in for the live link (File → Live link… → Fusion: the download). Added once in Fusion
+ * Round 26, L4: the Fusion add-in for the live link (Linking → Fusion 360…: the download). Added once in Fusion
  * (Utilities → Add-Ins → Scripts and Add-Ins → Add-Ins → +), its button *Suspension Calculator live* (Utilities →
  * Add-Ins) starts the server (liveServerPy.ts) and shows the pairing code; pressed again, its state and Stop. Then:
  *   - the design: the user parameters the app sends (every point's X, Y, Z; the sizes, the car, the springs) set
@@ -24,7 +24,7 @@ export function fusionAddinPy(): string {
 # Add it once: Utilities > Add-Ins > Scripts and Add-Ins > the Add-Ins tab > + (add from your computer), pick the
 # ${FUSION_ADDIN} folder (unzipped) and Run (tick "Run on Startup" to have it each time). Then the button
 # "Suspension Calculator live" (Utilities > Add-Ins) starts it and shows a code to type in the app
-# (File > Live link...). The parameters and the sketch follow the app; parameters and points changed here change the design.
+# (the Linking menu). The parameters and the sketch follow the app; parameters and points changed here change the design.
 import adsk.core, adsk.fusion, traceback, threading, time, json, os, math, sys
 
 ` + LIVE_SERVER_PY + FUSION_SKETCH_PY + String.raw`
@@ -784,7 +784,7 @@ def _dialog_html():
     copied = _dlg.get('copied')
     note = ('<br><b>Copied.</b> In the app: <b>Paste and connect</b>.' if copied == _server.code else
             '<br>Could not copy it: type it in the app.' if copied == '' else '')
-    return ('In the app: <b>File &gt; Live link...</b>, choose <b>Fusion 360</b>, type this code and <b>Connect</b> '
+    return ('In the app: <b>Linking</b>, choose <b>Fusion 360</b>, type this code and <b>Connect</b> '
             '(or <b>Copy code</b> here, then <b>Paste and connect</b> there):'
             '<br><br><span style="font-size:20px; letter-spacing:3px"><b>{}</b></span><br>{}<br>'
             'This changes to "Connected" once the app links. You can close it meanwhile: the link keeps waiting. '
@@ -930,6 +930,6 @@ export function fusionAddinZip(): Uint8Array {
   return zipFiles([
     { path: `${FUSION_ADDIN}/${FUSION_ADDIN}.py`, text: fusionAddinPy() },
     { path: `${FUSION_ADDIN}/${FUSION_ADDIN}.manifest`, text: fusionAddinManifest() },
-    { path: `${FUSION_ADDIN}/README.txt`, text: `Suspension Calculator live link for Fusion 360\n\n1. Unzip; keep the ${FUSION_ADDIN} folder.\n2. In Fusion: Utilities > Add-Ins > Scripts and Add-Ins, the Add-Ins tab, + (add from your computer): pick the folder, then Run (tick Run on Startup to keep it).\n3. Open (or create) a parametric design. Utilities > Add-Ins > Suspension Calculator live: it starts and shows a code.\n4. In the app: File > Live link..., choose Fusion, type the code and Connect (or press Copy code in the dialog, then Paste and connect in the app).\n\nThe user parameters (FL_UCA_Out_X...) and the sketch "Suspension hardpoints", in the component "Suspension Calculator", follow the app. Move, turn or joint that component and the app's Placement in Fusion follows (the points' parameters are in the component's own frame). Change a parameter (a point's, the wheelbase, a track, a size, a spring...) or drag a point in the sketch, and the app's design changes (Undo there).\nThe code is kept (the dialog's New code makes another); with Run on Startup ticked, the link starts with Fusion when it was running, and the app links again by itself. Pressed while linked, the button asks whether to stop. Only this computer can connect, and only with the code.\n` },
+    { path: `${FUSION_ADDIN}/README.txt`, text: `Suspension Calculator live link for Fusion 360\n\n1. Unzip; keep the ${FUSION_ADDIN} folder.\n2. In Fusion: Utilities > Add-Ins > Scripts and Add-Ins, the Add-Ins tab, + (add from your computer): pick the folder, then Run (tick Run on Startup to keep it).\n3. Open (or create) a parametric design. Utilities > Add-Ins > Suspension Calculator live: it starts and shows a code.\n4. In the app: the Linking menu, choose Fusion, type the code and Connect (or press Copy code in the dialog, then Paste and connect in the app).\n\nThe user parameters (FL_UCA_Out_X...) and the sketch "Suspension hardpoints", in the component "Suspension Calculator", follow the app. Move, turn or joint that component and the app's Placement in Fusion follows (the points' parameters are in the component's own frame). Change a parameter (a point's, the wheelbase, a track, a size, a spring...) or drag a point in the sketch, and the app's design changes (Undo there).\nThe code is kept (the dialog's New code makes another); with Run on Startup ticked, the link starts with Fusion when it was running, and the app links again by itself. Pressed while linked, the button asks whether to stop. Only this computer can connect, and only with the code.\n` },
   ]);
 }

@@ -56,6 +56,7 @@ fn main() {
             carry::carry_stop,
             aero::aero_state,
             aero::aero_start,
+            aero::aero_folder,
             engine::sim_start,
             engine::sim_stop,
             engine::sim_stop_all,

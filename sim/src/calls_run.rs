@@ -169,7 +169,7 @@ pub fn call(name: &str, args: &str) -> Result<String, String> {
         // Its driver.
         "worldDriver"(c: M, p: P, asm: Car, m: Map, segs: Vec<Driven>, o: Option<DriverAsk>) => {
             let o = o.unwrap_or_default(); let d = DriverOptions::default();
-            let opts = DriverOptions {
+            let opts = DriverOptions { resist_sets: vec![],
                 hands: DriverSpec { preview: o.preview, lag: o.lag, rate: o.rate }, exact: o.exact, k0: o.k0.unwrap_or(0.0), resist: o.resist.map(speed_fn), power: if o.no_power { Some(None) } else { o.power.map(|f| Some(speed_fn(f))) }, line: o.line.map(Arc::new),
                 catch_slides: o.catch_slides.unwrap_or(d.catch_slides), room: o.room, feet: o.feet.unwrap_or(d.feet), slide_ease: o.slide_ease.unwrap_or(d.slide_ease), line_ease: o.line_ease.unwrap_or(d.line_ease),
             };
@@ -182,7 +182,7 @@ pub fn call(name: &str, args: &str) -> Result<String, String> {
             let (x, on, note) = d.borrow_mut().command(&mut c.car, &st, last.as_ref(), h);
             obj! { drive: obj! { steer: each(x.steer), drive: each(x.drive), brake: each(x.brake), trailerBrake: x.trailer_brake }, on: on_course(on), note: note }
         };
-        "driverState"(d: K<RefCell<WorldDriver>>) => { let s = d.borrow().st; obj! { delta: s.hands.delta, rack: s.hands.rack, cmd: s.hands.cmd, atLock: s.hands.at_lock, want: s.hands.want, K: s.K, hint: s.hint, hintCg: s.hint_cg, sty: s.sty, fresh: s.fresh, steerFx: s.steer_fx, slide: s.slide, drift: obj! { b: s.drift.0, on: s.drift.1 }, pedal: s.pedal, ease: s.ease } };
+        "driverState"(d: K<RefCell<WorldDriver>>) => { let s = &d.borrow().st; obj! { delta: s.hands.delta, rack: s.hands.rack, cmd: s.hands.cmd, atLock: s.hands.at_lock, want: s.hands.want, K: s.K, hint: s.hint, hintCg: s.hint_cg, sty: s.sty, fresh: s.fresh, steerFx: s.steer_fx, slide: s.slide, drift: obj! { b: s.drift.0, on: s.drift.1 }, pedal: s.pedal, ease: s.ease } };
         // The driver's and the ladder's numbers, for the tests that build on them.
         "driverNumbers"() => obj! {
             SLIDE_BETA: SLIDE_BETA, SLIDE_YAW: SLIDE_YAW, DRIFT_GAIN: DRIFT_GAIN, CLUTCH_TIME: CLUTCH_TIME, ENTRY_LEAD: ENTRY_LEAD, KICK_MIN: KICK_MIN, PEDAL_APPLY: PEDAL_APPLY, PEDAL_RELEASE: PEDAL_RELEASE, PEDAL_SWITCH: PEDAL_SWITCH, LIFT_BAND: LIFT_BAND,

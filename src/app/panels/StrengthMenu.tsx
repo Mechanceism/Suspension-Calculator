@@ -1,5 +1,5 @@
 /**
- * Round 23, step 2: the Strength menu (top bar, beside Optimize; the user: "a full seperate dropdown like optimize …
+ * Round 23, step 2: the Strength window (top bar, beside Optimize; the user: "a full seperate dropdown like optimize …
  * I don't really want this to have its own tab"). Every part of each strength group — a linked axle once, else each
  * corner — grouped by its connections (an arm with its legs, pivots and ball joint; a rod with its ends; …), with its
  * length, where its strength comes from (the estimate, your own figures, a tube, a catalog rating), what it holds and
@@ -8,7 +8,7 @@
  *
  * Picking goes both ways: a row shows its part in the 3D view (hover lights it, a click selects it and makes its corner
  * the active one), and a part or joint picked in the view marks its rows here. It stays open while the car is worked
- * on, as the Optimize menu: it closes with ✕, Esc, its button, or another top-bar menu opened.
+ * on, as the Optimize tab: it closes with ✕, Esc, its button, or another top-bar menu opened.
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useApp, pickDesign, CORNER_NAMES } from '../store';
@@ -16,18 +16,18 @@ import { MATERIALS, sourcesFor, withPartSpec, withStrengthLink, partWarnAt, DEFA
 import type { ComparedCar } from '../snapshots';
 import { parseValue, type Quantity } from '../../core/units/units';
 import { useConversion, isPlainNumber, toDisplay, fromDisplay, type Conversion } from '../units';
-import { strengthGroups, rowPicked, useStrengthHover, useStrengthMenu, STRENGTH_LIMIT, type StrengthGroup, type StrengthTableRow } from '../strengthTable';
+import { strengthGroups, rowPicked, useStrengthHover, STRENGTH_LIMIT, type StrengthGroup, type StrengthTableRow } from '../strengthTable';
+import { useWindows, winShown, toggleWindow } from '../windows/windowStore';
 import type { CornerId } from '../../core/vehicle/vehicle';
 import { useRun, currentResult } from './TestsPanels';
 import { worstOver, marginText, snapshotPartWorst, type PartWorstAt } from './PartMargins';
 import { loadText } from '../../core/tests/partUse';
 import { localNow } from '../units';
 
-export { useStrengthMenu };
 
 /**
  * Round 23, step 3: each part's worst over every test's last run on the design as it is (stale runs left out), keyed
- * `${corner} ${part}` — the Strength menu's Margin, Results → Strength.
+ * `${corner} ${part}` — the Strength window's Margin, Results → Strength.
  */
 export function useTestsPartWorst(on = true): Map<string, PartWorstAt> {
   const results = useRun((s) => s.results);
@@ -99,36 +99,18 @@ function NumIn({ value, conv, quantity, onCommit, width = 64, placeholder, title
   );
 }
 
-export function StrengthMenu() {
-  const open = useStrengthMenu((s) => s.open);
-  const ref = useRef<HTMLDivElement>(null);
-  const close = () => useStrengthMenu.setState({ open: false });
-  useEffect(() => {
-    if (!open) return;
-    const out = (e: MouseEvent) => {
-      const t = e.target as Element | null;
-      if (!ref.current?.contains(t) && t?.closest?.('.topbar .file-menu')) close();
-    };
-    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') close(); };
-    window.addEventListener('mousedown', out);
-    window.addEventListener('keydown', esc);
-    return () => { window.removeEventListener('mousedown', out); window.removeEventListener('keydown', esc); useStrengthHover.setState({ hover: null }); };
-  }, [open]);
+/** The top bar's button: opens the window (over the view, as Optimize), or closes it. */
+export function StrengthButton() {
+  const open = useWindows((s) => winShown(s, 'strength'));
   return (
-    <div className="file-menu strength-menu" ref={ref}>
-      <button className={`menu-btn${open ? ' on' : ''}`} onClick={() => useStrengthMenu.setState({ open: !open })} aria-haspopup="dialog" aria-expanded={open}
-        title="Each part's strength: where it comes from (the estimate, your own figures, a tube, a catalog rating), and the safety factor it needs">Strength</button>
-      {open && (
-        <div className="menu optimize-menu-panel strength-panel" role="dialog" aria-label="Part strengths">
-          <div className="optimize-menu-head">
-            <strong>Part strengths</strong>
-            <button className="icon-btn" onClick={close} title="Close (Esc)">✕</button>
-          </div>
-          <div className="optimize-menu-body"><StrengthBody /></div>
-        </div>
-      )}
-    </div>
+    <button className={`menu-btn${open ? ' on' : ''}`} onClick={() => toggleWindow('strength')} aria-pressed={open}
+      title="Each part's strength: where it comes from (the estimate, your own figures, a tube, a catalog rating), and the safety factor it needs">Strength</button>
   );
+}
+
+export function StrengthWindow() {
+  useEffect(() => () => useStrengthHover.setState({ hover: null }), []);
+  return <div className="optimize-menu-body"><StrengthBody /></div>;
 }
 
 function StrengthBody() {

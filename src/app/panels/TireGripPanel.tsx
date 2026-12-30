@@ -4,7 +4,9 @@
  * curves of force ÷ load vs slip angle and slip ratio, and what they mean at the nominal load (peak μ,
  * best lean, sliding share). The contact-patch pressure model below it only feeds the contact-area goal.
  */
+import { ask } from '../ask';
 import { useMemo, useRef, useState, type ReactNode } from 'react';
+import { Hint } from './info';
 import { mfLateral, mfLongitudinal, mfPeaks, mfPeakSlips, nominalLoad, type TireGrip } from '../../core/tire/magicFormula';
 import type { TirModel } from '../../core/tire/tir';
 import { useApp, MF_KEYS, MF_META, GRIP_META, CORNER_NAMES, type MFKey, type TireAxle } from '../store';
@@ -19,24 +21,16 @@ import { switchWorkspace } from '../viewport/SafeHtml';
 import { useDisplay } from '../units';
 import { TIRE_COMPOUNDS, COMPOUND_CURVES, COMPOUND_LABEL, gripAtTemperature, type TireCompound } from '../../core/tire/thermal';
 
-/** Round 7 (I2): the tire grip model is the whole car's (per axle) — Vehicle → Inputs → *Tire grip model*. */
-export const TIRE_GRIP_SECTION = 'tire-grip-model';
-
-/** Go to Vehicle → Inputs → Tire grip model, opened and scrolled into view. */
+/** Round 7 (I2): the tire grip model is the whole car's (per axle) — Whole car → *Tire grip model*. */
+/** Go to Whole car → Tire grip model, shown. */
 export function goToTireGripModel(): void {
   switchWorkspace('vehicle');
-  useApp.getState().set('vehicleTab', 'inputs');
-  setTimeout(() => {
-    const el = document.getElementById(TIRE_GRIP_SECTION) as HTMLDetailsElement | null;
-    if (!el) return;
-    el.open = true;
-    el.scrollIntoView({ block: 'start', behavior: 'smooth' });
-  }, 50);
+  useApp.getState().set('vehicleTab', 'grip');
 }
 
 /** A link to the tire grip model (from the pages that use it). */
 export function TireGripLink({ children = 'Tire grip model' }: { children?: ReactNode }) {
-  return <button className="link-btn" onClick={goToTireGripModel} title="Vehicle → Inputs → Tire grip model (Magic Formula, per axle, .tir files)">{children}</button>;
+  return <button className="link-btn" onClick={goToTireGripModel} title="Whole car → Tire grip model (Magic Formula, per axle, .tir files)">{children}</button>;
 }
 
 /** What the grip model is: generic, or the .tir file(s) — the section's badge (W13: each Tire model node's). */
@@ -187,7 +181,7 @@ export function TireGripFields() {
         ))}
         <button className="chip" onClick={() => setTab(addTireNode(tire.id))} title="Another kind of tire (a copy of this one, on no corner yet): tick the corners that have it">+ Another tire</button>
         {tires.length > 1 && (
-          <button className="chip" onClick={() => { if (confirm(`Take ${name(tire.id)} out? Its corners get ${name(tires.find((t) => t.id !== tire.id)!.id)}'s tire.`)) { removeTireNode(tire.id); setTab(MAIN_TIRE); } }}>Remove</button>
+          <button className="chip" onClick={() => { void ask(`Take ${name(tire.id)} out?`, { text: `Its corners get ${name(tires.find((t) => t.id !== tire.id)!.id)}'s tire.`, yes: 'Take out', danger: true }).then((yes) => { if (yes) { removeTireNode(tire.id); setTab(MAIN_TIRE); } }); }}>Remove</button>
         )}
       </div>
       <div className="jm-row" title="The corners with this tire (each corner has one: ticking one here moves it off its other tire)">
@@ -250,7 +244,7 @@ export function TireGripFields() {
             scaleRow('LMUX', 'Braking / drive grip scale (λμx)', 'Scales the peak braking / drive force. 1 = as fitted.'),
           ]} />
           <div className="jm-row">
-            <button className="chip" onClick={() => { if (confirm(`Stop using ${file.name} and go back to the simple model?`)) { setLastFile((l) => ({ ...l, [view]: null })); setModel(null); } }}>Remove the file</button>
+            <button className="chip" onClick={() => { void ask(`Stop using ${file.name}?`, { text: 'The tire goes back to the simple model.', yes: 'Remove' }).then((yes) => { if (yes) { setLastFile((l) => ({ ...l, [view]: null })); setModel(null); } }); }}>Remove the file</button>
           </div>
         </>
       ) : (
@@ -261,7 +255,7 @@ export function TireGripFields() {
             <FieldRows rows={MF_KEYS.filter((k) => !MF_META[k].basic).map(row)} />
           </details>
           <div className="jm-row">
-            <button className="chip" onClick={() => { if (confirm(`Reset ${name(tire.id)}'s coefficients to the generic defaults?`)) reset(tire.id); }}>Reset to generic</button>
+            <button className="chip" onClick={() => { void ask(`Reset ${name(tire.id)}'s coefficients?`, { text: 'They go back to the generic defaults.', yes: 'Reset', danger: true }).then((yes) => { if (yes) reset(tire.id); }); }}>Reset to generic</button>
           </div>
         </>
       )}
@@ -269,10 +263,10 @@ export function TireGripFields() {
       <details className="tire-advanced">
         <summary>Contact patch (contact-area goal)</summary>
         <FieldRows rows={[{ label: GRIP_META.carcassShare.label, field: grip.carcassShare, unit: '', hint: GRIP_META.carcassShare.hint, onCommit: (t: string) => setGripField('carcassShare', t) }]} />
-        <p className="hint">
+        <Hint>
           The patch shape and its pressure spread come from the tire geometry: they feed the <i>contact area</i> goal and the
           pressure readouts. Grip, slip and pass / fail use the tire grip model above.
-        </p>
+        </Hint>
       </details>
       <TireFit />
     </div>

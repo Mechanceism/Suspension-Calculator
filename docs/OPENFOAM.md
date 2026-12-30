@@ -1,6 +1,6 @@
 # Running your car in OpenFOAM
 
-The app can put your car through a virtual wind tunnel with [OpenFOAM](https://www.openfoam.com), a free CFD program, and bring the forces back as an aero file (Vehicle → Inputs → *Aerodynamics*). This page says how to set it up and what the results mean.
+The app can put your car through a virtual wind tunnel with [OpenFOAM](https://www.openfoam.com), a free CFD program, and bring the forces back as an aero file (the *Aero* tab). This page says how to set it up and what the results mean.
 
 None of it is needed to use the app. It is all in **Aerodynamics → CFD: run this car in OpenFOAM…**.
 
@@ -17,30 +17,32 @@ The app runs your car through its **sweep plan**. That plan is the same list of 
   | Mesh | Cells (a small road car) | Iterations | Use it for |
   |---|---|---|---|
   | Coarse | about 0.1–0.2 M | 800 | Trying it out, and a first look at how the forces change. The numbers are rough. |
-  | Medium | about 1–1.5 M | 1500 | A closer look. Not final numbers: see below. |
-  | Fine | about 3–5 M | 2500 | The numbers to trust most. Hours a case. |
+  | Medium | about 1.5–2 M | 1500 | Sweeps: how the forces change with ride height, yaw and roll. |
+  | Fine | about 4–6 M | 2500 | The numbers to trust most. Hours a case. |
 
-  Plan on about 2.5 GB of memory per million cells (Fine needed less: about 5 GB for 3 million).
+  Plan on about 2.5 GB of memory per million cells (Fine needed less: about 5 GB for 3 million, before its small cells under the floor).
 
-  **Measured** (2026-12-27 and 28, the body from a small car's sizes, a 12-core Ryzen 9 3900X desktop, Ubuntu in WSL2, OpenFOAM v2512, cases on 11 cores):
+  **Measured** (2026-12-27 to 29, the body from a small car's sizes, a 12-core Ryzen 9 3900X desktop, Ubuntu in WSL2, OpenFOAM v2512, cases on 11 cores):
 
   | Mesh | Cells | A case | The 17-case sweep | Memory | Disk a case |
   |---|---|---|---|---|---|
   | Coarse | 0.11 M | about 80 s (6 min on 1 core) | 23 min | under 1 GB | 38 MB |
-  | Medium | 1.04 M | 40 min | about 11–12 h (overnight) | 2.5 GB | 286 MB |
-  | Fine | 3.04 M | 3 h 42 min | about 2.6 days (worked out, not run) | about 5 GB | 811 MB |
+  | Medium | 1.72 M | 1 h 15 min | about 21 h (worked out, not run) | about 4.5 GB (worked out) | 455 MB |
+  | Fine | 4.21 M | 5 h 29 min | about 3.9 days (worked out, not run) | about 7 GB (worked out) | about 1.1 GB |
 
-  **Medium isn't enough for final numbers.** The same car at its design ride height, all three settled:
+  **How close Medium is.** The same car at its design ride height, all settled:
 
   | Mesh | Drag area (m²) | Lift area (m²) | Pitch (m³) | Wall spacing on the body (average y+) |
   |---|---|---|---|---|
   | Coarse | 0.61–0.62 | 0.76–0.78 | −0.49 to −0.50 | 680 |
-  | Medium | 0.67 | 1.16 | −0.60 | 297 |
-  | Fine | 0.56 | 0.62 | −0.53 | 110 |
+  | Medium before (no small cells under the floor) | 0.67 | 1.16 | −0.60 | 297 |
+  | Fine before (no small cells under the floor) | 0.56 | 0.62 | −0.53 | 110 |
+  | **Medium** (the app's own case) | 0.54 | 0.46 | −0.66 | |
+  | **Fine** (the trial) | 0.53 | 0.47 | −0.59 | |
 
-  Medium gave 20 % more drag and 87 % more lift than Fine, and was further from it than Coarse was. Coarse being closer is chance: the numbers go up and then down again from mesh to mesh, so Fine isn't proven final either (a finer mesh still would show it). Nearly all of the difference is on the body. The likely cause is the cells at its surface: the wall model works best with a y+ of about 30–300, which Fine is well inside, Medium is at the edge of, and Coarse is far above.
+  The air under the floor makes most of the difference: it speeds up in the gap to the road, and its suction needs cells small enough to follow it. Without small cells there, Medium's lift was 2.5 times as much and Fine's 30 % more. Both now fill the gap with about twelve cells or more (none smaller than those on the car itself), from the road to just above the floor. The Fine case's box was set by hand, nearly the same as the app's. Medium came within 2 % of Fine on drag and on lift, and within 11 % on pitch, in about a quarter of the time. The cells there are the same size in every case of a sweep, so the cases compare fairly. Coarse doesn't have them, so its numbers stay rough.
 
-  So: use **Fine** at the design ride height when the numbers matter, and allow for tens of percent on the lift with the other two. Whether Coarse and Medium at least get the *changes* right (with ride height, yaw and roll) hasn't been checked against Fine. This was one car, with the simple body made from its sizes; a detailed model may behave differently.
+  So: use **Medium** for sweeps and for most answers, and one **Fine** case at the design ride height as a check when the numbers matter. Two meshes agreeing is a good sign, not proof: a finer one still could move them, and whether the *changes* agree as well (with ride height, yaw and roll) hasn't been checked. This was one car, with the simple body made from its sizes; a detailed model may behave differently.
 - **The result.** Each part's forces and moments are averaged over the last iterations. They come back as the six aero components (drag, side force, lift, and the roll, pitch and yaw moments) for each condition. Each part of your model (a wing, the floor) becomes an Aero node of its own. A case is **settled** when its averaged drag and lift are each within 2 % of the same number of iterations before them, so running on wouldn't change the answer. The forces swinging from one iteration to the next doesn't count: the wake behind a car is unsteady, and on a Coarse mesh the lift swings 4–13 % while its average holds within 2 %. The import names any case that didn't settle: give it more iterations or a finer mesh.
 
 ## Two ways to run it
@@ -64,11 +66,21 @@ The runner is one Python 3 script (`sc_cfd_runner.py`, nothing else to install) 
 
 ### In the desktop app: one button
 
-Open Aero → CFD and press **Set up Aero**, then **Install**. The app installs OpenFOAM's own Windows build (about 210 MB to download, 4 GB free while installing, about 1 GB after), tests it, and says *Aero ready*. No administrator, no restart, no code to type. It takes about a minute on a fast connection. The rest of this section is for the browser version, Linux, or an OpenFOAM of your own.
+Open Aero → Run and press **Set up Aero**, then **Install**. The app installs OpenFOAM's own Windows build (about 210 MB to download, 4 GB free while installing, about 1 GB after), tests it, and says *Aero ready*. No administrator, no restart, no code to type. It takes about a minute on a fast connection.
+
+**Where it goes.** The window says where, and *Change…* puts either one somewhere else, such as another drive, before you press Install:
+- **OpenFOAM** (about 1 GB): `C:\Users\<you>\AppData\Local\SuspensionCalculator`.
+- **The runs** (about 40 MB a Coarse case, 0.5 GB a Medium one, 1 GB a Fine one): `C:\Users\<you>\sc-cfd`.
+
+A folder of its own is made inside the one you pick, so taking OpenFOAM away again never touches anything else there. The runs are kept when it's taken away. To move OpenFOAM later, take it away (Windows Settings → Apps) and set it up again.
+
+OpenFOAM can't work in a path with an apostrophe or a percent sign, or with letters from outside Windows' own language setting; the window says so and asks for another folder. Spaces, brackets, `&` and accents are fine (checked with a short car case: the same forces to the last digit).
+
+The rest of this section is for the browser version, Linux, or an OpenFOAM of your own.
 
 ### The setup script (the easy way)
 
-In the app, open Aero → CFD → *Set up the runner…* and press **Download the setup for Windows** (`setup-openfoam.ps1`) or **for Linux** (`setup-openfoam.sh`).
+In the app, open Aero → Run → *Set up the runner…* and press **Download the setup for Windows** (`setup-openfoam.ps1`) or **for Linux** (`setup-openfoam.sh`).
 
 - **Windows:** right-click the file and choose **Run with PowerShell**. If Windows won't run it, use `powershell -ExecutionPolicy Bypass -File setup-openfoam.ps1` in a terminal.
 - **Linux** (Ubuntu or Debian): `bash setup-openfoam.sh`. It asks for your sudo password to install OpenFOAM.
@@ -141,7 +153,7 @@ Docker isn't supported yet.
 The runner can also use ESI's own Windows build of OpenFOAM, and install it itself: no WSL, no administrator, no restart. The desktop app's *Set up Aero* does this. By hand, with Python 3 on Windows, `python sc_cfd_runner.py --setup`:
 
 1. downloads ESI's v2512 installer from dl.openfoam.com (197 MB; carried on if cut off) and checks it is exactly the expected file;
-2. unpacks OpenFOAM and the Microsoft MPI that comes with it into `%LOCALAPPDATA%\SuspensionCalculator` (4 GB free while installing);
+2. unpacks OpenFOAM and the Microsoft MPI that comes with it into `%LOCALAPPDATA%\SuspensionCalculator`, or the folder picked in the app (4 GB free while installing);
 3. runs OpenFOAM's pitzDaily example for 5 iterations on 2 cores.
 
 After that the runner finds it by itself. Take it away again with `python sc_cfd_runner.py --uninstall` (the cases you ran are kept).
@@ -155,7 +167,7 @@ After that the runner finds it by itself. Take it away again with `python sc_cfd
 - **OpenFOAM not found.** Install it (step 2) or point the runner at it with `--openfoam`.
 - **A case failed.** Hover over its count in the list to see the error. The case's folder has each step's log (`log.snappyHexMesh`, `log.simpleFoam`…).
 - **A model leaks or fails to mesh.** Its parts need to be closed: no holes bigger than the cells near the car. The section names the parts that aren't closed. Close them in the CAD, or use the body from the sizes.
-- **The numbers look off.** Check the model's size and floor line in the section. A model in the wrong units or axes sits in the wrong place: it may be below the road, or not the car's length. Coarse and Medium can be tens of percent out on the lift: check with one Fine case.
+- **The numbers look off.** Check the model's size and floor line in the section. A model in the wrong units or axes sits in the wrong place: it may be below the road, or not the car's length. Coarse can be tens of percent out on the lift: use Medium, and check with one Fine case.
 
 ## What's safe
 

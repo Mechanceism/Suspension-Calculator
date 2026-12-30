@@ -168,7 +168,7 @@ function ask(msg) {
 // ── The MCP server (JSON-RPC 2.0, a message a line, on stdin / stdout) ─────────────────────────────────────────
 const howToLink = () => [
   'The Suspension Calculator is not linked to this AI yet.',
-  `Ask the user to open the app, then Window → Console → "AI link" (or File → AI link…), type the code ${code}${port !== BASE_PORT ? ` with the port ${port}` : ''}, and press Connect.`,
+  `Ask the user to open the app, then Window → Console → "AI link" (or Linking → AI…), type the code ${code}${port !== BASE_PORT ? ` with the port ${port}` : ''}, and press Connect.`,
   'Then call run_commands. (The app links again by itself next time, with the same code.)',
 ].join('\n');
 

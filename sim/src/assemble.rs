@@ -32,7 +32,7 @@ pub struct Assembled {
 }
 #[derive(Debug, Default)]
 pub struct Made {
-    pub steer: OnceLock<Arc<SteerTable>>, pub levers: OnceLock<Option<Arc<SteerLevers>>>, pub turns: Mutex<HashMap<(PathKind, u64, u64), SteerNeed>>, pub ratings: Mutex<HashMap<(usize, u64), Option<f64>>>,
+    pub steer: OnceLock<Arc<SteerTable>>, pub levers: OnceLock<Option<Arc<SteerLevers>>>, /** Each automatic Switch's inputs' steering. */ pub steer_sets: OnceLock<Arc<Vec<Option<crate::switches::SteerSet>>>>, pub turns: Mutex<HashMap<(PathKind, u64, u64), SteerNeed>>, pub ratings: Mutex<HashMap<(usize, u64), Option<f64>>>,
     /** The grip the car has standing (g). */ pub rest_grip: OnceLock<f64>, pub tires: OnceLock<Arc<[crate::ride::TireRating; 4]>>,
 }
 fn bump_spec(d: &DesignIn, rate: f64, free_length: f64) -> SpringSpec {
@@ -71,16 +71,20 @@ fn assemble(p: &VehicleProblem, geoms: &Geometries) -> Option<Assembled> {
     let design = |id: usize| p.designs[root(id)].as_ref();
     let mut chars: [Characteristics; 4] = [characteristics(built[root(0)].as_ref()?.design()), characteristics(built[root(1)].as_ref()?.design()), characteristics(built[root(2)].as_ref()?.design()), characteristics(built[root(3)].as_ref()?.design())];
     let mut axles: [Option<(Arc<AxleTable>, AxleState)>; 2] = [None, None];
+    // The same axle's movement again, following its second springs' lower mounts.
+    let mut second_axles: [Option<Arc<AxleTable>>; 2] = [None, None];
     for (a, ids) in [[FL, FR], [RL, RR]].into_iter().enumerate() {
         let g = geoms[root(ids[0])].as_ref();
         let samples = 9.max(21.min(n.saturating_sub(4)));
         let extra = if a == 0 { p.drop_links.front } else { p.drop_links.rear };
         let given = p.axles.at(a == 0).clone();
+        let second = g.and_then(|g| g.second.as_ref()).map(|u| u.arm_point);
         if given.is_none() && g.is_some_and(|g| g.kind() == SuspensionKind::TwistBeam) {
             let axle = TwistBeam::new(twist_beam_of(g?)).ok()?;
             let d = axle.design();
             if !d.solve.converged() { return None; }
             axles[a] = Some((Arc::new(AxleTable::new(&axle, range, samples, 0.0, extra).ok()?), d));
+            if second.is_some() { second_axles[a] = Some(Arc::new(AxleTable::new(&axle, range, samples, 0.0, second).ok()?)); }
             continue;
         }
         let sg = match given { Some(g) => g, None => match g { Some(g) if g.kind().is_beam() => solid_axle_of(g).ok()?, _ => continue } };
@@ -88,6 +92,7 @@ fn assemble(p: &VehicleProblem, geoms: &Geometries) -> Option<Assembled> {
         let d = axle.design();
         if !d.solve.converged() { return None; }
         let table = AxleTable::new(&axle, range, samples, 0.0, extra).ok()?;
+        if second.is_some() { second_axles[a] = Some(Arc::new(AxleTable::new(&axle, range, samples, 0.0, second).ok()?)); }
         let ac = axle_characteristics(&axle, &d);
         for id in ids { chars[id] = axle_wheel_chars(&d, &ac, is_left(id)); }
         axles[a] = Some((Arc::new(table), d));
@@ -105,7 +110,16 @@ fn assemble(p: &VehicleProblem, geoms: &Geometries) -> Option<Assembled> {
     let rest = |id: usize| static_travel_for(ground_y, p.ride_height.corner(id), p.droop, p.bump, frame_bottom_y(&frame, is_front(id))).travel;
     let shared_at = |id: usize| if is_front(id) { &p.shared.front } else { &p.shared.rear };
     let mono = |id: usize| matches!(shared_at(id).heave_spring, HeaveSpring::Monoshock { .. });
-    let mut tables: Vec<((usize, Option<(Vec3, crate::solver::Str)>), Arc<CornerTable>)> = Vec::new();
+    type Key = (usize, Option<(Vec3, crate::solver::Str)>);
+    let mut tables: Vec<(Key, Arc<CornerTable>)> = Vec::new();
+    // Each movement solved once: the corners that share a design share it.
+    let table_of = |made: &mut Vec<(Key, Arc<CornerTable>)>, c: &Corner, root: usize, follow: Option<(Vec3, crate::solver::Str)>| {
+        let key: Key = (root, follow);
+        if let Some(t) = made.iter().find(|t| t.0 == key) { return t.1.clone(); }
+        let t = Arc::new(CornerTable::new(c, 0.0, range, n, key.1.as_ref().map(|(l, on)| TrackedPoint { body: on.clone(), point: *l }).as_ref()));
+        made.push((key, t.clone()));
+        t
+    };
     let mut corners: Vec<VehicleCorner> = Vec::with_capacity(4);
     for id in 0..4 {
         let d = design(id)?;
@@ -114,26 +128,33 @@ fn assemble(p: &VehicleProblem, geoms: &Geometries) -> Option<Assembled> {
         let sprung = max(0.0, loads[id] - d.unsprung_mass * G);
         let grip = p.tire_grip_corners[id].clone().or_else(|| if is_front(id) { None } else { p.tire_grip_rear.clone() });
         let set = &p.settings[id];
+        let rigid = axle_of(id).is_none() && d.geometry.kind() == SuspensionKind::Rigid;
+        let second = match geoms[root(id)].as_ref().and_then(|g| g.second.as_ref()).filter(|_| !rigid) {
+            None => None,
+            Some(u) => Some(SecondCorner {
+                table: match &second_axles[id / 2] {
+                    Some(t) => Table::Axle(t.clone(), is_left(id)),
+                    None => Table::Corner(table_of(&mut tables, built[root(id)].as_ref()?, root(id), Some((u.arm_point, u.arm.clone())))),
+                },
+                chassis: u.chassis, damper: u.damping.clone(),
+                spring: u.spring_rate.filter(|r| *r > 0.0).map(|rate| SpringSpec { rate, free_length: u.free_length.unwrap_or(0.0), bump_stop_length: None, bump_stop_rate: None, bump_stop_kind: None, bump_stop_damping: None }),
+            }),
+        };
         let (table, free_length, rigid) = if let Some((t, _)) = axle_of(id) {
             let tr = rest(id);
             let s0 = t.at(is_left(id), tr, tr);
             let mr = -(s0.own.dl + s0.dl_x);
-            (Table::Axle(t.clone(), is_left(id)), if p.auto_preload && !mo && s0.own.l.is_finite() && mr > 1e-6 { s0.own.l + sprung / mr / rate } else { free0 }, false)
+            (Table::Axle(t.clone(), is_left(id)), if p.auto_preload && !mo && s0.own.l.is_finite() && mr > 1e-6 { s0.own.l + (sprung - second.as_ref().map_or(0.0, |u| { let a = u.at(tr, tr); -u.force(a.l) * (a.dl + a.dl_x) })) / mr / rate } else { free0 }, false)
         } else {
             let c = built[root(id)].as_ref()?;
             let link = if is_front(id) { p.drop_links.front } else { p.drop_links.rear };
             let on = p.drop_link_on.at(is_front(id)).clone().unwrap_or("lca".into());
-            let key = (root(id), link.map(|l| (l, on)));
-            let table = match tables.iter().find(|t| t.0 == key) {
-                Some(t) => t.1.clone(),
-                None => { let t = Arc::new(CornerTable::new(c, 0.0, range, n, key.1.as_ref().map(|(l, on)| TrackedPoint { body: on.clone(), point: *l }).as_ref())); tables.push((key, t.clone())); t }
-            };
-            let rigid = d.geometry.kind() == SuspensionKind::Rigid;
+            let table = table_of(&mut tables, c, root(id), link.map(|l| (l, on)));
             (Table::Corner(table), if p.auto_preload && !mo && !rigid { fit_free_length(c, rate, sprung, rest(id), 0.0) } else { free0 }, rigid)
         };
         corners.push(VehicleCorner {
             table, spring: bump_spec(d, rate, free_length), unsprung_mass: d.unsprung_mass, tire: CornerTire { profile: d.profile, model: d.model.clone(), grip },
-            brake: set.brake, drive: set.drive, abs: set.abs != Some(false), abs_low: set.abs_low, damper: if mo { None } else { d.damping.clone() }, rigid, tire_table: None,
+            brake: set.brake, drive: set.drive, abs: set.abs != Some(false), abs_low: set.abs_low, damper: if mo { None } else { d.damping.clone() }, rigid, tire_table: None, second,
         });
     }
     let corners: [VehicleCorner; 4] = corners.try_into().ok()?;
@@ -148,7 +169,7 @@ pub fn fit_monoshocks(shared: &Ends<AxleShared>, corners: &[VehicleCorner; 4], s
     for front in [true, false] {
         let HeaveSpring::Monoshock { rate, preload, damper } = (if front { &shared.front } else { &shared.rear }).heave_spring.clone() else { continue };
         if !auto && preload.is_some() { continue; }
-        let need = |id: usize| { let tr = rest(id); let m = corners[id].table.at(tr).dcpm.y; sprung(id) * if m.is_finite() && m > 0.2 { m } else { 1.0 } - rate * tr };
+        let need = |id: usize| { let tr = rest(id); let m = corners[id].table.at(tr).dcpm.y; sprung(id) * if m.is_finite() && m > 0.2 { m } else { 1.0 } - rate * tr + corners[id].second.as_ref().map_or(0.0, |u| { let a = u.at(tr, tr); u.force(a.l) * (a.dl + a.dl_x) }) };
         let (a, b) = if front { (need(FL), need(FR)) } else { (need(RL), need(RR)) };
         let o = out.get_or_insert_with(|| shared.clone());
         (if front { &mut o.front } else { &mut o.rear }).heave_spring = HeaveSpring::Monoshock { rate, preload: Some((a + b) / 2.0), damper };

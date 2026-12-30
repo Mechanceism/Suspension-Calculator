@@ -1,5 +1,7 @@
+import { ask, askText } from '../ask';
 import { useEffect, useRef, useState } from 'react';
 import { useApp } from '../store';
+import { offer } from '../commands';
 import { hasLayout } from '../library';
 import { isDesktop } from '../desktop/desktop';
 import { forgetProject, savedProjects, type SavedProject } from '../desktop/projects';
@@ -8,8 +10,6 @@ import { AeroSetupDialog } from '../desktop/AeroSetup';
 import { UpdateDialog, checkForUpdate } from '../desktop/UpdateDialog';
 import { HardpointCsvDialog, openCsvDialog } from './HardpointCsvDialog';
 import { CadExportDialog, openCadExport } from './CadExportDialog';
-import { LiveLinkDialog, LiveSyncDialog, openLiveLink } from './LiveLinkDialog';
-import { AiLinkDialog, openAiLink } from './AiLinkDialog';
 import { useDirtyParts, newFromProfile, save, saveAs, requestSaveAs, openFile, openLayout, exportParts, importParts, exportSettings, importSettings, usePendingImport, setAfterSave, download, type Part } from '../fileActions';
 import { exportSettingsFile } from '../settingsFile';
 import { importTireFile } from '../tireActions';
@@ -33,7 +33,7 @@ export function FileTitle() {
   const parts = useDirtyParts();
   const dirty = parts.model || parts.tests;
   return (
-    <span className="file-title" title={`${fileName ?? 'Untitled'}: ${dirty ? `unsaved changes to ${[parts.model && 'the model', parts.tests && 'the tests'].filter(Boolean).join(' and ')} since the last save / export` : 'saved'}`}>
+    <span className="file-title" data-tauri-drag-region title={`${fileName ?? 'Untitled'}: ${dirty ? `unsaved changes to ${[parts.model && 'the model', parts.tests && 'the tests'].filter(Boolean).join(' and ')} since the last save / export` : 'saved'}`}>
       <span className="file-name">{fileName ?? 'Untitled'}</span>
       {dirty && <span className="dirty-dot" aria-label="Unsaved changes"> •</span>}
     </span>
@@ -65,6 +65,27 @@ export function FileMenu() {
     window.addEventListener('mousedown', close);
     return () => window.removeEventListener('mousedown', close);
   }, [open]);
+
+  // For the search box: this menu's commands (they need its file pickers).
+  useEffect(() => {
+    const cmd = (label: string, go: () => void, more: { keys?: string; keywords?: string } = {}) => ({ where: 'File', label, run: go, ...more });
+    offer('file', [
+      cmd('New…', () => openStartChoice(), { keywords: 'start project' }),
+      cmd('Setup wizard', () => openWizard(), { keywords: 'model my car' }),
+      ...(desktop ? [cmd('Open…', () => { void openFile(parts); }, { keys: 'Ctrl+O' })] : []),
+      cmd('Save', () => { void save(); }, { keys: 'Ctrl+S' }),
+      cmd('Save as…', () => { void requestSaveAs(); }, { keys: 'Ctrl+Shift+S' }),
+      ...CAR_PROFILES.map((c) => cmd(`New from car profile: ${c.label}`, () => newFromProfile(c.id, parts))),
+      cmd('Export model and tests', () => { void exportParts('all'); }), cmd('Export model only', () => { void exportParts('model'); }), cmd('Export tests only', () => { void exportParts('tests'); }),
+      cmd('Hardpoints CSV…', openCsvDialog, { keywords: 'import export spreadsheet' }),
+      cmd('Export a Fusion script…', () => openCadExport('fusion'), { keywords: 'cad' }), cmd('Export a Blender script…', () => openCadExport('blender')),
+      cmd('Import model and tests', () => pickImport('all')), cmd('Import model only', () => pickImport('model')), cmd('Import tests only', () => pickImport('tests')),
+      cmd('Import a tire model (.tir)', () => tireInput.current?.click(), { keywords: 'magic formula' }), cmd('Import aero data…', () => aeroInput.current?.click()),
+      cmd('Take a snapshot', () => { takeSnapshot(); }, { keywords: 'compare' }), cmd('Import snapshots…', () => snapshotInput.current?.click(), { keywords: 'compare' }),
+      cmd('Export settings', () => { void exportSettings(); }), cmd('Import settings', () => settingsInput.current?.click()),
+      ...(desktop ? [cmd('Check for updates…', () => { void checkForUpdate(true); })] : []),
+    ]);
+  }, [parts, desktop]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const run = (fn: () => void) => () => { setOpen(false); setRecentsOpen(false); setProfilesOpen(false); fn(); };
 
@@ -100,7 +121,7 @@ export function FileMenu() {
                     </button>
                     <button
                       className="icon-btn" title={`Remove “${r.name}” from Recents`}
-                      onClick={() => { if (desktop ? window.confirm(`Take “${r.name}” off this list? Its file stays where it is (one in the projects folder is still listed).`) : window.confirm(`Delete “${r.name}” from this browser?`)) void forgetProject(r.id).then(listRecents); }}
+                      onClick={() => { void ask(desktop ? `Take “${r.name}” off this list?` : `Delete “${r.name}” from this browser?`, desktop ? { text: 'Its file stays where it is (one in the projects folder is still listed).', yes: 'Take off' } : { yes: 'Delete', danger: true }).then((yes) => { if (yes) void forgetProject(r.id).then(listRecents); }); }}
                     >✕</button>
                   </div>
                 ))}
@@ -115,14 +136,12 @@ export function FileMenu() {
           <button role="menuitem" onClick={run(openCsvDialog)} title="Every corner's points as a CSV, in the frame and units you choose (and read one back)">Hardpoints CSV…</button>
           <button role="menuitem" onClick={run(() => openCadExport('fusion'))} title="A Fusion script: the points as user parameters (and the sizes, springs…), and a 3D sketch of the points and links">Fusion 360 script…</button>
           <button role="menuitem" onClick={run(() => openCadExport('blender'))} title="A Blender script: the points as empties, a rig with a bone per link to attach your models to, optional models, and the sweeps keyed (bump, roll, steering)">Blender script…</button>
-          <button role="menuitem" onClick={run(openLiveLink)} title="Keep Blender or Fusion up to date as you work, and change the points from there (an add-on for each)">Live link to Blender / Fusion…</button>
-          <button role="menuitem" onClick={run(openAiLink)} title="Let an AI (Claude Code, Claude Desktop…) use this app through its console: change cars, run tests, read the results">AI link…</button>
           <div className="menu-sep" />
           <div className="menu-head">Import from file</div>
           <button role="menuitem" onClick={run(() => pickImport('all'))} title="Replace the model and the tests">Model and tests</button>
           <button role="menuitem" onClick={run(() => pickImport('model'))} title="Replace the model, keep the current tests">Model only</button>
           <button role="menuitem" onClick={run(() => pickImport('tests'))} title="Add tests from a tests or project file to the current ones, or replace them">Tests only</button>
-          <button role="menuitem" onClick={run(() => tireInput.current?.click())} title="Use a fitted Magic Formula tire model (.tir file) for all four tires. Front and rear can differ: Vehicle → Inputs → Tire grip model">Tire (.tir)</button>
+          <button role="menuitem" onClick={run(() => tireInput.current?.click())} title="Use a fitted Magic Formula tire model (.tir file) for all four tires. Front and rear can differ: Whole car → Tire grip model">Tire (.tir)</button>
           <button role="menuitem" onClick={run(() => aeroInput.current?.click())} title="Aerodynamic characteristics: constant coefficients or a ride-height map (JSON or CSV, e.g. from a CFD tool)">Aero data</button>
           <button role="menuitem" onClick={run(openCsvDialog)} title="Points from a CSV (CAD, a spreadsheet, or one exported here), in the frame and units you choose">Hardpoints CSV…</button>
           <div className="menu-sep" />
@@ -164,9 +183,6 @@ export function FileMenu() {
       {desktop && <><CarryDialog /><UpdateDialog /><AeroSetupDialog /></>}
       <HardpointCsvDialog />
       <CadExportDialog />
-      <LiveLinkDialog />
-      <LiveSyncDialog />
-      <AiLinkDialog />
       <ImportPrompt />
       <AdoptPrompt />
       <DropImport />
@@ -182,10 +198,10 @@ function SaveAsDialog() {
   useEffect(() => { if (openDialog) setName(fileName ?? 'My layout'); }, [openDialog, fileName]);
   if (!openDialog) return null;
   const cancel = () => { setAfterSave(null); set('saveAsOpen', false); };
-  const submit = () => {
+  const submit = async () => {
     const n = name.trim();
     if (!n) return;
-    if (n !== fileName && hasLayout(n) && !window.confirm(`“${n}” already exists. Replace it?`)) return;
+    if (n !== fileName && hasLayout(n) && !await ask(`Replace “${n}”?`, { text: 'A saved layout already has this name.', yes: 'Replace', danger: true })) return;
     void saveAs(n);
   };
   return (
@@ -305,11 +321,11 @@ export function ImportDialog({ file, part, parts, at }: { file: File; part: Part
     if (part === 'settings') { exportSettings(); go(); return; }
     saveThen(go, close);
   };
-  const saveAsFirst = () => {
+  const saveAsFirst = async () => {
     if (part === 'settings') {
-      const name = window.prompt('Save the current settings as:', 'My settings');
-      if (!name?.trim()) return;
-      download(exportSettingsFile(), `${name.trim()}.susp-settings.json`);
+      const name = await askText('Save the current settings as', 'My settings', { yes: 'Save' });
+      if (!name) return;
+      download(exportSettingsFile(), `${name}.susp-settings.json`);
       go();
       return;
     }

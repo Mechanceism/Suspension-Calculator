@@ -14,7 +14,7 @@ export function CarryDialog() {
   const parts = useDirtyParts();
   const go = async () => {
     // (The page starts again with the settings that came: anything unsaved would be lost then.)
-    if (!confirmDiscard(parts)) return;
+    if (!await confirmDiscard(parts)) return;
     useCarry.setState({ step: 'waiting', error: null });
     try {
       const r = await carryFromBrowser();

@@ -44,6 +44,7 @@ pub fn frame_mounts(g: &CornerGeometry) -> Vec<NamedPoint> {
             }
         }
     }
+    if k != K::Rigid { put(&mut o, "second spring / damper top mount", g.second.as_ref().map(|u| u.chassis)); }
     o
 }
 /// The points of a corner that move with the wheel.
@@ -57,6 +58,7 @@ pub fn moving_parts(g: &CornerGeometry) -> Vec<NamedPoint> {
     if beam && k != K::BeamLeaf { put(&mut o, "upper link (axle end)", Some(g.uca.out)); }
     if !beam && k != K::TwistBeam { put(&mut o, "tie rod end", Some(g.tie_rod.outer)); }
     if k != K::Macpherson { put(&mut o, "spring / damper lower mount", g.damper.as_ref().map(|d| d.arm_point)); }
+    if k != K::Rigid { put(&mut o, "second spring / damper lower mount", g.second.as_ref().map(|u| u.arm_point)); }
     put(&mut o, "Panhard rod (axle end)", g.panhard.map(|p| p.axle));
     put(&mut o, "pushrod lower end", g.rocker.as_ref().map(|r| r.pushrod_lower));
     o

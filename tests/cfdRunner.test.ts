@@ -215,6 +215,30 @@ print(json.dumps({'gone': not os.path.exists(os.path.join(sys.argv[2], 'old')), 
     expect(x).toMatchObject({ native: true, version: 'v2512', one: ['blockMesh.exe'], four: ['mpiexec.exe', '-n', '4', 'simpleFoam.exe', '-parallel'] });
   });
 
+  it('uses the folders picked in Set up Aero: its own when it is the app\'s copy, else the picked ones, else the usual', () => {
+    const local = path.join(dir, 'local'), usual = path.join(local, 'SuspensionCalculator'), at = path.join(dir, 'other drive', 'SuspensionCalculator'), runs = path.join(dir, 'other drive', 'sc-cfd');
+    fs.mkdirSync(usual, { recursive: true });
+    const ask = (argv0: string) => {
+      const code = `import sys, json; sys.path.insert(0, sys.argv[1]); import sc_cfd_runner as r
+sys.argv[0] = sys.argv[2]; print(json.dumps([r.app_dir(), r.runs_dir()]))`;
+      const p = spawnSync(python!, ['-c', code, dir, argv0], { encoding: 'utf8', timeout: 30000, env: { ...process.env, LOCALAPPDATA: local, PYTHONIOENCODING: 'utf-8' } });
+      return (JSON.parse(p.stdout || `["${p.stderr.slice(-200).replace(/[^ -~]|["\\\\]/g, ' ')}"]`) as string[]).map((x) => path.normalize(x));
+    };
+    const by = path.join(dir, 'sc_cfd_runner.py'), home = path.normalize(path.join(os.homedir(), 'sc-cfd'));
+    expect(ask(by)).toEqual([usual, home]);
+    fs.writeFileSync(path.join(usual, 'folders.json'), JSON.stringify({ program: at, runs }));
+    expect(ask(by)).toEqual([at, runs]);
+    // The app's copy, its Python beside it: that folder, whatever is picked since (taking it away must not touch another).
+    fs.mkdirSync(path.join(usual, 'python'));
+    fs.writeFileSync(path.join(usual, 'python', 'pythonw.exe'), '');
+    expect(ask(path.join(usual, 'sc_cfd_runner.py'))[0]).toBe(usual);
+    // Not a whole path, or not readable: the usual ones.
+    fs.writeFileSync(path.join(usual, 'folders.json'), '{"program":"x","runs":3}');
+    expect(ask(by)).toEqual([usual, home]);
+    fs.writeFileSync(path.join(usual, 'folders.json'), '{');
+    expect(ask(by)).toEqual([usual, home]);
+  });
+
   it('saves its queue though another program has the file open (Windows refuses that): waits for it, and never fails for it', () => {
     const code = `import sys, os, threading, time, json; sys.path.insert(0, sys.argv[1]); import sc_cfd_runner as r
 q = r.Runner(os.path.join(sys.argv[1], 'q6'), None, 1, None)

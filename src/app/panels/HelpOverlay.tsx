@@ -16,7 +16,7 @@ const SECTIONS: { title: string; rows: [string, string][] }[] = [
   {
     title: 'Editing',
     rows: [
-      ['Click a part or joint', 'Edit it in the Inspector (Corner and Vehicle tabs; Tests and Results only show the car)'],
+      ['Click a part or joint', 'Its settings, results, loads and strength together: the Inspector (One corner, Whole car)'],
       ['Shift / Ctrl + click', 'Add to a multi-selection'],
       ['Drag X / Y / Z arrows', 'Move the selection (snaps to the grid if on)'],
       ['Drag the yellow → arrow', 'Slide a joint along its line (Inspector → Along the line toward)'],
@@ -46,12 +46,12 @@ const SECTIONS: { title: string; rows: [string, string][] }[] = [
   {
     title: 'Windows (the Window menu)',
     rows: [
-      ['Drag a window’s tab or title bar', 'Move it around the page; near the left, right or bottom edge it docks there'],
-      ['⇤ / ⤓ / ⇥ on a title bar', 'Dock it at the left / bottom / right (a dock with more than one shows tabs)'],
-      ['❐', 'Float it over the page (size it from its corner)'],
-      ['⧉', 'A browser window of its own (drag it to another screen); closing it docks it again'],
-      ['✕', 'Close it (the Window menu opens it again)'],
-      ['Drag a dock’s edge', 'Its size (double-click: back to the default)'],
+      ['Drag a window’s tab or title bar', 'Move it: guides show where it can go (beside another, into it as a tab); elsewhere it floats. The 3D view and the motion bar: the grip at their top'],
+      ['Esc while dragging', 'Put it back'],
+      ['Double-click its title', 'Fill the page with it; again puts it back'],
+      ['Drag the line between two', 'Their sizes (double-click: back to their own)'],
+      ['Buttons on a title bar', 'Fill the page · float, or into the grid · a window of its own, for another screen (closing it puts it back) · close'],
+      ['Window menu', 'Ready layouts, your own, and every window'],
     ],
   },
   {
@@ -66,6 +66,7 @@ const SECTIONS: { title: string; rows: [string, string][] }[] = [
   {
     title: 'File & history',
     rows: [
+      ['Ctrl + K', 'Search: settings, results, parts, joints and commands'],
       ['Ctrl + Z', 'Undo'],
       ['Ctrl + Y / Ctrl + Shift + Z', 'Redo'],
       ['Ctrl + S', 'Save'],

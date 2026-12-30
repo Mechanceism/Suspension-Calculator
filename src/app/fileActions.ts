@@ -3,6 +3,7 @@
  * model only, tests only. Plus settings export / import (preferences, not the project).
  * Unsaved changes are tracked per part (model, tests) since the last save or export of that part.
  */
+import { ask } from './ask';
 import { useMemo, useRef } from 'react';
 import { CAR_PROFILES, carProfileDesign } from './carProfiles';
 import { useShallow } from 'zustand/react/shallow';
@@ -56,19 +57,22 @@ const partsText = (d: { model: boolean; tests: boolean }) => [d.model && 'the mo
 /** Unsaved changes: anything, or per part. */
 export type Dirty = boolean | { model: boolean; tests: boolean };
 /** Ask before unsaved changes (in the parts `what` replaces) are lost; true = go ahead. */
-export function confirmDiscard(dirty: Dirty, what: { model: boolean; tests: boolean } = { model: true, tests: true }): boolean {
+export async function confirmDiscard(dirty: Dirty, what: { model: boolean; tests: boolean } = { model: true, tests: true }): Promise<boolean> {
   const d = typeof dirty === 'boolean' ? { model: dirty, tests: dirty } : dirty;
   const lose = { model: d.model && what.model, tests: d.tests && what.tests };
   if (!lose.model && !lose.tests) return true;
-  return window.confirm(`Discard unsaved changes to ${partsText(lose)}? (Not saved or exported since the last change.)`);
+  return ask(`Discard unsaved changes to ${partsText(lose)}?`, { text: 'They have not been saved or exported since the last change.', yes: 'Discard', danger: true });
 }
 
 const currentSnapshots = () => { const d = pickDesign(useApp.getState()); return { model: modelSnapshot(d), tests: testsSnapshot(d) }; };
 
 /** File → New from car profile: a whole-car starting point (carProfiles.ts). */
-export function newFromProfile(id: string, dirty: boolean | { model: boolean; tests: boolean }): void {
+export async function newFromProfile(id: string, dirty: boolean | { model: boolean; tests: boolean }): Promise<void> {
   // A car profile replaces the model only (like importing a model): the tests stay, with their saved state.
-  if (!confirmDiscard(dirty, { model: true, tests: false })) return;
+  if (await confirmDiscard(dirty, { model: true, tests: false })) takeProfile(id);
+}
+/** The same without asking (the console). */
+export function takeProfile(id: string): void {
   const p = CAR_PROFILES.find((c) => c.id === id);
   if (!p) return;
   const s = useApp.getState();
@@ -154,7 +158,7 @@ function show(name: string, data: unknown, path?: string): void {
 
 /** File → Recents: a saved project (savedProjects' `id`) opened. */
 export async function openLayout(id: string, dirty: boolean | { model: boolean; tests: boolean }): Promise<void> {
-  if (!confirmDiscard(dirty)) return;
+  if (!await confirmDiscard(dirty)) return;
   const s = useApp.getState();
   try {
     const p = await readProject(id);
@@ -168,7 +172,7 @@ export async function openLayout(id: string, dirty: boolean | { model: boolean; 
 
 /** File → Open… (desktop): a project file picked in the system's window; saving goes back to it. */
 export async function openFile(dirty: Dirty): Promise<void> {
-  if (!confirmDiscard(dirty)) return;
+  if (!await confirmDiscard(dirty)) return;
   try {
     const f = await call<OpenedFile | null>('project_open');
     if (f) show(f.name, JSON.parse(f.text), f.path);

@@ -46,9 +46,12 @@ pub fn shimmy_params(p: &VehicleProblem, geoms: Option<&Geometries>, sp: &Shimmy
     let r2 = 1.0 / (ratio * ratio);
     let axle = (g.kind.unwrap_or_default().is_beam() && g.steered_axle == Some(true)).then(|| {
         let half = ch.contact_point.x.abs() / 1000.0;
-        let cd = d.damping.as_ref().map_or(0.0, |x| (x.bump + x.rebound) / 2.0);
+        let two = g.second.as_ref();
+        let mean = |x: &crate::vehicle::vehicle::DamperSpec| (x.bump + x.rebound) / 2.0;
+        let cd = d.damping.as_ref().map_or(0.0, mean) + two.and_then(|u| u.damping.as_ref()).map_or(0.0, mean);
+        let ks = d.spring_rate + two.and_then(|u| u.spring_rate).unwrap_or(0.0);
         ShimmyAxle {
-            inertia: 2.0 * mu * half * half, stiffness: 2.0 * (kt + d.spring_rate * 1000.0) * half * half, damping: 2.0 * cd * half * half,
+            inertia: 2.0 * mu * half * half, stiffness: 2.0 * (kt + ks * 1000.0) * half * half, damping: 2.0 * cd * half * half,
             height: match ch.roll_center_height { Some(h) if h.is_finite() && h > 0.0 => h / 1000.0, _ => r },
         }
     });

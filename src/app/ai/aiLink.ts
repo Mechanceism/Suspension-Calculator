@@ -7,7 +7,7 @@
 import { create } from 'zustand';
 import { submit, submitScript, note, askAllow, answerAsk } from '../console/consoleStore';
 import { savedApproval, keepApproval, linesToAsk, type Approval } from './approval';
-import { useWindows, openWin, updateWindows } from '../windows/windowStore';
+import { useWindows, winShown, openWindow } from '../windows/windowStore';
 import { commandReference } from '../console/commands';
 import { codeFromText } from '../live/liveLink';
 import { useApp } from '../store';
@@ -56,7 +56,7 @@ export function setAiScripts(on: boolean): void {
   try { globalThis.localStorage?.setItem(SCRIPTS_KEY, on ? '1' : '0'); } catch { /* not kept */ }
   useAiLink.setState({ scripts: on });
   const st = useAiLink.getState();
-  if (on && st.status === 'paired' && (st.bridge ?? 1) < 2) note('This AI link was downloaded before scripts: download it again (File → AI link…) and restart your AI for it to send them.');
+  if (on && st.status === 'paired' && (st.bridge ?? 1) < 2) note('This AI link was downloaded before scripts: download it again (Linking → AI…) and restart your AI for it to send them.');
 }
 
 /** (K4) The setting: how much the AI asks first. */
@@ -100,7 +100,7 @@ export async function runForAi(commands: string): Promise<{ ok: boolean; text: s
   const asked = linesToAsk(lines, useAiLink.getState().approval);
   if (asked.length) {
     // (The console shown, so the question is seen.)
-    if (useWindows.getState().wins.console.place === 'closed') updateWindows((w) => openWin(w, 'console'));
+    if (!winShown(useWindows.getState(), 'console')) openWindow('console');
     useApp.getState().notify(`${clientLabel(useAiLink.getState().client)} asks to run ${asked.length === 1 ? `“${asked[0]}”` : `${asked.length} commands`}: Allow or Deny in the console.`, 'warn');
     const allow = await askAllow(lines, asked);
     if (!allow) {
@@ -120,9 +120,9 @@ export async function runForAi(commands: string): Promise<{ ok: boolean; text: s
 export async function runScriptForAi(code: string): Promise<{ ok: boolean; text: string }> {
   useAiLink.setState((s) => ({ runs: s.runs + 1 }));
   const st = useAiLink.getState();
-  if (!st.scripts) return { ok: false, text: 'The user hasn\'t let the AI run scripts (File → AI link… → Let the AI run scripts). Use run_commands instead, or ask them to turn scripts on.' };
+  if (!st.scripts) return { ok: false, text: 'The user hasn\'t let the AI run scripts (Linking → AI… → Let the AI run scripts). Use run_commands instead, or ask them to turn scripts on.' };
   if (st.paused) return { ok: false, text: 'The user paused the AI link: nothing ran. Wait for them to carry on (or ask them to).' };
-  if (useWindows.getState().wins.console.place === 'closed') updateWindows((w) => openWin(w, 'console'));
+  if (!winShown(useWindows.getState(), 'console')) openWindow('console');
   useApp.getState().notify(`${clientLabel(st.client)} asks to run a script: read it, then Allow or Deny in the console.`, 'warn');
   const allow = await askAllow([], [], code);
   if (!allow) {

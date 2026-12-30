@@ -19,8 +19,8 @@ export interface ComponentDef {
  * Components per suspension type. A type without a component (MacPherson: no upper arm) keeps it with no
  * points (`absent`), so the records stay complete.
  */
-export function componentDefs(damperArm: ArmChoice, kind: SuspensionKind = 'doubleWishbone', layout: 'coilover' | 'rocker' = 'coilover', pushrodOn: ArmChoice = 'lca', steer: 'rack' | 'arm' | 'centerLink' = 'rack', steeredAxle = false): Record<ComponentId, ComponentDef & { absent?: boolean }> {
-  let defs = withSprings(damperArm, kind, layout, pushrodOn);
+export function componentDefs(damperArm: ArmChoice, kind: SuspensionKind = 'doubleWishbone', layout: 'coilover' | 'rocker' = 'coilover', pushrodOn: ArmChoice = 'lca', steer: 'rack' | 'arm' | 'centerLink' = 'rack', steeredAxle = false, second?: { arm: string } | null): Record<ComponentId, ComponentDef & { absent?: boolean }> {
+  let defs = withSecond(withSprings(damperArm, kind, layout, pushrodOn), kind, second);
   if (isBeam(kind) && steeredAxle) {
     // A steered solid axle: knuckles on kingpins at the axle ends, a drag link from the steering, a cross tie rod.
     defs = {
@@ -36,13 +36,34 @@ export function componentDefs(damperArm: ArmChoice, kind: SuspensionKind = 'doub
   return { ...defs, rack: { id: 'rack', label: 'Steering arm / plate', points: ['strPiv1', 'strPiv2', 'trInner'], parents: ['chassis'] } };
 }
 
-function withSprings(damperArm: ArmChoice, kind: SuspensionKind, layout: 'coilover' | 'rocker', pushrodOn: ArmChoice): Record<ComponentId, ComponentDef & { absent?: boolean }> {
+/** Round 38, step 6: the second spring / damper, its points on the frame and on the part that carries its lower end. */
+function withSecond(defs: OwnDefs, kind: SuspensionKind, second?: { arm: string } | null): Defs {
+  const label = 'Second spring / damper';
+  if (!second || kind === 'rigid') return { ...defs, second: { id: 'second', label, points: [], parents: ['chassis'], absent: true } };
+  // (A multilink, an axle or a twist beam: always the upright's part. A custom linkage's bodies have no part of their own.)
+  const on: ComponentId = kind === 'doubleWishbone' ? (second.arm === 'uca' || second.arm === 'upright' ? second.arm : 'lca')
+    : (kind === 'singleArm' || kind === 'macpherson') && second.arm !== 'upright' ? 'lca' : 'upright';
+  const carried = kind !== 'custom' || second.arm === 'upright';
+  return {
+    ...defs,
+    chassis: { ...defs.chassis, points: [...defs.chassis.points, 'secChassis'] },
+    ...(carried ? { [on]: { ...defs[on], points: [...defs[on].points, 'secArm' as const] } } : {}),
+    second: { id: 'second', label, points: ['secChassis', 'secArm'], parents: carried ? ['chassis', on] : ['chassis'] },
+  };
+}
+
+type Def = ComponentDef & { absent?: boolean };
+type Defs = Record<ComponentId, Def>;
+/** (Every part but the second spring, which `withSecond` adds.) */
+type OwnDefs = Record<Exclude<ComponentId, 'second'>, Def>;
+
+function withSprings(damperArm: ArmChoice, kind: SuspensionKind, layout: 'coilover' | 'rocker', pushrodOn: ArmChoice): OwnDefs {
   const defs = kindDefs(damperArm, kind);
   if (layout !== 'rocker' || kind === 'macpherson' || kind === 'rigid') return defs;
   // Pushrod + rocker: the spring part holds the rocker, pushrod and spring; the pushrod's lower end belongs
   // to what it is on (not the coilover's old mount).
   const strip = (pts: PointKey[]) => pts.filter((k) => k !== 'dmpArm');
-  const on: ComponentId = pushrodOn === 'upright' ? 'upright' : kind === 'multilink' ? 'upright' : pushrodOn;
+  const on: keyof OwnDefs = pushrodOn === 'upright' ? 'upright' : kind === 'multilink' ? 'upright' : pushrodOn;
   const out = Object.fromEntries(Object.entries(defs).map(([id, d]) => [id, { ...d, points: strip(d.points) }])) as typeof defs;
   out[on] = { ...out[on], points: [...out[on].points, 'prArm'] };
   out.chassis = { ...out.chassis, points: [...out.chassis.points, 'rkrPiv1', 'rkrPiv2'] };
@@ -50,7 +71,7 @@ function withSprings(damperArm: ArmChoice, kind: SuspensionKind, layout: 'coilov
   return out;
 }
 
-function kindDefs(damperArm: ArmChoice, kind: SuspensionKind): Record<ComponentId, ComponentDef & { absent?: boolean }> {
+function kindDefs(damperArm: ArmChoice, kind: SuspensionKind): OwnDefs {
   if (kind === 'custom') {
     // The linkage's own bodies and joints are edited in the Linkage editor (Inspector, nothing selected).
     return {
@@ -179,6 +200,7 @@ export const POINT_LABELS: Record<PointKey, string> = {
   strPiv1: 'Steering arm pivot axis (bottom)', strPiv2: 'Steering arm pivot axis (top)',
   pitEnd: 'Pitman arm ball end (on the center link)', idlPiv1: 'Idler arm pivot axis (bottom)', idlPiv2: 'Idler arm pivot axis (top)', idlEnd: 'Idler arm ball end (on the center link)',
   phChs: 'Panhard rod, frame end', phAxle: 'Panhard rod, axle end',
+  secChassis: 'Second spring / damper, frame mount', secArm: 'Second spring / damper, lower mount',
 };
 
 /** A steered solid axle's points (any solid axle type). */

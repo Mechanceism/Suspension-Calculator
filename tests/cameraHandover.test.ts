@@ -76,4 +76,15 @@ describe('round 20: a camera handed between views of different sizes', () => {
     expect(t.target.length()).toBe(0);
     expect(t.height).toBeCloseTo((1000 / 701) * 562, 9);
   });
+
+  it('round 38: in a window quite elsewhere (another screen, another layout) the car keeps its place in it, there and back', () => {
+    for (const other of [{ left: 0, top: 28, width: 784, height: 498 }, { ...corner, left: corner.left + corner.width * 0.6 }]) {
+      const there = onScreen(pose, other);
+      expect(there.target.distanceTo(pose.target)).toBe(0);
+      expect(there.pos.distanceTo(pose.pos)).toBe(0);
+      const room = (r: ScreenRect) => Math.min(r.height, r.width * 0.75); // (as much of the smaller side)
+      expect((there.height! / other.height) * room(other)).toBeCloseTo((pose.height! / corner.height) * room(corner), 6);
+      expect(onScreen(there, corner).height!).toBeCloseTo(pose.height!, 6); // and back as it was
+    }
+  });
 });

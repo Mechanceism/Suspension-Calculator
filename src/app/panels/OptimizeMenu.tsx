@@ -1,68 +1,91 @@
 /**
- * Round 6 (H3), round 7: the Optimize menu (top bar) — the optimizers in one place, opened when needed rather than
- * always on screen. Two tabs, each its run (button, progress, result, Apply / Undo) first, then its settings:
- *  - Whole car: the vehicle optimizer — its goals, load cases, free coordinates, adjustments and limits (what the
- *    Tests optimizer moves and stays within too), the Tests optimizer's own options, the springs & dampers tuning's
- *    (round 10, L4k), and what matters most.
- *  - Corner: the active corner design's optimizer, with a corner picker of its own.
- * It opens at the tab for the page you are on. It stays open while the car is worked on (a corner picked, the view
- * turned): it closes with ✕, Esc, its button, or another top-bar menu opened. A run goes on with it closed.
+ * Round 6 (H3), round 7; round 38 (U4): the Optimize tab. Three optimizers, one shown at a time: the active corner's
+ * design, the whole car (every design together), and the tests' (until they pass, quicker, wider). On the left what it
+ * works with (goals, load cases, limits), on the right its run: the button, progress, result, Apply / Undo, what matters
+ * most. The Optimize window (Window menu) is both in one, to have beside another tab. A run goes on with either closed.
  */
-import { useEffect, useRef } from 'react';
 import { useApp, rootOf, CORNER_NAMES } from '../store';
 import { CORNER_IDS } from '../../core/vehicle/vehicle';
-import { useOptimizeMenu, toggleOptimizeMenu } from '../optimizeMenuStore';
-import { CornerOptimizeRun, CornerOptimizeSettings, VehicleOptimizeRun, VehicleOptimizeSettings, VehicleWhatMatters } from './OptimizePanel';
-import { TestsOptimizerSettings, RateTuningSettings } from './TestsPanels';
+import { BOUND_KINDS } from '../../core/optimize/vehicle';
+import { setOptimizeTopic, useOptimizeMenu, type OptimizeMenuTab, type OptimizeTopic } from '../optimizeMenuStore';
+import { cornerKindOf, rowCovers } from '../goalList';
+import { CornerGoals, CornerOptimizeRun, CornerSearch, Limits, VehicleCases, VehicleGoals, VehicleOptimizeRun, VehicleSearch, VehicleWhatMatters } from './OptimizePanel';
+import { Topics, type Topic } from './Topics';
+import { TestsOptimizeRun, TestsOptimizerSettings, RateTuningSettings } from './TestsPanels';
 
-export function OptimizeMenu() {
-  const { open, tab } = useOptimizeMenu();
+/** Which optimizer: the corner's, the whole car's, the tests'. */
+export function OptimizerPicker() {
+  const tab = useOptimizeMenu((s) => s.tab);
   const root = useApp((s) => rootOf(s.activeCorner, s.links));
-  const workspace = useApp((s) => s.workspace);
-  const ref = useRef<HTMLDivElement>(null);
-  const close = () => useOptimizeMenu.setState({ open: false });
-
-  useEffect(() => {
-    if (!open) return;
-    // Closes when another top-bar menu is opened — not on any click outside it (round 6, H3: picking a corner, or
-    // turning the view, to see what the settings do shut it).
-    const out = (e: MouseEvent) => {
-      const t = e.target as Element | null;
-      if (!ref.current?.contains(t) && t?.closest?.('.topbar .file-menu')) close();
-    };
-    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') close(); };
-    window.addEventListener('mousedown', out);
-    window.addEventListener('keydown', esc);
-    return () => { window.removeEventListener('mousedown', out); window.removeEventListener('keydown', esc); };
-  }, [open]);
-
+  const one = (id: OptimizeMenuTab, label: string, title: string) => (
+    <button role="tab" aria-selected={tab === id} className={tab === id ? 'on' : ''} onClick={() => useOptimizeMenu.setState({ tab: id })} title={title}>{label}</button>
+  );
   return (
-    <div className="file-menu optimize-menu" ref={ref}>
-      <button className={`menu-btn${open ? ' on' : ''}`} onClick={() => toggleOptimizeMenu(workspace)} aria-haspopup="dialog" aria-expanded={open}
-        title="The optimizers: run them, and their settings (goals, what may move and how far, load cases, limits)">Optimize</button>
-      {open && (
-        <div className="menu optimize-menu-panel" role="dialog" aria-label="Optimizers">
-          <div className="optimize-menu-head">
-            <nav className="seg-switch" role="tablist">
-              <button role="tab" aria-selected={tab === 'vehicle'} className={`chip${tab === 'vehicle' ? ' on' : ''}`} onClick={() => useOptimizeMenu.setState({ tab: 'vehicle' })}
-                title="Every corner design together, and what the Tests optimizer moves and stays within">Whole car (Vehicle + Tests)</button>
-              <button role="tab" aria-selected={tab === 'corner'} className={`chip${tab === 'corner' ? ' on' : ''}`} onClick={() => useOptimizeMenu.setState({ tab: 'corner' })}
-                title="The active corner's design on its own">Corner ({root} design)</button>
-            </nav>
-            <button className="icon-btn" onClick={close} title="Close (Esc)">✕</button>
-          </div>
-          <div key={tab} className="optimize-menu-body">
-            {tab === 'vehicle'
-              ? <><VehicleOptimizeRun /><VehicleOptimizeSettings extra={<><TestsOptimizerSettings /><RateTuningSettings /></>} /><VehicleWhatMatters /></>
-              : <><OptimizeCornerPicker /><CornerOptimizeRun /><CornerOptimizeSettings /></>}
-          </div>
-        </div>
-      )}
+    <nav className="tabs" role="tablist" aria-label="Optimizer">
+      {one('corner', `Corner (${root})`, "The active corner's design on its own: its geometry through the travel")}
+      {one('vehicle', 'Whole car', 'Every corner design together, judged by the whole car in the load cases')}
+      {one('tests', 'Tests', 'Drive the tests, move the design, drive them again: until they pass, or quicker')}
+    </nav>
+  );
+}
+
+/** What an optimizer works with, by topic. */
+export function optimizeTopics(tab: OptimizeMenuTab, on: { goals: number; cornerGoals: number; limits: number }): Topic<OptimizeTopic>[] {
+  if (tab === 'corner') return [
+    { id: 'goals', short: 'Goals', icon: 'goals', note: `${on.cornerGoals} on`, body: () => <CornerGoals /> },
+    { id: 'search', short: 'Search', title: 'How it searches', icon: 'search', body: () => <CornerSearch /> },
+  ];
+  const car: Topic<OptimizeTopic>[] = [
+    { id: 'goals', short: 'Goals', icon: 'goals', note: `${on.goals} on`, body: () => <VehicleGoals /> },
+    { id: 'cases', short: 'Cases', title: 'Load cases', icon: 'cases', body: () => <VehicleCases /> },
+    { id: 'limits', short: 'Limits', icon: 'limits', note: `${on.limits} on`, body: () => <Limits /> },
+    { id: 'search', short: 'Search', title: 'How it searches', icon: 'search', body: () => <VehicleSearch /> },
+  ];
+  if (tab === 'vehicle') return car;
+  return [
+    { id: 'loop', short: 'Rounds', title: 'Tests optimizer', icon: 'tests', body: () => <TestsOptimizerSettings /> },
+    { id: 'rates', short: 'Rates', title: 'Springs & dampers', note: 'over time', icon: 'spring', body: () => <RateTuningSettings /> },
+    ...car.map((t, i) => (i === 0 ? { ...t, apart: true } : t)),
+  ];
+}
+
+/** What the optimizer shown works with. */
+export function OptimizeSettings() {
+  const tab = useOptimizeMenu((s) => s.tab);
+  const topic = useOptimizeMenu((s) => s.topic[tab]);
+  const goals = useApp((s) => s.vehicleOptimizer.goals);
+  const limits = useApp((s) => BOUND_KINDS.filter((k) => s.vehicleOptimizer.bounds[k].on).length);
+  const active = useApp((s) => s.activeCorner);
+  const links = useApp((s) => s.links);
+  const mine = CORNER_IDS.filter((id) => rootOf(id, links) === rootOf(active, links));
+  const on = goals.filter((g) => g.on);
+  return (
+    <>
+      {tab === 'corner' && <OptimizeCornerPicker />}
+      <Topics key={tab} label="Optimizer settings" active={topic} onPick={(id) => setOptimizeTopic(tab, id)}
+        topics={optimizeTopics(tab, { goals: on.length, cornerGoals: on.filter((g) => cornerKindOf(g.kind) && mine.some((id) => rowCovers(g, id))).length, limits })} />
+    </>
+  );
+}
+/** Its run and result. */
+export function OptimizeRun() {
+  const tab = useOptimizeMenu((s) => s.tab);
+  return tab === 'corner' ? <CornerOptimizeRun /> : tab === 'vehicle' ? <><VehicleOptimizeRun /><VehicleWhatMatters /></> : <TestsOptimizeRun />;
+}
+
+/** The window: both, the run first. */
+export function OptimizeWindow() {
+  const tab = useOptimizeMenu((s) => s.tab);
+  return (
+    <div className="optimize-window">
+      <OptimizerPicker />
+      <div key={tab} className="optimize-menu-body"><OptimizeRun /></div>
+      <OptimizeSettings />
     </div>
   );
 }
 
-/** The corner whose design's optimizer is shown (the app's active corner — the same as the Corner tab's picker). */
+/** The corner whose design's optimizer is shown (the app's active corner — the same as Design's). */
 export function OptimizeCornerPicker() {
   const active = useApp((s) => s.activeCorner);
   const links = useApp((s) => s.links);

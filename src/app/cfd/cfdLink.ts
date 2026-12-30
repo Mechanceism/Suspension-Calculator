@@ -141,7 +141,7 @@ function onMessage(m: Record<string, unknown>) {
       const job = jobs.find((j) => j.id === m.job);
       if (job && job.cases.every((c) => c.status !== 'queued' && c.status !== 'running')) {
         const done = job.cases.filter((c) => c.status === 'done').length;
-        useApp.getState().notify(`CFD: “${job.name}” has finished: ${done} of ${job.cases.length} cases ran. Aero → CFD → Import results to use them.`, done === job.cases.length ? 'info' : 'warn');
+        useApp.getState().notify(`CFD: “${job.name}” has finished: ${done} of ${job.cases.length} cases ran. Aero → Wind-tunnel sweeps → Import to use them.`, done === job.cases.length ? 'info' : 'warn');
       }
       break;
     }

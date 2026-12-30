@@ -1,5 +1,5 @@
 /**
- * Round 26, L5: File → *Live link…*: Blender or Fusion, the add-on's download and how to install and start it, the
+ * Round 26, L5: Linking → *Blender…* / *Fusion 360…*: Blender or Fusion, the add-on's download and how to install and start it, the
  * code, Connect; while linked, its state. And the top bar's badge while a link is on (a click opens the dialog).
  */
 import { useState } from 'react';
@@ -13,13 +13,15 @@ import { downloadBlob } from '../fileActions';
 import { DETAILS } from './CadExportDialog';
 import { PlacementPanel } from './PlacementPanel';
 
-export const useLiveDialog = create<{ open: boolean }>(() => ({ open: false }));
-export const openLiveLink = () => useLiveDialog.setState({ open: true });
+export const useLiveDialog = create<{ open: boolean; target?: LiveTarget }>(() => ({ open: false }));
+/** Opened at an add-on (from the Linking menu), or as it was left. */
+export const openLiveLink = (target?: LiveTarget) => useLiveDialog.setState({ open: true, ...(target ? { target } : {}) });
 
 export function LiveLinkDialog() {
   const open = useLiveDialog((s) => s.open);
   const live = useLive();
-  const [target, setTarget] = useState<LiveTarget>(live.target);
+  const target = useLiveDialog((s) => s.target) ?? live.target;
+  const setTarget = (t: LiveTarget) => useLiveDialog.setState({ target: t });
   const [code, setCode] = useState(() => savedLink()?.code ?? '');
   const [port, setPort] = useState(String(live.port));
   const [pasteError, setPasteError] = useState<string | null>(null);
@@ -99,7 +101,7 @@ export function LiveLinkDialog() {
         </> : <>
           <h4>Placement in Fusion</h4>
           <PlacementPanel target="fusion" />
-          <p className="hint small-text">The user parameters (<code>FL_UCA_Out_X</code>…) and the sketch &quot;Suspension hardpoints&quot; follow the design, in the component <b>Suspension Calculator</b>, placed as above (saved with the project; the Fusion script uses it too). Move, turn or joint that component in Fusion and the placement&apos;s turn and move here follow it (the points&apos; parameters are in the component&apos;s own frame). In a <i>Part</i> design (Fusion allows only one component there) the sketch is in its root instead, placed by the add-in as above; use an Assembly design to move it with Fusion&apos;s Move. Change a parameter there (a point&apos;s, the wheelbase, a track, a ride height, a size, a spring) or drag a sketch point, and the design changes here, as if typed here (the wheelbase and tracks as Vehicle → Key dimensions sets them; Undo works). A value you&apos;ve locked here stays: the change is put back.</p>
+          <p className="hint small-text">The user parameters (<code>FL_UCA_Out_X</code>…) and the sketch &quot;Suspension hardpoints&quot; follow the design, in the component <b>Suspension Calculator</b>, placed as above (saved with the project; the Fusion script uses it too). Move, turn or joint that component in Fusion and the placement&apos;s turn and move here follow it (the points&apos; parameters are in the component&apos;s own frame). In a <i>Part</i> design (Fusion allows only one component there) the sketch is in its root instead, placed by the add-in as above; use an Assembly design to move it with Fusion&apos;s Move. Change a parameter there (a point&apos;s, the wheelbase, a track, a ride height, a size, a spring) or drag a sketch point, and the design changes here, as if typed here (the wheelbase and tracks as Whole car → Key dimensions sets them; Undo works). A value you&apos;ve locked here stays: the change is put back.</p>
         </>}
         <div className="modal-actions"><button onClick={close}>Close</button></div>
       </div>
@@ -170,7 +172,7 @@ export function LiveBadge() {
   const name = LIVE_TARGET_NAME[target];
   return (
     <span className={`live-badge${status === 'paired' ? ' on' : ''}${paused ? ' paused' : ''}`}>
-      <button className="live-badge-main" onClick={openLiveLink} title={status === 'paired' ? `Live link to ${host}${paused ? ': poses paused' : ''}. Click for its state, or to disconnect` : status === 'waiting' ? `Waiting for ${name}: the app links again by itself once its live link is running. Click to stop.` : `Connecting to ${name}…`}>
+      <button className="live-badge-main" onClick={() => openLiveLink()} title={status === 'paired' ? `Live link to ${host}${paused ? ': poses paused' : ''}. Click for its state, or to disconnect` : status === 'waiting' ? `Waiting for ${name}: the app links again by itself once its live link is running. Click to stop.` : `Connecting to ${name}…`}>
         <span className="live-dot" aria-hidden="true" />{paused ? 'Paused' : 'Live'}: {name}
       </button>
       <button className="live-badge-pause" aria-label={paused ? 'Carry on sending poses' : 'Pause poses'} aria-pressed={paused} onClick={() => setLivePaused(!paused)}

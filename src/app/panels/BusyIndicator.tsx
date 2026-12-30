@@ -1,5 +1,5 @@
 /**
- * What's running, always visible in the top bar: a test run (or Run all), the Tests optimize loop,
+ * What's running, always visible in the status bar: a test run (or Run all), the Tests optimize loop,
  * playback being prepared, the Corner / Vehicle optimizer. A spinner, what it is, and Stop. A thin
  * moving strip along the top of the window shows that something is busy from anywhere.
  */

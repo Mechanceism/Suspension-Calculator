@@ -94,7 +94,7 @@ export function ConsoleWindow() {
           ) : (
             <div className="console-ask-text"><b>{clientLabel(aiClient)} asks to run:</b>
               <pre>{asking.lines.map((l) => `${asking.asked.includes(l) ? '▶ ' : '  '}${l}`).join('\n')}</pre>
-              <span className="small-text muted">{asking.asked.length < asking.lines.length ? '▶ the lines your setting asks about (File → AI link…). ' : ''}Nothing runs until you choose.</span>
+              <span className="small-text muted">{asking.asked.length < asking.lines.length ? '▶ the lines your setting asks about (Linking → AI…). ' : ''}Nothing runs until you choose.</span>
             </div>
           )}
           <button className="primary" onClick={() => answerAsk(true)}>Allow</button>

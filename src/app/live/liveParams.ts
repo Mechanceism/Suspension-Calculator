@@ -3,7 +3,7 @@
  * changing other parameters changes between each other. It would be too confusing to allow some but not others").
  * Every parameter the Fusion script and the live link set comes back: a point's X, Y and Z (as the points do,
  * liveLink.ts), and here the rest, set as the app's own fields set them:
- *   - Wheelbase, Front_Track, Rear_Track: as Vehicle → Key dimensions does (the CG at the same share of the wheelbase;
+ *   - Wheelbase, Front_Track, Rear_Track: as Whole car → Key dimensions does (the CG at the same share of the wheelbase;
  *     the wheel and upright moved out or in, the frame kept), so the rear corners and the hubs move in Fusion too;
  *   - Ride_Height_Front / _Rear: the ride heights (set);
  *   - a corner's sizes, static camber and toe (FL_Tire_Dia…) and springs (FL_Sprg_Rate…): its design's (a linked

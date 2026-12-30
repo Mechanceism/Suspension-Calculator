@@ -1,3 +1,4 @@
+import { answerAsk, useAsk } from '../src/app/ask';
 import { describe, expect, it, beforeEach, afterEach } from 'vitest';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -9,7 +10,7 @@ import { useStartChoice, openStartChoice, startWith, startsWithChoice, exploreDe
 import { StartChoice, StartChoiceWindow } from '../src/app/panels/StartChoice';
 
 const reset = () => {
-  useApp.setState({ ...defaultDesign(), workspace: 'corner', vehicleTab: 'inputs', fileName: null, notice: null } as Partial<AppState>);
+  useApp.setState({ ...defaultDesign(), workspace: 'corner', vehicleTab: 'vehicle', fileName: null, notice: null } as Partial<AppState>);
   useWizard.setState({ open: false, step: 0 });
   useStartChoice.setState({ open: false, startup: false });
 };
@@ -29,10 +30,10 @@ describe('starting choice', () => {
     expect(startsWithChoice('', null, false)).toBe(false);
   });
 
-  it('Design a car: a fresh default layout on the Key dimensions page', () => {
+  it('Design a car: a fresh default layout on the Key dimensions page', async () => {
     useApp.setState({ fileName: 'Old', tests: [{ id: 't' } as never] });
     openStartChoice();
-    expect(startWith('design', false)).toBe(true);
+    expect(await startWith('design', false)).toBe(true);
     expect(st().workspace).toBe('vehicle');
     expect(st().vehicleTab).toBe('keydims');
     expect(st().fileName).toBeNull();
@@ -43,41 +44,44 @@ describe('starting choice', () => {
     expect(useWizard.getState().open).toBe(false);
   });
 
-  it('Model my car: a fresh default layout and the setup wizard at its first step', () => {
+  it('Model my car: a fresh default layout and the setup wizard at its first step', async () => {
     useApp.setState({ workspace: 'tests' });
     openStartChoice(true);
-    expect(startWith('model', false)).toBe(true);
+    expect(await startWith('model', false)).toBe(true);
     expect(useWizard.getState()).toEqual({ open: true, step: 0 });
     expect(st().workspace).toBe('corner');
     expect(useStartChoice.getState().open).toBe(false);
   });
 
-  it('Just explore: the chosen car profile with nothing locked', () => {
+  it('Just explore: the chosen car profile with nothing locked', async () => {
     const id = CAR_PROFILES.find((c) => c.id === 'fsae')!.id;
     // (a profile on its own locks what it set)
     expect(Object.keys(carProfileDesign(id).locks).length).toBeGreaterThan(0);
     expect(exploreDesign(id).locks).toEqual({});
     expect(exploreDesign(id).wizardLocks).toEqual({});
-    expect(startWith('explore', false, id)).toBe(true);
+    expect(await startWith('explore', false, id)).toBe(true);
     expect(st().locks).toEqual({});
     expect(st().wizardLocks).toEqual({});
     expect(modelSnapshot(pickDesign(st()))).toBe(modelSnapshot(exploreDesign(id)));
     expect(st().notice?.text).toContain(CAR_PROFILES.find((c) => c.id === id)!.label);
-    expect(startWith('explore', false, 'no such car')).toBe(false);
+    expect(await startWith('explore', false, 'no such car')).toBe(false);
   });
 
-  it('asks before discarding unsaved changes; No keeps the project and the window', () => {
-    let asked = '';
-    g.window = { confirm: (q: string) => { asked = q; return false; } };
+  it('asks before discarding unsaved changes; No keeps the project and the window', async () => {
     useApp.setState({ fileName: 'Mine', workspace: 'tests' });
     openStartChoice();
-    expect(startWith('design', { model: true, tests: false })).toBe(false);
-    expect(asked).toContain('the model');
+    const no = startWith('design', { model: true, tests: false });
+    expect(useAsk.getState().list[0]).toMatchObject({ danger: true });
+    expect(useAsk.getState().list[0]!.title).toContain('the model');
+    answerAsk(null);
+    expect(await no).toBe(false);
     expect(st().fileName).toBe('Mine');
     expect(st().workspace).toBe('tests');
     expect(useStartChoice.getState().open).toBe(true);
-    g.window = { confirm: () => true };
-    expect(startWith('design', { model: true, tests: false })).toBe(true);
+    const yes = startWith('design', { model: true, tests: false });
+    answerAsk('');
+    expect(await yes).toBe(true);
+    expect(useAsk.getState().list).toEqual([]);
     expect(st().fileName).toBeNull();
   });
 

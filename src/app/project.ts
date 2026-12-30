@@ -77,12 +77,18 @@ import { torqueReactionOf, DEFAULT_FINAL_DRIVE } from './torqueReaction';
 import { mcsOf, valvesOf, isMcId, isValveId, isAbsId, dualOf, MC_TYPES, MAIN_MC, MAIN_HANDBRAKE, type BrakeLines, type McSpec, type ValveSpec, type AbsSpec } from './brakeLines';
 import { tidySteerNodes, MAIN_RACK, type SteerNodes, type SteerRackSpec, type AssistSpec } from './steerNodes';
 import { readSignals, isSignalId, type SignalNodeSpec } from './signalNodes';
+import { readSwitches, type SwitchSpec } from './nodes/switches';
+import { readVersions, type PartVersions } from './nodes/versions';
+import { readGroups, type NodeGroupSpec } from './nodes/nodeGroups';
+import { readOpenCorners } from './nodes/cornerExpand';
+import { readNodeColors } from './nodes/nodeColors';
 import { readMeasureFrame, isDefaultFrame, type MeasureFrame } from './measureFrame';
 import { readPlacement, type Placement, type PlaceTarget } from './placement';
+import { SECOND_KEYS, SECOND_META, newSecond, type EditableSecond } from './second';
 import { isTireId, tidyTires, type TireSpec } from './tireNodes';
 
 export const FILE_FORMAT = 'suspension-calculator-project';
-export const FORMAT_VERSION = 92;
+export const FORMAT_VERSION = 94;
 export const APP_VERSION: string = pkg.version;
 
 type FieldJson = { text: string; value: number };
@@ -223,6 +229,15 @@ export interface ProjectFile {
   brakeLines?: BrakeLines;
   /** W11: the signal and logic nodes (format 88). */
   signals?: SignalNodeSpec[];
+  /** Format 93 (round 38): the Switch nodes, the nodes' versions and the user's node groups (absent: none). */
+  switches?: SwitchSpec[];
+  versions?: PartVersions[];
+  nodeGroups?: NodeGroupSpec[];
+  /** The corners expanded in the car's nodes (absent: none). */
+  openCorners?: CornerId[];
+  /** Those of them ungrouped, and the colors given to nodes (absent: none). */
+  looseCorners?: CornerId[];
+  nodeColors?: Record<string, string>;
   /** Round 25, Z2: what the points are measured from (absent: the tool's own frame). */
   measureFrame?: MeasureFrame;
   /** Round 27, P1: where the car sits in Fusion and Blender (absent: each one's default). */
@@ -276,6 +291,7 @@ function cornerToJson(id: CornerId, c: CornerDesign): CornerJson {
     ...(c.geom.steeredAxle ? { steeredAxle: true } : {}),
     ...(c.geom.bushing ? { bushing: { radial: fj(c.geom.bushing.radial), axial: fj(c.geom.bushing.axial) } } : {}),
     ...(c.geom.custom ? { custom: JSON.parse(JSON.stringify(c.geom.custom)) as unknown } : {}),
+    ...(c.geom.second ? { second: { what: c.geom.second.what, arm: c.geom.second.arm, fields: mapFields(SECOND_KEYS, c.geom.second) } } : {}),
     spring: mapFields(SPRING_KEYS, c.spring),
     damper: { fields: mapFields(DAMPER_KEYS, c.damper), bumpStop: c.bumpStop, ...(c.bumpStopKind && c.bumpStopKind !== 'elastic' ? { bumpStopKind: c.bumpStopKind } : {}), mode: c.damperMode, ...(c.damperCurve ? { curve: c.damperCurve } : {}) },
     tire: { model: c.tireModel, volumeChange: c.volumeChange, sizeText: c.tireSizeText, fields: mapFields(TIRE_KEYS, c.tire) },
@@ -381,6 +397,13 @@ export function serializeProject(d: DesignState, name: string, include: { tests:
     ...(d.brakeLines && Object.keys(d.brakeLines).length ? { brakeLines: JSON.parse(JSON.stringify(d.brakeLines)) as BrakeLines } : {}),
     // (Format 88, W11: the signal and logic nodes.)
     ...(d.signals?.length ? { signals: JSON.parse(JSON.stringify(d.signals)) as SignalNodeSpec[] } : {}),
+    ...(d.switches?.length ? { switches: JSON.parse(JSON.stringify(d.switches)) as SwitchSpec[] } : {}),
+    // (The picked version's values are the design's own: not written twice.)
+    ...(d.versions?.length ? { versions: JSON.parse(JSON.stringify(d.versions.map((v) => ({ ...v, values: v.values.map((x, i) => (i === v.pick ? null : x)) })))) as PartVersions[] } : {}),
+    ...(d.nodeGroups?.length ? { nodeGroups: JSON.parse(JSON.stringify(d.nodeGroups)) as NodeGroupSpec[] } : {}),
+    ...(d.openCorners?.length ? { openCorners: [...d.openCorners] } : {}),
+    ...(d.looseCorners?.length ? { looseCorners: [...d.looseCorners] } : {}),
+    ...(d.nodeColors && Object.keys(d.nodeColors).length ? { nodeColors: { ...d.nodeColors } } : {}),
     ...(!isDefaultFrame(d.measureFrame) ? { measureFrame: JSON.parse(JSON.stringify(d.measureFrame)) as MeasureFrame } : {}),
     ...(d.placement && Object.keys(d.placement).length ? { placement: JSON.parse(JSON.stringify(d.placement)) as Partial<Record<PlaceTarget, Placement>> } : {}),
     ...(include.tests ? { tests: JSON.parse(JSON.stringify(d.tests)) as unknown[] } : {}),
@@ -726,6 +749,10 @@ const MIGRATIONS: Record<number, (f: Json) => Json> = {
   // 91 → 92: the driveshafts' torque reaction (round 31, R1), on by default: an older file has it on (a note says so when
   // it turns a solid axle), each motor's layout automatic, each differential's final drive 3.5.
   91: (f) => ({ ...f, formatVersion: 92 }),
+  // 92 → 93: Switch nodes, nodes' versions and the user's node groups (round 38): an older file has none.
+  92: (f) => ({ ...f, formatVersion: 93 }),
+  // 93 → 94: a second spring or damper per corner (round 38, step 6): an older file has none.
+  93: (f) => ({ ...f, formatVersion: 94 }),
   39:(f) => ({ ...f, formatVersion: 40, ...(isObj(f.vehicle) && isObj(f.vehicle.fields) ? { vehicle: { ...f.vehicle, fields: { ...f.vehicle.fields, rollingResistance: { text: '0', value: 0 } } } } : {}) }),
   // 34 → 35: aero side force, roll sensitivity and balance shift off.
   34: (f) => ({ ...f, formatVersion: 35, ...(isObj(f.aero) && isObj(f.aero.fields) ? { aero: { ...f.aero, fields: { ...f.aero.fields, CsA: { text: '0', value: 0 }, sideCp: { text: '900', value: 900 }, rollSensF: { text: '0', value: 0 }, rollSensR: { text: '0', value: 0 }, yawBalance: { text: '0', value: 0 } } } } : {}) }),
@@ -1217,6 +1244,17 @@ function withRockerDefaults(points: CornerDesign['geom']['points']): CornerDesig
   return { ...points, rkrPiv1: f(lay.pivot1), rkrPiv2: f(lay.pivot2), prArm: f(lay.pushrodLower), prRkr: f(lay.pushrodUpper) };
 }
 
+/** Round 38, step 6: a corner's second spring / damper (none in the file: none). */
+function readSecond(raw: unknown, id: CornerId, def: CornerDesign, w: string[]): { second?: EditableSecond } {
+  if (!isObj(raw)) return {};
+  const own = newSecond(def.geom, 'coilover', { rate: def.spring.springRate.value, bump: def.damper.bumpDamping.value, rebound: def.damper.reboundDamping.value }).second!;
+  return { second: {
+    what: raw.what === 'spring' || raw.what === 'damper' ? raw.what : 'coilover',
+    arm: typeof raw.arm === 'string' ? raw.arm : own.arm,
+    ...readRecord(raw.fields, SECOND_KEYS, (k) => SECOND_META[k].quantity, own, `${id}.second`, w),
+  } };
+}
+
 function readCorner(raw: unknown, id: CornerId, def: CornerDesign, warnings: string[], original = FORMAT_VERSION): CornerDesign {
   const c = isObj(raw) ? raw : {};
   if (!isObj(raw)) warnings.push(`${id}: missing, using the default corner`);
@@ -1236,6 +1274,8 @@ function readCorner(raw: unknown, id: CornerId, def: CornerDesign, warnings: str
     if (!isObj(p) && (k === 'strPiv1' || k === 'strPiv2')) { pivotMissing = true; continue; }
     // Format 24 added the Panhard rod (solid axle, 3-link): older files take the default, quietly.
     if (!isObj(p) && (k === 'phChs' || k === 'phAxle')) continue;
+    // Format 94 added the second spring's mounts: older files take the default (used only once one is added).
+    if (!isObj(p) && (k === 'secChassis' || k === 'secArm') && !isObj(c.second)) continue;
     // Format 31 added the center-link steering points: older files get them around the inner tie-rod joint, quietly.
     if (!isObj(p) && (k === 'pitEnd' || k === 'idlPiv1' || k === 'idlPiv2' || k === 'idlEnd')) { linkMissing = true; continue; }
     if (!isObj(p)) w.push(`${name}: missing, using default`);
@@ -1263,7 +1303,7 @@ function readCorner(raw: unknown, id: CornerId, def: CornerDesign, warnings: str
       springLayout: c.springLayout === 'rocker' ? 'rocker' : 'coilover',
       pushrodOn: c.pushrodOn === 'uca' || c.pushrodOn === 'upright' ? c.pushrodOn : 'lca',
       damperArm: c.damperArm === 'uca' || c.damperArm === 'upright' ? c.damperArm : 'lca', kind: (SUSPENSION_KINDS as string[]).includes(c.type as string) ? c.type as SuspensionKind : 'doubleWishbone',
-      ...(() => { const cl = readCustom(c.custom, `${id}.custom`, w); return cl ? { custom: cl } : {}; })() },
+      ...(() => { const cl = readCustom(c.custom, `${id}.custom`, w); return cl ? { custom: cl } : {}; })(), ...readSecond(c.second, id, def, w) },
     spring: readRecord(c.spring, SPRING_KEYS, (k) => SPRING_META[k].quantity, def.spring, `${id}.spring`, w),
     // Damping rates are new in format 8: older files take the defaults quietly.
     damper: (() => {
@@ -1702,6 +1742,10 @@ export function importProject(data: unknown): ImportResult {
     })()),
     ...((() => { const l = readBrakeLines(f.brakeLines, warnings); return l ? { brakeLines: l } : {}; })()),
     ...((() => { const sg = readSignals(f.signals, warnings); return sg ? { signals: sg } : {}; })()),
+    ...((() => { const sw = readSwitches(f.switches, warnings); return sw ? { switches: sw } : {}; })()),
+    ...((() => { const ng = readGroups(f.nodeGroups, warnings); return ng ? { nodeGroups: ng } : {}; })()),
+    ...((() => { const oc = readOpenCorners(f.openCorners), lc = readOpenCorners(f.looseCorners, oc ?? []); return { ...(oc ? { openCorners: oc } : {}), ...(lc ? { looseCorners: lc } : {}) }; })()),
+    ...((() => { const nc = readNodeColors(f.nodeColors); return nc ? { nodeColors: nc } : {}; })()),
     ...((() => { const mf = readMeasureFrame(f.measureFrame); return mf && !isDefaultFrame(mf) ? { measureFrame: mf } : {}; })()),
     ...((() => {
       const raw = f.placement && typeof f.placement === 'object' ? f.placement as Record<string, unknown> : {};
@@ -1729,6 +1773,9 @@ export function importProject(data: unknown): ImportResult {
   Object.assign(design, corners[rootOf(activeCorner, links)]);
   // (W8: two master cylinders or one is the wiring's.)
   design.brakes = { ...design.brakes, dualMc: dualOf(design) };
+  // (Round 38: the nodes' versions, made to fit what they're of.)
+  const versions = readVersions(f.versions, design, warnings);
+  if (versions) design.versions = versions;
   // (W11: a steering brake's Pull from a signal node the file doesn't have goes back to its own rule.)
   if (design.brakeLines?.mcs?.some((m) => m.pull && !design.signals?.some((n) => n.id === m.pull))) {
     design.brakeLines = { ...design.brakeLines, mcs: design.brakeLines.mcs.map((m) => (m.pull && !design.signals?.some((n) => n.id === m.pull) ? (({ pull: _p, ...rest }) => rest)(m) : m)) };

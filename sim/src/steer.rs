@@ -156,7 +156,7 @@ pub fn rack_for_wheel_angle(c: &Corner, angle: f64, span: bool) -> Option<FullLo
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct SteerTable { pub rack: Vec<f64>, pub wheel: [Vec<f64>; 4], pub eff: Vec<f64>, pub limit: f64, pub none: bool, pub ideal: bool }
 pub fn steer_table(p: &VehicleProblem, asm: &Assembled) -> Arc<SteerTable> { asm.made.steer.get_or_init(|| Arc::new(make_table(p, asm))).clone() }
-fn make_table(p: &VehicleProblem, asm: &Assembled) -> SteerTable {
+pub fn make_table(p: &VehicleProblem, asm: &Assembled) -> SteerTable {
     let Some(s) = &p.steering else { return SteerTable { rack: vec![], wheel: Default::default(), eff: vec![], limit: INF, none: false, ideal: true } };
     let limit = s.rack_limit.abs();
     const N: usize = 41;
@@ -215,6 +215,9 @@ impl SteerTable {
         if self.none { return [0.0; 4]; }
         std::array::from_fn(|id| lerp(self.rack.len(), |k| self.rack[k], |k| self.wheel[id][k], rack))
     }
+    /// A wheel's angle, and the angle between the axles, at a rack's travel (the ends' beyond them).
+    pub fn wheel_at(&self, id: usize, rack: f64) -> f64 { lerp(self.rack.len(), |k| self.rack[k], |k| self.wheel[id][k], rack) }
+    pub fn eff_in(&self, rack: f64) -> f64 { lerp(self.rack.len(), |k| self.rack[k], |k| self.eff[k], rack) }
     pub fn eff_at(&self, rack: f64, eff_ideal: f64) -> f64 { if self.ideal { eff_ideal } else if self.none { 0.0 } else { lerp(self.rack.len(), |k| self.rack[k], |k| self.eff[k], rack) } }
 }
 pub const KINEMATIC_SPEED: f64 = 3.0;

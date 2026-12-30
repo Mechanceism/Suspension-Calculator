@@ -2,6 +2,7 @@
  * UI state. Geometry fields keep the text the user typed (e.g. "5in") alongside the parsed
  * base-unit value (mm / deg), per GOALS.md § Units.
  */
+import type { CornerTopic, VehicleTopic } from './topics';
 import { create } from 'zustand';
 import { BOUND_KINDS, BOUND_META, type BoundKind } from '../core/optimize/vehicle';
 import { parseValue, formatValue, type Quantity } from '../core/units/units';
@@ -34,11 +35,15 @@ import type { TireCompound } from '../core/tire/thermal';
 import { driveSettings, matchesSettings, reconcileDrive, keepMotors, MAIN_MOTOR, type Driveline } from './driveline';
 import { wireSteerTo, tidySteerNodes, isRackId, isAssistId, MAIN_RACK, MAIN_ASSIST, type SteerNodes } from './steerNodes';
 import type { SignalNodeSpec } from './signalNodes';
+import type { SwitchSpec } from './nodes/switches';
+import type { PartVersions } from './nodes/versions';
+import type { NodeGroupSpec } from './nodes/nodeGroups';
 import { isDefaultFrame, type MeasureFrame } from './measureFrame';
+import { SECOND_META, SECOND_POINTS, newSecond, secondAllowed, secondArm, secondArms, secondGeometry, secondOf, type EditableSecond, type SecondKey, type SecondWhat } from './second';
 import { isDefaultPlacement, type Placement, type PlaceTarget } from './placement';
 import { changeTiresOn, oneTireForAll, wireTire, unwireTire, addTire, removeTire, MAIN_TIRE, type TireSpec } from './tireNodes';
 import {
-  mcMode, settleBrakes, wireBrakeLines, wireHandbrake, wireLever, brakeSource, sourceMc, parseSource, mcOn, mcOf, mcsOf, valveOf, valveModeOf,
+  mcMode, settleBrakes, wireBrakeLines, compactLines, wireHandbrake, wireLever, brakeSource, sourceMc, parseSource, mcOn, mcOf, mcsOf, valveOf, valveModeOf,
   putMc, putValve, putAbs, newBrakeId, dropDangling, dualOf, brakeWired, kneeOf, slopeOf, isAbsId, MAIN_MC, MAIN_HANDBRAKE, MAIN_VALVE, MAIN_ABS,
   chainOf, absModeOf, absOf, absInput, channelsOf, defaultCh, sourceExists, feedRefusal, putAbsInput, feedCorner, absTickLines,
   type BrakeLines, type BrakeSource, type McType,
@@ -52,7 +57,7 @@ export interface Field {
 }
 
 /** Hardpoints of every suspension type (each type uses some of them: activePointKeys). */
-export const POINT_KEYS = ['ucaFwd', 'ucaAft', 'ucaOut', 'lcaFwd', 'lcaAft', 'lcaOut', 'trInner', 'trOuter', 'wheelCenter', 'dmpChassis', 'dmpArm', 'ucaOut2', 'lcaOut2', 'rkrPiv1', 'rkrPiv2', 'prArm', 'prRkr', 'strPiv1', 'strPiv2', 'phChs', 'phAxle', 'pitEnd', 'idlPiv1', 'idlPiv2', 'idlEnd'] as const;
+export const POINT_KEYS = ['ucaFwd', 'ucaAft', 'ucaOut', 'lcaFwd', 'lcaAft', 'lcaOut', 'trInner', 'trOuter', 'wheelCenter', 'dmpChassis', 'dmpArm', 'ucaOut2', 'lcaOut2', 'rkrPiv1', 'rkrPiv2', 'prArm', 'prRkr', 'strPiv1', 'strPiv2', 'phChs', 'phAxle', 'pitEnd', 'idlPiv1', 'idlPiv2', 'idlEnd', 'secChassis', 'secArm'] as const;
 /**
  * Steering mechanism: a rack (input = rack travel, mm), a steering arm / plate on a pivot (input = its angle, °),
  * or a pitman arm, idler arm and center link (input = the pitman's angle, °; the inner tie-rod joint is on the link).
@@ -77,6 +82,8 @@ export const POINT_NAMES: Record<PointKey, string> = {
   strPiv1: 'FL_Str_Piv1', strPiv2: 'FL_Str_Piv2',
   pitEnd: 'FL_Pitman_End', idlPiv1: 'FL_Idler_Piv1', idlPiv2: 'FL_Idler_Piv2', idlEnd: 'FL_Idler_End',
   phChs: 'FL_PH_Chs', phAxle: 'FL_PH_Axle',
+  // (Round 38, step 6: the second spring / damper's mounts.)
+  secChassis: 'FL_Dmp2_Chs', secArm: 'FL_Dmp2_Arm',
 };
 
 /** Parameter name of a hardpoint or scalar for a corner (FL_UCA_Fwd → RR_UCA_Fwd). */
@@ -203,7 +210,7 @@ export const STEER_META: Record<SteerKey, { label: string; quantity: Quantity; u
 export const ARM_DERIVED = ['length', 'inclination', 'planAngle', 'frontViewAngle'] as const;
 export type ArmDerived = (typeof ARM_DERIVED)[number];
 
-export type ComponentId = 'chassis' | 'uca' | 'lca' | 'upright' | 'tieRod' | 'rack' | 'spring' | 'wheel';
+export type ComponentId = 'chassis' | 'uca' | 'lca' | 'upright' | 'tieRod' | 'rack' | 'spring' | 'second' | 'wheel';
 export type Selection =
   | { kind: 'component'; id: ComponentId }
   | { kind: 'point'; id: PointKey }
@@ -238,6 +245,8 @@ export interface EditableGeometry {
   steeredAxle?: boolean;
   /** Custom linkage: its bodies and joints (mm; kept when switching to another type and back). */
   custom?: CustomLinkage;
+  /** Round 38, step 6: a second spring, damper or both on its own mounts (secChassis, secArm). */
+  second?: EditableSecond;
 }
 
 export const VIS_KEYS = [
@@ -274,6 +283,7 @@ export function editableFromGeometry(g: DoubleWishboneGeometry): EditableGeometr
       ...centerLinkDefaults(g.tieRod.inner, g.steering?.kind === 'centerLink' ? g.steering : undefined),
       phChs: fields(g.panhard?.chassis ?? vec3(-(g.wheel.center.x - 250), g.wheel.center.y + 60, g.wheel.center.z - 80)),
       phAxle: fields(g.panhard?.axle ?? vec3(g.wheel.center.x - 200, g.wheel.center.y + 60, g.wheel.center.z - 80)),
+      ...secondPointDefaults(g),
     },
     steerMechanism: g.steering?.kind === 'arm' ? 'arm' : g.steering?.kind === 'centerLink' ? 'centerLink' : 'rack',
     springLayout: g.rocker ? 'rocker' : 'coilover',
@@ -292,6 +302,12 @@ export function editableFromGeometry(g: DoubleWishboneGeometry): EditableGeometr
       rimWidth: { text: '', value: NaN },
     },
   };
+}
+
+/** A second spring / damper's mounts: given, or beside the coilover (only used once one is added, which places them again). */
+function secondPointDefaults(g: DoubleWishboneGeometry): Record<'secChassis' | 'secArm', [Field, Field, Field]> {
+  const c = g.second?.chassis, a = g.second?.armPoint, dc = g.damper?.chassis ?? vec3(300, 380, 30), da = g.damper?.armPoint ?? vec3(480, 45, 30);
+  return { secChassis: fields(c ?? vec3(dc.x, dc.y, dc.z - 85)), secArm: fields(a ?? vec3(da.x, da.y, da.z - 85)) };
 }
 
 /** Rocker points: the given rocker, or a working one built from the coilover (rockerFromCoilover). */
@@ -324,11 +340,13 @@ export function centerLinkDefaults(i: Vec3, given?: { pivot1: Vec3; pivot2: Vec3
   };
 }
 
+const isSecondPoint = (k: PointKey) => (SECOND_POINTS as readonly string[]).includes(k);
 /** Rocker layouts are for types with an arm or knuckle to push from. */
 export const rockerAllowed = (kind: SuspensionKind) => kind !== 'macpherson' && kind !== 'rigid' && !isBeam(kind);
 export const layoutOf = (e: Pick<EditableGeometry, 'kind' | 'springLayout'>): SpringLayout => (e.springLayout === 'rocker' && rockerAllowed(e.kind ?? 'doubleWishbone') ? 'rocker' : 'coilover');
 
-export function toGeometry(e: EditableGeometry): DoubleWishboneGeometry {
+/** `mainRate` (N/mm): the corner's own spring's, for sharing a load with a second spring (the parts' strength). */
+export function toGeometry(e: EditableGeometry, mainRate?: number): DoubleWishboneGeometry {
   const p = (k: PointKey) => vec3(e.points[k][0].value, e.points[k][1].value, e.points[k][2].value);
   const s = e.scalars;
   const spinAxis = spinAxisFromCamberToe((s.staticCamber.value * Math.PI) / 180, (s.staticToe.value * Math.PI) / 180);
@@ -338,8 +356,10 @@ export function toGeometry(e: EditableGeometry): DoubleWishboneGeometry {
   const kind = e.kind ?? 'doubleWishbone';
   // Second upright points: the multilink's rear links, or a steered solid axle's kingpin (top / bottom).
   const ml = kind === 'multilink' || (isBeam(kind) && !!e.steeredAxle);
+  const second = secondGeometry(e, mainRate);
   return {
     kind,
+    ...(second ? { second } : {}),
     uca: { fwd: p('ucaFwd'), aft: p('ucaAft'), out: p('ucaOut'), ...(ml ? { out2: p('ucaOut2') } : {}) },
     lca: { fwd: p('lcaFwd'), aft: p('lcaAft'), out: p('lcaOut'), ...(ml ? { out2: p('lcaOut2') } : {}) },
     tieRod: { inner: p('trInner'), outer: p('trOuter') },
@@ -414,10 +434,11 @@ export function ratioSpecOf(s: Pick<DesignState, 'steer' | 'steerCurve'>) {
   };
 }
 
-export function activePointKeys(kind: SuspensionKind, layout: SpringLayout = 'coilover', steer: SteerMechanism = 'rack', steeredAxle = false): PointKey[] {
+export function activePointKeys(kind: SuspensionKind, layout: SpringLayout = 'coilover', steer: SteerMechanism = 'rack', steeredAxle = false, second?: unknown): PointKey[] {
   // A steered solid axle: its kingpins (UCA_Out2 top, LCA_Out2 bottom), knuckle arm and drag link.
   const base = isBeam(kind) && steeredAxle ? [...kindPointKeys(kind), 'ucaOut2', 'lcaOut2', 'trInner', 'trOuter'] as PointKey[] : kindPointKeys(kind);
-  const withRocker = layout === 'rocker' && rockerAllowed(kind) ? [...base, ...ROCKER_KEYS] : base;
+  const springs = layout === 'rocker' && rockerAllowed(kind) ? [...base, ...ROCKER_KEYS] : base;
+  const withRocker = second && secondAllowed(kind) ? [...springs, ...SECOND_POINTS] : springs;
   return steer === 'arm' ? [...withRocker, 'strPiv1', 'strPiv2'] : steer === 'centerLink' ? [...withRocker, 'strPiv1', 'strPiv2', ...CENTER_LINK_KEYS] : withRocker;
 }
 function kindPointKeys(kind: SuspensionKind): PointKey[] {
@@ -573,6 +594,8 @@ export function parseField(text: string, quantity: Quantity, prev: Field): Field
   return r.ok ? { text, value: r.value } : { text, value: prev.value, error: r.error };
 }
 
+const inspect = (s: { workspace: Workspace }) => (s.workspace === 'vehicle' ? { vehicleTab: 'inspector' as const } : { leftTab: 'inspector' as const });
+
 export interface AppState extends DesignState {
   presetId: string;
   geom: EditableGeometry;
@@ -621,9 +644,9 @@ export interface AppState extends DesignState {
   steer: Record<SteerKey, Field>;
 
   selection: Selection;
-  leftTab: 'inspector' | 'browser' | 'table' | 'locks';
-  /** Vehicle workspace sidebar tab. */
-  vehicleTab: 'keydims' | 'inputs' | 'locks';
+  /** The topic shown in the inputs (round 38: one at a time), for one corner and for the whole car. */
+  leftTab: CornerTopic;
+  vehicleTab: VehicleTopic;
   /** Round 9, K3: the key dimension drawn in the Vehicle view (its range key; null: none). */
   keyDimShown: string | null;
   /** Road under the Vehicle view: grade (%, + uphill), bank (deg, + left side lower), bumps per wheel (mm). */
@@ -633,7 +656,7 @@ export interface AppState extends DesignState {
   testView: { segment: number; sample: number } | null;
   /** The car posed from the ride over time (playback): body pose and travels, no equilibrium solve. */
   /** (Round 30, A4: with the frame's speed, m/s, and sideslip, rad, for the aero drawn.) */
-  rideView: { pose: ChassisPose; travel: Record<CornerId, number>; air?: { speed: number; sideslip: number } } | null;
+  rideView: { pose: ChassisPose; travel: Record<CornerId, number>; air?: { speed: number; sideslip: number }; /** With a Switch between steerings: each corner's rack (as the first rack's travel). */ racks?: Record<CornerId, number> } | null;
   /** The playback frame's grip use per tire (round 10, L2: the tires' colours in playback match its numbers); null = the solved car's. */
   gripView: Record<CornerId, number> | null;
   /** The playback frame's tire loads (N) for the load colours; null when the frame has none. */
@@ -910,6 +933,11 @@ export interface AppState extends DesignState {
   setSpringLayout(layout: SpringLayout): void;
   /** Rocker layout: move the pushrod's lower end to an arm or the knuckle. */
   setPushrodOn(on: ArmChoice): void;
+  /** Round 38, step 6: a second spring, damper or both added to the active design, or what it is changed; null: taken out. */
+  setSecond(what: SecondWhat | null): void;
+  setSecondField(key: SecondKey, text: string): void;
+  /** What its lower end is on (its point stays where it is). */
+  setSecondArm(arm: string): void;
   /** Set a point of any corner's design (the active one or another), mm in that corner's own frame. */
   setCornerPoint(id: CornerId, key: PointKey, v: Vec3): void;
   /** Arm pivot bushing stiffness (N/mm). */
@@ -1080,7 +1108,8 @@ export const VEHICLE_META: Record<VehicleKey, { label: string; quantity: Quantit
   rollingResistance: { label: 'Rolling resistance (coefficient)', quantity: 'ratio', unit: '', hint: 'The tires\u2019 own drag ÷ their load while rolling (≈ 0.008–0.015 for road tires, 0.02–0.03 off-road; 0 = none). The powered wheels push against it like the air; with the driver working the pedals a coasting car slows by it.' },
 };
 
-export type Workspace = 'corner' | 'vehicle' | 'tests' | 'compare';
+/** The tabs. Round 38, U4: Design is two of them (one corner, the chassis held; the whole car), then Tests, Optimize, Aero and Results. */
+export type Workspace = 'corner' | 'vehicle' | 'tests' | 'optimize' | 'aero' | 'compare';
 
 /** Forces that can be drawn in the Vehicle view. */
 export const FORCE_KEYS = ['tireVertical', 'tireLateral', 'tireLongitudinal', 'springs', 'shared', 'weights', 'inertia', 'aero'] as const;
@@ -1362,7 +1391,7 @@ export interface VehicleOptimizerSetup {
   /** F28: at a bound mid-run, ask whether to go past it (off: stay within). */
   askLimits: boolean;
   /**
-   * Round 12, N6: the optimize loop's settings (Optimize menu), saved with the project. None (a new project, a file
+   * Round 12, N6: the optimize loop's settings (Optimize tab), saved with the project. None (a new project, a file
    * saved before format 62): the settings in use stay, and are what a save writes.
    */
   loop?: LoopSettings;
@@ -1614,6 +1643,16 @@ export interface DesignState {
   steerNodes?: SteerNodes;
   /** W11: the signal and logic nodes (`signalNodes.ts`; absent: none). */
   signals?: SignalNodeSpec[];
+  /** Round 38: the Switch nodes (`nodes/switches.ts`), the nodes' versions (`nodes/versions.ts`), the user's node groups (`nodes/nodeGroups.ts`). */
+  switches?: SwitchSpec[];
+  versions?: PartVersions[];
+  nodeGroups?: NodeGroupSpec[];
+  /** The corners expanded in the car's nodes (`nodes/cornerExpand.ts`). */
+  openCorners?: CornerId[];
+  /** Those of them ungrouped: their parts free among the car's nodes. */
+  looseCorners?: CornerId[];
+  /** The colors the user gave nodes and groups (`nodes/nodeColors.ts`), by `level/node id`. */
+  nodeColors?: Record<string, string>;
   /** Round 25, Z2: what the points are shown and read from (`measureFrame.ts`; absent: the tool's own frame). */
   measureFrame?: MeasureFrame;
   /** Round 27, P1: where the car sits in Fusion and in Blender (`placement.ts`; absent: each one's default). */
@@ -1800,6 +1839,12 @@ export const pickDesign = (s: DesignState): DesignState => ({
   aeroParts: s.aeroParts,
   steerNodes: s.steerNodes,
   signals: s.signals,
+  switches: s.switches,
+  versions: s.versions,
+  nodeGroups: s.nodeGroups,
+  openCorners: s.openCorners,
+  looseCorners: s.looseCorners,
+  nodeColors: s.nodeColors,
   measureFrame: s.measureFrame,
   placement: s.placement,
 });
@@ -2015,11 +2060,6 @@ function settleLines(lines: BrakeLines | undefined, nodeModes = useApp.getState(
 }
 /** W8: a brake source from this part (a master cylinder, or a valve's output). */
 const sourceGone = (src: BrakeSource, id: string) => { const p = parseSource(src); return 'mc' in p ? p.mc === id : 'valve' in p ? p.valve === id : p.abs === id; };
-const compactLines = (l: BrakeLines): BrakeLines | undefined => {
-  const out: BrakeLines = {};
-  for (const [k, v] of Object.entries(l) as [keyof BrakeLines, unknown][]) if (v !== undefined && !(Array.isArray(v) && !v.length && k !== 'handbrake')) (out as Record<string, unknown>)[k] = v;
-  return Object.keys(out).length ? out : undefined;
-};
 
 export const useApp = create<AppState>((set, get) => ({
   ...initialDesign,
@@ -2879,7 +2919,7 @@ export const useApp = create<AppState>((set, get) => ({
     set({ vehicle: { ...v, [key]: parseField(text, VEHICLE_META[key].quantity, v[key]) } });
   },
   applyDesign: (design, fileName, savedModel, savedTests = null, base) => set({
-    ...design, ...design.corners[rootOf(design.activeCorner, design.links)], bumpStopKind: design.corners[rootOf(design.activeCorner, design.links)].bumpStopKind, nodeLayout: design.nodeLayout, nodeModes: design.nodeModes, driveline: design.driveline, nodeNames: design.nodeNames, brakeLines: design.brakeLines, aeroParts: design.aeroParts, steerNodes: design.steerNodes, signals: design.signals, measureFrame: design.measureFrame, placement: design.placement, fileName, savedSnapshot: savedModel, savedTests, tireSizeError: null,
+    ...design, ...design.corners[rootOf(design.activeCorner, design.links)], bumpStopKind: design.corners[rootOf(design.activeCorner, design.links)].bumpStopKind, nodeLayout: design.nodeLayout, nodeModes: design.nodeModes, driveline: design.driveline, nodeNames: design.nodeNames, brakeLines: design.brakeLines, aeroParts: design.aeroParts, steerNodes: design.steerNodes, signals: design.signals, switches: design.switches, versions: design.versions, nodeGroups: design.nodeGroups, openCorners: design.openCorners, looseCorners: design.looseCorners, nodeColors: design.nodeColors, measureFrame: design.measureFrame, placement: design.placement, fileName, savedSnapshot: savedModel, savedTests, tireSizeError: null,
     // A kept base takes the opened design's tests (it's compared as a car; the tests are the work's).
     opened: base === 'keep' ? (get().opened ? { ...get().opened!, design: { ...get().opened!.design, tests: design.tests } } : { design, name: fileName, at: new Date().toISOString() })
       : base ? { design: base.design, name: fileName, at: base.at } : { design, name: fileName, at: new Date().toISOString() },
@@ -2896,8 +2936,8 @@ export const useApp = create<AppState>((set, get) => ({
   },
 
   selection: null,
-  leftTab: 'inspector',
-  vehicleTab: 'inputs',
+  leftTab: 'hardpoints',
+  vehicleTab: 'vehicle',
   keyDimShown: null,
   roadGrade: 0,
   activeTestId: null,
@@ -2917,7 +2957,8 @@ export const useApp = create<AppState>((set, get) => ({
   measureMode: false,
   measure: [],
 
-  select: (selection) => set(selection ? { selection, leftTab: 'inspector', customPick: null } : { selection, customPick: null }),
+  // (The inputs follow what is picked: its Inspector, beside the view it was picked in.)
+  select: (selection) => set(selection ? { selection, ...inspect(get()), customPick: null } : { selection, customPick: null }),
   customPick: null,
   previewGeometry: null,
   movePoints: (keys, delta) => {
@@ -2946,7 +2987,7 @@ export const useApp = create<AppState>((set, get) => ({
     const next = allIn ? current.filter((k) => !keys.includes(k)) : [...new Set([...current, ...keys])];
     set({
       selection: next.length === 0 ? null : next.length === 1 ? { kind: 'point', id: next[0]! } : { kind: 'points', ids: next },
-      leftTab: 'inspector',
+      ...inspect(get()),
     });
   },
   movePoint: (key, delta) => {
@@ -3133,6 +3174,40 @@ export const useApp = create<AppState>((set, get) => ({
     const moved = from !== 'upright' && on !== 'upright' ? transferArmPoint(lo, g[from as 'uca' | 'lca'], g[on]) : lo;
     set({ geom: { ...geom, pushrodOn: on, points: { ...geom.points, prArm: fields(moved) } }, presetId: 'custom' });
   },
+  setSecond: (what) => {
+    const s = get();
+    const geom = s.geom, had = secondOf(geom);
+    if (what === null ? !geom.second : had?.what === what) return;
+    if (what !== null && !secondAllowed(geom.kind)) { s.notify('A corner without suspension has nothing for a second spring or damper to work on.', 'warn'); return; }
+    let next: EditableGeometry;
+    if (what === null) { const { second: _s, ...rest } = geom; next = rest; }
+    else if (geom.second) next = { ...geom, second: { ...geom.second, what } };
+    else next = newSecond(geom, what, { rate: s.spring.springRate.value, bump: s.damper.bumpDamping.value, rebound: s.damper.reboundDamping.value });
+    try { new DoubleWishbone(toGeometry(next)).design(); } catch (err) {
+      s.notify(`Can't change it: ${err instanceof Error ? err.message : String(err)}`, 'error');
+      return;
+    }
+    const sel = s.selection;
+    const gone = what === null && (sel?.kind === 'component' ? sel.id === 'second' : sel?.kind === 'point' ? isSecondPoint(sel.id) : sel?.kind === 'points' ? sel.ids.some(isSecondPoint) : false);
+    set({ geom: next, presetId: 'custom', spring: fittedSpring(next, s.spring), ...(gone ? { selection: null } : {}) });
+    if (what !== null && !geom.second) {
+      const arm = secondArms(next).find((a) => a.id === secondArm(next))?.label.toLowerCase();
+      s.notify(`${what === 'coilover' ? 'A second spring and damper' : `A second ${what}`} added: from the frame to the ${arm}, with 30 % of the corner's own ${what === 'spring' ? 'rate' : what === 'damper' ? 'damping' : 'rate and damping'}${what === 'damper' ? '' : ', just touching at ride height, so the car stands as it did'}.`, 'info', { label: 'Select', run: () => get().select({ kind: 'component', id: 'second' }) });
+    }
+  },
+  setSecondField: (key, text) => {
+    const geom = get().geom;
+    if (!geom.second) return;
+    set({ geom: { ...geom, second: { ...geom.second, [key]: parseField(text, SECOND_META[key].quantity, geom.second[key]) } }, presetId: 'custom' });
+  },
+  setSecondArm: (arm) => {
+    const s = get(), geom = s.geom;
+    if (!geom.second || secondArm(geom) === arm || !secondArms(geom).some((a) => a.id === arm)) return;
+    const next = { ...geom, second: { ...geom.second, arm } };
+    try { new DoubleWishbone(toGeometry(next)).design(); } catch (err) { s.notify(`Can't move it there: ${err instanceof Error ? err.message : String(err)}`, 'error'); return; }
+    set({ geom: next, presetId: 'custom', spring: fittedSpring(next, s.spring) });
+    s.notify(`The second one's lower end is now on the ${secondArms(geom).find((a) => a.id === arm)!.label.toLowerCase()}, its point where it was: it may sit off that part.`, 'info', { label: 'Select', run: () => get().select({ kind: 'point', id: 'secArm' }) });
+  },
   setSuspensionKind: (kind) => {
     if ((get().geom.kind ?? 'doubleWishbone') === kind) return;
     // A solid axle or twist beam belongs to one axle: if the rear shares the front's design, give this axle its own first.
@@ -3230,7 +3305,8 @@ ${back.join(', ')} steered before the twist beam turned it off. This type steers
   },
   setScalar: (key, text) => {
     const geom = get().geom;
-    const f = parseField(text, SCALAR_META[key].quantity, geom.scalars[key]);
+    // (No rim width: the tire's measuring rim.)
+    const f = key === 'rimWidth' && !text.trim() ? { text: '', value: NaN } : parseField(text, SCALAR_META[key].quantity, geom.scalars[key]);
     set({ geom: { ...geom, scalars: { ...geom.scalars, [key]: f } }, presetId: 'custom' });
   },
   set: (key, value) => set({ [key]: value } as Partial<AppState>),

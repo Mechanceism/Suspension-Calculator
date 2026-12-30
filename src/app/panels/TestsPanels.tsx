@@ -1,4 +1,10 @@
+import { ask, askText } from '../ask';
 import { USE_CASES, applyUseCase, useCaseSpec, type UseCase } from '../useCases';
+import { Topics, type Topic } from './Topics';
+import { setTestTopic, useTestTopic, type TestTopic } from '../testTopic';
+import { useResultsTopic, type TestResultTopic } from '../resultsTopic';
+import { openWindow } from '../windows/windowStore';
+import { Hint } from './info';
 import { carWidthOf } from '../../core/tests/rideWorld';
 import { COURSE_KINDS, COURSE_KIND_IDS, MIN_TRACK_WIDTH, courseSets, type CourseKind } from '../../core/tests/track';
 /**
@@ -16,6 +22,7 @@ import { CORNER_IDS, isFront, type CornerId } from '../../core/vehicle/vehicle';
 import { segmentLongG, segmentLatG, segmentDuration, type PathKind } from '../../core/tests/segments';
 import { LINE_VARIANTS, LINE_SHARES, type TestRun, type StateResult, type PlaybackFrame } from '../../core/tests/run';
 import { CHECK_IDS, CHECK_META, PROFILES, cloneProfile, effectiveChecks, rulesSummary, slowsFor, type CheckProfile, type CheckId, type Severity, type BuiltinProfile, type Finding } from '../../core/tests/checks';
+import { secondOf } from '../second';
 import { useApp, BRAKE_MORE_META, mergedCorners, layoutOf, rootOf, type Field, type AppState } from '../store';
 import { useShallow } from 'zustand/react/shallow';
 import { goalOf, withGoal, newRow, metaOf, isScoped, rowCorners, scopeText } from '../goalList';
@@ -39,6 +46,7 @@ import { DriveUseCharts } from './PowertrainChart';
 import { PartMargins } from './PartMargins';
 import { driveEnvelope } from '../../core/tests/driveUse';
 import { Section, fmt, FieldRows } from './FieldRows';
+import { SteerFields } from './SteeringPanel';
 import { fromDisplay, localNow, toDisplay, useDisplay } from '../units';
 import { openOptimizeSettings } from '../optimizeMenuStore';
 import { useLoop, optimizeTests, exploreRanges, acceptExploration, acceptSplit, setMaxWiden, isUnfixable, WIDEN_CHOICES, widenLabel, MIN_STEP_CHOICES, setMinStep, stepLabel, DRIVE_TRIES_CHOICES, setDriveTries, SEARCH_MOVES_CHOICES, setSearchMoves, resetHeldLearning, tuneSpringsDampers, setRateSettings, rateVars, RATE_SPREAD_CHOICES, RATE_BUDGET_CHOICES, rateTuningSummary, setSizeBrakes, sizeBrakesFrom, testsInScope, answerLimitAsk, pickScope, type Scope } from '../testOptimize';
@@ -500,12 +508,11 @@ export const onlyIgnoreChanged = (a: CheckProfile, b: CheckProfile) => JSON.stri
 export const keepIgnored = (from: CheckProfile, to: CheckProfile): CheckProfile =>
   Object.fromEntries(CHECK_IDS.map((id) => [id, from[id]?.ignore && !CHECK_META[id].fixed ? { ...to[id], ignore: true } : to[id]])) as CheckProfile;
 
-/** The pass rules' block on the Tests page (the results link to it). */
-export const PASS_RULES_ID = 'pass-rules';
-/** Open the pass rules and bring them into view. */
+/** Show the pass rules. */
 export function goToPassRules() {
-  const d = document.getElementById(PASS_RULES_ID) as HTMLDetailsElement | null;
-  if (d) { d.open = true; d.scrollIntoView({ block: 'start' }); }
+  switchWorkspace('tests');
+  openWindow('inputs');
+  setTestTopic('rules');
 }
 
 /** What the rules compare on: the rules as a run uses them (the test's and each segment's own). */
@@ -523,20 +530,19 @@ const profileName = (test: TestDesign) => (test.profile === 'custom' ? 'custom' 
 export function PassRules({ test }: { test: TestDesign }) {
   const saveProfile = useProfiles((s) => s.saveProfile);
   return (
-    <div className="pass-rules">
-    <Section title="Pass rules" open={false} id={PASS_RULES_ID} extra={<span className="muted small-text">{profileName(test)} · {rulesSummary(test.checks)}</span>}>
+    <>
       <div className="jm-row">
         <span className="muted">Profile</span>
         <ProfilePicker value={test.profile} onPick={(name, checks) => { if (name && checks) updateTest(test.id, (t) => ({ ...t, profile: name, checks: keepIgnored(t.checks, checks) })); }} />
         <button className="chip" onClick={() => {
-          const name = prompt('Save these pass rules as a profile named:');
-          if (name?.trim()) { saveProfile({ name: name.trim(), checks: withoutIgnore(test.checks) }); updateTest(test.id, (t) => ({ ...t, profile: `user:${name.trim()}` })); }
+          void askText('Save these pass rules as', '', { text: 'A profile of this name, for any test.', yes: 'Save' }).then((name) => {
+            if (name) { saveProfile({ name, checks: withoutIgnore(test.checks) }); updateTest(test.id, (t) => ({ ...t, profile: `user:${name}` })); }
+          });
         }} title="Keep these rules for other tests (saved on this computer; Settings export includes them)">Save as profile…</button>
       </div>
       <ChecksTable checks={test.checks} onChange={(checks) => updateTest(test.id, (t) => ({ ...t, checks, profile: onlyIgnoreChanged(t.checks, checks) ? t.profile : 'custom' }))} />
-      <p className="hint">Pass = never checked · Warning = reported, the test still passes · Fail. The optimizer must meet Fail rules and tries to reduce Warnings. <b>Ignore</b> turns a rule off for now (it counts as Pass) and keeps its severity for when you tick it back on — to see what you're looking for. A segment with its own rules has its own ticks.</p>
-    </Section>
-    </div>
+      <Hint>Pass = never checked · Warning = reported, the test still passes · Fail. The optimizer must meet Fail rules and tries to reduce Warnings. <b>Ignore</b> turns a rule off for now (it counts as Pass) and keeps its severity for when you tick it back on — to see what you're looking for. A segment with its own rules has its own ticks.</Hint>
+    </>
   );
 }
 
@@ -801,7 +807,7 @@ function TestList({ tests, activeId }: { tests: TestDesign[]; activeId: string |
               useApp.getState().updateTests((ts) => [...ts.slice(0, i + 1), copy, ...ts.slice(i + 1)]);
               set('activeTestId', copy.id);
             }}>⧉</button>
-            <button className="icon-btn" title="Delete this test" onClick={() => { if (confirm(`Delete test “${t.name}”?`)) useApp.getState().updateTests((ts) => ts.filter((x) => x.id !== t.id)); }}>✕</button>
+            <button className="icon-btn" title="Delete this test" onClick={() => { void ask(`Delete the test “${t.name}”?`, { yes: 'Delete', danger: true }).then((yes) => { if (yes) useApp.getState().updateTests((ts) => ts.filter((x) => x.id !== t.id)); }); }}>✕</button>
           </span>
         </li>
       ))}
@@ -835,46 +841,62 @@ export function TestsSidebar() {
   const selIndex = test ? test.segments.findIndex((s) => s.id === selSeg) : -1;
   const sel = test ? (selIndex >= 0 ? test.segments[selIndex] : test.segments[0]) : undefined;
 
-  return (
-    <div className="inspector tests-sidebar">
-      <h3 className="subhead">Tests (in order)</h3>
-      <TestList tests={tests} activeId={test?.id ?? null} />
+  const topic = useTestTopic((s) => s.topic);
+  const topics: Topic<TestTopic>[] = [
+    { id: 'list', short: 'Tests', title: 'Tests (in order)', icon: 'tests', note: `${enabledCount} of ${tests.length} on`, body: () => (
+      <>
+        <TestList tests={tests} activeId={test?.id ?? null} />
       <div className="jm-row">
         <button className="chip on" onClick={() => addTest(empty.make)}>+ New test</button>
         {!run.running && !run.batch
           ? <button className="chip" disabled={!enabledCount || loopRunning} onClick={() => void runAllTests()} title="Run every ticked test, in list order">▶▶ Run all ({enabledCount})</button>
           : <button className="chip" onClick={stopRuns}>■ Stop</button>}
       </div>
-      {run.batch && <p className="muted small-text run-line"><span className="spinner" /> Running {run.batch.total} tests, {Math.min(POOL_SIZE, run.batch.total)} at a time · {run.batch.index} done…</p>}
       <details className="presets" open={!tests.length}>
         <summary>Presets</summary>
         {presets.map((p) => <button key={p.label} className="wide-btn" onClick={() => addTest(p.make)}>{p.label}</button>)}
       </details>
-      {!test ? (
+        {!test && (
         <p className="hint">
           A test is a chain of segments. Each segment combines a <b>speed</b> change over a distance, a <b>path</b> (straight or a
           left / right turn) and the <b>road</b> (grade, bank, rough surface, bumps, potholes).
         </p>
-      ) : (
-        <>
-          <div className="locks-head test-head">Editing: {test.name}</div>
-          {/* Round 10, L3: the Run button at the top of the editor, not under the segments. */}
-          <div className="jm-row run-test-row">
-            {!run.running
-              ? <button className="wide-btn primary" disabled={loopRunning} onClick={() => void startTestRun(test, { frames: true })}
-                  title="Work out the results and the playback (▶ Play under the view replays this run)">▶ Run test</button>
-              : <button className="wide-btn" onClick={stopRuns}>■ Stop</button>}
-          </div>
-          {run.running && !run.batch && <p className="muted small-text run-line"><span className="spinner" /> Running {tests.find((t) => t.id === run.testId)?.name ?? 'the test'}{run.stage ? <>: {run.stage}</> : '…'}</p>}
-          {run.error && <p className="hint warn-text">Test failed to run: <Local text={run.error} /></p>}
-          <PassRules test={test} />
-          <table className="opt-table">
-            <tbody>
+        )}
+      </>
+    ) },
+    ...(!test ? [] : [
+      { id: 'setup', short: 'Setup', title: 'Test setup', icon: 'inspector', apart: true, note: test.name, body: () => <table className="opt-table"><tbody>
               <tr><td>Name</td><td><input className="value-input wide-text" value={test.name} onChange={(e) => updateTest(test.id, (t) => ({ ...t, name: e.target.value }))} /></td></tr>
               <tr title="Priority among the tests when optimizing them together (A = most important). Not the list order.">
                 <td>Test priority</td>
                 <td><RankSelect kind="test" rank={test.rank} n={tests.length} onChange={(r) => updateTest(test.id, (t) => ({ ...t, rank: r }))} /></td>
               </tr>
+              <CourseTypeRow test={test} />
+              <BrokenPartRow test={test} />
+        </tbody></table> },
+      { id: 'segments', short: 'Course', title: 'Segments (in order)', icon: 'segments', note: `${test.segments.length}`, body: () => (
+        <>
+          <SegmentMap test={test} selected={sel?.id ?? null} onSelect={setSelSeg} severities={severities} />
+          <SegmentList test={test} selected={sel?.id ?? null} onSelect={setSelSeg} />
+          <div className="jm-row add-seg-row">
+            <label className="muted" htmlFor="seg-preset">Preset:</label>
+            <select id="seg-preset" value={segPreset} onChange={(e) => setSegPreset(Number(e.target.value))} title="The kind of segment + Add segment adds">
+              {SEGMENT_PRESETS.map((p, i) => <option key={p.label} value={i}>{p.label}</option>)}
+            </select>
+            <button className="chip on" onClick={() => {
+              const seg = newSegment(SEGMENT_PRESETS[segPreset]!.make());
+              updateTest(test.id, (t) => ({ ...t, segments: [...t.segments, seg] }));
+              setSelSeg(seg.id);
+            }}>+ Add segment</button>
+          </div>
+          {sel && <SegmentEditor test={test} seg={sel} index={Math.max(0, selIndex)} wheelbase={wheelbase} />}
+          <Hint>
+            Order = the sequence the car drives; priority (tests A, B…; segments P1, P2…) = how much it counts when optimizing. Combine in one segment
+            (e.g. braking in a left turn on a decline with a pothole), chain segments for a sequence. Steady states (Phase A).
+          </Hint>
+        </>
+      ) },
+      { id: 'driver', short: 'Driver', title: 'Driver and speeds', icon: 'driver', body: () => <><table className="opt-table"><tbody>
               <tr title="Also drive the test over time (Phase B): the body and wheels move with springs, dampers and tires, bumps hit at speed, segment changes cause transients. Every moment is checked by the pass rules.">
                 <td>Ride over time</td>
                 <td>
@@ -883,7 +905,7 @@ export function TestsSidebar() {
               </tr>
               <tr title="Over time, a driver steers the car along the path (Phase C): each tire's side force from its slip angle, the car yaws and can slide. Checks how far it runs off the line and its sideslip (spin). Off: the car follows the path exactly.">
                 <td>Handling</td>
-                <td>
+                <td><div className="stacked">
                   <label className="check-label"><input type="checkbox" disabled={test.ride === false} checked={test.ride !== false && test.handling !== false} onChange={(e) => updateTest(test.id, (t) => ({ ...t, handling: e.target.checked }))} /> steered by a driver</label>
                   <label className="check-label" title="With planned speeds the car is planned and driven on the planned line (violet in the Dynamic view): the least curvature within the track less the car's width — outside, apex, outside — keeping its edges at least 0.45 m (or 35 % of the room) inside the track's. Unticked: on the road's center (as before round 13). Set speeds always keep to the center.">
                     <input type="checkbox" disabled={!plannedSpeeds(test)} checked={usesLine(test)} onChange={(e) => updateTest(test.id, (t) => ({ ...t, centerLine: !e.target.checked || undefined }))} /> drive the planned line
@@ -894,9 +916,8 @@ export function TestsSidebar() {
                   <label className="check-label" title="Allow drifts: with the Drift driving style (set, or Auto by the Drift pass rules) the driver drifts through the turns. Unticked: no drifts in this test — those segments are driven by grip, one pedal at a time, whatever the style says. A segment can turn its own drift off too (Segment → Drift). Not every car or track can or should drift.">
                     <input type="checkbox" checked={!test.noDrifts} onChange={(e) => updateTest(test.id, (t) => ({ ...t, noDrifts: !e.target.checked || undefined }))} /> allow drifts{test.noDrifts && test.segments.some((s) => styleAsked(test, s) === 'drift') ? ' (off: the Drift style’s turns driven by grip)' : ''}
                   </label>
-                </td>
+                </div></td>
               </tr>
-              <CourseTypeRow test={test} />
               <tr title="Driving and braking at once (with the driver working the pedals). Auto: by the pass rules — Drift: the handbrake into each turn (0.5 s by default: Style values below, the rear wheels braked to their grip, clutch in) to start the slide; Off-road: rally left-foot braking into turns and crests (the throttle kept on, 30 % of the braking by default); Drag: the line-lock burnout before the launch (1.5 s by default; not timed). Others: one pedal at a time.">
                 <td>Driving style</td>
                 <td>
@@ -907,17 +928,6 @@ export function TestsSidebar() {
                 </td>
               </tr>
               <StyleValuesRow test={test} />
-              <BrokenPartRow test={test} />
-              <VaryRow test={test} />
-              <WeatherRow test={test} />
-              <tr title="Round 16: each change of grade between two segments rounded over a length each side (the grade changing evenly across it: a rounded crest or dip, as real roads are). None: sharp, as before — a sharp crest can launch the car. Up to the segment's end: as far as the segments go (half of one rounded at both ends). A segment can set its own (Road → Crests, dips), None included; a change takes the smaller of its two segments'. A transition segment rounds a change by itself.">
-                <td>Crests and dips</td>
-                <td>
-                  <select value={test.rounding ?? DEFAULT_ROUNDING} onChange={(e) => updateTest(test.id, (t) => ({ ...t, rounding: e.target.value as Rounding }))}>
-                    {ROUNDINGS.map((k) => <option key={k} value={k}>{ROUNDING_LABEL[k]}</option>)}
-                  </select>
-                </td>
-              </tr>
               <tr title="Maximums: the set speeds are the most the driver may go; the driver plans the speed to its push — how much of the tires' grip it uses — (braking earlier before turns, accelerating out), tries other ways of taking a failing segment (brake in, coast in, hold the speed, speed up in) and then pushes less there (with a finding saying so); the test is scored on time. Hold exactly: the set speeds are driven as they are (to check a car can do a given speed).">
                 <td>Speeds</td>
                 <td>
@@ -929,13 +939,13 @@ export function TestsSidebar() {
               {test.speedMode === 'grip' && ptKind !== 'none' && (
                 <tr title="With a powertrain, Grip only has no top-speed cap">
                   <td>Top speed</td>
-                  <td className="small-text muted">No cap: the powertrain ({ptKind}), its most rpm, aero drag and rolling resistance limit the straights (Vehicle → Inputs → Powertrain).</td>
+                  <td className="small-text muted">No cap: the powertrain ({ptKind}), its most rpm, aero drag and rolling resistance limit the straights (Whole car → Powertrain).</td>
                 </tr>
               )}
               {test.speedMode === 'grip' && ptKind === 'none' && (
                 <tr title="Without a powertrain, Grip only has no top-speed cap: the car's power is as if unlimited">
                   <td>Top speed</td>
-                  <td className="small-text muted">No cap: without a powertrain the tires' grip alone (and the aero drag) limit the straights, as if its power were unlimited. Set one in Vehicle → Inputs → Powertrain for real straight-line speeds.</td>
+                  <td className="small-text muted">No cap: without a powertrain the tires' grip alone (and the aero drag) limit the straights, as if its power were unlimited. Set one in Whole car → Powertrain for real straight-line speeds.</td>
                 </tr>
               )}
               {plannedSpeeds(test) ? (
@@ -967,30 +977,42 @@ export function TestsSidebar() {
                   </td>
                 </tr>
               )}
-            </tbody>
-          </table>
-          <h3 className="subhead">Segments (in order)</h3>
-          <SegmentMap test={test} selected={sel?.id ?? null} onSelect={setSelSeg} severities={severities} />
-          <SegmentList test={test} selected={sel?.id ?? null} onSelect={setSelSeg} />
-          <div className="jm-row add-seg-row">
-            <label className="muted" htmlFor="seg-preset">Preset:</label>
-            <select id="seg-preset" value={segPreset} onChange={(e) => setSegPreset(Number(e.target.value))} title="The kind of segment + Add segment adds">
-              {SEGMENT_PRESETS.map((p, i) => <option key={p.label} value={i}>{p.label}</option>)}
-            </select>
-            <button className="chip on" onClick={() => {
-              const seg = newSegment(SEGMENT_PRESETS[segPreset]!.make());
-              updateTest(test.id, (t) => ({ ...t, segments: [...t.segments, seg] }));
-              setSelSeg(seg.id);
-            }}>+ Add segment</button>
-          </div>
-          {sel && <SegmentEditor test={test} seg={sel} index={Math.max(0, selIndex)} wheelbase={wheelbase} />}
-          <p className="hint">
-            Order = the sequence the car drives; priority (tests A, B…; segments P1, P2…) = how much it counts when optimizing. Combine in one segment
-            (e.g. braking in a left turn on a decline with a pothole), chain segments for a sequence. Steady states (Phase A).
-          </p>
-        </>
-      )}
-    </div>
+        </tbody></table>
+              <div className="tree-head" title="How hard and how fast the driver can turn the steering wheel (Design → Whole car → Steering has them too)">The driver&rsquo;s hands, in every test</div>
+              <SteerFields keys={['driverTorque', 'handSpeed']} /></> },
+      { id: 'road', short: 'Road', title: 'Road and weather', icon: 'road', body: () => <table className="opt-table"><tbody>
+              <WeatherRow test={test} />
+              <VaryRow test={test} />
+              <tr title="Round 16: each change of grade between two segments rounded over a length each side (the grade changing evenly across it: a rounded crest or dip, as real roads are). None: sharp, as before — a sharp crest can launch the car. Up to the segment's end: as far as the segments go (half of one rounded at both ends). A segment can set its own (Road → Crests, dips), None included; a change takes the smaller of its two segments'. A transition segment rounds a change by itself.">
+                <td>Crests and dips</td>
+                <td>
+                  <select value={test.rounding ?? DEFAULT_ROUNDING} onChange={(e) => updateTest(test.id, (t) => ({ ...t, rounding: e.target.value as Rounding }))}>
+                    {ROUNDINGS.map((k) => <option key={k} value={k}>{ROUNDING_LABEL[k]}</option>)}
+                  </select>
+                </td>
+              </tr>
+        </tbody></table> },
+      { id: 'rules', short: 'Rules', title: 'Pass rules', icon: 'rules', note: `${profileName(test)} · ${rulesSummary(test.checks)}`, body: () => <PassRules test={test} /> },
+    ] satisfies Topic<TestTopic>[]),
+  ];
+  return (
+    <>
+      <div className="test-pick">
+        {/* The test worked on, whatever the topic; Run beside it (round 10, L3: not under the segments). */}
+        <select aria-label="Test" value={test?.id ?? ''} disabled={!test} onChange={(e) => set('activeTestId', e.target.value)}>
+          {!test && <option value="">No tests yet</option>}
+          {tests.map((t, i) => <option key={t.id} value={t.id}>{i + 1}. {t.name}</option>)}
+        </select>
+        {test && (!run.running
+              ? <button className="wide-btn primary" disabled={loopRunning} onClick={() => void startTestRun(test, { frames: true })}
+                  title="Work out the results and the playback (▶ Play under the view replays this run)">▶ Run test</button>
+              : <button className="wide-btn" onClick={stopRuns}>■ Stop</button>)}
+        {test && run.running && !run.batch && <p className="muted small-text run-line"><span className="spinner" /> Running {tests.find((t) => t.id === run.testId)?.name ?? 'the test'}{run.stage ? <>: {run.stage}</> : '…'}</p>}
+        {test && run.error && <p className="hint warn-text">Test failed to run: <Local text={run.error} /></p>}
+        {run.batch && <p className="muted small-text run-line"><span className="spinner" /> Running {run.batch.total} tests, {Math.min(POOL_SIZE, run.batch.total)} at a time · {run.batch.index} done…</p>}
+      </div>
+      <Topics label="Tests" topics={topics} active={topic} onPick={setTestTopic} />
+    </>
   );
 }
 
@@ -1052,6 +1074,7 @@ function AllTests() {
 }
 
 export function TestResults() {
+  const topic = useResultsTopic((s) => s.test);
   const run = useRun();
   const test = useActiveTest();
   const view = useApp((s) => s.testView);
@@ -1068,7 +1091,7 @@ export function TestResults() {
         <h2>Test results</h2>
         <AllTests />
         <p className="muted">{run.running && (run.runningIds.includes(test.id) || run.testId === test.id) ? <><span className="spinner" /> Running…</> : 'Run the test (or Run all) to see whether it passes in every segment.'}</p>
-        <OptimizeSection test={test} />
+        <OptimizeLink />
       </section>
     );
   }
@@ -1099,13 +1122,8 @@ export function TestResults() {
   };
   const status = r.severity === 'fail' ? 'Failed' : r.severity === 'warn' ? 'Passed with warnings' : 'Passed';
 
-  return (
-    <section className="panel">
-      <h2>
-        Test results{run.running && (run.runningIds.includes(test.id) || run.testId === test.id) && <span className="spinner" title="Running…" />}
-        <span className={`status ${r.severity === 'fail' ? 'status-not-converged' : r.severity === 'warn' ? 'status-singular' : 'status-converged'}`}>{status}</span>
-      </h2>
-      <AllTests />
+  const result = (
+    <>
       <EstimatedNote />
       <RulesLine test={test} ran={entry?.test} />
       {(() => {
@@ -1153,9 +1171,6 @@ export function TestResults() {
           </p>
         );
       })()}
-      {r.power && <PowerSummary r={r} test={test} />}
-      {r.ride?.metrics?.driveUse && <DriveUse r={r} test={test} />}
-      {r.ride?.metrics?.partUse && <PartMargins r={r} />}
       <table className="corner-table test-table">
         <thead><tr><th>#</th><th>Segment</th>{r.time !== undefined && <th title="Planned speed through the segment (lowest – highest) and its time">Speed</th>}<th title="Worst tire grip use">Grip</th>{r.segments.some((s) => s.brakeTemp) && <th title="Brake fade: rotor temperature at the end of the segment, front / rear">Brakes</th>}{r.segments.some((s) => s.tireTemp) && <th title="Tire tread temperature at the end of the segment, front / rear (the axle's mean; hover for each tire's tread, air and pressure)">Tires</th>}<th /></tr></thead>
         <tbody>
@@ -1281,12 +1296,26 @@ export function TestResults() {
           </div>
         </Section>
       )}
-      <OptimizeSection test={test} />
-      <p className="hint">
-        Grip uses the Magic Formula tire model (generic coefficients or a .tir file: <TireGripLink>Vehicle → Inputs → Tire grip model</TireGripLink>). Steady states check each moment
+      <OptimizeLink />
+      <Hint>
+        Grip uses the Magic Formula tire model (generic coefficients or a .tir file: <TireGripLink>Whole car → Tire grip model</TireGripLink>). Steady states check each moment
         on the path; over time with a driver (Handling) the car can run wide or spin, and the playback shows the line it actually drove (grey: the path).
-      </p>
-    </section>
+      </Hint>
+    </>
+  );
+  const topics: Topic<TestResultTopic>[] = [
+    { id: 'result', short: 'Result', icon: 'tests', note: test.name, body: () => result },
+    ...(r.power || r.ride?.metrics?.driveUse ? [{ id: 'power' as const, short: 'Power', title: 'Power and torque used', icon: 'powertrain', body: () => <>{r.power && <PowerSummary r={r} test={test} />}{r.ride?.metrics?.driveUse && <DriveUse r={r} test={test} />}</> }] : []),
+    ...(r.ride?.metrics?.partUse ? [{ id: 'parts' as const, short: 'Parts', title: 'Part loads', icon: 'strength', body: () => <PartMargins r={r} open /> }] : []),
+  ];
+  return (
+    <>
+      <div className="results-top">
+        <span className={`status ${r.severity === 'fail' ? 'status-not-converged' : r.severity === 'warn' ? 'status-singular' : 'status-converged'}`}>{status}</span>{run.running && (run.runningIds.includes(test.id) || run.testId === test.id) && <span className="spinner" title="Running…" />}
+        <AllTests />
+      </div>
+      <Topics label="Test results" side="right" topics={topics} active={topic} onPick={(t) => useResultsTopic.setState({ test: t })} />
+    </>
   );
 }
 
@@ -1321,7 +1350,7 @@ function SelectedStateBar() {
 }
 
 /**
- * Round 6 (H3): the Tests optimizer's own options, in the Optimize menu (Whole car): what the car is for, how far it
+ * Round 6 (H3): the Tests optimizer's own options, in the Optimize tab: what the car is for, how far it
  * may widen the ranges, how much a lap test's time counts.
  */
 export function TestsOptimizerSettings() {
@@ -1331,13 +1360,13 @@ export function TestsOptimizerSettings() {
   const timeGoal = goalOf(vo.goals, 'testTime') ?? newRow('testTime', undefined, false);
   const setTimeGoal = (patch: Partial<typeof timeGoal>) => useApp.getState().updateVehicleOptimizer((o) => ({ ...o, goals: withGoal(o.goals, 'testTime', patch) }));
   return (
-    <Section title="Tests optimizer">
-      <p className="hint">Tests → Optimize (until it passes / Improve / Preview wider ranges) moves the free coordinates and adjustments (Vehicle → Locks), within the limits, for the tests' pass rules; the goals ticked above are kept too.</p>
+    <div className="inspector optimize-panel tests-optimizer">
+      <Hint>The run on the right (until it passes, Improve, Preview wider ranges) moves the free coordinates and adjustments (Whole car → Locks), within the limits, for the tests' pass rules; the goals ticked above are kept too.</Hint>
       <div className="jm-row" title="What the car is for: sets the tests (adds missing ones, turns the others off), their pass rules and what the optimizer counts. Also the setup wizard's first step.">
         <span className="muted">Use case</span>
         <select value={useCase ?? ''} disabled={loop.running} onChange={(e) => {
           const id = e.target.value as UseCase;
-          if (id && window.confirm(`Set up for ${useCaseSpec(id)!.label}? ${useCaseSpec(id)!.hint}\n\nIts tests are added (if missing) and turned on, the other tests turned off (not deleted), and the optimizer's goals set.`)) applyUseCase(id);
+          if (id) void ask(`Set up for ${useCaseSpec(id)!.label}?`, { text: `${useCaseSpec(id)!.hint}\n\nIts tests are added (if missing) and turned on, the other tests turned off (not deleted), and the optimizer's goals set.`, yes: 'Set up' }).then((yes) => { if (yes) applyUseCase(id); });
         }}>
           <option value="" disabled>Choose…</option>
           {USE_CASES.map((u) => <option key={u.id} value={u.id}>{u.label}</option>)}
@@ -1374,7 +1403,7 @@ export function TestsOptimizerSettings() {
           onChange={(e) => { const v = Number(e.target.value); if (Number.isFinite(v) && v >= 0) setTimeGoal({ on: true, weight: { ...timeGoal.weight, text: String(v), value: v } }); }} />
         <span className="muted small-text">lap tests · 0 = time ignored · 1: 1 % faster = 1 point</span>
       </div>
-    </Section>
+    </div>
   );
 }
 
@@ -1387,7 +1416,41 @@ function useScope(): Scope {
   return running ? runScope : pickScope(pick, n);
 }
 
-/** Optimize from here, for this test or every enabled test: until it passes, improve, explore wider ranges. */
+/** On the Tests tab: the way to the tests' optimizer, and what it is doing. */
+function OptimizeLink() {
+  const loop = useLoop();
+  return (
+    <div className="jm-row">
+      <button className="wide-btn" onClick={() => openOptimizeSettings('tests')} title="The tests' optimizer (Optimize tab): until this test, or every enabled one, passes; then quicker">
+        {loop.running ? <><span className="spinner" /> Optimizing{loop.round ? `, round ${loop.round}` : ''}: show it</> : 'Optimize the design on this…'}
+      </button>
+    </div>
+  );
+}
+
+/** Round 38: the Optimize tab's Tests side: which test, then its run. */
+export function TestsOptimizeRun() {
+  const tests = useApp((s) => s.tests);
+  const test = useActiveTest();
+  const set = useApp((s) => s.set);
+  const running = useLoop((s) => s.running);
+  if (!test) return <section className="panel"><p className="muted">No tests yet: add one in the <button className="link-btn" onClick={() => switchWorkspace('tests')}>Tests</button> tab.</p></section>;
+  return (
+    <div className="inspector optimize-panel">
+      <div className="jm-row">
+        <label className="small-text">Test{' '}
+          <select value={test.id} disabled={running} onChange={(e) => set('activeTestId', e.target.value)}>
+            {tests.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+          </select>
+        </label>
+        <button className="link-btn" onClick={() => switchWorkspace('tests')} title="Its segments, its last run and the playback">Show it in Tests</button>
+      </div>
+      <OptimizeSection test={test} />
+    </div>
+  );
+}
+
+/** For this test or every enabled test: until it passes, improve, explore wider ranges. */
 function OptimizeSection({ test }: { test: TestDesign }) {
   const loop = useLoop();
   const scope = useScope();
@@ -1436,14 +1499,11 @@ function OptimizeSection({ test }: { test: TestDesign }) {
         </div>
       )}
       <p className="small-text opt-summary">
-        Free coordinates and adjustments (<button className="link-btn" onClick={() => goToFreeValues('vehicle')} title="Picked under the locks in Vehicle → Locks">Vehicle → Locks</button>): <b>{free || 'none: everything is locked'}</b>
+        Free coordinates and adjustments (<button className="link-btn" onClick={() => goToFreeValues('vehicle')} title="Picked under the locks in Whole car → Locks">Whole car → Locks</button>): <b>{free || 'none: everything is locked'}</b>
         {goals.length ? <> · other goals kept: <b>{goals.join(', ')}</b></> : ' · no other goals'}
         {' · '}use case: <b>{useCase ? useCaseSpec(useCase)?.label ?? useCase : 'none'}</b> · widening up to <b>{widenLabel(loop.maxWiden)}</b> · steps down to <b>{stepLabel(loop.minStep)}</b> · driving search <b>{loop.driveTries ? `${loop.driveTries} tries a round${loop.searchMoves === 'both' ? '' : `, ${loop.searchMoves} only`}` : 'off'}</b>
         {inScope.some(plannedSpeeds) && <> · time weight <b>{timeGoal.on ? timeGoal.weight.value : 1}</b></>}
       </p>
-      <div className="jm-row">
-        <button className="chip" onClick={() => openOptimizeSettings('vehicle')} title="What the optimizer moves and how far, the goals it keeps, limits, use case: the Optimize menu (top bar)">⚙ Optimizer settings…</button>
-      </div>
       {!loop.running && (
         <div className="jm-row">
           {failing && fixable && <button className="wide-btn primary" disabled={busy || !inScope.length} onClick={() => void optimizeTests(scope, test, 'pass')} title="Optimize, apply, re-run, until it passes; widens the ranges when it stops making progress">▶ Optimize until {many ? 'they pass' : 'it passes'}</button>}
@@ -1522,7 +1582,7 @@ function TireChoiceBox({ test, busy }: { test: TestDesign; busy: boolean }) {
   return (
     <details className="tire-advanced rate-tuning">
       <summary>Tires (choose a size)</summary>
-      <p className="hint">Tries other tire sizes on the {scope === 'all' ? 'enabled tests' : 'test'} and ranks them. A loaded .tir is approximated at each size (its nominal load, radius and width scaled; the further from the measured size, the rougher); the generic model only changes when both axles do. The tire + wheel's estimated weight counts (unsprung). Now: {cur.text}.</p>
+      <Hint>Tries other tire sizes on the {scope === 'all' ? 'enabled tests' : 'test'} and ranks them. A loaded .tir is approximated at each size (its nominal load, radius and width scaled; the further from the measured size, the rougher); the generic model only changes when both axles do. The tire + wheel's estimated weight counts (unsprung). Now: {cur.text}.</Hint>
       <div className="jm-row">
         <span className="muted">Axle</span>
         <select value={tc.settings.axle} onChange={(e) => set({ axle: e.target.value as TireAxleChoice })}>
@@ -1582,7 +1642,7 @@ function BrakeLadderBox({ busy }: { busy: boolean }) {
   return (
     <details className="tire-advanced rate-tuning" open>
       <summary>Brakes (step ladder)</summary>
-      <p className="hint">Picks the smallest brakes that still have the reserve in the hardest stop of the tests (fade included): more pistons first, larger rotors last, only rotors that fit the wheel; steps down when there is a lot to spare.</p>
+      <Hint>Picks the smallest brakes that still have the reserve in the hardest stop of the tests (fade included): more pistons first, larger rotors last, only rotors that fit the wheel; steps down when there is a lot to spare.</Hint>
       <FieldRows rows={[{ label: BRAKE_MORE_META.ladderReserve.label, field: b.ladderReserve, unit: '%', hint: BRAKE_MORE_META.ladderReserve.hint, onCommit: (t: string) => setMore('ladderReserve', t) }]} />
       {(b.drumF || b.drumR) && (
         <div className="jm-row" title="A drum axle stays on drums unless you allow discs here (it depends on your project).">
@@ -1620,7 +1680,7 @@ function BrakeLadderBox({ busy }: { busy: boolean }) {
 }
 
 /**
- * Round 10, L4k: the springs, dampers and anti-roll bars tuning's settings, in the Optimize menu (Whole car) next to
+ * Round 10, L4k: the springs, dampers and anti-roll bars tuning's settings, in the Optimize tab next to
  * the Tests optimizer's: what to tune, how far, how many tries, and whether Optimize / Improve tunes them too.
  */
 export function RateTuningSettings() {
@@ -1628,9 +1688,8 @@ export function RateTuningSettings() {
   const r = loop.rates;
   const n = rateVars(useApp.getState(), r).length;
   return (
-    <Section title="Springs & dampers (ride over time)" id="rate-tuning-settings">
-      <div className="rate-tuning">
-        <p className="hint">Tests → Tune rates (and Optimize / Improve when ticked below) searches these on the ride over time, each try driving every test in scope; locked values (Vehicle → Locks) stay as they are. {n} rate{n === 1 ? '' : 's'} to tune now.</p>
+      <div className="inspector optimize-panel rate-tuning">
+        <Hint>Tune rates (and Optimize / Improve when ticked below) searches these on the ride over time, each try driving every test in scope; locked values (Whole car → Locks) stay as they are. {n} rate{n === 1 ? '' : 's'} to tune now.</Hint>
         <div className="jm-row" title="What to tune. Locked values (Locks tab) stay as they are.">
           <label className="check-label"><input type="checkbox" checked={r.springs} disabled={loop.running} onChange={(e) => setRateSettings({ springs: e.target.checked })} /> springs</label>
           <label className="check-label"><input type="checkbox" checked={r.dampers} disabled={loop.running} onChange={(e) => setRateSettings({ dampers: e.target.checked })} /> dampers</label>
@@ -1652,7 +1711,6 @@ export function RateTuningSettings() {
           <input type="checkbox" checked={r.withLoop} disabled={loop.running} onChange={(e) => setRateSettings({ withLoop: e.target.checked })} /> also inside Optimize until it passes / Improve
         </label>
       </div>
-    </Section>
   );
 }
 
@@ -1663,8 +1721,9 @@ export function RateTuningSettings() {
 function BrokenPartRow({ test }: { test: TestDesign }) {
   const settings = useApp((s) => s.settings);
   const rocker = useApp(useShallow((s) => { const c = mergedCorners(s); return Object.fromEntries(CORNER_IDS.map((id) => [id, layoutOf(c[rootOf(id, s.links)].geom) === 'rocker'])) as Record<CornerId, boolean>; }));
+  const seconds = useApp(useShallow((s) => { const c = mergedCorners(s); return Object.fromEntries(CORNER_IDS.map((id) => [id, !!secondOf(c[rootOf(id, s.links)].geom)])) as Record<CornerId, boolean>; }));
   const bars = useApp(useShallow((s) => ({ front: s.shared.front.antiRollBar !== 'none', rear: s.shared.rear.antiRollBar !== 'none' })));
-  const has = (id: CornerId, k: BrokenKind) => k === 'pushrod' ? rocker[id] : k === 'antiRollBar' ? (isFront(id) ? bars.front : bars.rear) && id.endsWith('L')
+  const has = (id: CornerId, k: BrokenKind) => k === 'pushrod' ? rocker[id] : k === 'second' ? seconds[id] : k === 'antiRollBar' ? (isFront(id) ? bars.front : bars.rear) && id.endsWith('L')
     : k === 'driveShaft' ? settings[id].powered && settings[id].drive === 'chassis' : k === 'brake' ? settings[id].brake !== 'none' : true;
   const value = test.broken ? `${test.broken.corner}:${test.broken.part}` : '';
   return (
@@ -1714,8 +1773,8 @@ function VaryRow({ test }: { test: TestDesign }) {
             {!rough && !placed && <span className="warn-text small-text"> No rough patches or placed bumps: no road to vary.</span>}
             <br />
             <label className="check-label" title="Round 18: each varied road also has slightly different grip — every tire's friction × 1 ± up to 3 % (the same for the whole car that round)."><input type="checkbox" checked={!!test.vary?.grip} onChange={(e) => updateTest(test.id, (t) => ({ ...t, vary: { ...(t.vary ?? { on: true }), grip: e.target.checked } }))} /> grip ± 3 %</label>
-            {' '}<label className="check-label" title="Round 18: each varied road also has an overall wind — up to 4 m/s from any direction, the same over the whole test, on the car's motion through the air. Only with aero on (Vehicle → Aero); off by default."><input type="checkbox" checked={!!test.vary?.wind} onChange={(e) => updateTest(test.id, (t) => ({ ...t, vary: { ...(t.vary ?? { on: true }), wind: e.target.checked } }))} /> wind up to 4 m/s</label>
-            {test.vary?.wind && !aeroOn && <span className="warn-text small-text"> Aero is off (Vehicle → Aero): no wind.</span>}
+            {' '}<label className="check-label" title="Round 18: each varied road also has an overall wind — up to 4 m/s from any direction, the same over the whole test, on the car's motion through the air. Only with aero on (Aero); off by default."><input type="checkbox" checked={!!test.vary?.wind} onChange={(e) => updateTest(test.id, (t) => ({ ...t, vary: { ...(t.vary ?? { on: true }), wind: e.target.checked } }))} /> wind up to 4 m/s</label>
+            {test.vary?.wind && !aeroOn && <span className="warn-text small-text"> Aero is off (Aero): no wind.</span>}
           </>
         )}
       </td>
@@ -1777,7 +1836,7 @@ function StyleValuesRow({ test }: { test: TestDesign }) {
   );
 }
 
-/** Springs, dampers and anti-roll bars tuned on the ride over time (Bayesian optimization): its run; settings in the Optimize menu. */
+/** Springs, dampers and anti-roll bars tuned on the ride over time (Bayesian optimization): its run; settings in the Optimize tab. */
 function RateTuning({ test, busy }: { test: TestDesign; busy: boolean }) {
   const loop = useLoop();
   const scope = useScope();
@@ -1788,7 +1847,7 @@ function RateTuning({ test, busy }: { test: TestDesign; busy: boolean }) {
     <details className="tire-advanced rate-tuning" open>
       <summary>Springs &amp; dampers (ride over time)</summary>
       <p className="small-text opt-summary">Tunes <b>{rateTuningSummary(r)}</b>{' '}
-        <button className="link-btn" onClick={() => openOptimizeSettings('vehicle', 'rate-tuning-settings')} title="What to tune, the range, the tries, and whether Optimize / Improve tunes them too: the Optimize menu (top bar)">⚙ settings…</button>
+        <button className="link-btn" onClick={() => openOptimizeSettings('tests', 'rates')} title="What to tune, the range, the tries, and whether Optimize / Improve tunes them too: the Optimize tab">⚙ settings…</button>
       </p>
       {!loop.running && (
         <div className="jm-row">
@@ -1829,7 +1888,7 @@ export function LimitAskBox({ ask, onLater }: { ask: LimitAsk; onLater?: () => v
         </button>
         <button className="chip" onClick={() => answerLimitAsk(new Set())}>Keep {n === 1 ? 'it' : 'all'} within</button>
         {n > 1 && <button className="link-btn small-text" onClick={() => setOn(on.size ? new Set() : new Set(ask.items.map((i) => i.key)))}>{on.size ? 'Untick all' : 'Tick all'}</button>}
-        {onLater && <button className="link-btn small-text limit-later" onClick={onLater} title="Close this to look at the design; the question stays in Tests → Optimize and the top bar (click it to come back)">Look at the design first</button>}
+        {onLater && <button className="link-btn small-text limit-later" onClick={onLater} title="Close this to look at the design; the question stays in Optimize → Tests and the status bar (click it to come back)">Look at the design first</button>}
       </div>
     </div>
   );
@@ -1837,7 +1896,7 @@ export function LimitAskBox({ ask, onLater }: { ask: LimitAsk; onLater?: () => v
 
 /**
  * (L4 review: the question was easy to miss) The optimize loop's limit question as a dialog over any workspace, until
- * answered or put aside (*Look at the design first*: the box in Tests → Optimize and the top bar's pill stay). While
+ * answered or put aside (*Look at the design first*: the box in Optimize → Tests and the status bar's pill stay). While
  * it waits, the browser tab's title says so too.
  */
 export function LimitAskDialog() {
@@ -1912,7 +1971,7 @@ function PowerSummary({ r, test }: { r: TestRun; test: TestDesign }) {
       <p className="small-text" title="Where the car accelerates flat out, what limits it: the powertrain or the tires (share of the whole test's time). Peaks: all driven wheels together.">
         {havePower !== null
           ? <>Flat out <b>{pct(flat)}</b> of the time: the powertrain limits it {pct(P.powerLimited)}, the tires {pct(P.gripLimited)}. </>
-          : <>Flat out <b>{pct(flat)}</b> of the time, the tires the limit (no powertrain set: Vehicle → Inputs → Powertrain). </>}
+          : <>Flat out <b>{pct(flat)}</b> of the time, the tires the limit (no powertrain set: Whole car → Powertrain). </>}
         Peak at the wheels {disp.format(P.wheelPower, 'kW', 1)}, {disp.format(P.wheelTorque, 'N·m', 0)}
         {P.rpm !== undefined ? <> · engine / motor up to {fmt(P.rpm, 0)} rpm, {disp.format(P.motorTorque ?? 0, 'N·m', 0)}</> : null}.
         {' '}<span title="The power at the motor for the tires to be the limit everywhere the car accelerated flat out, at the speeds it drove (more would let it go faster on the straights, so this is a least)">

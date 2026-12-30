@@ -8,7 +8,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { useApp, pickDesign } from '../src/app/store';
 import { EachCar, CornerPickerView, CornerCurvesView, type CarModels } from '../src/app/panels/ComparePanels';
 import { Plots, type PlotLine } from '../src/app/panels/Plots';
-import { CornerSetup } from '../src/app/panels/VehiclePanels';
+import { CornerPick } from '../src/app/panels/VehiclePanels';
 import { CornerButtons, setAllCorners, cornerFlags } from '../src/app/panels/CornerButtons';
 import { CORNER_COLORS, carDash, useCompareView } from '../src/app/compareView';
 import { CURRENT, CURRENT_ALONE, shownCars, comparedCars, useSnapshots, type ComparedCar, type Snapshot } from '../src/app/snapshots';
@@ -58,7 +58,7 @@ describe('Results → Corners: the picker and All four (W3)', () => {
     expect(results).toMatch(/class="on"[^>]*>RL</);
     expect(results).toContain('class="all-btn on"');
     // The Corner tab: the same buttons, with each corner's flags (steers, powered, brakes).
-    const tab = renderToStaticMarkup(h(CornerSetup));
+    const tab = renderToStaticMarkup(h(CornerPick));
     expect(tab).toContain('class="corner-picker with-all"');
     for (const id of CORNER_IDS) expect(tab).toContain(`>${id}<span class="corner-flags">`);
     expect(tab).toContain('>All<');
@@ -67,7 +67,7 @@ describe('Results → Corners: the picker and All four (W3)', () => {
   it('Results\' buttons show the corners\' flags too (S steers, P powered), as the Corner tab\'s do', () => {
     const settings = useApp.getState().settings;
     const results = renderToStaticMarkup(h(CornerPickerView, { active: 'FL', all: false, settings }));
-    const tab = renderToStaticMarkup(h(CornerSetup));
+    const tab = renderToStaticMarkup(h(CornerPick));
     for (const id of CORNER_IDS) {
       const flags = cornerFlags(settings[id]);
       expect(results).toContain(`>${id}<span class="corner-flags">${flags}</span>`);

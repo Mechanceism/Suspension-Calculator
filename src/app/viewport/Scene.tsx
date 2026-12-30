@@ -13,7 +13,7 @@ import { anyAxisLocked } from '../locks';
 import { layoutOf, activePointKeys, useApp, mountedTireWidth, POINT_NAMES, forCorner, selectedPoints, rootOf, type AnchorId, type ComponentId, type PointKey, type VisKey } from '../store';
 import type { Model, Sample, Current } from '../useModel';
 import { STATE_KEY, anchorPosition } from '../anchors';
-import { Joint, Seg, Polyline, Tri, Wheel, Label, PatchMesh, Coilover, HitLink, Arrow } from './primitives';
+import { Joint, Seg, Polyline, Tri, Wheel, Wheels, Label, PatchMesh, Coilover, HitLink, Arrow } from './primitives';
 import { MoveGizmo, AxisGizmo, SceneFrame } from './JointGizmo';
 import { edgeId, edgesFor, edgesOf, nearestEdge, useEdgeTool } from '../edges';
 import { componentDefs, ownersOf } from '../components';
@@ -643,6 +643,7 @@ export function Scene({ model, hideCar = false }: { model: Model; hideCar?: bool
   // The design's values from the car drawn (Results → Corners: maybe a snapshot, under its DesignOverride).
   const rackLimit = useDesignApp((s) => s.steer.rackLimit.value);
   const width = useDesignApp((s) => mountedTireWidth(s.geom.scalars));
+  const dual = useDesignApp((s) => s.geom.dual?.spacing.value);
   const radius = useDesignApp((s) => s.geom.scalars.tireDiameter.value / 2);
   const shoulder = useDesignApp((s) => s.geom.scalars.shoulderRadius.value);
   const simpleTire = useApp((s) => s.simpleTire);
@@ -682,7 +683,7 @@ export function Scene({ model, hideCar = false }: { model: Model; hideCar?: bool
       )}
       {vis.patch && loaded?.patch.inContact && (
         <>
-          <PatchMesh outline={loaded.patch.outline} centroid={loaded.patch.centroid!} color={loaded.bottomedOut ? '#f06363' : COLORS.patch} />
+          <PatchMesh outline={loaded.patch.outline} color={loaded.bottomedOut ? '#f06363' : COLORS.patch} />
           <Joint p={loaded.patch.centroid!} color={COLORS.patch} r={6} />
         </>
       )}
@@ -691,7 +692,7 @@ export function Scene({ model, hideCar = false }: { model: Model; hideCar?: bool
       {editable && active && <OptimizedGhost travel={state.inputs.travel} rack={state.inputs.rack} />}
       {vis.wheel && !hideCar && (
         <Part id="wheel">{(e) => (
-          <Wheel center={state.points.wheelCenter} axis={state.spinAxis} radius={radius} width={width} shoulder={simpleTire ? 0 : shoulder} rimRadius={rimRadius} simple={simpleTire} color={e === 2 ? COLORS.select : COLORS.wheel} />
+          <Wheels dual={dual} center={state.points.wheelCenter} axis={state.spinAxis} radius={radius} width={width} shoulder={simpleTire ? 0 : shoulder} rimRadius={rimRadius} simple={simpleTire} color={e === 2 ? COLORS.select : COLORS.wheel} />
         )}</Part>
       )}
       {!hideCar && <Edges state={state} />}

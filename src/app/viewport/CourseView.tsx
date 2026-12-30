@@ -10,7 +10,7 @@ import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { OrbitControls, OrthographicCamera, PerspectiveCamera } from '@react-three/drei';
 import * as THREE from 'three';
 import { create } from 'zustand';
-import { useApp, mergedCorners, rootOf } from '../store';
+import { useApp, mergedCorners, overallTireWidth, rootOf } from '../store';
 import { segmentSpec, runTrackWidths, usesLine, type TestDesign } from '../tests';
 import { course, courseRoadHeights, placeOnCourse, type CoursePoint } from '../../core/tests/course';
 import type { PlaybackFrame } from '../../core/tests/run';
@@ -804,7 +804,7 @@ export function CourseViewport({ model, test, ghosts = [], active = true, mainLa
   const dims = useMemo(() => {
     const d = mergedCorners(useApp.getState())[rootOf('FL', useApp.getState().links)];
     const halfTrack = Math.abs(d.geom.points.wheelCenter[0].value) / 1000;
-    const tire = d.geom.scalars.tireWidth.value / 1000;
+    const tire = overallTireWidth(d.geom) / 1000;
     return { width: 2 * halfTrack + tire, track: 2 * halfTrack * 1000 };
   }, [corners, geom]);
   const frames = useMemo(() => (pbTest === test?.id ? pbFrames : []), [pbTest, pbFrames, test?.id]);

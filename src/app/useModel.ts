@@ -220,7 +220,7 @@ export function useModel(): Model {
   const tireSetup = useMemo(() => {
     const model = toForceModel(tireModel, tire, volumeChange);
     return model ? { model, profile: toProfile(geom) } : null;
-  }, [tireModel, tire, volumeChange, geom.scalars]); // the profile only depends on the tire scalars
+  }, [tireModel, tire, volumeChange, geom.scalars, geom.dual]); // the profile only depends on the tire's sizes, and the pair
 
   const staticLoad = spring.cornerLoad.value;
   const makeLoader = (load: number) => (tireSetup

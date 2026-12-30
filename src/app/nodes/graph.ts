@@ -957,7 +957,7 @@ function carGraph(d: DesignState): NodeGraph {
         { id: 'kind', label: 'Type', choice: { value: c.geom.kind ?? 'doubleWishbone', options: SUSPENSION_KINDS.map((k): [string, string] => [k, SUSPENSION_LABELS[k].replace(/\s*\(.*$/, '')]), to: { op: 'kind', corner: id } } },
         valueRow('spring', 'Spring rate', input(c.spring.springRate, SPRING_META.springRate.unit, { op: 'spring', key: 'springRate' }, lockKeys.field(root, 'spring', 'springRate'))),
         ...resultRows(designOut(c), ['rcHeight', 'camberGain'], id),
-        { id: 'tire', label: 'Tire', text: c.tireSizeText || `${f0(c.geom.scalars.tireDiameter.value)} mm` },
+        { id: 'tire', label: 'Tire', text: `${c.geom.dual ? '2 × ' : ''}${c.tireSizeText || `${f0(c.geom.scalars.tireDiameter.value)} mm`}` },
         { id: 'contact', label: 'Contact patch', out: 'contact' },
       ],
     };
@@ -1170,7 +1170,7 @@ function groupGraph(d: DesignState, level: CornerId): NodeGraph {
     if (id === 'upright') rows.push(...resultRows(out, ['kpi', 'caster', 'scrub', 'trail'], root));
     if (id === 'wheel') {
       const sc = (k: ScalarKey, label: string, unit: string) => valueRow(k, label, input(g.scalars[k], unit, { op: 'scalar', key: k }, lockKeys.field(root, 'scalar', k)));
-      rows.push({ id: 'tire', label: 'Tire', text: c.tireSizeText || `${f0(g.scalars.tireDiameter.value)} mm` });
+      rows.push({ id: 'tire', label: 'Tire', text: `${g.dual ? '2 × ' : ''}${c.tireSizeText || `${f0(g.scalars.tireDiameter.value)} mm`}` });
       rows.push(sc('staticCamber', 'Static camber', 'deg'), sc('staticToe', 'Static toe (+ in)', 'deg'));
       rows.push(...resultRows(out, ['camberGain', 'bumpSteer'], root));
       rows.push({ id: 'contact', label: 'Contact patch', out: 'contact' });

@@ -32,6 +32,7 @@ pub fn shimmy_params(p: &VehicleProblem, geoms: Option<&Geometries>, sp: &Shimmy
     let eff = steering_effort(&corner, &st, &EffortSpec { c_factor: steering.per_rev(0.0), mu: 1.0, load: 1.0, lateral_g: 0.0, pneumatic_trail: 0.0, tire: None, assist: None }, false);
     let ratio = eff.map(|e| e.ratio).filter(|&r| r > 0.0).unwrap_or(1.0 / 15.0);
     let (r, w) = (d.profile.radius / 1000.0, d.profile.width / 1000.0);
+    let apart = d.profile.dual().map_or(0.0, |s| sq(s / 2000.0));
     let fz = (p.mass * G * min(1.0, max(0.0, front_share(p)))) / 2.0;
     let mf = p.tire_grip.clone().unwrap_or_default();
     let ca = cornering(&mf, fz) / 0.005;
@@ -42,7 +43,7 @@ pub fn shimmy_params(p: &VehicleProblem, geoms: Option<&Geometries>, sp: &Shimmy
     let sigma = if relax > 0.0 { relax / 1000.0 } else { 1.3 * r };
     let mu = max(1.0, d.unsprung_mass); let mwt = 0.6 * mu;
     let d_off = if ch.kingpin_offset_at_wheel_center.is_finite() { ch.kingpin_offset_at_wheel_center / 1000.0 } else { 0.0 };
-    let knuckle = 2.0 * (mwt * (r * r / 4.0 + w * w / 12.0) + 0.8 * mu * d_off * d_off);
+    let knuckle = 2.0 * (mwt * (r * r / 4.0 + w * w / 12.0 + apart) + 0.8 * mu * d_off * d_off);
     let r2 = 1.0 / (ratio * ratio);
     let axle = (g.kind.unwrap_or_default().is_beam() && g.steered_axle == Some(true)).then(|| {
         let half = ch.contact_point.x.abs() / 1000.0;

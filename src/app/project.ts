@@ -89,7 +89,7 @@ import { SECOND_KEYS, SECOND_META, newSecond, type EditableSecond } from './seco
 import { isTireId, tidyTires, type TireSpec } from './tireNodes';
 
 export const FILE_FORMAT = 'suspension-calculator-project';
-export const FORMAT_VERSION = 96;
+export const FORMAT_VERSION = 97;
 export const APP_VERSION: string = pkg.version;
 
 type FieldJson = { text: string; value: number };
@@ -293,6 +293,7 @@ function cornerToJson(id: CornerId, c: CornerDesign): CornerJson {
     ...(c.geom.bushing ? { bushing: { radial: fj(c.geom.bushing.radial), axial: fj(c.geom.bushing.axial) } } : {}),
     ...(c.geom.custom ? { custom: JSON.parse(JSON.stringify(c.geom.custom)) as unknown } : {}),
     ...(c.geom.second ? { second: { what: c.geom.second.what, arm: c.geom.second.arm, fields: mapFields(SECOND_KEYS, c.geom.second) } } : {}),
+    ...(c.geom.dual ? { dual: { spacing: fj(c.geom.dual.spacing) } } : {}),
     spring: mapFields(SPRING_KEYS, c.spring),
     damper: { fields: mapFields(DAMPER_KEYS, c.damper), bumpStop: c.bumpStop, ...(c.bumpStopKind && c.bumpStopKind !== 'elastic' ? { bumpStopKind: c.bumpStopKind } : {}), mode: c.damperMode, ...(c.damperCurve ? { curve: c.damperCurve } : {}) },
     tire: { model: c.tireModel, volumeChange: c.volumeChange, sizeText: c.tireSizeText, fields: mapFields(TIRE_KEYS, c.tire) },
@@ -759,6 +760,8 @@ const MIGRATIONS: Record<number, (f: Json) => Json> = {
   94: (f) => ({ ...f, formatVersion: 95 }),
   // 95 → 96: the limits as rows on any characteristic, every one listed and none on by itself (round 39). An older file's
   // ten were on for everyone: the ones changed stay on, the ones left as they came are off (`limitsOfBounds`).
+  // 96 → 97: two tires side by side on a hub (round 39, L3): an older file has one.
+  96: (f) => ({ ...f, formatVersion: 97 }),
   95: (f) => ({ ...f, formatVersion: 96, ...(isObj(f.vehicleOptimizer) ? { vehicleOptimizer: limitsOfBounds(f.vehicleOptimizer) } : {}) }),
   39:(f) => ({ ...f, formatVersion: 40, ...(isObj(f.vehicle) && isObj(f.vehicle.fields) ? { vehicle: { ...f.vehicle, fields: { ...f.vehicle.fields, rollingResistance: { text: '0', value: 0 } } } } : {}) }),
   // 34 → 35: aero side force, roll sensitivity and balance shift off.
@@ -1349,7 +1352,8 @@ function readCorner(raw: unknown, id: CornerId, def: CornerDesign, warnings: str
       springLayout: c.springLayout === 'rocker' ? 'rocker' : 'coilover',
       pushrodOn: c.pushrodOn === 'uca' || c.pushrodOn === 'upright' ? c.pushrodOn : 'lca',
       damperArm: c.damperArm === 'uca' || c.damperArm === 'upright' ? c.damperArm : 'lca', kind: (SUSPENSION_KINDS as string[]).includes(c.type as string) ? c.type as SuspensionKind : 'doubleWishbone',
-      ...(() => { const cl = readCustom(c.custom, `${id}.custom`, w); return cl ? { custom: cl } : {}; })(), ...readSecond(c.second, id, def, w) },
+      ...(() => { const cl = readCustom(c.custom, `${id}.custom`, w); return cl ? { custom: cl } : {}; })(), ...readSecond(c.second, id, def, w),
+      ...(isObj(c.dual) ? { dual: { spacing: readField(c.dual.spacing, 'length', { text: '270', value: 270 }, `${id}.dual.spacing`, w) } } : {}) },
     spring: readRecord(c.spring, SPRING_KEYS, (k) => SPRING_META[k].quantity, def.spring, `${id}.spring`, w),
     // Damping rates are new in format 8: older files take the defaults quietly.
     damper: (() => {

@@ -102,6 +102,8 @@ export function settingsIndex(s: { activeCorner: CornerId; geom: EditableGeometr
   for (const k of ['tireDiameter', 'tireWidth', 'rimDiameter', 'shoulderRadius', 'wheelOffset', 'rimWidth'] as const) corner('Tire', SCALAR_META[k].label);
   for (const m of Object.values(TIRE_META)) corner('Tire', m.label);
   corner('Tire', 'Tire size', 'Size');
+  corner('Tire', 'Dually: two tires side by side');
+  if (s.geom.dual) corner('Tire', 'Between the two tires (middle to middle)');
 
   // Whole car
   for (const t of VEHICLE_SECTIONS) add('vehicle', 'Whole car', t, t);

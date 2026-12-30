@@ -21,6 +21,7 @@ import { add, sub } from '../core/math/vec3';
 import type { TireProfile } from '../core/tire/geometry';
 import type { TireForceModel } from '../core/tire/model';
 import { parseTireSize } from '../core/tire/size';
+import { tireWheelMass } from '../core/tire/scale';
 import type { FixedCaseKind } from '../core/optimize/vehicle';
 import type { HeldLearning } from '../core/optimize/heldLearning';
 import { starterGoals, type GoalRow } from './goalList';
@@ -249,7 +250,16 @@ export interface EditableGeometry {
   custom?: CustomLinkage;
   /** Round 38, step 6: a second spring, damper or both on its own mounts (secChassis, secArm). */
   second?: EditableSecond;
+  /** Round 39, L3: a dually, two of the tire side by side on the hub; `spacing` between their middles. */
+  dual?: { spacing: Field };
 }
+
+/** The tire's middle inboard of the hub's face: the wheel offset (a dually's two sit either side of the face). */
+export const wheelEt = (e: Pick<EditableGeometry, 'scalars' | 'dual'>): number => (e.dual || !Number.isFinite(e.scalars.wheelOffset.value) ? 0 : e.scalars.wheelOffset.value);
+/** The width over the tire, or over a dually's two. */
+export const overallTireWidth = (e: Pick<EditableGeometry, 'scalars' | 'dual'>): number => mountedTireWidth(e.scalars) + (e.dual ? e.dual.spacing.value : 0);
+/** The usual distance between a dually's tires for their width: a gap of about 15 % (so the sidewalls don't touch when loaded). */
+export const usualDualSpacing = (width: number): number => Math.round((width * 1.15) / 5) * 5;
 
 export const VIS_KEYS = [
   'chassis', 'uca', 'lca', 'upright', 'tieRod', 'wheel',
@@ -353,7 +363,7 @@ export function toGeometry(e: EditableGeometry, mainRate?: number): DoubleWishbo
   const s = e.scalars;
   const spinAxis = spinAxisFromCamberToe((s.staticCamber.value * Math.PI) / 180, (s.staticToe.value * Math.PI) / 180);
   // The stored point is the hub's mounting face; the tire's centerline sits the wheel offset (ET) inboard of it.
-  const et = Number.isFinite(s.wheelOffset.value) ? s.wheelOffset.value : 0;
+  const et = wheelEt(e);
   const hub = p('wheelCenter');
   const kind = e.kind ?? 'doubleWishbone';
   // Second upright points: the multilink's rear links, or a steered solid axle's kingpin (top / bottom).
@@ -374,7 +384,7 @@ export function toGeometry(e: EditableGeometry, mainRate?: number): DoubleWishbo
       center: vec3(hub.x - et * spinAxis.x, hub.y - et * spinAxis.y, hub.z - et * spinAxis.z),
       spinAxis,
       radius: s.tireDiameter.value / 2,
-      width: mountedTireWidth(s),
+      width: overallTireWidth(e),
     },
     // MacPherson: the damper is the strut (its lower point is on the upright); multilink: on the upright;
     // no suspension: no spring or damper.
@@ -525,7 +535,7 @@ export function convertGeometry(e: EditableGeometry, kind: SuspensionKind): Edit
     put('dmpChassis', vec3(c.x - 112 + (up.x / ul) * coilLen, c.y - 117 + (up.y / ul) * coilLen, c.z + 30));
   }
   if (kind === 'macpherson') {
-    const w = mountedTireWidth(e.scalars);
+    const w = overallTireWidth(e);
     const lowerX = Math.min(ubj.x, hub.x - (Number.isFinite(w) ? w : 200) / 2 - 25);
     put('dmpArm', vec3(lowerX, (lbj.y + ubj.y) / 2 + 60, (lbj.z + ubj.z) / 2));
     put('dmpChassis', vec3(ubj.x - 60, ubj.y + 330, ubj.z - 20));
@@ -572,6 +582,7 @@ export function toProfile(e: EditableGeometry): TireProfile {
     width: mountedTireWidth(s),
     shoulderRadius: s.shoulderRadius.value,
     rimRadius: s.rimDiameter.value / 2,
+    ...(e.dual ? { dualSpacing: e.dual.spacing.value } : {}),
   };
 }
 
@@ -938,6 +949,9 @@ export interface AppState extends DesignState {
   /** Rocker layout: move the pushrod's lower end to an arm or the knuckle. */
   setPushrodOn(on: ArmChoice): void;
   /** Round 38, step 6: a second spring, damper or both added to the active design, or what it is changed; null: taken out. */
+  /** Round 39, L3: two tires side by side on this corner's hub, or one. */
+  setDual(on: boolean): void;
+  setDualSpacing(text: string): void;
   setSecond(what: SecondWhat | null): void;
   setSecondField(key: SecondKey, text: string): void;
   /** What its lower end is on (its point stays where it is). */
@@ -3185,6 +3199,26 @@ export const useApp = create<AppState>((set, get) => ({
     const from = geom.pushrodOn ?? 'lca';
     const moved = from !== 'upright' && on !== 'upright' ? transferArmPoint(lo, g[from as 'uca' | 'lca'], g[on]) : lo;
     set({ geom: { ...geom, pushrodOn: on, points: { ...geom.points, prArm: fields(moved) } }, presetId: 'custom' });
+  },
+  setDual: (on) => {
+    const s = get(), g = s.geom, sc = g.scalars;
+    if (on === !!g.dual) return;
+    const w = mountedTireWidth(sc), rim = sc.rimWidth.value;
+    // The second wheel and tire are unsprung with the first.
+    const kg = tireWheelMass({ outer: sc.tireDiameter.value, width: sc.tireWidth.value, rim: sc.rimDiameter.value }, rim > 0 ? rim : undefined);
+    const { dual: _d, ...one } = g;
+    const mass = Math.max(1, s.spring.unsprungMass.value + (on ? kg : -kg));
+    set({
+      geom: on ? { ...g, dual: { spacing: field(usualDualSpacing(w)) } } : one,
+      spring: { ...s.spring, unsprungMass: field(Number(mass.toFixed(1)), 'mass') }, presetId: 'custom',
+    });
+    s.notify(on
+      ? `Two tires side by side, ${usualDualSpacing(w)} mm apart, either side of the hub’s face. About ${kg.toFixed(0)} kg for the second wheel and tire is added to the unsprung mass (the car’s own mass is left as you set it).`
+      : `One tire. About ${kg.toFixed(0)} kg is taken off the unsprung mass.`, 'info');
+  },
+  setDualSpacing: (text) => {
+    const g = get().geom;
+    if (g.dual) set({ geom: { ...g, dual: { spacing: parseField(text, 'length', g.dual.spacing) } }, presetId: 'custom' });
   },
   setSecond: (what) => {
     const s = get();

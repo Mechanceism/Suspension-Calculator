@@ -141,7 +141,7 @@ impl TireRating {
         let mut h = r + 2.0;
         while h >= r - 90.0 { let f = force(h); loads.push(f.0); pressures.push(f.1); h -= 0.5; }
         let load_given = model.rated_load().is_some_and(|l| l > 0.0);
-        let rated_load = if load_given { model.rated_load().unwrap() } else { force(r - 0.15 * max(1.0, r - prof.rim_radius)).0 };
+        let rated_load = if load_given { model.rated_load().unwrap() * if prof.dual().is_some() { 2.0 } else { 1.0 } } else { force(r - 0.15 * max(1.0, r - prof.rim_radius)).0 };
         let (gas, most, set) = match model { TireForceModel::Gas { max_pressure, conditions, .. } => (true, max_pressure.filter(|&p| p > 0.0), conditions.set_pressure), _ => (false, None, f64::NAN) };
         TireRating { loads, pressures, gas, given: most.is_some(), ref_pressure: most.unwrap_or(set), rated_load, load_given }
     }

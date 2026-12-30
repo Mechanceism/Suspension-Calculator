@@ -25,6 +25,7 @@ import { CAR_DIMS, DIM_LABEL, dimRangeKey, dimState, isMirrored, parseDimRangeKe
 import { POINT_LABELS } from './components';
 import type { GripModel } from '../core/tire/grip';
 import { scaleGrip, type MFCoeffs, type TireGrip } from '../core/tire/magicFormula';
+import { dualGrip } from '../core/tire/scale';
 import type { TirModel } from '../core/tire/tir';
 import { airDensity, withoutParts, type AeroModel } from '../core/vehicle/aero';
 import type { Powertrain } from '../core/vehicle/powertrain';
@@ -414,7 +415,7 @@ export function windState(s: AppState, wind: [number, number, number]): AppState
 }
 
 /** The tire grip model of an axle (its left corner's Tire model node's). */
-export function tireGripFor(s: Pick<AppState, 'tires'>, axle: 'front' | 'rear'): TireGrip {
+export function tireGripFor(s: GripState, axle: 'front' | 'rear'): TireGrip {
   return tireGripForCorner(s, axle === 'front' ? 'FL' : 'RL');
 }
 
@@ -428,9 +429,19 @@ export function cornerRideOffsets(r: AppState['rideHeight']): { corners?: Partia
  * Round 16, R6 — round 24, W13: a corner's tire grip model, its Tire model node's (its file, or its simple
  * coefficients). The same object for every corner on one node (a node's simple model is made once per node list).
  */
-export function tireGripForCorner(s: Pick<AppState, 'tires'>, id: CornerId): TireGrip {
-  return gripOfNodes(s.tires).get(tireOf(s.tires, id).id)!;
+export function tireGripForCorner(s: GripState, id: CornerId): TireGrip {
+  const g = gripOfNodes(s.tires).get(tireOf(s.tires, id).id)!;
+  return isDual(s, id) ? dualGrip(g) : g;
 }
+/** What the grip of a corner is read from: its Tire model node, and whether it carries two tires (round 39, L3). */
+export type GripState = Pick<AppState, 'tires' | 'geom' | 'corners' | 'activeCorner' | 'links'>;
+/** Does a corner carry two tires side by side? */
+export const isDual = (s: Pick<AppState, 'geom' | 'corners' | 'activeCorner' | 'links'>, id: CornerId): boolean => {
+  const r = rootOf(id, s.links);
+  return !!(r === rootOf(s.activeCorner, s.links) ? s.geom : s.corners[r].geom).dual;
+};
+/** Do two corners' tires grip alike (one Tire model node, both one tire or both two)? */
+export const sameGrip = (s: GripState, a: CornerId, b: CornerId): boolean => tireOf(s.tires, a) === tireOf(s.tires, b) && isDual(s, a) === isDual(s, b);
 const gripMemo = new WeakMap<readonly TireSpec[], Map<string, TireGrip>>();
 function gripOfNodes(tires: readonly TireSpec[]): Map<string, TireGrip> {
   let m = gripMemo.get(tires);
@@ -442,8 +453,8 @@ function gripOfNodes(tires: readonly TireSpec[]): Map<string, TireGrip> {
  * The corners' grip models for the whole-car problem when they aren't all one tire (else undefined: the problem's
  * `tireGrip` is every corner's).
  */
-export function tireGripCornersOf(s: Pick<AppState, 'tires'>): Partial<Record<CornerId, TireGrip>> | undefined {
-  const one = CORNER_IDS.every((id) => tireOf(s.tires, id) === tireOf(s.tires, 'FL'));
+export function tireGripCornersOf(s: GripState): Partial<Record<CornerId, TireGrip>> | undefined {
+  const one = CORNER_IDS.every((id) => sameGrip(s, id, 'FL'));
   return one ? undefined : Object.fromEntries(CORNER_IDS.map((id) => [id, tireGripForCorner(s, id)]));
 }
 
@@ -870,7 +881,7 @@ export function buildVehicleProblem(s: AppState, over: { caseSource?: string; pl
     states: o.caseSource && (o.caseSource === 'all' || testsOfSource(s.tests, o.caseSource).length)
       ? statesForTests(s.tests, o.caseSource, { wheelbase: v.wheelbase.value, halfTrack: Math.abs(toGeometry(all[rootOf('FL', s.links)].geom).wheel.center.x) }, over.plans) : undefined,
     goals, ...(designGoals.length ? { designGoals } : {}), variables, holds, ...(keptRanges.length ? { ranges: keptRanges } : {}), aero: aeroOf(s), ...(powertrainOf(s) ? { powertrain: powertrainOf(s) } : {}), ...(motorsOf(s) ? { motors: motorsOf(s) } : {}),
-    ...(s.rideHeight?.on ? { rideHeight: { front: s.rideHeight.front.value, rear: s.rideHeight.rear.value, ...cornerRideOffsets(s.rideHeight) } } : {}), frameOffset: s.rideHeight?.offset?.value ?? 0, grip: gripModelOf(s.grip), tireGrip: tireGripFor(s, 'front'), ...(tireOf(s.tires, 'RL') !== tireOf(s.tires, 'FL') ? { tireGripRear: tireGripFor(s, 'rear') } : {}), ...(tireGripCornersOf(s) ? { tireGripCorners: tireGripCornersOf(s) } : {}), keepClose: Math.max(0, o.keepClose.value), starts: o.starts ?? 1,
+    ...(s.rideHeight?.on ? { rideHeight: { front: s.rideHeight.front.value, rear: s.rideHeight.rear.value, ...cornerRideOffsets(s.rideHeight) } } : {}), frameOffset: s.rideHeight?.offset?.value ?? 0, grip: gripModelOf(s.grip), tireGrip: tireGripFor(s, 'front'), ...(!sameGrip(s, 'RL', 'FL') ? { tireGripRear: tireGripFor(s, 'rear') } : {}), ...(tireGripCornersOf(s) ? { tireGripCorners: tireGripCornersOf(s) } : {}), keepClose: Math.max(0, o.keepClose.value), starts: o.starts ?? 1,
   };
   // Ground clearance moves both axles' ride heights from where they are (set, or the design position).
   if (clearance) {

@@ -9,6 +9,7 @@ import { LineSegmentsGeometry } from 'three/examples/jsm/lines/LineSegmentsGeome
 import { LineMaterial } from 'three/examples/jsm/lines/LineMaterial.js';
 import { SafeHtml as Html } from './SafeHtml';
 import type { Vec3 } from '../../core/math/vec3';
+import { patchLoops } from './patchShape';
 
 export type V3 = [number, number, number];
 export const arr = (v: Vec3): V3 => [v.x, v.y, v.z];
@@ -273,6 +274,19 @@ export const Wheel = memo(function Wheel({ center, axis, radius, width, color, g
   );
 }, drawnTheSame);
 
+/** A wheel, or a dually's two either side of the hub. */
+export function Wheels({ dual, center, axis, name, ...rest }: React.ComponentProps<typeof Wheel> & { dual?: number | undefined }) {
+  if (!dual) return <Wheel center={center} axis={axis} {...(name ? { name } : {})} {...rest} />;
+  const at = (s: number) => ({ x: center.x + axis.x * s, y: center.y + axis.y * s, z: center.z + axis.z * s });
+  return (
+    <>
+      {/* (The inner one carries the hub's name: the Locked camera's place.) */}
+      <Wheel center={at(-dual / 2)} axis={axis} {...(name ? { name } : {})} {...rest} />
+      <Wheel center={at(dual / 2)} axis={axis} {...rest} />
+    </>
+  );
+}
+
 /** Force arrow: shaft from `from` along `vec` (already scaled to mm) with a cone head. */
 export const Arrow = memo(function Arrow({ from, vec, color, width = 3 }: { from: Vec3; vec: Vec3; color: string; width?: number }) {
   const geo = useMemo(() => {
@@ -354,27 +368,27 @@ export const Coilover = memo(function Coilover({ a, b, color, coils = 9, radius 
   );
 }, drawnTheSame);
 
-/** Filled contact patch (triangle fan from the centroid) with its outline, lifted slightly off the ground. */
-export const PatchMesh = memo(function PatchMesh({ outline, centroid, color }: { outline: Vec3[]; centroid: Vec3; color: string }) {
+/** Filled contact patch with its outline, lifted slightly off the ground (a dually's two apart). */
+export const PatchMesh = memo(function PatchMesh({ outline, color }: { outline: Vec3[]; color: string }) {
   const lift = 0.6;
+  const loops = useMemo(() => patchLoops(outline), [outline]);
   const geometry = useMemo(() => {
-    const pos: number[] = [];
-    for (let i = 0; i + 1 < outline.length; i++) {
-      const a = outline[i]!;
-      const b = outline[i + 1]!;
-      pos.push(centroid.x, centroid.y + lift, centroid.z, a.x, a.y + lift, a.z, b.x, b.y + lift, b.z);
+    const pos: number[] = [], put = (q: Vec3) => pos.push(q.x, q.y + lift, q.z);
+    for (const { rungs } of loops) for (let i = 0; i + 1 < rungs.length; i++) {
+      const [a, b] = rungs[i]!, [c, d] = rungs[i + 1]!;
+      put(a); put(b); put(c); put(c); put(b); put(d);
     }
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
     return g;
-  }, [outline, centroid]);
+  }, [loops]);
   useEffect(() => () => geometry.dispose(), [geometry]);
   return (
     <group>
       <mesh geometry={geometry}>
         <meshBasicMaterial color={color} transparent opacity={0.55} side={THREE.DoubleSide} forceSinglePass depthWrite={false} />
       </mesh>
-      <Line points={outline.map((q) => [q.x, q.y + lift, q.z] as V3)} color={color} lineWidth={2} />
+      {loops.map((l, i) => <Line key={i} points={l.loop.map((q) => [q.x, q.y + lift, q.z] as V3)} color={color} lineWidth={2} />)}
     </group>
   );
 }, drawnTheSame);

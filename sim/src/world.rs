@@ -655,7 +655,8 @@ impl Car {
             b.mem.last_n[k] = n; b.mem.last_t[k] = min(max(tc, 0.0), 2.0 * self.rad[k]);
             let mut h0 = h * 1000.0; let mut f0 = 0.0;
             let tg = &self.tables[k]; let stiff = self.heat_stiff[k];
-            if !(h0 >= tg.h_hi) {
+            if tg.half > 0.0 { f0 = tg.at(h0, tilt); }
+            else if !(h0 >= tg.h_hi) {
                 let nt = COLS; let dd = &tg.data[..];
                 let fi = max(0.0, (h0 - tg.h_lo) / DH); let fj = min(nt as f64 - 1.0, max(0.0, (tilt - T0) / DT));
                 let i = min(tg.rows as f64 - 2.0, fi.floor()); let j = min(nt as f64 - 2.0, fj.floor()); let (a, bb) = (min(1.0, fi - i), fj - j);
@@ -1021,7 +1022,7 @@ impl WorldCar {
         let n = 60;
         for j in 0..n { let s = (j as f64 + 0.5) / n as f64; let qi = self.internal(st.q.map(|q| q * s)); for k in 0..4 { e -= (qi[k] * st.q[k]) / n as f64; } }
         let ev = self.evaluate(&WorldState { v: ZERO3, w: ZERO3, qd: [0.0; 4], ..*st }, None);
-        for k in 0..4 { let t = &ev.tires[k]; let mut h = t.h0; while h < self.c.input.corners[k].tire.profile.radius + 2.0 { e += self.c.tables[k].at(h + 0.025, t.tilt) * 0.05 / 1000.0; h += 0.05; } }
+        for k in 0..4 { let t = &ev.tires[k]; let mut h = t.h0; let top = self.c.tables[k].top(t.tilt); while h < top { e += self.c.tables[k].at(h + 0.025, t.tilt) * 0.05 / 1000.0; h += 0.05; } }
         if let (Some(tr), Some(t)) = (&self.c.tr, &st.trailer) {
             let rt = mat_of(&t.o); let (r_h, rho) = (mul(&r, tr.hitch, 1.0), mul(&rt, tr.cg, 1.0));
             let vc = add3(add3(st.v, crs3(st.w, r_h)), crs3(t.w, rho)); let wb = turned(&rt, t.w);

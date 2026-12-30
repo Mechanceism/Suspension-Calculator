@@ -31,7 +31,7 @@ use std::sync::Arc;
 
 pub fn dims_of(p: &VehicleProblem, asm: &Assembled) -> CarDims { CarDims { wheelbase: p.wheelbase, half_track: (asm.chars[FL].contact_point.x.abs() + asm.chars[RL].contact_point.x.abs()) / 2.0 } }
 /// The car's width over its tires (m).
-pub fn car_width_of(p: &VehicleProblem, asm: &Assembled) -> f64 { (2.0 * dims_of(p, asm).half_track + asm.corners.iter().fold(0.0, |a, c| max(a, c.tire.profile.width))) / 1000.0 }
+pub fn car_width_of(p: &VehicleProblem, asm: &Assembled) -> f64 { (2.0 * dims_of(p, asm).half_track + asm.corners.iter().fold(0.0, |a, c| max(a, c.tire.profile.span()))) / 1000.0 }
 /// A state solved, or none when it doesn't settle.
 pub fn solve_case(p: &VehicleProblem, asm: &Assembled, c: &CaseLoad, guess: Option<ChassisPose>) -> Option<VehicleResult> {
     let r = solve_vehicle(&vehicle_input_of(p, asm, c), &VehicleSolveOptions { guess, ..Default::default() });

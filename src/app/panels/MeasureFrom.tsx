@@ -4,7 +4,7 @@
  */
 import { CORNER_IDS, isFront, type CornerId } from '../../core/vehicle/vehicle';
 import { parseValue } from '../../core/units/units';
-import { useApp, mergedCorners, rootOf, toGeometry, mountedTireWidth, type DesignState } from '../store';
+import { useApp, mergedCorners, rootOf, toGeometry, overallTireWidth, type DesignState } from '../store';
 import {
   defaultMeasureFrame, carRefFrom, CAD_PRESETS, DIRS, DIR_LABELS, axesValid, rightHanded,
   type MeasureFrame, type MeasureMode, type CarRef, type Dir,
@@ -20,7 +20,7 @@ export function carRefOf(s: DesignState, axle: 'front' | 'rear'): CarRef {
   const g = toGeometry(d.geom);
   const wc = d.geom.points.wheelCenter;
   return carRefFrom({
-    hubX: Math.abs(g.wheel.center.x), tireWidth: mountedTireWidth(d.geom.scalars), tireDiameter: d.geom.scalars.tireDiameter.value,
+    hubX: Math.abs(g.wheel.center.x), tireWidth: overallTireWidth(d.geom), tireDiameter: d.geom.scalars.tireDiameter.value,
     hubY: wc[1].value, hubZ: wc[2].value,
     rideHeight: s.rideHeight.on ? (axle === 'front' ? s.rideHeight.front.value : s.rideHeight.rear.value) : null,
   });

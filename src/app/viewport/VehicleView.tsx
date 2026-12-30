@@ -43,7 +43,7 @@ import { CameraRig, DevProjectBridge, ViewButtons, useMiddleDoubleClick, type Fo
 import { FadeRoot } from './viewFade';
 import { RestWhenStill } from './RestWhenStill';
 import { COLORS, CustomDrawing } from './Scene';
-import { Joint, Seg, Polyline, Tri, Wheel, PatchMesh, Coilover, Arrow } from './primitives';
+import { Joint, Seg, Polyline, Tri, Wheels, PatchMesh, Coilover, Arrow } from './primitives';
 import { tireColors, GRIP_STOPS, GRIP_OVER, LOAD_STOPS } from '../gripColors';
 import { PAINT_NONE, useStrengthBy, type PartPaint, type PieceKey } from '../strengthPaint';
 import { GHOST_COLOR } from '../panels/Playback';
@@ -141,7 +141,7 @@ function CornerDrawing({ view, onOpen, active, wheelbase, tint, spin, hubName, t
           <PartGroup name={nm('pushrod')} pts={[p.pushrodLower, p.pushrodUpper]} pick={pickPart}><Seg a={p.pushrodLower} b={p.pushrodUpper} color={col('pushrod', COLORS.tieRod)} width={paint ? w + 1.5 : w} /></PartGroup>
         </>
       )}
-      {vis.wheel && <PartGroup name={nm('hub')} pick={pickPart}><Wheel
+      {vis.wheel && <PartGroup name={nm('hub')} pick={pickPart}><Wheels dual={view.profile.dualSpacing}
         center={p.wheelCenter} axis={axis} radius={view.profile.radius} width={view.profile.width}
         rimRadius={view.profile.rimRadius} color={paint ? PAINT_NONE : active ? '#ffffff' : tint ?? COLORS.wheel} simple={simpleTire}
         shoulder={simpleTire ? 0 : view.profile.shoulderRadius} {...(tint && !paint ? { fill: tint } : {})}
@@ -478,7 +478,7 @@ export function VehicleScene({ model, arrows, ground = true, gripColors: gripAll
       {/* World-space results */}
       {vis.patch && CORNER_IDS.map((id) => {
         const patch = model.corners[id]?.patch;
-        return patch?.inContact ? <PatchMesh key={id} outline={patch.outline} centroid={patch.centroid!} color={COLORS.patch} /> : null;
+        return patch?.inContact ? <PatchMesh key={id} outline={patch.outline} color={COLORS.patch} /> : null;
       })}
       <ForceArrows arrows={arrows} />
       {vis.arb && <AntiRollBars model={model} />}

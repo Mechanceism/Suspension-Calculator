@@ -524,7 +524,7 @@ fn packaging_residuals(p: &OptProblem, geoms: &Geometries, e: &VehicleEval) -> V
             let r = vec3(pt.x - c.x, pt.y - c.y, pt.z - c.z);
             let axial = (r.x * a.x + r.y * a.y + r.z * a.z) / al;
             let radial = sqrt(max(0.0, sq(r.x) + sq(r.y) + sq(r.z) - sq(axial)));
-            let (in_axial, in_radial) = (d.profile.width / 2.0 + 10.0 - axial.abs(), d.profile.radius + 10.0 - radial);
+            let (in_axial, in_radial) = (d.profile.span() / 2.0 + 10.0 - axial.abs(), d.profile.radius + 10.0 - radial);
             if in_axial > 0.0 && in_radial > 0.0 && radial > d.profile.rim_radius { out.push(min(in_axial, in_radial)); }
             out.push(max(0.0, e.chars[k].contact_point.y + 20.0 - pt.y));
         }

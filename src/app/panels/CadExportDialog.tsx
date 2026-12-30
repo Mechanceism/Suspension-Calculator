@@ -13,7 +13,7 @@ import { blenderForward, postOf } from '../placement';
 import { useLive } from '../live/liveLink';
 import { PlacementPanel } from './PlacementPanel';
 import { blenderRunOf } from '../blenderRun';
-import { mergedCorners, rootOf } from '../store';
+import { mergedCorners, overallTireWidth, rootOf } from '../store';
 import { currentResult } from './TestsPanels';
 import type { PlaybackFrame } from '../../core/tests/run';
 import { downloadBlob } from '../fileActions';
@@ -98,7 +98,7 @@ function BlenderPage() {
     if (!picked) return null;
     const st = useApp.getState();
     const d = mergedCorners(st)[rootOf('FL', st.links)];
-    const carWidth = (2 * Math.abs(d.geom.points.wheelCenter[0].value) + d.geom.scalars.tireWidth.value) / 1000;
+    const carWidth = (2 * Math.abs(d.geom.points.wheelCenter[0].value) + overallTireWidth(d.geom)) / 1000;
     return blenderRunOf(picked.test, picked.frames, carWidth);
   };
   const runSeconds = picked ? picked.frames[picked.frames.length - 1]!.t - picked.frames[0]!.t : 0;

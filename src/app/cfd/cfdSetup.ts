@@ -50,7 +50,7 @@ export function cfdCarOf(s: AppState, o: CfdOptions = DEFAULT_CFD, own: OwnModel
     const g = prob.designs[prob.roots[id]]?.geometry;
     if (!vc || !g) return [];
     const p = placement(id, wb).point(g.wheel.center);
-    return [{ id, center: [p.x, p.y, p.z] as P3, radius: vc.tire.profile.radius, width: vc.tire.profile.width }];
+    return [{ id, center: [p.x, p.y, p.z] as P3, radius: vc.tire.profile.radius, width: vc.tire.profile.width + (vc.tire.profile.dualSpacing ?? 0) }]; // (A dually's two as one wide wheel.)
   });
   if (wheels.length < 4) return null;
   // The floor: the frame's bottom at each axle, or under half a wheel's radius without a frame.

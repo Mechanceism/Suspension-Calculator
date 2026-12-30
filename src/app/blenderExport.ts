@@ -22,7 +22,7 @@ import { DoubleWishbone, type CornerState } from '../core/suspension/doubleWishb
 import { strengthRoot } from '../core/suspension/strength';
 import { cornerRack } from '../core/tests/steer';
 import type { Mat3 } from '../core/math/mat3';
-import { mergedCorners, rootOf, toGeometry, type DesignState, type PointKey } from './store';
+import { mergedCorners, rootOf, toGeometry, wheelEt, type DesignState, type PointKey } from './store';
 import { cadModel, refOf, placementOf, type CadModel } from './cadExport';
 import { axesFor, isIdentityPost, type Post } from './placement';
 import { columns, defaultMeasureFrame, type CadFrame, type Column } from './measureFrame';
@@ -230,7 +230,7 @@ export function rigSolver(s: DesignState, cad: CadFrame, model: CadModel = cadMo
         }
       }
       rec[b.c] = { pts, bodies, spin: cs ? showDir(b.cols, cs.spinAxis) : [1, 0, 0] };
-      const et = Number.isFinite(b.g.scalars.wheelOffset.value) ? b.g.scalars.wheelOffset.value : 0;
+      const et = wheelEt(b.g);
       for (const p of model.points.filter((x) => x.corner === b.c)) {
         const solved = cs ? (cs.points as unknown as Record<string, { x: number; y: number; z: number } | undefined>)[STATE_KEY[p.key]] : undefined;
         if (solved) {
@@ -350,12 +350,12 @@ export function blenderData(s: DesignState & { droop?: number; bump?: number }, 
   }
 
   // The wheels: on the body that carries the hub and turns its spin axis.
-  const wheels: BlenderWheel[] = built.map((b) => {
+  const wheels: BlenderWheel[] = built.flatMap((b) => {
     const hub = `${b.c}_Hub_Ctr`;
     const hubName = model.points.find((p) => p.corner === b.c && p.key === 'wheelCenter')?.name ?? hub;
     const sc = b.g.scalars;
     const axis0 = rest0[b.c].spin;
-    const et = Number.isFinite(sc.wheelOffset.value) ? sc.wheelOffset.value : 0;
+    const et = wheelEt(b.g);
     const rest = restOf.get(hubName)!;
     const center = [0, 1, 2].map((i) => r5(rest[i]! - (et / 1000) * axis0[i]!)) as V3;
     const ids = [...rest0[b.c].bodies.keys()].filter((id) => id !== 'chassis').sort((x, y) => (x === 'upright' ? -1 : y === 'upright' ? 1 : 0));
@@ -365,10 +365,14 @@ export function blenderData(s: DesignState & { droop?: number; bump?: number }, 
       if (ok) { body = `${b.c}_${id}`; usedBodies.add(`${b.c}:${id}`); break; }
     }
     if (!body && moving) notes.push(`${b.c}: no part carries the wheel through the motion; its wheel bone stays at the design position.`);
-    return {
+    const one: BlenderWheel = {
       corner: b.c, name: `${b.c}_Wheel`, hub: hubName, center, axis: axis0.map(r6) as V3, body,
       radius: r5(sc.tireDiameter.value / 2000), width: r5(sc.tireWidth.value / 1000), rim: r5(sc.rimDiameter.value / 2000),
     };
+    if (!b.g.dual) return [one];
+    // (A dually: two wheels either side of the hub, both on its body.)
+    const half = b.g.dual.spacing.value / 2000, at = (s: number) => center.map((x, i) => r5(x + s * axis0[i]!)) as V3;
+    return [{ ...one, center: at(-half) }, { ...one, name: `${b.c}_Wheel_Outer`, center: at(half) }];
   });
 
   // The bodies the bones and wheels ride on: their motion every frame (x y z, then w x y z).

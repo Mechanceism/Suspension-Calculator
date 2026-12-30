@@ -268,6 +268,14 @@ Purpose: for a given wheel pose and ground plane, compute **contact-patch area, 
 
 **Effective scrub / trail (loaded):** in kinematic mode with a tire load, the level ground rises until the tire force equals the load; scrub radius and trail are then also reported to the patch centroid on that loaded ground. Positive camber loads the outer tread edge (centroid outboard); negative camber loads the inner edge.
 
+**Two tires on a hub (dually; round 39, L3):** the wheel's profile gets the distance `w` between the middles of its two tires, which sit `w/2` either side of the hub's face (the wheel offset isn't used). At a lean γ each tire is the one-tire problem above at its own height, `h₀ ∓ (w/2)·sin γ`; the wheel's patch is both: areas and volumes add, the centroid is their area-weighted middle, the extent runs from one's outer edge to the other's. Forces are worked out per tire (each its own displaced volume and pressure) and add. So level, each carries half and the vertical rate is twice one tire's at half the load; leaned, the load moves to the lower one, until it stands on that one alone (350 mm apart, about 1° at a car's load: the corner's Tire results say *Inner tire only*). Bumps are read under each tire (`road_patch`), the drive's force table holds one tire and is read at both heights, and the heat model's rubber, air and cooling are both tires'.
+
+*Grip:* the two share the load, so each works at `F_z/2`. Both grip models depend on the load only through `F_z / F_z0` times a force proportional to it, so the pair is **exactly** the same model with its nominal load doubled (`dualGrip`, `src/core/tire/scale.ts`), for side, braking and combined forces and at any slip. Less load on each means more grip than one tire carrying it all.
+
+*Other uses:* the shimmy's yaw inertia adds `m·(w/2)²` per tire; the tire's load rating is twice the one typed; clearances and the car's width use the overall width, `w` + one tire's.
+
+*Left out:* the force acts at the middle of the pair rather than moving toward the more loaded tire (about 3 % of a solid axle's roll stiffness on its tires); the grip takes an even split when leaned; the scrub of the two rolling at different speeds in a turn (under 0.5 % of the front's grip); the CFD draws the pair as one wide wheel.
+
 **Caveat:** a rigid-cylinder intersection is a geometric approximation of the real patch (real tires flatten and wrap). It's suitable for comparing designs; it can be calibrated later.
 
 ---

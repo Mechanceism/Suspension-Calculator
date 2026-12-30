@@ -1361,6 +1361,14 @@ tr.clickable:hover { background: var(--panel-2); }
 .optimize-corner .hint { margin: 4px 0 2px; }
 .corner-picker button.linked { border-style: dashed; }
 .opt-summary { margin: 4px 0 8px; }
+.optimize-link { margin: 6px 12px; }
+/* Round 39: what a run works with (its goals and limits), and the tests ticked. */
+.run-with { display: grid; grid-template-columns: max-content 1fr; gap: 2px 10px; margin: 2px 0 10px; }
+.run-with dt, .run-with dd { margin: 0; }
+.test-ticks { border: 1px solid var(--border); border-radius: 6px; margin: 0 0 8px; padding: 4px 8px 6px; display: grid; gap: 2px; min-width: 0; }
+.test-ticks legend { padding: 0 4px; font-weight: 600; }
+.test-ticks .check-label { display: flex; align-items: center; gap: 6px; margin: 0; }
+.test-ticks .check-label > span:first-of-type { flex: 1; min-width: 0; }
 .opt-summary p { margin: 0 0 6px; }
 
 /* Round 9, K3: the Key dimensions page (Vehicle sidebar). */

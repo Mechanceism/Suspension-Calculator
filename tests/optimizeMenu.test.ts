@@ -29,11 +29,11 @@ describe('the Optimize tab', () => {
     for (const t of ['Corner (FL)', '>Whole car<', '>Tests<']) expect(html(OptimizerPicker)).toContain(t);
     const settings = settingsAt('vehicle', 'cases'), run = html(OptimizeRun);
     expect(settings).toContain('Load cases');
-    expect(run).toContain('Optimize vehicle');
-    expect(settings).not.toContain('Optimize vehicle');
+    expect(run).toContain('Optimize the whole car on the fixed load cases');
+    expect(settings).not.toContain('Optimize the whole car on the fixed load cases');
     expect(run).not.toContain('Load cases');
     // The window (beside another tab): both.
-    for (const t of ['Load cases', 'Optimize vehicle']) expect(html(OptimizeWindow)).toContain(t);
+    for (const t of ['Load cases', 'Optimize the whole car on the fixed load cases']) expect(html(OptimizeWindow)).toContain(t);
     // Round 38, step 3: a topic at a time.
     const whole = (['goals', 'cases', 'limits', 'search'] as const).map((t) => settingsAt('vehicle', t));
     expect(whole[0]).toContain('+ Add goal…');
@@ -63,7 +63,7 @@ describe('the Optimize tab', () => {
     for (const run of [CornerOptimizeRun, VehicleOptimizeRun]) {
       const h = html(run);
       expect(h).toContain('Run');
-      expect(h).toContain('Goals:');
+      for (const t of ['>Goals<', run === CornerOptimizeRun ? 'Optimize the FL + FR + RL + RR corner design' : '>Limits<']) expect(h).toContain(t);
       for (const s of ['Load cases', 'Free coordinates (', 'Limits (', 'Pick coordinates', 'Optimizer settings…']) expect(h).not.toContain(s);
     }
     expect(html(VehicleWhatMatters)).toContain('What matters most');

@@ -50,7 +50,8 @@ import { Section, FieldRows, fmt } from './FieldRows';
 import { useDisplay } from '../units';
 import { SearchSelect, SensitivityReport } from './SearchTools';
 import { switchWorkspace } from '../viewport/SafeHtml';
-import { openOptimizeSettings } from '../optimizeMenuStore';
+import { openOptimizeSettings, setOptimizeTopic } from '../optimizeMenuStore';
+import { RunWith } from './RunWith';
 import { dropCheckText, type DropCheck } from '../../core/tests/drop';
 
 const FREE_VALUES_ID = 'free-values';
@@ -407,9 +408,11 @@ export function requestVehicleRun() {
   openOptimizeSettings('vehicle');
 }
 
-function RunArea({ useRun, blockers, notes, label, start, current, meta, onApply, undo, preview }: {
+function RunArea({ useRun, blockers, notes, label, works, start, current, meta, onApply, undo, preview }: {
   useRun: RunStore;
   blockers: string[]; notes: ReactNode; label: string;
+  /** What it works with (its goals and limits), under the button. */
+  works: ReactNode;
   start: (onProgress: (p: ProgressInfo) => void) => RunHandle<Report>;
   current: unknown;
   meta: Record<string, AnyMeta>;
@@ -452,6 +455,7 @@ function RunArea({ useRun, blockers, notes, label, start, current, meta, onApply
           ? <button className="wide-btn primary" disabled={blockers.length > 0} onClick={go}>▶ {label}</button>
           : <button className="wide-btn" onClick={() => run.handle?.stop()}>■ Stop (keep best so far)</button>}
       </div>
+      {works}
       {run.running && (
         <p className="mono small-text">
           {p ? `Iteration ${p.iteration} · miss ${fmt(p.cost0, 1)} → ${fmt(p.cost, 3)} (−${pct(p.cost0, p.cost)}) · ${p.evaluations} solves` : 'Starting…'}
@@ -831,10 +835,11 @@ export function CornerOptimizeRun() {
   return (
     <div className="inspector optimize-panel">
       <Section title="Run">
-        <p className="small-text opt-summary">Goals: <b>{onGoals(cornerGoalsOf(rows, root, (id) => rootOf(id, links)).map((g) => GOAL_META[g.kind].short))}</b> · free: <b>{built.problem.variables.length || 'none'}</b></p>
+        <p className="small-text opt-summary">One corner on its own, by its geometry through the travel. Free: <b>{built.problem.variables.length || 'none'}</b></p>
         <RunArea
           useRun={useCornerRun} blockers={built.blockers} meta={GOAL_META} current={geom}
-          label={`Optimize ${sharers.length > 1 ? `${root} (+ ${sharers.length - 1} linked)` : root}`}
+          label={`Optimize the ${sharers.join(' + ')} corner design`}
+          works={<RunWith tab="corner" root={root} />}
           notes={<>{skippedNote(built.skippedLocked, (k) => {
             if (k.startsWith('scalar.')) return SCALAR_LABEL[k.slice(7) as keyof typeof SCALAR_LABEL]?.label ?? k;
             const v = parseVarKey(k);
@@ -1213,7 +1218,6 @@ export function VehicleSearch() {
   );
 }
 
-const onGoals = (g: string[]) => (g.length ? g.join(', ') : 'none on');
 
 /** Round 7 (I3): what the vehicle (and Tests) optimizer may move — in Whole car → Locks, under the locks. */
 export function VehicleFreeValues() {
@@ -1299,7 +1303,7 @@ export function VehicleOptimizeRun() {
     free: built.problem.variables.map((v) => ({ root: v.root, point: v.point, axis: v.axis })),
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }), [o.goals, built, settings, links]);
-  const cases = o.caseSource === 'all' ? 'all tests (by priority)' : o.caseSource && tests.some((t) => t.id === o.caseSource) ? `test “${tests.find((t) => t.id === o.caseSource)!.name}”` : 'the fixed cases';
+  const cases = o.caseSource === 'all' ? 'all enabled tests’ load cases' : o.caseSource && tests.some((t) => t.id === o.caseSource) ? `the load cases of “${tests.find((t) => t.id === o.caseSource)!.name}”` : 'the fixed load cases';
   return (
     <div className="inspector optimize-panel">
       {goalOn(o.goals, 'lltd') && !roots.some((r) => r.corners.includes('RL') && !r.corners.includes('FL')) && (
@@ -1310,12 +1314,13 @@ export function VehicleOptimizeRun() {
       )}
       <Section title="Run">
         <p className="small-text opt-summary">
-          Goals: <b>{onGoals(o.goals.filter((r) => r.on).map((r) => `${metaOf(r.kind).short}${isScoped(r.kind) && rowCorners(r).length < 4 ? ` (${scopeText(r)})` : ''}`))}</b> · free: <b>{built.problem.variables.length || 'none'}</b> · load cases: <b>{cases}</b>.
+          Every corner design together, on <button className="link-btn" onClick={() => setOptimizeTopic('vehicle', 'cases')} title="Pick the load cases">{cases}</button>. Free: <b>{built.problem.variables.length || 'none'}</b>.
           Every step solves the whole car, so a run takes seconds to a minute.
         </p>
         <RunArea
           useRun={useVehicleRun} blockers={built.blockers} meta={VEHICLE_GOAL_META} current={geometryKey}
-          label="Optimize vehicle"
+          label={`Optimize the whole car on ${cases}`}
+          works={<RunWith tab="vehicle" />}
           notes={<>{skippedNote(built.skippedLocked, (k) => {
             const dk = parseDimRangeKey(k);
             if (dk) return CAR_DIMS.includes(dk.dim) ? DIM_LABEL[dk.dim] : `${dk.root} ${DIM_LABEL[dk.dim]}`;

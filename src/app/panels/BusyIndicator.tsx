@@ -32,7 +32,7 @@ export function BusyIndicator() {
   } else if (loop.running) {
     label = loop.mode === 'rates' ? 'Tuning springs & dampers' : loop.mode === 'explore'
       ? `Exploring wider ranges (×${loop.widen})`
-      : `${loop.mode === 'improve' ? 'Improving' : 'Optimizing'} ${loop.scope === 'all' ? 'all enabled tests' : 'the test'} · round ${loop.round}${loop.widen > 1 ? ` · ranges ×${loop.widen}` : ''}`;
+      : `${loop.mode === 'improve' ? 'Improving' : 'Optimizing'} on ${loop.scope === 'all' ? 'every enabled test' : loop.scope === 'test' || loop.scope.length === 1 ? 'the test' : `${loop.scope.length} tests`} · round ${loop.round}${loop.widen > 1 ? ` · ranges ×${loop.widen}` : ''}`;
     stop = () => loop.cancel?.();
   } else if (run.batch) {
     label = `Running ${run.batch.total} tests · ${run.batch.index} done`;

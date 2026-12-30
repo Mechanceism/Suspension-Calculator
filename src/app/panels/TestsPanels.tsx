@@ -15,7 +15,7 @@ import { COURSE_KINDS, COURSE_KIND_IDS, MIN_TRACK_WIDTH, courseSets, type Course
  * Shares the one design with the Corner and Vehicle views: the center view shows the car in the
  * selected state, and "Show in Vehicle view" carries that state over.
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { create } from 'zustand';
 import { parseValue, type Quantity } from '../../core/units/units';
 import { CORNER_IDS, isFront, type CornerId } from '../../core/vehicle/vehicle';
@@ -27,6 +27,7 @@ import { useApp, BRAKE_MORE_META, mergedCorners, layoutOf, rootOf, type Field, t
 import { useShallow } from 'zustand/react/shallow';
 import { goalOf, withGoal, newRow, metaOf, isScoped, rowCorners, scopeText } from '../goalList';
 import { SEGMENT_PRESETS, TEST_PRESETS, newSegment, newTestId, planOption, plannedSpeeds, usesLine, driverSpeedOf, segmentSpec, SLOW_BACK_DEFAULT, SLOW_BACK_MAX, transitionGrades, isOff, OFF, styleOf, styleAsked, courseOf, STYLE_LABEL, ROUNDINGS, ROUNDING_LABEL, DEFAULT_ROUNDING, BROKEN_KINDS, BROKEN_LABEL, type Rounding, type TestDesign, type TestSegment } from '../tests';
+import { testsSource } from '../tests';
 import { buildVehicleProblem, runTestJob, isCancelled, freeVehicleRanges, lineSlowText, type LineAsk } from '../optimizer';
 import { POOL_SIZE, runLimited } from '../workerPool';
 import { recallRun, rememberRun, runKey } from '../runMemo';
@@ -48,8 +49,9 @@ import { driveEnvelope } from '../../core/tests/driveUse';
 import { Section, fmt, FieldRows } from './FieldRows';
 import { SteerFields } from './SteeringPanel';
 import { fromDisplay, localNow, toDisplay, useDisplay } from '../units';
-import { openOptimizeSettings } from '../optimizeMenuStore';
-import { useLoop, optimizeTests, exploreRanges, acceptExploration, acceptSplit, setMaxWiden, isUnfixable, WIDEN_CHOICES, widenLabel, MIN_STEP_CHOICES, setMinStep, stepLabel, DRIVE_TRIES_CHOICES, setDriveTries, SEARCH_MOVES_CHOICES, setSearchMoves, resetHeldLearning, tuneSpringsDampers, setRateSettings, rateVars, RATE_SPREAD_CHOICES, RATE_BUDGET_CHOICES, rateTuningSummary, setSizeBrakes, sizeBrakesFrom, testsInScope, answerLimitAsk, pickScope, type Scope } from '../testOptimize';
+import { openOptimizeSettings, useOptimizeMenu } from '../optimizeMenuStore';
+import { RunWith, named } from './RunWith';
+import { useLoop, optimizeTests, exploreRanges, acceptExploration, acceptSplit, setMaxWiden, isUnfixable, WIDEN_CHOICES, widenLabel, MIN_STEP_CHOICES, setMinStep, stepLabel, DRIVE_TRIES_CHOICES, setDriveTries, SEARCH_MOVES_CHOICES, setSearchMoves, resetHeldLearning, tuneSpringsDampers, setRateSettings, rateVars, RATE_SPREAD_CHOICES, RATE_BUDGET_CHOICES, rateTuningSummary, setSizeBrakes, sizeBrakesFrom, testsInScope, answerLimitAsk, pickedTests, type Scope } from '../testOptimize';
 import type { RoundProgress, LimitAsk } from '../testOptimize';
 import { CHECK_MIN } from '../../core/optimize/heldLearning';
 import { SensitivityReport } from './SearchTools';
@@ -382,9 +384,23 @@ export function storeRuns(tests: TestDesign[], runs: TestRun[]) {
   useRun.setState((r) => ({ results: { ...r.results, ...Object.fromEntries(tests.map((test, i) => [test.id, { result: runs[i]!, from, test, ranAt }])) } }));
 }
 
+/**
+ * Tests run by the user (not the optimizer). Round 39 (the user: "after running a test the optimize page is defaulted to
+ * fixed cases instead of the tests run"): the Optimize tab then opens on them. Tests run one by one add up, as long as
+ * the design hasn't changed since.
+ */
+export function runForUser(tests: TestDesign[]) {
+  const ids = tests.map((t) => t.id);
+  const picked = tests.length === 1 ? useApp.getState().tests.map((t) => t.id).filter((id) => ids.includes(id) || currentResult(id)) : ids;
+  if (!useLoop.getState().running && ids.length) {
+    useLoop.setState({ picked });
+    useOptimizeMenu.setState({ tab: 'tests' });
+  }
+  return runTestsTogether(tests, { frames: true });
+}
 /** Run every enabled test (several at once). */
 export async function runAllTests() {
-  await runTestsTogether(useApp.getState().tests.filter((t) => t.enabled !== false), { frames: true });
+  await runForUser(useApp.getState().tests.filter((t) => t.enabled !== false));
 }
 /** Stop the running test (and Run all). */
 export function stopRuns() {
@@ -798,7 +814,7 @@ function TestList({ tests, activeId }: { tests: TestDesign[]; activeId: string |
             <span className="muted small-text">{t.segments.length} segment{t.segments.length === 1 ? '' : 's'} · {t.profile === 'custom' ? 'custom rules' : PROFILES[t.profile as BuiltinProfile]?.label ?? t.profile.replace('user:', '')}{t.enabled === false ? ' · skipped' : ''}</span>
           </span>
           <span className="seg-tools" onClick={(e) => e.stopPropagation()}>
-            <button className="icon-btn" title="Run this test" disabled={running} onClick={() => { set('activeTestId', t.id); void startTestRun(t, { frames: true }); }}>▶</button>
+            <button className="icon-btn" title="Run this test" disabled={running} onClick={() => { set('activeTestId', t.id); void runForUser([t]); }}>▶</button>
             <RankSelect kind="test" rank={t.rank} n={tests.length} onChange={(r) => updateTest(t.id, (x) => ({ ...x, rank: r }))} />
             <button className="icon-btn" disabled={i === 0} onClick={() => move(i, i - 1)} title="Move up">↑</button>
             <button className="icon-btn" disabled={i === tests.length - 1} onClick={() => move(i, i + 1)} title="Move down">↓</button>
@@ -1004,7 +1020,7 @@ export function TestsSidebar() {
           {tests.map((t, i) => <option key={t.id} value={t.id}>{i + 1}. {t.name}</option>)}
         </select>
         {test && (!run.running
-              ? <button className="wide-btn primary" disabled={loopRunning} onClick={() => void startTestRun(test, { frames: true })}
+              ? <button className="wide-btn primary" disabled={loopRunning} onClick={() => void runForUser([test])}
                   title="Work out the results and the playback (▶ Play under the view replays this run)">▶ Run test</button>
               : <button className="wide-btn" onClick={stopRuns}>■ Stop</button>)}
         {test && run.running && !run.batch && <p className="muted small-text run-line"><span className="spinner" /> Running {tests.find((t) => t.id === run.testId)?.name ?? 'the test'}{run.stage ? <>: {run.stage}</> : '…'}</p>}
@@ -1045,7 +1061,7 @@ function RulesLine({ test, ran }: { test: TestDesign; ran?: TestDesign }) {
       {changed && (
         <p className="hint warn-text">
           The pass rules changed since this run (findings from ignored rules are hidden): run again for the result with them.{' '}
-          <button className="chip" disabled={running} onClick={() => startTestRun(test, { frames: true })}>▶ Run again</button>
+          <button className="chip" disabled={running} onClick={() => void runForUser([test])}>▶ Run again</button>
         </p>
       )}
     </>
@@ -1090,12 +1106,12 @@ export function TestResults() {
       <section className="panel">
         <h2>Test results</h2>
         <AllTests />
-        <p className="muted">{run.running && (run.runningIds.includes(test.id) || run.testId === test.id) ? <><span className="spinner" /> Running…</> : 'Run the test (or Run all) to see whether it passes in every segment.'}</p>
         <OptimizeLink />
+        <p className="muted">{run.running && (run.runningIds.includes(test.id) || run.testId === test.id) ? <><span className="spinner" /> Running…</> : 'Run the test (or Run all) to see whether it passes in every segment.'}</p>
       </section>
     );
   }
-  if (r.error) return <section className="panel"><h2>Test results</h2><AllTests /><p className="hint warn-text">{r.error}</p></section>;
+  if (r.error) return <section className="panel"><h2>Test results</h2><AllTests /><OptimizeLink /><p className="hint warn-text">{r.error}</p></section>;
 
   const pick = (seg: number, sample: number) => {
     const inSeg = r.states.filter((s) => s.state.segment === seg);
@@ -1296,7 +1312,6 @@ export function TestResults() {
           </div>
         </Section>
       )}
-      <OptimizeLink />
       <Hint>
         Grip uses the Magic Formula tire model (generic coefficients or a .tir file: <TireGripLink>Whole car → Tire grip model</TireGripLink>). Steady states check each moment
         on the path; over time with a driver (Handling) the car can run wide or spin, and the playback shows the line it actually drove (grey: the path).
@@ -1314,6 +1329,7 @@ export function TestResults() {
         <span className={`status ${r.severity === 'fail' ? 'status-not-converged' : r.severity === 'warn' ? 'status-singular' : 'status-converged'}`}>{status}</span>{run.running && (run.runningIds.includes(test.id) || run.testId === test.id) && <span className="spinner" title="Running…" />}
         <AllTests />
       </div>
+      <OptimizeLink />
       <Topics label="Test results" side="right" topics={topics} active={topic} onPick={(t) => useResultsTopic.setState({ test: t })} />
     </>
   );
@@ -1407,22 +1423,53 @@ export function TestsOptimizerSettings() {
   );
 }
 
-/** Round 15, Q1: the For scope — the running loop's, else the user's pick, else all enabled tests when two or more are. */
-function useScope(): Scope {
+/** Round 39: the tests ticked to optimize on (while it runs, those it runs on). */
+function useOptimizeTests(): TestDesign[] {
   const running = useLoop((s) => s.running);
-  const runScope = useLoop((s) => s.scope);
-  const pick = useLoop((s) => s.scopePick);
-  const n = useApp((s) => s.tests.filter((t) => t.enabled !== false).length);
-  return running ? runScope : pickScope(pick, n);
+  const scope = useLoop((s) => s.scope);
+  const picked = useLoop((s) => s.picked);
+  const tests = useApp((s) => s.tests);
+  const active = useActiveTest();
+  return useMemo(() => (running
+    ? tests.filter((t) => (scope === 'test' ? t === active : scope === 'all' ? t.enabled !== false : scope.includes(t.id)))
+    : pickedTests(tests, picked)), [running, scope, picked, tests, active]);
+}
+const idsOf = (tests: readonly TestDesign[]) => tests.map((t) => t.id);
+/** Tests in a few words, for a button. */
+const testsText = (tests: readonly TestDesign[]) => (tests.length === 1 ? tests[0]!.name : `${tests.length} tests`);
+
+/** Round 39: which tests to optimize on, each ticked or not. */
+function TestTicks({ on, disabled }: { on: TestDesign[]; disabled: boolean }) {
+  const tests = useApp((s) => s.tests);
+  const pick = (picked: string[]) => useLoop.setState({ picked });
+  return (
+    <fieldset className="test-ticks" disabled={disabled}>
+      <legend>Optimize on</legend>
+      {tests.map((t) => (
+        <label key={t.id} className="check-label">
+          <input type="checkbox" checked={on.includes(t)} onChange={(e) => pick(idsOf(tests.filter((x) => (x === t ? e.target.checked : on.includes(x)))))} />
+          <span>{t.name}</span><TestStatus test={t} />
+        </label>
+      ))}
+      {tests.length > 1 && (
+        <div className="jm-row">
+          <button className="chip" disabled={on.length === tests.length} onClick={() => pick(idsOf(tests))}>All</button>
+          <button className="chip" disabled={!on.length} onClick={() => pick([])}>None</button>
+          <button className="chip" title="Those run on the design as it is now" onClick={() => pick(idsOf(tests.filter((t) => currentResult(t.id))))}>The ones run</button>
+        </div>
+      )}
+    </fieldset>
+  );
 }
 
 /** On the Tests tab: the way to the tests' optimizer, and what it is doing. */
 function OptimizeLink() {
   const loop = useLoop();
+  const on = useOptimizeTests();
   return (
-    <div className="jm-row">
-      <button className="wide-btn" onClick={() => openOptimizeSettings('tests')} title="The tests' optimizer (Optimize tab): until this test, or every enabled one, passes; then quicker">
-        {loop.running ? <><span className="spinner" /> Optimizing{loop.round ? `, round ${loop.round}` : ''}: show it</> : 'Optimize the design on this…'}
+    <div className="jm-row optimize-link">
+      <button className="wide-btn" onClick={() => openOptimizeSettings('tests')} title={`The tests’ optimizer (Optimize tab)${on.length ? `, on ${named(idsOf(on).map((id) => on.find((t) => t.id === id)!.name))}` : ''}: until they pass, then quicker. Any test can be ticked or unticked there.`}>
+        {loop.running ? <><span className="spinner" /> Optimizing{loop.round ? `, round ${loop.round}` : ''}: show it</> : on.length ? `Optimize the car on ${testsText(on)}…` : 'Optimize the car on the tests…'}
       </button>
     </div>
   );
@@ -1431,40 +1478,27 @@ function OptimizeLink() {
 /** Round 38: the Optimize tab's Tests side: which test, then its run. */
 export function TestsOptimizeRun() {
   const tests = useApp((s) => s.tests);
-  const test = useActiveTest();
-  const set = useApp((s) => s.set);
-  const running = useLoop((s) => s.running);
+  const test = useActiveTest() ?? tests[0];
   if (!test) return <section className="panel"><p className="muted">No tests yet: add one in the <button className="link-btn" onClick={() => switchWorkspace('tests')}>Tests</button> tab.</p></section>;
   return (
     <div className="inspector optimize-panel">
-      <div className="jm-row">
-        <label className="small-text">Test{' '}
-          <select value={test.id} disabled={running} onChange={(e) => set('activeTestId', e.target.value)}>
-            {tests.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
-          </select>
-        </label>
-        <button className="link-btn" onClick={() => switchWorkspace('tests')} title="Its segments, its last run and the playback">Show it in Tests</button>
-      </div>
       <OptimizeSection test={test} />
     </div>
   );
 }
 
-/** For this test or every enabled test: until it passes, improve, explore wider ranges. */
+/** On the ticked tests: until they pass, improve, explore wider ranges. `test`: the active one. */
 function OptimizeSection({ test }: { test: TestDesign }) {
   const loop = useLoop();
-  const scope = useScope();
+  const inScope = useOptimizeTests();
+  const scope: Scope = idsOf(inScope);
   const vo = useApp((s) => s.vehicleOptimizer);
-  const tests = useApp((s) => s.tests);
   const results = useRun((s) => s.results);
   // Round 18, S1: every unlocked coordinate is free (and the adjustments freed).
   const free = Object.keys(freeVehicleRanges(useApp.getState()).ranges).length;
   const useCase = useApp((s) => s.useCase);
-  const goals = vo.goals.filter((g) => g.on && g.kind !== 'testPass' && g.kind !== 'testReserve' && g.kind !== 'testTime').map((g) => `${metaOf(g.kind).short}${isScoped(g.kind) && rowCorners(g).length < 4 ? ` (${scopeText(g)})` : ''}`);
   // Speeds as maximums: score on time too (the Test time goal; its weight: how much time counts).
   const timeGoal = goalOf(vo.goals, 'testTime') ?? newRow('testTime', undefined, false);
-  const enabled = tests.filter((t) => t.enabled !== false);
-  const inScope = scope === 'all' ? enabled : [test];
   const runs = inScope.map((t) => results[t.id]?.result).filter((x): x is TestRun => !!x);
   const known = runs.length === inScope.length && inScope.length > 0;
   const failing = !known || runs.some((r) => !r.passed);
@@ -1472,7 +1506,7 @@ function OptimizeSection({ test }: { test: TestDesign }) {
   const fixable = !known || runs.some((r) => r.segments.some((s) => !s.impossible && s.findings.some((f) => f.severity === 'fail' && !isUnfixable(f))));
   const testRunning = useRun((s) => s.running);
   const busy = loop.running || testRunning;
-  const many = scope === 'all';
+  const many = inScope.length > 1;
   // The score graph's time so far, while the loop runs (once a second).
   const [elapsed, setElapsed] = useState(0);
   useEffect(() => {
@@ -1484,11 +1518,7 @@ function OptimizeSection({ test }: { test: TestDesign }) {
   }, [loop.running]);
   return (
     <Section title="Optimize">
-      <div className="jm-row">
-        <span className="muted">For</span>
-        <button className={`chip${!many ? ' on' : ''}`} onClick={() => useLoop.setState({ scopePick: 'test' })} disabled={loop.running}>This test</button>
-        <button className={`chip${many ? ' on' : ''}`} onClick={() => useLoop.setState({ scopePick: 'all' })} disabled={loop.running} title="Every ticked test together, weighted by test priority (A, B…). The default when two or more tests are ticked">All enabled tests ({enabled.length})</button>
-      </div>
+      <TestTicks on={inScope} disabled={loop.running} />
       {loop.splitOffer && !loop.running && (
         <div className="hint" style={{ borderLeft: '3px solid var(--accent)', paddingLeft: 8 }}>
           <b>Separate the front and rear designs?</b> One round with the rear free{loop.splitOffer.from === 'snapshot' ? `, starting from the snapshot “${loop.splitOffer.snapshotName}”'s rear,` : ', starting from the current design,'} made {many ? 'the tests' : 'the test'} faster: {fmt(loop.splitOffer.before, 2)} → <b>{fmt(loop.splitOffer.after, 2)} s</b>. The rear then has its own points (and optimizer ranges); undo puts it back.
@@ -1500,17 +1530,18 @@ function OptimizeSection({ test }: { test: TestDesign }) {
       )}
       <p className="small-text opt-summary">
         Free coordinates and adjustments (<button className="link-btn" onClick={() => goToFreeValues('vehicle')} title="Picked under the locks in Whole car → Locks">Whole car → Locks</button>): <b>{free || 'none: everything is locked'}</b>
-        {goals.length ? <> · other goals kept: <b>{goals.join(', ')}</b></> : ' · no other goals'}
         {' · '}use case: <b>{useCase ? useCaseSpec(useCase)?.label ?? useCase : 'none'}</b> · widening up to <b>{widenLabel(loop.maxWiden)}</b> · steps down to <b>{stepLabel(loop.minStep)}</b> · driving search <b>{loop.driveTries ? `${loop.driveTries} tries a round${loop.searchMoves === 'both' ? '' : `, ${loop.searchMoves} only`}` : 'off'}</b>
         {inScope.some(plannedSpeeds) && <> · time weight <b>{timeGoal.on ? timeGoal.weight.value : 1}</b></>}
       </p>
-      {!loop.running && (
+      {!loop.running && !inScope.length && <p className="hint">Tick a test above to optimize on it.</p>}
+      {!loop.running && inScope.length > 0 && (
         <div className="jm-row">
-          {failing && fixable && <button className="wide-btn primary" disabled={busy || !inScope.length} onClick={() => void optimizeTests(scope, test, 'pass')} title="Optimize, apply, re-run, until it passes; widens the ranges when it stops making progress">▶ Optimize until {many ? 'they pass' : 'it passes'}</button>}
-          {(!failing || !known) && <button className="wide-btn primary" disabled={busy || !inScope.length} onClick={() => void optimizeTests(scope, test, 'improve')} title={timeGoal.on ? 'Faster (the test time) and lower grip use everywhere (priority-weighted; failing segments get extra weight)' : 'Lower grip use everywhere (priority-weighted; failing segments get extra weight)'}>▶ Improve ({timeGoal.on ? 'faster, more grip reserve' : 'more grip reserve'})</button>}
+          {failing && fixable && <button className="wide-btn primary" disabled={busy || !inScope.length} onClick={() => void optimizeTests(scope, test, 'pass')} title="Optimize, apply, re-run, until it passes; widens the ranges when it stops making progress">▶ Optimize the car on {testsText(inScope)} until {many ? 'they pass' : 'it passes'}</button>}
+          {(!failing || !known) && <button className="wide-btn primary" disabled={busy || !inScope.length} onClick={() => void optimizeTests(scope, test, 'improve')} title={timeGoal.on ? 'Faster (the test time) and lower grip use everywhere (priority-weighted; failing segments get extra weight)' : 'Lower grip use everywhere (priority-weighted; failing segments get extra weight)'}>▶ Improve the car on {testsText(inScope)} ({timeGoal.on ? 'faster, more grip reserve' : 'more grip reserve'})</button>}
           <button className="wide-btn" disabled={busy || !inScope.length} onClick={() => void exploreRanges(scope, test)} title="One run with the ranges widened to the maximum; shows the result before using it">Preview wider ranges</button>
         </div>
       )}
+      <RunWith tab="tests" rules="the tests’ pass rules" />
       {failing && !fixable && (
         <p className="hint warn-text">These failures can't be fixed by moving suspension points (no powered / braked wheels, more than the tires can give, or too tight for the steering): change the corner or steering settings, the test, or the tires.</p>
       )}
@@ -1561,7 +1592,7 @@ function OptimizeSection({ test }: { test: TestDesign }) {
       <details className="tire-advanced">
         <summary>What matters most for {many ? 'these tests' : 'this test'}</summary>
         <SensitivityReport
-          build={() => buildVehicleProblem(useApp.getState(), { caseSource: many ? 'all' : test.id })}
+          build={() => buildVehicleProblem(useApp.getState(), { caseSource: testsSource(scope) })}
           current={useApp.getState().geom} what="the miss on the tests' pass rules"
         />
       </details>
@@ -1572,7 +1603,7 @@ function OptimizeSection({ test }: { test: TestDesign }) {
 /** Tire choice: rank candidate tire sizes on the tests in scope (a .tir approximated at each size). */
 function TireChoiceBox({ test, busy }: { test: TestDesign; busy: boolean }) {
   const tc = useTireChoice();
-  const scope = useScope();
+  const scope: Scope = idsOf(useOptimizeTests());
   const [own, setOwn] = useState('');
   const set = (patch: Partial<typeof tc.settings>) => useTireChoice.setState({ settings: { ...tc.settings, ...patch } });
   const toggle = (z: string) => useTireChoice.setState({ picked: tc.picked.includes(z) ? tc.picked.filter((x) => x !== z) : [...tc.picked, z] });
@@ -1582,7 +1613,7 @@ function TireChoiceBox({ test, busy }: { test: TestDesign; busy: boolean }) {
   return (
     <details className="tire-advanced rate-tuning">
       <summary>Tires (choose a size)</summary>
-      <Hint>Tries other tire sizes on the {scope === 'all' ? 'enabled tests' : 'test'} and ranks them. A loaded .tir is approximated at each size (its nominal load, radius and width scaled; the further from the measured size, the rougher); the generic model only changes when both axles do. The tire + wheel's estimated weight counts (unsprung). Now: {cur.text}.</Hint>
+      <Hint>Tries other tire sizes on the ticked tests and ranks them. A loaded .tir is approximated at each size (its nominal load, radius and width scaled; the further from the measured size, the rougher); the generic model only changes when both axles do. The tire + wheel's estimated weight counts (unsprung). Now: {cur.text}.</Hint>
       <div className="jm-row">
         <span className="muted">Axle</span>
         <select value={tc.settings.axle} onChange={(e) => set({ axle: e.target.value as TireAxleChoice })}>
@@ -1839,10 +1870,11 @@ function StyleValuesRow({ test }: { test: TestDesign }) {
 /** Springs, dampers and anti-roll bars tuned on the ride over time (Bayesian optimization): its run; settings in the Optimize tab. */
 function RateTuning({ test, busy }: { test: TestDesign; busy: boolean }) {
   const loop = useLoop();
-  const scope = useScope();
+  const inScope = useOptimizeTests();
+  const scope: Scope = idsOf(inScope);
   const r = loop.rates;
   const n = rateVars(useApp.getState(), r).length;
-  const rideOff = scope === 'test' ? test.ride === false : false;
+  const rideOff = !inScope.some((t) => t.ride !== false);
   return (
     <details className="tire-advanced rate-tuning" open>
       <summary>Springs &amp; dampers (ride over time)</summary>

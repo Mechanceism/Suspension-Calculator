@@ -15,7 +15,7 @@ import { CORNER_IDS } from '../../core/vehicle/vehicle';
 import { autoSwitchNames } from '../autoSwitches';
 import { useApp } from '../store';
 import type { TestDesign } from '../tests';
-import { useRun, startTestRun } from './TestsPanels';
+import { useRun, runForUser } from './TestsPanels';
 import { useDisplay } from '../units';
 import { fmt } from './FieldRows';
 import { Local, Val } from './UnitText';
@@ -279,7 +279,7 @@ async function computeFrames(test: TestDesign): Promise<{ frames: PlaybackFrame[
   if (frames) return { frames, streamed: false };
   usePlayback.setState({ computing: true, error: null, testId: test.id, frames: [], t: 0, playing: true, live: false, follow: false });
   try {
-    const r = await startTestRun(test, { frames: true });
+    const [r] = await runForUser([test]);
     if (!r) { usePlayback.setState({ computing: false, playing: false, error: useRun.getState().error }); return none; }
     frames = runFrames(useRun.getState().results[test.id], test);
     if (!frames) {

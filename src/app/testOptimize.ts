@@ -33,7 +33,7 @@ import { testScore as coreTestScore, isUnfixable as coreUnfixable } from '../cor
 import type { RateVar, RateTest, RateProgress } from '../core/optimize/rates';
 import { lockKeys } from './locks';
 import { designRideHeight, vehicleBounds, boundsGuard } from '../core/optimize/vehicle';
-import { planOption, rankWeight, segmentSpec, driverSpeedOf, plannedSpeeds, variedTest, roadWeather, type TestDesign } from './tests';
+import { testsSource, planOption, rankWeight, segmentSpec, driverSpeedOf, plannedSpeeds, variedTest, roadWeather, type TestDesign } from './tests';
 import { startTestRun, runTestsTogether, runDesigns, storeRuns, useRun, resultsOf, restoreResults, setOptimizeLaneCar } from './panels/TestsPanels';
 import { SEARCH_SIGMA0, SEARCH_SIGMA_MAX, SEARCH_WIDE_SIGMA, nextSigma, mixedCandidates, bestBelow, wideCount, nextTrend, trendTries, lineVertex } from '../core/optimize/driveSearch';
 import { assemblyMoves, assemblyCandidates } from '../core/optimize/assemblyMoves';
@@ -41,7 +41,7 @@ import { POOL_SIZE, runLimited } from './workerPool';
 import { clearRuns, runMemoStats } from './runMemo';
 import { sizeBrakes, hardestUse, type BrakeSizing } from './brakeLadder';
 
-export type Scope = 'test' | 'all';
+export type Scope = 'test' | 'all' | readonly string[];
 
 export interface Exploration {
   /** Score of the current design and of the candidate (lower is better). */
@@ -111,8 +111,11 @@ interface LoopState {
   rateProgress: RateProgress | null;
   /** The scope of the run going on (or the last one). */
   scope: Scope;
-  /** Round 15, Q1: the user's For choice (null: none yet — all enabled tests when two or more are, else this test). Held until reload. */
-  scopePick: Scope | null;
+  /**
+   * Round 39: the tests ticked to optimize on, by id (null: none picked yet, so the enabled ones). Running tests ticks
+   * those run; held until reload.
+   */
+  picked: readonly string[] | null;
   /** Maximum range widening (× the user's ranges; 0 = no limit). */
   maxWiden: number;
   /** Round 10, L4h: the smallest share of a round's move driven (the steps go 1, ½, ¼… down to it). */
@@ -175,7 +178,7 @@ const loadChoice = (key: string, choices: number[], fallback: number): number =>
   try { const t = localStorage.getItem(key); const v = Number(t); return t !== null && choices.includes(v) ? v : fallback; } catch { return fallback; }
 };
 export const useLoop = create<LoopState>(() => ({
-  running: false, mode: null, scope: 'test', scopePick: null, maxWiden: loadWiden(), minStep: loadMinStep(), driveTries: loadDriveTries(), searchMoves: loadSearchMoves(),
+  running: false, mode: null, scope: 'test', picked: null, maxWiden: loadWiden(), minStep: loadMinStep(), driveTries: loadDriveTries(), searchMoves: loadSearchMoves(),
   searchBatch: loadChoice('susp.searchBatch', SEARCH_BATCH_CHOICES, DEFAULT_SEARCH_BATCH), rateBatch: loadChoice('susp.rateBatch', RATE_BATCH_CHOICES, DEFAULT_RATE_BATCH), widen: 1, round: 0, log: [], outcome: null, explanation: [], exploration: null, cancel: null,
   rates: loadRates(), rateProgress: null, trace: [], moves: [], startedAt: 0, roundProgress: null, limitAsk: null, limitAskLater: false,
   sizeBrakes: (() => { try { return localStorage.getItem('susp.sizeBrakes') === '1'; } catch { return false; } })(), askDisc: [],
@@ -450,7 +453,7 @@ export async function tuneSpringsDampers(scope: Scope, active: TestDesign | null
   const { problem } = buildVehicleProblem(weatherNow(s));
   let last: RateProgress | null = null;
   let stopped = false;
-  if (!inLoop) useLoop.setState({ running: true, mode: 'rates', scope, log: [scopeLine(scope, tests)], outcome: null, explanation: [], exploration: null, rateProgress: null });
+  if (!inLoop) useLoop.setState({ running: true, mode: 'rates', scope, log: [scopeLine(tests)], outcome: null, explanation: [], exploration: null, rateProgress: null });
   log(`Springs & dampers: tuning ${vars.length} rate(s) on ${tests.length} test(s) over time, ${settings.budget} tries…`);
   const job = runRatesJob(problem, rateTests, vars, settings.budget, mode, useLoop.getState().rateBatch, (info) => { last = info; useLoop.setState({ rateProgress: info }); });
   const stop = () => { stopped = true; job.stop(); };
@@ -563,23 +566,25 @@ function setupGoals(mode: 'pass' | 'improve') {
   }));
 }
 
-/** Round 15, Q1: the For scope shown and used — the user's pick, else all enabled tests when two or more are, else this test. */
-export function pickScope(pick: Scope | null, enabledCount: number): Scope {
-  return pick ?? (enabledCount >= 2 ? 'all' : 'test');
+/** Round 39: the tests ticked to optimize on, of those there are (the enabled ones until any is run or ticked). */
+export function pickedTests<T extends { id: string; enabled?: boolean }>(tests: readonly T[], picked: readonly string[] | null): T[] {
+  const there = picked && tests.filter((t) => picked.includes(t.id));
+  return there && (there.length || !picked.length) ? there : tests.filter((t) => t.enabled !== false);
 }
 
 /** Round 15, Q1: the log's first line — which tests the run scores. */
-export function scopeLine(scope: Scope, tests: { name: string }[]): string {
-  if (scope === 'all') return `Scoring: all ${tests.length} enabled test${tests.length === 1 ? '' : 's'} (${tests.map((t) => t.name).join(', ')})`;
-  return `Scoring: this test only (${tests[0]?.name ?? '—'}) — For: All enabled tests scores every ticked test`;
-}
+export const scopeLine = (tests: readonly { name: string }[]): string => `Scoring: ${tests.length === 1 ? tests[0]!.name : `${tests.length} tests (${tests.map((t) => t.name).join(', ')})`}`;
 
 /** The tests an optimize run covers. */
 export function testsInScope(scope: Scope, active: TestDesign | null): TestDesign[] {
   const tests = useApp.getState().tests;
   if (scope === 'all') return tests.filter((t) => t.enabled !== false);
+  if (scope !== 'test') return tests.filter((t) => scope.includes(t.id));
   return active ? [active] : [];
 }
+
+/** The load cases of a run's tests. */
+const sourceOf = (scope: Scope, tests: readonly TestDesign[]) => (scope === 'all' ? 'all' : testsSource(tests.map((t) => t.id)));
 
 /** The free ranges widened ×k about their centers (always containing the current value); points only — the adjustments (camber, toe, pressure, ride height) and key dimensions keep theirs. */
 function widened(p: VehicleProblem, k: number): VehicleProblem['variables'] {
@@ -821,7 +826,7 @@ export async function offerSplit(scope: Scope, active: TestDesign | null, mode: 
     for (const st of starts) {
       if (stopped) break;
       separateRear(st.rear);
-      const built = buildVehicleProblem(useApp.getState(), { caseSource: scope === 'all' ? 'all' : tests[0]!.id, plans: lastPlans() });
+      const built = buildVehicleProblem(useApp.getState(), { caseSource: sourceOf(scope, tests), plans: lastPlans() });
       if (built.blockers.length || !built.problem.variables.length) log(`Separate front and rear: couldn't try (${built.blockers.join(' ') || 'nothing free to move'}).`);
       else {
         const h = runVehicleOptimizer({ ...built.problem, maxIterations: 25 }, () => {});
@@ -867,17 +872,17 @@ export function acceptSplit() {
 async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 'pass' | 'improve'): Promise<void> {
   if (useLoop.getState().running) return;
   const tests = testsInScope(scope, active);
-  if (!tests.length) { useLoop.setState({ outcome: 'error', explanation: [scope === 'all' ? 'No enabled tests: tick at least one test.' : 'No test selected.'], log: [] }); return; }
+  if (!tests.length) { useLoop.setState({ outcome: 'error', explanation: ['No test to optimize on: tick at least one.'], log: [] }); return; }
   fillFreeRanges();
   setupGoals(mode);
-  const caseSource = scope === 'all' ? 'all' : tests[0]!.id;
+  const caseSource = sourceOf(scope, tests);
   const maxWiden = useLoop.getState().maxWiden || Infinity;
   const steps = WIDEN_STEPS.filter((k) => k <= maxWiden);
   let wi = 0;
   let stopped = false;
   let currentCancel: (() => void) | null = null;
   const isStopped = () => stopped;
-  useLoop.setState({ running: true, mode, scope, widen: 1, round: 0, log: [scopeLine(scope, tests)], outcome: null, explanation: [], exploration: null, trace: [], moves: [], startedAt: performance.now(), roundProgress: null, cancel: () => { stopped = true; currentCancel?.(); useRun.getState().cancel?.(); answerLimitAsk(new Set()); } });
+  useLoop.setState({ running: true, mode, scope, widen: 1, round: 0, log: [scopeLine(tests)], outcome: null, explanation: [], exploration: null, trace: [], moves: [], startedAt: performance.now(), roundProgress: null, cancel: () => { stopped = true; currentCancel?.(); useRun.getState().cancel?.(); answerLimitAsk(new Set()); } });
   timeRefs.clear(); // times count against where this optimizing began
   // Round 18, S6: varied roads between rounds (tests with *Vary the road*): road k of the seed from round k + 1 on.
   const varied = tests.filter((t) => t.vary?.on);
@@ -1386,10 +1391,10 @@ async function exploreRangesOnly(scope: Scope, active: TestDesign | null): Promi
   const k = max === 0 ? 1000 : Math.max(2, max);
   let stopped = false;
   let currentCancel: (() => void) | null = null;
-  useLoop.setState({ running: true, mode: 'explore', scope, widen: k, round: 1, log: [scopeLine(scope, tests)], outcome: null, explanation: [], exploration: null, cancel: () => { stopped = true; currentCancel?.(); } });
+  useLoop.setState({ running: true, mode: 'explore', scope, widen: k, round: 1, log: [scopeLine(tests)], outcome: null, explanation: [], exploration: null, cancel: () => { stopped = true; currentCancel?.(); } });
   try {
     const s = useApp.getState();
-    const built = buildVehicleProblem(s, { caseSource: scope === 'all' ? 'all' : tests[0]!.id, plans: lastPlans() });
+    const built = buildVehicleProblem(s, { caseSource: sourceOf(scope, tests), plans: lastPlans() });
     if (built.blockers.length) throw new Error(built.blockers.join(' '));
     const p = built.problem;
     const wide = widened(p, k);

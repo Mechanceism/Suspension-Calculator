@@ -55,7 +55,7 @@ import { type RateVar, type RateTest, type RateProgress, type RateResult } from 
 import { call } from '../sim/engine';
 import { startJob, JobCancelled, isCancelled } from '../sim/jobs';
 import { POOL_SIZE } from './workerPool';
-import { statesForTests } from './tests';
+import { statesForTests, testsOfSource } from './tests';
 
 const AXES = ['x', 'y', 'z'] as const;
 export const varKey = (k: PointKey, axis: 0 | 1 | 2) => `${k}.${AXES[axis]}`;
@@ -730,7 +730,7 @@ export function currentCar(s: AppState): { problem: VehicleProblem; asm: ReturnT
 }
 const CURRENT_CAR = new WeakMap<AppState, { problem: VehicleProblem; asm: ReturnType<typeof assembleVehicle> }>();
 
-/** `caseSource` overrides the optimizer's load-case source (a test id or 'all'), e.g. for the Tests optimize loop. */
+/** `caseSource` overrides the optimizer's load-case source (a test id, several, or 'all'), e.g. for the Tests optimize loop. */
 export function buildVehicleProblem(s: AppState, over: { caseSource?: string; plans?: Parameters<typeof statesForTests>[3] } = {}): BuiltProblem<VehicleProblem> {
   const brakes = brakesOf(s);
   const brk = brakes ? {
@@ -859,7 +859,7 @@ export function buildVehicleProblem(s: AppState, over: { caseSource?: string; pl
     },
     // R5b: the cornering limit while braking brakes at the Braking-in-a-turn g (when set).
     ...(o.combinedBrakeG && o.combinedBrakeG.value > 0 ? { limitBrakingG: o.combinedBrakeG.value } : {}),
-    states: o.caseSource && (o.caseSource === 'all' || s.tests.some((x) => x.id === o.caseSource))
+    states: o.caseSource && (o.caseSource === 'all' || testsOfSource(s.tests, o.caseSource).length)
       ? statesForTests(s.tests, o.caseSource, { wheelbase: v.wheelbase.value, halfTrack: Math.abs(toGeometry(all[rootOf('FL', s.links)].geom).wheel.center.x) }, over.plans) : undefined,
     goals, ...(designGoals.length ? { designGoals } : {}), variables, holds, ...(keptRanges.length ? { ranges: keptRanges } : {}), aero: aeroOf(s), ...(powertrainOf(s) ? { powertrain: powertrainOf(s) } : {}), ...(motorsOf(s) ? { motors: motorsOf(s) } : {}),
     ...(s.rideHeight?.on ? { rideHeight: { front: s.rideHeight.front.value, rear: s.rideHeight.rear.value, ...cornerRideOffsets(s.rideHeight) } } : {}), frameOffset: s.rideHeight?.offset?.value ?? 0, grip: gripModelOf(s.grip), tireGrip: tireGripFor(s, 'front'), ...(tireOf(s.tires, 'RL') !== tireOf(s.tires, 'FL') ? { tireGripRear: tireGripFor(s, 'rear') } : {}), ...(tireGripCornersOf(s) ? { tireGripCorners: tireGripCornersOf(s) } : {}), keepClose: Math.max(0, o.keepClose.value), starts: o.starts ?? 1,

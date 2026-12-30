@@ -946,7 +946,7 @@ function ForceToggles() {
       </label>
       <label className="force-scale">
         Size
-        <Slider min={0.02} max={0.4} step={0.01} value={k} onChange={(v) => set('forceScale', v)} />
+        <Slider min={0.02} max={0.4} step={0.01} numbers={false} value={k} onChange={(v) => set('forceScale', v)} />
       </label>
     </details>
   );

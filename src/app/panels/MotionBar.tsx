@@ -62,7 +62,7 @@ export function MotionBar({ model }: { model: Model }) {
             Load <b>{shownLoad.toFixed(2)}</b>× static
             {hasSpring ? (loaded && <em className="drive-tag">input</em>) : <em className="muted"> (needs a spring)</em>}
           </span>
-          <Slider min={0} max={3} step={0.01} value={shownLoad} disabled={!hasSpring} onChange={setLoad} reset={1} every={0.25}
+          <Slider min={0} max={3} step={0.01} value={shownLoad} disabled={!hasSpring} onChange={setLoad} reset={1} unit="×"
             marks={[{ at: 0, label: '0×', title: 'No load (wheel hangs)' }, { at: 1, label: '1×', title: 'Static load' }, { at: 2, label: '2×', title: 'Twice static (e.g. a 1 g bump)' }]} />
         </label>
         <button className={playing ? 'active' : ''} onClick={() => set('playing', !playing)} title={loaded ? 'Animate load 0.3× – 1.9×' : 'Animate travel droop ↔ bump'}>
@@ -72,7 +72,7 @@ export function MotionBar({ model }: { model: Model }) {
       <div className="motion-group">
         <label className="slider">
           <span>Steering wheel <b>{steeringWheelAngle(rack, ratio).toFixed(0)}</b>° · {armMech ? <>{useApp.getState().geom.steerMechanism === 'centerLink' ? 'pitman' : 'arm'} <b>{rack.toFixed(1)}°</b></> : <>rack <b><Num text={rack.toFixed(1)} unit="mm" withUnit /></b></>}{!steers && <em className="muted"> (this corner doesn't steer)</em>}</span>
-          <Slider min={-swLimit} max={swLimit} step={1} value={steeringWheelAngle(rack, ratio)} disabled={!steers} every={90} reset={0}
+          <Slider min={-swLimit} max={swLimit} step={1} value={steeringWheelAngle(rack, ratio)} disabled={!steers} angle unit="°" reset={0}
             onChange={(a) => setRack(inputForWheelAngle(a, ratio))}
             marks={[{ at: -swLimit, label: '◀ Lock', title: 'Full lock, rack inboard' }, { at: 0, label: '0', title: 'Straight ahead' }, { at: swLimit, label: 'Lock ▶', title: 'Full lock, rack outboard' }]} />
         </label>

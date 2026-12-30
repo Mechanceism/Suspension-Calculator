@@ -704,12 +704,12 @@ function NodeCanvas({ level, setNodeLevel, hint = false }: { level: NodeLevel; s
             <b>Display</b>
             <label title="A node that is off (Aero off, a differential not driven…)">
               <span>Nodes that are off</span>
-              <Slider min={0.1} max={1} step={0.05} value={display.offNodes} onChange={(offNodes) => useNodeDisplay.getState().setDisplay({ offNodes })} />
+              <Slider min={0.1} max={1} step={0.05} per={100} unit=" %" value={display.offNodes} onChange={(offNodes) => useNodeDisplay.getState().setDisplay({ offNodes })} />
               <span className="num">{Math.round(display.offNodes * 100)} %</span>
             </label>
             <label title="A wire that carries nothing now (dashed)">
               <span>Wires that carry nothing</span>
-              <Slider min={0.1} max={1} step={0.05} value={display.offWires} onChange={(offWires) => useNodeDisplay.getState().setDisplay({ offWires })} />
+              <Slider min={0.1} max={1} step={0.05} per={100} unit=" %" value={display.offWires} onChange={(offWires) => useNodeDisplay.getState().setDisplay({ offWires })} />
               <span className="num">{Math.round(display.offWires * 100)} %</span>
             </label>
             <div className="node-display-foot">

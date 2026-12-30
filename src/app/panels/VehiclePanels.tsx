@@ -438,7 +438,7 @@ export function VehicleMotionBar() {
       <div className="motion-group">
         <label className="slider">
           <span>Steering wheel <b>{steeringWheelAngle(rack, ratio).toFixed(0)}</b>° · {armMech ? <>{useApp.getState().geom.steerMechanism === 'centerLink' ? 'pitman' : 'arm'} <b>{rack.toFixed(1)}°</b></> : <>rack <b><Num text={rack.toFixed(1)} unit="mm" withUnit /></b></>}</span>
-          <Slider min={-swLimit} max={swLimit} step={1} value={steeringWheelAngle(rack, ratio)} every={90} onChange={(a) => setRack(inputForWheelAngle(a, ratio))} reset={0}
+          <Slider min={-swLimit} max={swLimit} step={1} value={steeringWheelAngle(rack, ratio)} angle unit="°" onChange={(a) => setRack(inputForWheelAngle(a, ratio))} reset={0}
             marks={[{ at: -swLimit, label: '◀ Lock' }, { at: 0, label: '0' }, { at: swLimit, label: 'Lock ▶' }]} />
         </label>
         <button className={playingSteer ? 'active' : ''} onClick={() => set('playingSteer', !playingSteer)}>{playingSteer ? '❚❚' : '▶'} Steer</button>
@@ -639,11 +639,11 @@ function RoadControls() {
     <div className="motion-group road-group">
       <label className="slider" title="Road grade, % (+ = uphill)">
         <span>Grade <b>{grade.toFixed(0)}</b> % {grade > 0 ? '(uphill)' : grade < 0 ? '(downhill)' : ''}</span>
-        <Slider min={-30} max={30} step={1} value={grade} onChange={(v) => set('roadGrade', v)} reset={0} />
+        <Slider min={-30} max={30} step={1} unit="%" value={grade} onChange={(v) => set('roadGrade', v)} reset={0} />
       </label>
       <label className="slider" title="Road bank, deg (+ = left side lower)">
         <span>Bank <b>{bank.toFixed(0)}</b>°</span>
-        <Slider min={-20} max={20} step={1} value={bank} onChange={(v) => set('roadBank', v)} reset={0} />
+        <Slider min={-20} max={20} step={1} unit="°" value={bank} onChange={(v) => set('roadBank', v)} reset={0} />
       </label>
       <div className="bump-inputs" title="Ground height under each wheel: + bump, − pothole">
         <span className="muted">Bumps ({lenC.unit})</span>

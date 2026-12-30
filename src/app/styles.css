@@ -95,10 +95,14 @@ input[type='range'] {
   appearance: none; width: 100%; height: 22px; margin: 0; background: none; border: none;
 }
 .slide { display: flex; flex-direction: column; min-width: 0; }
-.slide-box { position: relative; display: block; height: 24px; }
+.slide-box { position: relative; display: block; height: 26px; }
 .slide-box input { display: block; position: relative; }
-.slide-ticks i { position: absolute; bottom: 0; width: 1px; height: 4px; margin-left: -0.5px; background: #6b737e; }
-.slide-ticks i.zero { height: 7px; background: #b4bac3; }
+/* (A tick is a border, not a 1 px box: a box can round to nothing on a page zoomed out, a border never does.) */
+.slide-ticks i { position: absolute; top: 19px; width: 0; height: 4px; margin-left: -0.5px; border-left: 1px solid #6b737e; }
+.slide-ticks i.main { height: 7px; border-color: #8f97a2; }
+.slide-ticks i.zero { height: 7px; border-color: #d3d8de; }
+.slide-nums { position: relative; display: block; height: 14px; margin-top: 2px; font-size: 11px; line-height: 14px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.slide-nums span { position: absolute; top: 0; white-space: nowrap; }
 .slide-out { position: absolute; top: 9px; height: 4px; border-radius: 2px; background: repeating-linear-gradient(135deg, #14161a 0 2px, #3a4048 2px 4px); pointer-events: none; }
 input[type='range']::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: var(--field); box-shadow: inset 0 0 0 1px var(--border); }
 input[type='range']::-webkit-slider-thumb {

@@ -10,7 +10,8 @@ import { AskDialog } from './panels/AskDialog';
 import { WindowButtons } from './desktop/WindowButtons';
 import { Icon, Logo } from './icons';
 import { OptimizerPicker, OptimizeRun, OptimizeSettings, OptimizeWindow } from './panels/OptimizeMenu';
-import { useOptimizeMenu } from './optimizeMenuStore';
+import { showGoalView, useGoalView, useOptimizeMenu } from './optimizeMenuStore';
+import { GoalView } from './panels/GoalView';
 import { AeroResults, AeroSidebar } from './panels/AeroTab';
 import { TabSwitch } from './panels/TabSwitch';
 import { StrengthButton, StrengthWindow, useCarsPartWorst } from './panels/StrengthMenu';
@@ -48,12 +49,14 @@ function TestsViewSwitch() {
  * Round 24, Y1: the view area shows the 3D view or the node view (in every tab); in Tests, with the 3D view, the
  * Static / Dynamic switch beside it.
  */
-function ViewModeBar({ tests }: { tests: boolean }) {
+function ViewModeBar({ tests, optimize }: { tests: boolean; optimize: boolean }) {
   const on = useNodeView((s) => s.on);
+  const goal = useGoalView((s) => s.on) && optimize && !on;
   return (
     <div className="view-mode-bar">
       <div className="view-mode-switch" role="tablist" aria-label="View area">
-        <button role="tab" aria-selected={!on} className={`chip${!on ? ' on' : ''}`} onClick={() => setNodesOn(false)} title="The 3D view">3D</button>
+        {optimize && <button role="tab" aria-selected={goal} className={`chip${goal ? ' on' : ''}`} onClick={() => { setNodesOn(false); showGoalView(true); }} title="The goal or limit clicked in the list: what it is now, what it asks for, and what it means on the car">Goal</button>}
+        <button role="tab" aria-selected={!on && !goal} className={`chip${!on && !goal ? ' on' : ''}`} onClick={() => { setNodesOn(false); if (optimize) showGoalView(false); }} title="The 3D view">3D</button>
         <button role="tab" aria-selected={on} className={`chip${on ? ' on' : ''}`} onClick={() => setNodesOn(true)} title="The node view: every part as a node, wired as they connect (like Blender's node editor)">Nodes</button>
       </div>
       {tests && !on && <TestsViewSwitch />}
@@ -134,8 +137,10 @@ function ViewStack({ corner, vehicle, active, cars = [], course }: {
   // Round 24, Y1: with the node view shown, no 3D view draws (it stays underneath, as it was).
   // (Round 38, U3: nor while its window is closed, behind a tab, or behind one filling the page.)
   const nodesOn = useNodeView((s) => s.on);
+  const workspace = useApp((s) => s.workspace);
   const seen = useWindows((s) => winShown(s, 'view'));
-  const live = (k: ViewKey) => active === k && !nodesOn && seen;
+  const goalOn = useGoalView((s) => s.on) && workspace === 'optimize' && !nodesOn;
+  const live = (k: ViewKey) => active === k && !nodesOn && !goalOn && seen;
   // Build the others a little after start, one at a time, so the first visit to each doesn't flash either.
   useEffect(() => {
     const timers = VIEW_KEYS.map((k, i) => window.setTimeout(() => setBuilt((b) => (b[k] ? b : { ...b, [k]: true })), 2500 + i * 700));
@@ -177,7 +182,8 @@ function ViewStack({ corner, vehicle, active, cars = [], course }: {
         )}</CarsFrom>
       </Keep>}
       {nodesOn && <div className="node-slot"><NodeView /></div>}
-      <ViewModeBar tests={active === 'testsStatic' || active === 'testsDynamic'} />
+      {goalOn && <GoalView />}
+      <ViewModeBar optimize={workspace === 'optimize'} tests={active === 'testsStatic' || active === 'testsDynamic'} />
     </div>
   );
 }
@@ -360,6 +366,8 @@ export function App() {
 
   // Round 38, U3: the page is a grid of windows, each tab with its own layout.
   useLayoutEffect(() => setTab(workspace), [workspace]);
+  const goalOn = useGoalView((s) => s.on), nodesOn = useNodeView((s) => s.on);
+  const goalShown = goalOn && !nodesOn && workspace === 'optimize';
   const bar = oneCorner ? <MotionBar model={model} /> : compareTests ? <PlaybackBar test={course?.test ?? null} compare /> : workspace === 'tests' ? <TestViewBar /> : <VehicleMotionBar />;
   const contents: WinContents = {
     inputs: workspace === 'corner' ? { title: 'Inputs', body: <LeftSidebar model={panelModel} /> }
@@ -379,7 +387,7 @@ export function App() {
     console: { title: 'Console', body: <ConsoleWindow /> },
     // (One view window for every tab: the 3D views are kept, not rebuilt — no black flash.)
     view: { title: 'View', body: <ViewStack corner={model} vehicle={vehicleShown} active={activeView} cars={inCompare ? cars : NO_CARS} course={course} /> },
-    motion: { title: workspace === 'tests' || compareTests ? 'Playback' : 'Motion', body: bar },
+    motion: { title: workspace === 'tests' || compareTests ? 'Playback' : 'Motion', body: bar, off: goalShown }, // (O6: it poses the car in the 3D view, which the goal's picture covers.)
     optimize: { title: 'Optimize', body: <OptimizeWindow />, off: workspace === 'optimize' },
     strength: { title: 'Part strengths', scroll: true, body: <StrengthWindow /> },
   };

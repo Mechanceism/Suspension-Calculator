@@ -47,12 +47,14 @@ import { ValueInput } from './ValueInput';
 import { KeyDimensions } from './KeyDimensions';
 import { parseDimRangeKey, DIM_LABEL, CAR_DIMS, dimRangeKey, dimsOf } from '../keyDims';
 import { keyDimOf, dimensionMoves } from '../../core/optimize/keyDims';
-import { withVariables, getPoint } from '../../core/optimize/corner';
+import { withVariables, getPoint, type CornerProblem } from '../../core/optimize/corner';
+import type { VehicleProblem } from '../../core/optimize/vehicle';
 import { Section, FieldRows, fmt } from './FieldRows';
 import { useDisplay } from '../units';
 import { SearchSelect, SensitivityReport } from './SearchTools';
 import { switchWorkspace } from '../viewport/SafeHtml';
-import { openOptimizeSettings, setOptimizeTopic } from '../optimizeMenuStore';
+import { openOptimizeSettings, pickRow, setOptimizeTopic, useGoalView, type PickedRow } from '../optimizeMenuStore';
+import { setNodesOn } from '../nodes/nodeViewStore';
 import { RunWith } from './RunWith';
 import { RowTable } from './RowTable';
 import { OutsideUsual, outsideOfCar, outsideOfCorner, type Outside } from './OutsideUsual';
@@ -82,7 +84,7 @@ const highlight = (k: PointKey) => useApp.setState({ selection: { kind: 'point',
 // ---------------------------------------------------------------- shared pieces
 
 type AnyMeta = GoalMeta | VehicleGoalMeta;
-const goalNumber = (unit: string, v: number | null) =>
+export const goalNumber = (unit: string, v: number | null) =>
   (v === null ? '—' : fmt(v, unit === '' || unit === 'g' || unit === '°' ? 3 : unit === 'cm²' || unit === 'N' ? 1 : 2));
 
 /** N3: an optional value's box: blank = none. */
@@ -175,6 +177,7 @@ function GoalList({ rows, show, now, onChange, kinds, addCorners, conflicts, emp
 }) {
   const disp = useDisplay();
   const blocks = useBlocks();
+  const picking = usePicking('goals');
   const nowText = (g: GoalRow, unit: string, cells: NowCell[]) => {
     const has = cells.filter((c) => g.on || c.text || (c.v !== null && Number.isFinite(c.v)));
     return has.map((c) => `${c.label ? `${c.label} ` : ''}${c.text ?? disp.text(goalNumber(unit, c.v), unit).text}`).join(' · ');
@@ -182,7 +185,7 @@ function GoalList({ rows, show, now, onChange, kinds, addCorners, conflicts, emp
   return (
     <RowTable<GoalRow>
       what={['goal', 'goals']} rows={rows} {...(show ? { show } : {})} kinds={kinds} onChange={onChange} notes={rowNotes(blocks)} warn={conflicts} empty={empty}
-      nameOf={(k) => metaFor(k).short} make={(k, on) => newRow(k, addCorners, on)}
+      {...picking} nameOf={(k) => metaFor(k).short} make={(k, on) => newRow(k, addCorners, on)}
       titleOf={(g) => { const m = metaFor(g.kind); return `${m.label}${m.unit ? ` (${m.unit})` : ''}. ${m.hint}${usedByCar(g.kind) === 'design' ? ' Kept for each design in its corners.' : ''}${conflicts.has(g.id) ? ' ⚠ Another row of this goal with another target covers a design this one covers: the optimizer settles between them.' : ''}`; }}
       columns={<><th>Target</th><th title="Weight: how much this goal counts">Wt</th><th>Now</th></>}
       cells={(g, patch) => {
@@ -202,6 +205,12 @@ function GoalList({ rows, show, now, onChange, kinds, addCorners, conflicts, emp
       }}
     />
   );
+}
+/** O6: a row's name shows it in the tab's middle (not in the Optimize window beside another tab: there's no such view there). */
+function usePicking(list: PickedRow['list']) {
+  const here = useApp((s) => s.workspace === 'optimize');
+  const picked = useGoalView((s) => (s.on && s.picked?.list === list ? s.picked.id : null));
+  return here ? { picked, onPick: (r: { id: string }) => { setNodesOn(false); pickRow(list, r.id); } } : {};
 }
 /** The goals changed: a limit that follows a goal's range follows it (limitList.ts). */
 const setGoals = (goals: GoalRow[]) => useApp.getState().updateVehicleOptimizer((v) => ({ ...v, goals, limits: followGoals(v.goals, goals, v.limits) }));
@@ -325,6 +334,8 @@ interface RunState {
   running: boolean;
   progress: ProgressInfo | null;
   result: RunResult<Report> | null;
+  /** What it is run on (the goal's picture during a run). */
+  problem?: CornerProblem | VehicleProblem;
   /** Design the run started from: the result is stale if the design has changed since. */
   from: unknown;
   error: string | null;
@@ -344,8 +355,9 @@ export function requestVehicleRun() {
   openOptimizeSettings('vehicle');
 }
 
-function RunArea({ useRun, blockers, notes, label, works, start, current, meta, onApply, undo, preview, outside }: {
+function RunArea({ useRun, problem, blockers, notes, label, works, start, current, meta, onApply, undo, preview, outside }: {
   useRun: RunStore;
+  problem: CornerProblem | VehicleProblem;
   blockers: string[]; notes: ReactNode; label: string;
   /** What it works with (its goals and limits), under the button. */
   works: ReactNode;
@@ -366,7 +378,7 @@ function RunArea({ useRun, blockers, notes, label, works, start, current, meta, 
   const go = () => {
     const h = start((p) => useRun.setState({ progress: p }));
     clearPreview();
-    useRun.setState({ running: true, progress: null, result: null, error: null, from: current, handle: h });
+    useRun.setState({ running: true, progress: null, result: null, error: null, from: current, handle: h, problem });
     h.done
       .then(({ result }) => useRun.setState({ running: false, result, handle: null }))
       .catch((e: unknown) => useRun.setState({ running: false, error: e instanceof Error ? e.message : String(e), handle: null }));
@@ -519,6 +531,28 @@ const useProblemDeps = () => [
   useApp((s) => s.frameLinks), useApp((s) => s.rideHeight), useApp((s) => s.dimensions),
 ];
 
+/** Built once for every part of the tab that asks (the lists, the run, the goal's picture), again when an input changes. */
+const once = <B,>(build: () => B) => {
+  let last: { deps: unknown[]; built: B } | null = null;
+  return (deps: unknown[]): B => {
+    if (!last || last.deps.some((d, i) => d !== deps[i])) last = { deps, built: build() };
+    return last.built;
+  };
+};
+const cornerProblem = once(() => buildProblem(useApp.getState()));
+const carProblem = once(() => buildVehicleProblem(useApp.getState()));
+export const useCornerProblem = () => cornerProblem(useProblemDeps());
+export const useCarProblem = () => carProblem(useProblemDeps());
+/** A problem's car solved as it is now (0.1–0.3 s), kept with the problem. */
+const carSolved = new WeakMap<VehicleProblem, ReturnType<typeof evaluateVehicle>>();
+export function solvedNow(p: VehicleProblem) {
+  if (!carSolved.has(p)) carSolved.set(p, evaluateVehicle(p, Object.fromEntries(Object.entries(p.designs).map(([r, d]) => [r, d!.geometry]))));
+  return carSolved.get(p)!;
+}
+/** The corner problem's design (or another geometry of it) through its travel. */
+export const sampleOf = (p: CornerProblem, g: DoubleWishboneGeometry = p.geometry) =>
+  sampleCorner(g, { droop: p.droop, bump: p.bump, samples: p.samples, rackPositions: p.rackPositions, rollAngle: p.rollAngle, wheelbase: p.wheelbase, tire: p.tire, steering: p.steering });
+
 // ---------------------------------------------------------------- corner optimizer
 
 function useSetup(): OptimizerSetup {
@@ -610,8 +644,7 @@ function useCornerNow(built: ReturnType<typeof buildProblem>): ((r: ListRow & { 
   const interacting = useApp((s) => s.interacting);
   return useMemo(() => {
     if (interacting) return null;
-    const p = built.problem;
-    const s = sampleCorner(p.geometry, { droop: p.droop, bump: p.bump, samples: p.samples, rackPositions: p.rackPositions, rollAngle: p.rollAngle, wheelbase: p.wheelbase, tire: p.tire, steering: p.steering });
+    const s = sampleOf(built.problem);
     if (!s) return null;
     return (r) => { const k = cornerKindOf(r.kind); return [{ v: k ? goalValue(k, s, r.target?.value) : null }]; };
   }, [built, interacting]);
@@ -626,9 +659,7 @@ export function CornerGoals() {
   const root = useApp((s) => rootOf(s.activeCorner, s.links));
   const links = useApp((s) => s.links);
   const sharers = CORNER_IDS.filter((id) => rootOf(id, links) === root);
-  const deps = useProblemDeps();
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const built = useMemo(() => buildProblem(useApp.getState()), deps);
+  const built = useCornerProblem();
 
   const now = useCornerNow(built);
   // R3: the rows about this design (a corner of it ticked) that the Corner optimizer uses.
@@ -766,9 +797,7 @@ export function CornerOptimizeRun() {
   const undoOptimized = useApp((s) => s.undoOptimized);
   const notify = useApp((s) => s.notify);
   const sharers = CORNER_IDS.filter((id) => rootOf(id, links) === root);
-  const deps = useProblemDeps();
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const built = useMemo(() => buildProblem(useApp.getState()), deps);
+  const built = useCornerProblem();
   const settings = useApp((s) => s.settings);
   // R4c: the goal check (this design only).
   const check = useMemo(() => goalCheck({
@@ -781,7 +810,7 @@ export function CornerOptimizeRun() {
       <Section title="Run">
         <p className="small-text opt-summary">One corner on its own, by its geometry through the travel. Free: <b>{built.problem.variables.length || 'none'}</b></p>
         <RunArea
-          useRun={useCornerRun} blockers={built.blockers} meta={GOAL_META} current={geom}
+          useRun={useCornerRun} problem={built.problem} blockers={built.blockers} meta={GOAL_META} current={geom}
           label={`Optimize the ${sharers.join(' + ')} corner design`}
           works={<RunWith tab="corner" root={root} />}
           notes={<>{skippedNote(built.skippedLocked, (k) => {
@@ -881,7 +910,7 @@ export function atBoundsText(list: ActiveBound[]): string {
 }
 
 /** The rows that can't be met (limitList.ts), by id, with why. */
-const useBlocks = (): ReadonlyMap<string, string> => {
+export const useBlocks = (): ReadonlyMap<string, string> => {
   const goals = useApp((s) => s.vehicleOptimizer.goals), limits = useApp((s) => s.vehicleOptimizer.limits), links = useApp((s) => s.links);
   return useMemo(() => rowBlocks(goals, limits, (id) => rootOf(id, links)), [goals, limits, links]);
 };
@@ -900,6 +929,7 @@ function LimitList({ kinds, show, addCorners, now }: { kinds: readonly ListKind[
   const ask = useApp((s) => s.vehicleOptimizer.askLimits);
   const update = useApp((s) => s.updateVehicleOptimizer);
   const blocks = useBlocks();
+  const picking = usePicking('limits');
   const disp = useDisplay();
   const setEnd = (r: LimitRow, which: 'min' | 'max', text: string, patch: (p: Partial<LimitRow>) => void) => {
     // (The user's own from now on: no longer the goal's or the setting's.)
@@ -914,7 +944,7 @@ function LimitList({ kinds, show, addCorners, now }: { kinds: readonly ListKind[
       <RowTable<LimitRow>
         what={['limit', 'limits']} rows={limits} {...(show ? { show } : {})} kinds={kinds} onChange={(rows) => update((v) => ({ ...v, limits: rows }))} notes={rowNotes(blocks, limits)}
         empty={<>No limits listed: add one below.</>}
-        nameOf={(k) => limitMeta(k).short} make={(k, on) => newLimit(k, addCorners, on)}
+        {...picking} nameOf={(k) => limitMeta(k).short} make={(k, on) => newLimit(k, addCorners, on)}
         titleOf={(r) => { const m = limitMeta(r.kind); return `${m.short}${m.unit ? ` (${m.unit})` : ''}. ${m.hint}`; }}
         columns={<><th title="Blank: no minimum">Min</th><th title="Blank: no maximum">Max</th><th>Now</th></>}
         cells={(r, patch) => {
@@ -942,9 +972,7 @@ function LimitList({ kinds, show, addCorners, now }: { kinds: readonly ListKind[
 /** Optimize → Whole car / Tests → Limits: every limit of the project. */
 export function Limits() {
   const limits = useApp((s) => s.vehicleOptimizer.limits);
-  const deps = useProblemDeps();
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const built = useMemo(() => buildVehicleProblem(useApp.getState()), deps);
+  const built = useCarProblem();
   const car = useCarNow(built, limits, limits.some((l) => l.kind === 'drop' && l.on));
   const results = useTestRuns((s) => s.results);
   const longest = Math.max(0, ...Object.values(results).map((r) => r.result.time ?? 0));
@@ -965,9 +993,7 @@ export function CornerLimits() {
   const root = useApp((s) => rootOf(s.activeCorner, s.links));
   const links = useApp((s) => s.links);
   const sharers = CORNER_IDS.filter((id) => rootOf(id, links) === root);
-  const deps = useProblemDeps();
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const built = useMemo(() => buildProblem(useApp.getState()), deps);
+  const built = useCornerProblem();
   const now = useCornerNow(built);
   return (
     <div className="inspector optimize-panel">
@@ -1071,8 +1097,7 @@ function useCarNow(built: ReturnType<typeof buildVehicleProblem>, rows: readonly
     setLimit(null);
     const t = setTimeout(() => {
       const p = built.problem;
-      const geoms = Object.fromEntries(Object.entries(p.designs).map(([r, d]) => [r, d!.geometry]));
-      const e = evaluateVehicle(p, geoms);
+      const e = solvedNow(p);
       const sweeps = new Map<CornerId, ReturnType<typeof designSamples>>();
       const kinds = [...new Set(rows.flatMap((r) => cornerKindOf(r.kind) ?? []))];
       const sweep = (root: CornerId) => {
@@ -1102,9 +1127,7 @@ function useCarNow(built: ReturnType<typeof buildVehicleProblem>, rows: readonly
 export function VehicleGoals() {
   const o = useApp((s) => s.vehicleOptimizer);
   const links = useApp((s) => s.links);
-  const deps = useProblemDeps();
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const built = useMemo(() => buildVehicleProblem(useApp.getState()), deps);
+  const built = useCarProblem();
   const roots = designRoots({ links });
   const conflicts = useMemo(() => clashIds(o.goals, links), [o.goals, links]);
   const { now: nowRow, limit: limitNow } = useCarNow(built, o.goals, o.goals.some((r) => r.kind === 'drop' && r.on));
@@ -1143,9 +1166,7 @@ export function VehicleCases() {
   const o = useApp((s) => s.vehicleOptimizer);
   const update = useApp((s) => s.updateVehicleOptimizer);
   const tests = useApp((s) => s.tests);
-  const deps = useProblemDeps();
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const built = useMemo(() => buildVehicleProblem(useApp.getState()), deps);
+  const built = useCarProblem();
   const setField = (k: 'lateralG' | 'brakingG' | 'accelG' | 'combinedLatG' | 'combinedBrakeG' | 'exitLatG' | 'exitAccelG', text: string) =>
     update((v) => ({ ...v, [k]: parseField(text, 'ratio', v[k] ?? { text: '0', value: 0 }) }));
   const zeroG = { text: '0', value: 0 };
@@ -1296,9 +1317,7 @@ export function VehicleOptimizeRun() {
   const undoVehicleOptimized = useApp((s) => s.undoVehicleOptimized);
   const notify = useApp((s) => s.notify);
   const tests = useApp((s) => s.tests);
-  const deps = useProblemDeps();
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const built = useMemo(() => buildVehicleProblem(useApp.getState()), deps);
+  const built = useCarProblem();
   const roots = designRoots({ links });
   // A result goes stale only when the geometry it started from changes.
   const geomNow = useApp((s) => s.geom);
@@ -1326,7 +1345,7 @@ export function VehicleOptimizeRun() {
           Every step solves the whole car, so a run takes seconds to a minute.
         </p>
         <RunArea
-          useRun={useVehicleRun} blockers={built.blockers} meta={VEHICLE_GOAL_META} current={geometryKey}
+          useRun={useVehicleRun} problem={built.problem} blockers={built.blockers} meta={VEHICLE_GOAL_META} current={geometryKey}
           label={`Optimize the whole car on ${cases}`}
           works={<RunWith tab="vehicle" />}
           notes={<>{skippedNote(built.skippedLocked, (k) => {

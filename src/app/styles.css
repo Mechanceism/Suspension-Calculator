@@ -689,7 +689,8 @@ input[type='range']:disabled { opacity: 0.4; }
 .goal-range-btn { padding: 0 4px; font-size: 12px; opacity: 0.6; }
 .goal-range-btn.on { opacity: 1; color: var(--accent); }
 /* Round 16, R3: a goal's corners (All + FL FR RL RR tick boxes); a row that pulls a design two ways. */
-.goal-list .value-input { width: 32px !important; padding-inline: 3px; }
+.goal-list .value-input { width: 32px !important; padding-inline: 2px; }
+.goal-list.of-limit .value-input { width: 36px !important; }
 .goal-list td.goal-now { max-width: 64px; white-space: normal; font-size: 12.5px; }
 .goal-list .row-tools { white-space: nowrap; }
 .goal-list .row-tools .icon-btn { padding: 0 1px; font-size: 12px; }
@@ -1150,6 +1151,82 @@ tr.clickable:hover { background: var(--panel-2); }
 .view-mode-switch .chip { border: none; border-radius: 0; box-shadow: none; background: none; padding: 3px 12px; font-size: 13.5px; color: var(--muted); }
 .view-mode-switch .chip.on, .view-mode-switch .chip.on:hover:not(:disabled) { background: var(--pick); color: #fff; }
 .view-mode-switch .chip + .chip { border-left: 1px solid var(--border); }
+/* Round 39, O6: the goal or limit clicked, in the Optimize tab's middle. */
+.goal-slot { position: absolute; inset: 0; z-index: 20; background: var(--viewport-bg); overflow: auto; }
+.goal-slot .goal-none { margin: 80px auto; max-width: 420px; text-align: center; }
+.goal-view { min-height: 100%; max-width: 1180px; margin: 0 auto; padding: 52px 26px 18px; display: flex; flex-direction: column; gap: 8px; }
+.goal-title { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; }
+.goal-title h3 { margin: 0; font-size: 19px; font-weight: 600; }
+.goal-roots { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+.goal-read { display: flex; flex-wrap: wrap; gap: 6px 34px; margin-top: 4px; }
+.goal-fig { display: flex; flex-direction: column; }
+.goal-fig span { color: var(--muted); font-size: 12.5px; }
+.goal-fig b { font-weight: 500; font-size: 17px; }
+.goal-fig.main b { font-size: 24px; line-height: 1; margin-top: 1px; font-weight: 600; }
+.goal-fig.ok b { color: var(--ok); }
+.goal-fig.warn b { color: var(--warn); }
+.goal-scale svg, .goal-canvas svg { display: block; }
+.goal-picture { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.goal-chart { margin: 0; flex: 1 1 auto; display: flex; flex-direction: column; }
+.goal-chart figcaption { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; margin-bottom: 4px; }
+.goal-chart .key { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; }
+.goal-chart .key i { display: inline-block; width: 18px; height: 0; border-top: 2.5px solid var(--accent); margin-left: 8px; }
+.goal-chart .key i.k-start { border-color: var(--muted); }
+.goal-chart .key i.k-aim { border-top: 2px dashed var(--text); }
+.goal-chart .key i.allowed { height: 11px; border: 1px solid color-mix(in srgb, var(--ok) 45%, transparent); background: color-mix(in srgb, var(--ok) 16%, transparent); }
+.goal-canvas { position: relative; flex: 1 1 300px; min-height: 260px; overflow: hidden; }
+.goal-canvas svg { position: absolute; inset: 0; }
+:is(.goal-scale, .goal-canvas) :is(.axis, .grid) { stroke: var(--border); }
+.goal-canvas .grid { opacity: 0.55; }
+:is(.goal-scale, .goal-canvas) .tick { fill: var(--muted); font-size: 12px; }
+:is(.goal-scale, .goal-canvas) .lab { fill: var(--text); font-size: 12.5px; opacity: 0.85; }
+:is(.goal-scale, .goal-canvas) .aim { stroke: var(--text); stroke-width: 2; stroke-dasharray: 6 4; fill: none; }
+:is(rect, polygon).allowed { fill: color-mix(in srgb, var(--ok) 16%, transparent); stroke: color-mix(in srgb, var(--ok) 45%, transparent); }
+:is(.goal-scale, .goal-canvas) circle.value { fill: var(--accent); stroke: var(--viewport-bg); stroke-width: 2; }
+.goal-scale .start { fill: var(--viewport-bg); stroke: var(--muted); stroke-width: 2; }
+.goal-scale .path { stroke: var(--muted); stroke-width: 2; }
+.goal-canvas .line { fill: none; stroke-width: 2.5; stroke-linejoin: round; }
+.goal-canvas .line.value { stroke: var(--accent); }
+.goal-canvas .line.start { stroke: var(--muted); stroke-width: 2; }
+.goal-canvas .cross { stroke: var(--muted); }
+.goal-tip { position: absolute; top: 18px; display: flex; flex-direction: column; padding: 5px 9px; background: var(--panel); border: 1px solid var(--border); border-radius: var(--r); box-shadow: var(--shadow); pointer-events: none; font-size: 13px; }
+.d-ground { stroke: #59616c; stroke-width: 1.5; }
+.d-wheel { fill: color-mix(in srgb, var(--text) 7%, transparent); stroke: #6a727d; stroke-width: 1.5; }
+.d-line { stroke-width: 2; stroke-linecap: round; }
+.d-line.part { stroke: #79828e; }
+.d-line.was { stroke: #565e69; stroke-width: 1.5; }
+.d-line.was.lead { stroke: var(--muted); stroke-width: 2; }
+.d-line.faint { stroke: var(--border); stroke-dasharray: 2 5; }
+.d-line.now { stroke: var(--accent); stroke-width: 2.5; }
+.d-line.aim, .d-span.aim { stroke: var(--text); stroke-dasharray: 6 4; }
+.d-dot.part { fill: #a5adb8; }
+.d-dot.now { fill: var(--accent); stroke: var(--viewport-bg); stroke-width: 2; }
+.d-dot.aim { fill: var(--viewport-bg); stroke: var(--text); stroke-width: 2; }
+.d-dot.was { fill: var(--muted); }
+.d-span { stroke-width: 1.5; }
+.d-span.now { stroke: var(--accent); }
+.lean rect { fill: color-mix(in srgb, var(--accent) 14%, transparent); stroke: var(--accent); stroke-width: 2; }
+.lean line { stroke: var(--accent); stroke-width: 2; }
+.lean.was :is(rect, line) { fill: none; stroke: var(--muted); stroke-width: 1.5; }
+.lean.aim rect { fill: none; stroke: none; }
+.lean.aim line { stroke: var(--text); stroke-dasharray: 6 4; }
+.goal-tires { display: grid; grid-template-columns: repeat(2, 200px); justify-content: center; align-content: center; gap: 18px 90px; flex: 1; padding: 6px 0 12px; }
+.goal-tires .end { grid-column: 1 / -1; text-align: center; font-size: 12.5px; }
+.goal-tire { display: flex; align-items: center; gap: 12px; }
+.goal-tire:is(.FL, .RL) { flex-direction: row-reverse; text-align: right; }
+.goal-tire.out { opacity: 0.4; }
+.tire-box { position: relative; width: 46px; height: 104px; border: 1.5px solid #6a727d; border-radius: 9px; background: var(--field); overflow: hidden; flex: none; }
+.tire-box i { position: absolute; left: 0; right: 0; bottom: 0; background: var(--accent); border-radius: 4px 4px 0 0; }
+.tire-box i.over, .part-bar i.over { background: var(--bad); }
+.tire-box u { position: absolute; left: 0; right: 0; border-top: 2px dashed var(--text); }
+.tire-text { display: flex; flex-direction: column; }
+.goal-parts { display: grid; gap: 6px; max-width: 760px; }
+.goal-parts > div { display: grid; grid-template-columns: 220px 1fr 70px; gap: 12px; align-items: center; }
+.goal-parts b { text-align: right; font-weight: 500; }
+.part-bar { height: 12px; background: var(--field); border-radius: 4px; overflow: hidden; }
+.part-bar i { display: block; height: 100%; background: var(--accent); border-radius: 0 4px 4px 0; }
+.goal-about { max-width: 90ch; }
+.goal-board { max-width: 760px; }
 /* Round 24, Y1: 3D | Nodes at the top centre of the view area (with Tests' Static | Dynamic beside it). */
 .view-mode-bar { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 30; display: flex; gap: 8px; }
 .view-mode-bar .view-mode-switch { position: static; transform: none; }

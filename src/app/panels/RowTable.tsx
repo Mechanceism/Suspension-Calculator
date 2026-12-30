@@ -93,7 +93,7 @@ export function RowTable<T extends ListRow>({ what, rows, show, kinds, nameOf, t
         {GROUPS.map((g) => <button key={g.id} className={`chip${mode === g.id ? ' on' : ''}`} onClick={() => setGoalGroup(g.id)} title={g.title}>{g.label}</button>)}
       </div>
       {shown.length > 0 ? (
-        <table className="opt-table goal-list">
+        <table className={`opt-table goal-list of-${what[0]}`}>
           <thead><tr><th /><th>{what[0][0]!.toUpperCase() + what[0].slice(1)}</th><th>Corners</th>{columns}<th /></tr></thead>
           <tbody>
             {sections.flatMap((sec) => [

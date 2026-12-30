@@ -294,7 +294,7 @@ input[type='number'] { padding: 3px 6px; }
 .topic-note { margin-left: auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); font-size: 12.5px; }
 .topic-content { container-type: inline-size; }
 .key-dims select { width: 74px; }
-.goal-list td, .goal-list th { padding-inline: 1.5px; }
+.goal-list td, .goal-list th { padding-inline: 1px; }
 .topic-content .compare-table.small-text { font-size: 12px; }
 .topic-content .compare-table.small-text :is(th, td) { padding-inline: 2px; }
 /* A narrow panel: the pass rules on two lines each (widened, one). */
@@ -689,9 +689,23 @@ input[type='range']:disabled { opacity: 0.4; }
 .goal-range-btn { padding: 0 4px; font-size: 12px; opacity: 0.6; }
 .goal-range-btn.on { opacity: 1; color: var(--accent); }
 /* Round 16, R3: a goal's corners (All + FL FR RL RR tick boxes); a row that pulls a design two ways. */
-.goal-list .value-input { width: 34px !important; padding-inline: 4px; }
-.goal-list td.goal-now { max-width: 70px; white-space: normal; font-size: 12.5px; }
-.goal-list td:nth-child(n + 7) .icon-btn { padding: 0 1px; }
+.goal-list .value-input { width: 32px !important; padding-inline: 3px; }
+.goal-list td.goal-now { max-width: 64px; white-space: normal; font-size: 12.5px; }
+.goal-list .row-tools { white-space: nowrap; }
+.goal-list .row-tools .icon-btn { padding: 0 1px; font-size: 12px; }
+.goal-list .row-grip { white-space: nowrap; }
+@container (max-width: 470px) { .goal-list .row-tools .icon-btn { display: block; line-height: 15px; } }
+/* Round 39: rows dragged by the handle; a line where one will land; a line under a row that says why it can't be met. */
+.goal-list .drag-handle { letter-spacing: -2px; padding-right: 3px; opacity: 0.55; }
+.goal-list tr:hover .drag-handle, .goal-list .drag-handle:focus-visible { opacity: 1; }
+.goal-list tr.dragging td { opacity: 0.35; }
+.goal-list tr.drop-before td { box-shadow: inset 0 2px var(--accent); }
+.goal-list tr.drop-after td { box-shadow: inset 0 -2px var(--accent); }
+.goal-list tr.row-note td { padding-top: 0; font-size: 12px; opacity: 1; }
+.goal-list .row-name { all: unset; cursor: pointer; }
+.goal-list .row-name:hover { text-decoration: underline; text-decoration-color: var(--muted); }
+.goal-list .row-name:focus-visible { outline: 1px solid var(--accent); }
+.goal-list tr.picked td { background: color-mix(in srgb, var(--accent) 16%, transparent); }
 .goal-scope { display: inline-grid; grid-template-columns: auto 21px 21px; gap: 1px; font-size: 11px; line-height: 14px; color: var(--muted); }
 .scope-box { position: relative; text-align: center; background: var(--bg); cursor: default; user-select: none; }
 .scope-box:first-child { grid-row: 1 / 3; padding: 0 4px; line-height: 29px; }

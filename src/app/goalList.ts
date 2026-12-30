@@ -75,7 +75,7 @@ export function newRow(kind: ListKind, corners?: CornerId[], on = true): GoalRow
  * target. A use case sets its own (useCases.ts).
  */
 export const STARTER_GOALS: readonly ListKind[] = ['returnTime', 'returnOvershoot', 'steeringEffort', 'parkingEffort', 'scrubLimit'];
-export const starterGoals = (): GoalRow[] => STARTER_GOALS.map((k) => ({ ...newRow(k), id: `start:${k}` }));
+export const starterGoals = (): GoalRow[] => withEveryGoal(STARTER_GOALS.map((k) => ({ ...newRow(k), id: `start:${k}` })));
 
 /** The corners a row is about (all four when it has none, or for the car's own kinds). */
 export const rowCorners = (r: Pick<GoalRow, 'kind' | 'corners'>): readonly CornerId[] => (isScoped(r.kind) && r.corners?.length ? r.corners : CORNER_IDS);
@@ -101,7 +101,7 @@ export function bandOf(kind: ListKind, g: GoalSetting): { lo?: number; hi?: numb
 export function carGoalsOf(rows: readonly GoalRow[], rootOf: (id: CornerId) => CornerId): { goals: VehicleGoal[]; designGoals: DesignGoal[] } {
   const goals: VehicleGoal[] = [];
   const designGoals: DesignGoal[] = [];
-  for (const r of rows) {
+  for (const r of inKindOrder(rows)) {
     if (!r.on) continue;
     const base = { target: r.target.value, weight: r.weight.value, ...bandOf(r.kind, r) };
     if (isVehicleKind(r.kind)) {
@@ -118,7 +118,7 @@ export function carGoalsOf(rows: readonly GoalRow[], rootOf: (id: CornerId) => C
 /** The Corner optimizer's goals for the design `root` (the rows covering one of its corners, in their Corner meaning). */
 export function cornerGoalsOf(rows: readonly GoalRow[], root: CornerId, rootOf: (id: CornerId) => CornerId): Goal[] {
   const out: Goal[] = [];
-  for (const r of rows) {
+  for (const r of inKindOrder(rows)) {
     const kind = cornerKindOf(r.kind);
     if (!r.on || !kind || !rowCorners(r).some((id) => rootOf(id) === root)) continue;
     out.push({ kind, target: r.target.value, weight: r.weight.value, ...bandOf(r.kind, r) });
@@ -162,8 +162,8 @@ export function goalConflicts(rows: readonly GoalRow[], rootOf: (id: CornerId) =
 
 /**
  * Round 18, S2 (the user: "keep the whole list of options visible like how it was before … create new ones or
- * duplicate existing ones. By default group the same types of goals together, but also offer group by corner"):
- * every kind has a row in the list shown — its rows, or one placeholder (off, defaults) until it is ticked or edited.
+ * duplicate existing ones. By default group the same types of goals together, but also offer group by corner").
+ * Round 39: any row can be deleted, dragged to another place, and the kinds left out added back.
  */
 export type GoalFamily = 'tires' | 'geometry' | 'body' | 'strength' | 'tests';
 export const FAMILY_TITLE: Record<GoalFamily, string> = { tires: 'Tires and grip', geometry: 'Geometry and steering', body: 'Body', strength: 'Part strength', tests: 'Tests' };
@@ -177,10 +177,6 @@ const FAMILY_OF: Partial<Record<ListKind, GoalFamily>> = {
 };
 /** A kind's family (the kinematic and steering ones: geometry and steering). */
 export const familyOf = (k: ListKind): GoalFamily => FAMILY_OF[k] ?? 'geometry';
-
-/** A placeholder's id: one per kind, stable (`new:<kind>`). */
-export const placeholderId = (k: ListKind): string => `new:${k}`;
-export const isPlaceholder = (id: string): boolean => id.startsWith('new:');
 
 /** A set of corners by name: *Front axle*, *Left side*, *FL + RR (diagonal)*, *All four corners*… */
 export function cornerSetName(corners: readonly CornerId[]): string {
@@ -201,43 +197,64 @@ function cornerSetRank(corners: readonly CornerId[]): number {
   return i < 0 ? order.length : i;
 }
 
-export type GoalGroupMode = 'type' | 'corner';
-export interface GoalSection { key: string; title: string; rows: GoalRow[] }
+/** How a list is grouped: by type, by corner, or not (round 39: the user's own order, one list). */
+export type GoalGroupMode = 'type' | 'corner' | 'own';
+/** What the goal and limit lists have in common. */
+export interface ListRow { id: string; kind: ListKind; on: boolean; corners?: CornerId[] }
+export interface RowSection<T> { key: string; title: string; rows: T[] }
 
 /**
- * The list as shown: `rows` (those of `kinds`, in their order) and a placeholder for each of `kinds` with none,
- * grouped by type (families; a kind's rows together in stored order, so a duplicate sits under its original) or by
- * corner (a section per set of corners; the car's own goals under *Whole car*; a placeholder where its new row would
- * go: `newCorners`, else all four).
+ * The list as shown, each section's rows in the user's order: by type (families), by corner (a section per set of
+ * corners, the car's own under *Whole car*), or one list.
  */
-export function goalSections(rows: readonly GoalRow[], kinds: readonly ListKind[], mode: GoalGroupMode, newCorners?: readonly CornerId[]): GoalSection[] {
-  const order = (k: ListKind) => { const i = kinds.indexOf(k); return i < 0 ? kinds.length + LIST_KINDS.indexOf(k) : i; };
-  const have = new Set(rows.map((r) => r.kind));
-  const ph = kinds.filter((k) => !have.has(k)).map((k) => ({ ...newRow(k, newCorners ? [...newCorners] : undefined, false), id: placeholderId(k) }));
-  const shown = [...rows, ...ph];
-  // Stable: a kind's rows keep their stored order, placeholders last within their kind (there is none of a placeholder's kind).
-  const byKind = (a: GoalRow, b: GoalRow) => order(a.kind) - order(b.kind) || shown.indexOf(a) - shown.indexOf(b);
-  if (mode === 'type') {
-    return FAMILY_ORDER.map((f) => ({ key: f, title: FAMILY_TITLE[f], rows: shown.filter((r) => familyOf(r.kind) === f).sort(byKind) })).filter((s) => s.rows.length);
-  }
-  const groups = new Map<string, GoalSection & { rank: number }>();
-  for (const r of shown) {
+export function rowSections<T extends ListRow>(rows: readonly T[], mode: GoalGroupMode): RowSection<T>[] {
+  if (mode === 'own') return rows.length ? [{ key: 'own', title: '', rows: [...rows] }] : [];
+  if (mode === 'type') return FAMILY_ORDER.map((f) => ({ key: f, title: FAMILY_TITLE[f], rows: rows.filter((r) => familyOf(r.kind) === f) })).filter((s) => s.rows.length);
+  const groups = new Map<string, RowSection<T> & { rank: number }>();
+  for (const r of rows) {
     const car = !isScoped(r.kind);
     const corners = rowCorners(r);
     const key = car ? 'car' : CORNER_IDS.filter((id) => corners.includes(id)).join(',');
     if (!groups.has(key)) groups.set(key, { key, title: car ? 'Whole car' : cornerSetName(corners), rows: [], rank: car ? 99 : cornerSetRank(corners) });
     groups.get(key)!.rows.push(r);
   }
-  return [...groups.values()].sort((a, b) => a.rank - b.rank).map(({ rank: _r, ...s }) => ({ ...s, rows: s.rows.sort(byKind) }));
+  return [...groups.values()].sort((a, b) => a.rank - b.rank).map(({ rank: _r, ...s }) => s);
 }
 
 /** A copy of row `id` (a new id) right after it. */
-export function duplicateRow(rows: readonly GoalRow[], id: string): GoalRow[] {
+export function duplicateRow<T extends ListRow>(rows: readonly T[], id: string): T[] {
   const i = rows.findIndex((r) => r.id === id);
   if (i < 0) return [...rows];
-  const copy: GoalRow = { ...rows[i]!, id: newRowId(), ...(rows[i]!.corners ? { corners: [...rows[i]!.corners!] } : {}) };
+  const copy: T = { ...rows[i]!, id: newRowId(), ...(rows[i]!.corners ? { corners: [...rows[i]!.corners!] } : {}) };
   return [...rows.slice(0, i + 1), copy, ...rows.slice(i + 1)];
 }
 
-/** Whether ✕ may remove row `id`: only when another row of its kind is shown (the last one is unticked instead, so the list keeps every kind). */
-export const removable = (shown: readonly GoalRow[], row: GoalRow): boolean => !isPlaceholder(row.id) && shown.some((r) => r.id !== row.id && r.kind === row.kind && !isPlaceholder(r.id));
+/** Round 39 (the user: "reorganize the rows themselves"): row `id` put before (or after) row `to`. Only for reading: the optimizers take the rows in an order of their own (`inKindOrder`). */
+export function moveRow<T extends ListRow>(rows: readonly T[], id: string, to: string, after: boolean): T[] {
+  const row = rows.find((r) => r.id === id);
+  if (!row || id === to || !rows.some((r) => r.id === to)) return [...rows];
+  const rest = rows.filter((r) => r !== row);
+  const i = rest.findIndex((r) => r.id === to) + (after ? 1 : 0);
+  return [...rest.slice(0, i), row, ...rest.slice(i)];
+}
+
+/** The kinds with no row in the list. */
+export const missingKinds = <K extends ListKind>(rows: readonly { kind: ListKind }[], kinds: readonly K[]): K[] => kinds.filter((k) => !rows.some((r) => r.kind === k));
+
+/** Every kind in the order first listed: type by type. */
+export const KINDS_BY_TYPE: readonly ListKind[] = FAMILY_ORDER.flatMap((f) => LIST_KINDS.filter((k) => familyOf(k) === f));
+/** The rows in the order the optimizers take them, whatever order the user has them in, so the same rows always give the same run. */
+export function inKindOrder<T extends ListRow>(rows: readonly T[]): T[] {
+  const text = (r: T) => JSON.stringify({ ...r, id: undefined });
+  return [...rows].sort((a, b) => LIST_KINDS.indexOf(a.kind) - LIST_KINDS.indexOf(b.kind) || (text(a) < text(b) ? -1 : text(a) > text(b) ? 1 : 0));
+}
+
+/**
+ * Round 39 (the user: "By default every row should be there, even if off … they can delete and/or readd later"): a list
+ * with a row, off, for every kind it has none of, type by type. A new project starts with it; a file saved before format
+ * 95 (where the missing kinds showed without being in the list) gets it once.
+ */
+export function withEveryGoal(rows: readonly GoalRow[]): GoalRow[] {
+  const add = missingKinds(rows, KINDS_BY_TYPE).map((k): GoalRow => ({ ...newRow(k, undefined, false), id: `all:${k}` }));
+  return [...rows, ...add].map((r, i) => ({ r, i })).sort((a, b) => KINDS_BY_TYPE.indexOf(a.r.kind) - KINDS_BY_TYPE.indexOf(b.r.kind) || a.i - b.i).map((x) => x.r);
+}

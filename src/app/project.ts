@@ -71,7 +71,7 @@ import { strengthToJson, readStrength } from '../core/suspension/strength';
 import { readLearning } from '../core/optimize/heldLearning';
 import { LOWER_LIMIT_GOALS, GOAL_KINDS, type GoalKind } from '../core/optimize/corner';
 import { VEHICLE_GOAL_KINDS } from '../core/optimize/vehicle';
-import { LIST_KINDS, newRow, listKindOfCorner, isScoped, type GoalRow, type ListKind } from './goalList';
+import { LIST_KINDS, newRow, listKindOfCorner, isScoped, withEveryGoal, type GoalRow, type ListKind } from './goalList';
 import { checkDriveline, matchesSettings, type Driveline, type MotorSpec } from './driveline';
 import { torqueReactionOf, DEFAULT_FINAL_DRIVE } from './torqueReaction';
 import { mcsOf, valvesOf, isMcId, isValveId, isAbsId, dualOf, MC_TYPES, MAIN_MC, MAIN_HANDBRAKE, type BrakeLines, type McSpec, type ValveSpec, type AbsSpec } from './brakeLines';
@@ -88,7 +88,7 @@ import { SECOND_KEYS, SECOND_META, newSecond, type EditableSecond } from './seco
 import { isTireId, tidyTires, type TireSpec } from './tireNodes';
 
 export const FILE_FORMAT = 'suspension-calculator-project';
-export const FORMAT_VERSION = 94;
+export const FORMAT_VERSION = 95;
 export const APP_VERSION: string = pkg.version;
 
 type FieldJson = { text: string; value: number };
@@ -753,6 +753,9 @@ const MIGRATIONS: Record<number, (f: Json) => Json> = {
   92: (f) => ({ ...f, formatVersion: 93 }),
   // 93 → 94: a second spring or damper per corner (round 38, step 6): an older file has none.
   93: (f) => ({ ...f, formatVersion: 94 }),
+  // 94 → 95: the goal list holds a row for every kind, off until ticked (round 39, O3): an older file's list is completed as
+  // it is read (`withEveryGoal`).
+  94: (f) => ({ ...f, formatVersion: 95 }),
   39:(f) => ({ ...f, formatVersion: 40, ...(isObj(f.vehicle) && isObj(f.vehicle.fields) ? { vehicle: { ...f.vehicle, fields: { ...f.vehicle.fields, rollingResistance: { text: '0', value: 0 } } } } : {}) }),
   // 34 → 35: aero side force, roll sensitivity and balance shift off.
   34: (f) => ({ ...f, formatVersion: 35, ...(isObj(f.aero) && isObj(f.aero.fields) ? { aero: { ...f.aero, fields: { ...f.aero.fields, CsA: { text: '0', value: 0 }, sideCp: { text: '900', value: 900 }, rollSensF: { text: '0', value: 0 }, rollSensR: { text: '0', value: 0 }, yawBalance: { text: '0', value: 0 } } } } : {}) }),
@@ -1665,9 +1668,10 @@ export function importProject(data: unknown): ImportResult {
       const vo = readVehicleOptimizer(f.vehicleOptimizer, warnings);
       // Round 16, R3: an older file's goals (by kind, and per design) as rows of the one list.
       const raw = isObj(f.vehicleOptimizer) ? f.vehicleOptimizer.goals : undefined;
-      if (Array.isArray(raw)) return vo;
+      // Format 95 (round 39): the kinds that showed without being in the list are rows of it, off.
+      if (Array.isArray(raw)) return original < 95 ? { ...vo, goals: withEveryGoal(vo.goals) } : vo;
       const rf = (x: unknown, q: Quantity, fb: Field, where: string) => readField(x, q, fb, `goal ${where}`, warnings);
-      return { ...vo, goals: legacyGoalRows(raw, f.optimizer, links, rf) };
+      return { ...vo, goals: withEveryGoal(legacyGoalRows(raw, f.optimizer, links, rf)) };
     })(),
     grip: isObj(f.grip) ? readRecord(f.grip, GRIP_KEYS, (k) => GRIP_META[k].quantity, defaultGrip(), 'grip', warnings) : defaultGrip(),
     // (Format 89, W13: the Tire model nodes; an older file's tires made into nodes.)

@@ -16,7 +16,7 @@ export const groupsAt = (d: Pick<DesignState, 'nodeGroups' | 'links'>, level: No
   (d.nodeGroups ?? []).filter((g) => (level === 'car' ? g.level === 'car' : g.level !== 'car' && rootOf(g.level, d.links) === rootOf(level, d.links)));
 
 /** A frame round an open group's nodes. */
-export interface GroupFrame { id: string; name: string; x: number; y: number; w: number; h: number; nodes: string[] }
+export interface GroupFrame { id: string; name: string; x: number; y: number; w: number; h: number; nodes: string[]; /** An expanded corner's (`cornerExpand.ts`). */ corner?: CornerId }
 const PAD = 22, HEAD = 34;
 
 /** A row of a closed group is one of its nodes' (`node|row`): the socket a wire drawn there really goes to. */
@@ -26,7 +26,7 @@ export const realSocket = (s: { node: string; row: string }): { node: string; ro
   return i < 0 ? s : { node: s.row.slice(0, i), row: s.row.slice(i + 1) };
 };
 
-const boxOf = (mine: GraphNode[]) => {
+export const boxOf = (mine: GraphNode[]) => {
   const x0 = Math.min(...mine.map((n) => n.x)), y0 = Math.min(...mine.map((n) => n.y));
   const x1 = Math.max(...mine.map((n) => n.x + nodeWidth(n))), y1 = Math.max(...mine.map((n) => n.y + nodeHeight(n)));
   return { x: x0 - PAD, y: y0 - PAD - HEAD, w: x1 - x0 + 2 * PAD, h: y1 - y0 + 2 * PAD + HEAD + 12 };

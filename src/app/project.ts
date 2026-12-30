@@ -80,6 +80,7 @@ import { readSignals, isSignalId, type SignalNodeSpec } from './signalNodes';
 import { readSwitches, type SwitchSpec } from './nodes/switches';
 import { readVersions, type PartVersions } from './nodes/versions';
 import { readGroups, type NodeGroupSpec } from './nodes/nodeGroups';
+import { readOpenCorners } from './nodes/cornerExpand';
 import { readMeasureFrame, isDefaultFrame, type MeasureFrame } from './measureFrame';
 import { readPlacement, type Placement, type PlaceTarget } from './placement';
 import { SECOND_KEYS, SECOND_META, newSecond, type EditableSecond } from './second';
@@ -231,6 +232,8 @@ export interface ProjectFile {
   switches?: SwitchSpec[];
   versions?: PartVersions[];
   nodeGroups?: NodeGroupSpec[];
+  /** The corners expanded in the car's nodes (absent: none). */
+  openCorners?: CornerId[];
   /** Round 25, Z2: what the points are measured from (absent: the tool's own frame). */
   measureFrame?: MeasureFrame;
   /** Round 27, P1: where the car sits in Fusion and Blender (absent: each one's default). */
@@ -394,6 +397,7 @@ export function serializeProject(d: DesignState, name: string, include: { tests:
     // (The picked version's values are the design's own: not written twice.)
     ...(d.versions?.length ? { versions: JSON.parse(JSON.stringify(d.versions.map((v) => ({ ...v, values: v.values.map((x, i) => (i === v.pick ? null : x)) })))) as PartVersions[] } : {}),
     ...(d.nodeGroups?.length ? { nodeGroups: JSON.parse(JSON.stringify(d.nodeGroups)) as NodeGroupSpec[] } : {}),
+    ...(d.openCorners?.length ? { openCorners: [...d.openCorners] } : {}),
     ...(!isDefaultFrame(d.measureFrame) ? { measureFrame: JSON.parse(JSON.stringify(d.measureFrame)) as MeasureFrame } : {}),
     ...(d.placement && Object.keys(d.placement).length ? { placement: JSON.parse(JSON.stringify(d.placement)) as Partial<Record<PlaceTarget, Placement>> } : {}),
     ...(include.tests ? { tests: JSON.parse(JSON.stringify(d.tests)) as unknown[] } : {}),
@@ -1734,6 +1738,7 @@ export function importProject(data: unknown): ImportResult {
     ...((() => { const sg = readSignals(f.signals, warnings); return sg ? { signals: sg } : {}; })()),
     ...((() => { const sw = readSwitches(f.switches, warnings); return sw ? { switches: sw } : {}; })()),
     ...((() => { const ng = readGroups(f.nodeGroups, warnings); return ng ? { nodeGroups: ng } : {}; })()),
+    ...((() => { const oc = readOpenCorners(f.openCorners); return oc ? { openCorners: oc } : {}; })()),
     ...((() => { const mf = readMeasureFrame(f.measureFrame); return mf && !isDefaultFrame(mf) ? { measureFrame: mf } : {}; })()),
     ...((() => {
       const raw = f.placement && typeof f.placement === 'object' ? f.placement as Record<string, unknown> : {};

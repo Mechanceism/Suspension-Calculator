@@ -22,13 +22,14 @@ import {
   type GraphNode, type GraphEdge, type NodeRow, type NodeLevel, type SocketKind, type NodeTone, type NodeModeSwitch, type WireOp,
 } from './graph';
 import {
-  activate, applyEdit, applyChoice, applyWire, applyMode, applyAct, removeDiffNode, renameLinkBody, addVersions, putSwitchIn, groupNodes, ungroupNodes, openGroup, renameGroup,
+  activate, applyEdit, applyChoice, applyWire, applyMode, applyAct, removeDiffNode, renameLinkBody, addVersions, putSwitchIn, groupNodes, ungroupNodes, openGroup, renameGroup, expandCorner,
 } from './edits';
 import { addMenu, type AddItem } from './addMenu';
 import { withGroups, realSocket, isGroupId, type GroupFrame } from './nodeGroups';
+import { withCorners, wireShown, splitNode, plainId, cardKey, originKey, type CornerOrigins } from './cornerExpand';
 import { isBodyNode, JOINT_KINDS, JOINT_KIND_LABEL, JOINT_KIND_HINT } from './linkageNodes';
 import type { CustomJointKind } from '../../core/suspension/customLinkage';
-import type { CornerId } from '../../core/vehicle/vehicle';
+import { CORNER_IDS, type CornerId } from '../../core/vehicle/vehicle';
 import { useNodeView, setNodeLevel } from './nodeViewStore';
 import { COLORS } from '../viewport/Scene';
 import { Local } from '../panels/UnitText';
@@ -61,6 +62,8 @@ type PartFlow = Node<NodeData, 'part'>;
 type FrameFlow = Node<{ frame: GroupFrame }, 'frame'>;
 type FlowNode = PartFlow | FrameFlow;
 const isPart = (n: FlowNode): n is PartFlow => n.type === 'part';
+/** Where a node's sockets are on it. */
+const socketsOf = (n: GraphNode) => n.rows.map((r) => (r.in || r.out ? `${r.id}${r.in ? '<' : ''}${r.out ? '>' : ''}` : '')).join();
 /** A wire, with the graph's edge (what taking it away does). */
 type WireEdge = Edge<{ edge: GraphEdge }>;
 
@@ -70,9 +73,11 @@ type WireEdge = Edge<{ edge: GraphEdge }>;
  */
 const wireOfConnection = (c: { source: string | null; sourceHandle?: string | null; target: string | null; targetHandle?: string | null }, level: NodeLevel) =>
   (c.source && c.target
-    // (Round 38: a closed group's socket is one of its nodes'.)
-    ? wireFor(realSocket({ node: c.source, row: (c.sourceHandle ?? '').replace(/:out$/, '') }), realSocket({ node: c.target, row: (c.targetHandle ?? '').replace(/:in$/, '') }), useApp.getState(), level)
+    ? wireBetween({ node: c.source, row: (c.sourceHandle ?? '').replace(/:out$/, '') }, { node: c.target, row: (c.targetHandle ?? '').replace(/:in$/, '') }, level)
     : { refused: '' });
+/** (Round 38: a closed group's socket is one of its nodes'; on the car's level, a corner may be expanded there.) */
+const wireBetween = (from: { node: string; row: string }, to: { node: string; row: string }, level: NodeLevel) =>
+  (level === 'car' ? wireShown(from, to, useApp.getState()) : wireFor(realSocket(from), realSocket(to), useApp.getState(), level));
 
 /**
  * W4 (the user: "Some of the opacities are making some nodes hard to read. Perhaps add some opacity settings"): how
@@ -105,7 +110,7 @@ function NodeTitle({ n }: { n: GraphNode }) {
     useRenaming.setState({ id: null });
     if (text === null || !n.nameKey) return;
     // (Round 28, C3: a custom linkage's body: its own name.)
-    if (isBodyNode(n.id)) return renameLinkBody(n.id, text);
+    if (isBodyNode(plainId(n.id))) return renameLinkBody(plainId(n.id), text);
     if (n.userGroup) return renameGroup(n.id, text);
     useApp.getState().renameNode(n.nameKey, text.trim() === n.defaultTitle ? '' : text);
   };
@@ -199,16 +204,19 @@ const FrameNode = memo(function FrameNode({ data }: NodeProps<FrameFlow>) {
   const done = (text: string | null) => { useRenaming.setState({ id: null }); if (text) renameGroup(f.id, text); };
   return (
     <div className="gframe" style={{ width: f.w, height: f.h }}>
-      <div className="gframe-head" onDoubleClick={(e) => { e.stopPropagation(); openGroup(f.id, false); }} title="Drag to move the group · double-click to close it">
-        {renaming
+      <div className="gframe-head" onDoubleClick={(e) => { e.stopPropagation(); if (f.corner) expandCorner([f.corner], false); else openGroup(f.id, false); }} title={`Drag to move the ${f.corner ? 'corner' : 'group'} · double-click to close it`}>
+        {renaming && !f.corner
           ? <input className="gnode-rename nodrag" autoFocus defaultValue={f.name} aria-label="Group name" maxLength={60} onFocus={(e) => e.currentTarget.select()} onDoubleClick={(e) => e.stopPropagation()}
               onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') done(e.currentTarget.value); else if (e.key === 'Escape') done(null); }} onBlur={(e) => done(e.currentTarget.value)} />
           : <b>{f.name}</b>}
-        <span className="nodrag">
+        {f.corner ? <span className="nodrag">
+          <button className="chip" title="Show only this corner’s nodes, on a page of their own" onClick={() => { activate(f.corner!); setNodeLevel(f.corner!); }}>Own page</button>
+          <button className="chip" title="Close it to one node" onClick={() => expandCorner([f.corner!], false)}>Close</button>
+        </span> : <span className="nodrag">
           <button className="chip" title="Rename the group" onClick={() => useRenaming.setState({ id: f.id })}>✎</button>
           <button className="chip" title="Close it to one node" onClick={() => openGroup(f.id, false)}>Close</button>
           <button className="chip" title="Take the group apart: its nodes stay as they are (Ctrl+Shift+G)" onClick={() => ungroupNodes(f.id)}>Ungroup</button>
-        </span>
+        </span>}
       </div>
     </div>
   );
@@ -218,16 +226,18 @@ const PartNode = memo(function PartNode({ data }: NodeProps<PartFlow>) {
   const n = data.node;
   return (
     <div className={`gnode${n.off ? ' off' : ''}${n.mode?.value === 'bypass' ? ' bypass' : ''}${data.picked ? ' picked' : ''}${n.opens ? ' group' : ''}`} style={{ ['--tone' as string]: TONE_COLORS[n.tone], width: nodeWidth(n) }}
-      title={n.opens ? 'Double-click (or Tab) to open this corner’s design' : n.userGroup ? 'Double-click to open this group' : undefined}>
+      title={n.opens ? 'Double-click (or Tab): this corner’s design on a page of its own · ⤢: its parts here' : n.userGroup ? 'Double-click to open this group' : undefined}>
       <div className="gnode-head">
         <span className="gnode-title">
           <NodeTitle n={n} />
+          {/* (Always shown: a node that holds others, opened where it is.) */}
+          {(n.opens || n.userGroup) && !n.expanded && <button className="gnode-expand nodrag" title={n.opens ? 'Expand: this corner’s parts here, among the car’s nodes' : 'Expand: the group’s nodes here'} aria-label="Expand"
+            onClick={(e) => { e.stopPropagation(); if (n.opens) expandCorner([n.pick!.corner], true); else openGroup(n.id, true); }} onDoubleClick={(e) => e.stopPropagation()}>⤢ Expand</button>}
           {/* W4: rename, and take out a node that can be (a differential). */}
           <span className="gnode-tools nodrag">
             {n.nameKey && <button title={`Rename (F2)${n.defaultTitle && n.title !== n.defaultTitle ? ` · its usual name: ${n.defaultTitle}` : ''}`} aria-label="Rename" onClick={(e) => { e.stopPropagation(); useRenaming.setState({ id: n.id }); }} onDoubleClick={(e) => e.stopPropagation()}>✎</button>}
             {/* Round 38: two versions of its values; a closed group opened, or taken apart. */}
             {n.versions && <button title={`Two versions of ${n.opens ? 'this corner’s design' : 'its values'}, to switch between`} aria-label="Two versions" onClick={(e) => { e.stopPropagation(); addVersions(n.pick && !n.opens ? n.pick.corner : 'car', n.versions!); }} onDoubleClick={(e) => e.stopPropagation()}>⇄</button>}
-            {n.userGroup && <button title="Open the group in place" aria-label="Open the group" onClick={(e) => { e.stopPropagation(); openGroup(n.id, true); }} onDoubleClick={(e) => e.stopPropagation()}>⤢</button>}
             {n.userGroup && <button title="Take the group apart: its nodes stay as they are (Ctrl+Shift+G)" aria-label="Ungroup" onClick={(e) => { e.stopPropagation(); ungroupNodes(n.id); }} onDoubleClick={(e) => e.stopPropagation()}>✕</button>}
             {n.removable && <button title="Take it out (Delete): what's wired from it loses it" aria-label="Take it out" onClick={(e) => { e.stopPropagation(); removeDiffNode(n.id); }} onDoubleClick={(e) => e.stopPropagation()}>✕</button>}
           </span>
@@ -246,8 +256,8 @@ const PartNode = memo(function PartNode({ data }: NodeProps<PartFlow>) {
               </label>
             : <span className="gnode-label">{r.label}</span>}
           <RowValue n={n} r={r} onResult={data.onResult} />
-          {r.out && <Handle type="source" position={Position.Right} id={`${r.id}:out`} isConnectable={!!r.wire} className={`sock${r.wire ? ' wire' : ''}`} style={{ background: SOCKET_COLORS[r.out] }}
-            title={r.hint ?? (r.wire ? (r.out === 'drive' ? 'Drag from here to a corner’s Drive or a differential’s input' : 'Drag from here to a corner to wire it') : undefined)} />}
+          {r.out && <Handle type="source" position={Position.Right} id={`${r.id}:out`} isConnectable={r.outWire ?? !!r.wire} className={`sock${r.outWire ?? r.wire ? ' wire' : ''}`} style={{ background: SOCKET_COLORS[r.out] }}
+            title={r.outWire !== undefined ? r.outHint ?? 'To this corner’s parts' : r.hint ?? (r.wire ? (r.out === 'drive' ? 'Drag from here to a corner’s Drive or a differential’s input' : 'Drag from here to a corner to wire it') : undefined)} />}
         </div>
       ))}
     </div>
@@ -385,7 +395,12 @@ function NodeCanvas({ level, setNodeLevel, hint = false }: { level: NodeLevel; s
   levelRef.current = shownLevel;
 
   // (Round 38: with the user's groups, closed to a node each or framed.)
-  const graph = useMemo(() => withGroups(placed(nodeGraph(design, shownLevel), shownLevel, design.nodeLayout), design, shownLevel), [design, shownLevel]);
+  const graph = useMemo(() => {
+    const g = withGroups(placed(nodeGraph(design, shownLevel), shownLevel, design.nodeLayout), design, shownLevel);
+    return shownLevel === 'car' ? withCorners(g, design) : { ...g, origins: {} as CornerOrigins };
+  }, [design, shownLevel]);
+  const graphRef = useRef(graph);
+  graphRef.current = graph;
   const activeRoot = rootOf(design.activeCorner, design.links);
   const pickedPoints = useMemo(() => selectedPoints(selection, () => []), [selection]);
 
@@ -407,20 +422,23 @@ function NodeCanvas({ level, setNodeLevel, hint = false }: { level: NodeLevel; s
   const flowNodes = useMemo<FlowNode[]>(() => [...graph.frames.map((f): FlowNode => ({
     id: f.id, type: 'frame', position: { x: f.x, y: f.y }, data: { frame: f }, deletable: false, connectable: false, zIndex: -1, dragHandle: '.gframe-head',
   })), ...graph.nodes.map((n): FlowNode => {
-    const inActive = n.pick ? rootOf(n.pick.corner, design.links) === activeRoot : false;
+    // (A corner's parts expanded here: lit in the active corner's own set of them, when it's expanded too.)
+    const own = splitNode(n.id).corner && design.openCorners?.includes(design.activeCorner);
+    const inActive = n.pick ? (own ? n.pick.corner === design.activeCorner : rootOf(n.pick.corner, design.links) === activeRoot) : false;
     const picked = n.opens ? inActive : !!n.pick?.component && inActive && selection?.kind === 'component' && selection.id === n.pick.component;
     const lit = inActive ? n.rows.filter((r) => r.point && pickedPoints.includes(r.point)).map((r) => r.id) : [];
     // (W3: its sockets say whether they take wires.)
     // (W4: a node that can be taken out can be picked and deleted.)
-    return { id: n.id, type: 'part', position: { x: n.x, y: n.y }, data: { node: n, picked, lit, onRow, onResult }, deletable: !!n.removable, connectable: n.rows.some((r) => r.wire) };
-  })], [graph, selection, pickedPoints, activeRoot, design.links, onRow, onResult]);
+    return { id: n.id, type: 'part', position: { x: n.x, y: n.y }, data: { node: n, picked, lit, onRow, onResult }, deletable: !!n.removable, connectable: n.rows.some((r) => r.wire || r.outWire) };
+  })], [graph, selection, pickedPoints, activeRoot, design.links, design.openCorners, design.activeCorner, onRow, onResult]);
 
   const [nodes, setNodes, onNodesChange] = useNodesState<FlowNode>(flowNodes);
   // The graph changed (an edit, the level, a pick): the new nodes, keeping what React Flow measured and a drag in hand.
   useEffect(() => {
     setNodes((prev) => flowNodes.map((n) => {
       const p = prev.find((q) => q.id === n.id);
-      return p && p.type === n.type ? { ...p, data: n.data, position: p.dragging ? p.position : n.position } as FlowNode : n;
+      // (Other sockets, or in another order, at the same size: measured again, or its wires end where they were.)
+      return p && p.type === n.type && !(isPart(p) && isPart(n) && socketsOf(p.data.node) !== socketsOf(n.data.node)) ? { ...p, data: n.data, position: p.dragging ? p.position : n.position } as FlowNode : n;
     }));
   }, [flowNodes, setNodes]);
 
@@ -521,12 +539,25 @@ function NodeCanvas({ level, setNodeLevel, hint = false }: { level: NodeLevel; s
     for (const c of cuts) applyWire(c);
   }, []);
 
+  /** An expanded corner kept where it stands: what is moved or added in it doesn't move the rest. */
+  const pinned = (corner: CornerId): Record<string, [number, number]> => {
+    const g = graphRef.current, card = g.nodes.find((n) => n.expanded && n.pick?.corner === corner), o = g.origins[corner];
+    return card && o ? { [cardKey(corner)]: [Math.round(card.x), Math.round(card.y)], [originKey(corner)]: [Math.round(o[0]), Math.round(o[1])] } : {};
+  };
+  const pinCorner = (corner: CornerId) => useApp.setState({ nodeLayout: { ...(useApp.getState().nodeLayout ?? {}), ...pinned(corner) } });
+
   // W4: the Add menu (the + Add button, Shift+A, or a right-click on the background), where it opens (page px).
   const [addAt, setAddAt] = useState<{ x: number; y: number } | null>(null);
   const pointer = useRef<{ x: number; y: number } | null>(null);
   const openAdd = useCallback((x: number, y: number) => setAddAt({ x, y }), []);
   // (Round 38: what can be added here, as the design is.)
-  const addSections = useMemo(() => (addAt ? addMenu(design, shownLevel) : []), [addAt, design, shownLevel]);
+  // (In the frame of a corner expanded here: that corner's.)
+  const addLevel = useMemo<NodeLevel>(() => {
+    if (!addAt || shownLevel !== 'car') return shownLevel;
+    const p = rf.screenToFlowPosition(addAt);
+    return graphRef.current.frames.find((f) => f.corner && p.x > f.x && p.x < f.x + f.w && p.y > f.y && p.y < f.y + f.h)?.corner ?? 'car';
+  }, [addAt, shownLevel, rf]);
+  const addSections = useMemo(() => (addAt ? addMenu(design, addLevel) : []), [addAt, design, addLevel]);
   // (The menu moved in when it would reach past the view's edge.)
   const keepIn = useCallback((el: HTMLDivElement | null) => {
     const r = el?.parentElement?.getBoundingClientRect(), m = el?.getBoundingClientRect();
@@ -547,15 +578,15 @@ function NodeCanvas({ level, setNodeLevel, hint = false }: { level: NodeLevel; s
       if (!under.length) break;
       p.y = Math.max(...under.map(bottom)) + 24;
     }
-    item.run([p.x, p.y]);
+    const o = shownLevel === 'car' && addLevel !== 'car' ? graphRef.current.origins[addLevel] : undefined;
+    if (o) { pinCorner(addLevel as CornerId); activate(addLevel as CornerId); }
+    item.run(o ? [p.x - o[0], p.y - o[1]] : [p.x, p.y]);
     setAddAt(null);
-  }, [addAt, rf]);
+  }, [addAt, rf, shownLevel, addLevel]);
 
   // Opening a group (or coming back) shows all of it — no smaller than the text stays readable: a graph too wide
   // for that starts at its left (where the car's side is) and pans. On first showing with a part picked, that part.
   const box = useRef<HTMLDivElement>(null);
-  const graphRef = useRef(graph);
-  graphRef.current = graph;
   const fit = useCallback((duration = 200) => {
     const el = box.current;
     const ns = graphRef.current.nodes;
@@ -572,15 +603,35 @@ function NodeCanvas({ level, setNodeLevel, hint = false }: { level: NodeLevel; s
   // Shown with something picked (in 3D): open the active corner's design, centred on its part.
   useEffect(() => {
     const s = useApp.getState();
-    if (s.selection) setNodeLevel(rootOf(s.activeCorner, s.links));
+    if (s.selection && !s.openCorners?.includes(s.activeCorner)) setNodeLevel(rootOf(s.activeCorner, s.links));
   }, []);
+  // A corner expanded: shown whole, if the text stays readable; closed again: its node in the middle.
+  const wasOpen = useRef(design.openCorners);
+  useEffect(() => {
+    const was = wasOpen.current ?? [], now = design.openCorners ?? [];
+    wasOpen.current = design.openCorners;
+    const changed = [...now.filter((c) => !was.includes(c)), ...was.filter((c) => !now.includes(c))];
+    if (shownLevel !== 'car' || !changed.length) return;
+    const t = window.setTimeout(() => {
+      const g = graphRef.current;
+      const f = changed.length === 1 ? g.frames.find((x) => x.corner === changed[0]) : undefined;
+      const n = changed.length === 1 ? g.nodes.find((x) => x.opens && x.pick?.corner === changed[0]) : undefined;
+      const el = box.current;
+      if (!el || (!f && !n)) return fit();
+      const W = el.clientWidth, H = el.clientHeight, r = f ?? { x: n!.x, y: n!.y, w: nodeWidth(n!), h: nodeHeight(n!) };
+      const zoom = f ? Math.min(1, Math.max(0.6, Math.min((W - 60) / r.w, (H - 100) / r.h))) : rf.getZoom();
+      const x = r.w * zoom <= W - 40 ? (W - r.w * zoom) / 2 - r.x * zoom : 20 - r.x * zoom, y = r.h * zoom <= H - 80 ? (H - r.h * zoom) / 2 + 20 - r.y * zoom : 60 - r.y * zoom;
+      void rf.setViewport({ x, y, zoom }, { duration: 200 });
+    }, 60);
+    return () => window.clearTimeout(t);
+  }, [design.openCorners, shownLevel, rf, fit]);
   const first = useRef(true);
   useEffect(() => {
     const t = window.setTimeout(() => {
       const sel = useApp.getState().selection;
       const pts = selectedPoints(sel, () => []);
-      const target = !first.current || !sel || shownLevel === 'car' ? undefined
-        : sel.kind === 'component' ? graphRef.current.nodes.find((n) => n.pick?.component === sel.id)
+      const target = !first.current || !sel || (shownLevel === 'car' && !useApp.getState().openCorners?.includes(useApp.getState().activeCorner)) ? undefined
+        : sel.kind === 'component' ? graphRef.current.nodes.find((n) => n.pick?.component === sel.id && (shownLevel !== 'car' || n.pick.corner === useApp.getState().activeCorner))
           : graphRef.current.nodes.find((n) => n.rows.some((r) => r.point && pts.includes(r.point)));
       first.current = false;
       if (target) void rf.fitView({ nodes: [{ id: target.id }], padding: 0.6, maxZoom: 1.1, duration: 200 });
@@ -619,11 +670,30 @@ function NodeCanvas({ level, setNodeLevel, hint = false }: { level: NodeLevel; s
     const f = isPart(node) ? null : frameFrom.current;
     const moved = [...all.filter(isPart), ...(f ? [...f.of].map(([id, p]) => ({ id, position: { x: p.x + node.position.x - f.x, y: p.y + node.position.y - f.y } })) : [])];
     frameFrom.current = null;
-    for (const m of moved) layout[layoutKey(shownLevel, m.id)] = [Math.round(m.position.x), Math.round(m.position.y)];
+    // (A corner expanded here: its frame moved moves its place, the parts in it keep theirs on its page; a part moved is
+    // moved on its page too.)
+    const g = graphRef.current, frame = isPart(node) ? undefined : node.data.frame.corner;
+    if (frame) {
+      const at = pinned(frame), dx = node.position.x - (f?.x ?? node.position.x), dy = node.position.y - (f?.y ?? node.position.y);
+      for (const [k, p] of Object.entries(at)) layout[k] = [Math.round(p[0] + dx), Math.round(p[1] + dy)];
+    } else for (const m of moved) {
+      const { corner, id } = splitNode(m.id);
+      const card = g.nodes.find((n) => n.id === m.id && n.expanded)?.pick?.corner;
+      const o = corner ? g.origins[corner] : undefined;
+      if (card) Object.assign(layout, pinned(card), { [cardKey(card)]: [Math.round(m.position.x), Math.round(m.position.y)] });
+      else if (corner && o) {
+        for (const [k, p] of Object.entries(pinned(corner))) layout[k] ??= p;
+        layout[layoutKey(rootOf(corner, s.links), id)] = [Math.round(m.position.x - o[0]), Math.round(m.position.y - o[1])];
+      } else layout[layoutKey(shownLevel, m.id)] = [Math.round(m.position.x), Math.round(m.position.y)];
+    }
     useApp.setState({ nodeLayout: layout });
   }, [shownLevel]);
   const makeGroup = useCallback((ids: string[]) => {
-    const id = groupNodes(shownLevel, ids.filter((x) => !graphRef.current.frames.some((f) => f.id === x)));
+    const mine = ids.filter((x) => !graphRef.current.frames.some((f) => f.id === x)).map(splitNode);
+    const corner = mine[0]?.corner ?? null;
+    if (mine.some((x) => x.corner !== corner)) return useApp.getState().notify('A group holds nodes of the car, or parts of one corner, not both.', 'info');
+    const made = groupNodes(corner ?? shownLevel, mine.map((x) => x.id));
+    const id = made && corner ? `${corner}~${made}` : made;
     if (id) useRenaming.setState({ id }); else useApp.getState().notify('Pick two nodes or more to group them: Shift+drag a box round them, or Ctrl+click each.', 'info');
   }, [shownLevel]);
   const onKeyDown = useCallback((e: KeyboardEvent) => {
@@ -639,7 +709,7 @@ function NodeCanvas({ level, setNodeLevel, hint = false }: { level: NodeLevel; s
     if ((e.key === 'g' || e.key === 'G') && (e.ctrlKey || e.metaKey)) {
       e.preventDefault(); e.stopPropagation();
       const ids = rf.getNodes().filter((n) => n.selected).map((n) => n.id);
-      if (e.shiftKey) ids.filter(isGroupId).forEach(ungroupNodes); else makeGroup(ids);
+      if (e.shiftKey) ids.filter((x) => isGroupId(plainId(x))).forEach(ungroupNodes); else makeGroup(ids);
       return;
     }
     if ((e.key === 'A' || e.key === 'a') && e.shiftKey && !e.ctrlKey && !e.metaKey) {
@@ -665,6 +735,7 @@ function NodeCanvas({ level, setNodeLevel, hint = false }: { level: NodeLevel; s
   };
 
   const pickedNodes = nodes.filter((n) => n.selected && isPart(n)).map((n) => n.id);
+  const allOpen = CORNER_IDS.every((c) => design.openCorners?.includes(c));
   const display = useNodeDisplay(useShallow((s) => ({ offNodes: s.offNodes, offWires: s.offWires })));
   const [showDisplay, setShowDisplay] = useState(false);
   const boxRect = box.current?.getBoundingClientRect();
@@ -696,7 +767,8 @@ function NodeCanvas({ level, setNodeLevel, hint = false }: { level: NodeLevel; s
           {dragged && <button className="chip" onClick={resetLayout} title="Put this level's nodes back where the layout puts them">Reset layout</button>}
           <button className="chip" title="Add a node (Shift+A, or right-click the background)"
             onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); openAdd(r.left, r.bottom + 4); }}>+ Add</button>
-          {pickedNodes.length > 1 && <button className="chip" title="Make the picked nodes one group (Ctrl+G)" onClick={() => makeGroup(pickedNodes)}>▣ Group {pickedNodes.length}</button>}
+          <button className="chip" title="Make the picked nodes one node, a group that can be expanded and closed (Ctrl+G). Pick them first: Ctrl+click each, or Shift+drag a box round them." onClick={() => makeGroup(pickedNodes)}>▣ Group{pickedNodes.length > 1 ? ` ${pickedNodes.length}` : ''}</button>
+          {!group && <button className={`chip${allOpen ? ' on' : ''}`} title={allOpen ? 'Close the corners to one node each' : 'Show every corner’s parts here, among the car’s nodes'} onClick={() => expandCorner([...CORNER_IDS], !allOpen)}>{allOpen ? '⤡ Close corners' : '⤢ Expand corners'}</button>}
           <button className={`chip${showDisplay ? ' on' : ''}`} title="How faint nodes that are off and wires that carry nothing are drawn" onClick={() => setShowDisplay((v) => !v)}>◐ Display</button>
         </Panel>
         {showDisplay && (
@@ -724,7 +796,7 @@ function NodeCanvas({ level, setNodeLevel, hint = false }: { level: NodeLevel; s
         {/* (In the view's place the status bar says it.) */}
         {hint && <Panel position="bottom-center" className="node-hint muted">
             {group ? 'Click a part or a point to pick it · drag to move · Tab or Car to go back'
-              : 'Double-click a corner (or Tab) to open its design · drag from a ringed socket to wire it · a wire’s ✕, a right-click on it, dragging it off its end or Ctrl+right-drag across wires takes them away · Shift+A to add'}
+              : '⤢ on a corner expands it here, a double-click (or Tab) opens it on its own page · drag from a ringed socket to wire it · a wire’s ✕, a right-click on it, dragging it off its end or Ctrl+right-drag across wires takes them away · Shift+A to add'}
           </Panel>}
       </ReactFlow>
       {knife && knife.length > 1 && (
@@ -753,6 +825,7 @@ function NodeCanvas({ level, setNodeLevel, hint = false }: { level: NodeLevel; s
       )}
       {addAt && (
         <div className="node-add-menu wide" role="menu" ref={keepIn} style={{ left: addAt.x - (boxRect?.left ?? 0), top: addAt.y - (boxRect?.top ?? 0) }}>
+          {addLevel !== shownLevel && <div className="muted node-add-in">In {graph.nodes.find((n) => n.expanded && n.pick?.corner === addLevel)?.title ?? addLevel}</div>}
           {addSections.map((a) => (a.items.length ? (
             <div key={a.head} className="node-add-section">
               <div className="node-add-head">{a.head}</div>

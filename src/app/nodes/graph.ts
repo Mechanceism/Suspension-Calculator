@@ -144,6 +144,9 @@ export interface NodeRow {
   wire?: boolean;
   /** Round 28, C1: what dragging from its socket does (its tooltip), where it isn't the car's usual. */
   hint?: string;
+  /** An expanded corner's own node: its right side goes to its parts, and whether a wire can be drawn from there. */
+  outWire?: boolean;
+  outHint?: string;
   /** Round 28, C3: a sentence (what's wrong with a linkage): its text wraps. */
   wrap?: boolean;
 }
@@ -209,6 +212,8 @@ export interface GraphNode {
   /** W4: its name can be changed (`level/node id` in the design's `nodeNames`), and the name it has without one. */
   nameKey?: string;
   defaultTitle?: string;
+  /** A corner node whose parts are shown beside it (`cornerExpand.ts`). */
+  expanded?: boolean;
   /** Round 38: it can have versions of its values (what they're of: `versions.ts`); a group of the user's, closed. */
   versions?: string;
   userGroup?: boolean;

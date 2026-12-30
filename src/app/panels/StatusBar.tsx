@@ -19,7 +19,7 @@ const ORBIT: Keys = [['Drag', 'orbit'], ['Right-drag', 'pan'], ['Scroll', 'zoom'
 export function hintsFor(view: HintView, on: { nodes: boolean; inCorner: boolean; measuring: boolean; editable: boolean; playable: boolean }): Keys {
   if (on.nodes) {
     return on.inCorner ? [['Click', 'pick a part or point'], ['Drag', 'move a node'], ['Shift+A', 'add'], ['Tab', 'back to the car']]
-      : [['Double-click', 'open a corner'], ['Drag a socket', 'wire it'], ['Ctrl+right-drag', 'cut wires'], ['Shift+A', 'add']];
+      : [['⤢ Expand', 'a corner or group, here'], ['Double-click', 'its own page'], ['Drag a socket', 'wire it'], ['Ctrl+right-drag', 'cut wires'], ['Shift+A', 'add']];
   }
   if (on.measuring) return [['Click two points', 'measure between them'], ['Esc', 'leave Measure'], ...ORBIT.slice(0, 1)];
   if (view === 'testsDynamic') return [['Space', on.playable ? 'play / pause' : 'drive the course'], ...ORBIT];

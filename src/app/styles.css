@@ -1168,7 +1168,7 @@ tr.clickable:hover { background: var(--panel-2); }
 /* An open group of the user's: a frame round its nodes. */
 .react-flow__node-frame { pointer-events: none !important; }
 .gframe { box-sizing: border-box; border: 1px solid #596070; border-radius: calc(var(--r) + 3px); background: rgba(120, 130, 150, 0.09); }
-.gframe-head { pointer-events: auto; display: flex; align-items: center; justify-content: space-between; gap: 10px; height: 32px; padding: 0 8px 0 12px; cursor: grab; font-size: 14px; border-bottom: 1px solid #434951; }
+.gframe-head { pointer-events: auto; display: flex; align-items: center; gap: 10px; height: 32px; padding: 0 8px 0 12px; cursor: grab; font-size: 14px; border-bottom: 1px solid #434951; }
 .gframe-head > span { display: inline-flex; gap: 4px; }
 .gframe-head .chip { height: 22px; padding: 0 8px; font-size: 12px; }
 .gnode-row.result .gnode-label { font-style: italic; }
@@ -1211,6 +1211,9 @@ tr.clickable:hover { background: var(--panel-2); }
 .gnode.off .gnode-mode { opacity: 1; }
 /* Round 24, W4: renaming and taking out a node, the Add menu, the Display settings. */
 .gnode-title { display: flex; align-items: center; gap: 4px; min-height: 18px; }
+.gnode-expand { margin-left: auto; background: rgba(13, 17, 23, 0.3); color: inherit; border: none; border-radius: 3px; font-size: 11.5px; line-height: 1; padding: 3px 6px; cursor: default; }
+.gnode-expand:hover { background: #0d1117; color: #e4e7ec; }
+.node-add-in { padding: 4px 10px 0; font-size: 12px; }
 .gnode-tools { display: inline-flex; gap: 1px; opacity: 0; transition: opacity 0.12s; }
 .gnode:hover .gnode-tools, .gnode.selected .gnode-tools, .react-flow__node.selected .gnode-tools { opacity: 1; }
 .gnode-tools button { background: rgba(13, 17, 23, 0.25); color: #0d1117; border: none; border-radius: 3px; font-size: 11.5px; line-height: 1; padding: 2px 4px; cursor: default; }
@@ -1231,7 +1234,7 @@ tr.clickable:hover { background: var(--panel-2); }
 .wire-cut:hover { background: #c0392b; color: #fff; }
 .node-knife { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 15; }
 .node-knife polyline { fill: none; stroke: #ff6b6b; stroke-width: 2; stroke-dasharray: 6 4; }
-.react-flow__panel.node-path { display: flex; flex-direction: row; flex-wrap: nowrap; white-space: nowrap; gap: 6px; align-items: center; background: rgb(23 25 28 / 0.8); padding: 4px 6px; border-radius: var(--r); }
+.react-flow__panel.node-path { display: flex; flex-direction: row; flex-wrap: wrap; max-width: calc(50% - 75px); white-space: nowrap; gap: 6px; align-items: center; background: rgb(23 25 28 / 0.8); padding: 4px 6px; border-radius: var(--r); }
 .node-hint { font-size: 12.5px; background: rgb(23 25 28 / 0.7); padding: 3px 8px; border-radius: var(--r); }
 .course-camera { position: absolute; top: 10px; right: 10px; display: flex; flex-direction: column; gap: 4px; align-items: flex-end; background: rgb(23 25 28 / 0.7); padding: 4px 6px; border-radius: var(--r); }
 /* Quick view buttons: a column at the top right, clear of the Static / Dynamic switch. */

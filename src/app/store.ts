@@ -1647,6 +1647,8 @@ export interface DesignState {
   switches?: SwitchSpec[];
   versions?: PartVersions[];
   nodeGroups?: NodeGroupSpec[];
+  /** The corners expanded in the car's nodes (`nodes/cornerExpand.ts`). */
+  openCorners?: CornerId[];
   /** Round 25, Z2: what the points are shown and read from (`measureFrame.ts`; absent: the tool's own frame). */
   measureFrame?: MeasureFrame;
   /** Round 27, P1: where the car sits in Fusion and in Blender (`placement.ts`; absent: each one's default). */
@@ -1836,6 +1838,7 @@ export const pickDesign = (s: DesignState): DesignState => ({
   switches: s.switches,
   versions: s.versions,
   nodeGroups: s.nodeGroups,
+  openCorners: s.openCorners,
   measureFrame: s.measureFrame,
   placement: s.placement,
 });
@@ -2910,7 +2913,7 @@ export const useApp = create<AppState>((set, get) => ({
     set({ vehicle: { ...v, [key]: parseField(text, VEHICLE_META[key].quantity, v[key]) } });
   },
   applyDesign: (design, fileName, savedModel, savedTests = null, base) => set({
-    ...design, ...design.corners[rootOf(design.activeCorner, design.links)], bumpStopKind: design.corners[rootOf(design.activeCorner, design.links)].bumpStopKind, nodeLayout: design.nodeLayout, nodeModes: design.nodeModes, driveline: design.driveline, nodeNames: design.nodeNames, brakeLines: design.brakeLines, aeroParts: design.aeroParts, steerNodes: design.steerNodes, signals: design.signals, switches: design.switches, versions: design.versions, nodeGroups: design.nodeGroups, measureFrame: design.measureFrame, placement: design.placement, fileName, savedSnapshot: savedModel, savedTests, tireSizeError: null,
+    ...design, ...design.corners[rootOf(design.activeCorner, design.links)], bumpStopKind: design.corners[rootOf(design.activeCorner, design.links)].bumpStopKind, nodeLayout: design.nodeLayout, nodeModes: design.nodeModes, driveline: design.driveline, nodeNames: design.nodeNames, brakeLines: design.brakeLines, aeroParts: design.aeroParts, steerNodes: design.steerNodes, signals: design.signals, switches: design.switches, versions: design.versions, nodeGroups: design.nodeGroups, openCorners: design.openCorners, measureFrame: design.measureFrame, placement: design.placement, fileName, savedSnapshot: savedModel, savedTests, tireSizeError: null,
     // A kept base takes the opened design's tests (it's compared as a car; the tests are the work's).
     opened: base === 'keep' ? (get().opened ? { ...get().opened!, design: { ...get().opened!.design, tests: design.tests } } : { design, name: fileName, at: new Date().toISOString() })
       : base ? { design: base.design, name: fileName, at: base.at } : { design, name: fileName, at: new Date().toISOString() },

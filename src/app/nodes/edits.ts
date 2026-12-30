@@ -14,6 +14,7 @@ import { plainGraph, wireFor, type EditTo, type ChoiceTo, type WireOp, type Mode
 import { DEFAULT_BLEND, MOST_INPUTS, defaultAt, feeds, isSwitchId, newSwitch, newSwitchId, socket, tidyAuto, withoutNode, type Socket, type SwitchAuto, type SwitchOp, type SwitchSpec } from './switches';
 import { isVersionId, newVersionId, pickVersion, valuesOf, type PartVersions } from './versions';
 import { grouped, isGroupId } from './nodeGroups';
+import { frameId, plainId, splitNode, cardKey, originKey } from './cornerExpand';
 import { askText } from '../ask';
 import { mountOn, brakeCornersOf, armOf, movedNotice, MOUNT_POINT, type MountOp, type ToCustomOp } from './mounts';
 import { customOf } from '../../core/suspension/asCustom';
@@ -458,7 +459,10 @@ const place = (id: string, at?: [number, number]) => {
  * W4: a differential taken out (its wires with it: what it drove isn't driven). W6: or a motor added; W6: an aero part.
  * W7: or a Steering or Power steering node added (the corners wired to it stop steering).
  */
-export function removeDiffNode(id: string) {
+export function removeDiffNode(shown: string) {
+  // (A part of a corner expanded in the car's nodes: of that corner.)
+  const { corner, id } = splitNode(shown);
+  if (corner) activate(corner);
   // (Round 38: a Switch — what it fed keeps the input in use; a node's versions — its values stay as they are; a group.)
   if (isGroupId(id)) return ungroupNodes(id);
   if (isVersionId(id)) {
@@ -466,16 +470,16 @@ export function removeDiffNode(id: string) {
     return useApp.setState({ versions: left.length ? left : undefined });
   }
   if (isSwitchId(id)) return setSwitches((useApp.getState().switches ?? []).filter((s) => s.id !== id));
-  takeOut(id);
+  takeOut(id, corner);
   // (It's no longer wired into a Switch.)
   if (useApp.getState().switches) setSwitches(withoutNode(useApp.getState().switches, id) ?? []);
 }
 
-function takeOut(id: string) {
+function takeOut(id: string, corner: CornerId | null) {
   // (Round 38, step 6: the second spring / damper of the corner shown.)
   if (id === 'part-second') {
     const level = useNodeView.getState().level;
-    if (level !== 'car') activate(level);
+    if (!corner && level !== 'car') activate(level);
     return useApp.getState().setSecond(null);
   }
   // (Round 28, C3: a body of a custom linkage, with its joints.)
@@ -662,15 +666,27 @@ export function groupNodes(level: NodeLevel, ids: string[]): string | null {
   return r.id;
 }
 /** A group taken apart: its nodes as they were. */
-export function ungroupNodes(id: string) {
+export function ungroupNodes(shown: string) {
+  const id = plainId(shown);
   const left = (useApp.getState().nodeGroups ?? []).filter((g) => g.id !== id);
   useApp.setState({ nodeGroups: left.length ? left : undefined });
 }
 /** A group opened in place, or closed again. */
-export function openGroup(id: string, open: boolean) {
+/** A corner expanded in the car's nodes, or closed to its one node again (where it stood is forgotten). */
+export function expandCorner(corners: CornerId[], open: boolean) {
+  const s = useApp.getState();
+  const now = CORNER_IDS.filter((c) => (corners.includes(c) ? open : s.openCorners?.includes(c)));
+  const gone = new Set(open ? [] : corners.flatMap((c) => [cardKey(c), originKey(c)]));
+  const layout = Object.fromEntries(Object.entries(s.nodeLayout ?? {}).filter(([k]) => !gone.has(k)));
+  useApp.setState({ openCorners: now.length ? now : undefined, nodeLayout: Object.keys(layout).length ? layout : undefined });
+}
+export const isCornerFrame = (id: string) => CORNER_IDS.some((c) => frameId(c) === id);
+export function openGroup(shown: string, open: boolean) {
+  const id = plainId(shown);
   useApp.setState({ nodeGroups: (useApp.getState().nodeGroups ?? []).map((g) => { const { open: _o, ...rest } = g; return g.id === id ? { ...rest, ...(open ? { open } : {}) } : g; }) });
 }
-export function renameGroup(id: string, name: string) {
+export function renameGroup(shown: string, name: string) {
+  const id = plainId(shown);
   const n = name.trim().slice(0, 60);
   if (n) useApp.setState({ nodeGroups: (useApp.getState().nodeGroups ?? []).map((g) => (g.id === id ? { ...g, name: n } : g)) });
 }

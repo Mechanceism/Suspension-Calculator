@@ -117,6 +117,38 @@ pub fn hold_target(g: &CornerGeometry, h: &Hold) -> f64 { match h { Hold::Dimens
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TireOn { pub profile: TireProfile, pub model: TireForceModel, pub static_load: f64, pub roll_load_factor: f64, #[serde(default)] pub grip: Option<GripModel>, #[serde(default)] pub tire_grip: Option<TireGrip>, #[serde(default)] pub pressure: Option<f64> }
+/// A limit's ends; one missing leaves that side open.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Between { #[serde(default)] pub min: Option<f64>, #[serde(default)] pub max: Option<f64> }
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Side { Min, Max }
+/// An end a number is at: where it's held, and the end set when it started past that.
+#[derive(Clone, Copy, Debug)]
+pub struct AtEnd { pub side: Side, pub bound: f64, pub set: Option<f64> }
+impl Between {
+    /// The ends, let out to where the design started when that was outside them already.
+    pub fn held(&self, start: Option<f64>) -> (f64, f64) { (min(self.min.unwrap_or(-INF), start.unwrap_or(INF)), max(self.max.unwrap_or(INF), start.unwrap_or(-INF))) }
+    /// Past an end is a wall: ten times what a goal of weight 1 feels for the same miss, so a goal gives way to it.
+    pub fn residual(&self, v: Option<f64>, start: Option<f64>, tol: f64) -> f64 {
+        let Some(v) = v.filter(|v| v.is_finite()) else { return 0.0 };
+        let (lo, hi) = self.held(start);
+        (10.0 * (max(0.0, v - hi) + max(0.0, lo - v))) / tol
+    }
+    /// The end a number is at (within 2 % of the span, or its tolerance with one end) or past.
+    pub fn at(&self, v: f64, start: Option<f64>, tol: f64) -> Option<AtEnd> {
+        let (set_lo, set_hi) = (self.min.unwrap_or(-INF), self.max.unwrap_or(INF));
+        let (lo, hi) = self.held(start);
+        let near = if (set_hi - set_lo).is_finite() { 0.02 * (set_hi - set_lo) } else { tol };
+        if v >= hi - near { Some(AtEnd { side: Side::Max, bound: hi, set: (hi > set_hi).then_some(set_hi) }) } else if v <= lo + near { Some(AtEnd { side: Side::Min, bound: lo, set: (lo < set_lo).then_some(set_lo) }) } else { None }
+    }
+}
+/// A limit on one of the corner's numbers.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CornerLimit { #[serde(default)] pub id: String, pub kind: GoalKind, #[serde(flatten)] pub ends: Between }
+impl CornerLimit {
+    fn value(&self, s: Option<&CornerSamples>) -> Option<f64> { s.and_then(|s| goal_value(self.kind, s, 0.0)).filter(|v| v.is_finite()) }
+}
 /// How a corner is looked at: its travel, the steering and roll it's checked at, its tire.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
@@ -127,7 +159,7 @@ pub struct SampleAt {
 #[serde(rename_all = "camelCase")]
 pub struct CornerProblem {
     pub geometry: CornerGeometry, #[serde(flatten)] pub at: SampleAt, pub goals: Vec<Goal>, pub variables: Vec<Variable>, #[serde(default)] pub holds: Vec<Hold>, #[serde(default)] pub ranges: Vec<HoldRange>,
-    #[serde(default)] pub keep_close: Option<f64>, #[serde(default)] pub max_iterations: Option<usize>, #[serde(default)] pub starts: Option<f64>,
+    #[serde(default)] pub bounds: Vec<CornerLimit>, #[serde(default)] pub keep_close: Option<f64>, #[serde(default)] pub max_iterations: Option<usize>, #[serde(default)] pub starts: Option<f64>,
 }
 /// The design with its variables at `x` (settings that aren't the corner's own are left to the car).
 pub fn with_variables(g: &CornerGeometry, vars: &[&Variable], x: &[f64]) -> CornerGeometry {
@@ -322,8 +354,12 @@ pub struct VariableReport { #[serde(flatten)] pub variable: Variable, pub before
 pub fn variable_report(v: &Variable, before: f64, after: f64) -> VariableReport {
     VariableReport { variable: v.clone(), before, after, at_limit: (after <= v.low() + 1e-9 || after >= v.high() - 1e-9) && (after - before).abs() > 1e-6 }
 }
+/// A limit the design is at, as the car's (`ActiveBound`).
 #[derive(Clone, Debug, Serialize)]
-pub struct CornerReport { pub geometry: CornerGeometry, pub variables: Vec<VariableReport>, pub goals: Vec<GoalReport>, #[serde(skip_serializing_if = "Option::is_none")] pub lsq: Option<Started> }
+pub struct AtLimit { pub id: String, pub root: Option<CornerId>, pub kind: GoalKind, pub side: Side, pub value: f64, pub bound: f64, #[serde(skip_serializing_if = "std::ops::Not::not")] pub held: bool, #[serde(skip_serializing_if = "Option::is_none")] pub set: Option<f64> }
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CornerReport { pub geometry: CornerGeometry, pub variables: Vec<VariableReport>, pub goals: Vec<GoalReport>, #[serde(skip_serializing_if = "Vec::is_empty")] pub at_bounds: Vec<AtLimit>, #[serde(skip_serializing_if = "Option::is_none")] pub lsq: Option<Started> }
 impl CornerProblem {
     fn vars(&self) -> Vec<&Variable> { self.variables.iter().collect() }
     fn start(&self) -> Vec<f64> { self.variables.iter().map(|v| if v.point == "tirePressure" { self.at.tire.as_ref().and_then(|t| t.pressure).unwrap_or(f64::NAN) } else { variable_value(&self.geometry, v) }).collect() }
@@ -340,17 +376,19 @@ impl CornerProblem {
         CornerReport {
             variables: self.variables.iter().zip(self.start()).zip(x).map(|((v, b), &a)| variable_report(v, b, a)).collect(),
             goals: self.goals.iter().map(|g| goal_report(g, None, before.as_ref(), after.as_ref())).collect(), geometry, lsq: None,
+            at_bounds: self.bounds.iter().filter_map(|b| { let value = b.value(after.as_ref())?; let a = b.ends.at(value, b.value(before.as_ref()), b.kind.tolerance())?; Some(AtLimit { id: b.id.clone(), root: None, kind: b.kind, side: a.side, value, bound: a.bound, held: a.set.is_some(), set: a.set }) }).collect(),
         }
     }
     pub fn optimize(&self, on: &mut OnIteration) -> CornerReport {
         let goals: Vec<&Goal> = self.goals.iter().filter(|g| g.weight > 0.0).collect();
-        let kinds: Vec<GoalKind> = goals.iter().map(|g| g.kind).collect();
+        let kinds: Vec<GoalKind> = goals.iter().map(|g| g.kind).chain(self.bounds.iter().map(|b| b.kind)).collect();
         let x0 = self.start();
         let (lo, hi): (Vec<f64>, Vec<f64>) = self.variables.iter().map(|v| (v.low(), v.high())).unzip();
         let holds: Vec<(&Hold, f64)> = self.holds.iter().map(|h| (h, hold_target(&self.geometry, h))).collect();
         let keep = sqrt(self.keep_close.unwrap_or(0.01));
         let first = sample_corner(&self.geometry, &self.at, Some(&kinds));
         let refs: Vec<Option<f64>> = goals.iter().map(|g| first.as_ref().filter(|_| g.kind.how() == How::Maximize).and_then(|s| goal_value(g.kind, s, 0.0))).collect();
+        let started: Vec<Option<f64>> = self.bounds.iter().map(|b| b.value(first.as_ref())).collect();
         let residuals = |x: &[f64]| attempt(|| {
             let g = self.design_at(x);
             let s = sample_corner(&g, &self.sampled_at(x), Some(&kinds))?;
@@ -359,6 +397,7 @@ impl CornerProblem {
             for (h, v0) in &holds { r.push((hold_value(&g, h) - v0) / 1e-3); }
             for q in &self.ranges { r.push(q.miss(hold_value(&g, &q.hold))); }
             r.extend(x.iter().zip(&x0).map(|(v, x0)| (keep * (v - x0)) / 10.0));
+            r.extend(self.bounds.iter().zip(&started).map(|(b, s0)| b.ends.residual(b.value(Some(&s)), *s0, b.kind.tolerance())));
             Some(r)
         }).ok()?;
         let o = LsqOptions { max_iterations: self.max_iterations.unwrap_or(60), step: 0.01, rel_tol: 1e-7, ..Default::default() };

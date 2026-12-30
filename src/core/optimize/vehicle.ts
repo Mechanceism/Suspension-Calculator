@@ -39,7 +39,7 @@ import type { EffortSpec } from '../suspension/steeringEffort';
 import type { BrakeSystem, BrakeDetail, BiasCurve } from '../vehicle/brakes';
 import type { ShimmySpec } from './shimmyOf';
 import type { SteerSystem } from '../tests/steerTorque';
-import { sampleCorner, type Variable, type Hold, type ProgressInfo, type Goal } from './corner';
+import { sampleCorner, type Variable, type Hold, type ProgressInfo, type Goal, type GoalKind } from './corner';
 
 export type VehicleGoalKind =
   | 'grip' | 'lateralLimit' | 'brakingLimit' | 'contactArea' | 'inclination' | 'roll' | 'lltd' | 'rollStiffness' | 'pitch' | 'antiDive' | 'antiSquat' | 'bumpSteer' | 'testPass' | 'testReserve' | 'testTime'
@@ -134,32 +134,28 @@ export interface VehicleDesignIn {
 }
 
 /**
- * F28 (round 5): bounds on the characteristics — generic, wide, the same for every car — so optimizing for lap
- * time can't wander into what no one would build (F12: bump steer 9.5 °/100 mm, negative trail, 88 mm scrub).
- * Inside a bound nothing changes; past it the excess costs heavily (a wall). Per design (the steering ones for
- * steered designs only); anti-dive / anti-squat for the car.
+ * F28 (round 5), round 39: limits on any characteristic — a goal's number, a design's (each design with a corner in
+ * scope, the steering ones for steered designs only) or the car's (its own meaning where both have the name; bump steer:
+ * each design's). Inside a limit nothing changes; past it the excess costs heavily (a wall). A kind may be given more
+ * than once, for other corners.
  */
-export type BoundKind = 'camberGain' | 'rollCenter' | 'bumpSteer' | 'trackChange' | 'kpi' | 'caster' | 'scrubRadius' | 'trail' | 'antiDive' | 'antiSquat';
-export interface Bound { kind: BoundKind; min?: number; max?: number }
-export const BOUND_META: Record<BoundKind, { label: string; unit: string; min: number; max: number; steered?: boolean; car?: boolean; hint: string }> = {
-  camberGain: { label: 'Camber gain', unit: '°/100 mm', min: -6, max: 1, hint: 'Camber change per 100 mm of bump (− = top in).' },
-  rollCenter: { label: 'Roll center height', unit: 'mm', min: -50, max: 250, hint: 'Static, above the ground.' },
-  bumpSteer: { label: 'Bump steer', unit: '°/100 mm', min: -2, max: 2, hint: 'Toe change per 100 mm of travel: the wheel steering itself over bumps and in roll.' },
-  trackChange: { label: 'Track change', unit: 'mm/100 mm', min: -20, max: 20, hint: 'The tire sliding sideways as the suspension moves (scrub).' },
-  kpi: { label: 'KPI', unit: '°', min: 0, max: 20, steered: true, hint: 'Kingpin inclination (steered designs).' },
-  caster: { label: 'Caster', unit: '°', min: -1, max: 12, steered: true, hint: 'Steered designs.' },
-  scrubRadius: { label: 'Scrub radius', unit: 'mm', min: -40, max: 80, steered: true, hint: 'At the ground (steered designs): large values kick the steering.' },
-  trail: { label: 'Mechanical trail', unit: 'mm', min: -10, max: 60, steered: true, hint: 'Steered designs: negative trail makes the steering want to turn further by itself.' },
-  antiDive: { label: 'Anti-dive', unit: '%', min: -20, max: 100, car: true, hint: 'Front, braking.' },
-  antiSquat: { label: 'Anti-squat', unit: '%', min: -20, max: 120, car: true, hint: 'Rear, accelerating.' },
-};
-export const BOUND_KINDS = Object.keys(BOUND_META) as BoundKind[];
-/** A bound a design (or the car: root null) is at or past. */
+export type BoundKind = VehicleGoalKind | GoalKind;
+export interface Bound {
+  /** The app's row, given back with what it's at. */
+  id?: string;
+  kind: BoundKind;
+  /** Absent: no limit on that side. */
+  min?: number; max?: number;
+  /** The corners it's about (absent: all four). */
+  corners?: CornerId[];
+}
+/** A limit a design (or the car: root null) is at or past. */
 export interface ActiveBound {
+  id?: string;
   root: CornerId | null; kind: BoundKind; side: 'min' | 'max'; value: number;
-  /** The bound it is held at: the set one, or the start's value when the design started past it (`held`). */
+  /** The end it is held at: the set one, or the start's value when the design started past it (`held`). */
   bound: number;
-  /** Past the set bound from the start: held to no worse than its start value (`bound`), the set one being `set`. */
+  /** Past the set end from the start: held to no worse than its start value (`bound`), the set one being `set`. */
   held?: boolean; set?: number;
 }
 
@@ -575,12 +571,11 @@ export const evaluateVehicle = (p: VehicleProblem, geometries: Partial<Record<Co
  */
 export const vehicleGoalValue: (kind: VehicleGoalKind, p: VehicleProblem, e: VehicleEval, corners?: CornerId[]) => number | null = engine('vehicleGoalValue');
 
-/** The bounded characteristics' values now: per design (one travel sweep each), and the car's anti-dive / anti-squat. */
-export const boundValues: (p: VehicleProblem, e: VehicleEval) => { root: CornerId | null; kind: BoundKind; value: number | null }[] = engine('boundValues');
+/** The limited characteristics' values now, each with its limit's row: per design (one travel sweep each), and the car's. */
+export const boundValues: (p: VehicleProblem, e: VehicleEval) => { root: CornerId | null; kind: BoundKind; id: string; value: number | null }[] = engine('boundValues');
 
 /** The bounds a result is at (within 2 % of the span) or past. */
-export const activeBounds = (p: VehicleProblem, e: VehicleEval, start?: Map<string, number>): ActiveBound[] =>
-  call('activeBounds', [p, e, start && [...start].map(([k, value]) => { const [root, kind] = k.split('.'); return { root: root === 'null' ? null : root, kind, value }; })]);
+export const activeBounds: (p: VehicleProblem, e: VehicleEval, start?: { root: CornerId | null; /** Which of the problem's limits. */ i: number; value: number }[]) => ActiveBound[] = engine('activeBounds');
 
 /**
  * Round 10, L4i: a check whether a design (x) keeps within the characteristic limits, as the optimizer holds them: a

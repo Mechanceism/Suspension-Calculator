@@ -5,6 +5,7 @@
  * not deleted. Chosen in the setup wizard (its first step) or in Optimize → Tests; saved with the design.
  */
 import { goalOf, withGoal } from './goalList';
+import { useCaseLimits } from './limitList';
 import { useApp, type DesignState } from './store';
 import { TEST_PRESETS, newTestId, type TestDesign } from './tests';
 import { PROFILES, cloneProfile, type BuiltinProfile } from '../core/tests/checks';
@@ -75,7 +76,7 @@ export function withUseCase(d: Pick<DesignState, 'tests' | 'vehicleOptimizer' | 
     goals = withGoal(goals, k, { on: u.goals.includes(k), ...(t !== undefined && u.goals.includes(k) ? { target: { text: String(t), value: t } } : {}) });
   }
   goals = withGoal(goals, 'testTime', { on: true, weight: { text: String(u.timeWeight), value: u.timeWeight } });
-  return { useCase: id, tests, vehicleOptimizer: { ...d.vehicleOptimizer, goals }, tow: { ...d.tow, on: u.trailer ? true : d.tow.on } };
+  return { useCase: id, tests, vehicleOptimizer: { ...d.vehicleOptimizer, goals, limits: useCaseLimits(d.vehicleOptimizer.limits, u.label) }, tow: { ...d.tow, on: u.trailer ? true : d.tow.on } };
 }
 
 /** Apply a use case to the current design. */

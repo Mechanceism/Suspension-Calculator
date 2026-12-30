@@ -197,8 +197,8 @@ pub fn call(name: &str, args: &str) -> Result<String, String> {
         };
         "evaluateVehicle"(p: OptProblem, geoms: Geometries) => evaluate_vehicle(&p.ask, &p.car, geoms, None, None, true).map(|e| obj! { data: e, id: keep(e) });
         "vehicleGoalValue"(kind: VehicleGoalKind, p: OptProblem, e: K<VehicleEval>, corners: Option<Vec<CornerId>>) => vehicle_goal_value(kind, &p, &e, &corners.unwrap_or_default());
-        "boundValues"(p: OptProblem, e: K<VehicleEval>) => bound_values(&p, &e).into_iter().map(|((root, kind), value)| obj! { root: root, kind: kind, value: value }).collect::<Vec<_>>();
-        "activeBounds"(p: OptProblem, e: K<VehicleEval>, start: Option<Vec<StartAt>>) => active_bounds(&p, &e, &start.unwrap_or_default().into_iter().map(|s| ((s.root, s.kind), s.value)).collect());
+        "boundValues"(p: OptProblem, e: K<VehicleEval>) => bound_values(&p, &e).into_iter().map(|((root, i), value)| obj! { root: root, kind: p.ask.bounds[i].kind, id: p.ask.bounds[i].id, value: value }).collect::<Vec<_>>();
+        "activeBounds"(p: OptProblem, e: K<VehicleEval>, start: Option<Vec<StartAt>>) => active_bounds(&p, &e, &start.unwrap_or_default().into_iter().map(|s| ((s.root, s.i), s.value)).collect());
         "fitMonoshocks"(shared: Ends<AxleShared>, corners: Vec<crate::calls_parts::CornerIn>, sprung: Cor<f64>, rest: Cor<f64>, auto: bool) => { let c: Vec<VehicleCorner> = corners.into_iter().map(|c| c.corner()).collect(); let c: [VehicleCorner; 4] = c.try_into().map_err(|_| "fitMonoshocks needs four corners")?; fit_monoshocks(&shared, &c, |k| sprung[k], |k| rest[k], auto) };
         "vehicleObjective"(p: OptProblem) => { let o = Objective::new(&p); obj! { goals: o.goals, x0: o.bounds.x0, lo: o.bounds.lo, hi: o.bounds.hi, id: keep(o) } };
         "objectiveResiduals"(o: K<Objective>, x: Vec<f64>) => o.residuals(&x);
@@ -253,7 +253,7 @@ fn case_data(c: &CaseSpec) -> Raw {
         None => obj! { name: c.name, kind: c.kind, g: c.g, lateralG: c.load.lateral_g, brakingG: c.load.braking_g, accelG: c.load.accel_g, weight: c.weight },
     }
 }
-#[derive(Deserialize)] struct StartAt { root: Option<CornerId>, kind: BoundKind, value: f64 }
+#[derive(Deserialize)] struct StartAt { root: Option<CornerId>, i: usize, value: f64 }
 #[derive(Deserialize)] struct Warm { g: f64, #[serde(default)] pose: Option<ChassisPose> }
 /// Infinity reaches here as null.
 #[derive(Deserialize)] struct EndsInf { #[serde(with = "crate::json::inf")] front: f64, #[serde(with = "crate::json::inf")] rear: f64 }

@@ -19,7 +19,7 @@ editor). Which defaults count as sourced is `SOURCED` in `src/core/vehicle/chara
 column below; a range you edit is yours and loses its ≈.
 
 **The ranges are a guide, not a target.** The optimizer doesn't aim for them. It moves the free coordinates for its goals
-and the tests, within its *Limits*, so an optimized car can sit outside a kind's ranges and still be a good car of
+and the tests, within its *Limits* (which a kind's ranges can be: *Use as limits*, round 39), so an optimized car can sit outside a kind's ranges and still be a good car of
 that kind.
 
 **Why an autocross-optimized car can fall outside the autocross ranges.** Before round 6, one kind, *Autocross / track*,

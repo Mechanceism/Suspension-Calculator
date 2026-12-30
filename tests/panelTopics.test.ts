@@ -73,7 +73,7 @@ describe('the results by topic, with pins', () => {
 describe('topics', () => {
   it('each has an icon, a name and its own panel; the titles the search and the locks use lead to one', () => {
     const corner = cornerTopics(m.corner, 3), car = vehicleTopics(m.vehicle, m.corner, 0);
-    for (const topics of [corner, car, ...(['corner', 'vehicle', 'tests'] as const).map((t) => optimizeTopics(t, { goals: 1, cornerGoals: 1, limits: 1 }))] as { id: string; short: string }[][]) {
+    for (const topics of [corner, car, ...(['corner', 'vehicle', 'tests'] as const).map((t) => optimizeTopics(t, { goals: 1, cornerGoals: 1, limits: 1, cornerLimits: 0 }))] as { id: string; short: string }[][]) {
       expect(new Set(topics.map((t) => t.id)).size).toBe(topics.length);
       expect(new Set(topics.map((t) => t.short)).size).toBe(topics.length);
     }

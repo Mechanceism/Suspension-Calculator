@@ -83,10 +83,13 @@ describe('round 21: the steering let go mid-turn', () => {
     expect(p0.goals.map((g) => g.kind)).toEqual(expect.arrayContaining(['returnTime', 'returnOvershoot']));
     expect(p0.goals.some((g) => (g.kind as string) === 'caster')).toBe(false);
     const root = p0.roots.FL;
-    const caster = (g: never) => goalValue('caster', sampleCorner(g, { droop: -50, bump: 50, samples: 9, goals: [{ kind: 'caster', target: 0, weight: 1 }] })!)!;
+    const at = (kind: 'caster' | 'trail', g: never) => goalValue(kind, sampleCorner(g, { droop: -50, bump: 50, samples: 9, goals: [{ kind, target: 0, weight: 1 }] })!)!;
+    const caster = (g: never) => at('caster', g);
     expect(Math.abs(caster(p0.designs[root]!.geometry as never))).toBeLessThan(0.1);
     const r = optimizeVehicle({ ...p0, maxIterations: 20 });
-    expect(caster(r.geometries[root]! as never)).toBeGreaterThan(3);
+    // (Round 39: no limit is on by itself, and it gets there with less caster, 1.6°, and the trail it needs, 23 mm.)
+    expect(caster(r.geometries[root]! as never)).toBeGreaterThan(1);
+    expect(at('trail', r.geometries[root]! as never)).toBeGreaterThan(10);
     const e = evaluateVehicle(p0, r.geometries as never)!;
     expect(vehicleGoalValue('returnTime', p0, e)!).toBeLessThan(1.5);
     expect(vehicleGoalValue('returnOvershoot', p0, e)!).toBeLessThan(16);

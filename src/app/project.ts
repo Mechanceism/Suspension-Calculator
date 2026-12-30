@@ -72,6 +72,7 @@ import { readLearning } from '../core/optimize/heldLearning';
 import { LOWER_LIMIT_GOALS, GOAL_KINDS, type GoalKind } from '../core/optimize/corner';
 import { VEHICLE_GOAL_KINDS } from '../core/optimize/vehicle';
 import { LIST_KINDS, newRow, listKindOfCorner, isScoped, withEveryGoal, type GoalRow, type ListKind } from './goalList';
+import { LIMIT_KINDS, newLimit, defaultLimits, withEveryLimit, USUAL_KINDS, type LimitRow } from './limitList';
 import { checkDriveline, matchesSettings, type Driveline, type MotorSpec } from './driveline';
 import { torqueReactionOf, DEFAULT_FINAL_DRIVE } from './torqueReaction';
 import { mcsOf, valvesOf, isMcId, isValveId, isAbsId, dualOf, MC_TYPES, MAIN_MC, MAIN_HANDBRAKE, type BrakeLines, type McSpec, type ValveSpec, type AbsSpec } from './brakeLines';
@@ -88,7 +89,7 @@ import { SECOND_KEYS, SECOND_META, newSecond, type EditableSecond } from './seco
 import { isTireId, tidyTires, type TireSpec } from './tireNodes';
 
 export const FILE_FORMAT = 'suspension-calculator-project';
-export const FORMAT_VERSION = 95;
+export const FORMAT_VERSION = 96;
 export const APP_VERSION: string = pkg.version;
 
 type FieldJson = { text: string; value: number };
@@ -159,8 +160,8 @@ export interface ProjectFile {
     goals: GoalRowJson[] | Record<string, GoalJson>;
     lateralG: FieldJson; brakingG: FieldJson; accelG: FieldJson; keepClose: FieldJson; caseSource?: string; starts?: number;
     combinedLatG?: FieldJson; combinedBrakeG?: FieldJson; exitLatG?: FieldJson; exitAccelG?: FieldJson; caseWeights?: Record<string, number>;
-    /** F28 (format 52): characteristic bounds and asking at them. */
-    bounds?: Record<string, { on: boolean; min: FieldJson; max: FieldJson }>; askLimits?: boolean;
+    /** The limits (format 96; before it `bounds`, one a characteristic) and asking at them. */
+    limits?: LimitRowJson[]; askLimits?: boolean;
     /** Round 12, N6 (format 62): the optimize loop's settings. */
     loop?: LoopSettings;
   };
@@ -353,7 +354,7 @@ export function serializeProject(d: DesignState, name: string, include: { tests:
       ...(d.vehicleOptimizer.exitLatG ? { exitLatG: fj(d.vehicleOptimizer.exitLatG) } : {}),
       ...(d.vehicleOptimizer.exitAccelG ? { exitAccelG: fj(d.vehicleOptimizer.exitAccelG) } : {}),
       ...(d.vehicleOptimizer.caseWeights ? { caseWeights: { ...d.vehicleOptimizer.caseWeights } } : {}),
-      bounds: Object.fromEntries(Object.entries(d.vehicleOptimizer.bounds ?? {}).map(([k, b]) => [k, { on: b.on, min: fj(b.min), max: fj(b.max) }])),
+      limits: d.vehicleOptimizer.limits.map(limitJson),
       askLimits: d.vehicleOptimizer.askLimits !== false,
       ...loopJson(d.vehicleOptimizer.loop ?? loopInUse.get()),
       ...(d.vehicleOptimizer.heldLearning ? { heldLearning: JSON.parse(JSON.stringify(d.vehicleOptimizer.heldLearning)) as unknown } : {}),
@@ -756,6 +757,9 @@ const MIGRATIONS: Record<number, (f: Json) => Json> = {
   // 94 → 95: the goal list holds a row for every kind, off until ticked (round 39, O3): an older file's list is completed as
   // it is read (`withEveryGoal`).
   94: (f) => ({ ...f, formatVersion: 95 }),
+  // 95 → 96: the limits as rows on any characteristic, every one listed and none on by itself (round 39). An older file's
+  // ten were on for everyone: the ones changed stay on, the ones left as they came are off (`limitsOfBounds`).
+  95: (f) => ({ ...f, formatVersion: 96, ...(isObj(f.vehicleOptimizer) ? { vehicleOptimizer: limitsOfBounds(f.vehicleOptimizer) } : {}) }),
   39:(f) => ({ ...f, formatVersion: 40, ...(isObj(f.vehicle) && isObj(f.vehicle.fields) ? { vehicle: { ...f.vehicle, fields: { ...f.vehicle.fields, rollingResistance: { text: '0', value: 0 } } } } : {}) }),
   // 34 → 35: aero side force, roll sensitivity and balance shift off.
   34: (f) => ({ ...f, formatVersion: 35, ...(isObj(f.aero) && isObj(f.aero.fields) ? { aero: { ...f.aero, fields: { ...f.aero.fields, CsA: { text: '0', value: 0 }, sideCp: { text: '900', value: 900 }, rollSensF: { text: '0', value: 0 }, rollSensR: { text: '0', value: 0 }, yawBalance: { text: '0', value: 0 } } } } : {}) }),
@@ -996,6 +1000,48 @@ function readGoal(k: string, g: Json, d: GoalSetting, rf: (x: unknown, q: Quanti
 /** Format 67: a goal row as saved (its kind, the corners it is about when not all four, its settings). */
 type GoalRowJson = GoalJson & { id?: string; kind: string; corners?: CornerId[] };
 const rowJson = (r: GoalRow): GoalRowJson => ({ id: r.id, kind: r.kind, ...(r.corners?.length && r.corners.length < 4 ? { corners: [...r.corners] } : {}), ...goalJson(r.kind, r) });
+/** Round 39: a limit as saved (an end left out: no limit on that side). */
+interface LimitRowJson { id: string; kind: string; on: boolean; min?: FieldJson; max?: FieldJson; corners?: string[]; by?: string; goal?: string }
+const limitJson = (r: LimitRow): LimitRowJson => ({
+  id: r.id, kind: r.kind, on: r.on, ...(r.min ? { min: fj(r.min) } : {}), ...(r.max ? { max: fj(r.max) } : {}),
+  ...(r.corners?.length && r.corners.length < 4 ? { corners: [...r.corners] } : {}), ...(r.by ? { by: r.by } : {}), ...(r.goal ? { goal: r.goal } : {}),
+});
+/** The limits read back (unknown kinds dropped); none in the file: a new project's. */
+function readLimits(raw: unknown, rf: (x: unknown, q: Quantity, fb: Field, where: string) => Field): LimitRow[] {
+  if (!Array.isArray(raw)) return defaultLimits();
+  const out: LimitRow[] = [];
+  const zero = { text: '0', value: 0 };
+  for (const l of raw as unknown[]) {
+    if (!isObj(l) || typeof l.kind !== 'string' || !(LIMIT_KINDS as readonly string[]).includes(l.kind)) continue;
+    const kind = l.kind as ListKind;
+    const corners = Array.isArray(l.corners) ? CORNER_IDS.filter((id) => (l.corners as unknown[]).includes(id)) : [];
+    out.push({
+      id: typeof l.id === 'string' && l.id && !out.some((r) => r.id === l.id) ? l.id : newLimit(kind).id, kind, on: l.on === true,
+      ...(isObj(l.min) ? { min: rf(l.min, 'ratio', zero, `${kind} limit min`) } : {}), ...(isObj(l.max) ? { max: rf(l.max, 'ratio', zero, `${kind} limit max`) } : {}),
+      ...(isScoped(kind) && corners.length && corners.length < 4 ? { corners } : {}),
+      ...(typeof l.by === 'string' && l.by ? { by: l.by } : {}), ...(typeof l.goal === 'string' && l.goal ? { goal: l.goal } : {}),
+    });
+  }
+  return out;
+}
+/** Format 95's `bounds` (one a characteristic, all on in a new project) as rows: the edited ones that were on stay on. */
+function limitsOfBounds(vo: Json): Json {
+  const { bounds, ...rest } = vo;
+  if (!isObj(bounds)) return rest;
+  const num = (x: unknown) => (isObj(x) && typeof x.value === 'number' && Number.isFinite(x.value) ? x.value : null);
+  const rows = USUAL_KINDS.flatMap((k): LimitRow[] => {
+    const b = bounds[k];
+    if (!isObj(b)) return [];
+    const [x, y] = [num(b.min), num(b.max)];
+    if (x === null || y === null) return [];
+    const usual = newLimit(k, undefined, false);
+    // (Bump steer's number is a size: its minimum never did anything.)
+    const same = (k === 'bumpSteer' || Math.min(x, y) === usual.min?.value) && Math.max(x, y) === usual.max?.value;
+    const [lo, hi] = x <= y ? [b.min, b.max] : [b.max, b.min];
+    return [{ ...usual, id: `limit:${k}`, on: b.on !== false && !same, ...(k === 'bumpSteer' ? {} : { min: lo as unknown as Field }), max: hi as unknown as Field }];
+  });
+  return { ...rest, limits: withEveryLimit(rows) as unknown as Json[] };
+}
 /** The goal rows read back (unknown kinds dropped). */
 function readRows(raw: unknown[], rf: (x: unknown, q: Quantity, fb: Field, where: string) => Field): GoalRow[] {
   const out: GoalRow[] = [];
@@ -1090,10 +1136,7 @@ function readVehicleOptimizer(raw: unknown, warnings: string[]): VehicleOptimize
     ...(raw.exitLatG ? { exitLatG: rf(raw.exitLatG, 'ratio', zero, 'power-on exit lateral g') } : {}),
     ...(raw.exitAccelG ? { exitAccelG: rf(raw.exitAccelG, 'ratio', zero, 'power-on exit accelerating g') } : {}),
     ...(cw && Object.keys(cw).length ? { caseWeights: cw } : {}),
-    bounds: Object.fromEntries((Object.keys(d.bounds) as (keyof typeof d.bounds)[]).map((k) => {
-      const b = isObj(raw.bounds) && isObj((raw.bounds as Json)[k]) ? (raw.bounds as Json)[k] as Json : null;
-      return [k, b ? { on: b.on !== false, min: rf(b.min, 'ratio', d.bounds[k].min, `${k} bound min`), max: rf(b.max, 'ratio', d.bounds[k].max, `${k} bound max`) } : d.bounds[k]];
-    })) as VehicleOptimizerSetup['bounds'],
+    limits: readLimits(raw.limits, rf),
     askLimits: raw.askLimits !== false,
     ...readLoop(raw.loop),
     ...(() => { const l = readLearning(raw.heldLearning); return l ? { heldLearning: l } : {}; })(),

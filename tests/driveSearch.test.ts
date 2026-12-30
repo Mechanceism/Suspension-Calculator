@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { searchCandidates, nextSigma, bestBelow, gaussian, SEARCH_SIGMA0, SEARCH_SIGMA_MIN, SEARCH_SIGMA_MAX } from '../src/core/optimize/driveSearch';
 import { boundsGuard, boundValues, evaluateVehicle, reportVehicle, vehicleBounds, type VehicleProblem } from '../src/core/optimize/vehicle';
-import { defaultDesign, defaultBounds, type AppState } from '../src/app/store';
+import { defaultDesign, type AppState } from '../src/app/store';
+import { usualLimits } from './usualLimits';
 import { buildVehicleProblem as buildVehicleProblem0 } from '../src/app/optimizer';
 import { onlyPicked } from './onlyPicked';
 import { setDriveTries, useLoop, DRIVE_TRIES_CHOICES, searchBatch } from '../src/app/testOptimize';
@@ -91,17 +92,16 @@ describe('driving search candidates', () => {
 
 describe('driving search guard: the characteristic limits', () => {
   const geoms = (p: VehicleProblem) => Object.fromEntries(Object.entries(p.designs).map(([r, d]) => [r, d!.geometry]));
-  const problem = (bounds = defaultBounds()) => {
+  const problem = (limits = usualLimits()) => {
     const d = defaultDesign();
     const f = (x: number) => ({ text: String(x), value: x });
-    return buildVehicleProblem({ ...d, vehicleOptimizer: { ...d.vehicleOptimizer, bounds, ranges: { 'FL.lcaOut.y': { lo: f(-25), hi: f(25) } } } } as unknown as AppState).problem;
+    return buildVehicleProblem({ ...d, vehicleOptimizer: { ...d.vehicleOptimizer, limits, ranges: { 'FL.lcaOut.y': { lo: f(-25), hi: f(25) } } } } as unknown as AppState).problem;
   };
 
   it('turns down a design past a limit, allows one within', () => {
     const p0 = problem();
     const kpi0 = boundValues(p0, evaluateVehicle(p0, geoms(p0))!).find((v) => v.kind === 'kpi')!.value!;
-    const tight = defaultBounds();
-    tight.kpi.max = { text: String(kpi0 + 0.2), value: kpi0 + 0.2 };
+    const tight = usualLimits({ kpi: { max: { text: String(kpi0 + 0.2), value: kpi0 + 0.2 } } });
     const p = problem(tight);
     const start = vehicleBounds(p).x0;
     const ok = boundsGuard(p, start);

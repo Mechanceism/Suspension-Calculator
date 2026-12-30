@@ -4,7 +4,6 @@
  */
 import type { CornerTopic, VehicleTopic } from './topics';
 import { create } from 'zustand';
-import { BOUND_KINDS, BOUND_META, type BoundKind } from '../core/optimize/vehicle';
 import { parseValue, formatValue, type Quantity } from '../core/units/units';
 import { vec3, type Vec3 } from '../core/math/vec3';
 import { customFromWishbone, type CustomLinkage } from '../core/suspension/customLinkage';
@@ -25,6 +24,7 @@ import { parseTireSize } from '../core/tire/size';
 import type { FixedCaseKind } from '../core/optimize/vehicle';
 import type { HeldLearning } from '../core/optimize/heldLearning';
 import { starterGoals, type GoalRow } from './goalList';
+import { defaultLimits, type LimitRow } from './limitList';
 import { DEFAULT_GRIP } from '../core/tire/grip';
 import { DEFAULT_MF, type MFCoeffs } from '../core/tire/magicFormula';
 import type { TirModel } from '../core/tire/tir';
@@ -1386,8 +1386,8 @@ export interface VehicleOptimizerSetup {
   caseSource?: string;
   /** Gradient runs (1 = local from the current design; more = wide search from the best DOE samples too). */
   starts?: number;
-  /** F28 (round 5): bounds on the characteristics (generic, wide; on by default). */
-  bounds: Record<BoundKind, { on: boolean; min: Field; max: Field }>;
+  /** Round 39: the project's limits (limitList.ts), every optimizer's; none on until a setting or the user turns one on. */
+  limits: LimitRow[];
   /** F28: at a bound mid-run, ask whether to go past it (off: stay within). */
   askLimits: boolean;
   /**
@@ -1437,12 +1437,9 @@ export const DEFAULT_RATE_BATCH = 12;
 /** The loop's settings in use (registered by the loop's module): what a project without its own saves. */
 export const loopInUse: { get: () => LoopSettings | undefined } = { get: () => undefined };
 
-export const defaultBounds = (): VehicleOptimizerSetup['bounds'] =>
-  Object.fromEntries(BOUND_KINDS.map((k) => [k, { on: true, min: field(BOUND_META[k].min, 'ratio'), max: field(BOUND_META[k].max, 'ratio') }])) as VehicleOptimizerSetup['bounds'];
-
 export function defaultVehicleOptimizerSetup(): VehicleOptimizerSetup {
   return {
-    bounds: defaultBounds(),
+    limits: defaultLimits(),
     askLimits: true,
     ranges: {},
     // Round 21, V4: the steering's limits on by default (goalList.ts STARTER_GOALS).

@@ -51,6 +51,7 @@ import { SteerFields } from './SteeringPanel';
 import { fromDisplay, localNow, toDisplay, useDisplay } from '../units';
 import { openOptimizeSettings, useOptimizeMenu } from '../optimizeMenuStore';
 import { RunWith, named } from './RunWith';
+import { OutsideUsual, outsideOfCar } from './OutsideUsual';
 import { useLoop, optimizeTests, exploreRanges, acceptExploration, acceptSplit, setMaxWiden, isUnfixable, WIDEN_CHOICES, widenLabel, MIN_STEP_CHOICES, setMinStep, stepLabel, DRIVE_TRIES_CHOICES, setDriveTries, SEARCH_MOVES_CHOICES, setSearchMoves, resetHeldLearning, tuneSpringsDampers, setRateSettings, rateVars, RATE_SPREAD_CHOICES, RATE_BUDGET_CHOICES, rateTuningSummary, setSizeBrakes, sizeBrakesFrom, testsInScope, answerLimitAsk, pickedTests, type Scope } from '../testOptimize';
 import type { RoundProgress, LimitAsk } from '../testOptimize';
 import { CHECK_MIN } from '../../core/optimize/heldLearning';
@@ -1487,6 +1488,8 @@ export function TestsOptimizeRun() {
   );
 }
 
+/** The design as it is now (the loop has applied its rounds): what of it is outside its usual range. */
+const outsideNow = () => { const { problem } = buildVehicleProblem(useApp.getState()); return outsideOfCar(problem, Object.fromEntries(Object.entries(problem.designs).map(([r, d]) => [r, d!.geometry]))); };
 /** On the ticked tests: until they pass, improve, explore wider ranges. `test`: the active one. */
 function OptimizeSection({ test }: { test: TestDesign }) {
   const loop = useLoop();
@@ -1565,6 +1568,7 @@ function OptimizeSection({ test }: { test: TestDesign }) {
       {loop.outcome === 'improved' && <p className="small-text ok-text">Done improving. Each applied round can be undone (Ctrl+Z).</p>}
       {loop.outcome === 'stopped' && <p className="small-text muted">Stopped.</p>}
       {(loop.outcome === 'stuck' || loop.outcome === 'error' || loop.outcome === 'improved') && loop.explanation.map((x) => <p key={x} className={`small-text ${loop.outcome === 'improved' ? 'muted' : 'warn-text'}`}>{x}</p>)}
+      {!loop.running && loop.outcome && loop.outcome !== 'error' && loop.mode !== 'explore' && <OutsideUsual of={loop.log} find={outsideNow} />}
       {loop.exploration && (
         <div className="opt-result">
           <div className="locks-head">Wider ranges (preview)</div>

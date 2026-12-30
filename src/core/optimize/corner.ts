@@ -131,6 +131,9 @@ export type Hold =
   | { arm: 'uca' | 'lca'; which: 'length' | 'inclination' | 'planAngle' | 'frontViewAngle' }
   | { dimension: DimensionSpec };
 
+/** Round 39: a limit on one of the design's numbers (`Bound`, vehicle.ts). */
+export interface CornerBound { id?: string; kind: GoalKind; min?: number; max?: number }
+
 export interface CornerProblem {
   geometry: DoubleWishboneGeometry;
   /** Travel range (wheel center, mm): droop (negative) to bump. */
@@ -147,6 +150,8 @@ export interface CornerProblem {
   holds?: Hold[];
   /** Dimensions the optimizer must keep within a range (e.g. an arm's length between two values): mm / deg. */
   ranges?: { hold: Hold; lo: number; hi: number }[];
+  /** Limits on the design's own numbers (absent: none). */
+  bounds?: CornerBound[];
   /** Weight of the "prefer small changes" term (per 10 mm moved). */
   keepClose?: number;
   /** Wheelbase, mm (Ackermann goal; default 1550). */
@@ -240,6 +245,8 @@ export interface CornerReport {
   /** Variable values before / after, and whether each ended on its range limit. */
   variables: (Variable & { before: number; after: number; atLimit: boolean })[];
   goals: GoalReport[];
+  /** The limits the result is at or past (absent: none). */
+  atBounds?: import('./vehicle').ActiveBound[];
 }
 
 export interface CornerOptimizeResult extends CornerReport { lsq: LsqResult }

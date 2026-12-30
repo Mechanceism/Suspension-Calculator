@@ -12,7 +12,8 @@
  *    tested without applying it and shown for the user to accept or reject.
  */
 import { create } from 'zustand';
-import { goalOf, withGoal } from './goalList';
+import { goalOf, withGoal, metaOf, type ListKind } from './goalList';
+import { endsOf, limitMeta, usedRows } from './limitList';
 import { dropCheckText } from '../core/tests/drop';
 import { planStartOf, type TestRun } from '../core/tests/run';
 import type { Severity } from '../core/tests/checks';
@@ -20,7 +21,7 @@ import type { DoubleWishboneGeometry } from '../core/suspension/doubleWishbone';
 import { variableValue, withVariables, type Variable } from '../core/optimize/corner';
 import { HELD_KINDS, HELD_META, designJacobian, heldCandidates, designCharacteristics, type HeldKind, type DesignJacobian } from '../core/optimize/characteristicMoves';
 import { learnBatch, learningFor, learningContext, samplingOf, type HeldLearning, type HeldTry } from '../core/optimize/heldLearning';
-import { BOUND_META, type VehicleProblem, type ActiveBound } from '../core/optimize/vehicle';
+import { type VehicleProblem, type ActiveBound } from '../core/optimize/vehicle';
 import { CORNER_IDS, type CornerId } from '../core/vehicle/vehicle';
 import { loopInUse, DEFAULT_SEARCH_BATCH, DEFAULT_RATE_BATCH, type LoopSettings, type RateSettings, type SearchMoves } from './store';
 import { useApp, vehicleOptimizedPatch, mergedCorners, rootOf, pickDesign, CORNER_NAMES, type Field, type RateUpdate, type AppState, type DamperKey, type DesignState, isVehScalar, type VehUpdateKey } from './store';
@@ -317,7 +318,14 @@ const timeRefs = new Map<string, number>();
 export const testScore = (r: TestRun, mode: 'pass' | 'improve' | 'explore', testId?: string): number => {
   const w = timeWeight();
   if (w > 0 && testId && r.time && !timeRefs.has(testId)) timeRefs.set(testId, r.time);
-  return coreTestScore(r, mode, w > 0 ? { weight: w, ref: testId ? timeRefs.get(testId) : undefined } : undefined);
+  return coreTestScore(r, mode, w > 0 ? { weight: w, ref: testId ? timeRefs.get(testId) : undefined } : undefined) + overTime(r.time);
+};
+/** Round 39: a limit on the test time: 3 points for every 1 % past it (a Fail costs 100), so a design within it is always the better one. */
+const overTime = (time: number | undefined) => {
+  const s = useApp.getState();
+  if (!time) return 0;
+  const most = Math.min(...usedRows(s.vehicleOptimizer.goals, s.vehicleOptimizer.limits, (id) => rootOf(id, s.links)).limits.filter((l) => l.kind === 'testTime').map((l) => endsOf(l)[1]));
+  return Number.isFinite(most) && most > 0 ? 300 * Math.max(0, time / most - 1) : 0;
 };
 /** A set of runs' score as the optimize loop counts it: each test's score, priority-weighted when several. */
 const scoreOfRuns = (tests: TestDesign[], runs: TestRun[], mode: 'pass' | 'improve' | 'explore') => {
@@ -615,6 +623,8 @@ function growRanges(moves: { key: string; value: number }[]) {
 
 const ADJ_NAME: Record<string, [string, string]> = { staticCamber: ['Static camber', '°'], staticToe: ['Static toe', '°'], tirePressure: ['Tire pressure', 'kPa'], rideHeight: ['Ride height', 'mm'], springRate: ['Spring rate', 'N/mm'], barRate: ['Anti-roll bar', ''] };
 const round2 = (x: number) => Number(x.toFixed(2));
+/** The least a limit is widened by: 0.1 of its unit, less for the kinds counted in hundredths. */
+const smallStep = (k: ListKind) => (metaOf(k).tolerance < 0.02 ? 0.02 : 0.1);
 
 /** Round 10, L4d: one limit the loop offers to go past. */
 export interface LimitChoice { key: string; text: string }
@@ -655,7 +665,7 @@ export async function offerLimits(
   const items: Item[] = [];
   const byBound = new Map<string, { a: ActiveBound; roots: string[] }>();
   for (const a of result.atBounds ?? []) {
-    const k = `bound.${a.kind}.${a.side}`;
+    const k = `bound.${a.id ?? a.kind}.${a.side}`;
     const g = byBound.get(k) ?? { a, roots: [] };
     if (a.root) g.roots.push(a.root);
     // The furthest out sets the group's bound (a design held at its start value past the set one).
@@ -663,21 +673,22 @@ export async function offerLimits(
     byBound.set(k, g);
   }
   for (const [key, { a, roots }] of byBound) {
-    const b = o.bounds[a.kind];
+    const b = o.limits.find((l) => l.id === a.id);
     if (!b?.on || declined.has(key)) continue;
-    const lo = Math.min(b.min.value, b.max.value), hi = Math.max(b.min.value, b.max.value);
-    const step = Math.max(0.2 * (hi - lo), 0.1);
+    const [lo, hi] = endsOf(b);
+    // (One end only: a fifth of its size.)
+    const step = Math.max(0.2 * (Number.isFinite(hi - lo) ? hi - lo : Math.abs(Number.isFinite(hi) ? hi : lo)), smallStep(b.kind));
     const at = a.side === 'max' ? Math.max(hi, a.bound) : Math.min(lo, a.bound);
     const next = round2(a.side === 'max' ? at + step : at - step);
-    const m = BOUND_META[a.kind];
-    const where = `${m.label}${roots.length ? ` (${roots.join(', ')})` : ''}`;
+    const m = limitMeta(b.kind);
+    const where = `${m.short}${roots.length ? ` (${roots.join(', ')})` : ''}`;
     const what = a.held
       ? `is held at its start value ${round2(at)} ${m.unit} (past its ${round2(a.side === 'max' ? hi : lo)} ${m.unit} ${a.side === 'max' ? 'maximum' : 'minimum'}: no worse than it started)`
       : `reached its ${round2(at)} ${m.unit} ${a.side === 'max' ? 'maximum' : 'minimum'}`;
     items.push({
       key,
       text: `${where} ${what} → allow ${a.side === 'max' ? 'up to' : 'down to'} ${next} ${m.unit}`,
-      apply: (v) => ({ ...v, bounds: { ...v.bounds, [a.kind]: { ...v.bounds[a.kind], [a.side]: { text: String(next), value: next } } } }),
+      apply: (v) => ({ ...v, limits: v.limits.map((l) => (l.id === b.id ? { ...l, [a.side]: { text: String(next), value: next } } : l)) }),
     });
   }
   for (const x of result.variables) {

@@ -92,8 +92,12 @@ export function settingsIndex(s: { activeCorner: CornerId; geom: EditableGeometr
   for (const m of Object.values(DAMPER_META)) corner('Damper & bump stop', m.label);
   corner('Damper & bump stop', 'Damper curve');
   corner('Damper & bump stop', 'Target ζ');
+  for (const t of ['Droop travel', 'Bump travel']) corner('Damper & bump stop', t);
+  for (const t of ['Corner load', 'Installed length (mount to mount)']) corner('Spring & load', t);
+  for (const t of ['Arm bushings, radial', 'Arm bushings, axial']) corner('Corner', t);
   for (const m of Object.values(STEER_META)) corner('Steering', m.label);
   corner('Steering', 'Mechanism');
+  for (const t of ['Steers', 'Power steering']) corner('Steering', t);
   corner('Steering', 'Tire forces at the patch…');
   for (const k of ['tireDiameter', 'tireWidth', 'rimDiameter', 'shoulderRadius', 'wheelOffset', 'rimWidth'] as const) corner('Tire', SCALAR_META[k].label);
   for (const m of Object.values(TIRE_META)) corner('Tire', m.label);
@@ -106,6 +110,11 @@ export function settingsIndex(s: { activeCorner: CornerId; geom: EditableGeometr
   for (const m of Object.values(AERO_META)) add('aero', 'Aero → In use', m.label);
   vehicle('Static ride height', 'Set spring preload per corner for design ride height');
   for (const m of Object.values(PT_META)) vehicle('Powertrain', m.label);
+  for (const t of ['Powered', 'Drive', 'Differential']) vehicle('Powertrain', t);
+  vehicle('Powertrain', VEHICLE_META.driveSplit.label);
+  for (const t of ['Steers', 'Power steering', 'Mechanism']) vehicle('Steering', t);
+  for (const m of Object.values(STEER_META)) vehicle('Steering', m.label);
+  for (const t of ['Brake', 'ABS', VEHICLE_META.brakeBias.label]) vehicle('Brake system', t);
   for (const m of Object.values(TOW_META)) vehicle('Towing', m.label);
   for (const m of [...Object.values(BRAKE_META), ...Object.values(FADE_META), ...Object.values(BRAKE_MORE_META)]) vehicle('Brake system', m.label);
   for (const m of Object.values(SHIMMY_META)) vehicle('Shimmy / death wobble', m.label);

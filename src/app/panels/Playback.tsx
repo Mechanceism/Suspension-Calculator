@@ -19,6 +19,7 @@ import { useRun, startTestRun } from './TestsPanels';
 import { useDisplay } from '../units';
 import { fmt } from './FieldRows';
 import { Local, Val } from './UnitText';
+import { Slider } from './Slider';
 import { setRunShowing } from '../live/liveLink';
 
 export interface PlaybackState {
@@ -465,7 +466,7 @@ export function PlaybackBar({ test, compare = false }: { test: TestDesign | null
             : !pb.playing
             ? <button onClick={() => void play()} disabled={!test || (compare && !frames.length)} title={compare && !frames.length ? 'Run the cars on the tests first (left)' : `${pb.live ? 'Play the run as it is worked out' : frames.length && !stale ? 'Play the last run' : 'Run the test (results and playback in one go), playing it as it goes'} (Space)`}>▶ Play</button>
             : <button onClick={() => usePlayback.setState({ playing: false })} title="Pause (Space)">❚❚ Pause</button>}
-          <input type="range" min={0} max={total || 1} step={0.05} value={Math.min(pb.t, total)} disabled={!frames.length} onChange={(e) => seek(Number(e.target.value))} className="playback-slider" />
+          <Slider min={0} max={total || 1} step={0.05} value={Math.min(pb.t, total)} disabled={!frames.length} onChange={seek} className="playback-slider" />
           <span className="mono small-text">{fmt(Math.min(pb.t, total), 1)} / {fmt(total, 1)} s</span>
           <select value={pb.rate} onChange={(e) => usePlayback.setState({ rate: Number(e.target.value) })} title="Playback speed">
             {[0.25, 0.5, 1, 2].map((r) => <option key={r} value={r}>{r}×</option>)}

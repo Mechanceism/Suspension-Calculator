@@ -46,6 +46,7 @@ import { DriveUseCharts } from './PowertrainChart';
 import { PartMargins } from './PartMargins';
 import { driveEnvelope } from '../../core/tests/driveUse';
 import { Section, fmt, FieldRows } from './FieldRows';
+import { SteerFields } from './SteeringPanel';
 import { fromDisplay, localNow, toDisplay, useDisplay } from '../units';
 import { openOptimizeSettings } from '../optimizeMenuStore';
 import { useLoop, optimizeTests, exploreRanges, acceptExploration, acceptSplit, setMaxWiden, isUnfixable, WIDEN_CHOICES, widenLabel, MIN_STEP_CHOICES, setMinStep, stepLabel, DRIVE_TRIES_CHOICES, setDriveTries, SEARCH_MOVES_CHOICES, setSearchMoves, resetHeldLearning, tuneSpringsDampers, setRateSettings, rateVars, RATE_SPREAD_CHOICES, RATE_BUDGET_CHOICES, rateTuningSummary, setSizeBrakes, sizeBrakesFrom, testsInScope, answerLimitAsk, pickScope, type Scope } from '../testOptimize';
@@ -895,7 +896,7 @@ export function TestsSidebar() {
           </Hint>
         </>
       ) },
-      { id: 'driver', short: 'Driver', title: 'Driver and speeds', icon: 'driver', body: () => <table className="opt-table"><tbody>
+      { id: 'driver', short: 'Driver', title: 'Driver and speeds', icon: 'driver', body: () => <><table className="opt-table"><tbody>
               <tr title="Also drive the test over time (Phase B): the body and wheels move with springs, dampers and tires, bumps hit at speed, segment changes cause transients. Every moment is checked by the pass rules.">
                 <td>Ride over time</td>
                 <td>
@@ -904,7 +905,7 @@ export function TestsSidebar() {
               </tr>
               <tr title="Over time, a driver steers the car along the path (Phase C): each tire's side force from its slip angle, the car yaws and can slide. Checks how far it runs off the line and its sideslip (spin). Off: the car follows the path exactly.">
                 <td>Handling</td>
-                <td>
+                <td><div className="stacked">
                   <label className="check-label"><input type="checkbox" disabled={test.ride === false} checked={test.ride !== false && test.handling !== false} onChange={(e) => updateTest(test.id, (t) => ({ ...t, handling: e.target.checked }))} /> steered by a driver</label>
                   <label className="check-label" title="With planned speeds the car is planned and driven on the planned line (violet in the Dynamic view): the least curvature within the track less the car's width — outside, apex, outside — keeping its edges at least 0.45 m (or 35 % of the room) inside the track's. Unticked: on the road's center (as before round 13). Set speeds always keep to the center.">
                     <input type="checkbox" disabled={!plannedSpeeds(test)} checked={usesLine(test)} onChange={(e) => updateTest(test.id, (t) => ({ ...t, centerLine: !e.target.checked || undefined }))} /> drive the planned line
@@ -915,7 +916,7 @@ export function TestsSidebar() {
                   <label className="check-label" title="Allow drifts: with the Drift driving style (set, or Auto by the Drift pass rules) the driver drifts through the turns. Unticked: no drifts in this test — those segments are driven by grip, one pedal at a time, whatever the style says. A segment can turn its own drift off too (Segment → Drift). Not every car or track can or should drift.">
                     <input type="checkbox" checked={!test.noDrifts} onChange={(e) => updateTest(test.id, (t) => ({ ...t, noDrifts: !e.target.checked || undefined }))} /> allow drifts{test.noDrifts && test.segments.some((s) => styleAsked(test, s) === 'drift') ? ' (off: the Drift style’s turns driven by grip)' : ''}
                   </label>
-                </td>
+                </div></td>
               </tr>
               <tr title="Driving and braking at once (with the driver working the pedals). Auto: by the pass rules — Drift: the handbrake into each turn (0.5 s by default: Style values below, the rear wheels braked to their grip, clutch in) to start the slide; Off-road: rally left-foot braking into turns and crests (the throttle kept on, 30 % of the braking by default); Drag: the line-lock burnout before the launch (1.5 s by default; not timed). Others: one pedal at a time.">
                 <td>Driving style</td>
@@ -976,7 +977,9 @@ export function TestsSidebar() {
                   </td>
                 </tr>
               )}
-        </tbody></table> },
+        </tbody></table>
+              <div className="tree-head" title="How hard and how fast the driver can turn the steering wheel (Design → Whole car → Steering has them too)">The driver&rsquo;s hands, in every test</div>
+              <SteerFields keys={['driverTorque', 'handSpeed']} /></> },
       { id: 'road', short: 'Road', title: 'Road and weather', icon: 'road', body: () => <table className="opt-table"><tbody>
               <WeatherRow test={test} />
               <VaryRow test={test} />

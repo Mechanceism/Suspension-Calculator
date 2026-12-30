@@ -16,6 +16,8 @@ import { PowertrainCurves, PushChart, type ChartMark } from './PowertrainChart';
 import { FieldRows, fmt } from './FieldRows';
 import { useShownMemo } from './shown';
 import { useDisplay } from '../units';
+import { EachDrive } from './CornerSettings';
+import { VehicleRows } from './VehicleRows';
 import { drivelineOf, driveUnits, MAIN_MOTOR } from '../driveline';
 import { motorLayout, axleShafts, type ShaftLay, type MotorSits } from '../torqueReaction';
 
@@ -104,8 +106,11 @@ export function PowertrainPanel() {
     return { points, peakT: peakOf(points, 'torque'), peakP: peakOf(points, 'power'), marks };
   }, [pt]);
   const keys = PT_KEYS.filter((k) => pt.kind === 'gas' || !PT_GAS_ONLY.includes(k));
+  const bothAxles = (['FL', 'RL'] as const).every((l) => settings[l].powered || settings[l === 'FL' ? 'FR' : 'RR'].powered);
   return (
     <>
+      <EachDrive />
+      {bothAxles && <VehicleRows keys={['driveSplit']} />}
       <div className="jm-row" title="None: only the tires limit how hard the car accelerates (as before). Electric or gas: the motor / engine through one gear limits it too, and with speeds set to Grip only it sets the top speed.">
         <button className={`chip${pt.kind === 'none' ? ' on' : ''}`} onClick={() => switchKind('none')}>None</button>
         <button className={`chip${pt.kind === 'electric' ? ' on' : ''}`} onClick={() => switchKind('electric')}>Electric</button>
@@ -117,7 +122,7 @@ export function PowertrainPanel() {
       <TorqueReactionRows />
       {curves && <PowertrainCurves {...curves} />}
       {info && info.powered && <PushChart points={info.push} weight={info.mass * G} top={info.top.v} />}
-      {info && !info.powered && <p className="hint">No corner is powered: the powertrain has nothing to drive (One corner → Corner → Powered).</p>}
+      {info && !info.powered && <p className="hint">No corner is powered: the powertrain has nothing to drive (tick Powered above).</p>}
       {info && info.powered && (
         <>
           <table className="compare-table small-text">

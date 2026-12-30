@@ -3296,7 +3296,8 @@ ${back.join(', ')} steered before the twist beam turned it off. This type steers
   },
   setScalar: (key, text) => {
     const geom = get().geom;
-    const f = parseField(text, SCALAR_META[key].quantity, geom.scalars[key]);
+    // (No rim width: the tire's measuring rim.)
+    const f = key === 'rimWidth' && !text.trim() ? { text: '', value: NaN } : parseField(text, SCALAR_META[key].quantity, geom.scalars[key]);
     set({ geom: { ...geom, scalars: { ...geom.scalars, [key]: f } }, presetId: 'custom' });
   },
   set: (key, value) => set({ [key]: value } as Partial<AppState>),

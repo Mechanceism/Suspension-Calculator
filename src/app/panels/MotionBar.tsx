@@ -8,6 +8,7 @@ import { usePlayLoop } from '../playLoop';
 import { steeringWheelAngle, inputForWheelAngle } from '../../core/tests/steer';
 import { useConversion, toDisplay, fromDisplay } from '../units';
 import { Num } from './UnitText';
+import { Slider } from './Slider';
 import { useEffect, useRef } from 'react';
 import { angleInput, ratioSpecOf, useApp } from '../store';
 import type { Model } from '../useModel';
@@ -33,6 +34,7 @@ export function MotionBar({ model }: { model: Model }) {
   const curveText = useApp((s) => s.steerCurve);
   const ratio = { ...ratioSpecOf({ steer: useApp.getState().steer, steerCurve: curveText }), cFactor, cFactorLock, rackLimit };
   const swLimit = steeringWheelAngle(rackLimit, ratio);
+  const lenC = useConversion('mm');
   const shownTravel = model.current?.travel ?? travel;
   const shownLoad = model.current?.loadFactor ?? loadFactor;
   const setTravel = (t: number) => { set('playing', false); set('mode', 'kinematic'); set('travel', t); };
@@ -52,34 +54,16 @@ export function MotionBar({ model }: { model: Model }) {
       <div className={`motion-group${!loaded ? ' driving' : ''}`}>
         <label className="slider">
           <span>Travel <b><Num text={shownTravel.toFixed(1)} unit="mm" withUnit /></b> {!loaded && <em className="drive-tag">input</em>}</span>
-          <input
-            type="range" min={-droop} max={bump} step={0.5} value={shownTravel}
-            onChange={(e) => { set('playing', false); set('mode', 'kinematic'); set('travel', Number(e.target.value)); }}
-            onDoubleClick={() => setTravel(0)}
-          />
-          <span className="quick">
-            <button onClick={() => setTravel(-droop)} title="Full droop">Droop</button>
-            <button onClick={() => setTravel(0)} title="Design ride height">0</button>
-            <button onClick={() => setTravel(bump)} title="Full bump">Bump</button>
-          </span>
+          <Slider min={-droop} max={bump} step={0.5} value={shownTravel} onChange={setTravel} reset={0} per={lenC.identity ? 1 : toDisplay(1, lenC)}
+            marks={[{ at: -droop, label: 'Droop', title: 'Full droop' }, { at: 0, label: '0', title: 'Design ride height' }, { at: bump, label: 'Bump', title: 'Full bump' }]} />
         </label>
         <label className="slider">
           <span>
             Load <b>{shownLoad.toFixed(2)}</b>× static
             {hasSpring ? (loaded && <em className="drive-tag">input</em>) : <em className="muted"> (needs a spring)</em>}
           </span>
-          <input
-            type="range" min={0} max={3} step={0.01} value={shownLoad} disabled={!hasSpring}
-            onChange={(e) => { set('playing', false); set('mode', 'loaded'); set('loadFactor', Number(e.target.value)); }}
-            onDoubleClick={() => setLoad(1)}
-          />
-          {hasSpring && (
-            <span className="quick">
-              <button onClick={() => setLoad(0)} title="No load (wheel hangs)">0×</button>
-              <button onClick={() => setLoad(1)} title="Static load">1×</button>
-              <button onClick={() => setLoad(2)} title="Twice static (e.g. a 1 g bump)">2×</button>
-            </span>
-          )}
+          <Slider min={0} max={3} step={0.01} value={shownLoad} disabled={!hasSpring} onChange={setLoad} reset={1} every={0.25}
+            marks={[{ at: 0, label: '0×', title: 'No load (wheel hangs)' }, { at: 1, label: '1×', title: 'Static load' }, { at: 2, label: '2×', title: 'Twice static (e.g. a 1 g bump)' }]} />
         </label>
         <button className={playing ? 'active' : ''} onClick={() => set('playing', !playing)} title={loaded ? 'Animate load 0.3× – 1.9×' : 'Animate travel droop ↔ bump'}>
           {playing ? '❚❚' : '▶'} {loaded ? 'Load' : 'Travel'}
@@ -88,16 +72,9 @@ export function MotionBar({ model }: { model: Model }) {
       <div className="motion-group">
         <label className="slider">
           <span>Steering wheel <b>{steeringWheelAngle(rack, ratio).toFixed(0)}</b>° · {armMech ? <>{useApp.getState().geom.steerMechanism === 'centerLink' ? 'pitman' : 'arm'} <b>{rack.toFixed(1)}°</b></> : <>rack <b><Num text={rack.toFixed(1)} unit="mm" withUnit /></b></>}{!steers && <em className="muted"> (this corner doesn't steer)</em>}</span>
-          <input
-            type="range" min={-swLimit} max={swLimit} step={1} value={steeringWheelAngle(rack, ratio)} disabled={!steers}
-            onChange={(e) => { set('playingSteer', false); set('rack', inputForWheelAngle(Number(e.target.value), ratio)); }}
-            onDoubleClick={() => setRack(0)}
-          />
-          <span className="quick">
-            <button onClick={() => setRack(-rackLimit)} title="Full lock, rack inboard">◀ Lock</button>
-            <button onClick={() => setRack(0)} title="Straight ahead">0</button>
-            <button onClick={() => setRack(rackLimit)} title="Full lock, rack outboard">Lock ▶</button>
-          </span>
+          <Slider min={-swLimit} max={swLimit} step={1} value={steeringWheelAngle(rack, ratio)} disabled={!steers} every={90} reset={0}
+            onChange={(a) => setRack(inputForWheelAngle(a, ratio))}
+            marks={[{ at: -swLimit, label: '◀ Lock', title: 'Full lock, rack inboard' }, { at: 0, label: '0', title: 'Straight ahead' }, { at: swLimit, label: 'Lock ▶', title: 'Full lock, rack outboard' }]} />
         </label>
         <button className={playingSteer ? 'active' : ''} onClick={() => set('playingSteer', !playingSteer)} title="Animate steering lock to lock">
           {playingSteer ? '❚❚' : '▶'} Steer
@@ -126,7 +103,7 @@ function TravelLimit({ label, value, onChange }: { label: string; value: number;
   const shown = Number(toDisplay(value, c).toFixed(c.identity ? 1 : 3));
   return (
     <label className="small" title={`${label} travel (wheel center), ${c.unit}`}>
-      {label} <span className="muted">{c.unit}</span>
+      <span>{label} {c.unit}</span>
       <input type="number" value={shown} min={0} step={c.identity ? 1 : 0.1}
         onChange={(e) => { const v = Number(e.target.value); if (Number.isFinite(v)) onChange(Math.min(300, Math.max(1, fromDisplay(v, c)))); }} />
     </label>

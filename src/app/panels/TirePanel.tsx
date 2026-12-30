@@ -7,7 +7,7 @@ import { UnitLabel } from './UnitText';
 import { TireGripLink, TireGripBadge } from './TireGripPanel';
 import { useDisplay } from '../units';
 
-const DIM_KEYS: ScalarKey[] = ['tireDiameter', 'tireWidth', 'rimDiameter', 'shoulderRadius'];
+const DIM_KEYS: ScalarKey[] = ['tireDiameter', 'tireWidth', 'rimDiameter', 'rimWidth', 'wheelOffset', 'shoulderRadius'];
 
 const MODEL_TEXT: Record<TireModelKind, string> = {
   rigid: 'Rigid (no load; kinematics only)',

@@ -6,7 +6,8 @@
 import { useApp, isHeld } from '../store';
 import type { Model } from '../useModel';
 import type { CornerTopic } from '../topics';
-import { Inspector } from './Inspector';
+import { Inspector, CoiloverPlacement } from './Inspector';
+import { More } from './FieldRows';
 import { Hardpoints, HardpointsNote } from './Hardpoints';
 import { SpringFields, DamperFields, SecondFields, SpringNote, DamperNote } from './SpringPanel';
 import { TirePanel, TireNote } from './TirePanel';
@@ -20,8 +21,8 @@ export const cornerTopics = (model: Model, locks: number): Topic<CornerTopic>[] 
   { id: 'inspector', short: 'Inspector', icon: 'inspector', bare: true, body: () => <Inspector model={model} /> },
   { id: 'corner', short: 'Corner', icon: 'corner', apart: true, body: () => <CornerSetup /> },
   { id: 'hardpoints', short: 'Points', title: 'Hardpoints', icon: 'hardpoints', note: <HardpointsNote />, body: () => <Hardpoints /> },
-  { id: 'spring', short: 'Spring', title: 'Spring & load', icon: 'spring', note: <SpringNote />, body: () => <><SpringFields /><SecondFields /></> },
-  { id: 'damper', short: 'Damper', title: 'Damper & bump stop', icon: 'damper', note: <DamperNote />, body: () => <DamperFields model={model} /> },
+  { id: 'spring', short: 'Spring', title: 'Spring & load', icon: 'spring', note: <SpringNote />, body: () => <><SpringFields /><More label="Where it sits: length and angles…"><CoiloverPlacement /></More><SecondFields /></> },
+  { id: 'damper', short: 'Damper', title: 'Damper & bump stop', icon: 'damper', note: <DamperNote />, body: () => <><DamperFields model={model} /><SecondFields /></> },
   { id: 'steering', short: 'Steering', icon: 'steering', note: <SteeringNote />, body: () => <SteeringPanel /> },
   { id: 'tire', short: 'Tire', icon: 'tire', note: <TireNote />, body: () => <TirePanel /> },
   { id: 'locks', short: 'Locks', title: 'Locks and free values', icon: 'locks', apart: true, badge: locks || undefined, body: () => <><LocksPanel /><CornerFreeValues /></> },

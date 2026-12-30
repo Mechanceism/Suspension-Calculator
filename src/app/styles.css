@@ -90,10 +90,16 @@ input[type='checkbox']:indeterminate { background-image: linear-gradient(var(--a
 input[type='radio']:checked { background-image: radial-gradient(circle, #0d1117 0 2.6px, transparent 3.2px); }
 :is(input[type='checkbox'], input[type='radio']):disabled { opacity: 0.45; }
 
-/* Sliders: a scale with its ticks, and a fader on it. */
+/* Sliders (panels/Slider.tsx): a scale with its ticks, and a fader on it. */
 input[type='range'] {
-  appearance: none; width: 100%; height: 22px; margin: 0; background: repeating-linear-gradient(90deg, #565d67 0 1px, transparent 1px 10%) 5px 100% / calc(100% - 10px) 4px no-repeat; border: none;
+  appearance: none; width: 100%; height: 22px; margin: 0; background: none; border: none;
 }
+.slide { display: flex; flex-direction: column; min-width: 0; }
+.slide-box { position: relative; display: block; height: 24px; }
+.slide-box input { display: block; position: relative; }
+.slide-ticks i { position: absolute; bottom: 0; width: 1px; height: 4px; margin-left: -0.5px; background: #6b737e; }
+.slide-ticks i.zero { height: 7px; background: #b4bac3; }
+.slide-out { position: absolute; top: 9px; height: 4px; border-radius: 2px; background: repeating-linear-gradient(135deg, #14161a 0 2px, #3a4048 2px 4px); pointer-events: none; }
 input[type='range']::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: var(--field); box-shadow: inset 0 0 0 1px var(--border); }
 input[type='range']::-webkit-slider-thumb {
   appearance: none; width: 11px; height: 18px; margin-top: -7px; border-radius: 2px; border: 1px solid #0f1113;
@@ -208,7 +214,7 @@ input[type='number'] { padding: 3px 6px; }
 .motion-bar button.active { background: var(--pick); border-color: color-mix(in srgb, var(--accent) 65%, var(--panel)); color: #fff; }
 .motion-bar .slider { display: flex; flex-direction: column; gap: 2px; min-width: 200px; flex: 1; }
 .motion-bar .slider b { font-variant-numeric: tabular-nums; }
-.motion-bar .small { display: flex; flex-direction: column; gap: 2px; color: var(--muted); }
+.motion-bar .small { display: flex; flex-direction: column; gap: 2px; color: var(--muted); white-space: nowrap; }
 .motion-bar .small input { width: 64px; }
 
 .text-input {
@@ -539,7 +545,11 @@ input[type='range']:disabled { opacity: 0.4; }
 .notice-error { border-color: var(--bad); }
 .icon-btn.tiny { padding: 0 3px; line-height: 14px; font-size: 11px; }
 
-.quick { display: flex; gap: 4px; margin-top: 2px; }
+.quick { display: flex; gap: 4px; margin-top: 3px; }
+/* A slider's buttons, each under the value it sets. */
+.quick.placed { display: block; position: relative; height: 20px; }
+.quick.placed button { position: absolute; top: 0; white-space: nowrap; }
+.stacked { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
 .quick button {
   border: 1px solid var(--button-edge); border-radius: var(--r); padding: 0 7px; font-size: 12px;
   line-height: 18px; cursor: default; color: var(--muted);
@@ -582,6 +592,10 @@ input[type='range']:disabled { opacity: 0.4; }
 /* Round 23: an option of the setting above it (Power steering under Steers), indented under it. */
 .setting-row.sub-setting { margin-left: 20px; }
 .link-rows .check-row { margin: 3px 0; }
+.corner-settings { border-collapse: collapse; margin-bottom: 6px; }
+.corner-settings th { color: var(--muted); font-weight: 500; font-size: 12.5px; text-align: left; padding: 2px 12px 2px 0; white-space: nowrap; }
+.corner-settings td { padding: 2px 12px 2px 0; }
+.corner-settings select { max-width: 210px; }
 .corner-grid { width: 100%; border-collapse: collapse; margin-bottom: 4px; }
 .corner-grid td { padding: 4px 6px; border: 1px solid var(--border); font-variant-numeric: tabular-nums; }
 .corner-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }

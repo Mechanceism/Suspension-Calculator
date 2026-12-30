@@ -10,6 +10,8 @@ import { damperForce, parseDamperCurve, DYNO_SPEEDS } from '../../core/vehicle/v
 import { DamperSheet } from './DamperSheet';
 import { damperOf } from '../optimizer';
 import { ValueInput } from './ValueInput';
+import { Slider } from './Slider';
+import { CornerLoadFields, PreloadTick, TravelFields } from './CornerSettings';
 import { parseValue } from '../../core/units/units';
 import { rockerRatio, rockerRatioMove } from '../../core/suspension/coilover';
 import { Local, Val } from './UnitText';
@@ -57,13 +59,15 @@ export function SpringFields({ keys = SPRING_KEYS }: { keys?: readonly SpringKey
           </select>
         </div>
       )}
-      <FieldRows rows={keys.map((k) => ({
+      {keys.includes('cornerLoad') && <CornerLoadFields />}
+      <FieldRows rows={keys.filter((k) => k !== 'cornerLoad' && k !== 'unsprungMass').map((k) => ({
         label: SPRING_META[k].label, field: spring[k], unit: SPRING_META[k].unit, onCommit: (t: string) => setSpringField(k, t),
         lockKey: lockKeys.field(root, 'spring', k),
       }))} />
       <button className="wide-btn" onClick={fitSpring} title="Free length that holds the static corner load at the design position (travel 0)">
         Fit free length to design ride height
       </button>
+      {keys.includes('cornerLoad') && <PreloadTick />}
     </>
   );
 }
@@ -151,6 +155,7 @@ export function DamperFields({ model }: { model: Model }) {
         { label: 'Droop limit from damper', value: fmt(lim?.droop ?? null, 1), unit: 'mm', hint: 'wheel-center travel where the damper is fully extended' },
         { label: 'Bump limit from damper', value: fmt(lim?.bump ?? null, 1), unit: 'mm', hint: 'wheel-center travel where the damper is fully compressed' },
       ]} />
+      <TravelFields />
       <button className="wide-btn" onClick={useLimits} disabled={!lim || (lim.droop === null && lim.bump === null)}>
         Use damper limits as the travel range
       </button>
@@ -192,7 +197,7 @@ function DampingFit({ model }: { model: Model }) {
     <div className="damping-fit">
       <div className="muted small-text">
         Damping ratio now: bump <b>{now(damper.bumpDamping.value)}</b> · rebound <b>{now(damper.reboundDamping.value)}</b>
-        {' '}(0.25–0.4 ride, 0.6–0.7 handling). Dampers act in motion: they matter in the time-based tests (planned); steady states don't use them.
+        {' '}(0.25–0.4 ride, 0.6–0.7 handling). Dampers act in motion: the tests driven over time use them, steady states don't.
       </div>
       <div className="jm-row">
         <span className="muted">Target ζ</span>
@@ -296,7 +301,7 @@ function DynoCurveFields() {
           {c.clicks > 0 && (
             <>
               <span className="muted">Setting</span>
-              <input type="range" min={0} max={c.clicks} step={1} value={c.click} onChange={(e) => put({ click: Number(e.target.value) })} />
+              <Slider min={0} max={c.clicks} step={1} value={c.click} onChange={(click) => put({ click })} />
               <b>{c.click}</b><span className="muted">/ {c.clicks} (0 = full soft)</span>
             </>
           )}

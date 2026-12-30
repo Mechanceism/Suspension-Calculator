@@ -47,6 +47,7 @@ import { Joint, Seg, Polyline, Tri, Wheel, PatchMesh, Coilover, Arrow } from './
 import { tireColors, GRIP_STOPS, GRIP_OVER, LOAD_STOPS } from '../gripColors';
 import { PAINT_NONE, useStrengthBy, type PartPaint, type PieceKey } from '../strengthPaint';
 import { GHOST_COLOR } from '../panels/Playback';
+import { Slider } from '../panels/Slider';
 import { useCanvasSettings } from '../device';
 import { CarTagsSync, CarTagsLayer, useCarTagRefs, useCarFlags, carRef, carBox, type CarTag } from './CarTags';
 
@@ -945,7 +946,7 @@ function ForceToggles() {
       </label>
       <label className="force-scale">
         Size
-        <input type="range" min={0.02} max={0.4} step={0.01} value={k} onChange={(e) => set('forceScale', Number(e.target.value))} />
+        <Slider min={0.02} max={0.4} step={0.01} value={k} onChange={(v) => set('forceScale', v)} />
       </label>
     </details>
   );

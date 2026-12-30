@@ -2,7 +2,7 @@
  * Inspector: the editable variables of whatever is selected (click a part or joint in the viewport),
  * plus its 1st and 2nd family so related settings are one click away.
  */
-import { layoutOf, useApp, POINT_NAMES, activeParam, SPRING_META, vehicleStaticLoads, mergedCorners, rootOf, type ComponentId, type PointKey } from '../store';
+import { layoutOf, useApp, POINT_NAMES, activeParam, rootOf, type ComponentId, type PointKey } from '../store';
 import { Hint } from './info';
 import { lockKeys, pointAxisLocked } from '../locks';
 import { toGeometry } from '../store';
@@ -10,6 +10,7 @@ import { componentDefs, family, ownersOf, pointLabel } from '../components';
 import { SUSPENSION_KINDS, SUSPENSION_LABELS, isBeam, type SuspensionKind } from '../../core/suspension/doubleWishbone';
 import { coiloverGeometry, setCoilover, moveAlongArm } from '../../core/suspension/coilover';
 import { PickedStrength } from './PickedStrength';
+import { BushingFields, CornerLoadFields, SteeredAxleCheck, TravelFields } from './CornerSettings';
 import { parseValue } from '../../core/units/units';
 import type { Vec3 } from '../../core/math/vec3';
 
@@ -32,7 +33,6 @@ import { COLORS } from '../viewport/Scene';
 import type { Model } from '../useModel';
 import { FieldRows, Section, fmt, derivedField } from './FieldRows';
 import { ValueInput, LockButton } from './ValueInput';
-import { useDisplay } from '../units';
 import { PointEditor, GroupMove } from './PointEditor';
 import { SpringFields, DamperFields, SecondFields } from './SpringPanel';
 import { TireFields } from './TirePanel';
@@ -126,7 +126,7 @@ function ArmSection({ arm, model }: { arm: 'uca' | 'lca'; model: Model }) {
  * The coilover / strut as numbers: installed length, front- and side-view angle, and the lower mount's
  * position along its arm. Editing keeps the lower mount (moving along the arm moves the whole coilover).
  */
-function CoiloverPlacement() {
+export function CoiloverPlacement() {
   const geom = useApp((s) => s.geom);
   const setPointsAxis = useApp((s) => s.setPointsAxis);
   const notify = useApp((s) => s.notify);
@@ -213,36 +213,11 @@ function WheelSection() {
 }
 
 function ChassisSection() {
-  const spring = useApp((s) => s.spring);
-  const setSpringField = useApp((s) => s.setSpringField);
-  const mode = useApp((s) => s.cornerLoadMode);
-  const vehicleLoad = useApp((s) => vehicleStaticLoads(s.vehicle, mergedCorners(s), s.links)[s.activeCorner]);
-  const disp = useDisplay();
-  const root = useApp((s) => rootOf(s.activeCorner, s.links));
-
-  const droop = useApp((s) => s.droop);
-  const bump = useApp((s) => s.bump);
-  const set = useApp((s) => s.set);
   return (
     <>
-      <div className="row">
-        <span className="muted">Corner load</span>
-        <select value={mode} onChange={(e) => set('cornerLoadMode', e.target.value as 'vehicle' | 'manual')}>
-          <option value="vehicle">From vehicle CG ({disp.format(vehicleLoad, 'N', 0)})</option>
-          <option value="manual">Manual (study this corner alone)</option>
-        </select>
-      </div>
-      <FieldRows rows={[
-        ...(mode === 'manual'
-          ? [{ label: SPRING_META.cornerLoad.label, field: spring.cornerLoad, unit: 'N', onCommit: (t: string) => setSpringField('cornerLoad', t), lockKey: lockKeys.field(root, 'spring', 'cornerLoad') }]
-          : [{ label: SPRING_META.cornerLoad.label, value: vehicleLoad.toFixed(0), unit: 'N', hint: 'Static weight on this corner from the vehicle mass and CG' }]),
-        { label: SPRING_META.unsprungMass.label, field: spring.unsprungMass, unit: SPRING_META.unsprungMass.unit, onCommit: (t: string) => setSpringField('unsprungMass', t), lockKey: lockKeys.field(root, 'spring', 'unsprungMass') },
-      ]} />
+      <CornerLoadFields />
       <BushingFields />
-      <FieldRows rows={[
-        { label: 'Droop travel', field: derivedField(droop, 1), unit: 'mm', onCommit: (t) => set('droop', Math.max(1, Math.abs(Number(t) || droop))) },
-        { label: 'Bump travel', field: derivedField(bump, 1), unit: 'mm', onCommit: (t) => set('bump', Math.max(1, Math.abs(Number(t) || bump))) },
-      ]} />
+      <TravelFields />
     </>
   );
 }
@@ -389,17 +364,6 @@ function TypeSelectRow() {
   );
 }
 
-/** Solid axles: steered (knuckles on kingpins at the axle ends) or not. */
-function SteeredAxleCheck() {
-  const on = useApp((s) => !!s.geom.steeredAxle);
-  const set = useApp((s) => s.setSteeredAxle);
-  return (
-    <label className="check-row" title="Each wheel turns on a kingpin at the axle end; a cross tie rod joins the knuckle arms and a drag link runs from the steering to the left arm">
-      <input type="checkbox" checked={on} onChange={(e) => set(e.target.checked)} /> Steered axle (kingpins on the axle ends)
-    </label>
-  );
-}
-
 export function Inspector({ model }: { model: Model }) {
   const selection = useApp((s) => s.selection);
   const select = useApp((s) => s.select);
@@ -447,18 +411,5 @@ function PointsInspector({ ids }: { ids: PointKey[] }) {
       <Section title="Move together"><GroupMove ids={ids} /></Section>
       <Section title="Points"><PointsTable points={ids} /></Section>
     </div>
-  );
-}
-
-/** Arm pivot bushings: their stiffness sets the compliance steer and camber (Results). */
-function BushingFields() {
-  const b = useApp((s) => s.geom.bushing);
-  const setBushing = useApp((s) => s.setBushing);
-  const radial = b?.radial ?? { text: '5000', value: 5000 }, axial = b?.axial ?? { text: '1500', value: 1500 };
-  return (
-    <FieldRows rows={[
-      { label: 'Arm bushings, radial', field: radial, unit: 'N/mm', hint: 'Stiffness of each arm pivot bushing across its axis (typical rubber ≈ 2000–10000 N/mm; spherical bearings: very high). Also a link’s or rod’s end bushings (multilink, solid axle links, a custom linkage’s rods: the two ends in series along it) and a custom linkage’s ball mounts to the frame. Used for the compliance steer / camber results.', onCommit: (t: string) => setBushing('radial', t) },
-      { label: 'Arm bushings, axial', field: axial, unit: 'N/mm', hint: 'Along the pivot axis (usually softer than radial).', onCommit: (t: string) => setBushing('axial', t) },
-    ]} />
   );
 }

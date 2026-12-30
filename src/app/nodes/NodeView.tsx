@@ -32,6 +32,7 @@ import type { CornerId } from '../../core/vehicle/vehicle';
 import { useNodeView, setNodeLevel } from './nodeViewStore';
 import { COLORS } from '../viewport/Scene';
 import { Local } from '../panels/UnitText';
+import { Slider } from '../panels/Slider';
 import { ValueInput, LockButton } from '../panels/ValueInput';
 import { openWindow } from '../windows/windowStore';
 
@@ -703,12 +704,12 @@ function NodeCanvas({ level, setNodeLevel, hint = false }: { level: NodeLevel; s
             <b>Display</b>
             <label title="A node that is off (Aero off, a differential not driven…)">
               <span>Nodes that are off</span>
-              <input type="range" min={0.1} max={1} step={0.05} value={display.offNodes} onChange={(e) => useNodeDisplay.getState().setDisplay({ offNodes: Number(e.target.value) })} />
+              <Slider min={0.1} max={1} step={0.05} value={display.offNodes} onChange={(offNodes) => useNodeDisplay.getState().setDisplay({ offNodes })} />
               <span className="num">{Math.round(display.offNodes * 100)} %</span>
             </label>
             <label title="A wire that carries nothing now (dashed)">
               <span>Wires that carry nothing</span>
-              <input type="range" min={0.1} max={1} step={0.05} value={display.offWires} onChange={(e) => useNodeDisplay.getState().setDisplay({ offWires: Number(e.target.value) })} />
+              <Slider min={0.1} max={1} step={0.05} value={display.offWires} onChange={(offWires) => useNodeDisplay.getState().setDisplay({ offWires })} />
               <span className="num">{Math.round(display.offWires * 100)} %</span>
             </label>
             <div className="node-display-foot">

@@ -103,6 +103,15 @@ Round 32's known limits (noted, not planned): every case carries its own copy of
 | U8 | **The user's own node groups**: pack picked nodes into one compressed node (as the corners are) and expand it in the whole tree | ✅ Step 5. `nodes/nodeGroups.ts`: Ctrl+G, opened in place inside a frame; in the view only, the design is unchanged |
 | U7 | **A Switch / Case node in every node space**: two or more nodes wired in, one passed on; switched by hand, or by a value read in the run (one node, set either way) | ✅ Step 5. `nodes/switches.ts` (by hand), `nodes/versions.ts` (sets of a node's values), `autoSwitches.ts` and `sim/src/switches.rs` (by itself in a run: steering, brake split, aero). Left for later: the speed plan still counts the picked input's braking and drag |
 
+**After the user's trial of 0.3.0 (2026-12-30: "The UI looks really good. The sub menus are fantasitic"):**
+
+| # | Item | Status |
+|---|---|---|
+| W1 | **Sliders**: "Some of the sliders are missing tick marks. Some of the sliders aren't centered" | ✅ One slider for the whole app (`panels/Slider.tsx`): ticks one by one at round values (the pattern before lost those between two pixels, and always the last), 0 in the middle whatever the limits; the steering one can rest at 0 (its steps counted from an uneven limit) |
+| W2 | **Every sub menu holds everything about it** ("corner steering menu doesn't have a steering enable and power steering enable") | ✅ Shared pieces in `panels/CornerSettings.tsx`; the list is in FEATURES. `tests/menusComplete.test.ts` checks that every setting the search names is in the menu it names |
+| W3 | **Set up Aero says where it installs, and lets the user choose** | In progress |
+| W4 | **No installer while trying things out**: trial in the browser (or `npm run desktop`), the exe once the user is happy | The rule from now on |
+
 **For later (the user, 2026-12-28):**
 - **Select edges** (points and parts can be moved now, edges can't be selected).
 - **Rotate edges, planes and parts**, with the angles parts are at shown in the app, so moves are informed.

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { parseSteerCurve } from '../../core/tests/steer';
 import { useApp, angleInput, STEER_META, rackAhead, rootOf, type SteerKey } from '../store';
 import { parseValue } from '../../core/units/units';
@@ -7,6 +7,8 @@ import { deg } from '../../core/suspension/characteristics';
 import type { Model } from '../useModel';
 import { FieldRows, More, fmt } from './FieldRows';
 import { powerSteeringOn } from '../optimizer';
+import { isBeam } from '../../core/suspension/doubleWishbone';
+import { CornerSteers, EachSteers, SteeredAxleCheck } from './CornerSettings';
 
 const SYSTEM: SteerKey[] = ['cFactor', 'cFactorLock', 'rackLimit'];
 /** Labels and units of the steering inputs for the mechanism (arm: degrees instead of mm). */
@@ -150,14 +152,14 @@ export const TireForceFields = () => <SteerFields keys={FORCES} />;
  */
 export function PowerSteeringFields() {
   const set = useApp((s) => s.steer.assistPower?.value ?? 0);
-  // (Round 21: on where a steered corner has *Power steering* ticked: Vehicle → the corner.)
+  // (Round 21: on where a steered corner has *Power steering* ticked: CornerSettings.tsx.)
   const on = useApp((s) => powerSteeringOn(s.settings, s.nodeModes));
   const power = on ? set : 0;
   return (
     <More label={`Power steering and the driver… (${power > 0 ? `${Math.round(power)} W assist` : on ? 'manual: 0 W' : 'manual: no corner has power steering'})`}>
       <p className="muted small-text">The tests&rsquo; driver turns the steering wheel against the tires&rsquo; forces (their side force on the trail, the loads through the kingpin angle and caster, brake and drive forces through the scrub radius) and the friction, with their strength — less the faster their hands move — and the assist&rsquo;s help. The effort goals take the assist too.</p>
       <SteerFields keys={['assistPower', 'assistSpeed', 'assistFeel', 'assistTaper', 'steerFriction', 'driverTorque', 'handSpeed', 'returnSpeed', 'returnG']} />
-      {!on && <p className="muted small-text">No steered corner has <i>Power steering</i> ticked (Vehicle → the corner, beside <i>Steers</i>): the power below isn&rsquo;t used.</p>}
+      {!on && <p className="muted small-text">No steered corner has <i>Power steering</i> ticked (above, under <i>Steers</i>): the assist&rsquo;s power isn&rsquo;t used.</p>}
       {power > 0 && <p className="muted small-text">Most it adds: {fmt(power / ((useApp.getState().steer.assistSpeed?.value ?? 360) * Math.PI / 180), 0)} N·m at the steering wheel turning slowly (power ÷ its rated speed); half that at twice the speed.</p>}
     </More>
   );
@@ -198,14 +200,38 @@ const MECHANISM_SHORT = { rack: 'Rack and pinion', arm: 'Steering arm / plate', 
 export function SteeringNote() {
   return <>{MECHANISM_SHORT[useApp((s) => s.geom.steerMechanism ?? 'rack')]}</>;
 }
+/** One corner's: whether it steers, then the car's steering system with this corner's rack and tie rod. */
 export function SteeringPanel() {
+  const id = useApp((s) => s.activeCorner);
+  const beam = useApp((s) => isBeam(s.geom.kind));
   return (
     <>
+      <CornerSteers id={id} />
+      {beam && <SteeredAxleCheck />}
       <SteeringSystemFields />
       <More label="Tire forces at the patch…">
         <TireForceFields />
       </More>
       <PowerSteeringFields />
+    </>
+  );
+}
+/** The whole car's (2026-12-30: there was no Steering topic here): which corners steer, the system, the assist and the driver. */
+export function CarSteering({ pick }: { pick: ReactNode }) {
+  return (
+    <>
+      <EachSteers />
+      <MechanismRow />
+      <SteerFields keys={SYSTEM} />
+      <RatioCurveField />
+      <PowerSteeringFields />
+      <More label="Tire forces at the patch…">
+        <TireForceFields />
+      </More>
+      <More label="Rack and tie rods, a corner at a time…">
+        {pick}
+        <RackLayoutFields />
+      </More>
     </>
   );
 }

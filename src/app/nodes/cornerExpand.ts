@@ -6,14 +6,16 @@
  * it (in place of *From the car*) and from the wheel to the road (in place of *To the car*). They are the same nodes as on
  * the corner's own page: a part's id has the corner before it (`FL~part-spring`), and a wire between two of them does
  * what it does there.
+ *
+ * Ungrouped ("make the corner nodes considered groups so I could "ungroup" if I wanted"): no frame, the car's wires go
+ * straight to its parts, and what isn't on any of them (its type, its links) stays on a small node.
  */
-import { CORNER_IDS, type CornerId } from '../../core/vehicle/vehicle';
+import { CORNER_IDS, isFront, type CornerId } from '../../core/vehicle/vehicle';
 import { rootOf, type DesignState } from '../store';
 import { cornerNode, designGroups, designTypeName, layoutKey, nodeGraph, nodeHeight, nodeWidth, placed, wireFor, type GraphEdge, type GraphNode, type NodeGraph, type NodeLevel, type WireOp } from './graph';
 import { mountOn } from './mounts';
 import { boxOf, realSocket, withGroups, type GroupFrame } from './nodeGroups';
 
-export type OpenCorners = Pick<DesignState, 'openCorners'>;
 const inCorner = (corner: CornerId, id: string) => `${corner}~${id}`;
 /** A node's corner when it's a part shown in the car's nodes, and its id on that corner's own page. */
 export function splitNode(id: string): { corner: CornerId | null; id: string } {
@@ -26,14 +28,18 @@ export const frameId = (corner: CornerId) => inCorner(corner, 'frame');
 export const cardKey = (corner: CornerId) => `car/${inCorner(corner, 'card')}`;
 export const originKey = (corner: CornerId) => `car/${inCorner(corner, 'origin')}`;
 
-/** Read from a file. */
-export const readOpenCorners = (raw: unknown): CornerId[] | undefined => {
-  const l = Array.isArray(raw) ? CORNER_IDS.filter((c) => raw.includes(c)) : [];
+/** Read from a file (`of`: only those among these). */
+export const readOpenCorners = (raw: unknown, of: readonly CornerId[] = CORNER_IDS): CornerId[] | undefined => {
+  const l = Array.isArray(raw) ? of.filter((c) => raw.includes(c)) : [];
   return l.length ? l : undefined;
 };
 
 export type CornerOrigins = Partial<Record<CornerId, [number, number]>>;
-export type ShownGraph = NodeGraph & { frames: GroupFrame[]; origins: CornerOrigins };
+type Box = { x: number; y: number; w: number; h: number };
+/** `areas`: where each open corner's nodes stand, ungrouped or not. */
+export type ShownGraph = NodeGraph & { frames: GroupFrame[]; origins: CornerOrigins; areas: Partial<Record<CornerId, Box>> };
+/** What an ungrouped corner's own node keeps: the rest is on its parts. */
+const KEPT_ROWS = ['version', 'link', 'shared', 'kind', 'out-rcHeight', 'out-rcMigration'];
 
 const touches = (n: GraphNode, b: { x: number; y: number; w: number; h: number }) => n.x < b.x + b.w && n.x + nodeWidth(n) > b.x && n.y < b.y + b.h && n.y + nodeHeight(n) > b.y;
 
@@ -41,7 +47,7 @@ const touches = (n: GraphNode, b: { x: number; y: number; w: number; h: number }
 export function withCorners(g: NodeGraph & { frames: GroupFrame[] }, d: DesignState): ShownGraph {
   let { nodes, edges } = g;
   const frames = [...g.frames];
-  const origins: CornerOrigins = {};
+  const origins: CornerOrigins = {}, areas: ShownGraph['areas'] = {};
   const layout = d.nodeLayout ?? {};
   const groups = designGroups(d);
   // (Nodes that don't make room: put there by the user, or of a corner expanded already.)
@@ -92,19 +98,68 @@ export function withCorners(g: NodeGraph & { frames: GroupFrame[] }, d: DesignSt
     if (put) at = { x: put[0], y: put[1] };
     const origin = putO ?? originFor(at);
     origins[c] = [origin[0], origin[1]];
-    const mine = lay(at, origins[c]);
-    nodes = [...nodes.map((n) => (n.id === card0.id ? mine[0]! : n)), ...mine.slice(1)];
-    const letter = 'ABCD'[groups.findIndex((x) => x.root === root)] ?? '?';
-    frames.push({ id: frameId(c), corner: c, name: `${card.title} · Design ${letter} · ${designTypeName(d, root)}`, ...boxOf(mine), nodes: mine.map((n) => n.id) });
-    for (const f of page.frames) frames.push({ ...f, id: inCorner(c, f.id), ...boxOf(mine.filter((n) => f.nodes.includes(plainId(n.id)))), nodes: f.nodes.map((n) => inCorner(c, n)) });
+    let mine = lay(at, origins[c]);
+    areas[c] = boxOf(mine);
     const id = (n: string) => (n === 'in' ? cornerNode(c) : inCorner(c, n));
     const wheel = page.edges.find((e) => e.to === 'out');
+    const loose = !!d.looseCorners?.includes(c);
+    // Where the car's wires land once it's ungrouped: on the parts the corner's node passes them to (a socket no wire
+    // reaches yet too), or on what is left of its node when no part has it (steering, on a corner without a rack).
+    const lands = new Map<string, Socket[]>();
+    if (loose) for (const r of from.rows) {
+      const wired = page.edges.filter((e) => e.from === 'in' && e.fromRow === r.id).map((e) => ({ node: e.to, row: e.toRow }));
+      const on = r.id === 'bar' || r.id === 'brake' ? `part-${mountOn(d, root, r.id)}` : null;
+      const free = parts.flatMap((n) => n.rows.flatMap((x) => { const s = realSocket({ node: n.id, row: x.id }); return s.row === `in-${r.id}` && (!on || s.node === on) ? [{ node: n.id, row: x.id }] : []; }));
+      lands.set(r.id, wired.length ? wired : free.slice(0, 1));
+    }
+    if (loose) {
+      const card1 = mine[0]!, own = new Map(card1.rows.map((r) => [r.id, r]));
+      const left: GraphNode = {
+        ...card1, loose: true, subtitle: `${card0.subtitle ?? ''} · ungrouped`,
+        rows: card1.rows.filter((r) => KEPT_ROWS.includes(r.id) || (lands.has(r.id) && !lands.get(r.id)!.length)).map((r) => { const { outWire: _w, outHint: _h, ...x } = r; if (r.id !== 'link') delete x.out; return x; }),
+      };
+      // (The car's wires can be drawn to the parts' own sockets now: each takes what the corner's took, and says it.)
+      const takes = new Map([...lands].flatMap(([k, l]) => l.map((s) => [`${s.node}:${s.row}`, own.get(k)!] as const)));
+      mine = [left, ...mine.slice(1).map((n) => ({
+        ...n, tag: c,
+        rows: n.rows.map((r) => {
+          const from0 = takes.get(`${plainId(n.id)}:${r.id}`);
+          const spare = /(^|\|)in-(bar|brake)$/.test(r.id) && !!r.wire && !from0;
+          return from0 ? { ...r, ...(from0.wire ? { wire: true } : {}), ...(from0.text && !r.text ? { text: from0.text } : {}) }
+            : spare ? { ...r, hint: `Drag from ${r.id.endsWith('bar') ? 'the axle’s node' : 'this corner’s brake line'} to here to put it on this part` } : r;
+        }),
+      }))];
+    }
+    nodes = [...nodes.map((n) => (n.id === card0.id ? mine[0]! : n)), ...mine.slice(1)];
+    const letter = 'ABCD'[groups.findIndex((x) => x.root === root)] ?? '?';
+    if (!loose) frames.push({ id: frameId(c), corner: c, name: `${card.title} · Design ${letter} · ${designTypeName(d, root)}`, ...boxOf(mine), nodes: mine.map((n) => n.id), nameKey: card0.nameKey });
+    for (const f of page.frames) frames.push({ ...f, id: inCorner(c, f.id), ...boxOf(mine.filter((n) => f.nodes.includes(plainId(n.id)))), nodes: f.nodes.map((n) => inCorner(c, n)) });
     edges = [
-      ...edges.map((e): GraphEdge => (wheel && e.from === card0.id && e.fromRow === 'contact' ? { ...e, from: id(wheel.from), fromRow: wheel.fromRow } : e)),
-      ...page.edges.filter((e) => e.to !== 'out').map((e) => ({ ...e, id: inCorner(c, e.id), from: id(e.from), to: id(e.to) })),
+      ...edges.flatMap((e): GraphEdge[] => {
+        if (wheel && e.from === card0.id && e.fromRow === 'contact') return [{ ...e, from: id(wheel.from), fromRow: wheel.fromRow }];
+        const on = loose && e.to === card0.id ? lands.get(e.toRow) : undefined;
+        if (!on?.length) return [e];
+        return on.map((s, k) => {
+          const inner = page.edges.find((x) => x.from === 'in' && x.fromRow === e.toRow && x.to === s.node && x.toRow === s.row);
+          return { ...e, ...(k ? { id: `${e.id}+${k}` } : {}), to: id(s.node), toRow: s.row, ...(e.off || inner?.off ? { off: true } : {}) };
+        });
+      }),
+      ...page.edges.filter((e) => e.to !== 'out' && !(loose && e.from === 'in')).map((e) => ({ ...e, id: inCorner(c, e.id), from: id(e.from), to: id(e.to) })),
     ];
   }
-  return { nodes, edges, frames, origins };
+  // (The axle's bar can be dragged to another part of an ungrouped corner; one in a frame has its own node for it.)
+  const free = (d.looseCorners ?? []).filter((c) => areas[c]);
+  if (free.length) nodes = nodes.map((n) => {
+    const axle = /^axle-(front|rear)$/.exec(n.id)?.[1];
+    return axle && free.some((c) => (axle === 'front') === isFront(c)) ? { ...n, rows: n.rows.map((r) => (r.id === 'bar' ? { ...r, outWire: true, outHint: 'Drag from here to another part of an ungrouped corner to put its drop link there' } : r)) } : n;
+  });
+  // (A frame of the user's round a corner that is open: round its parts too.)
+  for (const f of frames) {
+    if (f.corner || splitNode(f.id).corner || !f.nodes.some((n) => (d.openCorners ?? []).some((c) => cornerNode(c) === n))) continue;
+    f.nodes = [...f.nodes, ...nodes.filter((n) => { const c = splitNode(n.id).corner; return c && f.nodes.includes(cornerNode(c)); }).map((n) => n.id)];
+    Object.assign(f, boxOf(nodes.filter((n) => f.nodes.includes(n.id))));
+  }
+  return { nodes, edges, frames, origins, areas };
 }
 
 type Socket = { node: string; row: string };
@@ -120,12 +175,20 @@ export function reached(from0: Socket, to0: Socket, d?: DesignState): Reached | 
   if (b.corner && passed === b.corner) return { level: b.corner, from: { node: 'in', row: a.row }, to };
   if (a.corner && b.corner) return { refused: 'These are parts of two corners: a corner’s parts are joined to each other, or through the car.' };
   if (passed) return { refused: 'This side of the corner’s node goes to its own parts.' };
-  if (a.corner) return { refused: 'A corner’s part isn’t wired to the car itself: the corner’s own node is.' };
+  if (a.corner) return { refused: 'A corner’s part isn’t wired to the car this way: the car’s wires come to it.' };
   if (b.corner) {
     // Straight from the car onto the part it reaches: the corner's own socket.
     const row = /^in-(\w+)$/.exec(b.row)?.[1];
     if (!row) return { refused: 'From the car, a wire goes to the corner’s own sockets.' };
-    if ((row === 'bar' || row === 'brake') && d && `part-${mountOn(d, rootOf(b.corner, d.links), row)}` !== b.node) return { refused: `To move it onto this part, drag from the right side of the corner’s own ${row === 'bar' ? 'Axle bar' : 'Brake'} row.` };
+    if ((row === 'bar' || row === 'brake') && d && `part-${mountOn(d, rootOf(b.corner, d.links), row)}` !== b.node) {
+      // (Ungrouped: its own bar or brake line dragged to another part moves it there.)
+      if (d.looseCorners?.includes(b.corner)) {
+        const no = row === 'bar' ? (from.node === `axle-${isFront(b.corner) ? 'front' : 'rear'}` && from.row === 'bar' ? null : 'The drop link comes from this corner’s own axle.')
+          : ((w) => ('refused' in w ? w.refused : null))(wireFor(from, { node: cornerNode(b.corner), row }, d));
+        return no ? { refused: no } : { level: b.corner, from: { node: 'in', row }, to };
+      }
+      return { refused: `To move it onto this part, drag from the right side of the corner’s own ${row === 'bar' ? 'Axle bar' : 'Brake'} row.` };
+    }
     return { level: 'car', from, to: { node: cornerNode(b.corner), row } };
   }
   return { level: 'car', from, to };

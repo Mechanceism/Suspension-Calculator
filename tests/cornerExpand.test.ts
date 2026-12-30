@@ -2,7 +2,9 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { useApp, defaultDesign, pickDesign, resolvedCorner } from '../src/app/store';
 import { nodeGraph, nodeHeight, nodeWidth, placed, type GraphNode, type WireOp } from '../src/app/nodes/graph';
-import { applyWire, applyEdit, addSecond, expandCorner, groupNodes, openGroup, removeDiffNode } from '../src/app/nodes/edits';
+import { applyWire, applyEdit, addSecond, colorNodes, expandCorner, groupNodes, openGroup, removeDiffNode, ungroupCorner, ungroupNodes } from '../src/app/nodes/edits';
+import { inkOn, NODE_PALETTE } from '../src/app/nodes/nodeColors';
+import { wireInfo } from '../src/app/nodes/wireInfo';
 import { withGroups } from '../src/app/nodes/nodeGroups';
 import { cardKey, frameId, originKey, reached, splitNode, wireShown, withCorners } from '../src/app/nodes/cornerExpand';
 import { mountOn } from '../src/app/nodes/mounts';
@@ -131,5 +133,103 @@ describe('A corner expanded among the car’s nodes', () => {
     expect(importProject(raw).design.openCorners).toEqual(['FL', 'RR']);
     raw.openCorners = ['XX', 3];
     expect(importProject(raw).design.openCorners).toBeUndefined();
+  });
+});
+
+const wires = (g: ReturnType<typeof shown>) => g.edges.map((x) => `${x.from}:${x.fromRow}>${x.to}:${x.toRow}`);
+
+describe('A corner ungrouped (the user: “make the corner nodes considered groups so I could "ungroup"”)', () => {
+  it('no frame: the car’s wires go straight to its parts, which say their corner; grouped again it is as before', () => {
+    const before = shown();
+    ungroupCorner(['FL']);
+    const g = shown(), e = wires(g);
+    expect(g.frames).toEqual([]);
+    expect(e).toEqual(expect.arrayContaining(['body:chassis>FL~part-chassis:in-body', 'psteer:steer>FL~part-rack:in-steer', 'abs:ch0>FL~part-upright:in-brake', 'axle-front:bar>FL~part-lca:in-bar', 'tire-1:grip>FL~part-wheel:in-grip', 'FL~part-wheel:contact>road:contact']));
+    expect(e.filter((x) => x.includes('corner-FL:'))).toEqual(e.filter((x) => /corner-FL:(link|version)/.test(x)));
+    const left = g.nodes.find((n) => n.id === 'corner-FL')!;
+    expect(left.loose).toBe(true);
+    expect(left.rows.map((r) => r.id)).toEqual(expect.arrayContaining(['kind', 'shared', 'link']));
+    expect(left.rows.some((r) => ['steer', 'brake', 'drive', 'contact'].includes(r.id))).toBe(false);
+    expect(g.nodes.filter((n) => n.id.startsWith('FL~')).every((n) => n.tag === 'FL')).toBe(true);
+    whole(g); clear(g);
+    expandCorner(['FL'], false);
+    expect(shown()).toEqual(before);
+    expect(st().looseCorners).toBeUndefined();
+  });
+
+  it('from expanded, its parts stay where they are', () => {
+    expandCorner(['FL'], true);
+    const at = new Map(shown().nodes.map((n) => [n.id, [n.x, n.y]]));
+    ungroupCorner(['FL']);
+    for (const n of shown().nodes) expect([n.x, n.y], n.id).toEqual(at.get(n.id));
+  });
+
+  it('every type, one corner or all four: no node on another, every wire whole, each of the car’s wires still there', () => {
+    for (const kind of SUSPENSION_KINDS) {
+      st().applyDesign(defaultDesign(), null, null);
+      st().setSuspensionKind(kind);
+      const car = nodeGraph(pickDesign(st()), 'car').edges;
+      for (const which of [['RL'], ['FL', 'FR', 'RL', 'RR']] as const) {
+        ungroupCorner([...which]);
+        const g = shown();
+        whole(g); clear(g);
+        for (const e of car) expect(g.edges.some((x) => x.id === e.id && JSON.stringify(x.cut) === JSON.stringify(e.cut)), `${kind} ${e.id}`).toBe(true);
+      }
+    }
+  });
+
+  it('wires drawn to its parts do what they did on its node; its brake line or bar on another part moves it there', () => {
+    ungroupCorner(['FL']);
+    for (const [a, b, on] of [['steering:steer', 'FL~part-rack:in-steer', 'steer'], ['mc:brake', 'FL~part-upright:in-brake', 'brake'], ['tire-1:grip', 'FL~part-wheel:in-grip', 'grip'], ['powertrain:drive', 'FL~part-upright:in-drive', 'drive']] as const) {
+      expect(tryWire(a, b), b).toEqual(tryWire(a, `corner-FL:${on}`));
+      expect(shown().nodes.find((n) => n.id === b.split(':')[0])!.rows.find((r) => r.id === b.split(':')[1])!.wire, b).toBe(true);
+    }
+    // (A corner that doesn't steer: its rack's socket is there to wire.)
+    const cut = shown().edges.find((x) => x.to === 'FL~part-rack' && x.toRow === 'in-steer')!.cut!;
+    applyWire(cut);
+    expect(st().settings.FL.steered).toBe(false);
+    whole(shown());
+    const g = shown(), rack = g.nodes.find((n) => n.id === 'FL~part-rack');
+    expect(rack ? rack.rows.some((r) => r.id === 'in-steer' && r.wire) : g.nodes.find((n) => n.id === 'corner-FL')!.rows.some((r) => r.id === 'steer' && r.wire)).toBe(true);
+    const w = tryWire('abs:ch0', 'FL~part-chassis:in-brake');
+    expect(w).toMatchObject({ op: 'mount', mount: 'brake', on: 'chassis' });
+    applyWire(w as WireOp);
+    expect(wires(shown())).toContain('abs:ch0>FL~part-chassis:in-brake');
+    expect(tryWire('axle-front:bar', 'FL~part-uca:in-bar')).toMatchObject({ op: 'mount', mount: 'bar', on: 'uca' });
+    expect(tryWire('axle-rear:bar', 'FL~part-uca:in-bar')).toHaveProperty('refused');
+    expect(tryWire('steering:steer', 'FL~part-upright:in-brake')).toHaveProperty('refused');
+  });
+
+  it('its parts can be put in groups of the user’s, closed or open, and it’s saved with the project', () => {
+    ungroupCorner(['FL', 'RR']);
+    const id = groupNodes('FL', ['part-uca', 'part-lca', 'part-upright'])!;
+    whole(shown()); expect(shown().nodes.some((n) => n.id === `FL~${id}`)).toBe(true);
+    expect(tryWire('mc:brake', `FL~${id}:part-upright|in-brake`)).toMatchObject({ op: 'brake', corner: 'FL' });
+    openGroup(id, true); whole(shown());
+    colorNodes(['car/corner-FL', `FL/${id}`], '#D9534F');
+    const back = importProject(JSON.parse(JSON.stringify(serializeProject(pickDesign(st()), 'x')))).design;
+    expect(back.looseCorners).toEqual(['FL', 'RR']); expect(back.openCorners).toEqual(['FL', 'RR']);
+    expect(back.nodeColors).toEqual({ 'car/corner-FL': '#d9534f', [`FL/${id}`]: '#d9534f' });
+    // (Taken apart: its color goes with it.)
+    ungroupNodes(id);
+    expect(st().nodeColors).toEqual({ 'car/corner-FL': '#d9534f' });
+    colorNodes(['car/corner-FL'], null);
+    expect(st().nodeColors).toBeUndefined();
+  });
+
+  it('the text on every color offered reads (WCAG 4.5:1)', () => {
+    const L = (c: string) => [1, 3, 5].map((i) => { const v = parseInt(c.slice(i, i + 2), 16) / 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }).reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i]!, 0);
+    for (const [name, c] of NODE_PALETTE) { const a = L(c), b = L(inkOn(c)); expect((Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05), name).toBeGreaterThan(4.5); }
+  });
+
+  it('every wire says what it is, and why when it can’t be taken away', () => {
+    ungroupCorner(['FL']); expandCorner(['RR'], true);
+    const g = shown(), d = pickDesign(st());
+    for (const e of g.edges) {
+      const i = wireInfo(e, g, d, 'car');
+      expect(i.what, e.id).not.toMatch(/\?|undefined/);
+      expect(!!i.why, e.id).toBe(!e.cut);
+    }
+    expect(wireInfo(g.edges.find((e) => e.id.startsWith('RR~part-chassis'))!, g, d, 'car').custom).toBe('RR');
   });
 });

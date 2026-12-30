@@ -14,6 +14,7 @@ import { plainGraph, wireFor, type EditTo, type ChoiceTo, type WireOp, type Mode
 import { DEFAULT_BLEND, MOST_INPUTS, defaultAt, feeds, isSwitchId, newSwitch, newSwitchId, socket, tidyAuto, withoutNode, type Socket, type SwitchAuto, type SwitchOp, type SwitchSpec } from './switches';
 import { isVersionId, newVersionId, pickVersion, valuesOf, type PartVersions } from './versions';
 import { grouped, isGroupId } from './nodeGroups';
+import { recolored } from './nodeColors';
 import { frameId, plainId, splitNode, cardKey, originKey } from './cornerExpand';
 import { askText } from '../ask';
 import { mountOn, brakeCornersOf, armOf, movedNotice, MOUNT_POINT, type MountOp, type ToCustomOp } from './mounts';
@@ -668,19 +669,35 @@ export function groupNodes(level: NodeLevel, ids: string[]): string | null {
 /** A group taken apart: its nodes as they were. */
 export function ungroupNodes(shown: string) {
   const id = plainId(shown);
-  const left = (useApp.getState().nodeGroups ?? []).filter((g) => g.id !== id);
-  useApp.setState({ nodeGroups: left.length ? left : undefined });
+  const s = useApp.getState(), gone = s.nodeGroups?.find((g) => g.id === id);
+  const left = (s.nodeGroups ?? []).filter((g) => g.id !== id);
+  // (Its color and its place go with it: the next group may get its number.)
+  const key = gone && `${levelKey(gone.level)}/${id}`;
+  const layout = Object.fromEntries(Object.entries(s.nodeLayout ?? {}).filter(([k]) => k !== key));
+  useApp.setState({ nodeGroups: left.length ? left : undefined, ...(key ? { nodeColors: recolored(s.nodeColors, [key], null), nodeLayout: Object.keys(layout).length ? layout : undefined } : {}) });
 }
-/** A group opened in place, or closed again. */
+/** These nodes (their `nameKey`s) in a color, or their usual one (null). */
+export function colorNodes(keys: string[], color: string | null) {
+  useApp.setState({ nodeColors: recolored(useApp.getState().nodeColors, keys, color) });
+}
+/** Corners ungrouped: their parts free among the car's nodes (`expandCorner(…, false)`: one node each again). */
+export function ungroupCorner(corners: CornerId[]) {
+  expandCorner(corners, true);
+  const s = useApp.getState();
+  useApp.setState({ looseCorners: CORNER_IDS.filter((c) => corners.includes(c) || s.looseCorners?.includes(c)) });
+}
 /** A corner expanded in the car's nodes, or closed to its one node again (where it stood is forgotten). */
 export function expandCorner(corners: CornerId[], open: boolean) {
   const s = useApp.getState();
   const now = CORNER_IDS.filter((c) => (corners.includes(c) ? open : s.openCorners?.includes(c)));
   const gone = new Set(open ? [] : corners.flatMap((c) => [cardKey(c), originKey(c)]));
   const layout = Object.fromEntries(Object.entries(s.nodeLayout ?? {}).filter(([k]) => !gone.has(k)));
-  useApp.setState({ openCorners: now.length ? now : undefined, nodeLayout: Object.keys(layout).length ? layout : undefined });
+  // (Closed: a group again. Expanding one that is ungrouped leaves it so.)
+  const loose = (s.looseCorners ?? []).filter((c) => now.includes(c));
+  useApp.setState({ openCorners: now.length ? now : undefined, looseCorners: loose.length ? loose : undefined, nodeLayout: Object.keys(layout).length ? layout : undefined });
 }
 export const isCornerFrame = (id: string) => CORNER_IDS.some((c) => frameId(c) === id);
+/** A group opened in place, or closed again. */
 export function openGroup(shown: string, open: boolean) {
   const id = plainId(shown);
   useApp.setState({ nodeGroups: (useApp.getState().nodeGroups ?? []).map((g) => { const { open: _o, ...rest } = g; return g.id === id ? { ...rest, ...(open ? { open } : {}) } : g; }) });

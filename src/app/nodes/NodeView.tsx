@@ -22,11 +22,14 @@ import {
   type GraphNode, type GraphEdge, type NodeRow, type NodeLevel, type SocketKind, type NodeTone, type NodeModeSwitch, type WireOp,
 } from './graph';
 import {
-  activate, applyEdit, applyChoice, applyWire, applyMode, applyAct, removeDiffNode, renameLinkBody, addVersions, putSwitchIn, groupNodes, ungroupNodes, openGroup, renameGroup, expandCorner,
+  activate, applyEdit, applyChoice, applyWire, applyMode, applyAct, removeDiffNode, renameLinkBody, addVersions, putSwitchIn, groupNodes, ungroupNodes, openGroup, renameGroup, expandCorner, ungroupCorner, colorNodes, makeCustom,
 } from './edits';
 import { addMenu, type AddItem } from './addMenu';
 import { withGroups, realSocket, isGroupId, type GroupFrame } from './nodeGroups';
-import { withCorners, wireShown, splitNode, frameId, plainId, cardKey, originKey, type CornerOrigins } from './cornerExpand';
+import { withCorners, wireShown, reached, splitNode, frameId, plainId, cardKey, originKey, type ShownGraph } from './cornerExpand';
+import { wireInfo, type WireInfo } from './wireInfo';
+import { NODE_PALETTE, inkOn } from './nodeColors';
+import { ask } from '../ask';
 import { isBodyNode, JOINT_KINDS, JOINT_KIND_LABEL, JOINT_KIND_HINT } from './linkageNodes';
 import type { CustomJointKind } from '../../core/suspension/customLinkage';
 import { CORNER_IDS, type CornerId } from '../../core/vehicle/vehicle';
@@ -56,16 +59,26 @@ interface NodeData extends Record<string, unknown> {
   onRow: (node: GraphNode, row: NodeRow) => void;
   /** Y3: the pointer is over a result (its sensitivities shown). */
   onResult: (row: NodeRow) => void;
+  /** The color the user gave it. */
+  color?: string;
 }
 type PartFlow = Node<NodeData, 'part'>;
 /** Round 38: the frame round an open group of the user's. */
-type FrameFlow = Node<{ frame: GroupFrame }, 'frame'>;
+type FrameFlow = Node<{ frame: GroupFrame; color?: string }, 'frame'>;
 type FlowNode = PartFlow | FrameFlow;
 const isPart = (n: FlowNode): n is PartFlow => n.type === 'part';
 /** Where a node's sockets are on it. */
 const socketsOf = (n: GraphNode) => n.rows.map((r) => (r.in || r.out ? `${r.id}${r.in ? '<' : ''}${r.out ? '>' : ''}` : '')).join();
 /** A wire, with the graph's edge (what taking it away does). */
-type WireEdge = Edge<{ edge: GraphEdge }>;
+type WireEdge = Edge<{ edge: GraphEdge; info: () => WireInfo }>;
+/** A header's color, and its text's. */
+const toned = (color: string) => ({ ['--tone' as string]: color, ['--ink' as string]: inkOn(color) });
+/** The color menu asked for: for these nodes (their keys), at this place on the page. */
+const useColorMenu = create<{ at: { id: string; x: number; y: number } | null }>(() => ({ at: null }));
+const ColorButton = ({ id }: { id: string }) => (
+  <button className="gnode-color nodrag" title="Its color (the picked nodes’ too, when it’s one of them)" aria-label="Color" onDoubleClick={(e) => e.stopPropagation()}
+    onClick={(e) => { e.stopPropagation(); const r = e.currentTarget.getBoundingClientRect(); useColorMenu.setState({ at: { id, x: r.left, y: r.bottom + 4 } }); }} />
+);
 
 /**
  * W3: what a connection the user is drawing would do (its sockets' ids are `row:in` / `row:out`). W4: checked on the
@@ -211,16 +224,19 @@ const FrameNode = memo(function FrameNode({ data }: NodeProps<FrameFlow>) {
   const renaming = useRenaming((s) => s.id === f.id);
   const done = (text: string | null) => { useRenaming.setState({ id: null }); if (text) renameGroup(f.id, text); };
   return (
-    <div className="gframe" style={{ width: f.w, height: f.h }}>
+    <div className={`gframe${data.color ? ' colored' : ''}`} style={{ width: f.w, height: f.h, ...(data.color ? toned(data.color) : {}) }}>
       <div className="gframe-head" onDoubleClick={(e) => { e.stopPropagation(); if (f.corner) expandCorner([f.corner], false); else openGroup(f.id, false); }} title={`Drag to move the ${f.corner ? 'corner' : 'group'} · double-click to close it`}>
         {renaming && !f.corner
           ? <input className="gnode-rename nodrag" ref={focusSoon} defaultValue={f.name} aria-label="Group name" maxLength={60} onFocus={(e) => e.currentTarget.select()} onDoubleClick={(e) => e.stopPropagation()}
               onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter') done(e.currentTarget.value); else if (e.key === 'Escape') done(null); }} onBlur={(e) => done(e.currentTarget.value)} />
           : <b>{f.name}</b>}
         {f.corner ? <span className="nodrag">
+          <ColorButton id={f.id} />
           <button className="chip" title="Show only this corner’s nodes, on a page of their own" onClick={() => { activate(f.corner!); setNodeLevel(f.corner!); }}>Own page</button>
           <button className="chip" title="Close it to one node" onClick={() => expandCorner([f.corner!], false)}>Close</button>
+          <button className="chip" title="Take the corner apart: its parts free among the car’s nodes, wired straight to them (Ctrl+Shift+G). ▣ Group makes it one node again." onClick={() => ungroupCorner([f.corner!])}>Ungroup</button>
         </span> : <span className="nodrag">
+          <ColorButton id={f.id} />
           <button className="chip" title="Rename the group" onClick={() => useRenaming.setState({ id: f.id })}>✎</button>
           <button className="chip" title="Close it to one node" onClick={() => openGroup(f.id, false)}>Close</button>
           <button className="chip" title="Take the group apart: its nodes stay as they are (Ctrl+Shift+G)" onClick={() => ungroupNodes(f.id)}>Ungroup</button>
@@ -234,14 +250,19 @@ const PartNode = memo(function PartNode({ data }: NodeProps<PartFlow>) {
   const renaming = useRenaming((x) => x.id === data.node.id);
   const n = data.node;
   return (
-    <div className={`gnode${n.off ? ' off' : ''}${n.mode?.value === 'bypass' ? ' bypass' : ''}${data.picked ? ' picked' : ''}${n.opens ? ' group' : ''}`} style={{ ['--tone' as string]: TONE_COLORS[n.tone], width: nodeWidth(n) }}
-      title={n.opens ? 'Double-click (or Tab): this corner’s design on a page of its own · ⤢: its parts here' : n.userGroup ? 'Double-click to open this group' : undefined}>
+    <div className={`gnode${n.off ? ' off' : ''}${n.mode?.value === 'bypass' ? ' bypass' : ''}${data.picked ? ' picked' : ''}${n.opens ? ' group' : ''}`} style={{ ...(data.color ? toned(data.color) : { ['--tone' as string]: TONE_COLORS[n.tone] }), width: nodeWidth(n) }}
+      title={n.loose ? 'Ungrouped: its parts are among the car’s nodes · double-click (or Tab): the corner on a page of its own' : n.opens ? 'Double-click (or Tab): this corner’s design on a page of its own · ⤢: its parts here' : n.userGroup ? 'Double-click to open this group' : undefined}>
       <div className="gnode-head">
         <span className="gnode-title">
+          {n.tag && <span className="gnode-tag" title="The corner it is of">{n.tag}</span>}
           <NodeTitle n={n} />
+          {!renaming && <ColorButton id={n.id} />}
           {/* (Always shown: a node that holds others, opened where it is.) */}
           {(n.opens || n.userGroup) && !n.expanded && !renaming && <button className="gnode-expand nodrag" title={n.opens ? 'Expand: this corner’s parts here, among the car’s nodes' : 'Expand: the group’s nodes here'} aria-label="Expand"
             onClick={(e) => { e.stopPropagation(); if (n.opens) expandCorner([n.pick!.corner], true); else openGroup(n.id, true); }} onDoubleClick={(e) => e.stopPropagation()}>⤢ Expand</button>}
+          {n.opens && !n.loose && !n.expanded && !renaming && <button className="gnode-expand nodrag" title="Take the corner apart: its parts free among the car’s nodes, wired straight to them (Ctrl+Shift+G)"
+            onClick={(e) => { e.stopPropagation(); ungroupCorner([n.pick!.corner]); }} onDoubleClick={(e) => e.stopPropagation()}>Ungroup</button>}
+          {n.loose && !renaming && <button className="gnode-expand nodrag" title="Make the corner one node again" onClick={(e) => { e.stopPropagation(); expandCorner([n.pick!.corner], false); }} onDoubleClick={(e) => e.stopPropagation()}>▣ Group</button>}
           {n.userGroup && !renaming && <button className="gnode-expand nodrag" title="Take the group apart: its nodes stay as they are (Ctrl+Shift+G)"
             onClick={(e) => { e.stopPropagation(); ungroupNodes(n.id); }} onDoubleClick={(e) => e.stopPropagation()}>Ungroup</button>}
           {/* W4: rename, and take out a node that can be (a differential). */}
@@ -289,7 +310,7 @@ const hoverWire = (id: string | null) => {
 
 /**
  * W5 (the user: "I need a way to remove wires to a node"): a wire the user drew, with a ✕ at its middle while the
- * pointer is over it or it's picked — click it to take the wire away.
+ * pointer is over it or it's picked — click it to take the wire away. A click on any wire opens its menu: what it is, and why when it can't be taken away.
  */
 function WireEdgeView({ id, sourceX, sourceY, targetX, targetY, sourcePosition, targetPosition, style, selected, data, interactionWidth }: EdgeProps<WireEdge>) {
   const [path, lx, ly] = getBezierPath({ sourceX, sourceY, sourcePosition, targetX, targetY, targetPosition });
@@ -337,6 +358,21 @@ function wiresCrossed(root: HTMLElement, stroke: [number, number][]): string[] {
     }
   });
   return out;
+}
+
+/** The wire nearest a point on the page, of those within reach of it (side by side, the one on top isn't always the one meant). */
+function wireNear(root: HTMLElement | null, x: number, y: number, otherwise: string): string {
+  let best = Infinity, id = otherwise;
+  root?.querySelectorAll<SVGGElement>('.react-flow__edge').forEach((g) => {
+    const p = g.querySelector<SVGPathElement>('path.react-flow__edge-path'), m = p?.getScreenCTM(), r = p?.getBoundingClientRect();
+    if (!p || !m || !r || x < r.left - 12 || x > r.right + 12 || y < r.top - 12 || y > r.bottom + 12) return;
+    const L = p.getTotalLength(), n = Math.max(20, Math.min(400, Math.ceil((L * m.a) / 3)));
+    for (let k = 0; k <= n; k++) {
+      const q = p.getPointAtLength((L * k) / n), at = Math.hypot(m.a * q.x + m.e - x, m.d * q.y + m.f - y);
+      if (at < best - 0.01) { best = at; id = g.getAttribute('data-id') ?? id; }
+    }
+  });
+  return id;
 }
 
 const AXIS = ['X', 'Y', 'Z'] as const;
@@ -407,7 +443,7 @@ function NodeCanvas({ level, setNodeLevel, hint = false }: { level: NodeLevel; s
   // (Round 38: with the user's groups, closed to a node each or framed.)
   const graph = useMemo(() => {
     const g = withGroups(placed(nodeGraph(design, shownLevel), shownLevel, design.nodeLayout), design, shownLevel);
-    return shownLevel === 'car' ? withCorners(g, design) : { ...g, origins: {} as CornerOrigins };
+    return shownLevel === 'car' ? withCorners(g, design) : { ...g, origins: {}, areas: {} } as ShownGraph;
   }, [design, shownLevel]);
   const graphRef = useRef(graph);
   graphRef.current = graph;
@@ -430,7 +466,7 @@ function NodeCanvas({ level, setNodeLevel, hint = false }: { level: NodeLevel; s
   useEffect(() => setHovered(null), [shownLevel]);
 
   const flowNodes = useMemo<FlowNode[]>(() => [...graph.frames.map((f): FlowNode => ({
-    id: f.id, type: 'frame', position: { x: f.x, y: f.y }, data: { frame: f }, deletable: false, connectable: false, zIndex: -1, dragHandle: '.gframe-head',
+    id: f.id, type: 'frame', position: { x: f.x, y: f.y }, data: { frame: f, ...(f.nameKey && design.nodeColors?.[f.nameKey] ? { color: design.nodeColors[f.nameKey]! } : {}) }, deletable: false, connectable: false, zIndex: -1, dragHandle: '.gframe-head',
   })), ...graph.nodes.map((n): FlowNode => {
     // (A corner's parts expanded here: lit in the active corner's own set of them, when it's expanded too.)
     const own = splitNode(n.id).corner && design.openCorners?.includes(design.activeCorner);
@@ -439,8 +475,8 @@ function NodeCanvas({ level, setNodeLevel, hint = false }: { level: NodeLevel; s
     const lit = inActive ? n.rows.filter((r) => r.point && pickedPoints.includes(r.point)).map((r) => r.id) : [];
     // (W3: its sockets say whether they take wires.)
     // (W4: a node that can be taken out can be picked and deleted.)
-    return { id: n.id, type: 'part', position: { x: n.x, y: n.y }, data: { node: n, picked, lit, onRow, onResult }, deletable: !!n.removable, connectable: n.rows.some((r) => r.wire || r.outWire) };
-  })], [graph, selection, pickedPoints, activeRoot, design.links, design.openCorners, design.activeCorner, onRow, onResult]);
+    return { id: n.id, type: 'part', position: { x: n.x, y: n.y }, data: { node: n, picked, lit, onRow, onResult, ...(n.nameKey && design.nodeColors?.[n.nameKey] ? { color: design.nodeColors[n.nameKey]! } : {}) }, deletable: !!n.removable, connectable: n.rows.some((r) => r.wire || r.outWire) };
+  })], [graph, selection, pickedPoints, activeRoot, design.links, design.openCorners, design.activeCorner, design.nodeColors, onRow, onResult]);
 
   const [nodes, setNodes, onNodesChange] = useNodesState<FlowNode>(flowNodes);
   // The graph changed (an edit, the level, a pick): the new nodes, keeping what React Flow measured and a drag in hand.
@@ -460,17 +496,16 @@ function NodeCanvas({ level, setNodeLevel, hint = false }: { level: NodeLevel; s
   }, []);
   const edges = useMemo<WireEdge[]>(() => graph.edges.map((e) => ({
     id: e.id, source: e.from, sourceHandle: `${e.fromRow}:out`, target: e.to, targetHandle: `${e.toRow}:in`,
-    selected: !!e.cut && e.id === pickedWire,
+    selected: e.id === pickedWire,
     // A wire whose feature is off: faint and dashed, still connected.
     // (W4: how faint, the Display menu's setting.)
     style: e.off ? { stroke: SOCKET_COLORS[e.kind], strokeWidth: 1.5, strokeDasharray: '5 5', opacity: 'var(--off-wire, 0.35)' as unknown as number } : { stroke: SOCKET_COLORS[e.kind], strokeWidth: 2 },
     // W3: a wire the user drew can be dragged off its input (to another corner, or away to take it out) or picked
-    // and deleted; the others are fixed.
-    data: { edge: e }, focusable: !!e.cut, selectable: !!e.cut, deletable: !!e.cut, reconnectable: e.cut ? 'target' as const : false,
-    interactionWidth: e.cut ? 14 : 0, className: e.cut ? 'wire-edge' : undefined,
+    // and deleted; the others are fixed: picked, they say what they are and why.
     // (W5: with a ✕ to take it away.)
-    ...(e.cut ? { type: 'wire' } : {}),
-  })), [graph, pickedWire]);
+    data: { edge: e, info: () => wireInfo(e, graph, design, shownLevel) }, deletable: !!e.cut, reconnectable: e.cut ? 'target' as const : false,
+    interactionWidth: 18, className: 'wire-edge', type: 'wire',
+  })), [graph, design, shownLevel, pickedWire]);
   edgesRef.current = edges;
 
   // W3: wiring. A wire may be drawn where `wireFor` says what it does; dropped on a socket it can't go to, the
@@ -497,7 +532,8 @@ function NodeCanvas({ level, setNodeLevel, hint = false }: { level: NodeLevel; s
   const onReconnect = useCallback((old: WireEdge, c: Connection) => {
     const w = wireOfConnection(c, levelRef.current);
     if ('refused' in w) return;
-    if (old.data?.edge.cut) applyWire(old.data.edge.cut);
+    // (Onto another part of the same corner: what it's on moves, the wire stays.)
+    if (old.data?.edge.cut && w.op !== 'mount') applyWire(old.data.edge.cut);
     applyWire(w);
   }, []);
   const onReconnectEnd = useCallback((_: MouseEvent | TouchEvent, e: WireEdge, _h: HandleType, st: FinalConnectionState) => {
@@ -511,6 +547,7 @@ function NodeCanvas({ level, setNodeLevel, hint = false }: { level: NodeLevel; s
   }, []);
   // Picked and deleted: wires taken away; W4, a differential taken out (its own wires go with it).
   const onDelete = useCallback(({ nodes: goneNodes, edges: gone }: { nodes: FlowNode[]; edges: WireEdge[] }) => {
+    setWireMenu(null);
     const ids = new Set(goneNodes.map((n) => n.id));
     for (const e of gone) if (e.data?.edge.cut && !ids.has(e.source) && !ids.has(e.target)) applyWire(e.data.edge.cut);
     for (const id of ids) removeDiffNode(id);
@@ -518,7 +555,13 @@ function NodeCanvas({ level, setNodeLevel, hint = false }: { level: NodeLevel; s
 
   // W5 (the user: "I need a way to remove wires to a node"): besides dragging a wire off its input and Delete, its ✕,
   // its right-click menu, and Blender's knife — Ctrl+right-drag across wires cuts every wire the stroke crosses.
-  const [wireMenu, setWireMenu] = useState<{ x: number; y: number; cut: WireOp; edge: GraphEdge; joint?: { corner: CornerId; id: string; kind: CustomJointKind } } | null>(null);
+  const [wireMenu, setWireMenu] = useState<{ x: number; y: number; cut?: WireOp; info: WireInfo; edge: GraphEdge; joint?: { corner: CornerId; id: string; kind: CustomJointKind } } | null>(null);
+  const openWire = useCallback((x: number, y: number, on: string) => {
+    const id = wireNear(box.current, x, y, on), d = edgesRef.current.find((e) => e.id === id)?.data;
+    if (!d) return;
+    setAddAt(null); setPickedWire(id);
+    setWireMenu({ x: x + 6, y: y + 6, ...(d.edge.cut ? { cut: d.edge.cut } : {}), info: d.info(), edge: d.edge, ...(d.edge.joint ? { joint: d.edge.joint } : {}) });
+  }, []);
   const [knife, setKnife] = useState<[number, number][] | null>(null);
   const knifeRef = useRef<[number, number][] | null>(null);
   const knifeEnded = useRef(0);
@@ -565,9 +608,11 @@ function NodeCanvas({ level, setNodeLevel, hint = false }: { level: NodeLevel; s
   const addLevel = useMemo<NodeLevel>(() => {
     if (!addAt || shownLevel !== 'car') return shownLevel;
     const p = rf.screenToFlowPosition(addAt);
-    return graphRef.current.frames.find((f) => f.corner && p.x > f.x && p.x < f.x + f.w && p.y > f.y && p.y < f.y + f.h)?.corner ?? 'car';
+    return CORNER_IDS.find((c) => { const f = graphRef.current.areas[c]; return f && p.x > f.x && p.x < f.x + f.w && p.y > f.y && p.y < f.y + f.h; }) ?? 'car';
   }, [addAt, shownLevel, rf]);
-  const addSections = useMemo(() => (addAt ? addMenu(design, addLevel) : []), [addAt, design, addLevel]);
+  // (Among an ungrouped corner's parts there's no frame to tell: the corner's, then the car's.)
+  const addSections = useMemo(() => (addAt ? [addLevel, ...(addLevel !== 'car' && shownLevel === 'car' && design.looseCorners?.includes(addLevel) ? ['car' as const] : [])]
+    .map((at) => ({ at, sections: addMenu(design, at) })) : []), [addAt, design, addLevel, shownLevel]);
   // (The menu moved in when it would reach past the view's edge.)
   const keepIn = useCallback((el: HTMLDivElement | null) => {
     const r = el?.parentElement?.getBoundingClientRect(), m = el?.getBoundingClientRect();
@@ -575,7 +620,7 @@ function NodeCanvas({ level, setNodeLevel, hint = false }: { level: NodeLevel; s
     if (m.right > r.right - 6) el.style.left = `${Math.max(6, r.width - m.width - 6)}px`;
     if (m.bottom > r.bottom - 6) el.style.top = `${Math.max(6, r.height - m.height - 6)}px`;
   }, []);
-  const addNode = useCallback((item: AddItem) => {
+  const addNode = useCallback((item: AddItem, to: NodeLevel) => {
     if (!addAt) return;
     const p = rf.screenToFlowPosition(addAt);
     // (W7: not on top of a node already there — added twice at one spot, the second covered the first: moved down
@@ -588,11 +633,11 @@ function NodeCanvas({ level, setNodeLevel, hint = false }: { level: NodeLevel; s
       if (!under.length) break;
       p.y = Math.max(...under.map(bottom)) + 24;
     }
-    const o = shownLevel === 'car' && addLevel !== 'car' ? graphRef.current.origins[addLevel] : undefined;
-    if (o) { pinCorner(addLevel as CornerId); activate(addLevel as CornerId); }
+    const o = shownLevel === 'car' && to !== 'car' ? graphRef.current.origins[to] : undefined;
+    if (o) { pinCorner(to as CornerId); activate(to as CornerId); }
     item.run(o ? [p.x - o[0], p.y - o[1]] : [p.x, p.y]);
     setAddAt(null);
-  }, [addAt, rf, shownLevel, addLevel]);
+  }, [addAt, rf, shownLevel]);
 
   // Opening a group (or coming back) shows all of it — no smaller than the text stays readable: a graph too wide
   // for that starts at its left (where the car's side is) and pans. On first showing with a part picked, that part.
@@ -616,7 +661,7 @@ function NodeCanvas({ level, setNodeLevel, hint = false }: { level: NodeLevel; s
     if (s.selection && !s.openCorners?.includes(s.activeCorner)) setNodeLevel(rootOf(s.activeCorner, s.links));
   }, []);
   // A corner or a group expanded: shown whole, if the text stays readable; closed again: its node in the middle.
-  const framed = graph.frames.map((f) => f.id).join();
+  const framed = [...graph.frames.filter((f) => !f.corner).map((f) => f.id), ...CORNER_IDS.filter((c) => graph.areas[c]).map(frameId)].join();
   const wasOpen = useRef({ level: shownLevel, ids: framed });
   useEffect(() => {
     const last = wasOpen.current, was = last.ids.split(',').filter(Boolean), now = framed.split(',').filter(Boolean);
@@ -625,7 +670,7 @@ function NodeCanvas({ level, setNodeLevel, hint = false }: { level: NodeLevel; s
     if (last.level !== shownLevel || !changed.length) return;
     const t = window.setTimeout(() => {
       const g = graphRef.current;
-      const f = changed.length === 1 ? g.frames.find((x) => x.id === changed[0]) : undefined;
+      const f = changed.length === 1 ? g.frames.find((x) => x.id === changed[0]) ?? CORNER_IDS.filter((c) => frameId(c) === changed[0]).map((c) => g.areas[c])[0] : undefined;
       const n = changed.length === 1 ? g.nodes.find((x) => x.id === changed[0] || (x.opens && frameId(x.pick!.corner) === changed[0])) : undefined;
       const el = box.current;
       if (!el) return;
@@ -705,8 +750,23 @@ function NodeCanvas({ level, setNodeLevel, hint = false }: { level: NodeLevel; s
     const open = graphRef.current.frames.filter((f) => !f.corner && (ids.includes(f.id) || f.nodes.some((n) => ids.includes(n)))).map((f) => f.id);
     return [...new Set([...ids.filter((x) => isGroupId(plainId(x))), ...open])];
   }, []);
+  /** The corners picked, by their node, their frame or a part (not one in a group of the user's): still grouped, or not. */
+  const pickedCornersOf = useCallback((ids: string[], loose: boolean) => {
+    const g = graphRef.current;
+    const inner = new Set(g.frames.filter((f) => !f.corner).flatMap((f) => f.nodes));
+    return CORNER_IDS.filter((c) => !!useApp.getState().looseCorners?.includes(c) === loose
+      && ids.some((x) => x === frameId(c) || g.nodes.some((n) => n.id === x && n.opens && n.pick?.corner === c) || (splitNode(x).corner === c && (loose || (!inner.has(x) && !isGroupId(plainId(x)))))));
+  }, []);
+  const ungroupPicked = useCallback((ids: string[]) => {
+    const mine = pickedGroupsOf(ids), corners = pickedCornersOf(ids, false);
+    if (!mine.length && !corners.length) return;
+    mine.forEach(ungroupNodes);
+    if (corners.length) ungroupCorner(corners);
+  }, [pickedGroupsOf, pickedCornersOf]);
   const makeGroup = useCallback((ids: string[]) => {
-    const mine = ids.filter((x) => !graphRef.current.frames.some((f) => f.id === x)).map(splitNode);
+    // (An ungrouped corner's own node picked with its parts: only its parts go in.)
+    const parts = new Set(ids.map((x) => splitNode(x).corner));
+    const mine = ids.filter((x) => !graphRef.current.frames.some((f) => f.id === x) && !graphRef.current.nodes.some((n) => n.id === x && n.loose && parts.has(n.pick!.corner))).map(splitNode);
     const corner = mine[0]?.corner ?? null;
     if (mine.some((x) => x.corner !== corner)) return useApp.getState().notify('A group holds nodes of the car, or parts of one corner, not both.', 'info');
     const made = groupNodes(corner ?? shownLevel, mine.map((x) => x.id));
@@ -726,7 +786,7 @@ function NodeCanvas({ level, setNodeLevel, hint = false }: { level: NodeLevel; s
     if ((e.key === 'g' || e.key === 'G') && (e.ctrlKey || e.metaKey)) {
       e.preventDefault(); e.stopPropagation();
       const ids = rf.getNodes().filter((n) => n.selected).map((n) => n.id);
-      if (e.shiftKey) pickedGroupsOf(ids).forEach(ungroupNodes); else makeGroup(ids);
+      if (e.shiftKey) ungroupPicked(ids); else makeGroup(ids);
       return;
     }
     if ((e.key === 'A' || e.key === 'a') && e.shiftKey && !e.ctrlKey && !e.metaKey) {
@@ -736,12 +796,12 @@ function NodeCanvas({ level, setNodeLevel, hint = false }: { level: NodeLevel; s
       openAdd(at.x, at.y);
       return;
     }
-    if (e.key === 'Escape' && (addAt || wireMenu)) { setAddAt(null); setWireMenu(null); return; }
+    if (e.key === 'Escape' && (addAt || wireMenu || useColorMenu.getState().at)) { setAddAt(null); setWireMenu(null); useColorMenu.setState({ at: null }); return; }
     if (e.key !== 'Tab') return;
     e.preventDefault();
     if (shownLevel === 'car') setNodeLevel(rootOf(useApp.getState().activeCorner, useApp.getState().links));
     else setNodeLevel('car');
-  }, [shownLevel, setNodeLevel, rf, openAdd, addAt, wireMenu, makeGroup]);
+  }, [shownLevel, setNodeLevel, rf, openAdd, addAt, wireMenu, makeGroup, ungroupPicked]);
 
   const group = shownLevel === 'car' ? null : groups.find((g) => g.root === shownLevel);
   const dragged = Object.keys(design.nodeLayout ?? {}).some((k) => k.startsWith(`${shownLevel}/`));
@@ -752,7 +812,16 @@ function NodeCanvas({ level, setNodeLevel, hint = false }: { level: NodeLevel; s
   };
 
   const pickedNodes = nodes.filter((n) => n.selected && isPart(n)).map((n) => n.id);
-  const pickedGroups = pickedGroupsOf(nodes.filter((n) => n.selected).map((n) => n.id));
+  const pickedIds = nodes.filter((n) => n.selected).map((n) => n.id);
+  const canUngroup = pickedGroupsOf(pickedIds).length + pickedCornersOf(pickedIds, false).length > 0;
+  const looseOnes = pickedCornersOf(pickedIds, true);
+  const cornerTitle = (c: CornerId) => graph.nodes.find((n) => n.opens && n.pick?.corner === c)?.title ?? c;
+  // The color menu: for the node it was opened on, and the picked ones when it's one of them.
+  const colorAt = useColorMenu((s) => s.at);
+  const keyOf = (id: string) => graph.nodes.find((n) => n.id === id)?.nameKey ?? graph.frames.find((f) => f.id === id)?.nameKey;
+  const colorKeys = !colorAt ? [] : [...new Set((colorAt.id && !pickedIds.includes(colorAt.id) ? [colorAt.id] : pickedIds).map(keyOf).filter((k): k is string => !!k))];
+  const colorNow = colorKeys.map((k) => design.nodeColors?.[k])[0];
+  const closeColors = () => useColorMenu.setState({ at: null });
   const allOpen = CORNER_IDS.every((c) => design.openCorners?.includes(c));
   const display = useNodeDisplay(useShallow((s) => ({ offNodes: s.offNodes, offWires: s.offWires })));
   const [showDisplay, setShowDisplay] = useState(false);
@@ -762,15 +831,20 @@ function NodeCanvas({ level, setNodeLevel, hint = false }: { level: NodeLevel; s
     <div className="node-view" ref={box} tabIndex={0} onKeyDown={onKeyDown}
       style={{ ['--off-node' as string]: display.offNodes, ['--off-wire' as string]: display.offWires }}
       onMouseMove={(e) => { pointer.current = { x: e.clientX, y: e.clientY }; }}
-      onPointerDownCapture={onKnifeDown} onPointerMove={onKnifeMove} onPointerUp={onKnifeUp}
+      onPointerDownCapture={(e) => {
+        // (A menu closes when anything else is pressed.)
+        if (!(e.target as Element).closest?.('.node-add-menu')) { closeColors(); setAddAt(null); setWireMenu(null); }
+        onKnifeDown(e);
+      }} onPointerMove={onKnifeMove} onPointerUp={onKnifeUp}
       onContextMenuCapture={(e) => { if (knifeRef.current || Date.now() - knifeEnded.current < 400) { e.preventDefault(); e.stopPropagation(); } }}>
       <ReactFlow<FlowNode, WireEdge>
         nodes={nodes} edges={edges} nodeTypes={NODE_TYPES} edgeTypes={EDGE_TYPES} onNodesChange={onNodesChange} onEdgesChange={onEdgesChange}
         onNodeClick={onNodeClick} onNodeDoubleClick={onNodeDoubleClick} onNodeDragStart={onNodeDragStart} onNodeDrag={onNodeDrag} onNodeDragStop={onNodeDragStop}
-        onPaneClick={() => { setAddAt(null); setWireMenu(null); setShowDisplay(false); useApp.getState().select(null); }}
+        onPaneClick={() => { setShowDisplay(false); useApp.getState().select(null); }}
         onPaneContextMenu={(e) => { e.preventDefault(); setWireMenu(null); openAdd(e.clientX, e.clientY); }}
-        onEdgeContextMenu={(e, ed) => { e.preventDefault(); setAddAt(null); if (ed.data?.edge.cut) setWireMenu({ x: e.clientX, y: e.clientY, cut: ed.data.edge.cut, edge: ed.data.edge, ...(ed.data.edge.joint ? { joint: ed.data.edge.joint } : {}) }); }}
-        onEdgeMouseEnter={(_, ed) => { if (ed.data?.edge.cut) hoverWire(ed.id); }} onEdgeMouseLeave={() => hoverWire(null)}
+        onEdgeClick={(e, ed) => openWire(e.clientX, e.clientY, ed.id)}
+        onEdgeContextMenu={(e, ed) => { e.preventDefault(); openWire(e.clientX, e.clientY, ed.id); }}
+        onEdgeMouseEnter={(_, ed) => { if (ed.data?.edge.cut) hoverWire(ed.id); }} onEdgeMouseLeave={() => hoverWire(null)} onMoveStart={(e) => { if (e) closeColors(); }}
         isValidConnection={isValidConnection} onConnect={onConnect} onConnectEnd={onConnectEnd}
         onReconnect={onReconnect} onReconnectEnd={onReconnectEnd} onDelete={onDelete}
         connectionLineStyle={{ stroke: '#e4e7ec', strokeWidth: 2, strokeDasharray: '6 4' }}
@@ -786,7 +860,12 @@ function NodeCanvas({ level, setNodeLevel, hint = false }: { level: NodeLevel; s
           <button className="chip" title="Add a node (Shift+A, or right-click the background)"
             onClick={(e) => { const r = e.currentTarget.getBoundingClientRect(); openAdd(r.left, r.bottom + 4); }}>+ Add</button>
           <button className="chip" title="Make the picked nodes one node, a group that can be expanded and closed (Ctrl+G). Pick them first: Ctrl+click each, or Shift+drag a box round them." onClick={() => makeGroup(pickedNodes)}>▣ Group{pickedNodes.length > 1 ? ` ${pickedNodes.length}` : ''}</button>
-          {pickedGroups.length > 0 && <button className="chip" title="Take the picked group apart: its nodes stay as they are (Ctrl+Shift+G)" onClick={() => pickedGroups.forEach(ungroupNodes)}>Ungroup</button>}
+          {canUngroup && <button className="chip" title="Take the picked group or corner apart: its nodes stay as they are (Ctrl+Shift+G)" onClick={() => ungroupPicked(pickedIds)}>Ungroup</button>}
+          {looseOnes.length > 0 && <button className="chip" title="Make this ungrouped corner one node again" onClick={() => expandCorner(looseOnes, false)}>▣ {looseOnes.map(cornerTitle).join(', ')} to one node</button>}
+          <button className={`chip${colorAt && !colorAt.id ? ' on' : ''}`} title="The color of the picked nodes and groups (or the round button on a node’s title)" onClick={(e) => {
+            if (!pickedIds.length) return useApp.getState().notify('Pick the nodes to color first (Ctrl+click for several), or click the round button on a node’s title.', 'info');
+            const r = e.currentTarget.getBoundingClientRect(); useColorMenu.setState({ at: { id: '', x: r.left, y: r.bottom + 4 } });
+          }}>Color</button>
           {!group && <button className={`chip${allOpen ? ' on' : ''}`} title={allOpen ? 'Close the corners to one node each' : 'Show every corner’s parts here, among the car’s nodes'} onClick={() => expandCorner([...CORNER_IDS], !allOpen)}>{allOpen ? '⤡ Close corners' : '⤢ Expand corners'}</button>}
           <button className={`chip${showDisplay ? ' on' : ''}`} title="How faint nodes that are off and wires that carry nothing are drawn" onClick={() => setShowDisplay((v) => !v)}>◐ Display</button>
         </Panel>
@@ -815,7 +894,7 @@ function NodeCanvas({ level, setNodeLevel, hint = false }: { level: NodeLevel; s
         {/* (In the view's place the status bar says it.) */}
         {hint && <Panel position="bottom-center" className="node-hint muted">
             {group ? 'Click a part or a point to pick it · drag to move · Tab or Car to go back'
-              : '⤢ on a corner expands it here, a double-click (or Tab) opens it on its own page · drag from a ringed socket to wire it · a wire’s ✕, a right-click on it, dragging it off its end or Ctrl+right-drag across wires takes them away · Shift+A to add'}
+              : '⤢ on a corner expands it here, Ungroup takes it apart, a double-click (or Tab) opens it on its own page · drag from a ringed socket to wire it · a wire’s ✕, a right-click on it, dragging it off its end or Ctrl+right-drag across wires takes them away · Shift+A to add'}
           </Panel>}
       </ReactFlow>
       {knife && knife.length > 1 && (
@@ -824,7 +903,12 @@ function NodeCanvas({ level, setNodeLevel, hint = false }: { level: NodeLevel; s
         </svg>
       )}
       {wireMenu && (
-        <div className="node-add-menu" role="menu" style={{ left: wireMenu.x - (boxRect?.left ?? 0), top: wireMenu.y - (boxRect?.top ?? 0) }}>
+        <div className="node-add-menu" role="menu" ref={keepIn} key={`${wireMenu.x},${wireMenu.y}`} style={{ left: wireMenu.x - (boxRect?.left ?? 0), top: wireMenu.y - (boxRect?.top ?? 0) }}>
+          <div className="node-wire-what"><b>{wireMenu.info.what}</b>{wireMenu.info.why && <span>{wireMenu.info.why}</span>}</div>
+          {wireMenu.info.custom && <button role="menuitem" title="It moves exactly as it does now, and every joint can then be taken away, moved or added. Undo puts it back." onClick={() => {
+            const c = wireMenu.info.custom!; setWireMenu(null);
+            void ask('Make this corner a custom linkage?', { text: 'It moves exactly as it does now, and its joints can then be taken away, moved or added. Undo puts it back.', yes: 'Make it custom', no: 'Leave it' }).then((yes) => { if (yes) makeCustom(c); });
+          }}>Change the joints: make it a custom linkage…</button>}
           {/* (Round 28, C3: a custom linkage's joint — its kind.) */}
           {wireMenu.joint && <div className="node-add-head">Joint kind</div>}
           {wireMenu.joint && JOINT_KINDS.map((k) => (
@@ -835,22 +919,35 @@ function NodeCanvas({ level, setNodeLevel, hint = false }: { level: NodeLevel; s
           ))}
           {/* Round 38: a Switch put in the wire (its other input free for another). */}
           {switchable(wireMenu.edge) && <button role="menuitem" title="Then wire another like it into the Switch’s second input, to choose between them" onClick={() => {
-            const a = realSocket({ node: wireMenu.edge.from, row: wireMenu.edge.fromRow }), b = realSocket({ node: wireMenu.edge.to, row: wireMenu.edge.toRow });
+            // (Onto a part of an ungrouped corner: the corner's own socket.)
+            const from = { node: wireMenu.edge.from, row: wireMenu.edge.fromRow }, to = { node: wireMenu.edge.to, row: wireMenu.edge.toRow };
+            const at = shownLevel === 'car' ? reached(from, to, design) : { level: shownLevel, from: realSocket(from), to: realSocket(to) };
+            if ('refused' in at) return setWireMenu(null);
+            const a = at.from, b = at.to;
             const p = rf.screenToFlowPosition({ x: wireMenu.x, y: wireMenu.y });
-            putSwitchIn(shownLevel, `${a.node}:${a.row}`, `${b.node}:${b.row}`, [p.x - 120, p.y - 60]); setWireMenu(null);
+            putSwitchIn(at.level, `${a.node}:${a.row}`, `${b.node}:${b.row}`, [p.x - 120, p.y - 60]); setWireMenu(null);
           }}>⇄ Put a Switch in it</button>}
-          <button role="menuitem" onClick={() => { applyWire(wireMenu.cut); setWireMenu(null); }}>✕ {wireMenu.joint ? 'Take the joint away' : 'Take the wire away'}</button>
+          {wireMenu.cut && <button role="menuitem" onClick={() => { applyWire(wireMenu.cut!); setWireMenu(null); }}>✕ {wireMenu.joint ? 'Take the joint away' : 'Take the wire away'}</button>}
+        </div>
+      )}
+      {colorAt && colorKeys.length > 0 && (
+        <div className="node-add-menu node-colors" role="menu" aria-label="Color" ref={keepIn} style={{ left: colorAt.x - (boxRect?.left ?? 0), top: colorAt.y - (boxRect?.top ?? 0) }}>
+          <div className="node-add-head">{colorKeys.length > 1 ? `Color of ${colorKeys.length} nodes` : 'Color'}</div>
+          <div className="node-swatches">
+            {NODE_PALETTE.map(([name, c]) => <button key={c} role="menuitemradio" aria-checked={colorNow === c} title={name} aria-label={name} style={{ background: c }} onClick={() => { colorNodes(colorKeys, c); closeColors(); }} />)}
+          </div>
+          <label title="Any other color">Another color <input type="color" value={colorNow ?? '#77808e'} onChange={(e) => colorNodes(colorKeys, e.target.value)} /></label>
+          <button role="menuitem" disabled={!colorKeys.some((k) => design.nodeColors?.[k])} title="Back to the color its kind has" onClick={() => { colorNodes(colorKeys, null); closeColors(); }}>Usual color</button>
         </div>
       )}
       {addAt && (
         <div className="node-add-menu wide" role="menu" ref={keepIn} style={{ left: addAt.x - (boxRect?.left ?? 0), top: addAt.y - (boxRect?.top ?? 0) }}>
-          {addLevel !== shownLevel && <div className="muted node-add-in">In {graph.nodes.find((n) => n.expanded && n.pick?.corner === addLevel)?.title ?? addLevel}</div>}
-          {addSections.map((a) => (a.items.length ? (
-            <div key={a.head} className="node-add-section">
+          {addSections.map(({ at, sections }) => [at !== shownLevel || addSections.length > 1 ? <div key={at} className="muted node-add-in">{at === 'car' ? 'On the car' : `In ${graph.nodes.find((n) => n.expanded && n.pick?.corner === at)?.title ?? at}`}</div> : null, ...sections.map((a) => (a.items.length ? (
+            <div key={`${at} ${a.head}`} className="node-add-section">
               <div className="node-add-head">{a.head}</div>
-              {a.items.map((x) => <button key={x.label} role="menuitem" disabled={!!x.off} title={x.off ? `${x.off}. ${x.hint}.` : x.hint} onClick={() => addNode(x)}>{x.label}</button>)}
+              {a.items.map((x) => <button key={x.label} role="menuitem" disabled={!!x.off} title={x.off ? `${x.off}. ${x.hint}.` : x.hint} onClick={() => addNode(x, at)}>{x.label}</button>)}
             </div>
-          ) : null))}
+          ) : null))])}
         </div>
       )}
     </div>

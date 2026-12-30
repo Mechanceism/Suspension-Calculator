@@ -16,7 +16,7 @@ export const groupsAt = (d: Pick<DesignState, 'nodeGroups' | 'links'>, level: No
   (d.nodeGroups ?? []).filter((g) => (level === 'car' ? g.level === 'car' : g.level !== 'car' && rootOf(g.level, d.links) === rootOf(level, d.links)));
 
 /** A frame round an open group's nodes. */
-export interface GroupFrame { id: string; name: string; x: number; y: number; w: number; h: number; nodes: string[]; /** An expanded corner's (`cornerExpand.ts`). */ corner?: CornerId }
+export interface GroupFrame { id: string; name: string; x: number; y: number; w: number; h: number; nodes: string[]; /** An expanded corner's (`cornerExpand.ts`). */ corner?: CornerId; /** What its color is kept under. */ nameKey?: string }
 const PAD = 22, HEAD = 34;
 
 /** A row of a closed group is one of its nodes' (`node|row`): the socket a wire drawn there really goes to. */
@@ -82,7 +82,7 @@ export function withGroups(g: NodeGraph, d: Pick<DesignState, 'nodeGroups' | 'li
         nodes = nodes.map((n) => put.get(n.id) ?? n);
         mine = [...put.values()];
       }
-      frames.push({ id: s.id, name: s.name, ...boxOf(mine), nodes: mine.map((n) => n.id) });
+      frames.push({ id: s.id, name: s.name, ...boxOf(mine), nodes: mine.map((n) => n.id), nameKey: `${root}/${s.id}` });
       continue;
     }
     const ids = new Set(mine.map((n) => n.id));

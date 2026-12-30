@@ -242,6 +242,7 @@ import { PlaybackBar } from './panels/Playback';
 import type { TestDesign } from './tests';
 import type { PlaybackFrame } from '../core/tests/run';
 import { installWorkspacePoses } from './workspacePose';
+import { keepForRefresh, openAfterRefresh } from './refreshKeep';
 import { startAutoLink } from './live/liveLink';
 import { startAiAutoLink } from './ai/aiLink';
 
@@ -301,6 +302,8 @@ export function App() {
 
   // The startup layout counts as "saved" (nothing to lose yet).
   useEffect(() => {
+    // Round 39, L4: a page refreshed opens the project it had.
+    const again = openAfterRefresh();
     const s = useApp.getState();
     if (s.savedSnapshot === null && s.fileName === null) s.markSaved(null, modelSnapshot(pickDesign(s)), testsSnapshot(s));
     // The design the page started with is the base vehicle (Results) until another is opened (round 10, L4l).
@@ -313,7 +316,9 @@ export function App() {
     startAiAutoLink();
     checkForUpdateDaily();
     // Round 9, K5: an untitled start (no ?options in the address) asks what the project is for.
-    if (startsWithChoice(window.location.search, s.fileName)) openStartChoice(true);
+    if (!again && startsWithChoice(window.location.search, s.fileName)) openStartChoice(true);
+    window.addEventListener('pagehide', keepForRefresh);
+    return () => window.removeEventListener('pagehide', keepForRefresh);
   }, []);
   const [help, setHelp] = useState(false);
   const canUndo = useHistory((h) => h.canUndo);

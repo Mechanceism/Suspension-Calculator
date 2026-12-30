@@ -158,14 +158,56 @@ describe('picking up: Fusion', () => {
 
   // Round 35, T5 (the user: "I was immediatly met with the dimenions are off message because I selected the front axle
   // origin in the program before and it didn't assume that on the refresh").
-  it('the origin alone differs: said so, with the one that fits; taking it leaves nothing to choose', () => {
+  it('refreshed, no origin chosen here: the one there is taken by itself, with Undo (round 39, L4)', () => {
+    const there = { ...defaultPlacement('fusion'), ref: { at: 'front' as const, point: '', height: 'own' as const, center: true } };
+    st().setPlacement('fusion', there);
+    link(fusionHolding(first));
+    resolveSync('app');
+    const held = fusionHolding(sock.of('design').at(-1));
+    disconnectLive();
+    useApp.setState({ placement: undefined });
+    link(held);
+    expect(useLive.getState().sync).toBeNull();
+    expect(st().placement!.fusion!.ref).toMatchObject({ at: 'front', height: 'own' });
+    expect(st().notice!.text).toContain('the front axle, at the wheel centers');
+    expect(fusionHolding(sock.of('design').at(-1)).points).toEqual(held.points);
+    st().notice!.action!.run();
+    expect(st().placement).toBeUndefined();
+  });
+
+  it('the file keeps its own origin: a hardpoint, moved and turned, too (round 39, L4)', () => {
+    const there = { ...defaultPlacement('fusion'), ref: { at: 'point' as const, point: 'FL_LCA_Out', height: 'own' as const, center: false }, move: [100, 0, 50] as [number, number, number] };
+    st().setPlacement('fusion', there);
+    link(fusionHolding(first));
+    if (useLive.getState().sync) resolveSync('app');
+    const sent = sock.of('design').at(-1);
+    expect(sent.placement).toEqual(there);
+    const held = { ...fusionHolding(sent), synced: { time: '', project: 'Untitled', placement: JSON.parse(JSON.stringify(sent.placement)), place: sent.place }, place: sent.place };
+    disconnectLive();
+    // Another origin chosen here: asked, not taken.
+    useApp.setState({ placement: { fusion: { ...defaultPlacement('fusion'), ref: { at: 'rear', point: '', height: 'ground', center: true } } } });
+    link(held);
+    expect(useLive.getState().sync!.fit).toMatchObject({ kept: true, placement: there });
+    expect(useLive.getState().sync!.fit!.text).toMatch(/^FL_LCA_Out, .*moved$/);
+    takeOriginFit();
+    expect(useLive.getState().sync).toBeNull();
+    disconnectLive();
+    useApp.setState({ placement: undefined });
+    link(held);
+    expect(useLive.getState().sync).toBeNull();
+    expect(st().placement!.fusion).toEqual(there);
+    expect(fusionAddinPy()).toContain("'placement': data.get('placement')");
+    expect(blenderAddonPy()).toContain("'placement': DATA.get('placement')");
+  });
+
+  it('the origin alone differs from the one chosen here: said so, with the one that fits; taking it leaves nothing to choose', () => {
     const there = { ...defaultPlacement('fusion'), ref: { at: 'front' as const, point: '', height: 'own' as const, center: true } };
     st().setPlacement('fusion', there);
     link(fusionHolding(first));
     const held = (() => { resolveSync('app'); return fusionHolding(sock.of('design').at(-1)); })();
     disconnectLive();
-    // The page refreshed: the project's origin back to its default.
-    useApp.setState({ placement: undefined });
+    // (Another one chosen here.)
+    useApp.setState({ placement: { fusion: { ...defaultPlacement('fusion'), ref: { at: 'rear', point: '', height: 'ground', center: true } } } });
     link(held);
     const fit = useLive.getState().sync!.fit!;
     expect(fit.text).toBe('the front axle, at the wheel centers');
@@ -228,7 +270,7 @@ describe('picking up: Blender', () => {
     sock.recv({ type: 'state', units: 'm', points: {}, synced: null });
     const points: Record<string, number[]> = Object.fromEntries(sock.of('design').at(-1).rig.points.map((p: any) => [p.name, [...p.rest]]));
     disconnectLive();
-    useApp.setState({ placement: undefined });
+    useApp.setState({ placement: { blender: { ...defaultPlacement('blender'), ref: { at: 'front', point: '', height: 'ground', center: true } } } });
     const one = Object.keys(points)[3]!;
     points[one]![2]! += 0.007;
     connectLive('blender', '42');

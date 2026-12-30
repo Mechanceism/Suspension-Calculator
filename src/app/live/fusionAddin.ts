@@ -439,7 +439,7 @@ def _record_synced(d, data):
         if None not in v:
             pts[name] = v
     rec = {'time': time.strftime('%Y-%m-%d %H:%M'), 'project': data.get('name'), 'sketch': data.get('sketch'), 'params': params, 'points': pts,
-           'place': data.get('place')}
+           'place': data.get('place'), 'placement': data.get('placement')}
     try:
         d.attributes.add(ATTR, 'synced', json.dumps(rec))
     except Exception:

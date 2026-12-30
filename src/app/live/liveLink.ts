@@ -21,13 +21,13 @@ import type { BlenderDetail } from '../blenderExport';
 import { fusionData, DEFAULT_FUSION } from '../fusionExport';
 import { applyHardpointCsv, writeHardpoints, pointOfName, type CsvRow } from '../hardpointCsv';
 import { cadFrameOf, fusionModel, placementOf } from '../cadExport';
-import { postOf, applyPost, unapplyPost, blenderForward, splitPost, samePlace, placementFromPlace, IDENTITY_POST, type Post } from '../placement';
+import { postOf, applyPost, unapplyPost, blenderForward, splitPost, samePlace, placementFromPlace, IDENTITY_POST, readPlacement, type Placement, type Post } from '../placement';
 import { blenderFrame, rigSolver, type FrameInput } from '../blenderExport';
 import { defaultMeasureFrame, type CadFrame, type MeasureFrame } from '../measureFrame';
 import { undo } from '../history';
 import { applyFusionParams, type ParamsMessage } from './liveParams';
 import { isDesktop } from '../desktop/desktop';
-import { compareSides, originFit, pointsToTake, type SyncState, type StateMessage } from './liveSync';
+import { compareSides, keptFit, originFit, pointsToTake, type SyncState, type StateMessage } from './liveSync';
 import { CORNER_IDS, type CornerId } from '../../core/vehicle/vehicle';
 
 export type LiveTarget = 'blender' | 'fusion';
@@ -312,7 +312,7 @@ export function sendDesign(): void {
       sentFrame = blenderFrame(s, blenderForward(pl));
       sentPost = IDENTITY_POST;
       sentPts = new Map(rig.rig.points.map((p) => [p.name, p.rest]));
-      send({ type: 'design', rev, rig: rig.rig });
+      send({ type: 'design', rev, rig: rig.rig, placement: pl });
       sendPose(true);
     } else {
       // (Round 27, P7: the points inside the component; its position the placement's turn and move.)
@@ -320,7 +320,7 @@ export function sendDesign(): void {
       sentFrame = model.frame;
       sentPost = model.post;
       sentPts = new Map(model.points.map((p) => [p.name, p.p.map((v) => Number(v.toFixed(3))) as [number, number, number]]));
-      send({ type: 'design', rev, ...fusionData(s, DEFAULT_FUSION, name, model, st.seenUp) });
+      send({ type: 'design', rev, ...fusionData(s, DEFAULT_FUSION, name, model, st.seenUp), placement: placementOf(s, 'fusion') });
       // (Round 27, P9: the design puts the sketch at the design position; a pose shown in the app follows it.)
       fusionPoser = poserOf(rigSolver(s, model.frame));
       fusionPosed = false;
@@ -434,7 +434,18 @@ function onState(msg: StateMessage): void {
     const side = appSide(false);
     sync = compareSides(side, msg, side.tol);
     const s = useApp.getState(), target = useLive.getState().target;
-    sync.fit = originFit(sync, placementOf(s, target), side.tol, (p) => appSide(false, { ...s, placement: { ...s.placement, [target]: p } }).points);
+    const now = placementOf(s, target), sideWith = (p: Placement) => appSide(false, { ...s, placement: { ...s.placement, [target]: p } });
+    sync.fit = keptFit(sync, now, readPlacement(msg.synced?.placement, target), (p) => compareSides(sideWith(p), msg, side.tol).diffs)
+      ?? originFit(sync, now, side.tol, (p) => sideWith(p).points);
+    // Round 39, L4: this project never had an origin chosen (new, or never saved): it takes the file's by itself, and says so.
+    if (sync.fit && !s.placement?.[target]) {
+      const { placement, text } = sync.fit;
+      holding = true;
+      try { s.setPlacement(target, placement); } finally { holding = false; }
+      s.notify(`${LIVE_TARGET_NAME[target]}: ${useLive.getState().file ?? 'that file'} has the car’s origin at ${text}, so Placement here is set to it.`, 'info', { label: 'Undo', run: undo });
+      onState({ ...msg, note: undefined });
+      return;
+    }
   } catch { sendDesign(); return; }
   if (!sync.diffs.length) { sendDesign(); return; }
   useLive.setState({ sync });

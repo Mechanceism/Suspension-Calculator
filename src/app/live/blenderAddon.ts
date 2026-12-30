@@ -321,7 +321,7 @@ def _mesh_msg():
 def _record_synced():
     coll = bpy.data.collections.get(DATA['collection'])
     if coll is not None:
-        coll['sc_synced'] = json.dumps({'time': time.strftime('%Y-%m-%d %H:%M'), 'project': DATA.get('name'),
+        coll['sc_synced'] = json.dumps({'time': time.strftime('%Y-%m-%d %H:%M'), 'project': DATA.get('name'), 'placement': DATA.get('placement'),
                                         'points': {p['name']: p['rest'] for p in DATA['points']}})
 
 
@@ -394,6 +394,7 @@ def tick():
         if msg is not None:
             old = DATA
             DATA = msg['rig']
+            DATA['placement'] = msg.get('placement')
             with _context():
                 done = _update_rig()
             if done:

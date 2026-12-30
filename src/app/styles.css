@@ -1675,3 +1675,14 @@ span.kd-dim { cursor: default; }
 .console-ask.script { border-top-color: #f4a261; background: #2c1f18; }
 .console-ask pre.console-ask-script { max-height: 16em; background: #11151b; border: 1px solid #39414e; border-radius: var(--r); padding: 4px 6px; }
 .console-entry.ai.script .console-who { color: #4cc9f0; }
+
+/* Round 39, L1: picking edges, their angles on the view, and turning. */
+.pick-buttons { display: grid; grid-template-columns: 1fr 1fr; border-top: 1px solid rgb(255 255 255 / 0.06); border-bottom: 1px solid rgb(255 255 255 / 0.06); }
+.pick-buttons button { padding: 4px 6px; text-align: center; }
+.pick-buttons button + button { border-top: none; border-left: 1px solid rgb(255 255 255 / 0.06); }
+.angle-readout { position: absolute; left: 10px; bottom: 10px; display: flex; flex-direction: column; gap: 1px; padding: 6px 10px; font-size: 13px; background: rgb(38 41 45 / 0.92); border: 1px solid var(--border); border-radius: var(--r); pointer-events: none; font-variant-numeric: tabular-nums; }
+.angle-readout i { font-style: normal; color: var(--muted); }
+.angle-readout .turning { color: #ffd166; font-weight: 600; }
+.edge-name { margin-top: 6px; font-weight: 600; }
+.turn-table .value-input { width: 56px; }
+.mounts-row { margin: 8px 0; }

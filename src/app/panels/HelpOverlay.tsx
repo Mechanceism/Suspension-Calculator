@@ -19,6 +19,8 @@ const SECTIONS: { title: string; rows: [string, string][] }[] = [
       ['Click a part or joint', 'Its settings, results, loads and strength together: the Inspector (One corner, Whole car)'],
       ['Shift / Ctrl + click', 'Add to a multi-selection'],
       ['Drag X / Y / Z arrows', 'Move the selection (snaps to the grid if on)'],
+      ['Drag a colored ring', 'Turn what is picked: a part, an edge or several points (Ctrl: in 5° steps; with the grid’s snap on, the Inspector’s step)'],
+      ['Click a picked part again / Edges beside the Corner view', 'Pick one edge: an arm’s leg, its frame mounts, a link, the steering axis'],
       ['Drag the yellow → arrow', 'Slide a joint along its line (Inspector → Along the line toward)'],
       ['🔓 / 🔒', 'Lock a value for the optimizer'],
       ['Esc', 'Clear the selection / leave the measure tool'],

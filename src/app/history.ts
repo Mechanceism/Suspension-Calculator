@@ -7,7 +7,8 @@
  * edit (the saved design is unchanged). New / Open start a fresh history.
  */
 import { create } from 'zustand';
-import { useApp, pickDesign, type DesignState } from './store';
+import { activePointKeys, layoutOf, selectedPoints, useApp, pickDesign, type DesignState, type EditableGeometry, type Selection } from './store';
+import { componentDefs } from './components';
 import { designSnapshot } from './project';
 
 const LIMIT = 200;
@@ -62,11 +63,23 @@ export function initHistory(): void {
   });
 }
 
+function stillThere(g: EditableGeometry, sel: NonNullable<Selection>): boolean {
+  const on = activePointKeys(g.kind, layoutOf(g), g.steerMechanism, g.steeredAxle, g.second);
+  if (sel.kind !== 'component') return selectedPoints(sel, () => []).every((k) => on.includes(k));
+  return !componentDefs(g.damperArm, g.kind, layoutOf(g), g.pushrodOn ?? 'lca', g.steerMechanism, !!g.steeredAxle, g.second)[sel.id].absent;
+}
+
 function restore(d: DesignState) {
   restoring = true;
   const learning = useApp.getState().vehicleOptimizer?.heldLearning;
   const next: DesignState = d.vehicleOptimizer ? { ...d, vehicleOptimizer: { ...d.vehicleOptimizer, heldLearning: learning } } : d;
-  try { useApp.setState({ ...next, selection: null }); } finally { restoring = false; }
+  // (What was picked stays picked while the corner still has it: a turn undone, the part is still in hand.)
+  const { selection: sel, activeCorner } = useApp.getState();
+  try {
+    useApp.setState({ ...next, selection: null });
+    const s = useApp.getState();
+    if (sel && s.activeCorner === activeCorner && stillThere(s.geom, sel)) useApp.setState({ selection: sel });
+  } finally { restoring = false; }
   committed = next;
   committedKey = designSnapshot(withoutLearning(next));
   lastChange = 0;

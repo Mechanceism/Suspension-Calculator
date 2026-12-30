@@ -14,7 +14,8 @@ import { layoutOf, activePointKeys, useApp, mountedTireWidth, POINT_NAMES, forCo
 import type { Model, Sample, Current } from '../useModel';
 import { STATE_KEY, anchorPosition } from '../anchors';
 import { Joint, Seg, Polyline, Tri, Wheel, Label, PatchMesh, Coilover, HitLink, Arrow } from './primitives';
-import { MoveGizmo, AxisGizmo } from './JointGizmo';
+import { MoveGizmo, AxisGizmo, SceneFrame } from './JointGizmo';
+import { edgeId, edgesFor, edgesOf, nearestEdge, useEdgeTool } from '../edges';
 import { componentDefs, ownersOf } from '../components';
 import { linkageShape, customShape } from './linkageShape';
 import { MeasureOverlay } from './MeasureOverlay';
@@ -74,22 +75,74 @@ export const SceneEditable = createContext(true);
  */
 export const SceneActive = createContext(true);
 
+/** Where the scene's points are drawn (the pose). */
+const ScenePoints = createContext<CornerPoints | null>(null);
+/** The edge a click is nearest, the pointer's ray taken into the frame the corner is drawn in (a right-hand one: mirrored). */
+function edgeAt(e: ThreeEvent<MouseEvent>, edges: ReturnType<typeof edgesOf>, at: CornerPoints, frame: THREE.Object3D | null) {
+  const r = frame ? e.ray.clone().applyMatrix4(frame.matrixWorld.clone().invert()) : e.ray;
+  return nearestEdge(edges, (k) => at[STATE_KEY[k]] as Vec3 | undefined, vec3(r.origin.x, r.origin.y, r.origin.z), vec3(r.direction.x, r.direction.y, r.direction.z));
+}
+const EDGE_VIS: Record<ComponentId, VisKey> = { chassis: 'chassis', rack: 'chassis', uca: 'uca', lca: 'lca', upright: 'upright', tieRod: 'tieRod', spring: 'spring', second: 'spring', wheel: 'wheel' };
+
+/** Round 39, L1: the edge picked; with *Edges* on, every edge to pick, its two points with Shift or Ctrl. */
+function Edges({ state }: { state: CornerState }) {
+  const geom = useDesignApp((s) => s.geom), vis = useApp((s) => s.visibility), select = useApp((s) => s.select), measuring = useApp((s) => s.measureMode);
+  const editable = useContext(SceneEditable), active = useContext(SceneActive);
+  const on = useEdgeTool((s) => s.pick === 'edges') && editable && !measuring;
+  const picked = useApp((s) => (editable && active && s.selection?.kind === 'edge' ? edgeId(s.selection) : null));
+  const [over, setOver] = useState<string | null>(null);
+  const all = useMemo(() => edgesOf(geom), [geom]);
+  if (!on && !picked) return null;
+  const p = state.points;
+  return (
+    <group>
+      {all.map((e) => {
+        const a = p[STATE_KEY[e.a]] as Vec3 | undefined, b = p[STATE_KEY[e.b]] as Vec3 | undefined, id = edgeId(e), it = id === picked;
+        if (!a || !b || !(it || (on && vis[EDGE_VIS[e.part]]))) return null;
+        return (
+          <group key={id} {...(on ? {
+            onClick: (ev: ThreeEvent<MouseEvent>) => {
+              if (isDrag(ev) || jointUnderPointer(ev)) return;
+              ev.stopPropagation();
+              const n = ev.nativeEvent;
+              if (n.shiftKey || n.ctrlKey || n.metaKey) useApp.getState().toggleSelectPoints([e.a, e.b]);
+              else select({ kind: 'edge', a: e.a, b: e.b });
+            },
+            onPointerOver: (ev: ThreeEvent<PointerEvent>) => { ev.stopPropagation(); setOver(id); document.body.style.cursor = 'pointer'; },
+            onPointerOut: () => { setOver((o) => (o === id ? null : o)); document.body.style.cursor = ''; },
+          } : {})}>
+            <Seg a={a} b={b} color={it ? COLORS.select : over === id ? '#ffd166' : '#9fb4d0'} width={it ? 7 : over === id ? 6 : 4} />
+            {on && <HitLink a={a} b={b} radius={13} />}
+          </group>
+        );
+      })}
+    </group>
+  );
+}
+
 /** Pointer handlers that select a component (or are inert while measuring / for ghosts / not editable). */
 function usePickComponent(id: ComponentId) {
   const select = useApp((s) => s.select);
   const measureMode = useApp((s) => s.measureMode);
   const editable = useContext(SceneEditable);
   const [hover, setHover] = useState(false);
+  const edges = useEdgeTool((s) => s.pick === 'edges'), state = useContext(ScenePoints), frame = useContext(SceneFrame);
   return {
-    hover,
-    handlers: measureMode || !editable ? {} : {
+    hover: hover && !edges,
+    handlers: measureMode || !editable || edges ? {} : {
       onClick: (e: ThreeEvent<MouseEvent>) => {
         if (isDrag(e) || jointUnderPointer(e)) return; // let the joint handle it
         e.stopPropagation();
         // Shift / Ctrl / Cmd adds the part's points to a multi-selection.
         const n = e.nativeEvent;
         if (n.shiftKey || n.ctrlKey || n.metaKey) { const g = useApp.getState().geom; useApp.getState().toggleSelectPoints(componentDefs(g.damperArm, g.kind, layoutOf(g), g.pushrodOn ?? 'lca', g.steerMechanism, g.steeredAxle, g.second)[id].points); }
-        else select({ kind: 'component', id });
+        else {
+          // Round 39, L1: a click on the part already picked picks its edge nearest the pointer.
+          const { selection: was, geom } = useApp.getState();
+          const mine = was?.kind === 'component' ? was.id === id : was?.kind === 'edge' && edgesFor(geom, { kind: 'component', id }).some((x) => edgeId(x) === edgeId(was));
+          const near = mine && state ? edgeAt(e, edgesFor(geom, { kind: 'component', id }), state, frame?.current ?? null) : null;
+          select(near && !(was?.kind === 'edge' && edgeId(was) === edgeId(near)) ? { kind: 'edge', a: near.a, b: near.b } : { kind: 'component', id });
+        }
       },
       onPointerOver: (e: ThreeEvent<PointerEvent>) => { e.stopPropagation(); setHover(true); document.body.style.cursor = 'pointer'; },
       onPointerOut: () => { setHover(false); document.body.style.cursor = ''; },
@@ -329,6 +382,7 @@ function PickJoint({ id, p, color, r = 7 }: { id: AnchorId; p: Vec3; color: stri
   const locked = useApp((s) => isPoint && anyAxisLocked(s.locks, rootOf(s.activeCorner, s.links), id as PointKey, s.geom.damperArm, s.geom.kind, layoutOf(s.geom), s.geom.steerMechanism, s.geom.steeredAxle, s.geom.second));
   const selected = (selection?.kind === 'point' && selection.id === id)
     || (selection?.kind === 'points' && selection.ids.includes(id as PointKey))
+    || (selection?.kind === 'edge' && (selection.a === id || selection.b === id))
     || measure.includes(id);
   return (
     <group
@@ -613,6 +667,7 @@ export function Scene({ model, hideCar = false }: { model: Model; hideCar?: bool
   const cx = chars.contactPoint.x;
   const cz = chars.contactPoint.z;
   return (
+    <ScenePoints.Provider value={state.points}>
     <group>
       <ambientLight intensity={0.8} />
       <directionalLight position={[1500, 2500, 2000]} intensity={1.2} />
@@ -639,6 +694,7 @@ export function Scene({ model, hideCar = false }: { model: Model; hideCar?: bool
           <Wheel center={state.points.wheelCenter} axis={state.spinAxis} radius={radius} width={width} shoulder={simpleTire ? 0 : shoulder} rimRadius={rimRadius} simple={simpleTire} color={e === 2 ? COLORS.select : COLORS.wheel} />
         )}</Part>
       )}
+      {!hideCar && <Edges state={state} />}
       {!hideCar && <Joints state={state} cur={cur} />}
       {!hideCar && <Construction state={state} chars={chars} loaded={loaded} />}
       {vis.strength && !hideCar && <StrengthArrows model={model} state={state} labels={vis.labels} />}
@@ -651,5 +707,6 @@ export function Scene({ model, hideCar = false }: { model: Model; hideCar?: bool
       {measureMode && active && <MeasureOverlay cur={cur} />}
       {vis.dimensions && active && <DimensionsOverlay cur={cur} />}
     </group>
+    </ScenePoints.Provider>
   );
 }

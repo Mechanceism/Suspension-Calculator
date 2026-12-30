@@ -215,11 +215,13 @@ export type Selection =
   | { kind: 'component'; id: ComponentId }
   | { kind: 'point'; id: PointKey }
   | { kind: 'points'; ids: PointKey[] }
+  /** Round 39, L1: the line between two points (edges.ts). */
+  | { kind: 'edge'; a: PointKey; b: PointKey }
   | null;
 
 /** Hardpoints covered by a selection (for moving / highlighting). */
 export const selectedPoints = (sel: Selection, partPoints: (id: ComponentId) => PointKey[]): PointKey[] =>
-  !sel ? [] : sel.kind === 'point' ? [sel.id] : sel.kind === 'points' ? sel.ids : partPoints(sel.id);
+  !sel ? [] : sel.kind === 'point' ? [sel.id] : sel.kind === 'points' ? sel.ids : sel.kind === 'edge' ? [sel.a, sel.b] : partPoints(sel.id);
 /** Where the first measure pick was (to refuse picking the same place again). */
 let firstMeasurePos: Vec3 | null = null;
 
@@ -911,6 +913,8 @@ export interface AppState extends DesignState {
   movePoints(keys: PointKey[], delta: Vec3): void;
   /** Set one coordinate of several hardpoints at once (used by dragging). */
   setPointsAxis(updates: { key: PointKey; axis: 0 | 1 | 2; value: number }[]): void;
+  /** Points put at new places, and the wheel's camber and toe with them (edges.ts: a turn, an angle set). */
+  place(to: import('./edges').Placement, /** The design they are placed in (a drag: as it was when it began). */ from?: EditableGeometry): void;
   /** Shift/Ctrl-click: add or remove points from a multi-selection. */
   toggleSelectPoints(keys: PointKey[]): void;
   /** Set one coordinate of a hardpoint to a base-unit value (used by dragging). */
@@ -2977,9 +2981,20 @@ export const useApp = create<AppState>((set, get) => ({
     }
     set({ geom: { ...geom, points }, presetId: 'custom' });
   },
+  place: (to, from) => {
+    const geom = from ?? get().geom, points = { ...geom.points }, scalars = { ...geom.scalars };
+    for (const u of to.points) {
+      const triple = [...points[u.key]] as [Field, Field, Field];
+      triple[u.axis] = field(u.value);
+      points[u.key] = triple;
+    }
+    if (to.camber !== undefined) scalars.staticCamber = field(Number(to.camber.toFixed(3)), 'angle');
+    if (to.toe !== undefined) scalars.staticToe = field(Number(to.toe.toFixed(3)), 'angle');
+    if (from || to.points.length || to.camber !== undefined || to.toe !== undefined) set({ geom: { ...geom, points, scalars }, presetId: 'custom' });
+  },
   toggleSelectPoints: (keys) => {
     const sel = get().selection;
-    const current = sel?.kind === 'point' ? [sel.id] : sel?.kind === 'points' ? sel.ids : [];
+    const current = sel?.kind === 'point' ? [sel.id] : sel?.kind === 'points' ? sel.ids : sel?.kind === 'edge' ? [sel.a, sel.b] : [];
     const allIn = keys.every((k) => current.includes(k));
     const next = allIn ? current.filter((k) => !keys.includes(k)) : [...new Set([...current, ...keys])];
     set({

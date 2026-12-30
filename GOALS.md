@@ -99,8 +99,8 @@ Round 32's known limits (noted, not planned): every case carries its own copy of
 | O4 | **Limits as the goals' table**: any characteristic, corners per row, several of a kind, min / max or both, and everything of O3 (*Add remaining limits to list*); the slow ones checked once a round. In the engine too | ✅ `limitList.ts`, `LimitList` (OptimizePanel), a *Limits* topic for the corner too, format 96; in the engine `Bound` / `CornerLimit` (`Between`), a wall ten times a goal's weight |
 | O5 | **Limits off by default**; on by a use case, a target range or the characteristics' ranges (Results → Characteristics), the row saying by what; a result outside the usual range is flagged, with *Add as a limit*. Saved projects: limits never changed turn off, edited ones stay | ✅ `useCaseLimits`, `followGoals`, `characterLimits`, `limitsOfBounds` (project.ts), `panels/OutsideUsual.tsx` |
 | O6 | **The middle shows the goal or limit clicked**: on the car, or as a curve through travel with its target or band; during a run, each goal's start, best and target; the 3D view a click away | ✅ `goalPicture.ts` (the pictures' numbers, tested against the optimizer's), `panels/GoalView.tsx`, `useGoalView`; the *Goal* choice in the view's switch; Corner and Whole car runs (the Tests optimizer has its score graph) |
-| L1 | **Select edges; rotate edges, planes and parts**, with the angles they are at shown (saved for later 2026-12-28, now in this round) | |
-| L2 | **The upper and lower control arms' frame mounts moved separately** | |
+| L1 | **Select edges; rotate edges, planes and parts**, with the angles they are at shown (saved for later 2026-12-28, now in this round) | ✅ `src/app/edges.ts` (edges per type, their angles, turning, locks), `panels/EdgePanel.tsx`, *Parts \| Edges* and the angles on the Corner view, rings in `JointGizmo.tsx`; undo keeps the selection; `tests/edges.test.ts` |
+| L2 | **The upper and lower control arms' frame mounts moved separately** | ✅ each is an edge (L1); `MountsRow` in the chassis's and the arms' Inspector |
 | L3 | **Dually tires** | |
 | L4 | **Fusion's origin remembered after a refresh** | |
 

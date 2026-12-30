@@ -80,7 +80,7 @@ export function partPlace(part: string): { component: ComponentId | null; point:
 export function rowPicked(row: { component: ComponentId | null; point: PointKey | null }, sel: Selection): boolean {
   if (!sel) return false;
   if (sel.kind === 'component') return row.component === sel.id;
-  const ids = sel.kind === 'point' ? [sel.id] : sel.ids;
+  const ids = sel.kind === 'point' ? [sel.id] : sel.kind === 'edge' ? [sel.a, sel.b] : sel.ids;
   return row.point !== null && ids.includes(row.point);
 }
 

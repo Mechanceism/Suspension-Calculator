@@ -6,6 +6,8 @@ import { MeasurePanel } from '../panels/MeasurePanel';
 import { useApp, type FocusKey, type ViewName } from '../store';
 import type { Model } from '../useModel';
 import type { Vec3 } from '../../core/math/vec3';
+import { armPlane, edgeAngles, edgesFor, placeOf, planeAngles, useEdgeTool } from '../edges';
+import { useTurning } from './JointGizmo';
 import { Scene, SceneEditable, SceneActive, CornerGhost } from './Scene';
 import { DesignOverride, withActiveCorner, type DesignOverrideValue } from '../designOverride';
 import { SceneFrame } from './JointGizmo';
@@ -341,7 +343,37 @@ export function useMiddleDoubleClick() {
   };
 }
 
-export function ViewButtons({ measure = true }: { measure?: boolean }) {
+/** Round 39, L1: whether a click picks parts or edges. */
+function PickButtons() {
+  const pick = useEdgeTool((s) => s.pick);
+  return (
+    <div className="pick-buttons" role="group" aria-label="What a click picks">
+      <button className={pick === 'parts' ? 'toggle on' : 'toggle'} onClick={() => useEdgeTool.setState({ pick: 'parts' })} title="A click picks a part or a joint (a click on the part picked: its nearest edge)">Parts</button>
+      <button className={pick === 'edges' ? 'toggle on' : 'toggle'} onClick={() => useEdgeTool.setState({ pick: 'edges' })} title="A click picks an edge: an arm’s leg, its frame mounts, a link, the steering axis">Edges</button>
+    </div>
+  );
+}
+
+const VIEW_NAME = { front: 'front view', side: 'side view', top: 'top view' } as const;
+/** Round 39, L1: the angles of the edge, link or arm picked, on the view; while a ring is dragged, by how much. */
+function AngleReadout() {
+  const sel = useApp((s) => s.selection), geom = useApp((s) => s.geom), turning = useTurning((s) => s.by), shown = useApp((s) => s.interacting);
+  const edges = sel?.kind === 'point' ? [] : edgesFor(geom, sel), three = armPlane(geom, sel);
+  const plane = three && planeAngles(placeOf(geom, three[0]), placeOf(geom, three[1]), placeOf(geom, three[2]));
+  const one = !plane && edges.length === 1 ? edges[0]! : null;
+  const name = plane ? (sel?.kind === 'points' ? 'The three points’ plane' : sel?.kind === 'component' && sel.id === 'uca' ? 'Upper arm' : 'Lower arm') : one?.label;
+  const angles = plane ?? (one ? edgeAngles(placeOf(geom, one.a), placeOf(geom, one.b)) : null);
+  if (!angles && turning === null) return null;
+  return (
+    <div className="angle-readout" data-live={shown || undefined}>
+      {name && <b>{name}</b>}
+      {angles?.map((x) => <span key={x.view} title={`+ = ${x.plus}`}>{x.value.toFixed(2)}° <i>from {x.from}, {VIEW_NAME[x.view]}</i></span>)}
+      {turning !== null && <span className="turning">turned {turning > 0 ? '+' : ''}{turning.toFixed(2)}°</span>}
+    </div>
+  );
+}
+
+export function ViewButtons({ measure = true, edges = false }: { measure?: boolean; edges?: boolean }) {
   const requestView = useApp((s) => s.requestView);
   const focusOn = useApp((s) => s.focusOn);
   const projection = useApp((s) => s.projection);
@@ -351,6 +383,7 @@ export function ViewButtons({ measure = true }: { measure?: boolean }) {
   return (
     <div className="view-buttons">
       {measure && <button className={measureMode ? 'toggle on' : 'toggle'} onClick={toggleMeasure} title="Measure between two points (M)">📏 Measure</button>}
+      {edges && <PickButtons />}
       {(Object.keys(VIEWS) as ViewName[]).map((v) => (
         <button key={v} onClick={() => requestView(v)}>{VIEWS[v].label}</button>
       ))}
@@ -557,7 +590,8 @@ export function Viewport({ model, active = true, design = null, ghosts = [], edi
         )}
       </Canvas>
       {gridOn && <GridLabels active={corner} />}
-      <ViewButtons />
+      <ViewButtons edges={editable} />
+      {editable && !measureMode && <AngleReadout />}
       {measureMode && (
         <div className="viewport-banner">
           {measureCount < 2 ? `Measure: click ${measureCount === 0 ? 'the first' : 'the second'} point` : 'Click another point to start a new measurement'}

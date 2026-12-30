@@ -122,6 +122,12 @@ Round 32's known limits (noted, not planned): every case carries its own copy of
 - **Rotate edges, planes and parts**, with the angles parts are at shown in the app, so moves are informed.
 - **Move the lower and upper control arms' frame mounts separately from each other.**
 - **Dually tires.**
+- **The Optimize tab** (the user, 2026-12-30; being discussed, nothing built):
+  - After running a test, the Optimize page opens on the fixed cases instead of the tests just run; "this can get confusing since the test optimize button is on the far bottom of the results".
+  - "I like the goals and limits window"; the 3D view isn't clearly helpful in this tab: "perhaps a visual on what the goal could do?"
+  - The Optimize button in the window on the right must say which optimizer it runs (corner / load cases / tests).
+  - Limits: any characteristic can be a limit; rows can be removed, not only switched off; each off by default unless something the user does elsewhere calls for it; corners per limit, and several of one kind: "format the limits like how we did the goals".
+  - Goals: the user can put the rows in their own order and delete any row. By default every row is shown once; any can be added or deleted as long as they don't conflict.
 - ~~Tests: Track follow while the camera is Locked can't be used~~ ✅ done in round 38, step 1: greyed out, and it says why (the buttons were off but looked the same).
 
 **Round 37 (2026-12-28), smoother views, on `feature/smooth-views`** (from `feature/rust-core`; merged to main 2026-12-28). The user: "see if rewriting the interface and 3D views would make a difference. On my laptop it was very stuttery even though it isn't on this desktop." Measured first, then the causes found were fixed. The full suite passes (1642 tests), and pictures of the views before and after match.

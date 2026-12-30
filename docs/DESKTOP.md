@@ -15,7 +15,7 @@ The links to Blender, Fusion and an AI work as in the browser. **Download the Bl
 
 ## What it may touch
 
-The page inside can't read or write files by itself. It can only ask the program around it, and that allows: the files you picked in one of Windows' windows (and the recent ones, which were picked before), the projects folder, and the exports you place. *Set up Aero* installs into `%LOCALAPPDATA%\SuspensionCalculator` and can be removed in Windows Settings → Apps.
+The page inside can't read or write files by itself. It can only ask the program around it, and that allows: the files you picked in one of Windows' windows (and the recent ones, which were picked before), the projects folder, and the exports you place. *Set up Aero* installs into `%LOCALAPPDATA%\SuspensionCalculator` unless you pick another folder in its window, and can be removed in Windows Settings → Apps. What you pick is picked in Windows' own window and kept in `folders.json` in that usual folder.
 
 ## Building it
 

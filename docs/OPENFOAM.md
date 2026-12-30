@@ -66,7 +66,17 @@ The runner is one Python 3 script (`sc_cfd_runner.py`, nothing else to install) 
 
 ### In the desktop app: one button
 
-Open Aero → Run and press **Set up Aero**, then **Install**. The app installs OpenFOAM's own Windows build (about 210 MB to download, 4 GB free while installing, about 1 GB after), tests it, and says *Aero ready*. No administrator, no restart, no code to type. It takes about a minute on a fast connection. The rest of this section is for the browser version, Linux, or an OpenFOAM of your own.
+Open Aero → Run and press **Set up Aero**, then **Install**. The app installs OpenFOAM's own Windows build (about 210 MB to download, 4 GB free while installing, about 1 GB after), tests it, and says *Aero ready*. No administrator, no restart, no code to type. It takes about a minute on a fast connection.
+
+**Where it goes.** The window says where, and *Change…* puts either one somewhere else, such as another drive, before you press Install:
+- **OpenFOAM** (about 1 GB): `C:\Users\<you>\AppData\Local\SuspensionCalculator`.
+- **The runs** (about 40 MB a Coarse case, 0.5 GB a Medium one, 1 GB a Fine one): `C:\Users\<you>\sc-cfd`.
+
+A folder of its own is made inside the one you pick, so taking OpenFOAM away again never touches anything else there. The runs are kept when it's taken away. To move OpenFOAM later, take it away (Windows Settings → Apps) and set it up again.
+
+OpenFOAM can't work in a path with an apostrophe or a percent sign, or with letters from outside Windows' own language setting; the window says so and asks for another folder. Spaces, brackets, `&` and accents are fine (checked with a short car case: the same forces to the last digit).
+
+The rest of this section is for the browser version, Linux, or an OpenFOAM of your own.
 
 ### The setup script (the easy way)
 
@@ -143,7 +153,7 @@ Docker isn't supported yet.
 The runner can also use ESI's own Windows build of OpenFOAM, and install it itself: no WSL, no administrator, no restart. The desktop app's *Set up Aero* does this. By hand, with Python 3 on Windows, `python sc_cfd_runner.py --setup`:
 
 1. downloads ESI's v2512 installer from dl.openfoam.com (197 MB; carried on if cut off) and checks it is exactly the expected file;
-2. unpacks OpenFOAM and the Microsoft MPI that comes with it into `%LOCALAPPDATA%\SuspensionCalculator` (4 GB free while installing);
+2. unpacks OpenFOAM and the Microsoft MPI that comes with it into `%LOCALAPPDATA%\SuspensionCalculator`, or the folder picked in the app (4 GB free while installing);
 3. runs OpenFOAM's pitzDaily example for 5 iterations on 2 cores.
 
 After that the runner finds it by itself. Take it away again with `python sc_cfd_runner.py --uninstall` (the cases you ran are kept).

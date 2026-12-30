@@ -109,7 +109,7 @@ Round 32's known limits (noted, not planned): every case carries its own copy of
 |---|---|---|
 | W1 | **Sliders**: "Some of the sliders are missing tick marks. Some of the sliders aren't centered" | ✅ One slider for the whole app (`panels/Slider.tsx`): ticks one by one at round values (the pattern before lost those between two pixels, and always the last), 0 in the middle whatever the limits; the steering one can rest at 0 (its steps counted from an uneven limit) |
 | W2 | **Every sub menu holds everything about it** ("corner steering menu doesn't have a steering enable and power steering enable") | ✅ Shared pieces in `panels/CornerSettings.tsx`; the list is in FEATURES. `tests/menusComplete.test.ts` checks that every setting the search names is in the menu it names |
-| W3 | **Set up Aero says where it installs, and lets the user choose** | In progress |
+| W3 | **Set up Aero says where it installs, and lets the user choose** (OpenFOAM: `%LOCALAPPDATA%\SuspensionCalculator`; the runs: `sc-cfd` in the user's folder; *Change…* opens Windows' folder window, *Usual folder* goes back) | ✅ Kept in `folders.json`, read by the app and the runner. A folder of its own is always made inside the one picked, so *Uninstall* touches nothing else. Checked by a real install and a short car case in folders with spaces, `&`, brackets and accents (the same forces to the last digit); an apostrophe, `%` and letters outside Windows' code page don't work in OpenFOAM, so the window refuses those and says why. |
 | W4 | **No installer while trying things out**: trial in the browser (or `npm run desktop`), the exe once the user is happy | The rule from now on |
 
 **For later (the user, 2026-12-28):**

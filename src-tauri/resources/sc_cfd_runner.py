@@ -352,8 +352,31 @@ NATIVE_FREE_GB = 4
 START_LINK = 'suspension-calculator-cfd'
 
 
-def app_dir():
+def usual_dir():
     return os.path.join(os.environ.get('LOCALAPPDATA') or os.path.expanduser('~'), 'SuspensionCalculator')
+
+
+def picked(which):
+    """The folder picked in the desktop app's Set up Aero ('program' or 'runs'), or None (aero.rs writes the file)."""
+    try:
+        with open(os.path.join(usual_dir(), 'folders.json'), encoding='utf-8') as f:
+            p = json.load(f).get(which)
+        return p if isinstance(p, str) and os.path.isabs(p) else None
+    except (OSError, ValueError, AttributeError):
+        return None
+
+
+def app_dir():
+    """Where the setup's things are: this file's own folder when it is the app's copy (its Python beside it), else the one
+    picked, else the usual one."""
+    here = os.path.dirname(os.path.abspath(sys.argv[0] or '.'))
+    if os.path.isfile(os.path.join(here, 'python', 'pythonw.exe')):
+        return here
+    return picked('program') or usual_dir()
+
+
+def runs_dir():
+    return picked('runs') or os.path.expanduser('~/sc-cfd')
 
 
 def native_env(of):
@@ -1004,8 +1027,8 @@ def uninstall(base):
             os.remove(os.path.join(base, n))
         except OSError:
             pass
-    # (This Python's own folder: once it has ended.)
-    subprocess.Popen('cmd /c ping -n 4 127.0.0.1 >nul & rmdir /s /q "{}"'.format(os.path.join(base, 'python')), cwd=os.environ.get('WINDIR'),
+    # (This Python's own folder: once it has ended; then the folder itself, only if nothing else is in it.)
+    subprocess.Popen('cmd /c ping -n 4 127.0.0.1 >nul & rmdir /s /q "{}" & rmdir "{}"'.format(os.path.join(base, 'python'), base), cwd=os.environ.get('WINDIR'),
                      creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
 
 
@@ -1081,7 +1104,7 @@ def handle(runner, srv, msg, args):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description='Suspension Calculator: runs its OpenFOAM cases (ESI OpenFOAM).')
-    ap.add_argument('--folder', default=os.path.expanduser('~/sc-cfd'), help='where the queue and the cases are kept (default ~/sc-cfd)')
+    ap.add_argument('--folder', default=runs_dir(), help='where the queue and the cases are kept (default ~/sc-cfd, or the folder picked in the app)')
     ap.add_argument('--cores', type=int, default=default_cores(), help='cores a case runs on (default: all but one)')
     ap.add_argument('--port', type=int, default=DEFAULT_PORT)
     ap.add_argument('--host', default='127.0.0.1', help='address to listen on (WSL2: if Windows can\'t reach it, 0.0.0.0)')

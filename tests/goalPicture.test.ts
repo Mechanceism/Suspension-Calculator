@@ -1,13 +1,11 @@
 /** Round 39, O6: what the Optimize tab's middle draws for a goal or a limit agrees with the numbers the optimizer uses. */
 import { describe, expect, it } from 'vitest';
-import { ackermannDrawing, aimOfGoal, antiBasis, aimOfLimit, carCurveAim, carCurveOf, caseFor, curveAim, curveOf, dropDrawing, frontDrawing, insideAngle, meets, pictureOf, scaleSpan, sideDrawing, tipDrawing, tireBars, type Drawing } from '../src/app/goalPicture';
-import { LIST_KINDS, newRow, type GoalRow, type ListKind } from '../src/app/goalList';
+import { aimOfGoal, aimOfLimit, antiBasis, antiLines, carCurveAim, carCurveOf, curveAim, curveOf, insideAngle, meets, scaleSpan } from '../src/app/goalPicture';
+import { newRow, type GoalRow, type ListKind } from '../src/app/goalList';
 import { buildVehicleProblem } from '../src/app/optimizer';
 import { defaultDesign, toGeometry, type AppState } from '../src/app/store';
 import { goalValue, sampleCorner } from '../src/core/optimize/corner';
-import { evaluateVehicle, vehicleGoalValue, type VehicleGoalKind } from '../src/core/optimize/vehicle';
-import { deg } from '../src/core/suspension/characteristics';
-import { CORNER_IDS } from '../src/core/vehicle/vehicle';
+import { evaluateVehicle, vehicleGoalValue } from '../src/core/optimize/vehicle';
 import { ackermann } from '../src/core/suspension/derived';
 import { steerReturnOf } from '../src/core/optimize/shimmyOf';
 import { at } from './usualLimits';
@@ -18,11 +16,6 @@ const s = sampleCorner(g, { droop: -50, bump: 50, samples: 21, goals: [{ kind: '
 const c = s.chars[s.i0]!;
 const problem = buildVehicleProblem(defaultDesign() as unknown as AppState).problem;
 const designs = Object.fromEntries(Object.entries(problem.designs).map(([r, d]) => [r, d!.geometry]));
-const lines = (d: Drawing, role: string) => d.marks.flatMap((m) => (m.t === 'line' && m.role === role ? [m] : []));
-const span = (d: Drawing, role: string) => d.marks.flatMap((m) => (m.t === 'span' && m.role === role ? [m.to - m.from] : []))[0];
-/** Lean from upright, °, + = top toward +u. */
-const lean = (l: { a: { u: number; v: number }; b: { u: number; v: number } }) => deg(Math.atan2(l.b.u - l.a.u, l.b.v - l.a.v));
-
 describe('what a row asks for', () => {
   it('a target, a range, a most, a least, as much as possible, a limit', () => {
     expect(aimOfGoal(goal('kpi', 8))).toMatchObject({ lo: 8, hi: 8, wants: 'within' });
@@ -40,12 +33,6 @@ describe('what a row asks for', () => {
   it('the scale holds every value, with room', () => {
     const [lo, hi] = scaleSpan([2, null, 5], aimOfGoal(goal('kpi', 8)), 0.1);
     expect(lo).toBeLessThan(2); expect(hi).toBeGreaterThan(8);
-  });
-  it('the corner optimizer has no load cases to draw', () => {
-    expect(pictureOf('grip', true)).toBeNull();
-    expect(pictureOf('grip', false)).toBe('tires');
-    // (T10; the user: "There are some goals that are missing visualizations".)
-    for (const k of LIST_KINDS) expect(pictureOf(k, false), k).toBeTruthy();
   });
 });
 
@@ -68,51 +55,14 @@ describe('the curves', () => {
   });
 });
 
-describe('the corner drawn to scale', () => {
-  it('kingpin angle, scrub radius and roll center are where the numbers say', () => {
-    const k = frontDrawing('kpi', g, c, aimOfGoal(goal('kpi', 12)));
-    expect(lean(lines(k, 'now')[0]!)).toBeCloseTo(-deg(c.kpi), 6);
-    expect(lean(lines(k, 'aim')[0]!)).toBeCloseTo(-12, 6);
-    const r = frontDrawing('scrubRadius', g, c, aimOfGoal(goal('scrubRadius', 25)));
-    expect(span(r, 'now')).toBeCloseTo(-c.scrubRadius, 3);
-    expect(span(r, 'aim')).toBeCloseTo(-25, 9);
-    // (The line from the contact point to the roll center goes through the instant center.)
-    const h = lines(frontDrawing('rollCenter', g, c, aimOfGoal(goal('rollCenter', 60))), 'now')[0]!;
-    const ic = { u: c.frontViewIC!.x, v: c.frontViewIC!.y - c.groundY };
-    expect(h.b).toEqual({ u: 0, v: c.rollCenterHeight });
-    expect((ic.v - h.a.v) * (h.b.u - h.a.u)).toBeCloseTo((h.b.v - h.a.v) * (ic.u - h.a.u), 2);
-  });
-  it('caster and trail; the axis drawn is the solved one', () => {
-    const d = sideDrawing('trail', g, c, aimOfGoal(goal('trail', 30)));
-    const l = lines(d, 'now')[0]!;
-    expect(lean(l)).toBeCloseTo(deg(c.caster), 6);
-    const p = c.steeringAxis.point, v = p.y - c.groundY;
-    expect(l.a.u + ((l.b.u - l.a.u) * v) / l.b.v).toBeCloseTo(c.contactPoint.z - p.z, 3);
-    expect(span(d, 'now')).toBeCloseTo(-c.mechanicalTrail, 9);
-  });
-  it('the anti line goes through the side-view instant center, front or rear; twice the anti-dive is twice the slope', () => {
-    const e = evaluateVehicle(problem, designs)!, value = vehicleGoalValue('antiDive', problem, e)!, x = e.chars.FL;
-    const d = sideDrawing('antiDive', g, x, aimOfGoal(goal('antiDive', 2 * value)), false, antiBasis('antiDive', problem, value, x));
-    const [now, aim] = [lines(d, 'now')[0]!, lines(d, 'aim')[0]!];
+describe('the anti line', () => {
+  it('goes through the side-view instant center, front or rear; twice the anti-dive is twice the slope', () => {
+    const e = evaluateVehicle(problem, designs)!, value = vehicleGoalValue('antiDive', problem, e)!, x = e.chars.FL, R = g.wheel.radius;
+    const line = (m: ReturnType<typeof antiLines>, role: string) => m.flatMap((q) => (q.t === 'line' && q.role === role ? [q] : []))[0]!;
+    const m = antiLines('antiDive', R, x, aimOfGoal(goal('antiDive', 2 * value)), false, antiBasis('antiDive', problem, value, x)), [now, aim] = [line(m, 'now'), line(m, 'aim')];
     if (x.sideViewIC) expect((x.sideViewIC.y - x.contactPoint.y) / (x.contactPoint.z - x.sideViewIC.z)).toBeCloseTo(now.b.v / now.b.u, 4);
     expect(aim.b.v / aim.b.u).toBeCloseTo((2 * now.b.v) / now.b.u, 9);
-    expect(lines(sideDrawing('antiSquat', g, c, aimOfGoal(goal('antiSquat', 30)), true), 'now')[0]!.b.u).toBeLessThan(0);
-  });
-});
-
-describe('the tires', () => {
-  const p = problem, e = evaluateVehicle(p, designs)!;
-  const value = (k: VehicleGoalKind) => vehicleGoalValue(k, p, e)!;
-  it('what is drawn makes up the number reported', () => {
-    const c0 = e.cases[caseFor('testPass', e.cases)]!;
-    const used = tireBars('testPass', c0)!.values;
-    expect(Math.max(...CORNER_IDS.map((id) => used[id]))).toBeCloseTo(value('testPass'), 6);
-    const load = tireBars('lltd', e.cases[caseFor('lltd', e.cases)]!)!.values;
-    const f = load.FR - load.FL, r = load.RR - load.RL;
-    expect((100 * f) / (f + r)).toBeCloseTo(value('lltd'), 6);
-    const w = e.cases.reduce((t, x) => t + x.weight, 0);
-    const area = e.cases.reduce((t, x) => t + (x.weight / w) * CORNER_IDS.reduce((a, id) => a + tireBars('contactArea', x)!.values[id], 0), 0);
-    expect(area).toBeCloseTo(value('contactArea'), 6);
+    expect(line(antiLines('antiSquat', R, c, aimOfGoal(goal('antiSquat', 30)), true), 'now').b.u).toBeLessThan(0);
   });
 });
 
@@ -142,24 +92,7 @@ describe('the pictures added after the trial', () => {
     expect(a.hi).toEqual([Infinity, 10]);
     expect(carCurveAim('returnOvershoot', aimOfGoal(goal('returnOvershoot', 15)), [1])!.lo).toEqual([-15]);
   });
-  it('Ackermann: the wheels are at the share it says, and at 100 % their lines meet on the rear axle’s', () => {
-    const o = 0.4;
-    for (const p of [-20, 0, 45, 100]) expect(ackermann(insideAngle(p, o, 2600, 1500), o, 2600, 1500).percent).toBeCloseTo(p, 6);
-    const none = aimOfGoal(goal('grip', 0)), ends = (p: number) => { const d = ackermannDrawing(p, none, 2600, 1500, { radius: 300, width: 200 }); return [lines(d, 'now')[0]!.b, lines(d, 'part').at(-1)!.b] as const; };
-    const [i, out] = ends(100);
-    expect(i.u).toBeCloseTo(out.u, 6); expect(i.v).toBe(0);
-    // (Parallel wheels: a track apart.)
-    const [i0, out0] = ends(0);
-    expect(out0.u - i0.u).toBeCloseTo(1500, 6);
-  });
-  it('tipping: the line leans by the g, from the center of gravity to the ground', () => {
-    const l = lines(tipDrawing(1.3, aimOfGoal(goal('rollover', 1.2)), 500, 750, { radius: 300, width: 200 }), 'now')[0]!;
-    expect(l.a).toEqual({ u: 0, v: 500 }); expect(l.b.u).toBeCloseTo(650, 9); expect(l.b.v).toBe(0);
-  });
-  it('the drop: the car held that far off the ground', () => {
-    const d = dropDrawing(0.4, aimOfLimit({ min: at(0.5) }), 2600, 300, { energy: 5000, sink: 80 });
-    expect(d.marks.flatMap((m) => (m.t === 'circle' ? [m.p.v - m.r] : []))).toEqual([400, 400]);
-    expect(d.note).toContain('80 mm');
-    expect(dropDrawing(-0.1, aimOfGoal(goal('drop', 0.5)), 2600, 300).marks.some((m) => m.t === 'circle' && m.p.v === 300)).toBe(true);
+  it('Ackermann: the inside wheel is at the share it says', () => {
+    for (const p of [-20, 0, 45, 100]) expect(ackermann(insideAngle(p, 0.4, 2600, 1500), 0.4, 2600, 1500).percent).toBeCloseTo(p, 6);
   });
 });

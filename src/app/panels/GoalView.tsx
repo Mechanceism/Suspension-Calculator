@@ -12,10 +12,11 @@ import { evaluateVehicle, reportVehicle, vehicleGoalValue, VEHICLE_GOAL_META, ty
 import { fmt } from './FieldRows';
 import { cornerKindOf, isScoped, metaOf, rowCorners, rowCovers, scopeText, usedByCar, type GoalRow, type ListKind } from '../goalList';
 import { limitMeta, type LimitRow } from '../limitList';
-import { aimEnds, antiBasis, aimOfGoal, aimOfLimit, caseFor, curveAim, curveOf, frontDrawing, meets, pictureOf, scaleSpan, sideDrawing, tireBars, type Aim, type Curve, type Drawing, type P2 } from '../goalPicture';
+import { ackermannDrawing, aimEnds, antiBasis, aimOfGoal, aimOfLimit, carCurveAim, carCurveOf, caseFor, curveAim, curveOf, cutAt, dropDrawing, frontDrawing, meets, pictureOf, scaleSpan, shownUntil, sideDrawing, tipDrawing, tireBars, type Aim, type Curve, type Drawing, type P2 } from '../goalPicture';
 import { pickRow, useGoalView, useOptimizeMenu } from '../optimizeMenuStore';
 import { rootOf, useApp } from '../store';
 import { toDisplay, useDisplay } from '../units';
+import { currentResult, useRun as useTestRun } from './TestsPanels';
 import { goalNumber, sampleOf, solvedNow, useBlocks, useCarProblem, useCornerProblem, useCornerRun, useVehicleRun } from './OptimizePanel';
 import { numbersOf, scaleText, ticksOf } from './Slider';
 
@@ -117,7 +118,7 @@ function Picked({ list, row, corner, active }: { list: 'goals' | 'limits'; row: 
   const [rootPick, setRoot] = useState<CornerId | null>(null);
   const root = rootPick && roots.includes(rootPick) ? rootPick : roots.includes(active) ? active : roots[0]!;
   const steered = ['scrubLimit', 'parkingEffort', 'steeringEffort', 'recentering'].includes(kind);
-  const drawsDesign = picture === 'curve' || picture === 'front' || picture === 'side';
+  const drawsDesign = picture === 'curve' || picture === 'front' || picture === 'side' || picture === 'top';
 
   const cornerP = useCornerProblem().problem, carP = useCarProblem().problem;
   const mode = corner ? useCornerRun : useVehicleRun;
@@ -192,10 +193,11 @@ function Picked({ list, row, corner, active }: { list: 'goals' | 'limits'; row: 
         </div>
         {value !== null && <Scale unit={unit} aim={aim} start={found ? start : null} value={value} tolerance={m.tolerance} />}
         {value === null && !(solved === undefined && !ofDesign) && (
-          <p className="hint">{ofDesign ? 'This design has no such number (it doesn’t steer, or has no damper).' : row.on ? 'The load cases in use give no number for it.' : 'Worked out only while it is on: turn it on in the list to see its number.'}</p>
+          <p className="hint">{ofDesign ? 'This design has no such number (it doesn’t steer, or has no damper).' : kind === 'testTime' ? 'Its number is the tests’ times, below.' : row.on ? 'The load cases in use give no number for it.' : 'Worked out only while it is on: turn it on in the list to see its number.'}</p>
         )}
         <div className="goal-picture">
           <PictureOf {...{ kind, picture, aim, slope: isGoal ? slope : 0, corner, root, row, car }}
+            wheelbase={isCar(problem) ? problem.wheelbase : problem.wheelbase ?? 1550} found={found?.geoms ?? null}
             now={now?.fine ?? null} next={next?.fine ?? null} geomNow={geomNow} geomNew={geomNew} carNow={solved ?? null} carNew={found?.car ?? null} start={start} value={value} running={!!found} />
         </div>
         <p className="hint goal-about">{(isGoal ? m.hint : limitMeta(kind).hint)}{steered ? ' The design drawn is the steered one picked above.' : ''}</p>
@@ -249,6 +251,7 @@ function Scale({ unit: base, aim, start, value, tolerance }: { unit: string; aim
 
 function PictureOf(p: {
   kind: ListKind; picture: ReturnType<typeof pictureOf>; aim: Aim; slope: number; corner: boolean; root: CornerId; row: GoalRow | LimitRow; car: VehicleProblem | null;
+  wheelbase: number; found: Geoms | null;
   now: CornerSamples | null; next: CornerSamples | null; geomNow?: DoubleWishboneGeometry; geomNew?: DoubleWishboneGeometry;
   carNow: VehicleEval | null; carNew: VehicleEval | null; start: number | null; value: number | null; running: boolean;
 }): ReactNode {
@@ -264,24 +267,102 @@ function PictureOf(p: {
     const old = make(p.geomNow, c, p.start);
     return n && p.geomNew ? <DrawingOf d={make(p.geomNew, n, p.value)} was={old} /> : <DrawingOf d={old} />;
   }
+  if (p.picture === 'carCurve') return p.car && <CarCurve kind={kind} car={p.car} aim={aim} found={p.found} />;
+  if (p.picture === 'top') {
+    const c = p.now?.chars[p.now.i0], n = p.next?.chars[p.next.i0], tire = p.geomNow && { radius: p.geomNow.wheel.radius, width: p.geomNow.wheel.width ?? 160 };
+    if (!c || !tire || p.value === null) return null;
+    const make = (x: typeof c, v: number) => ackermannDrawing(v, aim, p.wheelbase, 2 * Math.abs((x.steeringAxisAtGround ?? x.contactPoint).x), tire);
+    return <DrawingOf d={make(n ?? c, p.value)} was={p.running && p.start !== null ? make(c, p.start) : undefined} />;
+  }
+  if (p.picture === 'tip' || p.picture === 'drop') {
+    const e = p.carNew ?? p.carNow, g = Object.values(e?.geometries ?? {})[0];
+    if (!e || !g || !p.car || p.value === null) return null;
+    const tire = { radius: g.wheel.radius, width: g.wheel.width ?? 160 }, car = p.car;
+    const make = (x: VehicleEval, v: number) => (p.picture === 'drop' ? dropDrawing(v, aim, car.wheelbase, tire.radius, x.drop)
+      : tipDrawing(v, aim, car.cg.height, CORNER_IDS.reduce((t, id) => t + Math.abs(x.chars[id].halfTrack), 0) / 4, tire));
+    return <DrawingOf d={make(e, p.value)} was={p.running && p.carNow && p.start !== null ? make(p.carNow, p.start) : undefined} />;
+  }
+  if (p.picture === 'axles') return <Axles kind={kind} now={p.carNew ?? p.carNow} was={p.carNew ? p.carNow : null} />;
+  if (p.picture === 'times') return <Times />;
   if (p.picture === 'tires') return <Tires kind={kind} now={p.carNew ?? p.carNow} was={p.carNew ? p.carNow : null} corners={rowCorners(p.row)} />;
   if (p.picture === 'lean') return p.value === null ? null : <Lean kind={kind} value={p.value} was={p.running ? p.start : null} aim={aim} />;
   if (p.picture === 'parts') return <Parts now={p.carNew ?? p.carNow} />;
   return null;
 }
 
-/** A curve through the travel, with what the row asks of it. */
+/** The shimmy margin over the speeds, or the steering let go: worked out here from the car's problem. */
+function CarCurve({ kind, car, aim, found }: { kind: ListKind; car: VehicleProblem; aim: Aim; found: Geoms | null }) {
+  const now = useMemo(() => { try { return carCurveOf(kind, car); } catch { return null; } }, [kind, car]);
+  const next = useMemo(() => { try { return found ? carCurveOf(kind, car, found) : null; } catch { return null; } }, [kind, car, found]);
+  if (!now) return null;
+  const all = next ? [next, now] : [now], end = kind === 'shimmy' ? Infinity : shownUntil(all, aim);
+  const [a, b] = all.map((c) => cutAt(c, end));
+  return <CurveChart now={a!} start={b ?? null} aim={carCurveAim(kind, aim, a!.x)} target={false} />;
+}
+
+/** The two axles where the car runs out of cornering grip: which goes first, and what the other has left. */
+function Axles({ kind, now, was }: { kind: ListKind; now: VehicleEval | null; was: VehicleEval | null }) {
+  const of = (e: VehicleEval | null) => (kind === 'brakingLimit' ? e?.brakeLimit : e?.limit) ?? null;
+  const l = of(now), l0 = of(was);
+  if (!l) return null;
+  const use = (x: typeof l, axle: 'front' | 'rear') => (x.axle === axle ? 1 : x.other);
+  return (
+    <figure className="goal-chart">
+      <figcaption>Grip used by each axle at {fmt(l.g, 2)} g{kind === 'brakingLimit' ? ', while braking' : ''} <span className="muted">(100 % = sliding)</span></figcaption>
+      <div className="goal-parts">
+        {(['front', 'rear'] as const).map((axle) => (
+          <div key={axle}>
+            <span>{axle === 'front' ? 'Front axle' : 'Rear axle'}</span>
+            <span className="part-bar"><i className={l.axle === axle ? 'over' : ''} style={{ width: `${100 * Math.min(1, use(l, axle))}%` }} /></span>
+            <b>{fmt(100 * use(l, axle), 0)} %{l0 && <span className="muted small-text"> (start {fmt(100 * use(l0, axle), 0)} %)</span>}</b>
+          </div>
+        ))}
+      </div>
+      <p className="hint">{l.axle === 'front' ? 'The front goes first: the car pushes wide (understeer).' : 'The rear goes first: the car spins (oversteer).'} The nearer the other axle is to 100 % too, the more of the car’s grip is used.</p>
+    </figure>
+  );
+}
+
+/** Where the tests' time goes: each segment's, from the last runs on the design as it is. */
+function Times() {
+  const tests = useApp((s) => s.tests), results = useTestRun((s) => s.results);
+  const [pick, setPick] = useState<string | null>(null);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const runs = useMemo(() => tests.flatMap((t) => { const r = currentResult(t.id); return r?.time !== undefined ? [{ t, r, time: r.time }] : []; }), [tests, results]);
+  const one = runs.find((x) => x.t.id === pick) ?? runs[0];
+  if (!one) return <p className="hint">Run the tests (Tests tab) with their speeds as maximums to see here where the time goes.</p>;
+  const rows = one.r.segments.filter((s) => s.time !== undefined), most = Math.max(...rows.map((s) => s.time!), 1e-9);
+  return (
+    <figure className="goal-chart">
+      <figcaption>Time in each segment of
+        <span className="goal-roots">{runs.map((x) => <button key={x.t.id} className={`chip${x === one ? ' on' : ''}`} onClick={() => setPick(x.t.id)}>{x.t.name} · {fmt(x.time, 2)} s</button>)}</span>
+      </figcaption>
+      <div className="goal-parts">
+        {rows.map((s) => (
+          <div key={s.index}>
+            <span>{one.t.segments[s.index]?.name || `Segment ${s.index + 1}`}</span>
+            <span className="part-bar"><i style={{ width: `${(100 * s.time!) / most}%` }} /></span>
+            <b>{fmt(s.time, 2)} s</b>
+          </div>
+        ))}
+      </div>
+    </figure>
+  );
+}
+
+/** A curve through the travel (or along what it says), with what the row asks of it. */
 function CurveChart({ now, start, aim, target }: { now: Curve; start: Curve | null; aim: { lo: number[]; hi: number[] } | null; target: boolean }) {
   const disp = useDisplay();
   const [ref, { w, h }] = useBox();
   const [hover, setHover] = useState<number | null>(null);
-  const cy = disp.conv(now.unit), cx = disp.conv('mm');
+  const along = now.along ?? { text: 'through the travel', unit: 'mm', digits: 0, ends: ['droop', 'bump'] };
+  const cy = disp.conv(now.unit), cx = disp.conv(along.unit);
   const Y = (v: number) => (Number.isFinite(v) ? toDisplay(v, cy) : v), X = (v: number) => toDisplay(v, cx);
   const pad = { l: 58, r: 74, t: 14, b: 40 };
   const seen = [...now.y, ...(start?.y ?? [])].filter(Number.isFinite).map(Y);
   if (seen.length < 2) return null;
   // (A limit far from the curve doesn't flatten it: the scale goes to three times the curve's own size.)
-  const size = Math.max(...seen.map(Math.abs), Math.abs(Y(now.unit === '°' ? 0.05 : 1)));
+  const size = Math.max(...seen.map(Math.abs), Math.abs(Y(now.small ?? (now.unit === '°' ? 0.05 : 1))));
   const asked = aim ? [...aim.lo, ...aim.hi].filter(Number.isFinite).map(Y).filter((v) => Math.abs(v) <= 3 * size) : [];
   const top = Math.max(...seen, ...asked, 0), low = Math.min(...seen, ...asked, 0), room = Math.max((top - low) * 0.12, size * 0.05);
   const [y0, y1] = [low - room, top + room], xs = now.x.map(X), [x0, x1] = [xs[0]!, xs.at(-1)!];
@@ -300,16 +381,17 @@ function CurveChart({ now, start, aim, target }: { now: Curve; start: Curve | nu
   const num = (v: number) => fmt(Y(v), now.digits);
   return (
     <figure className="goal-chart">
-      <figcaption>{now.title} <span className="muted">({cy.unit}) through the travel</span>{aim && !target && <span className="muted key"><i className="allowed" />allowed</span>}</figcaption>
+      <figcaption>{now.title} <span className="muted">{cy.unit ? `(${cy.unit}) ` : ''}{along.text}</span>{aim && !target && <span className="muted key"><i className="allowed" />allowed</span>}</figcaption>
       <div className="goal-canvas" ref={ref}>
-        <svg width={w} height={h} role="img" aria-label={`${now.title} through the travel`} onPointerMove={move} onPointerLeave={() => setHover(null)}>
+        <svg width={w} height={h} role="img" aria-label={`${now.title} ${along.text}`} onPointerMove={move} onPointerLeave={() => setHover(null)}>
           {yt.map((t) => <g key={t.at}><line className="grid" x1={pad.l} x2={w - pad.r} y1={sy(t.at)} y2={sy(t.at)} /><text className="tick" x={pad.l - 8} y={sy(t.at) + 4} textAnchor="end">{scaleText(t.at)}</text></g>)}
           {both && !target && <polygon className="allowed" points={both} />}
           <line className="axis" x1={pad.l} x2={w - pad.r} y1={h - pad.b} y2={h - pad.b} />
-          <line className="axis" x1={sx(0)} x2={sx(0)} y1={pad.t} y2={h - pad.b} />
+          {x0 <= 0 && <line className="axis" x1={sx(0)} x2={sx(0)} y1={pad.t} y2={h - pad.b} />}
+          {now.along && y0 < 0 && <line className="axis" x1={pad.l} x2={w - pad.r} y1={sy(0)} y2={sy(0)} />}
           {xt.map((n) => <text key={n.at} className="tick" x={sx(n.at)} y={h - pad.b + 16} textAnchor="middle">{n.text}</text>)}
-          <text className="lab" x={pad.l} y={h - 6}>droop</text>
-          <text className="lab" x={w - pad.r} y={h - 6} textAnchor="end">bump ({cx.unit})</text>
+          <text className="lab" x={pad.l} y={h - 6}>{along.ends[0]}</text>
+          <text className="lab" x={w - pad.r} y={h - 6} textAnchor="end">{along.ends[1]} ({cx.unit})</text>
           {aim && target && <path className="aim" d={path(aim.hi)} />}
           {start && <path className="line start" d={path(start.y)} />}
           <path className="line value" d={path(now.y)} />
@@ -318,7 +400,7 @@ function CurveChart({ now, start, aim, target }: { now: Curve; start: Curve | nu
         </svg>
         {hover !== null && (
           <div className="goal-tip" style={sx(xs[hover]!) > w / 2 ? { right: w - sx(xs[hover]!) + 10 } : { left: sx(xs[hover]!) + 10 }}>
-            <span className="muted">at {fmt(xs[hover]!, 0)} {cx.unit}</span>
+            <span className="muted">at {fmt(xs[hover]!, along.digits)} {cx.unit}</span>
             <b>{num(now.y[hover]!)} {cy.unit}</b>
             {start && <span>start {num(start.y[hover]!)}</span>}
             {aim && target && <span>target {num(aim.hi[hover]!)}</span>}
@@ -362,16 +444,17 @@ function DrawingOf({ d, was }: { d: Drawing; was?: Drawing }) {
   return (
     <figure className="goal-chart">
       <figcaption>
-        {d.view === 'front' ? 'From the front, to scale' : 'From the side, to scale'} <span className="muted">({d.view === 'front' ? 'the middle of the car is to the left' : 'the front of the car is to the left'})</span>
+        {d.title?.[0] ?? (d.view === 'front' ? 'From the front, to scale' : 'From the side, to scale')} <span className="muted">({d.title?.[1] ?? (d.view === 'front' ? 'the middle of the car is to the left' : 'the front of the car is to the left')})</span>
         <span className="muted key"><i className="k-value" />{was ? 'best' : 'now'}{was && <><i className="k-start" />start</>}{aimed && <><i className="k-aim" />target</>}{banded && <><i className="allowed" />allowed</>}</span>
       </figcaption>
       <div className="goal-canvas" ref={ref}>
-        <svg width={w} height={h} role="img" aria-label="The corner drawn to scale with this number marked">
-          <line className="d-ground" x1={0} x2={w} y1={g} y2={g} />
+        <svg width={w} height={h} role="img" aria-label={`${d.title?.[0] ?? 'The corner drawn to scale'}, with this number marked`}>
+          {d.view !== 'top' && <line className="d-ground" x1={0} x2={w} y1={g} y2={g} />}
           {was?.marks.map((m, i) => draw(m, i, true))}
           {d.marks.map((m, i) => draw(m, i))}
         </svg>
       </div>
+      {d.note && <p className="hint">{d.note}</p>}
     </figure>
   );
 }
@@ -447,7 +530,7 @@ function Lean({ kind, value, was, aim }: { kind: ListKind; value: number; was: n
 /** The parts the goal judges, the nearest to their strength first. */
 function Parts({ now }: { now: VehicleEval | null }) {
   const own = [...(now?.parts ?? [])].filter((p) => p.own).sort((a, b) => b.share - a.share).slice(0, 12);
-  if (!own.length) return <p className="hint">No part has a strength or a safety factor of its own yet (the Strength window), so there is nothing to judge.</p>;
+  if (!own.length) return <p className="hint">No part has a strength or a safety factor of its own yet (the part strengths), so there is nothing to judge.</p>;
   const full = Math.max(1, own[0]!.share);
   return (
     <figure className="goal-chart">

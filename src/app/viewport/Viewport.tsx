@@ -6,7 +6,8 @@ import { MeasurePanel } from '../panels/MeasurePanel';
 import { useApp, type FocusKey, type ViewName } from '../store';
 import type { Model } from '../useModel';
 import type { Vec3 } from '../../core/math/vec3';
-import { armPlane, edgeAngles, edgesFor, placeOf, planeAngles, useEdgeTool } from '../edges';
+import { angleBetween, armPlane, directionOf, edgeAngles, edgesFor, placeOf, planeAngles, referenceDir, useEdgeTool } from '../edges';
+import { ReferencePick } from '../panels/EdgePanel';
 import { useTurning } from './JointGizmo';
 import { Scene, SceneEditable, SceneActive, CornerGhost } from './Scene';
 import { DesignOverride, withActiveCorner, type DesignOverrideValue } from '../designOverride';
@@ -14,7 +15,7 @@ import { SceneFrame } from './JointGizmo';
 import { CORNER_IDS, isLeft, type CornerId } from '../../core/vehicle/vehicle';
 import { CORNER_COLORS } from '../compareView';
 import { QuarterView, type QuarterViewValue } from './SafeHtml';
-import { between, cornerFrame, ease, lastCamera, onScreen, placeFor, recallView, rememberView, sameFrame, sweepStep, viewHeight, type CamPose } from './cameraMemory';
+import { between, cornerFrame, ease, lastCamera, onScreen, placeFor, recallView, rememberView, resized, sameFrame, sweepStep, viewHeight, type CamPose } from './cameraMemory';
 import { FadeRoot, fadeIn, isLeaving } from './viewFade';
 import { RestWhenStill } from './RestWhenStill';
 import { Local } from '../panels/UnitText';
@@ -217,6 +218,17 @@ export function CameraRig({ target, memoryKey, fallbackKey, frame = sameFrame, a
   // This canvas on the page (round 20: a camera handed over keeps its scale and place on screen, `onScreen`).
   const rectOf = () => ({ left: size.left, top: size.top, width: size.width, height: size.height });
   const lastHere = () => lastCamera(frameRef.current.fromVehicle);
+  // Round 39, T2: the window sized, or another layout: the same picture, larger or smaller with it.
+  const drawnAt = useRef({ width: size.width, height: size.height });
+  useLayoutEffect(() => {
+    const was = drawnAt.current, c = controls.current;
+    drawnAt.current = { width: size.width, height: size.height };
+    if (!c || !active || phase.current !== 'on' || sweep.current || was.width < 2 || was.height < 2 || size.width < 2 || size.height < 2) return;
+    const k = resized(was, size), o = camera as THREE.OrthographicCamera;
+    if (o.isOrthographicCamera) void c.zoomTo(o.zoom * k.zoom, false);
+    else void c.dollyTo(c.distance * k.distance, false);
+    c.update(0);
+  }, [size.width, size.height]); // eslint-disable-line react-hooks/exhaustive-deps
   // The other side's corner chosen (the scene mirrored in X): sweep the camera to the mirrored place, so it
   // looks at the new corner from the same side of it as it did at the old one.
   const lastMirror = useRef(mirror);
@@ -343,19 +355,8 @@ export function useMiddleDoubleClick() {
   };
 }
 
-/** Round 39, L1: whether a click picks parts or edges. */
-function PickButtons() {
-  const pick = useEdgeTool((s) => s.pick);
-  return (
-    <div className="pick-buttons" role="group" aria-label="What a click picks">
-      <button className={pick === 'parts' ? 'toggle on' : 'toggle'} onClick={() => useEdgeTool.setState({ pick: 'parts' })} title="A click picks a part or a joint (a click on the part picked: its nearest edge)">Parts</button>
-      <button className={pick === 'edges' ? 'toggle on' : 'toggle'} onClick={() => useEdgeTool.setState({ pick: 'edges' })} title="A click picks an edge: an arm’s leg, its frame mounts, a link, the steering axis">Edges</button>
-    </div>
-  );
-}
-
 const VIEW_NAME = { front: 'front view', side: 'side view', top: 'top view' } as const;
-/** Round 39, L1: the angles of the edge, link or arm picked, on the view; while a ring is dragged, by how much. */
+/** Round 39, L1: the angles of the edge, link or arm picked, on the view; while a ring is dragged, by how much. T7: the angle to the reference, and what that is. */
 function AngleReadout() {
   const sel = useApp((s) => s.selection), geom = useApp((s) => s.geom), turning = useTurning((s) => s.by), shown = useApp((s) => s.interacting);
   const edges = sel?.kind === 'point' ? [] : edgesFor(geom, sel), three = armPlane(geom, sel);
@@ -363,17 +364,20 @@ function AngleReadout() {
   const one = !plane && edges.length === 1 ? edges[0]! : null;
   const name = plane ? (sel?.kind === 'points' ? 'The three points’ plane' : sel?.kind === 'component' && sel.id === 'uca' ? 'Upper arm' : 'Lower arm') : one?.label;
   const angles = plane ?? (one ? edgeAngles(placeOf(geom, one.a), placeOf(geom, one.b)) : null);
-  if (!angles && turning === null) return null;
+  const ref = useEdgeTool((s) => s.ref), of = ref === 'own' ? null : referenceDir(geom, sel, ref), mine = directionOf(geom, sel);
+  if (!sel) return null;
   return (
     <div className="angle-readout" data-live={shown || undefined}>
       {name && <b>{name}</b>}
       {angles?.map((x) => <span key={x.view} title={`+ = ${x.plus}`}>{x.value.toFixed(2)}° <i>from {x.from}, {VIEW_NAME[x.view]}</i></span>)}
+      {of && mine && <span>{angleBetween(mine, of).toFixed(2)}° <i>to: {of.label}</i></span>}
       {turning !== null && <span className="turning">turned {turning > 0 ? '+' : ''}{turning.toFixed(2)}°</span>}
+      <ReferencePick sel={sel} />
     </div>
   );
 }
 
-export function ViewButtons({ measure = true, edges = false }: { measure?: boolean; edges?: boolean }) {
+export function ViewButtons({ measure = true }: { measure?: boolean }) {
   const requestView = useApp((s) => s.requestView);
   const focusOn = useApp((s) => s.focusOn);
   const projection = useApp((s) => s.projection);
@@ -383,7 +387,6 @@ export function ViewButtons({ measure = true, edges = false }: { measure?: boole
   return (
     <div className="view-buttons">
       {measure && <button className={measureMode ? 'toggle on' : 'toggle'} onClick={toggleMeasure} title="Measure between two points (M)">📏 Measure</button>}
-      {edges && <PickButtons />}
       {(Object.keys(VIEWS) as ViewName[]).map((v) => (
         <button key={v} onClick={() => requestView(v)}>{VIEWS[v].label}</button>
       ))}
@@ -590,7 +593,7 @@ export function Viewport({ model, active = true, design = null, ghosts = [], edi
         )}
       </Canvas>
       {gridOn && <GridLabels active={corner} />}
-      <ViewButtons edges={editable} />
+      <ViewButtons />
       {editable && !measureMode && <AngleReadout />}
       {measureMode && (
         <div className="viewport-banner">

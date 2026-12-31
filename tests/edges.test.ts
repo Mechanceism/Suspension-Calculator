@@ -1,12 +1,13 @@
 /** Round 39, L1 and L2: a corner's edges, their angles, and turning points. */
 import { beforeEach, describe, expect, it } from 'vitest';
-import { armPlane, AXIS, edgeAngles, edgesFor, edgesOf, heldEnd, middleOf, nearestEdge, placed, placeOf, planeAngles, rayToSegment, turnAbout, turned, turnLock, withEdgeAngle } from '../src/app/edges';
+import { angleBetween, armPlane, AXIS, axesAlong, axesFor, directionOf, edgeAngles, edgesFor, edgesOf, edgesToPick, heldEnd, references, referenceDir, turnToAngle, type Direction, middleOf, nearestEdge, placed, placeOf, planeAngles, rayToSegment, turnAbout, turned, turnLock, withEdgeAngle } from '../src/app/edges';
 import { activePointKeys, layoutOf, selectedPoints, toGeometry, useApp, type PointKey } from '../src/app/store';
 import { armMetrics } from '../src/core/suspension/armGeometry';
 import { deg } from '../src/core/suspension/characteristics';
 import { DoubleWishbone, SUSPENSION_KINDS } from '../src/core/suspension/doubleWishbone';
 import { characteristics } from '../src/core/suspension/characteristics';
-import { distance, vec3 } from '../src/core/math/vec3';
+import { cross, distance, dot, length, normalize, scale, sub, vec3 } from '../src/core/math/vec3';
+import { drawnAt } from '../src/app/anchors';
 import { lockKeys } from '../src/app/locks';
 import { initHistory, resetHistory, undo } from '../src/app/history';
 
@@ -129,4 +130,80 @@ it('the nearest edge to the pointer', () => {
   const es = edgesFor(S().geom, { kind: 'component', id: 'uca' }), m = at('ucaFwd'), n = at('ucaOut');
   const mid = vec3((m.x + n.x) / 2, (m.y + n.y) / 2 + 500, (m.z + n.z) / 2);
   expect(nearestEdge(es, at, mid, vec3(0, -1, 0))).toMatchObject({ a: 'ucaFwd', b: 'ucaOut' });
+});
+
+// The user's trial of round 39 (T6–T8): parts and edges picked together, what the arrows and rings line up with, the hub's face.
+describe('what a click on a line picks', () => {
+  it('each arm’s frame mounts are their own line: neither takes the other’s along', () => {
+    const mounts = edgesToPick(S().geom).filter((e) => e.mounts).map((e) => [e.a, e.b]);
+    expect(mounts).toContainEqual(['ucaFwd', 'ucaAft']); expect(mounts).toContainEqual(['lcaFwd', 'lcaAft']);
+  });
+  it('an arm’s legs and the steering axis; a part that is one line is picked as itself', () => {
+    const es = edgesToPick(S().geom);
+    expect(es.filter((e) => e.part === 'uca')).toHaveLength(3);
+    expect(es.some((e) => e.part === 'upright')).toBe(true);
+    expect(es.some((e) => e.part === 'tieRod' || (e.part === 'spring' && !e.mounts))).toBe(false);
+  });
+  it('two lines picked together are their four points', () => {
+    S().select({ kind: 'edge', a: 'ucaFwd', b: 'ucaAft' });
+    S().toggleSelectPoints(['lcaFwd', 'lcaAft']);
+    expect([...selectedPoints(S().selection, () => [])].sort()).toEqual(['lcaAft', 'lcaFwd', 'ucaAft', 'ucaFwd']);
+  });
+});
+
+describe('what the arrows and rings line up with', () => {
+  const square = (a: readonly { x: number; y: number; z: number }[]) => {
+    for (let i = 0; i < 3; i++) {
+      expect(length(a[i]!)).toBeCloseTo(1, 9);
+      expect(dot(a[i]!, a[(i + 1) % 3]!)).toBeCloseTo(0, 9);
+    }
+    // (Right-handed, as the car's: a turn's + stays the same way.)
+    expect(dot(cross(a[0]!, a[1]!), a[2]!)).toBeCloseTo(1, 9);
+  };
+  it.each(SUSPENSION_KINDS)('%s: square, right-handed axes along every edge and plane, as near the car’s as they can be', (k) => {
+    S().setSuspensionKind(k);
+    const g = S().geom;
+    for (const r of references(g)) {
+      const d = referenceDir(g, null, r.id)!;
+      expect(d, r.id).not.toBeNull();
+      const { axes, along } = axesAlong(d);
+      square(axes);
+      expect(Math.abs(dot(axes[along], normalize(d.dir)))).toBeCloseTo(1, 9);
+      axes.forEach((v, i) => expect(dot(v, AXIS[i]!), `${r.id} ${i}`).toBeGreaterThan(0));
+    }
+  });
+  it('an arm’s own axes: one square to its plane, the others in it; the car’s where it has none', () => {
+    const g = S().geom, arm = { kind: 'component', id: 'uca' } as const, { axes, along } = axesFor(g, arm, 'own');
+    for (const [a, b] of [['ucaFwd', 'ucaOut'], ['ucaAft', 'ucaOut'], ['ucaFwd', 'ucaAft']] as const) expect(dot(axes[along!], normalize(sub(at(b), at(a))))).toBeCloseTo(0, 9);
+    expect(axesFor(g, { kind: 'point', id: 'ucaOut' }, 'own')).toMatchObject({ axes: AXIS, of: null });
+    expect(axesFor(g, arm, 'car').axes).toBe(AXIS);
+    expect(directionOf(g, { kind: 'edge', a: 'ucaFwd', b: 'ucaOut' })?.kind).toBe('line');
+  });
+  it('the angle to a reference: typed, the thing turns to it', () => {
+    const line = (x: number, y: number, z: number): Direction => ({ kind: 'line', dir: vec3(x, y, z), label: '' }), plane = (x: number, y: number, z: number): Direction => ({ ...line(x, y, z), kind: 'plane' });
+    expect(angleBetween(line(1, 0, 0), line(-1, 1, 0))).toBeCloseTo(45, 9);
+    expect(angleBetween(line(1, 0, 0), plane(0, 1, 0))).toBeCloseTo(0, 9);
+    expect(angleBetween(plane(0, 2, 0), plane(0, 1, 1))).toBeCloseTo(45, 9);
+    const pairs = [[line(1, 0.2, 0.1), line(0.9, -0.3, 0.4)], [line(1, 0.2, 0.1), plane(0.1, 1, 0.2)], [plane(0.1, 1, 0.2), plane(-0.2, -1, 0.3)], [line(1, 0, 0), line(1, 0, 0)]] as const;
+    for (const [a, b] of pairs) for (const want of [0, 12, 75, 90]) {
+      const t = turnToAngle(a, b, want)!, dir = turnAbout(normalize(a.dir), vec3(0, 0, 0), t.axis, (t.by * Math.PI) / 180);
+      expect(angleBetween({ ...a, dir }, b)).toBeCloseTo(want, 4);
+    }
+    expect(turnToAngle(line(1, 0, 0), line(0, 1, 0), 91)).toBeNull();
+  });
+  it('the lower arm turned level with the upper one', () => {
+    const g = S().geom, lower = { kind: 'component', id: 'lca' } as const, ids = ['lcaFwd', 'lcaAft', 'lcaOut'] as const, up = referenceDir(g, lower, 'plane:uca')!;
+    const t = turnToAngle(directionOf(g, lower)!, up, 0)!;
+    S().place(turned(g, ids, middleOf(ids.map(at)), t.axis, t.by));
+    expect(angleBetween(directionOf(S().geom, lower)!, up)).toBeLessThan(0.01);
+  });
+});
+
+it('the hub’s face is drawn where the wheel bolts on: the wheel offset outboard of the tire’s middle', () => {
+  S().setScalar('wheelOffset', '35 mm');
+  const g = S().geom, s = new DoubleWishbone(toGeometry(g)).solve({ travel: 0, rack: 0 });
+  expect(distance(drawnAt('wheelCenter', s, 35)!, at('wheelCenter'))).toBeLessThan(0.01);
+  expect(distance(s.points.wheelCenter, at('wheelCenter'))).toBeCloseTo(35, 2);
+  expect(drawnAt('ucaOut', s, 35)).toEqual(s.points.ucaOut);
+  expect(length(scale(s.spinAxis, 1))).toBeCloseTo(1, 9);
 });

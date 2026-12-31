@@ -55,3 +55,5 @@ export const shimmyKicks: (p: VehicleProblem, u: number, geometries?: Partial<Re
  * worked out (no steering system or shimmy inputs, the front not steered).
  */
 export const steerReturnOf: (p: VehicleProblem, geometries?: Partial<Record<CornerId, DoubleWishboneGeometry>>) => SteerReturn | null = engine('steerReturnOf');
+/** The same check's steering angle over its 5 s: [time (s), % of the angle it was let go at], every 0.01 s. */
+export const steerReturnTrace: (p: VehicleProblem, geometries?: Partial<Record<CornerId, DoubleWishboneGeometry>>) => [number, number][] | null = engine('steerReturnTrace');

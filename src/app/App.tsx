@@ -14,7 +14,7 @@ import { showGoalView, useGoalView, useOptimizeMenu } from './optimizeMenuStore'
 import { GoalView } from './panels/GoalView';
 import { AeroResults, AeroSidebar } from './panels/AeroTab';
 import { TabSwitch } from './panels/TabSwitch';
-import { StrengthButton, StrengthWindow, useCarsPartWorst } from './panels/StrengthMenu';
+import { StrengthWindow, useCarsPartWorst } from './panels/StrengthMenu';
 import { LinkingMenu } from './panels/LinkingMenu';
 import { partPaint, useStrengthBy } from './strengthPaint';
 import { TestsSidebar as TestsSidebarRaw, TestResults as TestResultsRaw, TestViewBar as TestViewBarRaw, useActiveTest } from './panels/TestsPanels';
@@ -406,7 +406,6 @@ export function App() {
           <ViewMenu />
           <WindowMenu contents={contents} />
           <LinkingMenu />
-          <StrengthButton />
           <button className="menu-btn help-btn" onClick={() => setHelp(true)} title="Keyboard & mouse controls (?)">Keybinds</button>
           <div className="history-btns">
             <button className="menu-btn" onClick={undo} disabled={!canUndo} title="Undo (Ctrl+Z)" aria-label="Undo"><Icon name="undo" size={17} /></button>

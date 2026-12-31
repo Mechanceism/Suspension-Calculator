@@ -10,10 +10,10 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, typ
 import { createPortal } from 'react-dom';
 import {
   useWindows, useWinDrag, useMotionHeight, updateLayout, layoutNow, pageBoxes, page, whereIs, openWindow, closeWindow, tileWindow, popOut, popIn, fillPage,
-  applyPreset, applyLayout, layoutForAll, saveLayout, forgetLayout, WIN_IDS, TOPBAR,
+  applyPreset, applyLayout, beginArranging, endArranging, layoutForAll, saveLayout, forgetLayout, WIN_IDS, TOPBAR,
 } from './windowStore';
 import {
-  boxesOf, clampRect, dropAt, dropWin, floatWin, moveFloat, raiseWin, resetSplit, resizeSplit, showTab, GUIDE, HEAD, MIN_TILE, PRESETS,
+  boxesOf, clampRect, dropAt, dropWin, floatWin, moveFloat, presetFor, raiseWin, resetSplit, resizeSplit, showTab, GUIDE, HEAD, MIN_TILE, PRESETS,
   type Layout, type SplitBox, type TileBox, type WinId, type WinRect,
 } from './layout';
 import { useApp } from '../store';
@@ -71,6 +71,7 @@ function startDrag(id: WinId, e: RPointerEvent) {
   const move = (m: PointerEvent) => {
     if (!grab) {
       if (Math.hypot(m.clientX - x0, m.clientY - y0) < 6) return;
+      beginArranging();
       take(m);
       document.body.classList.add('win-dragging');
       window.getSelection()?.removeAllRanges();
@@ -91,8 +92,9 @@ function startDrag(id: WinId, e: RPointerEvent) {
     if (!grab) return;
     const t = targetAt(boxesNow().tiles, m.clientX, m.clientY, id);
     if (t) updateLayout((l) => dropWin(l, id, t.to, t.room));
+    endArranging();
   };
-  const back = () => { stop(); if (before) updateLayout(() => before!); };
+  const back = () => { stop(); if (before) updateLayout(() => before!); if (grab) endArranging(); };
   const key = (k: KeyboardEvent) => { if (k.key === 'Escape') { k.preventDefault(); k.stopPropagation(); back(); } };
   window.addEventListener('pointermove', move);
   window.addEventListener('pointerup', up);
@@ -195,9 +197,9 @@ function Win({ id, contents, rect, tabs, at, z }: { id: WinId; contents: WinCont
       <Body id={id} c={c} />
       {at === 'float' && (
         <div className="float-size" title="Drag to size it"
-          onPointerDown={(e) => { (e.currentTarget as Element).setPointerCapture(e.pointerId); setSizing({ x: e.clientX, y: e.clientY, r: rect }); }}
+          onPointerDown={(e) => { (e.currentTarget as Element).setPointerCapture(e.pointerId); beginArranging(); setSizing({ x: e.clientX, y: e.clientY, r: rect }); }}
           onPointerMove={(e) => { if (sizing) updateLayout((l) => moveFloat(l, id, { ...sizing.r, w: sizing.r.w + e.clientX - sizing.x, h: sizing.r.h + e.clientY - sizing.y }, page())); }}
-          onPointerUp={(e) => { (e.currentTarget as Element).releasePointerCapture(e.pointerId); setSizing(null); }} />
+          onLostPointerCapture={() => { if (sizing) endArranging(); setSizing(null); }} />
       )}
     </section>
   );
@@ -210,14 +212,14 @@ function Handle({ b }: { b: SplitBox }) {
   const at = (e: RPointerEvent) => (across ? e.clientY : e.clientX);
   const key = (e: React.KeyboardEvent) => {
     const by = e.key === (across ? 'ArrowUp' : 'ArrowLeft') ? -16 : e.key === (across ? 'ArrowDown' : 'ArrowRight') ? 16 : 0;
-    if (by) { e.preventDefault(); updateLayout((l) => resizeSplit(l, b.path, b.i, by, b.px)); }
+    if (by) { e.preventDefault(); updateLayout((l) => resizeSplit(l, b.path, b.i, by, b.px, useMotionHeight.getState().h)); }
   };
   return (
     <div className={`splitter${across ? ' across' : ''}${drag ? ' active' : ''}`} style={{ left: b.rect.x, top: b.rect.y, width: b.rect.w, height: b.rect.h }}
       role="separator" tabIndex={0} aria-orientation={across ? 'horizontal' : 'vertical'} aria-label="Resize" title="Drag to resize · double-click to reset" onKeyDown={key}
-      onPointerDown={(e) => { (e.target as Element).setPointerCapture(e.pointerId); setDrag({ at: at(e), from: layoutNow(), b }); }}
-      onPointerMove={(e) => { if (drag) updateLayout(() => resizeSplit(drag.from, drag.b.path, drag.b.i, at(e) - drag.at, drag.b.px)); }}
-      onPointerUp={(e) => { (e.target as Element).releasePointerCapture(e.pointerId); setDrag(null); }}
+      onPointerDown={(e) => { (e.target as Element).setPointerCapture(e.pointerId); beginArranging(); setDrag({ at: at(e), from: layoutNow(), b }); }}
+      onPointerMove={(e) => { if (drag) updateLayout(() => resizeSplit(drag.from, drag.b.path, drag.b.i, at(e) - drag.at, drag.b.px, useMotionHeight.getState().h)); }}
+      onLostPointerCapture={() => { if (drag) endArranging(); setDrag(null); }}
       onDoubleClick={() => updateLayout((l) => resetSplit(l, b.path, b.i))} />
   );
 }
@@ -360,7 +362,7 @@ export function WindowMenu({ contents }: { contents: WinContents }) {
         <div className="menu window-menu" role="menu">
           <div className="menu-head">Layouts for this tab</div>
           <div className="layout-grid">
-            {PRESETS.map((p) => <button key={p.id} role="menuitem" title={p.hint} onClick={() => { applyPreset(p.id); setOpen(false); }}><Thumb layout={p.make()} />{p.label}</button>)}
+            {PRESETS.map((p) => <button key={p.id} role="menuitem" title={p.hint} onClick={() => { applyPreset(p.id); setOpen(false); }}><Thumb layout={presetFor(p.id, s.tab)} />{p.label}</button>)}
             {s.saved.map((x) => (
               <span key={x.name} className="layout-own">
                 <button role="menuitem" title="Your own layout" onClick={() => { applyLayout(x.layout); setOpen(false); }}><Thumb layout={x.layout} />{x.name}</button>

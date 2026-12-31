@@ -40,6 +40,20 @@ const elsewhere = (a: ScreenRect, b: ScreenRect, dx: number, dy: number) => {
   const far = (d: number, x: number, y: number) => Math.abs(d) > 0.25 * Math.min(x, y), other = (x: number, y: number) => Math.min(x, y) < 0.67 * Math.max(x, y);
   return far(dx, a.width, b.width) || far(dy, a.height, b.height) || other(a.width, b.width) || other(a.height, b.height);
 };
+type Size = Pick<ScreenRect, 'width' | 'height'>;
+/** How much larger a canvas is than another: by the smaller of height and width, a view wider than 4:3 counted by its height. */
+export const grown = (from: Size, to: Size): number => {
+  const room = (r: Size) => Math.max(1, Math.min(r.height, r.width * 0.75));
+  return room(to) / room(from);
+};
+/**
+ * Round 39, T2 (the user: changing layouts "can messup … the viewer zoom distance"): the canvas made larger or smaller
+ * under a camera. What it looks at stays in the middle, drawn larger or smaller with the canvas, so the car fills as
+ * much of the view as before, and a layout tried and left gives the same picture again. (An orthographic camera had
+ * kept its scale: the car cut off in a small view, tiny in a large one; a perspective one went by the height alone.)
+ * `zoom`: what an orthographic zoom is multiplied by; `distance`: a perspective camera's distance.
+ */
+export const resized = (from: Size, to: Size) => { const k = grown(from, to); return { zoom: k, distance: to.height / Math.max(1, from.height) / k }; };
 const WORLD_UP = new THREE.Vector3(0, 1, 0);
 /**
  * Round 20: a camera shown in a canvas of another size or place — the same scale on screen (mm a pixel) and each point
@@ -60,9 +74,7 @@ export function onScreen(p: CamPose, rect: ScreenRect, up: THREE.Vector3 = WORLD
   const dx = rect.left + rect.width / 2 - (p.rect.left + p.rect.width / 2);
   const dy = rect.top + rect.height / 2 - (p.rect.top + p.rect.height / 2);
   if (elsewhere(p.rect, rect, dx, dy)) {
-    // (By the smaller of its height and width, a view wider than 4:3 counted by its height: there and back is the same.)
-    const room = (r: ScreenRect) => Math.max(1, Math.min(r.height, r.width * 0.75));
-    const scale = (mmPerPx * room(p.rect)) / room(rect);
+    const scale = mmPerPx / grown(p.rect, rect);
     return { pos: p.pos.clone(), target: p.target.clone(), height: scale * rect.height, rect: { ...rect } };
   }
   const fwd = p.target.clone().sub(p.pos).normalize();

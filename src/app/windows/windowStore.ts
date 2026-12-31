@@ -7,7 +7,7 @@
 import { create } from 'zustand';
 import type { Workspace } from '../store';
 import {
-  WIN_IDS, PRESETS, boxesOf, closeWin, defaultLayout, dropWin, fromDocks, homeOf, isShown, openWin as openIn, placeOf, readLayout, stackWith, withCurves, without,
+  WIN_IDS, PRESETS, boxesOf, closeWin, defaultLayout, presetFor, dropWin, fromDocks, homeOf, isShown, openWin as openIn, placeOf, readLayout, stackWith, withCurves, without,
   type Layout, type PresetId, type TileBox, type SplitBox, type WinId, type WinRect,
 } from './layout';
 
@@ -62,6 +62,28 @@ export const updateLayout = (fn: (l: Layout) => Layout) => useWindows.setState((
 });
 export const setTab = (tab: TabId) => { if (useWindows.getState().tab !== tab) useWindows.setState({ tab }); };
 
+// ── One step to undo (history.ts) ───────────────────────────────────────────────────────────────────────────
+
+/** While windows are being arranged (a drag, a handle, a ready-made layout): one step to undo, made at its end. */
+export const useArranging = create<{ n: number }>(() => ({ n: 0 }));
+export const beginArranging = () => useArranging.setState((s) => ({ n: s.n + 1 }));
+export const endArranging = () => useArranging.setState((s) => ({ n: Math.max(0, s.n - 1) }));
+export function arrange(fn: () => void) { beginArranging(); try { fn(); } finally { endArranging(); } }
+
+export type Arrangement = Pick<WindowsState, 'tabs' | 'popped'>;
+export const arrangementNow = (): Arrangement => { const { tabs, popped } = useWindows.getState(); return { tabs, popped }; };
+/** What makes a step: where the windows are and how large; not which of a tile's tabs is in front, nor which floats on top. */
+export const arrangementKey = (a: Arrangement): string => {
+  const tree = (t: Layout['tree']): unknown => (!t ? null : t.kind === 'stack' ? t.tabs : [t.dir, t.kids.map(tree), t.px]);
+  return JSON.stringify([TAB_IDS.map((t) => { const l = a.tabs[t]; return [tree(l.tree), Object.entries(l.floats).map(([id, f]) => [id, f!.rect]).sort(), l.full]; }), Object.keys(a.popped).sort()]);
+};
+/** The tab whose layout differs (the one shown first), or null. */
+export const changedTab = (a: Arrangement, b: Arrangement): TabId | null => {
+  const now = useWindows.getState().tab, one = (x: Arrangement, t: TabId) => arrangementKey({ tabs: Object.fromEntries(TAB_IDS.map((k) => [k, x.tabs[t]])) as Record<TabId, Layout>, popped: {} });
+  return [now, ...TAB_IDS].find((t) => one(a, t) !== one(b, t)) ?? null;
+};
+export const restoreArrangement = (a: Arrangement) => useWindows.setState({ tabs: a.tabs, popped: a.popped });
+
 /** Where a window is: popped out, in the grid, floating or closed. */
 export const whereIs = (s: WindowsState, id: WinId) => (s.popped[id] ? 'popout' as const : placeOf(layoutNow(s), id));
 /** Whether a window can be seen (its tab shown, or in a window of its own). */
@@ -80,16 +102,16 @@ export function openWindow(id: WinId) {
   if (useWindows.getState().popped[id]) return;
   updateLayout((l) => openIn(l, id, page(), viewRect()));
 }
-export function closeWindow(id: WinId) {
+export const closeWindow = (id: WinId) => arrange(() => {
   popIn(id);
   updateLayout((l) => closeWin(l, id));
-}
+});
 export const toggleWindow = (id: WinId) => (winShown(useWindows.getState(), id) ? closeWindow(id) : openWindow(id));
 /** Into the grid, at its usual place (or back to it from a window of its own). */
-export function tileWindow(id: WinId) {
+export const tileWindow = (id: WinId) => arrange(() => {
   popIn(id);
   updateLayout((l) => (stackWith(l.tree, id) ? l : dropWin(l, id, homeOf(l, id), { w: page().w, h: page().h - TOPBAR })));
-}
+});
 export function popOut(id: WinId) {
   const s = useWindows.getState(), l = layoutNow(s);
   const box = l.floats[id]?.rect ?? pageBoxes(s, page()).tiles.find((t) => t.tabs.includes(id))?.rect;
@@ -104,13 +126,14 @@ export const fillPage = (id: WinId) => updateLayout((l) => ({ ...l, full: l.full
 
 // ── Whole layouts ───────────────────────────────────────────────────────────────────────────────────────────
 
-export function applyPreset(id: PresetId) {
+export const applyPreset = (id: PresetId) => arrange(() => {
   const p = PRESETS.find((x) => x.id === id)!;
   useWindows.setState({ popped: {} });
-  updateLayout((l) => ({ ...(id === 'default' ? defaultLayout(useWindows.getState().tab) : p.make()), rects: l.rects }));
+  // (The windows' own sizes start again too: a ready-made layout is the same whatever was tried before it.)
+  updateLayout((l) => ({ ...presetFor(id, useWindows.getState().tab), rects: l.rects }));
   for (const w of p.pop ?? []) popOut(w);
-}
-export const applyLayout = (layout: Layout) => { useWindows.setState({ popped: {} }); updateLayout(() => structuredClone(layout)); };
+});
+export const applyLayout = (layout: Layout) => arrange(() => { useWindows.setState({ popped: {} }); updateLayout(() => structuredClone(layout)); });
 /** The shown tab's layout for the other tabs too. */
 export const layoutForAll = () => useWindows.setState((s) => ({ tabs: Object.fromEntries(TAB_IDS.map((t) => [t, t === s.tab ? s.tabs[t] : structuredClone(layoutNow(s))])) as Record<TabId, Layout> }));
 export const saveLayout = (name: string) => useWindows.setState((s) => {

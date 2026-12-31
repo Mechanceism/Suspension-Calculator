@@ -3,7 +3,7 @@
  * a link, the steering axis), the angles of a part's edges, and turning what is picked.
  */
 import { useState } from 'react';
-import { AXIS, TURN_STEPS, aboutOf, armPlane, edgeAngles, edgeId, edgesFor, edgesOf, findEdge, heldEnd, middleOf, placed, placeOf, planeAngles, turned, turnLock, turnsWheel, useEdgeTool, withEdgeAngle, type Edge, type Placement } from '../edges';
+import { TURN_STEPS, aboutOf, angleBetween, armPlane, axesFor, directionOf, edgeAngles, edgeId, edgesFor, edgesOf, findEdge, heldEnd, middleOf, placed, placeOf, planeAngles, references, turned, turnToAngle, turnLock, turnsWheel, useEdgeTool, withEdgeAngle, type Edge, type Placement, type Reference } from '../edges';
 import { add, distance, scale, sub, type Vec3 } from '../../core/math/vec3';
 import { parseValue } from '../../core/units/units';
 import { pointLabel } from '../components';
@@ -74,10 +74,31 @@ export function AnglesSection({ sel, open = true }: { sel: Selection; open?: boo
 }
 
 const TURNS = [
-  { dir: scale(AXIS[0], -1), name: 'Side view', plus: 'the front end goes up', minus: 'the front end goes down' },
-  { dir: AXIS[1], name: 'Top view', plus: 'the front end goes outboard', minus: 'the front end goes inboard' },
-  { dir: AXIS[2], name: 'Front view', plus: 'the outer end goes up', minus: 'the outer end goes down' },
+  { sign: -1, name: 'Side view', plus: 'the front end goes up', minus: 'the front end goes down' },
+  { sign: 1, name: 'Top view', plus: 'the front end goes outboard', minus: 'the front end goes inboard' },
+  { sign: 1, name: 'Front view', plus: 'the outer end goes up', minus: 'the outer end goes down' },
 ] as const;
+
+/** T7: what the arrows and rings line up with: the car's axes, the picked thing's own, or another edge, arm or the hub. */
+export function ReferencePick({ sel }: { sel: Selection }) {
+  const geom = useApp((s) => s.geom), ref = useEdgeTool((s) => s.ref);
+  const own = directionOf(geom, sel), list = references(geom), other = list.some((r) => r.id === ref);
+  const set = (r: Reference) => useEdgeTool.setState({ ref: r });
+  const carOn = ref === 'car' || (ref === 'own' && !own) || (ref !== 'own' && !other);
+  return (
+    <div className="ref-pick" role="group" aria-label="Line up with">
+      <span className="muted">Line up with</span>
+      <button className={`chip${carOn ? ' on' : ''}`} aria-pressed={carOn} onClick={() => set('car')} title="The arrows and rings along the car’s own axes: across, up, along">Car</button>
+      <button className={`chip${ref === 'own' && own ? ' on' : ''}`} aria-pressed={ref === 'own' && !!own} disabled={!own} onClick={() => set('own')}
+        title={own ? (own.kind === 'line' ? 'One axis along the line itself, the others square to it' : 'One axis square to its plane, the others in it') : 'A single point has no direction of its own: pick another edge or plane'}>{own?.kind === 'line' ? 'Its line' : own ? 'Its plane' : 'Its own'}</button>
+      <select value={other ? ref : ''} className={other ? 'on' : ''} onChange={(e) => set((e.target.value || 'car') as Reference)} aria-label="Line up with another edge or plane"
+        title="The arrows and rings along another edge or plane, and the angle to it">
+        <option value="">Another…</option>
+        {list.map((r) => <option key={r.id} value={r.id}>{r.label}</option>)}
+      </select>
+    </div>
+  );
+}
 
 /** The line a part turns on by itself: an arm's frame mounts, the knuckle's steering axis. */
 function ownAxis(edges: readonly Edge[], sel: Selection): Edge | undefined {
@@ -89,12 +110,18 @@ function ownAxis(edges: readonly Edge[], sel: Selection): Edge | undefined {
 /** Turn what is picked, by steps or a typed angle, about its middle or one of its points. */
 export function TurnSection({ sel, ids, open = true }: { sel: Selection; ids: PointKey[]; open?: boolean }) {
   const geom = useApp((s) => s.geom), locks = useApp((s) => s.locks), root = useApp((s) => rootOf(s.activeCorner, s.links));
-  const { about: picked, step } = useEdgeTool();
+  const { about: picked, step, ref } = useEdgeTool();
   const wheel = turnsWheel(sel), about = aboutOf(picked, ids);
   if (!ids.length || (ids.length < 2 && !wheel)) return null;
   const at = about ? placeOf(geom, about) : middleOf(ids.map((k) => placeOf(geom, k)));
   const own = ownAxis(edgesOf(geom), sel);
-  const rows: { name: string; at: Vec3; axis: Vec3; plus: string; minus: string }[] = TURNS.map((t) => ({ ...t, at, axis: t.dir }));
+  const { axes, along, of } = axesFor(geom, sel, ref), mine = directionOf(geom, sel);
+  const rows: { name: string; at: Vec3; axis: Vec3; plus: string; minus: string }[] = TURNS.map((t, i) => ({
+    ...t, name: of ? `Around ${'XYZ'[i]}′${i === along ? (of.kind === 'line' ? ', the line' : ', square to the plane') : ''}` : t.name, at, axis: scale(axes[i]!, t.sign),
+  }));
+  // (An edge turns about the end that stays when its angles are typed, unless a center is picked.)
+  const line = sel?.kind === 'edge' ? edgesFor(geom, sel)[0] : undefined;
+  const pivot = line && !about ? add(scale(placeOf(geom, line.a), 1 - heldEnd(line)), scale(placeOf(geom, line.b), heldEnd(line))) : at;
   if (own) {
     const a = placeOf(geom, own.a), b = placeOf(geom, own.b), d = sub(a, b), L = distance(a, b);
     // (Upright axes from the bottom up, frame mounts from the rear to the front: + lifts the ball joint, or steers it.)
@@ -104,6 +131,16 @@ export function TurnSection({ sel, ids, open = true }: { sel: Selection; ids: Po
   }
   return (
     <Section title="Turn" open={open}>
+      <ReferencePick sel={sel} />
+      {of && mine && ref !== 'own' && (
+        <FieldRows rows={[{
+          label: `Angle to: ${of.label}`, field: derivedField(angleBetween(mine, of), 2), unit: '°', hint: '0: along it (two planes: level with each other), 90: square to it. Type one to turn to it.',
+          onCommit: (t: string) => {
+            const r = parseValue(t, 'angle'), to = r.ok ? turnToAngle(mine, of, r.value) : null;
+            if (to) put(turned(geom, ids, pivot, to.axis, to.by, wheel));
+          },
+        }]} />
+      )}
       <div className="jm-row">
         <span className="muted">About</span>
         <select value={about ?? ''} onChange={(e) => useEdgeTool.setState({ about: (e.target.value || null) as PointKey | null })}>

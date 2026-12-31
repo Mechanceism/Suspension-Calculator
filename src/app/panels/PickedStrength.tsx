@@ -6,7 +6,7 @@ import { useApp } from '../store';
 import { partPlace, rowPicked } from '../strengthTable';
 import { factorOf, strengthRoot } from '../../core/suspension/strength';
 import { loadText } from '../../core/tests/partUse';
-import { openWindow } from '../windows/windowStore';
+import { openStrength } from '../openStrength';
 import { useDisplay } from '../units';
 import { marginText } from './PartMargins';
 import { useTestsPartWorst } from './StrengthMenu';
@@ -24,7 +24,7 @@ export function PickedStrength({ model }: { model: Model }) {
   const parts = st?.parts.filter((p) => rowPicked(partPlace(p.part), sel)) ?? [];
   if (!st || !parts.length) return null;
   return (
-    <Section title="Loads & strength" extra={<button className="link-btn small-text" onClick={(e) => { e.preventDefault(); openWindow('strength'); }} title="Every part's strength, and where it comes from">Edit…</button>}>
+    <Section title="Loads & strength" extra={<button className="link-btn small-text" onClick={(e) => { e.preventDefault(); openStrength(); }} title="Every part's strength, and where it comes from">Edit…</button>}>
       <table className="corner-table picked-strength">
         <thead><tr><th>Part</th><th title="The least tire force that breaks it, against this corner's static load">Breaks at</th><th title="Its strength ÷ the most any test loaded it (each test's last run on the design as it is)">Margin in tests</th></tr></thead>
         <tbody>

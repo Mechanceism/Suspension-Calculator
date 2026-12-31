@@ -10,12 +10,12 @@ import { DoubleWishbone, isBeam, type CornerPoints, type CornerState } from '../
 import type { Characteristics } from '../../core/suspension/characteristics';
 import type { LoadedCorner } from '../../core/suspension/loaded';
 import { anyAxisLocked } from '../locks';
-import { layoutOf, activePointKeys, useApp, mountedTireWidth, POINT_NAMES, forCorner, selectedPoints, rootOf, type AnchorId, type ComponentId, type PointKey, type VisKey } from '../store';
+import { layoutOf, activePointKeys, useApp, mountedTireWidth, POINT_NAMES, forCorner, selectedPoints, rootOf, wheelEt, type AnchorId, type ComponentId, type PointKey, type VisKey } from '../store';
 import type { Model, Sample, Current } from '../useModel';
-import { STATE_KEY, anchorPosition } from '../anchors';
-import { Joint, Seg, Polyline, Tri, Wheel, Wheels, Label, PatchMesh, Coilover, HitLink, Arrow } from './primitives';
+import { STATE_KEY, anchorPosition, drawnAt } from '../anchors';
+import { Joint, Seg, Polyline, Tri, Wheel, Wheels, Label, PatchMesh, Coilover, HitLink, HubFace, Arrow } from './primitives';
 import { MoveGizmo, AxisGizmo, SceneFrame } from './JointGizmo';
-import { edgeId, edgesFor, edgesOf, nearestEdge, useEdgeTool } from '../edges';
+import { edgeId, edgesOf, edgesToPick } from '../edges';
 import { componentDefs, ownersOf } from '../components';
 import { linkageShape, customShape } from './linkageShape';
 import { MeasureOverlay } from './MeasureOverlay';
@@ -75,44 +75,45 @@ export const SceneEditable = createContext(true);
  */
 export const SceneActive = createContext(true);
 
-/** Where the scene's points are drawn (the pose). */
-const ScenePoints = createContext<CornerPoints | null>(null);
-/** The edge a click is nearest, the pointer's ray taken into the frame the corner is drawn in (a right-hand one: mirrored). */
-function edgeAt(e: ThreeEvent<MouseEvent>, edges: ReturnType<typeof edgesOf>, at: CornerPoints, frame: THREE.Object3D | null) {
-  const r = frame ? e.ray.clone().applyMatrix4(frame.matrixWorld.clone().invert()) : e.ray;
-  return nearestEdge(edges, (k) => at[STATE_KEY[k]] as Vec3 | undefined, vec3(r.origin.x, r.origin.y, r.origin.z), vec3(r.direction.x, r.direction.y, r.direction.z));
-}
 const EDGE_VIS: Record<ComponentId, VisKey> = { chassis: 'chassis', rack: 'chassis', uca: 'uca', lca: 'lca', upright: 'upright', tieRod: 'tieRod', spring: 'spring', second: 'spring', wheel: 'wheel' };
 
-/** Round 39, L1: the edge picked; with *Edges* on, every edge to pick, its two points with Shift or Ctrl. */
+/**
+ * Round 39, L1 and T6 (the user: "Parts and edges shouldn't be 2 seperate selections. Both can exist at the same time"):
+ * the edges, picked by a click on their line, beside the parts, picked by a click on their face; Shift or Ctrl adds an
+ * edge's two points. The edge picked clicked again picks its part (a set of links has no face to click).
+ */
 function Edges({ state }: { state: CornerState }) {
   const geom = useDesignApp((s) => s.geom), vis = useApp((s) => s.visibility), select = useApp((s) => s.select), measuring = useApp((s) => s.measureMode);
   const editable = useContext(SceneEditable), active = useContext(SceneActive);
-  const on = useEdgeTool((s) => s.pick === 'edges') && editable && !measuring;
+  const on = editable && !measuring;
   const picked = useApp((s) => (editable && active && s.selection?.kind === 'edge' ? edgeId(s.selection) : null));
   const [over, setOver] = useState<string | null>(null);
-  const all = useMemo(() => edgesOf(geom), [geom]);
-  if (!on && !picked) return null;
+  const all = useMemo(() => edgesOf(geom), [geom]), pick = useMemo(() => new Set(edgesToPick(geom).map(edgeId)), [geom]);
+  if (!on) return null;
   const p = state.points;
   return (
     <group>
       {all.map((e) => {
         const a = p[STATE_KEY[e.a]] as Vec3 | undefined, b = p[STATE_KEY[e.b]] as Vec3 | undefined, id = edgeId(e), it = id === picked;
-        if (!a || !b || !(it || (on && vis[EDGE_VIS[e.part]]))) return null;
+        const can = pick.has(id) && (vis[EDGE_VIS[e.part]] || (!!e.mounts && vis.chassis));
+        if (!a || !b || !(it || can)) return null;
+        // (The frame's rails are drawn a little past the mounts: they pick them too.)
+        const u = e.mounts && length(sub(b, a)) > 1 ? scale(normalize(sub(b, a)), 60) : null;
         return (
-          <group key={id} {...(on ? {
+          <group key={id} {...(can ? {
             onClick: (ev: ThreeEvent<MouseEvent>) => {
               if (isDrag(ev) || jointUnderPointer(ev)) return;
               ev.stopPropagation();
-              const n = ev.nativeEvent;
+              const n = ev.nativeEvent, was = useApp.getState().selection;
               if (n.shiftKey || n.ctrlKey || n.metaKey) useApp.getState().toggleSelectPoints([e.a, e.b]);
+              else if (was?.kind === 'edge' && edgeId(was) === id) select({ kind: 'component', id: e.part });
               else select({ kind: 'edge', a: e.a, b: e.b });
             },
             onPointerOver: (ev: ThreeEvent<PointerEvent>) => { ev.stopPropagation(); setOver(id); document.body.style.cursor = 'pointer'; },
             onPointerOut: () => { setOver((o) => (o === id ? null : o)); document.body.style.cursor = ''; },
           } : {})}>
-            <Seg a={a} b={b} color={it ? COLORS.select : over === id ? '#ffd166' : '#9fb4d0'} width={it ? 7 : over === id ? 6 : 4} />
-            {on && <HitLink a={a} b={b} radius={13} />}
+            {(it || over === id) && <Seg a={a} b={b} color={it ? COLORS.select : '#ffd166'} width={it ? 7 : 6} />}
+            {can && <HitLink a={u ? sub(a, u) : a} b={u ? add(b, u) : b} radius={15} />}
           </group>
         );
       })}
@@ -126,23 +127,16 @@ function usePickComponent(id: ComponentId) {
   const measureMode = useApp((s) => s.measureMode);
   const editable = useContext(SceneEditable);
   const [hover, setHover] = useState(false);
-  const edges = useEdgeTool((s) => s.pick === 'edges'), state = useContext(ScenePoints), frame = useContext(SceneFrame);
   return {
-    hover: hover && !edges,
-    handlers: measureMode || !editable || edges ? {} : {
+    hover,
+    handlers: measureMode || !editable ? {} : {
       onClick: (e: ThreeEvent<MouseEvent>) => {
         if (isDrag(e) || jointUnderPointer(e)) return; // let the joint handle it
         e.stopPropagation();
         // Shift / Ctrl / Cmd adds the part's points to a multi-selection.
         const n = e.nativeEvent;
         if (n.shiftKey || n.ctrlKey || n.metaKey) { const g = useApp.getState().geom; useApp.getState().toggleSelectPoints(componentDefs(g.damperArm, g.kind, layoutOf(g), g.pushrodOn ?? 'lca', g.steerMechanism, g.steeredAxle, g.second)[id].points); }
-        else {
-          // Round 39, L1: a click on the part already picked picks its edge nearest the pointer.
-          const { selection: was, geom } = useApp.getState();
-          const mine = was?.kind === 'component' ? was.id === id : was?.kind === 'edge' && edgesFor(geom, { kind: 'component', id }).some((x) => edgeId(x) === edgeId(was));
-          const near = mine && state ? edgeAt(e, edgesFor(geom, { kind: 'component', id }), state, frame?.current ?? null) : null;
-          select(near && !(was?.kind === 'edge' && edgeId(was) === edgeId(near)) ? { kind: 'edge', a: near.a, b: near.b } : { kind: 'component', id });
-        }
+        else select({ kind: 'component', id });
       },
       onPointerOver: (e: ThreeEvent<PointerEvent>) => { e.stopPropagation(); setHover(true); document.body.style.cursor = 'pointer'; },
       onPointerOut: () => { setHover(false); document.body.style.cursor = ''; },
@@ -151,7 +145,7 @@ function usePickComponent(id: ComponentId) {
 }
 
 /**
- * Round 23, step 2: the Strength window's row under the pointer, when it is one of this corner's parts (the corner drawn:
+ * Round 23, step 2: the part strengths' row under the pointer, when it is one of this corner's parts (the corner drawn:
  * each of All's quarters its own); the car drawn in the design being edited only.
  */
 function useStrengthLit() {
@@ -265,8 +259,8 @@ function OptimizedGhost({ travel, rack }: { travel: number; rack: number }) {
 
 function Linkage({ state, faint = false, tint }: { state: CornerState; faint?: boolean; tint?: string }) {
   const vis = useApp((s) => s.visibility);
-  const secondWhat = useDesignApp((s) => s.geom.second?.what);
-  const p = state.points;
+  const secondWhat = useDesignApp((s) => s.geom.second?.what), et = useDesignApp((s) => wheelEt(s.geom));
+  const p = state.points, hub = drawnAt('wheelCenter', state, et)!;
   const sh = linkageShape(p, state.kind);
   const custom = state.kind === 'custom';
   if (faint) {
@@ -320,8 +314,8 @@ function Linkage({ state, faint = false, tint }: { state: CornerState; faint?: b
           <>
             {sh.upright.length >= 3 && <Tri a={sh.upright[0]!} b={sh.upright[1]!} c={sh.upright[2]!} color={COLORS.upright} opacity={0.35 + e * 0.1} />}
             <Polyline pts={sh.upright} color={e === 2 ? COLORS.select : COLORS.upright} width={em(3, e)} />
-            <Seg a={spindleFoot(p)} b={p.wheelCenter} color={e === 2 ? COLORS.select : COLORS.upright} width={em(3, e)} />
-            <HitLink a={spindleFoot(p)} b={p.wheelCenter} radius={12} />
+            <Seg a={spindleFoot(p)} b={hub} color={e === 2 ? COLORS.select : COLORS.upright} width={em(3, e)} />
+            <HitLink a={spindleFoot(p)} b={hub} radius={12} />
           </>
         )}</Part>
       )}
@@ -404,6 +398,32 @@ function PickJoint({ id, p, color, r = 7 }: { id: AnchorId; p: Vec3; color: stri
   );
 }
 
+/** T8: the hub's face, picked as the hub's point: its arrows move it, its rings turn it (camber and toe), ET slides the tire on it. */
+function Hub({ state }: { state: CornerState }) {
+  const select = useApp((s) => s.select), editable = useContext(SceneEditable), active = useContext(SceneActive);
+  const et = useDesignApp((s) => wheelEt(s.geom)), rim = useDesignApp((s) => s.geom.scalars.rimDiameter.value / 2);
+  const picked = useApp((s) => editable && active && ((s.selection?.kind === 'point' && s.selection.id === 'wheelCenter') || (s.selection?.kind === 'points' && s.selection.ids.includes('wheelCenter'))));
+  const [hover, setHover] = useState(false);
+  const at = drawnAt('wheelCenter', state, et)!;
+  return (
+    <group userData={{ joint: true, hub: true }} {...(editable ? {
+      onClick: (e: ThreeEvent<MouseEvent>) => {
+        // (A joint behind the face, or before it, has the click.)
+        const joint = e.intersections.some((i) => { let j = false; for (let o: THREE.Object3D | null = i.object; o; o = o.parent) { if (o.userData.hub) return false; if (o.userData.joint) j = true; } return j; });
+        if (isDrag(e) || joint) return;
+        e.stopPropagation();
+        const n = e.nativeEvent;
+        if (n.shiftKey || n.ctrlKey || n.metaKey) useApp.getState().toggleSelectPoints(['wheelCenter']);
+        else select({ kind: 'point', id: 'wheelCenter' });
+      },
+      onPointerOver: (e: ThreeEvent<PointerEvent>) => { e.stopPropagation(); setHover(true); document.body.style.cursor = 'pointer'; },
+      onPointerOut: () => { setHover(false); document.body.style.cursor = ''; },
+    } : {})}>
+      <HubFace center={at} axis={state.spinAxis} radius={Math.min(78, rim * 0.55)} color={picked ? COLORS.select : hover ? '#ffd166' : COLORS.upright} strong={picked || hover} />
+    </group>
+  );
+}
+
 function Joints({ state, cur }: { state: CornerState; cur: Current }) {
   const vis = useApp((s) => s.visibility);
   const measureMode = useApp((s) => s.measureMode);
@@ -435,7 +455,8 @@ function Joints({ state, cur }: { state: CornerState; cur: Current }) {
       {vis.spring && p.pushrodLower && <PickJoint id="prArm" p={p.pushrodLower} color={COLORS.tieRod} />}
       {vis.spring && p.pushrodUpper && <PickJoint id="prRkr" p={p.pushrodUpper} color={COLORS.spring} />}
       {(vis.tieRod || vis.upright) && (!isBeam(state.kind) || !!p.crossTieRod) && state.kind !== 'twistBeam' && state.kind !== 'custom' && <PickJoint id="trOuter" p={p.trOuter} color={COLORS.tieRod} />}
-      {vis.wheel && <PickJoint id="wheelCenter" p={p.wheelCenter} color={COLORS.upright} r={6} />}
+      {(vis.wheel || vis.upright) && !measureMode && <Hub state={state} />}
+      {vis.wheel && measureMode && <PickJoint id="wheelCenter" p={p.wheelCenter} color={COLORS.upright} r={6} />}
       {vis.wheel && <PickJoint id="contact" p={p.contact} color={COLORS.wheel} r={6} />}
       {/* Derived points are pickable for measuring. */}
       {measureMode && (['patchCentroid', 'axisGround', 'rollCenter', 'frontViewIC'] as const).map((id) => {
@@ -459,13 +480,17 @@ function Chassis({ state, rackLimit, rackAxis }: { state: CornerState; rackLimit
   const stub = (q: Vec3) => ext(add(q, vec3(0, 0, 60)), add(q, vec3(0, 0, -60)));
   const [u1, u2] = state.kind === 'twistBeam' || state.kind === 'beamLeaf' ? stub(p.lcaFwd) : beam ? stub(p.ucaFwd) : state.kind === 'rigid' ? rail(p.ucaOut) : state.kind === 'singleArm' ? ext(p.lcaFwd, p.lcaAft) : state.kind === 'macpherson' && p.strutTop ? ext(add(p.strutTop, vec3(0, 0, 120)), sub(p.strutTop, vec3(0, 0, 120))) : ext(p.ucaFwd, p.ucaAft);
   const [l1, l2] = state.kind === 'twistBeam' ? stub(p.lcaFwd) : state.kind === 'beamLeaf' ? stub(p.lcaAft) : beam ? stub(p.lcaFwd) : state.kind === 'rigid' ? rail(p.lcaOut) : ext(p.lcaFwd, p.lcaAft);
+  const geom = useDesignApp((s) => s.geom), sel = useApp((s) => (s.selection?.kind === 'component' ? s.selection.id : null));
+  const apart = useMemo(() => edgesOf(geom).filter((e) => e.mounts && (e.part === 'uca' || e.part === 'lca')).length === (state.kind === 'macpherson' || state.kind === 'singleArm' ? 1 : 2), [geom, state.kind]);
   const r1 = add(rackCenter, scale(rackAxis, -rackLimit));
   const r2 = add(rackCenter, scale(rackAxis, rackLimit));
   return (
     <group>
+      {/* (T6: each rail picks its own arm's mounts: Edges. Where there are none, the rails are the chassis.) */}
+      {apart && [[u1, u2], [l1, l2]].map(([a, b], i) => <Seg key={i} a={a!} b={b!} color={sel === 'chassis' ? COLORS.select : COLORS.chassis} width={em(4, sel === 'chassis' ? 2 : 0)} />)}
       <Part id="chassis">{(e) => (
         <>
-          {state.kind !== 'custom' && (
+          {state.kind !== 'custom' && !apart && (
             <>
               <Seg a={u1} b={u2} color={e === 2 ? COLORS.select : COLORS.chassis} width={em(4, e)} />
               <Seg a={l1} b={l2} color={e === 2 ? COLORS.select : COLORS.chassis} width={em(4, e)} />
@@ -604,7 +629,7 @@ function Labels({ state }: { state: CornerState }) {
   const shown = (k: PointKey) => { const owners = ownersOf(k, defs); return !owners.length || owners.some((c) => vis[visOf(c)]); };
   const entries: [Vec3, string][] = (Object.keys(STATE_KEY) as PointKey[])
     .filter(shown)
-    .map((k) => [p[STATE_KEY[k]] as Vec3 | undefined, forCorner(active, POINT_NAMES[k])] as const)
+    .map((k) => [drawnAt(k, state, wheelEt(g)), forCorner(active, POINT_NAMES[k])] as const)
     .filter((e): e is [Vec3, string] => Boolean(e[0]));
   if (vis.wheel || vis.patch) entries.push([p.contact, 'Contact']);
   return <>{entries.map(([q, t]) => <Label key={t} p={q} text={t} />)}</>;
@@ -668,7 +693,6 @@ export function Scene({ model, hideCar = false }: { model: Model; hideCar?: bool
   const cx = chars.contactPoint.x;
   const cz = chars.contactPoint.z;
   return (
-    <ScenePoints.Provider value={state.points}>
     <group>
       <ambientLight intensity={0.8} />
       <directionalLight position={[1500, 2500, 2000]} intensity={1.2} />
@@ -708,6 +732,5 @@ export function Scene({ model, hideCar = false }: { model: Model; hideCar?: bool
       {measureMode && active && <MeasureOverlay cur={cur} />}
       {vis.dimensions && active && <DimensionsOverlay cur={cur} />}
     </group>
-    </ScenePoints.Provider>
   );
 }

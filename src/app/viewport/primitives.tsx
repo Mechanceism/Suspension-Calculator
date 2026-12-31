@@ -287,6 +287,37 @@ export function Wheels({ dual, center, axis, name, ...rest }: React.ComponentPro
   );
 }
 
+/**
+ * Round 39, T8 (the user: "the inner mating surface the hub connects to needs to be a clearer surface"): the hub's face
+ * the wheel bolts to, solid, with its rim, its bore and five studs standing outboard; the hub behind it. Drawn at a
+ * usual size (`radius`): only its place and turn are the design's.
+ */
+export const HubFace = memo(function HubFace({ center, axis, radius, color, strong }: { center: Vec3; axis: Vec3; radius: number; color: string; strong: boolean }) {
+  const quat = useMemo(() => new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(axis.x, axis.y, axis.z)), [axis]);
+  const edge = useMemo(() => circlePoints(radius, 0.5), [radius]), bore = useMemo(() => circlePoints(radius * 0.36, 0.5), [radius]);
+  const studs = useMemo(() => [0, 1, 2, 3, 4].map((k) => { const a = (k * 2 * Math.PI) / 5; return [radius * 0.72 * Math.cos(a), 11, radius * 0.72 * Math.sin(a)] as V3; }), [radius]);
+  return (
+    <group position={arr(center)} quaternion={quat}>
+      <mesh position={[0, -6, 0]}>
+        <cylinderGeometry args={[radius, radius, 12, 48]} />
+        <meshStandardMaterial color={color} emissive={color} emissiveIntensity={strong ? 0.5 : 0.18} metalness={0.2} roughness={0.55} />
+      </mesh>
+      <mesh position={[0, -28, 0]}>
+        <cylinderGeometry args={[radius * 0.5, radius * 0.42, 34, 32]} />
+        <meshStandardMaterial color="#7d838c" metalness={0.3} roughness={0.6} />
+      </mesh>
+      {studs.map((s, i) => (
+        <mesh key={i} position={s}>
+          <cylinderGeometry args={[radius * 0.075, radius * 0.075, 22, 12]} />
+          <meshStandardMaterial color="#c9ced6" metalness={0.3} roughness={0.5} />
+        </mesh>
+      ))}
+      <Line points={edge} color="#ffffff" lineWidth={strong ? 2.5 : 1.5} />
+      <Line points={bore} color="#2a2d32" lineWidth={2} />
+    </group>
+  );
+}, drawnTheSame);
+
 /** Force arrow: shaft from `from` along `vec` (already scaled to mm) with a cone head. */
 export const Arrow = memo(function Arrow({ from, vec, color, width = 3 }: { from: Vec3; vec: Vec3; color: string; width?: number }) {
   const geo = useMemo(() => {

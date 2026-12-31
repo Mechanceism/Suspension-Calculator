@@ -1,14 +1,14 @@
 /**
- * Round 23, step 2: the Strength window (top bar, beside Optimize; the user: "a full seperate dropdown like optimize …
- * I don't really want this to have its own tab"). Every part of each strength group — a linked axle once, else each
+ * Round 23, step 2: the parts' strengths. Since round 39 (T9; the user: "Strengths dropdown really should be a section in
+ * the design left window") a topic of the Design tab's inputs, and a window of its own (Window → Part strengths). Every part of each strength group — a linked axle once, else each
  * corner — grouped by its connections (an arm with its legs, pivots and ball joint; a rod with its ends; …), with its
  * length, where its strength comes from (the estimate, your own figures, a tube, a catalog rating), what it holds and
  * the safety factor it needs (its own, or the overall one). The left / right strength links are apart from the
  * dimension links ("symetrical suspension but non-symetrical strength").
  *
  * Picking goes both ways: a row shows its part in the 3D view (hover lights it, a click selects it and makes its corner
- * the active one), and a part or joint picked in the view marks its rows here. It stays open while the car is worked
- * on, as the Optimize tab: it closes with ✕, Esc, its button, or another top-bar menu opened.
+ * the active one), and a part or joint picked in the view marks its rows here; the topic stays while parts are picked.
+ * Where it is narrow (the inputs' usual width) each part takes two lines instead of a table's row.
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useApp, pickDesign, CORNER_NAMES } from '../store';
@@ -17,7 +17,8 @@ import type { ComparedCar } from '../snapshots';
 import { parseValue, type Quantity } from '../../core/units/units';
 import { useConversion, isPlainNumber, toDisplay, fromDisplay, type Conversion } from '../units';
 import { strengthGroups, rowPicked, useStrengthHover, STRENGTH_LIMIT, type StrengthGroup, type StrengthTableRow } from '../strengthTable';
-import { useWindows, winShown, toggleWindow } from '../windows/windowStore';
+import { Section } from './FieldRows';
+import { Hint } from './info';
 import type { CornerId } from '../../core/vehicle/vehicle';
 import { useRun, currentResult } from './TestsPanels';
 import { worstOver, marginText, snapshotPartWorst, type PartWorstAt } from './PartMargins';
@@ -27,7 +28,7 @@ import { localNow } from '../units';
 
 /**
  * Round 23, step 3: each part's worst over every test's last run on the design as it is (stale runs left out), keyed
- * `${corner} ${part}` — the Strength window's Margin, Results → Strength.
+ * `${corner} ${part}` — the part strengths' Margin, Results → Strength.
  */
 export function useTestsPartWorst(on = true): Map<string, PartWorstAt> {
   const results = useRun((s) => s.results);
@@ -99,21 +100,11 @@ function NumIn({ value, conv, quantity, onCommit, width = 64, placeholder, title
   );
 }
 
-/** The top bar's button: opens the window (over the view, as Optimize), or closes it. */
-export function StrengthButton() {
-  const open = useWindows((s) => winShown(s, 'strength'));
-  return (
-    <button className={`menu-btn${open ? ' on' : ''}`} onClick={() => toggleWindow('strength')} aria-pressed={open}
-      title="Each part's strength: where it comes from (the estimate, your own figures, a tube, a catalog rating), and the safety factor it needs">Strength</button>
-  );
-}
+export const StrengthWindow = () => <div className="optimize-menu-body"><StrengthBody /></div>;
 
-export function StrengthWindow() {
+/** The strengths: `here`: the active corner's alone (One corner); `folded`: a section for each group (Whole car). */
+export function StrengthBody({ here = false, folded = false }: { here?: boolean; folded?: boolean }) {
   useEffect(() => () => useStrengthHover.setState({ hover: null }), []);
-  return <div className="optimize-menu-body"><StrengthBody /></div>;
-}
-
-function StrengthBody() {
   // The design (its parts, sizes and loads); remade when any of it changes.
   const design = useApp((s) => s.strength);
   const geomKey = useApp((s) => s.geom);
@@ -133,16 +124,16 @@ function StrengthBody() {
   const factorConv = null;
   return (
     <div className="strength-body">
-      <p className="hint">
+      <Hint>
         Each part&apos;s strength, and the safety factor it needs: the tests&apos; worst load × the factor must stay within it. Margin: its strength ÷ the most any test loaded it (each test&apos;s last run). A part on the estimate with no factor of its own is checked by <i>Part overloaded</i>; one with its own strength or factor by <i>Part under its safety factor</i>.
         Hover a row to light its part in the 3D view, click it to select the part; a part picked in the view marks its rows.
-      </p>
+      </Hint>
       <div className="strength-overall">
         <label title={`The factor every part needs unless it has its own: the most a test loads it × this must stay within its strength. For the parts left on the estimate it sets where Part overloaded warns: its limit ÷ this (${Number(partWarnAt(STRENGTH_LIMIT, st).toFixed(2))}× the static load now).`}>
           Safety factor, every part:{' '}
           <NumIn value={st.factor} conv={factorConv} quantity={null} width={52} onCommit={(v) => v && set('strength', { ...st, factor: v })} />×
         </label>
-        {(['front', 'rear'] as const).map((axle) => (
+        {(['front', 'rear'] as const).filter((x) => !here || x === (active.startsWith('F') ? 'front' : 'rear')).map((axle) => (
           <label key={axle} className="check-inline" title={`Left and right of the ${axle} axle share their parts' strengths. Apart from the dimension links: a symmetrical suspension can have different parts each side. Unlinking gives the right a copy of the left's; linking keeps the left's.`}>
             <input type="checkbox" checked={st.links[axle]} onChange={(e) => set('strength', withStrengthLink(st, axle, e.target.checked))} />
             {axle === 'front' ? 'Front' : 'Rear'} left and right the same
@@ -150,7 +141,9 @@ function StrengthBody() {
         ))}
       </div>
       {worst.size === 0 && <p className="muted small-text">Run the tests (Tests tab) to see the most each part is loaded, and its margin.</p>}
-      {groups.map((g) => <GroupTable key={g.root} g={g} worst={worst} />)}
+      {groups.filter((g) => !here || g.corners.includes(active)).map((g) => (folded
+        ? <Section key={g.root} title={groupTitle(g)} open={g.corners.includes(active)}><GroupTable g={g} worst={worst} untitled /></Section>
+        : <GroupTable key={g.root} g={g} worst={worst} />))}
     </div>
   );
 }
@@ -159,7 +152,7 @@ const groupTitle = (g: StrengthGroup) => (g.corners.length > 1
   ? `${g.root.startsWith('F') ? 'Front' : 'Rear'}: ${g.corners.join(' and ')} (the same strengths)`
   : `${g.root}: ${CORNER_NAMES[g.root]}`);
 
-function GroupTable({ g, worst }: { g: StrengthGroup; worst: Map<string, PartWorstAt> }) {
+function GroupTable({ g, worst, untitled = false }: { g: StrengthGroup; worst: Map<string, PartWorstAt>; untitled?: boolean }) {
   const disp = useForceConv();
   const len = useConversion('mm');
   const sel = useApp((s) => s.selection);
@@ -171,7 +164,7 @@ function GroupTable({ g, worst }: { g: StrengthGroup; worst: Map<string, PartWor
     if (!here || !sel) return;
     body.current?.querySelector('tr.picked')?.scrollIntoView({ block: 'nearest' });
   }, [sel, here]);
-  if (!g.rows) return <section className="strength-group"><h4>{groupTitle(g)}</h4><p className="muted">{g.note}</p></section>;
+  if (!g.rows) return <section className="strength-group">{!untitled && <h4>{groupTitle(g)}</h4>}<p className="muted">{g.note}</p></section>;
   const fmtF = (v: number) => `${Number(toDisplay(v, disp).toPrecision(3))}`;
   const rows: ReactNode[] = [];
   let last = '';
@@ -183,7 +176,7 @@ function GroupTable({ g, worst }: { g: StrengthGroup; worst: Map<string, PartWor
   }
   return (
     <section className="strength-group">
-      <h4>{groupTitle(g)}</h4>
+      {!untitled && <h4>{groupTitle(g)}</h4>}
       <table className="opt-table strength-table">
         <thead>
           <tr>
@@ -247,21 +240,21 @@ function PartLine({ g, r, worst, picked, fmtF, forceUnit, len }: { g: StrengthGr
         onMouseEnter={() => useStrengthHover.setState({ hover: { corners: g.corners, component: r.component, point: r.point } })}
         onMouseLeave={() => useStrengthHover.setState({ hover: null })}
         title={bendTip || undefined}>
-        <td>{r.part}{r.mount && <span className="muted small-text" title={mountTip}> · {r.mount.what}</span>}</td>
-        <td className="mono">{r.length !== null ? `${Number(toDisplay(r.length, len).toPrecision(4))} ${len.unit}` : ''}</td>
-        <td>
+        <td className="st-part">{r.part}{r.mount && <span className="muted small-text" title={mountTip}> · {r.mount.what}</span>}{r.length !== null && <i title="Its length between its joints"> · {Number(toDisplay(r.length, len).toPrecision(4))} {len.unit}</i>}</td>
+        <td className="mono st-length">{r.length !== null ? `${Number(toDisplay(r.length, len).toPrecision(4))} ${len.unit}` : ''}</td>
+        <td className="st-from">
           <select value={source} onClick={(e) => e.stopPropagation()} onChange={(e) => setSource(e.target.value as StrengthSource)} title={SOURCE_TIPS[source]}>
             {sourcesFor(r.kind).map((s) => <option key={s} value={s} title={SOURCE_TIPS[s]}>{SOURCE_LABELS[s]}</option>)}
           </select>
         </td>
-        <td className="mono" title={holdsTip}>{holdsText}</td>
-        <td>
+        <td className="mono st-holds" title={holdsTip}>{holdsText}<i> {forceUnit}</i></td>
+        <td className="st-factor"><i title="The safety factor it needs (blank: the overall one)">× </i>
           <NumIn value={spec?.factor} conv={null} quantity={null} width={44} placeholder={String(st.factor)}
             title="This part's own safety factor (blank: the overall one)" onCommit={(v) => patch({ factor: v })} />
         </td>
-        <td className={`mono${worst && worst.w.use * r.factor > 1 ? ' warn-text' : ''}`}
+        <td className={`mono st-margin${worst && worst.w.use * r.factor > 1 ? ' warn-text' : ''}`}
           title={worst ? localNow(`${worst.test}: ${worst.id} at ${worst.w.t.toFixed(1)} s, ${loadText(worst.w.load)}${worst.w.use * r.factor > 1 ? ` — under the ${+r.factor.toFixed(2)}× it needs` : ''}`) : 'Not loaded in any test run on the design as it is (or not run yet)'}>
-          {worst ? marginText(worst.w.use) : '—'}
+          <i>margin </i>{worst ? marginText(worst.w.use) : '—'}
         </td>
       </tr>
       {source !== 'estimate' && (

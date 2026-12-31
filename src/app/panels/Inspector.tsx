@@ -2,7 +2,7 @@
  * Inspector: the editable variables of whatever is selected (click a part or joint in the viewport),
  * plus its 1st and 2nd family so related settings are one click away.
  */
-import { layoutOf, useApp, POINT_NAMES, activeParam, rootOf, type ComponentId, type PointKey } from '../store';
+import { layoutOf, useApp, POINT_NAMES, SCALAR_META, activeParam, rootOf, type ComponentId, type PointKey } from '../store';
 import { Hint } from './info';
 import { lockKeys, pointAxisLocked } from '../locks';
 import { toGeometry } from '../store';
@@ -213,6 +213,18 @@ function WheelSection() {
   );
 }
 
+/** Round 39, T8: the hub's face: how it leans and points, and where the tire sits on it. */
+function HubFaceFields() {
+  const geom = useApp((s) => s.geom), setScalar = useApp((s) => s.setScalar), root = useApp((s) => rootOf(s.activeCorner, s.links));
+  return (
+    <>
+      <WheelSection />
+      {!geom.dual && <FieldRows rows={[{ label: SCALAR_META.wheelOffset.label, field: geom.scalars.wheelOffset, unit: 'mm', onCommit: (t) => setScalar('wheelOffset', t), hint: 'From the tire’s middle to this face: + = the face is outboard of it (the tire sits further in)', lockKey: lockKeys.field(root, 'scalar', 'wheelOffset') }]} />}
+      <Hint>In the view: the arrows move the face with the whole wheel, the rings turn it (camber and toe), and the <b>ET</b> arrow on the tire slides the tire in or out on it.</Hint>
+    </>
+  );
+}
+
 function ChassisSection() {
   return (
     <>
@@ -338,6 +350,12 @@ function PointInspector({ id, model }: { id: PointKey; model: Model }) {
         {related.length > 0 && <div className="family-row"><span className="muted">Next</span>{related.map((c) => <Chip key={c} id={c} label={defs[c].label} />)}</div>}
       </div>
       <Section title="Position (design)"><PointEditor id={id} /></Section>
+      {id === 'wheelCenter' && (
+        <>
+          <Section title="The face the wheel bolts to"><HubFaceFields /></Section>
+          <TurnSection sel={{ kind: 'point', id }} ids={[id]} open={false} />
+        </>
+      )}
       <AnglesSection sel={{ kind: 'point', id }} open={false} />
       <PickedStrength model={model} />
     </div>

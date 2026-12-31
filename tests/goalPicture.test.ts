@@ -1,6 +1,6 @@
 /** Round 39, O6: what the Optimize tab's middle draws for a goal or a limit agrees with the numbers the optimizer uses. */
 import { describe, expect, it } from 'vitest';
-import { aimOfGoal, antiBasis, aimOfLimit, caseFor, curveAim, curveOf, frontDrawing, meets, pictureOf, scaleSpan, sideDrawing, tireBars, type Drawing } from '../src/app/goalPicture';
+import { ackermannDrawing, aimOfGoal, antiBasis, aimOfLimit, carCurveAim, carCurveOf, caseFor, curveAim, curveOf, dropDrawing, frontDrawing, insideAngle, meets, pictureOf, scaleSpan, sideDrawing, tipDrawing, tireBars, type Drawing } from '../src/app/goalPicture';
 import { LIST_KINDS, newRow, type GoalRow, type ListKind } from '../src/app/goalList';
 import { buildVehicleProblem } from '../src/app/optimizer';
 import { defaultDesign, toGeometry, type AppState } from '../src/app/store';
@@ -8,6 +8,8 @@ import { goalValue, sampleCorner } from '../src/core/optimize/corner';
 import { evaluateVehicle, vehicleGoalValue, type VehicleGoalKind } from '../src/core/optimize/vehicle';
 import { deg } from '../src/core/suspension/characteristics';
 import { CORNER_IDS } from '../src/core/vehicle/vehicle';
+import { ackermann } from '../src/core/suspension/derived';
+import { steerReturnOf } from '../src/core/optimize/shimmyOf';
 import { at } from './usualLimits';
 
 const goal = (kind: ListKind, target: number, p: Partial<GoalRow> = {}): GoalRow => ({ ...newRow(kind), target: at(target), ...p });
@@ -42,7 +44,8 @@ describe('what a row asks for', () => {
   it('the corner optimizer has no load cases to draw', () => {
     expect(pictureOf('grip', true)).toBeNull();
     expect(pictureOf('grip', false)).toBe('tires');
-    for (const k of LIST_KINDS) expect(() => pictureOf(k, false)).not.toThrow();
+    // (T10; the user: "There are some goals that are missing visualizations".)
+    for (const k of LIST_KINDS) expect(pictureOf(k, false), k).toBeTruthy();
   });
 });
 
@@ -110,5 +113,53 @@ describe('the tires', () => {
     const w = e.cases.reduce((t, x) => t + x.weight, 0);
     const area = e.cases.reduce((t, x) => t + (x.weight / w) * CORNER_IDS.reduce((a, id) => a + tireBars('contactArea', x)!.values[id], 0), 0);
     expect(area).toBeCloseTo(value('contactArea'), 6);
+  });
+});
+
+// T10: the goals that had no picture.
+describe('the pictures added after the trial', () => {
+  const car = evaluateVehicle(problem, designs)!;
+  it('the damper’s travel against the wheel’s: its slope at ride height is the motion ratio', () => {
+    const m = sampleCorner(g, { droop: -50, bump: 50, samples: 21, goals: [{ kind: 'motionRatio', target: 0.7, weight: 1 }] })!, q = curveOf('motionRatio', m)!;
+    const slope = (q.y[m.i0 + 1]! - q.y[m.i0 - 1]!) / (q.x[m.i0 + 1]! - q.x[m.i0 - 1]!);
+    expect(slope).toBeCloseTo(goalValue('motionRatio', m)!, 3);
+    const a = curveAim('motionRatio', aimOfGoal(goal('motionRatio', 0.7)), 0, [-10, 0, 10])!;
+    expect(a.hi[2]).toBeCloseTo(7, 9); expect(a.lo).toEqual(a.hi);
+  });
+  it('the shimmy margin over the speeds: its lowest is the goal’s number', () => {
+    const q = carCurveOf('shimmy', problem, designs)!;
+    expect(Math.min(...q.y)).toBeCloseTo(vehicleGoalValue('shimmy', problem, car)!, 9);
+    expect(carCurveAim('shimmy', aimOfGoal(goal('shimmy', 0.05)), q.x)!.lo[0]).toBe(0.05);
+  });
+  it('the steering let go: back within 10 % when the goal says, and as far past center', () => {
+    // (No friction: the default car's little trail then does bring the wheels back.)
+    const free = { ...problem, steerSystem: { ...problem.steerSystem!, friction: 0 } }, q = carCurveOf('returnTime', free, designs)!, r = steerReturnOf(free, designs)!;
+    expect(q.y[0]).toBe(100); expect(q.x.at(-1)!).toBeGreaterThan(4.9);
+    const back = q.x[q.y.findIndex((v) => v <= 10)]!;
+    expect(Math.abs(back - r.time)).toBeLessThanOrEqual(0.0101);
+    expect(-Math.min(...q.y)).toBeCloseTo(r.overshoot, 0);
+    const a = carCurveAim('returnTime', aimOfGoal(goal('returnTime', 1.5)), [1, 2])!;
+    expect(a.hi).toEqual([Infinity, 10]);
+    expect(carCurveAim('returnOvershoot', aimOfGoal(goal('returnOvershoot', 15)), [1])!.lo).toEqual([-15]);
+  });
+  it('Ackermann: the wheels are at the share it says, and at 100 % their lines meet on the rear axle’s', () => {
+    const o = 0.4;
+    for (const p of [-20, 0, 45, 100]) expect(ackermann(insideAngle(p, o, 2600, 1500), o, 2600, 1500).percent).toBeCloseTo(p, 6);
+    const none = aimOfGoal(goal('grip', 0)), ends = (p: number) => { const d = ackermannDrawing(p, none, 2600, 1500, { radius: 300, width: 200 }); return [lines(d, 'now')[0]!.b, lines(d, 'part').at(-1)!.b] as const; };
+    const [i, out] = ends(100);
+    expect(i.u).toBeCloseTo(out.u, 6); expect(i.v).toBe(0);
+    // (Parallel wheels: a track apart.)
+    const [i0, out0] = ends(0);
+    expect(out0.u - i0.u).toBeCloseTo(1500, 6);
+  });
+  it('tipping: the line leans by the g, from the center of gravity to the ground', () => {
+    const l = lines(tipDrawing(1.3, aimOfGoal(goal('rollover', 1.2)), 500, 750, { radius: 300, width: 200 }), 'now')[0]!;
+    expect(l.a).toEqual({ u: 0, v: 500 }); expect(l.b.u).toBeCloseTo(650, 9); expect(l.b.v).toBe(0);
+  });
+  it('the drop: the car held that far off the ground', () => {
+    const d = dropDrawing(0.4, aimOfLimit({ min: at(0.5) }), 2600, 300, { energy: 5000, sink: 80 });
+    expect(d.marks.flatMap((m) => (m.t === 'circle' ? [m.p.v - m.r] : []))).toEqual([400, 400]);
+    expect(d.note).toContain('80 mm');
+    expect(dropDrawing(-0.1, aimOfGoal(goal('drop', 0.5)), 2600, 300).marks.some((m) => m.t === 'circle' && m.p.v === 300)).toBe(true);
   });
 });

@@ -38,7 +38,7 @@ import { COLORS } from '../viewport/Scene';
 import { Local } from '../panels/UnitText';
 import { Slider } from '../panels/Slider';
 import { ValueInput, LockButton } from '../panels/ValueInput';
-import { openWindow } from '../windows/windowStore';
+import { openStrength } from '../openStrength';
 
 /** Each socket kind's colour (what the wire carries). */
 export const SOCKET_COLORS: Record<SocketKind, string> = {
@@ -197,7 +197,7 @@ function RowValue({ n, r, onResult }: { n: GraphNode; r: NodeRow; onResult: (row
           e.stopPropagation();
           if (corner) activate(corner);
           if (n.pick?.component) useApp.getState().select({ kind: 'component', id: n.pick.component });
-          openWindow('strength');
+          openStrength();
         }}>{r.action.label}</button>
       )}
     </span>

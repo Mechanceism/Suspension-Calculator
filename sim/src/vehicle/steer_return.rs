@@ -12,8 +12,15 @@ pub struct SteerReturn { pub time: f64, pub overshoot: f64, pub rest: f64, pub d
 pub fn return_time_value(r: &SteerReturn) -> f64 { if r.time.is_finite() { r.time } else { 5.0 + r.rest / 10.0 + 10.0 * max(0.0, 1.0 - r.pull) } }
 const T_END: f64 = 5.0;
 const DT: f64 = 0.0005;
+pub fn steer_return(q: &SteerReturnParams) -> Option<SteerReturn> { steer_return_along(q, |_, _| {}) }
+/// The steering's angle after it is let go, % of where it was, every `every` seconds of the check.
+pub fn steer_return_trace(q: &SteerReturnParams, every: f64) -> Option<Vec<(f64, f64)>> {
+    let (mut out, mut next) = (vec![(0.0, 100.0)], every);
+    steer_return_along(q, |t, share| if t >= next - DT / 2.0 { out.push((t, 100.0 * share)); next += every; })?;
+    Some(out)
+}
 #[allow(non_snake_case)]
-pub fn steer_return(q: &SteerReturnParams) -> Option<SteerReturn> {
+fn steer_return_along(q: &SteerReturnParams, mut seen: impl FnMut(f64, f64)) -> Option<SteerReturn> {
     let SteerReturnParams { u, ay, m, Iz, a, b, Cf, Cr, trail, inertia, damping, friction } = *q;
     if !(u > 0.5) || !(Cf > 0.0) || !(Cr > 0.0) || !(m > 0.0) || !(Iz > 0.0) || !(inertia > 0.0) { return None; }
     let L = a + b;
@@ -49,6 +56,7 @@ pub fn steer_return(q: &SteerReturnParams) -> Option<SteerReturn> {
         if time != INF { overshoot = max(overshoot, -d1 / d0.abs()); }
         if !s.iter().all(|x| x.is_finite()) { return None; }
         t += DT;
+        seen(t, d1 / d0.abs());
     }
     Some(SteerReturn { time, overshoot: 100.0 * overshoot, rest: (100.0 * s[2].abs()) / d0.abs(), delta0: d0, pull })
 }

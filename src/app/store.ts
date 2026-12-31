@@ -607,7 +607,10 @@ export function parseField(text: string, quantity: Quantity, prev: Field): Field
   return r.ok ? { text, value: r.value } : { text, value: prev.value, error: r.error };
 }
 
-const inspect = (s: { workspace: Workspace }) => (s.workspace === 'vehicle' ? { vehicleTab: 'inspector' as const } : { leftTab: 'inspector' as const });
+/** What is picked shows in the Inspector; the strengths stay open instead, as they mark its rows (T9). */
+const inspect = (s: { workspace: Workspace; leftTab: CornerTopic; vehicleTab: VehicleTopic }) => (s.workspace === 'vehicle'
+  ? (s.vehicleTab === 'strength' ? {} : { vehicleTab: 'inspector' as const })
+  : s.workspace === 'corner' && s.leftTab === 'strength' ? {} : { leftTab: 'inspector' as const });
 
 export interface AppState extends DesignState {
   presetId: string;

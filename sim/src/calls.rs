@@ -233,6 +233,7 @@ pub fn call(name: &str, args: &str) -> Result<String, String> {
         "shimmyReport"(p: P, geoms: Option<Geometries>, steps: Option<usize>) => crate::shimmy_of::shimmy_report(&p, geoms.as_ref(), steps.unwrap_or(30));
         "shimmyKicks"(p: P, u: f64, geoms: Option<Geometries>) => crate::shimmy_of::shimmy_kicks(&p, u, geoms.as_ref()).map(|(fresh, worn)| obj! { fresh: fresh, worn: worn });
         "steerReturnOf"(p: P, geoms: Option<Geometries>) => crate::shimmy_of::steer_return_of(&p, geoms.as_ref());
+        "steerReturnTrace"(p: P, geoms: Option<Geometries>) => crate::shimmy_of::steer_return_trace_of(&p, geoms.as_ref());
     }
 }
 #[derive(Deserialize)] struct LostIn { corners: Cor<PushIn>, #[serde(default)] grip: Option<ShortIn> }

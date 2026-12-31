@@ -28,7 +28,7 @@ import { Line } from './primitives';
 import { plannedLine } from '../../core/tests/line';
 import { carWidthOf } from '../../core/tests/rideWorld';
 import { buildVehicleProblem } from '../optimizer';
-import { between, ease, lastCamera, onScreen, placeFor, recallView, rememberView, sweepStep, viewHeight, type ScreenRect } from './cameraMemory';
+import { between, ease, lastCamera, onScreen, placeFor, recallView, rememberView, resized, sweepStep, viewHeight, type ScreenRect } from './cameraMemory';
 import { VIEWS, pinchScale } from './Viewport';
 import type { ViewName } from '../store';
 import { FadeRoot, fadeIn, isLeaving } from './viewFade';
@@ -534,6 +534,16 @@ function CourseCamera({ active, mode, follow, lockTo, focus, spread, followPose,
     const mem = recallView(key);
     sweepTo(mem ? { pos: mem.pos, target: mem.target, height: mem.height ?? view(mem.pos, mem.target).height } : home());
   }, [mode, follow, focus, active, lockTo]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Round 39, T2: the window sized, or another layout: the same picture, larger or smaller with it.
+  const drawnAt = useRef({ width: vw, height: vh });
+  useLayoutEffect(() => {
+    const was = drawnAt.current, c = controls.current;
+    drawnAt.current = { width: vw, height: vh };
+    if (!c || !active || !opened.current || anim.current || Math.min(was.width, was.height, vw, vh) < 2) return;
+    const k = resized(was, drawnAt.current), o = cam as THREE.OrthographicCamera;
+    if (ortho) { o.zoom *= k.zoom; o.updateProjectionMatrix(); } else cam.position.sub(c.target).multiplyScalar(k.distance).add(c.target);
+    c.update();
+  }, [vw, vh]); // eslint-disable-line react-hooks/exhaustive-deps
   // The button clicked again: back to the default (free: back to the car).
   const firstReset = useRef(resetKey);
   useEffect(() => {

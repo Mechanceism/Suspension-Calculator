@@ -124,3 +124,19 @@ describe('views fading in with the camera sweep', () => {
     expect(b.style.opacity).toBe('0');
   });
 });
+
+describe('the view window sized (round 39, T2)', () => {
+  it('the car fills as much of the view, and there and back is the same', async () => {
+    const { resized } = await import('../src/app/viewport/cameraMemory');
+    const a = { width: 1000, height: 700 }, b = { width: 480, height: 700 }, c = { width: 1000, height: 300 };
+    for (const [p, q] of [[a, b], [b, c], [a, c]] as const) {
+      const there = resized(p, q), back = resized(q, p);
+      expect(there.zoom * back.zoom).toBeCloseTo(1, 9);
+      expect(there.distance * back.distance).toBeCloseTo(1, 9);
+      // Perspective and orthographic alike: pixels per mm (height over distance; the zoom) grow the same.
+      expect(q.height / p.height / there.distance).toBeCloseTo(there.zoom, 9);
+    }
+    expect(resized(a, c).zoom).toBeCloseTo(300 / 700, 9);
+    expect(resized(a, b).zoom).toBeCloseTo((480 * 0.75) / 700, 9);
+  });
+});

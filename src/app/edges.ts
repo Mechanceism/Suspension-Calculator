@@ -168,19 +168,102 @@ export function turnLock(g: EditableGeometry, locks: Locks, root: CornerId, keys
   return null;
 }
 
-/** Whether turning a selection turns the wheel (the knuckle or the wheel itself). */
-export const turnsWheel = (sel: Selection): boolean => sel?.kind === 'component' && (sel.id === 'upright' || sel.id === 'wheel');
+/** Whether turning a selection turns the wheel (the knuckle, the wheel itself, or the hub's face it bolts to). */
+export const turnsWheel = (sel: Selection): boolean => (sel?.kind === 'component' && (sel.id === 'upright' || sel.id === 'wheel')) || (sel?.kind === 'point' && sel.id === 'wheelCenter');
 /** The middle of the points. */
 export const middleOf = (ps: readonly Vec3[]): Vec3 => scale(ps.reduce((t, p) => add(t, p), vec3(0, 0, 0)), 1 / Math.max(1, ps.length));
+
+// ---------------------------------------------------------------- what the arrows and rings line up with
+
+/**
+ * Round 39, T7 (the user: "there also needs to be a way to set its reference … the tool will align to the world grid,
+ * but the option to align the the line axis would be nice too. Or, a plane to the plane's normal axis"). The car's axes;
+ * the picked thing's own (a line's direction, a plane's normal, the wheel's spin axis); or those of another edge
+ * (`edge:` + edgeId), arm (`plane:uca`) or the hub, to turn and move things square to it and read the angle to it.
+ */
+export type Reference = 'car' | 'own' | 'hub' | `edge:${string}` | `plane:${string}`;
+/** A direction things are measured against: along a line, or square to a plane. */
+export interface Direction { kind: 'line' | 'plane'; dir: Vec3; label: string; /** In a plane: a line to lay the second axis along. */ hint?: Vec3 }
+
+const spinOf = (g: EditableGeometry): Vec3 => spinAxisFromCamberToe(g.scalars.staticCamber.value / DEG, g.scalars.staticToe.value / DEG);
+const planeDir = (g: EditableGeometry, three: readonly [PointKey, PointKey, PointKey], label: string): Direction | null => {
+  const [a, b, c] = three.map((k) => placeOf(g, k)) as [Vec3, Vec3, Vec3], n = cross(sub(b, a), sub(c, a));
+  return length(n) < 1e-6 ? null : { kind: 'plane', dir: normalize(n), label, hint: sub(a, b) };
+};
+const lineDir = (g: EditableGeometry, e: Edge): Direction | null => { const d = sub(placeOf(g, e.b), placeOf(g, e.a)); return length(d) < 1e-6 ? null : { kind: 'line', dir: normalize(d), label: e.label }; };
+
+/** The direction of what is picked: an arm's or three points' plane, a line, the steering axis, the hub's face. */
+export function directionOf(g: EditableGeometry, sel: Selection): Direction | null {
+  const three = armPlane(g, sel);
+  if (three) return planeDir(g, three, sel?.kind === 'points' ? 'the three points’ plane' : sel?.kind === 'component' && sel.id === 'uca' ? 'the upper arm’s plane' : 'the lower arm’s plane');
+  if ((sel?.kind === 'component' && sel.id === 'wheel') || (sel?.kind === 'point' && sel.id === 'wheelCenter')) return { kind: 'plane', dir: spinOf(g), label: 'the hub’s face' };
+  if (!sel || sel.kind === 'point' || (sel.kind === 'component' && sel.id === 'chassis')) return null;
+  const es = edgesFor(g, sel), e = sel.kind === 'component' && sel.id === 'upright' ? es[0] : es.length === 1 || sel.kind === 'component' ? es[0] : undefined;
+  return e ? lineDir(g, e) : null;
+}
+/** The direction a reference gives (null: the car's axes, or what it named isn't there). */
+export function referenceDir(g: EditableGeometry, sel: Selection, ref: Reference): Direction | null {
+  if (ref === 'car') return null;
+  if (ref === 'own') return directionOf(g, sel);
+  if (ref === 'hub') return { kind: 'plane', dir: spinOf(g), label: 'the hub’s face' };
+  if (ref.startsWith('plane:')) return directionOf(g, { kind: 'component', id: ref.slice(6) as ComponentId });
+  const e = edgesOf(g).find((x) => edgeId(x) === ref.slice(5));
+  return e ? lineDir(g, e) : null;
+}
+/** Every reference a corner's design offers beside the car's axes and the thing's own. */
+export function references(g: EditableGeometry): { id: Reference; label: string }[] {
+  const planes = (['uca', 'lca'] as const).filter((id) => armPlane(g, { kind: 'component', id }));
+  return [
+    ...planes.map((id) => ({ id: `plane:${id}` as const, label: `${id === 'uca' ? 'Upper' : 'Lower'} arm’s plane` })),
+    { id: 'hub' as const, label: 'Hub’s face' },
+    ...edgesOf(g).map((e) => ({ id: `edge:${edgeId(e)}` as const, label: e.label })),
+  ];
+}
+
+export type Axes = readonly [Vec3, Vec3, Vec3];
+const part = (v: Vec3, i: number) => [v.x, v.y, v.z][i]!;
+/**
+ * Three square axes with one along `d`: the one of the car's that `d` runs nearest, pointing the same way, so X stays
+ * across, Y up and Z ahead as nearly as they can. `along`: which one it is.
+ */
+export function axesAlong(d: Direction): { axes: Axes; along: 0 | 1 | 2 } {
+  const m = mainAxis(d.dir), n = scale(normalize(d.dir), part(d.dir, m) < 0 ? -1 : 1), out: Vec3[] = [];
+  const flat = (v: Vec3) => sub(v, scale(n, dot(v, n)));
+  const h = d.hint && length(flat(d.hint)) > 1e-6 * Math.max(1, length(d.hint)) ? flat(d.hint) : null;
+  // (The second along the hint, at the car axis it is nearest; else as level, or as square across, as it goes.)
+  const w = h && mainAxis(h) !== m ? mainAxis(h) : (((m + 2) % 3) as 0 | 1 | 2), v = h && mainAxis(h) === w ? h : flat(AXIS[w]);
+  out[m] = n;
+  out[w] = scale(normalize(v), part(v, w) < 0 ? -1 : 1);
+  const k = 3 - m - w;
+  out[k] = cross(out[(k + 1) % 3]!, out[(k + 2) % 3]!);
+  return { axes: out as unknown as Axes, along: m };
+}
+/** The axes in use for a selection: the car's where the reference has none for it. */
+export function axesFor(g: EditableGeometry, sel: Selection, ref: Reference): { axes: Axes; along: 0 | 1 | 2 | null; of: Direction | null } {
+  const of = referenceDir(g, sel, ref);
+  return of ? { ...axesAlong(of), of } : { axes: AXIS, along: null, of: null };
+}
+
+/** The angle between two directions, 0 – 90°: two lines, two planes, or a line and a plane (0: along it). */
+export function angleBetween(a: Direction, b: Direction): number {
+  const c = Math.min(1, Math.abs(dot(normalize(a.dir), normalize(b.dir)))), between = Math.acos(c) * DEG;
+  return a.kind === b.kind ? between : 90 - between;
+}
+/** The turn (about which axis, by how much) that gives `a` the angle `value` (0 – 90°) to `b`. */
+export function turnToAngle(a: Direction, b: Direction, value: number): { axis: Vec3; by: number } | null {
+  if (!Number.isFinite(value) || value < 0 || value > 90) return null;
+  const u = normalize(a.dir), r0 = normalize(b.dir), r = scale(r0, dot(u, r0) < 0 ? -1 : 1), n = cross(u, r);
+  // (Along it already: any axis square to it does; the car's nearest one.)
+  const axis = length(n) > 1e-7 ? normalize(n) : axesAlong(a).axes[(mainAxis(u) + 1) % 3]!;
+  const now = Math.acos(Math.min(1, dot(u, r))) * DEG, want = a.kind === b.kind ? value : 90 - value;
+  return { axis, by: now - want };
+}
 
 // ---------------------------------------------------------------- the tools' state
 
 export const TURN_STEPS = [0.1, 0.5, 1, 5] as const;
-/**
- * `pick`: what a click in the Corner view picks — parts (a second click on the part picked: its nearest edge) or edges.
- * `about`: what a turn is about (null: the middle of what is picked). `step`: the buttons' and the snap's step, °.
- */
-export const useEdgeTool = create<{ pick: 'parts' | 'edges'; about: PointKey | null; step: number }>(() => ({ pick: 'parts', about: null, step: 0.5 }));
+/** `about`: what a turn is about (null: the middle of what is picked). `step`: the buttons' and the snap's step, °. `ref`: what the arrows and rings line up with. */
+export const useEdgeTool = create<{ about: PointKey | null; step: number; ref: Reference }>(() => ({ about: null, step: 0.5, ref: 'car' }));
 /** The turn's center for these points. */
 export const aboutOf = (about: PointKey | null, ids: readonly PointKey[]): PointKey | null => (about && ids.includes(about) ? about : null);
 
@@ -188,6 +271,15 @@ export const aboutOf = (about: PointKey | null, ids: readonly PointKey[]): Point
 
 /** What stays when an edge's angle or length is set: a frame axis turns about its middle, the steering axis and a pushrod about their lower end, a link about its wheel end. */
 export const heldEnd = (e: Edge): number => (e.mounts ? 0.5 : e.part === 'upright' || e.a === 'prArm' ? 0 : 1);
+
+/**
+ * T6: the edges a click in the Corner view picks straight away, beside the parts: those a part has more than one of (an
+ * arm's legs, a set of links), what sits on the frame, and the steering axis. A part that is one line is picked as itself.
+ */
+export function edgesToPick(g: EditableGeometry): Edge[] {
+  const all = edgesOf(g), many = (p: ComponentId) => all.filter((e) => e.part === p).length > 1;
+  return all.filter((e) => e.mounts || ((e.part === 'uca' || e.part === 'lca' || e.part === 'upright') && (many(e.part) || e.part === 'upright')));
+}
 
 /** The edges to show for a selection: a part's own (the frame: its mounts), the edge itself, those ending at a point, or those between the points. */
 export function edgesFor(g: EditableGeometry, sel: Selection): Edge[] {

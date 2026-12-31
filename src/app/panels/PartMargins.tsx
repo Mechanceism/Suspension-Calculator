@@ -9,7 +9,7 @@ import { loadText, type PartWorst, type PartUse } from '../../core/tests/partUse
 import type { Snapshot } from '../snapshots';
 import { CORNER_IDS, type CornerId } from '../../core/vehicle/vehicle';
 import type { TestRun } from '../../core/tests/run';
-import { openWindow } from '../windows/windowStore';
+import { openStrength } from '../openStrength';
 import { Local } from './UnitText';
 
 /** A part's worst in one run, or over several: its corner, the test's name, and its moment. */
@@ -42,11 +42,11 @@ export const snapshotPartWorst = (sn: Snapshot): Map<string, PartWorstAt> =>
 /** A margin in words: "2.05×" (∞ for no load). */
 export const marginText = (use: number) => (use > 0 ? `${(1 / use).toFixed(1 / use < 10 ? 2 : 1)}×` : '∞');
 
-/** Open the Strength window at a part (its corner made the active one, the part selected). */
+/** Open the strengths at a part (its corner made the active one, the part selected). */
 export function showPart(id: CornerId) {
   const app = useApp.getState();
   if (app.activeCorner !== id) app.setActiveCorner(id);
-  openWindow('strength');
+  openStrength();
 }
 
 /** A test's weakest parts (its results; round 23, step 3). */
@@ -59,16 +59,16 @@ export function PartMargins({ r, open }: { r: TestRun; /** Every part, unfolded 
   const under = list.filter((x) => x.w.use * factor(x) > 1).length;
   return (
     <details className="sub-fold part-margins" open={open || under > 0}>
-      <summary title="Round 23: each part's strength (Strength window: the estimate, your figures, a tube, a catalog rating) ÷ the most this test loaded it, against the safety factor it needs">
+      <summary title="Round 23: each part's strength (Part strengths: the estimate, your figures, a tube, a catalog rating) ÷ the most this test loaded it, against the safety factor it needs">
         Weakest parts: {marginText(list[0]!.w.use)} margin ({list[0]!.id} {list[0]!.part}){under ? <span className="warn-text"> · {under} under {under > 1 ? 'their' : 'its'} safety factor</span> : null}
       </summary>
       <table className="corner-table">
-        <thead><tr><th>Part</th><th title="Its strength ÷ the most this test loaded it">Margin</th><th title="The safety factor it needs (Strength window)">Needs</th><th>When</th><th>Load then</th></tr></thead>
+        <thead><tr><th>Part</th><th title="Its strength ÷ the most this test loaded it">Margin</th><th title="The safety factor it needs (Part strengths)">Needs</th><th>When</th><th>Load then</th></tr></thead>
         <tbody>
           {rows.map((x) => {
             const f = factor(x);
             return (
-              <tr key={`${x.id} ${x.part}`} className={x.w.use * f > 1 ? 'warn' : ''} onClick={() => showPart(x.id)} style={{ cursor: 'pointer' }} title="Open the Strength window at this corner">
+              <tr key={`${x.id} ${x.part}`} className={x.w.use * f > 1 ? 'warn' : ''} onClick={() => showPart(x.id)} style={{ cursor: 'pointer' }} title="Open the part strengths at this corner">
                 <td>{x.id} {x.part}</td>
                 <td>{marginText(x.w.use)}</td>
                 <td>{+f.toFixed(2)}×</td>
@@ -79,7 +79,7 @@ export function PartMargins({ r, open }: { r: TestRun; /** Every part, unfolded 
           })}
         </tbody>
       </table>
-      {list.length > rows.length && <p className="muted small-text">{list.length - rows.length} more parts, each with more margin: the Strength window lists them all.</p>}
+      {list.length > rows.length && <p className="muted small-text">{list.length - rows.length} more parts, each with more margin: the part strengths lists them all.</p>}
     </details>
   );
 }

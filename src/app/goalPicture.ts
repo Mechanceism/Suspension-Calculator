@@ -6,12 +6,16 @@
  * Every kind has a scale (now, target, what a limit allows). By kind, beside it: a curve through the travel (camber gain,
  * bump steer…), the corner from the front or the side to scale (kingpin, scrub radius, roll center, caster, trail, anti
  * angles), the four tires in a load case, a wheel's or the body's lean, or the parts' shares of their strength.
+ * T10 (the user: "There are some goals that are missing visualizations"): every kind has one now: the damper's travel
+ * against the wheel's, the front wheels from above (Ackermann), the axles at the cornering limit, the car tipping and
+ * dropped, the shimmy margin over the speeds, the steering let go, and the tests' times.
  */
 import { deg, type Characteristics } from '../core/suspension/characteristics';
 import type { CornerSamples } from '../core/optimize/corner';
 import type { CaseEval, VehicleProblem } from '../core/optimize/vehicle';
 import type { DoubleWishboneGeometry } from '../core/suspension/doubleWishbone';
 import type { Vec3 } from '../core/math/vec3';
+import { shimmyReport, steerReturnTrace } from '../core/optimize/shimmyOf';
 import { brakeOnChassis, type CornerId } from '../core/vehicle/vehicle';
 import { bandOf, metaOf, type GoalRow, type ListKind } from './goalList';
 import { endsOf, type LimitRow } from './limitList';
@@ -54,9 +58,11 @@ export function scaleSpan(values: readonly (number | null)[], a: Aim, tolerance:
 
 // ---------------------------------------------------------------- which picture
 
-export type PictureKind = 'curve' | 'front' | 'side' | 'tires' | 'lean' | 'parts';
-const PICTURE: Partial<Record<ListKind, PictureKind>> = {
-  camberGain: 'curve', bumpSteer: 'curve', trackChange: 'curve', casterGain: 'curve', rcMigration: 'curve',
+export type PictureKind = 'curve' | 'carCurve' | 'front' | 'side' | 'top' | 'tires' | 'lean' | 'parts' | 'axles' | 'tip' | 'drop' | 'times';
+const PICTURE: Record<ListKind, PictureKind> = {
+  camberGain: 'curve', bumpSteer: 'curve', trackChange: 'curve', casterGain: 'curve', rcMigration: 'curve', motionRatio: 'curve',
+  shimmy: 'carCurve', returnTime: 'carCurve', returnOvershoot: 'carCurve', ackermann: 'top',
+  lateralLimit: 'axles', brakingLimit: 'axles', rollover: 'tip', drop: 'drop', testTime: 'times',
   kpi: 'front', scrubRadius: 'front', scrubLimit: 'front', rollCenter: 'front', parkingEffort: 'front',
   caster: 'side', trail: 'side', recentering: 'side', steeringEffort: 'side', antiAngle: 'side', antiDive: 'side', antiSquat: 'side',
   grip: 'tires', contactArea: 'tires', testReserve: 'tires', testPass: 'tires', lltd: 'tires', rollStiffness: 'tires',
@@ -64,13 +70,19 @@ const PICTURE: Partial<Record<ListKind, PictureKind>> = {
 };
 /** `corner`: in the Corner optimizer, which has no load cases. */
 export const pictureOf = (kind: ListKind, corner: boolean): PictureKind | null => {
-  const p = PICTURE[kind] ?? null;
+  const p = PICTURE[kind];
   return corner && (p === 'tires' || p === 'parts') ? null : p;
 };
 
 // ---------------------------------------------------------------- curves through the travel
 
-export interface Curve { title: string; unit: string; digits: number; x: number[]; y: number[] }
+export interface Curve {
+  title: string; unit: string; digits: number; x: number[]; y: number[];
+  /** What it runs along (none: the travel, mm, droop to bump). */
+  along?: { text: string; unit: string; digits: number; ends: [string, string] };
+  /** The least height worth filling the chart with (none: 0.05° or 1). */
+  small?: number;
+}
 /** The curve a row is about, from its place at the design height. */
 export function curveOf(kind: ListKind, s: CornerSamples): Curve | null {
   const c0 = s.chars[s.i0];
@@ -83,9 +95,41 @@ export function curveOf(kind: ListKind, s: CornerSamples): Curve | null {
     case 'casterGain': return { title: 'Caster change', unit: '°', digits: 2, x, y: from((c) => deg(c.caster)) };
     case 'trackChange': return { title: 'Contact patch, sideways (+ = outboard)', unit: 'mm', digits: 1, x, y: from((c) => c.halfTrack) };
     case 'rcMigration': return { title: 'Roll center height change', unit: 'mm', digits: 1, x, y: from((c) => c.rollCenterHeight) };
+    case 'motionRatio': {
+      if (c0.damperLength === undefined) return null;
+      const lift = s.chars.map((c) => c.contactPoint.y - c0.contactPoint.y);
+      return { title: 'Damper pushed in, for the wheel’s travel', unit: 'mm', digits: 1, x: lift, y: from((c) => (c.damperLength === undefined ? null : -c.damperLength)) };
+    }
     default: return null;
   }
 }
+
+/**
+ * The curves that are the car's: the least damping of the steered wheels' wobble over the speeds (worn parts, as the
+ * goal), and the steering's angle after the driver lets go mid-turn. `geoms`: a run's design (none: the problem's own).
+ */
+export function carCurveOf(kind: ListKind, p: VehicleProblem, geoms?: Partial<Record<CornerId, DoubleWishboneGeometry>>): Curve | null {
+  if (kind === 'shimmy') {
+    const pts = shimmyReport(p, geoms, 15)?.worn.points;
+    return pts?.length ? { title: 'Damping of the front wheels’ wobble, worn parts (below 0 it grows)', unit: '', digits: 3, small: 0.05, x: pts.map((q) => q.speed), y: pts.map((q) => q.zeta), along: { text: 'over the speeds', unit: 'm/s', digits: 0, ends: ['slow', 'fast'] } } : null;
+  }
+  const path = steerReturnTrace(p, geoms);
+  return path && { title: 'Steering angle after letting go mid-turn (100 = where it was)', unit: '%', digits: 0, x: path.map((q) => q[0]), y: path.map((q) => q[1]), along: { text: 'over time', unit: 's', digits: 2, ends: ['let go', ''] } };
+}
+/** What a row asks of a car's curve (as curveAim): a least damping, back within 10 % by a time, no further past center. */
+export function carCurveAim(kind: ListKind, a: Aim, x: readonly number[]): { lo: number[]; hi: number[] } | null {
+  if (a.lo === -Infinity && a.hi === Infinity) return null;
+  if (kind === 'shimmy') return { lo: x.map(() => a.lo), hi: x.map(() => a.hi) };
+  if (kind === 'returnTime') return Number.isFinite(a.hi) ? { lo: x.map(() => -Infinity), hi: x.map((t) => (t >= a.hi ? 10 : Infinity)) } : null;
+  return Number.isFinite(a.hi) ? { lo: x.map(() => -a.hi), hi: x.map(() => Infinity) } : null;
+}
+/** The part of the let-go curves worth showing: until they settle, and past the time asked for. */
+export function shownUntil(curves: readonly Curve[], a: Aim): number {
+  const settled = curves.map((c) => { let i = c.y.length - 1; while (i > 0 && Math.abs(c.y[i]! - c.y.at(-1)!) < 1.5) i--; return c.x[i]!; });
+  return Math.min(5, Math.max(1, ...settled.map((t) => t + 0.3), Number.isFinite(a.hi) && a.hi < 5 ? a.hi * 1.25 : 0));
+}
+export const cutAt = (c: Curve, end: number): Curve => { const n = c.x.filter((v) => v <= end + 1e-9).length; return { ...c, x: c.x.slice(0, n), y: c.y.slice(0, n) }; };
+
 /**
  * What a row asks of the curve: two lines it must stay between (the same line twice: a target), over the travel. A slope
  * per 100 mm goes through the design height; a bump-steer limit is a strip of one width.
@@ -97,7 +141,8 @@ export function curveAim(kind: ListKind, a: Aim, slope: number, x: readonly numb
   }
   if (a.lo === -Infinity && a.hi === Infinity) return null;
   // (Past the design height the lower slope is the upper line: in droop they change places.)
-  const line = (m: number, t: number) => (m === -Infinity || m === Infinity ? (t === 0 ? 0 : m * Math.sign(t)) : (m / 100) * t);
+  const per = kind === 'motionRatio' ? 1 : 100;
+  const line = (m: number, t: number) => (m === -Infinity || m === Infinity ? (t === 0 ? 0 : m * Math.sign(t)) : (m / per) * t);
   return { lo: x.map((t) => Math.min(line(a.lo, t), line(a.hi, t))), hi: x.map((t) => Math.max(line(a.lo, t), line(a.hi, t))) };
 }
 
@@ -113,7 +158,11 @@ export type Mark =
   /** A length along the ground (from the contact point), written under it. */
   | { t: 'span'; role: 'now' | 'aim'; from: number; to: number };
 /** A drawing in mm: across (front view: outboard; side view: rearward), and up from the ground. */
-export interface Drawing { view: 'front' | 'side'; marks: Mark[]; box: { u0: number; u1: number; v0: number; v1: number } }
+export interface Drawing {
+  view: 'front' | 'side' | 'top'; marks: Mark[]; box: { u0: number; u1: number; v0: number; v1: number };
+  /** Its own caption (title, then how to look at it), and a line under it. */
+  title?: [string, string]; note?: string;
+}
 
 const arms = (g: DoubleWishboneGeometry): [Vec3, Vec3][] => {
   const k = g.kind ?? 'doubleWishbone';
@@ -223,6 +272,84 @@ export function sideDrawing(kind: ListKind, g: DoubleWishboneGeometry, c: Charac
   }
   marks.push({ t: 'dot', role: 'part', p: { u: 0, v: 0 } });
   return { view: 'side', marks, box: { u0, u1, v0: -R * 0.12, v1: top } };
+}
+
+// ---------------------------------------------------------------- the car, simply
+
+/** The outside front wheel's angle the Ackermann picture is drawn at, °. */
+export const TURN_DRAWN = 25;
+/** The inside front wheel's angle (rad) for an Ackermann share of `percent` with the outside one at `outside` (as ackermann, derived.ts). */
+export function insideAngle(percent: number, outside: number, wheelbase: number, track: number): number {
+  const ideal = Math.atan(wheelbase / (wheelbase / Math.tan(outside) - track));
+  return outside + (percent / 100) * (ideal - outside);
+}
+/**
+ * Ackermann from above, turning left: a line square to each front wheel, to the rear axle's line. They meet there at
+ * 100 %; the further apart, the more the front tires scrub.
+ */
+export function ackermannDrawing(percent: number, a: Aim, wheelbase: number, track: number, tire: { radius: number; width: number }): Drawing {
+  const L = wheelbase, h = track / 2, out = rad(TURN_DRAWN), far = -(L / Math.tan(out)) * 1.7;
+  const wheel = (u: number, v: number, angle: number): Mark => {
+    const [s, k] = [Math.sin(angle), Math.cos(angle)], w = tire.width / 2, r = tire.radius;
+    // (+ angle: its front to the left.)
+    return { t: 'poly', role: 'wheel', pts: ([[-w, -r], [w, -r], [w, r], [-w, r]] as const).map(([x, y]) => ({ u: u + x * k - y * s, v: v + x * s + y * k })) };
+  };
+  /** From a front wheel, square to it, to the rear axle's line (or the picture's edge). */
+  const ray = (u: number, angle: number): { a: P2; b: P2; met: boolean } => {
+    const reach = angle > 1e-3 ? L / Math.tan(angle) : Infinity, met = u - reach >= far, x = met ? u - reach : far;
+    return { a: { u, v: L }, b: { u: x, v: met ? 0 : L - (u - far) * Math.tan(angle) }, met };
+  };
+  const inside = (p: number) => ray(-h, insideAngle(p, out, L, track));
+  const now = inside(percent), outer = ray(h, out), marks: Mark[] = [
+    { t: 'line', role: 'faint', a: { u: far, v: 0 }, b: { u: h, v: 0 } }, { t: 'line', role: 'part', a: { u: -h, v: 0 }, b: { u: h, v: 0 } },
+    { t: 'line', role: 'part', a: { u: 0, v: 0 }, b: { u: 0, v: L } }, { t: 'line', role: 'part', a: { u: -h, v: L }, b: { u: h, v: L } },
+    wheel(-h, 0, 0), wheel(h, 0, 0), wheel(h, L, out), wheel(-h, L, insideAngle(percent, out, L, track)),
+  ];
+  const ends = aimEnds(a);
+  if (ends.length === 1 && a.lo === a.hi) marks.push({ t: 'line', role: 'aim', ...inside(ends[0]!) });
+  else if (ends.length) { const p = inside(Math.max(a.lo, -200)), q = inside(Math.min(a.hi, 300)); marks.push({ t: 'poly', role: 'band', pts: [p.a, p.b, q.b] }); }
+  marks.push({ t: 'line', role: 'part', a: outer.a, b: outer.b }, { t: 'dot', role: 'part', p: outer.b, label: 'outside wheel' }, { t: 'line', role: 'now', a: now.a, b: now.b });
+  if (now.met) marks.push({ t: 'dot', role: 'now', p: now.b });
+  return {
+    view: 'top', marks, box: { u0: far, u1: h + tire.radius * 1.6, v0: -tire.radius * 1.4, v1: L + tire.radius * 1.4 },
+    title: ['The front wheels from above, turning left', `the outside wheel drawn at ${TURN_DRAWN}°`],
+    note: 'A line square to each front wheel, to the line of the rear axle. At 100 % they meet there and neither tire scrubs; at 0 % the wheels are parallel.',
+  };
+}
+
+/**
+ * The car where its inside wheels lift, from behind, turning left: its weight and its cornering force together, from the
+ * center of gravity to the ground. `half`: the half track.
+ */
+export function tipDrawing(g: number, a: Aim, height: number, half: number, wheel: { radius: number; width: number }): Drawing {
+  const cg: P2 = { u: 0, v: height }, foot = (x: number): P2 => ({ u: x * height, v: 0 }), w = wheel.width / 2, r = wheel.radius;
+  const hits = [g, ...aimEnds(a)].map((x) => x * height), u1 = Math.min(half * 3.5, Math.max(half + w * 3, ...hits.map((u) => u * 1.12)));
+  const box = (x: number): Mark => ({ t: 'poly', role: 'wheel', pts: [{ u: x - w, v: 0 }, { u: x + w, v: 0 }, { u: x + w, v: 2 * r }, { u: x - w, v: 2 * r }] });
+  const [lo, top, side] = [height * 0.45, Math.max(height * 1.9, 2 * r * 1.25), half * 0.8], corners: P2[] = [{ u: -side, v: lo }, { u: side, v: lo }, { u: side, v: height * 1.25 }, { u: side * 0.7, v: top }, { u: -side * 0.7, v: top }, { u: -side, v: height * 1.25 }];
+  const marks: Mark[] = [box(-half), box(half), ...corners.map((p, i): Mark => ({ t: 'line', role: 'part', a: p, b: corners[(i + 1) % corners.length]! })), { t: 'line', role: 'faint', a: cg, b: { u: 0, v: 0 } }];
+  if (a.lo === a.hi) marks.push({ t: 'line', role: 'aim', a: cg, b: foot(a.lo) });
+  else if (aimEnds(a).length) marks.push({ t: 'poly', role: 'band', pts: [cg, foot(Math.max(a.lo, 0)), { u: Math.min(u1, a.hi * height), v: 0 }] });
+  marks.push({ t: 'line', role: 'now', a: cg, b: foot(g) }, { t: 'dot', role: 'now', p: cg, label: 'center of gravity' }, { t: 'dot', role: 'part', p: { u: half, v: 0 } });
+  return {
+    view: 'front', marks, box: { u0: -(half + w * 3), u1, v0: -r * 0.12, v1: top + r * 0.3 }, title: ['The car as its inside wheels lift, from behind', 'turning left'],
+    note: 'The line is its weight and cornering force together. Past the outside tires it tips; it lifts a little before that, as the body rolls and the tires squash. A wider track or a lower center of gravity takes more g.',
+  };
+}
+
+/** The car held at the drop it survives, from the side. */
+export function dropDrawing(metres: number, a: Aim, wheelbase: number, radius: number, drop?: { energy: number; sink: number } | null): Drawing {
+  const H = Math.max(0, metres) * 1000, h = wheelbase / 2, r = radius, level = (x: number) => ({ a: { u: -h - r * 1.6, v: x }, b: { u: h + r * 1.6, v: x } });
+  const at = (u: number, v: number): P2 => ({ u, v: H + v }), body = [at(-h - r * 1.3, r * 0.8), at(-h - r * 1.3, r * 1.9), at(-h * 0.5, r * 2.2), at(-h * 0.1, r * 3.6), at(h * 0.75, r * 3.6), at(h + r * 1.3, r * 2.2), at(h + r * 1.3, r * 0.8)];
+  const marks: Mark[] = [];
+  const [lo, hi] = [a.lo * 1000, a.hi * 1000], top = Math.max(H, ...aimEnds(a).map((x) => x * 1000)) + r * 4;
+  if (a.lo !== a.hi && aimEnds(a).length) { const [p, q] = [level(Math.max(0, lo)), level(Math.min(top, hi))]; marks.push({ t: 'poly', role: 'band', pts: [p.a, p.b, q.b, q.a] }); }
+  marks.push(...body.map((p, i): Mark => ({ t: 'line', role: 'part', a: p, b: body[(i + 1) % body.length]! })), { t: 'circle', p: at(-h, r), r }, { t: 'circle', p: at(h, r), r });
+  if (a.lo === a.hi) marks.push({ t: 'line', role: 'aim', ...level(lo) });
+  marks.push({ t: 'line', role: 'now', ...level(H) }, { t: 'line', role: 'now', a: { u: 0, v: 0 }, b: { u: 0, v: H } });
+  return {
+    view: 'side', marks, box: { u0: -h - r * 2, u1: h + r * 2, v0: -r * 0.12, v1: top }, title: ['The drop it takes before the suspension runs out, to scale', 'front to the left'],
+    note: drop ? `From rest to full bump the body sinks ${Math.round(drop.sink)} mm, and the springs, bump stops and tires take ${(drop.energy / 1000).toFixed(1)} kJ.` : undefined,
+  };
 }
 
 // ---------------------------------------------------------------- the four tires in a load case

@@ -469,7 +469,8 @@ kbd { background: var(--panel-2); border: 1px solid var(--border); border-radius
 .wide-btn:disabled { opacity: 0.5; cursor: default; }
 
 /* Motion bar groups */
-.motion-group { display: flex; align-items: center; gap: 12px; flex: 1 1 360px; min-width: 0; }
+.motion-group { display: flex; align-items: center; gap: 12px; flex: 1 1 270px; min-width: 0; }
+.motion-group:has(.slider + .slider) { flex-basis: 410px; }
 .motion-group.small-group { flex: 0 1 auto; }
 .motion-group .slider { min-width: 150px; }
 .motion-group button { white-space: nowrap; }
@@ -761,16 +762,19 @@ body.win-dragging .win-at-float { opacity: 0.92; }
 .win-tools .icon-btn { padding: 3px 4px; line-height: 0; }
 /* The view and the motion bar on their own: a grip at the top, its buttons shown while pointed at. */
 .win-grip {
-  position: absolute; z-index: 20; top: 0; left: 50%; transform: translateX(-50%); height: 12px; min-width: 56px; padding: 0 6px; overflow: hidden;
+  position: absolute; z-index: 40; top: 0; left: 50%; transform: translateX(-50%); height: 14px; min-width: 190px; box-sizing: border-box; padding: 0 8px; overflow: hidden;
   display: flex; align-items: center; justify-content: center; gap: 6px; cursor: grab; touch-action: none; user-select: none; border-radius: 0 0 var(--r) var(--r);
 }
 .win-grip > i { width: 34px; height: 3px; border-radius: 2px; background: var(--muted); opacity: 0.45; }
 .win-grip .win-tools, .win-grip-name { display: none; }
 .win-grip-name { font-size: 13.5px; font-weight: 500; white-space: nowrap; }
-.win-grip:hover, .win-grip:focus-within { height: 26px; background: var(--panel); box-shadow: 0 0 0 1px var(--border); }
-.win-grip:hover .win-tools, .win-grip:focus-within .win-tools { display: flex; }
-.win-grip:hover > i, .win-grip:focus-within > i { display: none; }
-.win-grip:hover .win-grip-name, .win-grip:focus-within .win-grip-name { display: inline; }
+body:not(.win-dragging) .win-grip:hover, .win-grip:has(:focus-visible) { height: 30px; background: var(--panel); box-shadow: 0 0 0 1px var(--border); }
+/* (The view's switch and what is under it step aside, so both can be reached.) */
+.view-mode-bar { transition: margin-top 0.12s; }
+body:not(.win-dragging) .win:has(> .win-grip:hover) .view-mode-bar, .win:has(> .win-grip :focus-visible) .view-mode-bar { margin-top: 20px; }
+.win-grip:hover .win-tools, .win-grip:has(:focus-visible) .win-tools { display: flex; }
+.win-grip:hover > i, .win-grip:has(:focus-visible) > i { display: none; }
+.win-grip:hover .win-grip-name, .win-grip:has(:focus-visible) .win-grip-name { display: inline; }
 .win-body { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
 .win-body.scroll { display: block; overflow-y: auto; }
 .win-body.win-nodes { position: relative; }
@@ -854,12 +858,14 @@ body.win-dragging .win-at-float { opacity: 0.92; }
 .help-backdrop { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.45); z-index: 50; display: flex; align-items: center; justify-content: center; }
 .help-panel { background: var(--panel); border: 1px solid var(--border); border-radius: var(--r); padding: 14px 18px; width: min(860px, 92vw); max-height: 86vh; overflow-y: auto; }
 .help-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; }
-.help-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(360px, 1fr)); gap: 4px 24px; }
+.help-grid { columns: 2 380px; column-gap: 28px; }
+.help-grid section { break-inside: avoid; padding-bottom: 6px; }
 .help-grid td { padding: 3px 8px 3px 0; vertical-align: top; }
-.help-grid kbd { white-space: nowrap; }
+.help-grid kbd { display: inline-block; white-space: normal; line-height: 1.35; padding: 1px 5px; }
 /* (The key column as narrow as its keys, the descriptions taking the rest.) */
-.help-grid table { width: 100%; }
-.help-grid td:first-child { width: 1%; white-space: nowrap; }
+.help-grid table { width: 100%; table-layout: fixed; }
+.help-grid td { overflow-wrap: anywhere; }
+.help-grid td:first-child { width: 40%; }
 
 /* Held dimensions */
 .dim-label {
@@ -1228,7 +1234,7 @@ tr.clickable:hover { background: var(--panel-2); }
 .goal-about { max-width: 90ch; }
 .goal-board { max-width: 760px; }
 /* Round 24, Y1: 3D | Nodes at the top centre of the view area (with Tests' Static | Dynamic beside it). */
-.view-mode-bar { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 30; display: flex; gap: 8px; }
+.view-mode-bar { position: absolute; top: 17px; left: 50%; transform: translateX(-50%); z-index: 30; display: flex; gap: 8px; }
 .view-mode-bar .view-mode-switch { position: static; transform: none; }
 .node-slot { position: absolute; inset: 0; z-index: 20; background: #16191e; }
 .node-view { position: absolute; inset: 0; outline: none; }
@@ -1444,6 +1450,20 @@ tr.clickable:hover { background: var(--panel-2); }
 .strength-table tr.strength-edit select { max-width: 250px; }
 .strength-table td:first-child { max-width: 190px; }
 .strength-table .warn-mark { color: var(--warn); }
+.strength-table i { font-style: normal; color: var(--muted); display: none; }
+/* T9: narrow (the inputs' usual width): two lines a part instead of a row. */
+.strength-body { container-type: inline-size; }
+@container (max-width: 470px) {
+  .strength-body .strength-table, .strength-body .strength-table :is(tbody, td, tr.assembly, tr.strength-edit) { display: block; width: auto; max-width: none; }
+  .strength-body .strength-table thead, .strength-body .strength-table td.st-length { display: none; }
+  .strength-body .strength-table tr.strength-row { display: grid; grid-template: "part part margin" "from holds factor" / 98px 1fr auto; gap: 3px 6px; align-items: baseline; padding: 5px 3px; border-bottom: 1px solid var(--border); }
+  .strength-body .strength-table tr.picked { background: rgba(80, 160, 255, 0.14); }
+  .strength-body .strength-table tr.strength-row td { padding: 0; border: none; background: none; }
+  .strength-body .strength-table tr.strength-row select { width: 98px; }
+  .strength-body .strength-table i { display: inline; font-size: 12.5px; font-weight: 400; }
+  .strength-body .st-part { grid-area: part; } .strength-body .st-from { grid-area: from; }
+  .strength-body .st-holds { grid-area: holds; font-size: 12.5px; } .strength-body .st-factor { grid-area: factor; text-align: right; white-space: nowrap; } .strength-body .st-margin { grid-area: margin; text-align: right; }
+}
 /* Round 23, steps 3–4: a test's weakest parts; Results → Strength. */
 .part-margins tr, .strength-results-table tr { cursor: default; }
 .part-margins tr.warn td, .strength-results-table tr.warn td { color: var(--warn); }
@@ -1677,9 +1697,10 @@ span.kd-dim { cursor: default; }
 .console-entry.ai.script .console-who { color: #4cc9f0; }
 
 /* Round 39, L1: picking edges, their angles on the view, and turning. */
-.pick-buttons { display: grid; grid-template-columns: 1fr 1fr; border-top: 1px solid rgb(255 255 255 / 0.06); border-bottom: 1px solid rgb(255 255 255 / 0.06); }
-.pick-buttons button { padding: 4px 6px; text-align: center; }
-.pick-buttons button + button { border-top: none; border-left: 1px solid rgb(255 255 255 / 0.06); }
+.ref-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin: 4px 0; }
+.ref-pick select { width: 130px; }
+.ref-pick select.on { border-color: var(--accent); }
+.angle-readout .ref-pick { pointer-events: auto; margin: 5px 0 0; }
 .angle-readout { position: absolute; left: 10px; bottom: 10px; display: flex; flex-direction: column; gap: 1px; padding: 6px 10px; font-size: 13px; background: rgb(38 41 45 / 0.92); border: 1px solid var(--border); border-radius: var(--r); pointer-events: none; font-variant-numeric: tabular-nums; }
 .angle-readout i { font-style: normal; color: var(--muted); }
 .angle-readout .turning { color: #ffd166; font-weight: 600; }

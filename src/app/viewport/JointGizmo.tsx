@@ -16,7 +16,7 @@ export const SceneFrame = createContext<RefObject<THREE.Object3D | null> | null>
 import { useFrame, useThree, type ThreeEvent } from '@react-three/fiber';
 import * as THREE from 'three';
 import { cross, dot, sub, vec3, type Vec3 } from '../../core/math/vec3';
-import { AXIS, axesFor, middleOf, placeOf, turned, turnLock, turnsWheel, useEdgeTool, aboutOf, type Axes } from '../edges';
+import { AXIS, asDrawn, axesFor, middleOf, placeOf, turned, turnLock, turnsWheel, useEdgeTool, useReference, aboutOf, type Axes } from '../edges';
 import { layoutOf, useApp, rootOf, wheelEt, type PointKey } from '../store';
 import { lockKeys, pointAxisLocked } from '../locks';
 import { drawnAt } from '../anchors';
@@ -195,15 +195,15 @@ const RING = 1.5;
  * Round 39, L1: a ring to turn the points about one of the axes (the car's, or the reference's: T7; drag it round). With the grid's snap on it goes in the step
  * picked in the inspector; Ctrl: in 5° steps.
  */
-function Ring({ axis, axes, at, ids, wheel, center }: { axis: 0 | 1 | 2; axes: Axes; /** Where the turn's center is drawn. */ at: Vec3; ids: PointKey[]; wheel: boolean; /** …and in the design. */ center: Vec3 }) {
+function Ring({ axis, axes, drawn, at, ids, wheel, center }: { axis: 0 | 1 | 2; axes: Axes; /** The axes as drawn (V2: at the corner's travel and steering). */ drawn: Axes; /** Where the turn's center is drawn. */ at: Vec3; ids: PointKey[]; wheel: boolean; /** …and in the design. */ center: Vec3 }) {
   const sceneFrame = useContext(SceneFrame);
   const controls = useThree((s) => s.controls) as unknown as Controls;
   const [hover, setHover] = useState(false);
   const geom = useApp((s) => s.geom), locks = useApp((s) => s.locks), root = useApp((s) => rootOf(s.activeCorner, s.links));
   const why = turnLock(geom, locks, root, ids, center, axes[axis], wheel);
-  const drag = useRef<{ geom: typeof geom; axes: Axes; at: Vec3; center: Vec3; last: number; sum: number; pending: number | null; raf: number } | null>(null);
+  const drag = useRef<{ geom: typeof geom; axes: Axes; drawn: Axes; at: Vec3; center: Vec3; last: number; sum: number; pending: number | null; raf: number } | null>(null);
   // (A drag keeps the axes it began with, though they turn with what is turned.)
-  const own = drag.current?.axes ?? axes, n = own[axis], u = own[(axis + 1) % 3]!, v = cross(n, u);
+  const own = drag.current?.drawn ?? drawn, n = own[axis], u = own[(axis + 1) % 3]!, v = cross(n, u);
   const quat = useMemo(() => new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), new THREE.Vector3(n.x, n.y, n.z)), [n.x, n.y, n.z]);
   /** The pointer's angle round the ring, rad (null: the ring is seen edge-on). */
   const angle = (r0: THREE.Ray, c: Vec3): number | null => {
@@ -242,7 +242,7 @@ function Ring({ axis, axes, at, ids, wheel, center }: { axis: 0 | 1 | 2; axes: A
         const a = angle(e.ray, at);
         if (a === null) return;
         (e.target as unknown as Element).setPointerCapture(e.pointerId);
-        drag.current = { geom: useApp.getState().geom, axes, at, center, last: a, sum: 0, pending: null, raf: 0 };
+        drag.current = { geom: useApp.getState().geom, axes, drawn, at, center, last: a, sum: 0, pending: null, raf: 0 };
         if (controls) controls.enabled = false;
         useApp.getState().set('interacting', true);
       }}
@@ -288,7 +288,7 @@ function Ring({ axis, axes, at, ids, wheel, center }: { axis: 0 | 1 | 2; axes: A
 }
 
 /** The three rings, about the turn's center (a point of the selection, else its middle), the same size on screen. */
-function Rings({ ids, cur, wheel, axes }: { ids: PointKey[]; cur: Current; wheel: boolean; axes: Axes }) {
+function Rings({ ids, cur, wheel, axes, shown }: { ids: PointKey[]; cur: Current; wheel: boolean; axes: Axes; /** …as drawn. */ shown: Axes }) {
   const about = aboutOf(useEdgeTool((s) => s.about), ids);
   const geom = useApp((s) => s.geom);
   const drawn = (about ? [about] : ids).map((k) => drawnAt(k, cur.state, wheelEt(geom))).filter((p): p is Vec3 => !!p);
@@ -298,7 +298,7 @@ function Rings({ ids, cur, wheel, axes }: { ids: PointKey[]; cur: Current; wheel
   const at = middleOf(drawn), center = about ? placeOf(geom, about) : middleOf(ids.map((k) => placeOf(geom, k)));
   return (
     <group ref={group} position={[at.x, at.y, at.z]}>
-      {([0, 1, 2] as const).map((a) => <Ring key={a} axis={a} axes={axes} at={at} ids={ids} wheel={wheel} center={center} />)}
+      {([0, 1, 2] as const).map((a) => <Ring key={a} axis={a} axes={axes} drawn={shown} at={at} ids={ids} wheel={wheel} center={center} />)}
     </group>
   );
 }
@@ -353,17 +353,19 @@ export function MoveGizmo({ ids, cur }: { ids: PointKey[]; cur: Current }) {
     origin.multiplyScalar(1 / positions.length);
   }
 
-  // T7: the arrows and rings along the car's axes, or the reference's (turned as the design's are, at the design height).
-  const ref = useEdgeTool((s) => s.ref), sel = useApp((s) => s.selection);
+  // T7: the arrows and rings along the car's axes, or the reference's. V2: drawn along it as it stands at the corner's
+  // travel and steering, and the arrows move along what is drawn; a turn is about the design's own.
+  const sel = useApp((s) => s.selection), ref = useReference(geom, sel), state = cur.state;
   const { axes, of } = useMemo(() => axesFor(geom, sel, ref), [geom, sel, ref]);
-  const lines = useMemo(() => (of ? axes.map((v, i) => ({ dir: new THREE.Vector3(v.x, v.y, v.z), label: `${AXES[i]!.label}′` })) : null), [axes, of]);
+  const shown = useMemo(() => (of ? axesFor(asDrawn(geom, (k) => drawnAt(k, state, et), state.spinAxis), sel, ref).axes : axes), [geom, sel, ref, of, axes, state, et]);
+  const lines = useMemo(() => (of ? shown.map((v, i) => ({ dir: new THREE.Vector3(v.x, v.y, v.z), label: `${AXES[i]!.label}′` })) : null), [shown, of]);
   const stuck = (dir: THREE.Vector3) => ids.some((k) => ([0, 1, 2] as const).some((a) => Math.abs([dir.x, dir.y, dir.z][a]!) > 1e-9 && pointAxisLocked(locks, root, k, a, damperArm, kind, layout, steerMech, steeredAxle, second)));
 
   useScreenSize(group);
   if (!positions.length) return null;
   return (
     <>
-    {(ids.length > 1 || wheel) && <Rings ids={ids} cur={cur} wheel={wheel} axes={axes} />}
+    {(ids.length > 1 || wheel) && <Rings ids={ids} cur={cur} wheel={wheel} axes={axes} shown={shown} />}
     {wheel && sel && !(sel.kind === 'component' && sel.id === 'upright') && <OffsetArrow cur={cur} />}
     <group ref={group} position={[origin.x, origin.y, origin.z]}>
       <mesh>

@@ -7,8 +7,8 @@
  * Sizes are pixels. In a split the child holding the 3D view takes what the others leave (so the side panels keep
  * their widths when the page grows); with no view in it, the children share the room in proportion to their sizes.
  */
-export type WinId = 'view' | 'inputs' | 'results' | 'curves' | 'motion' | 'nodes' | 'console' | 'optimize' | 'strength';
-export const WIN_IDS: WinId[] = ['view', 'inputs', 'results', 'curves', 'motion', 'nodes', 'console', 'optimize', 'strength'];
+export type WinId = 'view' | 'inputs' | 'results' | 'curves' | 'motion' | 'nodes' | 'console' | 'optimize' | 'strength' | 'show';
+export const WIN_IDS: WinId[] = ['view', 'inputs', 'results', 'curves', 'motion', 'nodes', 'console', 'optimize', 'strength', 'show'];
 export interface WinRect { x: number; y: number; w: number; h: number }
 export type Side = 'left' | 'right' | 'top' | 'bottom';
 
@@ -38,7 +38,7 @@ export const HEAD = 28;
 /** A window's own size when it is first put in the grid (its width at a side, its height above or below). */
 export const PREFERRED: Record<WinId, { w: number; h: number }> = {
   view: { w: 900, h: 600 }, inputs: { w: 350, h: 320 }, results: { w: 340, h: 320 }, curves: { w: 340, h: 320 }, motion: { w: 420, h: 150 },
-  nodes: { w: 720, h: 420 }, console: { w: 420, h: 240 }, optimize: { w: 560, h: 420 }, strength: { w: 560, h: 420 },
+  nodes: { w: 720, h: 420 }, console: { w: 420, h: 240 }, optimize: { w: 560, h: 420 }, strength: { w: 560, h: 420 }, show: { w: 270, h: 420 },
 };
 
 export const stack = (...tabs: WinId[]): Stack => ({ kind: 'stack', tabs, active: tabs[0]! });
@@ -194,7 +194,7 @@ export function homeOf(l: Layout, id: WinId): DropTarget {
   return { at: 'right', win: null };
 }
 /** Windows that open floating (over the view), as the menus they were. */
-export const OPENS_FLOATING: WinId[] = ['nodes', 'optimize', 'strength'];
+export const OPENS_FLOATING: WinId[] = ['nodes', 'optimize', 'strength', 'show'];
 
 /** Open a window (where it floated last, or at its place in the grid), or bring one already open forward. */
 export function openWin(l: Layout, id: WinId, page: { w: number; h: number }, over?: WinRect): Layout {

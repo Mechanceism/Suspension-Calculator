@@ -292,11 +292,11 @@ export function WindowArea({ contents }: { contents: WinContents }) {
   const l = layoutNow(s);
   const off = (id: WinId) => !!contents[id].off;
   const { tiles, splits } = pageBoxes(s, pageSize, auto, WIN_IDS.filter(off));
-  // Esc closes Optimize or Strength floating over the page (the top one), as the menus they were.
+  // Esc closes Optimize, Strength or View options floating over the page (the top one), as the menus they were.
   useEffect(() => {
     const esc = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.defaultPrevented || document.querySelector('.modal, .menu')) return;
-      const top = Object.entries(layoutNow().floats).filter(([id]) => id === 'optimize' || id === 'strength').sort((a, b) => b[1]!.z - a[1]!.z)[0];
+      const top = Object.entries(layoutNow().floats).filter(([id]) => id === 'optimize' || id === 'strength' || id === 'show').sort((a, b) => b[1]!.z - a[1]!.z)[0];
       if (top) closeWindow(top[0] as WinId);
     };
     window.addEventListener('keydown', esc);

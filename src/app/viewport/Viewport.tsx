@@ -6,10 +6,10 @@ import { MeasurePanel } from '../panels/MeasurePanel';
 import { useApp, type FocusKey, type ViewName } from '../store';
 import type { Model } from '../useModel';
 import type { Vec3 } from '../../core/math/vec3';
-import { angleBetween, armPlane, directionOf, edgeAngles, edgesFor, placeOf, planeAngles, referenceDir, useEdgeTool } from '../edges';
+import { angleBetween, armPlane, directionOf, edgeAngles, edgesFor, placeOf, planeAngles, referenceDir, useReference } from '../edges';
 import { ReferencePick } from '../panels/EdgePanel';
 import { useTurning } from './JointGizmo';
-import { Scene, SceneEditable, SceneActive, CornerGhost } from './Scene';
+import { Scene, SceneEditable, SceneActive, CornerGhost, linesFirst } from './Scene';
 import { DesignOverride, withActiveCorner, type DesignOverrideValue } from '../designOverride';
 import { SceneFrame } from './JointGizmo';
 import { CORNER_IDS, isLeft, type CornerId } from '../../core/vehicle/vehicle';
@@ -364,7 +364,7 @@ function AngleReadout() {
   const one = !plane && edges.length === 1 ? edges[0]! : null;
   const name = plane ? (sel?.kind === 'points' ? 'The three points’ plane' : sel?.kind === 'component' && sel.id === 'uca' ? 'Upper arm' : 'Lower arm') : one?.label;
   const angles = plane ?? (one ? edgeAngles(placeOf(geom, one.a), placeOf(geom, one.b)) : null);
-  const ref = useEdgeTool((s) => s.ref), of = ref === 'own' ? null : referenceDir(geom, sel, ref), mine = directionOf(geom, sel);
+  const ref = useReference(geom, sel), of = ref === 'own' ? null : referenceDir(geom, sel, ref), mine = directionOf(geom, sel);
   if (!sel) return null;
   return (
     <div className="angle-readout" data-live={shown || undefined}>
@@ -444,12 +444,12 @@ function quarterEvents(pick: { current: GridPick }) {
     };
     const filter: NonNullable<Events['filter']> = (hits) => {
       const p = pick.current;
-      if (!p.on) return hits;
+      if (!p.on) return linesFirst(hits);
       const g = p.groups[p.quarter];
       const mine = hits.filter((it) => { for (let o: THREE.Object3D | null = it.object; o; o = o.parent) if (o === g) return true; return false; });
       const id = p.ids[p.quarter], s = useApp.getState();
       if (p.down && mine.length && id && id !== s.activeCorner) s.setActiveCorner(id);
-      return mine;
+      return linesFirst(mine);
     };
     return { ...base, compute, filter };
   };

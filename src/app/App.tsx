@@ -4,7 +4,7 @@ import { useModel } from './useModel';
 import { useApp, pickDesign } from './store';
 import { modelSnapshot, testsSnapshot } from './project';
 import { FileMenu, FileTitle, Notice } from './panels/FileMenu';
-import { ViewMenu } from './panels/ViewMenu';
+import { ViewMenu, ViewOptions } from './panels/ViewMenu';
 import { StatusBar } from './panels/StatusBar';
 import { AskDialog } from './panels/AskDialog';
 import { WindowButtons } from './desktop/WindowButtons';
@@ -395,6 +395,7 @@ export function App() {
     motion: { title: workspace === 'tests' || compareTests ? 'Playback' : 'Motion', body: bar, off: goalShown }, // (O6: it poses the car in the 3D view, which the goal's picture covers.)
     optimize: { title: 'Optimize', body: <OptimizeWindow />, off: workspace === 'optimize' },
     strength: { title: 'Part strengths', scroll: true, body: <StrengthWindow /> },
+    show: { title: 'View options', scroll: true, body: <div className="view-window"><ViewOptions /></div> },
   };
   return (
     <div className="app">

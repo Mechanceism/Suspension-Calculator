@@ -52,11 +52,21 @@ const TRAIL_KEYS: { key: keyof CornerPoints; color: string }[] = [
 const isDrag = (e: ThreeEvent<MouseEvent>) => e.delta > 4;
 
 /** True when a pickable joint is anywhere under the pointer (joints win over parts, e.g. inside the tire). */
-const jointUnderPointer = (e: ThreeEvent<MouseEvent | PointerEvent>) =>
+const jointUnderPointer = (e: ThreeEvent<MouseEvent | PointerEvent>, hub = true) =>
   e.intersections.some((i) => {
-    for (let o: THREE.Object3D | null = i.object; o; o = o.parent) if (o.userData.joint) return true;
+    for (let o: THREE.Object3D | null = i.object; o; o = o.parent) if (o.userData.joint) return hub || !o.userData.hub;
     return false;
   });
+
+const isIn = (i: { object: THREE.Object3D }, mark: 'edge' | 'through') => { for (let o: THREE.Object3D | null = i.object; o; o = o.parent) if (o.userData[mark]) return true; return false; };
+/**
+ * V1: what is under the pointer, nearest first, but a line seen through the tire or the hub's face before them: the
+ * knuckle is inside the wheel, which would take every click on its sides.
+ */
+export function linesFirst<T extends { object: THREE.Object3D }>(items: T[]): T[] {
+  const k = items.findIndex((i) => isIn(i, 'edge'));
+  return k > 0 && items.slice(0, k).every((i) => isIn(i, 'through')) ? [items[k]!, ...items.slice(0, k), ...items.slice(k + 1)] : items;
+}
 
 /** Upright spindle: from the wheel center to its foot on the steering axis. */
 function spindleFoot(p: CornerPoints): Vec3 {
@@ -92,7 +102,7 @@ function Edges({ state }: { state: CornerState }) {
   if (!on) return null;
   const p = state.points;
   return (
-    <group>
+    <group userData={{ edge: true }}>
       {all.map((e) => {
         const a = p[STATE_KEY[e.a]] as Vec3 | undefined, b = p[STATE_KEY[e.b]] as Vec3 | undefined, id = edgeId(e), it = id === picked;
         const can = pick.has(id) && (vis[EDGE_VIS[e.part]] || (!!e.mounts && vis.chassis));
@@ -102,7 +112,7 @@ function Edges({ state }: { state: CornerState }) {
         return (
           <group key={id} {...(can ? {
             onClick: (ev: ThreeEvent<MouseEvent>) => {
-              if (isDrag(ev) || jointUnderPointer(ev)) return;
+              if (isDrag(ev) || jointUnderPointer(ev, false)) return; // (The hub's face gives way to a line across it.)
               ev.stopPropagation();
               const n = ev.nativeEvent, was = useApp.getState().selection;
               if (n.shiftKey || n.ctrlKey || n.metaKey) useApp.getState().toggleSelectPoints([e.a, e.b]);
@@ -406,7 +416,7 @@ function Hub({ state }: { state: CornerState }) {
   const [hover, setHover] = useState(false);
   const at = drawnAt('wheelCenter', state, et)!;
   return (
-    <group userData={{ joint: true, hub: true }} {...(editable ? {
+    <group userData={{ joint: true, hub: true, through: true }} {...(editable ? {
       onClick: (e: ThreeEvent<MouseEvent>) => {
         // (A joint behind the face, or before it, has the click.)
         const joint = e.intersections.some((i) => { let j = false; for (let o: THREE.Object3D | null = i.object; o; o = o.parent) { if (o.userData.hub) return false; if (o.userData.joint) j = true; } return j; });
@@ -715,9 +725,9 @@ export function Scene({ model, hideCar = false }: { model: Model; hideCar?: bool
       {!hideCar && <Linkage state={state} />}
       {editable && active && <OptimizedGhost travel={state.inputs.travel} rack={state.inputs.rack} />}
       {vis.wheel && !hideCar && (
-        <Part id="wheel">{(e) => (
+        <group userData={{ through: true }}><Part id="wheel">{(e) => (
           <Wheels dual={dual} center={state.points.wheelCenter} axis={state.spinAxis} radius={radius} width={width} shoulder={simpleTire ? 0 : shoulder} rimRadius={rimRadius} simple={simpleTire} color={e === 2 ? COLORS.select : COLORS.wheel} />
-        )}</Part>
+        )}</Part></group>
       )}
       {!hideCar && <Edges state={state} />}
       {!hideCar && <Joints state={state} cur={cur} />}

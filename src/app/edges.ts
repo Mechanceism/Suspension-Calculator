@@ -24,6 +24,8 @@ export interface Edge {
   a: PointKey; b: PointKey; label: string; part: ComponentId;
   /** Both ends are on the frame: an arm's mounts, its pivot axis. */
   mounts?: boolean;
+  /** The line the wheel steers about (the kingpin): the knuckle's own direction. */
+  axis?: boolean;
 }
 export const edgeId = (e: { a: PointKey; b: PointKey }): string => [e.a, e.b].sort().join('–');
 
@@ -37,17 +39,22 @@ export function edgesOf(g: EditableGeometry): Edge[] {
     ];
   };
   const link = (a: PointKey, b: PointKey, label: string, part: ComponentId, mounts = false): Edge => ({ a, b, label, part, ...(mounts ? { mounts } : {}) });
-  const steer = (a: PointKey, b: PointKey, label = 'Steering axis') => link(a, b, label, 'upright');
+  const steer = (a: PointKey, b: PointKey, label = 'Steering axis'): Edge => ({ ...link(a, b, label, 'upright'), axis: true });
+  // (V1, the user: "The steering axis triangle only has 1 edge that is selectable": the knuckle's other sides, as it is drawn: linkageShape.)
+  const knuckle = (...sides: [PointKey, PointKey, string][]) => sides.map(([a, b, name]) => link(a, b, `Knuckle, ${name}`, 'upright'));
+  const toRod = knuckle(['ucaOut', 'trOuter', 'upper joint to tie rod'], ['lcaOut', 'trOuter', 'lower joint to tie rod']);
   const rod = link('trInner', 'trOuter', isBeam(k) ? 'Drag link' : k === 'multilink' ? 'Toe link / tie rod' : 'Tie rod', 'tieRod');
   const by: Partial<Record<typeof k, Edge[]>> = {
-    doubleWishbone: [...arm('uca', 'Upper arm'), ...arm('lca', 'Lower arm'), steer('lcaOut', 'ucaOut'), rod],
-    macpherson: [...arm('lca', 'Lower arm'), steer('lcaOut', 'dmpChassis'), rod],
-    singleArm: [...arm('lca', 'Arm'), steer('lcaOut', 'ucaOut', 'Kingpin'), rod],
-    rigid: [steer('lcaOut', 'ucaOut', 'Kingpin'), rod],
+    doubleWishbone: [...arm('uca', 'Upper arm'), ...arm('lca', 'Lower arm'), steer('lcaOut', 'ucaOut'), ...toRod, rod],
+    macpherson: [...arm('lca', 'Lower arm'), steer('lcaOut', 'dmpChassis'),
+      ...knuckle(['lcaOut', 'dmpArm', 'lower joint to strut'], ['dmpArm', 'trOuter', 'strut to tie rod'], ['lcaOut', 'trOuter', 'lower joint to tie rod']), rod],
+    singleArm: [...arm('lca', 'Arm'), steer('lcaOut', 'ucaOut', 'Kingpin'), ...toRod, rod],
+    rigid: [steer('lcaOut', 'ucaOut', 'Kingpin'), ...toRod, rod],
     multilink: [
       link('ucaFwd', 'ucaOut', 'Upper front link', 'uca'), link('ucaAft', 'ucaOut2', 'Upper rear link', 'uca'),
       link('lcaFwd', 'lcaOut', 'Lower front link', 'lca'), link('lcaAft', 'lcaOut2', 'Lower rear link', 'lca'),
-      link('ucaFwd', 'ucaAft', 'Upper links’ frame mounts', 'uca', true), link('lcaFwd', 'lcaAft', 'Lower links’ frame mounts', 'lca', true), rod,
+      link('ucaFwd', 'ucaAft', 'Upper links’ frame mounts', 'uca', true), link('lcaFwd', 'lcaAft', 'Lower links’ frame mounts', 'lca', true),
+      ...knuckle(['ucaOut', 'ucaOut2', 'between the upper links'], ['ucaOut2', 'lcaOut2', 'rear side'], ['lcaOut', 'lcaOut2', 'between the lower links']), ...toRod, rod,
     ],
     twistBeam: [link('lcaFwd', 'lcaOut', 'Trailing arm', 'lca')],
     beamLeaf: [link('lcaFwd', 'lcaAft', 'Leaf spring (front eye to rear shackle)', 'lca', true)],
@@ -144,14 +151,16 @@ const changed = (key: PointKey, p: Vec3, q: Vec3): Placement['points'] => ([0, 1
 export const placed = (g: EditableGeometry, to: Partial<Record<PointKey, Vec3>>): Placement =>
   ({ points: (Object.keys(to) as PointKey[]).flatMap((k) => changed(k, placeOf(g, k), to[k]!)) });
 
+/** The camber and toe (°) of a wheel's spin axis. */
+const camberToeOf = (n: Vec3) => ({ camber: Math.asin(Math.max(-1, Math.min(1, -n.y))) * DEG, toe: Math.atan2(n.z, n.x) * DEG });
+
 /** `keys` turned as one body by `degrees` about `axis` through `at`; with the wheel, its camber and toe turn too. */
 export function turned(g: EditableGeometry, keys: readonly PointKey[], at: Vec3, axis: Vec3, degrees: number, wheel = false): Placement {
   const u = normalize(axis), a = degrees / DEG;
   const out = placed(g, Object.fromEntries([...new Set(keys)].map((k) => [k, turnAbout(placeOf(g, k), at, u, a)])));
   if (wheel) {
     const s = g.scalars, n = turnAbout(spinAxisFromCamberToe(s.staticCamber.value / DEG, s.staticToe.value / DEG), vec3(0, 0, 0), u, a);
-    out.camber = Math.asin(Math.max(-1, Math.min(1, -n.y))) * DEG;
-    out.toe = Math.atan2(n.z, n.x) * DEG;
+    Object.assign(out, camberToeOf(n));
   }
   return out;
 }
@@ -198,7 +207,7 @@ export function directionOf(g: EditableGeometry, sel: Selection): Direction | nu
   if (three) return planeDir(g, three, sel?.kind === 'points' ? 'the three points’ plane' : sel?.kind === 'component' && sel.id === 'uca' ? 'the upper arm’s plane' : 'the lower arm’s plane');
   if ((sel?.kind === 'component' && sel.id === 'wheel') || (sel?.kind === 'point' && sel.id === 'wheelCenter')) return { kind: 'plane', dir: spinOf(g), label: 'the hub’s face' };
   if (!sel || sel.kind === 'point' || (sel.kind === 'component' && sel.id === 'chassis')) return null;
-  const es = edgesFor(g, sel), e = sel.kind === 'component' && sel.id === 'upright' ? es[0] : es.length === 1 || sel.kind === 'component' ? es[0] : undefined;
+  const es = edgesFor(g, sel), e = sel.kind === 'component' && sel.id === 'upright' ? es.find((x) => x.axis) : es.length === 1 || sel.kind === 'component' ? es[0] : undefined;
   return e ? lineDir(g, e) : null;
 }
 /** The direction a reference gives (null: the car's axes, or what it named isn't there). */
@@ -244,6 +253,21 @@ export function axesFor(g: EditableGeometry, sel: Selection, ref: Reference): { 
   return of ? { ...axesAlong(of), of } : { axes: AXIS, along: null, of: null };
 }
 
+/**
+ * V2 (the user: "the arrow is not alligned properly with the line"): the design with its points and its wheel where they
+ * are drawn, at the corner's travel and steering, for the arrows and rings to lie along the lines and planes seen. `at`:
+ * where a point is drawn.
+ */
+export function asDrawn(g: EditableGeometry, at: (k: PointKey) => Vec3 | undefined, spin: Vec3): EditableGeometry {
+  const points = { ...g.points }, put = (f: EditableGeometry['points'][PointKey][0], value: number) => ({ ...f, value });
+  for (const k of Object.keys(points) as PointKey[]) {
+    const p = at(k), was = points[k];
+    if (p) points[k] = [put(was[0], p.x), put(was[1], p.y), put(was[2], p.z)] as typeof was;
+  }
+  const s = g.scalars, w = camberToeOf(spin);
+  return { ...g, points, scalars: { ...s, staticCamber: { ...s.staticCamber, value: w.camber }, staticToe: { ...s.staticToe, value: w.toe } } };
+}
+
 /** The angle between two directions, 0 – 90°: two lines, two planes, or a line and a plane (0: along it). */
 export function angleBetween(a: Direction, b: Direction): number {
   const c = Math.min(1, Math.abs(dot(normalize(a.dir), normalize(b.dir)))), between = Math.acos(c) * DEG;
@@ -262,8 +286,23 @@ export function turnToAngle(a: Direction, b: Direction, value: number): { axis: 
 // ---------------------------------------------------------------- the tools' state
 
 export const TURN_STEPS = [0.1, 0.5, 1, 5] as const;
-/** `about`: what a turn is about (null: the middle of what is picked). `step`: the buttons' and the snap's step, °. `ref`: what the arrows and rings line up with. */
-export const useEdgeTool = create<{ about: PointKey | null; step: number; ref: Reference }>(() => ({ about: null, step: 0.5, ref: 'car' }));
+/**
+ * `about`: what a turn is about (null: the middle of what is picked). `step`: the buttons' and the snap's step, °.
+ * What the arrows and rings line up with (V2): a line's its own and a part's the car's, till `Car` or `Its line` is pressed
+ * for one (`lines`, `others`: kept for the next pick of that sort); another edge or plane only while the thing it was
+ * picked for is (`other`), so none is left over from an earlier pick.
+ */
+export const useEdgeTool = create<{ about: PointKey | null; step: number; lines: 'car' | 'own'; others: 'car' | 'own'; other: { ref: Reference; sel: string } | null }>(() => ({ about: null, step: 0.5, lines: 'own', others: 'car', other: null }));
+const selKey = (sel: Selection): string => (sel?.kind === 'edge' ? edgeId(sel) : JSON.stringify(sel));
+/** One line is picked: an edge, its two points, or a part that is one (a tie rod). */
+export const isLine = (g: EditableGeometry, sel: Selection): boolean => !!sel && (sel.kind === 'edge' || (sel.kind === 'points' && sel.ids.length === 2 && !!findEdge(g, sel.ids[0]!, sel.ids[1]!))
+  || (sel.kind === 'component' && sel.id !== 'upright' && directionOf(g, sel)?.kind === 'line'));
+/** What the arrows and rings line up with for what is picked. */
+export const referenceFor = (t: Pick<ReturnType<typeof useEdgeTool.getState>, 'lines' | 'others' | 'other'>, g: EditableGeometry, sel: Selection): Reference =>
+  (t.other && t.other.sel === selKey(sel) ? t.other.ref : isLine(g, sel) ? t.lines : t.others);
+export const useReference = (g: EditableGeometry, sel: Selection): Reference => useEdgeTool((t) => referenceFor(t, g, sel));
+export const setReference = (g: EditableGeometry, sel: Selection, ref: Reference): void =>
+  useEdgeTool.setState(ref === 'car' || ref === 'own' ? { [isLine(g, sel) ? 'lines' : 'others']: ref, other: null } : { other: { ref, sel: selKey(sel) } });
 /** The turn's center for these points. */
 export const aboutOf = (about: PointKey | null, ids: readonly PointKey[]): PointKey | null => (about && ids.includes(about) ? about : null);
 

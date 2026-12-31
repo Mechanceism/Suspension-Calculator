@@ -3,7 +3,7 @@
  * a link, the steering axis), the angles of a part's edges, and turning what is picked.
  */
 import { useState } from 'react';
-import { TURN_STEPS, aboutOf, angleBetween, armPlane, axesFor, directionOf, edgeAngles, edgeId, edgesFor, edgesOf, findEdge, heldEnd, middleOf, placed, placeOf, planeAngles, references, turned, turnToAngle, turnLock, turnsWheel, useEdgeTool, withEdgeAngle, type Edge, type Placement, type Reference } from '../edges';
+import { TURN_STEPS, aboutOf, angleBetween, armPlane, axesFor, directionOf, edgeAngles, edgeId, edgesFor, edgesOf, findEdge, heldEnd, middleOf, placed, placeOf, planeAngles, references, turned, turnToAngle, turnLock, turnsWheel, useEdgeTool, useReference, setReference, withEdgeAngle, type Edge, type Placement, type Reference } from '../edges';
 import { add, distance, scale, sub, type Vec3 } from '../../core/math/vec3';
 import { parseValue } from '../../core/units/units';
 import { pointLabel } from '../components';
@@ -81,9 +81,9 @@ const TURNS = [
 
 /** T7: what the arrows and rings line up with: the car's axes, the picked thing's own, or another edge, arm or the hub. */
 export function ReferencePick({ sel }: { sel: Selection }) {
-  const geom = useApp((s) => s.geom), ref = useEdgeTool((s) => s.ref);
+  const geom = useApp((s) => s.geom), ref = useReference(geom, sel);
   const own = directionOf(geom, sel), list = references(geom), other = list.some((r) => r.id === ref);
-  const set = (r: Reference) => useEdgeTool.setState({ ref: r });
+  const set = (r: Reference) => setReference(geom, sel, r);
   const carOn = ref === 'car' || (ref === 'own' && !own) || (ref !== 'own' && !other);
   return (
     <div className="ref-pick" role="group" aria-label="Line up with">
@@ -104,13 +104,13 @@ export function ReferencePick({ sel }: { sel: Selection }) {
 function ownAxis(edges: readonly Edge[], sel: Selection): Edge | undefined {
   if (sel?.kind !== 'component') return undefined;
   if (sel.id === 'uca' || sel.id === 'lca') return edges.find((e) => e.part === sel.id && e.mounts);
-  return sel.id === 'upright' || sel.id === 'wheel' ? edges.find((e) => e.part === 'upright') : undefined;
+  return sel.id === 'upright' || sel.id === 'wheel' ? edges.find((e) => e.axis) : undefined;
 }
 
 /** Turn what is picked, by steps or a typed angle, about its middle or one of its points. */
 export function TurnSection({ sel, ids, open = true }: { sel: Selection; ids: PointKey[]; open?: boolean }) {
   const geom = useApp((s) => s.geom), locks = useApp((s) => s.locks), root = useApp((s) => rootOf(s.activeCorner, s.links));
-  const { about: picked, step, ref } = useEdgeTool();
+  const { about: picked, step } = useEdgeTool(), ref = useReference(geom, sel);
   const wheel = turnsWheel(sel), about = aboutOf(picked, ids);
   if (!ids.length || (ids.length < 2 && !wheel)) return null;
   const at = about ? placeOf(geom, about) : middleOf(ids.map((k) => placeOf(geom, k)));

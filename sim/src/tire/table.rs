@@ -6,9 +6,15 @@ use crate::segments::G;
 
 pub const DH: f64 = 0.5; pub const DT: f64 = 0.025; pub const T0: f64 = -0.2; pub const COLS: usize = 17;
 #[derive(Clone, Debug)]
-pub struct TireTable { pub data: Vec<f64>, pub h_lo: f64, pub h_hi: f64, pub rows: usize }
+pub struct TireTable {
+    pub data: Vec<f64>, pub h_lo: f64, pub h_hi: f64, pub rows: usize,
+    /// A dually: half the distance between its two tires; the table is one of them, read at each one's height. 0: one tire.
+    pub half: f64,
+}
 impl TireTable {
     pub fn new(profile: &TireProfile, model: &TireForceModel) -> TireTable {
+        let half = profile.dual().map_or(0.0, |w| w / 2.0);
+        let profile = &profile.single();
         let r = profile.radius;
         let (h_lo, h_hi) = (r - 90.0, r + 2.0);
         let rows = round((h_hi - h_lo) / DH) as usize + 1;
@@ -17,10 +23,17 @@ impl TireTable {
             let patch = local_patch(profile, h_lo + i as f64 * DH, T0 + j as f64 * DT, true);
             data[i * COLS + j] = if patch.in_contact { tire_force(model, profile, &patch).force } else { 0.0 };
         } }
-        TireTable { data, h_lo, h_hi, rows }
+        TireTable { data, h_lo, h_hi, rows, half }
     }
     #[inline]
     pub fn at(&self, h0: f64, tilt: f64) -> f64 {
+        if self.half > 0.0 { return self.one(h0 - self.half * tilt, tilt) + self.one(h0 + self.half * tilt, tilt); }
+        self.one(h0, tilt)
+    }
+    /// Above this height nothing touches, at this lean.
+    pub fn top(&self, tilt: f64) -> f64 { self.h_hi + self.half * tilt.abs() }
+    #[inline]
+    fn one(&self, h0: f64, tilt: f64) -> f64 {
         if h0 >= self.h_hi { return 0.0; }
         let nt = COLS; let d = &self.data;
         let fi = max(0.0, (h0 - self.h_lo) / DH); let fj = min(nt as f64 - 1.0, max(0.0, (tilt - T0) / DT));

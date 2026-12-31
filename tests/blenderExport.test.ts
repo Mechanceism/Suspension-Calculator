@@ -127,7 +127,7 @@ describe('the Blender script', () => {
     }
   });
 
-  it('sizes: generic, or the Strength window’s tube', () => {
+  it('sizes: generic, or the part strengths’ tube', () => {
     const tube = { source: 'tube' as const, material: '4130', od: 16, wall: 1.65 };
     useApp.setState({ strength: { ...st().strength, parts: { FL: { 'tie rod': tube } } } });
     const g = blenderData(st(), { ...DEFAULT_BLENDER, detail: 'generic', sweeps: { bump: false, roll: false, steer: false } });

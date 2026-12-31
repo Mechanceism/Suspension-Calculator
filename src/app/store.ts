@@ -4,7 +4,6 @@
  */
 import type { CornerTopic, VehicleTopic } from './topics';
 import { create } from 'zustand';
-import { BOUND_KINDS, BOUND_META, type BoundKind } from '../core/optimize/vehicle';
 import { parseValue, formatValue, type Quantity } from '../core/units/units';
 import { vec3, type Vec3 } from '../core/math/vec3';
 import { customFromWishbone, type CustomLinkage } from '../core/suspension/customLinkage';
@@ -22,9 +21,11 @@ import { add, sub } from '../core/math/vec3';
 import type { TireProfile } from '../core/tire/geometry';
 import type { TireForceModel } from '../core/tire/model';
 import { parseTireSize } from '../core/tire/size';
+import { tireWheelMass } from '../core/tire/scale';
 import type { FixedCaseKind } from '../core/optimize/vehicle';
 import type { HeldLearning } from '../core/optimize/heldLearning';
 import { starterGoals, type GoalRow } from './goalList';
+import { defaultLimits, type LimitRow } from './limitList';
 import { DEFAULT_GRIP } from '../core/tire/grip';
 import { DEFAULT_MF, type MFCoeffs } from '../core/tire/magicFormula';
 import type { TirModel } from '../core/tire/tir';
@@ -215,11 +216,13 @@ export type Selection =
   | { kind: 'component'; id: ComponentId }
   | { kind: 'point'; id: PointKey }
   | { kind: 'points'; ids: PointKey[] }
+  /** Round 39, L1: the line between two points (edges.ts). */
+  | { kind: 'edge'; a: PointKey; b: PointKey }
   | null;
 
 /** Hardpoints covered by a selection (for moving / highlighting). */
 export const selectedPoints = (sel: Selection, partPoints: (id: ComponentId) => PointKey[]): PointKey[] =>
-  !sel ? [] : sel.kind === 'point' ? [sel.id] : sel.kind === 'points' ? sel.ids : partPoints(sel.id);
+  !sel ? [] : sel.kind === 'point' ? [sel.id] : sel.kind === 'points' ? sel.ids : sel.kind === 'edge' ? [sel.a, sel.b] : partPoints(sel.id);
 /** Where the first measure pick was (to refuse picking the same place again). */
 let firstMeasurePos: Vec3 | null = null;
 
@@ -247,7 +250,16 @@ export interface EditableGeometry {
   custom?: CustomLinkage;
   /** Round 38, step 6: a second spring, damper or both on its own mounts (secChassis, secArm). */
   second?: EditableSecond;
+  /** Round 39, L3: a dually, two of the tire side by side on the hub; `spacing` between their middles. */
+  dual?: { spacing: Field };
 }
+
+/** The tire's middle inboard of the hub's face: the wheel offset (a dually's two sit either side of the face). */
+export const wheelEt = (e: Pick<EditableGeometry, 'scalars' | 'dual'>): number => (e.dual || !Number.isFinite(e.scalars.wheelOffset.value) ? 0 : e.scalars.wheelOffset.value);
+/** The width over the tire, or over a dually's two. */
+export const overallTireWidth = (e: Pick<EditableGeometry, 'scalars' | 'dual'>): number => mountedTireWidth(e.scalars) + (e.dual ? e.dual.spacing.value : 0);
+/** The usual distance between a dually's tires for their width: a gap of about 15 % (so the sidewalls don't touch when loaded). */
+export const usualDualSpacing = (width: number): number => Math.round((width * 1.15) / 5) * 5;
 
 export const VIS_KEYS = [
   'chassis', 'uca', 'lca', 'upright', 'tieRod', 'wheel',
@@ -351,7 +363,7 @@ export function toGeometry(e: EditableGeometry, mainRate?: number): DoubleWishbo
   const s = e.scalars;
   const spinAxis = spinAxisFromCamberToe((s.staticCamber.value * Math.PI) / 180, (s.staticToe.value * Math.PI) / 180);
   // The stored point is the hub's mounting face; the tire's centerline sits the wheel offset (ET) inboard of it.
-  const et = Number.isFinite(s.wheelOffset.value) ? s.wheelOffset.value : 0;
+  const et = wheelEt(e);
   const hub = p('wheelCenter');
   const kind = e.kind ?? 'doubleWishbone';
   // Second upright points: the multilink's rear links, or a steered solid axle's kingpin (top / bottom).
@@ -372,7 +384,7 @@ export function toGeometry(e: EditableGeometry, mainRate?: number): DoubleWishbo
       center: vec3(hub.x - et * spinAxis.x, hub.y - et * spinAxis.y, hub.z - et * spinAxis.z),
       spinAxis,
       radius: s.tireDiameter.value / 2,
-      width: mountedTireWidth(s),
+      width: overallTireWidth(e),
     },
     // MacPherson: the damper is the strut (its lower point is on the upright); multilink: on the upright;
     // no suspension: no spring or damper.
@@ -523,7 +535,7 @@ export function convertGeometry(e: EditableGeometry, kind: SuspensionKind): Edit
     put('dmpChassis', vec3(c.x - 112 + (up.x / ul) * coilLen, c.y - 117 + (up.y / ul) * coilLen, c.z + 30));
   }
   if (kind === 'macpherson') {
-    const w = mountedTireWidth(e.scalars);
+    const w = overallTireWidth(e);
     const lowerX = Math.min(ubj.x, hub.x - (Number.isFinite(w) ? w : 200) / 2 - 25);
     put('dmpArm', vec3(lowerX, (lbj.y + ubj.y) / 2 + 60, (lbj.z + ubj.z) / 2));
     put('dmpChassis', vec3(ubj.x - 60, ubj.y + 330, ubj.z - 20));
@@ -570,6 +582,7 @@ export function toProfile(e: EditableGeometry): TireProfile {
     width: mountedTireWidth(s),
     shoulderRadius: s.shoulderRadius.value,
     rimRadius: s.rimDiameter.value / 2,
+    ...(e.dual ? { dualSpacing: e.dual.spacing.value } : {}),
   };
 }
 
@@ -594,7 +607,10 @@ export function parseField(text: string, quantity: Quantity, prev: Field): Field
   return r.ok ? { text, value: r.value } : { text, value: prev.value, error: r.error };
 }
 
-const inspect = (s: { workspace: Workspace }) => (s.workspace === 'vehicle' ? { vehicleTab: 'inspector' as const } : { leftTab: 'inspector' as const });
+/** What is picked shows in the Inspector; the strengths stay open instead, as they mark its rows (T9). */
+const inspect = (s: { workspace: Workspace; leftTab: CornerTopic; vehicleTab: VehicleTopic }) => (s.workspace === 'vehicle'
+  ? (s.vehicleTab === 'strength' ? {} : { vehicleTab: 'inspector' as const })
+  : s.workspace === 'corner' && s.leftTab === 'strength' ? {} : { leftTab: 'inspector' as const });
 
 export interface AppState extends DesignState {
   presetId: string;
@@ -911,6 +927,8 @@ export interface AppState extends DesignState {
   movePoints(keys: PointKey[], delta: Vec3): void;
   /** Set one coordinate of several hardpoints at once (used by dragging). */
   setPointsAxis(updates: { key: PointKey; axis: 0 | 1 | 2; value: number }[]): void;
+  /** Points put at new places, and the wheel's camber and toe with them (edges.ts: a turn, an angle set). */
+  place(to: import('./edges').Placement, /** The design they are placed in (a drag: as it was when it began). */ from?: EditableGeometry): void;
   /** Shift/Ctrl-click: add or remove points from a multi-selection. */
   toggleSelectPoints(keys: PointKey[]): void;
   /** Set one coordinate of a hardpoint to a base-unit value (used by dragging). */
@@ -934,6 +952,9 @@ export interface AppState extends DesignState {
   /** Rocker layout: move the pushrod's lower end to an arm or the knuckle. */
   setPushrodOn(on: ArmChoice): void;
   /** Round 38, step 6: a second spring, damper or both added to the active design, or what it is changed; null: taken out. */
+  /** Round 39, L3: two tires side by side on this corner's hub, or one. */
+  setDual(on: boolean): void;
+  setDualSpacing(text: string): void;
   setSecond(what: SecondWhat | null): void;
   setSecondField(key: SecondKey, text: string): void;
   /** What its lower end is on (its point stays where it is). */
@@ -1386,8 +1407,8 @@ export interface VehicleOptimizerSetup {
   caseSource?: string;
   /** Gradient runs (1 = local from the current design; more = wide search from the best DOE samples too). */
   starts?: number;
-  /** F28 (round 5): bounds on the characteristics (generic, wide; on by default). */
-  bounds: Record<BoundKind, { on: boolean; min: Field; max: Field }>;
+  /** Round 39: the project's limits (limitList.ts), every optimizer's; none on until a setting or the user turns one on. */
+  limits: LimitRow[];
   /** F28: at a bound mid-run, ask whether to go past it (off: stay within). */
   askLimits: boolean;
   /**
@@ -1437,12 +1458,9 @@ export const DEFAULT_RATE_BATCH = 12;
 /** The loop's settings in use (registered by the loop's module): what a project without its own saves. */
 export const loopInUse: { get: () => LoopSettings | undefined } = { get: () => undefined };
 
-export const defaultBounds = (): VehicleOptimizerSetup['bounds'] =>
-  Object.fromEntries(BOUND_KINDS.map((k) => [k, { on: true, min: field(BOUND_META[k].min, 'ratio'), max: field(BOUND_META[k].max, 'ratio') }])) as VehicleOptimizerSetup['bounds'];
-
 export function defaultVehicleOptimizerSetup(): VehicleOptimizerSetup {
   return {
-    bounds: defaultBounds(),
+    limits: defaultLimits(),
     askLimits: true,
     ranges: {},
     // Round 21, V4: the steering's limits on by default (goalList.ts STARTER_GOALS).
@@ -2980,9 +2998,20 @@ export const useApp = create<AppState>((set, get) => ({
     }
     set({ geom: { ...geom, points }, presetId: 'custom' });
   },
+  place: (to, from) => {
+    const geom = from ?? get().geom, points = { ...geom.points }, scalars = { ...geom.scalars };
+    for (const u of to.points) {
+      const triple = [...points[u.key]] as [Field, Field, Field];
+      triple[u.axis] = field(u.value);
+      points[u.key] = triple;
+    }
+    if (to.camber !== undefined) scalars.staticCamber = field(Number(to.camber.toFixed(3)), 'angle');
+    if (to.toe !== undefined) scalars.staticToe = field(Number(to.toe.toFixed(3)), 'angle');
+    if (from || to.points.length || to.camber !== undefined || to.toe !== undefined) set({ geom: { ...geom, points, scalars }, presetId: 'custom' });
+  },
   toggleSelectPoints: (keys) => {
     const sel = get().selection;
-    const current = sel?.kind === 'point' ? [sel.id] : sel?.kind === 'points' ? sel.ids : [];
+    const current = sel?.kind === 'point' ? [sel.id] : sel?.kind === 'points' ? sel.ids : sel?.kind === 'edge' ? [sel.a, sel.b] : [];
     const allIn = keys.every((k) => current.includes(k));
     const next = allIn ? current.filter((k) => !keys.includes(k)) : [...new Set([...current, ...keys])];
     set({
@@ -3173,6 +3202,26 @@ export const useApp = create<AppState>((set, get) => ({
     const from = geom.pushrodOn ?? 'lca';
     const moved = from !== 'upright' && on !== 'upright' ? transferArmPoint(lo, g[from as 'uca' | 'lca'], g[on]) : lo;
     set({ geom: { ...geom, pushrodOn: on, points: { ...geom.points, prArm: fields(moved) } }, presetId: 'custom' });
+  },
+  setDual: (on) => {
+    const s = get(), g = s.geom, sc = g.scalars;
+    if (on === !!g.dual) return;
+    const w = mountedTireWidth(sc), rim = sc.rimWidth.value;
+    // The second wheel and tire are unsprung with the first.
+    const kg = tireWheelMass({ outer: sc.tireDiameter.value, width: sc.tireWidth.value, rim: sc.rimDiameter.value }, rim > 0 ? rim : undefined);
+    const { dual: _d, ...one } = g;
+    const mass = Math.max(1, s.spring.unsprungMass.value + (on ? kg : -kg));
+    set({
+      geom: on ? { ...g, dual: { spacing: field(usualDualSpacing(w)) } } : one,
+      spring: { ...s.spring, unsprungMass: field(Number(mass.toFixed(1)), 'mass') }, presetId: 'custom',
+    });
+    s.notify(on
+      ? `Two tires side by side, ${usualDualSpacing(w)} mm apart, either side of the hub’s face. About ${kg.toFixed(0)} kg for the second wheel and tire is added to the unsprung mass (the car’s own mass is left as you set it).`
+      : `One tire. About ${kg.toFixed(0)} kg is taken off the unsprung mass.`, 'info');
+  },
+  setDualSpacing: (text) => {
+    const g = get().geom;
+    if (g.dual) set({ geom: { ...g, dual: { spacing: parseField(text, 'length', g.dual.spacing) } }, presetId: 'custom' });
   },
   setSecond: (what) => {
     const s = get();

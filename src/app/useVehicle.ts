@@ -38,7 +38,7 @@ import type { SharedDesign } from './store';
 import { vec3, distance, dot, Y_AXIS, type Vec3 } from '../core/math/vec3';
 import { secondOf, type SecondWhat } from './second';
 import { roadEffective } from '../core/tests/segments';
-import { tireGripFor, tireGripForCorner, aeroOf, cornerLinksOf, frameTwistOf } from './optimizer';
+import { sameGrip, tireGripFor, tireGripForCorner, aeroOf, cornerLinksOf, frameTwistOf } from './optimizer';
 import { tireOf } from './tireNodes';
 
 const G = 9.80665;
@@ -358,7 +358,7 @@ export function useVehicle(enabled: boolean): VehicleModel | null {
           if (s.autoPreload && !rigid && !mono) freeLength = atRest.freeLength[id] ??= fitFreeLength(b.corner, d.spring.springRate.value, Math.max(0, staticLoads[id] - mu * G), restTravel(id));
         }
         corners.push({
-          id, table: table!, ...(axleRef ? { axle: axleRef } : {}), unsprungMass: mu, ...(rigid ? { rigid: true } : {}), tire: { profile: b.profile, model: b.model, ...(tireOf(tires, id) !== tireOf(tires, 'FL') ? { grip: tireGripForCorner({ tires }, id) } : {}) }, brake: s.settings[id].brake, abs: absFor(s, id), ...(absLowFor(s, id) ? { absLow: true } : {}),
+          id, table: table!, ...(axleRef ? { axle: axleRef } : {}), unsprungMass: mu, ...(rigid ? { rigid: true } : {}), tire: { profile: b.profile, model: b.model, ...(!sameGrip({ ...s, tires }, id, 'FL') ? { grip: tireGripForCorner({ ...s, tires }, id) } : {}) }, brake: s.settings[id].brake, abs: absFor(s, id), ...(absLowFor(s, id) ? { absLow: true } : {}),
           drive: s.settings[id].powered ? s.settings[id].drive : 'none',
           ...(u && secondTable ? { second: { table: secondTable, chassis: u.chassis, spring: u.springRate ? { rate: u.springRate, freeLength: u.freeLength ?? 0 } : null, damper: u.damping ?? null } } : {}),
           spring: {
@@ -389,7 +389,7 @@ export function useVehicle(enabled: boolean): VehicleModel | null {
         accelG, driveSplit: v.driveSplit.value / 100,
         ...(s.cornerLinks?.length ? { links: cornerLinksOf(s.cornerLinks) } : {}),
         shared: fitMonoshocks({ front: toAxle(s.shared.front), rear: toAxle(s.shared.rear) }, corners, (id) => Math.max(0, staticLoads[id] - all[rootOf(id, s.links)].spring.unsprungMass.value * G), restTravel, s.autoPreload),
-        gravityScale: road.gravityScale, groundOffset: wheelBumps, tireGrip: tireGripFor({ tires }, 'front'),
+        gravityScale: road.gravityScale, groundOffset: wheelBumps, tireGrip: tireGripFor({ ...s, tires }, 'front'),
         diff: { front: s.settings.FL.diff, rear: s.settings.RL.diff },
         ...(center && center !== 'open' ? { centerDiff: center } : {}),
         // (Playing a test back: the frame's own speed for the aero, A4.)

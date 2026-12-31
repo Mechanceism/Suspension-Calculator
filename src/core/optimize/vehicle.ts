@@ -39,7 +39,7 @@ import type { EffortSpec } from '../suspension/steeringEffort';
 import type { BrakeSystem, BrakeDetail, BiasCurve } from '../vehicle/brakes';
 import type { ShimmySpec } from './shimmyOf';
 import type { SteerSystem } from '../tests/steerTorque';
-import { sampleCorner, type Variable, type Hold, type ProgressInfo, type Goal } from './corner';
+import { sampleCorner, type Variable, type Hold, type ProgressInfo, type Goal, type GoalKind } from './corner';
 
 export type VehicleGoalKind =
   | 'grip' | 'lateralLimit' | 'brakingLimit' | 'contactArea' | 'inclination' | 'roll' | 'lltd' | 'rollStiffness' | 'pitch' | 'antiDive' | 'antiSquat' | 'bumpSteer' | 'testPass' | 'testReserve' | 'testTime'
@@ -71,8 +71,8 @@ export const VEHICLE_GOAL_META: Record<VehicleGoalKind, VehicleGoalMeta> = {
   lltd: { short: 'LLTD front', label: 'Front share of lateral load transfer', unit: '%', target: 50, tolerance: 0.5, uses: 'lateral', hint: 'Above ~50% the car tends to understeer.' },
   rollStiffness: { short: 'Roll stiff. front', label: 'Front share of roll stiffness', unit: '%', target: 50, tolerance: 0.5, uses: 'lateral', hint: 'Front axle\'s share of the load moved through the springs and anti-roll bars (the body-roll part of the transfer; roll centers from each design). More front = more understeer.' },
   pitch: { short: 'Brake pitch', label: 'Pitch under braking', unit: '°', target: 0.5, tolerance: 0.02, uses: 'braking', hint: 'Nose-down pitch in the braking case.' },
-  antiDive: { short: 'Anti-dive', label: 'Anti-dive (front, braking)', unit: '%', target: 20, tolerance: 1, uses: 'geometry', hint: 'Classic geometric anti-dive at static height from the side-view IC, brake mount and bias.' },
-  antiSquat: { short: 'Anti-squat', label: 'Anti-squat (rear, accelerating)', unit: '%', target: 30, tolerance: 1, uses: 'geometry', hint: 'Classic geometric anti-squat of the powered rear corners (needs powered rear corners).' },
+  antiDive: { short: 'Anti-dive', label: 'Anti-dive (front, braking)', unit: '%', target: 20, tolerance: 1, uses: 'geometry', hint: 'How much of the front’s dive under braking the arms hold instead of the springs: 0 % is none of it, 100 % is no dive from braking. Works from the front corners’ side-view geometry, the wheelbase, the CG height, the brake share and where the brakes are mounted. Anti angle is one corner’s geometry alone, in degrees.' },
+  antiSquat: { short: 'Anti-squat', label: 'Anti-squat (rear, accelerating)', unit: '%', target: 30, tolerance: 1, uses: 'geometry', hint: 'How much of the rear’s squat under power the arms hold instead of the springs: 0 % is none of it, 100 % is no squat. Needs powered rear corners. Anti angle is one corner’s geometry alone, in degrees.' },
   testReserve: { short: 'Test reserve', label: 'More grip reserve in the tests (largest)', unit: '%', target: 0, tolerance: 1, maximize: true, uses: 'all', hint: 'Lowers every state\'s worst tire grip use, weighted by test priority and segment weight (the worst states count most). Use it to improve a test that already passes. Placeholder grip model.' },
   testTime: { short: 'Test time', label: 'Fastest test time (speeds as maximums)', unit: '', target: 0, tolerance: 1, minimize: true, uses: 'all', hint: 'The tests whose speeds are maximums are scored on their time (the driver planning to its push, the ladder included) in the Tests optimize loop: its weight is how much time counts against the grip reserve and the ride (0: not at all; 1: 1 % faster ≈ 1 point of score; a Fail still costs 100, a warning nothing). Within each round the geometry is moved toward less grip use at the planned speeds (the same push then plans them faster). Shown in the optimize log as the time before → after.' },
   testPass: { short: 'Test passes', label: 'Every tire within its grip (test must pass)', unit: '%', target: 90, tolerance: 1, uses: 'all', hint: 'No tire in any load case may use more than this share of its grip (100% = sliding). With a test selected as the load cases, this makes the test pass with margin. Grip model is a placeholder until real tire data.' },
@@ -85,7 +85,7 @@ export const VEHICLE_GOAL_META: Record<VehicleGoalKind, VehicleGoalMeta> = {
   drop: { short: 'Drop', label: 'Survives a drop of, at least', unit: 'm', target: 0.5, tolerance: 0.01, atLeast: true, uses: 'drop', hint: 'The flat drop (level, from a standstill) the car takes before its suspension runs out of travel: the energy the springs, bump stops and tires store from ride height to full bump against the car\'s weight falling the drop plus how far the body sinks (the dampers\' share left out: on the safe side). Ride height, the motion ratios and the bump travel move it. After a run the real drop from the target is driven (parts and the driver judged as in Vehicle results → Drop height); if it fails, the target goes up 10 % and the run continues (at most twice). Only a value below the target counts.' },
   returnTime: { short: 'Back to center', label: 'Back to center within (steering let go mid-turn)', unit: 's', target: 1.5, tolerance: 0.02, limit: true, uses: 'geometry', hint: 'Round 21: the steering wheel let go mid-turn (Steering → Power steering and the driver: the speed and lateral g of the check), hands off: the time until the wheels are back within 10 % of where they were — the trail (caster and the tire\u2019s pneumatic trail) turns them back against the steering\u2019s friction and inertia. Too little trail and it is slow or stops short (the friction holds it); only above the limit counts. With Overshoot at most and Effort at speed, caster comes from these instead of a target.' },
   returnOvershoot: { short: 'Overshoot', label: 'Overshoot past center at most (steering let go mid-turn)', unit: '%', target: 15, tolerance: 0.5, limit: true, uses: 'geometry', hint: 'Round 21: in the same check, how far the wheels swing past center after coming back, as a share of where they started: too much trail (or too little damping) and the steering overshoots and oscillates. Only above the limit counts.' },
-  partStrength: { short: 'Part strength', label: 'Parts with their own strength within their safety factor (load cases)', unit: '%', target: 100, tolerance: 1, limit: true, uses: 'all', hint: 'Round 23: in every load case (a test\u2019s steady states when one is selected), each part with a strength or a safety factor of its own (Strength window: your figures, a tube, a catalog rating) \u2014 its load \u00d7 the factor it needs, as a share of its strength. 100 % = right at its factor; only above the limit counts. Reported: the nearest part. Parts left on the estimate aren\u2019t judged: the estimate is rated for what the part\u2019s own geometry puts on it, so moving points moves it too (as the tests\u2019 *Part under its safety factor*). The tests\u2019 own drives can load parts harder than these steady states (bumps, landings): check *Weakest parts* in the results.' },
+  partStrength: { short: 'Part strength', label: 'Parts with their own strength within their safety factor (load cases)', unit: '%', target: 100, tolerance: 1, limit: true, uses: 'all', hint: 'Round 23: in every load case (a test\u2019s steady states when one is selected), each part with a strength or a safety factor of its own (Part strengths: your figures, a tube, a catalog rating) \u2014 its load \u00d7 the factor it needs, as a share of its strength. 100 % = right at its factor; only above the limit counts. Reported: the nearest part. Parts left on the estimate aren\u2019t judged: the estimate is rated for what the part\u2019s own geometry puts on it, so moving points moves it too (as the tests\u2019 *Part under its safety factor*). The tests\u2019 own drives can load parts harder than these steady states (bumps, landings): check *Weakest parts* in the results.' },
   bumpSteer: { short: 'Bump steer', label: 'Bump steer (every design)', unit: '°', target: 0, tolerance: 0.01, uses: 'geometry', hint: 'Keeps every corner design free of bump steer over the travel range while the rest is optimized. Reported: worst deviation, °.' },
 };
 export const VEHICLE_GOAL_KINDS = Object.keys(VEHICLE_GOAL_META) as VehicleGoalKind[];
@@ -134,32 +134,28 @@ export interface VehicleDesignIn {
 }
 
 /**
- * F28 (round 5): bounds on the characteristics — generic, wide, the same for every car — so optimizing for lap
- * time can't wander into what no one would build (F12: bump steer 9.5 °/100 mm, negative trail, 88 mm scrub).
- * Inside a bound nothing changes; past it the excess costs heavily (a wall). Per design (the steering ones for
- * steered designs only); anti-dive / anti-squat for the car.
+ * F28 (round 5), round 39: limits on any characteristic — a goal's number, a design's (each design with a corner in
+ * scope, the steering ones for steered designs only) or the car's (its own meaning where both have the name; bump steer:
+ * each design's). Inside a limit nothing changes; past it the excess costs heavily (a wall). A kind may be given more
+ * than once, for other corners.
  */
-export type BoundKind = 'camberGain' | 'rollCenter' | 'bumpSteer' | 'trackChange' | 'kpi' | 'caster' | 'scrubRadius' | 'trail' | 'antiDive' | 'antiSquat';
-export interface Bound { kind: BoundKind; min?: number; max?: number }
-export const BOUND_META: Record<BoundKind, { label: string; unit: string; min: number; max: number; steered?: boolean; car?: boolean; hint: string }> = {
-  camberGain: { label: 'Camber gain', unit: '°/100 mm', min: -6, max: 1, hint: 'Camber change per 100 mm of bump (− = top in).' },
-  rollCenter: { label: 'Roll center height', unit: 'mm', min: -50, max: 250, hint: 'Static, above the ground.' },
-  bumpSteer: { label: 'Bump steer', unit: '°/100 mm', min: -2, max: 2, hint: 'Toe change per 100 mm of travel: the wheel steering itself over bumps and in roll.' },
-  trackChange: { label: 'Track change', unit: 'mm/100 mm', min: -20, max: 20, hint: 'The tire sliding sideways as the suspension moves (scrub).' },
-  kpi: { label: 'KPI', unit: '°', min: 0, max: 20, steered: true, hint: 'Kingpin inclination (steered designs).' },
-  caster: { label: 'Caster', unit: '°', min: -1, max: 12, steered: true, hint: 'Steered designs.' },
-  scrubRadius: { label: 'Scrub radius', unit: 'mm', min: -40, max: 80, steered: true, hint: 'At the ground (steered designs): large values kick the steering.' },
-  trail: { label: 'Mechanical trail', unit: 'mm', min: -10, max: 60, steered: true, hint: 'Steered designs: negative trail makes the steering want to turn further by itself.' },
-  antiDive: { label: 'Anti-dive', unit: '%', min: -20, max: 100, car: true, hint: 'Front, braking.' },
-  antiSquat: { label: 'Anti-squat', unit: '%', min: -20, max: 120, car: true, hint: 'Rear, accelerating.' },
-};
-export const BOUND_KINDS = Object.keys(BOUND_META) as BoundKind[];
-/** A bound a design (or the car: root null) is at or past. */
+export type BoundKind = VehicleGoalKind | GoalKind;
+export interface Bound {
+  /** The app's row, given back with what it's at. */
+  id?: string;
+  kind: BoundKind;
+  /** Absent: no limit on that side. */
+  min?: number; max?: number;
+  /** The corners it's about (absent: all four). */
+  corners?: CornerId[];
+}
+/** A limit a design (or the car: root null) is at or past. */
 export interface ActiveBound {
+  id?: string;
   root: CornerId | null; kind: BoundKind; side: 'min' | 'max'; value: number;
-  /** The bound it is held at: the set one, or the start's value when the design started past it (`held`). */
+  /** The end it is held at: the set one, or the start's value when the design started past it (`held`). */
   bound: number;
-  /** Past the set bound from the start: held to no worse than its start value (`bound`), the set one being `set`. */
+  /** Past the set end from the start: held to no worse than its start value (`bound`), the set one being `set`. */
   held?: boolean; set?: number;
 }
 
@@ -575,12 +571,11 @@ export const evaluateVehicle = (p: VehicleProblem, geometries: Partial<Record<Co
  */
 export const vehicleGoalValue: (kind: VehicleGoalKind, p: VehicleProblem, e: VehicleEval, corners?: CornerId[]) => number | null = engine('vehicleGoalValue');
 
-/** The bounded characteristics' values now: per design (one travel sweep each), and the car's anti-dive / anti-squat. */
-export const boundValues: (p: VehicleProblem, e: VehicleEval) => { root: CornerId | null; kind: BoundKind; value: number | null }[] = engine('boundValues');
+/** The limited characteristics' values now, each with its limit's row: per design (one travel sweep each), and the car's. */
+export const boundValues: (p: VehicleProblem, e: VehicleEval) => { root: CornerId | null; kind: BoundKind; id: string; value: number | null }[] = engine('boundValues');
 
 /** The bounds a result is at (within 2 % of the span) or past. */
-export const activeBounds = (p: VehicleProblem, e: VehicleEval, start?: Map<string, number>): ActiveBound[] =>
-  call('activeBounds', [p, e, start && [...start].map(([k, value]) => { const [root, kind] = k.split('.'); return { root: root === 'null' ? null : root, kind, value }; })]);
+export const activeBounds: (p: VehicleProblem, e: VehicleEval, start?: { root: CornerId | null; /** Which of the problem's limits. */ i: number; value: number }[]) => ActiveBound[] = engine('activeBounds');
 
 /**
  * Round 10, L4i: a check whether a design (x) keeps within the characteristic limits, as the optimizer holds them: a

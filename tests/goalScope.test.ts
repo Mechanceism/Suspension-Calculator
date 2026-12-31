@@ -117,7 +117,7 @@ describe('the one goal list (R3)', () => {
       { ...newRow('roll'), on: false },
     ];
     const { goals, designGoals } = carGoalsOf(rows, rootIn);
-    expect(goals.map((g) => [g.kind, g.corners ?? 'all'])).toEqual([['lltd', 'all'], ['grip', ['FL', 'FR']]]);
+    expect(goals.map((g) => [g.kind, g.corners ?? 'all'])).toEqual([['grip', ['FL', 'FR']], ['lltd', 'all']]); // (in the kinds' order, whatever the list's)
     expect(designGoals).toEqual([{ root: 'RL', goal: { kind: 'camberGain', target: -0.4, weight: 1 } }]);
     // All corners: one goal for each design.
     expect(carGoalsOf([newRow('kpi')], rootIn).designGoals.map((d) => d.root)).toEqual(['FL', 'RL']);
@@ -126,7 +126,7 @@ describe('the one goal list (R3)', () => {
   it('the Corner optimizer: the rows covering its design, in their Corner meaning (inclination → the outside wheel in roll)', () => {
     const rows = [newRow('inclination', ['FL', 'FR']), newRow('camberGain', ['RL']), newRow('lltd'), newRow('bumpSteer')];
     expect(cornerGoalsOf(rows, 'FL', rootIn).map((g) => g.kind)).toEqual(['rollCamber', 'bumpSteer']);
-    expect(cornerGoalsOf(rows, 'RL', rootIn).map((g) => g.kind)).toEqual(['camberGain', 'bumpSteer']);
+    expect(cornerGoalsOf(rows, 'RL', rootIn).map((g) => g.kind)).toEqual(['bumpSteer', 'camberGain']);
   });
 
   it('scope text, the all-corners row, and conflicts (one design asked two values)', () => {
@@ -181,11 +181,13 @@ describe('the one goal list (R3)', () => {
     file.optimizer = { FL: corner({ rollCamber: g(true, -1.5), bumpSteer: g(false, 0) }), RL: corner({ camberGain: g(true, -0.6) }) };
     const r = importProject(file);
     expect(r.warnings).toContain('Upgraded from file format 66 to 67.');
-    const rows = r.design.vehicleOptimizer.goals;
+    // (Round 39: the kinds it didn't have as rows too, off.)
+    const rows = r.design.vehicleOptimizer.goals.filter((x) => !x.id.startsWith('all:'));
+    expect(r.design.vehicleOptimizer.goals.filter((x) => x.id.startsWith('all:')).every((x) => !x.on)).toBe(true);
     expect(rows.map((x) => [x.kind, x.corners ?? 'all', x.target.value, x.weight.value, x.on])).toEqual([
       ['grip', 'all', 0, 2, true],
-      ['steeringEffort', 'all', 4, 2, true],
       ['inclination', ['FL', 'FR'], -1.5, 2, true],
+      ['steeringEffort', 'all', 4, 2, true],
       ['camberGain', ['RL', 'RR'], -0.6, 2, true],
     ]);
     expect(rows.find((x) => x.kind === 'steeringEffort')!.lo?.value).toBe(2); // its default lower limit

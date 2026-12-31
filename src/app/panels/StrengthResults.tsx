@@ -2,7 +2,7 @@
  * Round 23, step 4: Results → Strength's panel — every part by how near the tests brought it to breaking, the nearest
  * first, in the 3D view's colours. The current design's from each test's last run on it as it is; a snapshot's from
  * the part loads saved with its results (round 23: "Snapshots and exports should save part loads as it is part of
- * the vehicle"). One car: its parts in detail (a row of the current design's opens the Strength window at its corner);
+ * the vehicle"). One car: its parts in detail (a row of the current design's opens the part strengths at its corner);
  * several: each part's margin in each car, the reference car's order.
  */
 import { useMemo } from 'react';
@@ -52,12 +52,12 @@ function OneCar({ p, by }: { p: CarParts; by: StrengthBy }) {
         {own ? '' : <>“{p.car.tag}” · </>}From {ran} of {tests.length} test{tests.length === 1 ? '' : 's'}: the least margin <b>{marginText(rows.reduce((a, b) => (b.w.use > a.w.use ? b : a)).w.use)}</b>
         {broke ? <span className="warn-text"> · {broke} part{broke > 1 ? 's' : ''} would have broken</span> : under ? <span className="warn-text"> · {under} under {under > 1 ? 'their' : 'its'} safety factor</span> : <> · every part within its safety factor</>}
       </p>
-      <Hint>The colour: the part&apos;s worst load {by === 'factor' ? '× the safety factor it needs ' : ''}as a share of its strength (the switch at the 3D view&apos;s bottom right). Parts on the estimate share one general rating; give a part its own strength in the Strength window{own ? ' (a row opens it there)' : ''}.</Hint>
+      <Hint>The colour: the part&apos;s worst load {by === 'factor' ? '× the safety factor it needs ' : ''}as a share of its strength (the switch at the 3D view&apos;s bottom right). Parts on the estimate share one general rating; give a part its own strength in the part strengths{own ? ' (a row opens it there)' : ''}.</Hint>
       <table className="corner-table strength-results-table">
-        <thead><tr><th /><th>Part</th><th title="Its strength ÷ the most any test loaded it">Margin</th><th title="The safety factor it needs (Strength window)">Needs</th><th>Test</th><th>Load then</th></tr></thead>
+        <thead><tr><th /><th>Part</th><th title="Its strength ÷ the most any test loaded it">Margin</th><th title="The safety factor it needs (Part strengths)">Needs</th><th>Test</th><th>Load then</th></tr></thead>
         <tbody>
           {rows.map((x) => (
-            <tr key={`${x.id} ${x.part}`} className={x.w.use * x.factor > 1 ? 'warn' : ''} {...(own ? { onClick: () => showPart(x.id), style: { cursor: 'pointer' }, title: 'Open the Strength window at this corner' } : {})}>
+            <tr key={`${x.id} ${x.part}`} className={x.w.use * x.factor > 1 ? 'warn' : ''} {...(own ? { onClick: () => showPart(x.id), style: { cursor: 'pointer' }, title: 'Open the part strengths at this corner' } : {})}>
               <td><span className="strength-dot" style={{ background: gripColor(x.share) ?? PAINT_NONE }} /></td>
               <td>{x.id} {x.part}</td>
               <td className="mono">{marginText(x.w.use)}</td>

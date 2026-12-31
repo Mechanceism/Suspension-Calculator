@@ -6,10 +6,23 @@ use std::cell::Cell;
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-pub struct TireProfile { pub radius: f64, pub width: f64, pub shoulder_radius: f64, pub rim_radius: f64 }
+pub struct TireProfile {
+    pub radius: f64, pub width: f64, pub shoulder_radius: f64, pub rim_radius: f64,
+    /// Two of them side by side on the hub (a dually): from the middle of one to the middle of the other, mm.
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub dual_spacing: Option<f64>,
+}
+impl TireProfile {
+    /// The two tires' distance, for a dually.
+    #[inline] pub fn dual(&self) -> Option<f64> { self.dual_spacing.filter(|&s| s > 0.0) }
+    /// One of the two (or the only one).
+    #[inline] pub fn single(&self) -> TireProfile { TireProfile { dual_spacing: None, ..*self } }
+    /// The overall width.
+    #[inline] pub fn span(&self) -> f64 { self.width + self.dual().unwrap_or(0.0) }
+}
 
 fn effective_shoulder(p: &TireProfile) -> f64 { max(0.0, min3(p.shoulder_radius, p.width / 2.0, p.radius - p.rim_radius)) }
 pub fn slice_radius(p: &TireProfile, s: f64) -> f64 {
+    if let Some(w) = p.dual() { return slice_radius(&p.single(), s.abs() - w / 2.0); }
     let half = p.width / 2.0;
     let a = s.abs();
     if a > half { return 0.0; }
@@ -27,9 +40,36 @@ pub fn slice_radius(p: &TireProfile, s: f64) -> f64 {
 pub struct LocalPatch {
     pub in_contact: bool, pub area: f64, pub volume: f64, pub centroid_s: f64, pub centroid_d: f64, pub s_min: f64, pub s_max: f64, pub length: f64,
     pub penetration: f64, pub bottomed_out: bool,
+    /// A dually's two (the inner, the outer): each carries by its own patch.
+    #[serde(default, skip_serializing_if = "Option::is_none")] pub pair: Option<[PatchPart; 2]>,
+}
+#[derive(Clone, Copy, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PatchPart { pub in_contact: bool, pub area: f64, pub volume: f64, pub penetration: f64 }
+impl PatchPart {
+    fn of(p: &LocalPatch) -> PatchPart { PatchPart { in_contact: p.in_contact, area: p.area, volume: p.volume, penetration: p.penetration } }
+    pub fn patch(&self) -> LocalPatch { LocalPatch { in_contact: self.in_contact, area: self.area, volume: self.volume, penetration: self.penetration, ..Default::default() } }
+}
+/// The two tires' patches as the wheel's one: `w` between them.
+fn joined(inner: LocalPatch, outer: LocalPatch, w: f64) -> LocalPatch {
+    let pair = Some([PatchPart::of(&inner), PatchPart::of(&outer)]);
+    let shifted = |p: LocalPatch, by: f64| LocalPatch { centroid_s: p.centroid_s + by, s_min: p.s_min + by, s_max: p.s_max + by, pair, ..p };
+    let (a, b) = (shifted(inner, -w / 2.0), shifted(outer, w / 2.0));
+    if !b.in_contact { return if a.in_contact { a } else { LocalPatch { pair, ..Default::default() } }; }
+    if !a.in_contact { return b; }
+    let area = a.area + b.area; let mix = |x: f64, y: f64| (x * a.area + y * b.area) / area;
+    LocalPatch {
+        in_contact: true, area, volume: a.volume + b.volume, centroid_s: mix(a.centroid_s, b.centroid_s), centroid_d: mix(a.centroid_d, b.centroid_d),
+        s_min: min(a.s_min, b.s_min), s_max: max(a.s_max, b.s_max), length: max(a.length, b.length), penetration: max(a.penetration, b.penetration),
+        bottomed_out: a.bottomed_out || b.bottomed_out, pair,
+    }
 }
 
 pub fn local_patch(p: &TireProfile, h0: f64, tilt: f64, sampled: bool) -> LocalPatch {
+    if let Some(w) = p.dual() {
+        let (one, up) = (p.single(), w / 2.0 * max(-0.999999, min(0.999999, tilt)));
+        return joined(local_patch(&one, h0 - up, tilt, sampled), local_patch(&one, h0 + up, tilt, sampled), w);
+    }
     let sin_g = max(-0.999999, min(0.999999, tilt));
     let cos_g = sqrt(1.0 - sin_g * sin_g);
     let half = p.width / 2.0;
@@ -97,13 +137,26 @@ pub fn local_patch(p: &TireProfile, h0: f64, tilt: f64, sampled: bool) -> LocalP
     }
     LocalPatch {
         in_contact: sl > 0.0, area: sl / cos_g, volume: sa, centroid_s: if sl > 0.0 { sls / sl } else { 0.0 }, centroid_d: if sl > 0.0 { sld / sl } else { 0.0 },
-        s_min, s_max, length, penetration: pen, bottomed_out: bottom,
+        s_min, s_max, length, penetration: pen, bottomed_out: bottom, pair: None,
     }
 }
 
 pub struct RoadPatch { pub patch: LocalPatch, pub flat: LocalPatch, pub lean: f64, pub x: f64, pub y: f64 }
 /// The patch over bumps: `rise(s, x, d)` is the road's height (mm) under a point of the tire's width and length.
 pub fn road_patch(p: &TireProfile, h0: f64, tilt: f64, rise: impl Fn(f64, f64, f64) -> f64, up: f64, step: f64) -> RoadPatch {
+    let Some(w) = p.dual() else { return road_patch_one(p, h0, tilt, rise, up, step) };
+    // A dually: each tire on the road under it.
+    let (one, half) = (p.single(), w / 2.0); let lift = half * max(-0.999999, min(0.999999, tilt));
+    let a = road_patch_one(&one, h0 - lift, tilt, |s, x, d| rise(s - half, x, d), up, step);
+    let b = road_patch_one(&one, h0 + lift, tilt, |s, x, d| rise(s + half, x, d), up, step);
+    let (la, lb) = (a.patch.area, b.patch.area); let (va, vb) = (a.patch.volume, b.patch.volume);
+    let mix = |x: f64, y: f64, p: f64, q: f64, none: f64| if p + q > 0.0 { (x * p + y * q) / (p + q) } else { none };
+    RoadPatch {
+        lean: mix(a.lean, b.lean, la, lb, 0.0), x: mix(a.x, b.x, va, vb, 0.0), y: mix(a.y, b.y, va, vb, (a.y + b.y) / 2.0),
+        patch: joined(a.patch, b.patch, w), flat: joined(a.flat, b.flat, w),
+    }
+}
+fn road_patch_one(p: &TireProfile, h0: f64, tilt: f64, rise: impl Fn(f64, f64, f64) -> f64, up: f64, step: f64) -> RoadPatch {
     let (nt, nsh, nx0) = (5usize, 4usize, 25usize);
     let sin_g = max(-0.999999, min(0.999999, tilt));
     let cos_g = sqrt(1.0 - sin_g * sin_g);
@@ -187,7 +240,7 @@ pub fn road_patch(p: &TireProfile, h0: f64, tilt: f64, rise: impl Fn(f64, f64, f
         }
     }
     let out = |l: f64, a: f64, ls: f64, ln: f64, pn: f64, lo: f64, hi: f64, b: bool| if l > 0.0 {
-        LocalPatch { in_contact: true, area: l / cos_g, volume: a, centroid_s: ls / l, centroid_d: 0.0, s_min: lo, s_max: hi, length: ln, penetration: pn, bottomed_out: b }
+        LocalPatch { in_contact: true, area: l / cos_g, volume: a, centroid_s: ls / l, centroid_d: 0.0, s_min: lo, s_max: hi, length: ln, penetration: pn, bottomed_out: b, pair: None }
     } else { LocalPatch::default() };
     RoadPatch {
         patch: out(l, a, ls, len, pen, smin, smax, bottom), flat: out(l0, a0, ls0, len0, pen0, smin0, smax0, bottom0),
@@ -197,6 +250,7 @@ pub fn road_patch(p: &TireProfile, h0: f64, tilt: f64, rise: impl Fn(f64, f64, f
 
 /// The air inside the tire (mm³). The last one asked for is remembered.
 pub fn air_volume(p: &TireProfile) -> f64 {
+    if p.dual().is_some() { return 2.0 * air_volume(&p.single()); }
     thread_local!(static LAST: Cell<Option<(TireProfile, f64)>> = const { Cell::new(None) });
     if let Some((q, v)) = LAST.get() { if q == *p { return v; } }
     let half = p.width / 2.0;
@@ -219,6 +273,7 @@ pub struct ContactPatch {
 }
 pub fn contact_patch(center: crate::v3::Vec3, spin: crate::v3::Vec3, ground: crate::v3::Vec3, normal: crate::v3::Vec3, p: &TireProfile, n_out: usize) -> ContactPatch {
     use crate::m3::*; use crate::v3::*;
+    let n_out = if p.dual().is_some() { 2 * n_out } else { n_out };
     let (a, n) = (normalize(spin), normalize(normal));
     let sin_g = dot(n, a);
     let cos_g = sqrt(max(1e-12, 1.0 - sin_g * sin_g));
@@ -240,6 +295,7 @@ pub fn contact_patch(center: crate::v3::Vec3, spin: crate::v3::Vec3, ground: cra
 }
 pub fn patch_samples(center: crate::v3::Vec3, spin: crate::v3::Vec3, ground: crate::v3::Vec3, normal: crate::v3::Vec3, p: &TireProfile, ns: usize, nt: usize) -> (Vec<crate::v3::Vec3>, Vec<f64>) {
     use crate::m3::*; use crate::v3::*;
+    let ns = if p.dual().is_some() { 2 * ns } else { ns };
     let (a, n) = (normalize(spin), normalize(normal));
     let sin_g = dot(n, a);
     let cos_g = sqrt(max(1e-12, 1.0 - sin_g * sin_g));

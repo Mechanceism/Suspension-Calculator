@@ -16,6 +16,7 @@ import { CornerSetup, CornerPick } from './VehiclePanels';
 import { LocksPanel } from './LocksPanel';
 import { CornerFreeValues } from './OptimizePanel';
 import { Topics, type Topic } from './Topics';
+import { StrengthBody } from './StrengthMenu';
 
 export const cornerTopics = (model: Model, locks: number): Topic<CornerTopic>[] => [
   { id: 'inspector', short: 'Inspector', icon: 'inspector', bare: true, body: () => <Inspector model={model} /> },
@@ -25,6 +26,7 @@ export const cornerTopics = (model: Model, locks: number): Topic<CornerTopic>[] 
   { id: 'damper', short: 'Damper', title: 'Damper & bump stop', icon: 'damper', note: <DamperNote />, body: () => <><DamperFields model={model} /><SecondFields /></> },
   { id: 'steering', short: 'Steering', icon: 'steering', note: <SteeringNote />, body: () => <SteeringPanel /> },
   { id: 'tire', short: 'Tire', icon: 'tire', note: <TireNote />, body: () => <TirePanel /> },
+  { id: 'strength', short: 'Strength', title: 'Part strengths', icon: 'strength', body: () => <StrengthBody here /> },
   { id: 'locks', short: 'Locks', title: 'Locks and free values', icon: 'locks', apart: true, badge: locks || undefined, body: () => <><LocksPanel /><CornerFreeValues /></> },
 ];
 export const useLockCount = () => useApp((s) => Object.keys(s.locks).length + s.dimensions.filter(isHeld).length);

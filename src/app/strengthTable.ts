@@ -1,5 +1,5 @@
 /**
- * Round 23, step 2: the Strength window's list — every part of each strength group (a linked axle once, else each
+ * Round 23, step 2: the part strengths' list — every part of each strength group (a linked axle once, else each
  * corner; the strength links are apart from the dimension links), with its length, its strength as set and the
  * estimate it would have, worked out from the design (docs/MATH.md § Part strength: each part's own).
  *
@@ -80,7 +80,7 @@ export function partPlace(part: string): { component: ComponentId | null; point:
 export function rowPicked(row: { component: ComponentId | null; point: PointKey | null }, sel: Selection): boolean {
   if (!sel) return false;
   if (sel.kind === 'component') return row.component === sel.id;
-  const ids = sel.kind === 'point' ? [sel.id] : sel.ids;
+  const ids = sel.kind === 'point' ? [sel.id] : sel.kind === 'edge' ? [sel.a, sel.b] : sel.ids;
   return row.point !== null && ids.includes(row.point);
 }
 
@@ -117,7 +117,7 @@ function cornerParts(d: DesignState, id: CornerId, staticLoad: number) {
   return out;
 }
 
-/** The Strength window's groups for a design. */
+/** The part strengths' groups for a design. */
 export function strengthGroups(d: DesignState): StrengthGroup[] {
   const s = d.strength;
   let loads: Record<CornerId, number> | null = null;
@@ -137,5 +137,5 @@ export function strengthGroups(d: DesignState): StrengthGroup[] {
   });
 }
 
-/** The row the pointer is over in the Strength window (its corners and its part's place), lit in the 3D view. */
+/** The row the pointer is over in the part strengths (its corners and its part's place), lit in the 3D view. */
 export const useStrengthHover = create<{ hover: { corners: CornerId[]; component: ComponentId | null; point: PointKey | null } | null }>(() => ({ hover: null }));

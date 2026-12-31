@@ -13,6 +13,7 @@
  *   of the sidewall squashed at the nominal load).
  * The further the size is from the measured one, the rougher the guess: `change` says how far.
  */
+import type { TireGrip } from './magicFormula';
 import type { TirModel } from './tir';
 
 export interface TireDims {
@@ -50,6 +51,17 @@ export function scaleTir(m: TirModel, from: TireDims, to: TireDims, label: strin
  * Rough tire + wheel mass, kg, from the size (calibrated to a 225/45R17 on a 17 × 7.5" alloy, ≈ 10 kg +
  * 9.5 kg): tread ∝ width × diameter, sidewalls ∝ D² − D_rim², wheel ∝ rim diameter × rim width.
  */
+/**
+ * A dually's two tires as one: each carries half the load, so together they give twice what one gives at half. Both grip
+ * models give forces proportional to load and nominal load taken together, so that is one tire of twice the nominal load.
+ */
+export function dualGrip(g: TireGrip): TireGrip {
+  let d = dualOf.get(g);
+  if (!d) { d = 'kind' in g ? { ...g, fnomin: 2 * g.fnomin } : { ...g, fz0: 2 * g.fz0 }; dualOf.set(g, d); }
+  return d;
+}
+const dualOf = new WeakMap<TireGrip, TireGrip>();
+
 export function tireWheelMass(d: TireDims, rimWidth = 0.8 * d.width): number {
   const tire = 3.5e-5 * d.width * d.outer + 2.32e-5 * (d.outer * d.outer - d.rim * d.rim);
   const wheel = (9.5 * (d.rim * rimWidth)) / (431.8 * 190.5);

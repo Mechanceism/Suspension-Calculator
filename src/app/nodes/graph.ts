@@ -133,7 +133,7 @@ export interface NodeRow {
   radio?: { on: boolean; disabled?: boolean; to: ActTo; title?: string };
   /** Round 38: small buttons. */
   acts?: { label: string; title: string; to: ActTo }[];
-  /** Y2: a button (opens the Strength window at the node's corner). */
+  /** Y2: a button (opens the part strengths at the node's corner). */
   action?: { label: string; to: 'strength'; title?: string };
   /**
    * Y3: a characteristic this node sets (its value in `text`), of the design `corner` uses; hovering it shows how
@@ -500,7 +500,7 @@ function carGraph(d: DesignState): NodeGraph {
       // Round 31, R2: the frame twisting between its halves (0: rigid).
       veh('frameK', 'Frame twist stiffness (0 = rigid)', 'frameStiffness'),
       ...(v.frameStiffness.value > 0 ? [veh('frameAxis', 'Twist axis height (0 = automatic)', 'frameAxis'), veh('frameDamp', 'Twist damping', 'frameDamping')] : []),
-      { id: 'factor', label: 'Parts’ safety factor', inputs: [{ field: { text: String(factor), value: factor }, unit: '×', to: { op: 'factor' }, title: 'The factor every part needs unless it has its own (Strength window)' }] },
+      { id: 'factor', label: 'Parts’ safety factor', inputs: [{ field: { text: String(factor), value: factor }, unit: '×', to: { op: 'factor' }, title: 'The factor every part needs unless it has its own (Part strengths)' }] },
       { id: 'chassis', label: 'Chassis mounts', out: 'body' },
     ],
   };
@@ -957,7 +957,7 @@ function carGraph(d: DesignState): NodeGraph {
         { id: 'kind', label: 'Type', choice: { value: c.geom.kind ?? 'doubleWishbone', options: SUSPENSION_KINDS.map((k): [string, string] => [k, SUSPENSION_LABELS[k].replace(/\s*\(.*$/, '')]), to: { op: 'kind', corner: id } } },
         valueRow('spring', 'Spring rate', input(c.spring.springRate, SPRING_META.springRate.unit, { op: 'spring', key: 'springRate' }, lockKeys.field(root, 'spring', 'springRate'))),
         ...resultRows(designOut(c), ['rcHeight', 'camberGain'], id),
-        { id: 'tire', label: 'Tire', text: c.tireSizeText || `${f0(c.geom.scalars.tireDiameter.value)} mm` },
+        { id: 'tire', label: 'Tire', text: `${c.geom.dual ? '2 × ' : ''}${c.tireSizeText || `${f0(c.geom.scalars.tireDiameter.value)} mm`}` },
         { id: 'contact', label: 'Contact patch', out: 'contact' },
       ],
     };
@@ -1056,7 +1056,7 @@ const MOUNTS = new Set<PointKey>(['dmpChassis', 'dmpArm', 'secChassis', 'secArm'
 export const jointKind = (k: PointKey): SocketKind => (k === 'wheelCenter' ? 'hub' : PIVOTS.has(k) ? 'pivot' : MOUNTS.has(k) ? 'mount' : 'ball');
 
 const PART_ORDER: ComponentId[] = ['chassis', 'rack', 'uca', 'lca', 'tieRod', 'spring', 'second', 'upright', 'wheel'];
-/** The parts the Strength window lists rows for (its arms, links, joints, tie rod, pushrod and coilover). */
+/** The parts the part strengths lists rows for (its arms, links, joints, tie rod, pushrod and coilover). */
 const STRENGTH_PARTS: ComponentId[] = ['uca', 'lca', 'tieRod', 'spring', 'second'];
 const BEAMS: SuspensionKind[] = ['twistBeam', 'beamLeaf', 'beam4', 'beam3', 'beamWatts'];
 
@@ -1127,12 +1127,12 @@ function groupGraph(d: DesignState, level: CornerId): NodeGraph {
   const mountRow = (k: PointKey) => (k === 'dmpArm' && movable('damper')) || (k === 'prArm' && movable('pushrod')) || (k === 'secArm' && movable('second'));
 
   const root = group.root;
-  // The parts' own strengths (the Strength window's: its groups follow the strength links, not the dimension links).
+  // The parts' own strengths (the part strengths': its groups follow the strength links, not the dimension links).
   const specs = Object.entries(d.strength.parts[strengthRoot(root, d.strength.links)] ?? {}) as [string, PartStrengthSpec][];
   const strengthRow = (id: ComponentId): NodeRow[] => {
     if (!STRENGTH_PARTS.includes(id) || kind === 'custom' || BEAMS.includes(kind)) return [];
     const own = specs.filter(([part, s]) => partPlace(part).component === id && (s.source !== 'estimate' || s.factor! > 0)).length;
-    return [{ id: 'strength', label: 'Strength', text: own ? `${own} set by you` : 'Estimate', action: { label: 'Edit…', to: 'strength', title: 'Open the Strength window at this corner' } }];
+    return [{ id: 'strength', label: 'Strength', text: own ? `${own} set by you` : 'Estimate', action: { label: 'Edit…', to: 'strength', title: 'Open the part strengths at this corner' } }];
   };
   const pointRow = (k: PointKey, ins: Set<PointKey>, outs: Set<PointKey>): NodeRow => ({
     id: `pt-${k}`, label: pointLabel(k, kind, layout), text: xyz(g.points[k]), point: k,
@@ -1170,7 +1170,7 @@ function groupGraph(d: DesignState, level: CornerId): NodeGraph {
     if (id === 'upright') rows.push(...resultRows(out, ['kpi', 'caster', 'scrub', 'trail'], root));
     if (id === 'wheel') {
       const sc = (k: ScalarKey, label: string, unit: string) => valueRow(k, label, input(g.scalars[k], unit, { op: 'scalar', key: k }, lockKeys.field(root, 'scalar', k)));
-      rows.push({ id: 'tire', label: 'Tire', text: c.tireSizeText || `${f0(g.scalars.tireDiameter.value)} mm` });
+      rows.push({ id: 'tire', label: 'Tire', text: `${g.dual ? '2 × ' : ''}${c.tireSizeText || `${f0(g.scalars.tireDiameter.value)} mm`}` });
       rows.push(sc('staticCamber', 'Static camber', 'deg'), sc('staticToe', 'Static toe (+ in)', 'deg'));
       rows.push(...resultRows(out, ['camberGain', 'bumpSteer'], root));
       rows.push({ id: 'contact', label: 'Contact patch', out: 'contact' });

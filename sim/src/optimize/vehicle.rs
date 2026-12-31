@@ -49,30 +49,28 @@ pub struct VehicleGoal {
     pub kind: VehicleGoalKind, pub target: f64, pub weight: f64, #[serde(default)] pub lo: Option<f64>, #[serde(default)] pub hi: Option<f64>,
     /** Only for these corners. */ #[serde(default)] pub corners: Vec<CornerId>,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum BoundKind { CamberGain, RollCenter, BumpSteer, TrackChange, Kpi, Caster, ScrubRadius, Trail, AntiDive, AntiSquat }
-use BoundKind as B;
-impl BoundKind {
-    /// The corner goal it's measured as; none: the car's own.
-    fn goal(self) -> Option<GoalKind> {
-        Some(match self { B::CamberGain => GoalKind::CamberGain, B::RollCenter => GoalKind::RollCenter, B::BumpSteer => GoalKind::BumpSteer, B::TrackChange => GoalKind::TrackChange, B::Kpi => GoalKind::Kpi, B::Caster => GoalKind::Caster, B::ScrubRadius => GoalKind::ScrubRadius, B::Trail => GoalKind::Trail, B::AntiDive | B::AntiSquat => return None })
-    }
-    fn steered(self) -> bool { matches!(self, B::Kpi | B::Caster | B::ScrubRadius | B::Trail) }
-    /// The usual limits, which give the scale.
-    fn usual(self) -> (f64, f64) { match self { B::CamberGain => (-6.0, 1.0), B::RollCenter => (-50.0, 250.0), B::BumpSteer => (-2.0, 2.0), B::TrackChange => (-20.0, 20.0), B::Kpi => (0.0, 20.0), B::Caster => (-1.0, 12.0), B::ScrubRadius => (-40.0, 80.0), B::Trail => (-10.0, 60.0), B::AntiDive => (-20.0, 100.0), B::AntiSquat => (-20.0, 120.0) } }
-}
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-pub struct Bound { pub kind: BoundKind, #[serde(default)] pub min: Option<f64>, #[serde(default)] pub max: Option<f64> }
-impl Bound {
-    /// The limits, let out to where the car started when that was outside them already.
-    fn held(&self, start: Option<f64>) -> (f64, f64) { (min(self.min.unwrap_or(-INF), start.unwrap_or(INF)), max(self.max.unwrap_or(INF), start.unwrap_or(-INF))) }
-}
+/// What a limit is on: each design's number, or the car's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub enum Side { Min, Max }
-#[derive(Clone, Copy, Debug, Serialize)]
-pub struct ActiveBound { pub root: Option<CornerId>, pub kind: BoundKind, pub side: Side, pub value: f64, pub bound: f64, #[serde(skip_serializing_if = "std::ops::Not::not")] pub held: bool, #[serde(skip_serializing_if = "Option::is_none")] pub set: Option<f64> }
+#[serde(untagged)]
+pub enum LimitKind { Design(GoalKind), Car(VehicleGoalKind) }
+impl<'de> Deserialize<'de> for LimitKind {
+    /// The car's meaning where both have the name, but for bump steer: each design's.
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let v = serde_json::Value::deserialize(d)?;
+        match VehicleGoalKind::deserialize(&v) { Ok(k) if k != V::BumpSteer => Ok(LimitKind::Car(k)), _ => GoalKind::deserialize(&v).map(LimitKind::Design).map_err(serde::de::Error::custom) }
+    }
+}
+impl LimitKind {
+    fn steered(self) -> bool { matches!(self, LimitKind::Design(GoalKind::Kpi | GoalKind::Caster | GoalKind::ScrubRadius | GoalKind::Trail | GoalKind::CasterGain | GoalKind::Ackermann)) }
+    fn tolerance(self) -> f64 { match self { LimitKind::Design(k) => k.tolerance(), LimitKind::Car(k) => k.tolerance() } }
+    fn car(self) -> Option<VehicleGoalKind> { match self { LimitKind::Car(k) => Some(k), _ => None } }
+    /// Read from the geometry alone, no load case solved.
+    fn geometry_only(self) -> bool { self.car().is_none_or(|k| matches!(k, V::AntiDive | V::AntiSquat | V::Shimmy | V::ReturnTime | V::ReturnOvershoot | V::SteeringEffort | V::ParkingEffort | V::ScrubLimit | V::Recentering)) }
+}
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Bound { /** The app's row. */ #[serde(default)] pub id: String, pub kind: LimitKind, #[serde(flatten)] pub ends: Between, /** Only for these corners. */ #[serde(default)] pub corners: Vec<CornerId> }
+#[derive(Clone, Debug, Serialize)]
+pub struct ActiveBound { #[serde(skip_serializing_if = "String::is_empty")] pub id: String, pub root: Option<CornerId>, pub kind: LimitKind, pub side: Side, pub value: f64, pub bound: f64, #[serde(skip_serializing_if = "std::ops::Not::not")] pub held: bool, #[serde(skip_serializing_if = "Option::is_none")] pub set: Option<f64> }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum CaseKind { Lateral, Braking, Accel, Combined, Exit, State }
@@ -282,8 +280,9 @@ pub fn lift_off_g(p: &VehicleProblem, asm: &Assembled, warm: Option<(f64, Option
 pub fn evaluate_vehicle(ask: &Ask, p: &Arc<VehicleProblem>, geometries: Geometries, from: Option<&Guesses>, mut keep: Option<&mut Guesses>, patches: bool) -> Option<VehicleEval> {
     crate::live::check();
     let asm = assemble_vehicle(p, &geometries)?;
-    let uses = |u: Uses| ask.goals.iter().any(|g| g.kind.uses() == u);
-    let patches = patches || ask.goals.iter().any(|g| g.kind == V::ContactArea);
+    let asked = |f: &dyn Fn(VehicleGoalKind) -> bool| ask.goals.iter().any(|g| f(g.kind)) || ask.bounds.iter().any(|b| b.kind.car().is_some_and(f));
+    let uses = |u: Uses| asked(&|k| k.uses() == u);
+    let patches = patches || asked(&|k| k == V::ContactArea);
     let model = ask.grip.unwrap_or(DEFAULT_GRIP);
     let mut cases = vec![];
     let mut poses = from.cloned().unwrap_or_default();
@@ -299,7 +298,7 @@ pub fn evaluate_vehicle(ask: &Ask, p: &Arc<VehicleProblem>, geometries: Geometri
     let lift_off = uses(Uses::LiftOff).then(|| lift_off_g(p, &asm, poses.lift_off));
     let rest = |guess: Option<ChassisPose>| { let i = vehicle_input_of(p, &asm, &CaseLoad::default()); let r = solve_vehicle(&i, &VehicleSolveOptions { guess, ..Default::default() }); (i, r) };
     let drop = uses(Uses::Drop).then(|| { let (i, r) = rest(poses.drop_rest); if r.converged { poses.drop_rest = Some(r.pose); } drop_energy(&i, &r, ask.drop_calibration.unwrap_or(1.0)) });
-    let parts = ask.goals.iter().any(|g| g.kind == V::PartStrength).then(|| { let (_, r) = rest(poses.part_rest); if !r.converged { return None; } poses.part_rest = Some(r.pose); Some(part_shares(p, &asm, &cases, std::array::from_fn(|k| r.corners[k].tire_load))) });
+    let parts = asked(&|k| k == V::PartStrength).then(|| { let (_, r) = rest(poses.part_rest); if !r.converged { return None; } poses.part_rest = Some(r.pose); Some(part_shares(p, &asm, &cases, std::array::from_fn(|k| r.corners[k].tire_load))) });
     if let Some(k) = keep.as_mut() {
         if let Some(Some(l)) = &limit { poses.limit = Some((l.g, l.pose)); }
         if let Some(Some(l)) = &brake_limit { poses.brake_limit = Some((l.g, l.pose)); }
@@ -422,55 +421,52 @@ pub fn vehicle_goal_value(kind: VehicleGoalKind, p: &OptProblem, e: &VehicleEval
         }
     }
 }
-pub type BoundAt = (Option<CornerId>, BoundKind);
+/// A limit (its place in the list) at a design, or at the car.
+pub type BoundAt = (Option<CornerId>, usize);
 pub fn bound_values(p: &OptProblem, e: &VehicleEval) -> Vec<(BoundAt, Option<f64>)> {
     let (car, bounds) = (&*p.car, &p.ask.bounds);
     let mut out = vec![];
-    if bounds.iter().any(|b| b.kind.goal().is_some()) {
-        for r in 0..4 {
-            let Some(g) = &e.geometries[r] else { continue };
-            let steered = (0..4).any(|k| car.roots[k].k() == r && car.steering.as_ref().is_some_and(|s| s.steers(k)));
-            let kinds: Vec<(BoundKind, GoalKind)> = bounds.iter().filter(|b| !b.kind.steered() || steered).filter_map(|b| b.kind.goal().map(|g| (b.kind, g))).collect();
-            if kinds.is_empty() { continue; }
-            let s = sample_corner(g, &over_travel(car, 5), Some(&kinds.iter().map(|k| k.1).collect::<Vec<_>>()));
-            for (b, k) in kinds { out.push(((Some(CornerId::of(r)), b), s.as_ref().and_then(|s| goal_value(k, s, 0.0)))); }
-        }
+    for r in 0..4 {
+        let Some(g) = &e.geometries[r] else { continue };
+        let steered = (0..4).any(|k| car.roots[k].k() == r && car.steering.as_ref().is_some_and(|s| s.steers(k)));
+        let kinds: Vec<(usize, GoalKind)> = bounds.iter().enumerate().filter(|(_, b)| (!b.kind.steered() || steered) && roots_of(car, &b.corners)[r]).filter_map(|(i, b)| match b.kind { LimitKind::Design(k) => Some((i, k)), _ => None }).collect();
+        if kinds.is_empty() { continue; }
+        let s = sample_corner(g, &SampleAt { wheelbase: Some(car.wheelbase), ..over_travel(car, 5) }, Some(&kinds.iter().map(|k| k.1).collect::<Vec<_>>()));
+        for (i, k) in kinds { out.push(((Some(CornerId::of(r)), i), s.as_ref().and_then(|s| goal_value(k, s, 0.0)))); }
     }
-    for b in bounds { if b.kind.goal().is_none() { out.push(((None, b.kind), anti(car, e, b.kind == B::AntiDive))); } }
+    for (i, b) in bounds.iter().enumerate() { if let Some(k) = b.kind.car() { out.push(((None, i), vehicle_goal_value(k, p, e, &b.corners))); } }
     out
 }
-/// Each bounded number at the start.
+/// Each limited number at the start.
 pub type BoundStart = HashMap<BoundAt, f64>;
 fn bound_start(p: &OptProblem, x0: &[f64], e: Option<&VehicleEval>) -> BoundStart {
     let Some(e) = e.filter(|_| !p.ask.bounds.is_empty()) else { return HashMap::new() };
     bound_values(&at_x(p, x0), e).into_iter().filter_map(|(k, v)| v.filter(|v| v.is_finite()).map(|v| (k, v))).collect()
 }
-fn bound_of(p: &OptProblem, k: BoundKind) -> &Bound { p.ask.bounds.iter().rev().find(|b| b.kind == k).unwrap() }
 fn bound_residuals(p: &OptProblem, e: &VehicleEval, start: &BoundStart) -> Vec<f64> {
-    bound_values(p, e).into_iter().map(|(at, v)| {
-        let Some(v) = v.filter(|v| v.is_finite()) else { return 0.0 };
-        let (b, u) = (bound_of(p, at.1), at.1.usual());
-        let span = max(1e-6, b.max.unwrap_or(u.1) - b.min.unwrap_or(u.0));
-        let (lo, hi) = b.held(start.get(&at).copied());
-        (3.0 * (max(0.0, v - hi) + max(0.0, lo - v))) / (0.01 * span)
-    }).collect()
+    bound_values(p, e).into_iter().map(|(at, v)| { let b = &p.ask.bounds[at.1]; b.ends.residual(v, start.get(&at).copied(), b.kind.tolerance()) }).collect()
 }
 pub fn active_bounds(p: &OptProblem, e: &VehicleEval, start: &BoundStart) -> Vec<ActiveBound> {
     bound_values(p, e).into_iter().filter_map(|(at, v)| {
-        let (value, b) = (v.filter(|v| v.is_finite())?, bound_of(p, at.1));
-        let (set_lo, set_hi) = (b.min.unwrap_or(-INF), b.max.unwrap_or(INF));
-        let (lo, hi) = b.held(start.get(&at).copied());
-        let tol = 0.02 * if (set_hi - set_lo).is_finite() { set_hi - set_lo } else { 1.0 };
-        let one = |side, bound, held: bool, set| Some(ActiveBound { root: at.0, kind: at.1, side, value, bound, held, set: held.then_some(set) });
-        if value >= hi - tol { one(Side::Max, hi, hi > set_hi, set_hi) } else if value <= lo + tol { one(Side::Min, lo, lo < set_lo, set_lo) } else { None }
+        let (value, b) = (v.filter(|v| v.is_finite())?, &p.ask.bounds[at.1]);
+        let a = b.ends.at(value, start.get(&at).copied(), b.kind.tolerance())?;
+        Some(ActiveBound { id: b.id.clone(), root: at.0, kind: b.kind, side: a.side, value, bound: a.bound, held: a.set.is_some(), set: a.set })
     }).collect()
 }
 /// The problem with the car at `x`.
 fn at_x(p: &OptProblem, x: &[f64]) -> OptProblem { OptProblem { car: problem_at(p, x), ask: p.ask.clone() } }
-/// Whether each of some designs stays within the bounds (as let out to the start).
+/// Whether each of some designs stays within the limits (as let out to the start).
 pub fn within_bounds(p: &OptProblem, x0: &[f64], xs: &[Vec<f64>]) -> Vec<bool> {
     if p.ask.bounds.is_empty() { return vec![true; xs.len()]; }
-    let at = |x: &[f64]| { let q = at_x(p, x); let geometries = geometries_at(p, x); let a = assemble_vehicle(&q.car, &geometries)?; Some((q, VehicleEval { geometries, cases: vec![], chars: Cor::from_fn(|k| a.chars[k]), limit: None, brake_limit: None, lift_off: None, drop: None, parts: None })) };
+    // The load cases only where a limit needs them, and none of what only the goals do.
+    let ask = Arc::new(Ask { goals: vec![], ..(*p.ask).clone() });
+    let quick = ask.bounds.iter().all(|b| b.kind.geometry_only());
+    let p = &OptProblem { car: p.car.clone(), ask };
+    let at = |x: &[f64]| {
+        let (q, geometries) = (at_x(p, x), geometries_at(p, x));
+        let e = if quick { let a = assemble_vehicle(&q.car, &geometries)?; VehicleEval { geometries, cases: vec![], chars: Cor::from_fn(|k| a.chars[k]), limit: None, brake_limit: None, lift_off: None, drop: None, parts: None } } else { evaluate_vehicle(&p.ask, &q.car, geometries, None, None, false)? };
+        Some((q, e))
+    };
     let start = at(x0).map_or_else(HashMap::new, |s| bound_start(p, x0, Some(&s.1)));
     xs.iter().map(|x| at(x).is_some_and(|(q, e)| bound_residuals(&q, &e, &start).iter().all(|r| !(*r > 1e-9)))).collect()
 }
@@ -528,7 +524,7 @@ fn packaging_residuals(p: &OptProblem, geoms: &Geometries, e: &VehicleEval) -> V
             let r = vec3(pt.x - c.x, pt.y - c.y, pt.z - c.z);
             let axial = (r.x * a.x + r.y * a.y + r.z * a.z) / al;
             let radial = sqrt(max(0.0, sq(r.x) + sq(r.y) + sq(r.z) - sq(axial)));
-            let (in_axial, in_radial) = (d.profile.width / 2.0 + 10.0 - axial.abs(), d.profile.radius + 10.0 - radial);
+            let (in_axial, in_radial) = (d.profile.span() / 2.0 + 10.0 - axial.abs(), d.profile.radius + 10.0 - radial);
             if in_axial > 0.0 && in_radial > 0.0 && radial > d.profile.rim_radius { out.push(min(in_axial, in_radial)); }
             out.push(max(0.0, e.chars[k].contact_point.y + 20.0 - pt.y));
         }

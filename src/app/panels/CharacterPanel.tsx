@@ -16,6 +16,8 @@ import {
 import type { ComparedCar } from '../snapshots';
 import { Section, fmt } from './FieldRows';
 import { Swatch, CarName } from './CarName';
+import { BY_RANGES, CHARACTER_LIMITS, characterLimits, takeBack } from '../limitList';
+import { openOptimizeSettings } from '../optimizeMenuStore';
 
 export const STYLE_COLOR: Record<Style, string> = {
   autocross: '#9bd34a', track: '#e5484d', road: '#3e8ed0', offroad: '#b0793f', drift: '#a26be0', drag: '#e9a23b', towing: '#2fa58f',
@@ -204,10 +206,20 @@ const valuesOf = (car: ComparedCar) => {
   return v;
 };
 
+/** The characteristics whose ranges can be limits, in words. */
+const LIMITED = [...new Set((Object.keys(CHARACTER_LIMITS) as RowKey[]).map((k) => CHAR_META[k.split('.')[1] as CharKey].label))].join(', ');
+/** Round 39, O5: a kind of driving's ranges as the optimizers' limits. */
+function asLimits(st: Style) {
+  const s = useApp.getState();
+  s.updateVehicleOptimizer((v) => ({ ...v, limits: characterLimits(v.limits, useCharacterRefs.getState().refs[st], STYLE_LABEL[st]) }));
+  s.notify(`The ${STYLE_LABEL[st]} ranges are on as limits (Optimize → Limits).`);
+}
+
 /** Results → Character: every car ticked (`cars`, in Results' order), each in its color. */
 export function CharacterPanel({ cars }: { cars: ComparedCar[] }) {
   const refs = useCharacterRefs((s) => s.refs);
   const [edit, setEdit] = useState<Style>('track');
+  const inUse = useApp((s) => s.vehicleOptimizer.limits.find((l) => l.on && l.by?.startsWith(BY_RANGES))?.by?.slice(BY_RANGES.length + 1));
   const current = useCurrentValues();
   const list = useMemo<CarChar[] | null>(() => {
     const out: CarChar[] = [];
@@ -226,7 +238,7 @@ export function CharacterPanel({ cars }: { cars: ComparedCar[] }) {
   return (
     <section className="panel compare-panel">
       <h2>Setup character</h2>
-      <Hint>Each axle's characteristics and adjustments against the ranges typical for each kind of driving, and how well {one || !list ? 'the car matches' : 'each car matches'} each: 100 % at the middle of a range, 50 % at its ends, 0 a whole range-width from the middle. A car tuned for two kinds should sit between them. The ranges are typical values, rounded and wide — a guide, not rules (edit them below); hover a characteristic for where its ranges come from. The optimizer doesn't aim for them: it moves the free coordinates for its goals and the tests, within its Limits.</Hint>
+      <Hint>Each axle's characteristics and adjustments against the ranges typical for each kind of driving, and how well {one || !list ? 'the car matches' : 'each car matches'} each: 100 % at the middle of a range, 50 % at its ends, 0 a whole range-width from the middle. A car tuned for two kinds should sit between them. The ranges are typical values, rounded and wide — a guide, not rules (edit them below); hover a characteristic for where its ranges come from. The optimizers don't aim for them, but a kind's ranges can be their limits: Reference ranges → <b>Use as limits</b>.</Hint>
       {body}
       <Section title="Reference ranges" open={false}>
         <Hint>Typical values per kind of driving, rounded and wide: from published sources where there are any (ride frequency, KPI, roll-center height), from setup guides and judgment otherwise — hover a row for its sources (all of them: docs/CHARACTER_SOURCES.md). ≈: an estimate (a range you edit is yours: no ≈). Pick a kind and edit its ranges; your edits are kept on this computer for every design.</Hint>
@@ -258,7 +270,11 @@ export function CharacterPanel({ cars }: { cars: ComparedCar[] }) {
             })}
           </tbody>
         </table>
-        <div className="jm-row"><button className="chip" onClick={resetReferences}>Default ranges</button></div>
+        <div className="jm-row">
+          <button className="chip" onClick={resetReferences}>Default ranges</button>
+          <button className="chip" onClick={() => asLimits(edit)} title={`Turns on a limit for each of these ranges the optimizers can keep: ${LIMITED}. They replace the ones another kind of driving turned on.`}>Use as limits</button>
+        </div>
+        {inUse && <p className="hint">In use as limits: {inUse}. <button className="link-btn" onClick={() => openOptimizeSettings('vehicle', 'limits')}>See the limits</button> · <button className="link-btn" onClick={() => useApp.getState().updateVehicleOptimizer((v) => ({ ...v, limits: takeBack(v.limits, BY_RANGES) }))}>Turn them off</button></p>}
       </Section>
     </section>
   );

@@ -39,21 +39,22 @@ export function goalCheck(o: {
   rows: readonly GoalRow[];
   designs: readonly CheckDesign[];
   free: readonly FreeValue[];
-  /** The characteristic limits that are on (Whole car). */
+  /** The limits that are on. */
   bounds?: readonly Bound[];
   /** The whole car (the rollover note). */
   car: boolean;
 }): GoalNote[] {
   const on = o.rows.filter((r) => r.on && r.weight.value > 0);
   const notes: GoalNote[] = [];
-  const bound = (k: Bound['kind']) => o.bounds?.find((b) => b.kind === k);
   for (const d of o.designs) {
     if (!d.steered.length) continue;
+    // (Round 39: a limit may be about some corners only.)
+    const limited = (k: Bound['kind'], ok: (b: Bound) => boolean) => !!o.bounds?.some((b) => b.kind === k && ok(b) && (!b.corners?.length || d.steered.some((c) => b.corners!.includes(c))));
     const held = (kinds: readonly ListKind[]) => on.some((r) => kinds.includes(r.kind) && d.steered.some((c) => rowCovers(r, c)));
     const moves = (axis: number) => o.free.some((v) => v.root === d.root && v.axis === axis && AXIS_POINTS.includes(v.point));
     const name = d.steered.length > 1 ? `${d.root} design (${d.steered.join(', ')})` : `${d.root} design`;
     const corners = d.steered.length < 4 ? [...d.steered] : undefined;
-    const trailHeld = held(['recentering', 'caster', 'trail', 'returnTime']) || (['caster', 'trail'] as const).some((k) => (bound(k)?.min ?? -Infinity) > 0);
+    const trailHeld = held(['recentering', 'caster', 'trail', 'returnTime']) || (['caster', 'trail'] as const).some((k) => limited(k, (b) => (b.min ?? -Infinity) > 0));
     if (moves(2) && !trailHeld) {
       notes.push({
         key: `recenter.${d.root}`,
@@ -62,7 +63,7 @@ export function goalCheck(o: {
         add: { kind: 'recentering', label: 'Recentering', corners },
       });
     }
-    if (moves(0) && !held(['scrubRadius', 'scrubLimit']) && !bound('scrubRadius')) {
+    if (moves(0) && !held(['scrubRadius', 'scrubLimit']) && !limited('scrubRadius', (b) => b.min !== undefined && b.max !== undefined)) {
       notes.push({
         key: `scrub.${d.root}`,
         text: `${name}: the scrub radius is free, and nothing holds it.`,

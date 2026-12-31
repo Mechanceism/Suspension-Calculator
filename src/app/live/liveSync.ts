@@ -24,12 +24,12 @@ export interface SyncState {
   fit?: OriginFit | null;
 }
 /** `text`: what is at the origin then, in words; `same`: the points that then agree, of those that differ now. */
-export interface OriginFit { placement: Placement; text: string; same: number }
+export interface OriginFit { placement: Placement; text: string; same: number; /** Round 39, L4: from the file's own record (else worked out from the points). */ kept?: boolean }
 
 export interface StateMessage {
   type: 'state'; units?: 'm' | 'mm'; file?: string | null; note?: string;
   params?: Record<string, number>; points?: Record<string, number[]>;
-  synced?: { time?: string; project?: string; params?: Record<string, number>; points?: Record<string, number[]>; place?: Place } | null;
+  synced?: { time?: string; project?: string; params?: Record<string, number>; points?: Record<string, number[]>; place?: Place; /** Round 39, L4: the app's Placement it was sent with. */ placement?: unknown } | null;
   /** Round 27, P7: Fusion's component's position. */
   place?: Place;
 }
@@ -109,6 +109,21 @@ const AT_TEXT: Record<Exclude<RefAt, 'point'>, string> = { middle: 'the middle o
 const HEIGHT_TEXT: Record<RefHeight, (at: RefAt) => string> = {
   ground: () => 'on the ground', frame: () => 'at the frame bottom', own: (at) => (at === 'cg' ? 'at its own height' : 'at the wheel centers'),
 };
+const isPlaced = (d: SyncDiff) => d.kind !== 'param';
+/**
+ * Round 39, L4: the origin (the whole Placement) the file was last linked with, which the add-on keeps in it: whichever it was,
+ * a hardpoint or My CAD's frame too. Offered when at least 90 % of the points (and the component's position) that differ
+ * are the same with it. `diffsWith`: the two compared with another placement.
+ */
+export function keptFit(sync: SyncState, now: Placement, kept: Placement | undefined, diffsWith: (p: Placement) => SyncDiff[]): OriginFit | null {
+  const before = sync.diffs.filter(isPlaced).length;
+  if (!kept || !before || JSON.stringify(kept) === JSON.stringify(now)) return null;
+  let after: number;
+  try { after = diffsWith(kept).filter(isPlaced).length; } catch { return null; }
+  if (after > 0.1 * before) return null;
+  const moved = [kept.move.some(Boolean) && 'moved', kept.rotate.some(Boolean) && 'turned', kept.mirror.some(Boolean) && 'mirrored'].filter(Boolean);
+  return { placement: kept, text: [kept.frame === 'cad' ? 'as in My CAD’s frame' : refText(kept.ref), ...moved].join(', '), same: before - after, kept: true };
+}
 export const refText = (r: PlaceRef) => `${AT_TEXT[r.at as Exclude<RefAt, 'point'>] ?? r.point}, ${HEIGHT_TEXT[r.height](r.at)}`;
 
 /**

@@ -32,7 +32,10 @@ export function Readout({ model }: { model: Model }) {
   const strength = of('Part strength');
   const table = (group: string) => <ResultTable set="corner" rows={of(group)} />;
   const springBad = sp?.status && sp.status !== 'ok' ? <span className="status status-singular">{SPRING_STATUS[sp.status]}</span> : undefined;
-  const flat = l?.bottomedOut ? <span className="status status-not-converged">Bottomed out</span> : undefined;
+  const pair = l?.patch.pair;
+  const flat = l?.bottomedOut ? <span className="status status-not-converged">Bottomed out</span>
+    // A dually leaned far enough stands on one of its two.
+    : pair && pair[0].inContact !== pair[1].inContact ? <span className="status status-not-converged" title="The wheel leans too far for both tires of the pair to reach the road at this load. A dually wants a camber near 0°.">{pair[0].inContact ? 'Inner' : 'Outer'} tire only</span> : undefined;
   const parts: Topic<CornerResultTopic>[] = [
     { id: 'geometry', short: 'Geometry', icon: 'hardpoints', body: () => table('Geometry') },
     ...(sp ? [{ id: 'spring' as const, short: 'Spring', title: 'Spring & ride', icon: 'spring', note: springBad, body: () => table('Spring & ride') }] : []),

@@ -1,6 +1,6 @@
 /** Resolve hardpoints and derived points to their CURRENT (moved) positions, for picking and measuring. */
 import { vec3, type Vec3 } from '../core/math/vec3';
-import type { CornerPoints } from '../core/suspension/doubleWishbone';
+import type { CornerPoints, CornerState } from '../core/suspension/doubleWishbone';
 import type { AnchorId, PointKey } from './store';
 import type { Current } from './useModel';
 import { POINT_LABELS } from './components';
@@ -18,6 +18,15 @@ export const STATE_KEY: Record<PointKey, keyof CornerPoints> = {
   phChs: 'panhardChassis', phAxle: 'panhardAxle',
   secChassis: 'secondChassis', secArm: 'secondArm',
 };
+
+/**
+ * Where a hardpoint is drawn. The hub's (T8) is the middle of the face the wheel bolts to, `et` (the wheel offset)
+ * outboard of the tire's middle, which is what is solved.
+ */
+export function drawnAt(k: PointKey, s: Pick<CornerState, 'points' | 'spinAxis'>, et: number): Vec3 | undefined {
+  const p = s.points[STATE_KEY[k]] as Vec3 | undefined;
+  return p && k === 'wheelCenter' && et ? vec3(p.x + et * s.spinAxis.x, p.y + et * s.spinAxis.y, p.z + et * s.spinAxis.z) : p;
+}
 
 export const DERIVED_LABELS: Record<Exclude<AnchorId, PointKey>, string> = {
   contact: 'Contact point (rigid)',

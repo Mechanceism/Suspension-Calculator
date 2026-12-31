@@ -48,7 +48,7 @@ describe('a tire grip model per corner', () => {
     // FR on the simple model: split off onto a node of its own.
     st().setTireFile(null, 'FR');
     expect(st().tires.map((t) => t.corners)).toEqual([['FL', 'RL', 'RR'], ['FR']]);
-    expect(tireGripForCorner(st(), 'FR')).toEqual(tireGripFor({ tires: [{ ...st().tires[0]!, file: null }] }, 'front'));
+    expect(tireGripForCorner(st(), 'FR')).toEqual(tireGripFor({ ...st(), tires: [{ ...st().tires[0]!, file: null }] }, 'front'));
     expect(tireGripForCorner(st(), 'FL')).toBe(m);
     // The rear on the simple model: off the first node too (onto one of their own).
     st().setTireFile(null, 'rear');

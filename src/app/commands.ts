@@ -13,7 +13,8 @@ import { setNodesOn } from './nodes/nodeViewStore';
 import { openLiveLink } from './panels/LiveLinkDialog';
 import { openAiLink } from './panels/AiLinkDialog';
 import { openOptimizeSettings, type OptimizeTopic } from './optimizeMenuStore';
-import { SHOWN_PARTS, SHOWN_MARKS } from './viewItems';
+import { VIEW_ITEMS, itemOn, toggleItem } from './viewItems';
+import { useCarFlags } from './viewport/CarTags';
 
 export interface Command { label: string; where: string; run: () => void; keywords?: string; keys?: string }
 
@@ -24,7 +25,7 @@ export const offer = (menu: string, list: Command[]) => { offered.set(menu, list
 const TABS: [Workspace, string, string?][] = [
   ['corner', 'One corner'], ['vehicle', 'Whole car', 'vehicle'], ['tests', 'Tests'], ['optimize', 'Optimize', 'improve goals'], ['aero', 'Aero', 'wind tunnel openfoam cfd'], ['compare', 'Results', 'compare'],
 ];
-const WINDOWS: [WinId, string][] = [['inputs', 'Inputs'], ['results', 'Results'], ['curves', 'Curves'], ['view', '3D view'], ['motion', 'Motion'], ['nodes', 'Nodes'], ['console', 'Console'], ['optimize', 'Optimize'], ['strength', 'Part strengths']];
+const WINDOWS: [WinId, string][] = [['inputs', 'Inputs'], ['results', 'Results'], ['curves', 'Curves'], ['view', '3D view'], ['motion', 'Motion'], ['nodes', 'Nodes'], ['console', 'Console'], ['optimize', 'Optimize'], ['strength', 'Part strengths'], ['show', 'View options']];
 
 /** The commands for the app as it is now (a part's name follows the suspension type, a "Show…" what is shown). */
 export function commands(): Command[] {
@@ -40,10 +41,7 @@ export function commands(): Command[] {
   add('View', 'Fit everything in view', () => s.focusOn('corner'), { keywords: 'zoom center' });
   add('View', 'Show the nodes', () => setNodesOn(true), { keywords: 'node editor' });
   add('View', 'Show the 3D view', () => setNodesOn(false));
-  for (const c of [...SHOWN_PARTS, ...SHOWN_MARKS]) add('View', `${s.visibility[c.key] ? 'Hide' : 'Show'}: ${c.label}`, () => s.toggleVisibility(c.key));
-  const flip = (key: 'trails' | 'ghosts' | 'followFocus' | 'simpleTire' | 'gripColors' | 'wheelSpin', label: string) => add('View', `${s[key] ? 'Turn off' : 'Turn on'}: ${label}`, () => set(key, !s[key]));
-  flip('trails', 'motion trails'); flip('ghosts', 'ghost at the travel limits'); flip('followFocus', 'camera follows the focused part');
-  flip('simpleTire', 'plain cylinder tire'); flip('gripColors', 'tire colours'); flip('wheelSpin', 'wheels turn in playback');
+  for (const x of VIEW_ITEMS) add('View', `${itemOn(s, useCarFlags.getState().on, x.id) ? 'Hide' : 'Show'}: ${x.label}`, () => toggleItem(x.id), { keywords: x.also });
   // Windows and layouts.
   for (const [id, label] of WINDOWS) add('Window', `Open ${label}`, () => { if (id === 'curves' && s.workspace !== 'corner') switchWorkspace('corner'); openWindow(id); });
   for (const p of PRESETS) add('Window layout', p.label, () => applyPreset(p.id), { keywords: 'layout arrange reset' });

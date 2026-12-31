@@ -34,7 +34,8 @@ pub struct TireHeat { pub tread: f64, pub air: f64 }
 pub struct ThermalSpec { pub tread_c: f64, pub air_c: f64, pub tread_area: f64, pub side_area: f64, pub to_air: f64 }
 pub fn thermal_spec(p: &TireProfile) -> ThermalSpec {
     let (r_, w, r) = (p.radius / 1000.0, p.width / 1000.0, min(p.rim_radius, p.radius * 0.95) / 1000.0);
-    let tread_area = 2.0 * PI * r_ * w; let side_area = 2.0 * PI * (r_ * r_ - r * r);
+    let n = if p.dual().is_some() { 2.0 } else { 1.0 };
+    let tread_area = n * 2.0 * PI * r_ * w; let side_area = n * 2.0 * PI * (r_ * r_ - r * r);
     ThermalSpec { tread_c: RHO * CP * tread_area * SURFACE, air_c: RHO * CP * (tread_area * CARCASS + side_area * SIDEWALL), tread_area, side_area, to_air: (COND * tread_area) / TO_AIR }
 }
 pub struct HeatInput { pub friction: f64, pub rolling: f64, pub speed: f64, pub load: f64, pub pressure: Option<f64> }

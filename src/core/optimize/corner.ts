@@ -85,7 +85,7 @@ export const GOAL_META: Record<GoalKind, GoalMeta> = {
   caster: { short: 'Caster', label: 'Caster (static)', unit: '°', target: 4, tolerance: 0.1, hint: '+ = top of the steering axis rearward.' },
   scrubRadius: { short: 'Scrub radius', label: 'Scrub radius (static)', unit: 'mm', target: 10, tolerance: 1, hint: '+ = axis meets the ground inboard of the contact point.' },
   trail: { short: 'Trail', label: 'Mechanical trail (static)', unit: 'mm', target: 15, tolerance: 1, hint: '+ = axis meets the ground ahead of the contact point.' },
-  antiAngle: { short: 'Anti angle', label: 'Side-view anti angle (static)', unit: '°', target: 3, tolerance: 0.1, hint: 'Angle of the contact patch → side-view IC line (anti-dive / anti-lift with outboard brakes).' },
+  antiAngle: { short: 'Anti angle', label: 'Side-view anti angle (static)', unit: '°', target: 3, tolerance: 0.1, hint: 'One corner’s geometry, in degrees: how steeply the line from the tire’s contact patch to the point the wheel swings about (seen from the side) climbs. Any corner. For what it does to the car, use Anti-dive (front) or Anti-squat (rear), in %.' },
   contactArea: { short: 'Contact area', label: 'Contact area (largest)', unit: 'cm²', target: 0, tolerance: 0.01, maximize: true, hint: 'Patch area, averaged over the static case and the outside wheel in roll (at the roll angle and roll load below). Needs a tire model.' },
   grip: { short: 'Grip', label: 'Grip: peak lateral force (largest)', unit: 'N', target: 0, tolerance: 0.01, maximize: true, hint: 'Peak lateral force of the tire (Magic Formula tire grip model: load, inclination, pressure). Averaged over the static case and the outside wheel in roll, where leaning its top into the turn adds camber thrust.' },
   casterGain: { short: 'Caster gain', label: 'Caster change in heave', unit: '°/100 mm', target: 0, tolerance: 0.05, hint: 'Caster change per 100 mm of bump, fitted over the travel range (anti-dive geometry gains caster in bump).' },
@@ -131,6 +131,9 @@ export type Hold =
   | { arm: 'uca' | 'lca'; which: 'length' | 'inclination' | 'planAngle' | 'frontViewAngle' }
   | { dimension: DimensionSpec };
 
+/** Round 39: a limit on one of the design's numbers (`Bound`, vehicle.ts). */
+export interface CornerBound { id?: string; kind: GoalKind; min?: number; max?: number }
+
 export interface CornerProblem {
   geometry: DoubleWishboneGeometry;
   /** Travel range (wheel center, mm): droop (negative) to bump. */
@@ -147,6 +150,8 @@ export interface CornerProblem {
   holds?: Hold[];
   /** Dimensions the optimizer must keep within a range (e.g. an arm's length between two values): mm / deg. */
   ranges?: { hold: Hold; lo: number; hi: number }[];
+  /** Limits on the design's own numbers (absent: none). */
+  bounds?: CornerBound[];
   /** Weight of the "prefer small changes" term (per 10 mm moved). */
   keepClose?: number;
   /** Wheelbase, mm (Ackermann goal; default 1550). */
@@ -240,6 +245,8 @@ export interface CornerReport {
   /** Variable values before / after, and whether each ended on its range limit. */
   variables: (Variable & { before: number; after: number; atLimit: boolean })[];
   goals: GoalReport[];
+  /** The limits the result is at or past (absent: none). */
+  atBounds?: import('./vehicle').ActiveBound[];
 }
 
 export interface CornerOptimizeResult extends CornerReport { lsq: LsqResult }

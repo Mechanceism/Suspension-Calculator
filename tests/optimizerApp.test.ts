@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { defaultDesign, defaultOptimizerSetup, type AppState, type DesignState } from '../src/app/store';
-import { newRow, withGoal } from '../src/app/goalList';
+import { newRow, withEveryGoal, withGoal } from '../src/app/goalList';
 import { buildProblem as buildProblem0, buildVehicleProblem as buildVehicleProblem0, varKey } from '../src/app/optimizer';
 import { onlyPicked } from './onlyPicked';
 import { serializeProject, importProject, FORMAT_VERSION } from '../src/app/project';
@@ -68,8 +68,8 @@ describe('optimizer setup (app)', () => {
     const r = importProject(file);
     expect(r.warnings).toEqual(Array.from({ length: FORMAT_VERSION - 4 }, (_, i) => `Upgraded from file format ${i + 4} to ${i + 5}.`));
     expect(r.design.optimizer).toEqual({});
-    // (Round 21: a new design starts with the steering goals on; an older file keeps the goals it had — none here.)
-    expect(r.design.vehicleOptimizer).toEqual({ ...defaultDesign().vehicleOptimizer, goals: [] });
+    // (Round 21: a new design starts with the steering goals on; an older file keeps the goals it had — none here, so every kind off.)
+    expect(r.design.vehicleOptimizer).toEqual({ ...defaultDesign().vehicleOptimizer, goals: withEveryGoal([]) });
     expect(r.design.grip).toEqual(defaultDesign().grip);
   });
 

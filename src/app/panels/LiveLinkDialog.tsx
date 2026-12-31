@@ -145,7 +145,7 @@ export function LiveSyncDialog() {
         {other}
         {sync.fit && (
           <p className="hint" style={{ color: 'var(--text)' }}>
-            {sync.fit.same === pts ? 'All' : `${sync.fit.same} of`} {sync.fit.same === pts ? `${pts} points` : pts} are off by the same amount: in {name} the car&apos;s origin is {sync.fit.text}, not where this project has it.{' '}
+            {sync.fit.kept ? <>{file ?? `This ${name} file`} keeps the origin it was last linked with, and with it the points agree: in {name}</> : <>{sync.fit.same === pts ? 'All' : `${sync.fit.same} of`} {sync.fit.same === pts ? `${pts} points` : pts} are off by the same amount: in {name}</>} the car&apos;s origin is {sync.fit.text}, not where this project has it.{' '}
             <button className="primary" onClick={takeOriginFit} title="This project's Placement takes that origin; then the two are compared again">Use that origin</button>
           </p>
         )}

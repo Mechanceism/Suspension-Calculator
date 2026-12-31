@@ -10,7 +10,7 @@ import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { OrbitControls, OrthographicCamera, PerspectiveCamera } from '@react-three/drei';
 import * as THREE from 'three';
 import { create } from 'zustand';
-import { useApp, mergedCorners, rootOf } from '../store';
+import { useApp, mergedCorners, overallTireWidth, rootOf } from '../store';
 import { segmentSpec, runTrackWidths, usesLine, type TestDesign } from '../tests';
 import { course, courseRoadHeights, placeOnCourse, type CoursePoint } from '../../core/tests/course';
 import type { PlaybackFrame } from '../../core/tests/run';
@@ -28,7 +28,7 @@ import { Line } from './primitives';
 import { plannedLine } from '../../core/tests/line';
 import { carWidthOf } from '../../core/tests/rideWorld';
 import { buildVehicleProblem } from '../optimizer';
-import { between, ease, lastCamera, onScreen, placeFor, recallView, rememberView, sweepStep, viewHeight, type ScreenRect } from './cameraMemory';
+import { between, ease, lastCamera, onScreen, placeFor, recallView, rememberView, resized, sweepStep, viewHeight, type ScreenRect } from './cameraMemory';
 import { VIEWS, pinchScale } from './Viewport';
 import type { ViewName } from '../store';
 import { FadeRoot, fadeIn, isLeaving } from './viewFade';
@@ -534,6 +534,16 @@ function CourseCamera({ active, mode, follow, lockTo, focus, spread, followPose,
     const mem = recallView(key);
     sweepTo(mem ? { pos: mem.pos, target: mem.target, height: mem.height ?? view(mem.pos, mem.target).height } : home());
   }, [mode, follow, focus, active, lockTo]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Round 39, T2: the window sized, or another layout: the same picture, larger or smaller with it.
+  const drawnAt = useRef({ width: vw, height: vh });
+  useLayoutEffect(() => {
+    const was = drawnAt.current, c = controls.current;
+    drawnAt.current = { width: vw, height: vh };
+    if (!c || !active || !opened.current || anim.current || Math.min(was.width, was.height, vw, vh) < 2) return;
+    const k = resized(was, drawnAt.current), o = cam as THREE.OrthographicCamera;
+    if (ortho) { o.zoom *= k.zoom; o.updateProjectionMatrix(); } else cam.position.sub(c.target).multiplyScalar(k.distance).add(c.target);
+    c.update();
+  }, [vw, vh]); // eslint-disable-line react-hooks/exhaustive-deps
   // The button clicked again: back to the default (free: back to the car).
   const firstReset = useRef(resetKey);
   useEffect(() => {
@@ -804,7 +814,7 @@ export function CourseViewport({ model, test, ghosts = [], active = true, mainLa
   const dims = useMemo(() => {
     const d = mergedCorners(useApp.getState())[rootOf('FL', useApp.getState().links)];
     const halfTrack = Math.abs(d.geom.points.wheelCenter[0].value) / 1000;
-    const tire = d.geom.scalars.tireWidth.value / 1000;
+    const tire = overallTireWidth(d.geom) / 1000;
     return { width: 2 * halfTrack + tire, track: 2 * halfTrack * 1000 };
   }, [corners, geom]);
   const frames = useMemo(() => (pbTest === test?.id ? pbFrames : []), [pbTest, pbFrames, test?.id]);

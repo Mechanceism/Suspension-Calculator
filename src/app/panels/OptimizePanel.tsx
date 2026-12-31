@@ -16,14 +16,16 @@ import {
 } from '../../core/optimize/corner';
 import {
   VEHICLE_GOAL_META, evaluateVehicle, vehicleGoalValue, designSamples, LIMIT_BRAKING_G, type LateralLimit, type FixedCaseKind,
-  type VehicleGoalMeta, BOUND_KINDS, BOUND_META, type ActiveBound,
+  type VehicleGoalMeta, type VehicleReport, type ActiveBound,
 } from '../../core/optimize/vehicle';
 import {
   LIST_KINDS, newRow, isScoped, cornerKindOf, metaOf, rangeable, rowCorners, rowCovers, scopeText, usedByCar, goalOn, goalConflicts,
-  cornerGoalsOf, goalSections, duplicateRow, removable, isPlaceholder, newRowId, type GoalRow, type ListKind, type GoalGroupMode,
+  cornerGoalsOf, type GoalRow, type ListKind, type ListRow,
 } from '../goalList';
+import { cornerLimitKind, endsOf, followGoals, limitMeta, LIMIT_KINDS, MAX_ONLY, newLimit, rowBlocks, type LimitRow } from '../limitList';
+import { useRun as useTestRuns } from './TestsPanels';
 import { layoutOf, toGeometry,
-  useApp, rootOf, defaultOptimizerSetup, defaultVehicleOptimizerSetup, defaultBounds, mergedCorners,
+  useApp, rootOf, defaultOptimizerSetup, defaultVehicleOptimizerSetup, mergedCorners,
   POINT_NAMES, activeParam, activePointKeys, OPT_DEFAULT_RANGE, GRIP_KEYS, GRIP_META,
   type Field, type OptimizerSetup, type PointKey, type GoalSetting, type CornerDesign,
   type VehScalar,
@@ -40,17 +42,23 @@ import {
 } from '../optimizer';
 import { useWorkerValue } from '../workerValue';
 import { goalCheck, checkDesigns, type GoalNote } from '../goalCheck';
+import { antiClash } from '../goalPicture';
 import type { DropResult } from '../../core/tests/drop';
 import { ValueInput } from './ValueInput';
 import { KeyDimensions } from './KeyDimensions';
 import { parseDimRangeKey, DIM_LABEL, CAR_DIMS, dimRangeKey, dimsOf } from '../keyDims';
 import { keyDimOf, dimensionMoves } from '../../core/optimize/keyDims';
-import { withVariables, getPoint } from '../../core/optimize/corner';
+import { withVariables, getPoint, type CornerProblem } from '../../core/optimize/corner';
+import type { VehicleProblem } from '../../core/optimize/vehicle';
 import { Section, FieldRows, fmt } from './FieldRows';
 import { useDisplay } from '../units';
 import { SearchSelect, SensitivityReport } from './SearchTools';
 import { switchWorkspace } from '../viewport/SafeHtml';
-import { openOptimizeSettings } from '../optimizeMenuStore';
+import { openOptimizeSettings, pickRow, setOptimizeTopic, useGoalView, type PickedRow } from '../optimizeMenuStore';
+import { setNodesOn } from '../nodes/nodeViewStore';
+import { RunWith } from './RunWith';
+import { RowTable } from './RowTable';
+import { OutsideUsual, outsideOfCar, outsideOfCorner, type Outside } from './OutsideUsual';
 import { dropCheckText, type DropCheck } from '../../core/tests/drop';
 
 const FREE_VALUES_ID = 'free-values';
@@ -77,7 +85,7 @@ const highlight = (k: PointKey) => useApp.setState({ selection: { kind: 'point',
 // ---------------------------------------------------------------- shared pieces
 
 type AnyMeta = GoalMeta | VehicleGoalMeta;
-const goalNumber = (unit: string, v: number | null) =>
+export const goalNumber = (unit: string, v: number | null) =>
   (v === null ? '—' : fmt(v, unit === '' || unit === 'g' || unit === '°' ? 3 : unit === 'cm²' || unit === 'N' ? 1 : 2));
 
 /** N3: an optional value's box: blank = none. */
@@ -150,47 +158,17 @@ function dropNowCell(d: DropResult | null | undefined): NowCell {
   return { v: d.height, ...(d.above ? { label: '≥' } : {}) };
 }
 
-/** R3: a scoped row's corners: *All*, or the corners ticked (at least one). */
-function ScopeCell({ row, onChange }: { row: GoalRow; onChange: (corners: CornerId[] | undefined) => void }) {
-  if (!isScoped(row.kind)) return <span className="muted" title="About the whole car (no corners to pick)">car</span>;
-  const on = rowCorners(row);
-  const all = on.length === 4;
-  const toggle = (id: CornerId) => {
-    const next = on.includes(id) ? on.filter((c) => c !== id) : CORNER_IDS.filter((c) => c === id || on.includes(c));
-    if (!next.length) return;
-    onChange(next.length === 4 ? undefined : next);
-  };
-  return (
-    <span className="goal-scope" title={`About: ${scopeText(row)}. Tick the corners this goal is about, or All.`}>
-      <label className="scope-box"><input type="checkbox" checked={all} onChange={() => onChange(all ? ['FL', 'FR'] : undefined)} />All</label>
-      {CORNER_IDS.map((id) => (
-        <label key={id} className="scope-box"><input type="checkbox" checked={on.includes(id)} onChange={() => toggle(id)} aria-label={id} />{id}</label>
-      ))}
-    </span>
-  );
-}
-
-/** Round 18, S2: how the goal lists are grouped (by type by default), kept in the browser. */
-const GROUP_KEY = 'susp.goalGroup';
-const readGroup = (): GoalGroupMode => { try { return localStorage.getItem(GROUP_KEY) === 'corner' ? 'corner' : 'type'; } catch { return 'type'; } };
-export const useGoalGroup = create<{ mode: GoalGroupMode }>(() => ({ mode: readGroup() }));
-const setGoalGroup = (mode: GoalGroupMode) => { useGoalGroup.setState({ mode }); try { localStorage.setItem(GROUP_KEY, mode); } catch { /* private mode */ } };
-
 /**
- * Round 16, R3: the one goal list. Each row: on/off, the goal, its corners (tick boxes and All, for the goals about
- * tires and corners), target (or max / min, or N3: a range), weight, current value. Round 18, S2: every kind shows —
- * its rows, or a placeholder (off) that becomes a row when ticked or edited; ⧉ duplicates a row (another scope or
- * target); ✕ only while another row of the kind is shown (the last is unticked instead); grouped by type or by corner.
+ * Round 16, R3: the one goal list (round 39: `RowTable`, the limits' too). Each row: on/off, the goal, its corners, target
+ * (or max / min, or N3: a range), weight, current value.
  */
 function GoalList({ rows, show, now, onChange, kinds, addCorners, conflicts, empty, metaFor = metaOf }: {
   rows: readonly GoalRow[];
   /** A kind's label, unit and hint here (the Corner tab: its Corner meaning). */
   metaFor?: (k: ListKind) => AnyMeta & { short: string; label: string; unit: string; hint: string };
-  /** The rows shown (the rest are kept as they are). */
   show?: (r: GoalRow) => boolean;
   now: ((r: GoalRow) => NowCell[]) | null;
   onChange: (rows: GoalRow[]) => void;
-  /** The kinds shown (a placeholder each when it has no row) and *Add goal* offers. */
   kinds: readonly ListKind[];
   /** A new row's corners (none: all four). */
   addCorners?: CornerId[];
@@ -199,75 +177,44 @@ function GoalList({ rows, show, now, onChange, kinds, addCorners, conflicts, emp
   empty: ReactNode;
 }) {
   const disp = useDisplay();
-  const mode = useGoalGroup((s) => s.mode);
-  const shownRows = rows.filter((r) => !show || show(r));
-  const sections = goalSections(shownRows.filter((r) => kinds.includes(r.kind)), kinds, mode, addCorners);
-  const allShown = sections.flatMap((s) => s.rows);
-  const patch = (id: string, p: Partial<GoalRow>) => {
-    // A placeholder becomes a row of its own when ticked or edited.
-    if (isPlaceholder(id)) {
-      const ph = allShown.find((r) => r.id === id);
-      if (ph) onChange([...rows, { ...ph, ...p, id: newRowId() }]);
-      return;
-    }
-    onChange(rows.map((r) => (r.id === id ? { ...r, ...p } : r)));
+  const blocks = useBlocks();
+  const picking = usePicking('goals');
+  const nowText = (g: GoalRow, unit: string, cells: NowCell[]) => {
+    const has = cells.filter((c) => g.on || c.text || (c.v !== null && Number.isFinite(c.v)));
+    return has.map((c) => `${c.label ? `${c.label} ` : ''}${c.text ?? disp.text(goalNumber(unit, c.v), unit).text}`).join(' · ');
   };
-  const remove = (id: string) => onChange(rows.filter((r) => r.id !== id));
-  const add = (k: string) => { if (k) onChange([...rows, newRow(k as ListKind, addCorners)]); };
-  const nowText = (m: { unit: string }, cells: NowCell[]) => cells.map((c) => `${c.label ? `${c.label} ` : ''}${c.text ?? disp.text(goalNumber(m.unit, c.v), m.unit).text}`).join(' · ');
   return (
-    <>
-      <div className="jm-row goal-group-pick" title="How the goals are grouped (the same in every goal list)">
-        <span className="muted">Group by</span>
-        {(['type', 'corner'] as const).map((g) => (
-          <button key={g} className={`chip${mode === g ? ' on' : ''}`} onClick={() => setGoalGroup(g)}>{g === 'type' ? 'Type' : 'Corner'}</button>
-        ))}
-      </div>
-      {allShown.length > 0 ? (
-        <table className="opt-table goal-list">
-          <thead><tr><th /><th>Goal</th><th>Corners</th><th>Target</th><th title="Weight: how much this goal counts">Wt</th><th>Now</th><th /></tr></thead>
-          <tbody>
-            {sections.flatMap((sec) => [
-              <tr key={`sec:${sec.key}`} className="goal-group"><td colSpan={7}>{sec.title}</td></tr>,
-              ...sec.rows.map((g) => {
-                const m = metaFor(g.kind);
-                const clash = conflicts.has(g.id);
-                const ph = isPlaceholder(g.id);
-                return (
-                  <tr key={g.id} className={`${g.on ? '' : 'off'}${clash ? ' goal-clash' : ''}${ph ? ' goal-new' : ''}`}>
-                    <td><input type="checkbox" checked={g.on} onChange={() => patch(g.id, { on: !g.on })} aria-label={m.label} /></td>
-                    <td title={`${m.label}${m.unit ? ` (${m.unit})` : ''}. ${m.hint}${clash ? ' ⚠ Another row of this goal with another target covers a design this one covers: the optimizer settles between them.' : ''}`}>
-                      {clash && <span className="warn-text">⚠ </span>}{m.short}
-                    </td>
-                    <td className="nowrap"><ScopeCell row={g} onChange={(corners) => patch(g.id, { corners })} /></td>
-                    <td className="nowrap">
-                      {m.maximize
-                        ? <span className="muted" title="Maximized: as large as possible">max</span>
-                        : 'minimize' in m && m.minimize ? <span className="muted" title="Minimized: as short as possible">min</span>
-                        : <GoalTarget kind={g.kind} m={m} g={g} ranged={rangeable(g.kind)} onChange={(p) => patch(g.id, p)} />}
-                    </td>
-                    <td><ValueInput field={g.weight} unit="" width={36} onCommit={(t) => patch(g.id, { weight: parseField(t, 'ratio', g.weight) })} /></td>
-                    <td className="mono muted goal-now">{ph ? '' : now ? nowText(m, now(g)) : '…'} <span className="unit nowrap">{g.kind === 'bumpSteer' ? '° (max)' : disp.conv(m.unit).unit}</span></td>
-                    <td className="nowrap">
-                      {!ph && <button className="icon-btn" onClick={() => onChange(duplicateRow(rows, g.id))} title="Duplicate this goal (then give the copy other corners or another target)">⧉</button>}
-                      {removable(allShown, g) && <button className="icon-btn" onClick={() => remove(g.id)} title="Remove this goal">✕</button>}
-                    </td>
-                  </tr>
-                );
-              }),
-            ])}
-          </tbody>
-        </table>
-      ) : <p className="hint">{empty}</p>}
-      <div className="jm-row">
-        <select value="" onChange={(e) => add(e.target.value)} title="Add a goal (a kind may be added more than once, for other corners or another target)">
-          <option value="">+ Add goal…</option>
-          {kinds.map((k) => <option key={k} value={k}>{metaFor(k).short}{usedByCar(k) === 'design' ? ' (each design)' : ''}</option>)}
-        </select>
-      </div>
-    </>
+    <RowTable<GoalRow>
+      what={['goal', 'goals']} rows={rows} {...(show ? { show } : {})} kinds={kinds} onChange={onChange} notes={rowNotes(blocks)} warn={conflicts} empty={empty}
+      {...picking} nameOf={(k) => metaFor(k).short} make={(k, on) => newRow(k, addCorners, on)}
+      titleOf={(g) => { const m = metaFor(g.kind); return `${m.label}${m.unit ? ` (${m.unit})` : ''}. ${m.hint}${usedByCar(g.kind) === 'design' ? ' Kept for each design in its corners.' : ''}${conflicts.has(g.id) ? ' ⚠ Another row of this goal with another target covers a design this one covers: the optimizer settles between them.' : ''}`; }}
+      columns={<><th>Target</th><th title="Weight: how much this goal counts">Wt</th><th>Now</th></>}
+      cells={(g, patch) => {
+        const m = metaFor(g.kind);
+        return (
+          <>
+            <td className="nowrap">
+              {m.maximize
+                ? <span className="muted" title="Maximized: as large as possible">max</span>
+                : 'minimize' in m && m.minimize ? <span className="muted" title="Minimized: as short as possible">min</span>
+                : <GoalTarget kind={g.kind} m={m} g={g} ranged={rangeable(g.kind)} onChange={patch} />}
+            </td>
+            <td><ValueInput field={g.weight} unit="" width={36} onCommit={(t) => patch({ weight: parseField(t, 'ratio', g.weight) })} /></td>
+            <td className="mono muted goal-now">{now ? nowText(g, m.unit, now(g)) : '…'} <span className="unit nowrap">{g.kind === 'bumpSteer' ? '° (max)' : disp.conv(m.unit).unit}</span></td>
+          </>
+        );
+      }}
+    />
   );
 }
+/** O6: a row's name shows it in the tab's middle (not in the Optimize window beside another tab: there's no such view there). */
+function usePicking(list: PickedRow['list']) {
+  const here = useApp((s) => s.workspace === 'optimize');
+  const picked = useGoalView((s) => (s.on && s.picked?.list === list ? s.picked.id : null));
+  return here ? { picked, onPick: (r: { id: string }) => { setNodesOn(false); pickRow(list, r.id); } } : {};
+}
+/** The goals changed: a limit that follows a goal's range follows it (limitList.ts). */
+const setGoals = (goals: GoalRow[]) => useApp.getState().updateVehicleOptimizer((v) => ({ ...v, goals, limits: followGoals(v.goals, goals, v.limits) }));
 
 /** R3: the rows' conflicts as a set of row ids. */
 const clashIds = (rows: readonly GoalRow[], links: Parameters<typeof rootOf>[1]): Set<string> =>
@@ -388,6 +335,8 @@ interface RunState {
   running: boolean;
   progress: ProgressInfo | null;
   result: RunResult<Report> | null;
+  /** What it is run on (the goal's picture during a run). */
+  problem?: CornerProblem | VehicleProblem;
   /** Design the run started from: the result is stale if the design has changed since. */
   from: unknown;
   error: string | null;
@@ -407,13 +356,18 @@ export function requestVehicleRun() {
   openOptimizeSettings('vehicle');
 }
 
-function RunArea({ useRun, blockers, notes, label, start, current, meta, onApply, undo, preview }: {
+function RunArea({ useRun, problem, blockers, notes, label, works, start, current, meta, onApply, undo, preview, outside }: {
   useRun: RunStore;
+  problem: CornerProblem | VehicleProblem;
   blockers: string[]; notes: ReactNode; label: string;
+  /** What it works with (its goals and limits), under the button. */
+  works: ReactNode;
   start: (onProgress: (p: ProgressInfo) => void) => RunHandle<Report>;
   current: unknown;
   meta: Record<string, AnyMeta>;
   onApply: (r: Report) => void;
+  /** O5: what of a result is outside its usual range (of one design: `root`). */
+  outside?: { find: (r: Report) => Outside[]; root?: CornerId };
   undo: { available: boolean; run: () => void };
   /** The result's geometry, to show as a ghost in the Corner view before applying. */
   preview?: (r: Report) => DoubleWishboneGeometry | null;
@@ -425,7 +379,7 @@ function RunArea({ useRun, blockers, notes, label, start, current, meta, onApply
   const go = () => {
     const h = start((p) => useRun.setState({ progress: p }));
     clearPreview();
-    useRun.setState({ running: true, progress: null, result: null, error: null, from: current, handle: h });
+    useRun.setState({ running: true, progress: null, result: null, error: null, from: current, handle: h, problem });
     h.done
       .then(({ result }) => useRun.setState({ running: false, result, handle: null }))
       .catch((e: unknown) => useRun.setState({ running: false, error: e instanceof Error ? e.message : String(e), handle: null }));
@@ -452,6 +406,7 @@ function RunArea({ useRun, blockers, notes, label, start, current, meta, onApply
           ? <button className="wide-btn primary" disabled={blockers.length > 0} onClick={go}>▶ {label}</button>
           : <button className="wide-btn" onClick={() => run.handle?.stop()}>■ Stop (keep best so far)</button>}
       </div>
+      {works}
       {run.running && (
         <p className="mono small-text">
           {p ? `Iteration ${p.iteration} · miss ${fmt(p.cost0, 1)} → ${fmt(p.cost, 3)} (−${pct(p.cost0, p.cost)}) · ${p.evaluations} solves` : 'Starting…'}
@@ -511,6 +466,7 @@ function RunArea({ useRun, blockers, notes, label, start, current, meta, onApply
               At a limit: {atBoundsText(run.result.atBounds)}.
             </p>
           )}
+          {outside && <OutsideUsual key="out" of={run.result} find={() => outside.find(run.result!)} {...(outside.root ? { root: outside.root } : {})} />}
           {run.result.dropCheck && (
             <p className={`hint${run.result.dropCheck.passes ? '' : ' warn-text'}`}
               title="The Survives-a-drop goal's real check: the result dropped flat from the goal's height (parts and the driver judged as in Vehicle results → Drop height). A failed one raises the energy goal 10 % and the run goes on (at most twice).">
@@ -576,6 +532,28 @@ const useProblemDeps = () => [
   useApp((s) => s.frameLinks), useApp((s) => s.rideHeight), useApp((s) => s.dimensions),
 ];
 
+/** Built once for every part of the tab that asks (the lists, the run, the goal's picture), again when an input changes. */
+const once = <B,>(build: () => B) => {
+  let last: { deps: unknown[]; built: B } | null = null;
+  return (deps: unknown[]): B => {
+    if (!last || last.deps.some((d, i) => d !== deps[i])) last = { deps, built: build() };
+    return last.built;
+  };
+};
+const cornerProblem = once(() => buildProblem(useApp.getState()));
+const carProblem = once(() => buildVehicleProblem(useApp.getState()));
+export const useCornerProblem = () => cornerProblem(useProblemDeps());
+export const useCarProblem = () => carProblem(useProblemDeps());
+/** A problem's car solved as it is now (0.1–0.3 s), kept with the problem. */
+const carSolved = new WeakMap<VehicleProblem, ReturnType<typeof evaluateVehicle>>();
+export function solvedNow(p: VehicleProblem) {
+  if (!carSolved.has(p)) carSolved.set(p, evaluateVehicle(p, Object.fromEntries(Object.entries(p.designs).map(([r, d]) => [r, d!.geometry]))));
+  return carSolved.get(p)!;
+}
+/** The corner problem's design (or another geometry of it) through its travel. */
+export const sampleOf = (p: CornerProblem, g: DoubleWishboneGeometry = p.geometry) =>
+  sampleCorner(g, { droop: p.droop, bump: p.bump, samples: p.samples, rackPositions: p.rackPositions, rollAngle: p.rollAngle, wheelbase: p.wheelbase, tire: p.tire, steering: p.steering });
+
 // ---------------------------------------------------------------- corner optimizer
 
 function useSetup(): OptimizerSetup {
@@ -598,7 +576,8 @@ function CornerPresets() {
     let goals = [...v.goals];
     for (const k of on) {
       const zero = k === 'bumpSteer' ? { target: { text: '0', value: 0 } } : {};
-      const have = goals.filter((r) => r.kind === k && mine.some((id) => rowCovers(r, id)));
+      // (An all-corners row that is off would switch the other designs' on too.)
+      const have = goals.filter((r) => r.kind === k && mine.some((id) => rowCovers(r, id)) && (r.on || rowCorners(r).every((id) => mine.includes(id))));
       goals = have.length ? goals.map((r) => (have.includes(r) ? { ...r, on: true } : r)) : [...goals, { ...newRow(k, mine), ...zero }];
     }
     return { ...v, goals };
@@ -661,28 +640,29 @@ function LengthRanges({ setup, update }: { setup: OptimizerSetup; update: (fn: (
   );
 }
 
+/** The *Now* values of the active corner's design (none while dragging). */
+function useCornerNow(built: ReturnType<typeof buildProblem>): ((r: ListRow & { target?: Field }) => NowCell[]) | null {
+  const interacting = useApp((s) => s.interacting);
+  return useMemo(() => {
+    if (interacting) return null;
+    const s = sampleOf(built.problem);
+    if (!s) return null;
+    return (r) => { const k = cornerKindOf(r.kind); return [{ v: k ? goalValue(k, s, r.target?.value) : null }]; };
+  }, [built, interacting]);
+}
+
 /** Optimize → Corner → Goals: the rows about the active corner's design, and its presets. */
 export function CornerGoals() {
   const rows = useApp((s) => s.vehicleOptimizer.goals);
-  const updateVehicle = useApp((s) => s.updateVehicleOptimizer);
   const droop = useApp((s) => s.droop);
   const bump = useApp((s) => s.bump);
   const interacting = useApp((s) => s.interacting);
   const root = useApp((s) => rootOf(s.activeCorner, s.links));
   const links = useApp((s) => s.links);
   const sharers = CORNER_IDS.filter((id) => rootOf(id, links) === root);
-  const deps = useProblemDeps();
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const built = useMemo(() => buildProblem(useApp.getState()), deps);
+  const built = useCornerProblem();
 
-  // Current goal values for the "Now" column (skipped while dragging).
-  const now = useMemo(() => {
-    if (interacting) return null;
-    const p = built.problem;
-    const s = sampleCorner(p.geometry, { droop: p.droop, bump: p.bump, samples: p.samples, rackPositions: p.rackPositions, rollAngle: p.rollAngle, tire: p.tire, steering: p.steering });
-    if (!s) return null;
-    return (r: GoalRow): NowCell[] => { const k = cornerKindOf(r.kind); return [{ v: k ? goalValue(k, s, r.target.value) : null }]; };
-  }, [built, interacting]);
+  const now = useCornerNow(built);
   // R3: the rows about this design (a corner of it ticked) that the Corner optimizer uses.
   const mine = (r: GoalRow) => !!cornerKindOf(r.kind) && sharers.some((id) => rowCovers(r, id));
 
@@ -698,7 +678,7 @@ export function CornerGoals() {
           The goals about the {root} design (one of its corners ticked). It is one list with the Whole car tab's: a goal added
           here is for {sharers.join(', ')}; there you see them all.
         </Hint>
-        <GoalList rows={rows} show={mine} now={now} onChange={(goals) => updateVehicle((v) => ({ ...v, goals }))}
+        <GoalList rows={rows} show={mine} now={now} onChange={setGoals}
           kinds={LIST_KINDS.filter((k) => !!cornerKindOf(k))} addCorners={sharers} conflicts={clashIds(rows, links)} metaFor={(k) => GOAL_META[cornerKindOf(k)!]}
           empty={<>No goals for this design yet: add one below, or use a preset above.</>} />
     </div>
@@ -818,29 +798,29 @@ export function CornerOptimizeRun() {
   const undoOptimized = useApp((s) => s.undoOptimized);
   const notify = useApp((s) => s.notify);
   const sharers = CORNER_IDS.filter((id) => rootOf(id, links) === root);
-  const deps = useProblemDeps();
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const built = useMemo(() => buildProblem(useApp.getState()), deps);
+  const built = useCornerProblem();
   const settings = useApp((s) => s.settings);
-  // R4c: the goal check (this design only; the Corner optimizer has no limits).
+  // R4c: the goal check (this design only).
   const check = useMemo(() => goalCheck({
-    rows, designs: checkDesigns(useApp.getState(), root), car: false,
+    rows, designs: checkDesigns(useApp.getState(), root), car: false, bounds: built.problem.bounds,
     free: built.problem.variables.map((v) => ({ root, point: v.point, axis: v.axis })),
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }), [rows, built, root, settings, links]);
   return (
     <div className="inspector optimize-panel">
       <Section title="Run">
-        <p className="small-text opt-summary">Goals: <b>{onGoals(cornerGoalsOf(rows, root, (id) => rootOf(id, links)).map((g) => GOAL_META[g.kind].short))}</b> · free: <b>{built.problem.variables.length || 'none'}</b></p>
+        <p className="small-text opt-summary">One corner on its own, by its geometry through the travel. Free: <b>{built.problem.variables.length || 'none'}</b></p>
         <RunArea
-          useRun={useCornerRun} blockers={built.blockers} meta={GOAL_META} current={geom}
-          label={`Optimize ${sharers.length > 1 ? `${root} (+ ${sharers.length - 1} linked)` : root}`}
+          useRun={useCornerRun} problem={built.problem} blockers={built.blockers} meta={GOAL_META} current={geom}
+          label={`Optimize the ${sharers.join(' + ')} corner design`}
+          works={<RunWith tab="corner" root={root} />}
           notes={<>{skippedNote(built.skippedLocked, (k) => {
             if (k.startsWith('scalar.')) return SCALAR_LABEL[k.slice(7) as keyof typeof SCALAR_LABEL]?.label ?? k;
             const v = parseVarKey(k);
             return v ? `${POINT_LABELS[v.k]} ${AXES[v.axis]}` : k;
           }, built.problem.holds ?? [], built.skippedDims ?? [], (built.problem.ranges ?? []).filter((r) => 'dimension' in r.hold))}<GoalCheckNotes notes={check} /></>}
           start={(onP) => runOptimizer(built.problem, onP)}
+          outside={{ root, find: (r) => { const g = (r as unknown as { geometry?: DoubleWishboneGeometry }).geometry; return g ? outsideOfCorner(built.problem, g, sharers.some((id) => settings[id].steered)) : []; } }}
           preview={(r) => (r as unknown as { geometry?: DoubleWishboneGeometry }).geometry ?? null}
           onApply={(r) => {
             // Setup values into their fields.
@@ -915,56 +895,111 @@ function VehiclePresets() {
   );
 }
 
-/** "KPI (FL, FR) 20° max · Trail (RL) 0 mm min" — the bounds a result is at, grouped by kind and side. */
+/** "KPI (FL, FR) 20° max · Trail (RL) 0 mm min" — the limits a result is at, grouped by row and side. */
 export function atBoundsText(list: ActiveBound[]): string {
   const groups = new Map<string, { a: ActiveBound; roots: string[] }>();
   for (const a of list) {
-    const k = `${a.kind}.${a.side}`;
+    const k = `${a.id ?? a.kind}.${a.side}`;
     const g = groups.get(k) ?? { a, roots: [] };
     if (a.root) g.roots.push(a.root);
     groups.set(k, g);
   }
-  return [...groups.values()].map(({ a, roots }) => `${BOUND_META[a.kind].label}${roots.length ? ` (${roots.join(', ')})` : ''} ${fmt(a.bound, 2)} ${BOUND_META[a.kind].unit} ${a.side}${a.held ? ` (held at its start value, past the ${fmt(a.set!, 2)} limit)` : ''}`).join(' · ');
+  return [...groups.values()].map(({ a, roots }) => {
+    const m = limitMeta(a.kind === 'rollCamber' ? 'inclination' : a.kind);
+    return `${m.short}${roots.length ? ` (${roots.join(', ')})` : ''} ${fmt(a.bound, 2)}${m.unit ? ` ${m.unit}` : ''} ${a.side}${a.held ? ` (held at its start value, past the ${fmt(a.set!, 2)} limit)` : ''}`;
+  }).join(' · ');
 }
 
+/** The rows that can't be met (limitList.ts), by id, with why. */
+export const useBlocks = (): ReadonlyMap<string, string> => {
+  const goals = useApp((s) => s.vehicleOptimizer.goals), limits = useApp((s) => s.vehicleOptimizer.limits), links = useApp((s) => s.links);
+  return useMemo(() => rowBlocks(goals, limits, (id) => rootOf(id, links)), [goals, limits, links]);
+};
+/** What a list writes under its rows: why one can't be met (it's left out of a run), else what turned a limit on. */
+const rowNotes = (blocks: ReadonlyMap<string, string>, limits: readonly LimitRow[] = []): Map<string, { text: ReactNode; blocked?: boolean }> => new Map<string, { text: ReactNode; blocked?: boolean }>([
+  ...limits.filter((l) => l.on && l.by).map((l) => [l.id, { text: `Turned on by ${l.by}` }] as const),
+  ...[...blocks].map(([id, why]) => [id, { text: `${why} Left out of a run.`, blocked: true }] as const),
+]);
+
 /**
- * F28 (round 5): bounds on the characteristics. The optimizer moves the points for the goals; these keep it from
- * wandering into what no one would build. Generic and wide (the same for every car); past one costs heavily.
+ * F28 (round 5), round 39 (limitList.ts): the limits, a table as the goals'. Inside them the optimizer is free; past one
+ * costs heavily. Each row: on / off, the characteristic, its corners, min, max, the value now.
  */
-export function Limits() {
-  const o = useApp((s) => s.vehicleOptimizer);
+function LimitList({ kinds, show, addCorners, now }: { kinds: readonly ListKind[]; show?: (r: LimitRow) => boolean; addCorners?: CornerId[]; now: ((r: ListRow) => NowCell[]) | null }) {
+  const limits = useApp((s) => s.vehicleOptimizer.limits);
+  const ask = useApp((s) => s.vehicleOptimizer.askLimits);
   const update = useApp((s) => s.updateVehicleOptimizer);
-  const setB = (k: (typeof BOUND_KINDS)[number], fn: (b: (typeof o.bounds)[typeof k]) => (typeof o.bounds)[typeof k]) =>
-    update((v) => ({ ...v, bounds: { ...v.bounds, [k]: fn(v.bounds[k]) } }));
-  const setN = (k: (typeof BOUND_KINDS)[number], which: 'min' | 'max', text: string) => {
-    const n = Number(text);
-    if (Number.isFinite(n)) setB(k, (b) => ({ ...b, [which]: { text, value: n } }));
+  const blocks = useBlocks();
+  const picking = usePicking('limits');
+  const disp = useDisplay();
+  const setEnd = (r: LimitRow, which: 'min' | 'max', text: string, patch: (p: Partial<LimitRow>) => void) => {
+    // (The user's own from now on: no longer the goal's or the setting's.)
+    const end = text.trim() === '' ? undefined : parseField(text, 'ratio', r[which] ?? BLANK);
+    patch({ [which]: end, by: undefined, goal: undefined });
   };
   return (
-    <div className="inspector optimize-panel">
-      <Hint>Bounds on the characteristics: inside them the optimizer is free; past one costs heavily, so it stops there. They are wide and generic on purpose (the same for every car and use) — they only stop designs no one would build. The steering ones apply to steered designs; anti-dive and anti-squat to the car. These also apply to the Tests optimizer.</Hint>
+    <>
       <label className="check-row" title="When the Tests optimizer reaches a limit (or an adjustment's range end), ask whether to let it go further. Off: it stays within them.">
-        <input type="checkbox" checked={o.askLimits} onChange={(e) => update((v) => ({ ...v, askLimits: e.target.checked }))} /> Ask before going past a limit
+        <input type="checkbox" checked={ask} onChange={(e) => update((v) => ({ ...v, askLimits: e.target.checked }))} /> Ask before going past a limit
       </label>
-      <table className="opt-table">
-        <thead><tr><th>On</th><th>Characteristic</th><th>Min</th><th>Max</th></tr></thead>
-        <tbody>
-          {BOUND_KINDS.map((k) => {
-            const b = o.bounds[k], m = BOUND_META[k];
-            return (
-              <tr key={k} title={m.hint}>
-                <td><input type="checkbox" checked={b.on} onChange={(e) => setB(k, (x) => ({ ...x, on: e.target.checked }))} /></td>
-                <td>{m.label}</td>
-                <td className="nowrap"><input key={`${k}.min.${b.min.text}`} type="number" style={{ width: 60 }} disabled={!b.on} defaultValue={b.min.text} onBlur={(e) => setN(k, 'min', e.target.value)} /></td>
-                <td className="nowrap"><input key={`${k}.max.${b.max.text}`} type="number" style={{ width: 60 }} disabled={!b.on} defaultValue={b.max.text} onBlur={(e) => setN(k, 'max', e.target.value)} /> <span className="unit">{m.unit}</span></td>
-              </tr>
-            );
-          })}
-        </tbody>
-      </table>
-      <div className="jm-row">
-        <button className="chip" onClick={() => update((v) => ({ ...v, bounds: defaultBounds() }))}>Default limits</button>
-      </div>
+      <RowTable<LimitRow>
+        what={['limit', 'limits']} rows={limits} {...(show ? { show } : {})} kinds={kinds} onChange={(rows) => update((v) => ({ ...v, limits: rows }))} notes={rowNotes(blocks, limits)}
+        empty={<>No limits listed: add one below.</>}
+        {...picking} nameOf={(k) => limitMeta(k).short} make={(k, on) => newLimit(k, addCorners, on)}
+        titleOf={(r) => { const m = limitMeta(r.kind); return `${m.short}${m.unit ? ` (${m.unit})` : ''}. ${m.hint}`; }}
+        columns={<><th title="Blank: no minimum">Min</th><th title="Blank: no maximum">Max</th><th>Now</th></>}
+        cells={(r, patch) => {
+          const m = limitMeta(r.kind);
+          const [lo, hi] = endsOf(r);
+          const cells = (now?.(r) ?? []).filter((c) => c.text || (c.v !== null && Number.isFinite(c.v)));
+          return (
+            <>
+              <td>{MAX_ONLY.includes(r.kind) ? <span className="muted" title="Only a largest value: less is always fine">—</span> : <ValueInput field={r.min ?? BLANK} unit={m.unit} width={50} onCommit={(t) => setEnd(r, 'min', t, patch)} />}</td>
+              <td><ValueInput field={r.max ?? BLANK} unit={m.unit} width={50} onCommit={(t) => setEnd(r, 'max', t, patch)} /></td>
+              <td className="mono muted goal-now">
+                {now ? cells.map((c, i) => {
+                  const out = r.on && !c.text && (c.v! < lo - 1e-9 || c.v! > hi + 1e-9);
+                  return <span key={c.label ?? i} className={out ? 'warn-text' : undefined} title={out ? 'Past the limit now: a run holds it to no worse than this' : undefined}>{i ? ' · ' : ''}{c.label ? `${c.label} ` : ''}{c.text ?? disp.text(goalNumber(m.unit, c.v), m.unit).text}</span>;
+                }) : '…'} <span className="unit nowrap">{disp.conv(m.unit).unit}</span>
+              </td>
+            </>
+          );
+        }}
+      />
+    </>
+  );
+}
+
+/** Optimize → Whole car / Tests → Limits: every limit of the project. */
+export function Limits() {
+  const limits = useApp((s) => s.vehicleOptimizer.limits);
+  const built = useCarProblem();
+  const car = useCarNow(built, limits, limits.some((l) => l.kind === 'drop' && l.on));
+  const results = useTestRuns((s) => s.results);
+  const longest = Math.max(0, ...Object.values(results).map((r) => r.result.time ?? 0));
+  return (
+    <div className="inspector optimize-panel">
+      <Hint>
+        A limit is a wall: inside it the optimizer is free, past it costs heavily, so it stops there. One the car is already past is
+        held to no worse than it is. Every characteristic can have one, on all corners or some, a minimum, a maximum or both. None is
+        on until you, or a setting you pick, turns it on. One list for the whole project.
+      </Hint>
+      <LimitList kinds={LIMIT_KINDS} now={car.now && ((r) => (r.kind === 'testTime' ? (longest ? [{ v: longest }] : []) : car.now!(r)))} />
+    </div>
+  );
+}
+
+/** Optimize → Corner → Limits: the ones on the active corner's design's own numbers. */
+export function CornerLimits() {
+  const root = useApp((s) => rootOf(s.activeCorner, s.links));
+  const links = useApp((s) => s.links);
+  const sharers = CORNER_IDS.filter((id) => rootOf(id, links) === root);
+  const built = useCornerProblem();
+  const now = useCornerNow(built);
+  return (
+    <div className="inspector optimize-panel">
+      <Hint>The limits on the {root} design's own numbers ({sharers.join(', ')}). It is one list with the Whole car's: there you see them all, the car's own included.</Hint>
+      <LimitList kinds={LIMIT_KINDS.filter((k) => !!cornerLimitKind(k))} show={(r) => sharers.some((id) => rowCovers(r, id))} addCorners={sharers} now={now} />
     </div>
   );
 }
@@ -1046,55 +1081,59 @@ function Adjustments({ roots, all, ranges, update }: {
   );
 }
 
-/** Optimize → Whole car → Goals: the project's one goal list, with its presets. */
-export function VehicleGoals() {
-  const o = useApp((s) => s.vehicleOptimizer);
-  const update = useApp((s) => s.updateVehicleOptimizer);
+/**
+ * The rows' *Now* values from the whole-car solve, debounced (one evaluation takes ~0.1–0.3 s): a car row's value (its
+ * corners), a design row's at each design in scope (one sweep a design). `drop`: the real drop height is wanted too.
+ */
+function useCarNow(built: ReturnType<typeof buildVehicleProblem>, rows: readonly ListRow[], drop: boolean): { now: ((r: ListRow & { target?: Field }) => NowCell[]) | null; limit: LateralLimit | null } {
   const links = useApp((s) => s.links);
   const interacting = useApp((s) => s.interacting);
-  const deps = useProblemDeps();
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const built = useMemo(() => buildVehicleProblem(useApp.getState()), deps);
-  const roots = designRoots({ links });
-  const conflicts = useMemo(() => clashIds(o.goals, links), [o.goals, links]);
-
-  // "Now" values from the whole-car solve, debounced (one evaluation takes ~0.1–0.3 s).
-  const [now, setNow] = useState<((r: GoalRow) => NowCell[]) | null>(null);
+  const [now, setNow] = useState<((r: ListRow & { target?: Field }) => NowCell[]) | null>(null);
   // R4: the drop row's Now is the real drop height (in a worker, 0.5–3 s), not the calibrated energy estimate.
-  const dropNow = useWorkerValue(o.goals.some((r) => r.kind === 'drop') ? built : undefined, dropNowCache, runDropJob, 800);
-  const nowRow = now && ((r: GoalRow): NowCell[] => (r.kind === 'drop' ? [dropNowCell(dropNow)] : now(r)));
-  const [limitNow, setLimitNow] = useState<LateralLimit | null>(null);
+  const dropNow = useWorkerValue(drop ? built : undefined, dropNowCache, runDropJob, 800);
+  const [limit, setLimit] = useState<LateralLimit | null>(null);
   useEffect(() => {
     if (interacting) return;
     setNow(null);
-    setLimitNow(null);
+    setLimit(null);
     const t = setTimeout(() => {
       const p = built.problem;
-      const geoms = Object.fromEntries(Object.entries(p.designs).map(([r, d]) => [r, d!.geometry]));
-      const e = evaluateVehicle(p, geoms);
-      // R3: a car row's value (its corners); a design row's value at each design in scope (one sweep a design).
+      const e = solvedNow(p);
       const sweeps = new Map<CornerId, ReturnType<typeof designSamples>>();
+      const kinds = [...new Set(rows.flatMap((r) => cornerKindOf(r.kind) ?? []))];
       const sweep = (root: CornerId) => {
         if (!sweeps.has(root)) {
           const g = p.designs[root]?.geometry;
-          const goals = o.goals.flatMap((r) => (cornerKindOf(r.kind) ? [{ kind: cornerKindOf(r.kind)!, target: r.target.value, weight: 1 }] : []));
-          sweeps.set(root, g ? designSamples(p, g, goals) : null);
+          sweeps.set(root, g ? designSamples(p, g, kinds.map((kind) => ({ kind, target: GOAL_META[kind].target, weight: 1 }))) : null);
         }
         return sweeps.get(root) ?? null;
       };
-      setNow(() => (r: GoalRow): NowCell[] => {
+      setNow(() => (r: ListRow & { target?: Field }): NowCell[] => {
         if (usedByCar(r.kind) === 'car') return [{ v: e ? vehicleGoalValue(r.kind as Parameters<typeof vehicleGoalValue>[0], p, e, isScoped(r.kind) && r.corners?.length ? r.corners : undefined) : null }];
         const roots = [...new Set(rowCorners(r).map((id) => rootOf(id, links)))];
         return roots.map((root) => {
           const s = sweep(root);
-          return { ...(roots.length > 1 ? { label: root } : {}), v: s ? goalValue(cornerKindOf(r.kind)!, s, r.target.value) : null };
+          return { ...(roots.length > 1 ? { label: root } : {}), v: s ? goalValue(cornerKindOf(r.kind)!, s, r.target?.value) : null };
         });
       });
-      setLimitNow(e?.limit ?? null);
+      setLimit(e?.limit ?? null);
     }, 500);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [built, interacting]);
+  return { now: now && ((r) => (r.kind === 'drop' ? (r.on ? [dropNowCell(dropNow)] : []) : now(r))), limit };
+}
+
+/** Optimize → Whole car → Goals: the project's one goal list, with its presets. */
+export function VehicleGoals() {
+  const o = useApp((s) => s.vehicleOptimizer);
+  const links = useApp((s) => s.links);
+  const built = useCarProblem();
+  const roots = designRoots({ links });
+  const conflicts = useMemo(() => clashIds(o.goals, links), [o.goals, links]);
+  const anti = useMemo(() => antiClash(o.goals, built.problem), [o.goals, built]);
+  const span = ([a, b]: [number, number]) => (Math.abs(a - b) < 0.5 ? `${fmt(a, 0)} %` : `${fmt(a, 0)} to ${fmt(b, 0)} %`);
+  const { now: nowRow, limit: limitNow } = useCarNow(built, o.goals, o.goals.some((r) => r.kind === 'drop' && r.on));
 
   return (
     <div className="inspector optimize-panel">
@@ -1113,7 +1152,11 @@ export function VehicleGoals() {
         {conflicts.size > 0 && (
           <p className="hint warn-text">⚠ Rows marked ⚠ ask one design for two different values: the optimizer settles between them. Change a target or the corners.</p>
         )}
-        <GoalList rows={o.goals} now={nowRow} onChange={(goals) => update((v) => ({ ...v, goals }))} kinds={LIST_KINDS} conflicts={conflicts}
+        {anti && (
+          <p className="hint warn-text">⚠ <i>Anti angle</i> and <i>Anti-dive</i> ask the front for different things: that anti angle gives {span(anti.angleAs)} anti-dive on this car,
+            and the anti-dive goal asks for {span(anti.diveAsks)}. The optimizer settles between them. Change one, turn one off, or keep the anti angle for the rear corners only.</p>
+        )}
+        <GoalList rows={o.goals} now={nowRow} onChange={setGoals} kinds={LIST_KINDS} conflicts={conflicts}
           empty={<>No goals yet: add one below, or use a preset above.</>} />
         {goalOn(o.goals, 'lateralLimit') && limitNow && (
           <p className="hint">
@@ -1130,9 +1173,7 @@ export function VehicleCases() {
   const o = useApp((s) => s.vehicleOptimizer);
   const update = useApp((s) => s.updateVehicleOptimizer);
   const tests = useApp((s) => s.tests);
-  const deps = useProblemDeps();
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const built = useMemo(() => buildVehicleProblem(useApp.getState()), deps);
+  const built = useCarProblem();
   const setField = (k: 'lateralG' | 'brakingG' | 'accelG' | 'combinedLatG' | 'combinedBrakeG' | 'exitLatG' | 'exitAccelG', text: string) =>
     update((v) => ({ ...v, [k]: parseField(text, 'ratio', v[k] ?? { text: '0', value: 0 }) }));
   const zeroG = { text: '0', value: 0 };
@@ -1213,7 +1254,6 @@ export function VehicleSearch() {
   );
 }
 
-const onGoals = (g: string[]) => (g.length ? g.join(', ') : 'none on');
 
 /** Round 7 (I3): what the vehicle (and Tests) optimizer may move — in Whole car → Locks, under the locks. */
 export function VehicleFreeValues() {
@@ -1284,9 +1324,7 @@ export function VehicleOptimizeRun() {
   const undoVehicleOptimized = useApp((s) => s.undoVehicleOptimized);
   const notify = useApp((s) => s.notify);
   const tests = useApp((s) => s.tests);
-  const deps = useProblemDeps();
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  const built = useMemo(() => buildVehicleProblem(useApp.getState()), deps);
+  const built = useCarProblem();
   const roots = designRoots({ links });
   // A result goes stale only when the geometry it started from changes.
   const geomNow = useApp((s) => s.geom);
@@ -1299,7 +1337,7 @@ export function VehicleOptimizeRun() {
     free: built.problem.variables.map((v) => ({ root: v.root, point: v.point, axis: v.axis })),
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }), [o.goals, built, settings, links]);
-  const cases = o.caseSource === 'all' ? 'all tests (by priority)' : o.caseSource && tests.some((t) => t.id === o.caseSource) ? `test “${tests.find((t) => t.id === o.caseSource)!.name}”` : 'the fixed cases';
+  const cases = o.caseSource === 'all' ? 'all enabled tests’ load cases' : o.caseSource && tests.some((t) => t.id === o.caseSource) ? `the load cases of “${tests.find((t) => t.id === o.caseSource)!.name}”` : 'the fixed load cases';
   return (
     <div className="inspector optimize-panel">
       {goalOn(o.goals, 'lltd') && !roots.some((r) => r.corners.includes('RL') && !r.corners.includes('FL')) && (
@@ -1310,12 +1348,13 @@ export function VehicleOptimizeRun() {
       )}
       <Section title="Run">
         <p className="small-text opt-summary">
-          Goals: <b>{onGoals(o.goals.filter((r) => r.on).map((r) => `${metaOf(r.kind).short}${isScoped(r.kind) && rowCorners(r).length < 4 ? ` (${scopeText(r)})` : ''}`))}</b> · free: <b>{built.problem.variables.length || 'none'}</b> · load cases: <b>{cases}</b>.
+          Every corner design together, on <button className="link-btn" onClick={() => setOptimizeTopic('vehicle', 'cases')} title="Pick the load cases">{cases}</button>. Free: <b>{built.problem.variables.length || 'none'}</b>.
           Every step solves the whole car, so a run takes seconds to a minute.
         </p>
         <RunArea
-          useRun={useVehicleRun} blockers={built.blockers} meta={VEHICLE_GOAL_META} current={geometryKey}
-          label="Optimize vehicle"
+          useRun={useVehicleRun} problem={built.problem} blockers={built.blockers} meta={VEHICLE_GOAL_META} current={geometryKey}
+          label={`Optimize the whole car on ${cases}`}
+          works={<RunWith tab="vehicle" />}
           notes={<>{skippedNote(built.skippedLocked, (k) => {
             const dk = parseDimRangeKey(k);
             if (dk) return CAR_DIMS.includes(dk.dim) ? DIM_LABEL[dk.dim] : `${dk.root} ${DIM_LABEL[dk.dim]}`;
@@ -1323,6 +1362,7 @@ export function VehicleOptimizeRun() {
             const v = parseVehVarKey(k)!; return `${v.root} ${POINT_LABELS[v.k]} ${AXES[v.axis]}`;
           }, built.problem.holds ?? [], built.skippedDims, built.problem.ranges ?? [])}<GoalCheckNotes notes={check} /></>}
           start={(onP) => runVehicleOptimizer(built.problem, onP)}
+          outside={{ find: (r) => outsideOfCar(built.problem, (r as unknown as VehicleReport).geometries) }}
           onApply={(r) => {
             applyVehicleOptimized(vehUpdatesOf(built.problem, r.variables as never, r.variables.map((v) => v.after)));
             notify('Optimized geometry applied to the corner designs. Undo is in the Optimize tab (Whole car).');

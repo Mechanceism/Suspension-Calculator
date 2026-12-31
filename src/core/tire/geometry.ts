@@ -24,6 +24,8 @@ export interface TireProfile {
   readonly shoulderRadius: number;
   /** Rim (bead seat) radius, mm. */
   readonly rimRadius: number;
+  /** A dually: two of these tires side by side on the hub, this far apart (middle to middle), mm. */
+  readonly dualSpacing?: number;
 }
 
 /** Slice radius R(s): flat across the tread, quarter-circle shoulders (radius drops to R − r_e at the edge). */
@@ -48,7 +50,10 @@ export interface LocalPatch {
   penetration: number;
   /** The ground reaches the rim radius somewhere (tire bottomed out). */
   bottomedOut: boolean;
+  /** A dually's two tires, the inner first (the rest of the patch is both together). */
+  pair?: [PatchPart, PatchPart];
 }
+export interface PatchPart { inContact: boolean; area: number; volume: number; penetration: number }
 
 /**
  * Patch in tire-local terms.

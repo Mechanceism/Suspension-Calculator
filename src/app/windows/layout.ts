@@ -7,8 +7,8 @@
  * Sizes are pixels. In a split the child holding the 3D view takes what the others leave (so the side panels keep
  * their widths when the page grows); with no view in it, the children share the room in proportion to their sizes.
  */
-export type WinId = 'view' | 'inputs' | 'results' | 'curves' | 'motion' | 'nodes' | 'console' | 'optimize' | 'strength';
-export const WIN_IDS: WinId[] = ['view', 'inputs', 'results', 'curves', 'motion', 'nodes', 'console', 'optimize', 'strength'];
+export type WinId = 'view' | 'inputs' | 'results' | 'curves' | 'motion' | 'nodes' | 'console' | 'optimize' | 'strength' | 'show';
+export const WIN_IDS: WinId[] = ['view', 'inputs', 'results', 'curves', 'motion', 'nodes', 'console', 'optimize', 'strength', 'show'];
 export interface WinRect { x: number; y: number; w: number; h: number }
 export type Side = 'left' | 'right' | 'top' | 'bottom';
 
@@ -24,6 +24,8 @@ export interface Layout {
   rects: Partial<Record<WinId, WinRect>>;
   /** The window filling the page for now. */
   full: WinId | null;
+  /** How large each window was when it last left the grid: put back, it takes that again. */
+  sizes?: Partial<Record<WinId, { w?: number; h?: number }>>;
 }
 /** Where a dragged window goes: into a tile as a tab, beside a tile (splitting it), or along a side of the page. */
 export type DropTarget = { at: 'tab'; win: WinId } | { at: Side; win: WinId | null };
@@ -36,7 +38,7 @@ export const HEAD = 28;
 /** A window's own size when it is first put in the grid (its width at a side, its height above or below). */
 export const PREFERRED: Record<WinId, { w: number; h: number }> = {
   view: { w: 900, h: 600 }, inputs: { w: 350, h: 320 }, results: { w: 340, h: 320 }, curves: { w: 340, h: 320 }, motion: { w: 420, h: 150 },
-  nodes: { w: 720, h: 420 }, console: { w: 420, h: 240 }, optimize: { w: 560, h: 420 }, strength: { w: 560, h: 420 },
+  nodes: { w: 720, h: 420 }, console: { w: 420, h: 240 }, optimize: { w: 560, h: 420 }, strength: { w: 560, h: 420 }, show: { w: 270, h: 420 },
 };
 
 export const stack = (...tabs: WinId[]): Stack => ({ kind: 'stack', tabs, active: tabs[0]! });
@@ -88,17 +90,27 @@ function take(t: Tile, id: WinId): Tile | null {
   return tidy(go(t));
 }
 
-/** Take a window off the page (its place floating remembered). */
+/** A window alone in its tile: how wide or high its splits make it (what the view is in takes the room left: not a size of its own). */
+function sizeIn(t: Tile, id: WinId): { w?: number; h?: number } {
+  if (t.kind === 'stack') return {};
+  const i = t.kids.findIndex((k) => stackWith(k, id)), k = t.kids[i]!, px = t.px[i];
+  const here = px === null || px === undefined || holdsView(k) ? {} : t.dir === 'row' ? { w: px } : { h: px };
+  return { ...here, ...sizeIn(k, id) };
+}
+
+/** Take a window off the page (its place floating, and its size in the grid, remembered). */
 export function closeWin(l: Layout, id: WinId): Layout {
   const floats = { ...l.floats };
+  const own = l.tree && id !== 'view' && stackWith(l.tree, id)?.tabs.length === 1 ? sizeIn(l.tree, id) : {};
   const was = floats[id];
   delete floats[id];
-  return { ...l, tree: l.tree ? take(l.tree, id) : null, floats, rects: was ? { ...l.rects, [id]: was.rect } : l.rects, full: l.full === id ? null : l.full };
+  return { ...l, tree: l.tree ? take(l.tree, id) : null, floats, rects: was ? { ...l.rects, [id]: was.rect } : l.rects, full: l.full === id ? null : l.full, ...(own.w || own.h ? { sizes: { ...l.sizes, [id]: { ...l.sizes?.[id], ...own } } } : {}) };
 }
 
 const across = (side: Side) => side === 'left' || side === 'right';
 /** The room a window takes when put beside something `room` px long: its own size, at most about half. */
-const share = (id: WinId, side: Side, room: number) => Math.round(Math.max(MIN_TILE, Math.min(across(side) ? PREFERRED[id].w : PREFERRED[id].h, room * 0.55)));
+const share = (id: WinId, side: Side, room: number, own?: { w?: number; h?: number }) =>
+  Math.round(Math.max(MIN_TILE, Math.min((across(side) ? own?.w : own?.h) ?? (across(side) ? PREFERRED[id].w : PREFERRED[id].h), room * 0.55)));
 
 /** The motion bar left alone in a column by the view: at its own width, not the view's. */
 const narrowMotion = (t: Tile): Tile => (t.kind !== 'split' ? t : {
@@ -123,19 +135,23 @@ export function dropWin(l: Layout, id: WinId, to: DropTarget, room: { w: number;
     return { ...base, tree: go(base.tree), full: null };
   }
   const side = to.at, dir = across(side) ? 'row' : 'col', first = side === 'left' || side === 'top';
-  const size = share(id, side, across(side) ? room.w : room.h);
+  const size = share(id, side, across(side) ? room.w : room.h, base.sizes?.[id]);
   // (The motion bar above or below something: as tall as its contents.)
   const mine = id === 'motion' && dir === 'col' ? null : size;
-  const pair = (t: Tile, whole: number | null): Split => {
-    // (The view takes the room the others leave: what it goes beside keeps its size.)
+  const pair = (t: Tile, whole: number | null, byView = false): Split => {
+    // (The view takes the room the others leave: what it goes beside keeps its size. Nor does a panel beside the view give
+    // up any of its own: the view does, and has it back when the window leaves. Panels had shrunk at every try.)
     const all = whole ?? (dir === 'row' ? room.w : room.h);
-    const rest = id === 'view' ? all : Math.max(MIN_TILE, all - size);
+    const rest = id === 'view' || byView ? all : Math.max(MIN_TILE, all - size);
     return first ? split(dir, [me, mine], [t, rest]) : split(dir, [t, rest], [me, mine]);
   };
   if (beside === null) return { ...base, tree: tidy(pair(base.tree, null)), full: null };
-  const go = (t: Tile, whole: number | null): Tile => (t.kind === 'split'
-    ? { ...t, kids: t.kids.map((k, i) => go(k, t.dir === dir ? t.px[i] ?? null : null)) }
-    : t.tabs.includes(beside) ? pair(t, whole) : t);
+  const go = (t: Tile, whole: number | null): Tile => {
+    if (t.kind === 'stack') return t.tabs.includes(beside) ? pair(t, whole) : t;
+    const i = t.dir === dir && holdsView(t) ? t.kids.findIndex((k) => k.kind === 'stack' && !holdsView(k) && k.tabs.includes(beside)) : -1, was = t.px[i];
+    if (was) return { ...t, kids: t.kids.map((k, j) => (j === i ? pair(k, was, true) : k)), px: t.px.map((v, j) => (j === i ? was + (mine ?? 0) : v)) };
+    return { ...t, kids: t.kids.map((k, j) => go(k, t.dir === dir ? t.px[j] ?? null : null)) };
+  };
   // (A tile split along its parent's direction: tidy joins the pair to the parent, sharing the tile's old room.)
   return { ...base, tree: tidy(go(base.tree, null)), full: null };
 }
@@ -178,7 +194,7 @@ export function homeOf(l: Layout, id: WinId): DropTarget {
   return { at: 'right', win: null };
 }
 /** Windows that open floating (over the view), as the menus they were. */
-export const OPENS_FLOATING: WinId[] = ['nodes', 'optimize', 'strength'];
+export const OPENS_FLOATING: WinId[] = ['nodes', 'optimize', 'strength', 'show'];
 
 /** Open a window (where it floated last, or at its place in the grid), or bring one already open forward. */
 export function openWin(l: Layout, id: WinId, page: { w: number; h: number }, over?: WinRect): Layout {
@@ -200,15 +216,22 @@ export interface TileBox { rect: WinRect; tabs: WinId[]; active: WinId }
 /** A handle between two children of a split: `path` finds the split, `i` the child before it; `px`: every child's size now. */
 export interface SplitBox { path: number[]; i: number; dir: 'row' | 'col'; rect: WinRect; px: number[] }
 
+/** The motion bar alone in its tile: never taller than its contents (the rest would be blank). */
+const isBar = (k: Tile) => k.kind === 'stack' && k.tabs.length === 1 && k.active === 'motion';
+/** …and, until it is sized by hand, not more than this much of its column (in a narrow window its rows stack up: it scrolls). */
+const BAR_SHARE = 0.42;
+
 /** Each child's size along a split `room` px long. `auto`: the height the motion bar's contents want. */
 export function sizesIn(s: Split, room: number, auto = 110): number[] {
   const n = s.kids.length, free = Math.max(0, room - GAP * (n - 1));
   // (Only the motion bar alone in its tile is as tall as its contents.)
-  const want = s.kids.map((k, i) => (s.px[i] === null || s.px[i] === undefined ? (k.kind === 'stack' && k.tabs.length === 1 && k.active === 'motion' ? auto : 240) : s.px[i]!));
+  const want = s.kids.map((k, i) => { const p = s.px[i] ?? null, bar = s.dir === 'col' && isBar(k); return p === null ? (isBar(k) ? (s.dir === 'col' && n > 1 ? Math.min(auto, Math.max(MIN_TILE, free * BAR_SHARE)) : auto) : 240) : bar ? Math.min(p, auto) : p; });
   const flex = s.kids.findIndex(holdsView);
   if (flex < 0) {
-    const sum = want.reduce((a, b) => a + b, 0) || 1;
-    return want.map((w) => (w / sum) * free);
+    // (With no view to take the room left, the others do: not the bar.)
+    const bar = s.dir === 'col' && n > 1 ? s.kids.findIndex(isBar) : -1, held = bar < 0 ? 0 : Math.min(want[bar]!, free * 0.6);
+    const sum = want.reduce((a, b, i) => a + (i === bar ? 0 : b), 0) || 1;
+    return want.map((w, i) => (i === bar ? held : (w / sum) * (free - held)));
   }
   const others = want.reduce((a, b, i) => a + (i === flex ? 0 : b), 0);
   const max = Math.max(0, free - Math.min(260, free * 0.35)), k = others > max ? max / others : 1;
@@ -232,14 +255,21 @@ export function boxesOf(t: Tile | null, r: WinRect, auto?: number): { tiles: Til
   return { tiles, splits };
 }
 
-/** Drag a handle: the child before it gets `by` px more, the one after that much less (from the sizes shown, `px`). */
-export function resizeSplit(l: Layout, path: number[], i: number, by: number, px: number[]): Layout {
-  const d = Math.max(MIN_TILE - px[i]!, Math.min(px[i + 1]! - MIN_TILE, by));
+/**
+ * Drag a handle: the child before it gets `by` px more, the one after that much less (from the sizes shown, `px`). `auto`:
+ * the height the motion bar's contents want; dragged to it or past it, the bar is as tall as its contents again.
+ */
+export function resizeSplit(l: Layout, path: number[], i: number, by: number, px: number[], auto = Infinity): Layout {
   const go = (t: Tile, p: number[]): Tile => {
     if (t.kind !== 'split') return t;
     if (p.length) return { ...t, kids: t.kids.map((k, j) => (j === p[0] ? go(k, p.slice(1)) : k)) };
+    const bar = (j: number) => t.dir === 'col' && isBar(t.kids[j]!), most = (j: number) => (bar(j) ? Math.max(px[j]!, auto) : Infinity);
+    const least = (j: number) => Math.min(MIN_TILE, px[j]!);
+    const d = Math.max(least(i) - px[i]!, px[i + 1]! - most(i + 1), Math.min(px[i + 1]! - least(i + 1), most(i) - px[i]!, by));
     // (One left as tall as its contents stays so, unless it is one of the two.)
-    return { ...t, px: px.map((v, j) => (j === i ? Math.round(v + d) : j === i + 1 ? Math.round(v - d) : t.px[j] === null ? null : Math.round(v))) };
+    const follows = auto <= px.reduce((a, b) => a + b, 0) * BAR_SHARE;
+    const set = (j: number, v: number) => (bar(j) && follows && v >= auto - 0.5 ? null : Math.round(v));
+    return { ...t, px: px.map((v, j) => (j === i ? set(j, v + d) : j === i + 1 ? set(j, v - d) : t.px[j] === null ? null : Math.round(v))) };
   };
   return l.tree ? { ...l, tree: go(l.tree, path) } : l;
 }
@@ -288,23 +318,24 @@ export function dropAt(tiles: TileBox[], page: WinRect, x: number, y: number, id
 
 export type PresetId = 'default' | 'large' | 'nodes' | 'charts' | 'two';
 const center = () => split('col', [stack('view'), 600], [stack('motion'), null]);
-export const PRESETS: { id: PresetId; label: string; hint: string; make: () => Layout; pop?: WinId[] }[] = [
+/** The side windows' own widths in a tab: Optimize and Aero have more in them (tables, and the run's log). */
+const sidesOf = (tab?: string): [number, number] => (tab === 'optimize' ? [480, 420] : tab === 'aero' ? [400, 400] : [350, 340]);
+export const PRESETS: { id: PresetId; label: string; hint: string; make: (tab?: string) => Layout; pop?: WinId[] }[] = [
   { id: 'default', label: 'Default', hint: 'The inputs on the left, the results on the right, the view between them',
-    make: () => layoutOf(split('row', [stack('inputs'), 350], [center(), 900], [stack('results'), 340])) },
+    make: (tab) => layoutOf(split('row', [stack('inputs'), sidesOf(tab)[0]], [center(), 900], [stack('results'), sidesOf(tab)[1]])) },
   { id: 'large', label: 'Large view', hint: 'The view as large as it goes; the inputs and the results share one side, as tabs',
-    make: () => layoutOf(split('row', [center(), 1200], [stack('inputs', 'results'), 360])) },
+    make: (tab) => layoutOf(split('row', [center(), 1200], [stack('inputs', 'results'), Math.max(360, sidesOf(tab)[0])])) },
   { id: 'nodes', label: 'Nodes + 3D', hint: 'The node view beside the 3D view; the inputs and the results share one side, as tabs',
-    make: () => layoutOf(split('row', [center(), 700], [stack('nodes'), 760], [stack('inputs', 'results'), 360])) },
+    make: (tab) => layoutOf(split('row', [center(), 700], [stack('nodes'), 760], [stack('inputs', 'results'), Math.max(360, sidesOf(tab)[0])])) },
   { id: 'charts', label: 'Wide results', hint: 'Room for the charts and tables: the results take about half the page',
-    make: () => layoutOf(split('row', [stack('inputs'), 300], [center(), 600], [stack('results'), 820])) },
+    make: (tab) => layoutOf(split('row', [stack('inputs'), Math.max(300, sidesOf(tab)[0] - 50)], [center(), 600], [stack('results'), 820])) },
   { id: 'two', label: 'Two screens', hint: 'The view fills this window; the inputs and the results open in windows of their own, to drag to another screen',
-    make: () => layoutOf(split('row', [stack('inputs'), 350], [center(), 900], [stack('results'), 340])), pop: ['inputs', 'results'] },
+    make: (tab) => layoutOf(split('row', [stack('inputs'), sidesOf(tab)[0]], [center(), 900], [stack('results'), sidesOf(tab)[1]])), pop: ['inputs', 'results'] },
 ];
-/** *Default* for a tab: Optimize and Aero have more room at the sides (tables, and the run's log). */
-export const defaultLayout = (tab?: string): Layout => {
-  const wide = tab === 'optimize' ? [480, 420] as const : tab === 'aero' ? [400, 400] as const : null;
-  return wide ? layoutOf(split('row', [stack('inputs'), wide[0]], [center(), 900], [stack('results'), wide[1]])) : tab === 'corner' ? withCurves(PRESETS[0]!.make()) : PRESETS[0]!.make();
-};
+/** A ready-made layout for a tab: its side windows' widths, and One corner's curves behind its results. */
+export const presetFor = (id: PresetId, tab?: string): Layout => { const l = PRESETS.find((p) => p.id === id)!.make(tab); return tab === 'corner' ? withCurves(l) : l; };
+/** *Default* for a tab. */
+export const defaultLayout = (tab?: string): Layout => presetFor('default', tab);
 /** The curves (round 38, step 3: a window of their own) as a tab behind the results, where they had been under them. */
 export function withCurves(l: Layout): Layout {
   if (placeOf(l, 'curves') !== 'closed' || !stackWith(l.tree, 'results')) return l;
@@ -344,7 +375,12 @@ export function readLayout(raw: unknown): Layout | null {
     if (rect && !seen.has(id)) floats[id] = { rect, z: num(f?.z, 1) };
     if (last) rects[id] = last;
   }
-  return { tree, floats, rects, full: null };
+  const sizes: NonNullable<Layout['sizes']> = {};
+  for (const id of WIN_IDS) {
+    const s = r.sizes?.[id], [w, h] = [num(s?.w, 0), num(s?.h, 0)];
+    if (w > 0 || h > 0) sizes[id] = { ...(w > 0 ? { w } : {}), ...(h > 0 ? { h } : {}) };
+  }
+  return { tree, floats, rects, full: null, ...(Object.keys(sizes).length ? { sizes } : {}) };
 }
 
 /** A layout saved before round 38 (docks at the left, right and bottom): the same arrangement as tiles. */

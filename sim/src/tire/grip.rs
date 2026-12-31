@@ -13,7 +13,7 @@ pub const DEFAULT_GRIP: GripModel = GripModel { mu_ref: 1.0, p_ref: 100.0, sensi
 #[serde(rename_all = "camelCase")]
 pub struct PatchGrip { pub area: f64, pub capacity: f64, pub mu: f64, pub p_mean: f64, pub p_max: f64, pub pressure_center_s: f64 }
 pub fn patch_grip(center: Vec3, spin: Vec3, ground: Vec3, normal: Vec3, p: &TireProfile, load: f64, m: &GripModel) -> PatchGrip {
-    let (ns, nt) = (32, 12);
+    let (ns, nt) = (if p.dual().is_some() { 64 } else { 32 }, 12);
     if !(load > 0.0) { return PatchGrip::default(); }
     let (a, n) = (normalize(spin), normalize(normal));
     let sin_g = dot(n, a);

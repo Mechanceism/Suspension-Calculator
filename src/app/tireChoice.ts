@@ -109,7 +109,8 @@ export function withTire(s: AppState, axle: TireAxleChoice, text: string, z: Tir
     const from = dimsOf(d);
     change = Math.max(change, sizeChange(from, to));
     const rimW = d.geom.scalars.rimWidth.value;
-    const dm = tireWheelMass(to, rimW > 0 ? rimW : undefined) - tireWheelMass(from, rimW > 0 ? rimW : undefined);
+    // (A dually: both tires change.)
+    const dm = (d.geom.dual ? 2 : 1) * (tireWheelMass(to, rimW > 0 ? rimW : undefined) - tireWheelMass(from, rimW > 0 ? rimW : undefined));
     massChange = dm;
     const d1: CornerDesign = {
       ...d, tireSizeText: text,

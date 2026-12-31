@@ -37,6 +37,16 @@ pub struct TireForce { pub force: f64, pub pressure_gauge: Option<f64>, pub air_
 
 pub fn tire_force(model: &TireForceModel, profile: &TireProfile, patch: &LocalPatch) -> TireForce {
     if !patch.in_contact { return TireForce::default(); }
+    if let (Some(pair), Some(_)) = (&patch.pair, profile.dual()) {
+        // A dually: two tires, each by its own patch (the higher pressure of the two; their air together).
+        let one = profile.single(); let [a, b] = [tire_force(model, &one, &pair[0].patch()), tire_force(model, &one, &pair[1].patch())];
+        let v1 = air_volume(&one); let air = |t: &TireForce| t.air_volume.unwrap_or(v1);
+        return TireForce {
+            force: a.force + b.force, pressure_gauge: match (a.pressure_gauge, b.pressure_gauge) { (Some(x), Some(y)) => Some(max(x, y)), (x, y) => x.or(y) },
+            air_volume: a.air_volume.or(b.air_volume).map(|_| air(&a) + air(&b)),
+            volume_change_ratio: a.volume_change_ratio.or(b.volume_change_ratio).map(|_| (air(&a) + air(&b) - 2.0 * v1) / (2.0 * v1)),
+        };
+    }
     match model {
         TireForceModel::Stiffness { rate, .. } => TireForce { force: rate * max(0.0, patch.penetration), ..Default::default() },
         TireForceModel::Gas { conditions: c, volume_change, volume_factor, carcass_rate, .. } => {
@@ -63,8 +73,8 @@ pub struct LoadedTire { pub center_height: f64, pub patch: LocalPatch, pub resul
 pub fn solve_loaded_height(model: &TireForceModel, profile: &TireProfile, tilt: f64, load: f64) -> LoadedTire {
     let at = |h: f64| { let patch = local_patch(profile, h, tilt, true); (patch, tire_force(model, profile, &patch)) };
     let cos_g = sqrt(max(1e-12, 1.0 - tilt * tilt));
-    let hi = profile.radius * cos_g + tilt.abs() * profile.width / 2.0 + 1e-6;
-    let lo = profile.rim_radius * cos_g - tilt.abs() * profile.width / 2.0;
+    let hi = profile.radius * cos_g + tilt.abs() * profile.span() / 2.0 + 1e-6;
+    let lo = profile.rim_radius * cos_g - tilt.abs() * profile.span() / 2.0;
     if load <= 0.0 { let (patch, result) = at(hi); return LoadedTire { center_height: hi, patch, result, bottomed_out: false }; }
     let (patch, result) = at(lo);
     if result.force < load { return LoadedTire { center_height: lo, patch, result, bottomed_out: true }; }

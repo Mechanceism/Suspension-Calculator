@@ -32,6 +32,7 @@ pub fn shimmy_params(p: &VehicleProblem, geoms: Option<&Geometries>, sp: &Shimmy
     let eff = steering_effort(&corner, &st, &EffortSpec { c_factor: steering.per_rev(0.0), mu: 1.0, load: 1.0, lateral_g: 0.0, pneumatic_trail: 0.0, tire: None, assist: None }, false);
     let ratio = eff.map(|e| e.ratio).filter(|&r| r > 0.0).unwrap_or(1.0 / 15.0);
     let (r, w) = (d.profile.radius / 1000.0, d.profile.width / 1000.0);
+    let apart = d.profile.dual().map_or(0.0, |s| sq(s / 2000.0));
     let fz = (p.mass * G * min(1.0, max(0.0, front_share(p)))) / 2.0;
     let mf = p.tire_grip.clone().unwrap_or_default();
     let ca = cornering(&mf, fz) / 0.005;
@@ -42,7 +43,7 @@ pub fn shimmy_params(p: &VehicleProblem, geoms: Option<&Geometries>, sp: &Shimmy
     let sigma = if relax > 0.0 { relax / 1000.0 } else { 1.3 * r };
     let mu = max(1.0, d.unsprung_mass); let mwt = 0.6 * mu;
     let d_off = if ch.kingpin_offset_at_wheel_center.is_finite() { ch.kingpin_offset_at_wheel_center / 1000.0 } else { 0.0 };
-    let knuckle = 2.0 * (mwt * (r * r / 4.0 + w * w / 12.0) + 0.8 * mu * d_off * d_off);
+    let knuckle = 2.0 * (mwt * (r * r / 4.0 + w * w / 12.0 + apart) + 0.8 * mu * d_off * d_off);
     let r2 = 1.0 / (ratio * ratio);
     let axle = (g.kind.unwrap_or_default().is_beam() && g.steered_axle == Some(true)).then(|| {
         let half = ch.contact_point.x.abs() / 1000.0;
@@ -79,7 +80,10 @@ pub fn shimmy_kicks(p: &VehicleProblem, u: f64, geoms: Option<&Geometries>) -> O
     let worn = ShimmyParams { stiffness: params.stiffness * sp.wear.stiffness, damper: params.damper * sp.wear.damper, free_play: sp.wear.free_play, ..params };
     Some((shimmy_kick(&params, u, 0.0), shimmy_kick(&worn, u, imbalance)))
 }
-pub fn steer_return_of(p: &VehicleProblem, geoms: Option<&Geometries>) -> Option<SteerReturn> {
+pub fn steer_return_of(p: &VehicleProblem, geoms: Option<&Geometries>) -> Option<SteerReturn> { steer_return(&steer_return_params(p, geoms)?) }
+/// The steering's angle over that check, % of where it was let go, every 0.01 s.
+pub fn steer_return_trace_of(p: &VehicleProblem, geoms: Option<&Geometries>) -> Option<Vec<(f64, f64)>> { steer_return_trace(&steer_return_params(p, geoms)?, 0.01) }
+fn steer_return_params(p: &VehicleProblem, geoms: Option<&Geometries>) -> Option<SteerReturnParams> {
     let (sys, sp) = (p.steer_system.as_ref()?, p.shimmy.as_ref()?);
     if !(sys.return_speed > 0.0) { return None; }
     let sh = shimmy_params(p, geoms, &ShimmySpec { hands_on: false, ..*sp })?;
@@ -88,7 +92,7 @@ pub fn steer_return_of(p: &VehicleProblem, geoms: Option<&Geometries>) -> Option
     let fz_r = (p.mass * G * (1.0 - share)) / 2.0;
     let cr = (2.0 * cornering(&p.tire_grip_rear.clone().or_else(|| p.tire_grip.clone()).unwrap_or_default(), fz_r)) / 0.005;
     let ratio = if sh.wheel_inertia > 0.0 { sqrt(max(1e-6, sp.steering_wheel_inertia) / sh.wheel_inertia) } else { 1.0 / 15.0 };
-    steer_return(&SteerReturnParams {
+    Some(SteerReturnParams {
         u: sys.return_speed, ay: sys.return_g * G, m: p.mass, Iz: max(1.0, p.ride.and_then(|r| r.yaw_inertia).unwrap_or(p.mass * l * l / 4.0)),
         a: l * (1.0 - share), b: l * share, Cf: sh.cornering, Cr: cr, trail: sh.trail + sh.pneumatic_trail, inertia: sh.knuckle_inertia + sh.wheel_inertia, damping: sh.damper,
         friction: sys.friction / max(ratio, 1e-3),

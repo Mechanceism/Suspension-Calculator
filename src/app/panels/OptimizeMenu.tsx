@@ -6,10 +6,10 @@
  */
 import { useApp, rootOf, CORNER_NAMES } from '../store';
 import { CORNER_IDS } from '../../core/vehicle/vehicle';
-import { BOUND_KINDS } from '../../core/optimize/vehicle';
 import { setOptimizeTopic, useOptimizeMenu, type OptimizeMenuTab, type OptimizeTopic } from '../optimizeMenuStore';
 import { cornerKindOf, rowCovers } from '../goalList';
-import { CornerGoals, CornerOptimizeRun, CornerSearch, Limits, VehicleCases, VehicleGoals, VehicleOptimizeRun, VehicleSearch, VehicleWhatMatters } from './OptimizePanel';
+import { cornerLimitKind } from '../limitList';
+import { CornerGoals, CornerLimits, CornerOptimizeRun, CornerSearch, Limits, VehicleCases, VehicleGoals, VehicleOptimizeRun, VehicleSearch, VehicleWhatMatters } from './OptimizePanel';
 import { Topics, type Topic } from './Topics';
 import { TestsOptimizeRun, TestsOptimizerSettings, RateTuningSettings } from './TestsPanels';
 
@@ -30,9 +30,10 @@ export function OptimizerPicker() {
 }
 
 /** What an optimizer works with, by topic. */
-export function optimizeTopics(tab: OptimizeMenuTab, on: { goals: number; cornerGoals: number; limits: number }): Topic<OptimizeTopic>[] {
+export function optimizeTopics(tab: OptimizeMenuTab, on: { goals: number; cornerGoals: number; limits: number; cornerLimits: number }): Topic<OptimizeTopic>[] {
   if (tab === 'corner') return [
     { id: 'goals', short: 'Goals', icon: 'goals', note: `${on.cornerGoals} on`, body: () => <CornerGoals /> },
+    { id: 'limits', short: 'Limits', icon: 'limits', note: `${on.cornerLimits} on`, body: () => <CornerLimits /> },
     { id: 'search', short: 'Search', title: 'How it searches', icon: 'search', body: () => <CornerSearch /> },
   ];
   const car: Topic<OptimizeTopic>[] = [
@@ -54,16 +55,17 @@ export function OptimizeSettings() {
   const tab = useOptimizeMenu((s) => s.tab);
   const topic = useOptimizeMenu((s) => s.topic[tab]);
   const goals = useApp((s) => s.vehicleOptimizer.goals);
-  const limits = useApp((s) => BOUND_KINDS.filter((k) => s.vehicleOptimizer.bounds[k].on).length);
+  const list = useApp((s) => s.vehicleOptimizer.limits);
   const active = useApp((s) => s.activeCorner);
   const links = useApp((s) => s.links);
   const mine = CORNER_IDS.filter((id) => rootOf(id, links) === rootOf(active, links));
-  const on = goals.filter((g) => g.on);
+  const on = goals.filter((g) => g.on), limits = list.filter((l) => l.on);
   return (
     <>
       {tab === 'corner' && <OptimizeCornerPicker />}
       <Topics key={tab} label="Optimizer settings" active={topic} onPick={(id) => setOptimizeTopic(tab, id)}
-        topics={optimizeTopics(tab, { goals: on.length, cornerGoals: on.filter((g) => cornerKindOf(g.kind) && mine.some((id) => rowCovers(g, id))).length, limits })} />
+        topics={optimizeTopics(tab, { goals: on.length, cornerGoals: on.filter((g) => cornerKindOf(g.kind) && mine.some((id) => rowCovers(g, id))).length,
+          limits: limits.length, cornerLimits: limits.filter((l) => cornerLimitKind(l.kind) && mine.some((id) => rowCovers(l, id))).length })} />
     </>
   );
 }

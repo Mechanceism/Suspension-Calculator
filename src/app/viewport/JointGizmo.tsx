@@ -4,6 +4,7 @@
  * Drag an arrow to move along that axis (the move snaps to the grid when enabled). The arrows keep a
  * constant size on screen, and updates are limited to one per frame so dragging stays smooth.
  */
+import { create } from 'zustand';
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 
 /**
@@ -14,10 +15,11 @@ import { createContext, useContext, useEffect, useMemo, useRef, useState, type R
 export const SceneFrame = createContext<RefObject<THREE.Object3D | null> | null>(null);
 import { useFrame, useThree, type ThreeEvent } from '@react-three/fiber';
 import * as THREE from 'three';
-import type { Vec3 } from '../../core/math/vec3';
-import { layoutOf, useApp, rootOf, type PointKey } from '../store';
-import { pointAxisLocked } from '../locks';
-import { STATE_KEY } from '../anchors';
+import { cross, dot, sub, vec3, type Vec3 } from '../../core/math/vec3';
+import { AXIS, asDrawn, axesFor, middleOf, placeOf, turned, turnLock, turnsWheel, useEdgeTool, useReference, aboutOf, type Axes } from '../edges';
+import { layoutOf, useApp, rootOf, wheelEt, type PointKey } from '../store';
+import { lockKeys, pointAxisLocked } from '../locks';
+import { drawnAt } from '../anchors';
 import type { Current } from '../useModel';
 import { QuarterView } from './SafeHtml';
 
@@ -70,7 +72,8 @@ function AxisLabel({ text, color }: { text: string; color: string }) {
 
 /**
  * One drag arrow. Along a coordinate axis (`axis`) it moves that coordinate of every id; along a
- * `line` (any direction) it slides one joint along that direction, changing X, Y and Z together.
+ * `line` (any direction) it slides them along that direction, changing X, Y and Z together (`axis` with it: one of
+ * three such axes, drawn in that axis's color).
  */
 function Arrow({ axis, line, origin, ids, locked, frame, sign = 1, onStart, onDelta, lockedText }: {
   axis?: 0 | 1 | 2; line?: { dir: THREE.Vector3; label: string }; origin: THREE.Vector3; ids: PointKey[]; locked: boolean;
@@ -90,11 +93,12 @@ function Arrow({ axis, line, origin, ids, locked, frame, sign = 1, onStart, onDe
     return f ? r.clone().applyMatrix4(f.matrixWorld.clone().invert()) : r;
   };
   const label = line ? line.label : AXES[axis!].label;
+  const along = line?.dir;
   const dir = line ? line.dir : AXES[axis!].dir;
-  const color = locked ? '#5b616d' : line ? '#ffd166' : AXES[axis!].color;
+  const color = locked ? '#5b616d' : axis === undefined ? '#ffd166' : AXES[axis].color;
   const controls = useThree((s) => s.controls) as unknown as Controls;
   const [hover, setHover] = useState(false);
-  const drag = useRef<{ t0: number; starts: number[]; origin: THREE.Vector3; pending: number | null; raf: number } | null>(null);
+  const drag = useRef<{ t0: number; starts: number[]; from: number[][]; dir: THREE.Vector3; origin: THREE.Vector3; pending: number | null; raf: number } | null>(null);
   const quat = useMemo(() => new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir), [dir]);
 
   const flush = () => {
@@ -105,10 +109,9 @@ function Arrow({ axis, line, origin, ids, locked, frame, sign = 1, onStart, onDe
     d.raf = 0;
     if (onDelta) { onDelta(delta); return; }
     if (line) {
-      const k = ids[0]!;
-      const v = [dir.x, dir.y, dir.z];
-      useApp.getState().setPointsAxis(([0, 1, 2] as const).filter((a) => Math.abs(v[a]!) > 1e-9)
-        .map((a) => ({ key: k, axis: a, value: Number((d.starts[a]! + v[a]! * delta).toFixed(6)) })));
+      const v = [d.dir.x, d.dir.y, d.dir.z];
+      useApp.getState().setPointsAxis(ids.flatMap((key, i) => ([0, 1, 2] as const).filter((a) => Math.abs(v[a]!) > 1e-9)
+        .map((a) => ({ key, axis: a, value: Number((d.from[i]![a]! + v[a]! * delta).toFixed(6)) }))));
       return;
     }
     useApp.getState().setPointsAxis(ids.map((key, i) => ({ key, axis: axis!, value: Number((d.starts[i]! + sign * delta).toFixed(6)) })));
@@ -122,8 +125,8 @@ function Arrow({ axis, line, origin, ids, locked, frame, sign = 1, onStart, onDe
     if (onStart?.() === false) return;
     (e.target as unknown as Element).setPointerCapture(e.pointerId);
     const s = useApp.getState();
-    const starts = onDelta ? [] : line ? s.geom.points[ids[0]!].map((f) => f.value) : ids.map((k) => s.geom.points[k][axis!].value);
-    drag.current = { t0, starts, origin: origin.clone(), pending: null, raf: 0 };
+    const starts = onDelta || line ? [] : ids.map((k) => s.geom.points[k][axis!].value), from = ids.map((k) => s.geom.points[k].map((f) => f.value));
+    drag.current = { t0, starts, from, dir: (along ?? dir).clone(), origin: origin.clone(), pending: null, raf: 0 };
     if (controls) controls.enabled = false;
     s.set('interacting', true);
   };
@@ -131,7 +134,7 @@ function Arrow({ axis, line, origin, ids, locked, frame, sign = 1, onStart, onDe
     const d = drag.current;
     if (!d) return;
     e.stopPropagation();
-    const t = axisParam(localRay(e.ray), d.origin, dir);
+    const t = axisParam(localRay(e.ray), d.origin, d.dir);
     if (t === null) return;
     const s = useApp.getState();
     let delta = t - d.t0;
@@ -184,8 +187,146 @@ function Arrow({ axis, line, origin, ids, locked, frame, sign = 1, onStart, onDe
   );
 }
 
+/** The turn being dragged (°), written beside the angles. */
+export const useTurning = create<{ by: number | null }>(() => ({ by: null }));
+const RING = 1.5;
+
+/**
+ * Round 39, L1: a ring to turn the points about one of the axes (the car's, or the reference's: T7; drag it round). With the grid's snap on it goes in the step
+ * picked in the inspector; Ctrl: in 5° steps.
+ */
+function Ring({ axis, axes, drawn, at, ids, wheel, center }: { axis: 0 | 1 | 2; axes: Axes; /** The axes as drawn (V2: at the corner's travel and steering). */ drawn: Axes; /** Where the turn's center is drawn. */ at: Vec3; ids: PointKey[]; wheel: boolean; /** …and in the design. */ center: Vec3 }) {
+  const sceneFrame = useContext(SceneFrame);
+  const controls = useThree((s) => s.controls) as unknown as Controls;
+  const [hover, setHover] = useState(false);
+  const geom = useApp((s) => s.geom), locks = useApp((s) => s.locks), root = useApp((s) => rootOf(s.activeCorner, s.links));
+  const why = turnLock(geom, locks, root, ids, center, axes[axis], wheel);
+  const drag = useRef<{ geom: typeof geom; axes: Axes; drawn: Axes; at: Vec3; center: Vec3; last: number; sum: number; pending: number | null; raf: number } | null>(null);
+  // (A drag keeps the axes it began with, though they turn with what is turned.)
+  const own = drag.current?.drawn ?? drawn, n = own[axis], u = own[(axis + 1) % 3]!, v = cross(n, u);
+  const quat = useMemo(() => new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), new THREE.Vector3(n.x, n.y, n.z)), [n.x, n.y, n.z]);
+  /** The pointer's angle round the ring, rad (null: the ring is seen edge-on). */
+  const angle = (r0: THREE.Ray, c: Vec3): number | null => {
+    const f = sceneFrame?.current, r = f ? r0.clone().applyMatrix4(f.matrixWorld.clone().invert()) : r0;
+    const o = vec3(r.origin.x, r.origin.y, r.origin.z), d = vec3(r.direction.x, r.direction.y, r.direction.z), k = dot(d, n);
+    if (Math.abs(k) < 0.03 * Math.hypot(d.x, d.y, d.z)) return null;
+    const t = dot(sub(c, o), n) / k, q = sub(vec3(o.x + t * d.x, o.y + t * d.y, o.z + t * d.z), c);
+    return Math.atan2(dot(q, v), dot(q, u));
+  };
+  const flush = () => {
+    const d = drag.current;
+    if (!d || d.pending === null) return;
+    const by = d.pending;
+    d.pending = null; d.raf = 0;
+    useApp.getState().place(turned(d.geom, ids, d.center, d.axes[axis], by, wheel), d.geom);
+    useTurning.setState({ by: axis === 0 ? -by : by }); // (as the Inspector's Turn: + = the front end up)
+  };
+  const color = why ? '#5b616d' : AXES[axis].color;
+  // Seen edge-on it can't be turned, and would lie over an arrow: not drawn.
+  const [edgeOn, setEdgeOn] = useState(false), holder = useRef<THREE.Group>(null), quarter = useContext(QuarterView);
+  useFrame(({ camera: main }) => {
+    const g = holder.current, camera = quarter ? quarter.camera() : main;
+    if (!g || drag.current) return;
+    const m = g.matrixWorld.elements, along = new THREE.Vector3(m[8], m[9], m[10]).normalize();
+    const look = (camera as THREE.OrthographicCamera).isOrthographicCamera ? new THREE.Vector3(0, 0, -1).transformDirection(camera.matrixWorld)
+      : new THREE.Vector3(m[12], m[13], m[14]).sub(new THREE.Vector3().setFromMatrixPosition(camera.matrixWorld)).normalize();
+    const flat = Math.abs(along.dot(look)) < 0.12;
+    if (flat !== edgeOn) setEdgeOn(flat);
+  });
+  if (edgeOn) return <group ref={holder} quaternion={quat} />;
+  return (
+    <group ref={holder} quaternion={quat}
+      onPointerDown={(e) => {
+        e.stopPropagation();
+        if (why) { useApp.getState().notify(`Can’t turn it this way: ${why}`, 'info'); return; }
+        const a = angle(e.ray, at);
+        if (a === null) return;
+        (e.target as unknown as Element).setPointerCapture(e.pointerId);
+        drag.current = { geom: useApp.getState().geom, axes, drawn, at, center, last: a, sum: 0, pending: null, raf: 0 };
+        if (controls) controls.enabled = false;
+        useApp.getState().set('interacting', true);
+      }}
+      onPointerMove={(e) => {
+        const d = drag.current;
+        if (!d) return;
+        e.stopPropagation();
+        const a = angle(e.ray, d.at);
+        if (a === null) return;
+        const step = a - d.last;
+        d.sum += step > Math.PI ? step - 2 * Math.PI : step < -Math.PI ? step + 2 * Math.PI : step;
+        d.last = a;
+        const by = (d.sum * 180) / Math.PI, s = useApp.getState(), k = e.nativeEvent.ctrlKey || e.nativeEvent.metaKey ? 5 : s.snapToGrid ? useEdgeTool.getState().step : 0;
+        d.pending = k ? Math.round(by / k) * k : by;
+        if (!d.raf) d.raf = requestAnimationFrame(flush);
+      }}
+      onPointerUp={(e) => {
+        const d = drag.current;
+        if (!d) return;
+        e.stopPropagation();
+        (e.target as unknown as Element).releasePointerCapture(e.pointerId);
+        if (d.raf) cancelAnimationFrame(d.raf);
+        flush();
+        drag.current = null;
+        if (controls) controls.enabled = true;
+        useTurning.setState({ by: null });
+        useApp.getState().set('interacting', false);
+      }}
+      onPointerOver={(e) => { e.stopPropagation(); setHover(!why); document.body.style.cursor = why ? 'not-allowed' : 'grab'; }}
+      onPointerOut={() => { setHover(false); document.body.style.cursor = ''; }}
+      onClick={(e) => e.stopPropagation()}
+    >
+      <mesh>
+        <torusGeometry args={[RING, hover ? 0.035 : 0.018, 8, 72]} />
+        <meshBasicMaterial color={color} depthTest={false} transparent opacity={hover ? 1 : 0.6} />
+      </mesh>
+      <mesh>
+        <torusGeometry args={[RING, 0.1, 6, 40]} />
+        <meshBasicMaterial transparent opacity={0} depthWrite={false} colorWrite={false} />
+      </mesh>
+    </group>
+  );
+}
+
+/** The three rings, about the turn's center (a point of the selection, else its middle), the same size on screen. */
+function Rings({ ids, cur, wheel, axes, shown }: { ids: PointKey[]; cur: Current; wheel: boolean; axes: Axes; /** …as drawn. */ shown: Axes }) {
+  const about = aboutOf(useEdgeTool((s) => s.about), ids);
+  const geom = useApp((s) => s.geom);
+  const drawn = (about ? [about] : ids).map((k) => drawnAt(k, cur.state, wheelEt(geom))).filter((p): p is Vec3 => !!p);
+  const group = useRef<THREE.Group>(null);
+  useScreenSize(group);
+  if (!drawn.length) return null;
+  const at = middleOf(drawn), center = about ? placeOf(geom, about) : middleOf(ids.map((k) => placeOf(geom, k)));
+  return (
+    <group ref={group} position={[at.x, at.y, at.z]}>
+      {([0, 1, 2] as const).map((a) => <Ring key={a} axis={a} axes={axes} drawn={shown} at={at} ids={ids} wheel={wheel} center={center} />)}
+    </group>
+  );
+}
+
+/** Keeps a group the same size on screen (round 22, W3: in All's quarter, half the canvas's height, by the quarter's camera). */
+function useScreenSize(group: RefObject<THREE.Group | null>) {
+  const quarter = useContext(QuarterView);
+  useFrame(({ camera: main, size }) => {
+    const g = group.current;
+    if (!g) return;
+    const camera = quarter ? quarter.camera() : main, height = quarter ? size.height / 2 : size.height;
+    let mmPerPx: number;
+    if ((camera as THREE.OrthographicCamera).isOrthographicCamera) {
+      const c = camera as THREE.OrthographicCamera;
+      mmPerPx = (c.top - c.bottom) / c.zoom / height;
+    } else {
+      const c = camera as THREE.PerspectiveCamera;
+      const dist = new THREE.Vector3().setFromMatrixPosition(c.matrixWorld).distanceTo(g.getWorldPosition(new THREE.Vector3()));
+      mmPerPx = (2 * dist * Math.tan(THREE.MathUtils.degToRad(c.fov) / 2)) / height;
+    }
+    g.scale.setScalar(SCREEN_PX * mmPerPx);
+  });
+}
+
 export function MoveGizmo({ ids, cur }: { ids: PointKey[]; cur: Current }) {
-  const positions = ids.map((k) => cur.state.points[STATE_KEY[k]] as Vec3 | undefined).filter((p): p is Vec3 => Boolean(p));
+  const wheel = useApp((s) => turnsWheel(s.selection));
+  const et = useApp((s) => wheelEt(s.geom));
+  const positions = ids.map((k) => drawnAt(k, cur.state, et)).filter((p): p is Vec3 => Boolean(p));
   const group = useRef<THREE.Group>(null);
   const origin = useMemo(() => new THREE.Vector3(), []);
   const locks = useApp((s) => s.locks);
@@ -212,36 +353,55 @@ export function MoveGizmo({ ids, cur }: { ids: PointKey[]; cur: Current }) {
     origin.multiplyScalar(1 / positions.length);
   }
 
-  // Constant on-screen size (round 22, W3: in All's quarter, half the canvas's height, by the quarter's camera).
-  const quarter = useContext(QuarterView);
-  useFrame(({ camera: main, size }) => {
-    const g = group.current;
-    if (!g) return;
-    const camera = quarter ? quarter.camera() : main, height = quarter ? size.height / 2 : size.height;
-    let mmPerPx: number;
-    if ((camera as THREE.OrthographicCamera).isOrthographicCamera) {
-      const c = camera as THREE.OrthographicCamera;
-      mmPerPx = (c.top - c.bottom) / c.zoom / height;
-    } else {
-      const c = camera as THREE.PerspectiveCamera;
-      const dist = new THREE.Vector3().setFromMatrixPosition(c.matrixWorld).distanceTo(g.getWorldPosition(new THREE.Vector3()));
-      mmPerPx = (2 * dist * Math.tan(THREE.MathUtils.degToRad(c.fov) / 2)) / height;
-    }
-    g.scale.setScalar(SCREEN_PX * mmPerPx);
-  });
+  // T7: the arrows and rings along the car's axes, or the reference's. V2: drawn along it as it stands at the corner's
+  // travel and steering, and the arrows move along what is drawn; a turn is about the design's own.
+  const sel = useApp((s) => s.selection), ref = useReference(geom, sel), state = cur.state;
+  const { axes, of } = useMemo(() => axesFor(geom, sel, ref), [geom, sel, ref]);
+  const shown = useMemo(() => (of ? axesFor(asDrawn(geom, (k) => drawnAt(k, state, et), state.spinAxis), sel, ref).axes : axes), [geom, sel, ref, of, axes, state, et]);
+  const lines = useMemo(() => (of ? shown.map((v, i) => ({ dir: new THREE.Vector3(v.x, v.y, v.z), label: `${AXES[i]!.label}′` })) : null), [shown, of]);
+  const stuck = (dir: THREE.Vector3) => ids.some((k) => ([0, 1, 2] as const).some((a) => Math.abs([dir.x, dir.y, dir.z][a]!) > 1e-9 && pointAxisLocked(locks, root, k, a, damperArm, kind, layout, steerMech, steeredAxle, second)));
 
+  useScreenSize(group);
   if (!positions.length) return null;
   return (
+    <>
+    {(ids.length > 1 || wheel) && <Rings ids={ids} cur={cur} wheel={wheel} axes={axes} shown={shown} />}
+    {wheel && sel && !(sel.kind === 'component' && sel.id === 'upright') && <OffsetArrow cur={cur} />}
     <group ref={group} position={[origin.x, origin.y, origin.z]}>
       <mesh>
         {ids.length > 1 ? <boxGeometry args={[0.16, 0.16, 0.16]} /> : <sphereGeometry args={[0.09, 16, 12]} />}
         <meshBasicMaterial color="#ffffff" depthTest={false} />
       </mesh>
-      {([0, 1, 2] as const).map((a) => <Arrow key={a} axis={a} origin={origin} ids={ids} locked={ids.some((k) => pointAxisLocked(locks, root, k, a, damperArm, kind, layout, steerMech, steeredAxle, second))} />)}
+      {lines ? ([0, 1, 2] as const).map((a) => <Arrow key={`own${a}`} axis={a} line={lines[a]!} origin={origin} ids={ids} locked={stuck(lines[a]!.dir)} />)
+        : ([0, 1, 2] as const).map((a) => <Arrow key={a} axis={a} origin={origin} ids={ids} locked={ids.some((k) => pointAxisLocked(locks, root, k, a, damperArm, kind, layout, steerMech, steeredAxle, second))} />)}
       {lineArrow && (
         <Arrow line={lineArrow} origin={origin} ids={ids}
           locked={([0, 1, 2] as const).some((a) => Math.abs([lineArrow.dir.x, lineArrow.dir.y, lineArrow.dir.z][a]!) > 1e-9 && pointAxisLocked(locks, root, ids[0]!, a, damperArm, kind, layout, steerMech, steeredAxle, second))} />
       )}
+    </group>
+    </>
+  );
+}
+
+/**
+ * T8: the wheel offset (ET), on the tire's top: drag it and the tire slides on the hub's face, in or out. A dually has none.
+ */
+function OffsetArrow({ cur }: { cur: Current }) {
+  const geom = useApp((s) => s.geom);
+  const locked = useApp((s) => !!s.locks[lockKeys.field(rootOf(s.activeCorner, s.links), 'scalar', 'wheelOffset')]);
+  const group = useRef<THREE.Group>(null), start = useRef(0);
+  const { x, y, z } = cur.state.spinAxis, c = cur.state.points.wheelCenter, r = geom.scalars.tireDiameter.value / 2;
+  const line = useMemo(() => ({ dir: new THREE.Vector3(x, y, z).normalize(), label: 'ET' }), [x, y, z]);
+  // (Up the tire's middle plane.)
+  const up = new THREE.Vector3(0, 1, 0).addScaledVector(line.dir, -line.dir.y).normalize();
+  const origin = new THREE.Vector3(c.x, c.y, c.z).addScaledVector(up, r);
+  useScreenSize(group);
+  if (geom.dual) return null;
+  return (
+    <group ref={group} position={origin}>
+      <Arrow line={line} origin={origin} ids={[]} locked={locked} lockedText="The wheel offset is locked."
+        onStart={() => { start.current = wheelEt(useApp.getState().geom); }}
+        onDelta={(by) => useApp.getState().setScalar('wheelOffset', String(Number((start.current - by).toFixed(1))))} />
     </group>
   );
 }

@@ -18,13 +18,14 @@ import {
 } from '../core/optimize/corner';
 import {
   VEHICLE_GOAL_META, vehicleBounds,
-  type VehicleProblem, type VehicleReport, type VehicleVariable, type VehicleHold, type BoundKind, designRideHeight, vehicleVariableValue, geometriesAt } from '../core/optimize/vehicle';
+  type VehicleProblem, type VehicleReport, type VehicleVariable, type VehicleHold, type VehicleGoalKind, designRideHeight, vehicleVariableValue, geometriesAt } from '../core/optimize/vehicle';
 import { dimensionMoves, frameGroups, keyDimOf, offeredDims } from '../core/optimize/keyDims';
 import type { DoubleWishboneGeometry } from '../core/suspension/doubleWishbone';
 import { CAR_DIMS, DIM_LABEL, dimRangeKey, dimState, isMirrored, parseDimRangeKey } from './keyDims';
 import { POINT_LABELS } from './components';
 import type { GripModel } from '../core/tire/grip';
 import { scaleGrip, type MFCoeffs, type TireGrip } from '../core/tire/magicFormula';
+import { dualGrip } from '../core/tire/scale';
 import type { TirModel } from '../core/tire/tir';
 import { airDensity, withoutParts, type AeroModel } from '../core/vehicle/aero';
 import type { Powertrain } from '../core/vehicle/powertrain';
@@ -45,6 +46,7 @@ import { ratioSpecOf, layoutOf, activePointKeys, OPT_DEFAULT_RANGE,
   powerSteeringMode, type NodeModes } from './store';
 import type { SteerSystem } from '../core/tests/steerTorque';
 import { carGoalsOf, cornerGoalsOf } from './goalList';
+import { carLimitsOf, cornerLimitsOf, usedRows } from './limitList';
 import { STATE_KEY } from './anchors';
 import { lockKeys, pointAxisLocked } from './locks';
 import { toSpec } from './heldDimensions';
@@ -55,7 +57,7 @@ import { type RateVar, type RateTest, type RateProgress, type RateResult } from 
 import { call } from '../sim/engine';
 import { startJob, JobCancelled, isCancelled } from '../sim/jobs';
 import { POOL_SIZE } from './workerPool';
-import { statesForTests } from './tests';
+import { statesForTests, testsOfSource } from './tests';
 
 const AXES = ['x', 'y', 'z'] as const;
 export const varKey = (k: PointKey, axis: 0 | 1 | 2) => `${k}.${AXES[axis]}`;
@@ -413,7 +415,7 @@ export function windState(s: AppState, wind: [number, number, number]): AppState
 }
 
 /** The tire grip model of an axle (its left corner's Tire model node's). */
-export function tireGripFor(s: Pick<AppState, 'tires'>, axle: 'front' | 'rear'): TireGrip {
+export function tireGripFor(s: GripState, axle: 'front' | 'rear'): TireGrip {
   return tireGripForCorner(s, axle === 'front' ? 'FL' : 'RL');
 }
 
@@ -427,9 +429,19 @@ export function cornerRideOffsets(r: AppState['rideHeight']): { corners?: Partia
  * Round 16, R6 — round 24, W13: a corner's tire grip model, its Tire model node's (its file, or its simple
  * coefficients). The same object for every corner on one node (a node's simple model is made once per node list).
  */
-export function tireGripForCorner(s: Pick<AppState, 'tires'>, id: CornerId): TireGrip {
-  return gripOfNodes(s.tires).get(tireOf(s.tires, id).id)!;
+export function tireGripForCorner(s: GripState, id: CornerId): TireGrip {
+  const g = gripOfNodes(s.tires).get(tireOf(s.tires, id).id)!;
+  return isDual(s, id) ? dualGrip(g) : g;
 }
+/** What the grip of a corner is read from: its Tire model node, and whether it carries two tires (round 39, L3). */
+export type GripState = Pick<AppState, 'tires' | 'geom' | 'corners' | 'activeCorner' | 'links'>;
+/** Does a corner carry two tires side by side? */
+export const isDual = (s: Pick<AppState, 'geom' | 'corners' | 'activeCorner' | 'links'>, id: CornerId): boolean => {
+  const r = rootOf(id, s.links);
+  return !!(r === rootOf(s.activeCorner, s.links) ? s.geom : s.corners[r].geom).dual;
+};
+/** Do two corners' tires grip alike (one Tire model node, both one tire or both two)? */
+export const sameGrip = (s: GripState, a: CornerId, b: CornerId): boolean => tireOf(s.tires, a) === tireOf(s.tires, b) && isDual(s, a) === isDual(s, b);
 const gripMemo = new WeakMap<readonly TireSpec[], Map<string, TireGrip>>();
 function gripOfNodes(tires: readonly TireSpec[]): Map<string, TireGrip> {
   let m = gripMemo.get(tires);
@@ -441,8 +453,8 @@ function gripOfNodes(tires: readonly TireSpec[]): Map<string, TireGrip> {
  * The corners' grip models for the whole-car problem when they aren't all one tire (else undefined: the problem's
  * `tireGrip` is every corner's).
  */
-export function tireGripCornersOf(s: Pick<AppState, 'tires'>): Partial<Record<CornerId, TireGrip>> | undefined {
-  const one = CORNER_IDS.every((id) => tireOf(s.tires, id) === tireOf(s.tires, 'FL'));
+export function tireGripCornersOf(s: GripState): Partial<Record<CornerId, TireGrip>> | undefined {
+  const one = CORNER_IDS.every((id) => sameGrip(s, id, 'FL'));
   return one ? undefined : Object.fromEntries(CORNER_IDS.map((id) => [id, tireGripForCorner(s, id)]));
 }
 
@@ -506,6 +518,9 @@ export interface BuiltProblem<P> {
   skippedDims?: string[];
 }
 
+/** Limits that are about a steered design only. */
+const STEERED_ONLY: readonly string[] = ['kpi', 'caster', 'scrubRadius', 'trail', 'casterGain', 'ackermann'];
+
 export function buildProblem(s: AppState): BuiltProblem<CornerProblem> {
   const o = setupOf(s);
   const root = rootOf(s.activeCorner, s.links);
@@ -541,7 +556,10 @@ export function buildProblem(s: AppState): BuiltProblem<CornerProblem> {
     variables.push({ point: STATE_KEY[v.k] as HardpointId, axis: v.axis, lo: r.lo.value, hi: r.hi.value });
   }
   // Round 16, R3: the project's goal rows that cover a corner of this design.
-  const goals = cornerGoalsOf(s.vehicleOptimizer.goals, root, (id) => rootOf(id, s.links));
+  // (Round 39: without the rows that can't be met; its limits too.)
+  const used = usedRows(s.vehicleOptimizer.goals, s.vehicleOptimizer.limits, (id) => rootOf(id, s.links));
+  const goals = cornerGoalsOf(used.goals, root, (id) => rootOf(id, s.links));
+  const bounds = cornerLimitsOf(used.limits, root, (id) => rootOf(id, s.links)).filter((b) => s.settings[s.activeCorner].steered || !STEERED_ONLY.includes(b.kind));
   const rack = Math.abs(o.rackCheck.value);
   const model = toForceModel(s.tireModel, s.tire, s.volumeChange);
   const staticLoad = s.cornerLoadMode === 'vehicle'
@@ -550,7 +568,7 @@ export function buildProblem(s: AppState): BuiltProblem<CornerProblem> {
   const problem: CornerProblem = {
     geometry, droop: -Math.abs(s.droop), bump: Math.abs(s.bump), samples: 9,
     rackPositions: rack > 0 && s.settings[s.activeCorner].steered ? [-rack, rack] : [],
-    rollAngle: o.rollAngle.value, wheelbase: s.vehicle.wheelbase.value, goals, variables, holds: holdsFor(s, root), keepClose: Math.max(0, o.keepClose.value), starts: o.starts ?? 1,
+    rollAngle: o.rollAngle.value, wheelbase: s.vehicle.wheelbase.value, goals, ...(bounds.length ? { bounds } : {}), variables, holds: holdsFor(s, root), keepClose: Math.max(0, o.keepClose.value), starts: o.starts ?? 1,
     ranges: (['uca', 'lca', 'tieRod'] as const).flatMap((k) => {
       const r = o.lengthRanges?.[k];
       if (!r) return [];
@@ -730,7 +748,7 @@ export function currentCar(s: AppState): { problem: VehicleProblem; asm: ReturnT
 }
 const CURRENT_CAR = new WeakMap<AppState, { problem: VehicleProblem; asm: ReturnType<typeof assembleVehicle> }>();
 
-/** `caseSource` overrides the optimizer's load-case source (a test id or 'all'), e.g. for the Tests optimize loop. */
+/** `caseSource` overrides the optimizer's load-case source (a test id, several, or 'all'), e.g. for the Tests optimize loop. */
 export function buildVehicleProblem(s: AppState, over: { caseSource?: string; plans?: Parameters<typeof statesForTests>[3] } = {}): BuiltProblem<VehicleProblem> {
   const brakes = brakesOf(s);
   const brk = brakes ? {
@@ -799,9 +817,10 @@ export function buildVehicleProblem(s: AppState, over: { caseSource?: string; pl
   const holds: VehicleHold[] = roots.flatMap((root) => holdsFor(s, root).map((h) => ({ ...h, root })));
   const keptRanges = roots.flatMap((root) => rangesFor(s, root).map((r) => ({ ...r, root })));
   // Round 16, R3: every goal row — the car's own and the scoped ones, and the Corner-only ones for each design in scope.
-  const { goals, designGoals } = carGoalsOf(o.goals, (id) => rootOf(id, s.links));
-  // F28: the characteristic bounds that are on.
-  const bounds = Object.entries(o.bounds ?? {}).filter(([, b]) => b.on).map(([k, b]) => ({ kind: k as BoundKind, min: Math.min(b.min.value, b.max.value), max: Math.max(b.min.value, b.max.value) }));
+  // (Round 39: without the rows that can't be met; the limits that are on.)
+  const used = usedRows(o.goals, o.limits, (id) => rootOf(id, s.links));
+  const { goals, designGoals } = carGoalsOf(used.goals, (id) => rootOf(id, s.links));
+  const bounds = carLimitsOf(used.limits);
   const v = s.vehicle;
   const dl = (a: SharedDesign) => (a.antiRollBar === 'torsionBar' ? vec3(a.dropLink[0].value, a.dropLink[1].value, a.dropLink[2].value) : null);
   const problem: VehicleProblem = {
@@ -820,7 +839,7 @@ export function buildVehicleProblem(s: AppState, over: { caseSource?: string; pl
     // Round 31, R2: the frame's twist (absent while it's rigid: 0).
     ...(frameTwistOf(s) ? { frameTwist: frameTwistOf(s)! } : {}),
     steering: steeringOf(s),
-    ...(goals.some((g) => VEHICLE_GOAL_META[g.kind].limit || g.kind === 'recentering') ? { effort: effortByDesign(s) } : {}),
+    ...([...goals, ...bounds].some((g) => VEHICLE_GOAL_META[g.kind as VehicleGoalKind]?.limit || g.kind === 'recentering') ? { effort: effortByDesign(s) } : {}),
     ride: { rollInertia: Math.max(0.1, v.rollInertia.value), pitchInertia: Math.max(0.1, v.pitchInertia.value), yawInertia: Math.max(0.1, v.yawInertia.value), tireDamping: Math.max(0, v.tireDamping.value), relaxation: Math.max(0, v.relaxation.value) },
     mass: v.mass.value, cg: { x: v.cgX.value, height: v.cgY.value, z: v.cgZ.value }, seat: { ahead: v.seatAhead.value, above: v.seatAbove.value }, wheelbase: v.wheelbase.value,
     rollingResistance: Math.max(0, v.rollingResistance.value), pneumaticTrail: s.steer.pneumaticTrail.value,
@@ -859,10 +878,10 @@ export function buildVehicleProblem(s: AppState, over: { caseSource?: string; pl
     },
     // R5b: the cornering limit while braking brakes at the Braking-in-a-turn g (when set).
     ...(o.combinedBrakeG && o.combinedBrakeG.value > 0 ? { limitBrakingG: o.combinedBrakeG.value } : {}),
-    states: o.caseSource && (o.caseSource === 'all' || s.tests.some((x) => x.id === o.caseSource))
+    states: o.caseSource && (o.caseSource === 'all' || testsOfSource(s.tests, o.caseSource).length)
       ? statesForTests(s.tests, o.caseSource, { wheelbase: v.wheelbase.value, halfTrack: Math.abs(toGeometry(all[rootOf('FL', s.links)].geom).wheel.center.x) }, over.plans) : undefined,
     goals, ...(designGoals.length ? { designGoals } : {}), variables, holds, ...(keptRanges.length ? { ranges: keptRanges } : {}), aero: aeroOf(s), ...(powertrainOf(s) ? { powertrain: powertrainOf(s) } : {}), ...(motorsOf(s) ? { motors: motorsOf(s) } : {}),
-    ...(s.rideHeight?.on ? { rideHeight: { front: s.rideHeight.front.value, rear: s.rideHeight.rear.value, ...cornerRideOffsets(s.rideHeight) } } : {}), frameOffset: s.rideHeight?.offset?.value ?? 0, grip: gripModelOf(s.grip), tireGrip: tireGripFor(s, 'front'), ...(tireOf(s.tires, 'RL') !== tireOf(s.tires, 'FL') ? { tireGripRear: tireGripFor(s, 'rear') } : {}), ...(tireGripCornersOf(s) ? { tireGripCorners: tireGripCornersOf(s) } : {}), keepClose: Math.max(0, o.keepClose.value), starts: o.starts ?? 1,
+    ...(s.rideHeight?.on ? { rideHeight: { front: s.rideHeight.front.value, rear: s.rideHeight.rear.value, ...cornerRideOffsets(s.rideHeight) } } : {}), frameOffset: s.rideHeight?.offset?.value ?? 0, grip: gripModelOf(s.grip), tireGrip: tireGripFor(s, 'front'), ...(!sameGrip(s, 'RL', 'FL') ? { tireGripRear: tireGripFor(s, 'rear') } : {}), ...(tireGripCornersOf(s) ? { tireGripCorners: tireGripCornersOf(s) } : {}), keepClose: Math.max(0, o.keepClose.value), starts: o.starts ?? 1,
   };
   // Ground clearance moves both axles' ride heights from where they are (set, or the design position).
   if (clearance) {
@@ -879,7 +898,7 @@ export function buildVehicleProblem(s: AppState, over: { caseSource?: string; pl
   if (weights.length && weights.every((w) => w <= 0)) blockers.push('Every goal has weight 0.');
   const c = problem.cases;
   const anyCase = c.lateralG || c.brakingG || c.accelG || (c.combined && c.combined.lateralG && c.combined.brakingG);
-  if (!problem.states?.length && !anyCase && goals.some((g) => !['geometry', 'limit', 'brakeLimit', 'liftOff', 'drop'].includes(VEHICLE_GOAL_META[g.kind].uses))) {
+  if (!problem.states?.length && !anyCase && [...goals, ...bounds].some((g) => !['geometry', 'limit', 'brakeLimit', 'liftOff', 'drop'].includes(VEHICLE_GOAL_META[g.kind as VehicleGoalKind]?.uses ?? 'geometry'))) {
     blockers.push('Turn on at least one load case (cornering, braking, accelerating or braking in a turn).');
   }
   return { problem, skippedLocked, blockers, skippedDims };
@@ -931,9 +950,12 @@ const runVehicleOnce = (problem: VehicleProblem, onProgress: (p: ProgressInfo) =
  *    up 10 % and the optimizer continues (at most twice). The last check is in the result (`dropCheck`).
  */
 export function runVehicleOptimizer(problem: VehicleProblem, onProgress: (p: ProgressInfo) => void): RunHandle<VehicleReport> {
-  const shimmyOn = !!problem.shimmy && problem.goals.some((g) => g.kind === 'shimmy');
-  const dropGoal = problem.goals.find((g) => g.kind === 'drop' && g.weight > 0);
-  if (!shimmyOn && !dropGoal) return runVehicleOnce(problem, onProgress);
+  // (Round 39: a limit on either is checked the same way.)
+  const floor = (kind: string) => (problem.bounds ?? []).filter((b) => b.kind === kind && b.min !== undefined).map((b) => b.min!);
+  const shimmyOn = !!problem.shimmy && (problem.goals.some((g) => g.kind === 'shimmy') || floor('shimmy').length > 0);
+  const drops = [...problem.goals.filter((g) => g.kind === 'drop' && g.weight > 0).map((g) => g.target), ...floor('drop')];
+  const dropHeight = drops.length ? Math.max(...drops) : null;
+  if (!shimmyOn && dropHeight === null) return runVehicleOnce(problem, onProgress);
   let cur: RunHandle<VehicleReport> | null = null;
   let stopped = false;
   let job: { cancel(): void } | null = null;
@@ -945,9 +967,9 @@ export function runVehicleOptimizer(problem: VehicleProblem, onProgress: (p: Pro
   });
   const wobbles = (geoms: VehicleReport['geometries']) => [1, 0.8, 0.6].some((k) => shimmyKicks(problem, problem.shimmy!.maxSpeed * k, geoms as never)?.worn.shimmies);
   const dropped = async (geoms: Geoms): Promise<DropCheck | null> => {
-    if (!dropGoal) return null;
+    if (dropHeight === null) return null;
     try {
-      const j = runDropCheckJob(withGeoms(problem, geoms), dropGoal.target);
+      const j = runDropCheckJob(withGeoms(problem, geoms), dropHeight);
       job = j;
       return await j.done;
     } catch { return null; } finally { job = null; }
@@ -956,7 +978,7 @@ export function runVehicleOptimizer(problem: VehicleProblem, onProgress: (p: Pro
     // The calibration (once, before the run; the energy estimate alone is far on the safe side).
     let base = problem;
     let cal: { k: number; real: number } | null = null;
-    if (dropGoal && problem.dropCalibration === undefined) {
+    if (dropHeight !== null && problem.dropCalibration === undefined) {
       try {
         const j = runDropCalibrationJob(problem);
         job = j;
@@ -982,6 +1004,7 @@ export function runVehicleOptimizer(problem: VehicleProblem, onProgress: (p: Pro
       if (fell) dropK++;
       q = withGeoms({
         ...q, goals: q.goals.map((g) => (g.kind === 'shimmy' && wob ? { ...g, target: g.target + 0.03 } : g.kind === 'drop' && fell ? { ...g, target: g.target * 1.1 } : g)),
+        ...(q.bounds ? { bounds: q.bounds.map((b) => (b.min === undefined ? b : b.kind === 'shimmy' && wob ? { ...b, min: b.min + 0.03 } : b.kind === 'drop' && fell ? { ...b, min: b.min * 1.1 } : b)) } : {}),
       }, geoms);
       cur = runVehicleOnce(q, onProgress);
       const next = await cur.done;

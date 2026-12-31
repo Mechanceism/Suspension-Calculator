@@ -6,8 +6,10 @@ import {
 } from '../src/app/windows/layout';
 import {
   useWindows, defaultWindows, readWindows, updateLayout, layoutNow, setTab, openWindow, closeWindow, toggleWindow, popOut, popIn, winShown, whereIs,
-  tileWindow, applyPreset, applyLayout, saveLayout, forgetLayout, layoutForAll, pageBoxes, fillPage,
+  tileWindow, applyPreset, applyLayout, saveLayout, forgetLayout, layoutForAll, pageBoxes, fillPage, arrange,
 } from '../src/app/windows/windowStore';
+import { initHistory, undo, redo, resetHistory, useHistory } from '../src/app/history';
+import { useApp } from '../src/app/store';
 
 // Round 24's windows, round 38's grid (the user: "a grid layout so any window can be placed any size and anywhere,
 // clicked together. That would mean that the viewer is also a window as well").
@@ -279,5 +281,111 @@ describe('the windows, tab by tab', () => {
     forgetLayout('mine');
     expect(useWindows.getState().saved).toEqual([]);
     expect(readWindows('nonsense')).toEqual(defaultWindows());
+  });
+});
+
+describe('after the user\'s trial of round 39', () => {
+  beforeEach(() => useWindows.setState(defaultWindows(), true));
+
+  it('T1: the motion bar is never taller than its contents: no blank room under it', () => {
+    const l = defaultLayout(), m = boxes(l).splits.find((x) => x.dir === 'col')!;
+    // Dragged far up: it stops at its contents, and follows them again.
+    const tall = resizeSplit(l, m.path, m.i, -400, m.px, 110);
+    expect(box(tall, 'motion', 110).h).toBe(110);
+    expect(box(tall, 'motion', 160).h).toBe(160);
+    // Dragged lower than its contents it stays there (it scrolls), and never above them once they shrink.
+    const low = resizeSplit(l, m.path, m.i, 15, m.px, 110);
+    expect(box(low, 'motion', 110).h).toBe(95);
+    expect(box(low, 'motion', 60).h).toBe(60);
+    // A height saved before this.
+    const saved = readLayout(JSON.parse(JSON.stringify(resizeSplit(l, m.path, m.i, -400, m.px))))!;
+    expect(box(saved, 'motion', 110).h).toBe(110);
+    // In a narrow window its rows stack up: the view keeps most of the column, until the bar is sized by hand.
+    expect(box(l, 'motion', 600).h).toBeCloseTo((PAGE.h - GAP) * 0.42, 0);
+    const n = boxes(l, 600).splits.find((x) => x.dir === 'col')!;
+    expect(box(resizeSplit(l, n.path, n.i, -80, n.px, 600), 'motion', 600).h).toBeCloseTo((PAGE.h - GAP) * 0.42 + 80, 0);
+    // Without the view beside it (closed, or on another screen) the others take the room.
+    const two = layoutOf(split('col', [stack('motion'), 500], [stack('console'), 240]));
+    expect(box(two, 'motion', 110).h).toBe(110);
+    tilesFit(two);
+  });
+
+  it('T2: a window put beside a panel and taken away leaves every size as it was, however often', () => {
+    for (const win of ['inputs', 'results'] as const) for (const at of ['left', 'right', 'top', 'bottom'] as const) for (const id of ['console', 'nodes', 'strength'] as const) {
+      let l = withCurves(defaultLayout());
+      const was = boxes(l).tiles;
+      for (let i = 0; i < 4; i++) l = closeWin(dropWin(l, id, { at, win }, box(l, win)), id);
+      expect(boxes(l).tiles).toEqual(was);
+    }
+    // …and the view gives the room, not the panel.
+    const l = dropWin(defaultLayout(), 'console', { at: 'right', win: 'inputs' }, box(defaultLayout(), 'inputs'));
+    expect(box(l, 'inputs').w).toBe(350);
+    expect(box(l, 'results').w).toBe(340);
+    tilesFit(l);
+  });
+
+  it('T2: a panel sized by hand, moved about and put back keeps its size', () => {
+    const l0 = defaultLayout(), s = boxes(l0).splits.find((x) => x.dir === 'row' && x.i === 1)!;
+    const l = resizeSplit(l0, s.path, 1, -110, s.px);
+    expect(box(l, 'results').w).toBe(450);
+    const out = floatWin(l, 'results', { x: 300, y: 100, w: 500, h: 400 });
+    expect(box(dropWin(out, 'results', { at: 'right', win: null }, PAGE), 'results').w).toBe(450);
+    expect(readLayout(JSON.parse(JSON.stringify(out)))!.sizes).toEqual({ results: { w: 450 } });
+  });
+
+  it('T2: the ready-made layouts tried one after another, and Default again: the same page', () => {
+    for (const tab of ['corner', 'vehicle', 'optimize', 'aero'] as const) {
+      setTab(tab);
+      const was = boxes(layoutNow()).tiles;
+      for (const p of ['large', 'nodes', 'charts', 'two', 'default'] as const) {
+        applyPreset(p);
+        // One corner's curves stay in reach in every one.
+        expect(whereIs(useWindows.getState(), 'curves')).toBe(tab === 'corner' ? 'tile' : 'closed');
+      }
+      expect(boxes(layoutNow()).tiles).toEqual(was);
+    }
+  });
+
+  it('T5: undo and redo put the windows back too, in the same row as the design\'s steps', () => {
+    initHistory();
+    resetHistory();
+    useApp.setState({ workspace: 'vehicle' });
+    setTab('vehicle');
+    const mass = () => useApp.getState().vehicle.mass.value, was = mass(), start = layoutNow();
+    closeWindow('results');
+    const closed = layoutNow();
+    useApp.getState().setVehicleField('mass', '1234 kg');
+    applyPreset('charts');
+    expect(mass()).toBe(1234);
+    undo();
+    expect(layoutNow()).toEqual(closed);
+    expect(mass()).toBe(1234);
+    undo();
+    expect(mass()).toBe(was);
+    expect(layoutNow()).toEqual(closed);
+    undo();
+    expect(layoutNow()).toEqual(start);
+    expect(useHistory.getState()).toMatchObject({ canUndo: false, canRedo: true });
+    redo(); redo(); redo();
+    expect(mass()).toBe(1234);
+    expect(whereIs(useWindows.getState(), 'results')).toBe('tile');
+    expect(useHistory.getState().canRedo).toBe(false);
+  });
+
+  it('T5: a drag is one step; which tab is in front is none; a step in another tab goes there', () => {
+    initHistory();
+    resetHistory();
+    setTab('corner');
+    useApp.setState({ workspace: 'corner' });
+    updateLayout((l) => showTab(l, 'curves'));
+    expect(useHistory.getState().canUndo).toBe(false);
+    arrange(() => { for (let i = 0; i < 9; i++) updateLayout((l) => floatWin(l, 'results', { x: 100 + i, y: 80, w: 400, h: 400 })); });
+    expect(whereIs(useWindows.getState(), 'results')).toBe('float');
+    setTab('tests');
+    useApp.setState({ workspace: 'tests' });
+    undo();
+    expect(useApp.getState().workspace).toBe('corner');
+    expect(placeOf(useWindows.getState().tabs.corner, 'results')).toBe('tile');
+    expect(useHistory.getState().canUndo).toBe(false);
   });
 });

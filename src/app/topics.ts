@@ -1,6 +1,6 @@
 /** Round 38, step 3: the topics of the Design tab's inputs (one shown at a time: panels/Topics.tsx), and which holds what. */
-export type CornerTopic = 'inspector' | 'corner' | 'hardpoints' | 'spring' | 'damper' | 'steering' | 'tire' | 'locks';
-export type VehicleTopic = 'keydims' | 'inspector' | 'vehicle' | 'grip' | 'aero' | 'ride' | 'powertrain' | 'steering' | 'brakes' | 'shared' | 'tow' | 'shimmy' | 'locks';
+export type CornerTopic = 'inspector' | 'corner' | 'hardpoints' | 'spring' | 'damper' | 'steering' | 'tire' | 'strength' | 'locks';
+export type VehicleTopic = 'keydims' | 'inspector' | 'vehicle' | 'grip' | 'aero' | 'ride' | 'powertrain' | 'steering' | 'brakes' | 'shared' | 'strength' | 'tow' | 'shimmy' | 'locks';
 
 /** One corner's topics with inputs, by title. */
 export const CORNER_TOPIC: Record<string, CornerTopic> = {

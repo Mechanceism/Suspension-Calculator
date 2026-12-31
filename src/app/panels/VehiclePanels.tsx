@@ -40,6 +40,7 @@ import { useShownMemo } from './shown';
 import { Local, Val } from './UnitText';
 import { TireGripFields, TireGripLink, TireGripBadge } from './TireGripPanel';
 import { Inspector } from './Inspector';
+import { StrengthBody } from './StrengthMenu';
 import { Topics, type Topic } from './Topics';
 import { Slider } from './Slider';
 import { BushingFields, CornerBrake, CornerDrive, CornerSteers, EachBrake, PreloadTick } from './CornerSettings';
@@ -121,6 +122,7 @@ export const vehicleTopics = (model: VehicleModel | null, corner: Model | null, 
   { id: 'steering', short: 'Steering', icon: 'steering', note: <SteeringNote />, body: () => <CarSteering pick={<CornerPick />} /> },
   { id: 'brakes', short: 'Brakes', title: 'Brake system', icon: 'brakes', note: <OnNote of="brakes" on="hydraulics" />, body: () => <BrakePanel /> },
   { id: 'shared', short: 'Roll bars', title: 'Shared components (per axle)', icon: 'shared', note: <SharedBadge />, body: () => <><SharedEditor axle="front" /><SharedEditor axle="rear" /><CornerLinksEditor /></> },
+  { id: 'strength', short: 'Strength', title: 'Part strengths', icon: 'strength', body: () => <StrengthBody folded /> },
   { id: 'tow', short: 'Towing', icon: 'tow', note: <OnNote of="tow" on="trailer" />, body: () => <TowPanel /> },
   { id: 'shimmy', short: 'Shimmy', title: 'Shimmy / death wobble', icon: 'shimmy', body: () => <ShimmyPanel /> },
   { id: 'locks', short: 'Locks', title: 'Locks and free values', icon: 'locks', apart: true, badge: locks || undefined, body: () => <><LocksPanel /><VehicleFreeValues /></> },

@@ -5,18 +5,27 @@
  * undo stack. Quick bursts (typing, nudging, slider steps within 600 ms) count as one step, and a
  * whole drag counts as one step (recorded when the drag ends). Switching the active corner is not an
  * edit (the saved design is unchanged). New / Open start a fresh history.
+ *
+ * Round 39, T5 (the user: "Undo and redo should also apply to changing the layout of the page"): moving, sizing, opening
+ * and closing the windows are steps in the same row, each put back by itself (the design stays as it is, and the other way
+ * round). A step in another tab goes to that tab, so it is seen.
  */
 import { create } from 'zustand';
-import { useApp, pickDesign, type DesignState } from './store';
+import { activePointKeys, layoutOf, selectedPoints, useApp, pickDesign, type DesignState, type EditableGeometry, type Selection } from './store';
+import { componentDefs } from './components';
 import { designSnapshot } from './project';
+import { arrangementKey, arrangementNow, changedTab, restoreArrangement, useArranging, useWindows, type Arrangement } from './windows/windowStore';
 
 const LIMIT = 200;
 const BURST_MS = 600;
 
 export const useHistory = create<{ canUndo: boolean; canRedo: boolean }>(() => ({ canUndo: false, canRedo: false }));
 
-const past: DesignState[] = [];
-const future: DesignState[] = [];
+/** What a step puts back: the design as it was, or the windows as they were. */
+type Step = { d: DesignState } | { w: Arrangement };
+const past: Step[] = [];
+const future: Step[] = [];
+let placed: Arrangement = arrangementNow(), placedKey = arrangementKey(placed);
 let committed: DesignState | null = null;
 let committedKey = '';
 let lastChange = 0;
@@ -49,9 +58,8 @@ export function initHistory(): void {
     const { d, key } = snapshot();
     if (key === committedKey) { committed = d; return; } // e.g. corner switch: same design
     const now = performance.now();
-    if (dragEnded || (grouping ? !groupPushed : now - lastChange > BURST_MS) || !past.length) {
-      past.push(committed!);
-      if (past.length > LIMIT) past.shift();
+    if (dragEnded || (grouping ? !groupPushed : now - lastChange > BURST_MS) || !past.length || !('d' in past.at(-1)!)) {
+      push({ d: committed! });
       if (grouping) groupPushed = true;
     }
     future.length = 0;
@@ -60,32 +68,65 @@ export function initHistory(): void {
     lastChange = dragEnded ? 0 : now;
     publish();
   });
+  ({ placed, placedKey } = { placed: arrangementNow(), placedKey: arrangementKey(arrangementNow()) });
+  const arranged = () => {
+    if (restoring || useArranging.getState().n) return;
+    const now = arrangementNow(), key = arrangementKey(now);
+    if (key !== placedKey) {
+      push({ w: placed });
+      future.length = 0;
+      placedKey = key;
+      publish();
+    }
+    placed = now;
+  };
+  useWindows.subscribe(arranged);
+  useArranging.subscribe(arranged);
+}
+const push = (s: Step) => { past.push(s); if (past.length > LIMIT) past.shift(); };
+
+function stillThere(g: EditableGeometry, sel: NonNullable<Selection>): boolean {
+  const on = activePointKeys(g.kind, layoutOf(g), g.steerMechanism, g.steeredAxle, g.second);
+  if (sel.kind !== 'component') return selectedPoints(sel, () => []).every((k) => on.includes(k));
+  return !componentDefs(g.damperArm, g.kind, layoutOf(g), g.pushrodOn ?? 'lca', g.steerMechanism, !!g.steeredAxle, g.second)[sel.id].absent;
 }
 
 function restore(d: DesignState) {
   restoring = true;
   const learning = useApp.getState().vehicleOptimizer?.heldLearning;
   const next: DesignState = d.vehicleOptimizer ? { ...d, vehicleOptimizer: { ...d.vehicleOptimizer, heldLearning: learning } } : d;
-  try { useApp.setState({ ...next, selection: null }); } finally { restoring = false; }
+  // (What was picked stays picked while the corner still has it: a turn undone, the part is still in hand.)
+  const { selection: sel, activeCorner } = useApp.getState();
+  try {
+    useApp.setState({ ...next, selection: null });
+    const s = useApp.getState();
+    if (sel && s.activeCorner === activeCorner && stillThere(s.geom, sel)) useApp.setState({ selection: sel });
+  } finally { restoring = false; }
   committed = next;
   committedKey = designSnapshot(withoutLearning(next));
   lastChange = 0;
   publish();
 }
 
-export function undo(): void {
-  const d = past.pop();
-  if (!d || !committed) return;
-  future.push(committed);
-  restore(d);
+function rearrange(w: Arrangement) {
+  const tab = changedTab(placed, w);
+  restoring = true;
+  try {
+    restoreArrangement(w);
+    if (tab && tab !== useApp.getState().workspace) useApp.setState({ workspace: tab });
+  } finally { restoring = false; }
+  placed = w;
+  placedKey = arrangementKey(w);
+  publish();
 }
-
-export function redo(): void {
-  const d = future.pop();
-  if (!d || !committed) return;
-  past.push(committed);
-  restore(d);
+/** Take a step from one row, put back what it holds, and leave what was there on the other. */
+function take(from: Step[], to: Step[]) {
+  const s = from.pop();
+  if (!s || !committed) return;
+  if ('w' in s) { to.push({ w: placed }); rearrange(s.w); } else { to.push({ d: committed }); restore(s.d); }
 }
+export const undo = (): void => take(past, future);
+export const redo = (): void => take(future, past);
 
 /**
  * Round 29, K1: everything `fn` changes is one undo step of its own (a console command): not merged with an edit just

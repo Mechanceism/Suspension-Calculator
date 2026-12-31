@@ -42,6 +42,35 @@ describe('the Optimize window beside the inputs (J2; round 38: a window)', () =>
   });
 });
 
+// T9 (the user: "Strengths dropdown really should be a section in the design left window").
+describe('Part strengths, a topic of the Design inputs', () => {
+  it('One corner: that corner’s parts alone; Whole car: every group', () => {
+    const one = corner('strength'), all = car('strength'), groups = (h: string) => (h.match(/<table class="opt-table strength-table"/g) ?? []).length;
+    expect(one).toContain('Part strengths'); expect(groups(one)).toBe(1); expect(one).toContain('upper ball joint');
+    expect(groups(all)).toBeGreaterThan(1);
+  });
+  it('Edit… goes to it in Design, and opens the window elsewhere', async () => {
+    const { openStrength } = await import('../src/app/openStrength');
+    const { useWindows, whereIs, closeWindow } = await import('../src/app/windows/windowStore');
+    useApp.setState({ workspace: 'corner', leftTab: 'spring' }); openStrength();
+    expect(useApp.getState().leftTab).toBe('strength');
+    useApp.setState({ workspace: 'vehicle', vehicleTab: 'aero' }); openStrength();
+    expect(useApp.getState().vehicleTab).toBe('strength');
+    expect(whereIs(useWindows.getState(), 'strength')).toBe('closed');
+    useApp.setState({ workspace: 'tests' }); openStrength();
+    expect(whereIs(useWindows.getState(), 'strength')).not.toBe('closed');
+    closeWindow('strength');
+  });
+  it('picking a part leaves it open (its rows are marked), where other topics give way to the Inspector', () => {
+    useApp.setState({ workspace: 'corner', leftTab: 'strength', selection: null });
+    useApp.getState().select({ kind: 'component', id: 'uca' });
+    expect(useApp.getState().leftTab).toBe('strength');
+    useApp.setState({ leftTab: 'tire' });
+    useApp.getState().select({ kind: 'component', id: 'lca' });
+    expect(useApp.getState().leftTab).toBe('inspector');
+  });
+});
+
 describe('Inputs declutter (J3)', () => {
   it('Whole car → Inputs: the key values first, the rarely changed ones under More…, each topic with a summary', async () => {
     const h = car('vehicle');

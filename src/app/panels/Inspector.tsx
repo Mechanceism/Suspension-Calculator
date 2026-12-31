@@ -2,7 +2,7 @@
  * Inspector: the editable variables of whatever is selected (click a part or joint in the viewport),
  * plus its 1st and 2nd family so related settings are one click away.
  */
-import { layoutOf, useApp, POINT_NAMES, activeParam, rootOf, type ComponentId, type PointKey } from '../store';
+import { layoutOf, useApp, POINT_NAMES, SCALAR_META, activeParam, rootOf, type ComponentId, type PointKey } from '../store';
 import { Hint } from './info';
 import { lockKeys, pointAxisLocked } from '../locks';
 import { toGeometry } from '../store';
@@ -34,6 +34,7 @@ import type { Model } from '../useModel';
 import { FieldRows, Section, fmt, derivedField } from './FieldRows';
 import { ValueInput, LockButton } from './ValueInput';
 import { PointEditor, GroupMove } from './PointEditor';
+import { AnglesSection, MountsRow, TurnSection, edgeOf } from './EdgePanel';
 import { SpringFields, DamperFields, SecondFields } from './SpringPanel';
 import { TireFields } from './TirePanel';
 import { SteeringSystemFields, TireForceFields, SteeringReadout } from './SteeringPanel';
@@ -212,6 +213,18 @@ function WheelSection() {
   );
 }
 
+/** Round 39, T8: the hub's face: how it leans and points, and where the tire sits on it. */
+function HubFaceFields() {
+  const geom = useApp((s) => s.geom), setScalar = useApp((s) => s.setScalar), root = useApp((s) => rootOf(s.activeCorner, s.links));
+  return (
+    <>
+      <WheelSection />
+      {!geom.dual && <FieldRows rows={[{ label: SCALAR_META.wheelOffset.label, field: geom.scalars.wheelOffset, unit: 'mm', onCommit: (t) => setScalar('wheelOffset', t), hint: 'From the tire’s middle to this face: + = the face is outboard of it (the tire sits further in)', lockKey: lockKeys.field(root, 'scalar', 'wheelOffset') }]} />}
+      <Hint>In the view: the arrows move the face with the whole wheel, the rings turn it (camber and toe), and the <b>ET</b> arrow on the tire slides the tire in or out on it.</Hint>
+    </>
+  );
+}
+
 function ChassisSection() {
   return (
     <>
@@ -302,6 +315,8 @@ function ComponentInspector({ id, model }: { id: ComponentId; model: Model }) {
         </>
       )}
       <PickedStrength model={model} />
+      <MountsRow sel={{ kind: 'component', id }} />
+      <AnglesSection sel={{ kind: 'component', id }} open={id !== 'chassis' && id !== 'rack'} />
       {def.points.length > 0 && <Section title="Points"><PointsTable points={def.points} /></Section>}
       {def.points.length > 1 && (
         <Section title="Move whole part" open={false}>
@@ -309,6 +324,7 @@ function ComponentInspector({ id, model }: { id: ComponentId; model: Model }) {
           <GroupMove ids={def.points} />
         </Section>
       )}
+      <TurnSection sel={{ kind: 'component', id }} ids={def.points} open={false} />
     </div>
   );
 }
@@ -334,6 +350,13 @@ function PointInspector({ id, model }: { id: PointKey; model: Model }) {
         {related.length > 0 && <div className="family-row"><span className="muted">Next</span>{related.map((c) => <Chip key={c} id={c} label={defs[c].label} />)}</div>}
       </div>
       <Section title="Position (design)"><PointEditor id={id} /></Section>
+      {id === 'wheelCenter' && (
+        <>
+          <Section title="The face the wheel bolts to"><HubFaceFields /></Section>
+          <TurnSection sel={{ kind: 'point', id }} ids={[id]} open={false} />
+        </>
+      )}
+      <AnglesSection sel={{ kind: 'point', id }} open={false} />
       <PickedStrength model={model} />
     </div>
   );
@@ -374,6 +397,8 @@ export function Inspector({ model }: { model: Model }) {
         <p><b>Click a part or a joint</b> in the view: its settings, results, loads and strength are here together.</p>
         <ul className="hint-list">
           <li>Click a joint to move it: drag its X / Y / Z arrows, or type / nudge here.</li>
+          <li>Click a picked part again for its nearest <b>edge</b>, or use <b>Edges</b> beside the view: an arm’s leg, its frame mounts, a link. Its angles are here to read and set.</li>
+          <li>Drag a colored ring to turn what is picked.</li>
           <li><kbd>Shift</kbd> or <kbd>Ctrl</kbd> + click joints or parts to select several and move them together.</li>
           <li><b>📏 Measure</b> (or <kbd>M</kbd>) measures between any two points. <kbd>Esc</kbd> closes.</li>
         </ul>
@@ -386,7 +411,34 @@ export function Inspector({ model }: { model: Model }) {
   }
   if (selection.kind === 'point') return <PointInspector id={selection.id} model={model} />;
   if (selection.kind === 'points') return <PointsInspector ids={selection.ids} />;
+  if (selection.kind === 'edge') return <EdgeInspector a={selection.a} b={selection.b} model={model} />;
   return <ComponentInspector id={selection.id} model={model} />;
+}
+
+/** Round 39, L1: one edge, the line between two points (an arm's leg, its frame mounts, a link, the steering axis). */
+function EdgeInspector({ a, b, model }: { a: PointKey; b: PointKey; model: Model }) {
+  useApp((s) => s.geom);
+  const select = useApp((s) => s.select), startMeasure = useApp((s) => s.startMeasure);
+  const defs = useDefs(), edge = edgeOf({ a, b }), ids = [a, b], sel = { kind: 'edge', a, b } as const;
+  const owners = [...new Set([edge.part, ...ownersOf(a, defs).filter((o) => ownersOf(b, defs).includes(o))])].filter((o) => !defs[o].absent);
+  return (
+    <div className="inspector">
+      <div className="insp-head">
+        <span className="swatch big" style={{ background: '#ffffff' }} />
+        <b>{edge.label}</b>
+        <button className="icon-btn" title="Measure it" onClick={() => startMeasure([a, b])}>📏</button>
+        <button className="icon-btn" onClick={() => select(null)} title="Clear selection (Esc)">Clear</button>
+      </div>
+      <div className="family">
+        <div className="family-row"><span className="muted">Part of</span>{owners.map((c) => <Chip key={c} id={c} label={defs[c].label} />)}</div>
+      </div>
+      <AnglesSection sel={sel} />
+      <Section title="Move together"><GroupMove ids={ids} /></Section>
+      <TurnSection sel={sel} ids={ids} />
+      <PickedStrength model={model} />
+      <Section title="Points"><PointsTable points={ids} /></Section>
+    </div>
+  );
 }
 
 function PointsInspector({ ids }: { ids: PointKey[] }) {
@@ -409,6 +461,8 @@ function PointsInspector({ ids }: { ids: PointKey[] }) {
       </div>
       <Hint><kbd>Shift</kbd>/<kbd>Ctrl</kbd> + click joints or parts to add or remove them.</Hint>
       <Section title="Move together"><GroupMove ids={ids} /></Section>
+      <TurnSection sel={{ kind: 'points', ids }} ids={ids} />
+      <AnglesSection sel={{ kind: 'points', ids }} />
       <Section title="Points"><PointsTable points={ids} /></Section>
     </div>
   );

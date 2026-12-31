@@ -10,7 +10,7 @@ import type { DoubleWishboneGeometry } from '../core/suspension/doubleWishbone';
 import type { Vec3 } from '../core/math/vec3';
 import { shimmyReport, steerReturnTrace } from '../core/optimize/shimmyOf';
 import { brakeOnChassis, type CornerId } from '../core/vehicle/vehicle';
-import { bandOf, metaOf, type GoalRow, type ListKind } from './goalList';
+import { bandOf, metaOf, rowCovers, type GoalRow, type ListKind } from './goalList';
 import { endsOf, type LimitRow } from './limitList';
 
 const rad = (d: number) => (d * Math.PI) / 180;
@@ -154,6 +154,27 @@ export function antiBasis(kind: 'antiDive' | 'antiSquat', p: Pick<VehicleProblem
   // (With the front driven too the rear has a share of it, read from the number now.)
   const slope = Math.tan(hub ? c.antiAngleContact : c.antiAngleWheelCenter), fourWheel = p.settings.FL.drive !== 'none' || p.settings.FR.drive !== 'none';
   return { hub, per: !fourWheel ? -k : value !== null && Math.abs(slope) > 1e-6 ? value / slope : NaN };
+}
+
+/** What the anti angle goal asks of the front and what the anti-dive goal does, as anti-dive (%), when they can't both be met. */
+export interface AntiClash { dive: string; angle: string; angleAs: [number, number]; diveAsks: [number, number] }
+/**
+ * Anti-dive and the anti angle on together for a front design (round 39; the user asked what sets them apart): with outboard
+ * brakes both are the same line, so targets that disagree pull the same points two ways. (With the brakes on the chassis
+ * anti-dive goes by another line, and both may be met.) Null when they agree to within their tolerances.
+ */
+export function antiClash(rows: readonly GoalRow[], p: Pick<VehicleProblem, 'settings' | 'wheelbase' | 'cg' | 'brakeBias'>): AntiClash | null {
+  const dive = rows.find((r) => r.on && r.kind === 'antiDive');
+  if (!dive || brakeOnChassis(p.settings.FL.brake === 'none' ? p.settings.FR.brake : p.settings.FL.brake)) return null;
+  const per = ((100 * p.wheelbase) / p.cg.height) * p.brakeBias, d = aimOfGoal(dive);
+  if (!(per > 0) || !Number.isFinite(per)) return null;
+  const as = (v: number) => per * Math.tan(rad(v)), slack = metaOf('antiDive').tolerance + as(metaOf('antiAngle').tolerance);
+  for (const r of rows) {
+    if (!r.on || r.kind !== 'antiAngle' || !(rowCovers(r, 'FL') || rowCovers(r, 'FR'))) continue;
+    const a = aimOfGoal(r), lo = as(a.lo), hi = as(a.hi);
+    if (lo > d.hi + slack || hi < d.lo - slack) return { dive: dive.id, angle: r.id, angleAs: [lo, hi], diveAsks: [d.lo, d.hi] };
+  }
+  return null;
 }
 
 /**

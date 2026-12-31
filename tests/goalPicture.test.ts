@@ -1,6 +1,6 @@
 /** Round 39, O6: what the Optimize tab's middle draws for a goal or a limit agrees with the numbers the optimizer uses. */
 import { describe, expect, it } from 'vitest';
-import { aimOfGoal, aimOfLimit, antiBasis, antiLines, carCurveAim, carCurveOf, curveAim, curveOf, insideAngle, meets, scaleSpan } from '../src/app/goalPicture';
+import { aimOfGoal, aimOfLimit, antiBasis, antiClash, antiLines, carCurveAim, carCurveOf, curveAim, curveOf, insideAngle, meets, scaleSpan } from '../src/app/goalPicture';
 import { newRow, type GoalRow, type ListKind } from '../src/app/goalList';
 import { buildVehicleProblem } from '../src/app/optimizer';
 import { defaultDesign, toGeometry, type AppState } from '../src/app/store';
@@ -16,6 +16,27 @@ const s = sampleCorner(g, { droop: -50, bump: 50, samples: 21, goals: [{ kind: '
 const c = s.chars[s.i0]!;
 const problem = buildVehicleProblem(defaultDesign() as unknown as AppState).problem;
 const designs = Object.fromEntries(Object.entries(problem.designs).map(([r, d]) => [r, d!.geometry]));
+describe('anti angle and anti-dive on together', () => {
+  // (Pivots tilted, so there is some of both.)
+  const f = designs.FL!, tilted = { ...f, uca: { ...f.uca, fwd: { ...f.uca.fwd, y: f.uca.fwd.y - 12 }, aft: { ...f.uca.aft, y: f.uca.aft.y + 12 } } };
+  it('the angle’s share is the anti-dive the car would have', () => {
+    const q = sampleCorner(tilted, { droop: -10, bump: 10, samples: 3, goals: [{ kind: 'antiAngle', target: 0, weight: 1 }] })!, angle = goalValue('antiAngle', q)!;
+    const ev = evaluateVehicle(problem, { ...designs, FL: tilted })!, dive = vehicleGoalValue('antiDive', problem, ev)!;
+    expect(Math.abs(dive)).toBeGreaterThan(5);
+    expect(antiClash([goal('antiAngle', angle), goal('antiDive', dive)], problem)).toBeNull();
+    const clash = antiClash([goal('antiAngle', angle), goal('antiDive', dive + 30)], problem)!;
+    expect(clash.angleAs[0]).toBeCloseTo(dive, 1);
+    expect(clash.diveAsks).toEqual([dive + 30, dive + 30]);
+  });
+  it('not for the rear’s angle, a goal that is off, a range they share, or brakes on the chassis', () => {
+    const angle = goal('antiAngle', 1), dive = goal('antiDive', 80), inboard = { ...problem, settings: { ...problem.settings, FL: { ...problem.settings.FL, brake: 'inboard' as const }, FR: { ...problem.settings.FR, brake: 'inboard' as const } } };
+    expect(antiClash([angle, dive], problem)).toMatchObject({ angle: angle.id, dive: dive.id });
+    expect(antiClash([{ ...angle, corners: ['RL', 'RR'] }, dive], problem)).toBeNull();
+    expect(antiClash([{ ...angle, on: false }, dive], problem)).toBeNull();
+    expect(antiClash([angle, { ...dive, range: true, lo: at(0), hi: at(90) }], problem)).toBeNull();
+    expect(antiClash([angle, dive], inboard)).toBeNull();
+  });
+});
 describe('what a row asks for', () => {
   it('a target, a range, a most, a least, as much as possible, a limit', () => {
     expect(aimOfGoal(goal('kpi', 8))).toMatchObject({ lo: 8, hi: 8, wants: 'within' });

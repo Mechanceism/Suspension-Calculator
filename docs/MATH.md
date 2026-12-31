@@ -174,7 +174,7 @@ Definitions follow the normal SAE J670 / ISO 8855 terms. Signs use the GOALS.md 
 - **Roll center:** the line from the contact center to the front-view IC, intersected with the opposite corner's line. A single corner uses a **mirrored** opposite side until multi-corner support arrives.
 
 **Anti features (side view):**
-- Anti-dive % (front, outboard brakes) = tan(θ) · (L / h_CG) · (front brake fraction) × 100, where θ is the angle of the line from the contact center to the side-view IC.
+- Anti-dive % (front, outboard brakes) = tan(θ) · (L / h_CG) · (front brake fraction) × 100, where θ is the angle of the line from the contact center to the side-view IC. θ itself is the *Anti angle* goal (one corner, °); with both goals on for the front and targets that disagree by more than their tolerances, Optimize says so (`antiClash`), giving the angle's target as a percentage.
 - Inboard brakes / inboard drive: use the line from the **wheel center** instead of the contact center.
 - Anti-squat (driven axles) is defined the same way with drive-force fractions.
 

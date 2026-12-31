@@ -42,6 +42,7 @@ import {
 } from '../optimizer';
 import { useWorkerValue } from '../workerValue';
 import { goalCheck, checkDesigns, type GoalNote } from '../goalCheck';
+import { antiClash } from '../goalPicture';
 import type { DropResult } from '../../core/tests/drop';
 import { ValueInput } from './ValueInput';
 import { KeyDimensions } from './KeyDimensions';
@@ -1130,6 +1131,8 @@ export function VehicleGoals() {
   const built = useCarProblem();
   const roots = designRoots({ links });
   const conflicts = useMemo(() => clashIds(o.goals, links), [o.goals, links]);
+  const anti = useMemo(() => antiClash(o.goals, built.problem), [o.goals, built]);
+  const span = ([a, b]: [number, number]) => (Math.abs(a - b) < 0.5 ? `${fmt(a, 0)} %` : `${fmt(a, 0)} to ${fmt(b, 0)} %`);
   const { now: nowRow, limit: limitNow } = useCarNow(built, o.goals, o.goals.some((r) => r.kind === 'drop' && r.on));
 
   return (
@@ -1148,6 +1151,10 @@ export function VehicleGoals() {
         </Hint>
         {conflicts.size > 0 && (
           <p className="hint warn-text">⚠ Rows marked ⚠ ask one design for two different values: the optimizer settles between them. Change a target or the corners.</p>
+        )}
+        {anti && (
+          <p className="hint warn-text">⚠ <i>Anti angle</i> and <i>Anti-dive</i> ask the front for different things: that anti angle gives {span(anti.angleAs)} anti-dive on this car,
+            and the anti-dive goal asks for {span(anti.diveAsks)}. The optimizer settles between them. Change one, turn one off, or keep the anti angle for the rear corners only.</p>
         )}
         <GoalList rows={o.goals} now={nowRow} onChange={setGoals} kinds={LIST_KINDS} conflicts={conflicts}
           empty={<>No goals yet: add one below, or use a preset above.</>} />

@@ -14,11 +14,12 @@ import { cornerKindOf, isScoped, metaOf, rowCorners, rowCovers, scopeText, usedB
 import { limitMeta, type LimitRow } from '../limitList';
 import { ABOUT_DESIGN, aimEnds, aimOfGoal, aimOfLimit, BESIDE, carCurveAim, carCurveOf, curveAim, curveOf, cutAt, meets, scaleSpan, shownUntil, type Aim, type Curve } from '../goalPicture';
 import { caseName, carScene, type CarScene, type Role } from '../goalCar';
-import { pickRow, useGoalView, useOptimizeMenu } from '../optimizeMenuStore';
+import { pickRow, showAllGoals, useGoalView, useOptimizeMenu } from '../optimizeMenuStore';
 import { rootOf, useApp } from '../store';
 import { toDisplay, useDisplay } from '../units';
 import { currentResult, useRun as useTestRun } from './TestsPanels';
 import { GoalCar } from './GoalCar';
+import { GoalsChart } from './GoalsChart';
 import { goalNumber, sampleOf, solvedNow, useBlocks, useCarProblem, useCornerProblem, useCornerRun, useVehicleRun } from './OptimizePanel';
 import { numbersOf, scaleText, ticksOf } from './Slider';
 
@@ -88,7 +89,21 @@ function useSolved(p: VehicleProblem | null): VehicleEval | null | undefined {
   return p ? got?.e : null;
 }
 
+/** Round 40: the goal clicked, or every goal's start, result and target after a run. */
 export function GoalView() {
+  const all = useGoalView((s) => s.all), tab = useOptimizeMenu((s) => s.tab);
+  return (
+    <div className="goal-slot">
+      <div className="goal-which" role="tablist" aria-label="What is shown of the goals">
+        <button role="tab" aria-selected={!all} className={`chip${all ? '' : ' on'}`} onClick={() => showAllGoals(false)} title="The goal or limit clicked in the list, shown on the car">One goal</button>
+        <button role="tab" aria-selected={all} className={`chip${all ? ' on' : ''}`} onClick={() => showAllGoals()} title="Every goal of the last run: where it started, what was reached and what was asked, and what is in the way of the missed ones">All goals</button>
+      </div>
+      {all ? <GoalsChart which={tab} /> : <OneGoal />}
+    </div>
+  );
+}
+
+function OneGoal() {
   const tab = useOptimizeMenu((s) => s.tab);
   const topic = useOptimizeMenu((s) => s.topic[tab]);
   const picked = useGoalView((s) => s.picked);
@@ -103,7 +118,7 @@ export function GoalView() {
   const chosen = picked && (picked.list === 'goals' ? G : L).find((r) => r.id === picked.id);
   const list = chosen ? picked!.list : topic === 'limits' && L.some((l) => l.on) ? 'limits' : 'goals';
   const row = chosen ?? (list === 'limits' ? L.find((l) => l.on) : G.find((g) => g.on) ?? G[0] ?? L[0]);
-  if (!row) return <div className="goal-slot"><p className="hint goal-none">No goals or limits yet: add one in the list, then click its name to see it here.</p></div>;
+  if (!row) return <p className="hint goal-none">No goals or limits yet: add one in the list, then click its name to see it here.</p>;
   return <Picked key={`${tab}:${list}:${row.id}`} list={chosen || list === 'limits' ? list : G.includes(row as GoalRow) ? 'goals' : 'limits'} row={row} corner={corner} active={active} />;
 }
 
@@ -171,7 +186,6 @@ function Picked({ list, row, corner, active }: { list: 'goals' | 'limits'; row: 
     : aim.lo === aim.hi ? say(aim.lo) : aim.lo === -Infinity && aim.hi === Infinity ? 'not set' : aim.lo === -Infinity ? `at most ${say(aim.hi)}` : aim.hi === Infinity ? `at least ${say(aim.lo)}` : `${say(aim.lo)} to ${say(aim.hi)}`;
   const name = isGoal ? m.label : limitMeta(kind).short;
   return (
-    <div className="goal-slot">
       <div className="goal-view">
         <header className="goal-title">
           <h3>{name}</h3>
@@ -198,9 +212,8 @@ function Picked({ list, row, corner, active }: { list: 'goals' | 'limits'; row: 
             found={found?.geoms ?? null} now={now?.fine ?? null} next={next?.fine ?? null} geomNow={geomNow} geomNew={geomNew} carNew={found?.car ?? null} parts={(found?.car ?? solved)?.parts ?? null} />
         </div>
         <p className="hint goal-about">{(isGoal ? m.hint : limitMeta(kind).hint)}{steered ? ' The design drawn is the steered one picked above.' : ''}</p>
-        {(running || found) && <Board rows={found?.rows ?? []} corner={corner} done={!running} />}
+        {running && <Board rows={found?.rows ?? []} corner={corner} />}
       </div>
-    </div>
   );
 }
 
@@ -416,7 +429,7 @@ function Parts({ parts }: { parts: NonNullable<VehicleEval['parts']> }) {
 // ---------------------------------------------------------------- the run
 
 /** Every goal of the run: start, best so far, target, and how far along it is. */
-function Board({ rows, corner, done }: { rows: ReportRow[]; corner: boolean; done: boolean }) {
+function Board({ rows, corner }: { rows: ReportRow[]; corner: boolean }) {
   const disp = useDisplay();
   const goals = useApp((s) => s.vehicleOptimizer.goals);
   const links = useApp((s) => s.links);
@@ -439,7 +452,7 @@ function Board({ rows, corner, done }: { rows: ReportRow[]; corner: boolean; don
   };
   return (
     <table className="opt-table goal-board">
-      <thead><tr><th>Goal</th><th>Start</th><th>{done ? 'Result' : 'Best so far'}</th><th>Target</th><th /></tr></thead>
+      <thead><tr><th>Goal</th><th>Start</th><th>Best so far</th><th>Target</th><th /></tr></thead>
       <tbody>
         {rows.map((r, i) => {
           const { m, unit, say, aim, ok, word, row } = item(r);

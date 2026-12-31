@@ -103,7 +103,7 @@ export function carGoalsOf(rows: readonly GoalRow[], rootOf: (id: CornerId) => C
   const designGoals: DesignGoal[] = [];
   for (const r of inKindOrder(rows)) {
     if (!r.on) continue;
-    const base = { target: r.target.value, weight: r.weight.value, ...bandOf(r.kind, r) };
+    const base = { target: r.target.value, weight: r.weight.value, ...bandOf(r.kind, r), ...(r.level ? { level: r.level } : {}) };
     if (isVehicleKind(r.kind)) {
       const c = isScoped(r.kind) && r.corners?.length && r.corners.length < 4 ? { corners: [...r.corners] } : {};
       goals.push({ kind: r.kind, ...base, ...c });
@@ -121,7 +121,7 @@ export function cornerGoalsOf(rows: readonly GoalRow[], root: CornerId, rootOf: 
   for (const r of inKindOrder(rows)) {
     const kind = cornerKindOf(r.kind);
     if (!r.on || !kind || !rowCorners(r).some((id) => rootOf(id) === root)) continue;
-    out.push({ kind, target: r.target.value, weight: r.weight.value, ...bandOf(r.kind, r) });
+    out.push({ kind, target: r.target.value, weight: r.weight.value, ...bandOf(r.kind, r), ...(r.level ? { level: r.level } : {}) });
   }
   return out;
 }

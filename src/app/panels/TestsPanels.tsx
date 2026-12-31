@@ -64,6 +64,7 @@ import { setResultsSource } from '../fileActions';
 import { saveResult, type SavedResult } from '../savedResults';
 import { TireGripLink } from './TireGripPanel';
 import { goToFreeValues } from './OptimizePanel';
+import { WayInRun, WaySetting } from './WayCheck';
 import { AERO_CONDITION_NAMES } from '../../core/vehicle/aeroTable';
 
 const parse = (text: string, q: Quantity, prev: Field): Field => {
@@ -1545,6 +1546,8 @@ function OptimizeSection({ test }: { test: TestDesign }) {
         </div>
       )}
       <RunWith tab="tests" rules="the tests’ pass rules" />
+      <WaySetting tests />
+      {!loop.running && <WayInRun which="tests" />}
       {failing && !fixable && (
         <p className="hint warn-text">These failures can't be fixed by moving suspension points (no powered / braked wheels, more than the tires can give, or too tight for the steering): change the corner or steering settings, the test, or the tires.</p>
       )}

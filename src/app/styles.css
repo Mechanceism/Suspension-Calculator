@@ -693,6 +693,16 @@ input[type='range']:disabled { opacity: 0.4; }
 .goal-list .value-input { width: 32px !important; padding-inline: 2px; }
 .goal-list.of-limit .value-input { width: 36px !important; }
 .goal-list td.goal-now { max-width: 64px; white-space: normal; font-size: 12.5px; }
+/* Round 40: a goal's weight and its level. */
+.goal-list td.goal-counts { white-space: nowrap; }
+.level-pick { width: 62px; padding: 1px 0; font-size: 12px; height: auto; vertical-align: middle; }
+.level-pick.normal { color: var(--muted); }
+.level-pick.must { color: var(--text); font-weight: 600; border-color: var(--accent); }
+@container (max-width: 520px) {
+  .goal-counts .value-input { height: 17px; }
+  .goal-counts .level-pick { display: block; width: 60px; height: 17px; margin-top: 1px; line-height: 14px; }
+  .goal-counts .level-pick.normal { border-color: transparent; background-color: transparent; }
+}
 .goal-list .row-tools { white-space: nowrap; }
 .goal-list .row-tools .icon-btn { padding: 0 1px; font-size: 12px; }
 .goal-list .row-grip { white-space: nowrap; }
@@ -1178,9 +1188,10 @@ tr.clickable:hover { background: var(--panel-2); }
 .view-mode-switch .chip.on, .view-mode-switch .chip.on:hover:not(:disabled) { background: var(--pick); color: #fff; }
 .view-mode-switch .chip + .chip { border-left: 1px solid var(--border); }
 /* Round 39, O6: the goal or limit clicked, in the Optimize tab's middle. */
-.goal-slot { position: absolute; inset: 0; z-index: 20; background: var(--viewport-bg); overflow: auto; }
-.goal-slot .goal-none { margin: 80px auto; max-width: 420px; text-align: center; }
-.goal-view { min-height: 100%; max-width: 1560px; margin: 0 auto; padding: 52px 26px 18px; display: flex; flex-direction: column; gap: 8px; }
+.goal-slot { position: absolute; inset: 0; z-index: 20; background: var(--viewport-bg); overflow: auto; display: flex; flex-direction: column; }
+.goal-which { display: flex; gap: 4px; width: 100%; max-width: 1560px; box-sizing: border-box; margin: 0 auto; padding: 48px 26px 0; }
+.goal-slot .goal-none { margin: 40px auto; max-width: 420px; text-align: center; }
+.goal-view { flex: 1 0 auto; width: 100%; box-sizing: border-box; max-width: 1560px; margin: 0 auto; padding: 10px 26px 18px; display: flex; flex-direction: column; gap: 8px; }
 .goal-title { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 12px; }
 .goal-title h3 { margin: 0; font-size: 19px; font-weight: 600; }
 .goal-roots { display: inline-flex; flex-wrap: wrap; gap: 4px; }
@@ -1238,6 +1249,37 @@ tr.clickable:hover { background: var(--panel-2); }
 .goal-live dd { margin: 0; font-size: 15px; font-variant-numeric: tabular-nums; }
 .goal-canvas .pickable { cursor: pointer; }
 .goal-canvas .cross.here { stroke: var(--accent); stroke-dasharray: 3 4; }
+/* Round 40: every goal of a run, each on its own scale; what is in a goal's way under it. */
+.goals-chart { width: 100%; box-sizing: border-box; max-width: 1240px; margin: 0 auto; padding: 10px 26px 24px; display: flex; flex-direction: column; gap: 10px; }
+.goals-chart > p { margin: 0; }
+.goals-chart .key { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
+.goals-chart .key i { display: inline-block; box-sizing: border-box; width: 10px; height: 10px; border-radius: 50%; margin-left: 10px; }
+.goals-chart .key i.k-start { border: 2px solid var(--muted); }
+.goals-chart .key i.k-value { background: var(--accent); }
+.goals-chart .key i.k-aim { width: 0; height: 16px; border-radius: 0; border-left: 2px dashed var(--ok); }
+.goals-rows { display: grid; column-gap: 12px; align-items: start; }
+.goals-rows > .head { align-self: stretch; color: var(--muted); font-size: 12.5px; padding-bottom: 4px; border-bottom: 1px solid var(--border); min-height: 16px; margin-right: -12px; padding-right: 12px; }
+.goals-rows .num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.goals-line { display: contents; }
+.goals-line > * { padding-top: 8px; }
+.goals-line > .goal-scale { padding-top: 6px; }
+.goals-way { grid-column: 1 / -1; margin: 2px 0 10px; padding: 8px 12px; border-left: 3px solid #ffb703; background: var(--panel); border-radius: 0 var(--r) var(--r) 0; }
+.goals-way.free { border-left-color: var(--ok); }
+.goals-off { display: flex; gap: 8px; }
+.goals-off .link-btn { color: var(--accent); }
+.goals-way p { margin: 0 0 6px; max-width: 90ch; }
+.goals-way.free p { margin: 0; }
+.off-text { color: #ffb703; white-space: nowrap; }
+.way-choices { flex-wrap: wrap; margin: 0; }
+.way-row { margin: 0; align-items: center; flex-wrap: wrap; }
+.way-row .wide-btn { width: auto; padding-inline: 14px; }
+.way-better { padding: 10px 12px; border: 1px solid color-mix(in srgb, var(--ok) 55%, var(--border)); border-radius: var(--r); background: color-mix(in srgb, var(--ok) 9%, var(--panel)); }
+.way-better p { margin: 0 0 8px; }
+.way-better .wide-btn { width: auto; padding-inline: 14px; }
+.way-setting { margin: 6px 0; line-height: 26px; }
+.way-setting :is(select, input) { padding: 2px 6px; height: auto; font-size: 12.5px; }
+.way-setting select { padding-right: 20px; }
+.run-earlier .link-btn, .way-show .link-btn { color: var(--accent); }
 .goal-parts { display: grid; gap: 6px; max-width: 760px; }
 .goal-parts > div { display: grid; grid-template-columns: minmax(90px, 1.2fr) minmax(60px, 1fr) 62px; gap: 10px; align-items: center; }
 .goal-parts > .here { color: var(--text); background: var(--pick); border-radius: 4px; }

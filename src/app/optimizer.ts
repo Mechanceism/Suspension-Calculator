@@ -937,7 +937,8 @@ const reportCar = (problem: VehicleProblem, x: number[]) => call<VehicleReport>(
 export const runOptimizer = (problem: CornerProblem, onProgress: (p: ProgressInfo) => void): RunHandle<CornerReport> =>
   run('optimizeCorner', problem, onProgress, (x) => call<CornerReport>('reportCorner', { problem, x: x ?? problem.variables.map((v) => variableValue(problem.geometry, v)) }));
 
-const runVehicleOnce = (problem: VehicleProblem, onProgress: (p: ProgressInfo) => void): RunHandle<VehicleReport> =>
+/** One search of the whole car, with none of runVehicleOptimizer's checks after it. */
+export const runVehicleOnce = (problem: VehicleProblem, onProgress: (p: ProgressInfo) => void): RunHandle<VehicleReport> =>
   run('optimizeVehicle', problem, onProgress, (x) => reportCar(problem, x ?? vehicleBounds(problem).x0));
 
 /**
@@ -1002,8 +1003,10 @@ export function runVehicleOptimizer(problem: VehicleProblem, onProgress: (p: Pro
       if (!wob && !fell) break;
       if (wob) shimmyK++;
       if (fell) dropK++;
+      // (From here on the design itself is what was reached.)
+      const { from: _, ...rest } = q;
       q = withGeoms({
-        ...q, goals: q.goals.map((g) => (g.kind === 'shimmy' && wob ? { ...g, target: g.target + 0.03 } : g.kind === 'drop' && fell ? { ...g, target: g.target * 1.1 } : g)),
+        ...rest, goals: q.goals.map((g) => (g.kind === 'shimmy' && wob ? { ...g, target: g.target + 0.03 } : g.kind === 'drop' && fell ? { ...g, target: g.target * 1.1 } : g)),
         ...(q.bounds ? { bounds: q.bounds.map((b) => (b.min === undefined ? b : b.kind === 'shimmy' && wob ? { ...b, min: b.min + 0.03 } : b.kind === 'drop' && fell ? { ...b, min: b.min * 1.1 } : b)) } : {}),
       }, geoms);
       cur = runVehicleOnce(q, onProgress);

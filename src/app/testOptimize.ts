@@ -33,7 +33,8 @@ import { DIM_LABEL } from './keyDims';
 import { testScore as coreTestScore, isUnfixable as coreUnfixable } from '../core/tests/score';
 import type { RateVar, RateTest, RateProgress } from '../core/optimize/rates';
 import { lockKeys } from './locks';
-import { designRideHeight, vehicleBounds, boundsGuard } from '../core/optimize/vehicle';
+import { designRideHeight, vehicleBounds, vehicleMisses, boundsGuard } from '../core/optimize/vehicle';
+import { mustGuard } from './inTheWay';
 import { testsSource, planOption, rankWeight, segmentSpec, driverSpeedOf, plannedSpeeds, variedTest, roadWeather, type TestDesign } from './tests';
 import { startTestRun, runTestsTogether, runDesigns, storeRuns, useRun, resultsOf, restoreResults, setOptimizeLaneCar } from './panels/TestsPanels';
 import { SEARCH_SIGMA0, SEARCH_SIGMA_MAX, SEARCH_WIDE_SIGMA, nextSigma, mixedCandidates, bestBelow, wideCount, nextTrend, trendTries, lineVertex } from '../core/optimize/driveSearch';
@@ -565,6 +566,8 @@ function fillFreeRanges(): void {
   if (Object.keys(filled).length !== Object.keys(s.vehicleOptimizer.ranges).length) s.updateVehicleOptimizer((o) => ({ ...o, ranges: { ...filled, ...o.ranges } }));
 }
 
+/** The car the loop works with: the tests' own load cases, on the plans last driven (round 40: its goals before and after). */
+export const loopProblemOf = (s: AppState, scope: Scope, tests: readonly TestDesign[]) => buildVehicleProblem(s, { caseSource: sourceOf(scope, tests), plans: lastPlans() });
 /** Turn on the test goals (the user's other goals are kept). */
 function setupGoals(mode: 'pass' | 'improve') {
   useApp.getState().updateVehicleOptimizer((o) => ({
@@ -1015,7 +1018,9 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
       const batch = searchBatch(tests.length);
       // Round 14, P4: whole batches (the tries rounded up to fill the workers: the extra tries cost little time).
       const total = Math.ceil(tries / batch) * batch;
-      const ok = boundsGuard(p, x0);
+      // (Round 40: nor past a goal that must be met.)
+      const inBounds = boundsGuard(p, x0), keepsMust = mustGuard(p, x0, vehicleMisses);
+      const ok = (v: number[]) => inBounds(v) && keepsMust(v);
       const before = set.score;
       const vs = p.variables;
       // P11: what changed since the last search (the round's step) adds to the trend.

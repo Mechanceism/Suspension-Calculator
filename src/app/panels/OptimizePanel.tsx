@@ -57,6 +57,8 @@ import { switchWorkspace } from '../viewport/SafeHtml';
 import { openOptimizeSettings, pickRow, setOptimizeTopic, useGoalView, type PickedRow } from '../optimizeMenuStore';
 import { setNodesOn } from '../nodes/nodeViewStore';
 import { RunWith } from './RunWith';
+import { backToEarlier, launch, useCornerRun, useVehicleRun, type Report, type RunStore } from '../optimizeRuns';
+import { WayInRun, WaySetting } from './WayCheck';
 import { RowTable } from './RowTable';
 import { OutsideUsual, outsideOfCar, outsideOfCorner, type Outside } from './OutsideUsual';
 import { dropCheckText, type DropCheck } from '../../core/tests/drop';
@@ -188,7 +190,7 @@ function GoalList({ rows, show, now, onChange, kinds, addCorners, conflicts, emp
       what={['goal', 'goals']} rows={rows} {...(show ? { show } : {})} kinds={kinds} onChange={onChange} notes={rowNotes(blocks)} warn={conflicts} empty={empty}
       {...picking} nameOf={(k) => metaFor(k).short} make={(k, on) => newRow(k, addCorners, on)}
       titleOf={(g) => { const m = metaFor(g.kind); return `${m.label}${m.unit ? ` (${m.unit})` : ''}. ${m.hint}${usedByCar(g.kind) === 'design' ? ' Kept for each design in its corners.' : ''}${conflicts.has(g.id) ? ' ⚠ Another row of this goal with another target covers a design this one covers: the optimizer settles between them.' : ''}`; }}
-      columns={<><th>Target</th><th title="Weight: how much this goal counts">Wt</th><th>Now</th></>}
+      columns={<><th>Target</th><th title="How much a goal counts. Its level comes first: goals that must be met, then normal ones, then those to meet if possible. The number is its weight against the other goals of the same level.">Counts</th><th>Now</th></>}
       cells={(g, patch) => {
         const m = metaFor(g.kind);
         return (
@@ -199,12 +201,29 @@ function GoalList({ rows, show, now, onChange, kinds, addCorners, conflicts, emp
                 : 'minimize' in m && m.minimize ? <span className="muted" title="Minimized: as short as possible">min</span>
                 : <GoalTarget kind={g.kind} m={m} g={g} ranged={rangeable(g.kind)} onChange={patch} />}
             </td>
-            <td><ValueInput field={g.weight} unit="" width={36} onCommit={(t) => patch({ weight: parseField(t, 'ratio', g.weight) })} /></td>
+            <td className="goal-counts">
+              <ValueInput field={g.weight} unit="" width={36} onCommit={(t) => patch({ weight: parseField(t, 'ratio', g.weight) })} />
+              {g.kind !== 'testTime' && <LevelPick level={g.level} onChange={(level) => patch({ level })} />}
+            </td>
             <td className="mono muted goal-now">{now ? nowText(g, m.unit, now(g)) : '…'} <span className="unit nowrap">{g.kind === 'bumpSteer' ? '° (max)' : disp.conv(m.unit).unit}</span></td>
           </>
         );
       }}
     />
+  );
+}
+/** Round 40: a goal's level, beside its weight (the weight decides between goals of one level). */
+const LEVEL_PICKS: { id: GoalSetting['level']; label: string; title: string }[] = [
+  { id: 'must', label: 'Must', title: 'Must meet: met before the others are looked at. The others only get what doesn’t take it out of its tolerance.' },
+  { id: undefined, label: 'Normal', title: 'Normal: a balance between the goals of this level, by their weights.' },
+  { id: 'ifPossible', label: 'If possible', title: 'If possible: only met as far as it costs no goal of the levels above.' },
+];
+function LevelPick({ level, onChange }: { level: GoalSetting['level']; onChange: (level: GoalSetting['level']) => void }) {
+  const at = LEVEL_PICKS.find((l) => l.id === level) ?? LEVEL_PICKS[1]!;
+  return (
+    <select className={`level-pick ${level ?? 'normal'}`} aria-label="Level" value={level ?? ''} title={at.title} onChange={(e) => onChange((e.target.value || undefined) as GoalSetting['level'])}>
+      {LEVEL_PICKS.map((l) => <option key={l.label} value={l.id ?? ''} title={l.title}>{l.label}</option>)}
+    </select>
   );
 }
 /** O6: a row's name shows it in the tab's middle (not in the Optimize window beside another tab: there's no such view there). */
@@ -320,35 +339,7 @@ function FreeCoordinates({ rows, header, update }: { rows: FreeRow[]; header?: R
   );
 }
 
-type Report = {
-  goals: { kind: string; target: number; before: number | null; after: number | null; lo?: number; hi?: number; corners?: CornerId[] }[];
-  /** R3: the Corner goals kept for each design (whole-car run). */
-  designGoals?: { root: CornerId; kind: string; target: number; before: number | null; after: number | null; lo?: number; hi?: number }[];
-  variables: (Variable & { root?: CornerId; before: number; after: number; atLimit: boolean })[];
-  /** F28: the characteristic bounds the result is at (vehicle optimizer). */
-  atBounds?: ActiveBound[];
-  /** R4: the Survives-a-drop goal's real drop of the result, and how many times a failed one sent the run on. */
-  dropCheck?: DropCheck;
-  dropRecheck?: number;
-};
-interface RunState {
-  running: boolean;
-  progress: ProgressInfo | null;
-  result: RunResult<Report> | null;
-  /** What it is run on (the goal's picture during a run). */
-  problem?: CornerProblem | VehicleProblem;
-  /** Design the run started from: the result is stale if the design has changed since. */
-  from: unknown;
-  error: string | null;
-  handle: RunHandle<Report> | null;
-  /** Round 9, K3: a run asked for from elsewhere (Key dimensions → Find the best design): the run area starts it. */
-  startRequested?: boolean;
-}
-type RunStore = UseBoundStore<StoreApi<RunState>>;
-const makeRunStore = (): RunStore => create<RunState>(() => ({ running: false, progress: null, result: null, from: null, error: null, handle: null }));
-/** Run state lives outside the components so switching tabs doesn't lose a run. */
-export const useCornerRun = makeRunStore();
-export const useVehicleRun = makeRunStore();
+export { useCornerRun, useVehicleRun } from '../optimizeRuns';
 
 /** Round 9, K3: run the vehicle optimizer from another page — the Optimize tab opens at Whole car and starts it there. */
 export function requestVehicleRun() {
@@ -356,13 +347,13 @@ export function requestVehicleRun() {
   openOptimizeSettings('vehicle');
 }
 
-function RunArea({ useRun, problem, blockers, notes, label, works, start, current, meta, onApply, undo, preview, outside }: {
+function RunArea({ which, useRun, problem, blockers, notes, label, works, current, meta, onApply, undo, preview, outside }: {
+  which: 'corner' | 'vehicle';
   useRun: RunStore;
   problem: CornerProblem | VehicleProblem;
   blockers: string[]; notes: ReactNode; label: string;
   /** What it works with (its goals and limits), under the button. */
   works: ReactNode;
-  start: (onProgress: (p: ProgressInfo) => void) => RunHandle<Report>;
   current: unknown;
   meta: Record<string, AnyMeta>;
   onApply: (r: Report) => void;
@@ -377,12 +368,8 @@ function RunArea({ useRun, problem, blockers, notes, label, works, start, curren
   const clearPreview = () => useApp.setState({ previewGeometry: null });
   const disp = useDisplay();
   const go = () => {
-    const h = start((p) => useRun.setState({ progress: p }));
     clearPreview();
-    useRun.setState({ running: true, progress: null, result: null, error: null, from: current, handle: h, problem });
-    h.done
-      .then(({ result }) => useRun.setState({ running: false, result, handle: null }))
-      .catch((e: unknown) => useRun.setState({ running: false, error: e instanceof Error ? e.message : String(e), handle: null }));
+    launch(which, problem, current);
   };
   useEffect(() => {
     if (!run.startRequested) return;
@@ -407,6 +394,7 @@ function RunArea({ useRun, problem, blockers, notes, label, works, start, curren
           : <button className="wide-btn" onClick={() => run.handle?.stop()}>■ Stop (keep best so far)</button>}
       </div>
       {works}
+      <WaySetting tests={false} />
       {run.running && (
         <p className="mono small-text">
           {p ? `Iteration ${p.iteration} · miss ${fmt(p.cost0, 1)} → ${fmt(p.cost, 3)} (−${pct(p.cost0, p.cost)}) · ${p.evaluations} solves` : 'Starting…'}
@@ -416,8 +404,10 @@ function RunArea({ useRun, problem, blockers, notes, label, works, start, curren
       {run.result && (
         <div className="opt-result">
           <div className="locks-head">
-            Result <span className="muted">({run.result.status}, {run.result.iterations} iterations, miss −{pct(run.result.cost0, run.result.cost)})</span>
+            Result <span className="muted">({run.result.status}, {run.result.iterations} iterations, miss {run.result.cost > run.result.cost0 ? '+' : '−'}{pct(run.result.cost0, run.result.cost).replace('-', '')})</span>
           </div>
+          <WayInRun which={which} />
+          {run.earlier && <p className="small-text run-earlier">This took the place of an earlier result. <button className="link-btn" onClick={() => { clearPreview(); backToEarlier(which); }}>Back to that one</button></p>}
           <table className="opt-table">
             <thead><tr><th>Goal</th><th>Before</th><th>After</th><th>Target</th></tr></thead>
             <tbody>
@@ -476,8 +466,8 @@ function RunArea({ useRun, problem, blockers, notes, label, works, start, curren
           )}
           {stale && <p className="hint warn-text">The design changed since this run. Run again before applying.</p>}
           <div className="jm-row">
-            <button className="wide-btn primary" disabled={stale} onClick={() => { clearPreview(); onApply(run.result!); useRun.setState({ result: null, from: null }); }}>Apply to design</button>
-            <button className="wide-btn" onClick={() => { clearPreview(); useRun.setState({ result: null, from: null }); }}>Discard</button>
+            <button className="wide-btn primary" disabled={stale} onClick={() => { clearPreview(); onApply(run.result!); useRun.setState({ result: null, from: null, way: null, earlier: null }); }}>Apply to design</button>
+            <button className="wide-btn" onClick={() => { clearPreview(); useRun.setState({ result: null, from: null, way: null, earlier: null }); }}>Discard</button>
           </div>
           {preview && preview(run.result) && (
             <label className="check-row" title="Draw the optimized design faintly over the current one in the Corner view (it follows the travel and steering sliders) before deciding">
@@ -811,7 +801,7 @@ export function CornerOptimizeRun() {
       <Section title="Run">
         <p className="small-text opt-summary">One corner on its own, by its geometry through the travel. Free: <b>{built.problem.variables.length || 'none'}</b></p>
         <RunArea
-          useRun={useCornerRun} problem={built.problem} blockers={built.blockers} meta={GOAL_META} current={geom}
+          which="corner" useRun={useCornerRun} problem={built.problem} blockers={built.blockers} meta={GOAL_META} current={geom}
           label={`Optimize the ${sharers.join(' + ')} corner design`}
           works={<RunWith tab="corner" root={root} />}
           notes={<>{skippedNote(built.skippedLocked, (k) => {
@@ -819,7 +809,6 @@ export function CornerOptimizeRun() {
             const v = parseVarKey(k);
             return v ? `${POINT_LABELS[v.k]} ${AXES[v.axis]}` : k;
           }, built.problem.holds ?? [], built.skippedDims ?? [], (built.problem.ranges ?? []).filter((r) => 'dimension' in r.hold))}<GoalCheckNotes notes={check} /></>}
-          start={(onP) => runOptimizer(built.problem, onP)}
           outside={{ root, find: (r) => { const g = (r as unknown as { geometry?: DoubleWishboneGeometry }).geometry; return g ? outsideOfCorner(built.problem, g, sharers.some((id) => settings[id].steered)) : []; } }}
           preview={(r) => (r as unknown as { geometry?: DoubleWishboneGeometry }).geometry ?? null}
           onApply={(r) => {
@@ -1352,7 +1341,7 @@ export function VehicleOptimizeRun() {
           Every step solves the whole car, so a run takes seconds to a minute.
         </p>
         <RunArea
-          useRun={useVehicleRun} problem={built.problem} blockers={built.blockers} meta={VEHICLE_GOAL_META} current={geometryKey}
+          which="vehicle" useRun={useVehicleRun} problem={built.problem} blockers={built.blockers} meta={VEHICLE_GOAL_META} current={geometryKey}
           label={`Optimize the whole car on ${cases}`}
           works={<RunWith tab="vehicle" />}
           notes={<>{skippedNote(built.skippedLocked, (k) => {
@@ -1361,7 +1350,6 @@ export function VehicleOptimizeRun() {
             const sv = parseVehScalarKey(k); if (sv) return `${sv.name === 'rideHeight' || sv.name === 'barRate' ? (sv.root === 'FL' ? 'front' : 'rear') : sv.root} ${ADJ_LABEL[sv.name].toLowerCase()}`;
             const v = parseVehVarKey(k)!; return `${v.root} ${POINT_LABELS[v.k]} ${AXES[v.axis]}`;
           }, built.problem.holds ?? [], built.skippedDims, built.problem.ranges ?? [])}<GoalCheckNotes notes={check} /></>}
-          start={(onP) => runVehicleOptimizer(built.problem, onP)}
           outside={{ find: (r) => outsideOfCar(built.problem, (r as unknown as VehicleReport).geometries) }}
           onApply={(r) => {
             applyVehicleOptimized(vehUpdatesOf(built.problem, r.variables as never, r.variables.map((v) => v.after)));

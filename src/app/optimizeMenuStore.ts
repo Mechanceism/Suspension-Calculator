@@ -17,9 +17,11 @@ export const useOptimizeMenu = create<{ tab: OptimizeMenuTab; topic: Record<Opti
  * first one on), or, off, the 3D view.
  */
 export type PickedRow = { list: 'goals' | 'limits'; id: string };
-export const useGoalView = create<{ on: boolean; picked: PickedRow | null }>(() => ({ on: true, picked: null }));
+/** `all`: round 40's chart of every goal, asked against reached (once a run has ended). */
+export const useGoalView = create<{ on: boolean; picked: PickedRow | null; all: boolean }>(() => ({ on: true, picked: null, all: false }));
 export const showGoalView = (on: boolean) => useGoalView.setState({ on });
-export const pickRow = (list: PickedRow['list'], id: string) => useGoalView.setState({ on: true, picked: { list, id } });
+export const showAllGoals = (all = true) => useGoalView.setState({ on: true, all });
+export const pickRow = (list: PickedRow['list'], id: string) => useGoalView.setState({ on: true, picked: { list, id }, all: false });
 
 export const setOptimizeTopic = (tab: OptimizeMenuTab, topic: OptimizeTopic) => useOptimizeMenu.setState((s) => ({ topic: { ...s.topic, [tab]: topic } }));
 

@@ -1,0 +1,118 @@
+/** Round 40: what is in a goal's way, in words; what can be done about it; and when it is looked for. */
+import { linesOf, type Finding, type GoalLine } from '../inTheWay';
+import { choose, keepAsIs, relaxedTo, runStoreOf, stopWay, takeBetter, wayCheckOf, type WayState, type Which } from '../optimizeRuns';
+import { showAllGoals } from '../optimizeMenuStore';
+import { vehUpdatesOf, vehVarLabel } from '../optimizer';
+import { useApp, type WayCheck } from '../store';
+import { useDisplay } from '../units';
+import type { VehicleProblem } from '../../core/optimize/vehicle';
+import { lineMeta, missOf } from './GoalsChart';
+import { atBoundsText, goalNumber } from './OptimizePanel';
+import { meets } from '../goalPicture';
+
+type Own = (l: GoalLine) => boolean;
+type Disp = ReturnType<typeof useDisplay>;
+const list = (names: string[]) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);
+const valueText = (l: GoalLine, own: Own, v: number | null, disp: Disp) => { const { unit } = lineMeta(l, own(l)), t = disp.text(goalNumber(unit, v), unit); return `${t.text}${!t.unit ? '' : t.unit === '°' ? '°' : `\u00a0${t.unit}`}`; };
+
+/** The missed goal isn't met even put first: as a *Must* it would take all it can from the others and still miss. */
+const outOfReach = (f: Finding, l: GoalLine, own: Own): boolean => { const { m, aim } = lineMeta(l, own(l)), v = f.first[f.line] ?? null; return v !== null && missOf(aim, v) > 2 * m.tolerance; };
+/** A finding as a sentence or two. */
+export function wayText(f: Finding, lines: readonly GoalLine[], own: Own, disp: Disp): string {
+  const l = lines[f.line]!, name = (i: number) => lineMeta(lines[i]!, own(lines[i]!)).name, val = (i: number, v: number | null) => valueText(lines[i]!, own, v, disp);
+  if (f.what === 'free') return 'Nothing is in its way: the run had stopped early, in a place where every small change was worse. The better design found above meets it.';
+  // What putting it first costs the goals in its way.
+  const cost = f.first.length ? `Put first, it reaches ${val(f.line, f.first[f.line] ?? null)}${f.by.length ? `, and ${list(f.by.map((b) => `${name(b.line)} goes from ${val(b.line, lines[b.line]!.after)} to ${val(b.line, f.first[b.line] ?? null)}`))}` : ''}.${outOfReach(f, l, own) ? ` That is still short: as a “Must” it would take all it can from the others for it, so asking for less may suit better.` : ''}` : '';
+  if (f.what === 'goal') return `${list(f.by.map((b) => name(b.line)))} ${f.by.length > 1 ? 'are each' : 'is'} in its way: ${list(f.by.map((b) => `without ${name(b.line)} it reaches ${val(f.line, b.without)}`))}. ${cost}`;
+  if (f.what === 'several') return f.by.length ? `Several goals hold it back together, ${list(f.by.map((b) => name(b.line)))} the most: leaving out one alone isn’t enough. ${cost}` : `Several goals hold it back a little each. ${cost}`;
+  const at = [
+    ...(f.bounds.length ? [`the limits ${atBoundsText(f.bounds)}`] : []),
+    ...(f.ends.length ? [`the end of the range of ${list([...f.ends.slice(0, 4).map((v) => (v.root ? vehVarLabel(v as never) : vehVarLabel({ ...v, root: undefined } as never))), ...(f.ends.length > 4 ? [`${f.ends.length - 4} more`] : [])])}`] : []),
+  ];
+  const best = f.first[f.line] ?? null;
+  return `No other goal is in its way: even put first it reaches ${val(f.line, best)}. ${at.length ? `What stops it is ${at.join(', or ')}.` : 'What is locked, or this type of suspension, doesn’t let it go further.'}`;
+}
+
+/** What can be done about it. Nothing changes until one is picked. */
+export function Choices({ which, finding: f, lines, own }: { which: Which; finding: Finding; lines: readonly GoalLine[]; own: Own }) {
+  const disp = useDisplay();
+  if (f.what === 'free') return null;
+  const name = (i: number) => lineMeta(lines[i]!, own(lines[i]!)).name, over = f.by.map((b) => b.line);
+  const less = relaxedTo(which, f.line);
+  const then = which === 'tests' ? ' Used by the next run.' : ' The run then goes on from this design.';
+  return (
+    <div className="jm-row way-choices">
+      {f.what !== 'else' && <button className="chip" onClick={() => choose(which, { do: 'favor', line: f.line, over })} title={`Sets ${name(f.line)} to “Must meet”.${then}`}>Favor {name(f.line)}</button>}
+      {f.what === 'goal' && over.map((i) => <button key={i} className="chip" onClick={() => choose(which, { do: 'favor', line: i, over: [f.line] })} title={`Sets ${name(i)} to “Must meet”.${then}`}>Favor {name(i)}</button>)}
+      {less !== null && <button className="chip" onClick={() => choose(which, { do: 'relax', line: f.line })} title={`Changes what ${name(f.line)} asks for to what was reached, rounded.${then}`}>Ask for {valueText(lines[f.line]!, own, less, disp)} instead</button>}
+      <button className="chip" onClick={() => keepAsIs(which, f.line)} title="Changes nothing">Keep as it is</button>
+    </div>
+  );
+}
+
+export function WayStatus({ way, lines, own }: { way: WayState; lines: readonly GoalLine[]; own: Own }) {
+  const s = way.step;
+  return <span className="small-text" role="status"><span className="spinner" /> Checking {s ? `${lineMeta(lines[s.line]!, own(lines[s.line]!)).name}${s.of > 1 ? ` (${s.n} of ${s.of})` : ''}: ${s.doing}…` : 'what’s in the way…'} The result can be used meanwhile.</span>;
+}
+
+/** The better design a check found: what it changes, and taking it. */
+export function BetterDesign({ which }: { which: Which }) {
+  const { result, way, problem } = runStoreOf(which)();
+  const disp = useDisplay();
+  const notify = useApp((s) => s.notify);
+  if (!result || !problem || !way?.better) return null;
+  const car = 'designs' in problem, own: Own = (l) => !car || !!l.root, a = linesOf(result), b = linesOf(way.better);
+  const met = (ls: readonly GoalLine[]) => ls.filter((l) => { const { m, aim } = lineMeta(l, own(l)); return aim.wants === 'within' && l.after !== null && meets(aim, l.after, m.tolerance); }).length;
+  const changes = b.flatMap((l, i) => { const { m, name, aim } = lineMeta(l, own(l)), was = a[i]!; return Math.abs(missOf(aim, l.after) - missOf(aim, was.after)) > m.tolerance ? [`${name} ${valueText(was, own, was.after, disp)} → ${valueText(l, own, l.after, disp)}`] : []; });
+  const take = () => {
+    if (which !== 'tests') { takeBetter(which); return; }
+    const p = problem as VehicleProblem, vs = way.better!.variables;
+    useApp.getState().applyVehicleOptimized(vehUpdatesOf(p, vs as never, vs.map((v) => v.after)));
+    notify('The better design is applied. Run the tests to see how it drives. Undo is in the Optimize tab (Whole car).');
+  };
+  return (
+    <div className="way-better">
+      <p><b>A better design was found while checking</b>{met(b) > met(a) ? `: ${met(b)} goals met instead of ${met(a)}` : ''}. {changes.slice(0, 5).join(', ')}{changes.length > 5 ? ` and ${changes.length - 5} more` : ''}{changes.length ? '.' : ''}{which === 'tests' ? ' It hasn’t been driven in the tests yet.' : ''}</p>
+      <button className="wide-btn primary" onClick={take}>{which === 'tests' ? 'Apply the better design' : 'Use the better design'}</button>
+    </div>
+  );
+}
+
+/** Under a result in the Run window: the way to the chart, and the check in progress. */
+export function WayInRun({ which }: { which: Which }) {
+  const { result, way, problem } = runStoreOf(which)();
+  if (!result || !problem) return null;
+  const car = 'designs' in problem;
+  return (
+    <>
+      <p className="small-text way-show"><button className="link-btn" onClick={() => showAllGoals()}>Show every goal’s start, result and target</button></p>
+      {way?.running && <div className="jm-row"><WayStatus way={way} lines={linesOf(result)} own={(l) => !car || !!l.root} /><button className="chip" onClick={() => stopWay(which)}>■ Stop checking</button></div>}
+      <BetterDesign which={which} />
+    </>
+  );
+}
+
+/** When what is in a goal's way is looked for after a run. */
+export function WaySetting({ tests }: { tests: boolean }) {
+  const c = useApp(wayCheckText), update = useApp((s) => s.updateVehicleOptimizer);
+  const now = JSON.parse(c) as ReturnType<typeof wayCheckOf>, when = tests ? now.tests : now.runs;
+  const set = (p: Partial<typeof now>) => update((v) => ({ ...v, wayCheck: { ...wayCheckOf({ vehicleOptimizer: v }), ...p } }));
+  return (
+    <div className="way-setting small-text">
+      <label title="For a missed goal the optimizer is run again with it put first, and without the goals that cost, to see what is really in its way. It takes a few runs a goal; the result can be used meanwhile.">
+        After a run, check what’s in a goal’s way{' '}
+        <select value={when} onChange={(e) => set(tests ? { tests: e.target.value as WayCheck } : { runs: e.target.value as WayCheck })}>
+          <option value="always">for every missed goal</option>
+          <option value="past">for goals far off</option>
+          <option value="click">only when I click</option>
+        </select>
+      </label>
+      {when === 'past' && (
+        <label title="Each goal has a tolerance it counts as met within: 0.1° for KPI, 1 mm for scrub radius. Far off is this many of them.">
+          {' '}by more than <input type="number" min={1} step={1} value={now.past} onChange={(e) => { const v = Number(e.target.value); if (v >= 1) set({ past: v }); }} style={{ width: 44 }} /> × its tolerance
+        </label>
+      )}
+    </div>
+  );
+}
+const wayCheckText = (s: Parameters<typeof wayCheckOf>[0]) => JSON.stringify(wayCheckOf(s));

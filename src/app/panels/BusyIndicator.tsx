@@ -7,7 +7,7 @@ import { useApp } from '../store';
 import { useRun, stopRuns } from './TestsPanels';
 import { useLoop } from '../testOptimize';
 import { usePlayback } from './Playback';
-import { useCornerRun, useVehicleRun } from './OptimizePanel';
+import { stopWay, useCornerRun, useTestsGoals, useVehicleRun } from '../optimizeRuns';
 
 export function BusyIndicator() {
   const run = useRun();
@@ -15,6 +15,7 @@ export function BusyIndicator() {
   const playback = usePlayback((s) => s.computing);
   const corner = useCornerRun();
   const vehicle = useVehicleRun();
+  const checking = ([['vehicle', vehicle.way], ['corner', corner.way], ['tests', useTestsGoals((s) => s.way)]] as const).find(([, w]) => w?.running)?.[0];
   const tests = useApp((s) => s.tests);
   const nameOf = (id: string | null) => tests.find((t) => t.id === id)?.name ?? 'test';
 
@@ -50,6 +51,10 @@ export function BusyIndicator() {
     label = `Corner optimizer${corner.progress ? ` · iteration ${corner.progress.iteration}` : ''}`;
     stop = () => corner.handle?.stop();
     where = 'corner';
+  } else if (checking) {
+    label = 'Checking what’s in a goal’s way';
+    stop = () => stopWay(checking);
+    where = checking;
   }
   if (!label) return null;
   return (

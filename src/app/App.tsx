@@ -11,6 +11,7 @@ import { WindowButtons } from './desktop/WindowButtons';
 import { Icon, Logo } from './icons';
 import { OptimizerPicker, OptimizeRun, OptimizeSettings, OptimizeWindow } from './panels/OptimizeMenu';
 import { showGoalView, useGoalView, useOptimizeMenu } from './optimizeMenuStore';
+import { watchTestsLoop } from './optimizeRuns';
 import { GoalView } from './panels/GoalView';
 import { AeroResults, AeroSidebar } from './panels/AeroTab';
 import { TabSwitch } from './panels/TabSwitch';
@@ -330,6 +331,7 @@ export function App() {
   dirtyNow.current = dirty;
   useEffect(() => showTitle(projectName, dirty), [projectName, dirty]);
   useEffect(() => closeAsks(() => dirtyNow.current), []);
+  useEffect(watchTestsLoop, []);
 
   // Warn before closing the tab with unsaved changes.
   useEffect(() => {

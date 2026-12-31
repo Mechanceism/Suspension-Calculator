@@ -18,7 +18,7 @@ const setGoalGroup = (mode: GoalGroupMode) => { useGoalGroup.setState({ mode });
 const GROUPS: { id: GoalGroupMode; label: string; title: string }[] = [
   { id: 'type', label: 'Type', title: 'Tires, geometry, body…; your order within each' },
   { id: 'corner', label: 'Corner', title: 'The corners each row is about; your order within each' },
-  { id: 'own', label: 'My order', title: 'One list, in the order you drag the rows to. The order is only for reading: how much a goal counts is its weight.' },
+  { id: 'own', label: 'My order', title: 'One list, in the order you drag the rows to. The order is only for reading: how much a goal counts is its level and its weight.' },
 ];
 
 /** R3: a row's corners: *All*, or the corners ticked (at least one). */

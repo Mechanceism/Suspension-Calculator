@@ -202,6 +202,8 @@ pub fn call(name: &str, args: &str) -> Result<String, String> {
         "fitMonoshocks"(shared: Ends<AxleShared>, corners: Vec<crate::calls_parts::CornerIn>, sprung: Cor<f64>, rest: Cor<f64>, auto: bool) => { let c: Vec<VehicleCorner> = corners.into_iter().map(|c| c.corner()).collect(); let c: [VehicleCorner; 4] = c.try_into().map_err(|_| "fitMonoshocks needs four corners")?; fit_monoshocks(&shared, &c, |k| sprung[k], |k| rest[k], auto) };
         "vehicleObjective"(p: OptProblem) => { let o = Objective::new(&p); obj! { goals: o.goals, x0: o.bounds.x0, lo: o.bounds.lo, hi: o.bounds.hi, id: keep(o) } };
         "objectiveResiduals"(o: K<Objective>, x: Vec<f64>) => o.residuals(&x);
+        "vehicleMisses"(p: OptProblem, x: Vec<f64>) => Objective::new(&p).misses(&x);
+        "cornerMisses"(p: CornerProblem, x: Vec<f64>) => p.misses(&x);
         "vehicleSensitivity"(p: OptProblem, samples: f64) => vehicle_sensitivity(&p, samples, Workers(1), &|_, _| true);
         "sampleCorner"(g: CornerGeometry, at: SampleAt, kinds: Option<Vec<GoalKind>>) => sample_corner(&g, &at, kinds.as_deref()).map(|s| obj! { data: s, id: keep(s) });
         "goalValue"(kind: GoalKind, s: K<CornerSamples>, target: Option<f64>) => goal_value(kind, &s, target.unwrap_or(0.0));

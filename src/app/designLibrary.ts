@@ -77,8 +77,27 @@ export const useLibrary = create<LibraryState>(() => ({ ready: false, count: 0, 
 // ---------------------------------------------------------------- where it is kept
 
 /** A drive in short: what the Results tab lists, and what is read as the library opens (not the runs themselves). */
-export interface DesignBrief { key: string; test: string; at: string; time: number | null; passed: boolean; engine: string; bytes: number; here: boolean }
-const brief = (r: Pick<DesignRecord, 'key' | 'test' | 'at' | 'time' | 'passed' | 'engine' | 'bytes' | 'from'>): DesignBrief => ({ key: r.key, test: r.test, at: r.at, time: r.time, passed: r.passed, engine: r.engine, bytes: r.bytes, here: r.from === 'here' });
+export interface DesignBrief {
+  key: string; test: string; at: string; time: number | null; passed: boolean; engine: string; bytes: number; here: boolean;
+  /** Round 44: everything but the geometry (the same car, course and engine): the drives a map compares. */
+  rest: string;
+  /** Round 44: each design's main points (MAP_POINTS, x y z each), by its root corner: where the drive sits on a map. */
+  pts: Record<string, number[]>;
+}
+/** Round 44: the points a map can be drawn over, as the engine's geometry names them. */
+export const MAP_POINTS = [['uca', 'fwd'], ['uca', 'aft'], ['uca', 'out'], ['lca', 'fwd'], ['lca', 'aft'], ['lca', 'out'], ['tieRod', 'inner'], ['tieRod', 'outer']] as const;
+/** The main points of each design's geometry (3 numbers a point; NaN where a design hasn't it). */
+export function pointsOf(geometry: unknown): Record<string, number[]> {
+  const out: Record<string, number[]> = {};
+  for (const [root, g] of Object.entries((geometry ?? {}) as Record<string, Record<string, Record<string, { x: number; y: number; z: number }>> | null>)) {
+    if (!g) continue;
+    out[root] = MAP_POINTS.flatMap(([a, b]) => { const p = g[a]?.[b]; return p ? [p.x, p.y, p.z] : [NaN, NaN, NaN]; });
+  }
+  return out;
+}
+const brief = (r: Pick<DesignRecord, 'key' | 'test' | 'at' | 'time' | 'passed' | 'engine' | 'bytes' | 'from' | 'rest' | 'geometry'>): DesignBrief => ({
+  key: r.key, test: r.test, at: r.at, time: r.time, passed: r.passed, engine: r.engine, bytes: r.bytes, here: r.from === 'here', rest: r.rest, pts: pointsOf(r.geometry),
+});
 /**
  * A record as stored: its run compressed (gzip of its JSON: about a third of the 90-odd kB a drive's run takes; where the
  * browser can't compress, as it is). `bytes`: what it takes stored.
@@ -121,13 +140,14 @@ function indexedStore(): Store | null {
   if (typeof indexedDB === 'undefined') return null;
   let db: Promise<IDBDatabase> | null = null;
   const open = () => (db ??= new Promise<IDBDatabase>((ok, fail) => {
-    const r = indexedDB.open('suspension-calculator-library', 2);
+    const r = indexedDB.open('suspension-calculator-library', 3);
     r.onupgradeneeded = (e) => {
       const d = r.result, t = r.transaction!;
       if (!d.objectStoreNames.contains('designs')) d.createObjectStore('designs', { keyPath: 'key' });
+      // (Version 1 had the records only, version 2 short entries without the points: each one's made again from it.)
+      if (d.objectStoreNames.contains('briefs') && e.oldVersion < 3) d.deleteObjectStore('briefs');
       if (!d.objectStoreNames.contains('briefs')) {
         const b = d.createObjectStore('briefs', { keyPath: 'key' });
-        // (Version 1 had the records only: each one's short entry made from it.)
         if (e.oldVersion >= 1) t.objectStore('designs').openCursor().onsuccess = (c) => {
           const at = (c.target as IDBRequest<IDBCursorWithValue | null>).result;
           if (at) { b.put(brief(at.value as DesignRecord)); at.continue(); }
@@ -219,7 +239,10 @@ export async function askToKeep(): Promise<void> { useLibrary.setState({ kept: a
 export function driveKeys(problem: { designs: Partial<Record<string, { geometry?: unknown } | undefined>> }, segments: unknown, opts: object): { key: string; design: string; rest: string; geometry: unknown; car: unknown } {
   const { frames: _f, onFrame: _o, ...o } = opts as { frames?: unknown; onFrame?: unknown };
   const geometry = Object.fromEntries(Object.entries(problem.designs).map(([k, d]) => [k, d?.geometry ?? null]));
-  const without = { ...problem, designs: Object.fromEntries(Object.entries(problem.designs).map(([k, d]) => [k, d ? { ...d, geometry: null } : d])) };
+  // (The optimizer's own bounds, `variables`, move with the design and no drive reads them (the engine's car has no such
+  // field): left out, or every design moved would be a different car.)
+  const { variables: _v, ...kept } = problem as typeof problem & { variables?: unknown };
+  const without = { ...kept, designs: Object.fromEntries(Object.entries(problem.designs).map(([k, d]) => [k, d ? { ...d, geometry: null } : d])) };
   const rest = hashText(JSON.stringify([without, segments, o, ENGINE_VERSION]));
   const design = hashText(JSON.stringify(geometry));
   return { key: hashText(`${design}|${rest}`), design, rest, geometry, car: without };
@@ -343,6 +366,12 @@ export async function libraryRecords(): Promise<DesignRecord[]> {
 /** The newest `n` drives in short (the Results tab's list), without reading the records. */
 export function libraryRecent(n: number): DesignBrief[] {
   return [...index.values()].sort((a, b) => b.at.localeCompare(a.at)).slice(0, n);
+}
+/** Round 44: every drive in short (the map's data), without reading the records. */
+export const libraryBriefs = (): DesignBrief[] => [...index.values()];
+/** Round 44: one drive's whole record (the map going to a design), or undefined. */
+export async function libraryRecord(key: string): Promise<DesignRecord | undefined> {
+  return queue.find((q) => q.key === key) ?? (await store.get(key).catch(() => undefined));
 }
 /** The library's size in words. */
 export function sizeText(bytes: number): string {

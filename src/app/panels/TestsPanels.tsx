@@ -172,6 +172,17 @@ const runOptionsOf = (test: TestDesign, frames: boolean, optimizing = false) =>
   ({ onFail: test.onFail, speedLimits: true, ride: test.ride !== false, handling: test.ride !== false && test.handling !== false, driverSpeed: driverSpeedOf(test), ...planOption(test), ...(frames ? { frames: true } : {}),
     ...(optimizing && optimizeLaneCar ? { laneCarWidth: optimizeLaneCar } : {}) });
 
+/** Round 44: the library's group (everything but the geometry: the car, the course, the options, the engine) a test's drive of
+ * this design falls in, as `runDesigns` drives it. */
+export function driveRestOf(state: AppState, test: TestDesign): string {
+  const problem = buildVehicleProblem(state).problem;
+  return driveKeyOf(state, test, problem).rest;
+}
+/** Round 44: a test's drive of this design as `runDesigns` drives it: its library keys. */
+export function driveKeyOf(state: AppState, test: TestDesign, problem = buildVehicleProblem(state).problem): ReturnType<typeof driveKeys> {
+  return driveKeys(problem, test.segments.map((sg) => segmentSpec(sg, test)), runOptionsOf(test, false, true));
+}
+
 /**
  * A test run in a worker; with `memo` (the optimize loop's runs, round 14 P2) a run with the same inputs as one done
  * since the loop started is given back at once, without driving it again.

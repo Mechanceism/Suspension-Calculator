@@ -135,6 +135,7 @@ fn run(name: &str, args: &str) -> Result<String, String> {
         "reportVehicle" => { #[derive(Deserialize)] struct A { problem: OptProblem, x: Vec<f64> } let a: A = get(args)?; to_js(&report_vehicle(&a.problem, &a.x)) }
         "optimizeVehicle" => { #[derive(Deserialize)] struct A { problem: OptProblem, #[serde(default)] parallel: Option<usize> } let a: A = get(args)?; to_js(&optimize_vehicle(&a.problem, a.parallel.unwrap_or(TOGETHER), Workers::all(), &mut |_| true)) }
         "vehicleSensitivity" => { #[derive(Deserialize)] struct A { problem: OptProblem, samples: f64 } let a: A = get(args)?; to_js(&vehicle_sensitivity(&a.problem, a.samples, Workers::all(), &|_, _| true)) }
+        "vehicleMissesAt" => { #[derive(Deserialize)] struct A { problem: OptProblem, xs: Vec<Vec<f64>> } let a: A = get(args)?; let o = Objective::new(&a.problem); to_js(&Workers::all().map(&a.xs, |x| o.misses(x))) }
         // How far each design is off its goals (the comparison with the first version).
         "vehicleResiduals" => { #[derive(Deserialize)] struct A { problem: OptProblem, xs: Vec<Vec<f64>> } let a: A = get(args)?; let o = Objective::new(&a.problem); to_js(&a.xs.iter().map(|x| (o.residuals(x), o.sample(x))).collect::<Vec<_>>()) }
         "withinBounds" => { #[derive(Deserialize)] struct A { problem: OptProblem, x0: Vec<f64>, xs: Vec<Vec<f64>> } let a: A = get(args)?; to_js(&within_bounds(&a.problem, &a.x0, &a.xs)) }

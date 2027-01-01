@@ -42,6 +42,8 @@ export interface Sensitivity {
   interactions: { a: number; b: number; effect: number }[];
   /** Share of the output's variation the fit explains (0–1). */
   r2: number;
+  /** Round 40, X10: samples far outside the rest, held at the edge before the fit. */
+  held?: number;
   samples: number;
 }
 

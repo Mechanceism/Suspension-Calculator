@@ -103,7 +103,7 @@ fn test(p: &Arc<VehicleProblem>, segments: &[SegmentSpec], opts: &TestRunOptions
 }
 fn get<'a, T: Deserialize<'a>>(a: &'a str) -> Result<T, String> { crate::read::read(a).map_err(|e| e.to_string()) }
 /// The names `run` knows.
-pub const WORK: [&str; 11] = ["test", "optimizeVehicle", "optimizeCorner", "vehicleSensitivity", "tuneRates", "fitTire", "rollover", "dropHeight", "dropCheck", "dropCalibration", "reportVehicle"];
+pub const WORK: [&str; 12] = ["test", "optimizeVehicle", "optimizeCorner", "vehicleSensitivity", "tuneRates", "fitTire", "rollover", "dropHeight", "dropCheck", "dropCalibration", "reportVehicle", "vehicleMissesAt"];
 /// Do a piece of work: its answer as JSON, what went wrong, or None when it was stopped.
 pub fn run(name: &str, args: &str, stop: Flag, w: &Watcher) -> Option<Result<String, String>> {
     watching(vec![stop], || crate::fault::attempt(|| work(name, args, w)).and_then(|r| r))
@@ -120,6 +120,8 @@ fn work(name: &str, args: &str, w: &Watcher) -> Result<String, String> {
         "optimizeVehicle" => { #[derive(Deserialize)] struct A { problem: OptProblem } let a: A = get(args)?; to_js(&optimize_vehicle(&a.problem, TOGETHER, w.workers, &mut each)) }
         "optimizeCorner" => { #[derive(Deserialize)] struct A { problem: CornerProblem } let a: A = get(args)?; to_js(&a.problem.optimize(&mut each)) }
         "vehicleSensitivity" => { #[derive(Deserialize)] struct A { problem: OptProblem, samples: f64 } let a: A = get(args)?; to_js(&vehicle_sensitivity(&a.problem, a.samples, w.workers, &|k, n| { progress(json!({ "sample": k, "of": n }).to_string()); true })) }
+        // Round 40, X11: how far off the goals are at each of several places (the Tests optimizer's tries), over the workers.
+        "vehicleMissesAt" => { #[derive(Deserialize)] struct A { problem: OptProblem, xs: Vec<Vec<f64>> } let a: A = get(args)?; let o = Objective::new(&a.problem); to_js(&w.workers.map(&a.xs, |x| o.misses(x))) }
         "tuneRates" => {
             #[derive(Deserialize)] struct A { problem: VehicleProblem, tests: Vec<RateTest>, vars: Vec<RateVar>, budget: f64, batch: usize, mode: ScoreMode }
             let a: A = get(args)?;

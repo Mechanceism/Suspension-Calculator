@@ -99,7 +99,28 @@ Round 32's known limits (noted, not planned): every case carries its own copy of
 | X4 | Tests, docs | ✅ Done: `tests/inTheWay.test.ts`, the engine's `levels.rs` tests; MATH § L7, FEATURES |
 | X4a | **The user's trial, 1** (2026-12-31): after a test is run, Optimize → Tests at its *Goals*; the tests' own goals on by default | ✅ Done: `optimizeMenuStore.ts`, `goalList.ts` (`TEST_KINDS`, `timeWeightOf`), format 99 (an older file's off rows switched on: a run counted them anyway); not used on fixed load cases |
 | X4b | **The user's trial, 2**: the car seen on the course while the optimizer works, in the Optimize tab and the Tests tab | ✅ Done: *Course* view (`App.tsx`, `DriveBar`), `watchTestsLoop` (`optimizeRuns.ts`), the last drive replayed between two (`Playback.tsx` `replay`), the drives apart from a design looked at (`workspacePose.ts`); `tests/courseInOptimize.test.ts` |
-| X5 | The user's trial in the browser | ⬜ |
+| X6 | **The user's trial, 3** (2026-12-31, the user's Improve on the base vehicle, over 2 hours): *One goal / All goals* read as "check one or all" → **Goal picture / Run results (3 of 7 met)**, and a **← Run results** button on a goal's picture | ⬜ |
+| X7 | **The check's progress**: a bar, the goal and its run ("Anti-squat, 2 of 4 missed: run 5 of 12, put first"), time taken and left | ⬜ |
+| X8 | **The check drives its better design on the Tests** before offering it (lap time, passes), and says what is really in the way there: the tests' score (the old "nothing is in its way: the run had stopped early" was wrong there) | ⬜ |
+| X9 | **The chart after the better design is applied**: the design as it is now (a third marker), the count of goals met now | ⬜ |
+| X10 | **Back to center ran away** (*What matters most*: effects of 10⁸³, the goal 10⁴⁰ s): the let-go steering has no lock stop, so an unstable design (negative trail) grows without bound; a wheel that never comes back showed a penalty as seconds ("13.12 s"). Stop at the lock, say "doesn't come back (stays at n %)" / "goes to lock", *What matters most* safe from extreme samples | ⬜ |
+| X11 | **Moves on the Tests kept by the goal list** (the user: the sacrifice "able to be more than just time"): a step or try is kept when better by the levels in order, the tests' time and reserve rows like any other goal (the pass rules always); starting exchange rate 1 % of lap time = a goal off by 1 tolerance step, tried and adjusted; the log says what each kept move traded; the check names the tests' rows when they are in the way | ⬜ |
+| X12 | Tests, docs, browser check; then round 41 (below) on `feature/round-41` from this branch; both tried by the user before any merge | ⬜ |
+
+**Round 41 (planned 2026-12-31; branch `feature/round-41` from `feature/round-40`, merged only after the user's yes, round 40 first): the optimizer's time.** Measured on the default car, *Autocross (complex)*: one drive 5.4 s; a round's 28 drives about half a minute over 12 workers; the points step (62 coordinates over 87 states) about 13 s a pass × 25 passes, about 5.5 min: about 90 % of a round. The user's run: rounds 3–7 all "no step better: undone".
+
+| # | Item | Status |
+|---|---|---|
+| T1 | **Each check once per design** (the user: "Why rerun for every one?"): Back to center and Overshoot run the same let-go; the steering goals their own samples each; *What matters most* reads every goal again. Shared per judged design; measured before / after | ⬜ |
+| T2 | **No repeated undone rounds**: after "no step better", not the same points step wider again (to the driving search, or a smaller step) | ⬜ |
+| T3 | **The points step stops when it stops gaining** (not always 25 passes); what a pass learned of each point reused in the next | ⬜ |
+| T4 | **Times in the log and an estimate** (a round's time known after the first; "ends in about X min if nothing more is found", each gain a round more; at most 40) | ⬜ |
+| T5 | **What each goal costs** in a round, measured; said in the Run window | ⬜ |
+| T6 | Tests, docs, measurements on Visceral 2 and the default car before / after (the same run still the same result) | ⬜ |
+
+**Ideas for later (the user, 2026-12-31; agreed as discussed):** every design driven kept with the project and reused; a map of the lap over the characteristics (not the coordinates: 5 mm spacing over 33 coordinates is ~10³⁴ designs) and heatmaps of two characteristics from the drives logged; a learned lap model over the characteristics that picks the next tries (what it predicts good or doesn't know); the GPU for the driving search with the round's line held fixed for small moves (lockstep designs), as a screen with the best few driven in full — measured first against real drives, as P8 was.
+
+| X5 | The user's trial in the browser (rounds 40 and 41 together) | ⬜ |
 
 The check's runs take 12 steps a level: 8, 15 and 40 steps gave the same findings on two cases, and 12 and 40 on a third (the supercar, 11 goals). It takes about 25–30 s a missed goal on the supercar (whole car, 62 free values), about 45 s on its Tests, under a second for a corner.
 

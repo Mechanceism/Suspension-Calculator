@@ -1,4 +1,5 @@
 /** Round 40: what is in a goal's way, in words; what can be done about it; and when it is looked for. */
+import { useEffect, useState } from 'react';
 import { linesOf, type Finding, type GoalLine } from '../inTheWay';
 import { choose, keepAsIs, relaxedTo, runStoreOf, stopWay, takeBetter, wayCheckOf, type WayState, type Which } from '../optimizeRuns';
 import { showAllGoals } from '../optimizeMenuStore';
@@ -7,13 +8,13 @@ import { useApp, type WayCheck } from '../store';
 import { useDisplay } from '../units';
 import type { VehicleProblem } from '../../core/optimize/vehicle';
 import { lineMeta, missOf } from './GoalsChart';
-import { atBoundsText, goalNumber } from './OptimizePanel';
+import { atBoundsText, goalNumber, notBack } from './OptimizePanel';
 import { meets } from '../goalPicture';
 
 type Own = (l: GoalLine) => boolean;
 type Disp = ReturnType<typeof useDisplay>;
 const list = (names: string[]) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);
-const valueText = (l: GoalLine, own: Own, v: number | null, disp: Disp) => { const { unit } = lineMeta(l, own(l)), t = disp.text(goalNumber(unit, v), unit); return `${t.text}${!t.unit ? '' : t.unit === '°' ? '°' : `\u00a0${t.unit}`}`; };
+const valueText = (l: GoalLine, own: Own, v: number | null, disp: Disp) => { const nb = notBack(l.kind, v); if (nb) return nb; const { unit } = lineMeta(l, own(l)), t = disp.text(goalNumber(unit, v), unit); return `${t.text}${!t.unit ? '' : t.unit === '°' ? '°' : `\u00a0${t.unit}`}`; };
 
 /** The missed goal isn't met even put first: as a *Must* it would take all it can from the others and still miss. */
 const outOfReach = (f: Finding, l: GoalLine, own: Own): boolean => { const { m, aim } = lineMeta(l, own(l)), v = f.first[f.line] ?? null; return v !== null && missOf(aim, v) > 2 * m.tolerance; };
@@ -51,8 +52,27 @@ export function Choices({ which, finding: f, lines, own }: { which: Which; findi
 }
 
 export function WayStatus({ way, lines, own }: { way: WayState; lines: readonly GoalLine[]; own: Own }) {
-  const s = way.step;
-  return <span className="small-text" role="status"><span className="spinner" /> Checking {s ? `${lineMeta(lines[s.line]!, own(lines[s.line]!)).name}${s.of > 1 ? ` (${s.n} of ${s.of})` : ''}: ${s.doing}…` : 'what’s in the way…'} The result can be used meanwhile.</span>;
+  const s = way.step, part = way.part ?? 0;
+  // X7 (the user: "a proper loading bar and message more than checking goal (# of #)"): the bar, the goal and what is
+  // being tried, the time taken and about how long is left (from the part done so far).
+  const [, tick] = useState(0);
+  useEffect(() => { const t = window.setInterval(() => tick((n) => n + 1), 1000); return () => window.clearInterval(t); }, []);
+  const spent = way.startedAt ? (performance.now() - way.startedAt) / 1000 : 0;
+  const left = part > 0.04 && spent > 5 ? (spent / part) * (1 - part) : null;
+  const finishing = s && s.of === 1 && s.phases === 1;
+  return (
+    <span className="way-status small-text" role="status">
+      <span className="way-bar" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(part * 100)}><i style={{ width: `${Math.round(part * 100)}%` }} /></span>
+      <span><span className="spinner" /> {s ? (finishing ? 'Finishing the better design found (run to its end)' : `${lineMeta(lines[s.line]!, own(lines[s.line]!)).name} (missed goal ${s.n} of ${s.of}): ${s.doing}, step ${(s.phase ?? 0) + 1} of ${s.phases ?? 1}`) : 'Starting the check'}
+        {' · '}{durationText(spent)} so far{left !== null ? `, about ${durationText(left)} left` : ''}.</span>
+      <span className="muted">The result can be used meanwhile.</span>
+    </span>
+  );
+}
+/** A time span in words: "40 s", "3 min 10 s", "1 h 5 min". */
+export function durationText(s: number): string {
+  const t = Math.max(0, Math.round(s));
+  return t < 60 ? `${t} s` : t < 3600 ? `${Math.floor(t / 60)} min${t % 60 && t < 600 ? ` ${t % 60} s` : ''}` : `${Math.floor(t / 3600)} h${Math.round((t % 3600) / 60) ? ` ${Math.round((t % 3600) / 60)} min` : ''}`;
 }
 
 /** The better design a check found: what it changes, and taking it. */

@@ -1626,7 +1626,7 @@ function OptimizeSection({ test }: { test: TestDesign }) {
         <summary>What matters most for {many ? 'these tests' : 'this test'}</summary>
         <SensitivityReport
           build={() => buildVehicleProblem(useApp.getState(), { caseSource: testsSource(scope) })}
-          current={useApp.getState().geom} what="the miss on the tests' pass rules"
+          current={useApp.getState().geom} what="the goals' total miss (the tests' pass rules and the goals that are on)"
         />
       </details>
     </Section>

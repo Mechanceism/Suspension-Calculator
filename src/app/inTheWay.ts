@@ -121,7 +121,8 @@ export interface Finding {
   ends: Outcome['variables'];
 }
 export interface WayFound<R extends Outcome> { findings: Finding[]; /** A better design than the run's, by the goals as they are. */ better: R | null; }
-export interface WayStep { line: number; n: number; of: number; doing: string }
+/** `phase` of `phases`: where in the goal's check (X7: the bar); `run`: which of the check's runs this is (from 1). */
+export interface WayStep { line: number; n: number; of: number; doing: string; phase?: number; phases?: number }
 
 /**
  * Looks for what is in the way of the goals in `lines` (none given: every goal past `past` tolerances, the first level's
@@ -145,7 +146,7 @@ export async function findInTheWay<P extends OptimizerProblem, R extends Outcome
     .map((l) => refs[l]!).filter((r) => r && r.miss !== null);
   for (const [n, goal] of todo.entries()) {
     if (stopped()) break;
-    const say = (doing: string) => o.onStep?.({ line: goal.line, n: n + 1, of: todo.length, doing });
+    const say = (doing: string, phase = 0) => o.onStep?.({ line: goal.line, n: n + 1, of: todo.length, doing, phase, phases: 3 });
     const none = { line: goal.line, by: [], bounds: [], ends: [], first: [] };
     const miss = off(base, goal);
     // (Met by the better design found for another goal.)
@@ -159,11 +160,11 @@ export async function findInTheWay<P extends OptimizerProblem, R extends Outcome
     const worse = refs.filter((r) => r !== goal && r.miss !== null && off(first, r) - off(start, r) > 0.5)
       .sort((a, b) => (off(first, b) - off(start, b)) - (off(first, a) - off(start, a))).slice(0, 2);
 
-    say(worse.length ? 'leaving out the goals it costs' : 'going on from there');
+    say(worse.length ? `leaving out the goal${worse.length > 1 ? 's' : ''} it costs` : 'going on from there', 1);
     const [back, ...without] = await Promise.all([at({}, first.x), ...worse.map((r) => at({ [r.line]: { weight: 0 } }, start.x))]);
     const by = worse.flatMap((r, i) => { const d = without[i]; return d && there(d) ? [{ r, d }] : []; });
     if (stopped()) break;
-    if (by.length) say('putting them back');
+    if (by.length) say('putting them back', 2);
     const again = await Promise.all(by.map((b) => at({}, b.d.x)));
     for (const d of [back, ...again]) if (d && betterThan(d.m, base.m, refs)) { base = d; found.better = d.r; }
     if (stopped()) break;

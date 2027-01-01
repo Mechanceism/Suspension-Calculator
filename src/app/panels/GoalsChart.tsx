@@ -4,16 +4,17 @@
  * started, what was reached and what was asked — the furthest off first; what is in a goal's way under it, and what can be
  * done about it.
  */
-import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { GOAL_META } from '../../core/optimize/corner';
 import { VEHICLE_GOAL_META } from '../../core/optimize/vehicle';
 import { meets, scaleSpan, type Aim } from '../goalPicture';
 import { goalRefs, isCarProblem, linesOf, type Finding, type GoalLine } from '../inTheWay';
-import { designOf, lookInTheWay, rowOfLine, runStoreOf, stopWay, TESTS_OWN, type Which } from '../optimizeRuns';
+import { designOf, lineKey, lookInTheWay, rowOfLine, runStoreOf, stopWay, testsGoalsNow, TESTS_OWN, type Which } from '../optimizeRuns';
+import type { RunState } from '../optimizeRuns';
 import { pickRow } from '../optimizeMenuStore';
 import { useApp } from '../store';
 import { toDisplay, useDisplay } from '../units';
-import { goalNumber } from './OptimizePanel';
+import { goalNumber, notBack } from './OptimizePanel';
 import { numbersOf, ticksOf } from './Slider';
 import { BetterDesign, Choices, WayStatus, wayText } from './WayCheck';
 
@@ -39,11 +40,33 @@ export function chartOrder(lines: readonly GoalLine[], own: (l: GoalLine) => boo
   return lines.map((_, i) => i).sort((a, b) => rank[b]! - rank[a]! || a - b);
 }
 
-function Bar({ unit, aim, start, value, tolerance, w }: { unit: string; aim: Aim; start: number | null; value: number; tolerance: number; w: number }) {
+/**
+ * The lines the chart shows (furthest off first), which of them are missed, and how many aim at something. `now` (X9): the
+ * design as it is now in place of what the run reached (it changed since).
+ */
+export function chartLines(result: NonNullable<RunState['result']>, problem: NonNullable<RunState['problem']>, which: Which, now?: ReadonlyMap<string, number | null> | null) {
+  const car = isCarProblem(problem), refs = goalRefs(problem), lines = linesOf(result), own = (l: GoalLine) => !car || !!l.root;
+  const order = chartOrder(lines, own).filter((i) => refs[i] && refs[i]!.miss !== null && !(which === 'tests' && TESTS_OWN.includes(lines[i]!.kind)));
+  const at = (l: GoalLine) => (now ? now.get(lineKey(l)) ?? null : l.after);
+  const missed = order.filter((i) => { const l = lines[i]!, { m, aim } = lineMeta(l, own(l)), v = at(l); return aim.wants === 'within' && v !== null && !meets(aim, v, m.tolerance); });
+  const aimed = order.filter((i) => refs[i]!.aims).length;
+  return { car, refs, lines, own, order, missed, aimed, at };
+}
+/** X6: the run's goals met, for the switch's words ("Run results (3 of 7 met)"). */
+export function useRunCount(which: Which): string {
+  const { result, problem } = runStoreOf(which)();
+  return useMemo(() => {
+    if (!result || !problem) return '';
+    try { const c = chartLines(result, problem, which); return c.aimed ? ` (${c.aimed - c.missed.length} of ${c.aimed} met)` : ''; } catch { return ''; }
+  }, [result, problem, which]);
+}
+
+function Bar({ unit, aim, start, value, tolerance, w, now }: { unit: string; aim: Aim; start: number | null; value: number; tolerance: number; w: number; now?: number | null }) {
   const disp = useDisplay(), c = disp.conv(unit), to = (v: number) => (Number.isFinite(v) ? toDisplay(v, c) : v);
-  const [lo, hi] = scaleSpan([start, value], aim, tolerance).map(to) as [number, number];
+  const [lo, hi] = scaleSpan([start, value, ...(now !== undefined && now !== null && Number.isFinite(now) ? [now] : [])], aim, tolerance).map(to) as [number, number];
   const x = (v: number) => 10 + ((Math.min(hi, Math.max(lo, v)) - lo) / (hi - lo || 1)) * (w - 20);
   const [a, b, v, s] = [to(aim.lo), to(aim.hi), to(value), start === null ? null : to(start)];
+  const n = now !== undefined && now !== null && Number.isFinite(now) ? to(now) : null;
   const open = aim.wants !== 'within', point = aim.lo === aim.hi, ticks = ticksOf(lo, hi, w - 20);
   return (
     <svg width={w} height={40} aria-hidden>
@@ -52,7 +75,8 @@ function Bar({ unit, aim, start, value, tolerance, w }: { unit: string; aim: Aim
       {numbersOf(ticks, x).slice(1, -1).map((n) => <text key={n.at} className="tick" x={x(n.at)} y={35} textAnchor="middle">{n.text}</text>)}
       {!open && [...new Set([a, b])].filter(Number.isFinite).map((e) => <line key={e} className="aim" x1={x(e)} x2={x(e)} y1={2} y2={22} />)}
       {s !== null && <><line className="path" x1={x(s)} x2={x(v)} y1={12} y2={12} /><circle className="start" cx={x(s)} cy={12} r={4.5} /></>}
-      <circle className="value" cx={x(v)} cy={12} r={6} />
+      <circle className={n !== null ? 'value was' : 'value'} cx={x(v)} cy={12} r={6} />
+      {n !== null && <polygon className="now" points={`${x(n)},4 ${x(n) + 7},12 ${x(n)},20 ${x(n) - 7},12`} />}
     </svg>
   );
 }
@@ -66,6 +90,15 @@ export function GoalsChart({ which }: { which: Which }) {
   const disp = useDisplay();
   const box = useRef<HTMLDivElement>(null);
   const [w, setW] = useState(420);
+  // X9: changed since the run (the better design applied, an edit): each goal as the design is now, worked out a moment after.
+  const [now, setNow] = useState<{ at: unknown; values: Map<string, number | null> | null } | null>(null);
+  const at = which === 'tests' ? designOf(useApp.getState()) : null;
+  useEffect(() => {
+    if (!moved) return;
+    const t = window.setTimeout(() => setNow({ at, values: testsGoalsNow() }), 300);
+    return () => window.clearTimeout(t);
+  }, [moved, at]);
+  const nowValues = moved && now?.at === at ? now.values : null;
   useLayoutEffect(() => {
     const el = box.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
@@ -78,10 +111,9 @@ export function GoalsChart({ which }: { which: Which }) {
     return () => { cancelAnimationFrame(frame); o.disconnect(); };
   }, []);
   if (!result || !problem) return <p className="hint goal-none">Every goal, what it asked for and what was reached: shown here once an optimizer has run.</p>;
-  const car = isCarProblem(problem), refs = goalRefs(problem), lines = linesOf(result), own = (l: GoalLine) => !car || !!l.root;
-  const order = chartOrder(lines, own).filter((i) => refs[i] && refs[i]!.miss !== null && !(which === 'tests' && TESTS_OWN.includes(lines[i]!.kind)));
-  const missed = order.filter((i) => { const { m, aim } = lineMeta(lines[i]!, own(lines[i]!)); return aim.wants === 'within' && lines[i]!.after !== null && !meets(aim, lines[i]!.after, m.tolerance); });
-  const aimed = order.filter((i) => refs[i]!.aims).length;
+  const { refs, lines, own, order, missed: ranMissed, aimed } = chartLines(result, problem, which);
+  const nowMissed = nowValues ? chartLines(result, problem, which, nowValues).missed : null, missed = nowMissed ?? ranMissed;
+  const nowOf = (l: GoalLine) => (nowValues ? nowValues.get(lineKey(l)) ?? null : undefined);
   const ask = (l: GoalLine) => {
     const { unit, aim } = lineMeta(l, own(l)), say = (v: number) => disp.text(goalNumber(unit, v), unit).text;
     return aim.wants === 'more' ? 'max' : aim.wants === 'less' ? 'min' : aim.lo === aim.hi ? say(aim.lo) : aim.lo === -Infinity ? `≤ ${say(aim.hi)}` : aim.hi === Infinity ? `≥ ${say(aim.lo)}` : `${say(aim.lo)} – ${say(aim.hi)}`;
@@ -90,11 +122,11 @@ export function GoalsChart({ which }: { which: Which }) {
   return (
     <div className="goals-chart" ref={box}>
       <header className="goal-title">
-        <h3>{missed.length ? `${aimed - missed.length} of ${aimed} goals met` : aimed ? `All ${aimed} goals met` : 'Goals'}</h3>
-        <span className="muted key"><i className="k-start" />start <i className="k-value" />reached <i className="k-aim" />asked</span>
+        <h3>{nowValues ? 'Now: ' : ''}{missed.length ? `${aimed - missed.length} of ${aimed} goals met` : aimed ? `All ${aimed} goals met` : 'Goals'}{nowValues && <small className="muted"> · the run reached {aimed - ranMissed.length}</small>}</h3>
+        <span className="muted key"><i className="k-start" />start <i className={nowValues ? 'k-value was' : 'k-value'} />reached{nowValues && <><i className="k-now" />now</>} <i className="k-aim" />asked</span>
       </header>
       {which === 'tests' && <p className="hint">The goals kept alongside the tests, before and after the run. How the tests themselves went is in the Run window.</p>}
-      {moved && <p className="hint warn-text">The design has changed since that run: these are the run’s numbers.</p>}
+      {moved && <p className="hint">{nowValues ? 'The design has changed since the run: ◆ and Now are the design as it is now; Start and Reached are the run’s.' : now?.at === at ? 'The design has changed since the run, and can’t be worked out as it is now: these are the run’s numbers.' : 'The design has changed since the run: working out its goals as it is now…'}</p>}
       {!moved && <BetterDesign which={which} />}
       {!moved && missed.length > 0 && (
         <div className="jm-row way-row">
@@ -103,20 +135,21 @@ export function GoalsChart({ which }: { which: Which }) {
           {way?.error && <span className="warn-text">The check failed: {way.error}</span>}
         </div>
       )}
-      <div className="goals-rows" style={{ gridTemplateColumns: `minmax(110px, 1fr) ${w}px 62px 62px 104px 108px` }}>
-        <span className="head">Goal</span><span className="head" /><span className="head num">Start</span><span className="head num">Reached</span><span className="head num">Asked</span><span className="head" />
+      <div className="goals-rows" style={{ gridTemplateColumns: `minmax(110px, 1fr) ${w}px 62px 62px ${nowValues ? '62px ' : ''}104px 108px` }}>
+        <span className="head">Goal</span><span className="head" /><span className="head num">Start</span><span className="head num">Reached</span>{nowValues && <span className="head num">Now</span>}<span className="head num">Asked</span><span className="head" />
         {order.map((i) => {
           const l = lines[i]!, { m, name, unit, aim } = lineMeta(l, own(l)), row = rowOfLine(l, own(l), goals, links), f = finding(i);
-          const say = (v: number | null) => disp.text(goalNumber(unit, v), unit).text, off = missed.includes(i);
+          const say = (v: number | null) => notBack(l.kind, v) ?? disp.text(goalNumber(unit, v), unit).text, off = missed.includes(i);
+          const offBy = (v: number | null) => notBack(l.kind, v) ?? `off ${say(missOf(aim, v))}`;
           const level = refs[i]!.level === 'must' ? 'must meet' : refs[i]!.level === 'ifPossible' ? 'if possible' : '';
           return (
             <div key={i} className="goals-line">
               <span title={m.label}>{row ? <button className="link-btn" onClick={() => pickRow('goals', row.id)} title={`${m.label}: show it on the car`}>{name}</button> : name}{level && <small className="muted"> {level}</small>}</span>
-              <span className="goal-scale">{l.after !== null && Number.isFinite(l.after) ? <Bar unit={unit} aim={aim} start={l.before} value={l.after} tolerance={m.tolerance} w={w} /> : <span className="muted">no number here</span>}</span>
+              <span className="goal-scale">{l.after !== null && Number.isFinite(l.after) ? <Bar unit={unit} aim={aim} start={l.before} value={l.after} tolerance={m.tolerance} w={w} now={nowOf(l)} /> : <span className="muted">no number here</span>}</span>
               <span className="num muted">{say(l.before)}</span>
-              <b className="num">{say(l.after)}</b>
+              {nowValues ? <><span className="num">{say(l.after)}</span><b className="num">{say(nowOf(l) ?? null)}</b></> : <b className="num">{say(l.after)}</b>}
               <span className="num muted">{ask(l)} {aim.wants === 'within' ? disp.conv(unit).unit : ''}</span>
-              <span className="goals-off"><span className={off ? 'off-text' : 'ok-text'}>{aim.wants !== 'within' ? '' : off ? `off ${say(missOf(aim, l.after))}` : '✓ met'}</span>
+              <span className="goals-off"><span className={off ? 'off-text' : 'ok-text'}>{aim.wants !== 'within' ? '' : off ? offBy(nowValues ? nowOf(l) ?? null : l.after) : '✓ met'}</span>
                 {off && !f && !moved && !way?.running && missed.length > 1 && <button className="link-btn" onClick={() => lookInTheWay(which, [i], 1)} title={`What is in the way of ${name}? Runs the optimizer again to find out; the result stays as it is.`}>why?</button>}</span>
               {f && !moved && <div className={`goals-way${f.what === 'free' ? ' free' : ''}`}><p>{wayText(f, lines, own, disp)}</p><Choices which={which} finding={f} lines={lines} own={own} /></div>}
             </div>

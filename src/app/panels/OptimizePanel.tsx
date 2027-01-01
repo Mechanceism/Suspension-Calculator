@@ -88,6 +88,11 @@ const highlight = (k: PointKey) => useApp.setState({ selection: { kind: 'point',
 // ---------------------------------------------------------------- shared pieces
 
 type AnyMeta = GoalMeta | VehicleGoalMeta;
+/**
+ * Round 40, X10: *Back to center* past the check's 5 s isn't a time (the goal's number then: how far off it stayed and how
+ * weakly it pulls back): said in words, not as seconds (the user's "13.12 s").
+ */
+export const notBack = (kind: string, v: number | null | undefined): string | null => (kind === 'returnTime' && v !== null && v !== undefined && v > 5 + 1e-9 ? (v > 35 ? 'runs to lock' : 'not back in 5 s') : null);
 export const goalNumber = (unit: string, v: number | null) =>
   (v === null ? '—' : fmt(v, unit === '' || unit === 'g' || unit === '°' ? 3 : unit === 'cm²' || unit === 'N' ? 1 : 2));
 
@@ -188,7 +193,7 @@ function GoalList({ rows, show, now, onChange, kinds, addCorners, conflicts, emp
   const picking = usePicking('goals');
   const nowText = (g: GoalRow, unit: string, cells: NowCell[]) => {
     const has = cells.filter((c) => g.on || c.text || (c.v !== null && Number.isFinite(c.v)));
-    return has.map((c) => `${c.label ? `${c.label} ` : ''}${c.text ?? disp.text(goalNumber(unit, c.v), unit).text}`).join(' · ');
+    return has.map((c) => `${c.label ? `${c.label} ` : ''}${c.text ?? notBack(g.kind, c.v) ?? disp.text(goalNumber(unit, c.v), unit).text}`).join(' · ');
   };
   return (
     <RowTable<GoalRow>
@@ -423,8 +428,8 @@ function RunArea({ which, useRun, problem, blockers, notes, label, works, curren
                 return (
                   <tr key={i}>
                     <td title={m.label}>{m.short}{tag && <span className="muted"> ({tag})</span>}</td>
-                    <td className="mono">{disp.text(goalNumber(m.unit, g.before), m.unit).text}</td>
-                    <td className="mono"><b>{disp.text(goalNumber(m.unit, g.after), m.unit).text}</b></td>
+                    <td className="mono">{notBack(g.kind, g.before) ?? disp.text(goalNumber(m.unit, g.before), m.unit).text}</td>
+                    <td className="mono"><b>{notBack(g.kind, g.after) ?? disp.text(goalNumber(m.unit, g.after), m.unit).text}</b></td>
                     <td className="mono muted nowrap">
                       {m.maximize ? 'max' : g.kind === 'bumpSteer' ? '0°'
                         // N3: a range, or a limit with its lower limit.

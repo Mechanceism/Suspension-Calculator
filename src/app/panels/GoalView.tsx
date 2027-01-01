@@ -19,8 +19,8 @@ import { rootOf, useApp } from '../store';
 import { toDisplay, useDisplay } from '../units';
 import { currentResult, useRun as useTestRun } from './TestsPanels';
 import { GoalCar } from './GoalCar';
-import { GoalsChart } from './GoalsChart';
-import { goalNumber, sampleOf, solvedNow, useBlocks, useCarProblem, useCornerProblem, useCornerRun, useVehicleRun } from './OptimizePanel';
+import { GoalsChart, useRunCount } from './GoalsChart';
+import { goalNumber, notBack, sampleOf, solvedNow, useBlocks, useCarProblem, useCornerProblem, useCornerRun, useVehicleRun } from './OptimizePanel';
 import { numbersOf, scaleText, ticksOf } from './Slider';
 
 type Geoms = Partial<Record<CornerId, DoubleWishboneGeometry>>;
@@ -92,11 +92,14 @@ function useSolved(p: VehicleProblem | null): VehicleEval | null | undefined {
 /** Round 40: the goal clicked, or every goal's start, result and target after a run. */
 export function GoalView() {
   const all = useGoalView((s) => s.all), tab = useOptimizeMenu((s) => s.tab);
+  // X6 (the user read "One goal / All goals" as "check one or all"): what each shows, and the run's count.
+  const count = useRunCount(tab);
   return (
     <div className="goal-slot">
       <div className="goal-which" role="tablist" aria-label="What is shown of the goals">
-        <button role="tab" aria-selected={!all} className={`chip${all ? '' : ' on'}`} onClick={() => showAllGoals(false)} title="The goal or limit clicked in the list, shown on the car">One goal</button>
-        <button role="tab" aria-selected={all} className={`chip${all ? ' on' : ''}`} onClick={() => showAllGoals()} title="Every goal of the last run: where it started, what was reached and what was asked, and what is in the way of the missed ones">All goals</button>
+        {!all && count && <button className="wide-btn goal-back" onClick={() => showAllGoals()} title="Back to every goal of the last run">← Run results{count}</button>}
+        <button role="tab" aria-selected={!all} className={`chip${all ? '' : ' on'}`} onClick={() => showAllGoals(false)} title="The goal or limit clicked in the list (its name), shown on the car">Goal picture</button>
+        <button role="tab" aria-selected={all} className={`chip${all ? ' on' : ''}`} onClick={() => showAllGoals()} title="Every goal of the last run: where it started, what was reached and what was asked, and what is in the way of the missed ones">Run results{count}</button>
       </div>
       {all ? <GoalsChart which={tab} /> : <OneGoal />}
     </div>
@@ -177,7 +180,7 @@ function Picked({ list, row, corner, active }: { list: 'goals' | 'limits'; row: 
   const m = corner && ck ? GOAL_META[ck] : metaOf(kind);
   const unit = isGoal ? (kind === 'bumpSteer' ? '°' : m.unit) : limitMeta(kind).unit;
   const aim = isGoal ? aimOfGoal(row as GoalRow) : aimOfLimit(row as LimitRow);
-  const say = (v: number | null) => { const t = disp.text(goalNumber(unit, v), unit); return `${t.text}${v === null || !t.unit ? '' : ` ${t.unit}`}`; };
+  const say = (v: number | null) => { const n = notBack(kind, v); if (n) return n; const t = disp.text(goalNumber(unit, v), unit); return `${t.text}${v === null || !t.unit ? '' : ` ${t.unit}`}`; };
   const good = meets(aim, value, isGoal ? m.tolerance : 1e-9);
   const off = value === null ? 0 : Math.max(aim.lo - value, value - aim.hi, 0);
   const extra = isGoal && kind === 'bumpSteer' && corner && slope ? ` along ${disp.text(fmt(slope, 3), '°/100 mm').text} ${disp.conv('°/100 mm').unit}` : '';
@@ -437,7 +440,7 @@ function Board({ rows, corner }: { rows: ReportRow[]; corner: boolean }) {
   const item = (r: ReportRow) => {
     const m = corner || r.root ? GOAL_META[r.kind as GoalKind] : VEHICLE_GOAL_META[r.kind as VehicleGoalKind];
     const unit = r.kind === 'bumpSteer' ? '°' : m.unit;
-    const say = (v: number | null) => disp.text(goalNumber(unit, v), unit).text;
+    const say = (v: number | null) => notBack(r.kind, v) ?? disp.text(goalNumber(unit, v), unit).text;
     const max = !!m.maximize, min = 'minimize' in m && !!m.minimize;
     const aim: Aim = max || min ? { lo: -Infinity, hi: Infinity, wants: max ? 'more' : 'less', limit: false } : r.kind === 'bumpSteer' ? { lo: 0, hi: 0, wants: 'within', limit: false }
       : m.limit || r.kind === 'testPass' ? { lo: r.lo ?? -Infinity, hi: r.target, wants: 'within', limit: false } : m.atLeast ? { lo: r.target, hi: Infinity, wants: 'within', limit: false }

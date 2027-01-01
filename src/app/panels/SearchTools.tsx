@@ -68,7 +68,7 @@ export function SensitivityReport({ build, current, what }: { build: () => Built
         <>
           {stale && <p className="hint warn-text">The design changed since: run it again.</p>}
           <p className="small-text muted">
-            Change of {what} across each coordinate's whole range (lower = better; fit explains {fmt(r.cost.r2 * 100, 0)} % of the spread, {r.samples} samples).
+            Change of {what} across each coordinate's whole range (lower = better; fit explains {fmt(r.cost.r2 * 100, 0)} % of the spread, {r.samples} samples{r.cost.held ? `; ${r.cost.held} far outside the rest held at its edge, so they don’t swamp the others` : ''}).
           </p>
           <table className="opt-table sens-table">
             <tbody>

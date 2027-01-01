@@ -1763,3 +1763,13 @@ span.kd-dim { cursor: default; }
 .edge-name { margin-top: 6px; font-weight: 600; }
 .turn-table .value-input { width: 56px; }
 .mounts-row { margin: 8px 0; }
+/* Round 40, X6 / X9: back to the run's results; the design as it is now beside what the run reached. */
+.goal-which .goal-back { width: auto; margin-right: 10px; padding: 4px 12px; }
+.goal-scale circle.value.was { fill: color-mix(in srgb, var(--accent) 35%, var(--viewport-bg)); }
+.goal-scale polygon.now { fill: var(--accent); stroke: var(--viewport-bg); stroke-width: 2; }
+.goals-chart .key i.k-value.was { background: color-mix(in srgb, var(--accent) 35%, var(--viewport-bg)); }
+.goals-chart .key i.k-now { display: inline-block; width: 9px; height: 9px; background: var(--accent); transform: rotate(45deg); border-radius: 0; margin: 0 4px 0 8px; }
+/* X7: the check's bar. */
+.way-status { display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 280px; }
+.way-bar { display: block; height: 6px; border-radius: 3px; background: var(--panel-2); overflow: hidden; max-width: 560px; }
+.way-bar i { display: block; height: 100%; background: var(--accent); transition: width 0.4s; }

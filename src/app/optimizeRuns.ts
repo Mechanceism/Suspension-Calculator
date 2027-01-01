@@ -29,7 +29,8 @@ export type Report = {
   dropRecheck?: number;
 };
 /** Round 40: looking for what is in the goals' way, on the result beside it. */
-export interface WayState { running: boolean; step: WayStep | null; findings: Finding[]; better: RunResult<Report> | null; error?: string }
+/** X7: `part` (0–1) of the whole check done, `startedAt` (performance.now()): the bar, the time taken and left. */
+export interface WayState { running: boolean; step: WayStep | null; findings: Finding[]; better: RunResult<Report> | null; error?: string; part?: number; startedAt?: number }
 export interface RunState {
   running: boolean;
   progress: ProgressInfo | null;
@@ -89,8 +90,13 @@ export function lookInTheWay(w: Which, lines: number[] | null, past: number) {
   const p = { ...bare, ...('dropCalibration' in result && result.dropCalibration ? { dropCalibration: (result.dropCalibration as { k: number }).k } : {}) } as OptimizerProblem;
   const handles = new Set<RunHandle<Report>>();
   let over = false;
+  // X7: how far the check is: its goal, the goal's phase, the runs' iterations (the longest of those together).
+  let stepAt: WayStep | null = null, iter = 0;
+  const part = () => { const a = stepAt; return a ? Math.min(1, (a.n - 1 + ((a.phase ?? 0) + Math.min(1, iter)) / (a.phases ?? 1)) / a.of) : 0; };
   const go = async (q: OptimizerProblem, final = false): Promise<RunResult<Report>> => {
-    const h = (isCarProblem(q) ? (final ? runVehicleOptimizer : runVehicleOnce)(q, () => {}) : runOptimizer(q, () => {})) as RunHandle<Report>;
+    const of = Math.max(1, q.maxIterations ?? 40);
+    const seen = (p: ProgressInfo) => { const f = p.iteration / of; if (f > iter) { iter = f; if (!over) put({ part: part() }); } };
+    const h = (isCarProblem(q) ? (final ? runVehicleOptimizer : runVehicleOnce)(q, seen) : runOptimizer(q, seen)) as RunHandle<Report>;
     handles.add(h);
     try { return (await h.done).result; } finally { handles.delete(h); }
   };
@@ -102,16 +108,16 @@ export function lookInTheWay(w: Which, lines: number[] | null, past: number) {
   // The result applied, discarded or replaced: there is nothing left to look into.
   const unsubscribe = store.subscribe((s) => { if (s.result !== result && !over) { over = true; for (const h of handles) h.stop(); unsubscribe(); delete stops[w]; } });
   stops[w] = stop;
-  put({ running: true, step: null, findings: kept, better: store.getState().way?.better ?? null, error: undefined });
+  put({ running: true, step: null, findings: kept, better: store.getState().way?.better ?? null, error: undefined, part: 0, startedAt: performance.now() });
   findInTheWay<OptimizerProblem, RunResult<Report>>({
     problem: p, result, lines, past, run: (q) => go(q), stopped: () => over,
     misses,
-    onStep: (step) => { if (!over) put({ step }); },
+    onStep: (step) => { stepAt = step; iter = 0; if (!over) put({ step, part: part() }); },
     onFound: (f) => { if (!over) put({ findings: [...kept, ...f.findings] }); },
   }).then(async (f) => {
     // The design offered is run to its end (the check's runs are short), with what a run checks for real: the kick, the drop.
     const last = f.findings.at(-1);
-    if (f.better && last && !over) put({ step: { line: last.line, n: 1, of: 1, doing: 'finishing the better design found' } });
+    if (f.better && last && !over) { stepAt = { line: last.line, n: 1, of: 1, doing: 'finishing the better design found', phase: 0, phases: 1 }; iter = 0; put({ step: stepAt, part: 0 }); }
     const end = f.better && !over ? await go({ ...p, from: placeOf(f.better) } as OptimizerProblem, true) : null;
     const at = end && !over ? misses(placeOf(end)) : null, was = at && misses(placeOf(result));
     const better = at && was && betterThan(at, was, goalRefs(p)) ? end : f.better;
@@ -201,6 +207,23 @@ function watchDrives(scope: Scope) {
   showDrive();
   useTestView.setState({ mode: 'dynamic' });
 }
+/** The key of a report's line: the same goal in two reports of one list. */
+const lineKey = (l: GoalLine) => `${l.kind}.${l.root ?? ''}.${l.corners ?? ''}`;
+/**
+ * Round 40, X9: each goal of the tests' last run as the design is now (it changed since: a better design applied, an edit):
+ * by the line's key, null where it has no number now. Null: the car can't be solved, or nothing to compare.
+ */
+export function testsGoalsNow(): Map<string, number | null> | null {
+  try {
+    const now = useApp.getState(), l = useLoop.getState();
+    const tests = testsInScope(l.scope, now.tests.find((t) => t.id === now.activeTestId) ?? now.tests[0] ?? null);
+    const { problem, blockers } = loopProblemOf(now, l.scope, tests);
+    if (blockers.length) return null;
+    const r = reportVehicle(problem, vehicleBounds(problem).x0) as unknown as Report;
+    return new Map(linesOf(r).map((x) => [lineKey(x), x.after]));
+  } catch { return null; }
+}
+export { lineKey };
 /**
  * The goals kept alongside the tests, before and after the loop (it has applied its design). Started by the app once
  * everything is loaded: the loop's store and this one's import each other. Returns how to stop it.
@@ -225,8 +248,8 @@ export const watchTestsLoop = (): (() => void) => useLoop.subscribe((s, was) => 
     const a = of({ ...was0, vehicleOptimizer: { ...was0.vehicleOptimizer, goals: now.vehicleOptimizer.goals } }).problem, { problem: b, blockers } = of(now);
     if (blockers.length || !goalRefs(b).some((r) => !TESTS_OWN.includes(r.kind))) return;
     const r0 = reportVehicle(a, vehicleBounds(a).x0), r1 = reportVehicle(b, vehicleBounds(b).x0);
-    const old = new Map(linesOf(r0 as unknown as Report).map((l) => [`${l.kind}.${l.root ?? ''}.${l.corners ?? ''}`, l.after]));
-    const then = <T extends GoalLine>(l: T): T => ({ ...l, before: old.get(`${l.kind}.${l.root ?? ''}.${l.corners ?? ''}`) ?? l.before });
+    const old = new Map(linesOf(r0 as unknown as Report).map((l) => [lineKey(l), l.after]));
+    const then = <T extends GoalLine>(l: T): T => ({ ...l, before: old.get(lineKey(l)) ?? l.before });
     const result = { ...(r1 as unknown as Report), goals: r1.goals.map((l) => then(l as GoalLine)), ...(r1.designGoals ? { designGoals: r1.designGoals.map((l) => then(l as GoalLine)) } : {}), status: 'done', iterations: 0, cost0: NaN, cost: NaN } as RunResult<Report>;
     useTestsGoals.setState({ problem: b, result, way: null, earlier: null, from: designOf(now) });
     showAllGoals();

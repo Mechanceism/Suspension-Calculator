@@ -2,6 +2,7 @@
 import { useEffect, useState } from 'react';
 import { linesOf, type Finding, type GoalLine } from '../inTheWay';
 import { choose, keepAsIs, relaxedTo, runStoreOf, stopWay, takeBetter, wayCheckOf, type WayState, type Which } from '../optimizeRuns';
+import { keeps } from '../goalTrade';
 import { showAllGoals } from '../optimizeMenuStore';
 import { vehUpdatesOf, vehVarLabel } from '../optimizer';
 import { useApp, type WayCheck } from '../store';
@@ -18,10 +19,23 @@ const valueText = (l: GoalLine, own: Own, v: number | null, disp: Disp) => { con
 
 /** The missed goal isn't met even put first: as a *Must* it would take all it can from the others and still miss. */
 const outOfReach = (f: Finding, l: GoalLine, own: Own): boolean => { const { m, aim } = lineMeta(l, own(l)), v = f.first[f.line] ?? null; return v !== null && missOf(aim, v) > 2 * m.tolerance; };
-/** A finding as a sentence or two. */
-export function wayText(f: Finding, lines: readonly GoalLine[], own: Own, disp: Disp): string {
+/** X8: on the tests, the better design as driven against the design now (null: not driven). */
+export type DrivenPair = NonNullable<WayState['driven']> | null | undefined;
+/** A finding as a sentence or two. `driven` (the Tests): what the tests made of the better design that meets it. */
+export function wayText(f: Finding, lines: readonly GoalLine[], own: Own, disp: Disp, driven?: DrivenPair): string {
   const l = lines[f.line]!, name = (i: number) => lineMeta(lines[i]!, own(lines[i]!)).name, val = (i: number, v: number | null) => valueText(lines[i]!, own, v, disp);
-  if (f.what === 'free') return 'Nothing is in its way: the run had stopped early, in a place where every small change was worse. The better design found above meets it.';
+  if (f.what === 'free') {
+    // (X8: on the tests the run didn't stop early there: the tests' own score turned those moves down — say which.)
+    const a = driven?.now, b = driven?.better;
+    if (a && b) {
+      if (!b.passed && a.passed) return 'The tests are in its way: the design that meets it fails a test.';
+      if (!keeps(b.judged, a.judged)) return `The tests are in its way: the design that meets it ${b.time !== null && a.time !== null && b.time > a.time ? `drives ${(b.time - a.time).toFixed(2)} s slower` : 'scores worse on the tests'}, and at these weights that costs more than the goals gain. Raise this goal’s weight or set it to “Must meet”, or lower “Test time”’s weight.`;
+      return 'No other goal is in its way, and the tests aren’t either: the better design found above meets it and is better by your goal list (the run had stopped where every small change was worse).';
+    }
+    return driven === null
+      ? 'No other goal is in its way. The better design found above meets it; it is being driven on the tests, which may be what held it back.'
+      : 'No other goal is in its way: the run had stopped where every small change was worse. The better design found above meets it.';
+  }
   // What putting it first costs the goals in its way.
   const cost = f.first.length ? `Put first, it reaches ${val(f.line, f.first[f.line] ?? null)}${f.by.length ? `, and ${list(f.by.map((b) => `${name(b.line)} goes from ${val(b.line, lines[b.line]!.after)} to ${val(b.line, f.first[b.line] ?? null)}`))}` : ''}.${outOfReach(f, l, own) ? ` That is still short: as a “Must” it would take all it can from the others for it, so asking for less may suit better.` : ''}` : '';
   if (f.what === 'goal') return `${list(f.by.map((b) => name(b.line)))} ${f.by.length > 1 ? 'are each' : 'is'} in its way: ${list(f.by.map((b) => `without ${name(b.line)} it reaches ${val(f.line, b.without)}`))}. ${cost}`;
@@ -75,6 +89,17 @@ export function durationText(s: number): string {
   return t < 60 ? `${t} s` : t < 3600 ? `${Math.floor(t / 60)} min${t % 60 && t < 600 ? ` ${t % 60} s` : ''}` : `${Math.floor(t / 3600)} h${Math.round((t % 3600) / 60) ? ` ${Math.round((t % 3600) / 60)} min` : ''}`;
 }
 
+/** X8: the better design on the tests, in words (the time, the pass rules, the goal list). */
+function drivenText(d: DrivenPair): string {
+  const a = d?.now, b = d?.better;
+  if (!d) return 'It is being driven on the tests…';
+  if (!a || !b) return 'It couldn’t be driven on the tests.';
+  const time = a.time !== null && b.time !== null ? `the time ${a.time.toFixed(2)} → ${b.time.toFixed(2)} s, ` : '';
+  const pass = b.passed ? 'it passes' : 'it fails a test';
+  const list = keeps(b.judged, a.judged) ? 'better by your goal list' : 'worse by your goal list at these weights';
+  return `Driven on the tests: ${time}${pass}; ${list} (score ${a.judged.score.toFixed(2)} → ${b.judged.score.toFixed(2)}).`;
+}
+
 /** The better design a check found: what it changes, and taking it. */
 export function BetterDesign({ which }: { which: Which }) {
   const { result, way, problem } = runStoreOf(which)();
@@ -92,7 +117,7 @@ export function BetterDesign({ which }: { which: Which }) {
   };
   return (
     <div className="way-better">
-      <p><b>A better design was found while checking</b>{met(b) > met(a) ? `: ${met(b)} goals met instead of ${met(a)}` : ''}. {changes.slice(0, 5).join(', ')}{changes.length > 5 ? ` and ${changes.length - 5} more` : ''}{changes.length ? '.' : ''}{which === 'tests' ? ' It hasn’t been driven in the tests yet.' : ''}</p>
+      <p><b>A better design was found while checking</b>{met(b) > met(a) ? `: ${met(b)} goals met instead of ${met(a)}` : ''}. {changes.slice(0, 5).join(', ')}{changes.length > 5 ? ` and ${changes.length - 5} more` : ''}{changes.length ? '.' : ''}{which === 'tests' ? ` ${drivenText(way.driven)}` : ''}</p>
       <button className="wide-btn primary" onClick={take}>{which === 'tests' ? 'Apply the better design' : 'Use the better design'}</button>
     </div>
   );

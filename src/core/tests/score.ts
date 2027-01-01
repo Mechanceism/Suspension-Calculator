@@ -45,10 +45,18 @@ export const isLapRun = (r: TestRun) => r.time !== undefined;
  * lap ride part (lapRideScore); tests at set speeds keep the full ride part.
  */
 export function testScore(r: TestRun, mode: 'pass' | 'improve' | 'explore', time?: { weight: number; ref?: number }): number {
+  const p = testScoreParts(r, mode, time);
+  return p.pass + p.reserve + p.ride + p.time;
+}
+/**
+ * Round 40, X11: the score's parts — `fails` (100 each), `over` (grip past the limit), `reserve` (the grip used on
+ * average), `ride`, `time` — so the Tests optimizer can count each where the goal list puts it. `pass` = fails + over.
+ */
+export function testScoreParts(r: TestRun, mode: 'pass' | 'improve' | 'explore', time?: { weight: number; ref?: number }) {
   const fails = r.segments.flatMap((s) => s.findings).filter((f) => f.severity === 'fail' && !isUnfixable(f)).length;
   const over = r.states.reduce((a, s) => a + Math.max(0, (s.grip?.maxUtilization ?? 1) - 1), 0);
   const avg = r.states.reduce((a, s) => a + (s.grip?.maxUtilization ?? 1), 0) / Math.max(r.states.length, 1);
   const timed = time && time.weight > 0 && r.time && r.time > 0 ? (time.weight * 100 * r.time) / (time.ref && time.ref > 0 ? time.ref : r.time) : 0;
   const ride = isLapRun(r) ? lapRideScore(r.ride?.metrics) : rideScore(r.ride?.metrics);
-  return (mode === 'improve' ? 100 * fails + 10 * over + avg : 100 * fails + 10 * over + 0.01 * avg) + ride + timed;
+  return { fails: 100 * fails, over: 10 * over, pass: 100 * fails + 10 * over, reserve: mode === 'improve' ? avg : 0.01 * avg, ride, time: timed };
 }

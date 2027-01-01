@@ -15,7 +15,9 @@ import { showAllGoals, showDrive, useGoalView } from './optimizeMenuStore';
 import { usePlayback } from './panels/Playback';
 import { useTestView } from './viewport/CourseView';
 import { DEFAULT_WAY_CHECK, rootOf, useApp, type AppState, type WayCheckSettings } from './store';
-import { loopProblemOf, testsInScope, useLoop, type Scope } from './testOptimize';
+import { driveAndJudge, loopProblemOf, testsInScope, useLoop, type DrivenJudged, type Scope } from './testOptimize';
+import { vehUpdatesOf } from './optimizer';
+import { vehicleOptimizedPatch } from './store';
 
 export type Report = {
   goals: { kind: string; target: number; before: number | null; after: number | null; lo?: number; hi?: number; corners?: CornerId[] }[];
@@ -30,7 +32,8 @@ export type Report = {
 };
 /** Round 40: looking for what is in the goals' way, on the result beside it. */
 /** X7: `part` (0–1) of the whole check done, `startedAt` (performance.now()): the bar, the time taken and left. */
-export interface WayState { running: boolean; step: WayStep | null; findings: Finding[]; better: RunResult<Report> | null; error?: string; part?: number; startedAt?: number }
+/** `driven` (X8, the Tests): the design now and the better design found, driven on the tests and judged by the goal list. */
+export interface WayState { running: boolean; step: WayStep | null; findings: Finding[]; better: RunResult<Report> | null; error?: string; part?: number; startedAt?: number; driven?: { now: DrivenJudged | null; better: DrivenJudged | null } }
 export interface RunState {
   running: boolean;
   progress: ProgressInfo | null;
@@ -108,7 +111,7 @@ export function lookInTheWay(w: Which, lines: number[] | null, past: number) {
   // The result applied, discarded or replaced: there is nothing left to look into.
   const unsubscribe = store.subscribe((s) => { if (s.result !== result && !over) { over = true; for (const h of handles) h.stop(); unsubscribe(); delete stops[w]; } });
   stops[w] = stop;
-  put({ running: true, step: null, findings: kept, better: store.getState().way?.better ?? null, error: undefined, part: 0, startedAt: performance.now() });
+  put({ running: true, step: null, findings: kept, better: store.getState().way?.better ?? null, error: undefined, part: 0, startedAt: performance.now(), driven: undefined });
   findInTheWay<OptimizerProblem, RunResult<Report>>({
     problem: p, result, lines, past, run: (q) => go(q), stopped: () => over,
     misses,
@@ -122,6 +125,16 @@ export function lookInTheWay(w: Which, lines: number[] | null, past: number) {
     const at = end && !over ? misses(placeOf(end)) : null, was = at && misses(placeOf(result));
     const better = at && was && betterThan(at, was, goalRefs(p)) ? end : f.better;
     if (!over) put({ findings: [...kept, ...f.findings], ...(better ? { better } : {}) });
+    // X8: on the tests, the better design is driven (and the design now beside it) before it is offered as better.
+    if (w === 'tests' && better && !over && isCarProblem(p)) {
+      stepAt = { line: last?.line ?? 0, n: 1, of: 1, doing: 'driving the better design on the tests', phase: 0, phases: 1 }; iter = 0;
+      put({ step: stepAt, part: 0 });
+      const now = useApp.getState(), vs = better.variables as Variable[];
+      const patch = vehicleOptimizedPatch(now, vehUpdatesOf(p as VehicleProblem, vs as never, vs.map((v) => (v as unknown as { after: number }).after)));
+      const [a, b] = await driveAndJudge([now, { ...now, ...patch } as AppState], useLoop.getState().scope, p as VehicleProblem, [vehicleBounds(p as VehicleProblem).x0, placeOf(better)],
+        (q) => { iter = q; if (!over) put({ part: part() }); });
+      if (!over) put({ driven: { now: a ?? null, better: b ?? null } });
+    }
   }).catch((e: unknown) => { if (!over) put({ error: e instanceof Error ? e.message : String(e) }); })
     .finally(() => { if (!over) stop(); });
 }

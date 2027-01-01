@@ -12,7 +12,7 @@
  *    tested without applying it and shown for the user to accept or reject.
  */
 import { create } from 'zustand';
-import { withGoal, metaOf, timeWeightOf, type ListKind } from './goalList';
+import { goalOf, withGoal, metaOf, timeWeightOf, type ListKind } from './goalList';
 import { endsOf, limitMeta, usedRows } from './limitList';
 import { dropCheckText } from '../core/tests/drop';
 import { planStartOf, type TestRun } from '../core/tests/run';
@@ -30,14 +30,15 @@ import { isOneAxle } from '../core/suspension/doubleWishbone';
 import { buildVehicleProblem, runVehicleOptimizer, runTestJob, runRatesJob, designRoots, gripScaledState, windState, vehicleRangesFilled, vehUpdatesOf, vehRangeKeyOf, vehVarRangeKey, vehVarLabel, vehScalarKey, barLockKey } from './optimizer';
 import { keyDimOf } from '../core/optimize/keyDims';
 import { DIM_LABEL } from './keyDims';
-import { testScore as coreTestScore, isUnfixable as coreUnfixable } from '../core/tests/score';
+import { testScore as coreTestScore, testScoreParts, isUnfixable as coreUnfixable } from '../core/tests/score';
+import { bestKept as bestJudged, goalPoints, judged, keeps, missesAt, NO_POINTS, pointsNow, tradeText, type Judged, type RunParts, type StartMisses } from './goalTrade';
 import type { RateVar, RateTest, RateProgress } from '../core/optimize/rates';
 import { lockKeys } from './locks';
 import { designRideHeight, vehicleBounds, vehicleMisses, boundsGuard } from '../core/optimize/vehicle';
 import { mustGuard } from './inTheWay';
 import { testsSource, planOption, rankWeight, segmentSpec, driverSpeedOf, plannedSpeeds, variedTest, roadWeather, type TestDesign } from './tests';
 import { startTestRun, runTestsTogether, runDesigns, storeRuns, useRun, resultsOf, restoreResults, setOptimizeLaneCar } from './panels/TestsPanels';
-import { SEARCH_SIGMA0, SEARCH_SIGMA_MAX, SEARCH_WIDE_SIGMA, nextSigma, mixedCandidates, bestBelow, wideCount, nextTrend, trendTries, lineVertex } from '../core/optimize/driveSearch';
+import { SEARCH_SIGMA0, SEARCH_SIGMA_MAX, SEARCH_WIDE_SIGMA, nextSigma, mixedCandidates, wideCount, nextTrend, trendTries, lineVertex } from '../core/optimize/driveSearch';
 import { assemblyMoves, assemblyCandidates } from '../core/optimize/assemblyMoves';
 import { POOL_SIZE, runLimited } from './workerPool';
 import { clearRuns, runMemoStats } from './runMemo';
@@ -316,11 +317,49 @@ const smallGain = (a: number, b: number): string[] => (a > 0 && (a - b) / a < 0.
 // Lap tests (planned speeds) are scored on their time (F9): the goal is on from the start, its weight 1.
 const timeWeight = () => timeWeightOf(useApp.getState().vehicleOptimizer.goals);
 const timeRefs = new Map<string, number>();
-export const testScore = (r: TestRun, mode: 'pass' | 'improve' | 'explore', testId?: string): number => {
+/** The time's part of a test's score: the *Test time* goal's weight, against the test's time when the optimizing began. */
+const timeArg = (r: TestRun, testId?: string) => {
   const w = timeWeight();
   if (w > 0 && testId && r.time && !timeRefs.has(testId)) timeRefs.set(testId, r.time);
-  return coreTestScore(r, mode, w > 0 ? { weight: w, ref: testId ? timeRefs.get(testId) : undefined } : undefined) + overTime(r.time);
+  return w > 0 ? { weight: w, ref: testId ? timeRefs.get(testId) : undefined } : undefined;
 };
+export const testScore = (r: TestRun, mode: 'pass' | 'improve' | 'explore', testId?: string): number => coreTestScore(r, mode, timeArg(r, testId)) + overTime(r.time);
+/** Round 40, X11: *Test reserve*'s weight (off or deleted: the grip used on average counts nothing). */
+const reserveWeight = () => { const g = goalOf(useApp.getState().vehicleOptimizer.goals, 'testReserve'); return g?.on ? Math.max(0, g.weight.value) : 0; };
+/** X11: a set of runs' parts, each test priority-weighted as in its score. */
+export const partsOfRuns = (tests: TestDesign[], runs: TestRun[], mode: 'pass' | 'improve' | 'explore'): RunParts => {
+  const w = (t: TestDesign) => (tests.length > 1 ? rankWeight(t.rank, tests.length) : 1);
+  const tw = tests.reduce((a, t) => a + w(t), 0) || 1, rw = reserveWeight();
+  const out: RunParts = { fails: 0, time: 0, reserve: 0, rest: 0 };
+  tests.forEach((t, i) => {
+    const r = runs[i]!, q = testScoreParts(r, mode, timeArg(r, t.id)), k = w(t) / tw;
+    out.fails += k * q.fails; out.time += k * q.time; out.reserve += k * rw * q.reserve; out.rest += k * (q.over + q.ride + overTime(r.time));
+  });
+  return out;
+};
+/** X11: the run's goal setting — the load cases its problems are built on, and each target-less goal's start. */
+let judging: { caseSource: ReturnType<typeof sourceOf>; starts: StartMisses } | null = null;
+/** X11: the problem a design's goals are judged on (the tests' own load cases, on the plans last driven). */
+const judgeProblem = (s: AppState) => buildVehicleProblem(s, { caseSource: judging?.caseSource, plans: lastPlans() }).problem;
+/** X8: a design driven on the tests and judged by the goal list: its judgement, the tests' time (s, summed) and whether all pass. */
+export interface DrivenJudged { judged: Judged; time: number | null; passed: boolean }
+/**
+ * X8: designs driven on the tests of `scope` and judged by the goal list as the last run judged them (its time references);
+ * `xs`: each design's place in `p` (its goals). Null: a test couldn't run.
+ */
+export async function driveAndJudge(states: AppState[], scope: Scope, p: VehicleProblem, xs: number[][], onProgress?: (part: number) => void): Promise<(DrivenJudged | null)[]> {
+  const s = useApp.getState(), tests = testsInScope(scope, s.tests.find((t) => t.id === s.activeTestId) ?? s.tests[0] ?? null);
+  const [runs, miss] = await Promise.all([runDesigns(states, tests, onProgress ? { onProgress } : {}), missesAt(p, xs).catch(() => xs.map(() => null))]);
+  const starts = judging?.starts ?? new Map<string, number>();
+  return runs.map((r, d) => {
+    if (!r.every(Boolean)) return null;
+    const rs = r as TestRun[], times = rs.map((x) => x.time).filter((t): t is number => t !== undefined);
+    return { judged: judgeSet(tests, rs, 'improve', goalPoints(p, miss[d] ?? null, starts)), time: times.length ? times.reduce((a, b) => a + b, 0) : null, passed: rs.every((x) => x.passed) };
+  });
+}
+/** X11: a set's judgement from its runs and its goals' points (null points: the car can't be solved there; counted as none). */
+const judgeSet = (tests: TestDesign[], runs: TestRun[], mode: 'pass' | 'improve' | 'explore', pts: ReturnType<typeof goalPoints>): Judged =>
+  judged(partsOfRuns(tests, runs, mode), pts ?? NO_POINTS, useApp.getState().vehicleOptimizer.goals);
 /** Round 39: a limit on the test time: 3 points for every 1 % past it (a Fail costs 100), so a design within it is always the better one. */
 const overTime = (time: number | undefined) => {
   const s = useApp.getState();
@@ -726,7 +765,8 @@ export async function offerLimits(
     : `Limits kept: ${kept}`;
 }
 
-interface SetRun { runs: { test: TestDesign; run: TestRun }[]; passed: boolean; score: number }
+/** `judged` (X11): by the goal list, level by level; `score` is its score. */
+interface SetRun { runs: { test: TestDesign; run: TestRun }[]; passed: boolean; score: number; judged: Judged }
 
 /**
  * Round 18, S6: the road the optimize loop drives this round — a test as it is in the store, on the round's varied road
@@ -749,7 +789,10 @@ async function runSet(tests: TestDesign[], mode: 'pass' | 'improve' | 'explore',
     if (!run) throw new Error(useRun.getState().error ?? `Test “${fresh[i]!.name}” could not run`);
     runs.push({ test: fresh[i]!, run });
   }
-  return { runs, passed: runs.every((r) => r.run.passed), score: scoreOfRuns(runs.map((r) => r.test), runs.map((r) => r.run), mode) };
+  const pts = await pointsNow(judgeProblem(state ?? useApp.getState()), judging?.starts ?? new Map()).catch(() => null);
+  if (isStopped()) return null;
+  const j = judgeSet(runs.map((r) => r.test), runs.map((r) => r.run), mode, pts);
+  return { runs, passed: runs.every((r) => r.run.passed), score: j.score, judged: j };
 }
 
 const describe = (set: SetRun) => {
@@ -899,6 +942,7 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
   const isStopped = () => stopped;
   useLoop.setState({ running: true, mode, scope, widen: 1, round: 0, log: [scopeLine(tests)], outcome: null, explanation: [], exploration: null, trace: [], moves: [], startedAt: performance.now(), roundProgress: null, cancel: () => { stopped = true; currentCancel?.(); useRun.getState().cancel?.(); answerLimitAsk(new Set()); } });
   timeRefs.clear(); // times count against where this optimizing began
+  judging = { caseSource, starts: new Map() };
   // Round 18, S6: varied roads between rounds (tests with *Vary the road*): road k of the seed from round k + 1 on.
   const varied = tests.filter((t) => t.vary?.on);
   const givenSeed = varied.find((t) => t.vary?.seed !== undefined)?.vary?.seed;
@@ -934,18 +978,20 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
     // N1: the best design so far, with its results. A design is only kept when better (isBetter), so it is the
     // current one — except after the brakes are sized, which every design from then on has (the best starts over).
     const ids0 = tests.map((t) => t.id);
-    const bestNow = () => ({ score: set.score, design: pickDesign(useApp.getState()), results: resultsOf(ids0) });
+    const bestNow = () => ({ score: set.score, judged: set.judged, design: pickDesign(useApp.getState()), results: resultsOf(ids0) });
     let bestKept = bestNow();
-    const noteBest = () => { if (isBetter(set.score, bestKept.score)) bestKept = bestNow(); };
+    const noteBest = () => { if (keeps(set.judged, bestKept.judged)) bestKept = bestNow(); };
     finishBest = () => {
       noteBest();
-      if (!isBetter(bestKept.score, set.score)) return;
+      if (!keeps(bestKept.judged, set.judged)) return;
       const { tests: _t, vehicleOptimizer: _o, activeCorner: _a, ...model } = bestKept.design;
       useApp.setState(model);
       restoreResults(bestKept.results);
       log(`Put back the best design found: score ${set.score.toFixed(2)} → ${bestKept.score.toFixed(2)}.`);
     };
-    log(`Start: ${describe(set)} (score ${set.score.toFixed(2)})`);
+    // (X11: the goals' share of the score, when any count.)
+    const gp = set.judged.goals.reduce((a, g) => a + (g.level === 'normal' ? g.points : 0), 0);
+    log(`Start: ${describe(set)} (score ${set.score.toFixed(2)}${set.judged.goals.length ? `, of it ${gp.toFixed(2)} from ${set.judged.goals.length} goal${set.judged.goals.length > 1 ? 's' : ''}` : ''})`);
     let slow = 0;
     // L4b: the points' optimizer's share of a round (a first guess; then the mean of the rounds measured — one
     // round's optimizer can take 10 s and the next 95 s).
@@ -982,8 +1028,8 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
       const next = await runSet(tests, mode, isStopped);
       if (!next) return false;
       // The tests as driven decide, as for a geometry round: worse, the rates are put back (round 4: kept before).
-      trace(next.score, isBetter(next.score, set.score));
-      if (!isBetter(next.score, set.score)) {
+      trace(next.score, keeps(next.judged, set.judged));
+      if (!keeps(next.judged, set.judged)) {
         revertRates();
         log(`After springs & dampers: ${describe(next)} · score ${set.score.toFixed(2)} → ${next.score.toFixed(2)}: no better, put back`);
         return false;
@@ -1022,7 +1068,7 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
       // (Round 40: nor past a goal that must be met.)
       const inBounds = boundsGuard(p, x0), keepsMust = mustGuard(p, x0, vehicleMisses);
       const ok = (v: number[]) => inBounds(v) && keepsMust(v);
-      const before = set.score;
+      const before = set.score, beforeJ = set.judged;
       const vs = p.variables;
       // P11: what changed since the last search (the round's step) adds to the trend.
       let dir: number[] | null = trendDir ? fromMap(vs, trendDir, () => 0) : null;
@@ -1120,14 +1166,16 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
         const s0 = useApp.getState();
         const fresh = tests.map((t) => roadNow(s0.tests.find((x) => x.id === t.id) ?? t));
         const updates = cands.map((c) => vehUpdatesOf(p, vars, c));
-        const runs = await runDesigns(updates.map((u) => weatherNow({ ...s0, ...vehicleOptimizedPatch(s0, u) })), fresh, {
+        // (X11: the tries' goals judged over the workers while they drive.)
+        const [runs, miss] = await Promise.all([runDesigns(updates.map((u) => weatherNow({ ...s0, ...vehicleOptimizedPatch(s0, u) })), fresh, {
           onProgress: (part) => progress(b, part, `${label} · ${Math.round(part * 100)} %`),
           setCancel: (fn) => { currentCancel = fn; },
-        });
+        }), missesAt(p, cands).catch(() => cands.map(() => null))]);
         if (stopped) return null;
-        const scores = runs.map((r) => (r.every(Boolean) ? scoreOfRuns(fresh, r as TestRun[], mode) : null));
+        const js = runs.map((r, j) => (r.every(Boolean) ? judgeSet(fresh, r as TestRun[], mode, goalPoints(p, miss[j] ?? null, judging!.starts)) : null));
+        const scores = js.map((j) => j?.score ?? null);
         for (const sc of scores) if (sc !== null) { trace(sc, false); bestTried = Math.min(bestTried, sc); }
-        const i = bestBelow(scores, set.score * (1 - 1e-4));
+        const i = bestJudged(js, set.judged, 2e-4);
         // S3: the move log — each try's change in characteristics and in score / time from the design it moved from.
         if (jacs.length) {
           const base = charsAt(x), t0 = timeOf(set.runs);
@@ -1168,7 +1216,7 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
           trace(scores[i]!, true);
           if (k > 1) growRanges(updates[i]!.map((u) => ({ key: vehRangeKeyOf(u), value: u.value })));
           const r = runs[i] as TestRun[];
-          set = { runs: fresh.map((test, j) => ({ test, run: r[j]! })), passed: r.every((x) => x.passed), score: scores[i]! };
+          set = { runs: fresh.map((test, j) => ({ test, run: r[j]! })), passed: r.every((x) => x.passed), score: scores[i]!, judged: js[i]! };
           x = cands[i]!;
           kept++;
           if (kindOf(i) === 'far') keptFar++;
@@ -1184,8 +1232,9 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
       lastX = toMap(vs, x);
       trendDir = dir ? toMap(vs, dir) : null;
       if (!used) { log(`Round ${round}: driving search: no design near this one keeps within the limits.`); return false; }
+      const traded = kept ? tradeText(beforeJ, set.judged) : '';
       log(kept
-        ? `Round ${round}: driving search kept ${kept} of ${used} tries${keptFar || keptTrend || keptAsm.length || keptHeld.length ? ` (${[keptFar ? `${keptFar} a far move` : '', keptTrend ? `${keptTrend} along the trend` : '', keptAsm.length ? `assembly: ${keptAsm.join('; ')}` : '', keptHeld.length ? `one characteristic: ${keptHeld.join('; ')}` : ''].filter(Boolean).join(', ')})` : ''}: ${describe(set)} · score ${before.toFixed(2)} → ${set.score.toFixed(2)} (${(((before - set.score) / Math.max(before, 1e-9)) * 100).toFixed(1)}% better)`
+        ? `Round ${round}: driving search kept ${kept} of ${used} tries${keptFar || keptTrend || keptAsm.length || keptHeld.length ? ` (${[keptFar ? `${keptFar} a far move` : '', keptTrend ? `${keptTrend} along the trend` : '', keptAsm.length ? `assembly: ${keptAsm.join('; ')}` : '', keptHeld.length ? `one characteristic: ${keptHeld.join('; ')}` : ''].filter(Boolean).join(', ')})` : ''}: ${describe(set)} · score ${before.toFixed(2)} → ${set.score.toFixed(2)} (${(((before - set.score) / Math.max(before, 1e-9)) * 100).toFixed(1)}% better)${traded ? ` · goals: ${traded}` : ''}`
         : `Round ${round}: driving search: none of ${used} tries better (best ${Number.isFinite(bestTried) ? bestTried.toFixed(2) : '—'} vs ${before.toFixed(2)}); next moves smaller`);
       if (kept) await sizeAndRerun();
       return kept > 0;
@@ -1255,10 +1304,13 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
         const label = `Driving the ${STEPS.map(stepLabel).join(', ')} steps together`;
         const at_ = (part: number) => { const sp = part * STEPS.length, i = Math.min(STEPS.length - 1, Math.floor(sp)); return roundPart(optShare, { step: i, of: parts, part: sp - i }); };
         show(at_(0), `${label}…`);
-        const stepRuns = await runDesigns(STEPS.map((f) => weatherNow({ ...s0, ...vehicleOptimizedPatch(s0, at(f)) })), fresh, {
+        // (X11: each step's goals judged over the workers while they drive.)
+        const pr = { ...built.problem, variables: vars };
+        const stepXs = STEPS.map((f) => result.variables.map((v) => v.before + f * (v.after - v.before)));
+        const [stepRuns, stepMiss] = await Promise.all([runDesigns(STEPS.map((f) => weatherNow({ ...s0, ...vehicleOptimizedPatch(s0, at(f)) })), fresh, {
           onProgress: (part) => show(at_(part), `${label} · ${Math.round(part * 100)} %`),
           setCancel: (fn) => { currentCancel = fn; },
-        });
+        }), missesAt(pr, stepXs).catch(() => stepXs.map(() => null))]);
         if (stopped) { useLoop.setState({ outcome: 'stopped' }); return; }
         let best: { f: number; set: SetRun } | null = null;
         const tried: string[] = [];
@@ -1267,13 +1319,14 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
           const failed = r.findIndex((x) => !x);
           if (failed >= 0) throw new Error(`Test “${fresh[failed]!.name}” could not run`);
           const runs = fresh.map((test, j) => ({ test, run: r[j]! }));
-          const next: SetRun = { runs, passed: runs.every((x) => x.run.passed), score: scoreOfRuns(fresh, r as TestRun[], mode) };
+          const j = judgeSet(fresh, r as TestRun[], mode, goalPoints(pr, stepMiss[i] ?? null, judging!.starts));
+          const next: SetRun = { runs, passed: runs.every((x) => x.run.passed), score: j.score, judged: j };
           trace(next.score, false);
           tried.push(`${stepLabel(f)} ${next.score.toFixed(2)}${next.runs.some((r) => r.run.time) ? ` (${next.runs.filter((r) => r.run.time).map((r) => `${r.run.time!.toFixed(2)} s`).join(' + ')})` : ''}`);
-          if (!best || next.score < best.set.score) best = { f, set: next };
+          if (!best || keeps(next.judged, best.set.judged, 0)) best = { f, set: next };
         }
         const steps = `steps tried: ${tried.join(', ')}`;
-        if (!best || !isBetter(best.set.score, set.score)) {
+        if (!best || !keeps(best.set.judged, set.judged)) {
           // Worse at every step (the round's steady states improved, the runs didn't): nothing applied, the
           // results shown back to the kept design's, and go on as if nothing moved (wider ranges next).
           log(`Round ${round}: no step better · score ${set.score.toFixed(2)} → best ${best ? best.set.score.toFixed(2) : '—'}: undone (${steps})`);
@@ -1287,7 +1340,8 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
           if (k > 1) growRanges(at(best.f).map((u) => ({ key: vehRangeKeyOf(u), value: u.value })));
           gain = set.score > 0 ? (set.score - best.set.score) / set.score : 0;
           const step = best.f === 1 ? 'the full step' : best.f === 0.5 ? 'half the step' : best.f === 0.25 ? 'a quarter of the step' : best.f === 0.125 ? 'an eighth of the step' : `${stepLabel(best.f)} of the step`;
-          log(`Round ${round}: ${describe(best.set)} · score ${set.score.toFixed(2)} → ${best.set.score.toFixed(2)} (${(gain * 100).toFixed(1)}% better) with ${step} · largest move ${(moved * best.f).toFixed(1)} mm (${steps})`);
+          const traded = tradeText(set.judged, best.set.judged);
+          log(`Round ${round}: ${describe(best.set)} · score ${set.score.toFixed(2)} → ${best.set.score.toFixed(2)} (${(gain * 100).toFixed(1)}% better) with ${step} · largest move ${(moved * best.f).toFixed(1)} mm${traded ? ` · goals: ${traded}` : ''} (${steps})`);
           set = best.set;
           await sizeAndRerun();
         }

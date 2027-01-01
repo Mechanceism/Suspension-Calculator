@@ -9,13 +9,13 @@
  * opened after a played test, every car compared had the frame's roll, pitch and heave). The Tests tab gets it back.
  */
 import { useApp, type AppState } from './store';
-import { usePlayback } from './panels/Playback';
+import { catchUp, usePlayback } from './panels/Playback';
 import { useCompareView } from './compareView';
+import { playbackShown, useGoalView, useOptimizeMenu } from './optimizeMenuStore';
 
 const POSE_KEYS = ['lateralG', 'longitudinalG', 'roadGrade', 'roadBank', 'wheelBumps', 'rack', 'rideView', 'gripView', 'loadView', 'spinView', 'testView'] as const;
 type Pose = Pick<AppState, (typeof POSE_KEYS)[number]>;
 
-const isPlaybackSide = (w: AppState['workspace']) => w === 'tests' || w === 'compare';
 const poseOf = (s: AppState): Pose => Object.fromEntries(POSE_KEYS.map((k) => [k, s[k]])) as Pose;
 
 let designPose: Pose | null = null;
@@ -39,19 +39,23 @@ function putAside(): void {
 export function carryPoseOver(): void { carry = true; }
 
 /** Forget both saved poses (tests). */
-export function resetWorkspacePoses(): void { designPose = null; testPose = null; aside = null; carry = false; }
+export function resetWorkspacePoses(): void { designPose = null; testPose = null; aside = null; carry = false; at = { workspace: useApp.getState().workspace, side: playbackShown() }; }
 
 let installed = false;
+/** Where the page was when last looked at: its tab, and whether that showed a run (round 40: the Optimize tab's course does too). */
+let at: { workspace: AppState['workspace']; side: boolean } = { workspace: 'vehicle', side: false };
 export function installWorkspacePoses(): void {
   if (installed) return;
   installed = true;
-  useApp.subscribe((s, prev) => {
-    if (s.workspace === prev.workspace) return;
-    const to = isPlaybackSide(s.workspace);
+  at = { workspace: useApp.getState().workspace, side: playbackShown() };
+  const look = () => {
+    const s = useApp.getState(), prev = at, to = playbackShown();
+    if (s.workspace === prev.workspace && to === prev.side) return;
+    at = { workspace: s.workspace, side: to };
     // Out of Results: the frame put aside is the test side's again (unless Results' own playback posed the car since).
     const back = prev.workspace === 'compare' && !s.rideView ? aside : null;
     if (prev.workspace === 'compare') aside = null;
-    if (to === isPlaybackSide(prev.workspace)) {
+    if (to === prev.side) {
       if (atSliders(s.workspace)) putAside();
       else if (back) useApp.setState(back);
       return;
@@ -61,6 +65,7 @@ export function installWorkspacePoses(): void {
       designPose = now;
       if (testPose) useApp.setState(testPose);
       if (atSliders(s.workspace)) putAside();
+      else catchUp();
     } else {
       testPose = back ?? now;
       if (usePlayback.getState().playing) usePlayback.setState({ playing: false });
@@ -69,5 +74,8 @@ export function installWorkspacePoses(): void {
       else useApp.setState(designPose);
     }
     carry = false;
-  });
+  };
+  useApp.subscribe(look);
+  useGoalView.subscribe(look);
+  useOptimizeMenu.subscribe(look);
 }

@@ -71,7 +71,7 @@ import { strengthToJson, readStrength } from '../core/suspension/strength';
 import { readLearning } from '../core/optimize/heldLearning';
 import { LOWER_LIMIT_GOALS, GOAL_KINDS, type GoalKind } from '../core/optimize/corner';
 import { VEHICLE_GOAL_KINDS } from '../core/optimize/vehicle';
-import { LIST_KINDS, newRow, listKindOfCorner, isScoped, withEveryGoal, type GoalRow, type ListKind } from './goalList';
+import { LIST_KINDS, newRow, listKindOfCorner, isScoped, withEveryGoal, TEST_KINDS, type GoalRow, type ListKind } from './goalList';
 import { LIMIT_KINDS, newLimit, defaultLimits, withEveryLimit, USUAL_KINDS, type LimitRow } from './limitList';
 import { checkDriveline, matchesSettings, type Driveline, type MotorSpec } from './driveline';
 import { torqueReactionOf, DEFAULT_FINAL_DRIVE } from './torqueReaction';
@@ -89,7 +89,7 @@ import { SECOND_KEYS, SECOND_META, newSecond, type EditableSecond } from './seco
 import { isTireId, tidyTires, type TireSpec } from './tireNodes';
 
 export const FILE_FORMAT = 'suspension-calculator-project';
-export const FORMAT_VERSION = 98;
+export const FORMAT_VERSION = 99;
 export const APP_VERSION: string = pkg.version;
 
 type FieldJson = { text: string; value: number };
@@ -765,6 +765,10 @@ const MIGRATIONS: Record<number, (f: Json) => Json> = {
   96: (f) => ({ ...f, formatVersion: 97 }),
   // 97 → 98: a goal's level (must meet, if possible) and when what is in its way is looked for (round 40): none in an older file.
   97: (f) => ({ ...f, formatVersion: 98 }),
+  // 98 → 99: the tests' own goals on from the start (round 40; the user: "the test goals were not on by default like they
+  // should"). An older file's were listed off while a run on the tests counted them all the same: the time with a weight of 1.
+  98: (f) => ({ ...f, formatVersion: 99, ...(isObj(f.vehicleOptimizer) && Array.isArray(f.vehicleOptimizer.goals) ? { vehicleOptimizer: { ...f.vehicleOptimizer, goals: f.vehicleOptimizer.goals.map((g: unknown) => (
+    isObj(g) && !g.on && (TEST_KINDS as readonly string[]).includes(String(g.kind)) ? { ...g, on: true, ...(g.kind === 'testTime' ? { weight: { text: '1', value: 1 } } : {}) } : g)) } } : {}) }),
   95: (f) => ({ ...f, formatVersion: 96, ...(isObj(f.vehicleOptimizer) ? { vehicleOptimizer: limitsOfBounds(f.vehicleOptimizer) } : {}) }),
   39:(f) => ({ ...f, formatVersion: 40, ...(isObj(f.vehicle) && isObj(f.vehicle.fields) ? { vehicle: { ...f.vehicle, fields: { ...f.vehicle.fields, rollingResistance: { text: '0', value: 0 } } } } : {}) }),
   // 34 → 35: aero side force, roll sensitivity and balance shift off.

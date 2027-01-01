@@ -20,8 +20,9 @@ import {
 } from '../../core/optimize/vehicle';
 import {
   LIST_KINDS, newRow, isScoped, cornerKindOf, metaOf, rangeable, rowCorners, rowCovers, scopeText, usedByCar, goalOn, goalConflicts,
-  cornerGoalsOf, type GoalRow, type ListKind, type ListRow,
+  cornerGoalsOf, TEST_KINDS, type GoalRow, type ListKind, type ListRow,
 } from '../goalList';
+import { testsOfSource } from '../tests';
 import { cornerLimitKind, endsOf, followGoals, limitMeta, LIMIT_KINDS, MAX_ONLY, newLimit, rowBlocks, type LimitRow } from '../limitList';
 import { useRun as useTestRuns } from './TestsPanels';
 import { layoutOf, toGeometry,
@@ -54,7 +55,7 @@ import { Section, FieldRows, fmt } from './FieldRows';
 import { useDisplay } from '../units';
 import { SearchSelect, SensitivityReport } from './SearchTools';
 import { switchWorkspace } from '../viewport/SafeHtml';
-import { openOptimizeSettings, pickRow, setOptimizeTopic, useGoalView, type PickedRow } from '../optimizeMenuStore';
+import { openOptimizeSettings, pickRow, setOptimizeTopic, useGoalView, useOptimizeMenu, type PickedRow } from '../optimizeMenuStore';
 import { setNodesOn } from '../nodes/nodeViewStore';
 import { RunWith } from './RunWith';
 import { backToEarlier, launch, useCornerRun, useVehicleRun, type Report, type RunStore } from '../optimizeRuns';
@@ -164,8 +165,12 @@ function dropNowCell(d: DropResult | null | undefined): NowCell {
  * Round 16, R3: the one goal list (round 39: `RowTable`, the limits' too). Each row: on/off, the goal, its corners, target
  * (or max / min, or N3: a range), weight, current value.
  */
-function GoalList({ rows, show, now, onChange, kinds, addCorners, conflicts, empty, metaFor = metaOf }: {
+function GoalList({ rows, show, now, onChange, kinds, addCorners, conflicts, empty, metaFor = metaOf, lead, notes }: {
   rows: readonly GoalRow[];
+  /** The group listed first. */
+  lead?: string;
+  /** A line under a row, by id. */
+  notes?: ReadonlyMap<string, string>;
   /** A kind's label, unit and hint here (the Corner tab: its Corner meaning). */
   metaFor?: (k: ListKind) => AnyMeta & { short: string; label: string; unit: string; hint: string };
   show?: (r: GoalRow) => boolean;
@@ -187,7 +192,7 @@ function GoalList({ rows, show, now, onChange, kinds, addCorners, conflicts, emp
   };
   return (
     <RowTable<GoalRow>
-      what={['goal', 'goals']} rows={rows} {...(show ? { show } : {})} kinds={kinds} onChange={onChange} notes={rowNotes(blocks)} warn={conflicts} empty={empty}
+      what={['goal', 'goals']} rows={rows} {...(show ? { show } : {})} kinds={kinds} onChange={onChange} notes={new Map<string, { text: ReactNode; blocked?: boolean }>([...[...(notes ?? [])].map(([id, text]): [string, { text: ReactNode }] => [id, { text }]), ...rowNotes(blocks)])} warn={conflicts} empty={empty} {...(lead ? { lead } : {})}
       {...picking} nameOf={(k) => metaFor(k).short} make={(k, on) => newRow(k, addCorners, on)}
       titleOf={(g) => { const m = metaFor(g.kind); return `${m.label}${m.unit ? ` (${m.unit})` : ''}. ${m.hint}${usedByCar(g.kind) === 'design' ? ' Kept for each design in its corners.' : ''}${conflicts.has(g.id) ? ' ⚠ Another row of this goal with another target covers a design this one covers: the optimizer settles between them.' : ''}`; }}
       columns={<><th>Target</th><th title="How much a goal counts. Its level comes first: goals that must be met, then normal ones, then those to meet if possible. The number is its weight against the other goals of the same level.">Counts</th><th>Now</th></>}
@@ -1121,6 +1126,11 @@ export function VehicleGoals() {
   const roots = designRoots({ links });
   const conflicts = useMemo(() => clashIds(o.goals, links), [o.goals, links]);
   const anti = useMemo(() => antiClash(o.goals, built.problem), [o.goals, built]);
+  // Round 40: the tests' own goals: first in the list with the tests' optimizer; on fixed load cases, said to wait for one.
+  const forTests = useOptimizeMenu((s) => s.tab === 'tests');
+  const tests = useApp((s) => s.tests);
+  const waiting = o.caseSource && (o.caseSource === 'all' || testsOfSource(tests, o.caseSource).length) ? undefined : o.goals.filter((g) => g.on && TEST_KINDS.includes(g.kind)).at(-1);
+  const idle = waiting && new Map([[waiting.id, 'The test goals are used on the tests (Optimize → Tests), and here once the load cases are a test’s.']]);
   const span = ([a, b]: [number, number]) => (Math.abs(a - b) < 0.5 ? `${fmt(a, 0)} %` : `${fmt(a, 0)} to ${fmt(b, 0)} %`);
   const { now: nowRow, limit: limitNow } = useCarNow(built, o.goals, o.goals.some((r) => r.kind === 'drop' && r.on));
 
@@ -1145,7 +1155,7 @@ export function VehicleGoals() {
           <p className="hint warn-text">⚠ <i>Anti angle</i> and <i>Anti-dive</i> ask the front for different things: that anti angle gives {span(anti.angleAs)} anti-dive on this car,
             and the anti-dive goal asks for {span(anti.diveAsks)}. The optimizer settles between them. Change one, turn one off, or keep the anti angle for the rear corners only.</p>
         )}
-        <GoalList rows={o.goals} now={nowRow} onChange={setGoals} kinds={LIST_KINDS} conflicts={conflicts}
+        <GoalList rows={o.goals} now={nowRow} onChange={setGoals} kinds={LIST_KINDS} conflicts={conflicts} {...(forTests ? { lead: 'tests' } : idle ? { notes: idle } : {})}
           empty={<>No goals yet: add one below, or use a preset above.</>} />
         {goalOn(o.goals, 'lateralLimit') && limitNow && (
           <p className="hint">
@@ -1322,7 +1332,7 @@ export function VehicleOptimizeRun() {
   const settings = useApp((s) => s.settings);
   // R4c: the goal check (every design, the limits that are on, the rollover margin).
   const check = useMemo(() => goalCheck({
-    rows: o.goals, designs: checkDesigns(useApp.getState()), car: true, bounds: built.problem.bounds,
+    rows: built.problem.states ? o.goals : o.goals.filter((g) => !TEST_KINDS.includes(g.kind)), designs: checkDesigns(useApp.getState()), car: true, bounds: built.problem.bounds,
     free: built.problem.variables.map((v) => ({ root: v.root, point: v.point, axis: v.axis })),
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }), [o.goals, built, settings, links]);

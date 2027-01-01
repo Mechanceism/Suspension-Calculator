@@ -5,7 +5,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   LIST_KINDS, KINDS_BY_TYPE, newRow, rowSections, duplicateRow, moveRow, missingKinds, withEveryGoal, starterGoals, carGoalsOf, cornerGoalsOf,
-  cornerSetName, familyOf, STARTER_GOALS, type GoalRow,
+  cornerSetName, familyOf, STARTER_GOALS, TEST_KINDS, type GoalRow,
 } from '../src/app/goalList';
 import { defaultDesign } from '../src/app/store';
 import { serializeProject, importProject, FORMAT_VERSION } from '../src/app/project';
@@ -15,11 +15,11 @@ const ids = (rows: GoalRow[]) => rows.map((r) => r.id);
 const own = (r: { corners?: unknown }) => r;
 
 describe('the goal list', () => {
-  it('a new project lists every kind once, type by type, only the starting ones on', () => {
+  it('a new project lists every kind once, type by type, only the starting ones and the tests\' own on', () => {
     const rows = starterGoals();
     expect(rows.map((r) => r.kind)).toEqual(KINDS_BY_TYPE);
     expect([...KINDS_BY_TYPE].sort()).toEqual([...LIST_KINDS].sort());
-    expect(rows.filter((r) => r.on).map((r) => r.kind).sort()).toEqual([...STARTER_GOALS].sort());
+    expect(rows.filter((r) => r.on).map((r) => r.kind).sort()).toEqual([...STARTER_GOALS, ...TEST_KINDS].sort());
     expect(titles(rowSections(rows, 'type'))).toEqual(['Tires and grip', 'Geometry and steering', 'Body', 'Part strength', 'Tests']);
     expect(titles(rowSections(rows, 'own'))).toEqual(['']);
     expect([familyOf('bumpSteer'), familyOf('testTime')]).toEqual(['geometry', 'tests']);
@@ -46,7 +46,8 @@ describe('the goal list', () => {
     const file = JSON.parse(JSON.stringify(serializeProject({ ...d, vehicleOptimizer: { ...d.vehicleOptimizer, goals: mine } }, 'x')));
     const back = importProject({ ...file, formatVersion: 94 }).design.vehicleOptimizer.goals;
     expect(back.length).toBe(LIST_KINDS.length + 1);
-    expect(back.filter((r) => r.on)).toEqual([mine[1], mine[2], mine[0]]);
+    expect(back.filter((r) => r.on && !TEST_KINDS.includes(r.kind))).toEqual([mine[1], mine[2], mine[0]]);
+    expect(back.filter((r) => r.on && TEST_KINDS.includes(r.kind)).length).toBe(TEST_KINDS.length);
     expect(withEveryGoal(back)).toEqual(back);
   });
 

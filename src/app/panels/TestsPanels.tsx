@@ -25,7 +25,7 @@ import { CHECK_IDS, CHECK_META, PROFILES, cloneProfile, effectiveChecks, rulesSu
 import { secondOf } from '../second';
 import { useApp, BRAKE_MORE_META, mergedCorners, layoutOf, rootOf, type Field, type AppState } from '../store';
 import { useShallow } from 'zustand/react/shallow';
-import { goalOf, withGoal, newRow, metaOf, isScoped, rowCorners, scopeText } from '../goalList';
+import { goalOf, withGoal, newRow, metaOf, isScoped, rowCorners, scopeText, timeWeightOf } from '../goalList';
 import { SEGMENT_PRESETS, TEST_PRESETS, newSegment, newTestId, planOption, plannedSpeeds, usesLine, driverSpeedOf, segmentSpec, SLOW_BACK_DEFAULT, SLOW_BACK_MAX, transitionGrades, isOff, OFF, styleOf, styleAsked, courseOf, STYLE_LABEL, ROUNDINGS, ROUNDING_LABEL, DEFAULT_ROUNDING, BROKEN_KINDS, BROKEN_LABEL, type Rounding, type TestDesign, type TestSegment } from '../tests';
 import { testsSource } from '../tests';
 import { buildVehicleProblem, runTestJob, isCancelled, freeVehicleRanges, lineSlowText, type LineAsk } from '../optimizer';
@@ -396,7 +396,8 @@ export function runForUser(tests: TestDesign[]) {
   const picked = tests.length === 1 ? useApp.getState().tests.map((t) => t.id).filter((id) => ids.includes(id) || currentResult(id)) : ids;
   if (!useLoop.getState().running && ids.length) {
     useLoop.setState({ picked });
-    useOptimizeMenu.setState({ tab: 'tests' });
+    // (Round 40: at its goals.)
+    useOptimizeMenu.setState((s) => ({ tab: 'tests', topic: { ...s.topic, tests: 'goals' } }));
   }
   return runTestsTogether(tests, { frames: true });
 }
@@ -1338,6 +1339,28 @@ export function TestResults() {
 }
 
 /** Under the 3D view in the Tests workspace: playback, or which state is shown. */
+/** Round 40: the Optimize tab's course (Tests): the playback of the test shown, which the optimizer's drives stream into. */
+export function DriveBar() {
+  const test = useActiveTest(), on = useOptimizeTests(), loop = useLoop();
+  const replay = usePlayback((s) => s.replay && s.playing), live = usePlayback((s) => s.live), liveOn = usePlayback((s) => s.liveOnOptimize);
+  const list = test && !on.includes(test) ? [test, ...on] : on;
+  return (
+    <>
+      <div className="motion-bar drive-bar small-text">
+        {list.length > 1 ? (
+          <label>Test shown{' '}
+            <select value={test?.id ?? ''} onChange={(e) => useApp.getState().set('activeTestId', e.target.value)} title="The test shown on the course. During a run, the next drive of it is shown.">
+              {list.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}
+            </select>
+          </label>
+        ) : <span>{test?.name ?? 'No test yet'}</span>}
+        {loop.running && !live && <span className="muted">{liveOn ? <><span className="spinner" /> Working out the next design{replay ? '; meanwhile the last one driven, again' : ''}</> : 'Turn on Live: Optimize to see each drive as it is worked out.'}</span>}
+      </div>
+      <PlaybackBar test={test} />
+    </>
+  );
+}
+
 export function TestViewBar() {
   const test = useActiveTest();
   return (
@@ -1417,7 +1440,7 @@ export function TestsOptimizerSettings() {
       {(loop.searchMoves === 'both' || loop.searchMoves === 'characteristics') && loop.driveTries > 0 && <HeldLearningRow busy={loop.running} />}
       <div className="jm-row" title="Lap tests (planned speeds) are scored on how long the car took as driven. The weight is how much time counts against the grip reserve — 0: time ignored; 1: 1 % faster ≈ 1 point; higher: time counts more. A Fail still rules a setup out (100 points); warnings cost nothing; of the ride only bump-stop time counts a little (bouncing and sliding show in the time).">
         <span className="muted">Time weight</span>
-        <input className="value-input small" type="number" min={0} step={0.5} value={timeGoal.on ? timeGoal.weight.value : 1} disabled={loop.running}
+        <input className="value-input small" type="number" min={0} step={0.5} value={timeWeightOf(vo.goals)} disabled={loop.running}
           onChange={(e) => { const v = Number(e.target.value); if (Number.isFinite(v) && v >= 0) setTimeGoal({ on: true, weight: { ...timeGoal.weight, text: String(v), value: v } }); }} />
         <span className="muted small-text">lap tests · 0 = time ignored · 1: 1 % faster = 1 point</span>
       </div>
@@ -1468,8 +1491,11 @@ function TestTicks({ on, disabled }: { on: TestDesign[]; disabled: boolean }) {
 function OptimizeLink() {
   const loop = useLoop();
   const on = useOptimizeTests();
+  const liveOn = usePlayback((s) => s.liveOnOptimize);
   return (
     <div className="jm-row optimize-link">
+      {loop.running && <span className="muted small-text">{liveOn ? 'The car drives in the view as each design is tried.' : 'Live: Optimize is off, so the drives aren’t shown.'}</span>}
+      {loop.running && <button className="chip" onClick={() => loop.cancel?.()} title="Stop the optimizer (it keeps the best design so far)">■ Stop</button>}
       <button className="wide-btn" onClick={() => openOptimizeSettings('tests')} title={`The tests’ optimizer (Optimize tab)${on.length ? `, on ${named(idsOf(on).map((id) => on.find((t) => t.id === id)!.name))}` : ''}: until they pass, then quicker. Any test can be ticked or unticked there.`}>
         {loop.running ? <><span className="spinner" /> Optimizing{loop.round ? `, round ${loop.round}` : ''}: show it</> : on.length ? `Optimize the car on ${testsText(on)}…` : 'Optimize the car on the tests…'}
       </button>
@@ -1535,7 +1561,7 @@ function OptimizeSection({ test }: { test: TestDesign }) {
       <p className="small-text opt-summary">
         Free coordinates and adjustments (<button className="link-btn" onClick={() => goToFreeValues('vehicle')} title="Picked under the locks in Whole car → Locks">Whole car → Locks</button>): <b>{free || 'none: everything is locked'}</b>
         {' · '}use case: <b>{useCase ? useCaseSpec(useCase)?.label ?? useCase : 'none'}</b> · widening up to <b>{widenLabel(loop.maxWiden)}</b> · steps down to <b>{stepLabel(loop.minStep)}</b> · driving search <b>{loop.driveTries ? `${loop.driveTries} tries a round${loop.searchMoves === 'both' ? '' : `, ${loop.searchMoves} only`}` : 'off'}</b>
-        {inScope.some(plannedSpeeds) && <> · time weight <b>{timeGoal.on ? timeGoal.weight.value : 1}</b></>}
+        {inScope.some(plannedSpeeds) && <> · time weight <b>{timeWeightOf(vo.goals)}</b></>}
       </p>
       {!loop.running && !inScope.length && <p className="hint">Tick a test above to optimize on it.</p>}
       {!loop.running && inScope.length > 0 && (

@@ -75,6 +75,10 @@ export function newRow(kind: ListKind, corners?: CornerId[], on = true): GoalRow
  * target. A use case sets its own (useCases.ts).
  */
 export const STARTER_GOALS: readonly ListKind[] = ['returnTime', 'returnOvershoot', 'steeringEffort', 'parkingEffort', 'scrubLimit'];
+/** Round 40: the tests' own goals, on from the start (a run on the tests always counted them, while the list showed them off). */
+export const TEST_KINDS: readonly ListKind[] = ['testPass', 'testReserve', 'testTime'];
+/** What the tests' time counts in their score: the *Test time* goal's weight (off, or not in the list: nothing). */
+export const timeWeightOf = (rows: readonly GoalRow[]): number => { const g = goalOf(rows, 'testTime'); return g?.on ? Math.max(0, g.weight.value) : 0; };
 export const starterGoals = (): GoalRow[] => withEveryGoal(STARTER_GOALS.map((k) => ({ ...newRow(k), id: `start:${k}` })));
 
 /** The corners a row is about (all four when it has none, or for the car's own kinds). */
@@ -251,10 +255,10 @@ export function inKindOrder<T extends ListRow>(rows: readonly T[]): T[] {
 
 /**
  * Round 39 (the user: "By default every row should be there, even if off … they can delete and/or readd later"): a list
- * with a row, off, for every kind it has none of, type by type. A new project starts with it; a file saved before format
+ * with a row, off (the tests' own: on), for every kind it has none of, type by type. A new project starts with it; a file saved before format
  * 95 (where the missing kinds showed without being in the list) gets it once.
  */
 export function withEveryGoal(rows: readonly GoalRow[]): GoalRow[] {
-  const add = missingKinds(rows, KINDS_BY_TYPE).map((k): GoalRow => ({ ...newRow(k, undefined, false), id: `all:${k}` }));
+  const add = missingKinds(rows, KINDS_BY_TYPE).map((k): GoalRow => ({ ...newRow(k, undefined, TEST_KINDS.includes(k)), id: `all:${k}` }));
   return [...rows, ...add].map((r, i) => ({ r, i })).sort((a, b) => KINDS_BY_TYPE.indexOf(a.r.kind) - KINDS_BY_TYPE.indexOf(b.r.kind) || a.i - b.i).map((x) => x.r);
 }

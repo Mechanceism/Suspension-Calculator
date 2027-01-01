@@ -8,12 +8,14 @@ import { cornerMisses, type CornerProblem, type ProgressInfo, type Variable } fr
 import { reportVehicle, vehicleBounds, vehicleMisses, type ActiveBound, type VehicleProblem } from '../core/optimize/vehicle';
 import type { DropCheck } from '../core/tests/drop';
 import type { CornerId } from '../core/vehicle/vehicle';
-import { bandOf, cornerKindOf, metaOf, rowCorners, rowCovers, type GoalRow, type ListKind } from './goalList';
+import { bandOf, cornerKindOf, metaOf, rowCorners, rowCovers, TEST_KINDS, type GoalRow, type ListKind } from './goalList';
 import { betterThan, findInTheWay, goalRefs, isCarProblem, linesOf, placeOf, type Finding, type GoalLine, type OptimizerProblem, type WayStep } from './inTheWay';
 import { buildProblem, buildVehicleProblem, runOptimizer, runVehicleOnce, runVehicleOptimizer, type RunHandle, type RunResult } from './optimizer';
-import { useGoalView } from './optimizeMenuStore';
+import { showAllGoals, showDrive, useGoalView } from './optimizeMenuStore';
+import { usePlayback } from './panels/Playback';
+import { useTestView } from './viewport/CourseView';
 import { DEFAULT_WAY_CHECK, rootOf, useApp, type AppState, type WayCheckSettings } from './store';
-import { loopProblemOf, testsInScope, useLoop } from './testOptimize';
+import { loopProblemOf, testsInScope, useLoop, type Scope } from './testOptimize';
 
 export type Report = {
   goals: { kind: string; target: number; before: number | null; after: number | null; lo?: number; hi?: number; corners?: CornerId[] }[];
@@ -185,8 +187,20 @@ export function keepAsIs(w: Which, line: number) {
 // ---------------------------------------------------------------- after a Tests run
 
 /** The Tests' own marks aren't goals with a number to reach here: their results say how they went. */
-export const TESTS_OWN: readonly string[] = ['testPass', 'testReserve', 'testTime'];
+export const TESTS_OWN: readonly string[] = TEST_KINDS;
 let before: AppState | null = null;
+/**
+ * A run on the tests started: the Optimize tab shows the car driving them (unless *Live: Optimize* is off), one of the
+ * tests it runs on. The Tests tab's view shows the course too, not the car in place.
+ */
+function watchDrives(scope: Scope) {
+  const s = useApp.getState(), active = s.tests.find((t) => t.id === s.activeTestId) ?? s.tests[0] ?? null, on = testsInScope(scope, active);
+  if (on.length && (!active || !on.includes(active))) s.set('activeTestId', on[0]!.id);
+  usePlayback.setState({ rest: false });
+  if (!usePlayback.getState().liveOnOptimize) return;
+  showDrive();
+  useTestView.setState({ mode: 'dynamic' });
+}
 /**
  * The goals kept alongside the tests, before and after the loop (it has applied its design). Started by the app once
  * everything is loaded: the loop's store and this one's import each other. Returns how to stop it.
@@ -194,10 +208,18 @@ let before: AppState | null = null;
 export const watchTestsLoop = (): (() => void) => useLoop.subscribe((s, was) => {
   if (s.running === was.running) return;
   try {
-    if (s.running) { stopWay('tests'); useTestsGoals.setState({ result: null, way: null, earlier: null }); before = s.mode === 'pass' || s.mode === 'improve' ? useApp.getState() : null; return; }
+    if (s.running) {
+      if (s.mode !== 'rates') watchDrives(s.scope);
+      // (Trying separate front and rear designs, after a run: its design and its result stay.)
+      if (s.outcome) return;
+      stopWay('tests');
+      useTestsGoals.setState({ result: null, way: null, earlier: null });
+      before = s.mode === 'pass' || s.mode === 'improve' ? useApp.getState() : null;
+      return;
+    }
     const was0 = before, now = useApp.getState();
     before = null;
-    if (!was0) return;
+    if (!was0) { if (useTestsGoals.getState().result && s.mode !== 'rates') showAllGoals(); return; }
     const tests = testsInScope(s.scope, now.tests.find((t) => t.id === now.activeTestId) ?? now.tests[0] ?? null);
     const of = (x: AppState) => loopProblemOf(x, s.scope, tests);
     const a = of({ ...was0, vehicleOptimizer: { ...was0.vehicleOptimizer, goals: now.vehicleOptimizer.goals } }).problem, { problem: b, blockers } = of(now);
@@ -207,7 +229,7 @@ export const watchTestsLoop = (): (() => void) => useLoop.subscribe((s, was) => 
     const then = <T extends GoalLine>(l: T): T => ({ ...l, before: old.get(`${l.kind}.${l.root ?? ''}.${l.corners ?? ''}`) ?? l.before });
     const result = { ...(r1 as unknown as Report), goals: r1.goals.map((l) => then(l as GoalLine)), ...(r1.designGoals ? { designGoals: r1.designGoals.map((l) => then(l as GoalLine)) } : {}), status: 'done', iterations: 0, cost0: NaN, cost: NaN } as RunResult<Report>;
     useTestsGoals.setState({ problem: b, result, way: null, earlier: null, from: designOf(now) });
-    useGoalView.setState({ all: true });
+    showAllGoals();
     const past = pastOf('tests');
     if (s.outcome !== 'stopped' && s.outcome !== 'error' && past !== null) lookInTheWay('tests', null, past);
   } catch { /* the car can't be solved: nothing to show */ }

@@ -6,7 +6,7 @@
  * room allowed, or another rim when rims are fixed) are left out with the reason. Optionally the geometry is
  * re-optimized for each one first (the vehicle optimizer with its goals and free coordinates).
  */
-import { goalOf } from './goalList';
+import { timeWeightOf } from './goalList';
 import { create } from 'zustand';
 import { useApp, mergedCorners, rootOf, type AppState, type CornerDesign, type Field } from './store';
 import { buildVehicleProblem, runVehicleOptimizer, runTestJob } from './optimizer';
@@ -191,8 +191,7 @@ export async function rankTires(tests: TestDesign[], texts: string[]): Promise<v
   let done = 0;
   // Speeds as maximums with the Test time goal on: the time counts too (grippier tires plan faster), each
   // test's against one reference time (the same for every candidate, so the ranking is fair).
-  const tg = goalOf(useApp.getState().vehicleOptimizer.goals, 'testTime');
-  const timeWeight = tg?.on ? Math.max(0, tg.weight.value) : 1; // lap tests: always on time unless set to 0 (F9)
+  const timeWeight = timeWeightOf(useApp.getState().vehicleOptimizer.goals);
   // Round 19: each candidate's runs kept, and the scores worked out after, in the list's order (the tire now first): each
   // test's reference time is the first candidate's in the list with one — before, the first to finish, so the ranking
   // could change with the workers and the timing.

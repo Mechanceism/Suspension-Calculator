@@ -45,7 +45,7 @@ import { ratioSpecOf, layoutOf, activePointKeys, OPT_DEFAULT_RANGE,
   type BrakeKey, type BrakeMoreKey, isVehScalar, type VehScalar, type VehUpdateKey, isHeld, STEER_META, type SteerKey,
   powerSteeringMode, type NodeModes } from './store';
 import type { SteerSystem } from '../core/tests/steerTorque';
-import { carGoalsOf, cornerGoalsOf } from './goalList';
+import { carGoalsOf, cornerGoalsOf, TEST_KINDS } from './goalList';
 import { carLimitsOf, cornerLimitsOf, usedRows } from './limitList';
 import { STATE_KEY } from './anchors';
 import { lockKeys, pointAxisLocked } from './locks';
@@ -818,7 +818,9 @@ export function buildVehicleProblem(s: AppState, over: { caseSource?: string; pl
   const keptRanges = roots.flatMap((root) => rangesFor(s, root).map((r) => ({ ...r, root })));
   // Round 16, R3: every goal row — the car's own and the scoped ones, and the Corner-only ones for each design in scope.
   // (Round 39: without the rows that can't be met; the limits that are on.)
-  const used = usedRows(o.goals, o.limits, (id) => rootOf(id, s.links));
+  // (Round 40: the tests' own goals only where the load cases are tests'.)
+  const byTests = o.caseSource && (o.caseSource === 'all' || testsOfSource(s.tests, o.caseSource).length);
+  const used = usedRows(byTests ? o.goals : o.goals.filter((g) => !TEST_KINDS.includes(g.kind)), o.limits, (id) => rootOf(id, s.links));
   const { goals, designGoals } = carGoalsOf(used.goals, (id) => rootOf(id, s.links));
   const bounds = carLimitsOf(used.limits);
   const v = s.vehicle;
@@ -878,8 +880,8 @@ export function buildVehicleProblem(s: AppState, over: { caseSource?: string; pl
     },
     // R5b: the cornering limit while braking brakes at the Braking-in-a-turn g (when set).
     ...(o.combinedBrakeG && o.combinedBrakeG.value > 0 ? { limitBrakingG: o.combinedBrakeG.value } : {}),
-    states: o.caseSource && (o.caseSource === 'all' || testsOfSource(s.tests, o.caseSource).length)
-      ? statesForTests(s.tests, o.caseSource, { wheelbase: v.wheelbase.value, halfTrack: Math.abs(toGeometry(all[rootOf('FL', s.links)].geom).wheel.center.x) }, over.plans) : undefined,
+    states: byTests
+      ? statesForTests(s.tests, o.caseSource!, { wheelbase: v.wheelbase.value, halfTrack: Math.abs(toGeometry(all[rootOf('FL', s.links)].geom).wheel.center.x) }, over.plans) : undefined,
     goals, ...(designGoals.length ? { designGoals } : {}), variables, holds, ...(keptRanges.length ? { ranges: keptRanges } : {}), aero: aeroOf(s), ...(powertrainOf(s) ? { powertrain: powertrainOf(s) } : {}), ...(motorsOf(s) ? { motors: motorsOf(s) } : {}),
     ...(s.rideHeight?.on ? { rideHeight: { front: s.rideHeight.front.value, rear: s.rideHeight.rear.value, ...cornerRideOffsets(s.rideHeight) } } : {}), frameOffset: s.rideHeight?.offset?.value ?? 0, grip: gripModelOf(s.grip), tireGrip: tireGripFor(s, 'front'), ...(!sameGrip(s, 'RL', 'FL') ? { tireGripRear: tireGripFor(s, 'rear') } : {}), ...(tireGripCornersOf(s) ? { tireGripCorners: tireGripCornersOf(s) } : {}), keepClose: Math.max(0, o.keepClose.value), starts: o.starts ?? 1,
   };

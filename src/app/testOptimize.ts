@@ -43,6 +43,7 @@ import { assemblyMoves, assemblyCandidates } from '../core/optimize/assemblyMove
 import { rng } from '../core/optimize/search';
 import { costText, designCost } from './goalCost';
 import { durationText } from './duration';
+import { isDesktop } from './desktop/desktop';
 import { POOL_SIZE, runLimited } from './workerPool';
 import { clearRuns, runMemoStats } from './runMemo';
 import { sizeBrakes, hardestUse, type BrakeSizing } from './brakeLadder';
@@ -1025,7 +1026,8 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
         useLoop.setState({ roundProgress: { part: 0, label: 'Measuring what judging a design costs…' } });
         const c = await designCost(b.problem);
         if (stopped) { useLoop.setState({ outcome: 'stopped' }); return; }
-        if (c) log(costText(c, b.problem.variables.length, POOL_SIZE));
+        // (The points step runs on the workers in the desktop app, on one in the browser.)
+        if (c) log(costText(c, b.problem.variables.length, isDesktop() ? POOL_SIZE : 1));
       }
     }
     let slow = 0;

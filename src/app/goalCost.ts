@@ -45,5 +45,5 @@ export function costText(c: DesignCost, free: number, workers: number): string {
   const parts = [`${c.states ? `the ${c.states} load states` : 'the car itself'} ${secs(c.base)}`, ...big.map((g) => `${g.name} ${secs(g.ms)}`)];
   if (rest.length) parts.push(`the other ${rest.length === 1 ? 'goal' : `${rest.length} goals`} ${restMs < 20 ? 'next to nothing' : secs(restMs)}`);
   const pass = Math.ceil((free + 4) / Math.max(1, workers)) * total;
-  return `Judging one design takes about ${secs(total)}: ${parts.join(', ')}. A pass of the points step judges at least ${free + 4} designs (one a free value, 4 steps tried): about ${secs(pass)} over ${workers} workers.`;
+  return `Judging one design takes about ${secs(total)}: ${parts.join(', ')}. A pass of the points step judges at least ${free + 4} designs (one a free value, 4 steps tried): about ${secs(pass)} ${workers > 1 ? `over ${workers} workers` : 'on one worker (the browser; the desktop app uses them all)'}.`;
 }

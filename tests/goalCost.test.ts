@@ -22,6 +22,8 @@ describe('round 41, T5: what judging a design costs', () => {
     const t = costText({ states: 87, base: 2300, goals: [{ name: 'Cornering limit', ms: 600 }, { name: 'Back to center', ms: 4 }, { name: 'Overshoot', ms: 3 }] }, 62, 12);
     expect(t).toBe('Judging one design takes about 2.9 s: the 87 load states 2.3 s, Cornering limit 600 ms, the other 2 goals next to nothing. A pass of the points step judges at least 66 designs (one a free value, 4 steps tried): about 17.4 s over 12 workers.');
     expect(costText({ states: 0, base: 15, goals: [] }, 10, 4)).toMatch(/^Judging one design takes about 15 ms: the car itself 15 ms\. /);
+    // (The browser runs the points step on one worker.)
+    expect(costText({ states: 87, base: 300, goals: [] }, 62, 1)).toMatch(/about 19\.8 s on one worker \(the browser; the desktop app uses them all\)\.$/);
   });
   it('measured on the car: one entry a goal, none below zero', async () => {
     const d = defaultDesign();

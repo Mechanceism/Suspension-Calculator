@@ -181,9 +181,9 @@ describe('the one goal list (R3)', () => {
     file.optimizer = { FL: corner({ rollCamber: g(true, -1.5), bumpSteer: g(false, 0) }), RL: corner({ camberGain: g(true, -0.6) }) };
     const r = importProject(file);
     expect(r.warnings).toContain('Upgraded from file format 66 to 67.');
-    // (Round 39: the kinds it didn't have as rows too, off.)
+    // (Round 39: the kinds it didn't have as rows too, off; round 40: the tests' own on.)
     const rows = r.design.vehicleOptimizer.goals.filter((x) => !x.id.startsWith('all:'));
-    expect(r.design.vehicleOptimizer.goals.filter((x) => x.id.startsWith('all:')).every((x) => !x.on)).toBe(true);
+    expect(r.design.vehicleOptimizer.goals.filter((x) => x.id.startsWith('all:')).every((x) => x.on === ['testPass', 'testReserve', 'testTime'].includes(x.kind))).toBe(true);
     expect(rows.map((x) => [x.kind, x.corners ?? 'all', x.target.value, x.weight.value, x.on])).toEqual([
       ['grip', 'all', 0, 2, true],
       ['inclination', ['FL', 'FR'], -1.5, 2, true],

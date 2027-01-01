@@ -95,6 +95,6 @@ fn steer_return_params(p: &VehicleProblem, geoms: Option<&Geometries>) -> Option
     Some(SteerReturnParams {
         u: sys.return_speed, ay: sys.return_g * G, m: p.mass, Iz: max(1.0, p.ride.and_then(|r| r.yaw_inertia).unwrap_or(p.mass * l * l / 4.0)),
         a: l * (1.0 - share), b: l * share, Cf: sh.cornering, Cr: cr, trail: sh.trail + sh.pneumatic_trail, inertia: sh.knuckle_inertia + sh.wheel_inertia, damping: sh.damper,
-        friction: sys.friction / max(ratio, 1e-3),
+        friction: sys.friction / max(ratio, 1e-3), lock: 0.0,
     })
 }

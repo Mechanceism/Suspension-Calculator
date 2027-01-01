@@ -1151,7 +1151,15 @@ export const FORCE_META: Record<ForceKey, { label: string; color: string; hint: 
  * A goal's settings. Round 12, N3: `range` — a range (`lo`–`hi`) instead of the target, for the goals that allow it;
  * a limit's lower limit `lo` (steering effort; absent = none).
  */
-export interface GoalSetting { on: boolean; target: Field; weight: Field; lo?: Field; hi?: Field; range?: boolean }
+/** `level` (round 40): met before the usual goals (absent), or after them. */
+export interface GoalSetting { on: boolean; target: Field; weight: Field; lo?: Field; hi?: Field; range?: boolean; level?: 'must' | 'ifPossible' }
+/**
+ * Round 40: when what is in a goal's way is looked for after a run — always (any goal missed), for goals past `past` of their
+ * tolerances, or only when asked — for the Corner and Whole car runs, and for the Tests' (their runs are long).
+ */
+export type WayCheck = 'always' | 'past' | 'click';
+export interface WayCheckSettings { runs: WayCheck; tests: WayCheck; past: number }
+export const DEFAULT_WAY_CHECK: WayCheckSettings = { runs: 'past', tests: 'click', past: 3 };
 
 export { EFFORT_FLOOR } from './goalList';
 
@@ -1411,6 +1419,8 @@ export interface VehicleOptimizerSetup {
   limits: LimitRow[];
   /** F28: at a bound mid-run, ask whether to go past it (off: stay within). */
   askLimits: boolean;
+  /** Round 40: looking for what is in a goal's way after a run (none: the defaults). */
+  wayCheck?: WayCheckSettings;
   /**
    * Round 12, N6: the optimize loop's settings (Optimize tab), saved with the project. None (a new project, a file
    * saved before format 62): the settings in use stay, and are what a save writes.

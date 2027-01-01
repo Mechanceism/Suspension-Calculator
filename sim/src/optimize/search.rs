@@ -58,7 +58,8 @@ pub struct Effect { pub index: usize, pub effect: f64 }
 pub struct Interaction { pub a: usize, pub b: usize, pub effect: f64 }
 /// How much each variable moves a result over its whole range, and pairs of them together.
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Sensitivity { pub effects: Vec<Effect>, pub interactions: Vec<Interaction>, pub r2: f64, pub samples: usize }
+/// `held`: samples far outside the rest, held at the edge before the fit (X10: one design in 74 had swamped it).
+pub struct Sensitivity { pub effects: Vec<Effect>, pub interactions: Vec<Interaction>, pub r2: f64, pub samples: usize, #[serde(default)] pub held: usize }
 fn fit(rows: &[Vec<f64>], y: &[f64]) -> Option<Vec<f64>> {
     let m = rows.first().map_or(0, |r| r.len());
     let mut a = vec![vec![0.0; m]; m]; let mut b = vec![0.0; m];
@@ -72,7 +73,7 @@ pub fn sensitivity(us: &[Vec<f64>], ys: &[f64], top_for: usize) -> Option<Sensit
     let d = ok[0].0.len();
     let code = |u: &[f64]| u.iter().map(|v| 2.0 * v - 1.0).collect::<Vec<_>>();
     let rows: Vec<Vec<f64>> = ok.iter().map(|s| { let mut r = vec![1.0]; r.extend(code(s.0)); r }).collect();
-    let y: Vec<f64> = ok.iter().map(|s| s.1).collect();
+    let (y, held) = held_in(&ok.iter().map(|s| s.1).collect::<Vec<_>>());
     let beta = fit(&rows, &y)?;
     let mean = y.iter().fold(0.0, |a, v| a + v) / y.len() as f64;
     let ss = or(y.iter().fold(0.0, |a, v| a + sq(v - mean)), 1.0);
@@ -93,7 +94,23 @@ pub fn sensitivity(us: &[Vec<f64>], ys: &[f64], top_for: usize) -> Option<Sensit
             r2 = max(r2, left(&rows2, &b2));
         }
     }
-    Some(Sensitivity { effects, interactions, r2: max(0.0, min(1.0, r2)), samples: ok.len() })
+    Some(Sensitivity { effects, interactions, r2: max(0.0, min(1.0, r2)), samples: ok.len(), held })
+}
+/// The values with those far outside the rest held at the edge: 8 spreads from the median (the spread from the median's
+/// typical distance, else the middle 80 %'s width); how many were.
+pub fn held_in(y: &[f64]) -> (Vec<f64>, usize) {
+    let mut s = y.to_vec();
+    s.sort_by(|a, b| by(*a, *b));
+    let at = |q: f64| s[min((q * (s.len() - 1) as f64).round(), (s.len() - 1) as f64) as usize];
+    let med = at(0.5);
+    let mut d: Vec<f64> = y.iter().map(|v| (v - med).abs()).collect();
+    d.sort_by(|a, b| by(*a, *b));
+    let mad = 1.4826 * d[d.len() / 2];
+    let spread = if mad > 0.0 { mad } else { (at(0.9) - at(0.1)) / 2.56 };
+    if !(spread > 0.0) { return (y.to_vec(), 0); }
+    let (lo, hi) = (med - 8.0 * spread, med + 8.0 * spread);
+    let mut n = 0;
+    (y.iter().map(|&v| if v < lo { n += 1; lo } else if v > hi { n += 1; hi } else { v }).collect(), n)
 }
 
 fn matern52(r: f64, l: f64) -> f64 { let s = (sqrt(5.0) * r) / l; (1.0 + s + (s * s) / 3.0) * exp(-s) }
@@ -199,5 +216,21 @@ impl BayesOpt {
             if best.as_ref().is_none_or(|b| ll > b.0) { best = Some((ll, l, c, alpha)); }
         }
         best.map(|(_, l, chol, alpha)| Model { xs: &self.xs, l, chol, alpha, yn })
+    }
+}
+
+#[cfg(test)]
+mod held_tests {
+    use super::*;
+    /// X10: one sample far outside the rest doesn't swamp the fit: it is held at the edge.
+    #[test]
+    fn an_extreme_sample_is_held() {
+        let mut y: Vec<f64> = (0..73).map(|i| 1.0 + 0.01 * f64::from(i % 10)).collect();
+        y.push(8.1e83);
+        let (h, n) = held_in(&y);
+        assert_eq!(n, 1);
+        assert!(h[73] < 2.0, "{}", h[73]);
+        assert_eq!(&h[..73], &y[..73]);
+        assert_eq!(held_in(&[1.0, 1.0, 1.0]).1, 0);
     }
 }

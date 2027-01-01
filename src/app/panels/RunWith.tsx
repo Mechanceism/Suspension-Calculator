@@ -5,7 +5,8 @@
  */
 import { useApp, rootOf } from '../store';
 import type { CornerId } from '../../core/vehicle/vehicle';
-import { cornerKindOf, isScoped, metaOf, rowCorners, rowCovers, scopeText, type GoalRow } from '../goalList';
+import { cornerKindOf, isScoped, metaOf, rowCorners, rowCovers, scopeText, TEST_KINDS, type GoalRow } from '../goalList';
+import { testsOfSource } from '../tests';
 import { cornerLimitKind, limitName, rowBlocks, type LimitRow } from '../limitList';
 import { setOptimizeTopic, type OptimizeMenuTab } from '../optimizeMenuStore';
 import { openWindow } from '../windows/windowStore';
@@ -19,9 +20,11 @@ export function RunWith({ tab, root, rules }: { tab: OptimizeMenuTab; root?: Cor
   const list = useApp((s) => s.vehicleOptimizer.limits);
   const links = useApp((s) => s.links);
   const here = (r: GoalRow | LimitRow, kind: unknown) => r.on && (tab !== 'corner' || (!!kind && (['FL', 'FR', 'RL', 'RR'] as const).some((id) => rootOf(id, links) === root && rowCovers(r, id))));
+  const fixed = useApp((s) => !s.vehicleOptimizer.caseSource || (s.vehicleOptimizer.caseSource !== 'all' && !testsOfSource(s.tests, s.vehicleOptimizer.caseSource).length));
   const out = rowBlocks(rows, list, (id) => rootOf(id, links));
   const mine = rows.filter((r) => here(r, cornerKindOf(r.kind))
-    && !(tab === 'tests' && ['testPass', 'testReserve', 'testTime'].includes(r.kind)));
+    // (The pass rules are said as such; on fixed load cases the tests' goals aren't used.)
+    && !(tab === 'tests' ? r.kind === 'testPass' : fixed && TEST_KINDS.includes(r.kind)));
   const held = list.filter((l) => here(l, cornerLimitKind(l.kind)) && !(tab === 'vehicle' && l.kind === 'testTime'));
   const goals = [...(rules ? [rules] : []), ...mine.filter((r) => !out.has(r.id)).map(goalName)];
   const limits = held.filter((l) => !out.has(l.id)).map(limitName);

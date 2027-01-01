@@ -45,7 +45,7 @@ import { ratioSpecOf, layoutOf, activePointKeys, OPT_DEFAULT_RANGE,
   type BrakeKey, type BrakeMoreKey, isVehScalar, type VehScalar, type VehUpdateKey, isHeld, STEER_META, type SteerKey,
   powerSteeringMode, type NodeModes } from './store';
 import type { SteerSystem } from '../core/tests/steerTorque';
-import { carGoalsOf, cornerGoalsOf } from './goalList';
+import { carGoalsOf, cornerGoalsOf, TEST_KINDS } from './goalList';
 import { carLimitsOf, cornerLimitsOf, usedRows } from './limitList';
 import { STATE_KEY } from './anchors';
 import { lockKeys, pointAxisLocked } from './locks';
@@ -818,7 +818,9 @@ export function buildVehicleProblem(s: AppState, over: { caseSource?: string; pl
   const keptRanges = roots.flatMap((root) => rangesFor(s, root).map((r) => ({ ...r, root })));
   // Round 16, R3: every goal row — the car's own and the scoped ones, and the Corner-only ones for each design in scope.
   // (Round 39: without the rows that can't be met; the limits that are on.)
-  const used = usedRows(o.goals, o.limits, (id) => rootOf(id, s.links));
+  // (Round 40: the tests' own goals only where the load cases are tests'.)
+  const byTests = o.caseSource && (o.caseSource === 'all' || testsOfSource(s.tests, o.caseSource).length);
+  const used = usedRows(byTests ? o.goals : o.goals.filter((g) => !TEST_KINDS.includes(g.kind)), o.limits, (id) => rootOf(id, s.links));
   const { goals, designGoals } = carGoalsOf(used.goals, (id) => rootOf(id, s.links));
   const bounds = carLimitsOf(used.limits);
   const v = s.vehicle;
@@ -878,8 +880,8 @@ export function buildVehicleProblem(s: AppState, over: { caseSource?: string; pl
     },
     // R5b: the cornering limit while braking brakes at the Braking-in-a-turn g (when set).
     ...(o.combinedBrakeG && o.combinedBrakeG.value > 0 ? { limitBrakingG: o.combinedBrakeG.value } : {}),
-    states: o.caseSource && (o.caseSource === 'all' || testsOfSource(s.tests, o.caseSource).length)
-      ? statesForTests(s.tests, o.caseSource, { wheelbase: v.wheelbase.value, halfTrack: Math.abs(toGeometry(all[rootOf('FL', s.links)].geom).wheel.center.x) }, over.plans) : undefined,
+    states: byTests
+      ? statesForTests(s.tests, o.caseSource!, { wheelbase: v.wheelbase.value, halfTrack: Math.abs(toGeometry(all[rootOf('FL', s.links)].geom).wheel.center.x) }, over.plans) : undefined,
     goals, ...(designGoals.length ? { designGoals } : {}), variables, holds, ...(keptRanges.length ? { ranges: keptRanges } : {}), aero: aeroOf(s), ...(powertrainOf(s) ? { powertrain: powertrainOf(s) } : {}), ...(motorsOf(s) ? { motors: motorsOf(s) } : {}),
     ...(s.rideHeight?.on ? { rideHeight: { front: s.rideHeight.front.value, rear: s.rideHeight.rear.value, ...cornerRideOffsets(s.rideHeight) } } : {}), frameOffset: s.rideHeight?.offset?.value ?? 0, grip: gripModelOf(s.grip), tireGrip: tireGripFor(s, 'front'), ...(!sameGrip(s, 'RL', 'FL') ? { tireGripRear: tireGripFor(s, 'rear') } : {}), ...(tireGripCornersOf(s) ? { tireGripCorners: tireGripCornersOf(s) } : {}), keepClose: Math.max(0, o.keepClose.value), starts: o.starts ?? 1,
   };
@@ -937,7 +939,8 @@ const reportCar = (problem: VehicleProblem, x: number[]) => call<VehicleReport>(
 export const runOptimizer = (problem: CornerProblem, onProgress: (p: ProgressInfo) => void): RunHandle<CornerReport> =>
   run('optimizeCorner', problem, onProgress, (x) => call<CornerReport>('reportCorner', { problem, x: x ?? problem.variables.map((v) => variableValue(problem.geometry, v)) }));
 
-const runVehicleOnce = (problem: VehicleProblem, onProgress: (p: ProgressInfo) => void): RunHandle<VehicleReport> =>
+/** One search of the whole car, with none of runVehicleOptimizer's checks after it. */
+export const runVehicleOnce = (problem: VehicleProblem, onProgress: (p: ProgressInfo) => void): RunHandle<VehicleReport> =>
   run('optimizeVehicle', problem, onProgress, (x) => reportCar(problem, x ?? vehicleBounds(problem).x0));
 
 /**
@@ -1002,8 +1005,10 @@ export function runVehicleOptimizer(problem: VehicleProblem, onProgress: (p: Pro
       if (!wob && !fell) break;
       if (wob) shimmyK++;
       if (fell) dropK++;
+      // (From here on the design itself is what was reached.)
+      const { from: _, ...rest } = q;
       q = withGeoms({
-        ...q, goals: q.goals.map((g) => (g.kind === 'shimmy' && wob ? { ...g, target: g.target + 0.03 } : g.kind === 'drop' && fell ? { ...g, target: g.target * 1.1 } : g)),
+        ...rest, goals: q.goals.map((g) => (g.kind === 'shimmy' && wob ? { ...g, target: g.target + 0.03 } : g.kind === 'drop' && fell ? { ...g, target: g.target * 1.1 } : g)),
         ...(q.bounds ? { bounds: q.bounds.map((b) => (b.min === undefined ? b : b.kind === 'shimmy' && wob ? { ...b, min: b.min + 0.03 } : b.kind === 'drop' && fell ? { ...b, min: b.min * 1.1 } : b)) } : {}),
       }, geoms);
       cur = runVehicleOnce(q, onProgress);

@@ -33,6 +33,8 @@ export interface SteerReturnParams {
   inertia: number;
   damping: number;
   friction: number;
+  /** The road wheels' lock (rad; 0 or missing: 0.7): a wheel that runs away stops there (round 40, X10). */
+  lock?: number;
 }
 
 export interface SteerReturn {
@@ -49,6 +51,8 @@ export interface SteerReturn {
    * friction holds it; under −1: it turns further in). What the goal reads when the wheel doesn't come back (returnTimeValue).
    */
   pull: number;
+  /** Round 40, X10: it ran away to the lock (negative trail pulls it outwards) and stayed there. */
+  toLock?: boolean;
 }
 
 /**
@@ -56,6 +60,7 @@ export interface SteerReturn {
  * plus 10 × how far the trail's pull at release is short of the friction (0 once it beats it). The last part gives a
  * wheel the friction holds a slope toward more trail (else every caster short of moving it read the same, and the
  * optimizer, freeing 33 points on the default car, saw nothing to follow). It meets the other readings at pull ±1.
+ * Round 40, X10: at most 40 (where it ended counts up to 200 %, 5 more at the lock): a runaway had read 10⁴⁰.
  */
 export const returnTimeValue: (r: SteerReturn) => number = engine('returnTimeValue');
 

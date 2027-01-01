@@ -16,7 +16,9 @@ import { autoSwitchNames } from '../autoSwitches';
 import { useApp } from '../store';
 import type { TestDesign } from '../tests';
 import { useRun, runForUser } from './TestsPanels';
+import { useLoop } from '../testOptimize';
 import { useDisplay } from '../units';
+import { playbackShown } from '../optimizeMenuStore';
 import { fmt } from './FieldRows';
 import { Local, Val } from './UnitText';
 import { Slider } from './Slider';
@@ -48,6 +50,13 @@ export interface PlaybackState {
    * clock) — the playback runs on to the end of the longest while `frames` are still these. Null: none.
    */
   alongside: { frames: PlaybackFrame[]; ghosts: AlongsideRun[]; end: number } | null;
+  /**
+   * Round 40: while an optimizer works out its next design, the last one driven is played over and over (a drive takes a
+   * moment, the step between two of them far longer: the car stood at the start all that time). It gives way to the next
+   * drive. `rest`: the user paused it, so it stays where it was put until played or the next run.
+   */
+  replay: boolean;
+  rest: boolean;
 }
 /** Compare: one of the other cars' runs, played alongside (its ghost car; its color and name). */
 export interface AlongsideRun { frames: PlaybackFrame[]; color: string; label: string }
@@ -57,7 +66,7 @@ const LIVE_KEY = { run: 'susp.liveRun', optimize: 'susp.liveOptimize' } as const
 const loadLive = (which: keyof typeof LIVE_KEY) => { try { return localStorage.getItem(LIVE_KEY[which]) !== '0'; } catch { return true; } };
 export const usePlayback = create<PlaybackState>(() => ({
   testId: null, frames: [], computing: false, error: null, playing: false, t: 0, rate: 1, from: null, motion: 1, live: false, follow: false, liveTried: false,
-  liveOnRun: loadLive('run'), liveOnOptimize: loadLive('optimize'), alongside: null,
+  liveOnRun: loadLive('run'), liveOnOptimize: loadLive('optimize'), alongside: null, replay: false, rest: false,
 }));
 // Round 27, P10 (the user: "if a test is run, don't try to send all the updated poses to fusion ... If the run is
 // paused then update fusion in the pose it is in"): playing, or following a run as it computes, holds Fusion's poses.
@@ -159,7 +168,16 @@ export function framePatch(f: PlaybackFrame) {
 }
 /** Pose the 3D car for a frame, in one store update. */
 function applyFrame(f: PlaybackFrame) {
+  missed = false;
   useApp.setState(framePatch(f));
+}
+/** A frame came in while a design was being looked at (another tab): the car there isn't moved by it. */
+let missed = false;
+const applyIfShown = (f: PlaybackFrame) => { if (playbackShown()) applyFrame(f); else missed = true; };
+/** Back where the run is shown: the car as the playback has it now. */
+export function catchUp() {
+  const { frames, t } = usePlayback.getState(), f = missed && frames.length ? frameAt(frames, t) : undefined;
+  if (f) applyFrame(f);
 }
 
 type RunEntry = ReturnType<typeof useRun.getState>['results'][string] | undefined;
@@ -191,7 +209,7 @@ function loadFrames(test: TestDesign, frames: PlaybackFrame[]) {
     testId: test.id, frames, from: keep ? p.from : { geom: s.geom, corners: s.corners, test }, computing: false, error: null, live: false, follow: false, liveTried: false,
     ...(keep ? { t: p.follow ? end : Math.min(p.t, end) } : { t: 0, playing: false }),
   });
-  if (keep) { const f = frameAt(frames, usePlayback.getState().t); if (f) applyFrame(f); }
+  if (keep) { const f = frameAt(frames, usePlayback.getState().t); if (f) applyIfShown(f); }
 }
 
 /**
@@ -221,11 +239,12 @@ export function liveFramesFor(test: TestDesign, design?: { geom: unknown; corner
     const p = usePlayback.getState();
     const last = frames[frames.length - 1];
     if (!last) return;
-    const follow = started ? p.follow : !p.playing;
+    const follow = started ? p.follow : !p.playing || p.replay;
+    const taken = !started && p.replay ? { playing: false, replay: false } : {};
     started = true;
     const t0 = performance.now();
-    usePlayback.setState({ testId: test.id, frames, from, live: true, liveTried: tried, follow, error: null, ...(follow ? { t: last.t } : p.t > last.t ? { t: last.t } : {}) });
-    if (follow) applyFrame(last);
+    usePlayback.setState({ testId: test.id, frames, from, live: true, liveTried: tried, follow, error: null, ...taken, ...(follow ? { t: last.t } : p.t > last.t ? { t: last.t } : {}) });
+    if (follow) applyIfShown(last);
     // (React draws the update before the next task: measured from there.)
     setTimeout(() => { gap = Math.min(2000, 2 * (performance.now() - t0)); }, 0);
   };
@@ -277,7 +296,7 @@ async function computeFrames(test: TestDesign): Promise<{ frames: PlaybackFrame[
   const none = { frames: [], streamed: false };
   let frames = runFrames(useRun.getState().results[test.id], test);
   if (frames) return { frames, streamed: false };
-  usePlayback.setState({ computing: true, error: null, testId: test.id, frames: [], t: 0, playing: true, live: false, follow: false });
+  usePlayback.setState({ computing: true, error: null, testId: test.id, frames: [], t: 0, playing: true, live: false, follow: false, replay: false });
   try {
     const [r] = await runForUser([test]);
     if (!r) { usePlayback.setState({ computing: false, playing: false, error: useRun.getState().error }); return none; }
@@ -296,6 +315,9 @@ async function computeFrames(test: TestDesign): Promise<{ frames: PlaybackFrame[
     return none;
   }
 }
+
+/** How long the car rests at the end of a drive before it is played again (ms). */
+const REPLAY_WAIT = 600;
 
 const SEV_COLOR: Record<string, string> = { pass: '#5cdc6a', warn: '#ffb703', fail: '#ff5c5c' };
 
@@ -383,18 +405,31 @@ export function PlaybackBar({ test, compare = false }: { test: TestDesign | null
     if (f && !p.computing && !(p.testId === test.id && p.frames === f)) loadFrames(test, f);
   }, [entry, test, compare]);
 
+  // Round 40: an optimizer at work, and no drive coming in: the last one is played again, from its start, until the next.
+  const optimizing = useLoop((l) => l.running) && !compare;
+  const idle = optimizing && pb.liveOnOptimize && !pb.live && !pb.computing && !pb.playing && !pb.rest && frames.length > 1;
+  useEffect(() => {
+    if (!idle) return;
+    const wait = setTimeout(() => usePlayback.setState({ t: 0, playing: true, follow: false, replay: true }), REPLAY_WAIT);
+    return () => clearTimeout(wait);
+  }, [idle, frames]);
+  useEffect(() => { if (!optimizing && usePlayback.getState().replay) usePlayback.setState({ playing: false, replay: false }); }, [optimizing]);
+
   // Animation: advance time; pose the car when the frame changes.
   useEffect(() => {
     if (!pb.playing) { lastTick.current = null; return; }
     if (!frames.length) return;
     let last = lastTick.current ?? performance.now();
     let lastFrame: PlaybackFrame | undefined;
+    let ended = 0;
     const tick = (now: number) => {
       const st = usePlayback.getState();
       let t = st.t + (Math.max(0, now - last) / 1000) * st.rate;
       last = lastTick.current = now;
       // (At the newest frame of a run still streaming in: wait there for more.)
-      if (t >= total) { t = total; if (!st.live) usePlayback.setState({ playing: false }); }
+      if (t < total) ended = 0;
+      else if (st.replay && !st.live) { ended ||= now; t = now - ended < REPLAY_WAIT ? total : 0; }
+      else { t = total; if (!st.live) usePlayback.setState({ playing: false }); }
       usePlayback.setState({ t });
       const f = frameAt(frames, t);
       if (f && f !== lastFrame) { lastFrame = f; applyFrame(f); }
@@ -411,6 +446,7 @@ export function PlaybackBar({ test, compare = false }: { test: TestDesign | null
 
   const play = async () => {
     if (!test) return;
+    usePlayback.setState({ replay: false, rest: false });
     // Paused while Play's run streams in: play on.
     if (usePlayback.getState().computing) { if (frames.length) usePlayback.setState({ playing: true, follow: false }); return; }
     let fs = frames;
@@ -428,10 +464,11 @@ export function PlaybackBar({ test, compare = false }: { test: TestDesign | null
     if (st.t >= (fs[fs.length - 1]?.t ?? 0)) usePlayback.setState({ t: 0 });
     usePlayback.setState({ playing: true });
   };
+  const pause = () => usePlayback.setState({ playing: false, replay: false, rest: true });
   // Space plays / pauses (not while typing in a field).
   const toggle = useRef<() => void>(() => {});
   toggle.current = () => {
-    if (usePlayback.getState().playing) usePlayback.setState({ playing: false });
+    if (usePlayback.getState().playing) pause();
     else void play();
   };
   useEffect(() => {
@@ -451,7 +488,7 @@ export function PlaybackBar({ test, compare = false }: { test: TestDesign | null
     return () => window.removeEventListener('keydown', onKey, true);
   }, []);
   const seek = (t: number) => {
-    usePlayback.setState({ t, playing: false, follow: false });
+    usePlayback.setState({ t, playing: false, follow: false, replay: false, rest: true });
     const f = frameAt(frames, t);
     if (f) applyFrame(f);
   };
@@ -465,7 +502,7 @@ export function PlaybackBar({ test, compare = false }: { test: TestDesign | null
             ? <button disabled><span className="spinner" /> Running the test…</button>
             : !pb.playing
             ? <button onClick={() => void play()} disabled={!test || (compare && !frames.length)} title={compare && !frames.length ? 'Run the cars on the tests first (left)' : `${pb.live ? 'Play the run as it is worked out' : frames.length && !stale ? 'Play the last run' : 'Run the test (results and playback in one go), playing it as it goes'} (Space)`}>▶ Play</button>
-            : <button onClick={() => usePlayback.setState({ playing: false })} title="Pause (Space)">❚❚ Pause</button>}
+            : <button onClick={pause} title="Pause (Space)">❚❚ Pause</button>}
           <Slider min={0} max={total || 1} step={0.05} value={Math.min(pb.t, total)} disabled={!frames.length} onChange={seek} className="playback-slider" />
           <span className="mono small-text">{fmt(Math.min(pb.t, total), 1)} / {fmt(total, 1)} s</span>
           <select value={pb.rate} onChange={(e) => usePlayback.setState({ rate: Number(e.target.value) })} title="Playback speed">

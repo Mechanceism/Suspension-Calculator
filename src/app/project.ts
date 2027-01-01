@@ -60,7 +60,7 @@ import {
   DAMPER_KEYS, DAMPER_META, STEER_KEYS, STEER_META, MECH_STEER_KEYS, STEER_SYSTEM_KEYS, TIRE_KEYS, TIRE_META, VEHICLE_KEYS, VEHICLE_META,
   DEFAULT_LINKS, DEFAULT_SETTINGS, oneDiffPerAxle, SHARED_META, defaultShared, defaultOptimizerSetup, defaultVehicleOptimizerSetup, defaultGrip, GRIP_KEYS, GRIP_META,
   defaultTireGrip, defaultTires, MF_KEYS, MF_META, RIDE_KEYS, DAMPER_TWO_STAGE_KEYS, SETUP_STEPS, AERO_KEYS, AERO_META, defaultAero, AERO_PART_KEYS, type AeroPart, PT_KEYS, PT_META, defaultPowertrain, type PowertrainSettings, BRAKE_KEYS, BRAKE_META, FADE_KEYS, FADE_META, BRAKE_MORE_KEYS, BRAKE_MORE_META, SHIMMY_KEYS, SHIMMY_META, defaultShimmy, defaultBrakes, TOW_KEYS, TOW_META, defaultTow,
-  type VehicleOptimizerSetup, type HeldDimension, newDimId, loopInUse, type LoopSettings, DEFAULT_SEARCH_BATCH, DEFAULT_RATE_BATCH,
+  type VehicleOptimizerSetup, DEFAULT_WAY_CHECK, type WayCheck, type WayCheckSettings, type HeldDimension, newDimId, loopInUse, type LoopSettings, DEFAULT_SEARCH_BATCH, DEFAULT_RATE_BATCH,
   type OptimizerSetup, type GoalSetting,
   type DesignState, type CornerDesign, type Field, type CornerLinks, type CornerSettings, type SharedDesign, type Axle, centerLinkDefaults, type DamperCurveText,
   type NodeModes, type NodeMode,
@@ -71,7 +71,7 @@ import { strengthToJson, readStrength } from '../core/suspension/strength';
 import { readLearning } from '../core/optimize/heldLearning';
 import { LOWER_LIMIT_GOALS, GOAL_KINDS, type GoalKind } from '../core/optimize/corner';
 import { VEHICLE_GOAL_KINDS } from '../core/optimize/vehicle';
-import { LIST_KINDS, newRow, listKindOfCorner, isScoped, withEveryGoal, type GoalRow, type ListKind } from './goalList';
+import { LIST_KINDS, newRow, listKindOfCorner, isScoped, withEveryGoal, TEST_KINDS, type GoalRow, type ListKind } from './goalList';
 import { LIMIT_KINDS, newLimit, defaultLimits, withEveryLimit, USUAL_KINDS, type LimitRow } from './limitList';
 import { checkDriveline, matchesSettings, type Driveline, type MotorSpec } from './driveline';
 import { torqueReactionOf, DEFAULT_FINAL_DRIVE } from './torqueReaction';
@@ -89,7 +89,7 @@ import { SECOND_KEYS, SECOND_META, newSecond, type EditableSecond } from './seco
 import { isTireId, tidyTires, type TireSpec } from './tireNodes';
 
 export const FILE_FORMAT = 'suspension-calculator-project';
-export const FORMAT_VERSION = 97;
+export const FORMAT_VERSION = 99;
 export const APP_VERSION: string = pkg.version;
 
 type FieldJson = { text: string; value: number };
@@ -161,7 +161,7 @@ export interface ProjectFile {
     lateralG: FieldJson; brakingG: FieldJson; accelG: FieldJson; keepClose: FieldJson; caseSource?: string; starts?: number;
     combinedLatG?: FieldJson; combinedBrakeG?: FieldJson; exitLatG?: FieldJson; exitAccelG?: FieldJson; caseWeights?: Record<string, number>;
     /** The limits (format 96; before it `bounds`, one a characteristic) and asking at them. */
-    limits?: LimitRowJson[]; askLimits?: boolean;
+    limits?: LimitRowJson[]; askLimits?: boolean; wayCheck?: WayCheckSettings;
     /** Round 12, N6 (format 62): the optimize loop's settings. */
     loop?: LoopSettings;
   };
@@ -357,6 +357,7 @@ export function serializeProject(d: DesignState, name: string, include: { tests:
       ...(d.vehicleOptimizer.caseWeights ? { caseWeights: { ...d.vehicleOptimizer.caseWeights } } : {}),
       limits: d.vehicleOptimizer.limits.map(limitJson),
       askLimits: d.vehicleOptimizer.askLimits !== false,
+      ...(d.vehicleOptimizer.wayCheck ? { wayCheck: { ...d.vehicleOptimizer.wayCheck } } : {}),
       ...loopJson(d.vehicleOptimizer.loop ?? loopInUse.get()),
       ...(d.vehicleOptimizer.heldLearning ? { heldLearning: JSON.parse(JSON.stringify(d.vehicleOptimizer.heldLearning)) as unknown } : {}),
     },
@@ -762,6 +763,12 @@ const MIGRATIONS: Record<number, (f: Json) => Json> = {
   // ten were on for everyone: the ones changed stay on, the ones left as they came are off (`limitsOfBounds`).
   // 96 → 97: two tires side by side on a hub (round 39, L3): an older file has one.
   96: (f) => ({ ...f, formatVersion: 97 }),
+  // 97 → 98: a goal's level (must meet, if possible) and when what is in its way is looked for (round 40): none in an older file.
+  97: (f) => ({ ...f, formatVersion: 98 }),
+  // 98 → 99: the tests' own goals on from the start (round 40; the user: "the test goals were not on by default like they
+  // should"). An older file's were listed off while a run on the tests counted them all the same: the time with a weight of 1.
+  98: (f) => ({ ...f, formatVersion: 99, ...(isObj(f.vehicleOptimizer) && Array.isArray(f.vehicleOptimizer.goals) ? { vehicleOptimizer: { ...f.vehicleOptimizer, goals: f.vehicleOptimizer.goals.map((g: unknown) => (
+    isObj(g) && !g.on && (TEST_KINDS as readonly string[]).includes(String(g.kind)) ? { ...g, on: true, ...(g.kind === 'testTime' ? { weight: { text: '1', value: 1 } } : {}) } : g)) } } : {}) }),
   95: (f) => ({ ...f, formatVersion: 96, ...(isObj(f.vehicleOptimizer) ? { vehicleOptimizer: limitsOfBounds(f.vehicleOptimizer) } : {}) }),
   39:(f) => ({ ...f, formatVersion: 40, ...(isObj(f.vehicle) && isObj(f.vehicle.fields) ? { vehicle: { ...f.vehicle, fields: { ...f.vehicle.fields, rollingResistance: { text: '0', value: 0 } } } } : {}) }),
   // 34 → 35: aero side force, roll sensitivity and balance shift off.
@@ -985,19 +992,19 @@ function readDimensions(raw: unknown, warnings: string[]): HeldDimension[] {
 }
 
 /** A goal as saved (N3: `lo: null` — a lower limit removed; `range` — the range used instead of the target). */
-type GoalJson = { on: boolean; target: FieldJson; weight: FieldJson; lo?: FieldJson | null; hi?: FieldJson; range?: boolean };
+type GoalJson = { on: boolean; target: FieldJson; weight: FieldJson; lo?: FieldJson | null; hi?: FieldJson; range?: boolean; level?: string };
 function goalJson(k: string, g: GoalSetting): GoalJson {
   return {
     on: g.on, target: fj(g.target), weight: fj(g.weight),
     ...(g.lo ? { lo: fj(g.lo) } : LOWER_LIMIT_GOALS.includes(k) ? { lo: null } : {}),
-    ...(g.hi ? { hi: fj(g.hi) } : {}), ...(g.range ? { range: true } : {}),
+    ...(g.hi ? { hi: fj(g.hi) } : {}), ...(g.range ? { range: true } : {}), ...(g.level ? { level: g.level } : {}),
   };
 }
 /** N3: a goal read back: its range / lower limit when saved; a file without them keeps the default (`d`). */
 function readGoal(k: string, g: Json, d: GoalSetting, rf: (x: unknown, q: Quantity, fb: Field, where: string) => Field): GoalSetting {
   const lo = g.lo === null ? undefined : isObj(g.lo) ? rf(g.lo, 'ratio', d.lo ?? d.target, `${k} lower end`) : 'lo' in g ? undefined : d.lo;
   const hi = isObj(g.hi) ? rf(g.hi, 'ratio', d.hi ?? d.target, `${k} upper end`) : undefined;
-  return { on: g.on === true, target: rf(g.target, 'ratio', d.target, `${k} target`), weight: rf(g.weight, 'ratio', d.weight, `${k} weight`), ...(lo ? { lo } : {}), ...(hi ? { hi } : {}), ...(g.range === true ? { range: true } : {}) };
+  return { on: g.on === true, target: rf(g.target, 'ratio', d.target, `${k} target`), weight: rf(g.weight, 'ratio', d.weight, `${k} weight`), ...(lo ? { lo } : {}), ...(hi ? { hi } : {}), ...(g.range === true ? { range: true } : {}), ...(g.level === 'must' || g.level === 'ifPossible' ? { level: g.level } : {}) };
 }
 
 /** Format 67: a goal row as saved (its kind, the corners it is about when not all four, its settings). */
@@ -1141,9 +1148,16 @@ function readVehicleOptimizer(raw: unknown, warnings: string[]): VehicleOptimize
     ...(cw && Object.keys(cw).length ? { caseWeights: cw } : {}),
     limits: readLimits(raw.limits, rf),
     askLimits: raw.askLimits !== false,
+    ...(isObj(raw.wayCheck) ? { wayCheck: readWayCheck(raw.wayCheck) } : {}),
     ...readLoop(raw.loop),
     ...(() => { const l = readLearning(raw.heldLearning); return l ? { heldLearning: l } : {}; })(),
   };
+}
+
+/** Round 40: when what is in a goal's way is looked for. */
+function readWayCheck(raw: Json): WayCheckSettings {
+  const when = (x: unknown, d: WayCheck): WayCheck => (x === 'always' || x === 'past' || x === 'click' ? x : d);
+  return { runs: when(raw.runs, DEFAULT_WAY_CHECK.runs), tests: when(raw.tests, DEFAULT_WAY_CHECK.tests), past: typeof raw.past === 'number' && raw.past >= 1 ? raw.past : DEFAULT_WAY_CHECK.past };
 }
 
 /** The loop's settings as saved (none known: none written). */

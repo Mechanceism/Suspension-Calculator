@@ -18,7 +18,7 @@ const setGoalGroup = (mode: GoalGroupMode) => { useGoalGroup.setState({ mode });
 const GROUPS: { id: GoalGroupMode; label: string; title: string }[] = [
   { id: 'type', label: 'Type', title: 'Tires, geometry, body…; your order within each' },
   { id: 'corner', label: 'Corner', title: 'The corners each row is about; your order within each' },
-  { id: 'own', label: 'My order', title: 'One list, in the order you drag the rows to. The order is only for reading: how much a goal counts is its weight.' },
+  { id: 'own', label: 'My order', title: 'One list, in the order you drag the rows to. The order is only for reading: how much a goal counts is its level and its weight.' },
 ];
 
 /** R3: a row's corners: *All*, or the corners ticked (at least one). */
@@ -41,7 +41,7 @@ export function ScopeCell({ row, onChange }: { row: ListRow; onChange: (corners:
   );
 }
 
-export function RowTable<T extends ListRow>({ what, rows, show, kinds, nameOf, titleOf, make, onChange, columns, cells, notes, warn, picked, onPick, empty }: {
+export function RowTable<T extends ListRow>({ what, rows, show, kinds, nameOf, titleOf, make, onChange, columns, cells, notes, warn, picked, onPick, empty, lead }: {
   /** One and several, in words: *goal*, *goals*. */
   what: [string, string];
   rows: readonly T[];
@@ -61,6 +61,8 @@ export function RowTable<T extends ListRow>({ what, rows, show, kinds, nameOf, t
   notes: ReadonlyMap<string, { text: ReactNode; blocked?: boolean }>;
   /** Rows marked ⚠ (their title says why). */
   warn?: ReadonlySet<string>;
+  /** The group put first when grouped by type. */
+  lead?: string;
   /** The row shown in the view (its name clicked). */
   picked?: string | null;
   onPick?: (r: T) => void;
@@ -70,7 +72,7 @@ export function RowTable<T extends ListRow>({ what, rows, show, kinds, nameOf, t
   const [drag, setDrag] = useState<string | null>(null);
   const [over, setOver] = useState<{ id: string; after: boolean } | null>(null);
   const shown = rows.filter((r) => kinds.includes(r.kind) && (!show || show(r)));
-  const sections = rowSections(shown, mode);
+  const sections = rowSections(shown, mode).sort((a, b) => Number(b.key === lead) - Number(a.key === lead));
   const left = missingKinds(shown, kinds);
   const patch = (id: string, p: Partial<T>) => onChange(rows.map((r) => (r.id === id ? { ...r, ...p } : r)));
   const place = (id: string, to: string, after: boolean) => {

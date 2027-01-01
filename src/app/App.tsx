@@ -10,14 +10,15 @@ import { AskDialog } from './panels/AskDialog';
 import { WindowButtons } from './desktop/WindowButtons';
 import { Icon, Logo } from './icons';
 import { OptimizerPicker, OptimizeRun, OptimizeSettings, OptimizeWindow } from './panels/OptimizeMenu';
-import { showGoalView, useGoalView, useOptimizeMenu } from './optimizeMenuStore';
+import { showDrive, showGoalView, useDriveShown, useGoalView, useOptimizeMenu } from './optimizeMenuStore';
+import { watchTestsLoop } from './optimizeRuns';
 import { GoalView } from './panels/GoalView';
 import { AeroResults, AeroSidebar } from './panels/AeroTab';
 import { TabSwitch } from './panels/TabSwitch';
 import { StrengthWindow, useCarsPartWorst } from './panels/StrengthMenu';
 import { LinkingMenu } from './panels/LinkingMenu';
 import { partPaint, useStrengthBy } from './strengthPaint';
-import { TestsSidebar as TestsSidebarRaw, TestResults as TestResultsRaw, TestViewBar as TestViewBarRaw, useActiveTest } from './panels/TestsPanels';
+import { TestsSidebar as TestsSidebarRaw, TestResults as TestResultsRaw, TestViewBar as TestViewBarRaw, DriveBar, useActiveTest } from './panels/TestsPanels';
 import { CourseViewport, useTestView, setTestView } from './viewport/CourseView';
 import { NodeView } from './nodes/NodeView';
 import { ConsoleWindow } from './console/ConsoleWindow';
@@ -51,12 +52,14 @@ function TestsViewSwitch() {
  */
 function ViewModeBar({ tests, optimize }: { tests: boolean; optimize: boolean }) {
   const on = useNodeView((s) => s.on);
-  const goal = useGoalView((s) => s.on) && optimize && !on;
+  const drive = useDriveShown() && !on, drives = useOptimizeMenu((s) => s.tab === 'tests') && optimize;
+  const goal = useGoalView((s) => s.on) && optimize && !on && !drive;
   return (
     <div className="view-mode-bar">
       <div className="view-mode-switch" role="tablist" aria-label="View area">
         {optimize && <button role="tab" aria-selected={goal} className={`chip${goal ? ' on' : ''}`} onClick={() => { setNodesOn(false); showGoalView(true); }} title="The goal or limit clicked in the list: what it is now, what it asks for, and what it means on the car">Goal</button>}
-        <button role="tab" aria-selected={!on && !goal} className={`chip${!on && !goal ? ' on' : ''}`} onClick={() => { setNodesOn(false); if (optimize) showGoalView(false); }} title="The 3D view">3D</button>
+        {drives && <button role="tab" aria-selected={drive} className={`chip${drive ? ' on' : ''}`} onClick={() => { setNodesOn(false); showDrive(); }} title="The car driving the test: each design as the optimizer tries it, or the last run played back">Course</button>}
+        <button role="tab" aria-selected={!on && !goal && !drive} className={`chip${!on && !goal && !drive ? ' on' : ''}`} onClick={() => { setNodesOn(false); if (optimize) showGoalView(false); }} title="The 3D view">3D</button>
         <button role="tab" aria-selected={on} className={`chip${on ? ' on' : ''}`} onClick={() => setNodesOn(true)} title="The node view: every part as a node, wired as they connect (like Blender's node editor)">Nodes</button>
       </div>
       {tests && !on && <TestsViewSwitch />}
@@ -139,7 +142,8 @@ function ViewStack({ corner, vehicle, active, cars = [], course }: {
   const nodesOn = useNodeView((s) => s.on);
   const workspace = useApp((s) => s.workspace);
   const seen = useWindows((s) => winShown(s, 'view'));
-  const goalOn = useGoalView((s) => s.on) && workspace === 'optimize' && !nodesOn;
+  const driving = useDriveShown();
+  const goalOn = useGoalView((s) => s.on) && workspace === 'optimize' && !nodesOn && !driving;
   const live = (k: ViewKey) => active === k && !nodesOn && !goalOn && seen;
   // Build the others a little after start, one at a time, so the first visit to each doesn't flash either.
   useEffect(() => {
@@ -183,7 +187,7 @@ function ViewStack({ corner, vehicle, active, cars = [], course }: {
       </Keep>}
       {nodesOn && <div className="node-slot"><NodeView /></div>}
       {goalOn && <GoalView />}
-      <ViewModeBar optimize={workspace === 'optimize'} tests={active === 'testsStatic' || active === 'testsDynamic'} />
+      <ViewModeBar optimize={workspace === 'optimize'} tests={!driving && (active === 'testsStatic' || active === 'testsDynamic')} />
     </div>
   );
 }
@@ -286,7 +290,8 @@ export function App() {
   // Round 38, U4: the Optimize tab shows what its optimizer works on: the corner, or the car.
   const optimizeCorner = useOptimizeMenu((s) => s.tab === 'corner') && workspace === 'optimize';
   const oneCorner = workspace === 'corner' || compareCorners || optimizeCorner;
-  const activeView: ViewKey = workspace === 'tests' || compareTests ? (testMode === 'static' ? 'testsStatic' : 'testsDynamic') : oneCorner ? 'corner' : 'vehicle';
+  const driving = useDriveShown();
+  const activeView: ViewKey = driving ? 'testsDynamic' : workspace === 'tests' || compareTests ? (testMode === 'static' ? 'testsStatic' : 'testsDynamic') : oneCorner ? 'corner' : 'vehicle';
   const course = useMemo(() => {
     if (!compareTests) return undefined;
     const row = pickedRow();
@@ -330,6 +335,7 @@ export function App() {
   dirtyNow.current = dirty;
   useEffect(() => showTitle(projectName, dirty), [projectName, dirty]);
   useEffect(() => closeAsks(() => dirtyNow.current), []);
+  useEffect(watchTestsLoop, []);
 
   // Warn before closing the tab with unsaved changes.
   useEffect(() => {
@@ -372,8 +378,8 @@ export function App() {
   // Round 38, U3: the page is a grid of windows, each tab with its own layout.
   useLayoutEffect(() => setTab(workspace), [workspace]);
   const goalOn = useGoalView((s) => s.on), nodesOn = useNodeView((s) => s.on);
-  const goalShown = goalOn && !nodesOn && workspace === 'optimize';
-  const bar = oneCorner ? <MotionBar model={model} /> : compareTests ? <PlaybackBar test={course?.test ?? null} compare /> : workspace === 'tests' ? <TestViewBar /> : <VehicleMotionBar />;
+  const goalShown = goalOn && !nodesOn && workspace === 'optimize' && !driving;
+  const bar = driving ? <DriveBar /> : oneCorner ? <MotionBar model={model} /> : compareTests ? <PlaybackBar test={course?.test ?? null} compare /> : workspace === 'tests' ? <TestViewBar /> : <VehicleMotionBar />;
   const contents: WinContents = {
     inputs: workspace === 'corner' ? { title: 'Inputs', body: <LeftSidebar model={panelModel} /> }
       : workspace === 'compare' ? { title: 'Cars', body: <div className="tab-body"><CompareSidebar /></div> }
@@ -392,7 +398,7 @@ export function App() {
     console: { title: 'Console', body: <ConsoleWindow /> },
     // (One view window for every tab: the 3D views are kept, not rebuilt — no black flash.)
     view: { title: 'View', body: <ViewStack corner={model} vehicle={vehicleShown} active={activeView} cars={inCompare ? cars : NO_CARS} course={course} /> },
-    motion: { title: workspace === 'tests' || compareTests ? 'Playback' : 'Motion', body: bar, off: goalShown }, // (O6: it poses the car in the 3D view, which the goal's picture covers.)
+    motion: { title: workspace === 'tests' || compareTests || driving ? 'Playback' : 'Motion', body: bar, off: goalShown }, // (O6: it poses the car in the 3D view, which the goal's picture covers.)
     optimize: { title: 'Optimize', body: <OptimizeWindow />, off: workspace === 'optimize' },
     strength: { title: 'Part strengths', scroll: true, body: <StrengthWindow /> },
     show: { title: 'View options', scroll: true, body: <div className="view-window"><ViewOptions /></div> },
@@ -426,7 +432,7 @@ export function App() {
       <LimitAskDialog />
       <Notice />
       <WindowArea contents={contents} />
-      <StatusBar view={activeView} editable={!inCompare && workspace !== 'tests'} />
+      <StatusBar view={activeView} editable={!inCompare && workspace !== 'tests' && !driving} />
       <AskDialog />
     </div>
   );

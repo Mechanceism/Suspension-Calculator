@@ -104,7 +104,14 @@ export const GOAL_KINDS = Object.keys(GOAL_META) as GoalKind[];
  * them counts (the target unused); a limit goal (a maximum) can have a lower limit `lo` too (e.g. steering effort
  * at speed: not so light that a hair steers the car).
  */
-export interface Goal { kind: GoalKind; target: number; weight: number; lo?: number; hi?: number }
+/**
+ * Round 40: the order goals are met in (engine: levels.rs). *must* first, then the usual ones (absent), then *ifPossible*;
+ * what an earlier level reached is held for the next. `first` is above them all: the check of what is in a goal's way.
+ */
+export type GoalLevel = 'first' | 'must' | 'normal' | 'ifPossible';
+export interface Goal { kind: GoalKind; target: number; weight: number; lo?: number; hi?: number; level?: GoalLevel }
+/** How far off each goal of a weight is (tolerances) and what it costs by its weight; and what the limits and the rest cost. */
+export interface GoalMisses { goals: { miss: number; cost: number }[]; rest: number }
 
 /** N3: the goals that can be a range instead of a target (one value each, not a curve). */
 export const CORNER_RANGE_GOALS: readonly GoalKind[] = ['rollCamber', 'rollCenter', 'kpi', 'caster', 'scrubRadius', 'trail', 'antiAngle', 'ackermann', 'motionRatio'];
@@ -163,6 +170,8 @@ export interface CornerProblem {
   maxIterations?: number;
   /** Gradient runs: 1 = from the current design only; more = also from the best DOE samples (wider search). */
   starts?: number;
+  /** Round 40: where the search starts, when not at the design (its variables' values). */
+  from?: number[];
 }
 
 export function getPoint(g: DoubleWishboneGeometry, id: HardpointId): Vec3 | undefined {
@@ -256,4 +265,6 @@ export type ProgressInfo = { iteration: number; cost: number; cost0: number; eva
 /** Before / after report for variable values x (also used for a stopped run's best point so far). */
 export const reportCorner: (p: CornerProblem, x: number[]) => CornerReport = engine('reportCorner');
 
+/** Round 40: how far off the goals are at `x`, in the problem's order. */
+export const cornerMisses: (p: CornerProblem, x: number[]) => GoalMisses | null = engine('cornerMisses');
 export const optimizeCorner: (p: CornerProblem, onIteration?: (info: ProgressInfo) => boolean | void) => CornerOptimizeResult = engineAsking('optimizeCorner');

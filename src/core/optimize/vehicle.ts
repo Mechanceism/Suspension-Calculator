@@ -39,7 +39,7 @@ import type { EffortSpec } from '../suspension/steeringEffort';
 import type { BrakeSystem, BrakeDetail, BiasCurve } from '../vehicle/brakes';
 import type { ShimmySpec } from './shimmyOf';
 import type { SteerSystem } from '../tests/steerTorque';
-import { sampleCorner, type Variable, type Hold, type ProgressInfo, type Goal, type GoalKind } from './corner';
+import { sampleCorner, type Variable, type Hold, type ProgressInfo, type Goal, type GoalKind, type GoalLevel, type GoalMisses } from './corner';
 
 export type VehicleGoalKind =
   | 'grip' | 'lateralLimit' | 'brakingLimit' | 'contactArea' | 'inclination' | 'roll' | 'lltd' | 'rollStiffness' | 'pitch' | 'antiDive' | 'antiSquat' | 'bumpSteer' | 'testPass' | 'testReserve' | 'testTime'
@@ -95,7 +95,7 @@ export const VEHICLE_GOAL_KINDS = Object.keys(VEHICLE_GOAL_META) as VehicleGoalK
  * Round 16, R3: `corners` — the corners it is about (absent: all four), for the goals about tires and corners
  * (SCOPED_GOALS); a kind may be given more than once, each with its own scope and target.
  */
-export interface VehicleGoal { kind: VehicleGoalKind; target: number; weight: number; lo?: number; hi?: number; corners?: CornerId[] }
+export interface VehicleGoal { kind: VehicleGoalKind; target: number; weight: number; lo?: number; hi?: number; corners?: CornerId[]; level?: GoalLevel }
 /** R3: the whole-car goals about tires and corners, which take a scope (the rest are the car's own). */
 export const SCOPED_GOALS: readonly VehicleGoalKind[] = ['grip', 'contactArea', 'inclination', 'bumpSteer', 'steeringEffort', 'parkingEffort', 'scrubLimit', 'recentering', 'partStrength'];
 /**
@@ -334,6 +334,8 @@ export interface VehicleProblem {
   maxIterations?: number;
   /** Gradient runs: 1 = from the current design only; more = also from the best DOE samples (wider search). */
   starts?: number;
+  /** Round 40: where the search starts, when not at the car as it is (its variables' values). */
+  from?: number[];
   /** Corner-table samples per evaluation (fewer = faster). */
   tableSamples?: number;
 }
@@ -619,6 +621,8 @@ export function vehicleObjective(p: VehicleProblem) {
   return { ...o, residuals: (x: number[]): number[] | null => call('objectiveResiduals', [kept, x]) };
 }
 
+/** Round 40: how far off the goals are at `x`: the car's in their order, then each design's own, design by design. */
+export const vehicleMisses: (p: VehicleProblem, x: number[]) => GoalMisses | null = engine('vehicleMisses');
 export const optimizeVehicle: (p: VehicleProblem, onIteration?: (info: ProgressInfo) => boolean | void) => VehicleOptimizeResult = engineAsking('optimizeVehicle');
 
 /** The free variables' start and range (without evaluating anything). */

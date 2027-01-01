@@ -2,6 +2,7 @@
 use super::dimensions::*;
 use super::key_dims::*;
 use super::least_squares::*;
+use super::levels::*;
 use super::search::*;
 use crate::fault::attempt;
 use crate::jsm::*;
@@ -72,8 +73,9 @@ use GoalKind as K;
 pub struct Goal {
     pub kind: GoalKind, pub target: f64, pub weight: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")] pub lo: Option<f64>, #[serde(default, skip_serializing_if = "Option::is_none")] pub hi: Option<f64>,
+    #[serde(default)] pub level: Level,
 }
-impl Goal { pub fn of(kind: GoalKind) -> Goal { Goal { kind, target: 0.0, weight: 1.0, lo: None, hi: None } } }
+impl Goal { pub fn of(kind: GoalKind) -> Goal { Goal { kind, target: 0.0, weight: 1.0, lo: None, hi: None, level: Level::Normal } } }
 /// How far a value is from its target, or outside its range.
 pub fn goal_miss(v: f64, target: f64, lo: Option<f64>, hi: Option<f64>) -> f64 {
     if let (Some(lo), Some(hi)) = (lo, hi) { return if v < lo { v - lo } else if v > hi { v - hi } else { 0.0 }; }
@@ -160,6 +162,7 @@ pub struct SampleAt {
 pub struct CornerProblem {
     pub geometry: CornerGeometry, #[serde(flatten)] pub at: SampleAt, pub goals: Vec<Goal>, pub variables: Vec<Variable>, #[serde(default)] pub holds: Vec<Hold>, #[serde(default)] pub ranges: Vec<HoldRange>,
     #[serde(default)] pub bounds: Vec<CornerLimit>, #[serde(default)] pub keep_close: Option<f64>, #[serde(default)] pub max_iterations: Option<usize>, #[serde(default)] pub starts: Option<f64>,
+    /** Where the search starts, when not at the design. */ #[serde(default)] pub from: Option<Vec<f64>>,
 }
 /// The design with its variables at `x` (settings that aren't the corner's own are left to the car).
 pub fn with_variables(g: &CornerGeometry, vars: &[&Variable], x: &[f64]) -> CornerGeometry {
@@ -379,29 +382,36 @@ impl CornerProblem {
             at_bounds: self.bounds.iter().filter_map(|b| { let value = b.value(after.as_ref())?; let a = b.ends.at(value, b.value(before.as_ref()), b.kind.tolerance())?; Some(AtLimit { id: b.id.clone(), root: None, kind: b.kind, side: a.side, value, bound: a.bound, held: a.set.is_some(), set: a.set }) }).collect(),
         }
     }
-    pub fn optimize(&self, on: &mut OnIteration) -> CornerReport {
+    /// What a design of this corner is judged by.
+    fn judge(&self) -> (impl Fn(&[f64]) -> Option<Judged> + '_, Vec<Worth>) {
         let goals: Vec<&Goal> = self.goals.iter().filter(|g| g.weight > 0.0).collect();
         let kinds: Vec<GoalKind> = goals.iter().map(|g| g.kind).chain(self.bounds.iter().map(|b| b.kind)).collect();
         let x0 = self.start();
-        let (lo, hi): (Vec<f64>, Vec<f64>) = self.variables.iter().map(|v| (v.low(), v.high())).unzip();
+        let worth = goals.iter().map(|g| Worth { level: g.level, root: sqrt(g.weight) }).collect();
         let holds: Vec<(&Hold, f64)> = self.holds.iter().map(|h| (h, hold_target(&self.geometry, h))).collect();
         let keep = sqrt(self.keep_close.unwrap_or(0.01));
         let first = sample_corner(&self.geometry, &self.at, Some(&kinds));
         let refs: Vec<Option<f64>> = goals.iter().map(|g| first.as_ref().filter(|_| g.kind.how() == How::Maximize).and_then(|s| goal_value(g.kind, s, 0.0))).collect();
         let started: Vec<Option<f64>> = self.bounds.iter().map(|b| b.value(first.as_ref())).collect();
-        let residuals = |x: &[f64]| attempt(|| {
+        (move |x: &[f64]| attempt(|| {
             let g = self.design_at(x);
             let s = sample_corner(&g, &self.sampled_at(x), Some(&kinds))?;
+            let judged = goals.iter().zip(&refs).map(|(goal, start)| corner_goal_residuals(goal, &s, *start)).collect();
             let mut r = vec![];
-            for (goal, start) in goals.iter().zip(&refs) { let w = sqrt(goal.weight); r.extend(corner_goal_residuals(goal, &s, *start).iter().map(|v| w * v)); }
             for (h, v0) in &holds { r.push((hold_value(&g, h) - v0) / 1e-3); }
             for q in &self.ranges { r.push(q.miss(hold_value(&g, &q.hold))); }
             r.extend(x.iter().zip(&x0).map(|(v, x0)| (keep * (v - x0)) / 10.0));
             r.extend(self.bounds.iter().zip(&started).map(|(b, s0)| b.ends.residual(b.value(Some(&s)), *s0, b.kind.tolerance())));
-            Some(r)
-        }).ok()?;
+            Some(Judged { goals: judged, rest: r })
+        }).ok()?, worth)
+    }
+    /// How far off each goal (of a weight) is at `x`.
+    pub fn misses(&self, x: &[f64]) -> Option<Misses> { let (judge, worth) = self.judge(); judge(x).map(|j| misses(&j, &worth)) }
+    pub fn optimize(&self, on: &mut OnIteration) -> CornerReport {
+        let (judge, worth) = self.judge();
+        let (lo, hi): (Vec<f64>, Vec<f64>) = self.variables.iter().map(|v| (v.low(), v.high())).unzip();
         let o = LsqOptions { max_iterations: self.max_iterations.unwrap_or(60), step: 0.01, rel_tol: 1e-7, ..Default::default() };
-        let lsq = multi_start(&mut one_by_one(residuals), &x0, &lo, &hi, &o, self.starts.unwrap_or(1.0), on);
+        let lsq = by_levels(&mut |xs| xs.iter().map(|x| judge(x)).collect(), &worth, &self.start(), self.from.as_deref(), &lo, &hi, &o, self.starts.unwrap_or(1.0), on);
         CornerReport { lsq: Some(lsq.clone()), ..self.report(&lsq.lsq.x) }
     }
 }

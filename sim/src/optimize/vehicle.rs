@@ -2,6 +2,7 @@
 use super::corner::*;
 use super::key_dims::*;
 use super::least_squares::*;
+use super::levels::*;
 use super::search::*;
 use crate::assemble::*;
 use crate::checks::*;
@@ -47,7 +48,7 @@ use VehicleGoalKind as V;
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct VehicleGoal {
     pub kind: VehicleGoalKind, pub target: f64, pub weight: f64, #[serde(default)] pub lo: Option<f64>, #[serde(default)] pub hi: Option<f64>,
-    /** Only for these corners. */ #[serde(default)] pub corners: Vec<CornerId>,
+    /** Only for these corners. */ #[serde(default)] pub corners: Vec<CornerId>, #[serde(default)] pub level: Level,
 }
 /// What a limit is on: each design's number, or the car's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -92,6 +93,7 @@ pub struct VehicleHold { pub root: CornerId, #[serde(flatten)] pub hold: Hold }
 pub struct Ask {
     pub effort: CorOpt<EffortSpec>, pub design_goals: Vec<DesignGoal>, pub states: Vec<RoadState>, #[serde(rename = "limitBrakingG")] pub limit_braking_g: Option<f64>, pub drop_calibration: Option<f64>, pub cases: Cases, pub goals: Vec<VehicleGoal>, pub bounds: Vec<Bound>,
     pub variables: Vec<Variable>, pub holds: Vec<VehicleHold>, pub ranges: Vec<HoldRange>, pub grip: Option<GripModel>, pub keep_close: Option<f64>, pub max_iterations: Option<usize>, pub starts: Option<f64>,
+    /** Where the search starts, when not at the car as it is. */ pub from: Option<Vec<f64>>,
 }
 /// The car and what's asked of it (one object in the app).
 #[derive(Clone, Debug)]
@@ -555,30 +557,35 @@ impl Objective {
         }
     }
     fn evaluate(&self, q: &OptProblem, x: &[f64]) -> Option<VehicleEval> { evaluate_vehicle(&q.ask, &q.car, geometries_at(&self.p, x), Some(&self.guesses), None, false) }
-    pub fn residuals(&self, x: &[f64]) -> Option<Vec<f64>> { attempt(|| { let q = at_x(&self.p, x); self.residuals_of(x, &q, &self.evaluate(&q, x)?) }).ok()? }
+    pub fn residuals(&self, x: &[f64]) -> Option<Vec<f64>> { attempt(|| { let q = at_x(&self.p, x); Some(self.judged_of(x, &q, &self.evaluate(&q, x)?).flat(&self.worth())) }).ok()? }
+    pub fn judge(&self, x: &[f64]) -> Option<Judged> { attempt(|| { let q = at_x(&self.p, x); Some(self.judged_of(x, &q, &self.evaluate(&q, x)?)) }).ok()? }
+    /// The goals' worth, in the order they're judged: the car's, then each design's own.
+    pub fn worth(&self) -> Vec<Worth> { self.goals.iter().map(|g| (g.level, g.weight)).chain(self.designs.iter().flat_map(|d| d.1.iter().map(|g| (g.level, g.weight)))).map(|(level, w)| Worth { level, root: sqrt(w) }).collect() }
+    /// How far off each goal is at `x`.
+    pub fn misses(&self, x: &[f64]) -> Option<Misses> { self.judge(x).map(|j| misses(&j, &self.worth())) }
     /// `q`: the car as `x` makes it. Its goals are read with its own setup, not the one it started from.
-    fn residuals_of(&self, x: &[f64], q: &OptProblem, e: &VehicleEval) -> Option<Vec<f64>> {
+    fn judged_of(&self, x: &[f64], q: &OptProblem, e: &VehicleEval) -> Judged {
         let (p, geoms) = (&self.p, &e.geometries);
         let hold = |k: CornerId, h: &Hold| geoms[k.k()].as_ref().map_or(f64::NAN, |g| hold_value(g, h));
-        let mut r = vec![];
-        for (g, start) in self.goals.iter().zip(&self.refs) { let w = sqrt(g.weight); r.extend(goal_residuals(g, q, e, *start).iter().map(|v| w * v)); }
+        let mut judged: Vec<Vec<f64>> = self.goals.iter().zip(&self.refs).map(|(g, start)| goal_residuals(g, q, e, *start)).collect();
         for (k, list) in &self.designs {
             let s = geoms[*k].as_ref().and_then(|g| design_samples(&q.car, g, list));
-            for g in list { let w = sqrt(g.weight); match &s { None => r.push(w * BAD), Some(s) => r.extend(corner_goal_residuals(g, s, None).iter().map(|v| w * v)) } }
+            judged.extend(list.iter().map(|g| s.as_ref().map_or(vec![BAD], |s| corner_goal_residuals(g, s, None))));
         }
+        let mut r = vec![];
         for (h, v0) in p.ask.holds.iter().zip(&self.holds) { r.push((hold(h.root, &h.hold) - v0) / 1e-3); }
         for q in &p.ask.ranges { if let Some(k) = q.root { r.push(q.miss(hold(k, &q.hold))); } }
         let keep = sqrt(p.ask.keep_close.unwrap_or(0.01));
         r.extend(x.iter().zip(&self.bounds.x0).map(|(v, x0)| (keep * (v - x0)) / 10.0));
         r.extend(packaging_residuals(p, geoms, e));
         if !p.ask.bounds.is_empty() { r.extend(bound_residuals(q, e, &self.start)); }
-        Some(r)
+        Judged { goals: judged, rest: r }
     }
     /// The cost and every goal's number.
     pub fn sample(&self, x: &[f64]) -> SensitivitySample {
         let q = at_x(&self.p, x);
         let e = self.evaluate(&q, x);
-        let r = e.as_ref().and_then(|e| self.residuals_of(x, &q, e));
+        let r = e.as_ref().map(|e| self.judged_of(x, &q, e).flat(&self.worth()));
         SensitivitySample { cost: r.as_ref().map_or(f64::NAN, |r| half2(r)), values: self.goals.iter().map(|g| e.as_ref().filter(|_| r.is_some()).and_then(|e| vehicle_goal_value(g.kind, &q, e, &[])).unwrap_or(f64::NAN)).collect() }
     }
 }
@@ -614,7 +621,7 @@ pub const TOGETHER: usize = 4;
 pub fn optimize_vehicle(p: &OptProblem, parallel: usize, all: crate::jobs::Workers, on: &mut OnIteration) -> VehicleReport {
     let o = Objective::new(p);
     let opts = LsqOptions { max_iterations: p.ask.max_iterations.unwrap_or(40), step: 0.02, rel_tol: 1e-6, parallel, ..Default::default() };
-    let lsq = multi_start(&mut |xs| all.map(xs, |x| o.residuals(x)), &o.bounds.x0, &o.bounds.lo, &o.bounds.hi, &opts, p.ask.starts.unwrap_or(1.0), on);
+    let lsq = by_levels(&mut |xs| all.map(xs, |x| o.judge(x)), &o.worth(), &o.bounds.x0, p.ask.from.as_deref(), &o.bounds.lo, &o.bounds.hi, &opts, p.ask.starts.unwrap_or(1.0), on);
     VehicleReport { lsq: Some(lsq.clone()), ..report_vehicle(p, &lsq.lsq.x) }
 }
 #[derive(Clone, Debug, Serialize)]

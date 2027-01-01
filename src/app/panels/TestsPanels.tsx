@@ -52,7 +52,7 @@ import { fromDisplay, localNow, toDisplay, useDisplay } from '../units';
 import { openOptimizeSettings, useOptimizeMenu } from '../optimizeMenuStore';
 import { RunWith, named } from './RunWith';
 import { OutsideUsual, outsideOfCar } from './OutsideUsual';
-import { useLoop, estimateText, optimizeTests, exploreRanges, acceptExploration, acceptSplit, setMaxWiden, isUnfixable, WIDEN_CHOICES, widenLabel, MIN_STEP_CHOICES, setMinStep, stepLabel, DRIVE_TRIES_CHOICES, setDriveTries, SEARCH_MOVES_CHOICES, setSearchMoves, resetHeldLearning, tuneSpringsDampers, setRateSettings, rateVars, RATE_SPREAD_CHOICES, RATE_BUDGET_CHOICES, rateTuningSummary, setSizeBrakes, sizeBrakesFrom, testsInScope, answerLimitAsk, pickedTests, type Scope } from '../testOptimize';
+import { useLoop, estimateText, setGoalRate, setFlatStop, optimizeTests, exploreRanges, acceptExploration, acceptSplit, setMaxWiden, isUnfixable, WIDEN_CHOICES, widenLabel, MIN_STEP_CHOICES, setMinStep, stepLabel, DRIVE_TRIES_CHOICES, setDriveTries, SEARCH_MOVES_CHOICES, setSearchMoves, resetHeldLearning, tuneSpringsDampers, setRateSettings, rateVars, RATE_SPREAD_CHOICES, RATE_BUDGET_CHOICES, rateTuningSummary, setSizeBrakes, sizeBrakesFrom, testsInScope, answerLimitAsk, pickedTests, type Scope } from '../testOptimize';
 import type { RoundProgress, LimitAsk } from '../testOptimize';
 import { CHECK_MIN } from '../../core/optimize/heldLearning';
 import { SensitivityReport } from './SearchTools';
@@ -1443,6 +1443,18 @@ export function TestsOptimizerSettings() {
         <input className="value-input small" type="number" min={0} step={0.5} value={timeWeightOf(vo.goals)} disabled={loop.running}
           onChange={(e) => { const v = Number(e.target.value); if (Number.isFinite(v) && v >= 0) setTimeGoal({ on: true, weight: { ...timeGoal.weight, text: String(v), value: v } }); }} />
         <span className="muted small-text">lap tests · 0 = time ignored · 1: 1 % faster = 1 point</span>
+      </div>
+      <div className="jm-row" title="G5: when a move is judged, what a goal off by one step (its tolerance: how near counts as met) counts as, in percent of the tests' time. 1: a step = 1 % (the default). More: the goals count more against the time; less: the time counts more. Saved with the project.">
+        <span className="muted">Goals against time</span>
+        <input className="value-input small" type="number" min={0} step={0.25} value={loop.goalRate} disabled={loop.running} aria-label="Goals against time"
+          onChange={(e) => { const v = Number(e.target.value); if (Number.isFinite(v) && v >= 0) setGoalRate(v); }} />
+        <span className="muted small-text">% of the time a goal step counts as (1 = the default)</span>
+      </div>
+      <div className="jm-row" title="G5: the points step stops once three of its passes together took less than this share off the cost (it had gone on for 25 passes, the last 20 taking 0.1 % off at 17 s each). 0: every pass. Saved with the project.">
+        <span className="muted">Points step stops at</span>
+        <input className="value-input small" type="number" min={0} step={0.1} value={loop.flatStop} disabled={loop.running} aria-label="Points step stops at"
+          onChange={(e) => { const v = Number(e.target.value); if (Number.isFinite(v) && v >= 0) setFlatStop(v); }} />
+        <span className="muted small-text">% gained over 3 passes (0.5 = the default; 0 = every pass)</span>
       </div>
     </div>
   );

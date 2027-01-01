@@ -86,12 +86,20 @@ describe('round 21: the steering let go mid-turn', () => {
     const at = (kind: 'caster' | 'trail', g: never) => goalValue(kind, sampleCorner(g, { droop: -50, bump: 50, samples: 9, goals: [{ kind, target: 0, weight: 1 }] })!)!;
     const caster = (g: never) => at('caster', g);
     expect(Math.abs(caster(p0.designs[root]!.geometry as never))).toBeLessThan(0.1);
-    const r = optimizeVehicle({ ...p0, maxIterations: 20 });
+    // (Aimed at the limits themselves, no margin inside them, as before round 42.)
+    const exact = { ...p0, goals: p0.goals.map((g) => ({ ...g, inside: 0 })) };
+    const r = optimizeVehicle({ ...exact, maxIterations: 20 });
     // (Round 39: no limit is on by itself, and it gets there with less caster, 1.6°, and the trail it needs, 23 mm.)
     expect(caster(r.geometries[root]! as never)).toBeGreaterThan(1);
     expect(at('trail', r.geometries[root]! as never)).toBeGreaterThan(10);
     const e = evaluateVehicle(p0, r.geometries as never)!;
     expect(vehicleGoalValue('returnTime', p0, e)!).toBeLessThan(1.5);
     expect(vehicleGoalValue('returnOvershoot', p0, e)!).toBeLessThan(16);
+    // G2 (round 42): with the default 5 % margin the overshoot is aimed at 14.25 % and gets under it, still by the trail
+    // (22 mm). Measured: it gets there another way, −2.4° of caster with the trail from the spindle's offset.
+    const m = optimizeVehicle({ ...p0, maxIterations: 20 }), em = evaluateVehicle(p0, m.geometries as never)!;
+    expect(at('trail', m.geometries[root]! as never)).toBeGreaterThan(10);
+    expect(vehicleGoalValue('returnOvershoot', p0, em)!).toBeLessThan(14.25 + 0.5);
+    expect(vehicleGoalValue('returnTime', p0, em)!).toBeLessThan(1.5);
   }, slow(600000));
 });

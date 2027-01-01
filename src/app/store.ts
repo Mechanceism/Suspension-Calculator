@@ -6,6 +6,7 @@ import type { CornerTopic, VehicleTopic } from './topics';
 import { create } from 'zustand';
 import { parseValue, formatValue, type Quantity } from '../core/units/units';
 import { vec3, type Vec3 } from '../core/math/vec3';
+import type { Want } from '../core/optimize/corner';
 import { customFromWishbone, type CustomLinkage } from '../core/suspension/customLinkage';
 import { customOf } from '../core/suspension/asCustom';
 import { parseSteerCurve } from '../core/tests/steer';
@@ -1152,7 +1153,11 @@ export const FORCE_META: Record<ForceKey, { label: string; color: string; hint: 
  * a limit's lower limit `lo` (steering effort; absent = none).
  */
 /** `level` (round 40): met before the usual goals (absent), or after them. */
-export interface GoalSetting { on: boolean; target: Field; weight: Field; lo?: Field; hi?: Field; range?: boolean; level?: 'must' | 'ifPossible' }
+/**
+ * A goal's settings. G1 (round 42): `want` — what it asks (absent: the kind's usual way, as `wantOf` works it out: older
+ * files); one value in `target`, two in `lo` / `hi`. G2: `inside` — how far inside a bound to aim, in percent (absent: 5).
+ */
+export interface GoalSetting { on: boolean; target: Field; weight: Field; lo?: Field; hi?: Field; range?: boolean; level?: 'must' | 'ifPossible'; want?: Want; inside?: Field }
 /**
  * Round 40: when what is in a goal's way is looked for after a run — always (any goal missed), for goals past `past` of their
  * tolerances, or only when asked — for the Corner and Whole car runs, and for the Tests' (their runs are long).
@@ -1461,7 +1466,16 @@ export interface LoopSettings {
    * batch (its tries = this ÷ the tests, at least 2); `rateBatch`: the spring / damper tuning's rate sets suggested together.
    */
   searchBatch: number; rateBatch: number;
+  /**
+   * G5 (round 42; the user: "Make it a setting for the user"): `goalRate` — what a goal off by one step (its tolerance) counts
+   * as, in percent of the tests' time, when a move is judged (1: a step = 1 %; more: the goals count more); `flatStop` — the points step stops once three
+   * passes together took less than this share off (percent; 0: every pass). Both decide the result, so they're saved.
+   */
+  goalRate: number; flatStop: number;
 }
+/** G5: the defaults (older files: what they ran with). */
+export const DEFAULT_GOAL_RATE = 1;
+export const DEFAULT_FLAT_STOP = 0.5;
 /** Round 19: the search plan's defaults (what a 12-worker computer used before: older files give the same results). */
 export const DEFAULT_SEARCH_BATCH = 12;
 export const DEFAULT_RATE_BATCH = 12;

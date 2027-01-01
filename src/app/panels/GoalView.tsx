@@ -7,24 +7,24 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from 'react';
 import { CORNER_IDS, type CornerId } from '../../core/vehicle/vehicle';
 import type { DoubleWishboneGeometry } from '../../core/suspension/doubleWishbone';
-import { goalValue, GOAL_META, reportCorner, sampleCorner, type CornerProblem, type CornerSamples, type GoalKind } from '../../core/optimize/corner';
+import { goalValue, GOAL_META, reportCorner, sampleCorner, type CornerProblem, type CornerSamples, type GoalKind, type Want } from '../../core/optimize/corner';
 import { evaluateVehicle, reportVehicle, vehicleGoalValue, VEHICLE_GOAL_META, type VehicleEval, type VehicleGoalKind, type VehicleProblem } from '../../core/optimize/vehicle';
 import { fmt } from './FieldRows';
 import { cornerKindOf, isScoped, metaOf, rowCorners, rowCovers, scopeText, usedByCar, type GoalRow, type ListKind } from '../goalList';
 import { limitMeta, type LimitRow } from '../limitList';
-import { ABOUT_DESIGN, aimEnds, aimOfGoal, aimOfLimit, BESIDE, carCurveAim, carCurveOf, curveAim, curveOf, cutAt, meets, scaleSpan, shownUntil, type Aim, type Curve } from '../goalPicture';
+import { ABOUT_DESIGN, aimEnds, aimMiss, aimOfGoal, aimOfLimit, BESIDE, carCurveAim, carCurveOf, curveAim, curveOf, cutAt, meets, scaleSpan, shownUntil, type Aim, type Curve } from '../goalPicture';
 import { caseName, carScene, type CarScene, type Role } from '../goalCar';
 import { pickRow, showAllGoals, useGoalView, useOptimizeMenu } from '../optimizeMenuStore';
 import { rootOf, useApp } from '../store';
 import { toDisplay, useDisplay } from '../units';
 import { currentResult, useRun as useTestRun } from './TestsPanels';
 import { GoalCar } from './GoalCar';
-import { GoalsChart, useRunCount } from './GoalsChart';
+import { askText, GoalsChart, lineMeta, useRunCount } from './GoalsChart';
 import { goalNumber, notBack, sampleOf, solvedNow, useBlocks, useCarProblem, useCornerProblem, useCornerRun, useVehicleRun } from './OptimizePanel';
 import { numbersOf, scaleText, ticksOf } from './Slider';
 
 type Geoms = Partial<Record<CornerId, DoubleWishboneGeometry>>;
-type ReportRow = { kind: string; target: number; before: number | null; after: number | null; lo?: number; hi?: number; corners?: CornerId[]; root?: CornerId };
+type ReportRow = { kind: string; target: number; before: number | null; after: number | null; lo?: number; hi?: number; corners?: CornerId[]; root?: CornerId; want?: Want };
 /** The design a run has so far (or ended with), and its goals before and after. */
 interface Found { geoms: Geoms; car: VehicleEval | null; rows: ReportRow[] }
 
@@ -182,11 +182,11 @@ function Picked({ list, row, corner, active }: { list: 'goals' | 'limits'; row: 
   const aim = isGoal ? aimOfGoal(row as GoalRow) : aimOfLimit(row as LimitRow);
   const say = (v: number | null) => { const n = notBack(kind, v); if (n) return n; const t = disp.text(goalNumber(unit, v), unit); return `${t.text}${v === null || !t.unit ? '' : ` ${t.unit}`}`; };
   const good = meets(aim, value, isGoal ? m.tolerance : 1e-9);
-  const off = value === null ? 0 : Math.max(aim.lo - value, value - aim.hi, 0);
+  const off = aimMiss(aim, value);
   const extra = isGoal && kind === 'bumpSteer' && corner && slope ? ` along ${disp.text(fmt(slope, 3), '°/100 mm').text} ${disp.conv('°/100 mm').unit}` : '';
   const wants = aim.wants === 'more' ? 'as much as possible' : aim.wants === 'less' ? 'as little as possible'
     : kind === 'bumpSteer' && isGoal ? `none${extra}`
-    : aim.lo === aim.hi ? say(aim.lo) : aim.lo === -Infinity && aim.hi === Infinity ? 'not set' : aim.lo === -Infinity ? `at most ${say(aim.hi)}` : aim.hi === Infinity ? `at least ${say(aim.lo)}` : `${say(aim.lo)} to ${say(aim.hi)}`;
+    : aim.out ? `outside ${say(aim.lo)} to ${say(aim.hi)}` : aim.lo === aim.hi ? say(aim.lo) : aim.lo === -Infinity && aim.hi === Infinity ? 'not set' : aim.lo === -Infinity ? `at most ${say(aim.hi)}` : aim.hi === Infinity ? `at least ${say(aim.lo)}` : `${say(aim.lo)} to ${say(aim.hi)}`;
   const name = isGoal ? m.label : limitMeta(kind).short;
   return (
       <div className="goal-view">
@@ -243,7 +243,8 @@ function Scale({ unit: base, aim, start, value, tolerance }: { unit: string; aim
   return (
     <div className="goal-scale" ref={ref}>
       <svg width={w} height={74} role="img" aria-label={`The number on a scale from ${scaleText(lo)} to ${scaleText(hi)} ${c.unit}`}>
-        {!open && !target && <rect className="allowed" x={x(a)} width={Math.max(2, x(b) - x(a))} y={24} height={20} />}
+        {!open && !target && !aim.out && <rect className="allowed" x={x(a)} width={Math.max(2, x(b) - x(a))} y={24} height={20} />}
+        {!open && aim.out && <><rect className="allowed" x={L} width={Math.max(0, x(a) - L)} y={24} height={20} /><rect className="allowed" x={x(b)} width={Math.max(0, L + W - x(b))} y={24} height={20} /></>}
         <line className="axis" x1={L} x2={L + W} y1={44} y2={44} />
         {ticks.slice(1, -1).map((t) => <line key={t.at} className="axis" x1={x(t.at)} x2={x(t.at)} y1={44} y2={t.main ? 51 : 48} />)}
         {nums.map((n) => <text key={n.at} className="tick" x={x(n.at)} y={64} textAnchor="middle">{n.text}</text>)}
@@ -441,11 +442,8 @@ function Board({ rows, corner }: { rows: ReportRow[]; corner: boolean }) {
     const m = corner || r.root ? GOAL_META[r.kind as GoalKind] : VEHICLE_GOAL_META[r.kind as VehicleGoalKind];
     const unit = r.kind === 'bumpSteer' ? '°' : m.unit;
     const say = (v: number | null) => notBack(r.kind, v) ?? disp.text(goalNumber(unit, v), unit).text;
-    const max = !!m.maximize, min = 'minimize' in m && !!m.minimize;
-    const aim: Aim = max || min ? { lo: -Infinity, hi: Infinity, wants: max ? 'more' : 'less', limit: false } : r.kind === 'bumpSteer' ? { lo: 0, hi: 0, wants: 'within', limit: false }
-      : m.limit || r.kind === 'testPass' ? { lo: r.lo ?? -Infinity, hi: r.target, wants: 'within', limit: false } : m.atLeast ? { lo: r.target, hi: Infinity, wants: 'within', limit: false }
-      : { lo: r.lo ?? r.target, hi: r.hi ?? r.target, wants: 'within', limit: false };
-    const miss = (v: number) => Math.max(aim.lo - v, v - aim.hi, 0);
+    const aim: Aim = lineMeta(r, corner || !!r.root).aim, max = aim.wants === 'more';
+    const miss = (v: number) => aimMiss(aim, v);
     const ok = meets(aim, r.after, m.tolerance);
     const gained = r.before === null || r.after === null ? null : aim.wants === 'within' ? miss(r.before) - miss(r.after) : (max ? 1 : -1) * (r.after - r.before);
     const word = ok ? '✓ met' : gained === null ? '' : say(r.before) === say(r.after) ? '– the same' : gained > 0 ? '▲ better' : '▼ worse';
@@ -465,7 +463,7 @@ function Board({ rows, corner }: { rows: ReportRow[]; corner: boolean }) {
               <td>{row ? <button className="link-btn" onClick={() => pickRow('goals', row.id)} title="Show this goal">{name}</button> : name}</td>
               <td className="mono muted">{say(r.before)}</td>
               <td className="mono"><b>{say(r.after)}</b></td>
-              <td className="mono muted">{aim.wants === 'more' ? 'max' : aim.wants === 'less' ? 'min' : aim.lo === aim.hi ? say(aim.lo) : aim.lo === -Infinity ? `≤ ${say(aim.hi)}` : aim.hi === Infinity ? `≥ ${say(aim.lo)}` : `${say(aim.lo)} – ${say(aim.hi)}`} {disp.conv(unit).unit}</td>
+              <td className="mono muted">{askText(aim, (v) => say(v))} {disp.conv(unit).unit}</td>
               <td className={ok ? 'ok-text' : word.startsWith('▼') ? 'warn-text' : 'muted'}>{word}</td>
             </tr>
           );

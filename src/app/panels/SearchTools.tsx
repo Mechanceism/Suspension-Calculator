@@ -34,6 +34,11 @@ const useSens = create<SensState>(() => ({ running: false, progress: '', result:
 const varLabel = (p: VehicleProblem, i: number) => vehVarLabel(p.variables[i]!);
 
 /** "What matters most": run the DOE in the worker and show the ranked effects. */
+/** A share of the whole, as the report shows it: "34 %", "<1 %" for the small ones. */
+export function sharePct(x: number, sum: number): string {
+  const v = (100 * Math.abs(x)) / Math.max(1e-12, sum);
+  return v < 1 ? '<1 %' : `${v < 10 ? v.toFixed(1) : v.toFixed(0)} %`;
+}
 export function SensitivityReport({ build, current, what }: { build: () => BuiltProblem<VehicleProblem>; current: unknown; what: string }) {
   const st = useSens();
   const [samples, setSamples] = useState(40);
@@ -52,6 +57,9 @@ export function SensitivityReport({ build, current, what }: { build: () => Built
   const r = st.result;
   const stale = !!r && st.from !== current;
   const maxEff = r ? Math.max(1e-12, ...r.cost.effects.map((e) => Math.abs(e.effect))) : 1;
+  /** G3 (round 42): each coordinate's share of what changes the score, in percent of all of them together. */
+  const sumEff = r ? Math.max(1e-12, r.cost.effects.reduce((a, e) => a + Math.abs(e.effect), 0)) : 1;
+  const pct = (x: number) => sharePct(x, sumEff);
   return (
     <div className="sens">
       <div className="jm-row">
@@ -68,7 +76,7 @@ export function SensitivityReport({ build, current, what }: { build: () => Built
         <>
           {stale && <p className="hint warn-text">The design changed since: run it again.</p>}
           <p className="small-text muted">
-            Change of {what} across each coordinate's whole range (lower = better; fit explains {fmt(r.cost.r2 * 100, 0)} % of the spread, {r.samples} samples{r.cost.held ? `; ${r.cost.held} far outside the rest held at its edge, so they don’t swamp the others` : ''}).
+            What changes {what} most, as each coordinate's share (over its whole range; the fit explains {fmt(r.cost.r2 * 100, 0)} % of the spread, {r.samples} samples{r.cost.held ? `; ${r.cost.held} far outside the rest held at its edge, so they don’t swamp the others` : ''}).
           </p>
           <table className="opt-table sens-table">
             <tbody>
@@ -76,13 +84,14 @@ export function SensitivityReport({ build, current, what }: { build: () => Built
                 <tr key={e.index}>
                   <td>{st.labels[e.index]}</td>
                   <td className="sens-bar-cell"><span className={`sens-bar ${e.effect > 0 ? 'worse' : 'better'}`} style={{ width: `${(Math.abs(e.effect) / maxEff) * 100}%` }} /></td>
-                  <td className="mono small-text">{e.effect > 0 ? '+' : ''}{fmt(e.effect, 2)}</td>
+                  <td className="mono small-text">{pct(e.effect)}</td>
+                  <td className="small-text muted">{e.effect > 0 ? 'lower is better' : 'higher is better'}</td>
                 </tr>
               ))}
             </tbody>
           </table>
           {r.cost.interactions.filter((x) => Math.abs(x.effect) > 0.15 * maxEff).slice(0, 3).map((x) => (
-            <p key={`${x.a}-${x.b}`} className="small-text">Interaction: <b>{st.labels[x.a]}</b> × <b>{st.labels[x.b]}</b> ({x.effect > 0 ? '+' : ''}{fmt(x.effect, 2)}): the best of one depends on the other.</p>
+            <p key={`${x.a}-${x.b}`} className="small-text">Interaction: <b>{st.labels[x.a]}</b> × <b>{st.labels[x.b]}</b> ({pct(x.effect)}): the best of one depends on the other.</p>
           ))}
           {r.goals.map((g) => {
             const top = g.s.effects.slice(0, 2);
@@ -92,7 +101,7 @@ export function SensitivityReport({ build, current, what }: { build: () => Built
               </p>
             );
           })}
-          <Hint>Positive = moving it toward the high end of its range makes {what} worse. Freeing only the top few coordinates makes the optimizer faster and its result easier to build.</Hint>
+          <Hint>The percent is each coordinate's share of what changes {what} across the samples; <i>lower is better</i> means moving it toward the low end of its range makes it better. Freeing only the top few coordinates makes the optimizer faster and its result easier to build.</Hint>
         </>
       )}
     </div>

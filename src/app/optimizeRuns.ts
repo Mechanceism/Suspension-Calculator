@@ -4,11 +4,11 @@
  * It never changes the design or a goal by itself: a better design is offered, and each answer comes with what can be done.
  */
 import { create, type StoreApi, type UseBoundStore } from 'zustand';
-import { cornerMisses, type CornerProblem, type ProgressInfo, type Variable } from '../core/optimize/corner';
+import { cornerMisses, reportCorner, variableValue, type CornerProblem, type ProgressInfo, type Variable, type Want } from '../core/optimize/corner';
 import { reportVehicle, vehicleBounds, vehicleMisses, type ActiveBound, type VehicleProblem } from '../core/optimize/vehicle';
 import type { DropCheck } from '../core/tests/drop';
 import type { CornerId } from '../core/vehicle/vehicle';
-import { bandOf, cornerKindOf, metaOf, rowCorners, rowCovers, TEST_KINDS, type GoalRow, type ListKind } from './goalList';
+import { cornerKindOf, metaOf, pairOf, rowCorners, rowCovers, TEST_KINDS, wantOf, type GoalRow, type ListKind } from './goalList';
 import { betterThan, findInTheWay, goalRefs, isCarProblem, linesOf, placeOf, type Finding, type GoalLine, type OptimizerProblem, type WayStep } from './inTheWay';
 import { buildProblem, buildVehicleProblem, runOptimizer, runVehicleOnce, runVehicleOptimizer, type RunHandle, type RunResult } from './optimizer';
 import { showAllGoals, showDrive, useGoalView } from './optimizeMenuStore';
@@ -20,9 +20,9 @@ import { vehUpdatesOf } from './optimizer';
 import { vehicleOptimizedPatch } from './store';
 
 export type Report = {
-  goals: { kind: string; target: number; before: number | null; after: number | null; lo?: number; hi?: number; corners?: CornerId[] }[];
+  goals: { kind: string; target: number; before: number | null; after: number | null; lo?: number; hi?: number; corners?: CornerId[]; want?: Want }[];
   /** R3: the Corner goals kept for each design (whole-car run). */
-  designGoals?: { root: CornerId; kind: string; target: number; before: number | null; after: number | null; lo?: number; hi?: number }[];
+  designGoals?: { root: CornerId; kind: string; target: number; before: number | null; after: number | null; lo?: number; hi?: number; want?: Want }[];
   variables: (Variable & { root?: CornerId; before: number; after: number; atLimit: boolean })[];
   /** F28: the characteristic bounds the result is at (vehicle optimizer). */
   atBounds?: ActiveBound[];
@@ -158,23 +158,38 @@ export function rowOfLine(line: GoalLine, own: boolean, rows: readonly GoalRow[]
 /** The row asking for no more than `v`: what was reached, rounded the way that still meets it. */
 export function relaxed(g: GoalRow, v: number): Partial<GoalRow> {
   const m = metaOf(g.kind), field = (n: number) => { const r = Number(n.toPrecision(12)); return { value: r, text: String(r) }; };
-  const step = Math.max(m.tolerance, 1e-6), up = Math.ceil(v / step - 1e-6) * step, down = Math.floor(v / step + 1e-6) * step;
-  const b = bandOf(g.kind, g);
-  if (b.lo !== undefined && b.hi !== undefined) return v < b.lo ? { lo: field(down), hi: field(b.hi) } : { lo: field(b.lo), hi: field(up) };
-  if (m.limit) return b.lo !== undefined && v < b.lo ? { lo: field(down) } : { target: field(up) };
-  if ('atLeast' in m && m.atLeast) return { target: field(down) };
-  return { target: field(Math.round(v / step) * step) };
+  // G8 (round 42): rounded to a tenth of its tolerance (a whole one had 0.39 N·m asked as 0.2, far from what was reached).
+  const step = Math.max(m.tolerance / 10, 1e-7), up = Math.ceil(v / step - 1e-6) * step, down = Math.floor(v / step + 1e-6) * step;
+  // G1 (round 42): by what the row wants.
+  const [lo, hi] = pairOf(g);
+  switch (wantOf(g.kind, g)) {
+    case 'below': return { target: field(up) };
+    case 'above': return { target: field(down) };
+    case 'between': return v < lo ? { lo: field(down), hi: field(hi) } : { lo: field(lo), hi: field(up) };
+    case 'outside': return v <= lo || v >= hi ? {} : v - lo < hi - v ? { lo: field(up) } : { hi: field(down) };
+    case 'lowest': case 'highest': return {};
+    default: return { target: field(Math.round(v / step) * step) };
+  }
 }
-
-/** What asking for no more than was reached would ask of the goal at `line`: the end of its target or range that moves. */
+/**
+ * G8 (round 42): the value to ask for instead. Where no other goal is in its way, what it reached when put first (the user's
+ * run offered 0.15 lbf·ft, rounded from the 0.18 it had, while put first it reached 0.29); else what the run reached.
+ */
+function relaxFrom(w: Which, line: number): number | null {
+  const { result, way } = runStoreOf(w).getState();
+  if (!result) return null;
+  const f = way?.findings.find((x) => x.line === line), first = f && f.what === 'else' ? f.first[line] ?? null : null;
+  return first ?? linesOf(way?.better ?? result)[line]?.after ?? null;
+}
+/** What asking for no more than can be reached would ask of the goal at `line`: the value of its target or range that moves. */
 export function relaxedTo(w: Which, line: number): number | null {
-  const { result, problem, way } = runStoreOf(w).getState();
+  const { result, problem } = runStoreOf(w).getState();
   if (!result || !problem) return null;
   const l = linesOf(result)[line]!, s = useApp.getState(), row = rowOfLine(l, !isCarProblem(problem) || !!l.root, s.vehicleOptimizer.goals, s.links);
-  const v = linesOf(way?.better ?? result)[line]?.after ?? null;
+  const v = relaxFrom(w, line);
   if (!row || v === null) return null;
-  const r = relaxed(row, v), b = bandOf(row.kind, row);
-  return r.target?.value ?? (r.lo && r.lo.value !== b.lo ? r.lo.value : r.hi?.value ?? r.lo?.value ?? null);
+  const r = relaxed(row, v), [lo, hi] = pairOf(row);
+  return r.target?.value ?? (r.lo && r.lo.value !== lo ? r.lo.value : r.hi && r.hi.value !== hi ? r.hi.value : null);
 }
 export type WayChoice = { do: 'favor'; line: number; over: number[] } | { do: 'relax'; line: number };
 /** A choice about a goal: its row changed, and (Corner, Whole car) the run gone on from the design found so far. */
@@ -185,7 +200,7 @@ export function choose(w: Which, c: WayChoice) {
   const row = (line: number) => rowOfLine(lines[line]!, !car || !!lines[line]!.root, useApp.getState().vehicleOptimizer.goals, links);
   const target = row(c.line), others = c.do === 'favor' ? new Set(c.over.map((l) => row(l)?.id)) : new Set<string>();
   if (!target) return;
-  const best = way?.better ?? result, v = linesOf(best)[c.line]?.after ?? null;
+  const best = way?.better ?? result, v = c.do === 'relax' ? relaxFrom(w, c.line) : null;
   if (c.do === 'relax' && v === null) return;
   useApp.getState().updateVehicleOptimizer((o) => ({
     ...o, goals: o.goals.map((g) => (g.id === target.id ? (c.do === 'favor' ? { ...g, level: 'must' as const } : { ...g, ...relaxed(g, v!) })
@@ -237,6 +252,39 @@ export function testsGoalsNow(): Map<string, number | null> | null {
   } catch { return null; }
 }
 export { lineKey };
+/**
+ * G7 (round 42; the user: "Can the goals met screen also appear in the optimize tab even when an optimize run hasn't been
+ * conducted? I think this would give the user an idea of what needs improving"): every goal on, as the design is now — a
+ * report of the problem where it starts, no start of its own. Null: it can't be worked out (the setup has a blocker).
+ */
+export function goalsPreview(which: Which): { result: Report; problem: OptimizerProblem } | null {
+  try {
+    const s = useApp.getState();
+    let problem: OptimizerProblem, r: Report;
+    if (which === 'corner') {
+      const b = buildProblem(s);
+      if (b.blockers.length) return null;
+      problem = b.problem;
+      r = reportCorner(b.problem, b.problem.variables.map((v) => variableValue(b.problem.geometry, v))) as unknown as Report;
+    } else {
+      let p: VehicleProblem;
+      if (which === 'tests') {
+        const l = useLoop.getState(), tests = testsInScope(l.scope, s.tests.find((t) => t.id === s.activeTestId) ?? s.tests[0] ?? null);
+        const b = loopProblemOf(s, l.scope, tests);
+        if (b.blockers.length) return null;
+        p = b.problem;
+      } else {
+        const b = buildVehicleProblem(s);
+        if (b.blockers.length) return null;
+        p = b.problem;
+      }
+      problem = p;
+      r = reportVehicle(p, vehicleBounds(p).x0) as unknown as Report;
+    }
+    const now = <T extends { before: number | null; after: number | null }>(x: T): T => ({ ...x, before: null });
+    return { problem, result: { ...r, goals: r.goals.map(now), ...(r.designGoals ? { designGoals: r.designGoals.map(now) } : {}) } };
+  } catch { return null; }
+}
 /**
  * The goals kept alongside the tests, before and after the loop (it has applied its design). Started by the app once
  * everything is loaded: the loop's store and this one's import each other. Returns how to stop it.

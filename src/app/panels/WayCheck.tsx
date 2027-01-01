@@ -157,3 +157,20 @@ export function WaySetting({ tests }: { tests: boolean }) {
   );
 }
 const wayCheckText = (s: Parameters<typeof wayCheckOf>[0]) => JSON.stringify(wayCheckOf(s));
+/**
+ * G6 (round 42; the user: "Add a setting checkbox to auto test why after the optimize"): beside the check's button, whether it
+ * runs by itself after each run (for the goals far off: the setting above says how far) or only on a click.
+ */
+export function AutoWayCheck({ which }: { which: 'corner' | 'vehicle' | 'tests' }) {
+  const c = useApp(wayCheckText), update = useApp((s) => s.updateVehicleOptimizer);
+  const now = JSON.parse(c) as ReturnType<typeof wayCheckOf>, tests = which === 'tests', when = tests ? now.tests : now.runs;
+  const set = (on: boolean) => update((v) => {
+    const w: WayCheck = on ? 'past' : 'click', cur = wayCheckOf({ vehicleOptimizer: v });
+    return { ...v, wayCheck: { ...cur, ...(tests ? { tests: w } : { runs: w }) } };
+  });
+  return (
+    <label className="check-label small-text auto-way" title={`Checks what is in the way of the goals missed by more than ${now.past} × their tolerance, by itself after each ${tests ? 'Tests ' : ''}run (it takes a few runs a goal; the result can be used meanwhile). Off: only when you click.`}>
+      <input type="checkbox" checked={when !== 'click'} onChange={(e) => set(e.target.checked)} /> check by itself after each run
+    </label>
+  );
+}

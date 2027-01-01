@@ -4,31 +4,43 @@
  * goes along. No React, so it can be tested; goalCar.ts puts the car behind each one, panels/GoalView.tsx draws them.
  */
 import { deg, type Characteristics } from '../core/suspension/characteristics';
-import type { CornerSamples } from '../core/optimize/corner';
+import type { CornerSamples, Want } from '../core/optimize/corner';
 import type { CaseEval, VehicleProblem } from '../core/optimize/vehicle';
 import type { DoubleWishboneGeometry } from '../core/suspension/doubleWishbone';
 import type { Vec3 } from '../core/math/vec3';
 import { shimmyReport, steerReturnTrace } from '../core/optimize/shimmyOf';
 import { brakeOnChassis, type CornerId } from '../core/vehicle/vehicle';
-import { bandOf, metaOf, rowCovers, type GoalRow, type ListKind } from './goalList';
+import { metaOf, pairOf, rowCovers, wantOf, type GoalRow, type ListKind } from './goalList';
 import { endsOf, type LimitRow } from './limitList';
 
 const rad = (d: number) => (d * Math.PI) / 180;
 
 // ---------------------------------------------------------------- what the row asks for
 
-/** The values that meet a row (one value: lo = hi), or only more / less of it. */
-export interface Aim { lo: number; hi: number; wants: 'within' | 'more' | 'less'; limit: boolean }
+/**
+ * The values that meet a row (one value: lo = hi), or only more / less of it. `out` (G1, *Outside*): the values outside
+ * lo – hi meet it instead.
+ */
+export interface Aim { lo: number; hi: number; wants: 'within' | 'more' | 'less'; limit: boolean; out?: boolean }
 
-export function aimOfGoal(g: GoalRow): Aim {
-  const m = metaOf(g.kind), t = g.target.value, b = bandOf(g.kind, g);
-  if (m.maximize) return { lo: -Infinity, hi: Infinity, wants: 'more', limit: false };
-  if ('minimize' in m && m.minimize) return { lo: -Infinity, hi: Infinity, wants: 'less', limit: false };
+/** G1 (round 42): what a want meets, with its value(s): `target` for one, `lo` – `hi` for two. */
+export function aimOfWant(kind: ListKind | string, want: Want, target: number, lo?: number, hi?: number): Aim {
   // (Bump steer's number is how far the curve strays from its slope: none is what it wants.)
-  if (g.kind === 'bumpSteer') return { lo: 0, hi: 0, wants: 'within', limit: false };
-  if (m.limit || g.kind === 'testPass') return { lo: b.lo ?? -Infinity, hi: t, wants: 'within', limit: false };
-  if ('atLeast' in m && m.atLeast) return { lo: t, hi: Infinity, wants: 'within', limit: false };
-  return { lo: b.lo ?? t, hi: b.hi ?? t, wants: 'within', limit: false };
+  if (kind === 'bumpSteer') return { lo: 0, hi: 0, wants: 'within', limit: false };
+  const a = Math.min(lo ?? target, hi ?? target), b = Math.max(lo ?? target, hi ?? target);
+  switch (want) {
+    case 'highest': return { lo: -Infinity, hi: Infinity, wants: 'more', limit: false };
+    case 'lowest': return { lo: -Infinity, hi: Infinity, wants: 'less', limit: false };
+    case 'below': return { lo: -Infinity, hi: target, wants: 'within', limit: false };
+    case 'above': return { lo: target, hi: Infinity, wants: 'within', limit: false };
+    case 'between': return { lo: a, hi: b, wants: 'within', limit: false };
+    case 'outside': return { lo: a, hi: b, wants: 'within', limit: false, out: true };
+    default: return { lo: target, hi: target, wants: 'within', limit: false };
+  }
+}
+export function aimOfGoal(g: GoalRow): Aim {
+  const w = wantOf(g.kind, g), [lo, hi] = pairOf(g);
+  return w === 'between' || w === 'outside' ? aimOfWant(g.kind, w, g.target.value, lo, hi) : aimOfWant(g.kind, w, g.target.value);
 }
 export function aimOfLimit(l: Pick<LimitRow, 'min' | 'max'>): Aim {
   const [lo, hi] = endsOf(l);
@@ -38,7 +50,11 @@ export function aimOfLimit(l: Pick<LimitRow, 'min' | 'max'>): Aim {
 export const aimEnds = (a: Aim): number[] => [...new Set([a.lo, a.hi])].filter(Number.isFinite);
 /** Whether a value meets it (null: nothing to meet, or no value). */
 export const meets = (a: Aim, v: number | null, slack = 0): boolean | null =>
-  (a.wants !== 'within' || v === null || !Number.isFinite(v) || (a.lo === -Infinity && a.hi === Infinity) ? null : v >= a.lo - slack && v <= a.hi + slack);
+  (a.wants !== 'within' || v === null || !Number.isFinite(v) || (a.lo === -Infinity && a.hi === Infinity) ? null
+    : a.out ? v <= a.lo + slack || v >= a.hi - slack : v >= a.lo - slack && v <= a.hi + slack);
+/** How far a value is from meeting it (0: it meets it, or there is nothing to meet). */
+export const aimMiss = (a: Aim, v: number | null): number =>
+  (v === null || !Number.isFinite(v) || a.wants !== 'within' ? 0 : a.out ? Math.max(0, Math.min(v - a.lo, a.hi - v)) : Math.max(a.lo - v, v - a.hi, 0));
 
 /** The scale's ends: every value on it, with room around them. */
 export function scaleSpan(values: readonly (number | null)[], a: Aim, tolerance: number): [number, number] {

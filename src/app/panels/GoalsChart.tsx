@@ -7,30 +7,33 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { GOAL_META } from '../../core/optimize/corner';
 import { VEHICLE_GOAL_META } from '../../core/optimize/vehicle';
-import { meets, scaleSpan, type Aim } from '../goalPicture';
+import { aimMiss, aimOfWant, meets, scaleSpan, type Aim } from '../goalPicture';
+import { usualWant, type ListKind } from '../goalList';
 import { goalRefs, isCarProblem, linesOf, type Finding, type GoalLine } from '../inTheWay';
-import { designOf, lineKey, lookInTheWay, rowOfLine, runStoreOf, stopWay, testsGoalsNow, TESTS_OWN, type Which } from '../optimizeRuns';
+import { designOf, goalsPreview, lineKey, lookInTheWay, rowOfLine, runStoreOf, stopWay, testsGoalsNow, TESTS_OWN, type Which } from '../optimizeRuns';
 import type { RunState } from '../optimizeRuns';
 import { pickRow } from '../optimizeMenuStore';
 import { useApp } from '../store';
 import { toDisplay, useDisplay } from '../units';
 import { goalNumber, notBack } from './OptimizePanel';
 import { numbersOf, ticksOf } from './Slider';
-import { BetterDesign, Choices, WayStatus, wayText } from './WayCheck';
+import { AutoWayCheck, BetterDesign, Choices, WayStatus, wayText } from './WayCheck';
 
 /** A line's meaning: its wording, its unit and what it asks. `own`: a design's goal (the Corner optimizer's, or kept for a design). */
 export function lineMeta(l: GoalLine, own: boolean) {
   const m = own ? GOAL_META[l.kind as keyof typeof GOAL_META] : VEHICLE_GOAL_META[l.kind as keyof typeof VEHICLE_GOAL_META];
-  const max = !!m.maximize, min = 'minimize' in m && !!m.minimize;
-  const aim: Aim = max || min ? { lo: -Infinity, hi: Infinity, wants: max ? 'more' : 'less', limit: false }
-    : l.kind === 'bumpSteer' ? { lo: 0, hi: 0, wants: 'within', limit: false }
-    : m.limit || l.kind === 'testPass' ? { lo: l.lo ?? -Infinity, hi: l.target, wants: 'within', limit: false }
-    : 'atLeast' in m && m.atLeast ? { lo: l.target, hi: Infinity, wants: 'within', limit: false }
-    : { lo: l.lo ?? l.target, hi: l.hi ?? l.target, wants: 'within', limit: false };
+  // G1: what the line asked (an older report, or a kind with one meaning: the kind's usual way).
+  const kind = (own && l.kind === 'rollCamber' ? 'inclination' : l.kind) as ListKind;
+  const want = l.want ?? usualWant(kind, { ...(l.lo !== undefined ? { lo: { text: '', value: l.lo } } : {}), ...(l.hi !== undefined ? { hi: { text: '', value: l.hi } } : {}), range: l.lo !== undefined && l.hi !== undefined });
+  const aim: Aim = aimOfWant(l.kind, want, l.target, l.lo, want === 'between' && l.hi === undefined ? l.target : l.hi);
   const name = `${m.short}${l.root ? ` (${l.root} design)` : l.corners?.length && l.corners.length < 4 ? ` (${l.corners.join(', ')})` : ''}`;
   return { m, name, unit: l.kind === 'bumpSteer' ? '°' : m.unit, aim };
 }
-export const missOf = (aim: Aim, v: number | null): number => (v === null || aim.wants !== 'within' ? 0 : Math.max(aim.lo - v, v - aim.hi, 0));
+export const missOf = (aim: Aim, v: number | null): number => aimMiss(aim, v);
+/** What an aim asks, in short: max, min, a value, ≤ / ≥ one, a range, or (G1) outside one. */
+export const askText = (aim: Aim, say: (v: number) => string): string =>
+  aim.wants === 'more' ? 'max' : aim.wants === 'less' ? 'min' : aim.out ? `outside ${say(aim.lo)} – ${say(aim.hi)}` : aim.lo === aim.hi ? say(aim.lo)
+    : aim.lo === -Infinity ? `≤ ${say(aim.hi)}` : aim.hi === Infinity ? `≥ ${say(aim.lo)}` : `${say(aim.lo)} – ${say(aim.hi)}`;
 /** The report's lines in the chart's order: the furthest from what was asked (in tolerances) first, then the met ones, then those with no target. */
 export function chartOrder(lines: readonly GoalLine[], own: (l: GoalLine) => boolean): number[] {
   const rank = lines.map((l) => {
@@ -70,7 +73,8 @@ function Bar({ unit, aim, start, value, tolerance, w, now }: { unit: string; aim
   const open = aim.wants !== 'within', point = aim.lo === aim.hi, ticks = ticksOf(lo, hi, w - 20);
   return (
     <svg width={w} height={40} aria-hidden>
-      {!open && !point && <rect className="allowed" x={x(a)} width={Math.max(2, x(b) - x(a))} y={4} height={16} />}
+      {!open && !point && !aim.out && <rect className="allowed" x={x(a)} width={Math.max(2, x(b) - x(a))} y={4} height={16} />}
+      {!open && aim.out && <><rect className="allowed" x={10} width={Math.max(0, x(a) - 10)} y={4} height={16} /><rect className="allowed" x={x(b)} width={Math.max(0, w - 10 - x(b))} y={4} height={16} /></>}
       <line className="axis" x1={10} x2={w - 10} y1={20} y2={20} />
       {numbersOf(ticks, x).slice(1, -1).map((n) => <text key={n.at} className="tick" x={x(n.at)} y={35} textAnchor="middle">{n.text}</text>)}
       {!open && [...new Set([a, b])].filter(Number.isFinite).map((e) => <line key={e} className="aim" x1={x(e)} x2={x(e)} y1={2} y2={22} />)}
@@ -99,6 +103,14 @@ export function GoalsChart({ which }: { which: Which }) {
     return () => window.clearTimeout(t);
   }, [moved, at]);
   const nowValues = moved && now?.at === at ? now.values : null;
+  // G7 (round 42): before any run, every goal on as the design is now (worked out a moment after a change).
+  const geom = useApp((s) => s.geom), allCorners = useApp((s) => s.corners), vo = useApp((s) => s.vehicleOptimizer), cornerSetup = useApp((s) => s.optimizer);
+  const [preview, setPreview] = useState<ReturnType<typeof goalsPreview>>(null);
+  useEffect(() => {
+    if (result) { setPreview(null); return; }
+    const t = window.setTimeout(() => setPreview(goalsPreview(which)), 400);
+    return () => window.clearTimeout(t);
+  }, [which, result, geom, allCorners, links, vo, cornerSetup]);
   useLayoutEffect(() => {
     const el = box.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
@@ -110,28 +122,31 @@ export function GoalsChart({ which }: { which: Which }) {
     o.observe(el);
     return () => { cancelAnimationFrame(frame); o.disconnect(); };
   }, []);
-  if (!result || !problem) return <p className="hint goal-none">Every goal, what it asked for and what was reached: shown here once an optimizer has run.</p>;
-  const { refs, lines, own, order, missed: ranMissed, aimed } = chartLines(result, problem, which);
-  const nowMissed = nowValues ? chartLines(result, problem, which, nowValues).missed : null, missed = nowMissed ?? ranMissed;
+  const pre = !(result && problem) && !!preview, shownResult = result ?? preview?.result, shownProblem = problem ?? preview?.problem;
+  if (!shownResult || !shownProblem) return <p className="hint goal-none">Every goal, what it asks for and where the design is: shown here once the goals can be worked out (turn a goal on, or see the setup’s notes).</p>;
+  const { refs, lines, own, order, missed: ranMissed, aimed } = chartLines(shownResult as NonNullable<RunState['result']>, shownProblem as NonNullable<RunState['problem']>, which);
+  const nowMissed = nowValues ? chartLines(result!, problem!, which, nowValues).missed : null, missed = nowMissed ?? ranMissed;
   const nowOf = (l: GoalLine) => (nowValues ? nowValues.get(lineKey(l)) ?? null : undefined);
   const ask = (l: GoalLine) => {
     const { unit, aim } = lineMeta(l, own(l)), say = (v: number) => disp.text(goalNumber(unit, v), unit).text;
-    return aim.wants === 'more' ? 'max' : aim.wants === 'less' ? 'min' : aim.lo === aim.hi ? say(aim.lo) : aim.lo === -Infinity ? `≤ ${say(aim.hi)}` : aim.hi === Infinity ? `≥ ${say(aim.lo)}` : `${say(aim.lo)} – ${say(aim.hi)}`;
+    return askText(aim, say);
   };
   const finding = (i: number): Finding | undefined => way?.findings.find((f) => f.line === i);
   return (
     <div className="goals-chart" ref={box}>
       <header className="goal-title">
-        <h3>{nowValues ? 'Now: ' : ''}{missed.length ? `${aimed - missed.length} of ${aimed} goals met` : aimed ? `All ${aimed} goals met` : 'Goals'}{nowValues && <small className="muted"> · the run reached {aimed - ranMissed.length}</small>}</h3>
+        <h3>{nowValues || pre ? 'Now: ' : ''}{missed.length ? `${aimed - missed.length} of ${aimed} goals met` : aimed ? `All ${aimed} goals met` : 'Goals'}{nowValues && <small className="muted"> · the run reached {aimed - ranMissed.length}</small>}</h3>
         <span className="muted key"><i className="k-start" />start <i className={nowValues ? 'k-value was' : 'k-value'} />reached{nowValues && <><i className="k-now" />now</>} <i className="k-aim" />asked</span>
       </header>
-      {which === 'tests' && <p className="hint">The goals kept alongside the tests, before and after the run. How the tests themselves went is in the Run window.</p>}
+      {pre && <p className="hint">No run yet: every goal that is on, as the design is now. The furthest off come first; run the optimizer to bring them in.</p>}
+      {which === 'tests' && !pre && <p className="hint">The goals kept alongside the tests, before and after the run. How the tests themselves went is in the Run window.</p>}
       {moved && <p className="hint">{nowValues ? 'The design has changed since the run: ◆ and Now are the design as it is now; Start and Reached are the run’s.' : now?.at === at ? 'The design has changed since the run, and can’t be worked out as it is now: these are the run’s numbers.' : 'The design has changed since the run: working out its goals as it is now…'}</p>}
       {!moved && <BetterDesign which={which} />}
-      {!moved && missed.length > 0 && (
+      {!moved && !pre && missed.length > 0 && (
         <div className="jm-row way-row">
           {way?.running ? <><WayStatus way={way} lines={lines} own={own} /><button className="chip" onClick={() => stopWay(which)}>■ Stop checking</button></>
             : <button className="wide-btn" onClick={() => lookInTheWay(which, missed, 1)} title="Runs the optimizer again for each missed goal: with it put first, and without the goals that cost. The result stays as it is.">{way?.findings.length ? 'Check again' : 'Find what’s in the way'}{missed.length > 1 ? ` (${missed.length} missed goals)` : ''}</button>}
+          {!way?.running && <AutoWayCheck which={which} />}
           {way?.error && <span className="warn-text">The check failed: {way.error}</span>}
         </div>
       )}

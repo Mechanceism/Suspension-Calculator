@@ -12,7 +12,7 @@
  *    design in scope.
  */
 import { VEHICLE_GOAL_KINDS, VEHICLE_GOAL_META, VEHICLE_RANGE_GOALS, SCOPED_GOALS, type VehicleGoal, type VehicleGoalKind, type VehicleGoalMeta, type DesignGoal } from '../core/optimize/vehicle';
-import { GOAL_META, CORNER_RANGE_GOALS, LOWER_LIMIT_GOALS, type Goal, type GoalKind, type GoalMeta } from '../core/optimize/corner';
+import { GOAL_META, CORNER_RANGE_GOALS, LOWER_LIMIT_GOALS, wantValues, type Goal, type GoalKind, type GoalMeta, type Want } from '../core/optimize/corner';
 import { CORNER_IDS, type CornerId } from '../core/vehicle/vehicle';
 import type { Field, GoalSetting } from './store';
 
@@ -98,6 +98,44 @@ export function bandOf(kind: ListKind, g: GoalSetting): { lo?: number; hi?: numb
   return {};
 }
 
+/** G1 (round 42): the kinds whose number only has one meaning (the tests' own, bump steer's stray from its slope): no *Want*. */
+export const FIXED_WANT: readonly ListKind[] = ['testPass', 'testReserve', 'testTime', 'bumpSteer'];
+/** G1: what a row without a *Want* of its own asks (older files): the kind's usual way, its range or lower limit when set. */
+export function usualWant(kind: ListKind, g: Pick<GoalSetting, 'lo' | 'hi' | 'range'>): Want {
+  const m = metaOf(kind);
+  if (m.maximize) return 'highest';
+  if ('minimize' in m && m.minimize) return 'lowest';
+  if (kind === 'bumpSteer') return 'exactly';
+  if (m.limit || kind === 'testPass') return LOWER_LIMIT_GOALS.includes(kind) && g.lo && Number.isFinite(g.lo.value) ? 'between' : 'below';
+  if ('atLeast' in m && m.atLeast) return 'above';
+  return g.range && rangeable(kind) && g.lo && g.hi ? 'between' : 'exactly';
+}
+/** What a row asks. */
+export const wantOf = (kind: ListKind, g: Pick<GoalSetting, 'want' | 'lo' | 'hi' | 'range'>): Want => (FIXED_WANT.includes(kind) || !g.want ? usualWant(kind, g) : g.want);
+/** G2: the margin a row aims inside its bounds, in percent, unless it sets one. */
+export const INSIDE_DEFAULT = 5;
+/**
+ * A row's two values (*Between*, *Outside*), in order: its `lo` and `hi` — or, with one missing (a lower limit under its
+ * maximum, an older file's), the target for it.
+ */
+export function pairOf(g: Pick<GoalSetting, 'target' | 'lo' | 'hi'>): [number, number] {
+  const a = g.lo?.value ?? g.target.value, b = g.hi?.value ?? g.target.value;
+  return [Math.min(a, b), Math.max(a, b)];
+}
+/**
+ * G1, G2: what a row asks, as the optimizers take it: its want, its value(s) and how far inside its bound to aim (the
+ * goal's unit: `inside` percent of the bound's value, or of a pair's width; one tolerance when that is 0).
+ */
+export function goalAsk(kind: ListKind, g: GoalSetting): Pick<Goal, 'target' | 'lo' | 'hi' | 'want' | 'inside'> {
+  if (FIXED_WANT.includes(kind)) return { target: g.target.value, ...bandOf(kind, g) };
+  const want = wantOf(kind, g), n = wantValues(want), tol = metaOf(kind).tolerance;
+  const pct = Math.max(0, g.inside && Number.isFinite(g.inside.value) ? g.inside.value : INSIDE_DEFAULT) / 100;
+  const inside = (size: number) => (pct > 0 ? (Math.abs(size) > 0 ? Math.abs(size) * pct : tol) : 0);
+  if (n === 2) { const [lo, hi] = pairOf(g); return { target: hi, lo, hi, want, inside: inside(hi - lo) }; }
+  if (n === 0) return { target: g.target.value, want };
+  return { target: g.target.value, want, ...(want === 'exactly' ? {} : { inside: inside(g.target.value) }) };
+}
+
 /**
  * The Whole car optimizer's goals from the list: the car's own and the scoped whole-car ones (`goals`), and the
  * Corner-only ones for each design whose corners are in scope (`designGoals`; `rootOf` gives a corner's design).
@@ -107,7 +145,7 @@ export function carGoalsOf(rows: readonly GoalRow[], rootOf: (id: CornerId) => C
   const designGoals: DesignGoal[] = [];
   for (const r of inKindOrder(rows)) {
     if (!r.on) continue;
-    const base = { target: r.target.value, weight: r.weight.value, ...bandOf(r.kind, r), ...(r.level ? { level: r.level } : {}) };
+    const base = { weight: r.weight.value, ...goalAsk(r.kind, r), ...(r.level ? { level: r.level } : {}) };
     if (isVehicleKind(r.kind)) {
       const c = isScoped(r.kind) && r.corners?.length && r.corners.length < 4 ? { corners: [...r.corners] } : {};
       goals.push({ kind: r.kind, ...base, ...c });
@@ -125,7 +163,7 @@ export function cornerGoalsOf(rows: readonly GoalRow[], root: CornerId, rootOf: 
   for (const r of inKindOrder(rows)) {
     const kind = cornerKindOf(r.kind);
     if (!r.on || !kind || !rowCorners(r).some((id) => rootOf(id) === root)) continue;
-    out.push({ kind, target: r.target.value, weight: r.weight.value, ...bandOf(r.kind, r), ...(r.level ? { level: r.level } : {}) });
+    out.push({ kind, weight: r.weight.value, ...goalAsk(r.kind, r), ...(r.level ? { level: r.level } : {}) });
   }
   return out;
 }
@@ -143,17 +181,36 @@ export function withGoal(rows: readonly GoalRow[], kind: ListKind, patch: Partia
 export const goalOn = (rows: readonly GoalRow[], kind: ListKind): boolean => rows.some((r) => r.kind === kind && r.on);
 
 /**
+ * G1: whether two rows of a kind can't both be met (Below 50 and Above 10 can; Exactly 8 and Exactly 9, Lowest and
+ * Highest, or two ranges that don't meet can't).
+ */
+function pulls(a: GoalRow, b: GoalRow): boolean {
+  const wa = wantOf(a.kind, a), wb = wantOf(b.kind, b);
+  const ends = (g: GoalRow, w: Want): [number, number] | null => {
+    const t = g.target.value;
+    return w === 'exactly' ? [t, t] : w === 'below' ? [-Infinity, t] : w === 'above' ? [t, Infinity] : w === 'between' ? pairOf(g) : null;
+  };
+  if (wa === 'lowest' || wa === 'highest' || wb === 'lowest' || wb === 'highest') return wa === wb ? false : (wa === 'lowest' && wb === 'highest') || (wa === 'highest' && wb === 'lowest');
+  if (wa === 'outside' || wb === 'outside') {
+    const [o, g, w] = wa === 'outside' ? [a, b, wb] : [b, a, wa];
+    if (w === 'outside') return false;
+    const [lo, hi] = pairOf(o), e = ends(g, w)!;
+    return e[0] >= lo && e[1] <= hi && !(e[0] === lo || e[1] === hi);
+  }
+  const x = ends(a, wa)!, y = ends(b, wb)!;
+  return Math.max(x[0], y[0]) > Math.min(x[1], y[1]);
+}
+/**
  * Rows that pull one design two ways: the same kind on (targets or ranges differ) with scopes that share a design.
  * Each a pair of row ids and the design.
  */
 export function goalConflicts(rows: readonly GoalRow[], rootOf: (id: CornerId) => CornerId): { a: string; b: string; root: CornerId }[] {
   const out: { a: string; b: string; root: CornerId }[] = [];
   const on = rows.filter((r) => r.on && isScoped(r.kind));
-  const aim = (r: GoalRow) => JSON.stringify([r.target.value, bandOf(r.kind, r)]);
   for (let i = 0; i < on.length; i++) {
     for (let j = i + 1; j < on.length; j++) {
       const a = on[i]!, b = on[j]!;
-      if (a.kind !== b.kind || aim(a) === aim(b)) continue;
+      if (a.kind !== b.kind || !pulls(a, b)) continue;
       const ra = new Set(rowCorners(a).map(rootOf));
       const shared = rowCorners(b).map(rootOf).find((x) => ra.has(x));
       if (shared) out.push({ a: a.id, b: b.id, root: shared });

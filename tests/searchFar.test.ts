@@ -67,7 +67,11 @@ describe('round 14, P7: far moves in the driving search', () => {
   it('the loop: a faster design behind a slower band is found by a far move (near moves stay on the flat)', async () => {
     (globalThis as unknown as { confirm: () => boolean }).confirm = () => true;
     (globalThis as unknown as { window: unknown }).window = Object.assign(globalThis, { location: { search: '' } });
-    vi.spyOn(Math, 'random').mockImplementation(seeded(7));
+    // (Round 41: the loop's tries come from its own seeded stream. With seed 2 a far move lands past 12 mm first; with
+    // some others a one-characteristic move reaches the same faster band first, which this test isn't about.)
+    const { searchSeed } = await import('../src/app/testOptimize');
+    const seed0 = searchSeed.value;
+    searchSeed.value = 2;
     const { useApp, defaultDesign } = await import('../src/app/store');
     const { withUseCase } = await import('../src/app/useCases');
     const { optimizeTests, useLoop, setMaxWiden, setRateSettings, setDriveTries, adjustmentRanges } = await import('../src/app/testOptimize');
@@ -85,6 +89,7 @@ describe('round 14, P7: far moves in the driving search', () => {
     const log = useLoop.getState().log;
     expect(log.some((l) => /driving search kept \d+ of \d+ tries \(\d+ a far move\)/.test(l))).toBe(true);
     expect(useRun.getState().results[active.id]!.result.time).toBe(9.9);
+    searchSeed.value = seed0;
     vi.restoreAllMocks();
   }, slow(120000));
 });

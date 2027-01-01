@@ -26,7 +26,8 @@ use crate::vehicle::steer_return::return_time_value;
 use crate::vehicle::vehicle::*;
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, OnceLock};
+use crate::vehicle::steer_return::SteerReturn;
 
 /// What has to be solved for a goal besides the load cases.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -93,6 +94,8 @@ pub struct VehicleHold { pub root: CornerId, #[serde(flatten)] pub hold: Hold }
 pub struct Ask {
     pub effort: CorOpt<EffortSpec>, pub design_goals: Vec<DesignGoal>, pub states: Vec<RoadState>, #[serde(rename = "limitBrakingG")] pub limit_braking_g: Option<f64>, pub drop_calibration: Option<f64>, pub cases: Cases, pub goals: Vec<VehicleGoal>, pub bounds: Vec<Bound>,
     pub variables: Vec<Variable>, pub holds: Vec<VehicleHold>, pub ranges: Vec<HoldRange>, pub grip: Option<GripModel>, pub keep_close: Option<f64>, pub max_iterations: Option<usize>, pub starts: Option<f64>,
+    /** Round 41, T3: stop when three passes together gained less than this share of the cost. */ pub flat_stop: Option<f64>,
+    /** Round 41, T3: passes between two full slope passes (the slopes updated from each step in between); none: every pass. */ pub broyden: Option<usize>,
     /** Where the search starts, when not at the car as it is. */ pub from: Option<Vec<f64>>,
 }
 /// The car and what's asked of it (one object in the app).
@@ -131,6 +134,24 @@ pub struct VehicleEval {
     pub geometries: Geometries, pub cases: Vec<CaseEval>, pub chars: Cor<Characteristics>,
     #[serde(skip_serializing_if = "Option::is_none")] pub limit: Option<Option<LateralLimit>>, #[serde(skip_serializing_if = "Option::is_none")] pub brake_limit: Option<Option<LateralLimit>>, #[serde(skip_serializing_if = "Option::is_none")] pub lift_off: Option<Option<LiftOff>>,
     #[serde(skip_serializing_if = "Option::is_none")] pub drop: Option<Option<DropEnergy>>, #[serde(skip_serializing_if = "Option::is_none")] pub parts: Option<Option<Vec<PartShare>>>,
+    #[serde(skip)] pub shared: Shared,
+}
+/// The checks several goals (or one goal read twice) use, worked out once for each design: the steering let go,
+/// the steered corners, each corner's bump travel, the shimmy damping. Kept with the design they belong to; a copy
+/// starts empty.
+#[derive(Default)]
+pub struct Shared {
+    steer_return: OnceLock<Option<SteerReturn>>,
+    steered: Mutex<Vec<((Scope, Vec<GoalKind>), Vec<Option<CornerSamples>>)>>,
+    bump: [OnceLock<Option<CornerSamples>>; 4],
+    shimmy: OnceLock<Option<f64>>,
+}
+impl Clone for Shared { fn clone(&self) -> Self { Shared::default() } }
+impl std::fmt::Debug for Shared { fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result { f.write_str("Shared") } }
+impl VehicleEval {
+    fn steer_return(&self, car: &VehicleProblem) -> Option<SteerReturn> { *self.shared.steer_return.get_or_init(|| steer_return_of(car, Some(&self.geometries))) }
+    fn shimmy_zeta(&self, car: &VehicleProblem) -> Option<f64> { *self.shared.shimmy.get_or_init(|| shimmy_report(car, Some(&self.geometries), 15).map(|s| s.worn.min_zeta)) }
+    fn bump(&self, car: &VehicleProblem, k: usize) -> Option<&CornerSamples> { self.shared.bump[k].get_or_init(|| self.geometries[k].as_ref().and_then(|g| bump_samples(car, g))).as_ref() }
 }
 /// Where the solves start from: the car as it began, so every design is judged from the same place.
 #[derive(Clone, Debug, Default)]
@@ -307,7 +328,7 @@ pub fn evaluate_vehicle(ask: &Ask, p: &Arc<VehicleProblem>, geometries: Geometri
         if let Some(Some(l)) = &lift_off { poses.lift_off = Some((l.g, l.pose)); }
         **k = poses;
     }
-    Some(VehicleEval { geometries, cases, chars: Cor::from_fn(|k| asm.chars[k]), limit, brake_limit, lift_off, drop, parts })
+    Some(VehicleEval { geometries, cases, chars: Cor::from_fn(|k| asm.chars[k]), limit, brake_limit, lift_off, drop, parts, shared: Shared::default() })
 }
 const PART_LIMIT: f64 = 4.5;
 /// How much of its strength each part needs in the load cases, its safety factor included.
@@ -377,11 +398,22 @@ fn steer_goal(k: VehicleGoalKind) -> Option<GoalKind> { Some(match k { V::Steeri
 type Scope = [bool; 4];
 fn roots_of(p: &VehicleProblem, corners: &[CornerId]) -> Scope { if corners.is_empty() { [true; 4] } else { std::array::from_fn(|r| corners.iter().any(|c| p.roots[c.k()].k() == r)) } }
 /// Every steered design's steering numbers; none where it can't be built.
+/// One sample serves every steering goal and limit the problem has (Parking, Steering and Scrub read the same
+/// sweep; Recentering adds a weight-lift check), and it's kept with the design.
 fn steered_samples(kind: GoalKind, p: &OptProblem, e: &VehicleEval, roots: Scope) -> Vec<Option<CornerSamples>> {
+    let mut kinds: Vec<GoalKind> = vec![];
+    for k in p.ask.goals.iter().map(|g| g.kind).chain(p.ask.bounds.iter().filter_map(|b| b.kind.car())).filter_map(steer_goal).chain([kind]) { if !kinds.contains(&k) { kinds.push(k); } }
+    let key = (roots, kinds);
+    if let Some(v) = e.shared.steered.lock().unwrap().iter().find(|x| x.0 == key).map(|x| x.1.clone()) { return v; }
+    let v = steered_samples_of(&key.1, p, e, roots);
+    e.shared.steered.lock().unwrap().push((key, v.clone()));
+    v
+}
+fn steered_samples_of(kinds: &[GoalKind], p: &OptProblem, e: &VehicleEval, roots: Scope) -> Vec<Option<CornerSamples>> {
     (0..4).filter(|&r| roots[r]).filter_map(|r| {
         let (spec, g, d) = (p.ask.effort[r].as_ref()?, e.geometries[r].as_ref()?, p.car.designs[r].as_ref()?);
         let steering = EffortSpec { tire: spec.tire.clone().or_else(|| Some(EffortTire { profile: d.profile, model: d.model.clone() })), ..spec.clone() };
-        Some(sample_corner(g, &SampleAt { samples: Some(3), steering: Some(steering), ..Default::default() }, Some(&[kind])))
+        Some(sample_corner(g, &SampleAt { samples: Some(3), steering: Some(steering), ..Default::default() }, Some(kinds)))
     }).collect()
 }
 /// A goal's number for the car; none when it has none (no such case, nothing steered).
@@ -401,8 +433,8 @@ pub fn vehicle_goal_value(kind: VehicleGoalKind, p: &OptProblem, e: &VehicleEval
         V::Lltd => e.cornering().and_then(lltd), V::RollStiffness => e.cornering().and_then(|c| roll_stiffness_share(c, &e.chars)),
         V::Pitch => e.braking().map(|c| deg(c.result.pose.pitch)),
         V::AntiDive => anti(car, e, true), V::AntiSquat => anti(car, e, false),
-        V::Shimmy => shimmy_report(car, Some(&e.geometries), 15).map(|s| s.worn.min_zeta),
-        V::ReturnTime => steer_return_of(car, Some(&e.geometries)).map(|r| return_time_value(&r)), V::ReturnOvershoot => steer_return_of(car, Some(&e.geometries)).map(|r| r.overshoot),
+        V::Shimmy => e.shimmy_zeta(car),
+        V::ReturnTime => e.steer_return(car).map(|r| return_time_value(&r)), V::ReturnOvershoot => e.steer_return(car).map(|r| r.overshoot),
         V::SteeringEffort | V::ParkingEffort | V::ScrubLimit | V::Recentering => {
             let k = steer_goal(kind)?;
             let v: Vec<Option<f64>> = steered_samples(k, p, e, roots_of(car, corners)).iter().map(|s| s.as_ref().and_then(|s| goal_value(k, s, 0.0))).collect();
@@ -418,7 +450,7 @@ pub fn vehicle_goal_value(kind: VehicleGoalKind, p: &OptProblem, e: &VehicleEval
         V::Rollover => e.lift_off.map(|l| l.map_or(f64::NAN, |l| l.g)), V::Drop => e.drop.map(|d| d.map_or(f64::NAN, |d| d.height)),
         V::BumpSteer => {
             let (scope, mut worst) = (roots_of(car, corners), 0.0);
-            for r in (0..4).filter(|&r| scope[r]) { if let Some(g) = &e.geometries[r] { worst = max(worst, goal_value(GoalKind::BumpSteer, &bump_samples(car, g)?, 0.0).unwrap_or(0.0)); } }
+            for r in (0..4).filter(|&r| scope[r]) { if e.geometries[r].is_some() { worst = max(worst, goal_value(GoalKind::BumpSteer, e.bump(car, r)?, 0.0).unwrap_or(0.0)); } }
             Some(worst)
         }
     }
@@ -466,7 +498,7 @@ pub fn within_bounds(p: &OptProblem, x0: &[f64], xs: &[Vec<f64>]) -> Vec<bool> {
     let p = &OptProblem { car: p.car.clone(), ask };
     let at = |x: &[f64]| {
         let (q, geometries) = (at_x(p, x), geometries_at(p, x));
-        let e = if quick { let a = assemble_vehicle(&q.car, &geometries)?; VehicleEval { geometries, cases: vec![], chars: Cor::from_fn(|k| a.chars[k]), limit: None, brake_limit: None, lift_off: None, drop: None, parts: None } } else { evaluate_vehicle(&p.ask, &q.car, geometries, None, None, false)? };
+        let e = if quick { let a = assemble_vehicle(&q.car, &geometries)?; VehicleEval { geometries, cases: vec![], chars: Cor::from_fn(|k| a.chars[k]), limit: None, brake_limit: None, lift_off: None, drop: None, parts: None, shared: Shared::default() } } else { evaluate_vehicle(&p.ask, &q.car, geometries, None, None, false)? };
         Some((q, e))
     };
     let start = at(x0).map_or_else(HashMap::new, |s| bound_start(p, x0, Some(&s.1)));
@@ -496,7 +528,7 @@ fn goal_residuals(goal: &VehicleGoal, p: &OptProblem, e: &VehicleEval, start: Op
         (V::BumpSteer, _) => {
             let g = Goal { target: goal.target, ..Goal::of(GoalKind::BumpSteer) };
             let mut r = vec![];
-            for k in 0..4 { if let Some(d) = &e.geometries[k] { match bump_samples(&p.car, d) { Some(s) => r.extend(corner_goal_residuals(&g, &s, None)), None => return vec![BAD] } } }
+            for k in 0..4 { if e.geometries[k].is_some() { match e.bump(&p.car, k) { Some(s) => r.extend(corner_goal_residuals(&g, s, None)), None => return vec![BAD] } } }
             r
         }
         _ => vehicle_goal_value(kind, p, e, c).map_or(vec![], |v| vec![if v.is_finite() { goal_miss(v, goal.target, goal.lo, goal.hi) / tol } else { BAD }]),
@@ -620,7 +652,7 @@ pub fn report_vehicle(p: &OptProblem, x: &[f64]) -> VehicleReport {
 pub const TOGETHER: usize = 4;
 pub fn optimize_vehicle(p: &OptProblem, parallel: usize, all: crate::jobs::Workers, on: &mut OnIteration) -> VehicleReport {
     let o = Objective::new(p);
-    let opts = LsqOptions { max_iterations: p.ask.max_iterations.unwrap_or(40), step: 0.02, rel_tol: 1e-6, parallel, ..Default::default() };
+    let opts = LsqOptions { max_iterations: p.ask.max_iterations.unwrap_or(40), step: 0.02, rel_tol: 1e-6, parallel, flat: p.ask.flat_stop.filter(|s| *s > 0.0).map(|s| (3, s)), broyden: p.ask.broyden.unwrap_or(0), ..Default::default() };
     let lsq = by_levels(&mut |xs| all.map(xs, |x| o.judge(x)), &o.worth(), &o.bounds.x0, p.ask.from.as_deref(), &o.bounds.lo, &o.bounds.hi, &opts, p.ask.starts.unwrap_or(1.0), on);
     VehicleReport { lsq: Some(lsq.clone()), ..report_vehicle(p, &lsq.lsq.x) }
 }

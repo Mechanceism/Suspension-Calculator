@@ -7,7 +7,7 @@ import { slow } from './slow';
 // so each round started from the same design, the points' optimizer found the same move (no coordinate at its range
 // end: wider ranges change nothing) and its steps drove to the same scores. Here the points' optimizer always
 // proposes moving one coordinate 10 mm, and every step of that move drives slower.
-const probe: { root?: string; point?: string; axis?: number; x0?: number; atLimit: boolean; drives: number; inFlight: number; maxInFlight: number } = { atLimit: false, drives: 0, inFlight: 0, maxInFlight: 0 };
+const probe: { root?: string; point?: string; axis?: number; x0?: number; atLimit: boolean; drives: number; inFlight: number; maxInFlight: number; others?: string; rest: boolean } = { atLimit: false, drives: 0, inFlight: 0, maxInFlight: 0, rest: false };
 vi.mock('../src/app/optimizer', async (orig) => {
   const m = await orig<typeof import('../src/app/optimizer')>();
   const { variableValue } = await import('../src/core/optimize/corner');
@@ -37,15 +37,18 @@ vi.mock('../src/app/optimizer', async (orig) => {
         probe.drives++;
         probe.inFlight--;
         // 1 % slower per mm moved: every step is worse than not moving.
-        const time = 10 + 0.1 * Math.abs(valueOf(p) - (probe.x0 ?? valueOf(p)));
+        // (T2: with `rest`, any change but the probe's coordinate is 0.01 s faster, so the driving search keeps a try.)
+        const others = JSON.stringify(Object.fromEntries(Object.entries(p.designs).map(([k, d]) => [k, { ...d!.geometry, [probe.point!]: null }])));
+        probe.others ??= others;
+        const time = 10 + 0.1 * Math.abs(valueOf(p) - (probe.x0 ?? valueOf(p))) - (probe.rest && others !== probe.others ? 0.01 : 0);
         return { severity: 'pass', passed: true, states: [], time, distance: 100, segments: [{ index: 0, severity: 'pass', passed: true, maxUtilization: 0.9, impossible: false, steer: null, findings: [] }] };
       }),
     }),
   };
 });
 
-async function improve(atLimit: boolean) {
-  probe.atLimit = atLimit; probe.drives = 0; probe.root = undefined; probe.maxInFlight = 0;
+async function improve(atLimit: boolean, tries = 0) {
+  probe.atLimit = atLimit; probe.drives = 0; probe.root = undefined; probe.maxInFlight = 0; probe.others = undefined; probe.rest = tries > 0;
   (globalThis as unknown as { confirm: () => boolean }).confirm = () => true;
   (globalThis as unknown as { window: unknown }).window = Object.assign(globalThis, { location: { search: '' } });
   const { useApp, defaultDesign } = await import('../src/app/store');
@@ -56,7 +59,7 @@ async function improve(atLimit: boolean) {
   setMaxWiden(10);
   setMinStep(0.25);
   setRateSettings({ withLoop: false });
-  setDriveTries(0);
+  setDriveTries(tries);
   const active = useApp.getState().tests.find((t) => t.name === 'Autocross (simple)')!;
   await optimizeTests('test', active, 'improve');
   return useLoop.getState().log;
@@ -86,6 +89,30 @@ describe('round 14: the loop doesn\'t repeat itself', () => {
     // P4: the round's three steps driven together (one after another before: one run at a time with one test).
     expect(log.some((l) => /steps tried: full .*, ½ .*, ¼ /.test(l))).toBe(true);
     expect(probe.maxInFlight).toBe(Math.min(3, (await import('../src/app/workerPool')).POOL_SIZE));
+  }, slow(120000));
+
+  it('round 41, T2: a points step undone and the search moved on: the next round is the search only, then the points again', async () => {
+    const log = await improve(false, 8);
+    const at = (re: RegExp) => log.findIndex((l) => re.test(l));
+    expect(at(/^Round 1: no step better/)).toBeGreaterThan(0);
+    expect(at(/^Round 1: driving search kept/)).toBeGreaterThan(0);
+    expect(at(/^Round 2: the points step left out/)).toBeGreaterThan(0);
+    expect(at(/^Round 2: optimizing/)).toBe(-1);
+    // The search only found nothing more: the points step once more (the design changed since the undone one), not stopped.
+    expect(at(/^Round 3: optimizing/)).toBeGreaterThan(0);
+  }, slow(120000));
+
+  it('round 41: the same run twice, the same tries and the same log (the driving search seeded)', async () => {
+    const { useApp } = await import('../src/app/store');
+    const design = () => { const s = useApp.getState(); return JSON.stringify([s.geom, s.corners]); };
+    const a = await improve(false, 8), da = design();
+    const b = await improve(false, 8), db = design();
+    expect(a.some((l) => /driving search kept/.test(l))).toBe(true);
+    // (The rounds' times differ from run to run: not compared.)
+    const same = (l: string[]) => l.filter((x) => !/^Round \d+ took /.test(x));
+    expect(a.some((l) => /^Round 1 took /.test(l))).toBe(true);
+    expect(same(b)).toEqual(same(a));
+    expect(db).toBe(da);
   }, slow(120000));
 
   it('P4: the longest tests start first (by their last compute time; unknown last, else the order kept)', async () => {

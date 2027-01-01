@@ -40,6 +40,10 @@ import { testsSource, planOption, rankWeight, segmentSpec, driverSpeedOf, planne
 import { startTestRun, runTestsTogether, runDesigns, storeRuns, useRun, resultsOf, restoreResults, setOptimizeLaneCar } from './panels/TestsPanels';
 import { SEARCH_SIGMA0, SEARCH_SIGMA_MAX, SEARCH_WIDE_SIGMA, nextSigma, mixedCandidates, wideCount, nextTrend, trendTries, lineVertex } from '../core/optimize/driveSearch';
 import { assemblyMoves, assemblyCandidates } from '../core/optimize/assemblyMoves';
+import { rng } from '../core/optimize/search';
+import { costText, designCost } from './goalCost';
+import { durationText } from './duration';
+import { isDesktop } from './desktop/desktop';
 import { POOL_SIZE, runLimited } from './workerPool';
 import { clearRuns, runMemoStats } from './runMemo';
 import { sizeBrakes, hardestUse, type BrakeSizing } from './brakeLadder';
@@ -59,6 +63,27 @@ export interface Exploration {
 }
 
 /** Widening steps tried in turn; "no limit" keeps going to the last. */
+/**
+ * Round 41, T4: how long the run may still take, from its rounds so far: this round's rest; then, if it finds nothing
+ * more, the run ends after it (unless a point stopped at its range end: then the ranges are widened and it goes on);
+ * each round that gains adds about one more, up to the most rounds.
+ */
+export function estimateText(times: readonly number[], round: number, part: number): string | null {
+  if (!times.length) return null;
+  const avg = times.reduce((a, b) => a + b, 0) / times.length / 1000;
+  const more = Math.max(0, MAX_ROUNDS - round);
+  return `Rounds take about ${durationText(avg)}; this one about ${durationText(Math.max(0, 1 - part) * avg)} more. If it finds nothing more, the run ends with it (or goes on with wider ranges, when a point stopped at its range end); each round that gains adds about ${durationText(avg)}${more ? `, at most ${more} more` : ''}.`;
+}
+/**
+ * Round 41, T3: the points step stops once three passes together take less than this share off its cost, and measures
+ * its slopes in full every REUSE_SLOPES passes (updated from each step between). Measured on the default car,
+ * *Autocross (complex)*: all passes 344 s; stopped when flat 80 s; stopped when flat with the slopes reused 30 s, at a
+ * lower cost (docs/MATH.md).
+ */
+export const FLAT_STOP = 0.005;
+export const REUSE_SLOPES = 3;
+/** The driving search's seed (round 41: the same run, the same tries; a test may set another). */
+export const searchSeed = { value: 41 };
 export const WIDEN_STEPS = [1, 2, 3, 4, 5, 10, 20, 50, 100, 1000];
 /** Choices for the maximum widening (0 = no limit). */
 export const WIDEN_CHOICES = [1, 2, 3, 4, 5, 10, 0];
@@ -150,6 +175,8 @@ interface LoopState {
   startedAt: number;
   /** Round 10, L4b: how far the round has got (0–1) and what it's doing; null between rounds. */
   roundProgress: RoundProgress | null;
+  /** Round 41, T4: each round's time this run (ms), for the estimate. */
+  roundTimes: number[];
   /** Round 10, L4d: the limits the loop is waiting on the user to allow or keep (one tick each); null when not asking. */
   limitAsk: LimitAsk | null;
   /** (L4 review) The user put the question aside to look at the design first: the dialog is closed, the panel's box stays. */
@@ -183,7 +210,7 @@ const loadChoice = (key: string, choices: number[], fallback: number): number =>
 export const useLoop = create<LoopState>(() => ({
   running: false, mode: null, scope: 'test', picked: null, maxWiden: loadWiden(), minStep: loadMinStep(), driveTries: loadDriveTries(), searchMoves: loadSearchMoves(),
   searchBatch: loadChoice('susp.searchBatch', SEARCH_BATCH_CHOICES, DEFAULT_SEARCH_BATCH), rateBatch: loadChoice('susp.rateBatch', RATE_BATCH_CHOICES, DEFAULT_RATE_BATCH), widen: 1, round: 0, log: [], outcome: null, explanation: [], exploration: null, cancel: null,
-  rates: loadRates(), rateProgress: null, trace: [], moves: [], startedAt: 0, roundProgress: null, limitAsk: null, limitAskLater: false,
+  rates: loadRates(), rateProgress: null, trace: [], moves: [], startedAt: 0, roundProgress: null, roundTimes: [], limitAsk: null, limitAskLater: false,
   sizeBrakes: (() => { try { return localStorage.getItem('susp.sizeBrakes') === '1'; } catch { return false; } })(), askDisc: [],
 }));
 
@@ -940,7 +967,7 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
   let stopped = false;
   let currentCancel: (() => void) | null = null;
   const isStopped = () => stopped;
-  useLoop.setState({ running: true, mode, scope, widen: 1, round: 0, log: [scopeLine(tests)], outcome: null, explanation: [], exploration: null, trace: [], moves: [], startedAt: performance.now(), roundProgress: null, cancel: () => { stopped = true; currentCancel?.(); useRun.getState().cancel?.(); answerLimitAsk(new Set()); } });
+  useLoop.setState({ running: true, mode, scope, widen: 1, round: 0, log: [scopeLine(tests)], outcome: null, explanation: [], exploration: null, trace: [], moves: [], roundTimes: [], startedAt: performance.now(), roundProgress: null, cancel: () => { stopped = true; currentCancel?.(); useRun.getState().cancel?.(); answerLimitAsk(new Set()); } });
   timeRefs.clear(); // times count against where this optimizing began
   judging = { caseSource, starts: new Map() };
   // Round 18, S6: varied roads between rounds (tests with *Vary the road*): road k of the seed from round k + 1 on.
@@ -992,12 +1019,26 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
     // (X11: the goals' share of the score, when any count.)
     const gp = set.judged.goals.reduce((a, g) => a + (g.level === 'normal' ? g.points : 0), 0);
     log(`Start: ${describe(set)} (score ${set.score.toFixed(2)}${set.judged.goals.length ? `, of it ${gp.toFixed(2)} from ${set.judged.goals.length} goal${set.judged.goals.length > 1 ? 's' : ''}` : ''})`);
+    // Round 41, T5: what judging a design costs, and each goal's share of it (once, before round 1: the workers idle).
+    {
+      const b = buildVehicleProblem(useApp.getState(), { caseSource, plans: lastPlans() });
+      if (!b.blockers.length) {
+        useLoop.setState({ roundProgress: { part: 0, label: 'Measuring what judging a design costs…' } });
+        const c = await designCost(b.problem);
+        if (stopped) { useLoop.setState({ outcome: 'stopped' }); return; }
+        // (The points step runs on the workers in the desktop app, on one in the browser.)
+        if (c) log(costText(c, b.problem.variables.length, isDesktop() ? POOL_SIZE : 1));
+      }
+    }
     let slow = 0;
     // L4b: the points' optimizer's share of a round (a first guess; then the mean of the rounds measured — one
     // round's optimizer can take 10 s and the next 95 s).
     let optShare = 0.75;
     const shares: number[] = [];
     let lastAtLimit: string[] = [];
+    // Round 41, T2: the last points step was undone and the driving search moved on from it: from about the same design
+    // the points step would give about the same move, so the next round is the driving search only.
+    let skipPoints = false;
     const declinedLimits = new Set<string>();
     let ratesTried = false;
     const rates = useLoop.getState().rates;
@@ -1052,6 +1093,9 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
       const b0 = buildVehicleProblem(useApp.getState(), { caseSource, plans: lastPlans() });
       return b0.blockers.length ? null : toMap(b0.problem.variables, vehicleBounds(b0.problem).x0);
     })();
+    // Round 41: the driving search's tries drawn from one seeded stream a run (Math.random before), so the same run from the
+    // same design tries the same designs and ends the same.
+    const rand = rng(searchSeed.value);
     const driveSearch = async (round: number, k: number, progress: (batch: number, part: number, label: string) => void): Promise<boolean | null> => {
       const tries = useLoop.getState().driveTries;
       if (!tries) return false;
@@ -1135,13 +1179,13 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
         if (sm === 'characteristics') {
           // S3: every try a held move (the far ones larger).
           const nf = wideCount(rest);
-          const a = heldCandidates(x, lo, hi, scale, jacs, sigma, rest - nf, { ok, learned });
-          const f = heldCandidates(x, lo, hi, scale, jacs, Math.min(SEARCH_SIGMA_MAX, Math.max(SEARCH_WIDE_SIGMA, 2 * sigma)), nf, { ok });
+          const a = heldCandidates(x, lo, hi, scale, jacs, sigma, rest - nf, { ok, learned, rand });
+          const f = heldCandidates(x, lo, hi, scale, jacs, Math.min(SEARCH_SIGMA_MAX, Math.max(SEARCH_WIDE_SIGMA, 2 * sigma)), nf, { ok, rand });
           held = a.cands; heldNames = a.names; heldAims = a.aims; farC = f.cands; farNames = f.names.map((nm) => [nm]);
         } else if (sm === 'assemblies') {
           const nf = wideCount(rest);
-          const a = assemblyCandidates(x, lo, hi, scale, moves, sigma, rest - nf, { ok });
-          const f = assemblyCandidates(x, lo, hi, scale, moves, Math.min(SEARCH_SIGMA_MAX, Math.max(SEARCH_WIDE_SIGMA, 2 * sigma)), nf, { ok });
+          const a = assemblyCandidates(x, lo, hi, scale, moves, sigma, rest - nf, { ok, rand });
+          const f = assemblyCandidates(x, lo, hi, scale, moves, Math.min(SEARCH_SIGMA_MAX, Math.max(SEARCH_WIDE_SIGMA, 2 * sigma)), nf, { ok, rand });
           asm = a.cands; asmNames = a.names; farC = f.cands; farNames = f.names;
         } else {
           // (The far ones as many as without assemblies: with *both*, a third of the near ones are assembly moves and,
@@ -1150,10 +1194,10 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
           const third = sm === 'both' && rest >= 6 ? 2 * Math.round((rest - nf) / 6) : 0;
           const na = sm === 'both' && moves.length ? (heldOk ? third : rest >= 4 ? 2 * Math.round((rest - nf) / 4) : 0) : 0;
           const nh = sm === 'both' && heldOk ? (moves.length ? third : rest >= 4 ? 2 * Math.round((rest - nf) / 4) : 0) : 0;
-          if (nh) { const h = heldCandidates(x, lo, hi, scale, jacs, sigma, nh, { ok, learned }); held = h.cands; heldNames = h.names; heldAims = h.aims; }
-          const m = mixedCandidates(x, lo, hi, scale, sigma, rest - na - held.length, { ok, farCount: nf });
+          if (nh) { const h = heldCandidates(x, lo, hi, scale, jacs, sigma, nh, { ok, learned, rand }); held = h.cands; heldNames = h.names; heldAims = h.aims; }
+          const m = mixedCandidates(x, lo, hi, scale, sigma, rest - na - held.length, { ok, farCount: nf, rand });
           pts = m.cands.slice(0, m.cands.length - m.far); farC = m.cands.slice(m.cands.length - m.far); farNames = farC.map(() => []);
-          if (na) { const a = assemblyCandidates(x, lo, hi, scale, moves, sigma, na, { ok }); asm = a.cands; asmNames = a.names; }
+          if (na) { const a = assemblyCandidates(x, lo, hi, scale, moves, sigma, na, { ok, rand }); asm = a.cands; asmNames = a.names; }
         }
         const nearN = pts.length, asmN = asm.length, heldN = held.length, nTrend = along.length, far = farC.length;
         const cands = [...pts, ...asm, ...held, ...along, ...farC];
@@ -1268,22 +1312,29 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
       const built = buildVehicleProblem(useApp.getState(), { caseSource, plans: lastPlans() });
       if (built.blockers.length) throw new Error(built.blockers.join(' '));
       const vars = widened(built.problem, k);
-      log(`Round ${round}: optimizing ${vars.length} coordinates over ${built.problem.states?.length ?? 0} states${k > 1 ? ` (ranges ×${k})` : ''}…`);
+      const skipped: boolean = skipPoints;
+      skipPoints = false;
+      log(skipped
+        ? `Round ${round}: the points step left out (the last one was undone, and from about the same design it would give about the same move): the driving search only.`
+        : `Round ${round}: optimizing ${vars.length} coordinates over ${built.problem.states?.length ?? 0} states${k > 1 ? ` (ranges ×${k})` : ''}…`);
       // L4b: the round's progress bar.
       const ITER = 25;
       const roundStart = performance.now();
       const show = (part: number, label: string) => useLoop.setState({ roundProgress: { part, label } });
-      show(0, 'Optimizing the points…');
-      const h = runVehicleOptimizer({ ...built.problem, variables: vars, maxIterations: ITER }, (p) => show(roundPart(optShare, { iteration: p.iteration, of: ITER }), `Optimizing the points · iteration ${p.iteration} of ${ITER}`));
-      currentCancel = h.stop;
-      const { result } = await h.done;
-      currentCancel = null;
+      let result: Awaited<ReturnType<typeof runVehicleOptimizer>['done']>['result'] | null = null;
+      if (!skipped) {
+        show(0, 'Optimizing the points…');
+        const h = runVehicleOptimizer({ ...built.problem, variables: vars, maxIterations: ITER, flatStop: FLAT_STOP, broyden: REUSE_SLOPES }, (p) => show(roundPart(optShare, { iteration: p.iteration, of: ITER }), `Optimizing the points · iteration ${p.iteration} of ${ITER}`));
+        currentCancel = h.stop;
+        result = (await h.done).result;
+        currentCancel = null;
+      }
       const optTime = performance.now() - roundStart;
       // R4: the Survives-a-drop goal's real drop of the points' move, once a round.
-      if (result.dropCheck) log(`Round ${round}: real drop from ${result.dropCheck.height.toFixed(2)} m (the points' move): ${dropCheckText(result.dropCheck)}${result.dropRecheck ? ` — the energy goal was raised ${result.dropRecheck}× after a failed one` : ''}.`);
+      if (result?.dropCheck) log(`Round ${round}: real drop from ${result.dropCheck.height.toFixed(2)} m (the points' move): ${dropCheckText(result.dropCheck)}${result.dropRecheck ? ` — the energy goal was raised ${result.dropRecheck}× after a failed one` : ''}.`);
       if (stopped) { useLoop.setState({ outcome: 'stopped' }); return; }
-      lastAtLimit = result.variables.filter((v) => v.atLimit).map((v) => vehVarLabel(v));
-      const moved = Math.max(0, ...result.variables.map((v) => Math.abs(v.after - v.before)));
+      if (result) lastAtLimit = result.variables.filter((v) => v.atLimit).map((v) => vehVarLabel(v));
+      const moved = result ? Math.max(0, ...result.variables.map((v) => Math.abs(v.after - v.before))) : 0;
       let gain = 0;
       let undone = false;
       const roundScore = set.score;
@@ -1292,7 +1343,7 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
       const searchBatches = tries ? Math.ceil(tries / searchBatch(tests.length)) : 0;
       // The bar's parts after the optimizer: the steps (when it moved), then the search's batches.
       const parts = (moved >= 0.05 ? STEPS.length : 0) + searchBatches;
-      if (moved >= 0.05) {
+      if (result && moved >= 0.05) {
         // F24: the move at the full step, ½ and ¼, each driven; the best kept (if better than not moving).
         // Round 10, L4: each step is driven on a copy of the design (not applied), so the view keeps showing the
         // best design so far; the step kept is applied after.
@@ -1345,9 +1396,10 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
           set = best.set;
           await sizeAndRerun();
         }
-      } else {
+      } else if (!skipped) {
         log(`Round ${round}: nothing moved${k > 1 ? ` at ×${k}` : ' within your ranges'}.`);
       }
+      const pointsUndone = undone;
       // L4i: the driving search (its batches after the steps on the bar).
       const first = moved >= 0.05 ? STEPS.length : 0;
       const searched = await driveSearch(round, k, (b, part, label) => show(roundPart(optShare, { step: first + b, of: parts, part }), label));
@@ -1358,14 +1410,20 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
       }
       // (The next round's bar: the optimizer's share as measured.)
       const total = performance.now() - roundStart;
-      if (total > 0 && parts > 0) { shares.push(optTime / total); optShare = shares.reduce((a, b) => a + b, 0) / shares.length; }
+      if (!skipped && total > 0 && parts > 0) { shares.push(optTime / total); optShare = shares.reduce((a, b) => a + b, 0) / shares.length; }
       show(1, 'Round done');
+      // T4: the round's time (the points step and the drives), kept for the estimate.
+      useLoop.setState((l) => ({ roundTimes: [...l.roundTimes, total] }));
+      log(`Round ${round} took ${durationText(total / 1000)}${skipped ? '' : ` (the points step ${durationText(optTime / 1000)}, the drives ${durationText((total - optTime) / 1000)})`}.`);
       // Nothing moved, or undone (the same design again would repeat the same round exactly): wider ranges next.
-      slow = (moved < 0.05 || undone) && !searched ? 2 : gain < 0.01 ? slow + 1 : 0;
+      // (A round of the search only that found nothing: the points step again next round, at the same ranges; the design
+      // has changed since the one undone.)
+      slow = skipped ? (searched ? (gain < 0.01 ? slow + 1 : 0) : slow) : (moved < 0.05 || undone) && !searched ? 2 : gain < 0.01 ? slow + 1 : 0;
+      skipPoints = !skipped && pointsUndone && !!searched;
       // F28: at a characteristic limit (or an adjustment's range end): ask whether to go past it.
       useLoop.setState({ roundProgress: null });
       const asked = performance.now();
-      const offered = await offerLimits(result, declinedLimits);
+      const offered = result ? await offerLimits(result, declinedLimits) : null;
       // The time spent answering isn't the loop's: the score graph's clock skips it.
       useLoop.setState((s) => ({ startedAt: s.startedAt + (performance.now() - asked) }));
       if (stopped) { useLoop.setState({ outcome: 'stopped' }); return; }
@@ -1377,7 +1435,7 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
       if (slow >= 2) {
         // Round 14, P3: nothing kept and no coordinate stopped at its range end: wider ranges would start the next round
         // from the same design with the same move (the user's Visceral 2 rounds 4–9 repeated). Don't widen then.
-        const repeats = (moved < 0.05 || undone) && !searched && !lastAtLimit.length;
+        const repeats = !skipped && (moved < 0.05 || undone) && !searched && !lastAtLimit.length;
         if (repeats && wi + 1 < steps.length) log('No more progress, and no coordinate stopped at its range end: wider ranges would repeat this round (not widened).');
         if (wi + 1 < steps.length && !repeats) {
           wi++;

@@ -1,5 +1,6 @@
 /** Round 40: what is in a goal's way, in words; what can be done about it; and when it is looked for. */
 import { useEffect, useState } from 'react';
+import { durationText } from '../duration';
 import { linesOf, type Finding, type GoalLine } from '../inTheWay';
 import { choose, keepAsIs, relaxedTo, runStoreOf, stopWay, takeBetter, wayCheckOf, type WayState, type Which } from '../optimizeRuns';
 import { keeps } from '../goalTrade';
@@ -82,11 +83,6 @@ export function WayStatus({ way, lines, own }: { way: WayState; lines: readonly 
       <span className="muted">The result can be used meanwhile.</span>
     </span>
   );
-}
-/** A time span in words: "40 s", "3 min 10 s", "1 h 5 min". */
-export function durationText(s: number): string {
-  const t = Math.max(0, Math.round(s));
-  return t < 60 ? `${t} s` : t < 3600 ? `${Math.floor(t / 60)} min${t % 60 && t < 600 ? ` ${t % 60} s` : ''}` : `${Math.floor(t / 3600)} h${Math.round((t % 3600) / 60) ? ` ${Math.round((t % 3600) / 60)} min` : ''}`;
 }
 
 /** X8: the better design on the tests, in words (the time, the pass rules, the goal list). */

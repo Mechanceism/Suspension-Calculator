@@ -52,7 +52,7 @@ import { fromDisplay, localNow, toDisplay, useDisplay } from '../units';
 import { openOptimizeSettings, useOptimizeMenu } from '../optimizeMenuStore';
 import { RunWith, named } from './RunWith';
 import { OutsideUsual, outsideOfCar } from './OutsideUsual';
-import { useLoop, optimizeTests, exploreRanges, acceptExploration, acceptSplit, setMaxWiden, isUnfixable, WIDEN_CHOICES, widenLabel, MIN_STEP_CHOICES, setMinStep, stepLabel, DRIVE_TRIES_CHOICES, setDriveTries, SEARCH_MOVES_CHOICES, setSearchMoves, resetHeldLearning, tuneSpringsDampers, setRateSettings, rateVars, RATE_SPREAD_CHOICES, RATE_BUDGET_CHOICES, rateTuningSummary, setSizeBrakes, sizeBrakesFrom, testsInScope, answerLimitAsk, pickedTests, type Scope } from '../testOptimize';
+import { useLoop, estimateText, optimizeTests, exploreRanges, acceptExploration, acceptSplit, setMaxWiden, isUnfixable, WIDEN_CHOICES, widenLabel, MIN_STEP_CHOICES, setMinStep, stepLabel, DRIVE_TRIES_CHOICES, setDriveTries, SEARCH_MOVES_CHOICES, setSearchMoves, resetHeldLearning, tuneSpringsDampers, setRateSettings, rateVars, RATE_SPREAD_CHOICES, RATE_BUDGET_CHOICES, rateTuningSummary, setSizeBrakes, sizeBrakesFrom, testsInScope, answerLimitAsk, pickedTests, type Scope } from '../testOptimize';
 import type { RoundProgress, LimitAsk } from '../testOptimize';
 import { CHECK_MIN } from '../../core/optimize/heldLearning';
 import { SensitivityReport } from './SearchTools';
@@ -1589,6 +1589,7 @@ function OptimizeSection({ test }: { test: TestDesign }) {
         </div>
       )}
       {loop.running && loop.roundProgress && <RoundBar progress={loop.roundProgress} />}
+      {loop.running && loop.roundProgress && (() => { const e = estimateText(loop.roundTimes, loop.round, loop.roundProgress.part); return e ? <p className="small-text muted round-estimate">{e}</p> : null; })()}
       {loop.running && loop.limitAsk && <LimitAskBox ask={loop.limitAsk} />}
       {(loop.mode === 'pass' || loop.mode === 'improve') && loop.trace.length > 0 && <ScoreGraph points={loop.trace} {...(loop.running ? { now: elapsed } : {})} />}
       {(loop.mode === 'pass' || loop.mode === 'improve') && loop.moves.length > 0 && <MoveResponse moves={loop.moves} />}

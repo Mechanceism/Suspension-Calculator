@@ -75,7 +75,7 @@ impl SpinIn {
 #[derive(Deserialize)] #[serde(rename_all = "camelCase", default)]
 struct LsqAsk { max_iterations: Option<usize>, step: Option<f64>, rel_tol: Option<f64>, x_tol: Option<f64>, parallel: Option<usize>, central: Option<bool>, damp_floor: Option<f64> }
 impl Default for LsqAsk { fn default() -> Self { LsqAsk { max_iterations: None, step: None, rel_tol: None, x_tol: None, parallel: None, central: None, damp_floor: None } } }
-impl LsqAsk { fn options(self) -> LsqOptions { let d = LsqOptions::default(); LsqOptions { max_iterations: self.max_iterations.unwrap_or(d.max_iterations), step: self.step.unwrap_or(d.step), rel_tol: self.rel_tol.unwrap_or(d.rel_tol), x_tol: self.x_tol.unwrap_or(d.x_tol), parallel: self.parallel.unwrap_or(1), central: self.central.unwrap_or(d.central), damp_floor: self.damp_floor.unwrap_or(d.damp_floor) } } }
+impl LsqAsk { fn options(self) -> LsqOptions { let d = LsqOptions::default(); LsqOptions { max_iterations: self.max_iterations.unwrap_or(d.max_iterations), step: self.step.unwrap_or(d.step), rel_tol: self.rel_tol.unwrap_or(d.rel_tol), x_tol: self.x_tol.unwrap_or(d.x_tol), parallel: self.parallel.unwrap_or(1), central: self.central.unwrap_or(d.central), damp_floor: self.damp_floor.unwrap_or(d.damp_floor), flat: None, broyden: 0 } } }
 #[derive(Deserialize)] #[serde(rename_all = "camelCase")] struct PartAt { fx: f64, fy: f64, load: f64, travel: f64, rack: f64, #[serde(default)] force: Option<Vec3> }
 impl PartAt { fn moment(self) -> PartMoment { PartMoment { fx: self.fx, fy: self.fy, load: self.load, travel: self.travel, rack: self.rack, force: self.force } } }
 #[derive(Deserialize)] struct PeakIn { r: f64, id: CornerId, t: f64 }

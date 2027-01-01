@@ -332,6 +332,10 @@ export interface VehicleProblem {
   axles?: { front?: SolidAxleGeometry; rear?: SolidAxleGeometry };
   keepClose?: number;
   maxIterations?: number;
+  /** Round 41, T3: stop the gradient run when three passes together took less than this share off the cost. */
+  flatStop?: number;
+  /** Round 41, T3: passes between two full slope passes (the slopes updated from each step in between); none: every pass. */
+  broyden?: number;
   /** Gradient runs: 1 = from the current design only; more = also from the best DOE samples (wider search). */
   starts?: number;
   /** Round 40: where the search starts, when not at the car as it is (its variables' values). */

@@ -61,7 +61,7 @@ pub fn resolve_dimensions(g: &CornerGeometry, dims: &[DimensionSpec], fixed: &[S
     };
     let (lo, hi): (Vec<f64>, Vec<f64>) = vars.iter().map(|v| (v.lo, v.hi)).unzip();
     let run = |central: bool, damp_floor: f64| {
-        let l = least_squares(&mut one_by_one(residuals), &x0, &lo, &hi, &LsqOptions { max_iterations: 80, step: 1e-4, rel_tol: 1e-12, x_tol: 1e-9, central, damp_floor, parallel: 1 }, &mut |_| true);
+        let l = least_squares(&mut one_by_one(residuals), &x0, &lo, &hi, &LsqOptions { max_iterations: 80, step: 1e-4, rel_tol: 1e-12, x_tol: 1e-9, central, damp_floor, parallel: 1, flat: None, broyden: 0 }, &mut |_| true);
         let geometry = with_variables(g, &refs, &l.x);
         let moved = vars.iter().enumerate().filter(|(i, _)| (l.x[*i] - x0[*i]).abs() > 1e-7).map(|(i, v)| Moved { point: v.point.clone(), axis: v.axis, value: l.x[i] }).collect();
         Resolved { violated: check(&geometry), geometry, moved }

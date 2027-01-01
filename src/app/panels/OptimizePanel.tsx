@@ -171,7 +171,7 @@ function GoalAsk({ kind, m, g, onChange }: { kind: ListKind; m: AnyMeta; g: Goal
     onChange(patch);
   };
   const inside = g.inside ?? numField(INSIDE_DEFAULT);
-  const box = (f: Field, set: (f: Field) => void, width = 44) => <ValueInput field={f} unit={m.unit} width={width} onCommit={(t) => set(parseField(t, 'ratio', f))} />;
+  const box = (f: Field, set: (f: Field) => void, width = 48) => <ValueInput field={f} unit={m.unit} width={width} onCommit={(t) => set(parseField(t, 'ratio', f))} />;
   const [lo, hi] = pairOf(g);
   return (
     <span className="goal-band goal-ask">
@@ -179,7 +179,7 @@ function GoalAsk({ kind, m, g, onChange }: { kind: ListKind; m: AnyMeta; g: Goal
         {WANTS.map((w) => <option key={w} value={w} title={WANT_TITLE[w]}>{WANT_LABEL[w]}</option>)}
       </select>
       {n === 1 && box(g.target, (target) => onChange({ target }))}
-      {n === 2 && <>{box(g.lo ?? numField(lo), (f) => onChange({ lo: f }), 38)}<span className="muted"> – </span>{box(g.hi ?? numField(hi), (f) => onChange({ hi: f }), 38)}</>}
+      {n === 2 && <>{box(g.lo ?? numField(lo), (f) => onChange({ lo: f }), 48)}<span className="muted"> – </span>{box(g.hi ?? numField(hi), (f) => onChange({ hi: f }), 48)}</>}
       {n > 0 && want !== 'exactly' && (
         <span className="goal-inside" title="Aim inside by: how far inside the bound the optimizer aims, in percent of the value (a range: of its width; a bound at 0: one tolerance). Met is still judged at the bound, so a design that only just meets it isn’t offered.">
           <span className="muted"> in </span>

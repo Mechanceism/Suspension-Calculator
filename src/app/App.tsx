@@ -228,6 +228,8 @@ import { openFile, requestSaveAs, save, useDirty } from './fileActions';
 import { isDesktop } from './desktop/desktop';
 import { closeAsks, showTitle } from './desktop/appWindow';
 import { checkForUpdateDaily } from './desktop/UpdateDialog';
+import { openLibrary, flushLibrary } from './designLibrary';
+import { setUpLibraryFolder } from './desktop/libraryFolder';
 import { Viewport, type GridCorner } from './viewport/Viewport';
 import { CORNER_IDS } from '../core/vehicle/vehicle';
 import { LeftSidebar as LeftSidebarLive } from './panels/LeftSidebar';
@@ -320,10 +322,14 @@ export function App() {
     // Round 29, K3: and the AI link, the same way.
     startAiAutoLink();
     checkForUpdateDaily();
+    // Round 42, G10: the design library (every drive the tests make), and in the desktop app its folder.
+    void openLibrary().then(setUpLibraryFolder);
     // Round 9, K5: an untitled start (no ?options in the address) asks what the project is for.
     if (!again && startsWithChoice(window.location.search, s.fileName)) openStartChoice(true);
+    const keepDrives = () => { void flushLibrary(); };
     window.addEventListener('pagehide', keepForRefresh);
-    return () => window.removeEventListener('pagehide', keepForRefresh);
+    window.addEventListener('pagehide', keepDrives);
+    return () => { window.removeEventListener('pagehide', keepForRefresh); window.removeEventListener('pagehide', keepDrives); };
   }, []);
   const [help, setHelp] = useState(false);
   const canUndo = useHistory((h) => h.canUndo);

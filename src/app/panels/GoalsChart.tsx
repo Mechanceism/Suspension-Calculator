@@ -165,7 +165,7 @@ export function GoalsChart({ which }: { which: Which }) {
               {nowValues ? <><span className="num">{say(l.after)}</span><b className="num">{say(nowOf(l) ?? null)}</b></> : <b className="num">{say(l.after)}</b>}
               <span className="num muted">{ask(l)} {aim.wants === 'within' ? disp.conv(unit).unit : ''}</span>
               <span className="goals-off"><span className={off ? 'off-text' : 'ok-text'}>{aim.wants !== 'within' ? '' : off ? offBy(nowValues ? nowOf(l) ?? null : l.after) : '✓ met'}</span>
-                {off && !f && !moved && !way?.running && missed.length > 1 && <button className="link-btn" onClick={() => lookInTheWay(which, [i], 1)} title={`What is in the way of ${name}? Runs the optimizer again to find out; the result stays as it is.`}>why?</button>}</span>
+                {off && !pre && !f && !moved && !way?.running && missed.length > 1 && <button className="link-btn" onClick={() => lookInTheWay(which, [i], 1)} title={`What is in the way of ${name}? Runs the optimizer again to find out; the result stays as it is.`}>why?</button>}</span>
               {f && !moved && <div className={`goals-way${f.what === 'free' ? ' free' : ''}`}><p>{wayText(f, lines, own, disp, which === 'tests' ? way?.driven ?? null : undefined)}</p><Choices which={which} finding={f} lines={lines} own={own} /></div>}
             </div>
           );

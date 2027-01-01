@@ -1773,3 +1773,8 @@ span.kd-dim { cursor: default; }
 .way-status { display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 280px; }
 .way-bar { display: block; height: 6px; border-radius: 3px; background: var(--panel-2); overflow: hidden; max-width: 560px; }
 .way-bar i { display: block; height: 100%; background: var(--accent); transition: width 0.4s; }
+/* Round 42, G10: the design library's newest drives (Results tab). */
+.lib-table { width: 100%; border-collapse: collapse; font-size: 12px; margin-top: 6px; }
+.lib-table th { text-align: left; font-weight: 500; color: var(--muted); border-bottom: 1px solid var(--border); padding: 2px 4px; }
+.lib-table td { padding: 2px 4px; border-bottom: 1px solid rgba(255,255,255,0.04); }
+.lib-table tr.muted td { opacity: 0.6; }

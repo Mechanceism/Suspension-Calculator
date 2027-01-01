@@ -28,9 +28,10 @@ import { useShallow } from 'zustand/react/shallow';
 import { goalOf, withGoal, newRow, metaOf, isScoped, rowCorners, scopeText, timeWeightOf } from '../goalList';
 import { SEGMENT_PRESETS, TEST_PRESETS, newSegment, newTestId, planOption, plannedSpeeds, usesLine, driverSpeedOf, segmentSpec, SLOW_BACK_DEFAULT, SLOW_BACK_MAX, transitionGrades, isOff, OFF, styleOf, styleAsked, courseOf, STYLE_LABEL, ROUNDINGS, ROUNDING_LABEL, DEFAULT_ROUNDING, BROKEN_KINDS, BROKEN_LABEL, type Rounding, type TestDesign, type TestSegment } from '../tests';
 import { testsSource } from '../tests';
-import { buildVehicleProblem, runTestJob, isCancelled, freeVehicleRanges, lineSlowText, type LineAsk } from '../optimizer';
+import { buildVehicleProblem, runTestJob, isCancelled, JobCancelled, freeVehicleRanges, lineSlowText, type LineAsk } from '../optimizer';
 import { POOL_SIZE, runLimited } from '../workerPool';
 import { recallRun, rememberRun, runKey } from '../runMemo';
+import { driveKeys, libraryAdd, libraryHas, libraryRun } from '../designLibrary';
 import { useTireChoice, TIRE_CATALOG, rankTires, applyTire, currentTire, type TireAxleChoice } from '../tireChoice';
 import { tireOf } from '../tireNodes';
 import { useProfiles } from '../settings';
@@ -175,13 +176,27 @@ const runOptionsOf = (test: TestDesign, frames: boolean, optimizing = false) =>
  * A test run in a worker; with `memo` (the optimize loop's runs, round 14 P2) a run with the same inputs as one done
  * since the loop started is given back at once, without driving it again.
  */
-function testJob(problem: Parameters<typeof runTestJob>[0], segments: Parameters<typeof runTestJob>[1], opts: Parameters<typeof runTestJob>[2], onFrames: Parameters<typeof runTestJob>[3], memo: boolean, lines?: LineAsk): ReturnType<typeof runTestJob> & { hit?: true } {
-  if (!memo) return runTestJob(problem, segments, opts, onFrames, lines);
+function testJob(problem: Parameters<typeof runTestJob>[0], segments: Parameters<typeof runTestJob>[1], opts: Parameters<typeof runTestJob>[2], onFrames: Parameters<typeof runTestJob>[3], memo: boolean, lines?: LineAsk, name = ''): ReturnType<typeof runTestJob> & { hit?: true } {
+  // G10 (round 42): every drive kept in the design library; a drive it has (the same inputs and engine) given back.
+  let keys: ReturnType<typeof driveKeys> | null = null;
+  try { keys = driveKeys(problem, segments, opts); } catch { /* (not kept) */ }
+  const keep = (r: TestRun) => { if (keys && !r.error) libraryAdd(keys, name, r); return r; };
+  if (!memo) { const job = runTestJob(problem, segments, opts, onFrames, lines); return { done: job.done.then(keep), cancel: job.cancel }; }
   const key = runKey(problem, segments, opts);
   const hit = recallRun(key);
   if (hit) return { done: Promise.resolve(hit), cancel: () => {}, hit: true };
+  if (keys && libraryHas(keys.key)) {
+    let job: ReturnType<typeof runTestJob> | null = null, stopped = false;
+    const done = libraryRun(keys.key).then((r) => {
+      if (r) { rememberRun(key, r); return r; }
+      if (stopped) throw new JobCancelled();
+      job = runTestJob(problem, segments, opts, onFrames, lines);
+      return job.done.then((x) => { rememberRun(key, x); return keep(x); });
+    });
+    return { done, cancel: () => { stopped = true; (job as ReturnType<typeof runTestJob> | null)?.cancel(); }, hit: true };
+  }
   const job = runTestJob(problem, segments, opts, onFrames, lines);
-  return { done: job.done.then((r) => { rememberRun(key, r); return r; }), cancel: job.cancel };
+  return { done: job.done.then((r) => { rememberRun(key, r); return keep(r); }), cancel: job.cancel };
 }
 
 /**
@@ -263,7 +278,7 @@ export function startTestRun(test: TestDesign, { frames = false, state, onProgre
   const live = liveFor(test, frames, optimizing, state);
   // Round 22: O5's two lines at once when the Device menu's workers allow (runTestJob), said as it goes.
   const lines: LineAsk = { onStage: (stage) => { if (useRun.getState().testId === test.id) useRun.setState({ stage }); } };
-  const job = testJob(problem, test.segments.map((sg) => segmentSpec(sg, test)), runOptionsOf(test, frames || !!live, optimizing), frameStream(live, test, onProgress), optimizing, lines);
+  const job = testJob(problem, test.segments.map((sg) => segmentSpec(sg, test)), runOptionsOf(test, frames || !!live, optimizing), frameStream(live, test, onProgress), optimizing, lines, test.name);
   const from = designRef(s);
   useRun.setState({ running: true, testId: test.id, runningIds: [test.id], error: null, cancel: job.cancel, stage: null });
   return timed(test.id, job)
@@ -300,7 +315,7 @@ export async function runTestsTogether(tests: TestDesign[], { frames = false, st
     // (Only the test the playback shows streams into it.)
     const live = liveFor(test, frames, optimizing, state);
     // (Round 22: O5's second line alongside when workers are free — fewer tests than workers, or the round's last.)
-    const job = testJob(problem, test.segments.map((sg) => segmentSpec(sg, test)), runOptionsOf(test, frames || !!live, optimizing), frameStream(live, test, partOf(tests.indexOf(test))), optimizing, {});
+    const job = testJob(problem, test.segments.map((sg) => segmentSpec(sg, test)), runOptionsOf(test, frames || !!live, optimizing), frameStream(live, test, partOf(tests.indexOf(test))), optimizing, {}, test.name);
     useRun.setState((r) => ({ runningIds: [...r.runningIds, test.id] }));
     // Stopping ends the wait too (a terminated worker never answers).
     let stop = () => {};
@@ -346,7 +361,7 @@ export async function runDesigns(states: AppState[], tests: TestDesign[], { onPr
   try {
     await runLimited(jobs, POOL_SIZE, async ({ d, t, test, state }) => {
       const live = d === 0 ? liveFor(test, false, true, state) : undefined;
-      const job = testJob(problems[d]!, test.segments.map((sg) => segmentSpec(sg, test)), runOptionsOf(test, !!live, true), frameStream(live, test), true, {});
+      const job = testJob(problems[d]!, test.segments.map((sg) => segmentSpec(sg, test)), runOptionsOf(test, !!live, true), frameStream(live, test), true, {}, test.name);
       let stop = () => {};
       const cancelled = new Promise<null>((res) => { stop = () => { job.cancel(); res(null); }; });
       stops.add(stop);

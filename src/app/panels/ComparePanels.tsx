@@ -30,6 +30,7 @@ import { CORNER_IDS, type CornerId } from '../../core/vehicle/vehicle';
 import { useCompare, runCompare, keptRun, designDifferences, compareTests, testSets, type CompareTest } from '../compare';
 import { useRun, currentResult } from './TestsPanels';
 import { Section, fmt } from './FieldRows';
+import { LibraryPanel } from './LibraryPanel';
 import { CharacterPanel } from './CharacterPanel';
 import { StrengthResults } from './StrengthResults';
 import { Swatch, CarBadge, CarName } from './CarName';
@@ -251,6 +252,7 @@ export function CompareSidebar() {
         {!cars.length && <p className="hint">{mode === 'corners' || mode === 'vehicles' || mode === 'strength' ? 'Nothing ticked: the current design is shown on its own; tick cars above to compare them.' : 'Nothing ticked: tick a car above to see its results.'}</p>}
         {cars.length === 1 && <p className="hint">{cars[0]!.snap ? `“${cars[0]!.tag}”` : 'The current design'} alone; tick others above to see them beside it.</p>}
       </Section>
+      <LibraryPanel />
     </div>
   );
 }

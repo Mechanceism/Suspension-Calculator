@@ -45,6 +45,10 @@ input, textarea, pre, code, .notice, .info-card, .console, .modal p, .readout, .
 ::selection { background: color-mix(in srgb, var(--accent) 55%, transparent); }
 button, input, select, textarea { font: inherit; color: inherit; font-variant-numeric: inherit; }
 code { font-family: Consolas, ui-monospace, monospace; font-size: 13.5px; }
+/* Round 47, B2: a folder's path in a dialog: wraps anywhere rather than widening it. */
+code.path-text { overflow-wrap: anywhere; }
+.modal.data-folder { width: min(520px, calc(100vw - 32px)); }
+.modal.data-folder .modal-actions button { white-space: nowrap; }
 .mono { font-variant-numeric: tabular-nums; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 :focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }

@@ -1,11 +1,12 @@
 //! The desktop app (round 35): a window with the same page as the browser version, and what a page can't do itself:
-//! files (files.rs), the design library's folder (library.rs), what the browser version keeps (carry.rs), the aero runner (aero.rs), updates.
+//! files (files.rs), the data folder (data.rs), the design library's folder (library.rs), what the browser version keeps (carry.rs), the aero runner (aero.rs), updates.
 
 // No console window behind the app (release builds on Windows).
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod aero;
 mod carry;
+mod data;
 mod files;
 mod library;
 mod engine;
@@ -53,6 +54,12 @@ fn main() {
             files::project_forget,
             files::snapshot_save,
             files::export_save,
+            data::data_folder,
+            data::data_use,
+            data::data_move,
+            data::data_open,
+            data::settings_read,
+            data::settings_write,
             library::library_folder,
             library::library_set,
             library::library_write,

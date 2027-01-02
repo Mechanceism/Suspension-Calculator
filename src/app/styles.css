@@ -1307,6 +1307,21 @@ tr.clickable:hover { background: var(--panel-2); }
 .gnode.group { border: 2px solid var(--tone); }
 .gnode.picked { border-color: #ffffff; box-shadow: 0 0 0 2px #ffffff, 0 2px 8px rgba(0, 0, 0, 0.35); }
 .gnode.off { opacity: var(--off-node, 0.55); }
+/* Round 48, C2: the several starts' box. */
+.starts-box td:not(:nth-last-child(2)) { white-space: nowrap; }
+/* Round 48, C3: the tree of tries (Optimize), in the node view's look. */
+.try-tree { display: flex; flex-direction: column; gap: 6px; }
+.try-tree-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.try-tree-head .chip { margin-left: auto; }
+.try-tree-canvas { position: relative; height: 340px; border: 1px solid #434951; border-radius: var(--r); overflow: hidden; background: #16191e; }
+.try-tree.large { position: fixed; inset: 48px; z-index: 60; background: var(--panel); padding: 10px 12px; border: 1px solid #434951; border-radius: var(--r); box-shadow: 0 10px 36px rgba(0, 0, 0, 0.55); }
+.try-tree.large .try-tree-canvas { flex: 1; height: auto; }
+.try-card { width: 204px; cursor: default; }
+.try-card.kept { border-color: var(--tone); }
+.try-card.not-kept { width: 184px; opacity: 0.88; }
+.try-card .gnode-head { padding: 3px 8px; }
+.try-card .gnode-row { padding: 2px 8px; min-height: 24px; gap: 6px; }
+.try-detail { display: flex; flex-direction: column; gap: 2px; padding: 6px 8px; border: 1px solid #434951; border-radius: var(--r); background: rgb(38 41 45 / 0.96); }
 .gnode-row { position: relative; display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 2px 12px; min-height: 26px; box-sizing: border-box; }
 .gnode-edit { display: inline-flex; align-items: center; gap: 3px; flex: none; cursor: default; }
 .react-flow__controls-button { padding: 4px; background: var(--button); border: 1px solid var(--button-edge); color: var(--text); fill: currentColor; }

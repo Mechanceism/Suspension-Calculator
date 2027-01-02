@@ -43,6 +43,7 @@ import { RoadEditor } from './RoadEditor';
 import { PlaybackBar, SegmentMap, liveFramesFor, endLive, usePlayback, seekToState } from './Playback';
 import { ScoreGraph } from './ScoreGraph';
 import { StartsBox } from './StartsBox';
+import { TryTree } from './TryTree';
 import { AllDamperSheets } from './DamperSheet';
 import { MoveResponse } from './MoveResponse';
 import { DriveUseCharts } from './PowertrainChart';
@@ -1681,6 +1682,7 @@ function OptimizeSection({ test }: { test: TestDesign }) {
       {loop.running && loop.limitAsk && <LimitAskBox ask={loop.limitAsk} />}
       {(loop.mode === 'pass' || loop.mode === 'improve') && loop.trace.length > 0 && <ScoreGraph points={loop.trace} {...(loop.running ? { now: elapsed } : {})} />}
       {loop.mode === 'improve' && <StartsBox />}
+      {(loop.mode === 'pass' || loop.mode === 'improve') && <TryTree />}
       {(loop.mode === 'pass' || loop.mode === 'improve') && loop.moves.length > 0 && <MoveResponse moves={loop.moves} />}
       {loop.log.length > 0 && <ol className="loop-log">{loop.log.map((l, i) => <li key={i} className="small-text"><Local text={l} /></li>)}</ol>}
       {loop.outcome === 'passed' && <p className="small-text ok-text">✓ Passes now. Each applied round can be undone (Ctrl+Z).</p>}

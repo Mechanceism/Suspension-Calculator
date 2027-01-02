@@ -80,11 +80,11 @@ describe('round 14, P11: trend moves', () => {
     (globalThis as unknown as { confirm: () => boolean }).confirm = () => true;
     (globalThis as unknown as { window: unknown }).window = Object.assign(globalThis, { location: { search: '' } });
     vi.spyOn(Math, 'random').mockImplementation(seeded(11));
-    const { useApp, defaultDesign } = await import('../src/app/store');
+    const { useApp, baseDesign } = await import('../src/app/store');
     const { withUseCase } = await import('../src/app/useCases');
     const { optimizeTests, useLoop, setMaxWiden, setRateSettings, setDriveTries } = await import('../src/app/testOptimize');
     const { useRun } = await import('../src/app/panels/TestsPanels');
-    const d0 = defaultDesign();
+    const d0 = baseDesign();
     useApp.getState().applyDesign({ ...d0, ...withUseCase(d0, 'track') } as never, null, null);
     setMaxWiden(1);
     setRateSettings({ withLoop: false });

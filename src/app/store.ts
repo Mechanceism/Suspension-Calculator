@@ -12,6 +12,10 @@ import { customOf } from '../core/suspension/asCustom';
 import { parseSteerCurve } from '../core/tests/steer';
 import { DoubleWishbone, spinAxisFromCamberToe, SUSPENSION_LABELS, virtualPivot, isBeam, isOneAxle, type DoubleWishboneGeometry, type TravelDriver, type SuspensionKind } from '../core/suspension/doubleWishbone';
 import { SAMPLE_LAYOUTS, SAMPLE_SPRING, PRESET_LAYOUTS } from '../examples/sampleLayouts';
+// (Round 47, B10: the default car is built from the FSAE profile; profileDesign.ts uses the store's functions only when
+// called, so it is ready before the store's own code below runs.)
+import { profileDesign, scaleGeometry } from './profileDesign';
+import { CAR_PROFILES } from './carProfileData';
 import { fitFreeLength, type BumpStopKind } from '../core/suspension/spring';
 export type { BumpStopKind } from '../core/suspension/spring';
 import { rockerFromCoilover } from '../core/suspension/coilover';
@@ -26,7 +30,7 @@ import { tireWheelMass } from '../core/tire/scale';
 import type { FixedCaseKind } from '../core/optimize/vehicle';
 import type { HeldLearning } from '../core/optimize/heldLearning';
 import { starterGoals, type GoalRow } from './goalList';
-import { defaultLimits, type LimitRow } from './limitList';
+import { starterLimits, type LimitRow } from './limitList';
 import { DEFAULT_GRIP } from '../core/tire/grip';
 import { DEFAULT_MF, type MFCoeffs } from '../core/tire/magicFormula';
 import type { TirModel } from '../core/tire/tir';
@@ -1279,9 +1283,9 @@ export const SHIMMY_KEYS = ['shimStiffness', 'shimDamper', 'swInertia', 'freePla
 export type ShimmyKey = (typeof SHIMMY_KEYS)[number];
 export const SHIMMY_META: Record<ShimmyKey, { label: string; quantity: Quantity; unit: string; initial: number; hint?: string }> = {
   shimStiffness: { label: 'Steering-system stiffness (at the wheels)', quantity: 'ratio', unit: 'N·m/rad', initial: 30000, hint: 'Torque per radian between the front wheels and the steering wheel (column, rack or box, tie rods, joints), both wheels together. Cars ≈ 20 000–60 000; a worn or long, soft linkage less' },
-  shimDamper: { label: 'Steering damper (at the wheels)', quantity: 'ratio', unit: 'N·m·s/rad', initial: 20, hint: 'A steering damper plus the system\u2019s own friction, as damping of the wheels\u2019 steer. No damper ≈ 10–30; a truck steering damper ≈ 100–300' },
+  shimDamper: { label: 'Steering damper (at the wheels)', quantity: 'ratio', unit: 'N·m·s/rad', initial: 20, hint: 'A steering damper plus the system\u2019s own friction, as damping of the wheels\u2019 steer. An unassisted rack ≈ 10–30; power steering ≈ 50–100 (its fluid or motor); a truck steering damper ≈ 100–300' },
   swInertia: { label: 'Steering-wheel inertia', quantity: 'ratio', unit: 'kg·m²', initial: 0.04, hint: 'At the steering wheel (≈ 0.03–0.06 for a car\u2019s wheel)' },
-  freePlay: { label: 'Free play when worn (at the wheels)', quantity: 'angle', unit: '°', initial: 1, hint: 'Lash in the steering (joints, rack / box) of worn parts, as the wheels\u2019 steer angle before the steering pushes back' },
+  freePlay: { label: 'Free play when worn (at the wheels)', quantity: 'angle', unit: '°', initial: 1, hint: 'Lash in the steering (joints, rack / box) of worn parts, as the wheels\u2019 steer angle before the steering pushes back. The roadworthy limit at the steering wheel\u2019s rim: 13 mm on a 380 mm wheel for a rack (about 4°), 75 mm for a steering box (about 23°); at the wheels, that over the steering ratio (a 15:1 rack: 0.26°)' },
   wornStiffness: { label: 'Worn: stiffness left', quantity: 'ratio', unit: '%', initial: 70, hint: 'Softer bushings and joints of worn parts' },
   wornDamper: { label: 'Worn: damping left', quantity: 'ratio', unit: '%', initial: 50, hint: 'A tired steering damper' },
   imbalance: { label: 'Wheel imbalance (at the rim, worn)', quantity: 'ratio', unit: 'g', initial: 40, hint: 'Out-of-balance mass at the rim: it shakes the wheels at their spin frequency in the kick test' },
@@ -1483,6 +1487,12 @@ export interface LoopSettings {
    * the best screened; only those can be kept. 0: off, every try driven in full.
    */
   screenFull: number;
+  /**
+   * Round 47, B4: the wide screen — each round, before its batches, the driving search screens many designs around the
+   * kept one on the round's plan (each coordinate alone, then mixed moves of those that matter, then a model's picks) and
+   * drives this many of the best in full; only those can be kept. 0: off.
+   */
+  wideFull: number;
 }
 /** G5: the defaults (older files: what they ran with). */
 export const DEFAULT_GOAL_RATE = 1;
@@ -1491,6 +1501,8 @@ export const DEFAULT_FLAT_STOP = 0.5;
 export const DEFAULT_LEARN_POOL = 3;
 /** Round 46: the screening drives' full drives a batch (0: off). */
 export const DEFAULT_SCREEN_FULL = 0;
+/** Round 47, B4: the wide screen's full drives a round (0: off). */
+export const DEFAULT_WIDE_FULL = 0;
 /** Round 19: the search plan's defaults (what a 12-worker computer used before: older files give the same results). */
 export const DEFAULT_SEARCH_BATCH = 12;
 export const DEFAULT_RATE_BATCH = 12;
@@ -1499,7 +1511,8 @@ export const loopInUse: { get: () => LoopSettings | undefined } = { get: () => u
 
 export function defaultVehicleOptimizerSetup(): VehicleOptimizerSetup {
   return {
-    limits: defaultLimits(),
+    // Round 47, B5: the known bad ideas limited from the start (limitList.ts SAFE_LIMITS).
+    limits: starterLimits(),
     askLimits: true,
     ranges: {},
     // Round 21, V4: the steering's limits on by default (goalList.ts STARTER_GOALS).
@@ -1940,7 +1953,12 @@ export const defaultVehicle = (): Record<VehicleKey, Field> => ({
   frameStiffness: field(0, 'ratio'), frameAxis: field(0), frameDamping: field(5, 'percent'),
 });
 
-export function defaultDesign(presetId = 'C'): DesignState {
+/**
+ * The generic design every other is built on: one sample layout (`presetId`) on all four corners, the rear as the
+ * front, and every input at its field's starting value. Round 47, B10: no longer the default car (that is the FSAE
+ * profile's, `defaultDesign`); an older file's missing values still come from here, so it opens as it always did.
+ */
+export function baseDesign(presetId = 'C'): DesignState {
   const geom = editableFromLayout(presetId);
   const vehicle = defaultVehicle();
   const base: CornerDesign = {
@@ -2004,14 +2022,21 @@ export function defaultDesign(presetId = 'C'): DesignState {
   };
 }
 
+export { profileDesign, scaleGeometry };
+/** Round 47, B10 (the user: "the default car is actually the FSAE without any locks or preconfigs"): the FSAE car, nothing locked. */
+export function defaultDesign(): DesignState {
+  return profileDesign(CAR_PROFILES.find((c) => c.id === 'fsae')!);
+}
+
 /** Optional URL overrides, e.g. ?preset=A&view=iso&travel=30&rack=10&labels=1 */
 const params = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : new URLSearchParams();
 const num = (k: string, d: number) => (params.has(k) && Number.isFinite(Number(params.get(k))) ? Number(params.get(k)) : d);
 const VIEW_NAMES: ViewName[] = ['front', 'rear', 'outboard', 'inboard', 'top', 'bottom', 'iso'];
 const initialView = (VIEW_NAMES as string[]).includes(params.get('view') ?? '') ? (params.get('view') as ViewName) : 'iso';
-const initialPreset = PRESET_LAYOUTS.some((l) => l.id === params.get('preset')) ? params.get('preset')! : 'C';
+const initialPreset = PRESET_LAYOUTS.some((l) => l.id === params.get('preset')) ? params.get('preset')! : null;
 
-const initialDesign = defaultDesign(initialPreset);
+// (?preset=: that sample layout on all four corners, as the default car was before round 47.)
+const initialDesign = initialPreset ? baseDesign(initialPreset) : defaultDesign();
 
 /**
  * The store change that applies the vehicle optimizer's moves (and keeps what they replaced for its undo) —

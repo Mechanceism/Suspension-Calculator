@@ -114,4 +114,14 @@ describe('the test option (format 65)', () => {
     expect(back.formatVersion).toBe(FORMAT_VERSION);
     expect(importProject(back).design.tests[0]!.centerLine).toBe(true);
   });
+  it('round 47, B9: every way is driven unless the test says one way; the choice is saved', () => {
+    const f = JSON.parse(readFileSync(new URL('./fixtures/hairpinSpin.susp.json', import.meta.url), 'utf8'));
+    const d = importProject(f).design;
+    expect(d.tests[0]!.oneWay).toBeUndefined();
+    expect(planOption({ ...d.tests[0]!, speedMode: 'grip' }).plan?.compare).toBe(true);
+    expect(planOption({ ...d.tests[0]!, speedMode: 'grip', oneWay: true }).plan?.compare).toBeUndefined();
+    const one = { ...d, tests: [{ ...d.tests[0]!, oneWay: true }] };
+    expect(importProject(JSON.parse(JSON.stringify(serializeProject(one as never, 'x')))).design.tests[0]!.oneWay).toBe(true);
+    expect(importProject(JSON.parse(JSON.stringify(serializeProject(d as never, 'x')))).design.tests[0]!.oneWay).toBeUndefined();
+  });
 });

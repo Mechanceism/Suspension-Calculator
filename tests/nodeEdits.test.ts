@@ -1,7 +1,7 @@
 // Round 24, Y2: settings edited on the nodes — each row's value is the design's own field, and editing it makes the
 // same store call the panels make (on the design the node is on), so Undo, locks and held dimensions work as there.
 import { beforeEach, describe, expect, it } from 'vitest';
-import { useApp, defaultDesign, resolvedCorner, pickDesign, convertGeometry } from '../src/app/store';
+import { useApp, baseDesign, resolvedCorner, pickDesign, convertGeometry } from '../src/app/store';
 import { nodeGraph, nodeWidth, wireFor, steerVia, type NodeRow } from '../src/app/nodes/graph';
 import { applyEdit, applyChoice, applyMode, applyWire } from '../src/app/nodes/edits';
 import { powerSteeringOn, steerSystemOf } from '../src/app/optimizer';
@@ -17,7 +17,7 @@ const row = (level: 'car' | 'FL' | 'RL', node: string, id: string): NodeRow => {
 };
 
 beforeEach(() => {
-  useApp.getState().applyDesign(defaultDesign(), null, null);
+  useApp.getState().applyDesign(baseDesign(), null, null);
   const s = useApp.getState();
   s.setLink('frontPair', false);
   s.setLink('rearPair', false);

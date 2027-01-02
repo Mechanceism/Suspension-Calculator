@@ -226,12 +226,17 @@ impl Knows {
         let bend = self.kappa(total); let into = bend.abs() > 1e-4 && sign(bend) == side;
         let frame;
         let sig = if self.s_brakes.iter().any(|b| b.pull.is_some()) && !self.p.signals.is_empty() { frame = self.signal_frame(st, t, frac, now); Some(eval_signals(&self.p.signals, &frame)) } else { None };
+        // Round 47, B11: eased as the car bogs down (below 60 % of the speed wanted, none left at 30 %): a driver holding a
+        // cutting brake on lets it off before it stops the car at the lock, rather than sit there pivoting on it.
+        let want = note.target;
+        let keep = if want > 0.5 && now.u < 0.6 * want { min(1.0, max(0.0, (now.u / want - 0.3) / 0.3)) } else { 1.0 };
         let mut most = 0.0;
         for b in &self.s_brakes {
             let amt = match &b.pull {
                 Some(pull) => min(1.0, max(0.0, sig.as_ref().and_then(|s| s.get(pull.as_str())).copied().unwrap_or(0.0))),
                 None => { if !into || frac <= b.from { continue; } min(1.0, (frac - b.from) / (1.0 - b.from)) }
             };
+            let amt = amt * keep;
             if !(amt > 0.0) { continue; }
             for k in 0..4 { if b.corners[k] && is_left(k) == (side > 0.0) { brake[k] = max(brake[k], amt * max(0.0, t[k].cap_x)); most = max(most, amt); } }
         }

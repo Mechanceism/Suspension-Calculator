@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { defaultDesign, toGeometry } from '../src/app/store';
+import { baseDesign, defaultDesign, toGeometry } from '../src/app/store';
 import { resolveDimensions, dimensionValue, dimensionTolerance, DIM_MEASURES, isAngleMeasure, type DimensionSpec } from '../src/core/suspension/dimensions';
 import type { HardpointId } from '../src/core/optimize/corner';
 import { boundedLeastSquares } from '../src/core/optimize/leastSquares';
 
-const g = toGeometry(defaultDesign().geom);
+const g = toGeometry(baseDesign().geom);
 
 /** Ask for the value now + a change, moving only `free` (all three axes). */
 function solve(a: HardpointId, b: HardpointId, measure: DimensionSpec['measure'], travel: number | null, change: number, free: HardpointId = b) {
@@ -45,6 +45,23 @@ describe('held-dimension solver, one point free', () => {
     const { r } = solve('ucaFwd', 'ucaAft', 'distance', null, 5);
     const moved = r.moved.filter((x) => Math.abs(x.value - [g.uca.aft.x, g.uca.aft.y, g.uca.aft.z][x.axis]!) > 1e-3);
     expect(moved.map((x) => x.axis)).toEqual([2]);
+  });
+
+  it('round 47, B10: pivots at different heights (the FSAE car\'s tilted upper arm) keep their spacing with a small move', () => {
+    // (Moving cost a thousandth of the dimension's weight: an edit of 1 mm sent both pivots 1000 mm sideways, still wrong.)
+    const t = toGeometry(defaultDesign().geom);
+    const a = t.uca.fwd, b = t.uca.aft;
+    expect(Math.abs(a.y - b.y)).toBeGreaterThan(5);
+    const d0 = Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+    for (const dz of [20, 5, 1, -20]) {
+      const moved = { ...t, uca: { ...t.uca, fwd: { ...a, z: a.z + dz } } };
+      const spec: DimensionSpec = { a: 'ucaFwd', b: 'ucaAft', measure: 'distance', value: d0, travel: null };
+      const r = resolveDimensions(moved, [spec], (p, axis) => p === 'ucaFwd' && axis === 2);
+      expect(r.violated, `dz ${dz}`).toEqual([]);
+      expect(Math.abs(dimensionValue(r.geometry, spec)! - d0)).toBeLessThan(dimensionTolerance(spec));
+      // No coordinate moves more than the edit itself.
+      for (const m of r.moved) expect(Math.abs(m.value - [m.point === 'ucaFwd' ? a : b][0]![(['x', 'y', 'z'] as const)[m.axis]!]), `dz ${dz} ${m.point}.${m.axis}`).toBeLessThan(Math.abs(dz) + 1e-6);
+    }
   });
 });
 

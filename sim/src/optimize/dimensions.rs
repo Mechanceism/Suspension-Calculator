@@ -37,6 +37,43 @@ const TOLERANCE: f64 = 0.01;
 pub struct Moved { pub point: String, pub axis: usize, pub value: f64 }
 #[derive(Clone, Debug, Serialize)]
 pub struct Resolved { pub geometry: CornerGeometry, pub moved: Vec<Moved>, pub violated: Vec<usize> }
+/// The least move from `x0` (within the bounds) that brings every `c(x)` to 0: Gauss–Newton's least-norm steps,
+/// Δ = −Jᵀ (J Jᵀ)⁻¹ c (central differences, a step halved while it doesn't lower |c|). Round 47, B10: the least squares
+/// with the move as a small extra residual drifted where one way is steep and the others flat (two pivots at different
+/// heights: an edit of 1 mm sent both 1000 mm sideways and still missed); this is the textbook way for "move as little
+/// as possible" and reaches the same place where the least squares did.
+fn least_move(c: &dyn Fn(&[f64]) -> Option<Vec<f64>>, x0: &[f64], lo: &[f64], hi: &[f64]) -> Vec<f64> {
+    const H: f64 = 1e-3;
+    let clamp = |x: Vec<f64>| x.iter().enumerate().map(|(i, v)| v.clamp(lo[i], hi[i])).collect::<Vec<f64>>();
+    let size = |r: &[f64]| r.iter().map(|e| e * e).sum::<f64>().sqrt();
+    let mut x = x0.to_vec();
+    let Some(mut r) = c(&x) else { return x };
+    for _ in 0..40 {
+        if r.iter().all(|e| e.abs() <= TOLERANCE * 0.01) { break; }
+        let (m, n) = (r.len(), x.len());
+        let mut jac = vec![vec![0.0; n]; m];
+        for j in 0..n {
+            let (mut up, mut down) = (x.clone(), x.clone());
+            up[j] += H; down[j] -= H;
+            let (Some(a), Some(b)) = (c(&up), c(&down)) else { return x };
+            for i in 0..m { jac[i][j] = (a[i] - b[i]) / (2.0 * H); }
+        }
+        let jjt: Vec<Vec<f64>> = (0..m).map(|i| (0..m).map(|k| (0..n).map(|j| jac[i][j] * jac[k][j]).sum::<f64>()).collect()).collect();
+        let scale = (0..m).map(|i| jjt[i][i]).fold(0.0, f64::max).max(1e-300);
+        let a: Vec<Vec<f64>> = jjt.iter().enumerate().map(|(i, row)| row.iter().enumerate().map(|(k, v)| v + if i == k { 1e-12 * scale } else { 0.0 }).collect()).collect();
+        let Some(lambda) = crate::math::solve_linear(&a, &r) else { break };
+        let step: Vec<f64> = (0..n).map(|j| -(0..m).map(|i| jac[i][j] * lambda[i]).sum::<f64>()).collect();
+        let mut t = 1.0;
+        let mut taken = false;
+        for _ in 0..12 {
+            let next = clamp(x.iter().zip(&step).map(|(v, d)| v + t * d).collect());
+            if let Some(rn) = c(&next) { if size(&rn) < size(&r) { x = next; r = rn; taken = true; break; } }
+            t *= 0.5;
+        }
+        if !taken { break; }
+    }
+    x
+}
 /// The design moved as little as possible to give every dimension its value. `fixed`: "point.axis" that stay.
 pub fn resolve_dimensions(g: &CornerGeometry, dims: &[DimensionSpec], fixed: &[String]) -> Resolved {
     let check = |g: &CornerGeometry| dims.iter().enumerate().filter(|(_, d)| dimension_value(g, d).is_none_or(|v| (v - d.value).abs() > TOLERANCE)).map(|x| x.0).collect::<Vec<_>>();
@@ -66,6 +103,11 @@ pub fn resolve_dimensions(g: &CornerGeometry, dims: &[DimensionSpec], fixed: &[S
         let moved = vars.iter().enumerate().filter(|(i, _)| (l.x[*i] - x0[*i]).abs() > 1e-7).map(|(i, v)| Moved { point: v.point.clone(), axis: v.axis, value: l.x[i] }).collect();
         Resolved { violated: check(&geometry), geometry, moved }
     };
+    // Round 47, B10: first the least move that gives every dimension its value (below); the least squares only if that misses.
+    let (lo, hi) = (lo.as_slice(), hi.as_slice());
+    let done = |x: &[f64]| { let geometry = with_variables(g, &refs, x); let moved = vars.iter().enumerate().filter(|(i, _)| (x[*i] - x0[*i]).abs() > 1e-7).map(|(i, v)| Moved { point: v.point.clone(), axis: v.axis, value: x[i] }).collect(); Resolved { violated: check(&geometry), geometry, moved } };
+    let least = done(&least_move(&|x: &[f64]| { let geom = with_variables(g, &refs, x); dims.iter().map(|d| dimension_value(&geom, d).map(|v| v - d.value)).collect() }, &x0, lo, hi));
+    if least.violated.is_empty() { return least; }
     let first = run(false, 0.0);
     if first.violated.is_empty() { return first; }
     let second = run(true, 1e-6);

@@ -2,7 +2,7 @@
 // connected through switch and can toggle between them easily to change the output without having to change values or
 // unconnect and reconnect 2 sets of nodes"), a node's versions, the user's own node groups, and + Add in every corner.
 import { beforeEach, describe, expect, it } from 'vitest';
-import { useApp, defaultDesign, pickDesign, resolvedCorner } from '../src/app/store';
+import { useApp, baseDesign, pickDesign, resolvedCorner } from '../src/app/store';
 import { nodeGraph, nodeHeight, nodeWidth, wireFor, placed, type NodeLevel, type WireOp } from '../src/app/nodes/graph';
 import { applyWire, applyEdit, applyAct, applyMode, addSwitch, addSteerRack, addAero, addMotor, addBrakePart, addVersions, groupNodes, openGroup, ungroupNodes, putSwitchIn, removeDiffNode } from '../src/app/nodes/edits';
 import { withGroups, realSocket } from '../src/app/nodes/nodeGroups';
@@ -15,7 +15,7 @@ import { steeringOf } from '../src/app/optimizer';
 import { undo, initHistory, resetHistory } from '../src/app/history';
 import { SUSPENSION_KINDS } from '../src/core/suspension/doubleWishbone';
 
-beforeEach(() => { useApp.getState().applyDesign(defaultDesign(), null, null); });
+beforeEach(() => { useApp.getState().applyDesign(baseDesign(), null, null); });
 const st = () => useApp.getState();
 const graph = (level: NodeLevel = 'car') => nodeGraph(pickDesign(st()), level);
 const tryWire = (from: string, to: string, level: NodeLevel = 'car') => {
@@ -241,7 +241,7 @@ describe('The user’s own node groups', () => {
 describe('+ Add, and every socket', () => {
   it('in every corner type there is something to add, and what can’t be says why', () => {
     for (const kind of SUSPENSION_KINDS) {
-      st().applyDesign(defaultDesign(), null, null);
+      st().applyDesign(baseDesign(), null, null);
       st().setSuspensionKindFor('FL', kind);
       const menu = addMenu(pickDesign(st()), 'FL'), items = menu.flatMap((s) => s.items);
       expect(items.filter((i) => !i.off).length, kind).toBeGreaterThan(1);

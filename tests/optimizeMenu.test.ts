@@ -63,7 +63,7 @@ describe('the Optimize tab', () => {
     for (const run of [CornerOptimizeRun, VehicleOptimizeRun]) {
       const h = html(run);
       expect(h).toContain('Run');
-      for (const t of ['>Goals<', run === CornerOptimizeRun ? 'Optimize the FL + FR + RL + RR corner design' : '>Limits<']) expect(h).toContain(t);
+      for (const t of ['>Goals<', run === CornerOptimizeRun ? 'Optimize the FL + FR corner design' : '>Limits<']) expect(h).toContain(t);
       for (const s of ['Load cases', 'Free coordinates (', 'Limits (', 'Pick coordinates', 'Optimizer settings…']) expect(h).not.toContain(s);
     }
     expect(html(VehicleWhatMatters)).toContain('What matters most');

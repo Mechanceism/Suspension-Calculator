@@ -30,9 +30,12 @@ describe('the torque reaction as wired (round 31, R1)', () => {
   });
 
   it('independent suspension: the shaft is inside the frame (nothing on a rigid car); front drive: a crosswise transaxle', () => {
-    const fsae = carProfileDesign('fsae');
-    expect(torqueReactionOf(fsae)).toBeUndefined();
-    expect(axleShafts(fsae).rear?.on).toBe('frame');
+    // (Round 47, B11: the supercar's engine sits in the rear half, a shaft to its own axle: nothing to twist. The FSAE car's
+    // crosswise motorcycle engine, chain-driving a frame-mounted differential beside it, has no shaft at all.)
+    const sc = carProfileDesign('supercar');
+    expect(torqueReactionOf(sc)).toBeUndefined();
+    expect(axleShafts(sc).rear?.on).toBe('frame');
+    expect(axleShafts(carProfileDesign('fsae'))).toEqual({});
     const road = carProfileDesign('road');
     expect(motorLayout(road.powertrain, ['FL', 'FR'])).toEqual({ reaction: true, shaft: 'crosswise', spin: 'cw', sits: 'front' });
     expect(axleShafts(road)).toEqual({});

@@ -67,6 +67,18 @@ describe('braking', () => {
     expect(Math.abs(dW * WB - MASS * G * 280) / (MASS * G * 280)).toBeLessThan(0.05);
   });
 
+  it('both arms inclined alike (parallel in side view, round 47): the anti angle is their slope, and the car dives less', () => {
+    // (Their planes meet along a line down the car: the side-view instant centre at infinity. It read 0 before round 47.)
+    const both: DoubleWishboneGeometry = { ...base, uca: setPivotInclination(base.uca, rad(4)), lca: setPivotInclination(base.lca, rad(4)) };
+    const c = characteristics(new DoubleWishbone(both).design());
+    expect(c.sideViewIC).toBeNull();
+    expect(Math.abs(c.antiAngleContact)).toBeCloseTo(rad(4), 4);
+    expect(c.antiAngleWheelCenter).toBeCloseTo(c.antiAngleContact, 9);
+    const out = solveVehicle(car({ front: both, brakingG: 1, brake: 'outboard' })), plain = solveVehicle(car({ brakingG: 1 }));
+    expect(out.converged && plain.converged).toBe(true);
+    expect(Math.sign(plain.pose.pitch - out.pose.pitch)).toBe(Math.sign(Math.tan(c.antiAngleContact)));
+  });
+
   it('brake mounting changes the dive the way the anti-dive geometry predicts', () => {
     // Incline the front upper arm's pivot axis to create a side-view instant center.
     const anti: DoubleWishboneGeometry = { ...base, uca: setPivotInclination(base.uca, rad(8)) };

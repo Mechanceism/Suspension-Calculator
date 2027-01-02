@@ -48,8 +48,8 @@ describe('grip only', () => {
     for (const label of ['Autocross (simple)', 'Autocross (complex)', 'Balanced']) expect(TEST_PRESETS.find((x) => x.label.startsWith(label))!.make().speedMode).toBe('grip');
     expect(TEST_PRESETS.find((x) => x.label.startsWith('Pothole'))!.make().speedMode).toBe('max');
     const t = { ...TEST_PRESETS.find((x) => x.label.startsWith('Balanced'))!.make(), id: 'b' };
-    expect(planOption(t).plan).toEqual({ gripTarget: 0.95, back: 2, line: true, gripOnly: true }); // (back: round 12, N7; line: round 13, O4)
-    expect(planOption(t, false).plan).toEqual({ gripTarget: 0.95, back: 2, ladder: false, line: true, gripOnly: true });
+    expect(planOption(t).plan).toEqual({ gripTarget: 0.95, back: 2, line: true, gripOnly: true, compare: true }); // (back: round 12, N7; line: round 13, O4; compare: round 47, B9)
+    expect(planOption(t, false).plan).toEqual({ gripTarget: 0.95, back: 2, ladder: false, line: true, gripOnly: true, compare: true });
     const d = defaultDesign();
     d.tests = [t];
     const file = JSON.parse(JSON.stringify(serializeProject(d, 'G')));

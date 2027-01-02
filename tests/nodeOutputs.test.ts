@@ -1,17 +1,17 @@
 // Round 24, Y3: characteristic outputs on the nodes that set them (KPI and caster on the upright, roll center and
 // camber gain on the corner, roll stiffness on the axle…) and, on hover, how much each point moves them.
 import { describe, expect, it } from 'vitest';
-import { defaultDesign, resolvedCorner, activePointKeys, layoutOf, type DesignState } from '../src/app/store';
+import { baseDesign, resolvedCorner, activePointKeys, layoutOf, type DesignState } from '../src/app/store';
 import { nodeGraph } from '../src/app/nodes/graph';
 import { outputsOf, cornerOutputs, axleRollStiffness, sensitivities } from '../src/app/nodes/outputs';
 
-const unlinked = (): DesignState => ({ ...defaultDesign(), links: { frontPair: false, rearPair: false, rearFromFront: false } });
+const unlinked = (): DesignState => ({ ...baseDesign(), links: { frontPair: false, rearPair: false, rearFromFront: false } });
 const rowText = (d: DesignState, level: 'car' | 'FL', node: string, id: string) =>
   nodeGraph(d, level).nodes.find((n) => n.id === node)?.rows.find((r) => r.id === id)?.text;
 
 describe('the design’s characteristics', () => {
   it('the default corner: the same values as the Corner results at travel 0', () => {
-    const o = cornerOutputs(defaultDesign(), 'FL')!;
+    const o = cornerOutputs(baseDesign(), 'FL')!;
     expect(o.kpi).toBeCloseTo(6.12, 2);
     expect(o.caster).toBeCloseTo(0, 2);
     expect(o.camberGain).toBeCloseTo(-0.0286, 4);
@@ -20,7 +20,7 @@ describe('the design’s characteristics', () => {
     expect(o.trail).toBeCloseTo(0, 1);
     expect(o.rcHeight).toBeCloseTo(50, 1);
     expect(o.rcMigration).toBeCloseTo(-1.4, 2);
-    expect(o.wheelRate).toBeCloseTo(resolvedCorner(defaultDesign(), 'FL').spring.springRate.value * o.motionRatio! ** 2, 9);
+    expect(o.wheelRate).toBeCloseTo(resolvedCorner(baseDesign(), 'FL').spring.springRate.value * o.motionRatio! ** 2, 9);
   });
 
   it('shown on the nodes that set them: the upright, the wheel, the spring, the corner’s output, its group node, the axle', () => {
@@ -58,7 +58,7 @@ describe('the design’s characteristics', () => {
 
 describe('what moves a result (hover)', () => {
   it('each point’s coordinate, per mm, the largest first — and it agrees with moving the point', () => {
-    const d = defaultDesign();
+    const d = baseDesign();
     const c = resolvedCorner(d, 'FL');
     const g = c.geom;
     const pts = activePointKeys(g.kind ?? 'doubleWishbone', layoutOf(g), g.steerMechanism ?? 'rack', !!g.steeredAxle);

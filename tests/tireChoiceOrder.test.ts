@@ -28,11 +28,11 @@ vi.mock('../src/app/optimizer', async (orig) => {
 
 describe('round 19: the tire choice ranks the same however its runs finish', () => {
   it('the same scores with the runs finishing in either order, and with one worker or eight', async () => {
-    const { useApp, defaultDesign } = await import('../src/app/store');
+    const { useApp, baseDesign } = await import('../src/app/store');
     const { rankTires, useTireChoice } = await import('../src/app/tireChoice');
     const { setPoolSize, POOL_SIZE } = await import('../src/app/workerPool');
     const { withUseCase } = await import('../src/app/useCases');
-    const d0 = defaultDesign();
+    const d0 = baseDesign();
     useApp.getState().applyDesign({ ...d0, ...withUseCase(d0, 'track') } as never, 'Tires', null);
     const tests = useApp.getState().tests.filter((t) => t.name === 'Autocross (simple)');
     expect(tests).toHaveLength(1);

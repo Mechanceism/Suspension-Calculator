@@ -1,14 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { dropCheck, dropHeight, dropHeightOf, type DropHeight } from '../src/core/tests/drop';
 import { assembleVehicle } from '../src/core/optimize/vehicle';
-import { defaultDesign, type AppState } from '../src/app/store';
+import { baseDesign, type AppState } from '../src/app/store';
 import { buildVehicleProblem } from '../src/app/optimizer';
 import { dropRows, dropFailText } from '../src/app/resultRows';
 
 // Round 11, M4d: the drop height — the highest flat drop (level, from a standstill, onto level ground) with nothing broken
 // and the driver unhurt, found by dropping the world car from heights in turn.
 const carOf = (preset = 'C') => {
-  const p = buildVehicleProblem(defaultDesign(preset) as unknown as AppState).problem;
+  const p = buildVehicleProblem(baseDesign(preset) as unknown as AppState).problem;
   const geoms = Object.fromEntries(Object.entries(p.designs).map(([r, x]) => [r, x!.geometry])) as never;
   return { p, geoms, asm: assembleVehicle(p, geoms)! };
 };

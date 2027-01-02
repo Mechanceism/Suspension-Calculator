@@ -100,8 +100,9 @@ fn write_whole(path: &Path, bytes: &[u8]) -> io::Result<()> {
     done
 }
 
+/// The data folder (round 47, B2: Documents\Suspension Calculator unless moved; data.rs).
 pub fn projects_dir(app: &AppHandle) -> Result<PathBuf, String> {
-    Ok(app.path().document_dir().map_err(said)?.join("Suspension Calculator"))
+    crate::data::root(app)
 }
 
 impl Files {
@@ -124,6 +125,17 @@ impl Files {
             write_whole(&file, serde_json::to_string(list).map_err(said)?.as_bytes()).map_err(said)?;
         }
         Ok(out)
+    }
+
+    /// Round 47, B2: the data folder moved: the recent files that were in it, where they are now.
+    pub fn data_moved(&self, app: &AppHandle, from: &Path, to: &Path) -> Result<(), String> {
+        self.with(app, |list| {
+            for r in list.iter_mut() {
+                if let Some(p) = crate::data::rebased(&r.path, from, to) {
+                    r.path = p;
+                }
+            }
+        })
     }
 
     fn used(&self, app: &AppHandle, path: &Path) -> Result<(), String> {

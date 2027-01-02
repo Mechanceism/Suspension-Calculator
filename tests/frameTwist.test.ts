@@ -86,7 +86,10 @@ describe('frame twist (round 31, R2)', () => {
   });
 
   it('the app: off at 0 (rigid); the stiffness, axis and damping to the solver; in the Body node; saved', () => {
-    const d = carProfileDesign('pickup');
+    // (Round 47, B11: the pickup preset's ladder frame twists, about 5000 N·m/°; made rigid here.)
+    const p0 = carProfileDesign('pickup');
+    expect(p0.vehicle.frameStiffness.value).toBe(5000);
+    const d: DesignState = { ...p0, vehicle: { ...p0.vehicle, frameStiffness: field(0, 'ratio') } };
     expect(frameTwistOf(d as never)).toBeUndefined();
     expect(buildVehicleProblem(d as never).problem.frameTwist).toBeUndefined();
     const body = (x: DesignState) => nodeGraph(x, 'car').nodes.find((n) => n.id === 'body')!.rows.map((r) => r.id);

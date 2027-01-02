@@ -1,12 +1,11 @@
 /**
- * Round 42, G10: the design library's folder in the desktop app (src-tauri/src/library.rs). Asked at first use: kept if the
- * app is uninstalled (Documents\Suspension Calculator\Library, or a folder picked) or with the app's data. Each batch of
+ * Round 42, G10: the design library's folder in the desktop app (src-tauri/src/library.rs): the data folder's Library
+ * (round 47), a folder picked, or with the app's data. Each batch of
  * drives is written there as a file; when the window's storage is empty (after a reinstall) they're read back; a folder
  * newly set gets the whole library at once.
  */
 import { create } from 'zustand';
 import { call, isDesktop } from './desktop';
-import { ask } from '../ask';
 import { importLibrary, libraryBytes, libraryMirror, libraryRecords, useLibrary, type DesignRecord } from '../designLibrary';
 
 export interface LibraryFolder { folder: string | null; keep: boolean; kept: string; withApp: string; files: number; bytes: number }
@@ -39,17 +38,28 @@ async function readBack(at: LibraryFolder) {
   }
   try { localStorage.setItem(FULL, at.folder); } catch { /* (none) */ }
 }
-/** First use: where to keep it (two questions), then the folder set up. */
+/**
+ * First use: in the data folder's Library (round 47, B2: where that is was asked as the app started; before, two questions
+ * here). *Keep with the app* in the Results tab still puts it with the app's own data.
+ */
 async function firstUse(): Promise<LibraryFolder> {
-  const keep = await ask('Keep the design library if the app is uninstalled?', {
-    text: 'The design library keeps every design the tests drive (rejected tries too) with its times, for every project: designs driven before aren’t driven again, and later the map and the learned model use them. It can grow to hundreds of MB.\n\nKeep it: in a folder of yours, left alone when the app is uninstalled. Or keep it with the app’s own data, taken away with it.',
-    yes: 'Keep it', no: 'With the app',
-  });
-  if (!keep) return call<LibraryFolder>('library_set', { keep: false, pick: false });
-  const at = await call<LibraryFolder>('library_folder');
-  const usual = await ask('Where should it be kept?', { text: `Suggested: ${at.kept}`, yes: 'Use this folder', no: 'Choose another…' });
-  const set = await call<LibraryFolder>('library_set', { keep: true, pick: !usual });
-  return set.folder ? set : call<LibraryFolder>('library_set', { keep: true, pick: false });
+  return call<LibraryFolder>('library_set', { keep: true, pick: false });
+}
+/** Round 47, B2: another data folder used: its library files read in too (an import adds; a design there already is kept). */
+export async function readFolderIn(): Promise<void> {
+  try {
+    const at = await call<LibraryFolder>('library_folder');
+    useLibraryFolder.setState({ at, error: null });
+    if (!at.folder || !at.files) return;
+    for (const name of await call<string[]>('library_files')) {
+      const bytes = await call<ArrayBuffer>('library_file', { name });
+      await importLibrary(new Blob([bytes]), { own: true, mirror: false });
+    }
+  } catch (e) { useLibraryFolder.setState({ error: e instanceof Error ? e.message : String(e) }); }
+}
+/** Round 47, B2: the data folder moved: where the library is now. */
+export async function refreshLibraryFolder(): Promise<void> {
+  try { useLibraryFolder.setState({ at: await call<LibraryFolder>('library_folder'), error: null }); } catch { /* (shown when used) */ }
 }
 let asking: Promise<LibraryFolder> | null = null;
 /** A batch of drives kept: written to the folder; the first time, where it goes is asked first (then it gets them all). */

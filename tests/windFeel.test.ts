@@ -5,7 +5,7 @@ import { planSpeeds, type PlanCar } from '../src/core/tests/plan';
 import { type SegmentSpec } from '../src/core/tests/segments';
 import { runTest } from '../src/core';
 import type { VehicleProblem } from '../src/core/optimize/vehicle';
-import { defaultDesign, type AppState } from '../src/app/store';
+import { baseDesign, type AppState } from '../src/app/store';
 import { buildVehicleProblem, windState } from '../src/app/optimizer';
 import { TEST_PRESETS, segmentSpec, planOption, driverSpeedOf, newSegment, type TestDesign } from '../src/app/tests';
 import { slow } from './slow';
@@ -30,7 +30,7 @@ describe('round 18, S13: the wind by feel', () => {
 
   it('aero on: a run into a headwind plans slower than in still air once the driver has felt it', () => {
     const planned = (wind?: [number, number, number]) => {
-      const st0 = { ...defaultDesign(), aero: { ...defaultDesign().aero, on: true } } as unknown as AppState;
+      const st0 = { ...baseDesign(), aero: { ...baseDesign().aero, on: true } } as unknown as AppState;
       const p = buildVehicleProblem(wind ? windState(st0, wind) : st0).problem;
       const t: TestDesign = {
         ...TEST_PRESETS[0]!.make(), id: 'w',

@@ -11,6 +11,7 @@ import { importProject } from '../src/app/project';
 import { slowsFor } from '../src/core/tests/checks';
 import { carProfileDesign } from '../src/app/carProfiles';
 import { slow } from './slow';
+import { withGenericTires } from './genericTires';
 
 const { O11_STEP, O11_STEPS, O11_WIDE_SHARE, LINE_SHARES } = driverNumbers;
 
@@ -58,7 +59,8 @@ describe('O11: the ladder keeps the push', () => {
   // Autocross (simple) with the SCCA course and its Balanced pass at the push — so they are shown on the kart's
   // Autocross (complex), cut to the stretches that still take them.)
   const kart = () => {
-    const d = { ...carProfileDesign('kart'), tests: [] } as unknown as AppState;
+    // (Round 47, B11: on its generic tires, where these cases were found; on its own the kart grips more.)
+    const d = { ...withGenericTires('kart'), tests: [] } as unknown as AppState;
     const { problem: p } = buildVehicleProblem(d);
     return { p, geoms: Object.fromEntries(Object.entries(p.designs).map(([k, x]) => [k, x!.geometry])) };
   };
@@ -67,11 +69,11 @@ describe('O11: the ladder keeps the push', () => {
     return { ...t0, course: { ...t0.course!, on: course }, segments: t0.segments.slice(a, b) };
   };
 
-  it('the kart on Autocross (complex), the SCCA course, its last five segments: the last turn failing at the push goes on a wider line, at the push, and the run is quicker', () => {
+  it('the kart on Autocross (complex), the SCCA course, its last five segments: the last turn failing at the push goes on a wider line, at the push; every way driven keeps the quicker', () => {
     const { p, geoms } = kart();
     const t = complex(15, 20, true);
-    const run = (o11: boolean) => runTest(p, geoms as never, t.segments.map((s) => segmentSpec(s, t)), {
-      onFail: 'report', speedLimits: true, ride: true, handling: true, driverSpeed: driverSpeedOf(t), plan: { ...planOption(t).plan!, o11 },
+    const run = (o11: boolean, compare = false) => runTest(p, geoms as never, t.segments.map((s) => segmentSpec(s, t)), {
+      onFail: 'report', speedLimits: true, ride: true, handling: true, driverSpeed: driverSpeedOf(t), plan: { ...planOption(t).plan!, o11, compare },
       slideEase: false, // (Round 33, D1: the case as found — with the throttle eased as a slide starts the last turn passes at the push on its own line.)
     });
     const before = run(false), after = run(true);
@@ -82,9 +84,13 @@ describe('O11: the ladder keeps the push', () => {
     expect(last(after).gripTarget).toBeCloseTo(0.95, 6);
     expect(last(after).severity).not.toBe('fail');
     expect(after.ended).toBeFalsy();
-    // (Round 18: the set speeds taken only when they plan quickest made the run without O11 quicker too, 14.59 → 14.51 s,
-    // about as quick as with it, 14.54 s.)
-    expect(after.time!).toBeLessThan(before.time! + 0.05);
+    // (O11 on its own, with the kart's 14° of caster since round 47: the wider line at the push on the last turn is 0.22 s
+    // slower than the turn taken a little slower, 14.40 → 14.62 s: it goes wider without comparing.)
+    expect(after.time! - before.time!).toBeGreaterThan(0.1);
+    // Round 47, B9: every way driven — O11 off too, the wider line taken — keeps the quicker.
+    const both = run(true, true);
+    expect(both.time!).toBeLessThan(after.time! - 0.1);
+    expect(both.time!).toBeLessThanOrEqual(before.time! + 1e-6);
   }, slow(600000));
 
   it('the kart on Autocross (complex), segments 10–15: its last turn slower at the push', () => {

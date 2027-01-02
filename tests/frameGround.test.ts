@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { defaultDesign, type AppState, type DesignState } from '../src/app/store';
+import { baseDesign, type AppState, type DesignState } from '../src/app/store';
 import { buildVehicleProblem } from '../src/app/optimizer';
 import { assembleVehicle, designRideHeight, solveCase, type VehicleProblem } from '../src/core/optimize/vehicle';
 import { frameMounts, frameRail, frameClearance, lowestPart, movingParts } from '../src/core/vehicle/frame';
@@ -22,7 +22,7 @@ const fld = (v: number) => ({ text: String(v), value: v });
 // Round 9, K1: frame bottom, ride height, ground clearance, Frame hits the ground.
 describe('the frame bottom', () => {
   it('is the lowest frame mount (not a moving part), less the offset', () => {
-    const p = buildVehicleProblem(defaultDesign() as AppState).problem;
+    const p = buildVehicleProblem(baseDesign() as AppState).problem;
     const g = p.designs.FL!.geometry;
     const mounts = frameMounts(g);
     expect(mounts.map((m) => m.name)).toEqual(expect.arrayContaining(['upper arm pivot', 'lower arm pivot']));
@@ -37,7 +37,7 @@ describe('the frame bottom', () => {
   });
 
   it('sets the ride height: the design one is the frame bottom above the ground, and a set one is where it rests', () => {
-    const d = defaultDesign();
+    const d = baseDesign();
     const p = buildVehicleProblem(d as AppState).problem;
     const asm = assembleVehicle(p, geomsOf(p))!;
     const design = designRideHeight(p);
@@ -54,7 +54,7 @@ describe('the frame bottom', () => {
   }, slow(60000));
 
   it('older files: a set ride height (then the chassis reference\'s) is converted, so the car sits where it did', () => {
-    const d = withRide(defaultDesign(), { on: true, front: fld(90), rear: fld(95) });
+    const d = withRide(baseDesign(), { on: true, front: fld(90), rear: fld(95) });
     const file = JSON.parse(JSON.stringify(serializeProject(d, 'R')));
     expect(importProject(file).design.rideHeight).toEqual(d.rideHeight); // now: as saved
     const old = { ...file, formatVersion: 54 };
@@ -71,7 +71,7 @@ describe('the frame bottom', () => {
     const groundY = assembleVehicle(p, geomsOf(p))!.groundY;
     expect(rest.result.corners.FL.travel).toBeCloseTo(-groundY - 90, 0);
     // Not set: nothing to convert.
-    const off = importProject({ ...JSON.parse(JSON.stringify(serializeProject(defaultDesign(), 'R'))), formatVersion: 54 });
+    const off = importProject({ ...JSON.parse(JSON.stringify(serializeProject(baseDesign(), 'R'))), formatVersion: 54 });
     expect(off.design.rideHeight.front.value).toBe(100);
   }, slow(60000));
 });
@@ -95,7 +95,7 @@ describe('frame clearance', () => {
     const on = (clearance: number) => classifyState({ ...facts, result: null, frame: { clearance, left: true, share: 0.5 } }, defaultChecks()).filter((f) => f.check === 'frameGround');
     // (result null = can't settle, so only the solve-free checks; frame facts are judged with a solved state)
     expect(on(-12)).toEqual([]);
-    const solved = buildVehicleProblem(defaultDesign() as AppState).problem;
+    const solved = buildVehicleProblem(baseDesign() as AppState).problem;
     const r = solveCase(solved, assembleVehicle(solved, geomsOf(solved))!, { name: 'rest', kind: 'lateral', g: 0, lateralG: 0, brakingG: 0, accelG: 0 })!.result;
     const at = (clearance: number) => classifyState({ ...facts, result: r, frame: { clearance, left: true, share: 0.5 } }, defaultChecks()).filter((f) => f.check === 'frameGround');
     expect(at(5)).toEqual([]);
@@ -112,7 +112,7 @@ describe('in the tests', () => {
   };
 
   it('steady: braking hard with the frame 5 mm off the ground, the nose dives onto it', () => {
-    const d = defaultDesign();
+    const d = baseDesign();
     const design = designRideHeight(buildVehicleProblem(d as AppState).problem);
     const low = withRide(d, { offset: fld(design.front - 5) }); // (the default car is stiff: 0.8 g dives the front ≈ 10 mm)
     const brake = newSegment({ name: 'Brake', distance: { text: '45', value: 45 }, speedStart: { text: '', value: 60 * MPH }, speedEnd: { text: '0', value: 0 } });
@@ -126,7 +126,7 @@ describe('in the tests', () => {
     // The default car with its frame 60 mm under the lower arm pivots: ≈ 83 mm of frame clearance. A sharp
     // 15 % crest puts the road ≈ 115 mm above the line between the axles at mid-wheelbase; a 6 % one ≈ 46 mm.
     // (Slowly: faster, the front wheels drop off the crest and the body rides over it.)
-    const d = withRide(defaultDesign(), { offset: fld(60) });
+    const d = withRide(baseDesign(), { offset: fld(60) });
     // (Sharp: rounding None — round 16, R7: new tests round their crests.)
     const crest = (pct: number) => ({ ...test([
       newSegment({ name: 'Up', distance: { text: '20', value: 20 }, speedStart: { text: '', value: 2 }, speedEnd: { text: '', value: 2 }, grade: { text: String(pct), value: pct } }),

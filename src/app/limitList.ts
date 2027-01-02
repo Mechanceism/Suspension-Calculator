@@ -28,6 +28,8 @@ export interface LimitRow extends ListRow {
   by?: string;
   /** The goal whose range it follows (its id). */
   goal?: string;
+  /** Round 47, B5: its largest value is the car's CG height (the roll centre below the CG), kept up with it. */
+  toCg?: boolean;
 }
 
 /** Every kind a limit can be on (a scrub limit is one on the scrub radius, the test reserve one on the grip used). */
@@ -76,14 +78,40 @@ export function withEveryLimit(rows: readonly LimitRow[]): LimitRow[] {
   const add = missingKinds(rows, LIMITS_BY_TYPE).map((k): LimitRow => ({ ...newLimit(k, undefined, false), id: `limit:${k}` }));
   return [...rows, ...add].map((r, i) => ({ r, i })).sort((a, b) => LIMITS_BY_TYPE.indexOf(a.r.kind) - LIMITS_BY_TYPE.indexOf(b.r.kind) || a.i - b.i).map((x) => x.r);
 }
-/** A new project's limits: every one listed, none on. */
+/** Every limit listed, none on (an older project without limits reads as this). */
 export const defaultLimits = (): LimitRow[] => withEveryLimit([]);
 
-/** A row's ends as numbers (±∞: open). */
-export const endsOf = (r: Pick<LimitRow, 'min' | 'max'>): [number, number] => [r.min && Number.isFinite(r.min.value) ? r.min.value : -Infinity, r.max && Number.isFinite(r.max.value) ? r.max.value : Infinity];
+/**
+ * Round 47, B5 (the user: "the original limits were set too limiting … with more reasonable limits, this doesn't sound like
+ * an issue"): what is a bad idea past it on nearly any car, on in a new project. Only these ends; the other rows off.
+ */
+export const BY_SAFE = 'a new project: past it is a known bad idea';
+export const SAFE_LIMITS: readonly { kind: ListKind; min?: number; max?: number; corners?: CornerId[]; toCg?: true; why: string }[] = [
+  { kind: 'caster', min: 1, corners: ['FL', 'FR'], why: 'weak centring; the outside wheel loses the camber caster gives it in a turn' },
+  { kind: 'trail', min: 0, corners: ['FL', 'FR'], why: 'negative trail pulls the steering into the turn' },
+  { kind: 'kpi', max: 20, corners: ['FL', 'FR'], why: 'the car lifts hard as it steers' },
+  { kind: 'camberGain', max: 0.5, why: 'the wheel leans out as it loads' },
+  { kind: 'bumpSteer', max: 2, why: 'the car steers itself over bumps' },
+  { kind: 'antiDive', max: 100, why: 'the car rises under braking and is harsh over bumps' },
+  { kind: 'antiSquat', max: 120, why: 'the car rises under power and is harsh over bumps' },
+  { kind: 'motionRatio', min: 0.4, why: 'the spring hardly moves and takes huge loads' },
+  { kind: 'rollCenter', toCg: true, why: 'above the CG the car jacks itself up in turns' },
+];
+/** A new project's limits: every one listed, the known bad ideas on. */
+export const starterLimits = (): LimitRow[] => SAFE_LIMITS.reduce((rows, l) => {
+  const out = turnOnLimit(rows, l.kind, { min: l.min ?? null, max: l.max ?? null, ...(l.corners ? { corners: [...l.corners] } : {}), by: BY_SAFE });
+  return l.toCg ? out.map((r) => (r.kind === l.kind && r.by === BY_SAFE ? { ...r, toCg: true } : r)) : out;
+}, defaultLimits());
+
+/** A row's ends as numbers (±∞: open); with `cg` (the CG height), a row up to the CG has it as its largest. */
+export const endsOf = (r: Pick<LimitRow, 'min' | 'max' | 'toCg'>, cg?: number): [number, number] => {
+  const hi = r.max && Number.isFinite(r.max.value) ? r.max.value : Infinity;
+  return [r.min && Number.isFinite(r.min.value) ? r.min.value : -Infinity, r.toCg && cg !== undefined && Number.isFinite(cg) ? Math.min(hi, cg) : hi];
+};
 /** *4 – 8 °*, *at most 2 °*, *at least 0.5 m*. */
-export function endsText(r: Pick<LimitRow, 'kind' | 'min' | 'max'>): string {
+export function endsText(r: Pick<LimitRow, 'kind' | 'min' | 'max' | 'toCg'>): string {
   const [lo, hi] = endsOf(r), u = limitMeta(r.kind).unit, unit = u ? ` ${u}` : '';
+  if (r.toCg && hi === Infinity) return lo > -Infinity ? `${lo}${unit} to the CG height` : 'below the CG';
   return lo > -Infinity && hi < Infinity ? `${lo} to ${hi}${unit}` : hi < Infinity ? `at most ${hi}${unit}` : lo > -Infinity ? `at least ${lo}${unit}` : 'no ends set';
 }
 /** Its name with the corners it is about, when not all. */
@@ -119,7 +147,7 @@ export function rowBlocks(goals: readonly GoalRow[], limits: readonly LimitRow[]
   const on = limits.filter((l) => l.on);
   for (const l of on) {
     const [lo, hi] = endsOf(l);
-    if (lo === -Infinity && hi === Infinity) out.set(l.id, 'Give it a minimum or a maximum.');
+    if (lo === -Infinity && hi === Infinity && !l.toCg) out.set(l.id, 'Give it a minimum or a maximum.');
     else if (lo > hi) out.set(l.id, 'Its minimum is above its maximum.');
   }
   const good = on.filter((l) => !out.has(l.id));
@@ -143,15 +171,15 @@ export function usedRows(goals: readonly GoalRow[], limits: readonly LimitRow[],
   return { goals: inKindOrder(goals.filter((g) => g.on && !out.has(g.id))), limits: inKindOrder(limits.filter((l) => l.on && !out.has(l.id))) };
 }
 
-const endsIn = (r: LimitRow): { min?: number; max?: number } => { const [lo, hi] = endsOf(r); return { ...(lo > -Infinity ? { min: lo } : {}), ...(hi < Infinity ? { max: hi } : {}) }; };
+const endsIn = (r: LimitRow, cg?: number): { min?: number; max?: number } => { const [lo, hi] = endsOf(r, cg); return { ...(lo > -Infinity ? { min: lo } : {}), ...(hi < Infinity ? { max: hi } : {}) }; };
 /** The whole car's limits as the engine takes them (the test time is the Tests optimizer's own). */
-export const carLimitsOf = (used: readonly LimitRow[]): Bound[] => used.filter((l) => l.kind !== 'testTime')
-  .map((l) => ({ id: l.id, kind: l.kind as Bound['kind'], ...endsIn(l), ...(isScoped(l.kind) && l.corners?.length && l.corners.length < 4 ? { corners: [...l.corners] } : {}) }));
+export const carLimitsOf = (used: readonly LimitRow[], cg?: number): Bound[] => used.filter((l) => l.kind !== 'testTime')
+  .map((l) => ({ id: l.id, kind: l.kind as Bound['kind'], ...endsIn(l, cg), ...(isScoped(l.kind) && l.corners?.length && l.corners.length < 4 ? { corners: [...l.corners] } : {}) }));
 /** The kinds the Corner optimizer keeps: its design's own numbers (grip and area are one tire's there, not the car's). */
 export const cornerLimitKind = (k: ListKind) => (k === 'grip' || k === 'contactArea' || k === 'scrubLimit' ? null : cornerKindOf(k));
 /** The Corner optimizer's limits: the rows about the design `root`. */
-export const cornerLimitsOf = (used: readonly LimitRow[], root: CornerId, rootOf: (id: CornerId) => CornerId): CornerBound[] => used
-  .flatMap((l) => { const kind = cornerLimitKind(l.kind); return kind && rowCorners(l).some((id) => rootOf(id) === root) ? [{ id: l.id, kind, ...endsIn(l) }] : []; });
+export const cornerLimitsOf = (used: readonly LimitRow[], root: CornerId, rootOf: (id: CornerId) => CornerId, cg?: number): CornerBound[] => used
+  .flatMap((l) => { const kind = cornerLimitKind(l.kind); return kind && rowCorners(l).some((id) => rootOf(id) === root) ? [{ id: l.id, kind, ...endsIn(l, cg) }] : []; });
 
 // ---------------------------------------------------------------- limits a setting turns on
 

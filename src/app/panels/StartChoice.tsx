@@ -15,7 +15,7 @@ export function StartChoice() {
   return open ? <StartChoiceWindow startup={startup} /> : null;
 }
 
-/** The window itself (`startup`: opened by the app starting, so closing it keeps the sample layout). */
+/** The window itself (`startup`: opened by the app starting, so closing it keeps the default car: the FSAE car, nothing locked). */
 export function StartChoiceWindow({ startup }: { startup: boolean }) {
   const parts = useDirtyParts();
   const [profile, setProfile] = useState(CAR_PROFILES[0]!.id);
@@ -51,7 +51,7 @@ export function StartChoiceWindow({ startup }: { startup: boolean }) {
             <input type="checkbox" checked={atStart} onChange={(e) => { setAtStart(e.target.checked); setShowAtStart(e.target.checked); }} />
             {' '}Show this when the app opens
           </label>
-          <button onClick={closeStartChoice}>{startup ? 'Keep the sample layout' : 'Cancel'}</button>
+          <button onClick={closeStartChoice}>{startup ? 'Keep the default car' : 'Cancel'}</button>
         </div>
       </div>
     </div>

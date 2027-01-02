@@ -3,7 +3,7 @@ import { runTest } from '../src/core';
 import { planStartOf } from '../src/core/tests/run';
 import { vehicleInputOf, assembleVehicle, type VehicleProblem } from '../src/core/optimize/vehicle';
 import { forceSetup, tireForcesFor, overlapNet, type CornerId, type TireCaps } from '../src/core/vehicle/vehicle';
-import { defaultDesign, type AppState } from '../src/app/store';
+import { baseDesign, type AppState } from '../src/app/store';
 import { buildVehicleProblem } from '../src/app/optimizer';
 import { TEST_PRESETS, segmentSpec, planOption, driverSpeedOf, styleOf, newSegment, type TestDesign } from '../src/app/tests';
 import { serializeProject, importProject, FORMAT_VERSION } from '../src/app/project';
@@ -11,7 +11,7 @@ import { slow } from './slow';
 
 // Round 5: driving and braking at once, by the driving style; brake-based traction control.
 const problem = (tc = false) => {
-  const d = defaultDesign();
+  const d = baseDesign();
   return buildVehicleProblem({ ...d, brakes: { ...d.brakes, tc } } as unknown as AppState).problem;
 };
 const geoms = (p: VehicleProblem) => Object.fromEntries(Object.entries(p.designs).map(([r, x]) => [r, x!.geometry]));
@@ -85,7 +85,7 @@ describe('the driving style in the ride', () => {
     expect(styleOf({ ...t, profile: 'drag' })).toBe('drag');
     expect(styleOf({ ...t, profile: 'drift', style: 'none' })).toBeUndefined();
     expect(styleOf({ ...t, style: 'rally' })).toBe('rally');
-    const d = defaultDesign();
+    const d = baseDesign();
     const s0 = { ...d, brakes: { ...d.brakes, tc: true }, tests: [{ ...t, style: 'drift' as const }] };
     const file = JSON.parse(JSON.stringify(serializeProject(s0 as never, 'S')));
     expect(file.formatVersion).toBe(FORMAT_VERSION);

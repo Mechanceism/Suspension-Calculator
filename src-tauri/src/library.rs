@@ -41,8 +41,19 @@ fn setting_file(app: &AppHandle) -> Result<PathBuf, String> {
 fn with_app(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(app.path().app_local_data_dir().map_err(|e| e.to_string())?.join("Library"))
 }
+/// Round 47, B2: in the data folder (data.rs).
 fn kept_folder(app: &AppHandle) -> Result<PathBuf, String> {
-    Ok(app.path().document_dir().map_err(|e| e.to_string())?.join("Suspension Calculator").join("Library"))
+    Ok(crate::data::root(app)?.join("Library"))
+}
+/// Round 47, B2: the data folder moved or another used: a library folder that was in it follows.
+pub fn data_moved(app: &AppHandle, from: &Path, to: &Path) {
+    let s = setting(app);
+    let Some(folder) = s.folder.as_deref().and_then(|f| crate::data::rebased(f, from, to)) else { return };
+    if let Ok(f) = setting_file(app) {
+        if let Ok(t) = serde_json::to_vec_pretty(&Setting { folder: Some(folder), keep: s.keep }) {
+            let _ = fs::write(f, t);
+        }
+    }
 }
 fn setting(app: &AppHandle) -> Setting {
     setting_file(app).ok().and_then(|f| fs::read(f).ok()).and_then(|t| serde_json::from_slice(&t).ok()).unwrap_or_default()

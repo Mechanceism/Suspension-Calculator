@@ -3,14 +3,14 @@ import { describe, expect, it } from 'vitest';
 import { runTest, DEFAULT_STYLE_VALUES } from '../src/core';
 import { driverNumbers } from './driverNumbers';
 import type { VehicleProblem } from '../src/core/optimize/vehicle';
-import { defaultDesign, type AppState } from '../src/app/store';
+import { baseDesign, type AppState } from '../src/app/store';
 import { buildVehicleProblem } from '../src/app/optimizer';
 import { TEST_PRESETS, segmentSpec, planOption, driverSpeedOf, newSegment, type TestDesign } from '../src/app/tests';
 import { slow } from './slow';
 
 const { DRIFT_GAIN } = driverNumbers;
 
-const problem = () => buildVehicleProblem(defaultDesign() as unknown as AppState).problem;
+const problem = () => buildVehicleProblem(baseDesign() as unknown as AppState).problem;
 const geoms = (p: VehicleProblem) => Object.fromEntries(Object.entries(p.designs).map(([r, x]) => [r, x!.geometry]));
 const runIt = (p: VehicleProblem, t: TestDesign) =>
   runTest(p, geoms(p) as never, t.segments.map((s) => segmentSpec(s, t)), { onFail: 'report', speedLimits: true, ride: true, handling: true, driverSpeed: driverSpeedOf(t), ...planOption(t) });

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { assembleVehicle, solveCase, rideRun, damperForce, PROFILES, type TestSegmentSpec, type VehicleProblem, type TireForceModel, type SegmentSpec } from '../src/core';
-import { defaultDesign } from '../src/app/store';
+import { baseDesign } from '../src/app/store';
 import { serializeProject, importProject } from '../src/app/project';
 import { damperOf } from '../src/app/optimizer';
 import { SAMPLE_LAYOUTS, SAMPLE_SPRING } from '../src/examples/sampleLayouts';
@@ -83,12 +83,12 @@ describe('ride over time (Phase B)', () => {
   });
 
   it('the damper mode and two-stage inputs save with the project; older files stay linear', () => {
-    const d = defaultDesign();
+    const d = baseDesign();
     d.damperMode = 'twoStage';
     const back = importProject(JSON.parse(JSON.stringify(serializeProject(d, 'D')))).design;
     expect(back.damperMode).toBe('twoStage');
     expect(damperOf(back)).toEqual({ bump: 1500, rebound: 2500, bumpHigh: 750, reboundHigh: 1250, bumpKnee: 0.1, reboundKnee: 0.1 });
-    expect(damperOf(defaultDesign())).toEqual({ bump: 1500, rebound: 2500 });
+    expect(damperOf(baseDesign())).toEqual({ bump: 1500, rebound: 2500 });
   });
 
   it('tuning springs and dampers on the ride (Bayesian optimization) improves on dampers that are far too soft', async () => {

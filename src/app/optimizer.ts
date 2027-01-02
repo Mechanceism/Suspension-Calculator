@@ -559,7 +559,8 @@ export function buildProblem(s: AppState): BuiltProblem<CornerProblem> {
   // (Round 39: without the rows that can't be met; its limits too.)
   const used = usedRows(s.vehicleOptimizer.goals, s.vehicleOptimizer.limits, (id) => rootOf(id, s.links));
   const goals = cornerGoalsOf(used.goals, root, (id) => rootOf(id, s.links));
-  const bounds = cornerLimitsOf(used.limits, root, (id) => rootOf(id, s.links)).filter((b) => s.settings[s.activeCorner].steered || !STEERED_ONLY.includes(b.kind));
+  // (Round 47, B5: a limit up to the CG, at the car's CG height.)
+  const bounds = cornerLimitsOf(used.limits, root, (id) => rootOf(id, s.links), s.vehicle.cgY.value).filter((b) => s.settings[s.activeCorner].steered || !STEERED_ONLY.includes(b.kind));
   const rack = Math.abs(o.rackCheck.value);
   const model = toForceModel(s.tireModel, s.tire, s.volumeChange);
   const staticLoad = s.cornerLoadMode === 'vehicle'
@@ -822,7 +823,7 @@ export function buildVehicleProblem(s: AppState, over: { caseSource?: string; pl
   const byTests = o.caseSource && (o.caseSource === 'all' || testsOfSource(s.tests, o.caseSource).length);
   const used = usedRows(byTests ? o.goals : o.goals.filter((g) => !TEST_KINDS.includes(g.kind)), o.limits, (id) => rootOf(id, s.links));
   const { goals, designGoals } = carGoalsOf(used.goals, (id) => rootOf(id, s.links));
-  const bounds = carLimitsOf(used.limits);
+  const bounds = carLimitsOf(used.limits, s.vehicle.cgY.value);
   const v = s.vehicle;
   const dl = (a: SharedDesign) => (a.antiRollBar === 'torsionBar' ? vec3(a.dropLink[0].value, a.dropLink[1].value, a.dropLink[2].value) : null);
   const problem: VehicleProblem = {

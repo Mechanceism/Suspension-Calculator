@@ -59,7 +59,7 @@ export async function startWith(path: StartPath, dirty: Dirty, profile = CAR_PRO
   if (path === 'design') {
     s.set('workspace', 'vehicle');
     s.set('vehicleTab', 'keydims');
-    s.notify('New design: set the key dimensions (wheelbase, track, frame widths, ground clearance) and the points follow. Start from the sample layout shown.');
+    s.notify('New design: set the key dimensions (wheelbase, track, frame widths, ground clearance) and the points follow. Start from the default car shown (the FSAE car).');
   } else if (path === 'model') {
     s.set('workspace', 'corner');
     openWizard();

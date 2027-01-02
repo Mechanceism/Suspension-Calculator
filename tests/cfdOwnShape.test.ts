@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { useApp, defaultDesign } from '../src/app/store';
+import { useApp, baseDesign } from '../src/app/store';
 import { parseStl, parseObj, parseMeshFile } from '../src/core/cfd/importMesh';
 import { volume, bounds, type P3, type Surface } from '../src/core/cfd/mesh';
 import { toCarFrame, guessUnits, placeOwn, type OwnModel } from '../src/app/cfd/ownShape';
@@ -14,7 +14,7 @@ import { dirAxis, type CadFrame } from '../src/app/measureFrame';
 // Round 32, C3: your own model for the CFD — read from STL / OBJ, put in the car's frame as Fusion or Blender place
 // the car, its wheels found.
 const st = () => useApp.getState();
-beforeEach(() => { st().applyDesign(defaultDesign(), null, null); useCfd.setState({ own: null, useOwn: false }); });
+beforeEach(() => { st().applyDesign(baseDesign(), null, null); useCfd.setState({ own: null, useOwn: false }); });
 
 const box = (lo: P3, hi: P3): Surface['tris'] => {
   const c = (i: number): P3 => [i & 1 ? hi[0] : lo[0], i & 2 ? hi[1] : lo[1], i & 4 ? hi[2] : lo[2]];

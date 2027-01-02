@@ -123,6 +123,8 @@ export function maxRotor(room: WheelRoom): { diameter: number; effectiveRadius: 
 
 /** Does the axle's rotor (or drum) fit inside the wheel? */
 export function fitsWheel(a: BrakeAxle, room: WheelRoom): boolean {
+  // (Round 47, B11: one brake for the axle, on the driveline — a kart's axle disc, a mower's transaxle brake — isn't in the wheel.)
+  if (a.rotors === 1) return true;
   const m = maxRotor(room);
   return a.kind === 'drum' ? (a.drumRadius ?? 0) <= m.drumRadius + 1e-9 : a.rotorRadius <= m.effectiveRadius + 1e-9;
 }

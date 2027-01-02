@@ -137,6 +137,13 @@ export interface TestDesign {
    */
   centerLine?: boolean;
   /**
+   * Round 47, B9: ticked (absent), with planned speeds every way is driven — each of the line's variants, and O11 off too
+   * when the best went wider at the push — and the best drive kept (it finishes, the fewest Fails, the quickest).
+   * Unticked (`oneWay`): only the way the plan thinks quickest, and the smoothest line when that one drives well past
+   * its plan (as before round 47): quicker to run, a lap a driver might better.
+   */
+  oneWay?: boolean;
+  /**
    * Round 13, O1: the course type — when on, it sets the track's width for every segment: Custom (one width, m) or a
    * kind of course (its real-world width). Off (or missing): each segment's own width, else the *Off the line* lane.
    * Presets carry their matching kind, off, as a hint.
@@ -295,12 +302,14 @@ export const driverSpeedOf = (t: Pick<TestDesign, 'speedMode' | 'driverSpeed' | 
 export const SLOW_BACK_DEFAULT = 2;
 export const SLOW_BACK_MAX = 5;
 /** The run options a test's speed mode adds (`ladder: false` for optimizers: plan once, no retries). */
-export const planOption = (t: Pick<TestDesign, 'speedMode' | 'gripTarget'> & Partial<Pick<TestDesign, 'segments' | 'slowBack' | 'centerLine'>>, ladder = true) =>
+export const planOption = (t: Pick<TestDesign, 'speedMode' | 'gripTarget'> & Partial<Pick<TestDesign, 'segments' | 'slowBack' | 'centerLine' | 'oneWay'>>, ladder = true) =>
   (plannedSpeeds(t) ? { plan: {
     gripTarget: t.gripTarget ?? 0.95, back: t.slowBack ?? SLOW_BACK_DEFAULT, ...(ladder ? {} : { ladder: false }),
     // Round 13, O4: planned and driven on the planned line (unless the test keeps to the road's center).
     ...(t.centerLine ? {} : { line: true }),
     ...(t.speedMode === 'grip' ? { gripOnly: true } : {}),
+    // (Round 47, B9: every way driven, the best kept.)
+    ...(t.oneWay ? {} : { compare: true }),
   } } : {});
 
 const f = (value: number, q: Quantity): Field => ({ text: formatValue(value, q), value });

@@ -1,12 +1,12 @@
 /** Round 18, S3: characteristic-held moves — one characteristic changed, the others held (to first order). */
 import { describe, it, expect } from 'vitest';
-import { defaultDesign, toGeometry, activePointKeys, layoutOf } from '../src/app/store';
+import { baseDesign, toGeometry, activePointKeys, layoutOf } from '../src/app/store';
 import { STATE_KEY } from '../src/app/anchors';
 import { withVariables, type Variable } from '../src/core/optimize/corner';
 import { HELD_KINDS, designCharacteristics, designJacobian, heldMove, heldCandidates, responseSlopes, type HeldKind } from '../src/core/optimize/characteristicMoves';
 import { slow } from './slow';
 
-const d = defaultDesign();
+const d = baseDesign();
 const g = toGeometry(d.geom);
 const keys = activePointKeys(d.geom.kind, layoutOf(d.geom), d.geom.steerMechanism, d.geom.steeredAxle);
 const vars: Variable[] = keys.flatMap((k) => [0, 1, 2].map((a) => ({ point: STATE_KEY[k] as Variable['point'], axis: a as 0 | 1 | 2, lo: -1e4, hi: 1e4 })));

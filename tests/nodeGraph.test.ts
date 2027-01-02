@@ -2,7 +2,7 @@
 // show every node and settings attatched throughout in one place"; the whole car from the start, flowing down to the
 // corners): the node view's graph — the car's level, inside each corner design, the wires, the saved layout.
 import { describe, expect, it } from 'vitest';
-import { defaultDesign, convertGeometry, type DesignState } from '../src/app/store';
+import { baseDesign, convertGeometry, type DesignState } from '../src/app/store';
 import { nodeGraph, designGroups, placed, layoutKey, jointKind, nodeHeight, type NodeGraph } from '../src/app/nodes/graph';
 import { SUSPENSION_KINDS } from '../src/core/suspension/doubleWishbone';
 import { serializeProject, importProject } from '../src/app/project';
@@ -21,13 +21,13 @@ function expectWired(g: NodeGraph) {
 }
 
 const unlinked = (): DesignState => {
-  const d = defaultDesign();
+  const d = baseDesign();
   return { ...d, links: { frontPair: false, rearPair: false, rearFromFront: false } };
 };
 
 describe('the car’s level', () => {
   it('the body, the systems, each axle, a node per corner (W3), the road; wired as the car is built', () => {
-    const d = defaultDesign();
+    const d = baseDesign();
     const g = nodeGraph(d, 'car');
     expectWired(g);
     const ids = g.nodes.map((n) => n.id);
@@ -103,7 +103,7 @@ describe('the car’s level', () => {
   });
 
   it('four corner nodes, linked ones sharing a design (W3: as a Blender node group used more than once)', () => {
-    const d = defaultDesign();
+    const d = baseDesign();
     const both = { ...d, links: { frontPair: true, rearPair: true, rearFromFront: false } };
     expect(designGroups(both).map((x) => [x.root, x.corners, x.title])).toEqual([['FL', ['FL', 'FR'], 'Front, left and right'], ['RL', ['RL', 'RR'], 'Rear, left and right']]);
     const g = nodeGraph(both, 'car');
@@ -171,7 +171,7 @@ describe('inside a corner design', () => {
 
 describe('the layout', () => {
   it('a dragged node stays where it was left (per level); the others where the layout puts them', () => {
-    const d = defaultDesign();
+    const d = baseDesign();
     const g = nodeGraph(d, 'car');
     const moved = placed(g, 'car', { [layoutKey('car', 'body')]: [-500, 40], [layoutKey('FL', 'body')]: [9, 9] });
     expect(moved.nodes.find((n) => n.id === 'body')).toMatchObject({ x: -500, y: 40 });
@@ -181,10 +181,10 @@ describe('the layout', () => {
 
   it('saved with the project (format 79); older files have none, quietly', () => {
     const trip = (f: unknown) => importProject(JSON.parse(JSON.stringify(f)));
-    const d = { ...defaultDesign(), nodeLayout: { 'car/body': [-120.4, 33.6] as [number, number], 'FL/part-uca': [400, 80] as [number, number] } };
+    const d = { ...baseDesign(), nodeLayout: { 'car/body': [-120.4, 33.6] as [number, number], 'FL/part-uca': [400, 80] as [number, number] } };
     const back = trip(serializeProject(d as never, 'P'));
     expect(back.design.nodeLayout).toEqual({ 'car/body': [-120, 34], 'FL/part-uca': [400, 80] });
-    const plain = JSON.parse(JSON.stringify(serializeProject(defaultDesign() as never, 'P')));
+    const plain = JSON.parse(JSON.stringify(serializeProject(baseDesign() as never, 'P')));
     expect(plain.nodeLayout).toBeUndefined();
     plain.formatVersion = 78;
     const old = trip(plain);

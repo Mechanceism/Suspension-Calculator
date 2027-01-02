@@ -51,10 +51,10 @@ async function improve(atLimit: boolean, tries = 0) {
   probe.atLimit = atLimit; probe.drives = 0; probe.root = undefined; probe.maxInFlight = 0; probe.others = undefined; probe.rest = tries > 0;
   (globalThis as unknown as { confirm: () => boolean }).confirm = () => true;
   (globalThis as unknown as { window: unknown }).window = Object.assign(globalThis, { location: { search: '' } });
-  const { useApp, defaultDesign } = await import('../src/app/store');
+  const { useApp, baseDesign } = await import('../src/app/store');
   const { withUseCase } = await import('../src/app/useCases');
   const { optimizeTests, useLoop, setMaxWiden, setRateSettings, setDriveTries, setMinStep } = await import('../src/app/testOptimize');
-  const d0 = defaultDesign();
+  const d0 = baseDesign();
   useApp.getState().applyDesign({ ...d0, ...withUseCase(d0, 'track') } as never, null, null);
   setMaxWiden(10);
   setMinStep(0.25);

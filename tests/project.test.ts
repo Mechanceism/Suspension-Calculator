@@ -1,13 +1,13 @@
 import { describe, it, expect } from 'vitest';
 import { serializeProject, importProject, designSnapshot, FORMAT_VERSION, APP_VERSION } from '../src/app/project';
-import { defaultDesign, type DesignState } from '../src/app/store';
+import { baseDesign, type DesignState } from '../src/app/store';
 
 const roundTrip = (d: DesignState) => importProject(JSON.parse(JSON.stringify(serializeProject(d, 'Test car'))));
 const clone = <T>(x: T): T => JSON.parse(JSON.stringify(x)) as T;
 
 describe('project files', () => {
   it('records the format and app version, and names parameters per corner', () => {
-    const f = serializeProject(defaultDesign(), 'Test car');
+    const f = serializeProject(baseDesign(), 'Test car');
     expect(f.formatVersion).toBe(FORMAT_VERSION);
     expect(f.appVersion).toBe(APP_VERSION);
     expect(f.corners.FL.points.FL_UCA_Fwd).toBeDefined();
@@ -16,7 +16,7 @@ describe('project files', () => {
   });
 
   it('round-trips a design exactly, keeping the typed units', () => {
-    const d = defaultDesign();
+    const d = baseDesign();
     d.geom.points.ucaOut = [{ text: '21in', value: 533.4 }, d.geom.points.ucaOut[1], d.geom.points.ucaOut[2]];
     d.spring.cornerLoad = { text: '200lbf', value: 889.6443216 };
     d.geom.damperArm = 'uca';
@@ -35,7 +35,7 @@ describe('project files', () => {
   });
 
   it('round-trips links, corner settings and vehicle inputs', () => {
-    const d = defaultDesign();
+    const d = baseDesign();
     d.links = { frontPair: false, rearPair: true, rearFromFront: false };
     d.settings = { ...d.settings, RL: { steered: true, powered: true, brake: 'inboard', drive: 'hub', abs: false, diff: 'open' } };
     d.shared = { ...d.shared, front: { ...d.shared.front, antiRollBar: 'torsionBar', barRate: { text: '200', value: 200 } } };
@@ -52,11 +52,11 @@ describe('project files', () => {
   });
 
   it('fills missing values with defaults and reports them', () => {
-    const f = clone(serializeProject(defaultDesign(), 'Old')) as Record<string, any>;
+    const f = clone(serializeProject(baseDesign(), 'Old')) as Record<string, any>;
     delete f.corners.FL.points.FL_Dmp_Arm;
     delete f.corners.FL.spring.unsprungMass;
     const r = importProject(f);
-    expect(r.design.geom.points.dmpArm[0].value).toBe(defaultDesign().geom.points.dmpArm[0].value);
+    expect(r.design.geom.points.dmpArm[0].value).toBe(baseDesign().geom.points.dmpArm[0].value);
     expect(r.warnings.some((w) => w.includes('FL_Dmp_Arm'))).toBe(true);
     expect(r.warnings.some((w) => w.includes('FL.spring.unsprungMass'))).toBe(true);
   });
@@ -91,7 +91,7 @@ describe('project files', () => {
   });
 
   it('warns about files from a newer version and ignores unknown values', () => {
-    const f = clone(serializeProject(defaultDesign(), 'Future')) as Record<string, any>;
+    const f = clone(serializeProject(baseDesign(), 'Future')) as Record<string, any>;
     f.formatVersion = FORMAT_VERSION + 1;
     f.steering.someFutureSetting = { text: '3', value: 3 };
     const r = importProject(f);
@@ -100,13 +100,13 @@ describe('project files', () => {
   });
 
   it('falls back to the stored number when the text no longer parses', () => {
-    const f = clone(serializeProject(defaultDesign(), 'X')) as Record<string, any>;
+    const f = clone(serializeProject(baseDesign(), 'X')) as Record<string, any>;
     f.corners.FL.points.FL_UCA_Out.x = { text: '530 furlongs', value: 531 };
     expect(importProject(f).design.geom.points.ucaOut[0].value).toBe(531);
   });
 
   it('round-trips the vehicle optimizer braking-in-a-turn case and case weights', () => {
-    const d = defaultDesign();
+    const d = baseDesign();
     d.vehicleOptimizer.combinedLatG = { text: '0.8', value: 0.8 };
     d.vehicleOptimizer.combinedBrakeG = { text: '0.6', value: 0.6 };
     d.vehicleOptimizer.caseWeights = { lateral: 2, combined: 0.5 };
@@ -116,7 +116,7 @@ describe('project files', () => {
     expect(r.design.vehicleOptimizer.combinedBrakeG).toEqual({ text: '0.6', value: 0.6 });
     expect(r.design.vehicleOptimizer.caseWeights).toEqual({ lateral: 2, combined: 0.5 });
     // Older files: no combined case, default weights.
-    expect(roundTrip(defaultDesign()).design.vehicleOptimizer.combinedLatG).toBeUndefined();
+    expect(roundTrip(baseDesign()).design.vehicleOptimizer.combinedLatG).toBeUndefined();
   });
 
   it('rejects files that are not project files', () => {

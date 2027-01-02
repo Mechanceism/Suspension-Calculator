@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { defaultDesign, type AppState } from '../src/app/store';
+import { baseDesign, type AppState } from '../src/app/store';
 import { buildVehicleProblem } from '../src/app/optimizer';
 import { newSegment, newFeature, segmentSpec } from '../src/app/tests';
 import { serializeProject, importProject, FORMAT_VERSION } from '../src/app/project';
@@ -11,7 +11,7 @@ const f = (v: number) => ({ text: String(v), value: v });
 
 /** The default car (front steers, rear powered) with a rolling resistance. */
 function problemWith(crr: number): VehicleProblem {
-  const d = defaultDesign();
+  const d = baseDesign();
   d.vehicle = { ...d.vehicle, rollingResistance: f(crr) };
   return buildVehicleProblem(d as unknown as AppState).problem;
 }
@@ -46,7 +46,7 @@ describe('speed from forces (driver working the pedals)', () => {
       newSegment({ name: 'Bump', distance: f(30), speedStart: f(10), speedEnd: f(10), coast: true, features: [{ ...newFeature('bump', 10), height: f(40) }] }),
       newSegment({ name: 'Settle', distance: f(40), speedStart: f(10), speedEnd: f(10), coast: true }),
     ]);
-    const m = buildVehicleProblem(defaultDesign() as unknown as AppState).problem.mass;
+    const m = buildVehicleProblem(baseDesign() as unknown as AppState).problem.mass;
     const v1 = lastSpeed(r);
     const keLoss = 0.5 * m * (10 * 10 - v1 * v1);
     expect(v1).toBeLessThan(10);
@@ -83,12 +83,12 @@ describe('speed from forces (driver working the pedals)', () => {
   });
 
   it('saves; format 39 files get no rolling resistance (results as before) and segments that don\'t coast', () => {
-    const d = defaultDesign();
+    const d = baseDesign();
     expect(d.vehicle.rollingResistance.value).toBe(0.012);
     d.tests = [{ id: 't', name: 'T', checks: undefined as never, profile: 'default', rank: 1, onFail: 'report', enabled: true, segments: [newSegment({ coast: true })] } as never];
     const back = importProject(JSON.parse(JSON.stringify(serializeProject(d, 'S'))));
     expect(back.design.tests[0]!.segments[0]!.coast).toBe(true);
-    const old = JSON.parse(JSON.stringify(serializeProject(defaultDesign(), 'O')));
+    const old = JSON.parse(JSON.stringify(serializeProject(baseDesign(), 'O')));
     old.formatVersion = 39;
     delete old.vehicle.fields.rollingResistance;
     const r = importProject(old);

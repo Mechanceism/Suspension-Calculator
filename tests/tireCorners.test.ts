@@ -64,7 +64,7 @@ describe('a tire grip model per corner', () => {
     const fr = tireOf(st().tires, 'FR');
     st().setTireGripField(fr.id, 'pDy1', '0.8');
     expect(tireOf(st().tires, 'FR').grip.pDy1.value).toBe(0.8);
-    expect(tireOf(st().tires, 'RL').grip.pDy1.value).toBe(DEFAULT_MF.pDy1);
+    expect(tireOf(st().tires, 'RL').grip.pDy1.value).toBe(defaultDesign().tires[0]!.grip.pDy1.value); // (the FSAE car's own, round 47 B11)
   });
 
   it('wires corners to nodes, one tire each; an unwired corner has the first node\'s', () => {

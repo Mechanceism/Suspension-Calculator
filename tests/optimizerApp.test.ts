@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { defaultDesign, defaultOptimizerSetup, type AppState, type DesignState } from '../src/app/store';
+import { defaultDesign, baseDesign, defaultOptimizerSetup, type AppState, type DesignState } from '../src/app/store';
 import { newRow, withEveryGoal, withGoal } from '../src/app/goalList';
 import { buildProblem as buildProblem0, buildVehicleProblem as buildVehicleProblem0, varKey } from '../src/app/optimizer';
 import { onlyPicked } from './onlyPicked';
@@ -69,7 +69,8 @@ describe('optimizer setup (app)', () => {
     expect(r.warnings).toEqual(Array.from({ length: FORMAT_VERSION - 4 }, (_, i) => `Upgraded from file format ${i + 4} to ${i + 5}.`));
     expect(r.design.optimizer).toEqual({});
     // (Round 21: a new design starts with the steering goals on; an older file keeps the goals it had — none here, so every kind off.)
-    expect(r.design.vehicleOptimizer).toEqual({ ...defaultDesign().vehicleOptimizer, goals: withEveryGoal([]) });
+    // (The generic setup's: round 47, B11 gave the default car, the FSAE car, its own load cases.)
+    expect(r.design.vehicleOptimizer).toEqual({ ...baseDesign().vehicleOptimizer, goals: withEveryGoal([]) });
     expect(r.design.grip).toEqual(defaultDesign().grip);
   });
 
@@ -87,7 +88,8 @@ describe('optimizer setup (app)', () => {
     expect(b.problem.roots).toEqual({ FL: 'FL', FR: 'FL', RL: 'RL', RR: 'RL' });
     expect(b.problem.variables.map((v) => `${v.root}.${v.point}.${v.axis}`).sort()).toEqual(['FL.ucaFwd.1', 'RL.ucaFwd.1']);
     expect(b.skippedLocked).toEqual(['RL.trInner.y']);
-    expect(b.problem.cases).toEqual({ lateralG: 1, brakingG: 1, accelG: 0 });
+    // (Round 47, B11: the FSAE car's own, 90 % of its tires' 1.5 peak.)
+    expect(b.problem.cases).toEqual({ lateralG: 1.35, brakingG: 1.35, accelG: 0 });
     expect(b.problem.grip?.muRef).toBe(1);
     expect(b.blockers).toEqual([]);
   });

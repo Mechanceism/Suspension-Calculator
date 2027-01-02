@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'fs';
 import { runTest } from '../src/core';
 import { driverNumbers } from './driverNumbers';
-import { type AppState, defaultDesign } from '../src/app/store';
+import { type AppState, baseDesign } from '../src/app/store';
 import { buildVehicleProblem } from '../src/app/optimizer';
 import { segmentSpec, planOption, driverSpeedOf, TEST_PRESETS, type TestDesign } from '../src/app/tests';
 import { importProject } from '../src/app/project';
@@ -44,8 +44,8 @@ describe('O10: pedals like a person’s', () => {
   }, slow(600000));
 
   it('the default car on Autocross (complex), planned once: no more flicking between the pedals', () => {
-    const before = drive({ ...defaultDesign(), tests: [] } as unknown as AppState, 'Autocross (complex)', false);
-    const after = drive({ ...defaultDesign(), tests: [] } as unknown as AppState, 'Autocross (complex)', true);
+    const before = drive({ ...baseDesign(), tests: [] } as unknown as AppState, 'Autocross (complex)', false);
+    const after = drive({ ...baseDesign(), tests: [] } as unknown as AppState, 'Autocross (complex)', true);
     expect(before.ride!.metrics!.pedalSwaps!).toBeGreaterThan(200);
     expect(after.ride!.metrics!.pedalSwaps!).toBeLessThan(50);
     expect(after.ended).toBeFalsy();

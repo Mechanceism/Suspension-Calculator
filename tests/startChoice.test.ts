@@ -88,7 +88,7 @@ describe('starting choice', () => {
   it('renders the three paths, the car list and the start-up preference', () => {
     expect(renderToStaticMarkup(createElement(StartChoice))).toBe(''); // (closed)
     const html = renderToStaticMarkup(createElement(StartChoiceWindow, { startup: true }));
-    for (const t of ['Design a car', 'Model my car', 'Just explore', 'Show this when the app opens', 'Keep the sample layout']) expect(html).toContain(t);
+    for (const t of ['Design a car', 'Model my car', 'Just explore', 'Show this when the app opens', 'Keep the default car']) expect(html).toContain(t);
     for (const c of CAR_PROFILES) expect(html).toContain(`>${c.label}</option>`);
     expect(renderToStaticMarkup(createElement(StartChoiceWindow, { startup: false }))).toContain('>Cancel<');
   });

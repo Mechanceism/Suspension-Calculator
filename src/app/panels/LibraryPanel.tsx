@@ -69,7 +69,7 @@ export function LibraryPanel() {
                 <button className="wide-btn" onClick={() => void moveLibraryFolder(true, true)} title="Keep it in a folder of yours, left there if the app is uninstalled (it gets the whole library)">Choose folder…</button>
                 <button className="wide-btn" onClick={() => void moveLibraryFolder(!folder.at?.keep, false)}
                   title={folder.at?.keep ? `With the app’s own data (${folder.at?.withApp ?? ''}), removed if it is uninstalled` : `In ${folder.at?.kept ?? 'Documents'}, left there if the app is uninstalled`}>
-                  {folder.at?.keep ? 'Keep with the app' : 'Keep in Documents'}
+                  {folder.at?.keep ? 'Keep with the app' : 'Keep in the data folder'}
                 </button>
               </div>
             )}

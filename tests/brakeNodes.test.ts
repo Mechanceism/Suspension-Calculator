@@ -4,7 +4,7 @@
 // goes to both rear"; "a steering brake"; a valve: "1 input and 1, 2, or 4 outputs with a valve to control flow between
 // each. 50% would be 50% of the flow to output 1 in a setup with 2").
 import { beforeEach, describe, expect, it } from 'vitest';
-import { useApp, defaultDesign, pickDesign } from '../src/app/store';
+import { useApp, baseDesign, pickDesign } from '../src/app/store';
 import { nodeGraph, wireFor, ADDABLE, ONE_ONLY, type WireOp } from '../src/app/nodes/graph';
 import { applyWire, applyEdit, applyChoice, applyMode, addBrakePart, removeDiffNode } from '../src/app/nodes/edits';
 import { serializeProject, importProject, FORMAT_VERSION } from '../src/app/project';
@@ -12,7 +12,7 @@ import { brakesOf, brakeBiasOf, buildVehicleProblem } from '../src/app/optimizer
 import { dualOf, valveBias, valveShares, valveOf, handbrakeCorners, steerBrakeCorners, mcsOf, absCorners } from '../src/app/brakeLines';
 
 beforeEach(() => {
-  useApp.getState().applyDesign(defaultDesign(), null, null);
+  useApp.getState().applyDesign(baseDesign(), null, null);
   const s = useApp.getState();
   s.setLink('frontPair', false);
   s.setLink('rearPair', false);

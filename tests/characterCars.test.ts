@@ -4,7 +4,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { useApp, defaultDesign } from '../src/app/store';
+import { useApp, baseDesign } from '../src/app/store';
 import { useSnapshots, comparedCars, compareWithProfile, setShown, CURRENT, DEFAULT_CAR_ID } from '../src/app/snapshots';
 import { CAR_PROFILES } from '../src/app/carProfiles';
 import { characterValues, useCharacterRefs } from '../src/app/character';
@@ -29,18 +29,18 @@ describe('the scale under a characteristic', () => {
 
 describe('Results → Character: every car ticked, each in its color (N5)', () => {
   beforeEach(() => {
-    useApp.getState().applyDesign(defaultDesign(), 'Mine', null);
+    useApp.getState().applyDesign(baseDesign(), 'Mine', null);
     useSnapshots.setState({ list: [], shown: [], currentOn: true, currentListed: true, order: [] });
   });
 
   it('a mark per car ticked, in its color, where its value is on the scale; the current design not ticked: no mark of it', () => {
-    const fsae = compareWithProfile(CAR_PROFILES.find((c) => c.id === 'fsae')!.id)!, d = compareWithProfile(DEFAULT_CAR_ID)!;
+    const fsae = compareWithProfile(CAR_PROFILES.find((c) => c.id === 'road')!.id)!, d = compareWithProfile(DEFAULT_CAR_ID)!;
     setShown(CURRENT, false);
     const cars = comparedCars();
     expect(cars.map((c) => c.id)).toEqual([fsae.id, d.id]);
     const html = renderToStaticMarkup(createElement(CharacterPanel, { cars }));
     // Both cars' columns and summaries, nothing of the current design.
-    expect(html).toContain('“FSAE car');
+    expect(html).toContain('“Road car'); // (round 47, B10: the default car is the FSAE one, so the road car is the other)
     expect(html).not.toContain('Current design:');
     expect(html).not.toContain(`data-car="${CURRENT}"`);
     // The first strip (front static camber): each car's mark at its value, in its color.

@@ -45,6 +45,10 @@ input, textarea, pre, code, .notice, .info-card, .console, .modal p, .readout, .
 ::selection { background: color-mix(in srgb, var(--accent) 55%, transparent); }
 button, input, select, textarea { font: inherit; color: inherit; font-variant-numeric: inherit; }
 code { font-family: Consolas, ui-monospace, monospace; font-size: 13.5px; }
+/* Round 47, B2: a folder's path in a dialog: wraps anywhere rather than widening it. */
+code.path-text { overflow-wrap: anywhere; }
+.modal.data-folder { width: min(520px, calc(100vw - 32px)); }
+.modal.data-folder .modal-actions button { white-space: nowrap; }
 .mono { font-variant-numeric: tabular-nums; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 :focus-visible { outline: 1px solid var(--accent); outline-offset: 1px; }
@@ -695,12 +699,13 @@ input[type='range']:disabled { opacity: 0.4; }
 .goal-list td.goal-now { max-width: 64px; white-space: normal; font-size: 12.5px; }
 /* Round 40: a goal's weight and its level. */
 .goal-list td.goal-counts { white-space: nowrap; }
-.level-pick { width: 62px; padding: 1px 0; font-size: 12px; height: auto; vertical-align: middle; }
-.level-pick.normal { color: var(--muted); }
+.level-pick { width: 78px; padding: 1px 0; font-size: 12px; height: auto; vertical-align: middle; }
+.level-pick.normal, .level-pick.low { color: var(--muted); }
+.level-pick.high { color: var(--text); font-weight: 600; }
 .level-pick.must { color: var(--text); font-weight: 600; border-color: var(--accent); }
 @container (max-width: 520px) {
   .goal-counts .value-input { height: 17px; }
-  .goal-counts .level-pick { display: block; width: 60px; height: 17px; margin-top: 1px; line-height: 14px; }
+  .goal-counts .level-pick { display: block; width: 76px; height: 17px; margin-top: 1px; line-height: 14px; }
   .goal-counts .level-pick.normal { border-color: transparent; background-color: transparent; }
 }
 .goal-list .row-tools { white-space: nowrap; }

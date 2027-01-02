@@ -1,7 +1,7 @@
 // Round 10, L4l: the Results tab compares with the base vehicle (the design as opened) and the car profiles too,
 // not only with snapshots taken or imported.
 import { describe, it, expect, beforeEach } from 'vitest';
-import { useApp, pickDesign, defaultDesign } from '../src/app/store';
+import { useApp, pickDesign, defaultDesign, baseDesign } from '../src/app/store';
 import { useSnapshots, compareWithBase, compareWithProfile, snapshotOrigin, removeSnapshot, setShown, comparedCars, DEFAULT_CAR_ID } from '../src/app/snapshots';
 import { CAR_PROFILES } from '../src/app/carProfiles';
 import { compareTests, testSets, designDifferences } from '../src/app/compare';
@@ -106,9 +106,10 @@ describe('compare with the base vehicle and car profiles (L4l)', () => {
   // optimized car was saved before files kept a base: on a fresh page, opening it keeps the page's starting car as the
   // base (as importing it for comparison shows them different), with the opened file's tests.
   it('opening a file without a saved base keeps the base the page started with (File → Import)', async () => {
-    const start = defaultDesign();
+    // (A format-58 file: from the generic car, as it has no driver's seat — that came in format 60.)
+    const start = baseDesign();
     useApp.getState().applyDesign(start, null, modelSnapshot(start), testsSnapshot(start)); // the fresh page
-    const optimized = { ...defaultDesign(), vehicle: { ...start.vehicle, mass: { text: '412', value: 412 } }, tests: [preset('Balanced', 't1')] };
+    const optimized = { ...baseDesign(), vehicle: { ...start.vehicle, mass: { text: '412', value: 412 } }, tests: [preset('Balanced', 't1')] };
     const file = { ...JSON.parse(JSON.stringify(serializeProject(optimized, 'Base 10076 to 327', { tests: true }))), formatVersion: 58 };
     expect(file.base).toBeUndefined();
     const { importParts } = await import('../src/app/fileActions');

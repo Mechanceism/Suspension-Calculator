@@ -89,6 +89,24 @@ fn test(p: &Arc<VehicleProblem>, segments: &[SegmentSpec], opts: &TestRunOptions
         let on_late = || alongside(1, "the chosen line is driving slower than planned: also driving the smoothest line alongside");
         let mut hooks = TestHooks { on_frame: if stream { Some(&on_frame) } else { None }, ..Default::default() };
         if w.workers.0 > 1 { hooks.on_line = Some(&on_line); hooks.on_late = Some(&on_late); }
+        // Round 47, B9: every way driven, the best kept (the plan's own streamed; the others at once on the free workers).
+        if compares(opts) {
+            let first = { let _d = Driving::new(); run_chosen_line(p, &geoms, segments, opts, &TestHooks { on_frame: hooks.on_frame, ..Default::default() }).0 };
+            stage(Some("driving the other ways too, to keep the best…".into()));
+            let drive = |os: Vec<TestRunOptions>| -> Vec<TestRun> {
+                let one = |o: &TestRunOptions| { let _d = Driving::new(); run_once_of(p, &geoms, segments, o) };
+                if w.workers.0 <= 1 { return os.iter().map(one).collect(); }
+                let got: Vec<Option<TestRun>> = std::thread::scope(|s2| {
+                    let hs: Vec<_> = os.iter().map(|o| { let fl = flags(); s2.spawn(move || watching(fl, || one(o))) }).collect();
+                    hs.into_iter().map(|h| match h.join() { Ok(r) => r, Err(e) => resume_unwind(e) }).collect()
+                });
+                check();
+                got.into_iter().map(|r| r.expect("a way stopped")).collect()
+            };
+            let run = every_way(first, opts, segments.len(), &drive);
+            drop_it.store(true, Relaxed); stage(None);
+            return run;
+        }
         // (Stopped halfway, the other line stops with it: it watches the same flags.)
         let (run, due) = { let _d = Driving::new(); run_chosen_line(p, &geoms, segments, opts, &hooks) };
         let Some(due) = due else { drop_it.store(true, Relaxed); stage(None); return run };

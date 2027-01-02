@@ -56,11 +56,11 @@ import type { TirModel } from '../core/tire/tir';
 import { parseAero, aeroV2Json, type AeroModel } from '../core/vehicle/aero';
 import { DEFAULT_STYLE_VALUES, DRIFT_ENTRIES, type BrokenKind, type DriftEntry } from '../core/tests/segments';
 import {
-  defaultDesign, mergedCorners, layoutOf, rootOf, POINT_KEYS, POINT_NAMES, SCALAR_KEYS, SCALAR_META, SPRING_KEYS, SPRING_META,
+  baseDesign, mergedCorners, layoutOf, rootOf, POINT_KEYS, POINT_NAMES, SCALAR_KEYS, SCALAR_META, SPRING_KEYS, SPRING_META,
   DAMPER_KEYS, DAMPER_META, STEER_KEYS, STEER_META, MECH_STEER_KEYS, STEER_SYSTEM_KEYS, TIRE_KEYS, TIRE_META, VEHICLE_KEYS, VEHICLE_META,
   DEFAULT_LINKS, DEFAULT_SETTINGS, oneDiffPerAxle, SHARED_META, defaultShared, defaultOptimizerSetup, defaultVehicleOptimizerSetup, defaultGrip, GRIP_KEYS, GRIP_META,
   defaultTireGrip, defaultTires, MF_KEYS, MF_META, RIDE_KEYS, DAMPER_TWO_STAGE_KEYS, SETUP_STEPS, AERO_KEYS, AERO_META, defaultAero, AERO_PART_KEYS, type AeroPart, PT_KEYS, PT_META, defaultPowertrain, type PowertrainSettings, BRAKE_KEYS, BRAKE_META, FADE_KEYS, FADE_META, BRAKE_MORE_KEYS, BRAKE_MORE_META, SHIMMY_KEYS, SHIMMY_META, defaultShimmy, defaultBrakes, TOW_KEYS, TOW_META, defaultTow,
-  type VehicleOptimizerSetup, DEFAULT_WAY_CHECK, type WayCheck, type WayCheckSettings, type HeldDimension, newDimId, loopInUse, type LoopSettings, DEFAULT_SEARCH_BATCH, DEFAULT_RATE_BATCH, DEFAULT_GOAL_RATE, DEFAULT_FLAT_STOP, DEFAULT_LEARN_POOL, DEFAULT_SCREEN_FULL,
+  type VehicleOptimizerSetup, DEFAULT_WAY_CHECK, type WayCheck, type WayCheckSettings, type HeldDimension, newDimId, loopInUse, type LoopSettings, DEFAULT_SEARCH_BATCH, DEFAULT_RATE_BATCH, DEFAULT_GOAL_RATE, DEFAULT_FLAT_STOP, DEFAULT_LEARN_POOL, DEFAULT_SCREEN_FULL, DEFAULT_WIDE_FULL,
   type OptimizerSetup, type GoalSetting,
   type DesignState, type CornerDesign, type Field, type CornerLinks, type CornerSettings, type SharedDesign, type Axle, centerLinkDefaults, type DamperCurveText,
   type NodeModes, type NodeMode,
@@ -883,6 +883,8 @@ function readTests(raw: unknown, warnings: string[]): TestDesign[] {
       ...(t.driverSpeed === true ? { driverSpeed: true } : {}),
       // Round 13, O4 (format 65): kept to the road's center (the racing line tick of older files is dropped).
       ...(t.centerLine === true ? { centerLine: true } : {}),
+      // Round 47, B9: only the plan's way (absent: every way, the best kept).
+      ...(t.oneWay === true ? { oneWay: true } : {}),
       // Round 13, O1 (format 64): the course type.
       ...(isObj(t.course) && (t.course.kind === 'custom' || (COURSE_KIND_IDS as string[]).includes(String(t.course.kind)))
         ? { course: { on: t.course.on === true, kind: t.course.kind as CourseKind, width: fieldOr(t.course.width, 'distance', { text: '', value: NaN }, `test "${name}" course width`) } } : {}),
@@ -1017,10 +1019,10 @@ function readGoal(k: string, g: Json, d: GoalSetting, rf: (x: unknown, q: Quanti
 type GoalRowJson = GoalJson & { id?: string; kind: string; corners?: CornerId[] };
 const rowJson = (r: GoalRow): GoalRowJson => ({ id: r.id, kind: r.kind, ...(r.corners?.length && r.corners.length < 4 ? { corners: [...r.corners] } : {}), ...goalJson(r.kind, r) });
 /** Round 39: a limit as saved (an end left out: no limit on that side). */
-interface LimitRowJson { id: string; kind: string; on: boolean; min?: FieldJson; max?: FieldJson; corners?: string[]; by?: string; goal?: string }
+interface LimitRowJson { id: string; kind: string; on: boolean; min?: FieldJson; max?: FieldJson; corners?: string[]; by?: string; goal?: string; toCg?: boolean }
 const limitJson = (r: LimitRow): LimitRowJson => ({
   id: r.id, kind: r.kind, on: r.on, ...(r.min ? { min: fj(r.min) } : {}), ...(r.max ? { max: fj(r.max) } : {}),
-  ...(r.corners?.length && r.corners.length < 4 ? { corners: [...r.corners] } : {}), ...(r.by ? { by: r.by } : {}), ...(r.goal ? { goal: r.goal } : {}),
+  ...(r.corners?.length && r.corners.length < 4 ? { corners: [...r.corners] } : {}), ...(r.by ? { by: r.by } : {}), ...(r.goal ? { goal: r.goal } : {}), ...(r.toCg ? { toCg: true } : {}),
 });
 /** The limits read back (unknown kinds dropped); none in the file: a new project's. */
 function readLimits(raw: unknown, rf: (x: unknown, q: Quantity, fb: Field, where: string) => Field): LimitRow[] {
@@ -1036,6 +1038,7 @@ function readLimits(raw: unknown, rf: (x: unknown, q: Quantity, fb: Field, where
       ...(isObj(l.min) ? { min: rf(l.min, 'ratio', zero, `${kind} limit min`) } : {}), ...(isObj(l.max) ? { max: rf(l.max, 'ratio', zero, `${kind} limit max`) } : {}),
       ...(isScoped(kind) && corners.length && corners.length < 4 ? { corners } : {}),
       ...(typeof l.by === 'string' && l.by ? { by: l.by } : {}), ...(typeof l.goal === 'string' && l.goal ? { goal: l.goal } : {}),
+      ...(l.toCg === true && kind === 'rollCenter' ? { toCg: true } : {}),
     });
   }
   return out;
@@ -1193,6 +1196,8 @@ function readLoop(raw: unknown): { loop?: LoopSettings } {
     goalRate: num(raw.goalRate, undefined) ?? DEFAULT_GOAL_RATE, flatStop: num(raw.flatStop, undefined) ?? DEFAULT_FLAT_STOP,
     // (Round 45: absent in older files: the default, as the points step's stop was.)
     learnPool: num(raw.learnPool, undefined) ?? DEFAULT_LEARN_POOL, screenFull: num(raw.screenFull, undefined) ?? DEFAULT_SCREEN_FULL,
+    // (Round 47: absent in older files, which ran without it.)
+    wideFull: num(raw.wideFull, undefined) ?? DEFAULT_WIDE_FULL,
   } };
 }
 
@@ -1635,7 +1640,8 @@ export function importProject(data: unknown): ImportResult {
     warnings.push(`Upgraded from file format ${v - 1} to ${v}.`);
   }
 
-  const def = defaultDesign();
+  // (Round 47, B10: the generic design, not the default car, so an older file's missing values read as they always did.)
+  const def = baseDesign();
   const defCorner: CornerDesign = def.corners.FL;
   // Values that didn't exist in the file's original format take defaults quietly.
   const original = typeof data.formatVersion === 'number' ? data.formatVersion : 1;
@@ -1869,7 +1875,7 @@ export function importProject(data: unknown): ImportResult {
   // Round 31, R1: the torque reaction is on in older files too; say so where it changes the car (it turns a solid axle).
   if (original < 92) {
     const t = torqueReactionOf(design);
-    const axles = (['front', 'rear'] as const).filter((a) => t?.[a]);
+    const axles = (['front', 'rear'] as const).filter((a) => t?.[a]?.on === 'axle');
     if (axles.length) warnings.push(`Torque reaction is now on: the driveshaft turns the driven solid ${axles.join(' and ')} axle about the car’s length, moving load between its wheels while it drives (final drive ${DEFAULT_FINAL_DRIVE}:1 until you set it on the differential). Turn it off on the motor’s node if you don’t want it.`);
   }
   return { design, name: typeof f.name === 'string' && f.name ? f.name : 'Imported layout', warnings, results: readResults(f.results), ...readBase(f.base, design) };

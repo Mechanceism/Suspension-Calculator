@@ -4,7 +4,7 @@
 // welded/locked"), nodes added, taken out and renamed, the Brakes On / Off / Bypass, and the center differential in the
 // simulation.
 import { beforeEach, describe, expect, it } from 'vitest';
-import { useApp, defaultDesign, pickDesign, brakesMode } from '../src/app/store';
+import { useApp, baseDesign, pickDesign, brakesMode } from '../src/app/store';
 import {
   canonicalDriveline, drivelineOf, driveSettings, wireDrive, checkDriveline, centerDiffOf, cutDrive, type Driveline,
 } from '../src/app/driveline';
@@ -18,7 +18,7 @@ import { brakesOf, brakeBiasOf, buildVehicleProblem } from '../src/app/optimizer
 import { hydraulicSplit, handbrakeCorners, handbrakeFor } from '../src/app/brakeLines';
 
 beforeEach(() => {
-  useApp.getState().applyDesign(defaultDesign(), null, null);
+  useApp.getState().applyDesign(baseDesign(), null, null);
   const s = useApp.getState();
   s.setLink('frontPair', false);
   s.setLink('rearPair', false);
@@ -32,7 +32,7 @@ const ok = (r: Driveline | { refused: string }): Driveline => { if ('refused' in
 
 describe('the tree', () => {
   it('the settings make one: the rear through its differential; both axles through one between them; hub motors from the motor', () => {
-    const d = defaultDesign();
+    const d = baseDesign();
     expect(canonicalDriveline(d.settings)).toEqual({ motor: ['diff-rear'], diffs: [{ id: 'diff-rear', type: d.settings.RL.diff, outs: ['RL', 'RR'] }] });
     const awd = { ...d.settings, FL: { ...d.settings.FL, powered: true, drive: 'chassis' as const }, FR: { ...d.settings.FR, powered: true, drive: 'chassis' as const } };
     const t = canonicalDriveline(awd);
@@ -49,7 +49,7 @@ describe('the tree', () => {
     expect(checkDriveline(ok(wireDrive(base, { diff: 'diff-1', out: 0 }, 'FL')))).toBeNull();
     // Front left and rear right: one corner at each end — shared between the front and the rear, as its type.
     const across = ok(wireDrive(ok(wireDrive(base, { diff: 'diff-1', out: 0 }, 'FL')), { diff: 'diff-1', out: 1 }, 'RR'));
-    const set = defaultDesign().settings;
+    const set = baseDesign().settings;
     const made = driveSettings({ ...across, diffs: across.diffs.map((x) => (x.id === 'diff-1' ? { ...x, type: 'lsd' } : x)) }, set);
     expect([made.settings.FL.powered, made.settings.FR.powered, made.settings.RL.powered, made.settings.RR.powered, made.center]).toEqual([true, false, false, true, 'lsd']);
     const one = ok(wireDrive(base, { diff: 'diff-1', out: 0 }, 'FL'));
@@ -155,8 +155,8 @@ describe('wiring the drive in the node view', () => {
     useApp.getState().setCornerSetting('FL', 'powered', false);
     expect(dlNow().diffs.find((x) => x.id === f)!.outs).toEqual([null, 'FR']);
     // Set elsewhere wholesale (a car profile): the wired drive gives way to the one the settings make.
-    useApp.setState({ settings: defaultDesign().settings });
-    expect(dlNow()).toEqual(canonicalDriveline(defaultDesign().settings));
+    useApp.setState({ settings: baseDesign().settings });
+    expect(dlNow()).toEqual(canonicalDriveline(baseDesign().settings));
   });
 
   it('one Undo step a wire; saved with the project (format 81) and read back', () => {
@@ -181,7 +181,7 @@ describe('wiring the drive in the node view', () => {
     bad.driveline.diffs[0].outs = ['FL', 'RR'];
     expect(importProject(bad).design.driveline).toBeUndefined();
     // An unchanged design saves no tree (the settings make it).
-    useApp.getState().applyDesign(defaultDesign(), null, null);
+    useApp.getState().applyDesign(baseDesign(), null, null);
     expect(JSON.parse(JSON.stringify(serializeProject(pickDesign(useApp.getState()), 'w4'))).driveline).toBeUndefined();
     void cutDrive;
   });

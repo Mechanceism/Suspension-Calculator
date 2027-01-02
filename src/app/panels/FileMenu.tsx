@@ -6,6 +6,7 @@ import { hasLayout } from '../library';
 import { isDesktop } from '../desktop/desktop';
 import { forgetProject, savedProjects, type SavedProject } from '../desktop/projects';
 import { CarryDialog, openCarry } from '../desktop/CarryDialog';
+import { DataFolderDialog, openDataFolderDialog } from '../desktop/DataFolderDialog';
 import { AeroSetupDialog } from '../desktop/AeroSetup';
 import { UpdateDialog, checkForUpdate } from '../desktop/UpdateDialog';
 import { HardpointCsvDialog, openCsvDialog } from './HardpointCsvDialog';
@@ -154,6 +155,7 @@ export function FileMenu() {
           <button role="menuitem" onClick={run(() => settingsInput.current?.click())}>Import settings</button>
           {desktop && <>
             <div className="menu-sep" />
+            <button role="menuitem" onClick={run(openDataFolderDialog)} title="Where your projects, the design library and your settings are kept: open it, move it, or use another">Data folder…</button>
             <button role="menuitem" onClick={run(openCarry)} title="The projects and settings kept by the version you ran in the browser">Bring over from the browser…</button>
             <button role="menuitem" onClick={run(() => { void checkForUpdate(true); })}>Check for updates…</button>
           </>}
@@ -180,7 +182,7 @@ export function FileMenu() {
         onChange={(e) => { const f = e.target.files?.[0]; if (f) usePendingImport.setState({ file: f, part: 'aero' }); e.target.value = ''; }}
       />
       <SaveAsDialog />
-      {desktop && <><CarryDialog /><UpdateDialog /><AeroSetupDialog /></>}
+      {desktop && <><CarryDialog /><DataFolderDialog /><UpdateDialog /><AeroSetupDialog /></>}
       <HardpointCsvDialog />
       <CadExportDialog />
       <ImportPrompt />

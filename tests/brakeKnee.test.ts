@@ -3,7 +3,7 @@
 // the full pressure up to its knee, then its slope of each bar above it: the bias moves with how hard the car brakes,
 // and the tests take it at each braking's force.
 import { beforeEach, describe, expect, it } from 'vitest';
-import { useApp, defaultDesign, pickDesign } from '../src/app/store';
+import { useApp, baseDesign, pickDesign } from '../src/app/store';
 import { nodeGraph, wireFor, ADDABLE, type WireOp } from '../src/app/nodes/graph';
 import { applyWire, applyEdit, applyChoice, applyMode, addBrakePart, removeDiffNode } from '../src/app/nodes/edits';
 import { serializeProject, importProject, FORMAT_VERSION } from '../src/app/project';
@@ -16,7 +16,7 @@ import { newSegment, segmentSpec, defaultChecks, type TestDesign } from '../src/
 import { slow } from './slow';
 
 beforeEach(() => {
-  useApp.getState().applyDesign(defaultDesign(), null, null);
+  useApp.getState().applyDesign(baseDesign(), null, null);
   const s = useApp.getState();
   s.setLink('frontPair', false);
   s.setLink('rearPair', false);

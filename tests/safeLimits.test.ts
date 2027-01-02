@@ -60,10 +60,8 @@ describe('known bad ideas limited in a new project (round 47, B5)', () => {
   it('every preset car starts inside them', () => {
     const cars: [string, ReturnType<typeof defaultDesign>][] = [['default', defaultDesign()], ...CAR_PROFILES.map((c): [string, ReturnType<typeof defaultDesign>] => [c.id, carProfileDesign(c.id)])];
     const outside = cars.flatMap(([id, d]) => past(d).map((x) => `${id}: ${x}`));
-    // (Caster: most presets have 0°, under the 1° the user asked for. Whether to give them real caster, which changes their
-    // geometry and every lap, is the user's to decide; a run holds a value that starts past a limit at no worse than that.)
-    // (The UTV's rear steers itself 4.66° over its long travel, past bump steer's 2°: also the user's to decide.)
-    expect(outside.filter((x) => !/: caster /.test(x))).toEqual(['utv: bumpSteer RL 4.66 (limit −…2)']);
-    expect(outside.filter((x) => /: caster /.test(x)).map((x) => x.split(':')[0])).toEqual(['default', 'fsae', 'kart', 'trophy', 'supercar', 'mower', 'pickup', 'utv', 'formula']);
+    // (Round 47: the presets given their class's caster and the UTV's rear bump steer taken out (presetCharacteristics.test.ts).
+    // The default car is the Corner page's sample layout on all four corners, kingpin upright: no caster.)
+    expect(outside).toEqual(['default: caster FL 0.00 (limit 1…−)']);
   });
 });

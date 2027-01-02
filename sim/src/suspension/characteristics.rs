@@ -67,7 +67,10 @@ pub fn characteristics(state: &CornerState) -> Characteristics {
     let dir = if let Some(ic) = front_view_ic { Some((ic.x - cp.x, ic.y - cp.y)) } else if let Some(t) = axis_trace { Some((t.x, t.y)) }
         else if let (Some(up), None) = (uca_plane, instant) { let t = cross(Z_AXIS, up.normal); Some((t.x, t.y)) } else { None };
     let roll_center_height = dir.filter(|d| d.0.abs() > 1e-9).map(|(x, y)| cp.y + (y / x) * (0.0 - cp.x) - ground_y);
-    let side = |r: Vec3| side_view_ic.map_or(0.0, |s| atan((s.y - r.y) / (r.z - s.z)));
+    // (Round 47: arms whose pivot axes are parallel in side view meet at infinity — the instant axis runs along the car, not
+    // across it — and the anti angle is then the axes' own slope, the same from any point; it read 0 before.)
+    let far = instant.filter(|l| l.dir.x.abs() < 1e-9 * (l.dir.y.abs() + l.dir.z.abs()) && l.dir.z.abs() > 1e-12).map(|l| atan(-l.dir.y / l.dir.z));
+    let side = |r: Vec3| side_view_ic.map_or(far.unwrap_or(0.0), |s| atan((s.y - r.y) / (r.z - s.z)));
     let steers = state.kind != TwistBeam;
     let (gs, ks) = if steers { (g, k) } else { (None, None) };
     let nan = f64::NAN;

@@ -9,7 +9,7 @@ import { buildVehicleProblem } from '../src/app/optimizer';
 import { segmentSpec, planOption, driverSpeedOf, TEST_PRESETS, type TestDesign } from '../src/app/tests';
 import { importProject } from '../src/app/project';
 import { slowsFor } from '../src/core/tests/checks';
-import { carProfileDesign } from '../src/app/carProfiles';
+import { carProfileDesign, CAR_PROFILES } from '../src/app/carProfiles';
 import { slow } from './slow';
 
 const { O11_STEP, O11_STEPS, O11_WIDE_SHARE, LINE_SHARES } = driverNumbers;
@@ -58,7 +58,10 @@ describe('O11: the ladder keeps the push', () => {
   // Autocross (simple) with the SCCA course and its Balanced pass at the push — so they are shown on the kart's
   // Autocross (complex), cut to the stretches that still take them.)
   const kart = () => {
-    const d = { ...carProfileDesign('kart'), tests: [] } as unknown as AppState;
+    // (The kart as the case was found, before round 47 gave it a kart's 14° of caster: with that caster the wider line at the
+    // push on the last turn costs 0.22 s, 14.40 → 14.62 s, the rest of this case the same.)
+    const spec = CAR_PROFILES.find((c) => c.id === 'kart')!;
+    const d = { ...carProfileDesign('kart', { ...spec, front: { ...spec.front, tune: undefined } }), tests: [] } as unknown as AppState;
     const { problem: p } = buildVehicleProblem(d);
     return { p, geoms: Object.fromEntries(Object.entries(p.designs).map(([k, x]) => [k, x!.geometry])) };
   };

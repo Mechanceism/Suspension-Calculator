@@ -47,6 +47,54 @@ interface AxleSpec {
   rideHz: number;
   zeta: number;
   camber: number;
+  /** Round 47: the axle's geometry tuned after scaling (caster, trail, anti-dive / anti-squat, pivot heights). */
+  tune?: AxleTune;
+}
+
+/**
+ * Round 47 (the user: "check all the characteristics of the presets … make them more realistic"): the sample layouts
+ * have the kingpin upright in side view (no caster, no trail) and level pivots (no anti-dive or anti-squat), which a real
+ * car of each class has. Applied in the car's own frame (mm, degrees), after the layout is scaled to it.
+ */
+export interface AxleTune {
+  /** Caster (°): the upright — its outer joints, the tie rod's outer end, what is mounted on it — turned in side view about the wheel centre, its top back. */
+  caster?: number;
+  /** The upright's joints moved forward along the car (mm): more mechanical trail (less: back). */
+  trail?: number;
+  /** Each arm's inner pivot axis tilted in side view (°, its front end up): anti-dive in front, anti-squat behind. */
+  tilt?: number;
+  /** The lower / upper arm's inner pivots and the tie rod's inner end moved up (mm). */
+  lcaIn?: number; ucaIn?: number; tieIn?: number;
+}
+
+/** The geometry with a tune applied (see AxleTune). */
+export function tuneGeometry(g: DoubleWishboneGeometry, t: AxleTune | undefined): DoubleWishboneGeometry {
+  if (!t) return g;
+  const c = g.wheel.center, th = ((t.caster ?? 0) * Math.PI) / 180, dz = t.trail ?? 0;
+  // (Top back: a point above the centre moves to −Z.)
+  const up = (p: Vec3): Vec3 => {
+    const y = p.y - c.y, z = p.z - c.z;
+    return vec3(p.x, c.y + y * Math.cos(th) + z * Math.sin(th), c.z + z * Math.cos(th) - y * Math.sin(th) + dz);
+  };
+  const tan = Math.tan(((t.tilt ?? 0) * Math.PI) / 180);
+  const arm = (a: DoubleWishboneGeometry['uca'], dy: number, upright: boolean): DoubleWishboneGeometry['uca'] => {
+    const mz = (a.fwd.z + a.aft.z) / 2;
+    const pv = (p: Vec3) => vec3(p.x, p.y + dy + (p.z - mz) * tan, p.z);
+    return { ...a, fwd: pv(a.fwd), aft: pv(a.aft), out: upright ? up(a.out) : a.out, ...(a.out2 ? { out2: upright ? up(a.out2) : a.out2 } : {}) };
+  };
+  const kind = g.kind ?? 'doubleWishbone';
+  // (The upright's points: a wishbone's or a strut's; a MacPherson strut's top turns with it — it is the steering axis' top.)
+  const upright = kind === 'doubleWishbone' || kind === 'macpherson' || kind === 'multilink';
+  const mac = kind === 'macpherson';
+  const tieIn = t.tieIn ?? 0;
+  return {
+    ...g,
+    uca: arm(g.uca, t.ucaIn ?? 0, upright),
+    lca: arm(g.lca, t.lcaIn ?? 0, upright),
+    tieRod: { inner: vec3(g.tieRod.inner.x, g.tieRod.inner.y + tieIn, g.tieRod.inner.z), outer: upright ? up(g.tieRod.outer) : g.tieRod.outer },
+    ...(g.damper ? { damper: { ...g.damper, chassis: mac ? up(g.damper.chassis) : g.damper.chassis, armPoint: upright && g.damper.arm === 'upright' ? up(g.damper.armPoint) : g.damper.armPoint } } : {}),
+    ...(g.rocker ? { rocker: { ...g.rocker, pushrodLower: upright && g.rocker.pushrodBody === 'upright' ? up(g.rocker.pushrodLower) : g.rocker.pushrodLower } } : {}),
+  };
 }
 
 export interface CarProfileSpec {
@@ -99,12 +147,17 @@ export interface CarProfileSpec {
 
 const FSAE_TIRE = { diameter: 457, width: 190, rim: 254, text: '18x7.5-10', pressure: 83 };
 
+/**
+ * Round 47: each axle's `tune` brings the class's usual characteristics (measured with the app's own, MATH § *The preset
+ * cars' characteristics*): caster and trail on every steered front, anti-dive and anti-squat where the class has them,
+ * the roll centres of the struts and the multilink off the ground, and the bump steer the caster brought taken out.
+ */
 export const CAR_PROFILES: CarProfileSpec[] = [
   {
     id: 'road', label: 'Road car (front-drive hatchback)',
     hint: 'MacPherson struts in front, a multilink rear, 205/55 R16 tires, 1300 kg with 61 % on the front, front-wheel drive with ABS.',
-    front: { layout: SAMPLE_MACPHERSON, halfTrack: 760, tire: { diameter: 632, width: 205, rim: 406.4, text: '205/55R16', pressure: 230 }, unsprung: 40, rideHz: 1.3, zeta: 0.3, camber: -0.5 },
-    rear: { layout: SAMPLE_MULTILINK, halfTrack: 750, tire: { diameter: 632, width: 205, rim: 406.4, text: '205/55R16', pressure: 220 }, unsprung: 35, rideHz: 1.5, zeta: 0.3, camber: -1.2 },
+    front: { layout: SAMPLE_MACPHERSON, halfTrack: 760, tire: { diameter: 632, width: 205, rim: 406.4, text: '205/55R16', pressure: 230 }, unsprung: 40, rideHz: 1.3, zeta: 0.3, camber: -0.5 , tune: { caster: 2.19, trail: -2.6, lcaIn: 22, tieIn: -5.5 } },
+    rear: { layout: SAMPLE_MULTILINK, halfTrack: 750, tire: { diameter: 632, width: 205, rim: 406.4, text: '205/55R16', pressure: 220 }, unsprung: 35, rideHz: 1.5, zeta: 0.3, camber: -1.2 , tune: { lcaIn: 19.6, tieIn: 16.8 } },
     mass: 1300, cgHeight: 540, frontShare: 0.61, wheelbase: 2600, brakeBias: 0.7, driveSplit: 1, drive: 'front', brakes: 'all', abs: true, diff: 'open',
     steering: { assist: 400, returnKmh: 80, returnG: 0.4 },
     inertia: [450, 1800, 2000], droop: 80, bump: 80, rack: [50, 75], bars: [30, 12],
@@ -114,8 +167,8 @@ export const CAR_PROFILES: CarProfileSpec[] = [
   {
     id: 'fsae', label: 'FSAE car',
     hint: 'Double wishbones all round, 10 in wheels (18 × 7.5-10), 300 kg with the driver, 1550 mm wheelbase, rear-wheel drive through a limited-slip differential.',
-    front: { layout: SAMPLE_LAYOUTS.find((l) => l.id === 'C')!.geometry, halfTrack: 610, tire: FSAE_TIRE, unsprung: 12, rideHz: 3.0, zeta: 0.6, camber: -1.5 },
-    rear: { layout: SAMPLE_LAYOUTS.find((l) => l.id === 'C')!.geometry, halfTrack: 590, tire: FSAE_TIRE, unsprung: 13, rideHz: 3.2, zeta: 0.6, camber: -1 },
+    front: { layout: SAMPLE_LAYOUTS.find((l) => l.id === 'C')!.geometry, halfTrack: 610, tire: FSAE_TIRE, unsprung: 12, rideHz: 3.0, zeta: 0.6, camber: -1.5 , tune: { caster: 5, tilt: -2.51, tieIn: -12.7 } },
+    rear: { layout: SAMPLE_LAYOUTS.find((l) => l.id === 'C')!.geometry, halfTrack: 590, tire: FSAE_TIRE, unsprung: 13, rideHz: 3.2, zeta: 0.6, camber: -1 , tune: { tilt: 1.55 } },
     mass: 300, cgHeight: 280, frontShare: 0.47, wheelbase: 1550, brakeBias: 0.62, driveSplit: 0, drive: 'rear', brakes: 'all', abs: false, diff: 'lsd',
     steering: { assist: 0, returnKmh: 50, returnG: 0.6 },
     inertia: [35, 100, 140], droop: 30, bump: 30, rack: [75, 30], bars: [15, 10],
@@ -125,7 +178,7 @@ export const CAR_PROFILES: CarProfileSpec[] = [
   {
     id: 'kart', label: 'Kart',
     hint: 'No real suspension: very stiff springs stand in for the frame flex. A solid rear axle with no differential, rear brake only, 5 in wheels, 165 kg with the driver.',
-    front: { layout: SAMPLE_LAYOUTS.find((l) => l.id === 'C')!.geometry, halfTrack: 540, tire: { diameter: 254, width: 114, rim: 127, text: '10x4.50-5', pressure: 75 }, unsprung: 3, rideHz: 9, zeta: 0.2, camber: -1 },
+    front: { layout: SAMPLE_LAYOUTS.find((l) => l.id === 'C')!.geometry, halfTrack: 540, tire: { diameter: 254, width: 114, rim: 127, text: '10x4.50-5', pressure: 75 }, unsprung: 3, rideHz: 9, zeta: 0.2, camber: -1 , tune: { caster: 14, tieIn: -14.8 } },
     rear: { layout: SAMPLE_BEAM4, halfTrack: 600, tire: { diameter: 279, width: 180, rim: 127, text: '11x7.10-5', pressure: 75 }, unsprung: 6, rideHz: 9, zeta: 0.2, camber: 0 },
     mass: 165, cgHeight: 260, frontShare: 0.42, wheelbase: 1040, brakeBias: 0, driveSplit: 0, drive: 'rear', brakes: 'rear', abs: false, diff: 'locked',
     steering: { assist: 0, returnKmh: 50, returnG: 0.6 },
@@ -136,7 +189,7 @@ export const CAR_PROFILES: CarProfileSpec[] = [
   {
     id: 'trophy', label: 'Trophy truck (long travel)',
     hint: 'Long-travel double wishbones in front, a 4-link solid rear axle, 40 in tires, 2700 kg, soft springs and lots of travel; rear-wheel drive with a locked rear.',
-    front: { layout: SAMPLE_LAYOUTS.find((l) => l.id === 'A')!.geometry, halfTrack: 1100, tire: { diameter: 1016, width: 343, rim: 431.8, text: '40x13.50R17', pressure: 140 }, unsprung: 140, rideHz: 1.0, zeta: 0.35, camber: 0 },
+    front: { layout: SAMPLE_LAYOUTS.find((l) => l.id === 'A')!.geometry, halfTrack: 1100, tire: { diameter: 1016, width: 343, rim: 431.8, text: '40x13.50R17', pressure: 140 }, unsprung: 140, rideHz: 1.0, zeta: 0.35, camber: 0 , tune: { caster: 10, trail: -39.6, tilt: -2, tieIn: -46.2 } },
     rear: { layout: SAMPLE_BEAM4, halfTrack: 1080, tire: { diameter: 1016, width: 343, rim: 431.8, text: '40x13.50R17', pressure: 140 }, unsprung: 200, rideHz: 1.1, zeta: 0.35, camber: 0 },
     mass: 2700, cgHeight: 800, frontShare: 0.5, wheelbase: 3050, brakeBias: 0.75, driveSplit: 0, drive: 'rear', brakes: 'all', abs: false, diff: 'locked',
     steering: { assist: 1200, returnKmh: 80, returnG: 0.3 },
@@ -147,8 +200,8 @@ export const CAR_PROFILES: CarProfileSpec[] = [
   {
     id: 'supercar', label: 'Supercar (mid-engine)',
     hint: 'Double wishbones all round, 245/35 R20 front and 305/30 R20 rear, 1500 kg with 42 % on the front, a mid-mounted twin-turbo V8 driving the rear through a limited-slip differential, wings and ABS.',
-    front: { layout: SAMPLE_LAYOUTS.find((l) => l.id === 'C')!.geometry, halfTrack: 830, tire: { diameter: 680, width: 245, rim: 508, text: '245/35R20', pressure: 220 }, unsprung: 40, rideHz: 1.9, zeta: 0.35, camber: -1.5 },
-    rear: { layout: SAMPLE_LAYOUTS.find((l) => l.id === 'C')!.geometry, halfTrack: 820, tire: { diameter: 691, width: 305, rim: 508, text: '305/30R20', pressure: 220 }, unsprung: 45, rideHz: 2.1, zeta: 0.35, camber: -2 },
+    front: { layout: SAMPLE_LAYOUTS.find((l) => l.id === 'C')!.geometry, halfTrack: 830, tire: { diameter: 680, width: 245, rim: 508, text: '245/35R20', pressure: 220 }, unsprung: 40, rideHz: 1.9, zeta: 0.35, camber: -1.5 , tune: { caster: 7, trail: -16.7, tilt: -3.06, tieIn: -23.5 } },
+    rear: { layout: SAMPLE_LAYOUTS.find((l) => l.id === 'C')!.geometry, halfTrack: 820, tire: { diameter: 691, width: 305, rim: 508, text: '305/30R20', pressure: 220 }, unsprung: 45, rideHz: 2.1, zeta: 0.35, camber: -2 , tune: { tilt: 2.38 } },
     mass: 1500, cgHeight: 440, frontShare: 0.42, wheelbase: 2650, brakeBias: 0.62, driveSplit: 0, drive: 'rear', brakes: 'all', abs: true, diff: 'lsd',
     steering: { assist: 800, returnKmh: 100, returnG: 0.5 },
     inertia: [450, 1800, 2000], droop: 60, bump: 60, rack: [55, 70], bars: [40, 25],
@@ -159,7 +212,7 @@ export const CAR_PROFILES: CarProfileSpec[] = [
   {
     id: 'mower', label: 'Riding lawnmower',
     hint: 'No suspension (very stiff springs stand in for the frame and tire flex): 15 × 6-6 front and 20 × 8-8 rear tires, 200 kg with the driver, a 13 hp engine geared for ≈ 9 km/h, rear brakes, no differential lock, no ABS.',
-    front: { layout: SAMPLE_LAYOUTS.find((l) => l.id === 'C')!.geometry, halfTrack: 400, tire: { diameter: 381, width: 152, rim: 152.4, text: '15x6.00-6', pressure: 100 }, unsprung: 6, rideHz: 6, zeta: 0.2, camber: 0 },
+    front: { layout: SAMPLE_LAYOUTS.find((l) => l.id === 'C')!.geometry, halfTrack: 400, tire: { diameter: 381, width: 152, rim: 152.4, text: '15x6.00-6', pressure: 100 }, unsprung: 6, rideHz: 6, zeta: 0.2, camber: 0 , tune: { caster: 3, tieIn: -8.1 } },
     rear: { layout: SAMPLE_BEAM4, halfTrack: 430, tire: { diameter: 508, width: 203, rim: 203.2, text: '20x8.00-8', pressure: 70 }, unsprung: 15, rideHz: 6, zeta: 0.2, camber: 0 },
     mass: 200, cgHeight: 420, frontShare: 0.35, wheelbase: 1200, brakeBias: 0, driveSplit: 0, drive: 'rear', brakes: 'rear', rearDriveline: true, abs: false, diff: 'open',
     steering: { assist: 0, returnKmh: 8, returnG: 0.15 },
@@ -170,7 +223,7 @@ export const CAR_PROFILES: CarProfileSpec[] = [
   {
     id: 'ev', label: 'Electric hatchback',
     hint: 'MacPherson struts in front, a twist beam rear, 205/55 R16 tires, 1600 kg (the battery low in the floor) with 56 % on the front, a 150 kW motor driving the front wheels through one gear, ABS.',
-    front: { layout: SAMPLE_MACPHERSON, halfTrack: 770, tire: { diameter: 632, width: 205, rim: 406.4, text: '205/55R16', pressure: 250 }, unsprung: 42, rideHz: 1.4, zeta: 0.3, camber: -0.7 },
+    front: { layout: SAMPLE_MACPHERSON, halfTrack: 770, tire: { diameter: 632, width: 205, rim: 406.4, text: '205/55R16', pressure: 250 }, unsprung: 42, rideHz: 1.4, zeta: 0.3, camber: -0.7 , tune: { caster: 2.19, trail: -2.6, lcaIn: 21.8, tieIn: -6 } },
     rear: { layout: SAMPLE_TWIST_BEAM, halfTrack: 765, tire: { diameter: 632, width: 205, rim: 406.4, text: '205/55R16', pressure: 250 }, unsprung: 38, rideHz: 1.6, zeta: 0.3, camber: -1 },
     mass: 1600, cgHeight: 500, frontShare: 0.56, wheelbase: 2700, brakeBias: 0.7, driveSplit: 1, drive: 'front', brakes: 'all', abs: true, diff: 'open',
     steering: { assist: 500, returnKmh: 80, returnG: 0.4 },
@@ -181,7 +234,7 @@ export const CAR_PROFILES: CarProfileSpec[] = [
   {
     id: 'pickup', label: 'Pickup truck (leaf springs, tows)',
     hint: 'Double wishbones in front, a solid rear axle on leaf springs, 265/70 R17 tires, 2300 kg with 57 % on the front, a V8 driving the rear through an open differential, ABS; the hitch is rated for 450 kg of tongue load (Towing: switch the trailer on).',
-    front: { layout: SAMPLE_LAYOUTS.find((l) => l.id === 'A')!.geometry, halfTrack: 860, tire: { diameter: 802, width: 265, rim: 431.8, text: '265/70R17', pressure: 240 }, unsprung: 70, rideHz: 1.2, zeta: 0.3, camber: 0 },
+    front: { layout: SAMPLE_LAYOUTS.find((l) => l.id === 'A')!.geometry, halfTrack: 860, tire: { diameter: 802, width: 265, rim: 431.8, text: '265/70R17', pressure: 240 }, unsprung: 70, rideHz: 1.2, zeta: 0.3, camber: 0 , tune: { caster: 4, tilt: -1.71, tieIn: -19.7 } },
     rear: { layout: SAMPLE_LEAF, halfTrack: 860, tire: { diameter: 802, width: 265, rim: 431.8, text: '265/70R17', pressure: 280 }, unsprung: 110, rideHz: 1.5, zeta: 0.3, camber: 0 },
     mass: 2300, cgHeight: 720, frontShare: 0.57, wheelbase: 3550, brakeBias: 0.68, driveSplit: 0, drive: 'rear', brakes: 'all', abs: true, diff: 'open',
     steering: { assist: 1000, returnKmh: 80, returnG: 0.3 },
@@ -193,8 +246,8 @@ export const CAR_PROFILES: CarProfileSpec[] = [
   {
     id: 'utv', label: 'UTV / side-by-side',
     hint: 'Long-travel double wishbones in front, trailing arms behind, 30 × 10-14 tires, 800 kg with two people, a 1000 cc twin through a CVT (one ratio here) to all four wheels, a locked rear, no ABS.',
-    front: { layout: SAMPLE_LAYOUTS.find((l) => l.id === 'A')!.geometry, halfTrack: 780, tire: { diameter: 762, width: 254, rim: 355.6, text: '30x10-14', pressure: 100 }, unsprung: 30, rideHz: 1.3, zeta: 0.4, camber: 0 },
-    rear: { layout: SAMPLE_TRAILING_ARM, halfTrack: 760, tire: { diameter: 762, width: 254, rim: 355.6, text: '30x10-14', pressure: 100 }, unsprung: 35, rideHz: 1.4, zeta: 0.4, camber: 0 },
+    front: { layout: SAMPLE_LAYOUTS.find((l) => l.id === 'A')!.geometry, halfTrack: 780, tire: { diameter: 762, width: 254, rim: 355.6, text: '30x10-14', pressure: 100 }, unsprung: 30, rideHz: 1.3, zeta: 0.4, camber: 0 , tune: { caster: 8, trail: -18.6, tilt: -2.48, tieIn: -29.3 } },
+    rear: { layout: SAMPLE_TRAILING_ARM, halfTrack: 760, tire: { diameter: 762, width: 254, rim: 355.6, text: '30x10-14', pressure: 100 }, unsprung: 35, rideHz: 1.4, zeta: 0.4, camber: 0 , tune: { lcaIn: 166.6, tieIn: 127.4 } },
     mass: 800, cgHeight: 600, frontShare: 0.42, wheelbase: 2300, brakeBias: 0.6, driveSplit: 0.35, drive: 'all', brakes: 'all', abs: false, diff: 'locked',
     steering: { assist: 600, returnKmh: 50, returnG: 0.4 },
     inertia: [250, 800, 900], droop: 180, bump: 200, rack: [60, 70], bars: [15, 0],
@@ -204,8 +257,8 @@ export const CAR_PROFILES: CarProfileSpec[] = [
   {
     id: 'formula', label: 'Formula car (wings)',
     hint: 'Pushrod double wishbones, 13 in wheels, 580 kg with the driver and 45 % on the front, a 2.0 l engine behind the driver through a limited-slip differential, big wings and a low ride, no ABS.',
-    front: { layout: SAMPLE_LAYOUTS.find((l) => l.id === 'C')!.geometry, halfTrack: 790, tire: { diameter: 550, width: 230, rim: 330.2, text: '230/550R13', pressure: 140 }, unsprung: 14, rideHz: 3.5, zeta: 0.5, camber: -2.5 },
-    rear: { layout: SAMPLE_LAYOUTS.find((l) => l.id === 'C')!.geometry, halfTrack: 760, tire: { diameter: 570, width: 290, rim: 330.2, text: '290/570R13', pressure: 140 }, unsprung: 16, rideHz: 3.8, zeta: 0.5, camber: -1.5 },
+    front: { layout: SAMPLE_LAYOUTS.find((l) => l.id === 'C')!.geometry, halfTrack: 790, tire: { diameter: 550, width: 230, rim: 330.2, text: '230/550R13', pressure: 140 }, unsprung: 14, rideHz: 3.5, zeta: 0.5, camber: -2.5 , tune: { caster: 6, trail: -8.9, tilt: -1.46, tieIn: -17.2 } },
+    rear: { layout: SAMPLE_LAYOUTS.find((l) => l.id === 'C')!.geometry, halfTrack: 760, tire: { diameter: 570, width: 290, rim: 330.2, text: '290/570R13', pressure: 140 }, unsprung: 16, rideHz: 3.8, zeta: 0.5, camber: -1.5 , tune: { tilt: 1.12 } },
     mass: 580, cgHeight: 270, frontShare: 0.45, wheelbase: 2750, brakeBias: 0.58, driveSplit: 0, drive: 'rear', brakes: 'all', abs: false, diff: 'lsd',
     steering: { assist: 0, returnKmh: 100, returnG: 0.6 },
     inertia: [60, 400, 450], droop: 25, bump: 30, rack: [70, 25], bars: [60, 40],
@@ -255,7 +308,7 @@ function axleDesign(base: CornerDesign, a: AxleSpec, cornerLoad: number, droop: 
   const baseG = a.layout;
   const s = a.tire.diameter / 2 / baseG.wheel.radius;
   const sx = a.halfTrack / baseG.wheel.center.x;
-  const g = shiftGeometry(scaleGeometry(baseG, sx, s), ground - groundOf(a));
+  const g = tuneGeometry(shiftGeometry(scaleGeometry(baseG, sx, s), ground - groundOf(a)), a.tune);
   const ed = editableFromGeometry(g);
   const geom = {
     ...ed,
@@ -295,8 +348,8 @@ function axleDesign(base: CornerDesign, a: AxleSpec, cornerLoad: number, droop: 
 }
 
 /** The whole design for a profile. */
-export function carProfileDesign(id: string): DesignState {
-  const p = CAR_PROFILES.find((c) => c.id === id) ?? CAR_PROFILES[0]!;
+export function carProfileDesign(id: string, spec?: CarProfileSpec): DesignState {
+  const p = spec ?? CAR_PROFILES.find((c) => c.id === id) ?? CAR_PROFILES[0]!;
   const d = defaultDesign();
   const cgZ = -(1 - p.frontShare) * p.wheelbase;
   const vehicle = {

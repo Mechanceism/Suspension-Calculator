@@ -53,7 +53,7 @@ import { fromDisplay, localNow, toDisplay, useDisplay } from '../units';
 import { openOptimizeSettings, useOptimizeMenu } from '../optimizeMenuStore';
 import { RunWith, named } from './RunWith';
 import { OutsideUsual, outsideOfCar } from './OutsideUsual';
-import { useLoop, estimateText, setGoalRate, setFlatStop, setLearnPool, setScreenFull, optimizeTests, exploreRanges, acceptExploration, acceptSplit, setMaxWiden, isUnfixable, WIDEN_CHOICES, widenLabel, MIN_STEP_CHOICES, setMinStep, stepLabel, DRIVE_TRIES_CHOICES, setDriveTries, SEARCH_MOVES_CHOICES, setSearchMoves, resetHeldLearning, tuneSpringsDampers, setRateSettings, rateVars, RATE_SPREAD_CHOICES, RATE_BUDGET_CHOICES, rateTuningSummary, setSizeBrakes, sizeBrakesFrom, testsInScope, answerLimitAsk, pickedTests, type Scope } from '../testOptimize';
+import { useLoop, estimateText, setGoalRate, setFlatStop, setLearnPool, setScreenFull, setWideFull, optimizeTests, exploreRanges, acceptExploration, acceptSplit, setMaxWiden, isUnfixable, WIDEN_CHOICES, widenLabel, MIN_STEP_CHOICES, setMinStep, stepLabel, DRIVE_TRIES_CHOICES, setDriveTries, SEARCH_MOVES_CHOICES, setSearchMoves, resetHeldLearning, tuneSpringsDampers, setRateSettings, rateVars, RATE_SPREAD_CHOICES, RATE_BUDGET_CHOICES, rateTuningSummary, setSizeBrakes, sizeBrakesFrom, testsInScope, answerLimitAsk, pickedTests, type Scope } from '../testOptimize';
 import type { RoundProgress, LimitAsk } from '../testOptimize';
 import { CHECK_MIN } from '../../core/optimize/heldLearning';
 import { SensitivityReport } from './SearchTools';
@@ -1509,6 +1509,12 @@ export function TestsOptimizerSettings() {
         <input className="value-input small" type="number" min={0} max={12} step={1} value={loop.screenFull} disabled={loop.running} aria-label="Screen first"
           onChange={(e) => { const v = Math.round(Number(e.target.value)); if (Number.isFinite(v) && v >= 0 && v <= 12) setScreenFull(v); }} />
         <span className="muted small-text">best screened tries driven in full a batch (0 = off, the default; helps with few workers)</span>
+      </div>
+      <div className="jm-row" title="Round 47: each round, before its batches, the driving search screens many designs around the kept one with the round's plan and no driver's search: each point coordinate alone, both ways, at three sizes; then mixed moves of those that changed the score, spread evenly; then a model learned from those screened picks more. The best this many are driven in full: only those can be kept. 0: off. Saved with the project.">
+        <span className="muted">Wide screen</span>
+        <input className="value-input small" type="number" min={0} max={48} step={1} value={loop.wideFull} disabled={loop.running} aria-label="Wide screen"
+          onChange={(e) => { const v = Math.round(Number(e.target.value)); if (Number.isFinite(v) && v >= 0 && v <= 48) setWideFull(v); }} />
+        <span className="muted small-text">best of a round's wide screen driven in full (0 = off)</span>
       </div>
     </div>
   );

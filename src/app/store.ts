@@ -1483,6 +1483,12 @@ export interface LoopSettings {
    * the best screened; only those can be kept. 0: off, every try driven in full.
    */
   screenFull: number;
+  /**
+   * Round 47, B4: the wide screen — each round, before its batches, the driving search screens many designs around the
+   * kept one on the round's plan (each coordinate alone, then mixed moves of those that matter, then a model's picks) and
+   * drives this many of the best in full; only those can be kept. 0: off.
+   */
+  wideFull: number;
 }
 /** G5: the defaults (older files: what they ran with). */
 export const DEFAULT_GOAL_RATE = 1;
@@ -1491,6 +1497,8 @@ export const DEFAULT_FLAT_STOP = 0.5;
 export const DEFAULT_LEARN_POOL = 3;
 /** Round 46: the screening drives' full drives a batch (0: off). */
 export const DEFAULT_SCREEN_FULL = 0;
+/** Round 47, B4: the wide screen's full drives a round (0: off). */
+export const DEFAULT_WIDE_FULL = 0;
 /** Round 19: the search plan's defaults (what a 12-worker computer used before: older files give the same results). */
 export const DEFAULT_SEARCH_BATCH = 12;
 export const DEFAULT_RATE_BATCH = 12;

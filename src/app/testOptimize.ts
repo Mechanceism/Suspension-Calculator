@@ -23,7 +23,7 @@ import { HELD_KINDS, HELD_META, designJacobian, heldCandidates, designCharacteri
 import { learnBatch, learningFor, learningContext, samplingOf, type HeldLearning, type HeldTry } from '../core/optimize/heldLearning';
 import { type VehicleProblem, type ActiveBound } from '../core/optimize/vehicle';
 import { CORNER_IDS, type CornerId } from '../core/vehicle/vehicle';
-import { loopInUse, DEFAULT_SEARCH_BATCH, DEFAULT_RATE_BATCH, DEFAULT_GOAL_RATE, DEFAULT_FLAT_STOP, DEFAULT_LEARN_POOL, DEFAULT_SCREEN_FULL, type LoopSettings, type RateSettings, type SearchMoves } from './store';
+import { loopInUse, DEFAULT_SEARCH_BATCH, DEFAULT_RATE_BATCH, DEFAULT_GOAL_RATE, DEFAULT_FLAT_STOP, DEFAULT_LEARN_POOL, DEFAULT_SCREEN_FULL, DEFAULT_WIDE_FULL, type LoopSettings, type RateSettings, type SearchMoves } from './store';
 import { useApp, vehicleOptimizedPatch, mergedCorners, rootOf, pickDesign, CORNER_NAMES, type Field, type RateUpdate, type AppState, type DamperKey, type DesignState, isVehScalar, type VehUpdateKey } from './store';
 import { useSnapshots, activeSnapshot } from './snapshots';
 import { isOneAxle } from '../core/suspension/doubleWishbone';
@@ -37,6 +37,8 @@ import { lockKeys } from './locks';
 import { designRideHeight, vehicleBounds, vehicleMisses, boundsGuard } from '../core/optimize/vehicle';
 import { mustGuard } from './inTheWay';
 import { testsSource, planOption, rankWeight, segmentSpec, driverSpeedOf, plannedSpeeds, variedTest, roadWeather, type TestDesign } from './tests';
+import { oneAtATime, coordinateEffects, mattering, mixedWide, together, modelPool, wideFeatures, freeCoords } from '../core/optimize/wideScreen';
+import { fitQuadratic } from '../core/optimize/lapModel';
 import { startTestRun, runTestsTogether, runDesigns, asScreen, storeRuns, useRun, resultsOf, restoreResults, setOptimizeLaneCar } from './panels/TestsPanels';
 import { SEARCH_SIGMA0, SEARCH_SIGMA_MAX, SEARCH_WIDE_SIGMA, nextSigma, mixedCandidates, searchCandidates, wideCount, nextTrend, trendTries, lineVertex } from '../core/optimize/driveSearch';
 import { learnReady, learnedPicks, picksMatch, type Tried } from './learnedPicks';
@@ -85,6 +87,8 @@ export const FLAT_STOP = 0.005;
 export const REUSE_SLOPES = 3;
 /** The driving search's seed (round 41: the same run, the same tries; a test may set another). */
 export const searchSeed = { value: 41 };
+/** Round 47, B4: the wide screen's designs screened at a time, its mixed moves at most, the model's pool, picks and passes. */
+const WIDE_CHUNK = 48, WIDE_MIXED_MOST = 64, WIDE_POOL = 400, WIDE_PICKS = 16, WIDE_PASSES = 3;
 export const WIDEN_STEPS = [1, 2, 3, 4, 5, 10, 20, 50, 100, 1000];
 /** Choices for the maximum widening (0 = no limit). */
 export const WIDEN_CHOICES = [1, 2, 3, 4, 5, 10, 0];
@@ -163,6 +167,8 @@ interface LoopState {
   learnPool: number;
   /** Round 46: the screening drives' full drives a batch (LoopSettings). */
   screenFull: number;
+  /** Round 47, B4: the wide screen's full drives a round (LoopSettings). */
+  wideFull: number;
   /** Widening in use this round. */
   widen: number;
   round: number;
@@ -226,11 +232,12 @@ export const useLoop = create<LoopState>(() => ({
   sizeBrakes: (() => { try { return localStorage.getItem('susp.sizeBrakes') === '1'; } catch { return false; } })(), askDisc: [],
   goalRate: loadNumber('susp.goalRate', DEFAULT_GOAL_RATE), flatStop: loadNumber('susp.flatStop', DEFAULT_FLAT_STOP),
   learnPool: loadNumber('susp.learnPool', DEFAULT_LEARN_POOL), screenFull: loadNumber('susp.screenFull', DEFAULT_SCREEN_FULL),
+  wideFull: loadNumber('susp.wideFull', DEFAULT_WIDE_FULL),
 }));
 
 /** The loop's settings in use. */
-export const loopSettingsOf = (l: Pick<LoopState, 'maxWiden' | 'minStep' | 'driveTries' | 'rates' | 'sizeBrakes' | 'searchMoves' | 'searchBatch' | 'rateBatch' | 'goalRate' | 'flatStop' | 'learnPool' | 'screenFull'>): LoopSettings =>
-  ({ maxWiden: l.maxWiden, minStep: l.minStep, driveTries: l.driveTries, rates: { ...l.rates }, sizeBrakes: l.sizeBrakes, searchMoves: l.searchMoves, searchBatch: l.searchBatch, rateBatch: l.rateBatch, goalRate: l.goalRate, flatStop: l.flatStop, learnPool: l.learnPool, screenFull: l.screenFull });
+export const loopSettingsOf = (l: Pick<LoopState, 'maxWiden' | 'minStep' | 'driveTries' | 'rates' | 'sizeBrakes' | 'searchMoves' | 'searchBatch' | 'rateBatch' | 'goalRate' | 'flatStop' | 'learnPool' | 'screenFull' | 'wideFull'>): LoopSettings =>
+  ({ maxWiden: l.maxWiden, minStep: l.minStep, driveTries: l.driveTries, rates: { ...l.rates }, sizeBrakes: l.sizeBrakes, searchMoves: l.searchMoves, searchBatch: l.searchBatch, rateBatch: l.rateBatch, goalRate: l.goalRate, flatStop: l.flatStop, learnPool: l.learnPool, screenFull: l.screenFull, wideFull: l.wideFull });
 loopInUse.get = () => loopSettingsOf(useLoop.getState());
 /**
  * Round 12, N6: a project's own loop settings put in use (a file opened, undo / redo); one off the menu's choices
@@ -250,6 +257,7 @@ export function applyLoopSettings(s: LoopSettings) {
     flatStop: Number.isFinite(s.flatStop) && s.flatStop >= 0 ? s.flatStop : DEFAULT_FLAT_STOP,
     learnPool: Number.isFinite(s.learnPool) && s.learnPool >= 0 ? s.learnPool : DEFAULT_LEARN_POOL,
     screenFull: Number.isFinite(s.screenFull) && s.screenFull >= 0 ? s.screenFull : DEFAULT_SCREEN_FULL,
+    wideFull: Number.isFinite(s.wideFull) && s.wideFull >= 0 ? s.wideFull : DEFAULT_WIDE_FULL,
   };
   if (JSON.stringify(loopSettingsOf(next)) !== JSON.stringify(loopSettingsOf(l))) useLoop.setState(next);
 }
@@ -312,6 +320,8 @@ export function setFlatStop(v: number) { changeLoop({ flatStop: v }, 'susp.flatS
 export function setLearnPool(v: number) { changeLoop({ learnPool: v }, 'susp.learnPool', String(v)); }
 /** Round 46: the screening drives' full drives a batch (0: off). */
 export function setScreenFull(v: number) { changeLoop({ screenFull: v }, 'susp.screenFull', String(v)); }
+/** Round 47, B4: the wide screen's full drives a round (0: off). */
+export function setWideFull(v: number) { changeLoop({ wideFull: v }, 'susp.wideFull', String(v)); }
 export function setMinStep(v: number) { changeLoop({ minStep: v }, 'susp.minStep', String(v)); }
 export function setDriveTries(v: number) { changeLoop({ driveTries: v }, 'susp.driveTries', String(v)); }
 export function setSearchMoves(v: SearchMoves) { changeLoop({ searchMoves: v }, 'susp.searchMoves', v); }
@@ -1191,6 +1201,98 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
       // Round 46: the screening drives this round (tries screened, driven in full, of those the same lap both ways).
       let screened = 0, screenedFull = 0, screenedSame = 0;
       const keptAsm: string[] = [], keptHeld: string[] = [];
+      // Round 47, B4: the wide screen, before the batches (src/core/optimize/wideScreen.ts): many designs around the kept
+      // one screened with this round's plan, in stages; the best few driven in full, only those can be kept.
+      const wideK = useLoop.getState().wideFull;
+      if (wideK > 0) {
+        const s0 = useApp.getState();
+        const fresh = tests.map((t) => roadNow(s0.tests.find((y) => y.id === t.id) ?? t));
+        const screenT = fresh.map((t, j) => asScreen(t, planStartOf(set.runs[j]?.run)));
+        const statesOf = (cs: number[][]) => cs.map((c) => weatherNow({ ...s0, ...vehicleOptimizedPatch(s0, vehUpdatesOf(p, vars, c)) }));
+        const judgeOf = (r: (TestRun | null)[], m: Parameters<typeof goalPoints>[1] | undefined) => (r.every(Boolean) ? judgeSet(fresh, r as TestRun[], mode, goalPoints(p, m ?? null, judging!.starts)) : null);
+        const rankOf = (a: Judged, b2: Judged) => a.fails - b2.fails || a.must - b2.must || a.score - b2.score;
+        const screenedX: number[][] = [], screenedJ: (Judged | null)[] = [];
+        const tw = { drive: 0, goals: 0, full: 0, fit: 0, t0: performance.now() };
+        let modelNote = '';
+        const screenAll = async (cs: number[][], stage: string): Promise<(Judged | null)[] | null> => {
+          const out: (Judged | null)[] = [];
+          for (let a = 0; a < cs.length; a += WIDE_CHUNK) {
+            const part = cs.slice(a, a + WIDE_CHUNK);
+            progress(b, a / cs.length, `Wide screen: ${stage} · ${a + 1}–${a + part.length} of ${cs.length}…`);
+            const ta = performance.now();
+            const [rs, ms] = await Promise.all([
+              runDesigns(statesOf(part), screenT, { setCancel: (fn) => { currentCancel = fn; } }).then((v) => { tw.drive += performance.now() - ta; return v; }),
+              missesAt(p, part).catch(() => part.map(() => null)).then((v) => { tw.goals += performance.now() - ta; return v; }),
+            ]);
+            if (stopped) return null;
+            rs.forEach((r, j) => out.push(judgeOf(r, ms[j])));
+          }
+          screenedX.push(...cs); screenedJ.push(...out);
+          return out;
+        };
+        // (A design that fails more than the kept one does on the screen counts as breaking the car: its coordinate is kept,
+        // but its score, a Fail's 100 points, doesn't set the size the others are measured against.)
+        let baseFails = 0;
+        const scoreOf = (j: Judged | null) => (j && j.fails <= baseFails ? j.score : null);
+        // 1. The kept design itself on the screen (the level the single moves are measured from), and each coordinate alone.
+        const singles = oneAtATime(x, lo, hi, scale, sigma, ok);
+        const j1 = await screenAll([x, ...singles.map((m) => m.x)], 'each coordinate alone');
+        if (!j1) return null;
+        baseFails = j1[0]?.fails ?? 0;
+        const base = j1[0]?.score ?? set.score;
+        const effects = coordinateEffects(singles, j1.slice(1).map(scoreOf), base);
+        // 2. Those that barely change the score dropped.
+        const coords = mattering(effects);
+        // 3. Mixed moves of those that matter, spread evenly (mirrored pairs), and the good single moves together.
+        const mixN = Math.min(WIDE_MIXED_MOST, Math.max(8, 4 * coords.length));
+        const mixed = [...together(x, effects, ok), ...mixedWide(x, lo, hi, scale, coords, 2 * sigma, mixN, rand, ok)];
+        if (mixed.length && !(await screenAll(mixed, `mixed moves of ${coords.length} coordinates`))) return null;
+        // 4. A model of the screened scores over those coordinates picks more, a few times over.
+        let picks = 0;
+        const fitIdx = () => screenedX.map((c, k) => k).filter((k) => screenedJ[k] && screenedJ[k]!.fails <= baseFails && screenedX[k]!.every((v, i) => coords.includes(i) || Math.abs(v - x[i]!) < 1e-12));
+        for (let pass = 0; pass < WIDE_PASSES && coords.length; pass++) {
+          const ks = fitIdx();
+          const tf = performance.now();
+          const model = fitQuadratic(ks.map((k) => wideFeatures(screenedX[k]!, x, scale, coords)), ks.map((k) => screenedJ[k]!.score));
+          tw.fit += performance.now() - tf;
+          if (!model) { modelNote = ` (no model from ${ks.length} designs)`; break; }
+          const pool = modelPool(x, lo, hi, scale, coords, 2 * sigma, WIDE_POOL, rand, ok);
+          const fresh2 = pool.filter((c) => !screenedX.some((o) => o.every((v, i) => Math.abs(v - c[i]!) < 1e-12)));
+          const order = fresh2.map((c, k) => ({ k, y: model.predict(wideFeatures(c, x, scale, coords)) })).sort((a, b2) => a.y - b2.y || a.k - b2.k);
+          const pick = order.slice(0, WIDE_PICKS).map((o) => fresh2[o.k]!);
+          if (!pick.length) { modelNote = ` (the pool of ${pool.length}: none new)`; break; }
+          if (!(await screenAll(pick, `a model's picks, pass ${pass + 1} of ${WIDE_PASSES}`))) return null;
+          picks += pick.length;
+        }
+        // 5. The best screened driven in full: only those can be kept.
+        const top = screenedJ.map((j, k) => ({ j, k })).filter((e) => e.k > 0 && e.j).sort((a, b2) => rankOf(a.j!, b2.j!) || a.k - b2.k).slice(0, wideK).map((e) => screenedX[e.k]!);
+        progress(b, 1, `Wide screen: the best ${top.length} driven in full…`);
+        const updates = top.map((c) => vehUpdatesOf(p, vars, c));
+        const tfu = performance.now();
+        const [fr, fm] = top.length ? await Promise.all([
+          runDesigns(top.map((c, j) => weatherNow({ ...s0, ...vehicleOptimizedPatch(s0, updates[j]!) })), fresh, { setCancel: (fn) => { currentCancel = fn; } }),
+          missesAt(p, top).catch(() => top.map(() => null)),
+        ]) : [[], []];
+        if (stopped) return null;
+        tw.full = performance.now() - tfu;
+        const js = fr.map((r, j) => judgeOf(r, fm[j]));
+        for (const jj of js) if (jj) { trace(jj.score, false); bestTried = Math.min(bestTried, jj.score); }
+        if (learnOn) top.forEach((c, j) => { const jj = js[j]; if (jj) tried.push({ x: toMap(vs, c), chars: charsAt(c), score: jj.score - (goalPoints(p, fm[j] ?? null, new Map(judging!.starts))?.normal ?? 0), pass: jj.fails === 0, round }); });
+        const wi = bestJudged(js, set.judged, 2e-4);
+        const was = set.score;
+        if (wi >= 0) {
+          dir = nextTrend(dir, top[wi]!.map((v, j) => v - x[j]!));
+          useApp.getState().applyVehicleOptimized(updates[wi]!);
+          storeRuns(fresh, fr[wi] as TestRun[]);
+          trace(js[wi]!.score, true);
+          if (k > 1) growRanges(updates[wi]!.map((u) => ({ key: vehRangeKeyOf(u), value: u.value })));
+          const rr = fr[wi] as TestRun[];
+          set = { runs: fresh.map((test, j) => ({ test, run: rr[j]! })), passed: rr.every((q) => q.passed), score: js[wi]!.score, judged: js[wi]! };
+          x = top[wi]!;
+          kept++;
+        }
+        log(`Round ${round}: wide screen: ${screenedX.length} designs driven with this round's plan (${singles.length} single moves over ${freeCoords(lo, hi, scale).length} coordinates, ${coords.length} of them changing the score; ${mixed.length} mixed; ${picks} a model's picks${modelNote}), the best ${top.length} then in full${baseFails ? ` (the kept design fails ${baseFails} on the screen)` : ''}: ${wi >= 0 ? `one kept, score ${was.toFixed(2)} → ${set.score.toFixed(2)}` : `none better (best ${js.some(Boolean) ? Math.min(...js.filter(Boolean).map((q) => q!.score)).toFixed(2) : '—'} vs ${was.toFixed(2)})`}; ${((performance.now() - tw.t0) / 1000).toFixed(0)} s (screen drives ${(tw.drive / 1000).toFixed(0)} s, their goals ${(tw.goals / 1000).toFixed(0)} s, full drives ${(tw.full / 1000).toFixed(0)} s).`);
+      }
       while (used < total) {
         if (stopped) return null;
         const n = Math.min(batch, total - used);

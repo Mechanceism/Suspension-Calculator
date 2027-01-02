@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { useApp, defaultDesign, pickDesign } from '../src/app/store';
 import { serializeProject, importProject, modelSnapshot, FORMAT_VERSION } from '../src/app/project';
 import { initHistory, resetHistory, undo, redo } from '../src/app/history';
-import { useLoop, setMaxWiden, setMinStep, setDriveTries, setRateSettings, setSizeBrakes, setSearchMoves, setSearchBatch, setRateBatch, setGoalRate, setFlatStop, setLearnPool, setScreenFull, loopSettingsOf } from '../src/app/testOptimize';
+import { useLoop, setMaxWiden, setMinStep, setDriveTries, setRateSettings, setSizeBrakes, setSearchMoves, setSearchBatch, setRateBatch, setGoalRate, setFlatStop, setLearnPool, setScreenFull, setWideFull, loopSettingsOf } from '../src/app/testOptimize';
 
 const inUse = () => loopSettingsOf(useLoop.getState());
 
@@ -16,16 +16,16 @@ describe('the optimize loop’s settings, saved with the project (N6)', () => {
 
   it('a setting changed is an unsaved change; saved, and put back in use when the file is opened', () => {
     const before = modelSnapshot(pickDesign(useApp.getState()));
-    setMaxWiden(10); setMinStep(0.0625); setDriveTries(32); setRateSettings({ dampers: false, knees: false, budget: 60 }); setSizeBrakes(true); setSearchMoves('assemblies'); setSearchBatch(24); setRateBatch(4); setGoalRate(2); setFlatStop(0); setLearnPool(5); setScreenFull(2);
+    setMaxWiden(10); setMinStep(0.0625); setDriveTries(32); setRateSettings({ dampers: false, knees: false, budget: 60 }); setSizeBrakes(true); setSearchMoves('assemblies'); setSearchBatch(24); setRateBatch(4); setGoalRate(2); setFlatStop(0); setLearnPool(5); setScreenFull(2); setWideFull(12);
     expect(modelSnapshot(pickDesign(useApp.getState()))).not.toBe(before);
     const saved = inUse();
-    expect(saved).toEqual({ maxWiden: 10, minStep: 0.0625, driveTries: 32, sizeBrakes: true, searchMoves: 'assemblies', searchBatch: 24, rateBatch: 4, goalRate: 2, flatStop: 0, learnPool: 5, screenFull: 2, rates: { springs: true, dampers: false, knees: false, bars: true, spread: 2.5, budget: 60, withLoop: true } });
+    expect(saved).toEqual({ maxWiden: 10, minStep: 0.0625, driveTries: 32, sizeBrakes: true, searchMoves: 'assemblies', searchBatch: 24, rateBatch: 4, goalRate: 2, flatStop: 0, learnPool: 5, screenFull: 2, wideFull: 12, rates: { springs: true, dampers: false, knees: false, bars: true, spread: 2.5, budget: 60, withLoop: true } });
     const file = JSON.parse(JSON.stringify(serializeProject(pickDesign(useApp.getState()), 'P')));
     expect(file.formatVersion).toBe(FORMAT_VERSION);
     expect(file.vehicleOptimizer.loop).toEqual(saved);
     // Other settings in use (another project), then the file opened: its settings in use again.
     useApp.getState().applyDesign(defaultDesign(), 'Other', null);
-    useLoop.setState({ maxWiden: 1, minStep: 0.5, driveTries: 0, sizeBrakes: false, searchMoves: 'points', searchBatch: 6, rateBatch: 1, goalRate: 1, flatStop: 0.5, learnPool: 3, screenFull: 0 });
+    useLoop.setState({ maxWiden: 1, minStep: 0.5, driveTries: 0, sizeBrakes: false, searchMoves: 'points', searchBatch: 6, rateBatch: 1, goalRate: 1, flatStop: 0.5, learnPool: 3, screenFull: 0, wideFull: 0 });
     const r = importProject(file);
     expect(r.warnings).toEqual([]);
     useApp.getState().applyDesign(r.design, r.name, null);

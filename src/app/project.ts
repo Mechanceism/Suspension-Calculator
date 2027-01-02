@@ -60,7 +60,7 @@ import {
   DAMPER_KEYS, DAMPER_META, STEER_KEYS, STEER_META, MECH_STEER_KEYS, STEER_SYSTEM_KEYS, TIRE_KEYS, TIRE_META, VEHICLE_KEYS, VEHICLE_META,
   DEFAULT_LINKS, DEFAULT_SETTINGS, oneDiffPerAxle, SHARED_META, defaultShared, defaultOptimizerSetup, defaultVehicleOptimizerSetup, defaultGrip, GRIP_KEYS, GRIP_META,
   defaultTireGrip, defaultTires, MF_KEYS, MF_META, RIDE_KEYS, DAMPER_TWO_STAGE_KEYS, SETUP_STEPS, AERO_KEYS, AERO_META, defaultAero, AERO_PART_KEYS, type AeroPart, PT_KEYS, PT_META, defaultPowertrain, type PowertrainSettings, BRAKE_KEYS, BRAKE_META, FADE_KEYS, FADE_META, BRAKE_MORE_KEYS, BRAKE_MORE_META, SHIMMY_KEYS, SHIMMY_META, defaultShimmy, defaultBrakes, TOW_KEYS, TOW_META, defaultTow,
-  type VehicleOptimizerSetup, DEFAULT_WAY_CHECK, type WayCheck, type WayCheckSettings, type HeldDimension, newDimId, loopInUse, type LoopSettings, DEFAULT_SEARCH_BATCH, DEFAULT_RATE_BATCH, DEFAULT_GOAL_RATE, DEFAULT_FLAT_STOP, DEFAULT_LEARN_POOL, DEFAULT_SCREEN_FULL,
+  type VehicleOptimizerSetup, DEFAULT_WAY_CHECK, type WayCheck, type WayCheckSettings, type HeldDimension, newDimId, loopInUse, type LoopSettings, DEFAULT_SEARCH_BATCH, DEFAULT_RATE_BATCH, DEFAULT_GOAL_RATE, DEFAULT_FLAT_STOP, DEFAULT_LEARN_POOL, DEFAULT_SCREEN_FULL, DEFAULT_WIDE_FULL,
   type OptimizerSetup, type GoalSetting,
   type DesignState, type CornerDesign, type Field, type CornerLinks, type CornerSettings, type SharedDesign, type Axle, centerLinkDefaults, type DamperCurveText,
   type NodeModes, type NodeMode,
@@ -1194,6 +1194,8 @@ function readLoop(raw: unknown): { loop?: LoopSettings } {
     goalRate: num(raw.goalRate, undefined) ?? DEFAULT_GOAL_RATE, flatStop: num(raw.flatStop, undefined) ?? DEFAULT_FLAT_STOP,
     // (Round 45: absent in older files: the default, as the points step's stop was.)
     learnPool: num(raw.learnPool, undefined) ?? DEFAULT_LEARN_POOL, screenFull: num(raw.screenFull, undefined) ?? DEFAULT_SCREEN_FULL,
+    // (Round 47: absent in older files, which ran without it.)
+    wideFull: num(raw.wideFull, undefined) ?? DEFAULT_WIDE_FULL,
   } };
 }
 

@@ -1472,10 +1472,17 @@ export interface LoopSettings {
    * passes together took less than this share off (percent; 0: every pass). Both decide the result, so they're saved.
    */
   goalRate: number; flatStop: number;
+  /**
+   * Round 45: the learned picks — the driving search draws this many times its near tries and drives those the model
+   * learned from the run's drives thinks best (each still driven before it is kept); 0: off, every try drawn is driven.
+   */
+  learnPool: number;
 }
 /** G5: the defaults (older files: what they ran with). */
 export const DEFAULT_GOAL_RATE = 1;
 export const DEFAULT_FLAT_STOP = 0.5;
+/** Round 45: the learned picks' pool (3: a third of the near tries drawn are driven). */
+export const DEFAULT_LEARN_POOL = 3;
 /** Round 19: the search plan's defaults (what a 12-worker computer used before: older files give the same results). */
 export const DEFAULT_SEARCH_BATCH = 12;
 export const DEFAULT_RATE_BATCH = 12;

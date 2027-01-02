@@ -35,10 +35,16 @@ fn main() {
                     Some(Ok(s)) => {
                         let v: serde_json::Value = serde_json::from_str(&s).unwrap_or_default();
                         let segs = v["segments"].as_array();
+                        let mut fails = Vec::new();
+                        fails_in(&v, "", &mut fails);
+                        fails.sort();
+                        fails.dedup();
                         serde_json::json!({ "id": id, "ms": ms, "time": v["time"], "planned": v["plannedTime"], "passed": v["passed"], "severity": v["severity"],
                             "segs": segs.map(|a| a.iter().map(|g| g["time"].clone()).collect::<Vec<_>>()),
                             "plan": segs.map(|a| a.iter().map(|g| serde_json::json!({ "planned": g["plannedTime"], "approach": g["approach"], "variant": g["lineVariant"], "level": g["lineLevel"], "grip": g["gripTarget"], "pushFrom": g["pushFrom"], "quicker": g["drivenQuicker"], "capped": g["capped"] })).collect::<Vec<_>>()),
-                            "line": v["lineCheck"], "ended": v["ended"], "error": v["error"] })
+                            "line": v["lineCheck"], "ended": v["ended"], "error": v["error"],
+                            // (What failed, by where it is in the run and its check: which one a design fails.)
+                            "fails": fails })
                     }
                     Some(Err(e)) => serde_json::json!({ "id": id, "ms": ms, "error": e }),
                     None => serde_json::json!({ "id": id, "ms": ms, "error": "stopped" }),
@@ -49,4 +55,20 @@ fn main() {
     });
     for o in outs.into_inner().unwrap() { println!("{o}"); }
     eprintln!("{} drives, {at_once} at once: {:.1} s", jobs.len(), t.elapsed().as_secs_f64());
+}
+
+/** Where in a run's result something is marked failed (its path, and its check or kind when it says one). */
+fn fails_in(v: &serde_json::Value, path: &str, out: &mut Vec<String>) {
+    match v {
+        serde_json::Value::Object(m) => {
+            if m.get("severity").and_then(|s| s.as_str()) == Some("fail") && !path.is_empty() {
+                let what = m.get("check").or_else(|| m.get("kind")).and_then(|s| s.as_str()).unwrap_or("");
+                let p: String = path.split('.').filter(|s| s.parse::<usize>().is_err()).collect::<Vec<_>>().join(".");
+                out.push(format!("{p}:{what}"));
+            }
+            for (k, x) in m { if k != "frames" { fails_in(x, &format!("{path}.{k}"), out); } }
+        }
+        serde_json::Value::Array(a) => for (i, x) in a.iter().enumerate() { fails_in(x, &format!("{path}.{i}"), out); },
+        _ => {}
+    }
 }

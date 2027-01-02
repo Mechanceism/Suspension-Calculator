@@ -53,7 +53,7 @@ import { fromDisplay, localNow, toDisplay, useDisplay } from '../units';
 import { openOptimizeSettings, useOptimizeMenu } from '../optimizeMenuStore';
 import { RunWith, named } from './RunWith';
 import { OutsideUsual, outsideOfCar } from './OutsideUsual';
-import { useLoop, estimateText, setGoalRate, setFlatStop, optimizeTests, exploreRanges, acceptExploration, acceptSplit, setMaxWiden, isUnfixable, WIDEN_CHOICES, widenLabel, MIN_STEP_CHOICES, setMinStep, stepLabel, DRIVE_TRIES_CHOICES, setDriveTries, SEARCH_MOVES_CHOICES, setSearchMoves, resetHeldLearning, tuneSpringsDampers, setRateSettings, rateVars, RATE_SPREAD_CHOICES, RATE_BUDGET_CHOICES, rateTuningSummary, setSizeBrakes, sizeBrakesFrom, testsInScope, answerLimitAsk, pickedTests, type Scope } from '../testOptimize';
+import { useLoop, estimateText, setGoalRate, setFlatStop, setLearnPool, optimizeTests, exploreRanges, acceptExploration, acceptSplit, setMaxWiden, isUnfixable, WIDEN_CHOICES, widenLabel, MIN_STEP_CHOICES, setMinStep, stepLabel, DRIVE_TRIES_CHOICES, setDriveTries, SEARCH_MOVES_CHOICES, setSearchMoves, resetHeldLearning, tuneSpringsDampers, setRateSettings, rateVars, RATE_SPREAD_CHOICES, RATE_BUDGET_CHOICES, rateTuningSummary, setSizeBrakes, sizeBrakesFrom, testsInScope, answerLimitAsk, pickedTests, type Scope } from '../testOptimize';
 import type { RoundProgress, LimitAsk } from '../testOptimize';
 import { CHECK_MIN } from '../../core/optimize/heldLearning';
 import { SensitivityReport } from './SearchTools';
@@ -1481,6 +1481,12 @@ export function TestsOptimizerSettings() {
         <input className="value-input small" type="number" min={0} step={0.1} value={loop.flatStop} disabled={loop.running} aria-label="Points step stops at"
           onChange={(e) => { const v = Number(e.target.value); if (Number.isFinite(v) && v >= 0) setFlatStop(v); }} />
         <span className="muted small-text">% gained over 3 passes (0.5 = the default; 0 = every pass)</span>
+      </div>
+      <div className="jm-row" title="Round 45: the driving search draws this many times its near tries and drives those a model learned from this run's drives thinks best (each still driven, and kept only when its drive is better). It starts once 24 of the run's tries have passed. 0 or 1: off, every try drawn is driven. Saved with the project.">
+        <span className="muted">Learned picks</span>
+        <input className="value-input small" type="number" min={0} max={8} step={1} value={loop.learnPool} disabled={loop.running} aria-label="Learned picks"
+          onChange={(e) => { const v = Math.round(Number(e.target.value)); if (Number.isFinite(v) && v >= 0 && v <= 8) setLearnPool(v); }} />
+        <span className="muted small-text">× the near tries drawn, the best by the model driven (3 = the default; 0 = off)</span>
       </div>
     </div>
   );

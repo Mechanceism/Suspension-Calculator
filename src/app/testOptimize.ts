@@ -23,7 +23,7 @@ import { HELD_KINDS, HELD_META, designJacobian, heldCandidates, designCharacteri
 import { learnBatch, learningFor, learningContext, samplingOf, type HeldLearning, type HeldTry } from '../core/optimize/heldLearning';
 import { type VehicleProblem, type ActiveBound } from '../core/optimize/vehicle';
 import { CORNER_IDS, type CornerId } from '../core/vehicle/vehicle';
-import { loopInUse, DEFAULT_SEARCH_BATCH, DEFAULT_RATE_BATCH, DEFAULT_GOAL_RATE, DEFAULT_FLAT_STOP, type LoopSettings, type RateSettings, type SearchMoves } from './store';
+import { loopInUse, DEFAULT_SEARCH_BATCH, DEFAULT_RATE_BATCH, DEFAULT_GOAL_RATE, DEFAULT_FLAT_STOP, DEFAULT_LEARN_POOL, type LoopSettings, type RateSettings, type SearchMoves } from './store';
 import { useApp, vehicleOptimizedPatch, mergedCorners, rootOf, pickDesign, CORNER_NAMES, type Field, type RateUpdate, type AppState, type DamperKey, type DesignState, isVehScalar, type VehUpdateKey } from './store';
 import { useSnapshots, activeSnapshot } from './snapshots';
 import { isOneAxle } from '../core/suspension/doubleWishbone';
@@ -38,7 +38,8 @@ import { designRideHeight, vehicleBounds, vehicleMisses, boundsGuard } from '../
 import { mustGuard } from './inTheWay';
 import { testsSource, planOption, rankWeight, segmentSpec, driverSpeedOf, plannedSpeeds, variedTest, roadWeather, type TestDesign } from './tests';
 import { startTestRun, runTestsTogether, runDesigns, storeRuns, useRun, resultsOf, restoreResults, setOptimizeLaneCar } from './panels/TestsPanels';
-import { SEARCH_SIGMA0, SEARCH_SIGMA_MAX, SEARCH_WIDE_SIGMA, nextSigma, mixedCandidates, wideCount, nextTrend, trendTries, lineVertex } from '../core/optimize/driveSearch';
+import { SEARCH_SIGMA0, SEARCH_SIGMA_MAX, SEARCH_WIDE_SIGMA, nextSigma, mixedCandidates, searchCandidates, wideCount, nextTrend, trendTries, lineVertex } from '../core/optimize/driveSearch';
+import { learnReady, learnedPicks, picksMatch, type Tried } from './learnedPicks';
 import { assemblyMoves, assemblyCandidates } from '../core/optimize/assemblyMoves';
 import { rng } from '../core/optimize/search';
 import { costText, designCost } from './goalCost';
@@ -158,6 +159,8 @@ interface LoopState {
   /** G5 (round 42): the exchange rate and the points step's stop (LoopSettings). */
   goalRate: number;
   flatStop: number;
+  /** Round 45: the learned picks' pool (LoopSettings). */
+  learnPool: number;
   /** Widening in use this round. */
   widen: number;
   round: number;
@@ -220,11 +223,12 @@ export const useLoop = create<LoopState>(() => ({
   rates: loadRates(), rateProgress: null, trace: [], moves: [], startedAt: 0, roundProgress: null, roundTimes: [], limitAsk: null, limitAskLater: false,
   sizeBrakes: (() => { try { return localStorage.getItem('susp.sizeBrakes') === '1'; } catch { return false; } })(), askDisc: [],
   goalRate: loadNumber('susp.goalRate', DEFAULT_GOAL_RATE), flatStop: loadNumber('susp.flatStop', DEFAULT_FLAT_STOP),
+  learnPool: loadNumber('susp.learnPool', DEFAULT_LEARN_POOL),
 }));
 
 /** The loop's settings in use. */
-export const loopSettingsOf = (l: Pick<LoopState, 'maxWiden' | 'minStep' | 'driveTries' | 'rates' | 'sizeBrakes' | 'searchMoves' | 'searchBatch' | 'rateBatch' | 'goalRate' | 'flatStop'>): LoopSettings =>
-  ({ maxWiden: l.maxWiden, minStep: l.minStep, driveTries: l.driveTries, rates: { ...l.rates }, sizeBrakes: l.sizeBrakes, searchMoves: l.searchMoves, searchBatch: l.searchBatch, rateBatch: l.rateBatch, goalRate: l.goalRate, flatStop: l.flatStop });
+export const loopSettingsOf = (l: Pick<LoopState, 'maxWiden' | 'minStep' | 'driveTries' | 'rates' | 'sizeBrakes' | 'searchMoves' | 'searchBatch' | 'rateBatch' | 'goalRate' | 'flatStop' | 'learnPool'>): LoopSettings =>
+  ({ maxWiden: l.maxWiden, minStep: l.minStep, driveTries: l.driveTries, rates: { ...l.rates }, sizeBrakes: l.sizeBrakes, searchMoves: l.searchMoves, searchBatch: l.searchBatch, rateBatch: l.rateBatch, goalRate: l.goalRate, flatStop: l.flatStop, learnPool: l.learnPool });
 loopInUse.get = () => loopSettingsOf(useLoop.getState());
 /**
  * Round 12, N6: a project's own loop settings put in use (a file opened, undo / redo); one off the menu's choices
@@ -242,6 +246,7 @@ export function applyLoopSettings(s: LoopSettings) {
     rateBatch: Number.isInteger(s.rateBatch) && s.rateBatch >= 1 ? s.rateBatch : DEFAULT_RATE_BATCH,
     goalRate: Number.isFinite(s.goalRate) && s.goalRate >= 0 ? s.goalRate : DEFAULT_GOAL_RATE,
     flatStop: Number.isFinite(s.flatStop) && s.flatStop >= 0 ? s.flatStop : DEFAULT_FLAT_STOP,
+    learnPool: Number.isFinite(s.learnPool) && s.learnPool >= 0 ? s.learnPool : DEFAULT_LEARN_POOL,
   };
   if (JSON.stringify(loopSettingsOf(next)) !== JSON.stringify(loopSettingsOf(l))) useLoop.setState(next);
 }
@@ -300,6 +305,8 @@ export function setMaxWiden(v: number) { changeLoop({ maxWiden: v }, 'susp.maxWi
 /** G5 (round 42): the exchange rate (goal steps for 1 % of the tests' time) and the points step's stop (percent). */
 export function setGoalRate(v: number) { changeLoop({ goalRate: v }, 'susp.goalRate', String(v)); }
 export function setFlatStop(v: number) { changeLoop({ flatStop: v }, 'susp.flatStop', String(v)); }
+/** Round 45: the learned picks' pool (0: off). */
+export function setLearnPool(v: number) { changeLoop({ learnPool: v }, 'susp.learnPool', String(v)); }
 export function setMinStep(v: number) { changeLoop({ minStep: v }, 'susp.minStep', String(v)); }
 export function setDriveTries(v: number) { changeLoop({ driveTries: v }, 'susp.driveTries', String(v)); }
 export function setSearchMoves(v: SearchMoves) { changeLoop({ searchMoves: v }, 'susp.searchMoves', v); }
@@ -1111,6 +1118,8 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
     // Round 41: the driving search's tries drawn from one seeded stream a run (Math.random before), so the same run from the
     // same design tries the same designs and ends the same.
     const rand = rng(searchSeed.value);
+    // Round 45: every try the search drives this run, for the learned picks.
+    const tried: Tried[] = [];
     const driveSearch = async (round: number, k: number, progress: (batch: number, part: number, label: string) => void): Promise<boolean | null> => {
       const tries = useLoop.getState().driveTries;
       if (!tries) return false;
@@ -1170,6 +1179,10 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
       const sm = wanted === 'characteristics' ? (heldOk ? 'characteristics' : 'points') : wanted !== 'points' && !moves.length ? 'points' : wanted;
       const timeOf = (rs: readonly ({ run: TestRun } | TestRun)[]) => rs.reduce((a: number, r) => a + (('run' in r ? r.run.time : r.time) ?? 0), 0);
       let x = x0, used = 0, b = 0, kept = 0, keptFar = 0, keptTrend = 0, bestTried = Infinity;
+      // Round 45: the learned picks this round (how many driven of how many drawn; from how many drives, its error; how
+      // well its order matched the drives').
+      const learnOn = useLoop.getState().learnPool > 1;
+      let learnedN = 0, learnedPool = 0, learnedFrom = 0, learnedErr = 0, matchSum = 0, matchN = 0;
       const keptAsm: string[] = [], keptHeld: string[] = [];
       while (used < total) {
         if (stopped) return null;
@@ -1191,6 +1204,7 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
         const rest = n - along.length;
         let pts: number[][] = [], asm: number[][] = [], asmNames: string[][] = [], farC: number[][] = [], farNames: string[][] = [];
         let held: number[][] = [], heldNames: string[] = [], heldAims: { root: string; kind: HeldKind; z: number }[] = [];
+        let picked: number[] = [];
         if (sm === 'characteristics') {
           // S3: every try a held move (the far ones larger).
           const nf = wideCount(rest);
@@ -1212,6 +1226,21 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
           if (nh) { const h = heldCandidates(x, lo, hi, scale, jacs, sigma, nh, { ok, learned, rand }); held = h.cands; heldNames = h.names; heldAims = h.aims; }
           const m = mixedCandidates(x, lo, hi, scale, sigma, rest - na - held.length, { ok, farCount: nf, rand });
           pts = m.cands.slice(0, m.cands.length - m.far); farC = m.cands.slice(m.cands.length - m.far); farNames = farC.map(() => []);
+          // Round 45: with enough drives learned from, more near tries drawn and those the model thinks best driven.
+          if (learnOn && pts.length && learnReady(tried)) {
+            const extra = searchCandidates(x, lo, hi, scale, sigma, Math.round(pts.length * (useLoop.getState().learnPool - 1)), { ok, rand });
+            const pool = [...pts, ...extra];
+            // (The goals' points of each, worked out exactly over the workers: the model learns only the drives' part.)
+            const pm = await missesAt(p, pool).catch(() => pool.map(() => null));
+            if (stopped) return null;
+            const goalsOf = pm.map((m) => goalPoints(p, m ?? null, new Map(judging!.starts))?.normal ?? 0);
+            const pk = learnedPicks(tried, (t) => fromMap(vs, t.x, (i) => x[i]!), x, scale, pool, pool.map(charsAt), round, goalsOf);
+            if (pk) {
+              const keep = pk.order.slice(0, pts.length);
+              pts = keep.map((i) => pool[i]!); picked = keep.map((i) => pk.predicted[i]!);
+              learnedN += pts.length; learnedPool += pool.length; learnedFrom = pk.drives; learnedErr = pk.error;
+            }
+          }
           if (na) { const a = assemblyCandidates(x, lo, hi, scale, moves, sigma, na, { ok, rand }); asm = a.cands; asmNames = a.names; }
         }
         const nearN = pts.length, asmN = asm.length, heldN = held.length, nTrend = along.length, far = farC.length;
@@ -1235,6 +1264,17 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
         const scores = js.map((j) => j?.score ?? null);
         for (const sc of scores) if (sc !== null) { trace(sc, false); bestTried = Math.min(bestTried, sc); }
         const i = bestJudged(js, set.judged, 2e-4);
+        // Round 45: how the picks' predicted order held up, and every try kept to learn from.
+        if (picked.length) {
+          const pr: number[] = [], dr: number[] = [];
+          picked.forEach((v, j) => { const jj = js[j]; if (jj && jj.fails === 0) { pr.push(v); dr.push(jj.score); } });
+          const m = picksMatch(pr, dr);
+          if (Number.isFinite(m)) { matchSum += m; matchN++; }
+        }
+        if (learnOn) cands.forEach((c, j) => {
+          const jj = js[j];
+          if (jj) tried.push({ x: toMap(vs, c), chars: charsAt(c), score: jj.score - (goalPoints(p, miss[j] ?? null, new Map(judging!.starts))?.normal ?? 0), pass: jj.fails === 0, round });
+        });
         // S3: the move log — each try's change in characteristics and in score / time from the design it moved from.
         if (jacs.length) {
           const base = charsAt(x), t0 = timeOf(set.runs);
@@ -1295,6 +1335,7 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
       log(kept
         ? `Round ${round}: driving search kept ${kept} of ${used} tries${keptFar || keptTrend || keptAsm.length || keptHeld.length ? ` (${[keptFar ? `${keptFar} a far move` : '', keptTrend ? `${keptTrend} along the trend` : '', keptAsm.length ? `assembly: ${keptAsm.join('; ')}` : '', keptHeld.length ? `one characteristic: ${keptHeld.join('; ')}` : ''].filter(Boolean).join(', ')})` : ''}: ${describe(set)} · score ${before.toFixed(2)} → ${set.score.toFixed(2)} (${(((before - set.score) / Math.max(before, 1e-9)) * 100).toFixed(1)}% better)${traded ? ` · goals: ${traded}` : ''}`
         : `Round ${round}: driving search: none of ${used} tries better (best ${Number.isFinite(bestTried) ? bestTried.toFixed(2) : '—'} vs ${before.toFixed(2)}); next moves smaller`);
+      if (learnedN) log(`Round ${round}: learned picks: drove ${learnedN} of ${learnedPool} near tries, those a model learned from ${learnedFrom} drives thought best (its error ±${learnedErr.toPrecision(2)} points${matchN ? `; its order and the drives' agreed at r = ${(matchSum / matchN).toFixed(2)}` : ''}).`);
       if (kept) await sizeAndRerun();
       return kept > 0;
     };

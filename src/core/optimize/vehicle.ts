@@ -39,7 +39,7 @@ import type { EffortSpec } from '../suspension/steeringEffort';
 import type { BrakeSystem, BrakeDetail, BiasCurve } from '../vehicle/brakes';
 import type { ShimmySpec } from './shimmyOf';
 import type { SteerSystem } from '../tests/steerTorque';
-import { sampleCorner, type Variable, type Hold, type ProgressInfo, type Goal, type GoalKind, type GoalLevel, type GoalMisses } from './corner';
+import { sampleCorner, type Variable, type Hold, type ProgressInfo, type Goal, type GoalKind, type GoalLevel, type GoalMisses, type Want } from './corner';
 
 export type VehicleGoalKind =
   | 'grip' | 'lateralLimit' | 'brakingLimit' | 'contactArea' | 'inclination' | 'roll' | 'lltd' | 'rollStiffness' | 'pitch' | 'antiDive' | 'antiSquat' | 'bumpSteer' | 'testPass' | 'testReserve' | 'testTime'
@@ -95,7 +95,7 @@ export const VEHICLE_GOAL_KINDS = Object.keys(VEHICLE_GOAL_META) as VehicleGoalK
  * Round 16, R3: `corners` — the corners it is about (absent: all four), for the goals about tires and corners
  * (SCOPED_GOALS); a kind may be given more than once, each with its own scope and target.
  */
-export interface VehicleGoal { kind: VehicleGoalKind; target: number; weight: number; lo?: number; hi?: number; corners?: CornerId[]; level?: GoalLevel }
+export interface VehicleGoal { kind: VehicleGoalKind; target: number; weight: number; lo?: number; hi?: number; corners?: CornerId[]; level?: GoalLevel; want?: Want; inside?: number }
 /** R3: the whole-car goals about tires and corners, which take a scope (the rest are the car's own). */
 export const SCOPED_GOALS: readonly VehicleGoalKind[] = ['grip', 'contactArea', 'inclination', 'bumpSteer', 'steeringEffort', 'parkingEffort', 'scrubLimit', 'recentering', 'partStrength'];
 /**
@@ -590,9 +590,9 @@ export const activeBounds: (p: VehicleProblem, e: VehicleEval, start?: { root: C
 export const boundsGuard = (p: VehicleProblem, x0: number[]): ((x: number[]) => boolean) =>
   p.bounds?.length ? (x) => call<boolean[]>('withinBounds', [p, x0, [x]])[0]! : () => true;
 
-export interface VehicleGoalReport { kind: VehicleGoalKind; target: number; before: number | null; after: number | null; lo?: number; hi?: number; corners?: CornerId[] }
+export interface VehicleGoalReport { kind: VehicleGoalKind; target: number; before: number | null; after: number | null; lo?: number; hi?: number; corners?: CornerId[]; want?: Want; inside?: number }
 /** R3: a Corner goal kept for one design, before and after. */
-export interface DesignGoalReport { root: CornerId; kind: Goal['kind']; target: number; before: number | null; after: number | null; lo?: number; hi?: number }
+export interface DesignGoalReport { root: CornerId; kind: Goal['kind']; target: number; before: number | null; after: number | null; lo?: number; hi?: number; want?: Want; inside?: number }
 export interface VehicleReport {
   geometries: Partial<Record<CornerId, DoubleWishboneGeometry>>;
   variables: (VehicleVariable & { before: number; after: number; atLimit: boolean })[];

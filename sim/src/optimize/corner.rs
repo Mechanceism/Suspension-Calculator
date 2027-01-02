@@ -74,8 +74,67 @@ pub struct Goal {
     pub kind: GoalKind, pub target: f64, pub weight: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")] pub lo: Option<f64>, #[serde(default, skip_serializing_if = "Option::is_none")] pub hi: Option<f64>,
     #[serde(default)] pub level: Level,
+    /** G1 (round 42): what it asks of its value; none: the kind's usual way. */ #[serde(default, skip_serializing_if = "Option::is_none")] pub want: Option<Want>,
+    /** G2: how far inside a bound to aim (the goal's unit); *met* is still judged at the bound. */ #[serde(default)] pub inside: f64,
 }
-impl Goal { pub fn of(kind: GoalKind) -> Goal { Goal { kind, target: 0.0, weight: 1.0, lo: None, hi: None, level: Level::Normal } } }
+impl Goal {
+    pub fn of(kind: GoalKind) -> Goal { Goal { kind, target: 0.0, weight: 1.0, lo: None, hi: None, level: Level::Normal, want: None, inside: 0.0 } }
+    /// The goal as its kind's own residuals take it (a bound moved `inside`), or None: its want takes the general way.
+    pub fn usual(&self) -> Option<Goal> { usual_of(self.kind.how(), self.want, self.target, self.lo, self.hi, self.inside).map(|(target, lo, hi)| Goal { target, lo, hi, ..*self }) }
+    /// Whether the run needs its value where it starts (as large / small as possible).
+    pub fn needs_start(&self) -> bool { self.kind.how() == How::Maximize || matches!(self.want, Some(Want::Lowest | Want::Highest)) }
+}
+/// G1 (round 42): what a goal asks of its value: one value (*Exactly*, *Below*, *Above*), two (*Between*, *Outside*) or none
+/// (*Lowest*, *Highest*).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Want { Exactly, Below, Above, Between, Outside, Lowest, Highest }
+/// Two values in order, each moved `inside` toward the other (met in the middle when they'd cross).
+fn narrowed(target: f64, lo: Option<f64>, hi: Option<f64>, inside: f64) -> (f64, f64) {
+    let (l, h) = (lo.unwrap_or(target), hi.unwrap_or(target));
+    let (a, b) = (min(l, h), max(l, h));
+    if a + inside <= b - inside { (a + inside, b - inside) } else { let c = (a + b) / 2.0; (c, c) }
+}
+/// A want the kind's own residuals already take, as (target, lo, hi) with the bounds moved `inside`; None: the general way.
+pub fn usual_of(how: How, want: Option<Want>, target: f64, lo: Option<f64>, hi: Option<f64>, inside: f64) -> Option<(f64, Option<f64>, Option<f64>)> {
+    let Some(w) = want else { return Some((target, lo, hi)) };
+    let m = max(0.0, inside);
+    match (how, w) {
+        (How::Meet, Want::Exactly) => Some((target, None, None)),
+        (How::Meet, Want::Between) => { let (a, b) = narrowed(target, lo, hi, m); Some((target, Some(a), Some(b))) }
+        (How::Limit, Want::Below) => Some((target - m, None, None)),
+        (How::Limit, Want::Between) => { let (a, b) = narrowed(target, lo, hi, m); Some((b, Some(a), None)) }
+        (How::AtLeast, Want::Above) => Some((target + m, None, None)),
+        (How::Maximize, Want::Highest) | (How::Minimize, Want::Lowest) => Some((target, lo, hi)),
+        _ => None,
+    }
+}
+/// The miss of `v` in tolerances for a want (the general way): `target` for one value, `lo` / `hi` for two; `inside`: how far
+/// inside a bound to aim; `start`: the value where the run started (*Lowest*, *Highest*: as the usual largest-possible goals).
+pub fn want_miss(w: Want, v: f64, target: f64, lo: Option<f64>, hi: Option<f64>, inside: f64, tol: f64, start: Option<f64>) -> f64 {
+    if !v.is_finite() { return BAD; }
+    let m = max(0.0, inside);
+    match w {
+        Want::Exactly => (v - target) / tol,
+        Want::Below => max(0.0, v - (target - m)) / tol,
+        Want::Above => max(0.0, (target + m) - v) / tol,
+        Want::Between => { let (a, b) = narrowed(target, lo, hi, m); (if v < a { v - a } else if v > b { v - b } else { 0.0 }) / tol }
+        Want::Outside => {
+            let (l, h) = (lo.unwrap_or(target), hi.unwrap_or(target));
+            let (a, b) = (min(l, h) - m, max(l, h) + m);
+            if v > a && v < b { min(v - a, b - v) / tol } else { 0.0 }
+        }
+        Want::Lowest | Want::Highest => {
+            let up = w == Want::Highest;
+            match start.filter(|s| s.is_finite()) {
+                Some(s) if s > 0.0 && v > 0.0 => (if up { s / v } else { v / s }) / sqrt(tol),
+                // Values that can be 0 or less: a pull the same way, a hundred tolerances past the start.
+                Some(s) => (if up { max(0.0, s + 100.0 * tol - v) } else { max(0.0, v - (s - 100.0 * tol)) }) / tol,
+                None => 0.0,
+            }
+        }
+    }
+}
 /// How far a value is from its target, or outside its range.
 pub fn goal_miss(v: f64, target: f64, lo: Option<f64>, hi: Option<f64>) -> f64 {
     if let (Some(lo), Some(hi)) = (lo, hi) { return if v < lo { v - lo } else if v > hi { v - hi } else { 0.0 }; }
@@ -322,6 +381,11 @@ pub const BAD: f64 = 1e3;
 /// How far off a goal is, in tolerances. `start`: a largest-possible goal's number at the start.
 pub fn corner_goal_residuals(goal: &Goal, s: &CornerSamples, start: Option<f64>) -> Vec<f64> {
     let tol = goal.kind.tolerance();
+    let Some(shaped) = goal.usual() else {
+        let w = goal.want.unwrap_or(Want::Exactly);
+        return vec![goal_value(goal.kind, s, goal.target).map_or(BAD, |v| want_miss(w, v, goal.target, goal.lo, goal.hi, goal.inside, tol, start))];
+    };
+    let goal = &shaped;
     let along = |f: &dyn Fn(usize) -> f64| s.travels.iter().enumerate().map(|(i, t)| (f(i) - (goal.target / 100.0) * t) / tol).collect::<Vec<_>>();
     match (goal.kind, goal.kind.how()) {
         (_, How::Maximize) => { let v = goal_value(goal.kind, s, 0.0); let r = start.map_or(0.0, |r| or(r, 0.0)); vec![match v { Some(v) if v > 0.0 && r != 0.0 => (r / v) / sqrt(tol), _ => BAD }] }
@@ -346,10 +410,12 @@ pub fn corner_goal_residuals(goal: &Goal, s: &CornerSamples, start: Option<f64>)
 pub struct GoalReport {
     #[serde(skip_serializing_if = "Option::is_none")] pub root: Option<CornerId>, pub kind: GoalKind, pub target: f64, pub before: Option<f64>, pub after: Option<f64>,
     #[serde(skip_serializing_if = "Option::is_none")] pub lo: Option<f64>, #[serde(skip_serializing_if = "Option::is_none")] pub hi: Option<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")] pub want: Option<Want>, #[serde(skip_serializing_if = "is_zero")] pub inside: f64,
 }
+fn is_zero(v: &f64) -> bool { *v == 0.0 }
 pub fn goal_report(g: &Goal, root: Option<CornerId>, before: Option<&CornerSamples>, after: Option<&CornerSamples>) -> GoalReport {
     let v = |s: Option<&CornerSamples>| s.and_then(|s| goal_value(g.kind, s, g.target));
-    GoalReport { root, kind: g.kind, target: g.target, before: v(before), after: v(after), lo: g.lo, hi: g.hi }
+    GoalReport { root, kind: g.kind, target: g.target, before: v(before), after: v(after), lo: g.lo, hi: g.hi, want: g.want, inside: g.inside }
 }
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -391,7 +457,7 @@ impl CornerProblem {
         let holds: Vec<(&Hold, f64)> = self.holds.iter().map(|h| (h, hold_target(&self.geometry, h))).collect();
         let keep = sqrt(self.keep_close.unwrap_or(0.01));
         let first = sample_corner(&self.geometry, &self.at, Some(&kinds));
-        let refs: Vec<Option<f64>> = goals.iter().map(|g| first.as_ref().filter(|_| g.kind.how() == How::Maximize).and_then(|s| goal_value(g.kind, s, 0.0))).collect();
+        let refs: Vec<Option<f64>> = goals.iter().map(|g| first.as_ref().filter(|_| g.needs_start()).and_then(|s| goal_value(g.kind, s, if g.kind.how() == How::Maximize { 0.0 } else { g.target }))).collect();
         let started: Vec<Option<f64>> = self.bounds.iter().map(|b| b.value(first.as_ref())).collect();
         (move |x: &[f64]| attempt(|| {
             let g = self.design_at(x);
@@ -413,5 +479,41 @@ impl CornerProblem {
         let o = LsqOptions { max_iterations: self.max_iterations.unwrap_or(60), step: 0.01, rel_tol: 1e-7, ..Default::default() };
         let lsq = by_levels(&mut |xs| xs.iter().map(|x| judge(x)).collect(), &worth, &self.start(), self.from.as_deref(), &lo, &hi, &o, self.starts.unwrap_or(1.0), on);
         CornerReport { lsq: Some(lsq.clone()), ..self.report(&lsq.lsq.x) }
+    }
+}
+#[cfg(test)]
+mod round42_tests {
+    use super::*;
+    /// G1, G2: each want's miss, with a margin inside its bound; *met* at the bound is the app's, the aim is inside it.
+    #[test]
+    fn each_want_misses_as_it_says() {
+        let t = 1.0;
+        assert_eq!(want_miss(Want::Exactly, 9.0, 8.0, None, None, 0.5, t, None), 1.0);
+        assert_eq!(want_miss(Want::Below, 1.4, 1.5, None, None, 0.0, t, None), 0.0);
+        assert!((want_miss(Want::Below, 1.5, 1.5, None, None, 0.075, 0.02, None) - 3.75).abs() < 1e-9);
+        assert_eq!(want_miss(Want::Above, 2.0, 1.48, None, None, 0.0, t, None), 0.0);
+        assert!((want_miss(Want::Above, 1.0, 1.48, None, None, 0.0, 0.2, None) - 2.4).abs() < 1e-9);
+        assert_eq!(want_miss(Want::Between, 20.0, 0.0, Some(15.0), Some(25.0), 0.5, t, None), 0.0);
+        assert_eq!(want_miss(Want::Between, 15.0, 0.0, Some(15.0), Some(25.0), 0.5, t, None), -0.5);
+        assert_eq!(want_miss(Want::Between, 30.0, 0.0, Some(25.0), Some(15.0), 0.0, t, None), 5.0, "the two values in either order");
+        assert_eq!(want_miss(Want::Outside, 10.0, 0.0, Some(8.0), Some(12.0), 0.0, t, None), 2.0);
+        assert_eq!(want_miss(Want::Outside, 13.0, 0.0, Some(8.0), Some(12.0), 0.0, t, None), 0.0);
+        assert!(want_miss(Want::Highest, 2.0, 0.0, None, None, 0.0, t, Some(1.0)) < want_miss(Want::Highest, 1.0, 0.0, None, None, 0.0, t, Some(1.0)));
+        assert!(want_miss(Want::Lowest, 0.5, 0.0, None, None, 0.0, t, Some(1.0)) < want_miss(Want::Lowest, 1.0, 0.0, None, None, 0.0, t, Some(1.0)));
+        assert!(want_miss(Want::Lowest, -3.0, 0.0, None, None, 0.0, t, Some(-2.0)) < want_miss(Want::Lowest, -2.0, 0.0, None, None, 0.0, t, Some(-2.0)), "values below 0 too");
+        assert_eq!(want_miss(Want::Below, f64::NAN, 1.0, None, None, 0.0, t, None), BAD);
+    }
+    /// The kind's own way is kept where it already asks that (a run as before when nothing is set), the bound moved inside.
+    #[test]
+    fn the_usual_way_is_kept_where_it_fits() {
+        assert_eq!(usual_of(How::Meet, None, 8.0, None, None, 1.0), Some((8.0, None, None)));
+        assert_eq!(usual_of(How::Limit, Some(Want::Below), 1.5, None, None, 0.075), Some((1.425, None, None)));
+        assert_eq!(usual_of(How::Limit, Some(Want::Between), 5.9, Some(1.48), Some(5.9), 0.0), Some((5.9, Some(1.48), None)));
+        assert_eq!(usual_of(How::Meet, Some(Want::Between), 0.0, Some(15.0), Some(25.0), 0.5), Some((0.0, Some(15.5), Some(24.5))));
+        assert_eq!(usual_of(How::Meet, Some(Want::Between), 0.0, Some(15.0), Some(16.0), 2.0), Some((0.0, Some(15.5), Some(15.5))), "met in the middle");
+        assert_eq!(usual_of(How::AtLeast, Some(Want::Above), 1.2, None, None, 0.06), Some((1.26, None, None)));
+        assert_eq!(usual_of(How::Meet, Some(Want::Below), 8.0, None, None, 0.0), None);
+        assert_eq!(usual_of(How::Limit, Some(Want::Exactly), 8.0, None, None, 0.0), None);
+        assert_eq!(usual_of(How::Maximize, Some(Want::Highest), 0.0, None, None, 0.0), Some((0.0, None, None)));
     }
 }

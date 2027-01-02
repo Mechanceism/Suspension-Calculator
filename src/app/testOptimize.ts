@@ -23,7 +23,7 @@ import { HELD_KINDS, HELD_META, designJacobian, heldCandidates, designCharacteri
 import { learnBatch, learningFor, learningContext, samplingOf, type HeldLearning, type HeldTry } from '../core/optimize/heldLearning';
 import { type VehicleProblem, type ActiveBound } from '../core/optimize/vehicle';
 import { CORNER_IDS, type CornerId } from '../core/vehicle/vehicle';
-import { loopInUse, DEFAULT_SEARCH_BATCH, DEFAULT_RATE_BATCH, type LoopSettings, type RateSettings, type SearchMoves } from './store';
+import { loopInUse, DEFAULT_SEARCH_BATCH, DEFAULT_RATE_BATCH, DEFAULT_GOAL_RATE, DEFAULT_FLAT_STOP, type LoopSettings, type RateSettings, type SearchMoves } from './store';
 import { useApp, vehicleOptimizedPatch, mergedCorners, rootOf, pickDesign, CORNER_NAMES, type Field, type RateUpdate, type AppState, type DamperKey, type DesignState, isVehScalar, type VehUpdateKey } from './store';
 import { useSnapshots, activeSnapshot } from './snapshots';
 import { isOneAxle } from '../core/suspension/doubleWishbone';
@@ -31,7 +31,7 @@ import { buildVehicleProblem, runVehicleOptimizer, runTestJob, runRatesJob, desi
 import { keyDimOf } from '../core/optimize/keyDims';
 import { DIM_LABEL } from './keyDims';
 import { testScore as coreTestScore, testScoreParts, isUnfixable as coreUnfixable } from '../core/tests/score';
-import { bestKept as bestJudged, goalPoints, judged, keeps, missesAt, NO_POINTS, pointsNow, tradeText, type Judged, type RunParts, type StartMisses } from './goalTrade';
+import { bestKept as bestJudged, goalPoints, goalTradeRate, judged, keeps, missesAt, NO_POINTS, pointsNow, tradeText, type Judged, type RunParts, type StartMisses } from './goalTrade';
 import type { RateVar, RateTest, RateProgress } from '../core/optimize/rates';
 import { lockKeys } from './locks';
 import { designRideHeight, vehicleBounds, vehicleMisses, boundsGuard } from '../core/optimize/vehicle';
@@ -155,6 +155,9 @@ interface LoopState {
   /** Round 19: the search plan (see LoopSettings): the driving search's test runs a batch, the tuning's rate sets together. */
   searchBatch: number;
   rateBatch: number;
+  /** G5 (round 42): the exchange rate and the points step's stop (LoopSettings). */
+  goalRate: number;
+  flatStop: number;
   /** Widening in use this round. */
   widen: number;
   round: number;
@@ -207,16 +210,21 @@ const loadSearchMoves = (): SearchMoves => {
 const loadChoice = (key: string, choices: number[], fallback: number): number => {
   try { const t = localStorage.getItem(key); const v = Number(t); return t !== null && choices.includes(v) ? v : fallback; } catch { return fallback; }
 };
+/** A number this browser keeps (a new page starts with it), when it reads as one of 0 or more. */
+const loadNumber = (key: string, fallback: number): number => {
+  try { const t = localStorage.getItem(key); const v = Number(t); return t !== null && t !== '' && Number.isFinite(v) && v >= 0 ? v : fallback; } catch { return fallback; }
+};
 export const useLoop = create<LoopState>(() => ({
   running: false, mode: null, scope: 'test', picked: null, maxWiden: loadWiden(), minStep: loadMinStep(), driveTries: loadDriveTries(), searchMoves: loadSearchMoves(),
   searchBatch: loadChoice('susp.searchBatch', SEARCH_BATCH_CHOICES, DEFAULT_SEARCH_BATCH), rateBatch: loadChoice('susp.rateBatch', RATE_BATCH_CHOICES, DEFAULT_RATE_BATCH), widen: 1, round: 0, log: [], outcome: null, explanation: [], exploration: null, cancel: null,
   rates: loadRates(), rateProgress: null, trace: [], moves: [], startedAt: 0, roundProgress: null, roundTimes: [], limitAsk: null, limitAskLater: false,
   sizeBrakes: (() => { try { return localStorage.getItem('susp.sizeBrakes') === '1'; } catch { return false; } })(), askDisc: [],
+  goalRate: loadNumber('susp.goalRate', DEFAULT_GOAL_RATE), flatStop: loadNumber('susp.flatStop', DEFAULT_FLAT_STOP),
 }));
 
 /** The loop's settings in use. */
-export const loopSettingsOf = (l: Pick<LoopState, 'maxWiden' | 'minStep' | 'driveTries' | 'rates' | 'sizeBrakes' | 'searchMoves' | 'searchBatch' | 'rateBatch'>): LoopSettings =>
-  ({ maxWiden: l.maxWiden, minStep: l.minStep, driveTries: l.driveTries, rates: { ...l.rates }, sizeBrakes: l.sizeBrakes, searchMoves: l.searchMoves, searchBatch: l.searchBatch, rateBatch: l.rateBatch });
+export const loopSettingsOf = (l: Pick<LoopState, 'maxWiden' | 'minStep' | 'driveTries' | 'rates' | 'sizeBrakes' | 'searchMoves' | 'searchBatch' | 'rateBatch' | 'goalRate' | 'flatStop'>): LoopSettings =>
+  ({ maxWiden: l.maxWiden, minStep: l.minStep, driveTries: l.driveTries, rates: { ...l.rates }, sizeBrakes: l.sizeBrakes, searchMoves: l.searchMoves, searchBatch: l.searchBatch, rateBatch: l.rateBatch, goalRate: l.goalRate, flatStop: l.flatStop });
 loopInUse.get = () => loopSettingsOf(useLoop.getState());
 /**
  * Round 12, N6: a project's own loop settings put in use (a file opened, undo / redo); one off the menu's choices
@@ -232,6 +240,8 @@ export function applyLoopSettings(s: LoopSettings) {
     // (Round 19: any whole number the file gives — it decides the result, so it's kept even when off the menu.)
     searchBatch: Number.isInteger(s.searchBatch) && s.searchBatch >= 2 ? s.searchBatch : DEFAULT_SEARCH_BATCH,
     rateBatch: Number.isInteger(s.rateBatch) && s.rateBatch >= 1 ? s.rateBatch : DEFAULT_RATE_BATCH,
+    goalRate: Number.isFinite(s.goalRate) && s.goalRate >= 0 ? s.goalRate : DEFAULT_GOAL_RATE,
+    flatStop: Number.isFinite(s.flatStop) && s.flatStop >= 0 ? s.flatStop : DEFAULT_FLAT_STOP,
   };
   if (JSON.stringify(loopSettingsOf(next)) !== JSON.stringify(loopSettingsOf(l))) useLoop.setState(next);
 }
@@ -287,6 +297,9 @@ export function setRateSettings(patch: Partial<RateSettings>) {
   changeLoop({ rates }, 'susp.rates', JSON.stringify(rates));
 }
 export function setMaxWiden(v: number) { changeLoop({ maxWiden: v }, 'susp.maxWiden', String(v)); }
+/** G5 (round 42): the exchange rate (goal steps for 1 % of the tests' time) and the points step's stop (percent). */
+export function setGoalRate(v: number) { changeLoop({ goalRate: v }, 'susp.goalRate', String(v)); }
+export function setFlatStop(v: number) { changeLoop({ flatStop: v }, 'susp.flatStop', String(v)); }
 export function setMinStep(v: number) { changeLoop({ minStep: v }, 'susp.minStep', String(v)); }
 export function setDriveTries(v: number) { changeLoop({ driveTries: v }, 'susp.driveTries', String(v)); }
 export function setSearchMoves(v: SearchMoves) { changeLoop({ searchMoves: v }, 'susp.searchMoves', v); }
@@ -960,6 +973,8 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
   if (!tests.length) { useLoop.setState({ outcome: 'error', explanation: ['No test to optimize on: tick at least one.'], log: [] }); return; }
   fillFreeRanges();
   setupGoals(mode);
+  // G5 (round 42): the exchange rate this run judges its moves by (the project's setting).
+  goalTradeRate.points = useLoop.getState().goalRate;
   const caseSource = sourceOf(scope, tests);
   const maxWiden = useLoop.getState().maxWiden || Infinity;
   const steps = WIDEN_STEPS.filter((k) => k <= maxWiden);
@@ -1324,7 +1339,7 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
       let result: Awaited<ReturnType<typeof runVehicleOptimizer>['done']>['result'] | null = null;
       if (!skipped) {
         show(0, 'Optimizing the points…');
-        const h = runVehicleOptimizer({ ...built.problem, variables: vars, maxIterations: ITER, flatStop: FLAT_STOP, broyden: REUSE_SLOPES }, (p) => show(roundPart(optShare, { iteration: p.iteration, of: ITER }), `Optimizing the points · iteration ${p.iteration} of ${ITER}`));
+        const h = runVehicleOptimizer({ ...built.problem, variables: vars, maxIterations: ITER, flatStop: useLoop.getState().flatStop / 100, broyden: REUSE_SLOPES }, (p) => show(roundPart(optShare, { iteration: p.iteration, of: ITER }), `Optimizing the points · iteration ${p.iteration} of ${ITER}`));
         currentCancel = h.stop;
         result = (await h.done).result;
         currentCancel = null;

@@ -60,7 +60,7 @@ import {
   DAMPER_KEYS, DAMPER_META, STEER_KEYS, STEER_META, MECH_STEER_KEYS, STEER_SYSTEM_KEYS, TIRE_KEYS, TIRE_META, VEHICLE_KEYS, VEHICLE_META,
   DEFAULT_LINKS, DEFAULT_SETTINGS, oneDiffPerAxle, SHARED_META, defaultShared, defaultOptimizerSetup, defaultVehicleOptimizerSetup, defaultGrip, GRIP_KEYS, GRIP_META,
   defaultTireGrip, defaultTires, MF_KEYS, MF_META, RIDE_KEYS, DAMPER_TWO_STAGE_KEYS, SETUP_STEPS, AERO_KEYS, AERO_META, defaultAero, AERO_PART_KEYS, type AeroPart, PT_KEYS, PT_META, defaultPowertrain, type PowertrainSettings, BRAKE_KEYS, BRAKE_META, FADE_KEYS, FADE_META, BRAKE_MORE_KEYS, BRAKE_MORE_META, SHIMMY_KEYS, SHIMMY_META, defaultShimmy, defaultBrakes, TOW_KEYS, TOW_META, defaultTow,
-  type VehicleOptimizerSetup, DEFAULT_WAY_CHECK, type WayCheck, type WayCheckSettings, type HeldDimension, newDimId, loopInUse, type LoopSettings, DEFAULT_SEARCH_BATCH, DEFAULT_RATE_BATCH,
+  type VehicleOptimizerSetup, DEFAULT_WAY_CHECK, type WayCheck, type WayCheckSettings, type HeldDimension, newDimId, loopInUse, type LoopSettings, DEFAULT_SEARCH_BATCH, DEFAULT_RATE_BATCH, DEFAULT_GOAL_RATE, DEFAULT_FLAT_STOP,
   type OptimizerSetup, type GoalSetting,
   type DesignState, type CornerDesign, type Field, type CornerLinks, type CornerSettings, type SharedDesign, type Axle, centerLinkDefaults, type DamperCurveText,
   type NodeModes, type NodeMode,
@@ -69,7 +69,7 @@ import {
 import { KEY_DIMS } from '../core/optimize/keyDims';
 import { strengthToJson, readStrength } from '../core/suspension/strength';
 import { readLearning } from '../core/optimize/heldLearning';
-import { LOWER_LIMIT_GOALS, GOAL_KINDS, type GoalKind } from '../core/optimize/corner';
+import { LOWER_LIMIT_GOALS, GOAL_KINDS, WANTS, type GoalKind, type Want } from '../core/optimize/corner';
 import { VEHICLE_GOAL_KINDS } from '../core/optimize/vehicle';
 import { LIST_KINDS, newRow, listKindOfCorner, isScoped, withEveryGoal, TEST_KINDS, type GoalRow, type ListKind } from './goalList';
 import { LIMIT_KINDS, newLimit, defaultLimits, withEveryLimit, USUAL_KINDS, type LimitRow } from './limitList';
@@ -89,7 +89,7 @@ import { SECOND_KEYS, SECOND_META, newSecond, type EditableSecond } from './seco
 import { isTireId, tidyTires, type TireSpec } from './tireNodes';
 
 export const FILE_FORMAT = 'suspension-calculator-project';
-export const FORMAT_VERSION = 99;
+export const FORMAT_VERSION = 100;
 export const APP_VERSION: string = pkg.version;
 
 type FieldJson = { text: string; value: number };
@@ -769,6 +769,9 @@ const MIGRATIONS: Record<number, (f: Json) => Json> = {
   // should"). An older file's were listed off while a run on the tests counted them all the same: the time with a weight of 1.
   98: (f) => ({ ...f, formatVersion: 99, ...(isObj(f.vehicleOptimizer) && Array.isArray(f.vehicleOptimizer.goals) ? { vehicleOptimizer: { ...f.vehicleOptimizer, goals: f.vehicleOptimizer.goals.map((g: unknown) => (
     isObj(g) && !g.on && (TEST_KINDS as readonly string[]).includes(String(g.kind)) ? { ...g, on: true, ...(g.kind === 'testTime' ? { weight: { text: '1', value: 1 } } : {}) } : g)) } } : {}) }),
+  // 99 → 100: what a goal wants (Exactly, Below, Above, Between, Outside, Lowest, Highest) and how far inside its bound it
+  // aims (round 42, G1, G2): an older file's rows keep their kind's usual way (worked out from their range or lower limit).
+  99: (f) => ({ ...f, formatVersion: 100 }),
   95: (f) => ({ ...f, formatVersion: 96, ...(isObj(f.vehicleOptimizer) ? { vehicleOptimizer: limitsOfBounds(f.vehicleOptimizer) } : {}) }),
   39:(f) => ({ ...f, formatVersion: 40, ...(isObj(f.vehicle) && isObj(f.vehicle.fields) ? { vehicle: { ...f.vehicle, fields: { ...f.vehicle.fields, rollingResistance: { text: '0', value: 0 } } } } : {}) }),
   // 34 → 35: aero side force, roll sensitivity and balance shift off.
@@ -992,19 +995,22 @@ function readDimensions(raw: unknown, warnings: string[]): HeldDimension[] {
 }
 
 /** A goal as saved (N3: `lo: null` — a lower limit removed; `range` — the range used instead of the target). */
-type GoalJson = { on: boolean; target: FieldJson; weight: FieldJson; lo?: FieldJson | null; hi?: FieldJson; range?: boolean; level?: string };
+type GoalJson = { on: boolean; target: FieldJson; weight: FieldJson; lo?: FieldJson | null; hi?: FieldJson; range?: boolean; level?: string; want?: string; inside?: FieldJson };
 function goalJson(k: string, g: GoalSetting): GoalJson {
   return {
     on: g.on, target: fj(g.target), weight: fj(g.weight),
     ...(g.lo ? { lo: fj(g.lo) } : LOWER_LIMIT_GOALS.includes(k) ? { lo: null } : {}),
     ...(g.hi ? { hi: fj(g.hi) } : {}), ...(g.range ? { range: true } : {}), ...(g.level ? { level: g.level } : {}),
+    ...(g.want ? { want: g.want } : {}), ...(g.inside ? { inside: fj(g.inside) } : {}),
   };
 }
 /** N3: a goal read back: its range / lower limit when saved; a file without them keeps the default (`d`). */
 function readGoal(k: string, g: Json, d: GoalSetting, rf: (x: unknown, q: Quantity, fb: Field, where: string) => Field): GoalSetting {
   const lo = g.lo === null ? undefined : isObj(g.lo) ? rf(g.lo, 'ratio', d.lo ?? d.target, `${k} lower end`) : 'lo' in g ? undefined : d.lo;
   const hi = isObj(g.hi) ? rf(g.hi, 'ratio', d.hi ?? d.target, `${k} upper end`) : undefined;
-  return { on: g.on === true, target: rf(g.target, 'ratio', d.target, `${k} target`), weight: rf(g.weight, 'ratio', d.weight, `${k} weight`), ...(lo ? { lo } : {}), ...(hi ? { hi } : {}), ...(g.range === true ? { range: true } : {}), ...(g.level === 'must' || g.level === 'ifPossible' ? { level: g.level } : {}) };
+  return { on: g.on === true, target: rf(g.target, 'ratio', d.target, `${k} target`), weight: rf(g.weight, 'ratio', d.weight, `${k} weight`), ...(lo ? { lo } : {}), ...(hi ? { hi } : {}), ...(g.range === true ? { range: true } : {}), ...(g.level === 'must' || g.level === 'ifPossible' ? { level: g.level } : {}),
+    ...(typeof g.want === 'string' && (WANTS as readonly string[]).includes(g.want) ? { want: g.want as Want } : {}),
+    ...(isObj(g.inside) ? { inside: rf(g.inside, 'ratio', { text: '5', value: 5 }, `${k} aim inside`) } : {}) };
 }
 
 /** Format 67: a goal row as saved (its kind, the corners it is about when not all four, its settings). */
@@ -1183,6 +1189,8 @@ function readLoop(raw: unknown): { loop?: LoopSettings } {
     // in use: it then gives what it gave on a 12-worker computer, on any computer.)
     searchBatch: whole(raw.searchBatch, 2) ?? DEFAULT_SEARCH_BATCH,
     rateBatch: whole(raw.rateBatch, 1) ?? DEFAULT_RATE_BATCH,
+    // (G5, round 42: absent in older files, which ran with these.)
+    goalRate: num(raw.goalRate, undefined) ?? DEFAULT_GOAL_RATE, flatStop: num(raw.flatStop, undefined) ?? DEFAULT_FLAT_STOP,
   } };
 }
 

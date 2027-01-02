@@ -118,7 +118,7 @@ describe('the one goal list (R3)', () => {
     ];
     const { goals, designGoals } = carGoalsOf(rows, rootIn);
     expect(goals.map((g) => [g.kind, g.corners ?? 'all'])).toEqual([['grip', ['FL', 'FR']], ['lltd', 'all']]); // (in the kinds' order, whatever the list's)
-    expect(designGoals).toEqual([{ root: 'RL', goal: { kind: 'camberGain', target: -0.4, weight: 1 } }]);
+    expect(designGoals).toEqual([{ root: 'RL', goal: { kind: 'camberGain', target: -0.4, weight: 1, want: 'exactly' } }]);
     // All corners: one goal for each design.
     expect(carGoalsOf([newRow('kpi')], rootIn).designGoals.map((d) => d.root)).toEqual(['FL', 'RL']);
   });

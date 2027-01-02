@@ -109,7 +109,19 @@ export const GOAL_KINDS = Object.keys(GOAL_META) as GoalKind[];
  * what an earlier level reached is held for the next. `first` is above them all: the check of what is in a goal's way.
  */
 export type GoalLevel = 'first' | 'must' | 'normal' | 'ifPossible';
-export interface Goal { kind: GoalKind; target: number; weight: number; lo?: number; hi?: number; level?: GoalLevel }
+/**
+ * G1 (round 42, the user: "a dropdown of max/min/range … and a single value for the first 2 options and 2 values for the
+ * last option. Maybe an invert option too"): what a goal asks of its value — one value (*Exactly*, *Below*, *Above*), two
+ * (*Between*, *Outside*: `lo`, `hi`) or none (*Lowest*, *Highest*). Absent: the kind's usual way.
+ */
+export type Want = 'exactly' | 'below' | 'above' | 'between' | 'outside' | 'lowest' | 'highest';
+/** In the order offered: the most used first, like kinds together (the user). */
+export const WANTS: readonly Want[] = ['exactly', 'below', 'above', 'between', 'outside', 'lowest', 'highest'];
+export const WANT_LABEL: Record<Want, string> = { exactly: 'Exactly', below: 'Below', above: 'Above', between: 'Between', outside: 'Outside', lowest: 'Lowest', highest: 'Highest' };
+/** How many values a want takes. */
+export const wantValues = (w: Want): 0 | 1 | 2 => (w === 'between' || w === 'outside' ? 2 : w === 'lowest' || w === 'highest' ? 0 : 1);
+/** G2: `inside` — how far inside a bound the optimizer aims (the goal's unit); *met* is still judged at the bound. */
+export interface Goal { kind: GoalKind; target: number; weight: number; lo?: number; hi?: number; level?: GoalLevel; want?: Want; inside?: number }
 /** How far off each goal of a weight is (tolerances) and what it costs by its weight; and what the limits and the rest cost. */
 export interface GoalMisses { goals: { miss: number; cost: number }[]; rest: number }
 
@@ -247,7 +259,7 @@ export const goalValue = (kind: GoalKind, s: CornerSamples, target = GOAL_META[k
 /** Residuals of one goal (already divided by its tolerance, before the weight). */
 export const cornerGoalResiduals: (goal: Goal, s: CornerSamples, ref?: number | null) => number[] = engine('cornerGoalResiduals');
 
-export interface GoalReport { kind: GoalKind; target: number; before: number | null; after: number | null; lo?: number; hi?: number }
+export interface GoalReport { kind: GoalKind; target: number; before: number | null; after: number | null; lo?: number; hi?: number; want?: Want; inside?: number }
 
 export interface CornerReport {
   geometry: DoubleWishboneGeometry;

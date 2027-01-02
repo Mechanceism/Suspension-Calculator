@@ -11,8 +11,8 @@ import { Hint } from './info';
 import { create, type StoreApi, type UseBoundStore } from 'zustand';
 import { parseValue, type Quantity } from '../../core/units/units';
 import {
-  GOAL_META, sampleCorner, goalValue, SCALAR_VARIABLES, LOWER_LIMIT_GOALS,
-  type GoalMeta, type ProgressInfo, type HardpointId, type Variable, type Hold,
+  GOAL_META, sampleCorner, goalValue, SCALAR_VARIABLES, LOWER_LIMIT_GOALS, WANTS, WANT_LABEL, wantValues,
+  type GoalMeta, type Want, type ProgressInfo, type HardpointId, type Variable, type Hold,
 } from '../../core/optimize/corner';
 import {
   VEHICLE_GOAL_META, evaluateVehicle, vehicleGoalValue, designSamples, LIMIT_BRAKING_G, type LateralLimit, type FixedCaseKind,
@@ -20,7 +20,7 @@ import {
 } from '../../core/optimize/vehicle';
 import {
   LIST_KINDS, newRow, isScoped, cornerKindOf, metaOf, rangeable, rowCorners, rowCovers, scopeText, usedByCar, goalOn, goalConflicts,
-  cornerGoalsOf, TEST_KINDS, type GoalRow, type ListKind, type ListRow,
+  cornerGoalsOf, TEST_KINDS, FIXED_WANT, INSIDE_DEFAULT, pairOf, wantOf, type GoalRow, type ListKind, type ListRow,
 } from '../goalList';
 import { testsOfSource } from '../tests';
 import { cornerLimitKind, endsOf, followGoals, limitMeta, LIMIT_KINDS, MAX_ONLY, newLimit, rowBlocks, type LimitRow } from '../limitList';
@@ -136,6 +136,60 @@ function GoalTarget({ kind, m, g, ranged, onChange }: { kind: string; m: AnyMeta
   );
 }
 
+/** G1 (round 42): what each want asks, for its title. */
+const WANT_TITLE: Record<Want, string> = {
+  exactly: 'Exactly this value (within the goal’s tolerance).',
+  below: 'Below this value: only a value above it counts.',
+  above: 'Above this value: only a value below it counts.',
+  between: 'Between two values: only a value outside them counts.',
+  outside: 'Outside two values: only a value between them counts (the range not wanted).',
+  lowest: 'As low as possible: no value to set.',
+  highest: 'As high as possible: no value to set.',
+};
+/**
+ * G1, G2 (round 42): a goal's *Want* and its value(s): one (Exactly, Below, Above), two (Between, Outside) or none (Lowest,
+ * Highest); and how far inside a bound the optimizer aims (percent; *met* is still judged at the bound). The kinds with one
+ * meaning keep their own cell.
+ */
+function GoalAsk({ kind, m, g, onChange }: { kind: ListKind; m: AnyMeta; g: GoalSetting; onChange: (patch: Partial<GoalSetting>) => void }) {
+  if (FIXED_WANT.includes(kind)) {
+    return m.maximize ? <span className="muted" title="Maximized: as large as possible">max</span>
+      : 'minimize' in m && m.minimize ? <span className="muted" title="Minimized: as short as possible">min</span>
+      : <GoalTarget kind={kind} m={m} g={g} ranged={rangeable(kind)} onChange={onChange} />;
+  }
+  const want = wantOf(kind, g), n = wantValues(want);
+  const pick = (w: Want) => {
+    if (w === want) return;
+    const k = wantValues(w), [lo, hi] = pairOf(g);
+    const patch: Partial<GoalSetting> = { want: w, range: w === 'between' };
+    if (k === 2 && n !== 2) {
+      // A first pair: the value ± a tenth of it (at least 5 tolerances), or the lower limit it had.
+      const t = g.target.value, d = Math.max(Math.abs(t) * 0.1, m.tolerance * 5);
+      Object.assign(patch, g.lo && g.hi ? {} : g.lo ? { hi: numField(t) } : { lo: numField(t - d), hi: numField(t + d) });
+    }
+    if (k === 1 && n === 2) Object.assign(patch, { target: numField(w === 'below' ? hi : w === 'above' ? lo : (lo + hi) / 2) });
+    onChange(patch);
+  };
+  const inside = g.inside ?? numField(INSIDE_DEFAULT);
+  const box = (f: Field, set: (f: Field) => void, width = 48) => <ValueInput field={f} unit={m.unit} width={width} onCommit={(t) => set(parseField(t, 'ratio', f))} />;
+  const [lo, hi] = pairOf(g);
+  return (
+    <span className="goal-band goal-ask">
+      <select className="want-pick" aria-label="Want" value={want} title={WANT_TITLE[want]} onChange={(e) => pick(e.target.value as Want)}>
+        {WANTS.map((w) => <option key={w} value={w} title={WANT_TITLE[w]}>{WANT_LABEL[w]}</option>)}
+      </select>
+      {n === 1 && box(g.target, (target) => onChange({ target }))}
+      {n === 2 && <>{box(g.lo ?? numField(lo), (f) => onChange({ lo: f }), 48)}<span className="muted"> – </span>{box(g.hi ?? numField(hi), (f) => onChange({ hi: f }), 48)}</>}
+      {n > 0 && want !== 'exactly' && (
+        <span className="goal-inside" title="Aim inside by: how far inside the bound the optimizer aims, in percent of the value (a range: of its width; a bound at 0: one tolerance). Met is still judged at the bound, so a design that only just meets it isn’t offered.">
+          <span className="muted"> in </span>
+          <ValueInput field={inside} unit="%" width={30} onCommit={(t) => onChange({ inside: parseField(t, 'ratio', inside) })} />
+        </span>
+      )}
+    </span>
+  );
+}
+
 /** A row's current value: one, or one a design (`label`) when the row covers designs that differ. */
 /** A Now value; `text` in place of the number (R4: the real drop height still being worked out, or why there is none). */
 type NowCell = { label?: string; v: number | null; text?: string };
@@ -200,16 +254,13 @@ function GoalList({ rows, show, now, onChange, kinds, addCorners, conflicts, emp
       what={['goal', 'goals']} rows={rows} {...(show ? { show } : {})} kinds={kinds} onChange={onChange} notes={new Map<string, { text: ReactNode; blocked?: boolean }>([...[...(notes ?? [])].map(([id, text]): [string, { text: ReactNode }] => [id, { text }]), ...rowNotes(blocks)])} warn={conflicts} empty={empty} {...(lead ? { lead } : {})}
       {...picking} nameOf={(k) => metaFor(k).short} make={(k, on) => newRow(k, addCorners, on)}
       titleOf={(g) => { const m = metaFor(g.kind); return `${m.label}${m.unit ? ` (${m.unit})` : ''}. ${m.hint}${usedByCar(g.kind) === 'design' ? ' Kept for each design in its corners.' : ''}${conflicts.has(g.id) ? ' ⚠ Another row of this goal with another target covers a design this one covers: the optimizer settles between them.' : ''}`; }}
-      columns={<><th>Target</th><th title="How much a goal counts. Its level comes first: goals that must be met, then normal ones, then those to meet if possible. The number is its weight against the other goals of the same level.">Counts</th><th>Now</th></>}
+      columns={<><th title="What the goal wants: exactly a value, below or above one, between or outside two, or as low or high as possible">Want</th><th title="How much a goal counts. Its level comes first: goals that must be met, then normal ones, then those to meet if possible. The number is its weight against the other goals of the same level.">Counts</th><th>Now</th></>}
       cells={(g, patch) => {
         const m = metaFor(g.kind);
         return (
           <>
             <td className="nowrap">
-              {m.maximize
-                ? <span className="muted" title="Maximized: as large as possible">max</span>
-                : 'minimize' in m && m.minimize ? <span className="muted" title="Minimized: as short as possible">min</span>
-                : <GoalTarget kind={g.kind} m={m} g={g} ranged={rangeable(g.kind)} onChange={patch} />}
+              <GoalAsk kind={g.kind} m={m} g={g} onChange={patch} />
             </td>
             <td className="goal-counts">
               <ValueInput field={g.weight} unit="" width={36} onCommit={(t) => patch({ weight: parseField(t, 'ratio', g.weight) })} />

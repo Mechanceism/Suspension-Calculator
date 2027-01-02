@@ -50,6 +50,16 @@ use VehicleGoalKind as V;
 pub struct VehicleGoal {
     pub kind: VehicleGoalKind, pub target: f64, pub weight: f64, #[serde(default)] pub lo: Option<f64>, #[serde(default)] pub hi: Option<f64>,
     /** Only for these corners. */ #[serde(default)] pub corners: Vec<CornerId>, #[serde(default)] pub level: Level,
+    /** G1 (round 42): what it asks of its value; none: the kind's usual way. */ #[serde(default, skip_serializing_if = "Option::is_none")] pub want: Option<Want>,
+    /** G2: how far inside a bound to aim (the goal's unit). */ #[serde(default)] pub inside: f64,
+}
+impl VehicleGoal {
+    /// The goal as its kind's own residuals take it, or None: its want takes the general way (the tests' own: always theirs).
+    pub fn usual(&self) -> Option<VehicleGoal> {
+        if matches!(self.kind, V::TestPass | V::TestReserve | V::TestTime) { return Some(self.clone()); }
+        usual_of(self.kind.how(), self.want, self.target, self.lo, self.hi, self.inside).map(|(target, lo, hi)| VehicleGoal { target, lo, hi, ..self.clone() })
+    }
+    pub fn needs_start(&self) -> bool { self.kind.how() == How::Maximize || (!matches!(self.kind, V::TestPass | V::TestReserve | V::TestTime) && matches!(self.want, Some(Want::Lowest | Want::Highest))) }
 }
 /// What a limit is on: each design's number, or the car's.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -506,6 +516,11 @@ pub fn within_bounds(p: &OptProblem, x0: &[f64], xs: &[Vec<f64>]) -> Vec<bool> {
 }
 fn goal_residuals(goal: &VehicleGoal, p: &OptProblem, e: &VehicleEval, start: Option<f64>) -> Vec<f64> {
     let (kind, c, tol) = (goal.kind, &goal.corners[..], goal.kind.tolerance());
+    let Some(shaped) = goal.usual() else {
+        let w = goal.want.unwrap_or(Want::Exactly);
+        return vec![vehicle_goal_value(kind, p, e, c).map_or(BAD, |v| want_miss(w, v, goal.target, goal.lo, goal.hi, goal.inside, tol, start))];
+    };
+    let goal = &shaped;
     let limit = |v: f64| if v.is_finite() { limit_miss(v, goal.target, goal.lo) / tol } else { BAD };
     let value = || vehicle_goal_value(kind, p, e, &[]);
     match (kind, kind.how()) {
@@ -574,7 +589,7 @@ pub fn vehicle_bounds(p: &OptProblem) -> VehicleBounds {
     VehicleBounds { x0: v.iter().map(|v| vehicle_variable_value(&p.car, v, ride)).collect(), lo: v.iter().map(|v| v.low()).collect(), hi: v.iter().map(|v| v.high()).collect() }
 }
 /// How far off the car is at any `x`. Judging a design doesn't change it, so many can be judged at the same time.
-pub struct Objective { p: OptProblem, pub goals: Vec<VehicleGoal>, pub bounds: VehicleBounds, refs: Vec<Option<f64>>, designs: Vec<(usize, Vec<Goal>)>, holds: Vec<f64>, start: BoundStart, guesses: Guesses }
+pub struct Objective { p: OptProblem, pub goals: Vec<VehicleGoal>, pub bounds: VehicleBounds, refs: Vec<Option<f64>>, design_refs: Vec<Vec<Option<f64>>>, designs: Vec<(usize, Vec<Goal>)>, holds: Vec<f64>, start: BoundStart, guesses: Guesses }
 impl Objective {
     pub fn new(p: &OptProblem) -> Objective {
         let bounds = vehicle_bounds(p);
@@ -583,7 +598,11 @@ impl Objective {
         let q = at_x(p, &bounds.x0);
         let first = evaluate_vehicle(&p.ask, &q.car, geometries_at(p, &bounds.x0), None, Some(&mut guesses), false);
         Objective {
-            refs: goals.iter().map(|g| first.as_ref().filter(|_| g.kind.how() == How::Maximize).and_then(|e| vehicle_goal_value(g.kind, &q, e, &g.corners))).collect(),
+            refs: goals.iter().map(|g| first.as_ref().filter(|_| g.needs_start()).and_then(|e| vehicle_goal_value(g.kind, &q, e, &g.corners))).collect(),
+            design_refs: design_goals(&p.ask, true).iter().map(|(k, list)| {
+                let s = first.as_ref().and_then(|e| e.geometries[*k].as_ref()).filter(|_| list.iter().any(|g| g.needs_start())).and_then(|g| design_samples(&q.car, g, list));
+                list.iter().map(|g| s.as_ref().filter(|_| g.needs_start()).and_then(|s| goal_value(g.kind, s, if g.kind.how() == How::Maximize { 0.0 } else { g.target }))).collect()
+            }).collect(),
             designs: design_goals(&p.ask, true), holds: p.ask.holds.iter().map(|h| p.car.designs[h.root.k()].as_ref().map_or(f64::NAN, |d| hold_target(&d.geometry, &h.hold))).collect(),
             start: bound_start(p, &bounds.x0, first.as_ref()), goals, bounds, guesses, p: p.clone(),
         }
@@ -600,9 +619,9 @@ impl Objective {
         let (p, geoms) = (&self.p, &e.geometries);
         let hold = |k: CornerId, h: &Hold| geoms[k.k()].as_ref().map_or(f64::NAN, |g| hold_value(g, h));
         let mut judged: Vec<Vec<f64>> = self.goals.iter().zip(&self.refs).map(|(g, start)| goal_residuals(g, q, e, *start)).collect();
-        for (k, list) in &self.designs {
+        for ((k, list), refs) in self.designs.iter().zip(&self.design_refs) {
             let s = geoms[*k].as_ref().and_then(|g| design_samples(&q.car, g, list));
-            judged.extend(list.iter().map(|g| s.as_ref().map_or(vec![BAD], |s| corner_goal_residuals(g, s, None))));
+            judged.extend(list.iter().zip(refs).map(|(g, r)| s.as_ref().map_or(vec![BAD], |s| corner_goal_residuals(g, s, *r))));
         }
         let mut r = vec![];
         for (h, v0) in p.ask.holds.iter().zip(&self.holds) { r.push((hold(h.root, &h.hold) - v0) / 1e-3); }
@@ -621,8 +640,9 @@ impl Objective {
         SensitivitySample { cost: r.as_ref().map_or(f64::NAN, |r| half2(r)), values: self.goals.iter().map(|g| e.as_ref().filter(|_| r.is_some()).and_then(|e| vehicle_goal_value(g.kind, &q, e, &[])).unwrap_or(f64::NAN)).collect() }
     }
 }
+fn is_zero_f(v: &f64) -> bool { *v == 0.0 }
 #[derive(Clone, Debug, Serialize)]
-pub struct VehicleGoalReport { pub kind: VehicleGoalKind, pub target: f64, pub before: Option<f64>, pub after: Option<f64>, #[serde(skip_serializing_if = "Option::is_none")] pub lo: Option<f64>, #[serde(skip_serializing_if = "Option::is_none")] pub hi: Option<f64>, #[serde(skip_serializing_if = "Vec::is_empty")] pub corners: Vec<CornerId> }
+pub struct VehicleGoalReport { pub kind: VehicleGoalKind, pub target: f64, pub before: Option<f64>, pub after: Option<f64>, #[serde(skip_serializing_if = "Option::is_none")] pub lo: Option<f64>, #[serde(skip_serializing_if = "Option::is_none")] pub hi: Option<f64>, #[serde(skip_serializing_if = "Vec::is_empty")] pub corners: Vec<CornerId>, #[serde(skip_serializing_if = "Option::is_none")] pub want: Option<Want>, #[serde(skip_serializing_if = "is_zero_f")] pub inside: f64 }
 #[derive(Clone, Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VehicleReport {
@@ -638,7 +658,7 @@ pub fn report_vehicle(p: &OptProblem, x: &[f64]) -> VehicleReport {
     let v = |q: &OptProblem, e: &Option<VehicleEval>, g: &VehicleGoal| e.as_ref().and_then(|e| vehicle_goal_value(g.kind, q, e, &g.corners));
     VehicleReport {
         variables: p.ask.variables.iter().zip(&x0).zip(x).map(|((v, &b), &a)| variable_report(v, b, a)).collect(),
-        goals: p.ask.goals.iter().map(|g| VehicleGoalReport { kind: g.kind, target: g.target, before: v(&q0, &before, g), after: v(&q, &after, g), lo: g.lo, hi: g.hi, corners: g.corners.clone() }).collect(),
+        goals: p.ask.goals.iter().map(|g| VehicleGoalReport { kind: g.kind, target: g.target, before: v(&q0, &before, g), after: v(&q, &after, g), lo: g.lo, hi: g.hi, corners: g.corners.clone(), want: g.want, inside: g.inside }).collect(),
         design_goals: (!p.ask.design_goals.is_empty()).then(|| design_goals(&p.ask, false).iter().flat_map(|(k, list)| {
             let s = |q: &OptProblem, g: &Geometries| g[*k].as_ref().and_then(|g| design_samples(&q.car, g, list));
             let (b, a) = (s(&q0, &g0), s(&q, &geometries));
@@ -677,7 +697,9 @@ pub fn vehicle_sensitivity(p: &OptProblem, samples: f64, all: crate::jobs::Worke
         s
     });
     if stop.into_inner() { return None; }
-    let cost = sensitivity(&us, &out.iter().map(|o| o.cost).collect::<Vec<_>>(), 4)?;
+    // G3 (round 42): fitted on the miss's size (the root of twice the cost), which grows as the misses do: the squares
+    // themselves had a few far-off samples read as millions.
+    let cost = sensitivity(&us, &out.iter().map(|o| sqrt(2.0 * max(0.0, o.cost))).collect::<Vec<_>>(), 4)?;
     let goals = o.goals.iter().enumerate().filter_map(|(j, g)| sensitivity(&us, &out.iter().map(|o| o.values[j]).collect::<Vec<_>>(), 4).map(|s| GoalSensitivity { kind: g.kind, s })).collect();
     Some(VehicleSensitivity { samples: cost.samples, cost, goals })
 }

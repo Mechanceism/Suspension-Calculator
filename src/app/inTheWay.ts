@@ -13,7 +13,7 @@
  *
  * The runs are given in, so the same logic serves the Corner, Whole car and Tests optimizers (and the tests of it).
  */
-import type { CornerProblem, GoalLevel, GoalMisses } from '../core/optimize/corner';
+import type { CornerProblem, GoalLevel, GoalMisses, Want } from '../core/optimize/corner';
 import { GOAL_META } from '../core/optimize/corner';
 import { VEHICLE_GOAL_META, type ActiveBound, type VehicleProblem } from '../core/optimize/vehicle';
 import type { CornerId } from '../core/vehicle/vehicle';
@@ -22,7 +22,7 @@ export type OptimizerProblem = CornerProblem | VehicleProblem;
 export const isCarProblem = (p: OptimizerProblem): p is VehicleProblem => 'designs' in p;
 
 /** A goal's row in a report: its numbers before and after. */
-export interface GoalLine { kind: string; target: number; before: number | null; after: number | null; lo?: number; hi?: number; corners?: CornerId[]; root?: CornerId }
+export interface GoalLine { kind: string; target: number; before: number | null; after: number | null; lo?: number; hi?: number; corners?: CornerId[]; root?: CornerId; want?: Want; inside?: number }
 /** What a run answers, as far as this needs it. */
 export interface Outcome {
   goals: GoalLine[]; designGoals?: GoalLine[];

@@ -143,7 +143,7 @@ describe('round 40: the chart and what can be done', () => {
     expect([missOf(aim, 9), missOf(aim, 5), missOf(aim, 3)]).toEqual([3, 0, 1]);
   });
   it('asks for what was reached, and that is met', () => {
-    expect(relaxed(row('kpi', 8), 9.163).target!.value).toBeCloseTo(9.2, 6);
+    expect(relaxed(row('kpi', 8), 9.163).target!.value).toBeCloseTo(9.16, 6);
     const r = relaxed(row('caster', 5, { range: true, lo: f(4), hi: f(6) }), 7.123);
     expect(r.lo!.value).toBe(4);
     expect(r.hi!.value).toBeGreaterThanOrEqual(7.123);

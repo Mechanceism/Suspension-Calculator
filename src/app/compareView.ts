@@ -15,7 +15,7 @@ export const CAR_DASHES = ['', '6 4', '2 3', '10 3 2 3'];
 export const carDash = (i: number) => CAR_DASHES[i % CAR_DASHES.length]!;
 
 /** Round 23, step 4: Strength — the current design's parts coloured by the tests' worst loads. */
-export type CompareMode = 'corners' | 'vehicles' | 'tests' | 'character' | 'strength';
+export type CompareMode = 'corners' | 'vehicles' | 'tests' | 'character' | 'strength' | 'map';
 /** The result rows pinned (`corner|Geometry|Camber`): shown first, in the Design tab's results and in Results. */
 export const FIRST_PINS = ['corner|Geometry|Camber', 'corner|Geometry|Toe', 'corner|Geometry|Roll center height', 'corner|Spring & ride|Motion ratio', 'corner|Spring & ride|Ride frequency',
   'vehicle|Grip|Most grip use (any tire)', 'vehicle|Body|Roll', 'vehicle|Lateral load transfer|Front share (LLTD)', 'vehicle|Lateral load transfer|Roll gradient'];

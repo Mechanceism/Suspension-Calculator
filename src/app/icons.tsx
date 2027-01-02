@@ -38,6 +38,8 @@ const P: Record<string, ReactNode> = {
   strength: <><path d="M3 13.5h14M10 13.5V17M6.5 17h7" /><path d="M10 3v7M7.5 7.6L10 10.2l2.5-2.6" /></>,
   body: <><path d="M3.5 13L5 8h10l1.5 5z" transform="rotate(-8 10 10)" /><path d="M2.5 17h15M16 3.5a7 7 0 011.5 3.5M17.8 4.8l-.3 2.3-2.2-.5" /></>,
   transfer: <><path d="M3 6.5h11M11.5 4l2.7 2.5L11.5 9M17 13.5H6M8.5 11l-2.7 2.5L8.5 16" /></>,
+  // Round 44: the design map (Results tab).
+  map: <><rect x="3" y="3" width="14" height="14" rx="1.5" /><path d="M3 7.7h14M3 12.3h14M7.7 3v14M12.3 3v14" /></>,
   corners: <><rect x="3" y="3" width="6" height="6" rx="1" /><rect x="11" y="3" width="6" height="6" rx="1" /><rect x="3" y="11" width="6" height="6" rx="1" /><rect x="11" y="11" width="6" height="6" rx="1" /></>,
   // Optimize.
   goals: <><circle cx="10" cy="10" r="7.2" /><circle cx="10" cy="10" r="3.6" /><circle cx="10" cy="10" r=".8" fill="currentColor" /></>,

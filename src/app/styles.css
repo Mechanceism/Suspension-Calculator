@@ -1778,3 +1778,21 @@ span.kd-dim { cursor: default; }
 .lib-table th { text-align: left; font-weight: 500; color: var(--muted); border-bottom: 1px solid var(--border); padding: 2px 4px; }
 .lib-table td { padding: 2px 4px; border-bottom: 1px solid rgba(255,255,255,0.04); }
 .lib-table tr.muted td { opacity: 0.6; }
+/* Round 44: the design map (Results tab). */
+.map-form { display: grid; grid-template-columns: auto 1fr; gap: 4px 8px; align-items: center; margin: 6px 0; }
+.map-form label { color: var(--muted); font-size: 12px; }
+.map-form .num-input { width: 52px; }
+.map-progress { margin: 6px 0; }
+.design-map .map-svg { width: 100%; height: auto; display: block; cursor: crosshair; }
+.map-bg { fill: var(--bg); stroke: var(--border); }
+.map-fail { opacity: 0.7; }
+.map-x { fill: var(--bad); font-size: 11px; text-anchor: middle; pointer-events: none; }
+.map-here { fill: none; stroke: var(--text); stroke-width: 2; }
+.map-pick { fill: none; stroke: #fff; stroke-width: 2; pointer-events: none; }
+.map-tick { fill: var(--muted); font-size: 11px; text-anchor: middle; }
+.map-tick-y { text-anchor: end; }
+.map-label { fill: var(--muted); font-size: 12px; text-anchor: middle; }
+.map-legend { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--muted); margin: 4px 0; flex-wrap: wrap; }
+.map-ramp { display: inline-block; width: 120px; height: 10px; border-radius: 3px; }
+.map-key-fail { color: var(--bad); margin-left: 8px; }
+.map-info { font-size: 12px; margin-top: 4px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }

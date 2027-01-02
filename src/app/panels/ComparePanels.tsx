@@ -31,6 +31,7 @@ import { useCompare, runCompare, keptRun, designDifferences, compareTests, testS
 import { useRun, currentResult } from './TestsPanels';
 import { Section, fmt } from './FieldRows';
 import { LibraryPanel } from './LibraryPanel';
+import { MapSettings, DesignMapView } from './DesignMapPanel';
 import { CharacterPanel } from './CharacterPanel';
 import { StrengthResults } from './StrengthResults';
 import { Swatch, CarBadge, CarName } from './CarName';
@@ -203,6 +204,8 @@ const MODES: { id: CompareMode; short: string; title: string; icon: IconName }[]
   { id: 'tests', short: 'Tests', title: 'Tests', icon: 'tests' },
   { id: 'character', short: 'Character', title: 'Character', icon: 'driver' },
   { id: 'strength', short: 'Strength', title: 'Strength', icon: 'strength' },
+  // Round 44: the design map (the lap over two point coordinates, from the design library).
+  { id: 'map', short: 'Map', title: 'Design map', icon: 'map' },
 ];
 
 /** Left: the cars, and what the view shown needs (which corner, running the tests). */
@@ -249,8 +252,9 @@ export function CompareSidebar() {
           </>
         )}
         {mode === 'strength' && <Hint>The current design&apos;s parts from each test&apos;s last run on it as it is (the Tests tab, or Run all there); a snapshot&apos;s from the part loads saved with its results. The 3D view colours the reference car.</Hint>}
-        {!cars.length && <p className="hint">{mode === 'corners' || mode === 'vehicles' || mode === 'strength' ? 'Nothing ticked: the current design is shown on its own; tick cars above to compare them.' : 'Nothing ticked: tick a car above to see its results.'}</p>}
-        {cars.length === 1 && <p className="hint">{cars[0]!.snap ? `“${cars[0]!.tag}”` : 'The current design'} alone; tick others above to see them beside it.</p>}
+        {mode === 'map' && <MapSettings />}
+        {mode !== 'map' && !cars.length && <p className="hint">{mode === 'corners' || mode === 'vehicles' || mode === 'strength' ? 'Nothing ticked: the current design is shown on its own; tick cars above to compare them.' : 'Nothing ticked: tick a car above to see its results.'}</p>}
+        {mode !== 'map' && cars.length === 1 && <p className="hint">{cars[0]!.snap ? `“${cars[0]!.tag}”` : 'The current design'} alone; tick others above to see them beside it.</p>}
       </Section>
       <LibraryPanel />
     </div>
@@ -406,6 +410,7 @@ function CompareView({ corner, vehicle }: { corner: Model; vehicle: VehicleModel
   // F29 / N5: the setup's character of every car ticked, each in its color.
   if (mode === 'character') return <CharacterPanel cars={cars} />;
   if (mode === 'strength') return <StrengthResults cars={cars} />;
+  if (mode === 'map') return <DesignMapView />;
   if (!cars.length) return <section className="panel compare-panel"><h2>Results</h2><p className="muted small-text">Nothing ticked: add or tick a car (left) to see its results.</p></section>;
   // Round 16, R2: the corners worked out for Results → Corners only (Vehicles and Tests show whole cars).
   return <EachCar cars={cars} on withCorner={mode === 'corners' ? 'only' : false} slow current={current}>{(models) => <CompareBody models={models} />}</EachCar>;

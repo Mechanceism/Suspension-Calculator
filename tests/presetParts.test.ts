@@ -5,6 +5,7 @@ import { brakesOf, buildVehicleProblem } from '../src/app/optimizer';
 import { fitsWheel } from '../src/core/vehicle/brakes';
 import { torqueReactionOf } from '../src/app/torqueReaction';
 import { shimmyParams, shimmyKicks } from '../src/core/optimize/shimmyOf';
+import { evaluateVehicle, vehicleGoalValue } from '../src/core/optimize/vehicle';
 import { runTest } from '../src/core';
 import { segmentSpec, planOption, driverSpeedOf, TEST_PRESETS, type TestDesign } from '../src/app/tests';
 import type { AppState } from '../src/app/store';
@@ -111,6 +112,24 @@ describe('the preset cars’ parts (round 47, B11)', () => {
         expect(k.fresh.shimmies, `${id} new at ${u}`).toBe(false);
         expect(k.worn.shimmies, `${id} worn at ${u}`).toBe(id === 'formula' && u === 35);
       }
+    }
+  });
+
+  it('load cases its own tires reach; every preset evaluated on them, its load transfer a little ahead of its weight', () => {
+    for (const [id, d] of cars) {
+      const spec = CAR_PROFILES.find((c) => c.id === id)!;
+      const g = d.tires[0]!.grip;
+      expect(d.vehicleOptimizer.lateralG.value, id).toBeLessThanOrEqual(0.9 * g.pDy1.value + 1e-9);
+      expect(d.vehicleOptimizer.lateralG.value, id).toBeLessThanOrEqual((0.8 * (spec.front.halfTrack + spec.rear.halfTrack)) / 2 / spec.cgHeight + 1e-9);
+      expect(d.vehicleOptimizer.brakingG.value, id).toBeLessThanOrEqual(0.9 * g.pDx1.value + 1e-9);
+      const p = buildVehicleProblem({ ...d, tests: [] } as never).problem;
+      const e = evaluateVehicle(p, Object.fromEntries(Object.entries(p.designs).map(([r, x]) => [r, x!.geometry])) as never);
+      expect(e, id).not.toBeNull();
+      // (A kart and a mower have no suspension to balance it: their rear takes most.)
+      if (id === 'kart' || id === 'mower') continue;
+      const lltd = vehicleGoalValue('lltd', p, e!)!;
+      expect(lltd - 100 * spec.frontShare, id).toBeGreaterThan(-1);
+      expect(lltd - 100 * spec.frontShare, id).toBeLessThan(13);
     }
   });
 

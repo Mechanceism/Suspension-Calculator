@@ -238,7 +238,7 @@ export const CAR_PROFILES: CarProfileSpec[] = [
     brakeParts: { pedalRatio: 5.5, boost: 1, mcBoreF: 15.9, mcBoreR: 15.9, pistonDiaF: 34, pistonsF: 2, pistonDiaR: 30, pistonsR: 2, padMuF: 0.42, padMuR: 0.42, rotorRF: 107, rotorRR: 107, padHeight: 35, brakeRoom: 45, rotorMassF: 1.6, rotorMassR: 1.6, cooling: 18, fadeStart: 400, fadeEnd: 650, complianceF: 150, complianceR: 150 },
     // Bias-ply trail tires on pavement (μ ≈ 0.85), a tube frame.
     tireParts: { grip: { pDy1: 0.85, pDx1: 0.9, pKy1: 9 }, rolling: 0.02, relaxation: 250, damping: 150 }, frameTwist: 6000, seat: { behindFront: 1150, height: 550 },
-    inertia: [250, 800, 900], droop: 180, bump: 200, rack: [85, 70], bars: [15, 0],
+    inertia: [250, 800, 900], droop: 180, bump: 200, rack: [85, 70], bars: [15, 15],
     // ≈ 100 hp through a CVT, taken as one ratio (≈ 110 km/h at the most rpm).
     engine: { torque: 95, torqueRpm: 6000, power: 75, powerRpm: 8000, redline: 8500, idle: 1300, clutch: 2500, ratio: 10, efficiency: 82, sits: 'rear' },
   },

@@ -159,6 +159,12 @@ export function profileDesign(p: CarProfileSpec): DesignState {
   // (Round 47, B11: the class's own grip coefficients.)
   const ownGrip = Object.fromEntries(Object.entries(p.tireParts?.grip ?? {}).map(([k, v]) => [k, field(v as number, MF_META[k as MFKey].quantity)]));
   const tires = d.tires.map((t) => ({ ...t, grip: { ...t.grip, ...ownGrip, fz0: field(round(meanLoad, 10), 'force'), p0: field((p.front.tire.pressure + p.rear.tire.pressure) / 2, 'pressure') } }));
+  // Round 47, B11: the load cases the car's own tires can reach (the generic 1 g is past a mower's, pickup's or UTV's grip, and
+  // a mower's rollover): 90 % of the peak grip, down to 0.05 g; cornering at most 80 % of the static rollover threshold.
+  const down = (g: number) => Math.floor(g * 20 + 1e-9) / 20;
+  const peak = (k: 'pDy1' | 'pDx1') => tires[0]!.grip[k].value;
+  const rollover = (p.front.halfTrack + p.rear.halfTrack) / 2 / p.cgHeight;
+  const vehicleOptimizer = { ...d.vehicleOptimizer, lateralG: field(down(Math.min(0.9 * peak('pDy1'), 0.8 * rollover)), 'ratio'), brakingG: field(down(0.9 * peak('pDx1')), 'ratio') };
   // (Round 47, B11: the class's own brakes over the fields' starting values.)
   const brakeQ = (k: string): Quantity => ((BRAKE_META as Record<string, { quantity: Quantity }>)[k] ?? (FADE_META as Record<string, { quantity: Quantity }>)[k] ?? (BRAKE_MORE_META as Record<string, { quantity: Quantity }>)[k])!.quantity;
   const brakes: BrakeSettings = p.brakeParts ? {
@@ -179,7 +185,7 @@ export function profileDesign(p: CarProfileSpec): DesignState {
     },
     droop: p.droop, bump: p.bump,
     corners: { FL: front, FR: front, RL: rear, RR: rear },
-    links, settings, vehicle, tires, brakes,
+    links, settings, vehicle, tires, brakes, vehicleOptimizer,
     // (Round 47, B11/B12: the class's steering damper and its free play when worn.)
     shimmy: { ...d.shimmy, ...(p.steering.damper !== undefined ? { shimDamper: field(p.steering.damper, 'ratio') } : {}), ...(p.steering.freePlay !== undefined ? { freePlay: field(p.steering.freePlay, 'angle') } : {}) },
     ...(p.aero ? { aero: { ...d.aero, on: true, file: null, CdA: field(p.aero.CdA, 'ratio'), downF: field(p.aero.downF, 'ratio'), downR: field(p.aero.downR, 'ratio') } } : {}),

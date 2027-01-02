@@ -118,8 +118,58 @@ async function look(results: string, zfile: string) {
   console.log(`spread of the laps: ${(1000 * sd(all.map((r) => r.time!))).toFixed(1)} ms`);
 }
 
+/**
+ * Round 46: the screening drives. Each drive of `file` driven instead with one plan and no driver's search (`ladder: false`),
+ * the plan the centre design's full drive ended with (from `centre`, the runner's output for it): its line, its grip
+ * targets, as the search's round would hold them for small moves.
+ */
+async function screen(file: string, centre: string, out: string) {
+  const { CREST_KEEPS } = await import('../src/core/tests/run');
+  const c = readFileSync(centre, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as { id: string; plan?: Record<string, unknown>[] }).find((r) => r.id === 'c|0');
+  if (!c?.plan) throw new Error('No centre drive (c|0) in ' + centre);
+  const start = c.plan.map((s) => (s.grip === null || s.grip === undefined ? null : {
+    shape: s.approach ?? 'plan', target: s.grip, ...(s.capped ? { capped: true } : {}), ...(s.pushFrom ? { from: s.pushFrom } : {}),
+    ...(s.level ? { lineLevel: s.level } : {}), ...(s.variant !== null && s.variant !== undefined ? { lineVariant: s.variant } : {}),
+    ...(s.wider ? { wider: true } : {}), ...(typeof s.corner === 'number' && s.corner < 1 ? { corner: s.corner } : {}),
+    ...(s.crest ? { crest: (CREST_KEEPS as readonly unknown[]).indexOf(s.crest) + 1 } : {}),
+  }));
+  const lines = readFileSync(file, 'utf8').split('\n').filter(Boolean).map((l) => {
+    const d = JSON.parse(l) as { id: string; name: string; args: string };
+    const a = JSON.parse(d.args) as { opts: { plan?: Record<string, unknown> } };
+    if (a.opts.plan) a.opts.plan = { ...a.opts.plan, ladder: false, start };
+    return JSON.stringify({ ...d, args: JSON.stringify(a) });
+  });
+  writeFileSync(out, lines.join('\n') + '\n');
+  console.log(`${lines.length} screening drives in ${out}; the plan: ${JSON.stringify(start)}`);
+}
+
+/** Round 46: the screening drives against the full ones: the same designs ranked alike, how much quicker, and the search's question. */
+async function compare(full: string, quick: string) {
+  const { rankCorrelation } = await import('../src/core/optimize/lapModel');
+  type R = { id: string; time?: number; passed?: boolean; ms: number };
+  const read = (f: string) => new Map(readFileSync(f, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as R).map((r) => [r.id, r]));
+  const F = read(full), Q = read(quick);
+  const both = [...F.keys()].filter((id) => Number.isFinite(F.get(id)!.time) && Number.isFinite(Q.get(id)?.time));
+  const ft = both.map((id) => F.get(id)!.time!), qt = both.map((id) => Q.get(id)!.time!);
+  const fms = both.reduce((a, id) => a + F.get(id)!.ms, 0), qms = both.reduce((a, id) => a + Q.get(id)!.ms, 0);
+  const agree = both.filter((id) => F.get(id)!.passed === Q.get(id)!.passed).length;
+  console.log(`${both.length} designs: rank correlation ${rankCorrelation(ft, qt).toFixed(2)}; the screen ${(fms / qms).toFixed(1)}× quicker (${(fms / both.length).toFixed(0)} → ${(qms / both.length).toFixed(0)} ms a drive); pass / fail alike ${(100 * agree / both.length).toFixed(0)} %`);
+  const pool = Number(opt('pool', '36')), pick = Number(opt('pick', '12'));
+  let hit = 0, reps = 0, gain = 0;
+  for (let k = 0; k + pool <= both.length; k += pool) {
+    const P = both.slice(k, k + pool), quickest = (xs: string[]) => Math.min(...xs.filter((id) => F.get(id)!.passed).map((id) => F.get(id)!.time!));
+    const byScreen = [...P].sort((a, b) => Number(!Q.get(a)!.passed) - Number(!Q.get(b)!.passed) || Q.get(a)!.time! - Q.get(b)!.time!).slice(0, pick);
+    if (quickest(byScreen) === quickest(P)) hit++;
+    if (Number.isFinite(quickest(byScreen)) && Number.isFinite(quickest(P.slice(0, pick)))) gain += quickest(P.slice(0, pick)) - quickest(byScreen);
+    reps++;
+  }
+  console.log(`picking ${pick} of ${pool} by the screen: the pool's quickest (full drive, passed) among them ${(100 * hit / Math.max(1, reps)).toFixed(0)} % (random ${(100 * pick / pool).toFixed(0)} %), quickest ${(1000 * gain / Math.max(1, reps)).toFixed(1)} ms quicker than random`);
+}
+
 const [cmd, file, second] = args;
 const asScript = !!process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
 if (!asScript) { /* imported */ } else if (cmd === 'make' && file) await make(file);
 else if (cmd === 'look' && file && second) await look(file, second);
+else if (cmd === 'screen' && file && second && args[3]) await screen(file, second, args[3]);
+else if (cmd === 'compare' && file && second) await compare(file, second);
 else console.log('npx tsx scripts/lapModel.ts make drives.jsonl --car … --test … | look results.jsonl drives.z.json');

@@ -20,7 +20,7 @@ import { create } from 'zustand';
 import { parseValue, type Quantity } from '../../core/units/units';
 import { CORNER_IDS, isFront, type CornerId } from '../../core/vehicle/vehicle';
 import { segmentLongG, segmentLatG, segmentDuration, type PathKind } from '../../core/tests/segments';
-import { LINE_VARIANTS, LINE_SHARES, type TestRun, type StateResult, type PlaybackFrame } from '../../core/tests/run';
+import { LINE_VARIANTS, LINE_SHARES, type TestRun, type StateResult, type PlaybackFrame, type PlanStart } from '../../core/tests/run';
 import { CHECK_IDS, CHECK_META, PROFILES, cloneProfile, effectiveChecks, rulesSummary, slowsFor, type CheckProfile, type CheckId, type Severity, type BuiltinProfile, type Finding } from '../../core/tests/checks';
 import { secondOf } from '../second';
 import { useApp, BRAKE_MORE_META, mergedCorners, layoutOf, rootOf, type Field, type AppState } from '../store';
@@ -53,7 +53,7 @@ import { fromDisplay, localNow, toDisplay, useDisplay } from '../units';
 import { openOptimizeSettings, useOptimizeMenu } from '../optimizeMenuStore';
 import { RunWith, named } from './RunWith';
 import { OutsideUsual, outsideOfCar } from './OutsideUsual';
-import { useLoop, estimateText, setGoalRate, setFlatStop, setLearnPool, optimizeTests, exploreRanges, acceptExploration, acceptSplit, setMaxWiden, isUnfixable, WIDEN_CHOICES, widenLabel, MIN_STEP_CHOICES, setMinStep, stepLabel, DRIVE_TRIES_CHOICES, setDriveTries, SEARCH_MOVES_CHOICES, setSearchMoves, resetHeldLearning, tuneSpringsDampers, setRateSettings, rateVars, RATE_SPREAD_CHOICES, RATE_BUDGET_CHOICES, rateTuningSummary, setSizeBrakes, sizeBrakesFrom, testsInScope, answerLimitAsk, pickedTests, type Scope } from '../testOptimize';
+import { useLoop, estimateText, setGoalRate, setFlatStop, setLearnPool, setScreenFull, optimizeTests, exploreRanges, acceptExploration, acceptSplit, setMaxWiden, isUnfixable, WIDEN_CHOICES, widenLabel, MIN_STEP_CHOICES, setMinStep, stepLabel, DRIVE_TRIES_CHOICES, setDriveTries, SEARCH_MOVES_CHOICES, setSearchMoves, resetHeldLearning, tuneSpringsDampers, setRateSettings, rateVars, RATE_SPREAD_CHOICES, RATE_BUDGET_CHOICES, rateTuningSummary, setSizeBrakes, sizeBrakesFrom, testsInScope, answerLimitAsk, pickedTests, type Scope } from '../testOptimize';
 import type { RoundProgress, LimitAsk } from '../testOptimize';
 import { CHECK_MIN } from '../../core/optimize/heldLearning';
 import { SensitivityReport } from './SearchTools';
@@ -168,8 +168,24 @@ export function setOptimizeLaneCar(problem: Parameters<typeof carWidthOf>[0] | n
 export const optimizeLaneCarWidth = () => optimizeLaneCar;
 
 /** The run options for a test; `frames`: also the playback frames (Run = Play; not for the optimizers). */
+/**
+ * Round 46: the screening drives — a test's copy driven with one plan, no driver's search (`ladder: false`), the plan
+ * given (the round's kept design's, segment by segment). Kept beside the copy, never in it: a test saved can't carry it.
+ */
+const screenPlans = new WeakMap<TestDesign, (PlanStart | null)[]>();
+export function asScreen(test: TestDesign, start: (PlanStart | null)[] | undefined): TestDesign {
+  const t = { ...test };
+  screenPlans.set(t, start ?? []);
+  return t;
+}
+const planOf = (test: TestDesign) => {
+  const sp = screenPlans.get(test);
+  if (!sp) return planOption(test);
+  const po = planOption(test, false);
+  return po.plan ? { plan: { ...po.plan, ...(sp.length ? { start: sp } : {}) } } : {};
+};
 const runOptionsOf = (test: TestDesign, frames: boolean, optimizing = false) =>
-  ({ onFail: test.onFail, speedLimits: true, ride: test.ride !== false, handling: test.ride !== false && test.handling !== false, driverSpeed: driverSpeedOf(test), ...planOption(test), ...(frames ? { frames: true } : {}),
+  ({ onFail: test.onFail, speedLimits: true, ride: test.ride !== false, handling: test.ride !== false && test.handling !== false, driverSpeed: driverSpeedOf(test), ...planOf(test), ...(frames ? { frames: true } : {}),
     ...(optimizing && optimizeLaneCar ? { laneCarWidth: optimizeLaneCar } : {}) });
 
 /** Round 44: the library's group (everything but the geometry: the car, the course, the options, the engine) a test's drive of
@@ -1487,6 +1503,12 @@ export function TestsOptimizerSettings() {
         <input className="value-input small" type="number" min={0} max={8} step={1} value={loop.learnPool} disabled={loop.running} aria-label="Learned picks"
           onChange={(e) => { const v = Math.round(Number(e.target.value)); if (Number.isFinite(v) && v >= 0 && v <= 8) setLearnPool(v); }} />
         <span className="muted small-text">× the near tries drawn, the best by the model driven (3 = the default; 0 = off)</span>
+      </div>
+      <div className="jm-row" title="Round 46: the driving search drives its tries first with this round's plan and no driver's search (about 3× quicker a drive; for small moves most give the very lap a full drive would), then drives this many of the best in full: only those can be kept. It saves time when the tries outnumber the workers (4 workers: 15 % in the trial; 12: none, a batch is one wave either way). 0: off. Saved with the project.">
+        <span className="muted">Screen first</span>
+        <input className="value-input small" type="number" min={0} max={12} step={1} value={loop.screenFull} disabled={loop.running} aria-label="Screen first"
+          onChange={(e) => { const v = Math.round(Number(e.target.value)); if (Number.isFinite(v) && v >= 0 && v <= 12) setScreenFull(v); }} />
+        <span className="muted small-text">best screened tries driven in full a batch (0 = off, the default; helps with few workers)</span>
       </div>
     </div>
   );

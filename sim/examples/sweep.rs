@@ -41,7 +41,7 @@ fn main() {
                         fails.dedup();
                         serde_json::json!({ "id": id, "ms": ms, "time": v["time"], "planned": v["plannedTime"], "passed": v["passed"], "severity": v["severity"],
                             "segs": segs.map(|a| a.iter().map(|g| g["time"].clone()).collect::<Vec<_>>()),
-                            "plan": segs.map(|a| a.iter().map(|g| serde_json::json!({ "planned": g["plannedTime"], "approach": g["approach"], "variant": g["lineVariant"], "level": g["lineLevel"], "grip": g["gripTarget"], "pushFrom": g["pushFrom"], "quicker": g["drivenQuicker"], "capped": g["capped"] })).collect::<Vec<_>>()),
+                            "plan": segs.map(|a| a.iter().map(|g| serde_json::json!({ "planned": g["plannedTime"], "approach": g["approach"], "variant": g["lineVariant"], "level": g["lineLevel"], "grip": g["gripTarget"], "pushFrom": g["pushFrom"], "quicker": g["drivenQuicker"], "capped": g["capped"], "wider": g["wider"], "corner": g["cornerSpeed"], "crest": g["crestKeep"] })).collect::<Vec<_>>()),
                             "line": v["lineCheck"], "ended": v["ended"], "error": v["error"],
                             // (What failed, by where it is in the run and its check: which one a design fails.)
                             "fails": fails })

@@ -1477,12 +1477,20 @@ export interface LoopSettings {
    * learned from the run's drives thinks best (each still driven before it is kept); 0: off, every try drawn is driven.
    */
   learnPool: number;
+  /**
+   * Round 46: the screening drives — the driving search drives its tries with the round's plan and no driver's search
+   * (about 3× quicker; for small moves most give the very lap the full drive would), then drives in full only this many,
+   * the best screened; only those can be kept. 0: off, every try driven in full.
+   */
+  screenFull: number;
 }
 /** G5: the defaults (older files: what they ran with). */
 export const DEFAULT_GOAL_RATE = 1;
 export const DEFAULT_FLAT_STOP = 0.5;
 /** Round 45: the learned picks' pool (3: a third of the near tries drawn are driven). */
 export const DEFAULT_LEARN_POOL = 3;
+/** Round 46: the screening drives' full drives a batch (0: off). */
+export const DEFAULT_SCREEN_FULL = 0;
 /** Round 19: the search plan's defaults (what a 12-worker computer used before: older files give the same results). */
 export const DEFAULT_SEARCH_BATCH = 12;
 export const DEFAULT_RATE_BATCH = 12;

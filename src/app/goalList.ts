@@ -91,6 +91,36 @@ export function scopeText(r: Pick<GoalRow, 'kind' | 'corners'>): string {
   return ({ 'FL,FR,RL,RR': 'All', 'FL,FR': 'Front', 'RL,RR': 'Rear', 'FL,RL': 'Left', 'FR,RR': 'Right' } as Record<string, string>)[c] ?? c.replace(/,/g, ' ');
 }
 
+/**
+ * Round 47, B1 (the user: "what if the user wants to lower a priority of just 1 goal … they also would have to judge how
+ * many goals there are to then rank them"): a goal's **Priority**, one choice in place of a weight and a level. Must and
+ * If possible are levels (met first; met only as far as it costs nothing above); High, Normal and Low are weights within
+ * the normal level, ×4, ×1 and ×¼ (a goal's points, or its squared miss in the geometry optimizers, times its weight);
+ * Custom keeps any other weight.
+ */
+export type Priority = 'must' | 'high' | 'normal' | 'low' | 'ifPossible' | 'custom';
+export const PRIORITY_WEIGHTS = { high: 4, normal: 1, low: 0.25 } as const;
+export const PRIORITIES: readonly { id: Priority; label: string; title: string }[] = [
+  { id: 'must', label: 'Must', title: 'Must be met: met before any other goal is looked at. The others only get what doesn’t take it out of its tolerance.' },
+  { id: 'high', label: 'High', title: 'High: counts 4 times as much as a Normal goal.' },
+  { id: 'normal', label: 'Normal', title: 'Normal: the usual priority. Lower or raise one goal without touching the others.' },
+  { id: 'low', label: 'Low', title: 'Low: counts a quarter as much as a Normal goal.' },
+  { id: 'ifPossible', label: 'If possible', title: 'If possible: only met as far as it costs no goal above it.' },
+  { id: 'custom', label: 'Custom…', title: 'Custom: your own weight against the Normal goals (1 = Normal, 2 = twice as much, 0 = not counted).' },
+];
+/** A goal's priority, from its level and weight (a weight of another value: Custom). */
+export function priorityOf(g: Pick<GoalSetting, 'level' | 'weight'>): Priority {
+  if (g.level) return g.level;
+  const w = g.weight.value;
+  return w === PRIORITY_WEIGHTS.high ? 'high' : w === PRIORITY_WEIGHTS.normal ? 'normal' : w === PRIORITY_WEIGHTS.low ? 'low' : 'custom';
+}
+/** What choosing a priority sets: the level and the weight (Must and If possible: weight 1; Custom: the weight kept). */
+export function withPriority(p: Priority, g: Pick<GoalSetting, 'weight'>): { level: GoalSetting['level']; weight: Field } {
+  if (p === 'must' || p === 'ifPossible') return { level: p, weight: fieldOf(1) };
+  if (p === 'custom') return { level: undefined, weight: g.weight };
+  return { level: undefined, weight: fieldOf(PRIORITY_WEIGHTS[p]) };
+}
+
 /** N3: a row's range or lower limit, as the optimizers take it. */
 export function bandOf(kind: ListKind, g: GoalSetting): { lo?: number; hi?: number } {
   if (LOWER_LIMIT_GOALS.includes(kind)) return g.lo && Number.isFinite(g.lo.value) ? { lo: g.lo.value } : {};

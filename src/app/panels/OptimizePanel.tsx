@@ -20,7 +20,7 @@ import {
 } from '../../core/optimize/vehicle';
 import {
   LIST_KINDS, newRow, isScoped, cornerKindOf, metaOf, rangeable, rowCorners, rowCovers, scopeText, usedByCar, goalOn, goalConflicts,
-  cornerGoalsOf, TEST_KINDS, FIXED_WANT, INSIDE_DEFAULT, pairOf, wantOf, type GoalRow, type ListKind, type ListRow,
+  cornerGoalsOf, TEST_KINDS, FIXED_WANT, INSIDE_DEFAULT, pairOf, wantOf, PRIORITIES, priorityOf, withPriority, type Priority, type GoalRow, type ListKind, type ListRow,
 } from '../goalList';
 import { testsOfSource } from '../tests';
 import { cornerLimitKind, endsOf, followGoals, limitMeta, LIMIT_KINDS, MAX_ONLY, newLimit, rowBlocks, type LimitRow } from '../limitList';
@@ -254,7 +254,7 @@ function GoalList({ rows, show, now, onChange, kinds, addCorners, conflicts, emp
       what={['goal', 'goals']} rows={rows} {...(show ? { show } : {})} kinds={kinds} onChange={onChange} notes={new Map<string, { text: ReactNode; blocked?: boolean }>([...[...(notes ?? [])].map(([id, text]): [string, { text: ReactNode }] => [id, { text }]), ...rowNotes(blocks)])} warn={conflicts} empty={empty} {...(lead ? { lead } : {})}
       {...picking} nameOf={(k) => metaFor(k).short} make={(k, on) => newRow(k, addCorners, on)}
       titleOf={(g) => { const m = metaFor(g.kind); return `${m.label}${m.unit ? ` (${m.unit})` : ''}. ${m.hint}${usedByCar(g.kind) === 'design' ? ' Kept for each design in its corners.' : ''}${conflicts.has(g.id) ? ' ⚠ Another row of this goal with another target covers a design this one covers: the optimizer settles between them.' : ''}`; }}
-      columns={<><th title="What the goal wants: exactly a value, below or above one, between or outside two, or as low or high as possible">Want</th><th title="How much a goal counts. Its level comes first: goals that must be met, then normal ones, then those to meet if possible. The number is its weight against the other goals of the same level.">Counts</th><th>Now</th></>}
+      columns={<><th title="What the goal wants: exactly a value, below or above one, between or outside two, or as low or high as possible">Want</th><th title="How much a goal counts: Must goals are met first, then High, Normal and Low ones by how much each counts, then the If possible ones. Every goal starts at Normal: change one without touching the others.">Priority</th><th>Now</th></>}
       cells={(g, patch) => {
         const m = metaFor(g.kind);
         return (
@@ -263,8 +263,7 @@ function GoalList({ rows, show, now, onChange, kinds, addCorners, conflicts, emp
               <GoalAsk kind={g.kind} m={m} g={g} onChange={patch} />
             </td>
             <td className="goal-counts">
-              <ValueInput field={g.weight} unit="" width={36} onCommit={(t) => patch({ weight: parseField(t, 'ratio', g.weight) })} />
-              {g.kind !== 'testTime' && <LevelPick level={g.level} onChange={(level) => patch({ level })} />}
+              <PriorityPick g={g} levels={g.kind !== 'testTime'} onChange={patch} />
             </td>
             <td className="mono muted goal-now">{now ? nowText(g, m.unit, now(g)) : '…'} <span className="unit nowrap">{g.kind === 'bumpSteer' ? '° (max)' : disp.conv(m.unit).unit}</span></td>
           </>
@@ -273,18 +272,27 @@ function GoalList({ rows, show, now, onChange, kinds, addCorners, conflicts, emp
     />
   );
 }
-/** Round 40: a goal's level, beside its weight (the weight decides between goals of one level). */
-const LEVEL_PICKS: { id: GoalSetting['level']; label: string; title: string }[] = [
-  { id: 'must', label: 'Must', title: 'Must meet: met before the others are looked at. The others only get what doesn’t take it out of its tolerance.' },
-  { id: undefined, label: 'Normal', title: 'Normal: a balance between the goals of this level, by their weights.' },
-  { id: 'ifPossible', label: 'If possible', title: 'If possible: only met as far as it costs no goal of the levels above.' },
-];
-function LevelPick({ level, onChange }: { level: GoalSetting['level']; onChange: (level: GoalSetting['level']) => void }) {
-  const at = LEVEL_PICKS.find((l) => l.id === level) ?? LEVEL_PICKS[1]!;
+/**
+ * Round 47, B1: a goal's priority, one dropdown (Must, High, Normal, Low, If possible, Custom…); Custom shows the weight.
+ * `levels` false (Test time, which has no level): High, Normal, Low and Custom only.
+ */
+function PriorityPick({ g, levels, onChange }: { g: GoalRow; levels: boolean; onChange: (p: Partial<GoalRow>) => void }) {
+  const now = priorityOf(g);
+  // Custom chosen stays open while its weight is typed (even at a value High, Normal or Low also have).
+  const [custom, setCustom] = useState(false);
+  const at: Priority = custom && !g.level ? 'custom' : now;
+  const choices = PRIORITIES.filter((p) => levels || (p.id !== 'must' && p.id !== 'ifPossible'));
+  const title = PRIORITIES.find((p) => p.id === at)?.title ?? '';
+  const weighted = at === 'custom' || (!!g.level && g.weight.value !== 1);
   return (
-    <select className={`level-pick ${level ?? 'normal'}`} aria-label="Level" value={level ?? ''} title={at.title} onChange={(e) => onChange((e.target.value || undefined) as GoalSetting['level'])}>
-      {LEVEL_PICKS.map((l) => <option key={l.label} value={l.id ?? ''} title={l.title}>{l.label}</option>)}
-    </select>
+    <>
+      <select className={`level-pick ${at}`} aria-label="Priority" value={at} title={title}
+        onChange={(e) => { const p = e.target.value as Priority; setCustom(p === 'custom'); onChange(withPriority(p, g)); }}>
+        {choices.map((p) => <option key={p.id} value={p.id} title={p.title}>{p.label}</option>)}
+      </select>
+      {weighted && <span title="The weight against the Normal goals: 1 = Normal, 2 = twice as much, 0 = not counted">
+        <ValueInput field={g.weight} unit="" width={36} onCommit={(t) => onChange({ weight: parseField(t, 'ratio', g.weight) })} /></span>}
+    </>
   );
 }
 /** O6: a row's name shows it in the tab's middle (not in the Optimize window beside another tab: there's no such view there). */

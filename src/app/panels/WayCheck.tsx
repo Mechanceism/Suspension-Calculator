@@ -92,7 +92,7 @@ function drivenText(d: DrivenPair): string {
   if (!a || !b) return 'It couldn’t be driven on the tests.';
   const time = a.time !== null && b.time !== null ? `the time ${a.time.toFixed(2)} → ${b.time.toFixed(2)} s, ` : '';
   const pass = b.passed ? 'it passes' : 'it fails a test';
-  const list = keeps(b.judged, a.judged) ? 'better by your goal list' : 'worse by your goal list at these weights';
+  const list = keeps(b.judged, a.judged) ? 'better by your goal list' : 'worse by your goal list at these priorities';
   return `Driven on the tests: ${time}${pass}; ${list} (score ${a.judged.score.toFixed(2)} → ${b.judged.score.toFixed(2)}).`;
 }
 

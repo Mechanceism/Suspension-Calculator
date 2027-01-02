@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { useApp, defaultDesign } from '../src/app/store';
+import { useApp, baseDesign } from '../src/app/store';
 import { separateRear } from '../src/app/testOptimize';
 
 // Round 4 (F23): separating the rear design from the front's (for the offer after an optimize run).
 describe('separating the front and rear designs', () => {
   it('the rear gets its own copy (or the one given) and the front ranges for its points', () => {
-    const d = defaultDesign();
+    const d = baseDesign();
     const f = (v: number) => ({ text: String(v), value: v });
     useApp.setState({ ...d, vehicleOptimizer: { ...d.vehicleOptimizer, ranges: { 'FL.ucaFwd.y': { lo: f(250), hi: f(300) } } } });
     expect(useApp.getState().links.rearFromFront).toBe(true);

@@ -1,7 +1,7 @@
 import { describe, expect, it, beforeEach } from 'vitest';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { defaultDesign, useApp, pickDesign, type AppState, type DesignState } from '../src/app/store';
+import { baseDesign, useApp, pickDesign, type AppState, type DesignState } from '../src/app/store';
 import { USE_CASE_DIMS, allDims, dimCounts, dimLockKey, dimRangeKey, dimState, framePointKeys, isAdded, DIM_MEASURE } from '../src/app/keyDims';
 import { addDim, applySuggestions, chooseDim, removeDim, showDim } from '../src/app/keyDimActions';
 import { KeyDimensionsPage, lookOf } from '../src/app/panels/KeyDimensionsPage';
@@ -10,7 +10,7 @@ import { useOptimizeMenu } from '../src/app/optimizeMenuStore';
 import { serializeProject, importProject, FORMAT_VERSION } from '../src/app/project';
 import { KEY_DIMS } from '../src/core/optimize/keyDims';
 
-const reset = () => useApp.setState({ ...defaultDesign(), keyDimShown: null, vehOptUndo: null } as Partial<AppState>);
+const reset = () => useApp.setState({ ...baseDesign(), keyDimShown: null, vehOptUndo: null } as Partial<AppState>);
 const st = () => useApp.getState();
 
 // Round 9, K3: the Key dimensions page.

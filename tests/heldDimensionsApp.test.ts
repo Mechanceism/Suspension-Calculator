@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { useApp, defaultDesign } from '../src/app/store';
+import { useApp, baseDesign } from '../src/app/store';
 import { initHeldDimensions, permanentAllowed } from '../src/app/heldDimensions';
 import { buildProblem } from '../src/app/optimizer';
 import { serializeProject, importProject } from '../src/app/project';
@@ -40,7 +40,7 @@ describe('held dimensions in the app', () => {
   });
 
   it('is saved with the project and held by the optimizer', () => {
-    const d = defaultDesign();
+    const d = baseDesign();
     d.dimensions = [{ id: 'x', root: 'FL', a: 'trInner', b: 'trOuter', measure: 'distance', value: 340, travel: null },
       { id: 'y', root: 'FL', a: 'lcaFwd', b: 'lcaOut', measure: 'front', value: 2, travel: 0 }];
     const r = importProject(JSON.parse(JSON.stringify(serializeProject(d, 'Dims'))));

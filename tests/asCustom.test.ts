@@ -1,7 +1,7 @@
 // Round 28, C2: every corner type as a custom linkage that moves exactly as it does — camber, toe, the coilover's
 // length (its motion ratio), KPI, caster and the roll center through travel, and toe with steering.
 import { beforeEach, describe, expect, it } from 'vitest';
-import { useApp, defaultDesign, toGeometry } from '../src/app/store';
+import { useApp, baseDesign, toGeometry } from '../src/app/store';
 import { DoubleWishbone, characteristics, customFreedom, customProblems } from '../src/core';
 import { customOf, customRefusal } from '../src/core/suspension/asCustom';
 import type { DoubleWishboneGeometry } from '../src/core/suspension/doubleWishbone';
@@ -10,7 +10,7 @@ const travels = [-45, -20, 0, 25, 50];
 
 /** The active corner's design after `setup`. */
 function geometryAfter(setup: () => void): DoubleWishboneGeometry {
-  useApp.getState().applyDesign(defaultDesign(), null, null);
+  useApp.getState().applyDesign(baseDesign(), null, null);
   useApp.getState().setActiveCorner('FL');
   setup();
   return toGeometry(useApp.getState().geom);
@@ -42,7 +42,7 @@ function sameMotion(g: DoubleWishboneGeometry) {
   return c;
 }
 
-beforeEach(() => { useApp.getState().applyDesign(defaultDesign(), null, null); });
+beforeEach(() => { useApp.getState().applyDesign(baseDesign(), null, null); });
 
 describe('a corner type as a custom linkage moves as it does', () => {
   it('double wishbone: the coilover on the lower arm, the upper arm, the upright', () => {

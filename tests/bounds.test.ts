@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { boundValues, activeBounds, evaluateVehicle, vehicleObjective, reportVehicle, type VehicleProblem } from '../src/core/optimize/vehicle';
-import { useApp, defaultDesign, type AppState } from '../src/app/store';
+import { useApp, baseDesign, type AppState } from '../src/app/store';
 import { USUAL_KINDS, newLimit, withEveryLimit, BY_SAFE } from '../src/app/limitList';
 import { usualLimits } from './usualLimits';
 import { buildVehicleProblem as buildVehicleProblem0 } from '../src/app/optimizer';
@@ -13,7 +13,7 @@ const buildVehicleProblem = (s: Parameters<typeof buildVehicleProblem0>[0], o?: 
 // F28 (round 5): bounds on the characteristics — generic, wide, the same for every car.
 const geoms = (p: VehicleProblem) => Object.fromEntries(Object.entries(p.designs).map(([r, d]) => [r, d!.geometry]));
 const problem = (limits = usualLimits(), ranges: Record<string, { lo: number; hi: number }> = {}) => {
-  const d = defaultDesign();
+  const d = baseDesign();
   const f = (x: number) => ({ text: String(x), value: x });
   return buildVehicleProblem({
     ...d,
@@ -84,7 +84,7 @@ describe('characteristic bounds', () => {
   });
 
   it('saved and read back with the project (format 96)', () => {
-    const d = defaultDesign();
+    const d = baseDesign();
     const o = d.vehicleOptimizer;
     // (Round 47, B5: a new project has the known bad ideas on, marked by BY_SAFE.)
     expect(o.limits.filter((l) => l.on).every((l) => l.by === BY_SAFE)).toBe(true);
@@ -98,7 +98,7 @@ describe('characteristic bounds', () => {
   });
 
   it('an older file: the limits it changed stay on, the ones left as they came are off', () => {
-    const file = JSON.parse(JSON.stringify(serializeProject(defaultDesign() as never, 'B')));
+    const file = JSON.parse(JSON.stringify(serializeProject(baseDesign() as never, 'B')));
     const f = (x: number) => ({ text: String(x), value: x });
     file.formatVersion = 95;
     delete file.vehicleOptimizer.limits;
@@ -118,7 +118,7 @@ describe('characteristic bounds', () => {
 describe('asking at a limit mid-run', () => {
   // (The KPI limit on, the rest off.)
   const start = () => {
-    useApp.getState().applyDesign(defaultDesign() as never, null, null);
+    useApp.getState().applyDesign(baseDesign() as never, null, null);
     useApp.getState().updateVehicleOptimizer((o) => ({ ...o, limits: [{ ...newLimit('kpi'), id: 'k' }, { ...newLimit('bumpSteer'), id: 'b' }] }));
   };
   const max = (id: string) => useApp.getState().vehicleOptimizer.limits.find((l) => l.id === id)!.max!.value;

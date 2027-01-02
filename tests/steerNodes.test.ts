@@ -4,7 +4,7 @@
 // travel the first's times the ratio of their per-turn travels, within its own limit; a Power steering node added
 // assists only the corners wired through it.
 import { beforeEach, describe, expect, it } from 'vitest';
-import { useApp, defaultDesign, pickDesign } from '../src/app/store';
+import { useApp, baseDesign, pickDesign } from '../src/app/store';
 import { nodeGraph, wireFor, ADDABLE, ONE_ONLY, type WireOp } from '../src/app/nodes/graph';
 import { applyWire, applyEdit, applyMode, addSteerRack, addAssist, removeDiffNode } from '../src/app/nodes/edits';
 import { serializeProject, importProject } from '../src/app/project';
@@ -19,7 +19,7 @@ import { segmentSpec, planOption, driverSpeedOf, TEST_PRESETS, type TestDesign }
 import { slow } from './slow';
 
 beforeEach(() => {
-  useApp.getState().applyDesign(defaultDesign(), null, null);
+  useApp.getState().applyDesign(baseDesign(), null, null);
   const s = useApp.getState();
   s.setLink('frontPair', false);
   s.setLink('rearPair', false);
@@ -170,7 +170,7 @@ describe('Steering and Power steering nodes added', () => {
     // A wire to a node that isn't there is dropped.
     saved.steerNodes.corners.RR = 'steering-9';
     expect(importProject(saved).design.steerNodes!.corners).toEqual({ RL: a });
-    useApp.getState().applyDesign(defaultDesign(), null, null);
+    useApp.getState().applyDesign(baseDesign(), null, null);
     initHistory();
     resetHistory();
     addSteerRack();

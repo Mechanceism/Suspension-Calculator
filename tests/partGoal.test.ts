@@ -5,12 +5,12 @@ import { evaluateVehicle, vehicleGoalValue, optimizeVehicle, VEHICLE_GOAL_META }
 import { slow } from './slow';
 import { DEFAULT_STRENGTH } from '../src/core/suspension/strength';
 import { SCOPED_GOALS } from '../src/core/optimize/vehicle';
-import { defaultDesign, type AppState } from '../src/app/store';
+import { baseDesign, type AppState } from '../src/app/store';
 import { buildVehicleProblem } from '../src/app/optimizer';
 import { newRow, familyOf } from '../src/app/goalList';
 
-function car(edit?: (d: ReturnType<typeof defaultDesign>) => void) {
-  const d = defaultDesign();
+function car(edit?: (d: ReturnType<typeof baseDesign>) => void) {
+  const d = baseDesign();
   d.vehicleOptimizer.goals = [newRow('partStrength')];
   edit?.(d);
   const p = buildVehicleProblem(d as unknown as AppState).problem;

@@ -37,7 +37,7 @@ export const FILE_COMMAND: Command = {
   effect: (args) => (!args[0] || args[0].toLowerCase() === 'list' ? 'read' : 'file'),
   help: [
     'The project, as the File menu: `file` (or `file list`) says its name, what’s unsaved, the projects kept in this browser and the car profiles;',
-    '`file new [<car profile number or name>] [discard]` (no profile: the sample layout, the tests too; a profile replaces the model and keeps the tests);',
+    '`file new [<car profile number or name>] [discard]` (no profile: the default car — the FSAE car, nothing locked —, the tests too; a profile replaces the model and keeps the tests);',
     '`file open <saved project> [discard]`; `file save [<name>]` (in this browser, as Save / Save as); `file export [all|model|tests|aero-sweep]` (downloads a file; aero-sweep: the conditions for a CFD project to run, as a CSV to fill in and import).',
     'New and Open replace the project and can’t be undone: with unsaved changes, add `discard` to go ahead (or `file save` first).',
   ].join('\n'),
@@ -70,7 +70,7 @@ export const FILE_COMMAND: Command = {
           const d = defaultDesign();
           s.applyDesign(d, null, modelSnapshot(d), testsSnapshot(d));
           resetHistory();
-          return ok('New project: the sample layout (no tests). Undo starts again from here.');
+          return ok('New project: the default car (the FSAE car, nothing locked; no tests). Undo starts again from here.');
         }
         const p = profileOf(want);
         if (!p) return fail(`No car profile “${want}”: \`file list\` lists them.`);

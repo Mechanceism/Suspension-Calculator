@@ -31,10 +31,10 @@ describe('the springs and dampers tuner', () => {
   it('a run without the ladder, started from a run\'s ladder choices, drives and scores as that run', async () => {
     const { runTest, planStartOf } = await import('../src/core/tests/run');
     const { testScore } = await import('../src/core/tests/score');
-    const { defaultDesign } = await import('../src/app/store');
+    const { baseDesign } = await import('../src/app/store');
     const { buildVehicleProblem } = await import('../src/app/optimizer');
     const { TEST_PRESETS, segmentSpec, planOption, driverSpeedOf } = await import('../src/app/tests');
-    const p = buildVehicleProblem(defaultDesign() as never).problem;
+    const p = buildVehicleProblem(baseDesign() as never).problem;
     const geoms = Object.fromEntries(Object.entries(p.designs).map(([r, d]) => [r, d!.geometry]));
     // The drag strip: at 95 % of its grip the car spins at the top end and the ladder steps down (M3f2: on the old
     // model it was Autocross (simple)'s hairpin; on the world model the presets other than the drag strip need no ladder).
@@ -58,11 +58,11 @@ describe('the springs and dampers tuner', () => {
   it('rates that make the tests as driven worse are put back; better ones kept', async () => {
     (globalThis as unknown as { confirm: () => boolean }).confirm = () => true;
     (globalThis as unknown as { window: unknown }).window = Object.assign(globalThis, { location: { search: '' } });
-    const { useApp, defaultDesign } = await import('../src/app/store');
+    const { useApp, baseDesign } = await import('../src/app/store');
     const { withUseCase } = await import('../src/app/useCases');
     const { tuneSpringsDampers, useLoop, setRateSettings } = await import('../src/app/testOptimize');
     const { runTestsTogether, useRun } = await import('../src/app/panels/TestsPanels');
-    const d0 = defaultDesign();
+    const d0 = baseDesign();
     useApp.getState().applyDesign({ ...d0, ...withUseCase(d0, 'track') } as never, null, null);
     setRateSettings({ springs: true, dampers: false, bars: false });
     const active = useApp.getState().tests.find((t) => t.name === 'Autocross (simple)')!;

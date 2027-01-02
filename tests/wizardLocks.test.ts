@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach } from 'vitest';
-import { useApp, defaultDesign, defaultOptimizerSetup, type AppState } from '../src/app/store';
+import { useApp, baseDesign, defaultOptimizerSetup, type AppState } from '../src/app/store';
 import { serializeProject, importProject, FORMAT_VERSION } from '../src/app/project';
 import { axleRoots, wizardKeys, lockKeys } from '../src/app/locks';
 import { buildProblem as buildProblem0 } from '../src/app/optimizer';
@@ -11,7 +11,7 @@ const buildProblem = (s: Parameters<typeof buildProblem0>[0]) => buildProblem0(o
 const f = (v: number) => ({ text: String(v), value: v });
 
 describe('setup wizard: entered values are locked', () => {
-  beforeEach(() => { useApp.setState({ ...defaultDesign() }); });
+  beforeEach(() => { useApp.setState({ ...baseDesign() }); });
 
   it('lock keys per step follow the shared designs', () => {
     const linked = { frontPair: true, rearPair: true, rearFromFront: true };
@@ -54,7 +54,7 @@ describe('setup wizard: entered values are locked', () => {
   });
 
   it('the optimizers keep locked setup values: static camber, tire pressure, anti-roll bars', () => {
-    const d = defaultDesign();
+    const d = baseDesign();
     const o = defaultOptimizerSetup();
     o.ranges['scalar.staticCamber'] = { lo: f(-3), hi: f(0) };
     o.ranges['scalar.tirePressure'] = { lo: f(60), hi: f(120) };
@@ -73,7 +73,7 @@ describe('setup wizard: entered values are locked', () => {
   });
 
   it('wizard locks save with the project; format 36 files load with none', () => {
-    const d = defaultDesign();
+    const d = baseDesign();
     d.locks = { 'vehicle.mass': true, 'FL.spring.springRate': true };
     d.wizardLocks = { 'vehicle.mass': 'weight', 'vehicle.cgX': 'weight' }; // cgX isn't locked: dropped
     const back = importProject(JSON.parse(JSON.stringify(serializeProject(d, 'W'))));

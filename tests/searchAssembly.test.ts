@@ -78,14 +78,14 @@ describe('round 14, P12: assembly moves', () => {
   it('the loop: a gain only a twist reaches is found with assemblies, not with points alone', async () => {
     (globalThis as unknown as { confirm: () => boolean }).confirm = () => true;
     (globalThis as unknown as { window: unknown }).window = Object.assign(globalThis, { location: { search: '' } });
-    const { useApp, defaultDesign } = await import('../src/app/store');
+    const { useApp, baseDesign } = await import('../src/app/store');
     const { withUseCase } = await import('../src/app/useCases');
     const { optimizeTests, useLoop, setMaxWiden, setRateSettings, setDriveTries, setSearchMoves } = await import('../src/app/testOptimize');
     const { useRun } = await import('../src/app/panels/TestsPanels');
     const run = async (moves: 'points' | 'assemblies' | 'both') => {
       vi.spyOn(Math, 'random').mockImplementation(seeded(4));
       probe.x0 = undefined;
-      const d0 = defaultDesign();
+      const d0 = baseDesign();
       useApp.getState().applyDesign({ ...d0, ...withUseCase(d0, 'track') } as never, null, null);
       setMaxWiden(1);
       setRateSettings({ withLoop: false });

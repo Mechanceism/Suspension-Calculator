@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { aimOfGoal, aimOfLimit, antiBasis, antiClash, antiLines, carCurveAim, carCurveOf, curveAim, curveOf, insideAngle, meets, scaleSpan } from '../src/app/goalPicture';
 import { newRow, type GoalRow, type ListKind } from '../src/app/goalList';
 import { buildVehicleProblem } from '../src/app/optimizer';
-import { defaultDesign, toGeometry, type AppState } from '../src/app/store';
+import { baseDesign, toGeometry, type AppState } from '../src/app/store';
 import { goalValue, sampleCorner } from '../src/core/optimize/corner';
 import { evaluateVehicle, vehicleGoalValue } from '../src/core/optimize/vehicle';
 import { ackermann } from '../src/core/suspension/derived';
@@ -11,10 +11,10 @@ import { steerReturnOf } from '../src/core/optimize/shimmyOf';
 import { at } from './usualLimits';
 
 const goal = (kind: ListKind, target: number, p: Partial<GoalRow> = {}): GoalRow => ({ ...newRow(kind), target: at(target), ...p });
-const g = toGeometry(defaultDesign().geom);
+const g = toGeometry(baseDesign().geom);
 const s = sampleCorner(g, { droop: -50, bump: 50, samples: 21, goals: [{ kind: 'camberGain', target: 0, weight: 1 }] })!;
 const c = s.chars[s.i0]!;
-const problem = buildVehicleProblem(defaultDesign() as unknown as AppState).problem;
+const problem = buildVehicleProblem(baseDesign() as unknown as AppState).problem;
 const designs = Object.fromEntries(Object.entries(problem.designs).map(([r, d]) => [r, d!.geometry]));
 describe('anti angle and anti-dive on together', () => {
   // (Pivots tilted, so there is some of both.)

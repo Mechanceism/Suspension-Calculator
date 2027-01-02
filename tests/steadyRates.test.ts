@@ -1,6 +1,6 @@
 /** Round 16, R5c: spring and anti-roll bar rates as variables of the Whole car optimizer (the steady stage). */
 import { describe, it, expect, beforeEach } from 'vitest';
-import { defaultDesign, useApp, mergedCorners, vehicleOptimizedPatch, type AppState } from '../src/app/store';
+import { baseDesign, useApp, mergedCorners, vehicleOptimizedPatch, type AppState } from '../src/app/store';
 import { newRow } from '../src/app/goalList';
 import { buildVehicleProblem as buildVehicleProblem0, vehScalarKey, vehUpdatesOf, vehVarLabel } from '../src/app/optimizer';
 import { onlyPicked } from './onlyPicked';
@@ -11,7 +11,7 @@ import { slow } from './slow';
 // Round 18, S1: written when only the picked coordinates were free.
 const buildVehicleProblem = (s: Parameters<typeof buildVehicleProblem0>[0], o?: Parameters<typeof buildVehicleProblem0>[1]) => buildVehicleProblem0(onlyPicked(s), o);
 
-const reset = () => useApp.setState({ ...defaultDesign(), vehOptUndo: null } as Partial<AppState>);
+const reset = () => useApp.setState({ ...baseDesign(), vehOptUndo: null } as Partial<AppState>);
 const st = () => useApp.getState();
 const f = (v: number) => ({ text: String(v), value: v });
 const free = (key: string, lo: number, hi: number) => st().updateVehicleOptimizer((o) => ({ ...o, ranges: { ...o.ranges, [key]: { lo: f(lo), hi: f(hi) } } }));

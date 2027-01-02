@@ -56,7 +56,7 @@ import type { TirModel } from '../core/tire/tir';
 import { parseAero, aeroV2Json, type AeroModel } from '../core/vehicle/aero';
 import { DEFAULT_STYLE_VALUES, DRIFT_ENTRIES, type BrokenKind, type DriftEntry } from '../core/tests/segments';
 import {
-  defaultDesign, mergedCorners, layoutOf, rootOf, POINT_KEYS, POINT_NAMES, SCALAR_KEYS, SCALAR_META, SPRING_KEYS, SPRING_META,
+  baseDesign, mergedCorners, layoutOf, rootOf, POINT_KEYS, POINT_NAMES, SCALAR_KEYS, SCALAR_META, SPRING_KEYS, SPRING_META,
   DAMPER_KEYS, DAMPER_META, STEER_KEYS, STEER_META, MECH_STEER_KEYS, STEER_SYSTEM_KEYS, TIRE_KEYS, TIRE_META, VEHICLE_KEYS, VEHICLE_META,
   DEFAULT_LINKS, DEFAULT_SETTINGS, oneDiffPerAxle, SHARED_META, defaultShared, defaultOptimizerSetup, defaultVehicleOptimizerSetup, defaultGrip, GRIP_KEYS, GRIP_META,
   defaultTireGrip, defaultTires, MF_KEYS, MF_META, RIDE_KEYS, DAMPER_TWO_STAGE_KEYS, SETUP_STEPS, AERO_KEYS, AERO_META, defaultAero, AERO_PART_KEYS, type AeroPart, PT_KEYS, PT_META, defaultPowertrain, type PowertrainSettings, BRAKE_KEYS, BRAKE_META, FADE_KEYS, FADE_META, BRAKE_MORE_KEYS, BRAKE_MORE_META, SHIMMY_KEYS, SHIMMY_META, defaultShimmy, defaultBrakes, TOW_KEYS, TOW_META, defaultTow,
@@ -1640,7 +1640,8 @@ export function importProject(data: unknown): ImportResult {
     warnings.push(`Upgraded from file format ${v - 1} to ${v}.`);
   }
 
-  const def = defaultDesign();
+  // (Round 47, B10: the generic design, not the default car, so an older file's missing values read as they always did.)
+  const def = baseDesign();
   const defCorner: CornerDesign = def.corners.FL;
   // Values that didn't exist in the file's original format take defaults quietly.
   const original = typeof data.formatVersion === 'number' ? data.formatVersion : 1;

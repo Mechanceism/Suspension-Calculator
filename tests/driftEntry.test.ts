@@ -10,7 +10,7 @@ import { driverNumbers } from './driverNumbers';
 import { techniqueText } from '../src/core/tests/ride';
 import { mfLateral, mfPeaks } from '../src/core/tire/magicFormula';
 import { G, DRIFT_ENTRIES, type DriftEntry } from '../src/core/tests/segments';
-import { defaultDesign, type AppState } from '../src/app/store';
+import { baseDesign, type AppState } from '../src/app/store';
 import { carProfileDesign } from '../src/app/carProfiles';
 import { buildVehicleProblem } from '../src/app/optimizer';
 import { FORMAT_VERSION, serializeProject, importProject } from '../src/app/project';
@@ -20,7 +20,7 @@ import { slow } from './slow';
 const { KICK_MIN, CLUTCH_TIME, ENTRY_LEAD } = driverNumbers;
 
 const geoms = (p: VehicleProblem) => Object.fromEntries(Object.entries(p.designs).map(([r, x]) => [r, x!.geometry]));
-const problemOf = (id?: string) => buildVehicleProblem((id ? carProfileDesign(id) : defaultDesign()) as unknown as AppState).problem;
+const problemOf = (id?: string) => buildVehicleProblem((id ? carProfileDesign(id) : baseDesign()) as unknown as AppState).problem;
 const carOf = (p: VehicleProblem): DriftCar => {
   const asm = assembleVehicle(p, geoms(p) as never)!;
   return driftCarOf(p, asm, planCarOf(p, asm, 0.95, [])!);
@@ -186,7 +186,7 @@ describe('into the drift and through it (S9)', () => {
 
   it('saves and reads the way in (format 73)', () => {
     expect(FORMAT_VERSION).toBeGreaterThanOrEqual(73);
-    const d = defaultDesign();
+    const d = baseDesign();
     const t = { ...TEST_PRESETS[0]!.make(), id: 'x', style: 'drift' as const, styleValues: { ...DEFAULT_STYLE_VALUES, driftEntry: 'clutch' as const } };
     const trip = (x: unknown) => importProject(JSON.parse(JSON.stringify(serializeProject(x as never, 'S')))).design;
     expect(trip({ ...d, tests: [t] }).tests[0]!.styleValues?.driftEntry).toBe('clutch');

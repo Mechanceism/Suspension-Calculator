@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { defaultDesign, type AppState } from '../src/app/store';
+import { baseDesign, type AppState } from '../src/app/store';
 import { withGoal } from '../src/app/goalList';
 import { serializeProject, importProject, FORMAT_VERSION } from '../src/app/project';
 import { TEST_PRESETS, newTestId, segmentSpec, isOff } from '../src/app/tests';
@@ -7,7 +7,7 @@ import { buildVehicleProblem } from '../src/app/optimizer';
 import { testStates } from '../src/core';
 
 const withTest = () => {
-  const d = defaultDesign();
+  const d = baseDesign();
   const t = { ...TEST_PRESETS[0]!.make(), id: newTestId('test') };
   t.segments[2]!.latG = { text: '0.8', value: 0.8 };
   d.tests = [t];
@@ -82,7 +82,7 @@ describe('export parts and settings', () => {
 describe('road surface in tests', () => {
   it('rough surface and features save, load and reach the core; format-8 lumpy becomes rough', async () => {
     const { roadSpecOf } = await import('../src/app/tests');
-    const d = defaultDesign();
+    const d = baseDesign();
     const t = { ...TEST_PRESETS[3]!.make(), id: newTestId('test') }; // hills: features + rough
     d.tests = [t];
     const back = importProject(JSON.parse(JSON.stringify(serializeProject(d, 'R')))).design.tests[0]!;
@@ -114,7 +114,7 @@ describe('priority ranks', () => {
   });
 
   it('older files: priority % and segment weights become ranks (largest = P1)', () => {
-    const d = defaultDesign();
+    const d = baseDesign();
     const t1 = { ...TEST_PRESETS[0]!.make(), id: 't1' };
     const t2 = { ...TEST_PRESETS[4]!.make(), id: 't2' };
     d.tests = [t1, t2];
@@ -136,7 +136,7 @@ describe('priority ranks', () => {
     expect(statesForTests([a, b], 'all')).toHaveLength(both.length / 2);
     // A skipped test can still be optimized on its own.
     expect(statesForTests([a, b], 'b').length).toBeGreaterThan(0);
-    const d = defaultDesign();
+    const d = baseDesign();
     d.tests = [a, b];
     const r = importProject(JSON.parse(JSON.stringify(serializeProject(d, 'E')))).design.tests;
     expect(r.map((t) => t.enabled)).toEqual([true, false]);
@@ -147,7 +147,7 @@ describe('priority ranks', () => {
   });
 
   it('the vehicle problem carries the steering (steered corners, rack limit)', () => {
-    const d = defaultDesign();
+    const d = baseDesign();
     const b = buildVehicleProblem(d as AppState);
     expect(b.problem.steering?.steered).toMatchObject({ FL: true, FR: true, RL: false, RR: false });
     expect(b.problem.steering?.rackLimit).toBe(30);
@@ -157,7 +157,7 @@ describe('priority ranks', () => {
 
   it('every built-in test settles in every state on the default car (warm start falls back to a cold start)', async () => {
     const { runTest } = await import('../src/core');
-    const d = defaultDesign();
+    const d = baseDesign();
     const { problem } = buildVehicleProblem(d as AppState);
     const geoms = Object.fromEntries(Object.entries(problem.designs).map(([k, v]) => [k, v!.geometry]));
     for (const preset of TEST_PRESETS) {
@@ -169,7 +169,7 @@ describe('priority ranks', () => {
 
   it('every built-in test also runs over time (Phase B) without going unstable; ride inputs load quietly from older files', async () => {
     const { runTest } = await import('../src/core');
-    const d = defaultDesign();
+    const d = baseDesign();
     const { problem } = buildVehicleProblem(d as AppState);
     expect(problem.ride).toEqual({ rollInertia: 35, pitchInertia: 100, yawInertia: 140, tireDamping: 100, relaxation: 0 });
     expect(problem.designs.FL?.damping).toEqual({ bump: 1500, rebound: 2500 });
@@ -200,7 +200,7 @@ describe('priority ranks', () => {
   it('rate tuning: which rates (locks respected, two-stage high-speed rates), and applying them to the designs', async () => {
     const { useApp } = await import('../src/app/store');
     const { rateVars } = await import('../src/app/testOptimize');
-    const d = defaultDesign();
+    const d = baseDesign();
     useApp.setState({ ...d });
     const settings = { springs: true, dampers: true, knees: false, bars: false, spread: 2, budget: 10, withLoop: true };
     const vars = rateVars(useApp.getState(), settings);
@@ -218,7 +218,7 @@ describe('priority ranks', () => {
 
   it('what matters most: a DOE over the free coordinates ranks their effects', async () => {
     const { vehicleSensitivity } = await import('../src/core');
-    const d = defaultDesign();
+    const d = baseDesign();
     d.vehicleOptimizer = {
       ...d.vehicleOptimizer,
       ranges: { 'FL.ucaOut.y': { lo: { text: '', value: d.geom.points.ucaOut[1].value - 20 }, hi: { text: '', value: d.geom.points.ucaOut[1].value + 20 } } },

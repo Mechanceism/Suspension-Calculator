@@ -1,7 +1,7 @@
 // Round 38, step 5: a Switch that works by itself (the user: "it could be configured to change automatically based on
 // another value read"). During a run the steering ratio, the brakes' split or the aero follows a reading of the car.
 import { beforeEach, describe, expect, it } from 'vitest';
-import { useApp, defaultDesign, pickDesign } from '../src/app/store';
+import { useApp, baseDesign, pickDesign } from '../src/app/store';
 import { wireFor, type WireOp } from '../src/app/nodes/graph';
 import { addAero, addBrakePart, addSignal, addSteerRack, addSwitch, applyAct, applyChoice, applyEdit, applyMode, applyWire } from '../src/app/nodes/edits';
 import { autoSwitchesOf, autoSwitchNames } from '../src/app/autoSwitches';
@@ -12,7 +12,7 @@ import type { RideOptions } from '../src/core/tests/ride';
 import { slow } from './slow';
 
 beforeEach(() => {
-  useApp.getState().applyDesign(defaultDesign(), null, null);
+  useApp.getState().applyDesign(baseDesign(), null, null);
   const s = useApp.getState();
   s.setLink('frontPair', false);
   s.setLink('rearPair', false);

@@ -9,7 +9,7 @@ import { steerReturnOf } from '../src/core/optimize/shimmyOf';
 import { vehicleGoalValue, evaluateVehicle, optimizeVehicle } from '../src/core/optimize/vehicle';
 import { sampleCorner, goalValue } from '../src/core/optimize/corner';
 import { slow } from './slow';
-import { defaultDesign, type AppState } from '../src/app/store';
+import { baseDesign, type AppState } from '../src/app/store';
 import { buildVehicleProblem } from '../src/app/optimizer';
 
 // A small road car at 80 km/h, let go in a 0.4 g turn.
@@ -32,7 +32,7 @@ describe('round 21: the steering let go mid-turn', () => {
     expect(r.rest).toBeGreaterThan(90);
   });
   it('the default car (no caster): moving the upper ball joints back gives caster — quicker back to center, more overshoot', () => {
-    const d0 = defaultDesign() as unknown as AppState;
+    const d0 = baseDesign() as unknown as AppState;
     const { problem: p } = buildVehicleProblem(d0);
     const root = p.roots.FL, g = p.designs[root]!.geometry;
     const back = (mm: number) => ({ [root]: { ...g, uca: { ...g.uca, out: { ...g.uca.out, z: g.uca.out.z - mm } } } });
@@ -66,7 +66,7 @@ describe('round 21: the steering let go mid-turn', () => {
   // (Manual steering: with the default power steering the efforts sit far under their goals and the optimizer stops
   // sooner, on less caster — the assisted case below.)
   const withPower = (on: boolean) => {
-    const s = defaultDesign() as unknown as AppState;
+    const s = baseDesign() as unknown as AppState;
     return { ...s, settings: Object.fromEntries(Object.entries(s.settings).map(([k, v]) => [k, { ...v, powerSteering: on && v.steered }])) } as AppState;
   };
   it('with power steering (the default), the optimizer still brings the wheel back within the goals', () => {

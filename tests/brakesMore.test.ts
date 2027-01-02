@@ -3,7 +3,7 @@ import {
   brakeCapacity, wheelTorque, maxRotor, fitsWheel, brakeFixes, pedalFixes, pedalTravel, circuitVolume, brakeLadder, pickStep,
   padFactors, CALIPER_STEPS, type BrakeSystem, type BrakeAxle, type BrakeDetail,
 } from '../src/core';
-import { useApp, defaultDesign, type AppState } from '../src/app/store';
+import { useApp, baseDesign, type AppState } from '../src/app/store';
 import { serializeProject, importProject, FORMAT_VERSION } from '../src/app/project';
 import { brakesOf, buildVehicleProblem } from '../src/app/optimizer';
 import { sizeBrakes, hardestUse } from '../src/app/brakeLadder';
@@ -97,7 +97,7 @@ describe('brakes: drums, fitting the wheel, what would fix it', () => {
 
 describe('brakes in the app: sizing to the tests', () => {
   beforeEach(() => {
-    const d = defaultDesign();
+    const d = baseDesign();
     d.brakes = { ...d.brakes, on: true };
     useApp.setState({ ...d });
   });
@@ -159,7 +159,7 @@ describe('brakes in the app: sizing to the tests', () => {
   });
 
   it('saves with the project; format 38 files load with discs and the simple hydraulics', () => {
-    const d = defaultDesign();
+    const d = baseDesign();
     d.brakes = { ...d.brakes, on: true, drumR: true, detail: true, allowDiscR: true, mcStroke: { text: '28', value: 28 } };
     const back = importProject(JSON.parse(JSON.stringify(serializeProject(d, 'B'))));
     expect(back.warnings).toEqual([]);
@@ -167,7 +167,7 @@ describe('brakes in the app: sizing to the tests', () => {
     expect(back.design.brakes.detail).toBe(true);
     expect(back.design.brakes.allowDiscR).toBe(true);
     expect(back.design.brakes.mcStroke.value).toBe(28);
-    const old = JSON.parse(JSON.stringify(serializeProject(defaultDesign(), 'O')));
+    const old = JSON.parse(JSON.stringify(serializeProject(baseDesign(), 'O')));
     old.formatVersion = 38;
     delete old.brakes.more;
     const r = importProject(old);

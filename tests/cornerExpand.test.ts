@@ -1,6 +1,6 @@
 // 2026-12-30 (the user: "What happened to the expanding nodes ability?"): the corners expanded among the car's nodes.
 import { beforeEach, describe, expect, it } from 'vitest';
-import { useApp, defaultDesign, pickDesign, resolvedCorner } from '../src/app/store';
+import { useApp, baseDesign, pickDesign, resolvedCorner } from '../src/app/store';
 import { nodeGraph, nodeHeight, nodeWidth, placed, type GraphNode, type WireOp } from '../src/app/nodes/graph';
 import { applyWire, applyEdit, addSecond, colorNodes, expandCorner, groupNodes, openGroup, removeDiffNode, ungroupCorner, ungroupNodes } from '../src/app/nodes/edits';
 import { inkOn, NODE_PALETTE } from '../src/app/nodes/nodeColors';
@@ -11,7 +11,7 @@ import { mountOn } from '../src/app/nodes/mounts';
 import { serializeProject, importProject } from '../src/app/project';
 import { SUSPENSION_KINDS } from '../src/core/suspension/doubleWishbone';
 
-beforeEach(() => { useApp.getState().applyDesign(defaultDesign(), null, null); });
+beforeEach(() => { useApp.getState().applyDesign(baseDesign(), null, null); });
 const st = () => useApp.getState();
 const shown = () => { const d = pickDesign(st()); return withCorners(withGroups(placed(nodeGraph(d, 'car'), 'car', d.nodeLayout), d, 'car'), d); };
 const sock = (s: string) => ({ node: s.split(':')[0]!, row: s.split(':')[1]! });
@@ -53,7 +53,7 @@ describe('A corner expanded among the car’s nodes', () => {
 
   it('every type, one corner or all four: no node on another, nothing else in a frame, every wire whole', () => {
     for (const kind of SUSPENSION_KINDS) {
-      st().applyDesign(defaultDesign(), null, null);
+      st().applyDesign(baseDesign(), null, null);
       st().setSuspensionKind(kind);
       for (const which of [['RL'], ['FL', 'FR', 'RL', 'RR']] as const) {
         expandCorner([...which], true);
@@ -166,7 +166,7 @@ describe('A corner ungrouped (the user: “make the corner nodes considered grou
 
   it('every type, one corner or all four: no node on another, every wire whole, each of the car’s wires still there', () => {
     for (const kind of SUSPENSION_KINDS) {
-      st().applyDesign(defaultDesign(), null, null);
+      st().applyDesign(baseDesign(), null, null);
       st().setSuspensionKind(kind);
       const car = nodeGraph(pickDesign(st()), 'car').edges;
       for (const which of [['RL'], ['FL', 'FR', 'RL', 'RR']] as const) {

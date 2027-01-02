@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { plannedLine, lineAt } from '../src/core/tests/line';
 import { runTest } from '../src/core';
 import { LINE_VARIANTS, LINE_SHARES, planStartOf } from '../src/core/tests/run';
-import { defaultDesign, type AppState } from '../src/app/store';
+import { baseDesign, type AppState } from '../src/app/store';
 import { buildVehicleProblem } from '../src/app/optimizer';
 import { segmentSpec, newSegment, planOption, driverSpeedOf, type TestDesign } from '../src/app/tests';
 
@@ -50,7 +50,7 @@ describe('the line’s variants', () => {
 });
 
 describe('the run takes the quickest variant', () => {
-  const d = { ...defaultDesign(), tests: [] } as unknown as AppState;
+  const d = { ...baseDesign(), tests: [] } as unknown as AppState;
   const { problem: p } = buildVehicleProblem(d);
   const geoms = Object.fromEntries(Object.entries(p.designs).map(([k, x]) => [k, x!.geometry]));
   const run = (t: TestDesign, start?: ReturnType<typeof planStartOf>) => {

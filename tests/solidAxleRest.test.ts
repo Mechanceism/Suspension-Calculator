@@ -3,14 +3,14 @@ import { solveVehicle, liftedUnexpectedly, CORNER_IDS } from '../src/core/vehicl
 import { assembleVehicle, vehicleInputOf } from '../src/core/optimize/vehicle';
 import { worldCar } from '../src/core/tests/world';
 import { surfaceMap } from '../src/core/tests/surface';
-import { defaultDesign, type AppState } from '../src/app/store';
+import { baseDesign, type AppState } from '../src/app/store';
 import { buildVehicleProblem } from '../src/app/optimizer';
 
 // After round 11, M4d: the solid-axle examples' springs reach their free length about 36 mm below the design ride
 // height, and the rest solve's first steps overshot into where no spring pushes and wandered to a "stoppie" (pitched
 // 67°, the rear axle hanging at full droop with no load). The rest pose now starts from the heave that carries the car level.
 const carOf = (preset: string) => {
-  const p = buildVehicleProblem(defaultDesign(preset) as unknown as AppState).problem;
+  const p = buildVehicleProblem(baseDesign(preset) as unknown as AppState).problem;
   const geoms = Object.fromEntries(Object.entries(p.designs).map(([r, x]) => [r, x!.geometry])) as never;
   return { p, asm: assembleVehicle(p, geoms)! };
 };

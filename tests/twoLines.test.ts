@@ -6,7 +6,7 @@
  */
 import { describe, expect, it, beforeAll, afterAll } from 'vitest';
 import { runTest, type TestRun } from '../src/core/tests/run';
-import { defaultDesign, type AppState } from '../src/app/store';
+import { baseDesign, type AppState } from '../src/app/store';
 import { carProfileDesign } from '../src/app/carProfiles';
 import { buildVehicleProblem, runTestJob, lineSlowText, isCancelled } from '../src/app/optimizer';
 import { useFakeWorker } from './fakeWorker';
@@ -14,7 +14,7 @@ import { segmentSpec, planOption, driverSpeedOf, TEST_PRESETS, type TestDesign }
 import { slow } from './slow';
 
 const setup = (car: string) => {
-  const { problem: p } = buildVehicleProblem((car === 'default' ? defaultDesign() : carProfileDesign(car)) as unknown as AppState);
+  const { problem: p } = buildVehicleProblem((car === 'default' ? baseDesign() : carProfileDesign(car)) as unknown as AppState);
   const geoms = Object.fromEntries(Object.entries(p.designs).map(([k, x]) => [k, x!.geometry])) as never;
   const t = { ...TEST_PRESETS.find((x) => x.label.startsWith('Autocross (complex)'))!.make(), id: 't' } as TestDesign;
   const segments = t.segments.map((g) => segmentSpec(g, t));

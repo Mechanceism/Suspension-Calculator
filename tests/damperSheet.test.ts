@@ -5,7 +5,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { DYNO_SPEEDS, damperSheet } from '../src/core/vehicle/vehicle';
 import { DamperSheet, AllDamperSheets, shaftSpeedOf, sheetText } from '../src/app/panels/DamperSheet';
-import { useApp, defaultDesign } from '../src/app/store';
+import { useApp, baseDesign, defaultDesign } from '../src/app/store';
 import { useUnits, PRESETS } from '../src/app/units';
 
 describe('the damper sheet (S5)', () => {
@@ -28,7 +28,7 @@ describe('the damper sheet (S5)', () => {
   });
 
   it('shown for the corner’s damper, and every design’s in the Tests; in/s and lbf in imperial', () => {
-    useApp.getState().applyDesign(defaultDesign(), 'Mine', null);
+    useApp.getState().applyDesign(baseDesign(), 'Mine', null);
     const spec = { bump: 1500, rebound: 2500 };
     let html = renderToStaticMarkup(createElement(DamperSheet, { spec }));
     expect(html).toContain('0.05 m/s');
@@ -46,6 +46,10 @@ describe('the damper sheet (S5)', () => {
     expect(all).toMatch(/Dampers at the shock/);
     // A column for each design (named by its corners), bump / rebound in each cell.
     expect(all).toMatch(/<th>FL[^<]*<\/th>/);
-    expect(all).toContain('75 / 125');
+    // (Server rendering reads the store's first state: the default car, round 47's FSAE car, its front and rear dampers.)
+    for (const c of ['FL', 'RL'] as const) {
+      const dm = defaultDesign().corners[c].damper;
+      expect(all).toContain(`${Math.round(0.05 * dm.bumpDamping.value)} / ${Math.round(0.05 * dm.reboundDamping.value)}`);
+    }
   });
 });

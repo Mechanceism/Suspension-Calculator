@@ -1,7 +1,7 @@
 import { describe, expect, it, beforeEach } from 'vitest';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { defaultDesign, useApp, type AppState, type HeldDimension } from '../src/app/store';
+import { baseDesign, useApp, type AppState, type HeldDimension } from '../src/app/store';
 import { initHeldDimensions, dimensionNow, dimensionLabel, outsideRange } from '../src/app/heldDimensions';
 import { buildProblem, buildVehicleProblem, holdsFor, rangesFor } from '../src/app/optimizer';
 import { vehicleObjective } from '../src/core/optimize/vehicle';
@@ -10,7 +10,7 @@ import { addMeasured, keyMeasures, measuredNow, removeMeasured, setMeasuredBound
 import { KeyDimensionsPage } from '../src/app/panels/KeyDimensionsPage';
 import { serializeProject, importProject, FORMAT_VERSION } from '../src/app/project';
 
-const reset = () => useApp.setState({ ...defaultDesign(), keyDimShown: null, dimViolations: [], measure: [] } as Partial<AppState>);
+const reset = () => useApp.setState({ ...baseDesign(), keyDimShown: null, dimViolations: [], measure: [] } as Partial<AppState>);
 const st = () => useApp.getState();
 const pos = (k: 'ucaFwd' | 'ucaAft') => st().geom.points[k].map((f) => f.value);
 const spacing = () => { const a = pos('ucaFwd'), b = pos('ucaAft'); return Math.hypot(a[0]! - b[0]!, a[1]! - b[1]!, a[2]! - b[2]!); };
@@ -22,7 +22,7 @@ describe('measured key dimensions', () => {
   beforeEach(reset);
 
   it('Find = kept within its range by the whole-car optimizer, not held', () => {
-    const d = defaultDesign();
+    const d = baseDesign();
     const now = dimensionNow(d.geom, dim())!;
     expect(now).toBeGreaterThan(0);
     const withRange = (lo: number, hi: number) => buildVehicleProblem({ ...d, dimensions: [dim({ role: 'find', key: true, lo, hi })] } as unknown as AppState).problem;
@@ -43,7 +43,7 @@ describe('measured key dimensions', () => {
   });
 
   it('the corner optimizer gets it as a range; Not sure is neither held nor kept', () => {
-    const d = defaultDesign();
+    const d = baseDesign();
     const s = { ...d, optimizer: {}, dimensions: [dim({ id: 'f', role: 'find', lo: 100, hi: 200 }), dim({ id: 'w', a: 'lcaFwd', b: 'lcaAft', role: 'watch' }), dim({ id: 'h', a: 'trInner', b: 'trOuter', value: 340, travel: null })] } as unknown as AppState;
     expect(holdsFor(s, 'FL').filter((h) => 'dimension' in h).map((h) => ('dimension' in h ? h.dimension.a : ''))).toEqual(['trInner']);
     expect(rangesFor(s, 'FL')).toEqual([{ hold: { dimension: expect.objectContaining({ a: 'ucaFwd' }) }, lo: 100, hi: 200 }]);
@@ -128,7 +128,7 @@ describe('measured key dimensions', () => {
 
   it('is saved with the project (format 58+); older files read every one as held', () => {
     expect(FORMAT_VERSION).toBeGreaterThanOrEqual(58);
-    const d = defaultDesign();
+    const d = baseDesign();
     d.dimensions = [dim({ id: 'a', role: 'find', key: true, lo: 100, hi: 120 }), dim({ id: 'b', a: 'lcaFwd', b: 'lcaAft', role: 'watch', key: true }), dim({ id: 'c', a: 'trInner', b: 'trOuter', value: 340, travel: null })];
     const f = JSON.parse(JSON.stringify(serializeProject(d, 'K4')));
     const r = importProject(f);

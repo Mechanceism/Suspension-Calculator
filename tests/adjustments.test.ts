@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { problemAt, vehicleVariableValue, designRideHeight, optimizeVehicle, type VehicleProblem } from '../src/core/optimize/vehicle';
-import { useApp, defaultDesign, mergedCorners, type AppState } from '../src/app/store';
+import { useApp, baseDesign, mergedCorners, type AppState } from '../src/app/store';
 import { buildVehicleProblem as buildVehicleProblem0, vehScalarKey, parseVehScalarKey, vehUpdateOf } from '../src/app/optimizer';
 import { onlyPicked } from './onlyPicked';
 import { adjustmentRanges } from '../src/app/testOptimize';
@@ -11,7 +11,7 @@ const buildVehicleProblem = (s: Parameters<typeof buildVehicleProblem0>[0], o?: 
 
 // Round 5: the vehicle (and Tests) optimizer's other variables — static camber, toe, tire pressure, ride height.
 const problemWith = (ranges: Record<string, { lo: number; hi: number }>, goals: Partial<Record<string, { on: boolean; target?: number; weight?: number }>> = {}) => {
-  const d = defaultDesign();
+  const d = baseDesign();
   const f = (x: number) => ({ text: String(x), value: x });
   const s = {
     ...d,
@@ -56,7 +56,7 @@ describe('the optimizer\'s other variables', () => {
   }, slow(120000));
 
   it('applied to the designs and undone in one step (camber, pressure, ride height)', () => {
-    const d = defaultDesign();
+    const d = baseDesign();
     useApp.getState().applyDesign(d as never, null, null);
     const s0 = useApp.getState();
     const camber0 = mergedCorners(s0).FL.geom.scalars.staticCamber.value, p0 = mergedCorners(s0).FL.tire.pressure.value;
@@ -78,7 +78,7 @@ describe('the optimizer\'s other variables', () => {
   });
 
   it('freeing them: default ranges, locked ones left out', () => {
-    const d = defaultDesign();
+    const d = baseDesign();
     const r = adjustmentRanges(d as unknown as AppState);
     expect(Object.keys(r).sort()).toEqual(['FL.scalar.rideHeight', 'FL.scalar.springRate', 'FL.scalar.staticCamber', 'FL.scalar.staticToe', 'FL.scalar.tirePressure', 'RL.scalar.rideHeight'].sort());
     expect(r['FL.scalar.staticCamber']!.hi.value - r['FL.scalar.staticCamber']!.lo.value).toBeCloseTo(3, 9);

@@ -46,9 +46,9 @@ describe('derived variables', () => {
 describe('roll stiffness from the whole-car solve', () => {
   it('matches wheel rate (in series with the tire) × track² / 2 per axle', async () => {
     const { buildVehicleProblem } = await import('../src/app/optimizer');
-    const { defaultDesign } = await import('../src/app/store');
+    const { baseDesign } = await import('../src/app/store');
     const { assembleVehicle, solveCase, tireRate } = await import('../src/core');
-    const { problem } = buildVehicleProblem(defaultDesign() as never);
+    const { problem } = buildVehicleProblem(baseDesign() as never);
     const geoms = Object.fromEntries(Object.entries(problem.designs).map(([k, v]) => [k, v!.geometry]));
     const asm = assembleVehicle(problem, geoms)!;
     const r0 = solveCase(problem, asm, { name: 'a', kind: 'state', g: 0, lateralG: 0, brakingG: 0, accelG: 0 })!.result;
@@ -154,9 +154,9 @@ describe('new variables as optimizer goals', () => {
 describe('vehicle goal: front share of roll stiffness', () => {
   it('a front anti-roll bar raises the front share', async () => {
     const { buildVehicleProblem } = await import('../src/app/optimizer');
-    const { defaultDesign } = await import('../src/app/store');
+    const { baseDesign } = await import('../src/app/store');
     const { evaluateVehicle, vehicleGoalValue } = await import('../src/core');
-    const { problem } = buildVehicleProblem(defaultDesign() as never);
+    const { problem } = buildVehicleProblem(baseDesign() as never);
     const p = { ...problem, cases: { lateralG: 0.8, brakingG: 0, accelG: 0 }, states: undefined };
     const geoms = Object.fromEntries(Object.entries(p.designs).map(([k, v]) => [k, v!.geometry]));
     const share = (q: typeof p) => vehicleGoalValue('rollStiffness', q, evaluateVehicle(q, geoms)!)!;

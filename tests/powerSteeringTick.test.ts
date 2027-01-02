@@ -4,7 +4,7 @@
  * hand and still do (unless they had set a power); the presets carry their class's power steering and return check.
  */
 import { describe, expect, it } from 'vitest';
-import { defaultDesign, useApp } from '../src/app/store';
+import { baseDesign, useApp } from '../src/app/store';
 import { CORNER_IDS } from '../src/core/vehicle/vehicle';
 import { FORMAT_VERSION, serializeProject, importProject } from '../src/app/project';
 import { powerSteeringOn, steerSystemOf } from '../src/app/optimizer';
@@ -14,7 +14,7 @@ const trip = (f: unknown) => importProject(JSON.parse(JSON.stringify(f))).design
 
 describe('round 21: power steering per corner', () => {
   it('a new car: the fronts steer with power steering at 400 W; the rears neither', () => {
-    const d = defaultDesign();
+    const d = baseDesign();
     expect(d.settings.FL.powerSteering).toBe(true);
     expect(d.settings.FR.powerSteering).toBe(true);
     expect(d.settings.RL.powerSteering).toBe(false);
@@ -23,7 +23,7 @@ describe('round 21: power steering per corner', () => {
   });
 
   it('the tick switches the power off (its watts kept); a corner that stops steering loses it, one that starts gains it', () => {
-    const d = defaultDesign();
+    const d = baseDesign();
     const off = { ...d, settings: { ...d.settings, FL: { ...d.settings.FL, powerSteering: false }, FR: { ...d.settings.FR, powerSteering: false } } };
     expect(powerSteeringOn(off.settings)).toBe(false);
     expect(steerSystemOf(off).assistPower).toBe(0);
@@ -44,7 +44,7 @@ describe('round 21: power steering per corner', () => {
 
   it(`saves the tick (format ${FORMAT_VERSION}); older files steer by hand unless they had set a power`, () => {
     expect(FORMAT_VERSION).toBeGreaterThanOrEqual(77);
-    const d = defaultDesign();
+    const d = baseDesign();
     const off = { ...d, settings: { ...d.settings, FL: { ...d.settings.FL, powerSteering: false } } };
     expect(trip(serializeProject(off as never, 'P')).settings.FL.powerSteering).toBe(false);
     expect(trip(serializeProject(d as never, 'P')).settings.FR.powerSteering).toBe(true);

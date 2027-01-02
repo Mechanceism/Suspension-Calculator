@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { runTest, PROFILES, CHECK_IDS, CHECK_META, slowsFor, type CheckProfile, type Finding } from '../src/core';
-import { defaultDesign, useApp, type AppState } from '../src/app/store';
+import { baseDesign, useApp, type AppState } from '../src/app/store';
 import { buildVehicleProblem } from '../src/app/optimizer';
 import { TEST_PRESETS, segmentSpec, planOption, driverSpeedOf, type TestDesign } from '../src/app/tests';
 import { serializeProject, importProject } from '../src/app/project';
@@ -16,7 +16,7 @@ import { slow } from './slow';
 const DEFAULT_SLOWS = ['understeer', 'oversteer', 'pathError', 'spin', 'offCourse', 'airborne', 'wheelLift', 'rollover', 'trailerSway', 'nearLimit', 'lockup', 'wheelspin', 'steerLimit', 'speedNotReached', 'endSpeed', 'bottoming']; // (endSpeed: round 33, D2) // (bottoming: since round 13, the user 2026-12-16)
 
 const rally = (edit: (c: CheckProfile) => CheckProfile = (c) => c) => {
-  const p = buildVehicleProblem(defaultDesign() as unknown as AppState).problem;
+  const p = buildVehicleProblem(baseDesign() as unknown as AppState).problem;
   const geoms = Object.fromEntries(Object.entries(p.designs).map(([r, x]) => [r, x!.geometry]));
   const t0 = { ...TEST_PRESETS.find((x) => x.label.startsWith('Rally'))!.make(), id: 't' } as TestDesign;
   const t = { ...t0, checks: edit(t0.checks), centerLine: true }; // (The case as found, on the road's center: round 13, O4's planned line drives it otherwise.)

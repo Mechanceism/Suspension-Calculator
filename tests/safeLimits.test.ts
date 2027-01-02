@@ -4,14 +4,14 @@
  */
 import { describe, expect, it } from 'vitest';
 import { boundValues, evaluateVehicle, reportVehicle, vehicleBounds } from '../src/core/optimize/vehicle';
-import { useApp, defaultDesign, defaultVehicleOptimizerSetup, type AppState } from '../src/app/store';
+import { useApp, baseDesign, defaultDesign, defaultVehicleOptimizerSetup, type AppState } from '../src/app/store';
 import { SAFE_LIMITS, starterLimits, defaultLimits, endsOf, endsText } from '../src/app/limitList';
 import { buildVehicleProblem } from '../src/app/optimizer';
 import { CAR_PROFILES, carProfileDesign } from '../src/app/carProfiles';
 import { serializeProject, importProject } from '../src/app/project';
 
 /** Each known-bad-idea limit a car is past: `kind root value` (in a gentle turn, as carProfiles.test.ts: a mower can't hold 1 g). */
-function past(design: ReturnType<typeof defaultDesign>): string[] {
+function past(design: ReturnType<typeof baseDesign>): string[] {
   const s = { ...useApp.getState(), ...design, vehicleOptimizer: { ...design.vehicleOptimizer, limits: starterLimits(), lateralG: { text: '0.3', value: 0.3 }, brakingG: { text: '0', value: 0 } } } as unknown as AppState;
   const { problem } = buildVehicleProblem(s);
   const e = evaluateVehicle(problem, reportVehicle(problem, vehicleBounds(problem).x0).geometries);
@@ -44,13 +44,13 @@ describe('known bad ideas limited in a new project (round 47, B5)', () => {
     expect(endsOf(rc)).toEqual([-Infinity, Infinity]);
     expect(endsOf(rc, 440)).toEqual([-Infinity, 440]);
     expect(endsText(rc)).toBe('below the CG');
-    const d = defaultDesign();
+    const d = baseDesign();
     const { problem } = buildVehicleProblem({ ...useApp.getState(), ...d } as unknown as AppState);
     const b = problem.bounds!.find((x) => x.kind === 'rollCenter')!;
     expect(b.max).toBe(d.vehicle.cgY.value);
   });
   it('kept in the file, and an older file without limits keeps none on', () => {
-    const d = defaultDesign();
+    const d = baseDesign();
     const back = importProject(JSON.parse(JSON.stringify(serializeProject(d, 'x')))).design;
     expect(back.vehicleOptimizer.limits.find((r) => r.kind === 'rollCenter' && r.on)?.toCg).toBe(true);
     const f = JSON.parse(JSON.stringify(serializeProject(d, 'x'))) as { vehicleOptimizer: Record<string, unknown> };
@@ -58,10 +58,12 @@ describe('known bad ideas limited in a new project (round 47, B5)', () => {
     expect(importProject(f).design.vehicleOptimizer.limits.some((r) => r.on)).toBe(false);
   });
   it('every preset car starts inside them', () => {
-    const cars: [string, ReturnType<typeof defaultDesign>][] = [['default', defaultDesign()], ...CAR_PROFILES.map((c): [string, ReturnType<typeof defaultDesign>] => [c.id, carProfileDesign(c.id)])];
+    const cars: [string, ReturnType<typeof baseDesign>][] = [['default', defaultDesign()], ...CAR_PROFILES.map((c): [string, ReturnType<typeof baseDesign>] => [c.id, carProfileDesign(c.id)])];
     const outside = cars.flatMap(([id, d]) => past(d).map((x) => `${id}: ${x}`));
-    // (Round 47: the presets given their class's caster and the UTV's rear bump steer taken out (presetCharacteristics.test.ts).
-    // The default car is the Corner page's sample layout on all four corners, kingpin upright: no caster.)
-    expect(outside).toEqual(['default: caster FL 0.00 (limit 1…−)']);
+    // (Round 47: the presets given their class's caster and the UTV's rear bump steer taken out (presetCharacteristics.test.ts);
+    // B10: the default car is the FSAE one, so it is inside them too. The generic design underneath, one sample layout on
+    // all four corners with its kingpin upright, has no caster: it isn't a car anyone starts from.)
+    expect(outside).toEqual([]);
+    expect(past(baseDesign())).toEqual(['caster FL 0.00 (limit 1…−)']);
   });
 });

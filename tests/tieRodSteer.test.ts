@@ -4,13 +4,13 @@ import { assembleVehicle, type VehicleProblem } from '../src/core/optimize/vehic
 import { tieRodParkingForce, steeringEffort, PARK_RATE_MU } from '../src/core/suspension/steeringEffort';
 import { steerRatingOf, worstPart } from '../src/core/tests/rideWorld';
 import { inputPerRev } from '../src/core/tests/steer';
-import { defaultDesign, type AppState } from '../src/app/store';
+import { baseDesign, type AppState } from '../src/app/store';
 import { buildVehicleProblem } from '../src/app/optimizer';
 
 const geoms = (p: VehicleProblem) => Object.fromEntries(Object.entries(p.designs).map(([r, x]) => [r, x!.geometry]));
 
 describe('the tie rod steering case', () => {
-  const { problem: p } = buildVehicleProblem(defaultDesign() as unknown as AppState);
+  const { problem: p } = buildVehicleProblem(baseDesign() as unknown as AppState);
   const asm = assembleVehicle(p, geoms(p) as never)!;
   const c = asm.built.get(p.roots.FL)!, st = c.design();
   const tire = asm.corners.find((x) => x.id === 'FL')!.tire;

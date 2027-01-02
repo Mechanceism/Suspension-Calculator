@@ -12,6 +12,10 @@ import { customOf } from '../core/suspension/asCustom';
 import { parseSteerCurve } from '../core/tests/steer';
 import { DoubleWishbone, spinAxisFromCamberToe, SUSPENSION_LABELS, virtualPivot, isBeam, isOneAxle, type DoubleWishboneGeometry, type TravelDriver, type SuspensionKind } from '../core/suspension/doubleWishbone';
 import { SAMPLE_LAYOUTS, SAMPLE_SPRING, PRESET_LAYOUTS } from '../examples/sampleLayouts';
+// (Round 47, B10: the default car is built from the FSAE profile; profileDesign.ts uses the store's functions only when
+// called, so it is ready before the store's own code below runs.)
+import { profileDesign, scaleGeometry } from './profileDesign';
+import { CAR_PROFILES } from './carProfileData';
 import { fitFreeLength, type BumpStopKind } from '../core/suspension/spring';
 export type { BumpStopKind } from '../core/suspension/spring';
 import { rockerFromCoilover } from '../core/suspension/coilover';
@@ -1949,7 +1953,12 @@ export const defaultVehicle = (): Record<VehicleKey, Field> => ({
   frameStiffness: field(0, 'ratio'), frameAxis: field(0), frameDamping: field(5, 'percent'),
 });
 
-export function defaultDesign(presetId = 'C'): DesignState {
+/**
+ * The generic design every other is built on: one sample layout (`presetId`) on all four corners, the rear as the
+ * front, and every input at its field's starting value. Round 47, B10: no longer the default car (that is the FSAE
+ * profile's, `defaultDesign`); an older file's missing values still come from here, so it opens as it always did.
+ */
+export function baseDesign(presetId = 'C'): DesignState {
   const geom = editableFromLayout(presetId);
   const vehicle = defaultVehicle();
   const base: CornerDesign = {
@@ -2013,14 +2022,21 @@ export function defaultDesign(presetId = 'C'): DesignState {
   };
 }
 
+export { profileDesign, scaleGeometry };
+/** Round 47, B10 (the user: "the default car is actually the FSAE without any locks or preconfigs"): the FSAE car, nothing locked. */
+export function defaultDesign(): DesignState {
+  return profileDesign(CAR_PROFILES.find((c) => c.id === 'fsae')!);
+}
+
 /** Optional URL overrides, e.g. ?preset=A&view=iso&travel=30&rack=10&labels=1 */
 const params = typeof window !== 'undefined' ? new URLSearchParams(window.location.search) : new URLSearchParams();
 const num = (k: string, d: number) => (params.has(k) && Number.isFinite(Number(params.get(k))) ? Number(params.get(k)) : d);
 const VIEW_NAMES: ViewName[] = ['front', 'rear', 'outboard', 'inboard', 'top', 'bottom', 'iso'];
 const initialView = (VIEW_NAMES as string[]).includes(params.get('view') ?? '') ? (params.get('view') as ViewName) : 'iso';
-const initialPreset = PRESET_LAYOUTS.some((l) => l.id === params.get('preset')) ? params.get('preset')! : 'C';
+const initialPreset = PRESET_LAYOUTS.some((l) => l.id === params.get('preset')) ? params.get('preset')! : null;
 
-const initialDesign = defaultDesign(initialPreset);
+// (?preset=: that sample layout on all four corners, as the default car was before round 47.)
+const initialDesign = initialPreset ? baseDesign(initialPreset) : defaultDesign();
 
 /**
  * The store change that applies the vehicle optimizer's moves (and keeps what they replaced for its undo) —

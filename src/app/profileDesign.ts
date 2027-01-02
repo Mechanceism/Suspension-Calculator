@@ -85,7 +85,7 @@ function axleDesign(base: CornerDesign, a: AxleSpec, cornerLoad: number, droop: 
     ...ed,
     scalars: {
       ...ed.scalars,
-      staticCamber: field(a.camber, 'angle'),
+      staticCamber: field(a.camber, 'angle'), ...(a.toe ? { staticToe: field(a.toe, 'angle') } : {}),
       tireDiameter: field(a.tire.diameter), tireWidth: field(a.tire.width), rimDiameter: field(a.tire.rim),
     },
   };

@@ -21,6 +21,8 @@ export interface AxleSpec {
   rideHz: number;
   zeta: number;
   camber: number;
+  /** Round 47, B11: static toe (°, + in; absent 0): a road car's rear toe-in for stability. */
+  toe?: number;
   /** Round 47: the axle's geometry tuned after scaling (caster, trail, anti-dive / anti-squat, pivot heights). */
   tune?: AxleTune;
 }
@@ -109,7 +111,7 @@ export const CAR_PROFILES: CarProfileSpec[] = [
     id: 'road', label: 'Road car (front-drive hatchback)',
     hint: 'MacPherson struts in front, a multilink rear, 205/55 R16 tires, 1300 kg with 61 % on the front, front-wheel drive with ABS.',
     front: { layout: SAMPLE_MACPHERSON, halfTrack: 760, tire: { diameter: 632, width: 205, rim: 406.4, text: '205/55R16', pressure: 230 }, unsprung: 40, rideHz: 1.3, zeta: 0.3, camber: -0.5 , tune: { caster: 2.19, trail: -2.6, lcaIn: 22, tieIn: -5.5 } },
-    rear: { layout: SAMPLE_MULTILINK, halfTrack: 750, tire: { diameter: 632, width: 205, rim: 406.4, text: '205/55R16', pressure: 220 }, unsprung: 35, rideHz: 1.5, zeta: 0.3, camber: -1.2 , tune: { lcaIn: 19.6, tieIn: 16.8 } },
+    rear: { layout: SAMPLE_MULTILINK, halfTrack: 750, tire: { diameter: 632, width: 205, rim: 406.4, text: '205/55R16', pressure: 220 }, unsprung: 35, rideHz: 1.5, zeta: 0.3, camber: -1.2, toe: 0.1, tune: { lcaIn: 19.6, tieIn: 16.8 } },
     mass: 1300, cgHeight: 540, frontShare: 0.61, wheelbase: 2600, brakeBias: 0.7, driveSplit: 1, drive: 'front', brakes: 'all', abs: true, diff: 'open',
     steering: { assist: 400, returnKmh: 80, returnG: 0.4, damper: 80, freePlay: 0.26 },
     // A 1.3 t hatchback: vacuum booster, 7/8" tandem, 1 × 54 mm floating calipers on 280 mm vented rotors, 1 × 38 mm on 253 mm solid ones.
@@ -200,7 +202,7 @@ export const CAR_PROFILES: CarProfileSpec[] = [
     id: 'ev', label: 'Electric hatchback',
     hint: 'MacPherson struts in front, a twist beam rear, 205/55 R16 tires, 1600 kg (the battery low in the floor) with 56 % on the front, a 150 kW motor driving the front wheels through one gear, ABS.',
     front: { layout: SAMPLE_MACPHERSON, halfTrack: 770, tire: { diameter: 632, width: 205, rim: 406.4, text: '205/55R16', pressure: 250 }, unsprung: 42, rideHz: 1.4, zeta: 0.3, camber: -0.7 , tune: { caster: 2.19, trail: -2.6, lcaIn: 21.8, tieIn: -6 } },
-    rear: { layout: SAMPLE_TWIST_BEAM, halfTrack: 765, tire: { diameter: 632, width: 205, rim: 406.4, text: '205/55R16', pressure: 250 }, unsprung: 38, rideHz: 1.6, zeta: 0.3, camber: -1 },
+    rear: { layout: SAMPLE_TWIST_BEAM, halfTrack: 765, tire: { diameter: 632, width: 205, rim: 406.4, text: '205/55R16', pressure: 250 }, unsprung: 38, rideHz: 1.6, zeta: 0.3, camber: -1, toe: 0.1 },
     mass: 1600, cgHeight: 500, frontShare: 0.56, wheelbase: 2700, brakeBias: 0.7, driveSplit: 1, drive: 'front', brakes: 'all', abs: true, diff: 'open',
     steering: { assist: 500, returnKmh: 80, returnG: 0.4, damper: 80, freePlay: 0.27 },
     // A 1.6 t hatchback: electric booster, 15/16" tandem, 1 × 57 mm floating calipers on 300 mm vented rotors, 1 × 40 mm on 272 mm.
@@ -214,7 +216,7 @@ export const CAR_PROFILES: CarProfileSpec[] = [
   {
     id: 'pickup', label: 'Pickup truck (leaf springs, tows)',
     hint: 'Double wishbones in front, a solid rear axle on leaf springs, 265/70 R17 tires, 2300 kg with 57 % on the front, a V8 driving the rear through an open differential, ABS; the hitch is rated for 450 kg of tongue load (Towing: switch the trailer on).',
-    front: { layout: SAMPLE_LAYOUTS.find((l) => l.id === 'A')!.geometry, halfTrack: 860, tire: { diameter: 802, width: 265, rim: 431.8, text: '265/70R17', pressure: 240 }, unsprung: 70, rideHz: 1.2, zeta: 0.3, camber: 0 , tune: { caster: 4, tilt: -1.71, tieIn: -19.7 } },
+    front: { layout: SAMPLE_LAYOUTS.find((l) => l.id === 'A')!.geometry, halfTrack: 860, tire: { diameter: 802, width: 265, rim: 431.8, text: '265/70R17', pressure: 240 }, unsprung: 70, rideHz: 1.2, zeta: 0.3, camber: 0 , tune: { caster: 3.95, tilt: -1.71, tieIn: -19.7, kpi: 5 } },
     rear: { layout: SAMPLE_LEAF, halfTrack: 860, tire: { diameter: 802, width: 265, rim: 431.8, text: '265/70R17', pressure: 280 }, unsprung: 110, rideHz: 1.5, zeta: 0.3, camber: 0 },
     mass: 2300, cgHeight: 720, frontShare: 0.57, wheelbase: 3550, brakeBias: 0.68, driveSplit: 0, drive: 'rear', brakes: 'all', abs: true, diff: 'open',
     steering: { assist: 1000, returnKmh: 80, returnG: 0.3, damper: 80, freePlay: 0.22 },

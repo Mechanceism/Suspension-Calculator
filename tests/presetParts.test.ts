@@ -6,6 +6,7 @@ import { fitsWheel } from '../src/core/vehicle/brakes';
 import { torqueReactionOf } from '../src/app/torqueReaction';
 import { shimmyParams, shimmyKicks } from '../src/core/optimize/shimmyOf';
 import { evaluateVehicle, vehicleGoalValue } from '../src/core/optimize/vehicle';
+import { characterValues } from '../src/app/character';
 import { runTest } from '../src/core';
 import { segmentSpec, planOption, driverSpeedOf, TEST_PRESETS, type TestDesign } from '../src/app/tests';
 import type { AppState } from '../src/app/store';
@@ -131,6 +132,14 @@ describe('the preset cars’ parts (round 47, B11)', () => {
       expect(lltd - 100 * spec.frontShare, id).toBeGreaterThan(-1);
       expect(lltd - 100 * spec.frontShare, id).toBeLessThan(13);
     }
+  });
+
+  it('hardpoints: a road car’s rear toe-in; the pickup’s kingpin inclined as a truck’s (its scrub radius smaller)', () => {
+    const at = (id: string) => cars.find((c) => c[0] === id)![1];
+    for (const id of ['road', 'ev']) expect(at(id).corners.RL.geom.scalars.staticToe.value, id).toBe(0.1);
+    const v = characterValues(at('pickup'));
+    expect(v['front.kpi']!).toBeGreaterThan(10);
+    expect(v['front.kpi']!).toBeLessThan(11.5);
   });
 
   it('the supercar’s downforce counted in what its tires can give: Autocross (simple) not beyond its grip', () => {

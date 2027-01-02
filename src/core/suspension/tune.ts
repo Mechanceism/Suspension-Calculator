@@ -16,6 +16,11 @@ export interface AxleTune {
   tilt?: number;
   /** The lower / upper arm's inner pivots and the tie rod's inner end moved up (mm). */
   lcaIn?: number; ucaIn?: number; tieIn?: number;
+  /**
+   * Round 47, B11: more kingpin inclination (°): a wishbone's upper ball joint turned inboard about the lower one, in front
+   * view (the steering axis' top in; the scrub radius smaller).
+   */
+  kpi?: number;
 }
 
 /** The geometry with a tune applied (see AxleTune). */
@@ -38,10 +43,19 @@ export function tuneGeometry(g: DoubleWishboneGeometry, t: AxleTune | undefined)
   const upright = kind === 'doubleWishbone' || kind === 'macpherson' || kind === 'multilink';
   const mac = kind === 'macpherson';
   const tieIn = t.tieIn ?? 0;
+  // (The kingpin: the upper ball joint about the lower one, top inboard — −x on the left corner these are drawn as.)
+  const lca = arm(g.lca, t.lcaIn ?? 0, upright);
+  const k = kind === 'doubleWishbone' ? ((t.kpi ?? 0) * Math.PI) / 180 : 0;
+  const lean = (p: Vec3): Vec3 => {
+    const o = lca.out, dx = p.x - o.x, dy = p.y - o.y;
+    return vec3(o.x + dx * Math.cos(k) - dy * Math.sin(k), o.y + dx * Math.sin(k) + dy * Math.cos(k), p.z);
+  };
+  const uca0 = arm(g.uca, t.ucaIn ?? 0, upright);
+  const uca = k ? { ...uca0, out: lean(uca0.out), ...(uca0.out2 ? { out2: lean(uca0.out2) } : {}) } : uca0;
   return {
     ...g,
-    uca: arm(g.uca, t.ucaIn ?? 0, upright),
-    lca: arm(g.lca, t.lcaIn ?? 0, upright),
+    uca,
+    lca,
     tieRod: { inner: vec3(g.tieRod.inner.x, g.tieRod.inner.y + tieIn, g.tieRod.inner.z), outer: upright ? up(g.tieRod.outer) : g.tieRod.outer },
     ...(g.damper ? { damper: { ...g.damper, chassis: mac ? up(g.damper.chassis) : g.damper.chassis, armPoint: upright && g.damper.arm === 'upright' ? up(g.damper.armPoint) : g.damper.armPoint } } : {}),
     ...(g.rocker ? { rocker: { ...g.rocker, pushrodLower: upright && g.rocker.pushrodBody === 'upright' ? up(g.rocker.pushrodLower) : g.rocker.pushrodLower } } : {}),

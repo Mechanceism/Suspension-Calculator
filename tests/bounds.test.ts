@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { boundValues, activeBounds, evaluateVehicle, vehicleObjective, reportVehicle, type VehicleProblem } from '../src/core/optimize/vehicle';
 import { useApp, defaultDesign, type AppState } from '../src/app/store';
-import { USUAL_KINDS, newLimit, withEveryLimit } from '../src/app/limitList';
+import { USUAL_KINDS, newLimit, withEveryLimit, BY_SAFE } from '../src/app/limitList';
 import { usualLimits } from './usualLimits';
 import { buildVehicleProblem as buildVehicleProblem0 } from '../src/app/optimizer';
 import { onlyPicked } from './onlyPicked';
@@ -86,7 +86,8 @@ describe('characteristic bounds', () => {
   it('saved and read back with the project (format 96)', () => {
     const d = defaultDesign();
     const o = d.vehicleOptimizer;
-    expect(o.limits.every((l) => !l.on)).toBe(true);
+    // (Round 47, B5: a new project has the known bad ideas on, marked by BY_SAFE.)
+    expect(o.limits.filter((l) => l.on).every((l) => l.by === BY_SAFE)).toBe(true);
     const own = { id: 'mine', kind: 'trail' as const, on: true, min: { text: '5', value: 5 }, corners: ['FL' as const, 'FR' as const], by: 'the goal’s range', goal: 'g1' };
     const s0 = { ...d, vehicleOptimizer: { ...o, askLimits: false, limits: [...o.limits, own] } };
     const file = JSON.parse(JSON.stringify(serializeProject(s0 as never, 'B')));

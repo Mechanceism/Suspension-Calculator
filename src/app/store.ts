@@ -26,7 +26,7 @@ import { tireWheelMass } from '../core/tire/scale';
 import type { FixedCaseKind } from '../core/optimize/vehicle';
 import type { HeldLearning } from '../core/optimize/heldLearning';
 import { starterGoals, type GoalRow } from './goalList';
-import { defaultLimits, type LimitRow } from './limitList';
+import { starterLimits, type LimitRow } from './limitList';
 import { DEFAULT_GRIP } from '../core/tire/grip';
 import { DEFAULT_MF, type MFCoeffs } from '../core/tire/magicFormula';
 import type { TirModel } from '../core/tire/tir';
@@ -1499,7 +1499,8 @@ export const loopInUse: { get: () => LoopSettings | undefined } = { get: () => u
 
 export function defaultVehicleOptimizerSetup(): VehicleOptimizerSetup {
   return {
-    limits: defaultLimits(),
+    // Round 47, B5: the known bad ideas limited from the start (limitList.ts SAFE_LIMITS).
+    limits: starterLimits(),
     askLimits: true,
     ranges: {},
     // Round 21, V4: the steering's limits on by default (goalList.ts STARTER_GOALS).

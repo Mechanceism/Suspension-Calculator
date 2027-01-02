@@ -1017,10 +1017,10 @@ function readGoal(k: string, g: Json, d: GoalSetting, rf: (x: unknown, q: Quanti
 type GoalRowJson = GoalJson & { id?: string; kind: string; corners?: CornerId[] };
 const rowJson = (r: GoalRow): GoalRowJson => ({ id: r.id, kind: r.kind, ...(r.corners?.length && r.corners.length < 4 ? { corners: [...r.corners] } : {}), ...goalJson(r.kind, r) });
 /** Round 39: a limit as saved (an end left out: no limit on that side). */
-interface LimitRowJson { id: string; kind: string; on: boolean; min?: FieldJson; max?: FieldJson; corners?: string[]; by?: string; goal?: string }
+interface LimitRowJson { id: string; kind: string; on: boolean; min?: FieldJson; max?: FieldJson; corners?: string[]; by?: string; goal?: string; toCg?: boolean }
 const limitJson = (r: LimitRow): LimitRowJson => ({
   id: r.id, kind: r.kind, on: r.on, ...(r.min ? { min: fj(r.min) } : {}), ...(r.max ? { max: fj(r.max) } : {}),
-  ...(r.corners?.length && r.corners.length < 4 ? { corners: [...r.corners] } : {}), ...(r.by ? { by: r.by } : {}), ...(r.goal ? { goal: r.goal } : {}),
+  ...(r.corners?.length && r.corners.length < 4 ? { corners: [...r.corners] } : {}), ...(r.by ? { by: r.by } : {}), ...(r.goal ? { goal: r.goal } : {}), ...(r.toCg ? { toCg: true } : {}),
 });
 /** The limits read back (unknown kinds dropped); none in the file: a new project's. */
 function readLimits(raw: unknown, rf: (x: unknown, q: Quantity, fb: Field, where: string) => Field): LimitRow[] {
@@ -1036,6 +1036,7 @@ function readLimits(raw: unknown, rf: (x: unknown, q: Quantity, fb: Field, where
       ...(isObj(l.min) ? { min: rf(l.min, 'ratio', zero, `${kind} limit min`) } : {}), ...(isObj(l.max) ? { max: rf(l.max, 'ratio', zero, `${kind} limit max`) } : {}),
       ...(isScoped(kind) && corners.length && corners.length < 4 ? { corners } : {}),
       ...(typeof l.by === 'string' && l.by ? { by: l.by } : {}), ...(typeof l.goal === 'string' && l.goal ? { goal: l.goal } : {}),
+      ...(l.toCg === true && kind === 'rollCenter' ? { toCg: true } : {}),
     });
   }
   return out;

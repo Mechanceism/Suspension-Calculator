@@ -993,8 +993,9 @@ function LimitList({ kinds, show, addCorners, now }: { kinds: readonly ListKind[
   const setEnd = (r: LimitRow, which: 'min' | 'max', text: string, patch: (p: Partial<LimitRow>) => void) => {
     // (The user's own from now on: no longer the goal's or the setting's.)
     const end = text.trim() === '' ? undefined : parseField(text, 'ratio', r[which] ?? BLANK);
-    patch({ [which]: end, by: undefined, goal: undefined });
+    patch({ [which]: end, by: undefined, goal: undefined, ...(which === 'max' ? { toCg: undefined } : {}) });
   };
+  const cg = useApp((s) => s.vehicle.cgY.value);
   return (
     <>
       <label className="check-row" title="When the Tests optimizer reaches a limit (or an adjustment's range end), ask whether to let it go further. Off: it stays within them.">
@@ -1008,12 +1009,15 @@ function LimitList({ kinds, show, addCorners, now }: { kinds: readonly ListKind[
         columns={<><th title="Blank: no minimum">Min</th><th title="Blank: no maximum">Max</th><th>Now</th></>}
         cells={(r, patch) => {
           const m = limitMeta(r.kind);
-          const [lo, hi] = endsOf(r);
+          const [lo, hi] = endsOf(r, cg);
           const cells = (now?.(r) ?? []).filter((c) => c.text || (c.v !== null && Number.isFinite(c.v)));
           return (
             <>
               <td>{MAX_ONLY.includes(r.kind) ? <span className="muted" title="Only a largest value: less is always fine">—</span> : <ValueInput field={r.min ?? BLANK} unit={m.unit} width={50} onCommit={(t) => setEnd(r, 'min', t, patch)} />}</td>
-              <td><ValueInput field={r.max ?? BLANK} unit={m.unit} width={50} onCommit={(t) => setEnd(r, 'max', t, patch)} /></td>
+              <td>{r.toCg
+                ? <button className="chip" title={`Round 47: its largest is the car's CG height (now ${disp.text(String(cg), 'mm').text} ${disp.conv('mm').unit}), kept up with it. Click to type a number instead.`}
+                  onClick={() => patch({ toCg: undefined, max: { text: String(cg), value: cg }, by: undefined })}>CG</button>
+                : <ValueInput field={r.max ?? BLANK} unit={m.unit} width={50} onCommit={(t) => setEnd(r, 'max', t, patch)} />}</td>
               <td className="mono muted goal-now">
                 {now ? cells.map((c, i) => {
                   const out = r.on && !c.text && (c.v! < lo - 1e-9 || c.v! > hi + 1e-9);

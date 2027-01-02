@@ -76,7 +76,10 @@ describe('round 21: the steering let go mid-turn', () => {
     expect(caster).toBeGreaterThan(0.5);
     const e = evaluateVehicle(p0, r.geometries as never)!;
     expect(vehicleGoalValue('returnTime', p0, e)!).toBeLessThan(1.5);
-    expect(vehicleGoalValue('returnOvershoot', p0, e)!).toBeLessThan(16);
+    // (Round 47, B5: a new project holds bump steer to 2 at most. Measured: 16.0 % overshoot with the bump steer at
+    // its 2; without that limit it got 14.3 % by raising the bump steer from 0.43 to 8.3 — the bad idea it stops.)
+    expect(vehicleGoalValue('returnOvershoot', p0, e)!).toBeLessThan(16.5);
+    expect(goalValue('bumpSteer', sampleCorner(r.geometries[p0.roots.FL]! as never, { droop: -50, bump: 50, samples: 9, goals: [{ kind: 'bumpSteer', target: 0, weight: 1 }] })!)!).toBeLessThan(2.05);
   }, slow(300000));
   it('the optimizer gives the default car caster under the default goals (no caster target)', () => {
     const { problem: p0 } = buildVehicleProblem(withPower(false));
@@ -94,9 +97,11 @@ describe('round 21: the steering let go mid-turn', () => {
     expect(at('trail', r.geometries[root]! as never)).toBeGreaterThan(10);
     const e = evaluateVehicle(p0, r.geometries as never)!;
     expect(vehicleGoalValue('returnTime', p0, e)!).toBeLessThan(1.5);
-    expect(vehicleGoalValue('returnOvershoot', p0, e)!).toBeLessThan(16);
+    // (Round 47, B5: with the known bad ideas limited, 17.3 % here, 1.95° of caster; 15.1 % with no limits.)
+    expect(vehicleGoalValue('returnOvershoot', p0, e)!).toBeLessThan(17.8);
     // G2 (round 42): with the default 5 % margin the overshoot is aimed at 14.25 % and gets under it, still by the trail
-    // (22 mm). Measured: it gets there another way, −2.4° of caster with the trail from the spindle's offset.
+    // (22 mm). Measured: it gets there another way, −2.4° of caster with the trail from the spindle's offset. Round 47,
+    // B5: a new project keeps the caster at 1° or more, and it gets 13.0 % with 1.6° and 12.7 mm of trail.
     const m = optimizeVehicle({ ...p0, maxIterations: 20 }), em = evaluateVehicle(p0, m.geometries as never)!;
     expect(at('trail', m.geometries[root]! as never)).toBeGreaterThan(10);
     expect(vehicleGoalValue('returnOvershoot', p0, em)!).toBeLessThan(14.25 + 0.5);

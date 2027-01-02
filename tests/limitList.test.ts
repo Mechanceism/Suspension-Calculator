@@ -17,11 +17,14 @@ const limit = (id: string, kind: ListKind, min: number | null, max: number | nul
 const goal = (id: string, kind: ListKind, p: Partial<GoalRow> = {}): GoalRow => ({ ...newRow(kind), id, ...p });
 
 describe('the limit list', () => {
-  it('a new project lists every kind once, none on', () => {
+  it('every kind once, none on (an older file); a new project has the known bad ideas limited', () => {
     const l = defaultLimits();
     expect(l.map((x) => x.kind).sort()).toEqual([...LIMIT_KINDS].sort());
     expect(l.some((x) => x.on)).toBe(false);
-    expect(buildVehicleProblem(defaultDesign() as unknown as AppState).problem.bounds).toBeUndefined();
+    const d = defaultDesign() as unknown as AppState;
+    expect(buildVehicleProblem({ ...d, vehicleOptimizer: { ...d.vehicleOptimizer, limits: l } }).problem.bounds).toBeUndefined();
+    // (Round 47, B5.)
+    expect(buildVehicleProblem(d).problem.bounds).toBeDefined();
   });
   it('several of a kind, each on its own corners, one end or both', () => {
     const rows = [limit('a', 'camberGain', -4, null, ['FL', 'FR']), limit('b', 'camberGain', -2, 0, ['RL', 'RR']), limit('c', 'testTime', null, 60), limit('d', 'roll', null, 3)];

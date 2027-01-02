@@ -68,11 +68,17 @@ describe('the run takes the quickest variant', () => {
     expect(start.some((x) => x?.lineVariant === v)).toBe(true);
     expect(run(t, start).segments[0]!.lineVariant).toBe(v);
   });
-  it('the variant taken plans no slower than any other', () => {
-    const times = LINE_VARIANTS.map((_, k) => run(t, [{ shape: 'plan', target: t.gripTarget ?? 0.95, lineVariant: k }, null, null]));
+  it('one way (as before round 47): the variant taken plans no slower than any other', () => {
+    const one = { ...t, oneWay: true } as TestDesign;
+    const times = LINE_VARIANTS.map((_, k) => run(one, [{ shape: 'plan', target: t.gripTarget ?? 0.95, lineVariant: k }, null, null]));
     times.forEach((r, k) => expect(r.segments[0]!.lineVariant).toBe(k));
     const best = Math.min(...times.map((r) => r.plannedTime!));
-    expect(auto.plannedTime!).toBeLessThanOrEqual(best + 0.05);
+    expect(run(one).plannedTime!).toBeLessThanOrEqual(best + 0.05);
+  });
+  it('every way (round 47, B9, the default): the drive kept is the quickest of the variants driven', () => {
+    const times = LINE_VARIANTS.map((_, k) => run(t, [{ shape: 'plan', target: t.gripTarget ?? 0.95, lineVariant: k }, null, null]).time!);
+    expect(auto.time!).toBeLessThanOrEqual(Math.min(...times) + 1e-6);
+    expect(auto.lineCheck).toBeUndefined();
   });
   it('the test kept to the road’s center has no variant', () => {
     expect(run({ ...t, centerLine: true }).segments[0]!.lineVariant).toBeUndefined();

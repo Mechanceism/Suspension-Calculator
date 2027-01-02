@@ -39,6 +39,8 @@ pub struct PlanStart {
 pub struct PlanAsk {
     pub grip_target: f64, #[serde(default = "yes")] pub ladder: bool, #[serde(default)] pub grip_only: bool, #[serde(default)] pub start: Option<Vec<Option<PlanStart>>>,
     #[serde(default = "yes")] pub o11: bool, #[serde(default)] pub back: Option<f64>, #[serde(default)] pub line: bool,
+    /// Round 47, B9: every way driven (each line variant; O11 off too when the best went wider), the best kept.
+    #[serde(default)] pub compare: bool,
 }
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -117,6 +119,10 @@ fn speed_limit_of(p: &VehicleProblem, asm: &Assembled, seg: &SegmentSpec, index:
 }
 /// The run on the line that plans quickest; when it drives well over its plan, on the smoothest line too, and the better one kept.
 pub fn run_test(p: &Arc<VehicleProblem>, geoms: &Geometries, segments: &[SegmentSpec], opts: &TestRunOptions, hooks: &TestHooks) -> TestRun {
+    if compares(opts) {
+        let first = run_once(p, geoms, segments, opts, hooks);
+        return every_way(first, opts, segments.len(), &|os: Vec<TestRunOptions>| os.iter().map(|o| run_once(p, geoms, segments, o, &TestHooks::default())).collect());
+    }
     let (r, check) = run_chosen_line(p, geoms, segments, opts, hooks);
     match check { Some(c) => keep_better_line(r, run_smoothest_line(p, geoms, segments, opts, hooks), c), None => r }
 }
@@ -141,8 +147,50 @@ pub fn keep_better_line(r: TestRun, alt: TestRun, check: LineDue) -> TestRun {
     let line_check = Some(LineCheck { planned: check.0, driven: check.1, other: if alt.ended.is_none() { alt.time } else { None }, kept: if smooth { LineKept::Smoothest } else { LineKept::Chosen } });
     TestRun { line_check, ..if smooth { alt } else { r } }
 }
+/**
+ * Round 47, B9 (round 47's B3 measured it: quicker laps, nearer what a driver would find, at 2.3 times the driving; the
+ * user: "it sounds like a good idea"): instead of the one line the plan thinks quickest (and the smoothest only when that
+ * one drives well past its plan), every line variant is driven and the best drive kept — it finishes, then the fewest
+ * Fails, then the quickest; ties keep the plan's own. When the best went on O11's wider line somewhere, the same line is
+ * driven without O11 too (going wider at the push can cost more than slowing a little). Each drive is the same on any
+ * computer, and so is the one kept.
+ */
+pub fn compares(opts: &TestRunOptions) -> bool { opts.plan.as_ref().is_some_and(|pl| pl.compare && pl.ladder && pl.line && pl.start.is_none()) }
+/// A way: line variant `k` from the first segment on, O11 as asked and `o11`.
+pub fn way_opts(opts: &TestRunOptions, n: usize, k: usize, o11: bool) -> TestRunOptions {
+    let mut o = opts.clone();
+    if let Some(pl) = &mut o.plan {
+        pl.compare = false; pl.o11 = pl.o11 && o11;
+        let first = PlanStart { shape: PlanShape::Plan, target: grip_target(Some(pl.grip_target)), capped: false, from: None, line_level: None, line_variant: Some(k), wider: false, corner: None, crest: None };
+        pl.start = Some((0..n).map(|i| (i == 0).then(|| first.clone())).collect());
+    }
+    o
+}
+fn run_rank(x: &TestRun) -> [f64; 3] { [x.ended.is_some() as u8 as f64, match x.severity { Severity::Fail => 2.0, Severity::Warn => 1.0, Severity::Pass => 0.0 }, x.time.unwrap_or(INF)] }
+/// `a` better than `b` (by more than a microsecond on time).
+fn run_better(a: &TestRun, b: &TestRun) -> bool {
+    let (a, b) = (run_rank(a), run_rank(b));
+    a[0] < b[0] || (a[0] == b[0] && (a[1] < b[1] || (a[1] == b[1] && a[2] < b[2] - 1e-6)))
+}
+/// The best of `first` (the plan's own way) and the other ways, `drive` driving a list of them (in order: at once or not).
+pub fn every_way(first: TestRun, opts: &TestRunOptions, n: usize, drive: &(dyn Fn(Vec<TestRunOptions>) -> Vec<TestRun> + Sync)) -> TestRun {
+    let v = first.segments.first().and_then(|s| s.line_variant).unwrap_or(0);
+    let others = drive((0..LINE_VARIANTS.len()).filter(|&k| k != v).map(|k| way_opts(opts, n, k, true)).collect());
+    let o11 = opts.plan.as_ref().is_some_and(|pl| pl.o11);
+    let own_wider = o11 && first.segments.iter().any(|s| s.wider);
+    let mut best = first; let mut own = true;
+    for r in others { if run_better(&r, &best) { best = r; own = false; } }
+    // (The same ways without O11, where they went wider: the plan's own way as it starts, and the best variant.)
+    let mut alts = vec![];
+    if own_wider { let mut o = opts.clone(); if let Some(pl) = &mut o.plan { pl.compare = false; pl.o11 = false; } alts.push(o); }
+    if o11 && !own && best.segments.iter().any(|s| s.wider) { alts.push(way_opts(opts, n, best.segments.first().and_then(|s| s.line_variant).unwrap_or(0), false)); }
+    if !alts.is_empty() { for r in drive(alts) { if run_better(&r, &best) { best = r; } } }
+    TestRun { line_check: None, ..best }
+}
 fn grip_target(asked: Option<f64>) -> f64 { min(1.0, max(0.3, asked.unwrap_or(0.95))) }
 
+/// One drive with these options, nothing told while it drives.
+pub fn run_once_of(p: &Arc<VehicleProblem>, geoms: &Geometries, segments: &[SegmentSpec], opts: &TestRunOptions) -> TestRun { run_once(p, geoms, segments, opts, &TestHooks::default()) }
 fn run_once(p: &Arc<VehicleProblem>, geoms: &Geometries, segments: &[SegmentSpec], opts: &TestRunOptions, hooks: &TestHooks) -> TestRun {
     let failed = |e: &str| TestRun { severity: Severity::Fail, passed: false, states: vec![], segments: vec![], error: Some(e.into()), ride: None, frames: None, brake_use: None, shimmy: None, time: None, planned_time: None, driven: None, distance: None, power: None, ended: None, line_check: None, aero_outside: None, first_planned: None };
     let Some(asm) = assemble_vehicle(p, geoms) else { return failed("The suspension geometry cannot be assembled.") };

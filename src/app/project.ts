@@ -883,6 +883,8 @@ function readTests(raw: unknown, warnings: string[]): TestDesign[] {
       ...(t.driverSpeed === true ? { driverSpeed: true } : {}),
       // Round 13, O4 (format 65): kept to the road's center (the racing line tick of older files is dropped).
       ...(t.centerLine === true ? { centerLine: true } : {}),
+      // Round 47, B9: only the plan's way (absent: every way, the best kept).
+      ...(t.oneWay === true ? { oneWay: true } : {}),
       // Round 13, O1 (format 64): the course type.
       ...(isObj(t.course) && (t.course.kind === 'custom' || (COURSE_KIND_IDS as string[]).includes(String(t.course.kind)))
         ? { course: { on: t.course.on === true, kind: t.course.kind as CourseKind, width: fieldOr(t.course.width, 'distance', { text: '', value: NaN }, `test "${name}" course width`) } } : {}),

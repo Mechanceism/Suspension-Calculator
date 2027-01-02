@@ -138,6 +138,8 @@ export interface TestRunOptions {
     start?: (PlanStart | null)[];
     /** Round 13, O11: false — a grip-only segment that fails goes to its set speeds first, as before O11 (no wider line, no slower turn at the push). */
     o11?: boolean;
+    /** Round 47, B9: every way driven — each line variant, and O11 off too when the best went wider — and the best drive kept. */
+    compare?: boolean;
     /**
      * Round 12, N7: how many segments back the driver may slow down for a segment that still fails when slowed down on
      * its own (the car going into it already out of shape: a spin begun in a hairpin, failing on the exit after it);

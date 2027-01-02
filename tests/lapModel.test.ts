@@ -95,3 +95,22 @@ describe('round 45: the driving search\'s learned picks', () => {
     expect(withGoals.order[withGoals.order.length - 1]).toBe(best);
   });
 });
+
+describe('round 46: the screening drives', () => {
+  it('a screening copy is driven with the plan given and no driver\'s search; the test itself is untouched and carries nothing', async () => {
+    const { asScreen, driveKeyOf } = await import('../src/app/panels/TestsPanels');
+    const { useApp } = await import('../src/app/store');
+    const { TEST_PRESETS } = await import('../src/app/tests');
+    const t = { ...TEST_PRESETS.find((p) => /Autocross \(simple\)/.test(p.make().name))!.make(), id: 'q' };
+    const start = t.segments.map(() => ({ shape: 'plan' as const, target: 0.9 }));
+    const sc = asScreen(t, start);
+    expect(JSON.stringify(sc)).toBe(JSON.stringify(t));
+    const s = useApp.getState();
+    const full = driveKeyOf(s, t), screen = driveKeyOf(s, sc);
+    expect(screen.rest).not.toBe(full.rest);
+    expect(screen.design).toBe(full.design);
+    expect(driveKeyOf(s, t).rest).toBe(full.rest);
+    // (The same screening plan: the same drive.)
+    expect(driveKeyOf(s, asScreen(t, start)).rest).toBe(screen.rest);
+  });
+});

@@ -180,6 +180,8 @@ export function profileDesign(p: CarProfileSpec): DesignState {
     droop: p.droop, bump: p.bump,
     corners: { FL: front, FR: front, RL: rear, RR: rear },
     links, settings, vehicle, tires, brakes,
+    // (Round 47, B11/B12: the class's steering damper and its free play when worn.)
+    shimmy: { ...d.shimmy, ...(p.steering.damper !== undefined ? { shimDamper: field(p.steering.damper, 'ratio') } : {}), ...(p.steering.freePlay !== undefined ? { freePlay: field(p.steering.freePlay, 'angle') } : {}) },
     ...(p.aero ? { aero: { ...d.aero, on: true, file: null, CdA: field(p.aero.CdA, 'ratio'), downF: field(p.aero.downF, 'ratio'), downR: field(p.aero.downR, 'ratio') } } : {}),
     ...(p.hitchRating ? { tow: { ...d.tow, tongueLimit: field(p.hitchRating, 'mass') } } : {}),
     powertrain: {

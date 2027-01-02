@@ -1,9 +1,10 @@
-// Round 47, B11: every preset's own parts — its brakes, tires, frame, seat and where its engine sits — realistic for its class.
+// Round 47, B11: every preset's own parts — its brakes, tires, frame, seat, where its engine sits and its steering — realistic for its class.
 import { describe, it, expect } from 'vitest';
 import { CAR_PROFILES, carProfileDesign } from '../src/app/carProfiles';
 import { brakesOf, buildVehicleProblem } from '../src/app/optimizer';
 import { fitsWheel } from '../src/core/vehicle/brakes';
 import { torqueReactionOf } from '../src/app/torqueReaction';
+import { shimmyParams, shimmyKicks } from '../src/core/optimize/shimmyOf';
 import { runTest } from '../src/core';
 import { segmentSpec, planOption, driverSpeedOf, TEST_PRESETS, type TestDesign } from '../src/app/tests';
 import type { AppState } from '../src/app/store';
@@ -83,6 +84,34 @@ describe('the preset cars’ parts (round 47, B11)', () => {
     // The trophy truck and the pickup: a front engine, a shaft to a live rear axle. The UTV: its engine behind the seats, a
     // shaft forward to the front differential, twisting its frame.
     expect(reacting).toEqual([['trophy', ['rear']], ['pickup', ['rear']], ['utv', ['front']]]);
+  });
+
+  it('steering: each class’s overall ratio; its damper by power steering; its worn free play the roadworthy limit over the ratio (B12)', () => {
+    // The overall ratio (steering wheel ÷ road wheels) each was set for (MATH § The preset cars' parts).
+    const want: Record<string, number> = { road: 15, fsae: 6, kart: 3, trophy: 15, supercar: 13.5, mower: 13.8, ev: 14.5, pickup: 18, utv: 13, formula: 11.3 };
+    for (const [id, d] of cars) {
+      const { problem: p } = buildVehicleProblem({ ...d, tests: [] } as never);
+      const pr = shimmyParams(p)!;
+      const r = Math.sqrt(p.shimmy!.steeringWheelInertia / pr.wheelInertia);
+      expect(1 / r, id).toBeGreaterThan(want[id]! * 0.95);
+      expect(1 / r, id).toBeLessThan(want[id]! * 1.05);
+      // The worn free play: 13 mm at a 380 mm rim (3.92°) for a rack, 75 mm (22.6°) for the mower's steering box, over the ratio.
+      const rim = ((id === 'mower' ? 75 : 13) / 190) * (180 / Math.PI);
+      expect(d.shimmy.freePlay.value, id).toBeCloseTo(rim * r, 1);
+      const assisted = d.settings.FL.powerSteering;
+      expect(d.shimmy.shimDamper.value, id).toBe(id === 'trophy' ? 250 : assisted ? 80 : 20);
+    }
+  });
+
+  it('worn parts with those values: no shimmy to 35 m/s but the formula car’s, which has no steering damper, past 30 m/s', () => {
+    for (const [id, d] of cars) {
+      const { problem: p } = buildVehicleProblem({ ...d, tests: [] } as never);
+      for (const u of [15, 25, 35]) {
+        const k = shimmyKicks(p, u)!;
+        expect(k.fresh.shimmies, `${id} new at ${u}`).toBe(false);
+        expect(k.worn.shimmies, `${id} worn at ${u}`).toBe(id === 'formula' && u === 35);
+      }
+    }
   });
 
   it('the supercar’s downforce counted in what its tires can give: Autocross (simple) not beyond its grip', () => {

@@ -96,7 +96,8 @@ describe('round 21: the default car drives with the steering\u2019s forces', () 
   it('a light car on Autocross (simple): the effort is felt, within the driver\u2019s strength; a weak driver is held back', () => {
     const r = run({});
     const e = r.ride?.metrics?.steerEffort;
-    const weak = run({ driverTorque: 1.2 });
+    // (Round 47, B11: the FSAE car's quicker 6:1 steering takes about 6.5 N·m at the wheel here; the weak driver 3 N·m.)
+    const weak = run({ driverTorque: 3 });
     const w = weak.ride?.metrics?.steerEffort;
     expect(e).toBeDefined();
     expect(e!.torque).toBeGreaterThan(0.5);
@@ -105,7 +106,7 @@ describe('round 21: the default car drives with the steering\u2019s forces', () 
     expect(w!.limited).toBeGreaterThan(e!.limited);
     expect(weak.segments.some((x) => x.findings.some((f) => f.check === 'steerHeavy' && f.severity === 'fail'))).toBe(true);
     // The default power steering (400 W on the fronts) takes most of it: the same weak driver drives it.
-    const helped = run({ driverTorque: 1.2 }, undefined, true);
+    const helped = run({ driverTorque: 3 }, undefined, true);
     const h = helped.ride?.metrics?.steerEffort;
     expect(h!.torque).toBeLessThan(w!.torque);
     expect(h!.limited).toBeLessThan(w!.limited);

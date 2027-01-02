@@ -12,9 +12,11 @@ import { buildVehicleProblem, runTestJob, lineSlowText, isCancelled } from '../s
 import { useFakeWorker } from './fakeWorker';
 import { segmentSpec, planOption, driverSpeedOf, TEST_PRESETS, type TestDesign } from '../src/app/tests';
 import { slow } from './slow';
+import { withGenericTires } from './genericTires';
 
 const setup = (car: string) => {
-  const { problem: p } = buildVehicleProblem((car === 'default' ? baseDesign() : carProfileDesign(car)) as unknown as AppState);
+  // (Round 47, B11: the FSAE car on its generic tires, the case as found on them; the page's jobs are what's tested.)
+  const { problem: p } = buildVehicleProblem((car === 'default' ? baseDesign() : car === 'fsae' ? withGenericTires(car) : carProfileDesign(car)) as unknown as AppState);
   const geoms = Object.fromEntries(Object.entries(p.designs).map(([k, x]) => [k, x!.geometry])) as never;
   const t = { ...TEST_PRESETS.find((x) => x.label.startsWith('Autocross (complex)'))!.make(), id: 't' } as TestDesign;
   const segments = t.segments.map((g) => segmentSpec(g, t));

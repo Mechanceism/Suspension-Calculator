@@ -1875,7 +1875,7 @@ export function importProject(data: unknown): ImportResult {
   // Round 31, R1: the torque reaction is on in older files too; say so where it changes the car (it turns a solid axle).
   if (original < 92) {
     const t = torqueReactionOf(design);
-    const axles = (['front', 'rear'] as const).filter((a) => t?.[a]);
+    const axles = (['front', 'rear'] as const).filter((a) => t?.[a]?.on === 'axle');
     if (axles.length) warnings.push(`Torque reaction is now on: the driveshaft turns the driven solid ${axles.join(' and ')} axle about the car’s length, moving load between its wheels while it drives (final drive ${DEFAULT_FINAL_DRIVE}:1 until you set it on the differential). Turn it off on the motor’s node if you don’t want it.`);
   }
   return { design, name: typeof f.name === 'string' && f.name ? f.name : 'Imported layout', warnings, results: readResults(f.results), ...readBase(f.base, design) };

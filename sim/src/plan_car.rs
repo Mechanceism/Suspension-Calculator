@@ -44,7 +44,7 @@ pub fn eval_state(p: &VehicleProblem, asm: &Assembled, mut st: RoadState, checks
     let steer = seg.and_then(|s| steer_for_turn(p, asm, s.path, s.radius, slip_difference(e.as_ref())));
     if let Some(s) = &steer { st.rack = Some(s.rack_used); }
     let eff = RoadEffective { lateral_g: st.lateral_g, accel_g: st.accel_g, braking_g: st.braking_g, gravity_scale: st.gravity_scale };
-    let findings = classify_state(&state_facts(p, asm, &eff, &st.ground_offset, e.as_ref(), steer, None), checks, &|_| texts);
+    let findings = classify_state(&state_facts(p, asm, &eff, st.speed, &st.ground_offset, e.as_ref(), steer, None), checks, &|_| texts);
     let severity = worst_severity(&findings);
     let Some(r) = e else { return StateResult { state: st, converged: false, pose: None, corners: None, grip: None, findings, severity, passed: false, steer, raw: None } };
     let corners = Cor::from_fn(|k| { let c = &r.corners[k]; StateCorner { tire_load: c.tire_load, lateral_force: c.lateral_force, longitudinal_force: c.longitudinal_force, brake_force: c.brake_force, travel: c.travel, status: c.status, inclination: c.inclination, on_bump_stop: c.on_bump_stop } });

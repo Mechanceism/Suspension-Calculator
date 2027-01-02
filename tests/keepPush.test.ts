@@ -11,6 +11,7 @@ import { importProject } from '../src/app/project';
 import { slowsFor } from '../src/core/tests/checks';
 import { carProfileDesign } from '../src/app/carProfiles';
 import { slow } from './slow';
+import { withGenericTires } from './genericTires';
 
 const { O11_STEP, O11_STEPS, O11_WIDE_SHARE, LINE_SHARES } = driverNumbers;
 
@@ -58,7 +59,8 @@ describe('O11: the ladder keeps the push', () => {
   // Autocross (simple) with the SCCA course and its Balanced pass at the push — so they are shown on the kart's
   // Autocross (complex), cut to the stretches that still take them.)
   const kart = () => {
-    const d = { ...carProfileDesign('kart'), tests: [] } as unknown as AppState;
+    // (Round 47, B11: on its generic tires, where these cases were found; on its own the kart grips more.)
+    const d = { ...withGenericTires('kart'), tests: [] } as unknown as AppState;
     const { problem: p } = buildVehicleProblem(d);
     return { p, geoms: Object.fromEntries(Object.entries(p.designs).map(([k, x]) => [k, x!.geometry])) };
   };

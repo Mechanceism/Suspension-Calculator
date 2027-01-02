@@ -35,12 +35,12 @@ describe('braking split within an axle', () => {
 });
 
 describe('a brake before the differential (transaxle brake)', () => {
-  it('the mower has it on the rear (a transaxle brake); the kart brakes per corner on its locked axle; one rotor counted', () => {
+  it('the mower has it on the rear (a transaxle brake); the kart too (round 47, B11: one disc on its solid axle); one rotor counted', () => {
     const m = carProfileDesign('mower');
     expect(m.settings.RL.brake).toBe('driveline');
     expect(m.settings.RR.brake).toBe('driveline');
     expect(m.settings.FL.brake).toBe('none');
-    expect(carProfileDesign('kart').settings.RL.brake).toBe('outboard');
+    expect(carProfileDesign('kart').settings.RL.brake).toBe('driveline');
     const d = { ...defaultDesign() } as unknown as AppState;
     // (Round 24, W8: the valve bypassed — through it, the front is trimmed to the bias set.)
     const on = { ...d, brakes: { ...d.brakes, on: true }, nodeModes: { valve: 'bypass' } } as AppState;

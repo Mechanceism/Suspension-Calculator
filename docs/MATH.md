@@ -1823,6 +1823,49 @@ One evaluation of the vehicle optimizer (every load case or test state through t
 - Tried on round 43's sweeps (164 drives over four curves: the default car's *Autocross (complex)* and banked *Oval*, the supercar's *Autocross (complex)*, Visceral 2 on *Balanced*), the smallest step and the biggest jump in ms: the driver as it is 29.6/263, 11.7/144, 46.7/875, 26.6/336 in 1 186 s of driving; **every line driven, the quickest kept** 7.0/345, 7.3/140, 49.3/927, 26.6/137 in 2 764 s; **a finer raise** (8 steps of 0.5 % instead of 4 of 2 %) 29.6/263, 7.1/136, 59.0/1 008, 23.3/100 in 1 791 s; both 7.0/345, 6.7/133, 37.9/957, 21.7/103 in 3 473 s; **a small lowering first** (2 %, then the usual) the same as without (it is tried, and fails where the larger one does).
 - The jumps stay. The *Oval*'s at +5.5 mm is the driver changing its way into turn 3 (*hold*) and turn 4 (*brake in*), about 0.4 s: it comes from the plan, not from how the plan is driven. Every line driven gives quicker laps (more real) at 2.3 times the driving: built in B9 (below), on by default.
 
+### The preset cars' parts (round 47, B11; `src/app/carProfileData.ts`, `src/app/profileDesign.ts`, `tests/presetParts.test.ts`)
+The user: "update the points, springs and dampers, steering, tires, strength, and all of its settings to make them more realistic". Before, every preset had the same generic brakes, tires, frame (rigid), seat (at the CG) and engine position (the front half). Each preset now has its own values, from real cars of its kind. The first part covers the brakes, tires, frame, seat and engine. Steering, springs and dampers, masses and hardpoints follow.
+
+- **Brakes** (`brakeParts`; the hydraulics stay off by default, so the tests brake as the bias says until they are turned on):
+
+  | Preset | boost | pedal ratio | master cylinder (mm) | calipers front / rear (pistons per side × mm) | rotor effective radius front / rear (mm) | the reasoning |
+  |---|---|---|---|---|---|---|
+  | road | 4 | 3.6 | 22.2 | 1×54 / 1×38 | 117 / 108 | a compact car: vacuum booster, single-piston sliding calipers, about 280 / 260 mm rotors |
+  | EV | 4 | 3.6 | 23.8 | 1×57 / 1×40 | 127 / 118 | the same kind, heavier: a larger bore and rotors |
+  | FSAE | 1 | 5 | 15.9 | 1×25.4 / 1×25.4 | 80 / 75 | no booster, a heavy pedal (about 700 N at most), small billet calipers and about 190 mm rotors in 10" wheels |
+  | kart | 1 | 2 | 14 (rear) | rear 1×22 | rear 85 | one disc on the solid rear axle (a brake through the axle, one rotor counted), about 600 N at most |
+  | trophy | 3 | 5 | 25.4 | 3×38 / 2×38 | 165 / 152 | a hydroboost, 6- and 4-piston calipers on about 380 / 350 mm rotors |
+  | supercar | 3 | 3.5 | 23.8 | 3×36 / 2×32 | 162 / 152 | 6- and 4-piston monoblocks, about 380 / 360 mm rotors |
+  | mower | 1 | 5 | 12.7 (rear) | rear 1×25.4 | rear 80 | one brake on the transaxle, about 400 N at most |
+  | pickup | 5 | 3.5 | 25.4 | 2×54 / 1×54 | 137 / 140 | a large booster, twin-piston front calipers, about 330 mm rotors |
+  | UTV | 1 | 5.5 | 15.9 | 2×34 / 2×30 | 107 / 107 | no booster, twin-piston calipers, about 250 mm rotors |
+  | formula | 1 | 4.5 | 19.05 | 2×36 / 2×30 | 116 / 111 | no booster, about 800 N at most, about 280 mm rotors |
+
+  Pad friction, rotor mass, cooling and fade are set by class: road pads about 0.4, fading from 350 °C; the truck's, supercar's and FSAE car's 0.45–0.5, from 500–550 °C; the formula car's 0.5, from 600 °C; the mower's 0.35, from 250 °C. Checked with the hydraulics on, each car's brakes give at least 1.3 times what its tires can take at their peak braking grip (the narrowest, the trophy truck, about 2 times at 1 g). The front share matches the preset's brake bias (through its proportioning valve), and every rotor fits inside its wheel. A brake mounted through the driveline (one rotor for the axle) always fits, as it isn't inside the wheel (`fitsWheel`).
+- **Tires** (`tireParts`: the Magic Formula's grip and stiffness, rolling resistance, relaxation length, damping):
+
+  | Preset | peak grip sideways / along (pDy1 / pDx1) | cornering stiffness (pKy1) | rolling resistance | relaxation length (mm) | the reasoning |
+  |---|---|---|---|---|---|
+  | road | 1.0 / 1.05 | 18 | 0.010 | 220 | a touring tire on a dry road |
+  | EV | 0.95 / 1.0 | 17 | 0.008 | 220 | a low-rolling-resistance tire: less grip, less drag |
+  | FSAE | 1.5 / 1.5 | 30 | 0.015 | 150 | a 10" racing slick (Hoosier R25B class): load-sensitive (pDy2, pDx2 −0.15), a sharper peak (pCy1 1.4) |
+  | kart | 1.3 / 1.3 | 20 | 0.020 | 90 | a kart slick on a small, stiff carcass |
+  | trophy | 0.9 / 0.95 | 10 | 0.015 | 350 | a 40" off-road tire on pavement: tall, soft sidewalls |
+  | supercar | 1.15 / 1.2 | 22 | 0.011 | 200 | an extreme-performance street tire |
+  | mower | 0.8 / 0.85 | 8 | 0.025 | 130 | a turf tire |
+  | pickup | 0.9 / 0.95 | 12 | 0.012 | 300 | an all-terrain light-truck tire |
+  | UTV | 0.85 / 0.9 | 9 | 0.020 | 250 | a knobby tire on pavement |
+  | formula | 1.6 / 1.6 | 30 | 0.012 | 170 | a racing slick, load-sensitive as the FSAE car's |
+
+  The compound stays *none* (grip as set, not warmed): the tire warming model heats tires only 1–2 °C on a short autocross, so slicks would run at about 61 % of their grip.
+- **The frame's twist** (`frameTwist`, N·m/°): road 20000, EV 25000 (a battery-floor unibody), supercar 35000 (a carbon tub), formula 20000 (a monocoque), FSAE 2000 (a steel spaceframe, typically 1500–3500), trophy 8000, pickup 5000 and UTV 6000 (ladder and tube frames), mower 3000, kart rigid (its chassis is its spring, already in its layout).
+- **The driver's seat** (`seat`: the hip point behind the front axle and above the road, mm): road 1450, 500; EV 1500, 520; FSAE 1000, 120; kart 650, 150; trophy 1500, 950; supercar 1250, 350; mower 850, 620; pickup 1700, 750; UTV 1150, 550; formula 1700, 100. Stored as the seat ahead of and above the CG, as the injury checks read it.
+- **Where the engine sits** (`engine.sits`): the FSAE car, supercar, UTV, formula car and mower are mid- or rear-engined, so they sit in the rear half (the FSAE's and mower's shafts crosswise: a motorcycle engine's chain, a belt). Before, every engine sat in the front half. That didn't matter with rigid frames, but with the frames twisting the FSAE car and supercar would have gained a torque reaction they don't have. Now only the trophy truck and pickup (a front engine, a shaft to a live rear axle) and the UTV (a shaft forward to its front differential, twisting its frame) have one. An older file's notice says a torque reaction is now on only for a solid axle (`project.ts`).
+- **Found on the way, "beyond the tires" counting downforce** (`available_g_at` in `sim/src/ride_world.rs`): the check compared the grip a state needs with the tires' grip at rest, leaving out the aero. The supercar, with its grippier tires, needed 1.14 g where that gave 1.13 g, and failed a check that says no suspension can pass. The downforce at the state's speed now adds to the tires' load: the grip at rest × (1 + downforce ÷ weight). This overstates the grip a little (tires give less per newton as the load grows), as a bound past which no suspension can pass should.
+- **Found on the way, easing a steering brake** (`steer_braking` in `sim/src/world_driver.rs`): on its racing tires the FSAE car, with a steering brake held fully on at the lock in a 6 m turn, braked itself to a stop at walking pace (through its limited-slip differential), where a driver would let the brake off. The brake is now eased below 60 % of the speed wanted, with none left at 30 %.
+- **Measured** (every preset on *Autocross (simple)*, before → after): road 17.39 → 17.23 s, FSAE 13.42 → 12.10, kart 30.21 → 21.33, trophy 22.22 → 16.92 (no longer locking up), supercar 13.60 → 13.23, mower 76.03 → 78.44 (turf tires), EV 14.74 → 14.77, pickup 16.05 → 16.39, UTV 19.15 → 20.04 (now locking a wheel: no ABS, a locked differential and knobby tires), formula 14.88 → 13.11 (no longer beyond its grip). The shimmy findings are unchanged: B12.
+- **Tests of a feature kept on the generic tires** (`tests/genericTires.ts`, `withGenericTires`): the drift, handbrake, two-line and O11 tests were set up around how a preset drove on the generic values, so they keep those; the over-limit test also keeps the FSAE car's rigid frame, and checks the real default car separately (it passes quicker, the ladder lowering the hairpin to 80 % of the grip).
+
 ### The default car (round 47, B10; `defaultDesign` in `src/app/store.ts`, `src/app/profileDesign.ts`, `tests/defaultCar.test.ts`)
 - **What it is** (the user: "the default car is actually the FSAE without any locks or preconfigs"): the FSAE car profile built as every profile is (profileDesign.ts: the layouts scaled and tuned, the springs from the ride frequency, the dampers from the damping ratio) with none of the profile's locks — the same as *Just explore* on the FSAE car. Before, it was the FSAE layout on all four corners with the generic inputs: springs, dampers, steering and tires at their fields' starting values, 60 % front brakes, the rear as the front, no caster.
 - **The generic design stays** (`baseDesign(layout)`): the one every profile is built on and what an older file's missing values come from, so a file opens as it always did. The tests of a feature (the brake and steering nodes, held dimensions, the optimizers' mechanics) use it, so the car they were written on stays; the tests of the default car itself (the start, *New*, the known bad ideas) use the new one.

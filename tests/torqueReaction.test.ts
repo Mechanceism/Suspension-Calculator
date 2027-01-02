@@ -8,7 +8,9 @@ import { worldCar } from '../src/core/tests/world';
 import { surfaceMap } from '../src/core/tests/surface';
 
 // Round 31, R1: the pickup (a V8 driving a live rear axle on leaf springs through an open differential).
-const d = carProfileDesign('pickup');
+// (Round 47, B11: its ladder frame twists; made rigid here, so only the axle's own reaction is measured.)
+const d0 = carProfileDesign('pickup');
+const d = { ...d0, vehicle: { ...d0.vehicle, frameStiffness: { text: '0', value: 0 } } };
 const { problem } = buildVehicleProblem(d as never);
 const geoms = Object.fromEntries(Object.entries(problem.designs).map(([r, x]) => [r, x!.geometry]));
 const plain: VehicleProblem = { ...problem, torqueReaction: undefined };

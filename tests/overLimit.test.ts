@@ -9,6 +9,7 @@ import { buildVehicleProblem } from '../src/app/optimizer';
 import { TEST_PRESETS, segmentSpec, planOption } from '../src/app/tests';
 import type { VehicleResult } from '../src/core/vehicle/vehicle';
 import { slow } from './slow';
+import { withGenericTires } from './genericTires';
 
 const { LOST_SPEED_FAIL } = driverNumbers;
 
@@ -56,7 +57,8 @@ describe('over the limit: judged by what it costs', () => {
   });
 
   it('the default car on Autocross (simple), grip only: passes, the driver keeps the full push', () => {
-    const p = buildVehicleProblem(defaultDesign() as unknown as AppState).problem;
+    // (Round 47, B11: on its generic tires and a rigid frame, as set up; on its own parts see below.)
+    const p = buildVehicleProblem(withGenericTires('fsae', true) as unknown as AppState).problem;
     const geoms = Object.fromEntries(Object.entries(p.designs).map(([r, d]) => [r, d!.geometry]));
     const t0 = TEST_PRESETS.find((x) => x.label.startsWith('Autocross (simple)'))!.make();
     // A 250 % lane: this car leaves the default 200 % one by 1 cm at the hairpin exit (the lane isn't what's tested here).
@@ -76,5 +78,11 @@ describe('over the limit: judged by what it costs', () => {
     expect(run.segments.some((s) => s.drivenQuicker)).toBe(false);
     expect(run.segments.slice(0, -1).filter((s) => !s.drivenQuicker).flatMap((s) => s.findings).some((f) => f.check === 'gripTarget')).toBe(false);
     expect(run.time!).toBeLessThan(capped.time! - 0.3);
+    // The default car on its own tires and frame twist: passes too, quicker, with the hairpin (segment 2) lowered to 80 % of the grip by the ladder.
+    const q = buildVehicleProblem(defaultDesign() as unknown as AppState).problem;
+    const own = runTest(q, Object.fromEntries(Object.entries(q.designs).map(([r, d]) => [r, d!.geometry])), specs, { onFail: 'report', speedLimits: true, ride: true, handling: true, driverSpeed: true, ...planOption(t) });
+    expect(own.passed).toBe(true);
+    expect(own.time!).toBeLessThan(run.time!);
+    expect(own.segments.map((s, i) => s.findings.some((f) => f.check === 'gripTarget') ? i : -1).filter((i) => i >= 0 && i < own.segments.length - 1)).toEqual([2]);
   }, slow(240000));
 });

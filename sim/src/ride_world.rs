@@ -41,6 +41,16 @@ pub fn solve_case(p: &VehicleProblem, asm: &Assembled, c: &CaseLoad, guess: Opti
 pub fn available_g(p: &VehicleProblem, asm: &Assembled) -> f64 {
     *asm.made.rest_grip.get_or_init(|| solve_case(p, asm, &CaseLoad::default(), None).and_then(|r| r.grip).map_or(INF, |g| (0..4).fold(0.0, |a, k| a + g.corners[k].capacity) / (p.mass * G)))
 }
+/// `available_g` at `speed` (m/s): the aero downforce there adds to the tires' load. Scaled with the load as if the grip per newton stayed,
+/// which overstates it a little (tires lose grip per newton as the load grows): this is the bound past which no suspension can pass.
+pub fn available_g_at(p: &VehicleProblem, asm: &Assembled, speed: f64) -> f64 {
+    let rest = available_g(p, asm);
+    let Some(a) = p.aero_at(speed).filter(|_| speed > 0.0) else { return rest };
+    let rh0 = (-asm.ground_y, -asm.ground_y);
+    let f = aero_forces(&AeroInput { model: a.model.clone(), rho: a.rho, speed }, rh0, rh0, 0.0, 0.0, p.wheelbase);
+    let down = max(0.0, -(f.lift_f + f.lift_r));
+    rest * (1.0 + down / max(p.mass * G, 1e-6))
+}
 pub fn slip_difference(r: Option<&VehicleResult>) -> f64 {
     let Some(g) = r.and_then(|r| r.grip.as_ref()) else { return 0.0 };
     let mean = |a: usize, b: usize| (g.corners[a].slip_angle.abs() + g.corners[b].slip_angle.abs()) / 2.0;
@@ -48,7 +58,7 @@ pub fn slip_difference(r: Option<&VehicleResult>) -> f64 {
     if d.is_finite() { d } else { 0.0 }
 }
 /// What a state is judged by; `ground`: the road under the frame, when the wheels' own don't tell it.
-pub fn state_facts<'a>(p: &VehicleProblem, asm: &Assembled, e: &RoadEffective, offset: &CorOpt<f64>, result: Option<&'a VehicleResult>, steer: Option<SteerNeed>, ground: Option<&dyn Fn(f64, f64) -> f64>) -> StateFacts<'a> {
+pub fn state_facts<'a>(p: &VehicleProblem, asm: &Assembled, e: &RoadEffective, speed: f64, offset: &CorOpt<f64>, result: Option<&'a VehicleResult>, steer: Option<SteerNeed>, ground: Option<&dyn Fn(f64, f64) -> f64>) -> StateFacts<'a> {
     let track = asm.chars[FL].contact_point.x.abs() + asm.chars[RL].contact_point.x.abs();
     let frame = asm.frame.as_ref().and_then(|f| match (ground, result.filter(|r| r.converged)) {
         (Some(g), _) => result.map(|r| frame_clearance(f, &r.pose, g)),
@@ -57,7 +67,7 @@ pub fn state_facts<'a>(p: &VehicleProblem, asm: &Assembled, e: &RoadEffective, o
     });
     StateFacts {
         result, lateral_g: e.lateral_g, rollover_g: track / 2.0 / max(p.cg.height, 1.0), brake_force: p.mass * G * e.braking_g,
-        required_g: hypot2(e.lateral_g, e.accel_g - e.braking_g) / max(e.gravity_scale, 1e-6), available_g: available_g(p, asm), steer, handling: None, frame,
+        required_g: hypot2(e.lateral_g, e.accel_g - e.braking_g) / max(e.gravity_scale, 1e-6), available_g: available_g_at(p, asm, speed), steer, handling: None, frame,
         hitch: p.trailer.as_ref().map(|t| HitchFacts { load: result.and_then(|r| r.hitch.as_ref()).map_or(f64::NAN, |h| -h.force.y), limit: t.tongue_limit.unwrap_or(0.0), share: t.tongue_share }),
     }
 }
@@ -418,7 +428,7 @@ pub fn ride_world(p: &Arc<VehicleProblem>, asm: &Assembled, segments: &[SegmentS
                 let at: V3 = std::array::from_fn(|j| fr.O[j] + (fr.left[j] * x + fr.fwd[j] * z) / 1000.0);
                 asm.ground_y + (road_z(&map, at[0], at[1], on.segment).0 - at[2]) * fr.up[2] * 1000.0
             };
-            let mut facts = state_facts(p, asm, &eff, &offsets, Some(&result), steer, Some(&ground_at));
+            let mut facts = state_facts(p, asm, &eff, u_now, &offsets, Some(&result), steer, Some(&ground_at));
             if handling { facts.handling = Some(HandlingFacts {
                 path_error: on.e_y, sideslip: if u_now >= KINEMATIC_SPEED { beta } else { 0.0 }, at_lock: ds.at_lock, car_width, track_width: sg.track_width, lane_car_width: o.lane_car_width.filter(|&c| c != 0.0),
                 sway: sw.map(|s| s.1.0 * DEG), jackknife: sw.is_some_and(|s| s.1.1), articulation: sw.map_or(0.0, |s| s.0.phi * DEG),

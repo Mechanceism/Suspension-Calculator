@@ -7,8 +7,10 @@ import { buildVehicleProblem } from '../src/app/optimizer';
 import { TEST_PRESETS, segmentSpec, planOption, driverSpeedOf, newSegment, type TestDesign } from '../src/app/tests';
 import { serializeProject, importProject } from '../src/app/project';
 import { slow } from './slow';
+import { withGenericTires } from './genericTires';
 
-const problem = () => buildVehicleProblem(defaultDesign() as unknown as AppState).problem;
+// (Round 47, B11: the default car, the FSAE car, on its generic tires: the pulls' lengths as set up on them.)
+const problem = () => buildVehicleProblem(withGenericTires('fsae') as unknown as AppState).problem;
 const geoms = (p: VehicleProblem) => Object.fromEntries(Object.entries(p.designs).map(([r, x]) => [r, x!.geometry]));
 const runIt = (p: VehicleProblem, t: TestDesign) =>
   runTest(p, geoms(p) as never, t.segments.map((s) => segmentSpec(s, t)), { onFail: 'report', speedLimits: true, ride: true, handling: true, driverSpeed: driverSpeedOf(t), ...planOption(t) });

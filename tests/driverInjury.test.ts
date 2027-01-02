@@ -3,7 +3,7 @@ import { rideRun, DEFAULT_MF, PROFILES, CHECK_META, type VehicleProblem, type Ti
 import { newSpine, spineStep, dynamicResponse, riskCriterion, injuryDirection } from '../src/core/tests/injury';
 import { injuryFinding } from '../src/core/tests/ride';
 import { SAMPLE_LAYOUTS, SAMPLE_SPRING } from '../src/examples/sampleLayouts';
-import { useApp, VEHICLE_META } from '../src/app/store';
+import { useApp, VEHICLE_META, baseDesign, defaultDesign } from '../src/app/store';
 import { buildVehicleProblem } from '../src/app/optimizer';
 import { serializeProject, importProject } from '../src/app/project';
 import { slow } from './slow';
@@ -141,8 +141,11 @@ describe('the driver on a crest jump (round 11, M4c)', () => {
 describe('the seat in the app (round 11, M4c)', () => {
   it('Whole car → Inputs: the seat ahead of and above the CG, at the CG by default, in the problem and the file', () => {
     expect(VEHICLE_META.seatAhead.label).toMatch(/seat ahead of the CG/);
-    useApp.setState({ vehicle: { ...useApp.getState().vehicle } });
+    // (Round 47, B11: the default car, the FSAE car, has its driver's seat set: low, behind the CG. The generic car's is at the CG.)
+    useApp.setState({ vehicle: { ...baseDesign().vehicle } });
     expect(buildVehicleProblem(useApp.getState()).problem.seat).toEqual({ ahead: 0, above: 0 });
+    expect(defaultDesign().vehicle.seatAhead.value).toBeLessThan(0);
+    expect(defaultDesign().vehicle.seatAbove.value).toBeLessThan(0);
     useApp.getState().setVehicleField('seatAhead', '350');
     useApp.getState().setVehicleField('seatAbove', '120');
     expect(buildVehicleProblem(useApp.getState()).problem.seat).toEqual({ ahead: 350, above: 120 });

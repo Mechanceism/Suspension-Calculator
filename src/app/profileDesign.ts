@@ -15,7 +15,8 @@ import type { CornerId } from '../core/vehicle/vehicle';
 import { tuneGeometry } from '../core/suspension/tune';
 import type { AxleSpec, CarProfileSpec } from './carProfileData';
 import {
-  baseDesign, editableFromGeometry, fittedSpring, toGeometry, vehicleStaticLoads,
+  baseDesign, editableFromGeometry, fittedSpring, toGeometry, vehicleStaticLoads, BRAKE_META, FADE_META, BRAKE_MORE_META, MF_META,
+  type BrakeSettings, type MFKey,
   type CornerDesign, type DesignState, type CornerSettings, type Field,
 } from './store';
 
@@ -124,6 +125,12 @@ export function profileDesign(p: CarProfileSpec): DesignState {
   const vehicle = {
     ...d.vehicle,
     mass: field(p.mass, 'mass'), cgX: field(0), cgY: field(p.cgHeight), cgZ: field(round(cgZ, 0.1)), wheelbase: field(p.wheelbase),
+    // (Round 47, B11: the class's tires, frame and seat.)
+    ...(p.tireParts?.rolling !== undefined ? { rollingResistance: field(p.tireParts.rolling, 'ratio') } : {}),
+    ...(p.tireParts?.relaxation !== undefined ? { relaxation: field(p.tireParts.relaxation) } : {}),
+    ...(p.tireParts?.damping !== undefined ? { tireDamping: field(p.tireParts.damping, 'damping') } : {}),
+    ...(p.frameTwist ? { frameStiffness: field(p.frameTwist, 'ratio') } : {}),
+    ...(p.seat ? { seatAhead: field(round(-cgZ - p.seat.behindFront)), seatAbove: field(round(p.seat.height - p.cgHeight)) } : {}),
     brakeBias: field(p.brakeBias * 100, 'percent'), driveSplit: field(p.driveSplit * 100, 'percent'),
     rollInertia: field(p.inertia[0], 'ratio'), pitchInertia: field(p.inertia[1], 'ratio'), yawInertia: field(p.inertia[2], 'ratio'),
   };
@@ -149,7 +156,16 @@ export function profileDesign(p: CarProfileSpec): DesignState {
   // having almost no grip).
   const meanLoad = (loads.FL + loads.FR + loads.RL + loads.RR) / 4;
   // (Round 24, W13: on every Tire model node.)
-  const tires = d.tires.map((t) => ({ ...t, grip: { ...t.grip, fz0: field(round(meanLoad, 10), 'force'), p0: field((p.front.tire.pressure + p.rear.tire.pressure) / 2, 'pressure') } }));
+  // (Round 47, B11: the class's own grip coefficients.)
+  const ownGrip = Object.fromEntries(Object.entries(p.tireParts?.grip ?? {}).map(([k, v]) => [k, field(v as number, MF_META[k as MFKey].quantity)]));
+  const tires = d.tires.map((t) => ({ ...t, grip: { ...t.grip, ...ownGrip, fz0: field(round(meanLoad, 10), 'force'), p0: field((p.front.tire.pressure + p.rear.tire.pressure) / 2, 'pressure') } }));
+  // (Round 47, B11: the class's own brakes over the fields' starting values.)
+  const brakeQ = (k: string): Quantity => ((BRAKE_META as Record<string, { quantity: Quantity }>)[k] ?? (FADE_META as Record<string, { quantity: Quantity }>)[k] ?? (BRAKE_MORE_META as Record<string, { quantity: Quantity }>)[k])!.quantity;
+  const brakes: BrakeSettings = p.brakeParts ? {
+    ...d.brakes,
+    ...Object.fromEntries(Object.entries(p.brakeParts).filter(([, v]) => typeof v === 'number').map(([k, v]) => [k, field(v as number, brakeQ(k))])),
+    ...(p.brakeParts.drumF !== undefined ? { drumF: p.brakeParts.drumF } : {}), ...(p.brakeParts.drumR !== undefined ? { drumR: p.brakeParts.drumR } : {}),
+  } : d.brakes;
   const bar = (rate: number) => (rate > 0 ? { antiRollBar: 'wheelRate' as const, arbRate: field(rate, 'rate') } : { antiRollBar: 'none' as const });
   return {
     ...d,
@@ -163,7 +179,7 @@ export function profileDesign(p: CarProfileSpec): DesignState {
     },
     droop: p.droop, bump: p.bump,
     corners: { FL: front, FR: front, RL: rear, RR: rear },
-    links, settings, vehicle, tires,
+    links, settings, vehicle, tires, brakes,
     ...(p.aero ? { aero: { ...d.aero, on: true, file: null, CdA: field(p.aero.CdA, 'ratio'), downF: field(p.aero.downF, 'ratio'), downR: field(p.aero.downR, 'ratio') } } : {}),
     ...(p.hitchRating ? { tow: { ...d.tow, tongueLimit: field(p.hitchRating, 'mass') } } : {}),
     powertrain: {
@@ -171,7 +187,7 @@ export function profileDesign(p: CarProfileSpec): DesignState {
       peakTorque: field(p.engine.torque, 'torque'), torqueRpm: field(p.engine.torqueRpm, 'ratio'), peakPower: field(p.engine.power, 'power'), powerRpm: field(p.engine.powerRpm, 'ratio'),
       maxRpm: field(p.engine.redline, 'ratio'), idleRpm: field(p.engine.idle, 'ratio'), clutchRpm: field(p.engine.clutch, 'ratio'),
       ratio: field(round(p.engine.ratio, 0.01), 'ratio'), efficiency: field(p.engine.efficiency, 'percent'),
-      ...(p.engine.shaft ? { shaft: p.engine.shaft } : {}),
+      ...(p.engine.shaft ? { shaft: p.engine.shaft } : {}), ...(p.engine.sits ? { sits: p.engine.sits } : {}),
     },
     shared: { front: { ...d.shared.front, ...bar(p.bars[0]) }, rear: { ...d.shared.rear, ...bar(p.bars[1]) } },
   };

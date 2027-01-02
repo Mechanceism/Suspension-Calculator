@@ -1525,7 +1525,7 @@ export function TestsOptimizerSettings() {
         <span className="muted">Grow a range at its end</span>
         <input className="value-input small" type="number" min={0} max={200} step={10} value={loop.growEnds} disabled={loop.running} aria-label="Grow a range at its end"
           onChange={(e) => { const v = Math.round(Number(e.target.value)); if (Number.isFinite(v) && v >= 0 && v <= 200) setGrowEnds(v); }} />
-        <span className="muted small-text">% of its span a round (50 = the default; 0 = off)</span>
+        <span className="muted small-text">% of its span a round (0 = off, the default; 50 = half its span)</span>
       </div>
       <div className="jm-row" title="Round 48: Improve runs this many starts from the same design side by side, each with its own search seed (each a copy of the app of its own, using the computer's idle cores), and keeps the best; the others that differ most are offered after. More starts take more memory and, once the cores are busy, more time. 1: one start. Saved with the project.">
         <span className="muted">Starts at once</span>

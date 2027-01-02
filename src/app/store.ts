@@ -1513,9 +1513,12 @@ export const DEFAULT_LEARN_POOL = 3;
 export const DEFAULT_SCREEN_FULL = 0;
 /** Round 47, B4: the wide screen's full drives a round (0: off). */
 export const DEFAULT_WIDE_FULL = 0;
-/** Round 48, C1: a range end left at grows by half its first span a round (older files: 0, they ran without it). */
-export const DEFAULT_GROW_ENDS = 50;
-/** Round 48, C2: the starts Improve runs side by side (older files: 1). */
+/**
+ * Round 48, C1: a range end left at grows by this share of its first span a round; 0: off, the default (C4: on the
+ * supercar it moved 20–25 coordinates up to 33 mm past their first ranges and gave no better score on average).
+ */
+export const DEFAULT_GROW_ENDS = 0;
+/** Round 48, C2: the starts Improve runs side by side (C4: 1, the default; more is the user's choice). */
 export const DEFAULT_STARTS = 1;
 /** Round 19: the search plan's defaults (what a 12-worker computer used before: older files give the same results). */
 export const DEFAULT_SEARCH_BATCH = 12;

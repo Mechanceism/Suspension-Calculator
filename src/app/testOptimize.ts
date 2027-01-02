@@ -23,7 +23,7 @@ import { HELD_KINDS, HELD_META, designJacobian, heldCandidates, designCharacteri
 import { learnBatch, learningFor, learningContext, samplingOf, type HeldLearning, type HeldTry } from '../core/optimize/heldLearning';
 import { type VehicleProblem, type ActiveBound } from '../core/optimize/vehicle';
 import { CORNER_IDS, type CornerId } from '../core/vehicle/vehicle';
-import { loopInUse, DEFAULT_SEARCH_BATCH, DEFAULT_RATE_BATCH, DEFAULT_GOAL_RATE, DEFAULT_FLAT_STOP, DEFAULT_LEARN_POOL, DEFAULT_SCREEN_FULL, DEFAULT_WIDE_FULL, type LoopSettings, type RateSettings, type SearchMoves } from './store';
+import { loopInUse, DEFAULT_SEARCH_BATCH, DEFAULT_RATE_BATCH, DEFAULT_GOAL_RATE, DEFAULT_FLAT_STOP, DEFAULT_LEARN_POOL, DEFAULT_SCREEN_FULL, DEFAULT_WIDE_FULL, DEFAULT_GROW_ENDS, DEFAULT_STARTS, type LoopSettings, type RateSettings, type SearchMoves } from './store';
 import { useApp, vehicleOptimizedPatch, mergedCorners, rootOf, pickDesign, CORNER_NAMES, type Field, type RateUpdate, type AppState, type DamperKey, type DesignState, isVehScalar, type VehUpdateKey } from './store';
 import { useSnapshots, activeSnapshot } from './snapshots';
 import { isOneAxle } from '../core/suspension/doubleWishbone';
@@ -169,6 +169,9 @@ interface LoopState {
   screenFull: number;
   /** Round 47, B4: the wide screen's full drives a round (LoopSettings). */
   wideFull: number;
+  /** Round 48: ranges that grow themselves, several starts at once (LoopSettings). */
+  growEnds: number;
+  starts: number;
   /** Widening in use this round. */
   widen: number;
   round: number;
@@ -233,11 +236,12 @@ export const useLoop = create<LoopState>(() => ({
   goalRate: loadNumber('susp.goalRate', DEFAULT_GOAL_RATE), flatStop: loadNumber('susp.flatStop', DEFAULT_FLAT_STOP),
   learnPool: loadNumber('susp.learnPool', DEFAULT_LEARN_POOL), screenFull: loadNumber('susp.screenFull', DEFAULT_SCREEN_FULL),
   wideFull: loadNumber('susp.wideFull', DEFAULT_WIDE_FULL),
+  growEnds: loadNumber('susp.growEnds', DEFAULT_GROW_ENDS), starts: Math.max(1, Math.round(loadNumber('susp.starts', DEFAULT_STARTS))),
 }));
 
 /** The loop's settings in use. */
-export const loopSettingsOf = (l: Pick<LoopState, 'maxWiden' | 'minStep' | 'driveTries' | 'rates' | 'sizeBrakes' | 'searchMoves' | 'searchBatch' | 'rateBatch' | 'goalRate' | 'flatStop' | 'learnPool' | 'screenFull' | 'wideFull'>): LoopSettings =>
-  ({ maxWiden: l.maxWiden, minStep: l.minStep, driveTries: l.driveTries, rates: { ...l.rates }, sizeBrakes: l.sizeBrakes, searchMoves: l.searchMoves, searchBatch: l.searchBatch, rateBatch: l.rateBatch, goalRate: l.goalRate, flatStop: l.flatStop, learnPool: l.learnPool, screenFull: l.screenFull, wideFull: l.wideFull });
+export const loopSettingsOf = (l: Pick<LoopState, 'maxWiden' | 'minStep' | 'driveTries' | 'rates' | 'sizeBrakes' | 'searchMoves' | 'searchBatch' | 'rateBatch' | 'goalRate' | 'flatStop' | 'learnPool' | 'screenFull' | 'wideFull' | 'growEnds' | 'starts'>): LoopSettings =>
+  ({ maxWiden: l.maxWiden, minStep: l.minStep, driveTries: l.driveTries, rates: { ...l.rates }, sizeBrakes: l.sizeBrakes, searchMoves: l.searchMoves, searchBatch: l.searchBatch, rateBatch: l.rateBatch, goalRate: l.goalRate, flatStop: l.flatStop, learnPool: l.learnPool, screenFull: l.screenFull, wideFull: l.wideFull, growEnds: l.growEnds, starts: l.starts });
 loopInUse.get = () => loopSettingsOf(useLoop.getState());
 /**
  * Round 12, N6: a project's own loop settings put in use (a file opened, undo / redo); one off the menu's choices
@@ -258,6 +262,8 @@ export function applyLoopSettings(s: LoopSettings) {
     learnPool: Number.isFinite(s.learnPool) && s.learnPool >= 0 ? s.learnPool : DEFAULT_LEARN_POOL,
     screenFull: Number.isFinite(s.screenFull) && s.screenFull >= 0 ? s.screenFull : DEFAULT_SCREEN_FULL,
     wideFull: Number.isFinite(s.wideFull) && s.wideFull >= 0 ? s.wideFull : DEFAULT_WIDE_FULL,
+    growEnds: Number.isFinite(s.growEnds) && s.growEnds >= 0 ? s.growEnds : 0,
+    starts: Number.isInteger(s.starts) && s.starts >= 1 ? s.starts : DEFAULT_STARTS,
   };
   if (JSON.stringify(loopSettingsOf(next)) !== JSON.stringify(loopSettingsOf(l))) useLoop.setState(next);
 }
@@ -322,6 +328,8 @@ export function setLearnPool(v: number) { changeLoop({ learnPool: v }, 'susp.lea
 export function setScreenFull(v: number) { changeLoop({ screenFull: v }, 'susp.screenFull', String(v)); }
 /** Round 47, B4: the wide screen's full drives a round (0: off). */
 export function setWideFull(v: number) { changeLoop({ wideFull: v }, 'susp.wideFull', String(v)); }
+export function setGrowEnds(v: number) { changeLoop({ growEnds: v }, 'susp.growEnds', String(v)); }
+export function setStarts(v: number) { changeLoop({ starts: v }, 'susp.starts', String(v)); }
 export function setMinStep(v: number) { changeLoop({ minStep: v }, 'susp.minStep', String(v)); }
 export function setDriveTries(v: number) { changeLoop({ driveTries: v }, 'susp.driveTries', String(v)); }
 export function setSearchMoves(v: SearchMoves) { changeLoop({ searchMoves: v }, 'susp.searchMoves', v); }
@@ -726,6 +734,52 @@ function growRanges(moves: { key: string; value: number }[]) {
   });
 }
 
+/** Round 48, C1: the stored ranges, low end first, by key. */
+export function rangesNow(ranges: Record<string, { lo: Field; hi: Field }>): Map<string, { lo: number; hi: number }> {
+  return new Map(Object.entries(ranges).map(([k, r]) => [k, { lo: Math.min(r.lo.value, r.hi.value), hi: Math.max(r.lo.value, r.hi.value) }]));
+}
+
+/**
+ * Round 48, C1: ranges that grow themselves. Each free point coordinate the round left at an end of its range (within 1 %
+ * of its first span) has that end moved out by `share` % of its first span, up to `maxWiden` × the first span about its
+ * first centre (0: no limit; 1, *My ranges only*: none). The adjustments and key dimensions keep theirs. Written into the
+ * stored ranges; returns what grew, in words.
+ */
+export function growAtEnds(p: VehicleProblem, first: Map<string, { lo: number; hi: number }>, share: number, maxWiden: number): string[] {
+  if (!(share > 0)) return [];
+  const stored = rangesNow(useApp.getState().vehicleOptimizer.ranges);
+  const next = new Map<string, { lo: number; hi: number }>();
+  const grown: string[] = [];
+  for (const v of p.variables) {
+    if (isVehScalar(v.point) || keyDimOf(v.point) || String(v.point).startsWith('custom:')) continue;
+    const key = vehVarRangeKey(v);
+    const r = next.get(key) ?? stored.get(key);
+    if (!r) continue;
+    const f = first.get(key) ?? r;
+    const span0 = f.hi - f.lo;
+    if (!(span0 > 0)) continue;
+    const now = variableValue(p.designs[v.root]!.geometry, v);
+    const step = (span0 * share) / 100, c0 = (f.lo + f.hi) / 2;
+    const half = maxWiden > 0 ? (span0 / 2) * maxWiden : Infinity;
+    const near = span0 * 0.01;
+    let { lo, hi } = r;
+    if (now >= hi - near) hi = Math.max(hi, Math.min(hi + step, c0 + half));
+    if (now <= lo + near) lo = Math.min(lo, Math.max(lo - step, c0 - half));
+    if (hi > r.hi + 1e-9 || lo < r.lo - 1e-9) {
+      next.set(key, { lo, hi });
+      grown.push(`${vehVarLabel(v)} ${hi > r.hi ? `+${(hi - r.hi).toFixed(1)}` : `−${(r.lo - lo).toFixed(1)}`} mm`);
+    }
+  }
+  if (next.size) {
+    useApp.getState().updateVehicleOptimizer((o) => {
+      const ranges = { ...o.ranges };
+      for (const [key, { lo, hi }] of next) ranges[key] = { lo: { text: String(Number(lo.toFixed(2))), value: lo }, hi: { text: String(Number(hi.toFixed(2))), value: hi } };
+      return { ...o, ranges };
+    });
+  }
+  return grown;
+}
+
 const ADJ_NAME: Record<string, [string, string]> = { staticCamber: ['Static camber', '°'], staticToe: ['Static toe', '°'], tirePressure: ['Tire pressure', 'kPa'], rideHeight: ['Ride height', 'mm'], springRate: ['Spring rate', 'N/mm'], barRate: ['Anti-roll bar', ''] };
 const round2 = (x: number) => Number(x.toFixed(2));
 /** The least a limit is widened by: 0.1 of its unit, less for the kinds counted in hundredths. */
@@ -994,6 +1048,8 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
   const tests = testsInScope(scope, active);
   if (!tests.length) { useLoop.setState({ outcome: 'error', explanation: ['No test to optimize on: tick at least one.'], log: [] }); return; }
   fillFreeRanges();
+  // Round 48, C1: the ranges as the run began (what a range grows by, and up to).
+  const firstRanges = rangesNow(useApp.getState().vehicleOptimizer.ranges);
   setupGoals(mode);
   // G5 (round 42): the exchange rate this run judges its moves by (the project's setting).
   goalTradeRate.points = useLoop.getState().goalRate;
@@ -1606,6 +1662,13 @@ async function optimizeTestsOnly(scope: Scope, active: TestDesign | null, mode: 
       // has changed since the one undone.)
       slow = skipped ? (searched ? (gain < 0.01 ? slow + 1 : 0) : slow) : (moved < 0.05 || undone) && !searched ? 2 : gain < 0.01 ? slow + 1 : 0;
       skipPoints = !skipped && pointsUndone && !!searched;
+      // Round 48, C1: the coordinates the round left at a range end get room the next round.
+      const growShare = useLoop.getState().growEnds;
+      if (growShare > 0) {
+        const b = buildVehicleProblem(useApp.getState(), { caseSource, plans: lastPlans() });
+        const grew = b.blockers.length ? [] : growAtEnds(b.problem, firstRanges, growShare, useLoop.getState().maxWiden);
+        if (grew.length) log(`Round ${round}: ${grew.length} coordinate${grew.length > 1 ? 's' : ''} left at a range end, ${grew.length > 1 ? 'those ranges' : 'its range'} grown: ${grew.slice(0, 6).join(', ')}${grew.length > 6 ? ` and ${grew.length - 6} more` : ''}.`);
+      }
       // F28: at a characteristic limit (or an adjustment's range end): ask whether to go past it.
       useLoop.setState({ roundProgress: null });
       const asked = performance.now();

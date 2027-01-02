@@ -1493,6 +1493,16 @@ export interface LoopSettings {
    * drives this many of the best in full; only those can be kept. 0: off.
    */
   wideFull: number;
+  /**
+   * Round 48, C1: ranges that grow themselves — after a round, a point coordinate left at an end of its range has that
+   * end moved out by this share of its first span (%), up to the Max widening. 0: off.
+   */
+  growEnds: number;
+  /**
+   * Round 48, C2: several starts at once — Improve runs this many starts from the same design side by side, each with
+   * its own search seed, and keeps the best. 1: one start.
+   */
+  starts: number;
 }
 /** G5: the defaults (older files: what they ran with). */
 export const DEFAULT_GOAL_RATE = 1;
@@ -1503,6 +1513,10 @@ export const DEFAULT_LEARN_POOL = 3;
 export const DEFAULT_SCREEN_FULL = 0;
 /** Round 47, B4: the wide screen's full drives a round (0: off). */
 export const DEFAULT_WIDE_FULL = 0;
+/** Round 48, C1: a range end left at grows by half its first span a round (older files: 0, they ran without it). */
+export const DEFAULT_GROW_ENDS = 50;
+/** Round 48, C2: the starts Improve runs side by side (older files: 1). */
+export const DEFAULT_STARTS = 1;
 /** Round 19: the search plan's defaults (what a 12-worker computer used before: older files give the same results). */
 export const DEFAULT_SEARCH_BATCH = 12;
 export const DEFAULT_RATE_BATCH = 12;

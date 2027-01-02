@@ -53,7 +53,7 @@ import { fromDisplay, localNow, toDisplay, useDisplay } from '../units';
 import { openOptimizeSettings, useOptimizeMenu } from '../optimizeMenuStore';
 import { RunWith, named } from './RunWith';
 import { OutsideUsual, outsideOfCar } from './OutsideUsual';
-import { useLoop, estimateText, setGoalRate, setFlatStop, setLearnPool, setScreenFull, setWideFull, optimizeTests, exploreRanges, acceptExploration, acceptSplit, setMaxWiden, isUnfixable, WIDEN_CHOICES, widenLabel, MIN_STEP_CHOICES, setMinStep, stepLabel, DRIVE_TRIES_CHOICES, setDriveTries, SEARCH_MOVES_CHOICES, setSearchMoves, resetHeldLearning, tuneSpringsDampers, setRateSettings, rateVars, RATE_SPREAD_CHOICES, RATE_BUDGET_CHOICES, rateTuningSummary, setSizeBrakes, sizeBrakesFrom, testsInScope, answerLimitAsk, pickedTests, type Scope } from '../testOptimize';
+import { useLoop, estimateText, setGoalRate, setFlatStop, setLearnPool, setScreenFull, setWideFull, setGrowEnds, setStarts, optimizeTests, exploreRanges, acceptExploration, acceptSplit, setMaxWiden, isUnfixable, WIDEN_CHOICES, widenLabel, MIN_STEP_CHOICES, setMinStep, stepLabel, DRIVE_TRIES_CHOICES, setDriveTries, SEARCH_MOVES_CHOICES, setSearchMoves, resetHeldLearning, tuneSpringsDampers, setRateSettings, rateVars, RATE_SPREAD_CHOICES, RATE_BUDGET_CHOICES, rateTuningSummary, setSizeBrakes, sizeBrakesFrom, testsInScope, answerLimitAsk, pickedTests, type Scope } from '../testOptimize';
 import type { RoundProgress, LimitAsk } from '../testOptimize';
 import { CHECK_MIN } from '../../core/optimize/heldLearning';
 import { SensitivityReport } from './SearchTools';
@@ -1518,6 +1518,18 @@ export function TestsOptimizerSettings() {
         <input className="value-input small" type="number" min={0} max={48} step={1} value={loop.wideFull} disabled={loop.running} aria-label="Wide screen"
           onChange={(e) => { const v = Math.round(Number(e.target.value)); if (Number.isFinite(v) && v >= 0 && v <= 48) setWideFull(v); }} />
         <span className="muted small-text">best of a round's wide screen driven in full (0 = off)</span>
+      </div>
+      <div className="jm-row" title="Round 48: after a round, a point coordinate left at an end of its range has that end moved out by this share of its first span, so the next round has room past it — up to Max widening (×5 = ±125 mm on a ±25 mm range; My ranges only: none). The stored ranges grow, and the log says which. The widening of every range when progress stalls stays. 0: off. Saved with the project.">
+        <span className="muted">Grow a range at its end</span>
+        <input className="value-input small" type="number" min={0} max={200} step={10} value={loop.growEnds} disabled={loop.running} aria-label="Grow a range at its end"
+          onChange={(e) => { const v = Math.round(Number(e.target.value)); if (Number.isFinite(v) && v >= 0 && v <= 200) setGrowEnds(v); }} />
+        <span className="muted small-text">% of its span a round (50 = the default; 0 = off)</span>
+      </div>
+      <div className="jm-row" title="Round 48: Improve runs this many starts from the same design side by side, each with its own search seed (each a copy of the app of its own, using the computer's idle cores), and keeps the best; the others that differ most are offered after. More starts take more memory and, once the cores are busy, more time. 1: one start. Saved with the project.">
+        <span className="muted">Starts at once</span>
+        <input className="value-input small" type="number" min={1} max={8} step={1} value={loop.starts} disabled={loop.running} aria-label="Starts at once"
+          onChange={(e) => { const v = Math.round(Number(e.target.value)); if (Number.isFinite(v) && v >= 1 && v <= 8) setStarts(v); }} />
+        <span className="muted small-text">from the same design, each its own search seed; the best kept (1 = one start)</span>
       </div>
     </div>
   );
